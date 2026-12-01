@@ -122,20 +122,34 @@ export function createHandler(deps: AppDeps): (request: Request) => Promise<Resp
 
   return async (request) => {
     const { pathname } = new URL(request.url);
+    const readOnly = request.method === "GET" || request.method === "HEAD";
+    /** Page, API and asset routes are read-only: any other method is refused with the ones allowed. */
+    const get = (route: () => Response | Promise<Response>): Response | Promise<Response> =>
+      readOnly ? route() : new Response("method not allowed", { status: 405, headers: { allow: "GET, HEAD" } });
 
     try {
-      const parts = pathname.split("/").filter(Boolean).map(decodeURIComponent);
-      const [head, a, b, c] = parts;
-      if (pathname === "/") return home();
-      if (head === "repo" && a && b && parts.length === 3) return notBuilt(repoShort(`${a}/${b}`), `${a}/${b}`);
-      if (head === "item" && a && b && c && parts.length === 4) return notBuilt(`${repoShort(`${a}/${b}`)}#${c}`, `${a}/${b}`);
-      if (head === "api" && a === "item" && b && c && parts.length === 5 && parts[4]) return hoverItem(b, c, parts[4]);
-      if (review && pathname === "/api/feedback/send") return await sendFeedback(request);
-      if (head === "assets" && a && parts.length === 2) {
-        const code = assets.get(a);
-        return code ? new Response(code, { headers: { "content-type": "text/javascript; charset=utf-8" } }) : new Response("no such asset", { status: 404 });
+      let parts: string[];
+      try {
+        parts = pathname.split("/").filter(Boolean).map(decodeURIComponent);
+      } catch {
+        return new Response("not found", { status: 404 }); // malformed percent-encoding names no route
       }
-      if (head === "fonts" && a && parts.length === 2) return await font(a);
+      const [head, a, b, c] = parts;
+      if (pathname === "/") return get(home);
+      if (head === "repo" && a && b && parts.length === 3) return get(() => notBuilt(repoShort(`${a}/${b}`), `${a}/${b}`));
+      if (head === "item" && a && b && c && parts.length === 4) return get(() => notBuilt(`${repoShort(`${a}/${b}`)}#${c}`, `${a}/${b}`));
+      if (head === "api" && a === "item" && b && c && parts.length === 5 && parts[4]) return get(() => hoverItem(b, c, parts[4]!));
+      if (review && pathname === "/api/feedback/send") {
+        if (request.method !== "POST") return new Response("method not allowed", { status: 405, headers: { allow: "POST" } });
+        return await sendFeedback(request);
+      }
+      if (head === "assets" && a && parts.length === 2) {
+        return get(() => {
+          const code = assets.get(a);
+          return code ? new Response(code, { headers: { "content-type": "text/javascript; charset=utf-8" } }) : new Response("no such asset", { status: 404 });
+        });
+      }
+      if (head === "fonts" && a && parts.length === 2) return await get(() => font(a));
       return new Response("not found", { status: 404 });
     } catch (error) {
       console.error(error);
