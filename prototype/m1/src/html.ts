@@ -309,6 +309,9 @@ pre.body { white-space: pre-wrap; font: 13.5px/1.6 var(--mono); margin: 0; }
 .thread[open] > summary::before, .checks-all[open] > summary::before { content: "▾"; }
 .thread .path { font: 13px var(--mono); }
 .event { margin: 0 0 14px; }
+.commit { display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; font-size: 14px; }
+.commit .sha { font: 13px var(--mono); }
+.commit .headline { font-weight: 500; }
 .checks-all > summary { margin-bottom: 8px; }
 .checks-all > summary .dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; flex: none; }
 .checks-all.failing > summary { color: var(--closing); } .checks-all.pending > summary { color: var(--warn); } .checks-all.success > summary { color: var(--ok); }

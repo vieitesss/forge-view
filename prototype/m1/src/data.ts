@@ -68,6 +68,9 @@ query PR($owner: String!, $name: String!, $number: Int!) {
         totalCount
         nodes { author { login url } body createdAt url }
       }
+      commits(last: 100) {
+        nodes { commit { oid messageHeadline committedDate url author { name user { login url } } } }
+      }
       reviewThreads(first: 30) {
         totalCount
         nodes {
@@ -122,6 +125,14 @@ interface RawPR extends RawRef {
   closingIssuesReferences?: { nodes: RawRef[] } | null;
 }
 
+interface RawCommit {
+  oid: string;
+  messageHeadline: string;
+  committedDate: string;
+  url: string;
+  author?: { name?: string | null; user?: { login: string; url: string } | null } | null;
+}
+
 export interface Comment {
   author: string | null;
   authorUrl: string | null;
@@ -130,6 +141,15 @@ export interface Comment {
   url: string;
   path?: string | null;
   line?: number | null;
+}
+
+export interface Commit {
+  oid: string;
+  headline: string;
+  author: string | null;
+  authorUrl: string | null;
+  committedAt: string;
+  url: string;
 }
 
 export interface Check {
@@ -143,6 +163,7 @@ export interface ItemCore {
   body: string;
   comments: Comment[];
   commentCount: number;
+  commits: Commit[];
   reviewThreads: Array<{ resolved: boolean; outdated: boolean; comments: Comment[] }>;
   checks: { state: string; contexts: Check[] } | null;
   links: Link[];
@@ -415,6 +436,7 @@ export async function itemCore(repo: string, number: number, kind: "pr" | "issue
 
   const commentsRaw = ((raw as unknown as { comments?: { totalCount: number; nodes: Parameters<typeof toComment>[0][] } }).comments ?? { totalCount: 0, nodes: [] });
   const threadsRaw = ((raw as unknown as { reviewThreads?: { nodes: Array<{ isResolved: boolean; isOutdated: boolean; comments: { nodes: Parameters<typeof toComment>[0][] } }> } }).reviewThreads?.nodes ?? []);
+  const commitsRaw = (raw as unknown as { commits?: { nodes: Array<{ commit: RawCommit }> } }).commits?.nodes ?? [];
   const rollup = (raw as unknown as { statusCheckRollup?: { state: string; contexts: { nodes: Array<Record<string, unknown>> } } | null }).statusCheckRollup;
 
   return {
@@ -422,6 +444,14 @@ export async function itemCore(repo: string, number: number, kind: "pr" | "issue
     body,
     comments: commentsRaw.nodes.map(toComment),
     commentCount: commentsRaw.totalCount,
+    commits: commitsRaw.map(({ commit }) => ({
+      oid: commit.oid,
+      headline: commit.messageHeadline,
+      author: commit.author?.user?.login ?? commit.author?.name ?? null,
+      authorUrl: commit.author?.user?.url ?? null,
+      committedAt: commit.committedDate,
+      url: commit.url,
+    })),
     reviewThreads: threadsRaw.map((thread) => ({
       resolved: thread.isResolved,
       outdated: thread.isOutdated,

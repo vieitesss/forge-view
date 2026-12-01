@@ -1,7 +1,7 @@
 // The three prototype screens. Home is a shell the client fills repo by repo; Item and
 // Repo pages return their shell at once and stream one section at a time.
 
-import type { Check, Comment, ItemCore } from "./data.ts";
+import type { Check, Comment, Commit, ItemCore } from "./data.ts";
 import { buildGraph, FOCUS_COLOR, STATE_COLOR, type ChangedFile, type GraphData, type ItemRef, type RepoSnapshot } from "./domain.ts";
 import { esc, itemLink, repoLink, stateBadge, userLink } from "./html.ts";
 import { RECENT_DAYS } from "./config.ts";
@@ -116,13 +116,20 @@ async function threadBlock(thread: ItemCore["reviewThreads"][number], repo: stri
     <span class="muted">${esc(first?.author ?? "ghost")} · ${count} · ${state}</span></summary>${comments.join("")}</details>`;
 }
 
+function commitBlock(commit: Commit): string {
+  return `<div class="commit"><span class="muted">commit</span> <a class="sha" href="${esc(commit.url)}" target="_blank" rel="noreferrer">${esc(commit.oid.slice(0, 7))}</a>
+    <span class="headline">${esc(commit.headline)}</span>
+    <span class="muted">${commit.author ? `${esc(commit.author)} · ` : ""}${esc(commit.committedAt.slice(0, 16).replace("T", " "))}</span></div>`;
+}
+
 /**
- * Everything people said on the Item, oldest first: conversation comments and review threads
- * (a thread sits at its first comment). Commits are not fetched by the prototype.
+ * The Item's history, oldest first: commits, conversation comments and review threads
+ * (a thread sits at its first comment).
  */
 export async function historySection(core: ItemCore): Promise<{ heading: string; html: string }> {
   const repo = core.item.repo;
   const entries = [
+    ...core.commits.map((commit) => ({ at: commit.committedAt, html: Promise.resolve(commitBlock(commit)) })),
     ...core.comments.map((comment) => ({ at: comment.createdAt, html: commentBlock(comment, repo) })),
     ...core.reviewThreads.map((thread) => ({ at: thread.comments[0]?.createdAt ?? "", html: threadBlock(thread, repo) })),
   ].sort((a, b) => a.at.localeCompare(b.at));
