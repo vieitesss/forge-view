@@ -2,14 +2,41 @@
 
 import type { Link, LinkTarget } from "./types.ts";
 
-/** A Link may be written as `#12`, `owner/repo#12` or a full GitHub issue/pull URL. */
-const REFERENCE =
-  /https?:\/\/github\.com\/([\w.-]+)\/([\w.-]+)\/(?:issues|pull)\/(\d+)|([\w.-]+)\/([\w.-]+)#(\d+)|#(\d+)/g;
+/**
+ * One linear pass over a body: a fenced block, an inline code span and a URL are consumed
+ * whole, so nothing written inside them is read as a reference. Bodies are arbitrary user
+ * text, so every character is visited a constant number of times — a long unbroken token
+ * (base64, a minified stack trace) must not cost more than its length.
+ *
+ * A reference starts at a boundary: the start of the body, whitespace, opening punctuation
+ * or the tail of an `owner/repo` prefix. It ends at one too — not glued to a word, `;` or
+ * `:` — which is what keeps a value such as `color: #123456;` out of the Links.
+ */
+const SCAN =
+  /```[\s\S]*?```|`[^`\n]*`|https?:\/\/[^\s<>()\[\]"']+|(?:^|[\s([{<*_"']|[\w.-])#(\d+)(?![\w;:])/g;
+
+/** A GitHub issue or PR URL. Any other URL is not a Link, and its `#` is never a reference. */
+const GITHUB_URL = /^https?:\/\/github\.com\/([\w.-]+)\/([\w.-]+)\/(?:issues|pull)\/(\d+)(?!\w)/;
+
+const NAME = /[\w.-]/;
 
 const key = (repo: string, number: number): string => `${repo.toLowerCase()}#${number}`;
 
 const isSelf = (repo: string, number: number, selfRepo: string, selfNumber: number): boolean =>
   number === selfNumber && repo.toLowerCase() === selfRepo.toLowerCase();
+
+/** The run of name characters and slashes ending right before `#`; "" when `#` starts a word. */
+function wordBefore(body: string, hash: number): string {
+  let start = hash;
+  while (start > 0 && (NAME.test(body[start - 1] ?? "") || body[start - 1] === "/")) start--;
+  return body.slice(start, hash);
+}
+
+/** `owner/name` and nothing else: a `/`-joined token with an empty or extra segment is not one. */
+function isRepo(word: string): boolean {
+  const parts = word.split("/");
+  return parts.length === 2 && parts.every((part) => part !== "");
+}
 
 /**
  * Every Link written in `body`, deduplicated and without references to the Item itself.
@@ -18,18 +45,27 @@ const isSelf = (repo: string, number: number, selfRepo: string, selfNumber: numb
  */
 export function parseLinks(body: string, repo: string, selfNumber: number): LinkTarget[] {
   const found = new Map<string, LinkTarget>();
-  for (const match of body.matchAll(REFERENCE)) {
-    const [, urlOwner, urlRepo, urlNumber, shortOwner, shortRepo, shortNumber, bareNumber] = match;
-    const targetRepo =
-      urlOwner !== undefined && urlRepo !== undefined
-        ? `${urlOwner}/${urlRepo}`
-        : shortOwner !== undefined && shortRepo !== undefined
-          ? `${shortOwner}/${shortRepo}`
-          : repo;
-    const number = Number(urlNumber ?? shortNumber ?? bareNumber);
-    if (!Number.isInteger(number) || number <= 0) continue;
-    if (isSelf(targetRepo, number, repo, selfNumber)) continue;
+  const add = (targetRepo: string, number: number): void => {
+    if (!Number.isInteger(number) || number <= 0) return;
+    if (isSelf(targetRepo, number, repo, selfNumber)) return;
     found.set(key(targetRepo, number), { repo: targetRepo, number });
+  };
+
+  for (const match of body.matchAll(SCAN)) {
+    const [text, digits] = match;
+    if (text.startsWith("http")) {
+      const url = GITHUB_URL.exec(text);
+      if (url?.[1] !== undefined && url[2] !== undefined && url[3] !== undefined) {
+        add(`${url[1]}/${url[2]}`, Number(url[3]));
+      }
+      continue;
+    }
+    if (digits === undefined) continue;
+    const word = wordBefore(body, (match.index ?? 0) + text.indexOf("#"));
+    // A bare `#12`, an `owner/repo#12`, or a token that is neither a repository of its own
+    // (`foo#12`) nor one written in full (`host/owner/repo#12`), which is dropped.
+    if (word === "") add(repo, Number(digits));
+    else if (isRepo(word)) add(word, Number(digits));
   }
   return [...found.values()];
 }

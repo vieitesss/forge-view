@@ -26,10 +26,12 @@ export interface RawItem {
   state: ItemState;
   url: string;
   updatedAt: string;
-  bodyText: string;
+  body: string;
   author: { login: string } | null;
   /** Only a PR records Closing Links. */
   closingIssuesReferences?: { nodes: Array<{ number: number; repository: { nameWithOwner: string } }> };
+  /** Only a PR is a draft. */
+  isDraft?: boolean;
   mergedAt?: string | null;
   closedAt?: string | null;
 }
@@ -45,7 +47,7 @@ export interface RawRepo {
 
 export interface RawComment {
   author: { login: string } | null;
-  bodyText: string;
+  body: string;
   createdAt: string;
   url: string;
   path?: string | null;
@@ -84,7 +86,7 @@ export interface RawFile {
 }
 
 function shape(raw: RawItem, repo: string, kind: ItemKind, body: string): Item {
-  const fullBody = raw.bodyText ?? "";
+  const fullBody = raw.body ?? "";
   return {
     repo,
     number: raw.number,
@@ -95,6 +97,9 @@ function shape(raw: RawItem, repo: string, kind: ItemKind, body: string): Item {
     url: raw.url,
     updatedAt: raw.updatedAt,
     body,
+    isDraft: raw.isDraft ?? false,
+    mergedAt: raw.mergedAt ?? null,
+    closedAt: raw.closedAt ?? null,
     // Parsed from the whole body: an excerpt can cut a reference in half.
     links: linksOf(fullBody, repo, raw.number, closingTargets(raw)),
   };
@@ -109,11 +114,11 @@ function closingTargets(raw: RawItem): Array<{ repo: string; number: number }> {
 
 /** An Item as a repository listing shows it: body excerpted to keep the payload small. */
 export const toItem = (raw: RawItem, repo: string, kind: ItemKind): Item =>
-  shape(raw, repo, kind, (raw.bodyText ?? "").slice(0, BODY_EXCERPT));
+  shape(raw, repo, kind, (raw.body ?? "").slice(0, BODY_EXCERPT));
 
 /** An Item as its own page shows it: the whole body. */
 export const toFullItem = (raw: RawItem, repo: string, kind: ItemKind): Item =>
-  shape(raw, repo, kind, raw.bodyText ?? "");
+  shape(raw, repo, kind, raw.body ?? "");
 
 /** An Item merged or closed inside the last 30 days. */
 export const recent = (at: string | null | undefined, now: number): boolean =>
@@ -141,7 +146,7 @@ export function mapRepo(response: { repository: RawRepo }, viewer: string, now =
 export function toComment(raw: RawComment): Comment {
   return {
     author: raw.author?.login ?? null,
-    body: raw.bodyText ?? "",
+    body: raw.body ?? "",
     createdAt: raw.createdAt,
     url: raw.url,
     path: raw.path ?? null,

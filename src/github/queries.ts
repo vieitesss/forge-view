@@ -12,12 +12,15 @@ const ITEM_FIELDS = `
   state
   url
   updatedAt
-  bodyText
+  body
+  closedAt
   author { login }
 `;
 
 /** A PR also records its Closing Links, which a body scan can never see. */
 const PR_FIELDS = `${ITEM_FIELDS}
+  isDraft
+  mergedAt
   closingIssuesReferences(first: 20) { nodes { number repository { nameWithOwner } } }
 `;
 
@@ -37,11 +40,11 @@ query Repo($owner: String!, $name: String!) {
     }
     mergedPRs: pullRequests(states: MERGED, first: 100, ${NEWEST_FIRST}) {
       ${PAGE_INFO}
-      nodes { ${PR_FIELDS} mergedAt }
+      nodes { ${PR_FIELDS} }
     }
     closedIssues: issues(states: CLOSED, first: 100, ${NEWEST_FIRST}) {
       ${PAGE_INFO}
-      nodes { ${ITEM_FIELDS} closedAt }
+      nodes { ${ITEM_FIELDS} }
     }
   }
 }`;
@@ -51,23 +54,22 @@ const repoPage = (
   field: "pullRequests" | "issues",
   states: string,
   fields: string,
-  extra = "",
 ): string => `
 query ${alias}Page($owner: String!, $name: String!, $after: String!) {
   repository(owner: $owner, name: $name) {
     ${alias}: ${field}(states: ${states}, first: 100, after: $after, ${NEWEST_FIRST}) {
       ${PAGE_INFO}
-      nodes { ${fields}${extra} }
+      nodes { ${fields} }
     }
   }
 }`;
 
 export const OPEN_PRS_PAGE = repoPage("openPRs", "pullRequests", "OPEN", PR_FIELDS);
 export const OPEN_ISSUES_PAGE = repoPage("openIssues", "issues", "OPEN", ITEM_FIELDS);
-export const MERGED_PRS_PAGE = repoPage("mergedPRs", "pullRequests", "MERGED", PR_FIELDS, " mergedAt");
-export const CLOSED_ISSUES_PAGE = repoPage("closedIssues", "issues", "CLOSED", ITEM_FIELDS, " closedAt");
+export const MERGED_PRS_PAGE = repoPage("mergedPRs", "pullRequests", "MERGED", PR_FIELDS);
+export const CLOSED_ISSUES_PAGE = repoPage("closedIssues", "issues", "CLOSED", ITEM_FIELDS);
 
-const ISSUE_COMMENT_FIELDS = `author { login } bodyText createdAt url`;
+const ISSUE_COMMENT_FIELDS = `author { login } body createdAt url`;
 /** A review comment hangs on a file and a line. */
 const REVIEW_COMMENT_FIELDS = `${ISSUE_COMMENT_FIELDS} path line`;
 

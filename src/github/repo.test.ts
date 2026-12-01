@@ -28,6 +28,9 @@ test("each Item carries its own fields, its Links and its In-flight mark", () =>
     title: "fix: authenticate firestartr bootstrap dependencies",
     url: "https://github.com/prefapp/daggerverse/pull/465",
     updatedAt: "2026-04-29T12:03:47Z",
+    isDraft: false,
+    mergedAt: null,
+    closedAt: null,
     inFlight: true,
   });
   // A body scan sees `#464`; GitHub also recorded it as a Closing Link. One Link, closing.
@@ -60,11 +63,21 @@ test("only PRs merged and issues closed in the last 30 days are listed", () => {
   expect(items.closedLast30Days.map((issue) => issue.number)).toEqual([486]);
 });
 
-test("a merged PR keeps the Closing Link it recorded", () => {
+test("a merged PR keeps the Closing Link it recorded and when it merged", () => {
   const [merged] = mapRepo({ repository: repo }, "vieitesss", NOW).mergedLast30Days;
 
   expect(merged?.kind).toBe("pr");
+  expect(merged?.mergedAt).toBe("2026-11-19T11:07:43Z");
+  expect(merged?.closedAt).toBeNull();
   expect(merged?.links).toEqual([{ repo: "prefapp/daggerverse", number: 486, closing: true }]);
+});
+
+test("a closed issue carries when it closed and is never a draft", () => {
+  const [closed] = mapRepo({ repository: repo }, "vieitesss", NOW).closedLast30Days;
+
+  expect(closed?.closedAt).toBe("2026-11-19T11:07:44Z");
+  expect(closed?.mergedAt).toBeNull();
+  expect(closed?.isDraft).toBe(false);
 });
 
 const json = (data: unknown): { status: number; body: string; stderr: string; headers: Record<string, string> } => ({
@@ -74,14 +87,15 @@ const json = (data: unknown): { status: number; body: string; stderr: string; he
   headers: {},
 });
 
-const item = (number: number, mergedAt: string | null): RawItem => ({
+const item = (number: number, mergedAt: string | null, updatedAt?: string): RawItem => ({
   number,
   title: `PR ${number}`,
   state: "MERGED",
   url: `https://github.com/acme/widgets/pull/${number}`,
-  updatedAt: mergedAt ?? "2026-01-01T00:00:00Z",
-  bodyText: "",
+  updatedAt: updatedAt ?? mergedAt ?? "2026-01-01T00:00:00Z",
+  body: "",
   author: { login: "someone" },
+  isDraft: false,
   mergedAt,
 });
 
@@ -123,4 +137,74 @@ test("fetchRepo asks for one page and pages further only when the list has more"
   expect(items.repo).toBe("acme/widgets");
   expect(items.openPRs).toEqual([]);
   expect(items.mergedLast30Days.map((pr) => pr.number)).toEqual([1]);
+});
+
+test("an old PR recently commented on does not end the paging of merged PRs", async () => {
+  const now = Date.now();
+  const day = 24 * 60 * 60 * 1000;
+  const ago = (days: number): string => new Date(now - days * day).toISOString();
+  let calls = 0;
+
+  const empty = { pageInfo: { hasNextPage: false, endCursor: null }, nodes: [] };
+  const runner: GhRunner = async (_args, input) => {
+    calls++;
+    const { variables } = JSON.parse(input ?? "{}") as { variables: { after?: string } };
+    if (variables.after === undefined) {
+      return json({
+        data: {
+          repository: {
+            nameWithOwner: "acme/widgets",
+            url: "https://github.com/acme/widgets",
+            openPRs: empty,
+            openIssues: empty,
+            // Merged inside the window, but touched last: the page must not stop here.
+            mergedPRs: {
+              pageInfo: { hasNextPage: true, endCursor: "page-2" },
+              nodes: [item(2, ago(5), ago(5)), item(1, ago(60), ago(6))],
+            },
+            closedIssues: empty,
+          },
+        },
+      });
+    }
+    return json({
+      data: {
+        repository: { mergedPRs: { pageInfo: { hasNextPage: false, endCursor: null }, nodes: [item(3, ago(10), ago(10))] } },
+      },
+    });
+  };
+
+  const items = await fetchRepo("acme/widgets", "someone", runner);
+
+  expect(calls).toBe(2);
+  expect(items.mergedLast30Days.map((pr) => pr.number)).toEqual([2, 3]);
+});
+
+test("paging stops once a page ends before the 30-day window", async () => {
+  const now = Date.now();
+  const day = 24 * 60 * 60 * 1000;
+  const ago = (days: number): string => new Date(now - days * day).toISOString();
+  let calls = 0;
+
+  const empty = { pageInfo: { hasNextPage: false, endCursor: null }, nodes: [] };
+  const runner: GhRunner = async () => {
+    calls++;
+    return json({
+      data: {
+        repository: {
+          nameWithOwner: "acme/widgets",
+          url: "https://github.com/acme/widgets",
+          openPRs: empty,
+          openIssues: empty,
+          mergedPRs: { pageInfo: { hasNextPage: true, endCursor: "page-2" }, nodes: [item(1, ago(90), ago(40))] },
+          closedIssues: empty,
+        },
+      },
+    });
+  };
+
+  const items = await fetchRepo("acme/widgets", "someone", runner);
+
+  expect(calls).toBe(1);
+  expect(items.mergedLast30Days).toEqual([]);
 });

@@ -15,7 +15,7 @@
             "state": "OPEN",
             "url": "https://github.com/prefapp/daggerverse/pull/465",
             "updatedAt": "2026-04-29T12:03:47Z",
-            "bodyText": "Summary\n\nAuthenticate private ghcr.io/prefapp/gitops-k8s pulls during bootstrap rendering with prefappBotPat.\nAuthenticate image validation by mounting a Docker auth config for crane manifest.\nUse bootstrap/admin GitHub App credentials for the temporary init operator pod during bootstrap.\n\nFixes #464",
+            "body": "Summary\n\nAuthenticate private ghcr.io/prefapp/gitops-k8s pulls during bootstrap rendering with prefappBotPat.\nAuthenticate image validation by mounting a Docker auth config for crane manifest.\nUse bootstrap/admin GitHub App credentials for the temporary init operator pod during bootstrap.\n\nFixes #464",
             "author": {
               "login": "vieitesss"
             },
@@ -36,7 +36,7 @@
             "state": "OPEN",
             "url": "https://github.com/prefapp/daggerverse/pull/48",
             "updatedAt": "2026-04-24T11:35:44Z",
-            "bodyText": "Related to prefapp/features#138",
+            "body": "Related to prefapp/features#138",
             "author": {
               "login": "juanjosevazquezgil"
             },
@@ -58,7 +58,7 @@
             "state": "OPEN",
             "url": "https://github.com/prefapp/daggerverse/issues/472",
             "updatedAt": "2026-05-28T17:45:54Z",
-            "bodyText": "Motivation\nRelated to #326\nThe state-github needs certain labels to exist to work properly (namely, plan). These should ideally be created by the feature itself.\nNow we have support for create repo labels from the component claim:\nFrom 2.4.0: add support for repo labels (prefapp/gitops-k8s#1901) (1b…",
+            "body": "Motivation\nRelated to #326\nThe state-github needs certain labels to exist to work properly (namely, plan). These should ideally be created by the feature itself.\nNow we have support for create repo labels from the component claim:\nFrom 2.4.0: add support for repo labels (prefapp/gitops-k8s#1901) (1b…",
             "author": {
               "login": "alambike"
             }
@@ -69,7 +69,7 @@
             "state": "OPEN",
             "url": "https://github.com/prefapp/daggerverse/issues/434",
             "updatedAt": "2026-03-17T13:12:51Z",
-            "bodyText": "Motivation\nThere were some limits applied to the pre cluster workloads to avoid too much resources consumption.\nThese limits are not applied while executing the bootstrap of an organization\nhttps://github.com/firestartr-pre/app-firestartr/pull/311/changes\nProposal\nMake the bootstrap module apply the appropriate resources to the workloads.",
+            "body": "Motivation\nThere were some limits applied to the pre cluster workloads to avoid too much resources consumption.\nThese limits are not applied while executing the bootstrap of an organization\nhttps://github.com/firestartr-pre/app-firestartr/pull/311/changes\nProposal\nMake the bootstrap module apply the appropriate resources to the workloads.",
             "author": {
               "login": "vieitesss"
             }
@@ -88,7 +88,7 @@
             "state": "MERGED",
             "url": "https://github.com/prefapp/daggerverse/pull/493",
             "updatedAt": "2026-11-19T11:07:45Z",
-            "bodyText": "closes #486",
+            "body": "closes #486",
             "author": {
               "login": "jalvarezit"
             },
@@ -110,7 +110,7 @@
             "state": "MERGED",
             "url": "https://github.com/prefapp/daggerverse/pull/495",
             "updatedAt": "2026-09-17T09:29:36Z",
-            "bodyText": "Closes #494\nExamples:\n\nSuccessful execution: https://github.com/jvazquez-prefapp/claims/actions/runs/34483932052 -> jvazquez-prefapp/claims#259\nError when custom repository is present but no custom token was provided: https://github.com/jvazquez-prefapp/claims/actions/runs/34479050859/job/102876941437#step:4:3697",
+            "body": "Closes #494\nExamples:\n\nSuccessful execution: https://github.com/jvazquez-prefapp/claims/actions/runs/34483932052 -> jvazquez-prefapp/claims#259\nError when custom repository is present but no custom token was provided: https://github.com/jvazquez-prefapp/claims/actions/runs/34479050859/job/102876941437#step:4:3697",
             "author": {
               "login": "juanjosevazquezgil"
             },
@@ -140,7 +140,7 @@
             "state": "CLOSED",
             "url": "https://github.com/prefapp/daggerverse/issues/486",
             "updatedAt": "2026-11-19T11:07:44Z",
-            "bodyText": "ADR 001: Non-SaaS Dedicated Deployment Path — Azure Bootstrap and Decoupled Secret Store Machinery\n\nStatus: Accepted\nDate: July 24, 2026\nDeciders: Platform Engineering Team\n\n\n1. Context and Problem Statement\nCurrently, the Firestartr bootstrap process (implemented via Dagger) is heavily tied to AWS …",
+            "body": "ADR 001: Non-SaaS Dedicated Deployment Path — Azure Bootstrap and Decoupled Secret Store Machinery\n\nStatus: Accepted\nDate: July 24, 2026\nDeciders: Platform Engineering Team\n\n\n1. Context and Problem Statement\nCurrently, the Firestartr bootstrap process (implemented via Dagger) is heavily tied to AWS …",
             "author": {
               "login": "jalvarezit"
             },
@@ -152,7 +152,7 @@
             "state": "CLOSED",
             "url": "https://github.com/prefapp/daggerverse/issues/504",
             "updatedAt": "2026-10-26T13:36:26Z",
-            "bodyText": "Motivation\nWhile testing in one of our client's repositories, it seems like two different dispatch configurations with two different flavors and services don't update correctly: only one of the services is updated and the other silently dropped. We want to fix the hydrate-orchestrator module so disp…",
+            "body": "Motivation\nWhile testing in one of our client's repositories, it seems like two different dispatch configurations with two different flavors and services don't update correctly: only one of the services is updated and the other silently dropped. We want to fix the hydrate-orchestrator module so disp…",
             "author": {
               "login": "juanjosevazquezgil"
             },

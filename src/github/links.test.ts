@@ -44,3 +44,47 @@ test("a Closing Link GitHub recorded without any body text is still a Link", () 
 
   expect(links).toEqual([{ repo: "acme/widgets", number: 9, closing: true }]);
 });
+
+test("a 200k-character unbroken token is scanned in linear time", () => {
+  const body = `${"a".repeat(200_000)} #42`;
+
+  const started = performance.now();
+  const links = parseLinks(body, self.repo, self.number);
+  const elapsed = performance.now() - started;
+
+  expect(links).toEqual([{ repo: "acme/widgets", number: 42 }]);
+  expect(elapsed).toBeLessThan(50);
+});
+
+test("a reference inside inline code or a fenced block is not a Link", () => {
+  const body = ["See `#12` and `acme/widgets#13` for details.", "```ts", "// #14", "const x = acme/widgets#15;", "```", "Then #16."].join("\n");
+
+  expect(parseLinks(body, self.repo, self.number)).toEqual([{ repo: "acme/widgets", number: 16 }]);
+});
+
+test("only a GitHub issue or PR URL is a Link, and one URL yields one Link", () => {
+  const body = [
+    "https://example.com/foo/bar#12 and https://example.com/page#42",
+    "plus https://github.com/other/tools/pull/15#99 and https://github.com/other/tools/pull/15.",
+  ].join("\n");
+
+  expect(parseLinks(body, self.repo, self.number)).toEqual([{ repo: "other/tools", number: 15 }]);
+});
+
+test("a markdown-wrapped GitHub URL is a Link", () => {
+  const body = "Fixes it, see [the fix](https://github.com/other/tools/pull/12).";
+
+  expect(parseLinks(body, self.repo, self.number)).toEqual([{ repo: "other/tools", number: 12 }]);
+});
+
+test("a hex colour written as a value is not a Link", () => {
+  expect(parseLinks("color: #123456;", self.repo, self.number)).toEqual([]);
+  // A reference is still read after a colon, where prose writes one.
+  expect(parseLinks("Related: #12", self.repo, self.number)).toEqual([{ repo: "acme/widgets", number: 12 }]);
+});
+
+test("a token that is neither a bare reference nor a repository is not a Link", () => {
+  const body = "foo#12, host/acme/widgets#13, acme/#14 and use#15.";
+
+  expect(parseLinks(body, self.repo, self.number)).toEqual([]);
+});

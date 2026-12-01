@@ -38,19 +38,20 @@ export interface Connection<T> {
 }
 
 /**
- * Every node of a connection. `keep` filters nodes and, on a list ordered newest first,
- * also stops paging once the last node of a page falls outside it.
+ * Every node of a connection. `keep` filters nodes; `stop` — by default the same test —
+ * says that a page's last node is far enough back that no later page can hold a kept node.
  */
 export async function collect<T>(
   first: Connection<T>,
   next: (after: string) => Promise<Connection<T>>,
   keep: (node: T) => boolean = () => true,
+  stop: (node: T) => boolean = keep,
 ): Promise<T[]> {
   const nodes = first.nodes.filter(keep);
   let page = first;
   while (page.pageInfo.hasNextPage) {
     const last = page.nodes.at(-1);
-    if (last !== undefined && !keep(last)) break;
+    if (last !== undefined && !stop(last)) break;
     page = await next(page.pageInfo.endCursor ?? "");
     nodes.push(...page.nodes.filter(keep));
   }
@@ -92,15 +93,18 @@ const RATE_LIMIT_TEXT = /rate limit|secondary rate|abuse detection/i;
 
 function isRateLimited(response: GhResponse): boolean {
   if (/"type"\s*:\s*"RATE_LIMITED"/.test(response.body)) return true;
-  if (response.status !== 403 && response.status !== 429) return false;
+  // 429 means the limit is spent, whatever the body happens to say.
+  if (response.status === 429) return true;
+  if (response.status !== 403) return false;
   return RATE_LIMIT_TEXT.test(`${response.body}\n${response.stderr}`);
 }
 
 function resetAt(headers: Record<string, string>): Date | null {
-  const reset = headers["x-ratelimit-reset"];
-  if (reset !== undefined && /^\d+$/.test(reset)) return new Date(Number(reset) * 1000);
+  // `retry-after` is the specific wait GitHub asks for, so it wins over the primary reset.
   const retryAfter = headers["retry-after"];
   if (retryAfter !== undefined && /^\d+$/.test(retryAfter)) return new Date(Date.now() + Number(retryAfter) * 1000);
+  const reset = headers["x-ratelimit-reset"];
+  if (reset !== undefined && /^\d+$/.test(reset)) return new Date(Number(reset) * 1000);
   return null;
 }
 

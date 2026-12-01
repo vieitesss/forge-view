@@ -1,6 +1,7 @@
 // One Tracked Repository: a single GraphQL call for the listing, and a follow-up only when
 // a list outgrows one page of 100. `mergedPRs` / `closedIssues` are ordered by UPDATED_AT,
-// which is never earlier than mergedAt / closedAt, so paging can stop at the 30-day edge.
+// which is never earlier than mergedAt / closedAt: paging may stop at the 30-day edge of
+// `updatedAt`, while the Items kept are the ones merged or closed inside the window.
 
 import { collect, graphql, spawnRunner, splitRepo, type Connection, type GhRunner } from "./gh.ts";
 import { mapRepo, recent, type RawItem, type RawRepo } from "./map.ts";
@@ -41,13 +42,16 @@ export async function fetchRepo(
       return connection;
     };
 
+  // A PR merged (or an issue closed) inside the window is kept; a page whose last node was
+  // last touched before it cannot be followed by a kept node, so paging stops there.
   const inWindow = (raw: RawItem): boolean => recent(raw.mergedAt ?? raw.closedAt, now);
+  const touchedInWindow = (raw: RawItem): boolean => recent(raw.updatedAt, now);
 
   const [openPRs, openIssues, mergedPRs, closedIssues] = await Promise.all([
     collect(data.repository.openPRs, page(OPEN_PRS_PAGE, "openPRs")),
     collect(data.repository.openIssues, page(OPEN_ISSUES_PAGE, "openIssues")),
-    collect(data.repository.mergedPRs, page(MERGED_PRS_PAGE, "mergedPRs"), inWindow),
-    collect(data.repository.closedIssues, page(CLOSED_ISSUES_PAGE, "closedIssues"), inWindow),
+    collect(data.repository.mergedPRs, page(MERGED_PRS_PAGE, "mergedPRs"), inWindow, touchedInWindow),
+    collect(data.repository.closedIssues, page(CLOSED_ISSUES_PAGE, "closedIssues"), inWindow, touchedInWindow),
   ]);
 
   return mapRepo(

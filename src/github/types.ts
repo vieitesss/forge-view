@@ -29,6 +29,12 @@ export interface Item {
   updatedAt: string;
   /** An excerpt in a repository listing; the full body once the Item is fetched. */
   body: string;
+  /** A PR opened as a draft. Always false for an issue. */
+  isDraft: boolean;
+  /** When the PR merged; null unless it did. Always null for an issue. */
+  mergedAt: string | null;
+  /** When it closed without merging; null otherwise. */
+  closedAt: string | null;
   links: Link[];
 }
 

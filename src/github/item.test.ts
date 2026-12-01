@@ -30,12 +30,13 @@ test("a PR page carries the full body, comments, threads, checks and file patche
               state: "OPEN",
               url: "https://github.com/acme/widgets/pull/7",
               updatedAt: at,
-              bodyText: longBody,
+              body: longBody,
               author: { login: "vieitesss" },
+              isDraft: true,
               closingIssuesReferences: { nodes: [{ number: 3, repository: { nameWithOwner: "acme/widgets" } }] },
               comments: {
                 pageInfo: { hasNextPage: false, endCursor: null },
-                nodes: [{ author: { login: "rev" }, bodyText: "nit", createdAt: at, url: "https://github.com/acme/widgets/pull/7#c1" }],
+                nodes: [{ author: { login: "rev" }, body: "nit", createdAt: at, url: "https://github.com/acme/widgets/pull/7#c1" }],
               },
               reviewThreads: {
                 pageInfo: { hasNextPage: false, endCursor: null },
@@ -47,7 +48,7 @@ test("a PR page carries the full body, comments, threads, checks and file patche
                       nodes: [
                         {
                           author: { login: "rev" },
-                          bodyText: "change this",
+                          body: "change this",
                           createdAt: at,
                           url: "https://github.com/acme/widgets/pull/7#rc1",
                           path: "src/a.ts",
@@ -78,6 +79,7 @@ test("a PR page carries the full body, comments, threads, checks and file patche
   const detail = await fetchItem("acme/widgets", "pr", 7, runner);
 
   expect(detail.item.body).toBe(longBody);
+  expect(detail.item.isDraft).toBe(true);
   expect(detail.item.links).toEqual([
     { repo: "acme/widgets", number: 3, closing: true },
     { repo: "other/tools", number: 4, closing: false },
@@ -124,11 +126,11 @@ test("an issue page carries comments and nothing a PR alone has", async () => {
             state: "OPEN",
             url: "https://github.com/acme/widgets/issues/3",
             updatedAt: at,
-            bodyText: "See acme/widgets#7",
+            body: "See acme/widgets#7",
             author: { login: "reporter" },
             comments: {
               pageInfo: { hasNextPage: false, endCursor: null },
-              nodes: [{ author: { login: "vieitesss" }, bodyText: "on it", createdAt: at, url: "https://github.com/acme/widgets/issues/3#c1" }],
+              nodes: [{ author: { login: "vieitesss" }, body: "on it", createdAt: at, url: "https://github.com/acme/widgets/issues/3#c1" }],
             },
           },
         },
@@ -145,4 +147,38 @@ test("an issue page carries comments and nothing a PR alone has", async () => {
   expect(detail.reviewThreads).toEqual([]);
   expect(detail.checks).toEqual([]);
   expect(detail.files).toEqual([]);
+});
+
+test("the body is the raw markdown, so a markdown link is a Link too", async () => {
+  const markdown = "Fixes [the gizmo bug](https://github.com/other/tools/issues/12).";
+
+  const runner: GhRunner = async (args) => {
+    if (args.includes("graphql")) {
+      return json({
+        data: {
+          repository: {
+            nameWithOwner: "acme/widgets",
+            pullRequest: {
+              number: 7,
+              title: "Add gizmo",
+              state: "OPEN",
+              url: "https://github.com/acme/widgets/pull/7",
+              updatedAt: at,
+              body: markdown,
+              author: { login: "vieitesss" },
+              comments: { pageInfo: { hasNextPage: false, endCursor: null }, nodes: [] },
+              reviewThreads: { pageInfo: { hasNextPage: false, endCursor: null }, nodes: [] },
+              statusCheckRollup: null,
+            },
+          },
+        },
+      });
+    }
+    return json([]);
+  };
+
+  const detail = await fetchItem("acme/widgets", "pr", 7, runner);
+
+  expect(detail.item.body).toBe(markdown);
+  expect(detail.item.links).toEqual([{ repo: "other/tools", number: 12, closing: false }]);
 });
