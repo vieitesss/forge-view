@@ -1,0 +1,291 @@
+import { afterEach, expect, test } from "bun:test";
+
+import { RateLimited } from "../github/gh.ts";
+import type { Item, ItemDetail, ItemKind, RepoItems } from "../github/types.ts";
+import { openStore, type Store } from "../store/index.ts";
+import { ITEM_FRESH_MS, POLL_EVERY_MS, createPoller, type Poller } from "./poller.ts";
+
+const OWNER = "vieitesss";
+
+const item = (repo: string, kind: ItemKind, number: number): Item => ({
+  repo,
+  number,
+  kind,
+  title: `Item ${number}`,
+  state: "OPEN",
+  author: OWNER,
+  url: `https://github.com/${repo}/${kind === "pr" ? "pull" : "issues"}/${number}`,
+  updatedAt: "2026-05-01T09:00:00Z",
+  body: "",
+  isDraft: false,
+  mergedAt: null,
+  closedAt: null,
+  links: [],
+});
+
+const repoItems = (repo: string): RepoItems => ({
+  repo,
+  url: `https://github.com/${repo}`,
+  openPRs: [],
+  openIssues: [],
+  mergedLast30Days: [],
+  closedLast30Days: [],
+});
+
+const itemDetail = (repo: string, kind: ItemKind, number: number): ItemDetail => ({
+  item: item(repo, kind, number),
+  comments: [],
+  reviewThreads: [],
+  checks: [],
+  files: [],
+});
+
+/** A clock the test moves by hand. It starts at the real time, which the store also reads. */
+const fakeClock = (): { now: () => number; advance: (by: number) => void } => {
+  let ms = Date.now();
+  return {
+    now: () => ms,
+    advance: (by) => {
+      ms += by;
+    },
+  };
+};
+
+/** The repeating timer, reduced to the tick the test fires by hand. */
+const fakeTimer = (): {
+  setTimer: (tick: () => void, everyMs: number) => () => void;
+  tick: () => void;
+  everyMs: () => number;
+  cancelled: () => boolean;
+} => {
+  let tick: (() => void) | null = null;
+  let every = 0;
+  let cancelled = false;
+  return {
+    setTimer: (fn, everyMs) => {
+      tick = fn;
+      every = everyMs;
+      cancelled = false;
+      return () => {
+        cancelled = true;
+      };
+    },
+    tick: () => tick?.(),
+    everyMs: () => every,
+    cancelled: () => cancelled,
+  };
+};
+
+/** Lets the async cycle that a tick started run to its end. */
+const drain = async (): Promise<void> => {
+  for (let i = 0; i < 5; i += 1) await new Promise((resolve) => setTimeout(resolve, 0));
+};
+
+interface Github {
+  repoCalls: string[];
+  itemCalls: string[];
+  /** The most `fetchRepo` calls that were ever in flight at once. */
+  peak: () => number;
+  fetchRepo: (repo: string, owner: string) => Promise<RepoItems>;
+  fetchItem: (repo: string, kind: ItemKind, number: number) => Promise<ItemDetail>;
+  viewer: () => Promise<string>;
+}
+
+/** Stands in for `src/github`: no network, every call recorded. */
+const fakeGithub = (failures: Record<string, Error> = {}): Github => {
+  const repoCalls: string[] = [];
+  const itemCalls: string[] = [];
+  let active = 0;
+  let peak = 0;
+  return {
+    repoCalls,
+    itemCalls,
+    peak: () => peak,
+    fetchRepo: async (repo) => {
+      repoCalls.push(repo);
+      active += 1;
+      peak = Math.max(peak, active);
+      try {
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        const failure = failures[repo];
+        if (failure !== undefined) throw failure;
+        return repoItems(repo);
+      } finally {
+        active -= 1;
+      }
+    },
+    fetchItem: async (repo, kind, number) => {
+      itemCalls.push(`${repo}#${number}`);
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      return itemDetail(repo, kind, number);
+    },
+    viewer: async () => OWNER,
+  };
+};
+
+interface Harness {
+  store: Store;
+  poller: Poller;
+  github: Github;
+  clock: { now: () => number; advance: (by: number) => void };
+  timer: ReturnType<typeof fakeTimer>;
+}
+
+const stores: Store[] = [];
+afterEach(() => {
+  for (const store of stores.splice(0)) store.close();
+});
+
+const harness = (repos: string[], failures: Record<string, Error> = {}): Harness => {
+  const store = openStore(":memory:");
+  stores.push(store);
+  for (const repo of repos) store.track(repo);
+  const github = fakeGithub(failures);
+  const clock = fakeClock();
+  const timer = fakeTimer();
+  const poller = createPoller({ store, ...github, ...clock, setTimer: timer.setTimer });
+  return { store, poller, github, clock, timer };
+};
+
+test("starting polls every Tracked Repository once, one at a time", async () => {
+  const { poller, github, timer, store } = harness(["prefapp/daggerverse", "prefapp/claims"]);
+
+  poller.start();
+  await drain();
+  poller.stop();
+
+  expect(github.repoCalls).toEqual(["prefapp/daggerverse", "prefapp/claims"]);
+  expect(github.peak()).toBe(1);
+  expect(store.getRepo("prefapp/claims")?.value.repo).toBe("prefapp/claims");
+  expect(timer.everyMs()).toBe(POLL_EVERY_MS);
+  expect(timer.cancelled()).toBe(true);
+});
+
+test("every tick polls the Allowlist as it is now, so an untracked repository stops", async () => {
+  const { poller, github, timer, store } = harness(["prefapp/daggerverse", "prefapp/claims"]);
+  poller.start();
+  await drain();
+
+  store.untrack("prefapp/claims");
+  timer.tick();
+  await drain();
+  poller.stop();
+
+  expect(github.repoCalls).toEqual(["prefapp/daggerverse", "prefapp/claims", "prefapp/daggerverse"]);
+});
+
+test("a rate limit stops every call until it resets, then polling resumes", async () => {
+  const clock = fakeClock();
+  const resetAt = new Date(clock.now() + 60_000);
+  let limited = true;
+  const repoCalls: string[] = [];
+  const store = openStore(":memory:");
+  stores.push(store);
+  store.track("prefapp/daggerverse");
+  const timer = fakeTimer();
+  const poller = createPoller({
+    store,
+    fetchRepo: async (repo) => {
+      repoCalls.push(repo);
+      if (limited) {
+        limited = false;
+        throw new RateLimited(resetAt, "GitHub rate limit: slow down");
+      }
+      return repoItems(repo);
+    },
+    fetchItem: async (repo, kind, number) => itemDetail(repo, kind, number),
+    viewer: async () => OWNER,
+    ...clock,
+    setTimer: timer.setTimer,
+  });
+
+  poller.start();
+  await drain();
+  expect(poller.status().backedOffUntil).toEqual(resetAt);
+  expect(poller.status().repos[0]?.lastError).toContain("rate limit");
+
+  // Backed off: neither the schedule nor a manual refresh reaches GitHub.
+  timer.tick();
+  await poller.refreshRepo("prefapp/daggerverse");
+  await drain();
+  expect(repoCalls).toHaveLength(1);
+
+  // Past the reset: the next tick fetches again and the error is cleared.
+  clock.advance(60_000);
+  expect(poller.status().backedOffUntil).toBeNull();
+  timer.tick();
+  await drain();
+  poller.stop();
+
+  expect(repoCalls).toEqual(["prefapp/daggerverse", "prefapp/daggerverse"]);
+  expect(poller.status().repos[0]?.lastError).toBeNull();
+  expect(poller.status().repos[0]?.lastSuccessAt).toEqual(new Date(clock.now()));
+});
+
+test("one failing repository keeps its cached value and does not block the others", async () => {
+  const { poller, github, store, timer } = harness(["prefapp/a", "prefapp/b", "prefapp/c"], {
+    "prefapp/b": new Error("gh api graphql failed (502): bad gateway"),
+  });
+  store.putRepo("prefapp/b", repoItems("prefapp/b"));
+
+  poller.start();
+  await drain();
+  poller.stop();
+
+  expect(github.repoCalls).toEqual(["prefapp/a", "prefapp/b", "prefapp/c"]);
+  const [a, b, c] = poller.status().repos;
+  expect([a?.lastSuccessAt !== null, c?.lastSuccessAt !== null]).toEqual([true, true]);
+  expect(b?.lastSuccessAt).toBeNull();
+  expect(b?.lastError).toContain("502");
+  expect(store.getRepo("prefapp/b")?.value.repo).toBe("prefapp/b");
+  expect(store.getRepo("prefapp/c")?.value.repo).toBe("prefapp/c");
+  expect(timer.everyMs()).toBe(POLL_EVERY_MS);
+});
+
+test("concurrent manual refreshes of one repository share a single fetch", async () => {
+  const { poller, github } = harness([]);
+
+  await Promise.all([
+    poller.refreshRepo("prefapp/daggerverse"),
+    poller.refreshRepo("prefapp/daggerverse"),
+    poller.refreshRepo("prefapp/daggerverse"),
+  ]);
+
+  expect(github.repoCalls).toEqual(["prefapp/daggerverse"]);
+});
+
+test("an Item fetched a moment ago is served from the cache, not refetched", async () => {
+  const { poller, github, store, clock } = harness([]);
+  store.putItem("prefapp/daggerverse", "pr", 465, itemDetail("prefapp/daggerverse", "pr", 465));
+
+  await poller.refreshItem("prefapp/daggerverse", "pr", 465);
+  expect(github.itemCalls).toEqual([]);
+
+  clock.advance(ITEM_FRESH_MS);
+  await poller.refreshItem("prefapp/daggerverse", "pr", 465);
+
+  expect(github.itemCalls).toEqual(["prefapp/daggerverse#465"]);
+  expect(store.getItem("prefapp/daggerverse", "pr", 465)?.value.item.number).toBe(465);
+});
+
+test("an Item with nothing cached is fetched and stored", async () => {
+  const { poller, github, store } = harness([]);
+
+  await poller.refreshItem("prefapp/daggerverse", "issue", 472);
+
+  expect(github.itemCalls).toEqual(["prefapp/daggerverse#472"]);
+  expect(store.getItem("prefapp/daggerverse", "issue", 472)?.value.item.kind).toBe("issue");
+  expect(poller.status().repos).toEqual([]);
+});
+
+test("status lists the Allowlist in order, with nothing known before the first poll", async () => {
+  const { poller } = harness(["prefapp/daggerverse", "prefapp/claims"]);
+
+  expect(poller.status()).toEqual({
+    repos: [
+      { repo: "prefapp/daggerverse", lastSuccessAt: null, lastError: null },
+      { repo: "prefapp/claims", lastSuccessAt: null, lastError: null },
+    ],
+    backedOffUntil: null,
+  });
+});

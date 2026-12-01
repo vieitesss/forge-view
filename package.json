@@ -6,7 +6,8 @@
     "test": "bun test",
     "typecheck": "bunx tsc --noEmit",
     "try": "bun scripts/try-github.ts",
-    "try-store": "bun scripts/try-store.ts"
+    "try-store": "bun scripts/try-store.ts",
+    "try-poller": "bun scripts/try-poller.ts"
   },
   "devDependencies": {
     "@types/bun": "^1.3.4",
