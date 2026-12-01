@@ -44,6 +44,7 @@ const itemDetail = (repo: string, kind: ItemKind, number: number): ItemDetail =>
   reviewThreads: [],
   checks: [],
   files: [],
+  commits: [],
 });
 
 /** A clock the test moves by hand. It starts at the real time, which the store also reads. */

@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import fixture from "../../test/fixtures/repo.json" with { type: "json" };
 import { type GhRunner } from "./gh.ts";
 import { mapRepo, type RawItem, type RawRepo } from "./map.ts";
+import { OPEN_PRS_PAGE, REPO_QUERY } from "./queries.ts";
 import { fetchRepo } from "./repo.ts";
 
 const repo = (fixture as unknown as { data: { repository: RawRepo } }).data.repository;
@@ -207,4 +208,79 @@ test("paging stops once a page ends before the 30-day window", async () => {
 
   expect(calls).toBe(1);
   expect(items.mergedLast30Days).toEqual([]);
+});
+
+const withRollup = (state: string | null): Pick<RawItem, "lastCommit"> => ({
+  lastCommit: { nodes: [{ commit: { statusCheckRollup: state === null ? null : { state } } }] },
+});
+
+const listed = (extra: Partial<RawItem>) =>
+  mapRepo(
+    {
+      repository: {
+        ...repo,
+        openPRs: { ...repo.openPRs, nodes: [{ ...repo.openPRs.nodes[0]!, ...extra }] },
+      },
+    },
+    "vieitesss",
+    NOW,
+  ).openPRs[0]!;
+
+test("a listed PR's checks are GitHub's overall rollup state in three words", () => {
+  const states: Array<[string | null, "SUCCESS" | "FAILURE" | "PENDING" | null]> = [
+    ["SUCCESS", "SUCCESS"],
+    ["FAILURE", "FAILURE"],
+    ["ERROR", "FAILURE"],
+    ["PENDING", "PENDING"],
+    ["EXPECTED", "PENDING"],
+    [null, null],
+  ];
+  for (const [github, checks] of states) {
+    expect(listed(withRollup(github)).checks).toBe(checks);
+  }
+});
+
+test("a listed PR with no commit node has no checks", () => {
+  expect(listed({ lastCommit: { nodes: [] } }).checks).toBeNull();
+  expect(listed({ lastCommit: undefined }).checks).toBeNull();
+});
+
+test("a listed PR passes its review decision through, and null when there is none", () => {
+  for (const decision of ["APPROVED", "CHANGES_REQUESTED", "REVIEW_REQUIRED"] as const) {
+    expect(listed({ reviewDecision: decision }).reviewDecision).toBe(decision);
+  }
+  expect(listed({ reviewDecision: null }).reviewDecision).toBeNull();
+  expect(listed({ reviewDecision: undefined }).reviewDecision).toBeNull();
+});
+
+test("a listed PR keeps its draft flag next to checks and review state", () => {
+  const pr = listed({ isDraft: true, reviewDecision: "REVIEW_REQUIRED", ...withRollup("PENDING") });
+
+  expect(pr).toMatchObject({ isDraft: true, reviewDecision: "REVIEW_REQUIRED", checks: "PENDING" });
+});
+
+test("a merged PR carries checks and review decision too; issues carry neither", () => {
+  const merged = mapRepo(
+    {
+      repository: {
+        ...repo,
+        mergedPRs: {
+          ...repo.mergedPRs,
+          nodes: [{ ...repo.mergedPRs.nodes[0]!, reviewDecision: "APPROVED", ...withRollup("SUCCESS") }],
+        },
+      },
+    },
+    "vieitesss",
+    NOW,
+  );
+
+  expect(merged.mergedLast30Days[0]).toMatchObject({ checks: "SUCCESS", reviewDecision: "APPROVED" });
+  expect(merged.openIssues[0]).not.toHaveProperty("checks");
+  expect(merged.openIssues[0]).not.toHaveProperty("reviewDecision");
+});
+
+test("the listing queries ask for checks and review decision inside the one query per repository", () => {
+  expect(REPO_QUERY).toContain("reviewDecision");
+  expect(REPO_QUERY).toContain("statusCheckRollup { state }");
+  expect(OPEN_PRS_PAGE).toContain("statusCheckRollup { state }");
 });

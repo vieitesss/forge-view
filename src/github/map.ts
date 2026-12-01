@@ -6,11 +6,15 @@ import { linksOf } from "./links.ts";
 import type {
   ChangedFile,
   CheckRun,
+  ChecksState,
   Comment,
+  Commit,
   Item,
   ItemKind,
   ItemState,
+  PullRequest,
   RepoItems,
+  ReviewDecision,
   ReviewThread,
 } from "./types.ts";
 
@@ -34,6 +38,10 @@ export interface RawItem {
   isDraft?: boolean;
   mergedAt?: string | null;
   closedAt?: string | null;
+  /** Only a PR has a review decision. */
+  reviewDecision?: ReviewDecision | null;
+  /** Only a PR has checks: the rollup of its latest commit. */
+  lastCommit?: { nodes: Array<{ commit: { statusCheckRollup: { state: string } | null } }> };
 }
 
 export interface RawRepo {
@@ -68,6 +76,15 @@ export interface RawRollup {
   contexts: { nodes: RawCheckContext[] };
 }
 
+export interface RawCommit {
+  oid: string;
+  abbreviatedOid: string;
+  messageHeadline: string;
+  committedDate: string;
+  url: string;
+  author: { name: string | null; user: { login: string } | null } | null;
+}
+
 export interface RawIssue extends RawItem {
   comments: Connection<RawComment>;
 }
@@ -76,6 +93,7 @@ export interface RawPullRequest extends RawItem {
   comments: Connection<RawComment>;
   reviewThreads: Connection<RawThread>;
   statusCheckRollup: RawRollup | null;
+  commits: { nodes: Array<{ commit: RawCommit }> };
 }
 
 export interface RawFile {
@@ -120,6 +138,21 @@ export const toItem = (raw: RawItem, repo: string, kind: ItemKind): Item =>
 export const toFullItem = (raw: RawItem, repo: string, kind: ItemKind): Item =>
   shape(raw, repo, kind, raw.body ?? "");
 
+const CHECKS: Record<string, ChecksState> = {
+  SUCCESS: "SUCCESS",
+  FAILURE: "FAILURE",
+  ERROR: "FAILURE",
+  PENDING: "PENDING",
+  EXPECTED: "PENDING",
+};
+
+/** A PR as a listing shows it: an Item plus its checks and review decision. */
+export const toPullRequest = (raw: RawItem, repo: string): PullRequest => ({
+  ...toItem(raw, repo, "pr"),
+  checks: CHECKS[raw.lastCommit?.nodes[0]?.commit.statusCheckRollup?.state ?? ""] ?? null,
+  reviewDecision: raw.reviewDecision ?? null,
+});
+
 /** An Item merged or closed inside the last 30 days. */
 export const recent = (at: string | null | undefined, now: number): boolean =>
   at != null && Date.parse(at) >= now - RECENT_MS;
@@ -134,11 +167,11 @@ export function mapRepo(response: { repository: RawRepo }, viewer: string, now =
     repo,
     url: repository.url,
     openPRs: repository.openPRs.nodes.map((raw) => ({
-      ...toItem(raw, repo, "pr"),
+      ...toPullRequest(raw, repo),
       inFlight: raw.author?.login === viewer,
     })),
     openIssues: repository.openIssues.nodes.map((raw) => toItem(raw, repo, "issue")),
-    mergedLast30Days: repository.mergedPRs.nodes.filter(inWindow).map((raw) => toItem(raw, repo, "pr")),
+    mergedLast30Days: repository.mergedPRs.nodes.filter(inWindow).map((raw) => toPullRequest(raw, repo)),
     closedLast30Days: repository.closedIssues.nodes.filter(inWindow).map((raw) => toItem(raw, repo, "issue")),
   };
 }
@@ -169,6 +202,17 @@ export function toChecks(rollup: RawRollup | null | undefined): CheckRun[] {
       ? { name: context.name, status: context.status, conclusion: context.conclusion, url: context.detailsUrl }
       : { name: context.context, status: context.state, conclusion: null, url: context.targetUrl },
   );
+}
+
+export function toCommit(raw: RawCommit): Commit {
+  return {
+    oid: raw.oid,
+    abbreviatedOid: raw.abbreviatedOid,
+    headline: raw.messageHeadline,
+    author: raw.author?.user?.login ?? raw.author?.name ?? null,
+    committedDate: raw.committedDate,
+    url: raw.url,
+  };
 }
 
 export function toFiles(raw: RawFile[]): ChangedFile[] {

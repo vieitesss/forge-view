@@ -7,7 +7,9 @@ export { fetchItem } from "./item.ts";
 export type {
   ChangedFile,
   CheckRun,
+  ChecksState,
   Comment,
+  Commit,
   Item,
   ItemDetail,
   ItemKind,
@@ -15,6 +17,8 @@ export type {
   Link,
   LinkTarget,
   ListedPR,
+  PullRequest,
   RepoItems,
+  ReviewDecision,
   ReviewThread,
 } from "./types.ts";

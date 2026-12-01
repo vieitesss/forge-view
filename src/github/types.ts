@@ -38,8 +38,19 @@ export interface Item {
   links: Link[];
 }
 
+/** The overall state of a PR's checks on its latest commit; null when it has none. */
+export type ChecksState = "SUCCESS" | "FAILURE" | "PENDING";
+export type ReviewDecision = "APPROVED" | "CHANGES_REQUESTED" | "REVIEW_REQUIRED";
+
+/** What a PR row shows beyond an Item. An issue has neither. */
+export interface PullRequest extends Item {
+  checks: ChecksState | null;
+  /** Null when the repository does not require reviews, or none has been asked for. */
+  reviewDecision: ReviewDecision | null;
+}
+
 /** An open PR listed for its repository, marked as In-flight when the owner authored it. */
-export interface ListedPR extends Item {
+export interface ListedPR extends PullRequest {
   inFlight: boolean;
 }
 
@@ -49,7 +60,7 @@ export interface RepoItems {
   openPRs: ListedPR[];
   openIssues: Item[];
   /** PRs merged in the last 30 days. */
-  mergedLast30Days: Item[];
+  mergedLast30Days: PullRequest[];
   /** Issues closed in the last 30 days. */
   closedLast30Days: Item[];
 }
@@ -85,6 +96,17 @@ export interface ChangedFile {
   patch: string | null;
 }
 
+export interface Commit {
+  oid: string;
+  abbreviatedOid: string;
+  /** The first line of the message. */
+  headline: string;
+  /** GitHub login, else the git author name, else null. */
+  author: string | null;
+  committedDate: string;
+  url: string;
+}
+
 export interface ItemDetail {
   item: Item;
   comments: Comment[];
@@ -94,4 +116,6 @@ export interface ItemDetail {
   checks: CheckRun[];
   /** Always empty for an issue. */
   files: ChangedFile[];
+  /** Oldest first; the last 100 of a longer PR. Always empty for an issue. */
+  commits: Commit[];
 }

@@ -46,7 +46,10 @@ const pullRequest = (repo: string, number: number): Item => ({
 const repoItems = (repo: string): RepoItems => ({
   repo,
   url: `https://github.com/${repo}`,
-  openPRs: [{ ...pullRequest(repo, 1), inFlight: true }, { ...pullRequest(repo, 2), inFlight: false }],
+  openPRs: [
+    { ...pullRequest(repo, 1), checks: null, reviewDecision: null, inFlight: true },
+    { ...pullRequest(repo, 2), checks: null, reviewDecision: null, inFlight: false },
+  ],
   openIssues: [],
   mergedLast30Days: [],
   closedLast30Days: [],
@@ -58,6 +61,7 @@ const itemDetail = (repo: string, number: number): ItemDetail => ({
   reviewThreads: [],
   checks: [],
   files: [],
+  commits: [],
 });
 
 test("tracked repositories come back in the order they were tracked", () => {

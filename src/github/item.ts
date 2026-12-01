@@ -4,6 +4,7 @@
 import { collect, graphql, rest, spawnRunner, splitRepo, type Connection, type GhRunner } from "./gh.ts";
 import {
   toChecks,
+  toCommit,
   toComment,
   toFiles,
   toFullItem,
@@ -50,6 +51,7 @@ export async function fetchItem(
       reviewThreads: [],
       checks: [],
       files: [],
+      commits: [],
     };
   }
 
@@ -87,6 +89,7 @@ export async function fetchItem(
     reviewThreads: threads.map(toThread),
     checks: toChecks(pullRequest.statusCheckRollup),
     files,
+    commits: pullRequest.commits.nodes.map((node) => toCommit(node.commit)),
   };
 }
 

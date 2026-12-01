@@ -17,10 +17,16 @@ const ITEM_FIELDS = `
   author { login }
 `;
 
-/** A PR also records its Closing Links, which a body scan can never see. */
+/**
+ * A PR also records its Closing Links, which a body scan can never see, and what a PR row
+ * shows: review decision and the rollup state of its latest commit's checks. The commit is
+ * aliased so the PR page can also ask for its whole commit list.
+ */
 const PR_FIELDS = `${ITEM_FIELDS}
   isDraft
   mergedAt
+  reviewDecision
+  lastCommit: commits(last: 1) { nodes { commit { statusCheckRollup { state } } } }
   closingIssuesReferences(first: 20) { nodes { number repository { nameWithOwner } } }
 `;
 
@@ -83,7 +89,12 @@ const ROLLUP_FIELDS = `statusCheckRollup {
   }
 }`;
 
-/** One PR: full body, comments, review threads, checks; changed files come from REST. */
+/** The last 100 commits, oldest first; a longer PR loses its earliest. */
+const COMMIT_FIELDS = `commits(last: 100) {
+  nodes { commit { oid abbreviatedOid messageHeadline committedDate url author { name user { login } } } }
+}`;
+
+/** One PR: full body, comments, review threads, checks, commits; changed files come from REST. */
 export const PR_QUERY = `
 query PullRequest($owner: String!, $name: String!, $number: Int!) {
   repository(owner: $owner, name: $name) {
@@ -103,6 +114,7 @@ query PullRequest($owner: String!, $name: String!, $number: Int!) {
         }
       }
       ${ROLLUP_FIELDS}
+      ${COMMIT_FIELDS}
     }
   }
 }`;

@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import { type GhRunner } from "./gh.ts";
 import { fetchItem } from "./item.ts";
+import { PR_QUERY } from "./queries.ts";
 
 const json = (data: unknown): { status: number; body: string; stderr: string; headers: Record<string, string> } => ({
   status: 200,
@@ -12,7 +13,7 @@ const json = (data: unknown): { status: number; body: string; stderr: string; he
 const at = "2026-11-20T10:00:00Z";
 const longBody = `Closes #3 and relates to other/tools#4.\n\n${"context ".repeat(60)}`;
 
-test("a PR page carries the full body, comments, threads, checks and file patches", async () => {
+test("a PR page carries the full body, comments, threads, checks, commits and file patches (author: login, else git name, else null)", async () => {
   const calls: string[] = [];
 
   const runner: GhRunner = async (args) => {
@@ -55,6 +56,40 @@ test("a PR page carries the full body, comments, threads, checks and file patche
                           line: 12,
                         },
                       ],
+                    },
+                  },
+                ],
+              },
+              commits: {
+                nodes: [
+                  {
+                    commit: {
+                      oid: "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678",
+                      abbreviatedOid: "a1b2c3d",
+                      messageHeadline: "add gizmo",
+                      committedDate: at,
+                      url: "https://github.com/acme/widgets/commit/a1b2c3d4e5f60718293a4b5c6d7e8f9012345678",
+                      author: { name: "Vieites", user: { login: "vieitesss" } },
+                    },
+                  },
+                  {
+                    commit: {
+                      oid: "b2c3d4e5f60718293a4b5c6d7e8f901234567890",
+                      abbreviatedOid: "b2c3d4e",
+                      messageHeadline: "wire gizmo",
+                      committedDate: "2026-11-20T11:00:00Z",
+                      url: "https://github.com/acme/widgets/commit/b2c3d4e5f60718293a4b5c6d7e8f901234567890",
+                      author: { name: "Git Only", user: null },
+                    },
+                  },
+                  {
+                    commit: {
+                      oid: "c3d4e5f60718293a4b5c6d7e8f90123456789012",
+                      abbreviatedOid: "c3d4e5f",
+                      messageHeadline: "orphan",
+                      committedDate: "2026-11-20T12:00:00Z",
+                      url: "https://github.com/acme/widgets/commit/c3d4e5f60718293a4b5c6d7e8f90123456789012",
+                      author: null,
                     },
                   },
                 ],
@@ -108,7 +143,38 @@ test("a PR page carries the full body, comments, threads, checks and file patche
     { name: "ci/legacy", status: "SUCCESS", conclusion: null, url: null },
   ]);
   expect(detail.files).toEqual([{ path: "src/a.ts", additions: 2, deletions: 1, patch: "@@ -1 +1 @@" }]);
+  expect(detail.commits).toEqual([
+    {
+      oid: "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678",
+      abbreviatedOid: "a1b2c3d",
+      headline: "add gizmo",
+      author: "vieitesss",
+      committedDate: at,
+      url: "https://github.com/acme/widgets/commit/a1b2c3d4e5f60718293a4b5c6d7e8f9012345678",
+    },
+    {
+      oid: "b2c3d4e5f60718293a4b5c6d7e8f901234567890",
+      abbreviatedOid: "b2c3d4e",
+      headline: "wire gizmo",
+      author: "Git Only",
+      committedDate: "2026-11-20T11:00:00Z",
+      url: "https://github.com/acme/widgets/commit/b2c3d4e5f60718293a4b5c6d7e8f901234567890",
+    },
+    {
+      oid: "c3d4e5f60718293a4b5c6d7e8f90123456789012",
+      abbreviatedOid: "c3d4e5f",
+      headline: "orphan",
+      author: null,
+      committedDate: "2026-11-20T12:00:00Z",
+      url: "https://github.com/acme/widgets/commit/c3d4e5f60718293a4b5c6d7e8f90123456789012",
+    },
+  ]);
   expect(calls.at(-1)).toContain("repos/acme/widgets/pulls/7/files?per_page=100&page=1");
+});
+
+test("the PR query asks for the last 100 commits next to the one-commit checks rollup, under different aliases", () => {
+  expect(PR_QUERY).toContain("commits(last: 100)");
+  expect(PR_QUERY).toContain("lastCommit: commits(last: 1)");
 });
 
 test("an issue page carries comments and nothing a PR alone has", async () => {
@@ -147,6 +213,7 @@ test("an issue page carries comments and nothing a PR alone has", async () => {
   expect(detail.reviewThreads).toEqual([]);
   expect(detail.checks).toEqual([]);
   expect(detail.files).toEqual([]);
+  expect(detail.commits).toEqual([]);
 });
 
 test("the body is the raw markdown, so a markdown link is a Link too", async () => {
@@ -169,6 +236,7 @@ test("the body is the raw markdown, so a markdown link is a Link too", async () 
               comments: { pageInfo: { hasNextPage: false, endCursor: null }, nodes: [] },
               reviewThreads: { pageInfo: { hasNextPage: false, endCursor: null }, nodes: [] },
               statusCheckRollup: null,
+              commits: { nodes: [] },
             },
           },
         },
