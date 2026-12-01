@@ -22,7 +22,7 @@ bun prototype/m1/server.ts                   # http://127.0.0.1:4747
 | URL | Screen |
 | --- | --- |
 | `/` | Home: your In-flight PRs, one section per Tracked Repository, each PR one line (#number + title). A repository appears only when it has at least one In-flight PR |
-| `/repo/firestartr-pro/firestartr` | Repo page: open PRs, open issues, merged/closed in the last 30 days |
+| `/repo/firestartr-pro/firestartr` | Repo page: Pull requests and Issues tabs (state, #n, title, author, updated; Score placeholder on issues) |
 | `/repo/prefapp/daggerverse` | Same, another repository (more open Items) |
 | `/item/firestartr-pro/firestartr/314` | Item page for a PR: Markdown body, Links, comments, review threads, CI checks, changed files with a stacked or split diff, one-hop graph |
 | `/item/firestartr-pro/firestartr/111` | Item page for an Issue: Markdown body, Links, comments, one-hop graph |

@@ -9,6 +9,3 @@ export const TRACKED_REPOS = [
   "prefapp/skills",
   "prefapp/action-docs-publisher",
 ] as const;
-
-/** GitHub "merged/closed in the last 30 days" window on the repo page. */
-export const RECENT_DAYS = 30;

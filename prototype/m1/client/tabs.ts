@@ -1,7 +1,8 @@
 // Item page tabs. The active tab is the URL hash, mirrored on <html data-tab> so CSS shows
 // the right pane from the first paint, while sections are still streaming in.
 
-const TABS = ["overview", "history", "diff"];
+/** The tabs the page has: Item pages have Overview/History/Diff, Repo pages Pull requests/Issues. */
+const hasTab = (name: string | undefined): boolean => Boolean(document.querySelector(`.tab[data-tab="${name}"]`));
 
 function setTab(tab: string): void {
   const root = document.documentElement;
@@ -14,17 +15,21 @@ function setTab(tab: string): void {
 /** The hashed tab; an unknown hash (a Markdown anchor, say) keeps the current tab. */
 function showHashed(): void {
   const name = location.hash.slice(1);
-  if (TABS.includes(name)) setTab(name);
+  if (hasTab(name)) setTab(name);
 }
 
 /** Once the page knows which tabs exist (an issue has no Diff), fall back if the shown one is gone. */
 export function showTab(): void {
-  const tab = document.documentElement.dataset["tab"];
-  if (!document.querySelector(`.tab[data-tab="${tab}"]`)) setTab("overview");
+  if (!hasTab(document.documentElement.dataset["tab"])) setFirstTab();
+}
+
+function setFirstTab(): void {
+  const first = document.querySelector<HTMLElement>(".tab")?.dataset["tab"];
+  if (first) setTab(first);
 }
 
 export function installTabs(): void {
-  document.documentElement.dataset["tab"] = "overview";
+  setFirstTab();
   showHashed();
   window.addEventListener("hashchange", () => {
     showHashed();

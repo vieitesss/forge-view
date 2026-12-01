@@ -4,7 +4,6 @@
 // on-demand read: comments, review threads, checks and the diff are only fetched when an
 // Item page is opened.
 
-import { RECENT_DAYS } from "./config.ts";
 import { itemId, parseLinks, type ChangedFile, type ItemRef, type ItemState, type Link } from "./domain.ts";
 import { cached, graphql, rest, viewerLogin } from "./gh.ts";
 
@@ -25,10 +24,10 @@ query Snapshot($owner: String!, $name: String!, $q: String!) {
       nodes { ${REF_FIELDS} }
     }
     merged: pullRequests(states: MERGED, first: 50, orderBy: { field: UPDATED_AT, direction: DESC }) {
-      nodes { ${REF_FIELDS} mergedAt }
+      nodes { ${REF_FIELDS} }
     }
     closed: issues(states: CLOSED, first: 50, orderBy: { field: UPDATED_AT, direction: DESC }) {
-      nodes { ${REF_FIELDS} closedAt }
+      nodes { ${REF_FIELDS} }
     }
   }
   search(query: $q, type: ISSUE, first: 30) {
@@ -301,7 +300,7 @@ function linksOf(item: ItemRef, body: string, closingRefs: ItemRef[], known: Map
   return [...links.values()];
 }
 
-/** One Tracked Repository: open Issues, In-flight PRs with Links, and the last 30 days. */
+/** One Tracked Repository: open Issues and In-flight PRs with Links. */
 export async function repoSnapshot(repo: string): Promise<import("./domain.ts").RepoSnapshot> {
   const started = performance.now();
   const login = await viewerLogin();
@@ -314,8 +313,8 @@ export async function repoSnapshot(repo: string): Promise<import("./domain.ts").
           url: string;
           openIssues: { nodes: RawRef[] };
           openPRs: { nodes: RawRef[] };
-          merged: { nodes: Array<RawRef & { mergedAt: string | null }> };
-          closed: { nodes: Array<RawRef & { closedAt: string | null }> };
+          merged: { nodes: RawRef[] };
+          closed: { nodes: RawRef[] };
         } | null;
         search: { nodes: Array<RawPR | null> };
       }>(SNAPSHOT_QUERY, {
@@ -332,12 +331,11 @@ export async function repoSnapshot(repo: string): Promise<import("./domain.ts").
     const openPRs = repository.openPRs.nodes.map((raw) => toRef(raw, repo));
     const known = new Map<string, ItemRef>(openIssues.map((ref) => [ref.id, ref]));
     for (const ref of openPRs) known.set(ref.id, ref);
-    const mergedRefs = repository.merged.nodes.map((raw) => ({ ...toRef(raw, repo), at: raw.mergedAt }));
-    const closedRefs = repository.closed.nodes.map((raw) => ({ ...toRef(raw, repo), at: raw.closedAt }));
-    for (const ref of [...mergedRefs, ...closedRefs]) known.set(ref.id, ref);
-
-    const cutoff = Date.now() - RECENT_DAYS * 86_400_000;
-    const recent = (at: string | null | undefined) => Boolean(at) && Date.parse(at as string) >= cutoff;
+    // Recently merged and closed Items are not shown, but they resolve Link targets without a request.
+    for (const raw of [...repository.merged.nodes, ...repository.closed.nodes]) {
+      const ref = toRef(raw, repo);
+      known.set(ref.id, ref);
+    }
 
     const prs = data.search.nodes.filter((node): node is RawPR => Boolean(node));
     const inFlight = prs.map((pr) => {
@@ -363,8 +361,6 @@ export async function repoSnapshot(repo: string): Promise<import("./domain.ts").
       })),
       openIssues,
       openPRs,
-      recentlyMerged: mergedRefs.filter((ref) => recent(ref.at)).map(({ at: _at, ...ref }) => ref),
-      recentlyClosed: closedRefs.filter((ref) => recent(ref.at)).map(({ at: _at, ...ref }) => ref),
       ms: Math.round(performance.now() - started),
     };
   } catch (error) {
@@ -374,8 +370,6 @@ export async function repoSnapshot(repo: string): Promise<import("./domain.ts").
       inFlight: [],
       openPRs: [],
       openIssues: [],
-      recentlyMerged: [],
-      recentlyClosed: [],
       ms: Math.round(performance.now() - started),
       error: error instanceof Error ? error.message : String(error),
     };

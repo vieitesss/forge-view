@@ -3,8 +3,8 @@
 
 import type { Check, Comment, Commit, ItemCore } from "./data.ts";
 import { buildGraph, FOCUS_COLOR, STATE_COLOR, type ChangedFile, type GraphData, type ItemRef, type RepoSnapshot } from "./domain.ts";
-import { esc, itemLink, repoLink, stateBadge, userLink } from "./html.ts";
-import { RECENT_DAYS } from "./config.ts";
+import { esc, itemHref, repoLink, stateBadge, userLink } from "./html.ts";
+import { ISSUE_ICON, PR_ICON } from "./icons.ts";
 import { markdownHtml } from "./markdown.ts";
 
 const skeleton = (rows: number, tall = false): string =>
@@ -236,39 +236,49 @@ export function itemGraph(core: ItemCore): GraphData {
 
 /* ---------- Repo page ---------- */
 
+/** The repo name is the page title; the tabs are the two lists, their counts filled in as the snapshot arrives. */
 export function repoContent(repo: string): string {
   return `<div id="repo-page">
-  <h1>${esc(repo)}</h1>
-  <div class="row muted" id="s-meta">${skeleton(1)}</div>
-  <div id="page-errors"></div>
-  <div class="columns">
-    ${panel("open-prs", "Open PRs", skeleton(5))}
-    ${panel("open-issues", "Open issues", skeleton(5))}
-    ${panel("merged", `Merged in the last ${RECENT_DAYS} days`, skeleton(4))}
-    ${panel("closed", `Closed in the last ${RECENT_DAYS} days`, skeleton(4))}
+  <div class="item-sticky">
+    <h1>${esc(repo)}</h1>
+    <nav class="tabs" aria-label="Repository views">
+      <a class="tab" data-tab="prs" href="#prs">Pull requests <span id="s-count-prs"></span></a>
+      <a class="tab" data-tab="issues" href="#issues">Issues <span id="s-count-issues"></span></a>
+    </nav>
   </div>
+  <div id="page-errors"></div>
+  <div class="tab-pane" data-pane="prs"><div id="s-open-prs">${skeleton(5)}</div></div>
+  <div class="tab-pane" data-pane="issues"><div id="s-open-issues">${skeleton(5)}</div></div>
 </div>`;
 }
 
-function itemRows(refs: ItemRef[]): string {
+/**
+ * One row per Item: state icon, #n (once), title, author, updated date. Issue rows also carry
+ * a Score cell: the worth-implementing score comes from Triage (M4), so it is a placeholder.
+ */
+function itemRows(refs: ItemRef[], kind: ItemRef["kind"]): string {
   if (!refs.length) return '<p class="muted">nothing here</p>';
-  return `<table class="list">${refs
+  const score = kind === "issue";
+  const rows = refs
     .map(
       (ref) =>
-        `<tr><td class="num">#${ref.number}</td><td>${itemLink(ref)}</td><td class="num muted">${esc((ref.updatedAt ?? "").slice(0, 10))}</td></tr>`,
+        `<tr><td class="icon"><span class="pr-icon state-${esc(ref.state.toLowerCase())}">${kind === "issue" ? ISSUE_ICON : PR_ICON}</span></td>` +
+        `<td class="num">#${ref.number}</td>` +
+        `<td><a class="item-ref" href="${esc(itemHref(ref.repo, ref.number))}" data-gh-item="${esc(ref.id)}">${esc(ref.title)}</a>` +
+        ` <a class="gh" href="${esc(ref.url)}" target="_blank" rel="noreferrer" title="Open on GitHub">↗</a></td>` +
+        `<td class="muted">${userLink(ref.author, ref.authorUrl)}</td>` +
+        (score ? '<td class="num" title="Worth-implementing score: comes from Triage (M4)">—</td>' : "") +
+        `<td class="num">${esc((ref.updatedAt ?? "").slice(0, 10))}</td></tr>`,
     )
-    .join("")}</table>`;
+    .join("");
+  return `<table class="list"><thead><tr><th></th><th>#</th><th>Title</th><th>Author</th>${score ? "<th>Score</th>" : ""}<th>Updated</th></tr></thead><tbody>${rows}</tbody></table>`;
 }
 
-export function repoMeta(snapshot: RepoSnapshot): { html: string } {
-  return { html: `${repoLink(snapshot.repo)} · ${snapshot.ms} ms · fetched just now` };
-}
-
-export function repoLists(snapshot: RepoSnapshot): Record<string, { heading: string; html: string }> {
+export function repoLists(snapshot: RepoSnapshot): Record<string, { html: string }> {
   return {
-    "open-prs": { heading: `Open PRs (${snapshot.openPRs.length})`, html: itemRows(snapshot.openPRs) },
-    "open-issues": { heading: `Open issues (${snapshot.openIssues.length})`, html: itemRows(snapshot.openIssues) },
-    merged: { heading: `Merged in the last ${RECENT_DAYS} days (${snapshot.recentlyMerged.length})`, html: itemRows(snapshot.recentlyMerged) },
-    closed: { heading: `Closed in the last ${RECENT_DAYS} days (${snapshot.recentlyClosed.length})`, html: itemRows(snapshot.recentlyClosed) },
+    "count-prs": { html: `(${snapshot.openPRs.length})` },
+    "count-issues": { html: `(${snapshot.openIssues.length})` },
+    "open-prs": { html: itemRows(snapshot.openPRs, "pr") },
+    "open-issues": { html: itemRows(snapshot.openIssues, "issue") },
   };
 }

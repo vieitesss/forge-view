@@ -22,7 +22,6 @@ import {
   itemHead,
   repoContent,
   repoLists,
-  repoMeta,
 } from "./src/pages.ts";
 
 const HTML = { "content-type": "text/html; charset=utf-8" };
@@ -147,7 +146,6 @@ function repoResponse(owner: string, repo: string): Response {
   const shell = page({ title: repoShort(full), owner, active: full, content: repoContent(full) });
   return streamedPage(shell, async (send) => {
     const snapshot = await repoSnapshot(full);
-    send("meta", repoMeta(snapshot));
     for (const [section, part] of Object.entries(repoLists(snapshot))) send(section, part);
     if (snapshot.error) send("error", { message: snapshot.error });
   });

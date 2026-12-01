@@ -1,7 +1,6 @@
 // Server-side HTML for the prototype. Plain template strings, no framework.
 
 import { TRACKED_REPOS } from "./config.ts";
-import type { ItemRef } from "./domain.ts";
 
 export function esc(value: string): string {
   return value.replace(/[&<>"']/g, (char) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[char] as string);
@@ -13,16 +12,6 @@ export const repoShort = (repo: string): string => repo.split("/")[1] ?? repo;
 
 export function stateBadge(state: string): string {
   return `<span class="badge state-${esc(state.toLowerCase())}">${esc(state.toLowerCase())}</span>`;
-}
-
-/** An Item reference: navigates to the Item page and shows the hover card. */
-export function itemLink(ref: ItemRef, options: { closing?: boolean; showRepo?: boolean } = {}): string {
-  const label = `${options.showRepo ? `${repoShort(ref.repo)}#` : "#"}${ref.number}`;
-  return (
-    `<a class="item-ref${options.closing ? " closing-link" : ""}" href="${esc(itemHref(ref.repo, ref.number))}" data-gh-item="${esc(ref.id)}">` +
-    `${esc(label)} ${esc(ref.title)}${options.closing ? ' <span class="badge closing">closes</span>' : ""}</a>` +
-    ` <a class="gh" href="${esc(ref.url)}" target="_blank" rel="noreferrer" title="Open on GitHub">↗</a>`
-  );
 }
 
 export function repoLink(repo: string): string {
@@ -268,10 +257,12 @@ h2 { font-size: 15px; }
 .tabs { display: flex; gap: 20px; margin-top: 8px; }
 .tab { padding: 6px 0 7px; margin-bottom: -1px; font-size: 14px; color: var(--muted); text-decoration: none; border-bottom: 2px solid transparent; }
 .tab:hover { color: var(--text); }
-html[data-tab="overview"] .tab[data-tab="overview"], html[data-tab="history"] .tab[data-tab="history"], html[data-tab="diff"] .tab[data-tab="diff"] {
+html[data-tab="overview"] .tab[data-tab="overview"], html[data-tab="history"] .tab[data-tab="history"], html[data-tab="diff"] .tab[data-tab="diff"],
+html[data-tab="prs"] .tab[data-tab="prs"], html[data-tab="issues"] .tab[data-tab="issues"] {
   color: var(--text); border-bottom-color: var(--accent); }
 .tab-pane { display: none; }
-html[data-tab="overview"] .tab-pane[data-pane="overview"], html[data-tab="history"] .tab-pane[data-pane="history"], html[data-tab="diff"] .tab-pane[data-pane="diff"] { display: block; }
+html[data-tab="overview"] .tab-pane[data-pane="overview"], html[data-tab="history"] .tab-pane[data-pane="history"], html[data-tab="diff"] .tab-pane[data-pane="diff"],
+html[data-tab="prs"] .tab-pane[data-pane="prs"], html[data-tab="issues"] .tab-pane[data-pane="issues"] { display: block; }
 /* A section is a heading and its content: whitespace separates sections, no panel around them. */
 .panel { margin-bottom: 30px; }
 .panel-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; margin-bottom: 8px; }
@@ -350,9 +341,10 @@ pre.body { white-space: pre-wrap; font: 13.5px/1.6 var(--mono); margin: 0; }
 .diff-split td.gap { background: var(--gap-bg); }
 /* Fenced diff blocks: each coloured line spans the whole block width. */
 .md .highlight-source-diff pre > span { display: inline-block; min-width: calc(100% + 24px); margin: 0 -12px; padding: 0 12px; }
-.columns { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
 table.list { width: 100%; border-collapse: collapse; font-size: 14px; }
-table.list td { padding: 3px 6px; border-top: 1px solid var(--line); }
+table.list th { padding: 3px 6px; text-align: left; font-size: 12px; font-weight: 500; color: var(--muted); }
+table.list td { padding: 5px 6px; border-top: 1px solid var(--line); }
+table.list td.icon { width: 1%; line-height: 0; }
 table.list td.num { color: var(--muted); width: 1%; white-space: nowrap; }
 .skel { border-radius: 4px; background: var(--skel); height: 12px; margin: 8px 0; animation: skel 1.1s ease-in-out infinite; }
 .skel.tall { height: 74px; }

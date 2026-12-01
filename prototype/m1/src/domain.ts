@@ -39,10 +39,6 @@ export interface RepoSnapshot {
   /** Every open PR in the repository, whatever its author. */
   openPRs: ItemRef[];
   openIssues: ItemRef[];
-  /** PRs merged in the last 30 days. */
-  recentlyMerged: ItemRef[];
-  /** Issues closed in the last 30 days. */
-  recentlyClosed: ItemRef[];
   /** Milliseconds spent fetching this repository. */
   ms: number;
   error?: string;
