@@ -152,6 +152,24 @@ test("a schema version bump keeps the Allowlist and drops the cache", () => {
   second.close();
 });
 
+test("a row cached under version 1, before PR checks, review decision and commits, is a miss", () => {
+  const path = storePath();
+  const first = openStore(path);
+  first.track("prefapp/claims");
+  first.putRepo("prefapp/claims", repoItems("prefapp/claims"));
+  first.putItem("prefapp/claims", "pr", 1, itemDetail("prefapp/claims", 1));
+  first.close();
+
+  const raw = new Database(path);
+  raw.exec("PRAGMA user_version = 1");
+  raw.close();
+
+  const second = openStore(path);
+  expect(second.getRepo("prefapp/claims")).toBeNull();
+  expect(second.getItem("prefapp/claims", "pr", 1)).toBeNull();
+  second.close();
+});
+
 test("only GitHub owner/name pairs are tracked", () => {
   const store = openStore(":memory:");
   const longOwner = `${"a".repeat(39)}-${"b"}`;

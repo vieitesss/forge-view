@@ -14,7 +14,7 @@ import type { ItemDetail, ItemKind, RepoItems } from "../github/types.ts";
  * Bumped whenever the cached shape changes. On a mismatch the cache table is dropped and
  * recreated; the Allowlist survives, because the owner's list is not cache.
  */
-const SCHEMA_VERSION = 1;
+const SCHEMA_VERSION = 2;
 
 /** GitHub owners: alphanumeric words joined by single hyphens, no leading/trailing one. */
 const OWNER_SHAPE = /^[A-Za-z0-9]+(?:-[A-Za-z0-9]+)*$/;
