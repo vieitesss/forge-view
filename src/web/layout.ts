@@ -1,0 +1,107 @@
+// Server-side HTML shared by every page. Plain template strings, no framework.
+
+import { STYLES } from "./styles.ts";
+
+export function esc(value: string): string {
+  return value.replace(/[&<>"']/g, (char) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[char] as string);
+}
+
+export const itemHref = (repo: string, number: number): string => `/item/${repo}/${number}`;
+export const repoHref = (repo: string): string => `/repo/${repo}`;
+export const repoShort = (repo: string): string => repo.split("/")[1] ?? repo;
+
+/** Tracked Repositories in the order the sidebar shows them: grouped by owner, first added first. */
+function byOwner(repos: string[]): Map<string, string[]> {
+  const groups = new Map<string, string[]>();
+  for (const repo of repos) {
+    const owner = repo.split("/")[0] ?? repo;
+    groups.set(owner, [...(groups.get(owner) ?? []), repo]);
+  }
+  return groups;
+}
+
+/**
+ * The left navigation every screen shares: Home, then the Tracked Repositories under their
+ * owner. The collapse button leaves a narrow rail; the state lives in `localStorage` and is
+ * applied by the inline script in <head>, so a collapsed page never flashes open.
+ */
+function sidebar(repos: string[], login: string | null, active: string): string {
+  const groups = [...byOwner(repos)]
+    .map(
+      ([org, group]) => `<div class="nav-owner"><h2>${esc(org)}</h2><ul class="repos">${group
+        .map(
+          (repo) =>
+            `<li><a href="${esc(repoHref(repo))}"${active === repo ? ' class="active"' : ""} title="${esc(repo)}">` +
+            `<span class="initial">${esc(repoShort(repo).slice(0, 1).toUpperCase())}</span>` +
+            `<span class="label">${esc(repoShort(repo))}</span></a></li>`,
+        )
+        .join("")}</ul></div>`,
+    )
+    .join("");
+  const who = login
+    ? `<span class="who"><a href="https://github.com/${esc(login)}" target="_blank" rel="noreferrer">${esc(login)}</a></span>`
+    : "";
+  return `<aside class="sidebar" id="sidebar">
+  <div class="sidebar-top">
+    <a class="brand" href="/" title="Forge View">
+      <span class="brand-mark">FV</span>
+      <span class="brand-name">Forge View</span>
+    </a>
+    <button id="sidebar-toggle" type="button" aria-controls="sidebar-nav" aria-label="Collapse sidebar"></button>
+  </div>
+  <nav class="sidebar-nav" id="sidebar-nav">
+    <a class="home-link${active === "home" ? " active" : ""}" href="/" title="Home">
+      <span class="initial">⌂</span><span class="label">Home</span>
+    </a>
+    <p class="nav-label">Tracked Repositories</p>
+    ${groups}
+  </nav>
+  <div class="sidebar-foot">${who}</div>
+</aside>`;
+}
+
+export interface PageOptions {
+  title: string;
+  /** The Tracked Repositories in Allowlist order, for the sidebar. */
+  repos: string[];
+  /** The owner's GitHub login, shown at the foot of the sidebar when known. */
+  login: string | null;
+  /** `"home"` or the repository the page is about; highlights its sidebar entry. */
+  active: string;
+  content: string;
+}
+
+/**
+ * The page shell: document head, sidebar, and the content column. A streamed page appends
+ * its sections after this and closes with `pageEnd`; a one-shot page concatenates both.
+ */
+export function page({ title, repos, login, active, content }: PageOptions): string {
+  return `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>${esc(title)} · Forge View</title>
+<script>try{var s=localStorage.getItem("forge-sidebar");if(s==="collapsed")document.documentElement.dataset.sidebar=s}catch(e){}
+window.__pending=[];window.__section=function(n,p){window.__pending.push([n,p])};</script>
+<style>${STYLES}</style>
+</head>
+<body>
+<div class="layout">
+${sidebar(repos, login, active)}
+<script src="/assets/app.js"></script>
+<main class="shell">${content}`;
+}
+
+/** The end of every page. Review mode adds the feedback overlay; without it no overlay script ships. */
+export const pageEnd = (review: boolean): string => `</main>
+</div>
+${review ? '<script type="module" src="/assets/feedback.js"></script>\n' : ""}</body>
+</html>`;
+
+/** One section, sent while the page streams: the client puts it on screen as it arrives. */
+export function sectionChunk(section: string, payload: unknown): string {
+  // `<\/` cannot close the script element, and inside a JSON string it still means `/`.
+  const json = JSON.stringify(payload).replace(/<\//g, "<\\/");
+  return `<script>__section(${JSON.stringify(section)},${json})</script>`;
+}

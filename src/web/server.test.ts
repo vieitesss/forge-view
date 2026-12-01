@@ -1,0 +1,169 @@
+import { afterEach, expect, test } from "bun:test";
+
+import type { ListedPR, RepoItems } from "../github/index.ts";
+import type { Poller, PollerStatus } from "../poller/index.ts";
+import { openStore, type Store } from "../store/index.ts";
+import { createHandler } from "./server.ts";
+
+let store: Store | undefined;
+afterEach(() => {
+  store?.close();
+  store = undefined;
+});
+
+const pr = (repo: string, number: number, extra: Partial<ListedPR> = {}): ListedPR => ({
+  repo,
+  number,
+  kind: "pr",
+  title: `PR ${number}`,
+  state: "OPEN",
+  author: "owner",
+  url: `https://github.com/${repo}/pull/${number}`,
+  updatedAt: "2026-05-01T09:00:00Z",
+  body: `Body of ${number}`,
+  isDraft: false,
+  mergedAt: null,
+  closedAt: null,
+  links: [],
+  checks: null,
+  reviewDecision: null,
+  inFlight: true,
+  ...extra,
+});
+
+const listing = (repo: string, openPRs: ListedPR[]): RepoItems => ({
+  repo,
+  url: `https://github.com/${repo}`,
+  openPRs,
+  openIssues: [],
+  mergedLast30Days: [],
+  closedLast30Days: [],
+});
+
+interface FakePoller extends Poller {
+  refreshed: string[];
+}
+
+/** A poller that never reaches GitHub; `errors` is what `status()` reports per repository. */
+const fakePoller = (
+  repos: string[],
+  options: { errors?: Record<string, string>; onRefresh?: (repo: string) => void } = {},
+): FakePoller => {
+  const refreshed: string[] = [];
+  const status = (): PollerStatus => ({
+    repos: repos.map((repo) => ({ repo, lastSuccessAt: null, lastError: options.errors?.[repo] ?? null })),
+    backedOffUntil: null,
+  });
+  return {
+    refreshed,
+    start: () => {},
+    stop: () => {},
+    refreshRepo: async (repo) => {
+      refreshed.push(repo);
+      options.onRefresh?.(repo);
+    },
+    refreshItem: async () => {},
+    status,
+  };
+};
+
+const app = (options: { review?: boolean; poller?: FakePoller; assets?: Map<string, string> } = {}) => {
+  store = openStore(":memory:");
+  const handler = createHandler({
+    store,
+    poller: options.poller ?? fakePoller([]),
+    assets: options.assets ?? new Map([["app.js", "// app"]]),
+    review: options.review ?? false,
+    login: "owner",
+  });
+  return { store, handler };
+};
+
+const get = (handler: ReturnType<typeof app>["handler"], path: string) => handler(new Request(`http://local${path}`));
+
+test("Home lists cached In-flight PRs under their repository and hides repositories with none", async () => {
+  const { store, handler } = app();
+  store.track("acme/busy");
+  store.track("acme/quiet");
+  store.putRepo("acme/busy", listing("acme/busy", [pr("acme/busy", 7, { title: "Fix the thing" }), pr("acme/busy", 8, { inFlight: false, title: "Someone else's" })]));
+  store.putRepo("acme/quiet", listing("acme/quiet", [pr("acme/quiet", 1, { inFlight: false })]));
+
+  const html = await (await get(handler, "/")).text();
+
+  expect(html).toContain("Fix the thing");
+  expect(html).not.toContain("Someone else&#39;s");
+  expect(html).toContain(`<h2><a href="/repo/acme/busy">`);
+  expect(html).not.toContain(`<h2><a href="/repo/acme/quiet">`);
+});
+
+test("review routes 404 without review mode", async () => {
+  const { handler } = app();
+
+  const home = await (await get(handler, "/")).text();
+  const send = await handler(new Request("http://local/api/feedback/send", { method: "POST", body: "{}" }));
+  const overlay = await get(handler, "/assets/feedback.js");
+
+  expect(home).not.toContain("feedback.js");
+  expect(send.status).toBe(404);
+  expect(overlay.status).toBe(404);
+});
+
+test("review mode mounts the overlay script and the send route", async () => {
+  const { handler } = app({ review: true, assets: new Map([["app.js", "// app"], ["feedback.js", "// overlay"]]) });
+
+  const home = await (await get(handler, "/")).text();
+  const send = await handler(new Request("http://local/api/feedback/send", { method: "POST", body: "{}" }));
+  const overlay = await get(handler, "/assets/feedback.js");
+
+  expect(home).toContain(`<script type="module" src="/assets/feedback.js"></script>`);
+  expect(send.status).not.toBe(404);
+  expect(overlay.status).toBe(200);
+});
+
+test("a repository with no cached listing shows a skeleton, then its section once the poller has fetched it", async () => {
+  const poller = fakePoller(["acme/fresh"], {
+    onRefresh: () => store?.putRepo("acme/fresh", listing("acme/fresh", [pr("acme/fresh", 3, { title: "Brand new" })])),
+  });
+  const { store: s, handler } = app({ poller });
+  s.track("acme/fresh");
+
+  const html = await (await get(handler, "/")).text();
+
+  expect(poller.refreshed).toEqual(["acme/fresh"]);
+  expect(html).toContain(`<section class="repo-group" data-repo="acme/fresh"><div class="skel head">`);
+  expect(html).toContain("__section(\"repo\"");
+  expect(html).toContain("Brand new");
+});
+
+test("a poller error for a repository shows inline under its section", async () => {
+  const { store: s, handler } = app({ poller: fakePoller(["acme/busy"], { errors: { "acme/busy": "HTTP 502" } }) });
+  s.track("acme/busy");
+  s.putRepo("acme/busy", listing("acme/busy", [pr("acme/busy", 7)]));
+
+  const html = await (await get(handler, "/")).text();
+
+  expect(html).toContain(`<p class="repo-error">could not refresh: HTTP 502</p>`);
+});
+
+test("the hover card's data comes from the cache, and an unknown Item is a 404", async () => {
+  const { store: s, handler } = app();
+  s.track("acme/busy");
+  s.putRepo("acme/busy", listing("acme/busy", [pr("acme/busy", 7, { title: "Fix the thing" })]));
+
+  const hit = await get(handler, "/api/item/acme/busy/7");
+  const miss = await get(handler, "/api/item/acme/busy/99");
+
+  expect(await hit.json()).toMatchObject({ repo: "acme/busy", number: 7, title: "Fix the thing", kind: "pr" });
+  expect(miss.status).toBe(404);
+});
+
+test("Repo and Item pages are not built yet but stay inside the layout", async () => {
+  const { handler } = app();
+
+  const repo = await (await get(handler, "/repo/acme/busy")).text();
+  const item = await (await get(handler, "/item/acme/busy/7")).text();
+
+  expect(repo).toContain("Not built yet");
+  expect(repo).toContain(`class="sidebar"`);
+  expect(item).toContain("Not built yet");
+});

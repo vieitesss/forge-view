@@ -1,0 +1,146 @@
+// The web server's request handler: routes, the streamed Home page, and the hover-card data.
+// It reads the store and asks the poller to refresh; it never calls GitHub itself. A plain
+// `(Request) => Response` so tests drive it without opening a port.
+
+import { sendFeedback } from "../review/server.ts";
+import type { Item } from "../github/index.ts";
+import type { Poller } from "../poller/index.ts";
+import { repoId, type Store } from "../store/index.ts";
+import { emptyMessage, homeContent, repoSection, skeletonSection } from "./home.ts";
+import { esc, page, pageEnd, repoShort, sectionChunk } from "./layout.ts";
+
+export interface AppDeps {
+  store: Store;
+  poller: Pick<Poller, "refreshRepo" | "status">;
+  /** Built client bundles by file name, served under `/assets/`. */
+  assets: Map<string, string>;
+  /** Review mode: the feedback overlay script and its send route exist only when true. */
+  review: boolean;
+  /** The owner's GitHub login, for the sidebar; null when it could not be read. */
+  login: string | null;
+}
+
+const HTML = { "content-type": "text/html; charset=utf-8" };
+const FONT_DIR = `${import.meta.dir}/fonts`;
+
+const html = (body: string, status = 200): Response => new Response(body, { status, headers: HTML });
+
+type SendSection = (name: string, payload: unknown) => void;
+
+/**
+ * A page that paints at once: the shell and its skeletons go out immediately, then each
+ * section as the poller's read finishes.
+ */
+function streamedPage(shell: string, end: string, run: (send: SendSection) => Promise<void>): Response {
+  const encoder = new TextEncoder();
+  const stream = new ReadableStream<Uint8Array>({
+    async start(controller) {
+      const send: SendSection = (name, payload) => controller.enqueue(encoder.encode(sectionChunk(name, payload)));
+      controller.enqueue(encoder.encode(shell));
+      try {
+        await run(send);
+      } catch (error) {
+        send("error", { message: error instanceof Error ? error.message : String(error) });
+      }
+      controller.enqueue(encoder.encode(end));
+      controller.close();
+    },
+  });
+  return new Response(stream, { headers: HTML });
+}
+
+export function createHandler(deps: AppDeps): (request: Request) => Promise<Response> {
+  const { store, poller, assets, review, login } = deps;
+
+  const shell = (title: string, active: string, content: string): string =>
+    page({ title, repos: store.trackedRepositories(), login, active, content });
+
+  const errorOf = (repo: string): string | null => poller.status().repos.find((status) => status.repo === repo)?.lastError ?? null;
+
+  /** Cache first: each repository renders from the store; the ones never fetched stream in. */
+  function home(): Response {
+    const tracked = store.trackedRepositories();
+    const now = Date.now();
+    const pending: string[] = [];
+    let visible = 0;
+    const sections = tracked.map((repo) => {
+      const cached = store.getRepo(repo);
+      if (!cached) {
+        pending.push(repo);
+        return skeletonSection(repo);
+      }
+      const section = repoSection(repo, cached, errorOf(repo), now);
+      if (section) visible++;
+      return section;
+    });
+    const empty = pending.length || visible ? "" : emptyMessage(tracked.length);
+    return streamedPage(shell("In-flight PRs", "home", homeContent(sections.join(""), empty)), pageEnd(review), async (send) => {
+      await Promise.all(
+        pending.map(async (repo) => {
+          await poller.refreshRepo(repo);
+          const section = repoSection(repo, store.getRepo(repo), errorOf(repo), Date.now());
+          if (section) visible++;
+          send("repo", { repo, html: section });
+        }),
+      );
+      if (pending.length && !visible) send("empty", { html: emptyMessage(tracked.length) });
+    });
+  }
+
+  /** Repo and Item pages are later Work Items; until then they say so inside the layout. */
+  function notBuilt(title: string, active: string): Response {
+    const content = `<h1>${esc(title)}</h1><p class="muted">Not built yet.</p>`;
+    return html(shell(title, active, content) + pageEnd(review));
+  }
+
+  /** The hover card's data, from the cached listing or the cached Item: never a GitHub call. */
+  function hoverItem(owner: string, name: string, rawNumber: string): Response {
+    const number = Number(rawNumber);
+    let repo: string;
+    try {
+      repo = repoId(`${owner}/${name}`);
+    } catch {
+      return new Response("not found", { status: 404 });
+    }
+    const listed = store.getRepo(repo)?.value;
+    const found: Item | undefined = listed
+      ? [...listed.openPRs, ...listed.openIssues, ...listed.mergedLast30Days, ...listed.closedLast30Days].find((item) => item.number === number)
+      : undefined;
+    const item = found ?? store.getItem(repo, "pr", number)?.value.item ?? store.getItem(repo, "issue", number)?.value.item;
+    if (!item) return new Response("not found", { status: 404 });
+    const { repo: itemRepo, number: itemNumber, kind, title, state, author, body } = item;
+    return Response.json({ repo: itemRepo, number: itemNumber, kind, title, state, author, body });
+  }
+
+  async function font(file: string): Promise<Response> {
+    if (!/^[A-Za-z0-9._-]+\.(woff2|txt)$/.test(file)) return new Response("no such font", { status: 404 });
+    const path = Bun.file(`${FONT_DIR}/${file}`);
+    if (!(await path.exists())) return new Response("no such font", { status: 404 });
+    const type = file.endsWith(".woff2") ? "font/woff2" : "text/plain; charset=utf-8";
+    return new Response(path, { headers: { "content-type": type, "cache-control": "public, max-age=86400" } });
+  }
+
+  return async (request) => {
+    const { pathname } = new URL(request.url);
+
+    try {
+      const parts = pathname.split("/").filter(Boolean).map(decodeURIComponent);
+      const [head, a, b, c] = parts;
+      if (pathname === "/") return home();
+      if (head === "repo" && a && b && parts.length === 3) return notBuilt(repoShort(`${a}/${b}`), `${a}/${b}`);
+      if (head === "item" && a && b && c && parts.length === 4) return notBuilt(`${repoShort(`${a}/${b}`)}#${c}`, `${a}/${b}`);
+      if (head === "api" && a === "item" && b && c && parts.length === 5 && parts[4]) return hoverItem(b, c, parts[4]);
+      if (review && pathname === "/api/feedback/send") return await sendFeedback(request);
+      if (head === "assets" && a && parts.length === 2) {
+        const code = assets.get(a);
+        return code ? new Response(code, { headers: { "content-type": "text/javascript; charset=utf-8" } }) : new Response("no such asset", { status: 404 });
+      }
+      if (head === "fonts" && a && parts.length === 2) return await font(a);
+      return new Response("not found", { status: 404 });
+    } catch (error) {
+      console.error(error);
+      const message = error instanceof Error ? error.message : String(error);
+      return html(shell("Error", "", `<h1>Forge View hit an error</h1><pre class="muted">${esc(message)}</pre><p><a href="/">back home</a></p>`) + pageEnd(review), 500);
+    }
+  };
+}
