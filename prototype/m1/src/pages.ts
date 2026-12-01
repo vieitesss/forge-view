@@ -32,10 +32,10 @@ function graphLegend(): string {
   </div>`;
 }
 
+/** The graph sits directly on the page: a heading, the canvas, and one muted legend row. */
 function graphPanel(title: string, height: number): string {
   return `<div class="panel" data-section="graph"><div class="panel-head"><h2>${esc(title)}</h2></div>
-  <div class="graph-panel"><div class="graph-head"><span class="legend" id="graph-foot">d3-force + SVG · waiting for data</span></div>
-  <div id="graph" style="height:${height}px"><div class="skel tall"></div></div>${graphLegend()}</div></div>`;
+  <div id="graph" style="height:${height}px"><div class="skel tall"></div></div>${graphLegend()}</div>`;
 }
 
 export function homeContent(): string {
@@ -51,30 +51,39 @@ export function homeContent(): string {
 
 export function itemContent(repo: string, number: number, known: ItemRef | null): string {
   return `<div id="item-page">
-  <div class="item-head">
+  <div class="item-sticky">
     <h1 id="item-title">${esc(known?.title ?? `${repo}#${number}`)}</h1>
     <div class="row" id="item-meta">${skeleton(1)}</div>
+    <nav class="tabs" aria-label="Item views">
+      <a class="tab" data-tab="overview" href="#overview">Overview</a>
+      <a class="tab" data-tab="history" href="#history">History</a>
+      <a class="tab" data-tab="diff" data-pr-only href="#diff">Diff</a>
+    </nav>
   </div>
   <div id="page-errors"></div>
-  ${graphPanel("Relation Graph · one hop", 340)}
-  ${panel("body", "Body", skeleton(4, true))}
-  ${panel("checks", "CI checks", skeleton(3), { prOnly: true })}
-  ${panel("threads", "Review threads", "", { hidden: true, prOnly: true })}
-  ${panel("comments", "Comments", skeleton(3))}
-  ${panel("diff", "Changed files", skeleton(4, true), {
-    prOnly: true,
-    head: `<div class="seg" id="diff-view-switch"><button data-view="stacked">Stacked</button><button data-view="split">Split</button></div>`,
-  })}
+  <div class="tab-pane" data-pane="overview">
+    ${graphPanel("Relation Graph · one hop", 340)}
+    ${panel("body", "Body", skeleton(4, true))}
+    ${panel("checks", "CI checks", skeleton(3), { prOnly: true })}
+  </div>
+  <div class="tab-pane" data-pane="history">
+    ${panel("history", "History", skeleton(4))}
+  </div>
+  <div class="tab-pane" data-pane="diff" data-pr-only>
+    ${panel("diff", "Changed files", skeleton(4, true), {
+      head: `<div class="seg" id="diff-view-switch"><button data-view="stacked">Stacked</button><button data-view="split">Split</button></div>`,
+    })}
+  </div>
 </div>`;
 }
 
-/** The title row, once the Item itself is known. */
+/** The metadata line of the sticky header, once the Item itself is known: badge at full size, the rest small. */
 export function itemHead(item: ItemRef): { html: string } {
   return {
-    html: `${stateBadge(item.state)}<span class="muted">${esc(item.repo)}#${item.number}</span>
+    html: `${stateBadge(item.state)}<span class="meta-small"><span class="muted">${esc(item.repo)}#${item.number}</span>
       ${repoLink(item.repo)}${userLink(item.author, item.authorUrl)}
       <span class="muted">updated ${esc((item.updatedAt ?? "").slice(0, 10))}</span>
-      <a class="gh" href="${esc(item.url)}" target="_blank" rel="noreferrer">open on GitHub ↗</a>`,
+      <a class="gh" href="${esc(item.url)}" target="_blank" rel="noreferrer">open on GitHub ↗</a></span>`,
   };
 }
 
@@ -96,21 +105,32 @@ function commentBlock(comment: Comment, repo: string): Promise<string> {
   return markdownBlock(comment.body, repo, 4000).then((body) => `<div class="comment">${who}${body}</div>`);
 }
 
-export async function commentsSection(core: ItemCore): Promise<{ heading: string; html: string }> {
-  const rendered = await Promise.all(core.comments.map((comment) => commentBlock(comment, core.item.repo)));
-  return { heading: `Comments (${core.commentCount})`, html: rendered.join("") || '<p class="muted">no comments</p>' };
+/** A review thread is one summary line; resolved ones start collapsed, open ones start open. */
+async function threadBlock(thread: ItemCore["reviewThreads"][number], repo: string): Promise<string> {
+  const first = thread.comments[0];
+  const where = first?.path ? `${first.path}${first.line ? `:${first.line}` : ""}` : "review thread";
+  const count = `${thread.comments.length} comment${thread.comments.length === 1 ? "" : "s"}`;
+  const state = `${thread.resolved ? "resolved" : "open"}${thread.outdated ? " · outdated" : ""}`;
+  const comments = await Promise.all(thread.comments.map((comment) => commentBlock(comment, repo)));
+  return `<details class="thread${thread.resolved ? " resolved" : ""}"${thread.resolved ? "" : " open"}><summary><span class="path">${esc(where)}</span>
+    <span class="muted">${esc(first?.author ?? "ghost")} · ${count} · ${state}</span></summary>${comments.join("")}</details>`;
 }
 
-export async function threadsSection(core: ItemCore): Promise<{ heading: string; html: string }> {
-  const rendered = await Promise.all(
-    core.reviewThreads.map(async (thread) => {
-      const comments = await Promise.all(thread.comments.map((comment) => commentBlock(comment, core.item.repo)));
-      return `<div class="thread${thread.resolved ? " resolved" : ""}"><div class="muted">${thread.resolved ? "resolved" : "open"}${
-        thread.outdated ? " · outdated" : ""
-      }</div>${comments.join("")}</div>`;
-    }),
-  );
-  return { heading: `Review threads (${core.reviewThreads.length})`, html: rendered.join("") };
+/**
+ * Everything people said on the Item, oldest first: conversation comments and review threads
+ * (a thread sits at its first comment). Commits are not fetched by the prototype.
+ */
+export async function historySection(core: ItemCore): Promise<{ heading: string; html: string }> {
+  const repo = core.item.repo;
+  const entries = [
+    ...core.comments.map((comment) => ({ at: comment.createdAt, html: commentBlock(comment, repo) })),
+    ...core.reviewThreads.map((thread) => ({ at: thread.comments[0]?.createdAt ?? "", html: threadBlock(thread, repo) })),
+  ].sort((a, b) => a.at.localeCompare(b.at));
+  const rendered = await Promise.all(entries.map((entry) => entry.html));
+  return {
+    heading: `History (${entries.length})`,
+    html: rendered.map((html) => `<div class="event">${html}</div>`).join("") || '<p class="muted">nothing yet</p>',
+  };
 }
 
 type CheckGroup = "failing" | "pending" | "success";
@@ -164,12 +184,27 @@ function jobHtml(job: Job): string {
     .join("")}</ul></details>`;
 }
 
-/** Checks grouped by job, failing jobs first; a name that appears once stays a plain row. */
+/**
+ * The whole checks section collapses behind one summary line (overall state and counts).
+ * It starts collapsed when everything passes, open when any check fails or is pending.
+ */
 export function checksSection(checks: { state: string; contexts: Check[] }): { heading: string; html: string } {
+  const counts = { failing: 0, pending: 0, success: 0 };
+  for (const check of checks.contexts) counts[checkGroup(check.state)]++;
+  const overall = checkGroup(checks.state.toLowerCase());
+  const parts = [
+    checks.state.toLowerCase(),
+    `${checks.contexts.length} check${checks.contexts.length === 1 ? "" : "s"}`,
+    ...(counts.failing ? [`${counts.failing} failing`] : []),
+    ...(counts.pending ? [`${counts.pending} pending`] : []),
+    ...(counts.success ? [`${counts.success} passing`] : []),
+  ];
+  const open = overall !== "success" || counts.failing + counts.pending > 0;
   const html = jobsOf(checks.contexts).map(jobHtml).join("");
   return {
-    heading: `CI checks · ${checks.state.toLowerCase()}`,
-    html: `<div class="checks">${html || '<span class="muted">no checks reported</span>'}</div>`,
+    heading: "CI checks",
+    html: `<details class="checks-all ${overall}"${open ? " open" : ""}><summary><span class="dot"></span>${esc(parts.join(" · "))}</summary>
+      <div class="checks">${html || '<span class="muted">no checks reported</span>'}</div></details>`,
   };
 }
 

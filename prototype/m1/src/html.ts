@@ -245,18 +245,13 @@ h2 { font-size: 15px; }
 [data-variant="c"] .pr-head span:nth-child(5) { text-align: right; }
 .closing-link { color: var(--closing); }
 .item-ref .closes { margin-left: 4px; }
-/* The graph is a canvas, so it keeps the one box on its page. */
-.graph-panel { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; }
-.graph-head { display: flex; gap: 10px; align-items: center; justify-content: space-between; padding: 6px 10px;
-  font-size: 12px; color: var(--muted); }
+/* The graph sits directly on the page: no box, just the canvas and one muted legend row. */
 #graph { height: min(74vh, 720px); }
 #graph svg { width: 100%; height: 100%; display: block; }
-.legend { display: flex; gap: 12px; flex-wrap: wrap; font-size: 12px; color: var(--muted); }
-.legend i { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 4px; }
-.graph-legend { display: flex; flex-wrap: wrap; gap: 6px 16px; align-items: center; padding: 6px 10px;
+.graph-legend { display: flex; flex-wrap: wrap; gap: 4px 14px; align-items: center; margin-top: 6px;
   font-size: 12px; color: var(--muted); }
-.graph-legend span { display: inline-flex; gap: 5px; align-items: center; }
-.graph-legend i { width: 10px; height: 10px; border-radius: 50%; display: inline-block; }
+.graph-legend span { display: inline-flex; gap: 4px; align-items: center; }
+.graph-legend i { width: 9px; height: 9px; border-radius: 50%; display: inline-block; }
 .graph-legend .edge { stroke-width: 2; } .graph-legend .edge.closing { stroke: var(--closing); } .graph-legend .edge.plain { stroke: var(--edge); stroke-dasharray: 4 3; }
 .graph-legend .arrow.closing { fill: var(--closing); } .graph-legend .arrow.plain { fill: var(--edge); }
 .hover-card { position: fixed; z-index: 50; max-width: 420px; background: var(--panel-2); border: 1px solid var(--line);
@@ -265,8 +260,18 @@ h2 { font-size: 15px; }
 .hover-card .head { display: flex; gap: 6px; align-items: baseline; font-weight: 600; }
 .hover-card .meta { color: var(--muted); font-size: 12px; margin: 2px 0 4px; }
 .hover-card pre { margin: 0; font: 12px/1.45 var(--mono); color: var(--text); white-space: pre-wrap; max-height: 12em; overflow: hidden; }
-.item-head { display: flex; flex-direction: column; gap: 6px; margin-bottom: 16px; }
-.item-head .row { display: flex; gap: 10px; align-items: baseline; flex-wrap: wrap; }
+/* The Item header stays on top while the page scrolls: title, state, small metadata, tabs. */
+.item-sticky { position: sticky; top: 0; z-index: 20; background: var(--bg); margin: -20px -20px 20px;
+  padding: 16px 20px 0; border-bottom: 1px solid var(--line); }
+.item-sticky .row { display: flex; gap: 10px; align-items: baseline; flex-wrap: wrap; }
+.meta-small { display: inline-flex; gap: 10px; align-items: baseline; flex-wrap: wrap; font-size: 12px; }
+.tabs { display: flex; gap: 20px; margin-top: 8px; }
+.tab { padding: 6px 0 7px; margin-bottom: -1px; font-size: 14px; color: var(--muted); text-decoration: none; border-bottom: 2px solid transparent; }
+.tab:hover { color: var(--text); }
+html[data-tab="overview"] .tab[data-tab="overview"], html[data-tab="history"] .tab[data-tab="history"], html[data-tab="diff"] .tab[data-tab="diff"] {
+  color: var(--text); border-bottom-color: var(--accent); }
+.tab-pane { display: none; }
+html[data-tab="overview"] .tab-pane[data-pane="overview"], html[data-tab="history"] .tab-pane[data-pane="history"], html[data-tab="diff"] .tab-pane[data-pane="diff"] { display: block; }
 /* A section is a heading and its content: whitespace separates sections, no panel around them. */
 .panel { margin-bottom: 30px; }
 .panel-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; margin-bottom: 8px; }
@@ -298,6 +303,15 @@ pre.body { white-space: pre-wrap; font: 13.5px/1.6 var(--mono); margin: 0; }
 .comment .who { font-size: 12px; color: var(--muted); margin-bottom: 6px; display: flex; gap: 8px; flex-wrap: wrap; }
 .thread { border-left: 2px solid var(--line); padding-left: 10px; margin: 8px 0; }
 .thread.resolved { border-color: var(--ok); }
+.thread > summary, .checks-all > summary { cursor: pointer; list-style: none; display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; font-size: 14px; }
+.thread > summary::-webkit-details-marker, .checks-all > summary::-webkit-details-marker { display: none; }
+.thread > summary::before, .checks-all > summary::before { content: "▸"; color: var(--muted); }
+.thread[open] > summary::before, .checks-all[open] > summary::before { content: "▾"; }
+.thread .path { font: 13px var(--mono); }
+.event { margin: 0 0 14px; }
+.checks-all > summary { margin-bottom: 8px; }
+.checks-all > summary .dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; flex: none; }
+.checks-all.failing > summary { color: var(--closing); } .checks-all.pending > summary { color: var(--warn); } .checks-all.success > summary { color: var(--ok); }
 .checks { display: flex; flex-direction: column; gap: 4px; font-size: 14px; }
 .check-group, .check-row { border: 1px solid var(--line); border-radius: 6px; padding: 2px 8px; }
 .check-group summary { cursor: pointer; list-style: none; display: flex; gap: 8px; align-items: baseline; padding: 2px 0; }

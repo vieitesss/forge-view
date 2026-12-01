@@ -11,6 +11,8 @@ import {
   type SimulationLinkDatum,
   type SimulationNodeDatum,
 } from "d3-force";
+import { drag } from "d3-drag";
+import { select } from "d3-selection";
 import { FOCUS_COLOR, STATE_COLOR, type GraphData } from "../src/domain.ts";
 import { hideItemCard, showItemCard } from "./hover.ts";
 
@@ -59,8 +61,8 @@ function arrowMarker(id: string, color: string): SVGMarkerElement {
   return marker;
 }
 
-/** Mount the Relation Graph into `#graph` and report its size in `#graph-foot`. */
-export function mountGraph(container: HTMLElement, footer: HTMLElement | null, data: GraphData): void {
+/** Mount the Relation Graph into `#graph`. Drag a node to move it; it stays pinned where dropped, double-click unpins. */
+export function mountGraph(container: HTMLElement, data: GraphData): void {
   container.replaceChildren();
   const svg = document.createElementNS(SVG, "svg");
   const edgeLayer = document.createElementNS(SVG, "g");
@@ -124,6 +126,22 @@ export function mountGraph(container: HTMLElement, footer: HTMLElement | null, d
     }
   }
 
+  // The simulation stays warm while a node is held, and the drop point becomes a pin.
+  const dragNodes = drag<SVGCircleElement | SVGRectElement, SimNode>()
+    .on("start", (event, node) => {
+      if (!event.active) simulation.alphaTarget(0.3).restart();
+      node.fx = node.x;
+      node.fy = node.y;
+      hideItemCard();
+    })
+    .on("drag", (event, node) => {
+      node.fx = event.x;
+      node.fy = event.y;
+    })
+    .on("end", (event) => {
+      if (!event.active) simulation.alphaTarget(0);
+    });
+
   for (const edge of edges) {
     const line = document.createElementNS(SVG, "line");
     line.style.stroke = edge.closing ? CLOSING : PLAIN;
@@ -153,9 +171,15 @@ export function mountGraph(container: HTMLElement, footer: HTMLElement | null, d
     shape.style.stroke = focused ? FOCUS_COLOR : BG;
     shape.setAttribute("stroke-width", focused ? "3" : "2");
     shape.setAttribute("data-gh-item", node.id);
-    shape.style.cursor = "pointer";
+    shape.style.cursor = "grab";
     shape.addEventListener("mouseenter", (event) => showItemCard(node.id, (event as MouseEvent).clientX, (event as MouseEvent).clientY));
     shape.addEventListener("mouseleave", hideItemCard);
+    shape.addEventListener("dblclick", () => {
+      node.fx = null;
+      node.fy = null;
+      simulation.alpha(0.3).restart();
+    });
+    select<SVGCircleElement | SVGRectElement, SimNode>(shape).datum(node).call(dragNodes);
 
     const text = document.createElementNS(SVG, "text");
     text.textContent = node.label;
@@ -178,6 +202,4 @@ export function mountGraph(container: HTMLElement, footer: HTMLElement | null, d
     height = container.clientHeight || height;
     simulation.force("center", forceCenter(width / 2, height / 2)).alpha(0.3).restart();
   });
-
-  if (footer) footer.textContent = `${nodes.length} nodes · ${edges.length} edges · d3-force + SVG`;
 }

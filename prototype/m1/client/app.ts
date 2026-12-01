@@ -5,9 +5,11 @@ import { startHome } from "./home.ts";
 import { installHoverCards } from "./hover.ts";
 import { installSections } from "./sections.ts";
 import { installSidebar } from "./sidebar.ts";
+import { installTabs } from "./tabs.ts";
 
 installSections();
 installSidebar();
+installTabs();
 installHoverCards();
 
 /**

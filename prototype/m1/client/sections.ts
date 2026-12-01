@@ -4,6 +4,7 @@
 import type { ChangedFile, GraphData, ItemRef } from "../src/domain.ts";
 import { renderDiff } from "./diff.ts";
 import { mountGraph } from "./graph.ts";
+import { showTab } from "./tabs.ts";
 
 export interface SectionPayload {
   html?: string;
@@ -49,7 +50,10 @@ function handle(section: string, payload: SectionPayload): void {
       if (title && payload.title) title.textContent = payload.title;
       const meta = document.getElementById("item-meta");
       if (meta && payload.html) meta.innerHTML = payload.html;
-      if (payload.kind === "issue") for (const panel of document.querySelectorAll("[data-pr-only]")) panel.remove();
+      if (payload.kind === "issue") {
+        for (const panel of document.querySelectorAll("[data-pr-only]")) panel.remove();
+        showTab();
+      }
       return;
     }
     case "graph": {
@@ -58,7 +62,7 @@ function handle(section: string, payload: SectionPayload): void {
         remove("graph");
         return;
       }
-      mountGraph(container, document.getElementById("graph-foot"), payload.graph);
+      mountGraph(container, payload.graph);
       return;
     }
     case "diff":

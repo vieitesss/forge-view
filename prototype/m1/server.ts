@@ -14,8 +14,8 @@ import { esc, PAGE_END, page, repoShort, sectionChunk } from "./src/html.ts";
 import {
   bodySection,
   checksSection,
-  commentsSection,
   diffHeading,
+  historySection,
   homeContent,
   itemContent,
   itemGraph,
@@ -23,7 +23,6 @@ import {
   repoContent,
   repoLists,
   repoMeta,
-  threadsSection,
 } from "./src/pages.ts";
 
 const HTML = { "content-type": "text/html; charset=utf-8" };
@@ -134,13 +133,10 @@ function itemResponse(owner: string, repo: string, rawNumber: string | undefined
     send("graph", { graph: itemGraph(core) });
     await Promise.all([
       bodySection(core).then((html) => send("body", { html })),
-      commentsSection(core).then((part) => send("comments", part)),
-      summary.kind === "pr" && core.reviewThreads.length
-        ? threadsSection(core).then((part) => send("threads", part))
-        : Promise.resolve(send("threads", { remove: true })),
+      historySection(core).then((part) => send("history", part)),
       summary.kind === "pr"
         ? itemFiles(full, number).then((files) => send("diff", { files, heading: diffHeading(files) }))
-        : Promise.resolve(send("diff", { remove: true })),
+        : Promise.resolve(),
     ]);
   });
 }
