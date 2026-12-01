@@ -1,0 +1,151 @@
+// Every GraphQL query this layer sends, and the page query for each connection that can
+// outgrow one page of 100. Query text is fixed here so `repo.ts` / `item.ts` only choose
+// a query and map its answer.
+
+const PAGE_INFO = `pageInfo { hasNextPage endCursor }`;
+const NEWEST_FIRST = `orderBy: { field: UPDATED_AT, direction: DESC }`;
+
+/** Fields every Item carries, whichever list it came from. */
+const ITEM_FIELDS = `
+  number
+  title
+  state
+  url
+  updatedAt
+  bodyText
+  author { login }
+`;
+
+/** A PR also records its Closing Links, which a body scan can never see. */
+const PR_FIELDS = `${ITEM_FIELDS}
+  closingIssuesReferences(first: 20) { nodes { number repository { nameWithOwner } } }
+`;
+
+/** One repository's Items: open PRs and issues, plus the last 30 days of merged and closed. */
+export const REPO_QUERY = `
+query Repo($owner: String!, $name: String!) {
+  repository(owner: $owner, name: $name) {
+    nameWithOwner
+    url
+    openPRs: pullRequests(states: OPEN, first: 100, ${NEWEST_FIRST}) {
+      ${PAGE_INFO}
+      nodes { ${PR_FIELDS} }
+    }
+    openIssues: issues(states: OPEN, first: 100, ${NEWEST_FIRST}) {
+      ${PAGE_INFO}
+      nodes { ${ITEM_FIELDS} }
+    }
+    mergedPRs: pullRequests(states: MERGED, first: 100, ${NEWEST_FIRST}) {
+      ${PAGE_INFO}
+      nodes { ${PR_FIELDS} mergedAt }
+    }
+    closedIssues: issues(states: CLOSED, first: 100, ${NEWEST_FIRST}) {
+      ${PAGE_INFO}
+      nodes { ${ITEM_FIELDS} closedAt }
+    }
+  }
+}`;
+
+const repoPage = (
+  alias: string,
+  field: "pullRequests" | "issues",
+  states: string,
+  fields: string,
+  extra = "",
+): string => `
+query ${alias}Page($owner: String!, $name: String!, $after: String!) {
+  repository(owner: $owner, name: $name) {
+    ${alias}: ${field}(states: ${states}, first: 100, after: $after, ${NEWEST_FIRST}) {
+      ${PAGE_INFO}
+      nodes { ${fields}${extra} }
+    }
+  }
+}`;
+
+export const OPEN_PRS_PAGE = repoPage("openPRs", "pullRequests", "OPEN", PR_FIELDS);
+export const OPEN_ISSUES_PAGE = repoPage("openIssues", "issues", "OPEN", ITEM_FIELDS);
+export const MERGED_PRS_PAGE = repoPage("mergedPRs", "pullRequests", "MERGED", PR_FIELDS, " mergedAt");
+export const CLOSED_ISSUES_PAGE = repoPage("closedIssues", "issues", "CLOSED", ITEM_FIELDS, " closedAt");
+
+const ISSUE_COMMENT_FIELDS = `author { login } bodyText createdAt url`;
+/** A review comment hangs on a file and a line. */
+const REVIEW_COMMENT_FIELDS = `${ISSUE_COMMENT_FIELDS} path line`;
+
+const ROLLUP_FIELDS = `statusCheckRollup {
+  contexts(first: 100) {
+    nodes {
+      __typename
+      ... on CheckRun { name status conclusion detailsUrl }
+      ... on StatusContext { context state targetUrl }
+    }
+  }
+}`;
+
+/** One PR: full body, comments, review threads, checks; changed files come from REST. */
+export const PR_QUERY = `
+query PullRequest($owner: String!, $name: String!, $number: Int!) {
+  repository(owner: $owner, name: $name) {
+    nameWithOwner
+    pullRequest(number: $number) {
+      ${PR_FIELDS}
+      comments(first: 100) {
+        ${PAGE_INFO}
+        nodes { ${ISSUE_COMMENT_FIELDS} }
+      }
+      reviewThreads(first: 100) {
+        ${PAGE_INFO}
+        nodes {
+          isResolved
+          isOutdated
+          comments(first: 100) { nodes { ${REVIEW_COMMENT_FIELDS} } }
+        }
+      }
+      ${ROLLUP_FIELDS}
+    }
+  }
+}`;
+
+export const ISSUE_QUERY = `
+query Issue($owner: String!, $name: String!, $number: Int!) {
+  repository(owner: $owner, name: $name) {
+    nameWithOwner
+    issue(number: $number) {
+      ${ITEM_FIELDS}
+      comments(first: 100) {
+        ${PAGE_INFO}
+        nodes { ${ISSUE_COMMENT_FIELDS} }
+      }
+    }
+  }
+}`;
+
+const commentsPage = (field: "pullRequest" | "issue", alias: string): string => `
+query ${alias}CommentsPage($owner: String!, $name: String!, $number: Int!, $after: String!) {
+  repository(owner: $owner, name: $name) {
+    ${field}(number: $number) {
+      comments(first: 100, after: $after) {
+        ${PAGE_INFO}
+        nodes { ${ISSUE_COMMENT_FIELDS} }
+      }
+    }
+  }
+}`;
+
+export const PR_COMMENTS_PAGE = commentsPage("pullRequest", "PullRequest");
+export const ISSUE_COMMENTS_PAGE = commentsPage("issue", "Issue");
+
+export const PR_THREADS_PAGE = `
+query PullRequestThreadsPage($owner: String!, $name: String!, $number: Int!, $after: String!) {
+  repository(owner: $owner, name: $name) {
+    pullRequest(number: $number) {
+      reviewThreads(first: 100, after: $after) {
+        ${PAGE_INFO}
+        nodes {
+          isResolved
+          isOutdated
+          comments(first: 100) { nodes { ${REVIEW_COMMENT_FIELDS} } }
+        }
+      }
+    }
+  }
+}`;

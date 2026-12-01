@@ -1,0 +1,165 @@
+{
+  "data": {
+    "repository": {
+      "nameWithOwner": "prefapp/daggerverse",
+      "url": "https://github.com/prefapp/daggerverse",
+      "openPRs": {
+        "pageInfo": {
+          "hasNextPage": false,
+          "endCursor": "Y3Vyc29yOnYyOpK0MjAyNS0wNS0yN1QxMzo0NDoyMFrOhihTcA=="
+        },
+        "nodes": [
+          {
+            "number": 465,
+            "title": "fix: authenticate firestartr bootstrap dependencies",
+            "state": "OPEN",
+            "url": "https://github.com/prefapp/daggerverse/pull/465",
+            "updatedAt": "2026-04-29T12:03:47Z",
+            "bodyText": "Summary\n\nAuthenticate private ghcr.io/prefapp/gitops-k8s pulls during bootstrap rendering with prefappBotPat.\nAuthenticate image validation by mounting a Docker auth config for crane manifest.\nUse bootstrap/admin GitHub App credentials for the temporary init operator pod during bootstrap.\n\nFixes #464",
+            "author": {
+              "login": "vieitesss"
+            },
+            "closingIssuesReferences": {
+              "nodes": [
+                {
+                  "number": 464,
+                  "repository": {
+                    "nameWithOwner": "prefapp/daggerverse"
+                  }
+                }
+              ]
+            }
+          },
+          {
+            "number": 48,
+            "title": "feat: CI module",
+            "state": "OPEN",
+            "url": "https://github.com/prefapp/daggerverse/pull/48",
+            "updatedAt": "2026-04-24T11:35:44Z",
+            "bodyText": "Related to prefapp/features#138",
+            "author": {
+              "login": "juanjosevazquezgil"
+            },
+            "closingIssuesReferences": {
+              "nodes": []
+            }
+          }
+        ]
+      },
+      "openIssues": {
+        "pageInfo": {
+          "hasNextPage": false,
+          "endCursor": "Y3Vyc29yOnYyOpK0MjAyNS0wNC0wM1QwODoyNjoxNVrOpPrj-Q=="
+        },
+        "nodes": [
+          {
+            "number": 472,
+            "title": "[`firestartr-bootstrap`] Create labels for `state-github` repo",
+            "state": "OPEN",
+            "url": "https://github.com/prefapp/daggerverse/issues/472",
+            "updatedAt": "2026-05-28T17:45:54Z",
+            "bodyText": "Motivation\nRelated to #326\nThe state-github needs certain labels to exist to work properly (namely, plan). These should ideally be created by the feature itself.\nNow we have support for create repo labels from the component claim:\nFrom 2.4.0: add support for repo labels (prefapp/gitops-k8s#1901) (1b…",
+            "author": {
+              "login": "alambike"
+            }
+          },
+          {
+            "number": 434,
+            "title": "fix(bootstrap): should apply resources' limits",
+            "state": "OPEN",
+            "url": "https://github.com/prefapp/daggerverse/issues/434",
+            "updatedAt": "2026-03-17T13:12:51Z",
+            "bodyText": "Motivation\nThere were some limits applied to the pre cluster workloads to avoid too much resources consumption.\nThese limits are not applied while executing the bootstrap of an organization\nhttps://github.com/firestartr-pre/app-firestartr/pull/311/changes\nProposal\nMake the bootstrap module apply the appropriate resources to the workloads.",
+            "author": {
+              "login": "vieitesss"
+            }
+          }
+        ]
+      },
+      "mergedPRs": {
+        "pageInfo": {
+          "hasNextPage": true,
+          "endCursor": "Y3Vyc29yOnYyOpK0MjAyNS0xMC0wOVQxMDoyMjo1M1rOq5EVgQ=="
+        },
+        "nodes": [
+          {
+            "number": 493,
+            "title": "feat(firestartr-bootstrap): add azure support for \"bring your own cluster\"",
+            "state": "MERGED",
+            "url": "https://github.com/prefapp/daggerverse/pull/493",
+            "updatedAt": "2026-11-19T11:07:45Z",
+            "bodyText": "closes #486",
+            "author": {
+              "login": "jalvarezit"
+            },
+            "closingIssuesReferences": {
+              "nodes": [
+                {
+                  "number": 486,
+                  "repository": {
+                    "nameWithOwner": "prefapp/daggerverse"
+                  }
+                }
+              ]
+            },
+            "mergedAt": "2026-11-19T11:07:43Z"
+          },
+          {
+            "number": 495,
+            "title": "fix: Hardcoded `prefapp/features` references",
+            "state": "MERGED",
+            "url": "https://github.com/prefapp/daggerverse/pull/495",
+            "updatedAt": "2026-09-17T09:29:36Z",
+            "bodyText": "Closes #494\nExamples:\n\nSuccessful execution: https://github.com/jvazquez-prefapp/claims/actions/runs/34483932052 -> jvazquez-prefapp/claims#259\nError when custom repository is present but no custom token was provided: https://github.com/jvazquez-prefapp/claims/actions/runs/34479050859/job/102876941437#step:4:3697",
+            "author": {
+              "login": "juanjosevazquezgil"
+            },
+            "closingIssuesReferences": {
+              "nodes": [
+                {
+                  "number": 494,
+                  "repository": {
+                    "nameWithOwner": "prefapp/daggerverse"
+                  }
+                }
+              ]
+            },
+            "mergedAt": "2026-09-17T09:29:33Z"
+          }
+        ]
+      },
+      "closedIssues": {
+        "pageInfo": {
+          "hasNextPage": false,
+          "endCursor": "Y3Vyc29yOnYyOpK0MjAyNC0xMi0xOVQxMjozMzoxM1rOo8JzsQ=="
+        },
+        "nodes": [
+          {
+            "number": 486,
+            "title": "[firestartr-bootstrap] Add non-SaaS dedicated deployment path (initial support: Azure)",
+            "state": "CLOSED",
+            "url": "https://github.com/prefapp/daggerverse/issues/486",
+            "updatedAt": "2026-11-19T11:07:44Z",
+            "bodyText": "ADR 001: Non-SaaS Dedicated Deployment Path — Azure Bootstrap and Decoupled Secret Store Machinery\n\nStatus: Accepted\nDate: July 24, 2026\nDeciders: Platform Engineering Team\n\n\n1. Context and Problem Statement\nCurrently, the Firestartr bootstrap process (implemented via Dagger) is heavily tied to AWS …",
+            "author": {
+              "login": "jalvarezit"
+            },
+            "closedAt": "2026-11-19T11:07:44Z"
+          },
+          {
+            "number": 504,
+            "title": "[`hydrate-orchestrator`] Multiple simultaneous dispatches trigger only one Kubernetes workflow execution",
+            "state": "CLOSED",
+            "url": "https://github.com/prefapp/daggerverse/issues/504",
+            "updatedAt": "2026-10-26T13:36:26Z",
+            "bodyText": "Motivation\nWhile testing in one of our client's repositories, it seems like two different dispatch configurations with two different flavors and services don't update correctly: only one of the services is updated and the other silently dropped. We want to fix the hydrate-orchestrator module so disp…",
+            "author": {
+              "login": "juanjosevazquezgil"
+            },
+            "closedAt": "2026-10-26T13:36:26Z"
+          }
+        ]
+      }
+    }
+  }
+}

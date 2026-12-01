@@ -1,0 +1,101 @@
+// One Item: full body and Links always, comments always, and — for a PR — review threads,
+// checks and changed files with their patches. Nothing here is fetched for a listing.
+
+import { collect, graphql, rest, spawnRunner, splitRepo, type Connection, type GhRunner } from "./gh.ts";
+import {
+  toChecks,
+  toComment,
+  toFiles,
+  toFullItem,
+  toThread,
+  type RawComment,
+  type RawFile,
+  type RawIssue,
+  type RawPullRequest,
+  type RawThread,
+} from "./map.ts";
+import { ISSUE_COMMENTS_PAGE, ISSUE_QUERY, PR_COMMENTS_PAGE, PR_QUERY, PR_THREADS_PAGE } from "./queries.ts";
+import type { ChangedFile, ItemDetail, ItemKind } from "./types.ts";
+
+export async function fetchItem(
+  repo: string,
+  kind: ItemKind,
+  number: number,
+  runner: GhRunner = spawnRunner,
+): Promise<ItemDetail> {
+  const [nameOwner, name] = splitRepo(repo);
+  const variables = { owner: nameOwner, name, number };
+
+  if (kind === "issue") {
+    const data = await graphql<{ repository: { nameWithOwner: string; issue: RawIssue | null } }>(
+      runner,
+      ISSUE_QUERY,
+      variables,
+    );
+    const issue = data.repository.issue;
+    if (issue === null) throw new Error(`No issue ${repo}#${number}`);
+
+    const comments = await collect(issue.comments, async (after) => {
+      const next = await graphql<{ repository: { issue: { comments: Connection<RawComment> } } }>(
+        runner,
+        ISSUE_COMMENTS_PAGE,
+        { ...variables, after },
+      );
+      return next.repository.issue.comments;
+    });
+
+    return {
+      item: toFullItem(issue, data.repository.nameWithOwner, "issue"),
+      comments: comments.map(toComment),
+      reviewThreads: [],
+      checks: [],
+      files: [],
+    };
+  }
+
+  const data = await graphql<{ repository: { nameWithOwner: string; pullRequest: RawPullRequest | null } }>(
+    runner,
+    PR_QUERY,
+    variables,
+  );
+  const pullRequest = data.repository.pullRequest;
+  if (pullRequest === null) throw new Error(`No pull request ${repo}#${number}`);
+
+  const [comments, threads, files] = await Promise.all([
+    collect(pullRequest.comments, async (after) => {
+      const next = await graphql<{ repository: { pullRequest: { comments: Connection<RawComment> } } }>(
+        runner,
+        PR_COMMENTS_PAGE,
+        { ...variables, after },
+      );
+      return next.repository.pullRequest.comments;
+    }),
+    collect(pullRequest.reviewThreads, async (after) => {
+      const next = await graphql<{ repository: { pullRequest: { reviewThreads: Connection<RawThread> } } }>(
+        runner,
+        PR_THREADS_PAGE,
+        { ...variables, after },
+      );
+      return next.repository.pullRequest.reviewThreads;
+    }),
+    fetchFiles(runner, repo, number),
+  ]);
+
+  return {
+    item: toFullItem(pullRequest, data.repository.nameWithOwner, "pr"),
+    comments: comments.map(toComment),
+    reviewThreads: threads.map(toThread),
+    checks: toChecks(pullRequest.statusCheckRollup),
+    files,
+  };
+}
+
+/** Changed files, with their patches, 100 per REST page. */
+async function fetchFiles(runner: GhRunner, repo: string, number: number): Promise<ChangedFile[]> {
+  const files: ChangedFile[] = [];
+  for (let page = 1; ; page++) {
+    const batch = await rest<RawFile[]>(runner, `repos/${repo}/pulls/${number}/files?per_page=100&page=${page}`);
+    files.push(...toFiles(batch));
+    if (batch.length < 100) return files;
+  }
+}
