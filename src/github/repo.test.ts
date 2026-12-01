@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import fixture from "../../test/fixtures/repo.json" with { type: "json" };
 import { type GhRunner } from "./gh.ts";
-import { mapRepo, type RawItem, type RawRepo } from "./map.ts";
+import { mapRepo, toCommit, type RawItem, type RawRepo } from "./map.ts";
 import { OPEN_PRS_PAGE, REPO_QUERY } from "./queries.ts";
 import { fetchRepo } from "./repo.ts";
 
@@ -251,6 +251,28 @@ test("a listed PR passes its review decision through, and null when there is non
   }
   expect(listed({ reviewDecision: null }).reviewDecision).toBeNull();
   expect(listed({ reviewDecision: undefined }).reviewDecision).toBeNull();
+});
+
+test("a listed PR with a review decision GitHub added later has none", () => {
+  expect(listed({ reviewDecision: "UNKNOWN_DECISION" as RawItem["reviewDecision"] }).reviewDecision).toBeNull();
+});
+
+test("a rollup state named like an Object.prototype key is no checks state", () => {
+  expect(listed(withRollup("toString")).checks).toBeNull();
+});
+
+test("a commit with an empty git author name has no author; a login still wins", () => {
+  const raw = {
+    oid: "a",
+    abbreviatedOid: "a",
+    messageHeadline: "m",
+    committedDate: "2026-01-01T00:00:00Z",
+    url: "https://github.com/a/b/commit/a",
+  };
+
+  expect(toCommit({ ...raw, author: { name: "", user: null } }).author).toBeNull();
+  expect(toCommit({ ...raw, author: { name: "Bob", user: null } }).author).toBe("Bob");
+  expect(toCommit({ ...raw, author: { name: "", user: { login: "bob" } } }).author).toBe("bob");
 });
 
 test("a listed PR keeps its draft flag next to checks and review state", () => {
