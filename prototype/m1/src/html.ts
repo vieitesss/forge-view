@@ -76,6 +76,7 @@ ${sidebar(owner, active)}
 <main>${content}</main>
 ${embedded}
 <script type="module" src="/assets/app.js"></script>
+<script type="module" src="/assets/feedback.js"></script>
 </body>
 </html>`;
 }

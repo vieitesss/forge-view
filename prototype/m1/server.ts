@@ -6,6 +6,7 @@
 //          /repo/:o/:r  repo page
 //          /item/:o/:r/:number  Item page (PR or Issue)
 
+import { buildOverlay, sendFeedback } from "../feedback/server.ts";
 import { TRACKED_REPOS } from "./src/config.ts";
 import { itemDetail, itemSummary, repoSnapshot } from "./src/data.ts";
 import { stats, viewerLogin } from "./src/gh.ts";
@@ -31,6 +32,7 @@ async function buildClient(): Promise<void> {
     assets.set(`${name}.js`, code);
     bundleSizes[name] = code.length;
   }
+  assets.set("feedback.js", await buildOverlay());
   console.log("client bundles:", bundleSizes);
 }
 
@@ -103,6 +105,7 @@ const server = Bun.serve({
       return summary ? Response.json(summary) : new Response("not found", { status: 404 });
     },
     "/api/stream/home": () => streamHome(),
+    "/api/feedback/send": (req) => sendFeedback(req),
     "/assets/:file": (req) => {
       const code = assets.get(req.params.file);
       if (!code) return new Response("no such asset", { status: 404 });

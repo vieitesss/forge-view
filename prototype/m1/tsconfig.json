@@ -12,5 +12,5 @@
     "noUncheckedIndexedAccess": true,
     "verbatimModuleSyntax": true
   },
-  "include": ["server.ts", "src/**/*.ts", "client/**/*.ts", "smoke/**/*.ts"]
+  "include": ["server.ts", "src/**/*.ts", "client/**/*.ts", "smoke/**/*.ts", "../feedback/**/*.ts"]
 }
