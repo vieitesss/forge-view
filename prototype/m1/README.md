@@ -34,7 +34,7 @@ The left sidebar is the navigation for every screen: Home, then the Tracked Repo
 grouped under their owner. It carries controls that persist in `localStorage`:
 
 - Sidebar: the collapse button leaves a narrow rail with one initial per repository.
-- Home list variant: A (dense GitHub-style rows), B (two lines), C (compact table).
+- Home list: dense GitHub-style rows (state icon, #n, title, updated).
 
 Fonts are fixed, self-hosted in `fonts/`: Geist for the interface, Helix Mono for code and
 diffs. Colours follow the system theme (`prefers-color-scheme`); there is no manual toggle.

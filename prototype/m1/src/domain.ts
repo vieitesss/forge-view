@@ -70,8 +70,8 @@ export interface GraphData {
   focus?: string;
 }
 
-/** Node fill by Item state, shared by the graph and its legend (GitHub's own state hues). */
-export const STATE_COLOR: Record<ItemState, string> = { OPEN: "#3fb950", MERGED: "#a371f7", CLOSED: "#f85149" };
+/** Node fill by Item state, shared by the graph and its legend (the badges' semantic theme colours: open green, merged purple, closed red). */
+export const STATE_COLOR: Record<ItemState, string> = { OPEN: "var(--ok)", MERGED: "var(--merged)", CLOSED: "var(--closing)" };
 /** The ring round the focused node: a theme colour, defined in html.ts. */
 export const FOCUS_COLOR = "var(--focus)";
 

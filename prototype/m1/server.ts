@@ -54,10 +54,10 @@ function html(body: string): Response {
 
 function failure(error: unknown): Response {
   return html(
-    `<!doctype html><meta charset="utf-8"><body style="background:#0f1115;color:#d9e0ea;font:16px ui-sans-serif;padding:24px">
+    `<!doctype html><meta charset="utf-8"><body style="background:#0e0e0f;color:#ececee;font:16px ui-sans-serif;padding:24px">
      <h1>Forge View prototype hit an error</h1>
      <pre style="white-space:pre-wrap;color:#f0887a">${esc(error instanceof Error ? (error.stack ?? error.message) : String(error))}</pre>
-     <p><a style="color:#5aa9e6" href="/">back home</a></p></body>`,
+     <p><a style="color:#ececee" href="/">back home</a></p></body>`,
   );
 }
 

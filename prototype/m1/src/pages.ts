@@ -24,10 +24,10 @@ function graphLegend(): string {
   const edge = (cls: string): string =>
     `<svg width="34" height="16" viewBox="0 0 34 16" aria-hidden="true"><line x1="1" y1="8" x2="26" y2="8" class="edge ${cls}"/><path d="M33 8 L25 4 L25 12 Z" class="arrow ${cls}"/></svg>`;
   return `<div class="graph-legend">
-    <span>${swatch('<circle r="6" fill="#8b949e"/>')} pull request</span>
-    <span>${swatch('<rect x="-6" y="-6" width="12" height="12" rx="2" fill="#8b949e"/>')} issue</span>
+    <span>${swatch('<circle r="6" style="fill:var(--muted)"/>')} pull request</span>
+    <span>${swatch('<rect x="-6" y="-6" width="12" height="12" rx="2" style="fill:var(--muted)"/>')} issue</span>
     <span>${dot(STATE_COLOR.OPEN)} open</span><span>${dot(STATE_COLOR.MERGED)} merged</span><span>${dot(STATE_COLOR.CLOSED)} closed</span>
-    <span>${swatch(`<circle r="6" fill="#8b949e" style="stroke:${FOCUS_COLOR}" stroke-width="2.5"/>`)} this Item</span>
+    <span>${swatch(`<circle r="6" style="fill:var(--muted);stroke:${FOCUS_COLOR}" stroke-width="2.5"/>`)} this Item</span>
     <span>${edge("closing")} closes</span><span>${edge("plain")} mentions</span>
   </div>`;
 }
@@ -39,11 +39,7 @@ function graphPanel(title: string, height: number): string {
 }
 
 export function homeContent(): string {
-  return `<div class="home-tools"><span>List style</span>
-  <div class="seg" id="home-variant" role="group" aria-label="Home list variant">
-    <button data-variant="a">Variant A</button><button data-variant="b">Variant B</button><button data-variant="c">Variant C</button>
-  </div></div>
-<section id="inflight"><p class="muted" id="home-empty">waiting for the first Tracked Repository…</p></section>
+  return `<section id="inflight"><p class="muted" id="home-empty">waiting for the first Tracked Repository…</p></section>
 <div id="home-errors"></div>`;
 }
 

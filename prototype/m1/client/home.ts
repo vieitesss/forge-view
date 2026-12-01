@@ -15,19 +15,13 @@ function ago(iso: string | null): string {
   return days < 60 ? `${days}d ago` : `${Math.round(days / 30)}mo ago`;
 }
 
-/**
- * One In-flight PR as one row. The markup is the same for all three variants (CSS lays it
- * out); the title is the only link, so it takes focus first and carries the hover card.
- */
+/** One In-flight PR as one row: state icon, #n, title, updated time. The title is the only link, so it takes focus first and carries the hover card. */
 function prRow(entry: InFlightPR): string {
   const ref = entry.item;
-  return `<div class="pr-row"><span class="pr-icon state-${esc(ref.state.toLowerCase())}">${PR_ICON}</span>
+  return `<div class="pr-row"><span class="pr-icon state-${esc(ref.state.toLowerCase())}">${PR_ICON}</span><span class="pr-num">#${ref.number}</span>
     <a class="pr-title item-ref" href="/item/${esc(ref.repo)}/${ref.number}" data-gh-item="${esc(ref.id)}">${esc(ref.title)}</a>
-    <span class="pr-meta"><span class="pr-num">#${ref.number}</span><span class="pr-author">${esc(ref.author ?? "ghost")}</span><time class="pr-updated" datetime="${esc(ref.updatedAt ?? "")}" title="${esc(ref.updatedAt ?? "")}">${esc(ago(ref.updatedAt))}</time></span></div>`;
+    <time class="pr-updated" datetime="${esc(ref.updatedAt ?? "")}" title="${esc(ref.updatedAt ?? "")}">${esc(ago(ref.updatedAt))}</time></div>`;
 }
-
-/** Column labels, shown by variant C only. */
-const PR_HEAD = '<div class="pr-head"><span></span><span>#</span><span>Title</span><span>Author</span><span>Updated</span></div>';
 
 /** One Tracked Repository with In-flight PRs: its name, its way out, its rows. */
 function repoSection(snapshot: RepoSnapshot): HTMLElement {
@@ -35,39 +29,8 @@ function repoSection(snapshot: RepoSnapshot): HTMLElement {
   wrapper.className = "repo-group";
   wrapper.innerHTML = `<h2><a href="/repo/${esc(snapshot.repo)}">${esc(snapshot.repo)}</a>
     <a class="gh" href="${esc(snapshot.url)}" target="_blank" rel="noreferrer">↗ GitHub</a></h2>
-    ${PR_HEAD}${snapshot.inFlight.map(prRow).join("")}`;
+    ${snapshot.inFlight.map(prRow).join("")}`;
   return wrapper;
-}
-
-const VARIANTS = ["a", "b", "c"] as const;
-const VARIANT_KEY = "forge-home-variant";
-
-/** The Variant A / B / C control: sets `data-variant` on the list and remembers the choice. */
-function installVariantSwitch(list: HTMLElement): void {
-  let stored: string | null = null;
-  try {
-    stored = localStorage.getItem(VARIANT_KEY);
-  } catch {
-    // private mode: keep the default for this page load
-  }
-  const apply = (choice: string): void => {
-    list.dataset["variant"] = choice;
-    for (const button of document.querySelectorAll<HTMLButtonElement>("#home-variant [data-variant]")) {
-      button.classList.toggle("active", button.dataset["variant"] === choice);
-    }
-  };
-  apply(VARIANTS.find((variant) => variant === stored) ?? "a");
-  for (const button of document.querySelectorAll<HTMLButtonElement>("#home-variant [data-variant]")) {
-    button.addEventListener("click", () => {
-      const choice = button.dataset["variant"] ?? "a";
-      apply(choice);
-      try {
-        localStorage.setItem(VARIANT_KEY, choice);
-      } catch {
-        // private mode: the switch still works for this page load
-      }
-    });
-  }
 }
 
 export interface HomeOptions {
@@ -76,7 +39,6 @@ export interface HomeOptions {
 }
 
 export function startHome({ list, errors }: HomeOptions): void {
-  installVariantSwitch(list);
   let shown = 0;
   const failed: string[] = [];
   const source = new EventSource("/api/stream/home");
