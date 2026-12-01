@@ -27,7 +27,7 @@ const NAME_SHAPE = /^(?!\.\.?$)[A-Za-z0-9._-]{1,100}$/;
  * `prefapp/claims` are one repository, not two. Cache keys use `:` as a separator, and
  * neither shape allows it.
  */
-const repoId = (repo: string): string => {
+export const repoId = (repo: string): string => {
   const id = repo.toLowerCase();
   const [owner, name, ...rest] = id.split("/");
   if (rest.length > 0 || !owner || !name || owner.length > 39 || !OWNER_SHAPE.test(owner) || !NAME_SHAPE.test(name)) {

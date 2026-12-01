@@ -12,7 +12,7 @@ import {
   type ItemKind,
   type RepoItems,
 } from "../github/index.ts";
-import type { Store } from "../store/index.ts";
+import { repoId, type Store } from "../store/index.ts";
 
 /** How often each Tracked Repository is polled. ADR 0002 fixes it at five minutes. */
 export const POLL_EVERY_MS = 5 * 60 * 1000;
@@ -25,6 +25,15 @@ export const ITEM_FRESH_MS = 30 * 1000;
 
 /** How long to stay quiet when GitHub refused without saying when it resets: one interval. */
 export const BACKOFF_WITHOUT_RESET_MS = POLL_EVERY_MS;
+
+/** The store's one form of a repository id, or null when the name is not `owner/name`. */
+const normalizeRepo = (repo: string): string | null => {
+  try {
+    return repoId(repo);
+  } catch {
+    return null;
+  }
+};
 
 export interface RepoStatus {
   repo: string;
@@ -96,6 +105,9 @@ export function createPoller(deps: PollerDeps): Poller {
   // Reading the clock once per question keeps a caller's fake clock coherent.
   const backedOff = (): boolean => backedOffUntil !== null && now() < backedOffUntil;
 
+  /** Whether a repository is in the Allowlist right now. */
+  const isTracked = (repo: string): boolean => store.trackedRepositories().includes(repo);
+
   const login = (): Promise<string> => {
     owner ??= viewer().catch((error: unknown) => {
       // A login that failed is asked for again, rather than cached as a failure.
@@ -119,7 +131,9 @@ export function createPoller(deps: PollerDeps): Poller {
     } catch (error: unknown) {
       lastError.set(repo, error instanceof Error ? error.message : String(error));
       if (error instanceof RateLimited) {
-        backedOffUntil = error.resetAt?.getTime() ?? now() + BACKOFF_WITHOUT_RESET_MS;
+        const reset = error.resetAt?.getTime();
+        // An unusable reset (missing or an Invalid Date) still earns one quiet interval.
+        backedOffUntil = reset !== undefined && Number.isFinite(reset) ? reset : now() + BACKOFF_WITHOUT_RESET_MS;
       }
     }
   };
@@ -138,20 +152,32 @@ export function createPoller(deps: PollerDeps): Poller {
     return run;
   };
 
-  const refreshRepo = (repo: string): Promise<void> =>
-    share(repoFetches, repo, () =>
+  const refreshRepo = (rawRepo: string): Promise<void> => {
+    // One key per repository: `Prefapp/Claims` and `prefapp/claims` are fetched once. A name
+    // that is not a repository is not an error here, it is nothing to refresh.
+    const repo = normalizeRepo(rawRepo);
+    if (repo === null) return Promise.resolve();
+    // Untracking drops the cached row; a fetch that began before it must not restore it.
+    const tracked = isTracked(repo);
+    return share(repoFetches, repo, () =>
       attempt(repo, async () => {
         const owner = await login();
-        store.putRepo(repo, await fetchRepo(repo, owner));
+        const items = await fetchRepo(repo, owner);
+        if (!tracked || isTracked(repo)) store.putRepo(repo, items);
       }),
     );
+  };
 
-  const refreshItem = (repo: string, kind: ItemKind, number: number): Promise<void> => {
+  const refreshItem = (rawRepo: string, kind: ItemKind, number: number): Promise<void> => {
+    const repo = normalizeRepo(rawRepo);
+    if (repo === null) return Promise.resolve();
     const cached = store.getItem(repo, kind, number);
     if (cached !== null && now() - cached.fetchedAt.getTime() < ITEM_FRESH_MS) return Promise.resolve();
+    const tracked = isTracked(repo);
     return share(itemFetches, `${repo}:${kind}:${number}`, () =>
       attempt(repo, async () => {
-        store.putItem(repo, kind, number, await fetchItem(repo, kind, number));
+        const detail = await fetchItem(repo, kind, number);
+        if (!tracked || isTracked(repo)) store.putItem(repo, kind, number, detail);
       }),
     );
   };
@@ -163,6 +189,8 @@ export function createPoller(deps: PollerDeps): Poller {
     try {
       for (const repo of store.trackedRepositories()) {
         if (cancel === null) break;
+        // Untracked while it waited its turn: nothing to fetch and nothing to write.
+        if (!isTracked(repo)) continue;
         await refreshRepo(repo);
       }
     } finally {
@@ -182,17 +210,24 @@ export function createPoller(deps: PollerDeps): Poller {
     cancel = null;
   };
 
-  const status = (): PollerStatus => ({
-    repos: store.trackedRepositories().map((repo) => {
-      const success = lastSuccess.get(repo);
-      return {
-        repo,
-        lastSuccessAt: success === undefined ? null : new Date(success),
-        lastError: lastError.get(repo) ?? null,
-      };
-    }),
-    backedOffUntil: backedOff() ? new Date(backedOffUntil ?? 0) : null,
-  });
+  const status = (): PollerStatus => {
+    const tracked = store.trackedRepositories();
+    // Status is the Allowlist's: a repository that left it keeps neither result nor error.
+    const ids = new Set(tracked);
+    for (const repo of [...lastSuccess.keys()]) if (!ids.has(repo)) lastSuccess.delete(repo);
+    for (const repo of [...lastError.keys()]) if (!ids.has(repo)) lastError.delete(repo);
+    return {
+      repos: tracked.map((repo) => {
+        const success = lastSuccess.get(repo);
+        return {
+          repo,
+          lastSuccessAt: success === undefined ? null : new Date(success),
+          lastError: lastError.get(repo) ?? null,
+        };
+      }),
+      backedOffUntil: backedOff() ? new Date(backedOffUntil ?? 0) : null,
+    };
+  };
 
   return { start, stop, refreshRepo, refreshItem, status };
 }
