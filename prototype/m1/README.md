@@ -21,7 +21,7 @@ bun prototype/m1/server.ts                   # http://127.0.0.1:4747
 
 | URL | Screen |
 | --- | --- |
-| `/` | Home: your In-flight PRs, one section per Tracked Repository, each with its Links. A repository appears only when it has at least one In-flight PR |
+| `/` | Home: your In-flight PRs, one section per Tracked Repository, each PR one line (#number + title). A repository appears only when it has at least one In-flight PR |
 | `/repo/firestartr-pro/firestartr` | Repo page: open PRs, open issues, merged/closed in the last 30 days |
 | `/repo/prefapp/daggerverse` | Same, another repository (more open Items) |
 | `/item/firestartr-pro/firestartr/314` | Item page for a PR: Markdown body, Links, comments, review threads, CI checks, changed files with a stacked or split diff, one-hop graph |
@@ -30,8 +30,10 @@ bun prototype/m1/server.ts                   # http://127.0.0.1:4747
 Only the Item page has a Relation Graph, and it is scoped to that Item: its Links and one hop
 out. It is d3-force in SVG; there is no second graph library.
 
-The top bar carries two controls that persist in `localStorage`:
+The left sidebar is the navigation for every screen: Home, then the Tracked Repositories
+grouped under their owner. It carries controls that persist in `localStorage`:
 
+- Sidebar: the collapse button leaves a narrow rail with one initial per repository.
 - Font pair: **Geist + Helix** (default, self-hosted in `fonts/`: Geist for the interface,
   Helix Mono for code and diffs), System, Inter, IBM Plex. The Inter and IBM Plex pairs load
   from Google Fonts.
@@ -43,7 +45,7 @@ lines of the body. Every Item, repo and user also links to its GitHub URL.
 
 ## How it fetches
 
-- Every Item and Repo page sends its shell immediately — top bar, title, and one skeleton per
+- Every Item and Repo page sends its shell immediately — sidebar, title, and one skeleton per
   section — then streams each section as its GitHub read finishes (an inline script per
   section, applied in arrival order). On `/item/prefapp/daggerverse/465` the shell leaves in
   about 3 ms and the page completes in about 2.5 s cold, 0.7 s warm.

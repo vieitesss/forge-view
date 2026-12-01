@@ -5,8 +5,10 @@ import { installFontSwitch } from "./font.ts";
 import { startHome } from "./home.ts";
 import { installHoverCards } from "./hover.ts";
 import { installSections } from "./sections.ts";
+import { installSidebar } from "./sidebar.ts";
 
 installSections();
+installSidebar();
 installFontSwitch();
 installHoverCards();
 

@@ -24,9 +24,7 @@ function graphPanel(title: string, height: number): string {
 }
 
 export function homeContent(): string {
-  return `<h1>In-flight PRs</h1>
-<p class="muted">Open pull requests you authored in any Tracked Repository, with their Links. Each Tracked Repository is one GraphQL request, fired in parallel; this page fills in as they arrive.</p>
-<section id="inflight"><p class="muted" id="home-empty">waiting for the first Tracked Repository…</p></section>
+  return `<section id="inflight"><p class="muted" id="home-empty">waiting for the first Tracked Repository…</p></section>
 <div id="home-errors"></div>`;
 }
 

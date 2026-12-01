@@ -37,33 +37,59 @@ export function userLink(login: string | null, url: string | null): string {
   return `<a class="user-ref" href="${esc(url ?? `https://github.com/${login}`)}" target="_blank" rel="noreferrer">${esc(login)}</a>`;
 }
 
-/** The top navigation bar: the shell every screen shares, as wide as the content column. */
-function topbar(owner: string, active: string): string {
-  const repos = TRACKED_REPOS.map(
-    (repo) =>
-      `<li><a href="${esc(repoHref(repo))}"${active === repo ? ' class="active"' : ""}>${esc(repoShort(repo))}<span class="owner">${esc(
-        repo.split("/")[0] ?? "",
-      )}</span></a></li>`,
-  ).join("");
-  return `<header class="topbar">
-  <div class="shell topbar-inner">
-    <div class="topbar-row">
-      <a class="brand" href="/">Forge View<span class="proto">prototype</span></a>
-      <div class="font-switch" id="font-switch" role="group" aria-label="Font">
-        <button data-font-choice="geist">Geist + Helix</button>
-        <button data-font-choice="system">System</button>
-        <button data-font-choice="inter">Inter</button>
-        <button data-font-choice="plex">IBM Plex</button>
-      </div>
-      <span class="who">${userLink(owner, `https://github.com/${owner}`)}</span>
-    </div>
-    <nav class="topbar-nav">
-      <a class="home-link${active === "home" ? " active" : ""}" href="/">Home · In-flight PRs</a>
-      <span class="nav-label">Tracked Repositories</span>
-      <ul class="repos">${repos}</ul>
-    </nav>
+/** Tracked Repositories in the order the sidebar shows them: grouped by owner, first seen first. */
+function byOwner(): Map<string, string[]> {
+  const groups = new Map<string, string[]>();
+  for (const repo of TRACKED_REPOS) {
+    const owner = repo.split("/")[0] ?? repo;
+    groups.set(owner, [...(groups.get(owner) ?? []), repo]);
+  }
+  return groups;
+}
+
+/**
+ * The left navigation every screen shares: Home, then the Tracked Repositories under their
+ * owner. The collapse button leaves a narrow rail; the state lives in `localStorage` and is
+ * applied by the inline script in <head>, so a collapsed page never flashes open.
+ */
+function sidebar(owner: string, active: string): string {
+  const groups = [...byOwner()]
+    .map(
+      ([org, repos]) => `<div class="nav-owner"><h2>${esc(org)}</h2><ul class="repos">${repos
+        .map(
+          (repo) =>
+            `<li><a href="${esc(repoHref(repo))}"${active === repo ? ' class="active"' : ""} title="${esc(repo)}">` +
+            `<span class="initial">${esc(repoShort(repo).slice(0, 1).toUpperCase())}</span>` +
+            `<span class="label">${esc(repoShort(repo))}</span></a></li>`,
+        )
+        .join("")}</ul></div>`,
+    )
+    .join("");
+  return `<aside class="sidebar" id="sidebar">
+  <div class="sidebar-top">
+    <a class="brand" href="/" title="Forge View">
+      <span class="brand-mark">FV</span>
+      <span class="brand-name">Forge View<span class="proto">prototype</span></span>
+    </a>
+    <button id="sidebar-toggle" type="button" aria-controls="sidebar-nav" aria-label="Collapse sidebar"></button>
   </div>
-</header>`;
+  <nav class="sidebar-nav" id="sidebar-nav">
+    <a class="home-link${active === "home" ? " active" : ""}" href="/" title="Home">
+      <span class="initial">⌂</span><span class="label">Home</span>
+    </a>
+    <p class="nav-label">Tracked Repositories</p>
+    ${groups}
+  </nav>
+  <div class="sidebar-foot">
+    <span class="who">${userLink(owner, `https://github.com/${owner}`)}</span>
+    <div class="font-switch" id="font-switch" role="group" aria-label="Font">
+      <button data-font-choice="geist">Geist + Helix</button>
+      <button data-font-choice="system">System</button>
+      <button data-font-choice="inter">Inter</button>
+      <button data-font-choice="plex">IBM Plex</button>
+    </div>
+  </div>
+</aside>`;
 }
 
 export interface PageOptions {
@@ -84,7 +110,8 @@ export function page({ title, owner, active, content }: PageOptions): string {
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>${esc(title)} · Forge View prototype</title>
-<script>try{var f=localStorage.getItem("forge-font");if(f)document.documentElement.dataset.font=f}catch(e){}
+<script>try{var f=localStorage.getItem("forge-font");if(f)document.documentElement.dataset.font=f;
+var s=localStorage.getItem("forge-sidebar");if(s==="collapsed")document.documentElement.dataset.sidebar=s}catch(e){}
 window.__pending=[];window.__section=function(n,p){window.__pending.push([n,p])};</script>
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <!-- Only the Inter and IBM Plex pairs need it, so it must not block the first paint. -->
@@ -92,13 +119,15 @@ window.__pending=[];window.__section=function(n,p){window.__pending.push([n,p])}
 <style>${STYLES}</style>
 </head>
 <body>
-${topbar(owner, active)}
+<div class="layout">
+${sidebar(owner, active)}
 <script src="/assets/app.js"></script>
 <main class="shell">${content}`;
 }
 
 /** The end of every page: closes the document and starts the feedback overlay. */
 export const PAGE_END = `</main>
+</div>
 <script type="module" src="/assets/feedback.js"></script>
 </body>
 </html>`;
@@ -124,7 +153,7 @@ export const STYLES = `
   --muted: #8b98a9; --accent: #5aa9e6; --closing: #e0705a; --ok: #5fbf86; --warn: #d9a750;
   --sans: "Geist", ui-sans-serif, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
   --mono: "Helix Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  --shell: 1080px;
+  --shell: 810px;
   color-scheme: dark;
 }
 html[data-font="system"] {
@@ -144,23 +173,45 @@ body { margin: 0; background: var(--bg); color: var(--text); font: 16px/1.6 var(
 a { color: var(--accent); text-decoration: none; }
 a:hover { text-decoration: underline; }
 .shell { width: 100%; max-width: var(--shell); margin: 0 auto; padding: 0 20px; }
-main.shell { padding: 20px 20px 80px; }
-.topbar { background: var(--panel); border-bottom: 1px solid var(--line); position: sticky; top: 0; z-index: 20; }
-.topbar-inner { padding-top: 10px; padding-bottom: 8px; }
-.topbar-row { display: flex; align-items: center; gap: 14px; }
+main.shell { flex: 1 1 auto; min-width: 0; padding: 20px 20px 80px; }
+.layout { display: flex; align-items: flex-start; }
+.sidebar { position: sticky; top: 0; flex: 0 0 auto; display: flex; flex-direction: column; gap: 12px;
+  width: 232px; height: 100vh; overflow-y: auto; padding: 10px 12px 14px;
+  background: var(--panel); border-right: 1px solid var(--line); font-size: 14px; }
+.sidebar-top { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
 .brand { font-weight: 650; font-size: 17px; color: var(--text); display: flex; align-items: baseline; gap: 8px; }
 .brand .proto { font-size: 11px; letter-spacing: .12em; text-transform: uppercase; color: var(--warn); }
-.who { margin-left: auto; font-size: 13px; }
+.brand-mark { display: none; font: 600 15px/1 var(--mono); }
+#sidebar-toggle { background: var(--panel-2); color: var(--muted); border: 1px solid var(--line); border-radius: 5px;
+  padding: 2px 7px; font: inherit; line-height: 1.2; cursor: pointer; }
+#sidebar-toggle::before { content: "«"; }
+#sidebar-toggle:hover { color: var(--text); border-color: var(--accent); }
+.sidebar-nav { display: flex; flex-direction: column; gap: 2px; }
+.sidebar-nav .nav-label { margin: 8px 0 0; font-size: 11px; letter-spacing: .1em; text-transform: uppercase; color: var(--muted); }
+.nav-owner h2 { margin: 10px 0 2px; font-size: 12px; font-weight: 600; }
+.sidebar .repos { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
+.sidebar .repos a, .sidebar .home-link { display: flex; gap: 8px; align-items: baseline;
+  padding: 3px 8px; border-radius: 6px; border: 1px solid transparent; color: var(--text); font-size: 13px; }
+.sidebar .repos a .initial { display: none; }
+.sidebar .repos a:hover, .sidebar .home-link:hover, .sidebar .repos a.active, .sidebar .home-link.active {
+  border-color: var(--accent); text-decoration: none; }
+.sidebar-foot { margin-top: auto; display: flex; flex-direction: column; gap: 8px; }
+.sidebar .who { font-size: 13px; }
 .font-switch, .seg { display: flex; gap: 4px; }
+.sidebar .font-switch { flex-wrap: wrap; }
 .font-switch button, .seg button { background: var(--panel-2); color: var(--muted); border: 1px solid var(--line); border-radius: 5px;
   padding: 3px 8px; font-size: 12px; font-family: inherit; cursor: pointer; }
 .font-switch button.active, .seg button.active { color: var(--text); border-color: var(--accent); }
-.topbar-nav { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; margin-top: 6px; font-size: 14px; }
-.topbar-nav .nav-label { font-size: 11px; letter-spacing: .1em; text-transform: uppercase; color: var(--muted); margin-left: 6px; }
-.topbar-nav .repos { list-style: none; display: flex; flex-wrap: wrap; gap: 4px; margin: 0; padding: 0; }
-.topbar-nav .repos a { display: inline-flex; gap: 6px; padding: 2px 8px; border-radius: 999px; border: 1px solid var(--line); color: var(--text); font-size: 13px; }
-.topbar-nav .repos a .owner { color: var(--muted); font-size: 11px; }
-.topbar-nav .repos a.active, .topbar-nav .repos a:hover, .topbar-nav .home-link.active { border-color: var(--accent); text-decoration: none; }
+html[data-sidebar="collapsed"] .sidebar { width: 58px; padding: 8px 6px; }
+html[data-sidebar="collapsed"] #sidebar-toggle::before { content: "»"; }
+html[data-sidebar="collapsed"] .sidebar .sidebar-top { flex-direction: column; align-items: center; }
+html[data-sidebar="collapsed"] .sidebar .brand-name, html[data-sidebar="collapsed"] .sidebar .label,
+html[data-sidebar="collapsed"] .sidebar .nav-label, html[data-sidebar="collapsed"] .sidebar .nav-owner h2,
+html[data-sidebar="collapsed"] .sidebar .font-switch, html[data-sidebar="collapsed"] .sidebar .who { display: none; }
+html[data-sidebar="collapsed"] .sidebar .brand-mark, html[data-sidebar="collapsed"] .sidebar .repos a .initial { display: inline; }
+html[data-sidebar="collapsed"] .sidebar .home-link, html[data-sidebar="collapsed"] .sidebar .repos a {
+  justify-content: center; gap: 0; padding: 3px 0; }
+html[data-sidebar="collapsed"] .sidebar .nav-owner + .nav-owner { margin-top: 6px; }
 h1 { font-size: 22px; line-height: 1.3; margin: 0 0 4px; }
 h2 { font-size: 15px; }
 .muted { color: var(--muted); }
@@ -172,11 +223,11 @@ h2 { font-size: 15px; }
 .badge.closing { color: var(--closing); border-color: #5a3630; text-transform: none; }
 .gh { font-size: 12px; color: var(--muted); }
 .repo-group { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 10px 14px; margin-bottom: 14px; }
-.repo-group h3 { font-size: 14px; margin: 0 0 8px; display: flex; gap: 8px; align-items: baseline; }
+.repo-group h2 { font-size: 22px; line-height: 1.3; margin: 0 0 8px; display: flex; gap: 8px; align-items: baseline; }
+.repo-group h2 .gh { font-size: 12px; font-weight: 400; }
 .pr-card { border-top: 1px solid var(--line); padding: 8px 0; }
 .pr-card:first-of-type { border-top: 0; }
-.pr-title { display: flex; gap: 8px; align-items: baseline; font-weight: 550; }
-.pr-body { color: var(--muted); font-size: 13px; margin: 4px 0 0; white-space: pre-wrap; max-height: 3.2em; overflow: hidden; }
+.pr-title { font-weight: 550; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .links { margin: 6px 0 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 3px; }
 .links li::before { content: "→ "; color: var(--muted); }
 .closing-link { color: var(--closing); }

@@ -1,44 +1,21 @@
 // Home: render at once, then append one section per Tracked Repository as its snapshot
 // arrives. A repository gets a section only when it has at least one In-flight PR.
 
-import type { InFlightPR, ItemRef, RepoSnapshot } from "../src/domain.ts";
+import type { InFlightPR, RepoSnapshot } from "../src/domain.ts";
 import { esc } from "./sections.ts";
 
-function itemAnchor(ref: ItemRef, options: { closing?: boolean; showRepo?: boolean } = {}): string {
-  const label = `${options.showRepo ? `${ref.repo.split("/")[1] ?? ref.repo}#` : "#"}${ref.number}`;
-  return (
-    `<a class="item-ref${options.closing ? " closing-link" : ""}" href="/item/${esc(ref.repo)}/${ref.number}" data-gh-item="${esc(ref.id)}">` +
-    `${esc(label)} ${esc(ref.title)}${options.closing ? ' <span class="badge closing">closes</span>' : ""}</a>` +
-    ` <a class="gh" href="${esc(ref.url)}" target="_blank" rel="noreferrer">↗</a>`
-  );
-}
-
-function bodyHead(body: string): string {
-  // The body is Markdown: strip the leading markers so the preview reads as text.
-  const lines = body
-    .split("\n")
-    .filter((line) => line.trim().length > 0)
-    .slice(0, 2)
-    .map((line) => line.replace(/^[\s>#*+-]+/, ""))
-    .join("\n");
-  return lines ? `<div class="pr-body">${esc(lines.slice(0, 240))}</div>` : "";
-}
-
+/** One In-flight PR as one line: its number and title, both linking to its Item page. */
 function prCard(entry: InFlightPR): string {
-  const links = [...entry.links].sort((a, b) => Number(b.closing) - Number(a.closing));
-  return `<div class="pr-card">
-  <div class="pr-title">${itemAnchor(entry.item)}</div>
-  ${bodyHead(entry.item.body)}
-  ${links.length ? `<ul class="links">${links.map((link) => `<li>${itemAnchor(link.target, { closing: link.closing, showRepo: true })}</li>`).join("")}</ul>` : ""}
-</div>`;
+  const ref = entry.item;
+  return `<div class="pr-card"><div class="pr-title"><a class="item-ref" href="/item/${esc(ref.repo)}/${ref.number}" data-gh-item="${esc(ref.id)}">#${ref.number} ${esc(ref.title)}</a></div></div>`;
 }
 
 /** One Tracked Repository with In-flight PRs: its own boundary, its name, its way out. */
 function repoSection(snapshot: RepoSnapshot): HTMLElement {
   const wrapper = document.createElement("section");
   wrapper.className = "repo-group";
-  wrapper.innerHTML = `<h3><a href="/repo/${esc(snapshot.repo)}">${esc(snapshot.repo)}</a>
-    <a class="gh" href="${esc(snapshot.url)}" target="_blank" rel="noreferrer">↗ GitHub</a></h3>
+  wrapper.innerHTML = `<h2><a href="/repo/${esc(snapshot.repo)}">${esc(snapshot.repo)}</a>
+    <a class="gh" href="${esc(snapshot.url)}" target="_blank" rel="noreferrer">↗ GitHub</a></h2>
     ${snapshot.inFlight.map(prCard).join("")}`;
   return wrapper;
 }
