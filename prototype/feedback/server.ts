@@ -14,7 +14,7 @@
 
 import { mkdir } from "node:fs/promises";
 import { join, resolve } from "node:path";
-import type { FeedbackPayload, GeneralFeedback, Rect, RegionFeedback } from "./types.ts";
+import type { FeedbackPayload, GeneralFeedback, PageFeedback, Rect, RegionFeedback } from "./types.ts";
 
 /** Bundle the overlay for the browser; the caller serves it as /assets/feedback.js. */
 export async function buildOverlay(): Promise<string> {
@@ -63,7 +63,7 @@ export async function sendFeedback(request: Request): Promise<Response> {
   const markdownPath = join(folder, "feedback.md");
   await Bun.write(markdownPath, markdown(payload, sentAt));
 
-  const message = `${payload.regions.length} region + ${payload.general.length} general comments ${markdownPath}`;
+  const message = `${payload.regions.length} region + ${payload.pages.length} page + ${payload.general.length} general comments ${markdownPath}`;
   try {
     const child = Bun.spawn(["recado", "send", to, "--kind", "message", message], {
       stdin: "ignore",
@@ -79,7 +79,13 @@ export async function sendFeedback(request: Request): Promise<Response> {
     return json({ error: `could not run recado: ${error instanceof Error ? error.message : String(error)}`, dir: folder }, 502);
   }
 
-  return json({ ok: true, dir: folder, regions: payload.regions.length, general: payload.general.length });
+  return json({
+    ok: true,
+    dir: folder,
+    regions: payload.regions.length,
+    pages: payload.pages.length,
+    general: payload.general.length,
+  });
 }
 
 function json(body: unknown, status = 200): Response {
@@ -115,16 +121,26 @@ function normalizeRegion(value: unknown): RegionFeedback {
   };
 }
 
+function normalizePage(value: unknown): PageFeedback {
+  const page = (value ?? {}) as Partial<PageFeedback>;
+  return { url: asString(page.url), comment: asString(page.comment) };
+}
+
 function normalizeGeneral(value: unknown): GeneralFeedback {
   const general = (value ?? {}) as Partial<GeneralFeedback>;
   return { url: asString(general.url), comment: asString(general.comment) };
 }
 
 function normalize(raw: unknown): FeedbackPayload {
-  const input = (raw ?? {}) as { regions?: unknown; general?: unknown };
+  const input = (raw ?? {}) as { regions?: unknown; pages?: unknown; general?: unknown };
   const regions: unknown[] = Array.isArray(input.regions) ? input.regions : [];
+  const pages: unknown[] = Array.isArray(input.pages) ? input.pages : [];
   const general: unknown[] = Array.isArray(input.general) ? input.general : [];
-  return { regions: regions.map(normalizeRegion), general: general.map(normalizeGeneral) };
+  return {
+    regions: regions.map(normalizeRegion),
+    pages: pages.map(normalizePage),
+    general: general.map(normalizeGeneral),
+  };
 }
 
 function markdown(payload: FeedbackPayload, sentAt: Date): string {
@@ -132,9 +148,23 @@ function markdown(payload: FeedbackPayload, sentAt: Date): string {
     `# Prototype feedback — ${sentAt.toISOString()}`,
     "",
     `- Sent: ${sentAt.toISOString()}`,
-    `- ${payload.regions.length} region + ${payload.general.length} general comments`,
+    `- ${payload.regions.length} region + ${payload.pages.length} page + ${payload.general.length} general comments`,
     "",
   ];
+
+  if (payload.pages.length) {
+    lines.push("## Page comments", "");
+    payload.pages.forEach((entry, index) => {
+      lines.push(
+        `### Page ${index + 1}`,
+        "",
+        `- Page: ${entry.url || "(unknown)"}`,
+        "",
+        entry.comment || "_(no text)_",
+        "",
+      );
+    });
+  }
 
   if (payload.general.length) {
     lines.push("## General comments", "");

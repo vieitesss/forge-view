@@ -9,7 +9,8 @@ prototypes so later prototypes reuse it unchanged.
 
 ```
 prototype/feedback/
-  overlay.ts   browser half: Review button, drag-to-comment, markers, panel, screen capture
+  overlay.ts   browser half: review switch, comment-count pill, drag-to-comment, movable panel,
+               page comments, screen capture
   server.ts    server half: buildOverlay() and sendFeedback() (POST /api/feedback/send)
   types.ts     payload shared by both halves (type-only)
 ```
@@ -50,16 +51,26 @@ stays usable (the comments stay in the browser until it is configured).
 
 ## UI flow
 
-1. A small **Review** button sits in the bottom-right corner of every page. Click it to enter
-   review mode: the page is covered by a crosshair layer and the panel opens on the right.
-2. Drag a rectangle over any part of the page. On release a comment box opens next to it;
-   **Save** keeps the comment as a numbered marker on the page.
-3. Click a marker (or **Edit** in the panel) to change its comment or **Delete** it.
+Two pills sit in the bottom-right corner of every page:
+
+- **Normal mode / Review mode** is the review switch. On, the page is covered by a crosshair
+  layer and dragging draws a rectangle; off, the page is normal again (links, hovers). It never
+  opens the panel by itself.
+- **N comments** counts every unsent comment (regions, page comments, general) and opens or
+  closes the panel, in either mode.
+
+1. Turn **Review mode** on, then drag a rectangle over any part of the page. On release a
+   comment box opens next to it; **Save** keeps the comment as a numbered marker on the page.
+2. Click a marker (or **Edit** in the panel) to change a region comment or **Delete** it.
+3. The **This page** tab comments on the current page URL only; page comments can be edited and
+   deleted in place and are listed with the page they belong to.
 4. The **General** tab takes free-text comments about the whole prototype.
 5. **Send all** posts everything. On success the comments are cleared and the status line shows
    the folder that was written; on failure the comments stay and the status line shows the error.
-6. Click **Review** again (or **×**) to leave review mode: the overlay disappears, so page links
-   and hover cards behave normally.
+
+Drag the panel by its header to move it anywhere in the viewport; the position is remembered in
+`localStorage` and clamped back inside the viewport when the window shrinks. The draw layer does
+not take the wheel or trackpad, so the page still scrolls in review mode.
 
 Comments are kept in `localStorage` (`forge.feedback.v1`) until they are sent, so they survive
 navigation and reloads. The panel lists every comment with the page it belongs to; markers for
@@ -83,15 +94,15 @@ without a PNG.
 
 ```
 $FEEDBACK_DIR/feedback-2026-12-01T09-41-22.512Z/
-  feedback.md    general comments first, then each region comment
+  feedback.md    page comments, then general comments, then each region comment
   region-1.png   one per region comment that has a crop
 ```
 
 `feedback.md` carries, per region: number, URL, rect, captured text, CSS path, comment, image
-link. After writing the folder the server runs:
+link; per page comment: the page URL and the text. After writing the folder the server runs:
 
 ```sh
-recado send "$FEEDBACK_TO" --kind message "<N region + M general comments> <absolute path to feedback.md>"
+recado send "$FEEDBACK_TO" --kind message "<N region + P page + M general comments> <absolute path to feedback.md>"
 ```
 
 (`recado send` takes exactly two positional arguments, so the path travels inside the message.)

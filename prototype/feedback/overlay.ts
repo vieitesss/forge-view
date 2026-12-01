@@ -1,16 +1,19 @@
 // Review overlay for the Forge View prototypes. Throwaway tooling, no dependencies.
 //
-// Served as /assets/feedback.js on every page. In review mode:
-//   - drag a rectangle over the page to comment on that region (numbered marker, edit, delete),
-//   - the "General" tab takes free-text comments about the whole prototype,
-//   - "Send all" POSTs everything to /api/feedback/send.
+// Served as /assets/feedback.js on every page. Two pills sit bottom-right:
+//   - "Normal mode" / "Review mode" switches rectangle drawing on and off,
+//   - "N comments" opens the comments panel, in either mode.
+// In review mode dragging a rectangle over the page comments on that region (numbered marker,
+// edit, delete). The panel also takes "This page" comments (the current URL) and "General"
+// comments about the whole prototype. "Send all" POSTs everything to /api/feedback/send.
 //
 // Comments live in localStorage until they are sent, so they survive navigation.
 
-import type { FeedbackPayload, GeneralFeedback, Rect, RegionFeedback } from "./types.ts";
+import type { FeedbackPayload, GeneralFeedback, PageFeedback, Rect, RegionFeedback } from "./types.ts";
 
 const ROOT_ID = "fv-root";
 const STORE_KEY = "forge.feedback.v1";
+const PANEL_KEY = "forge.feedback.panel.v1";
 const MAX_TEXT = 1024;
 const MAX_PNG_WIDTH = 900;
 const MIN_DRAG = 8;
@@ -18,35 +21,49 @@ const MIN_DRAG = 8;
 interface StoredRegion extends RegionFeedback {
   id: string;
 }
+interface StoredPage extends PageFeedback {
+  id: string;
+}
 interface StoredGeneral extends GeneralFeedback {
   id: string;
 }
 interface Store {
   regions: StoredRegion[];
+  pages: StoredPage[];
   general: StoredGeneral[];
 }
 
-const emptyStore = (): Store => ({ regions: [], general: [] });
+const emptyStore = (): Store => ({ regions: [], pages: [], general: [] });
 
 let store: Store = loadStore();
+let panelAt: { x: number; y: number } | null = loadPanelPos();
 let review = false;
 let stream: MediaStream | null = null;
 let drag: { x: number; y: number } | null = null;
 let editing: { id: string | null; rect: Rect } | null = null;
+let editingPage: { id: string; draft: string } | null = null;
+let panelDrag: { dx: number; dy: number } | null = null;
 let dom: Dom;
 let scrollQueued = false;
 
 interface Dom {
   root: HTMLDivElement;
   toggle: HTMLButtonElement;
+  comments: HTMLButtonElement;
   panel: HTMLDivElement;
-  count: HTMLSpanElement;
+  head: HTMLDivElement;
   close: HTMLButtonElement;
   tabRegions: HTMLButtonElement;
+  tabPage: HTMLButtonElement;
   tabGeneral: HTMLButtonElement;
   bodyRegions: HTMLDivElement;
+  bodyPage: HTMLDivElement;
   bodyGeneral: HTMLDivElement;
+  hint: HTMLParagraphElement;
   regionList: HTMLDivElement;
+  pageInput: HTMLTextAreaElement;
+  pageAdd: HTMLButtonElement;
+  pageList: HTMLDivElement;
   generalInput: HTMLTextAreaElement;
   generalAdd: HTMLButtonElement;
   generalList: HTMLDivElement;
@@ -70,10 +87,11 @@ const CSS = `
   border: 1px solid #33405a; border-radius: 6px; padding: 4px 9px; }
 #${ROOT_ID} button:hover { border-color: #5c9bff; }
 #${ROOT_ID} button:disabled { opacity: .5; cursor: default; }
-.fv-toggle { position: absolute; right: 14px; bottom: 14px; z-index: 3; pointer-events: auto;
-  border-radius: 999px !important; padding: 6px 13px !important; box-shadow: 0 6px 20px #0009; }
-.fv-toggle.on { background: #2f6fdd !important; border-color: #5c9bff !important; color: #fff; }
-.fv-draw { position: fixed; inset: 0; z-index: 0; cursor: crosshair; user-select: none; touch-action: none;
+.fv-dock { position: absolute; right: 14px; bottom: 14px; z-index: 3; display: flex; gap: 8px;
+  pointer-events: auto; }
+.fv-pill { border-radius: 999px !important; padding: 6px 13px !important; box-shadow: 0 6px 20px #0009; }
+.fv-pill.on { background: #2f6fdd !important; border-color: #5c9bff !important; color: #fff; }
+.fv-draw { position: fixed; inset: 0; z-index: 0; cursor: crosshair; user-select: none; touch-action: pan-y;
   pointer-events: auto; }
 .fv-marquee { position: absolute; border: 1px dashed #5c9bff; background: #5c9bff26; pointer-events: none; }
 .fv-markers { position: fixed; inset: 0; z-index: 1; pointer-events: none; }
@@ -82,17 +100,18 @@ const CSS = `
 .fv-marker:hover { background: #5c9bff33; }
 .fv-num { position: absolute; left: -2px; top: -19px; border-radius: 999px; padding: 1px 6px;
   background: #2f6fdd; color: #fff; font-weight: 600; font-size: 11px; }
-.fv-panel { position: absolute; top: 12px; right: 12px; bottom: 62px; width: 330px; z-index: 3;
+.fv-panel { position: absolute; width: 330px; max-height: min(720px, calc(100vh - 24px)); z-index: 3;
   display: flex; flex-direction: column; gap: 8px; padding: 10px; pointer-events: auto;
   background: #10151d; border: 1px solid #2a3444; border-radius: 10px; box-shadow: 0 20px 48px #000b; }
-.fv-head { display: flex; align-items: center; gap: 8px; }
+.fv-head { display: flex; align-items: center; gap: 8px; cursor: grab; user-select: none;
+  touch-action: none; }
+.fv-head.dragging { cursor: grabbing; }
 .fv-head strong { font-size: 13px; }
-.fv-count { margin-right: auto; color: #8a97a8; }
-.fv-x { padding: 0 7px !important; font-size: 15px !important; line-height: 20px; }
+.fv-x { margin-left: auto; padding: 0 7px !important; font-size: 15px !important; line-height: 20px; }
 .fv-tabs { display: flex; gap: 4px; }
 .fv-tabs button { flex: 1; color: #8a97a8; }
 .fv-tabs button.on { color: #fff; border-color: #5c9bff; background: #22303f; }
-.fv-body { flex: 1; overflow: auto; display: flex; flex-direction: column; gap: 6px; }
+.fv-body { flex: 1; min-height: 0; overflow: auto; display: flex; flex-direction: column; gap: 6px; }
 .fv-hint, .fv-empty { margin: 0; color: #7f8c9d; }
 .fv-input { width: 100%; min-height: 64px; resize: vertical; background: #0b1016; color: #d9e0ea;
   border: 1px solid #33405a; border-radius: 6px; padding: 6px; font: inherit; }
@@ -116,22 +135,32 @@ const CSS = `
 `;
 
 const TEMPLATE = `
-<button class="fv-toggle" data-fv="toggle" type="button" title="Comment on this prototype">Review</button>
+<div class="fv-dock">
+  <button class="fv-pill" data-fv="toggle" type="button" aria-pressed="false"
+    title="Switch review mode on or off">Normal mode</button>
+  <button class="fv-pill" data-fv="comments" type="button" aria-expanded="false"
+    title="Open the comments panel">0 comments</button>
+</div>
 <div class="fv-draw" data-fv="draw" hidden><div class="fv-marquee" data-fv="marquee" hidden></div></div>
 <div class="fv-markers" data-fv="markers" hidden></div>
 <div class="fv-panel" data-fv="panel" hidden>
-  <div class="fv-head">
-    <strong>Review</strong>
-    <span class="fv-count" data-fv="count"></span>
-    <button class="fv-x" data-fv="close" type="button" title="Leave review mode">×</button>
+  <div class="fv-head" data-fv="head">
+    <strong>Comments</strong>
+    <button class="fv-x" data-fv="close" type="button" title="Close the comments panel">×</button>
   </div>
   <div class="fv-tabs">
     <button data-fv="tab-regions" class="on" type="button">Regions</button>
+    <button data-fv="tab-page" type="button">This page</button>
     <button data-fv="tab-general" type="button">General</button>
   </div>
   <div class="fv-body" data-fv="body-regions">
-    <p class="fv-hint">Drag a rectangle over the page to comment on that region.</p>
+    <p class="fv-hint" data-fv="hint">Turn review mode on to comment on a region.</p>
     <div data-fv="region-list"></div>
+  </div>
+  <div class="fv-body" data-fv="body-page" hidden>
+    <textarea class="fv-input" data-fv="page-input" placeholder="Comment about this whole page…"></textarea>
+    <button data-fv="page-add" type="button">Add page comment</button>
+    <div data-fv="page-list"></div>
   </div>
   <div class="fv-body" data-fv="body-general" hidden>
     <textarea class="fv-input" data-fv="general-input" placeholder="Comment about the whole prototype…"></textarea>
@@ -181,14 +210,21 @@ function mountDom(): Dom {
   return {
     root,
     toggle: pick<HTMLButtonElement>("toggle"),
+    comments: pick<HTMLButtonElement>("comments"),
     panel: pick<HTMLDivElement>("panel"),
-    count: pick<HTMLSpanElement>("count"),
+    head: pick<HTMLDivElement>("head"),
     close: pick<HTMLButtonElement>("close"),
     tabRegions: pick<HTMLButtonElement>("tab-regions"),
+    tabPage: pick<HTMLButtonElement>("tab-page"),
     tabGeneral: pick<HTMLButtonElement>("tab-general"),
     bodyRegions: pick<HTMLDivElement>("body-regions"),
+    bodyPage: pick<HTMLDivElement>("body-page"),
     bodyGeneral: pick<HTMLDivElement>("body-general"),
+    hint: pick<HTMLParagraphElement>("hint"),
     regionList: pick<HTMLDivElement>("region-list"),
+    pageInput: pick<HTMLTextAreaElement>("page-input"),
+    pageAdd: pick<HTMLButtonElement>("page-add"),
+    pageList: pick<HTMLDivElement>("page-list"),
     generalInput: pick<HTMLTextAreaElement>("general-input"),
     generalAdd: pick<HTMLButtonElement>("general-add"),
     generalList: pick<HTMLDivElement>("general-list"),
@@ -207,9 +243,12 @@ function mountDom(): Dom {
 
 function install(): void {
   dom.toggle.addEventListener("click", () => setReview(!review));
-  dom.close.addEventListener("click", () => setReview(false));
+  dom.comments.addEventListener("click", () => setPanel(dom.panel.hasAttribute("hidden")));
+  dom.close.addEventListener("click", () => setPanel(false));
   dom.tabRegions.addEventListener("click", () => setTab("regions"));
+  dom.tabPage.addEventListener("click", () => setTab("page"));
   dom.tabGeneral.addEventListener("click", () => setTab("general"));
+  dom.pageAdd.addEventListener("click", addPage);
   dom.generalAdd.addEventListener("click", addGeneral);
   dom.send.addEventListener("click", () => void sendAll());
   dom.boxSave.addEventListener("click", () => void saveBox());
@@ -228,6 +267,41 @@ function install(): void {
     store.general = store.general.filter((candidate) => candidate.id !== button.dataset.fvId);
     saveStore();
     render();
+  });
+  dom.pageList.addEventListener("input", (event) => {
+    const area = (event.target as Element | null)?.closest<HTMLTextAreaElement>("[data-fv-page-edit]");
+    if (!area || !editingPage) return;
+    editingPage.draft = area.value;
+  });
+  dom.pageList.addEventListener("click", (event) => {
+    const button = (event.target as Element | null)?.closest<HTMLElement>("[data-fv-action]");
+    const id = button?.dataset.fvId;
+    if (!button || !id) return;
+    const entry = store.pages.find((candidate) => candidate.id === id);
+    switch (button.dataset.fvAction) {
+      case "edit":
+        if (!entry) return;
+        editingPage = { id, draft: entry.comment };
+        renderPages();
+        return;
+      case "save":
+        if (!entry || editingPage?.id !== id) return;
+        entry.comment = editingPage.draft.trim();
+        editingPage = null;
+        saveStore();
+        render();
+        return;
+      case "cancel":
+        editingPage = null;
+        renderPages();
+        return;
+      case "delete":
+        store.pages = store.pages.filter((candidate) => candidate.id !== id);
+        if (editingPage?.id === id) editingPage = null;
+        saveStore();
+        render();
+        return;
+    }
   });
   dom.markers.addEventListener("click", (event) => {
     const marker = (event.target as Element | null)?.closest<HTMLElement>(".fv-marker");
@@ -269,8 +343,28 @@ function install(): void {
   document.addEventListener("keydown", (event) => {
     if (event.key === "Escape" && !dom.box.hidden) closeBox();
   });
+  dom.head.addEventListener("pointerdown", (event) => {
+    if (event.button !== 0) return;
+    if ((event.target as Element | null)?.closest("button")) return;
+    event.preventDefault();
+    const box = dom.panel.getBoundingClientRect();
+    panelDrag = { dx: event.clientX - box.left, dy: event.clientY - box.top };
+    dom.head.setPointerCapture(event.pointerId);
+    dom.head.classList.add("dragging");
+  });
+  dom.head.addEventListener("pointermove", (event) => {
+    if (!panelDrag) return;
+    movePanel(event.clientX - panelDrag.dx, event.clientY - panelDrag.dy);
+  });
+  dom.head.addEventListener("pointerup", endPanelDrag);
+  dom.head.addEventListener("pointercancel", endPanelDrag);
+  dom.head.addEventListener("lostpointercapture", endPanelDrag);
+
   window.addEventListener("scroll", reposition, { passive: true });
-  window.addEventListener("resize", reposition);
+  window.addEventListener("resize", () => {
+    placePanel();
+    reposition();
+  });
 }
 
 /** Markers and markers only: page coordinates become client coordinates, so redraw after scroll. */
@@ -286,9 +380,12 @@ function reposition(): void {
 function setReview(on: boolean): void {
   review = on;
   dom.toggle.classList.toggle("on", on);
-  dom.toggle.textContent = on ? "Reviewing" : "Review";
-  dom.panel.hidden = !on;
+  dom.toggle.textContent = on ? "Review mode" : "Normal mode";
+  dom.toggle.setAttribute("aria-pressed", String(on));
   dom.draw.hidden = !on;
+  dom.hint.textContent = on
+    ? "Drag a rectangle over the page to comment on that region."
+    : "Turn review mode on to comment on a region.";
   if (!on) {
     closeBox();
     stopStream();
@@ -296,19 +393,59 @@ function setReview(on: boolean): void {
   renderMarkers();
 }
 
-function setTab(tab: "regions" | "general"): void {
-  const regions = tab === "regions";
-  dom.bodyRegions.hidden = !regions;
-  dom.bodyGeneral.hidden = regions;
-  dom.tabRegions.classList.toggle("on", regions);
-  dom.tabGeneral.classList.toggle("on", !regions);
+function setPanel(open: boolean): void {
+  dom.panel.hidden = !open;
+  dom.comments.classList.toggle("on", open);
+  dom.comments.setAttribute("aria-expanded", String(open));
+  if (open) placePanel();
+}
+
+/** The panel sits anywhere in the viewport; its position comes back from localStorage. */
+function placePanel(): void {
+  if (dom.panel.hidden) return;
+  const wanted = panelAt ?? { x: window.innerWidth - (dom.panel.offsetWidth || 330) - 12, y: 12 };
+  movePanel(wanted.x, wanted.y);
+}
+
+function movePanel(x: number, y: number): void {
+  const width = dom.panel.offsetWidth || 330;
+  const height = dom.panel.offsetHeight || 240;
+  panelAt = {
+    x: clamp(x, 8, Math.max(8, window.innerWidth - width - 8)),
+    y: clamp(y, 8, Math.max(8, window.innerHeight - height - 8)),
+  };
+  dom.panel.style.left = `${panelAt.x}px`;
+  dom.panel.style.top = `${panelAt.y}px`;
+}
+
+function endPanelDrag(): void {
+  if (!panelDrag) return;
+  panelDrag = null;
+  dom.head.classList.remove("dragging");
+  savePanelPos();
+}
+
+function setTab(tab: "regions" | "page" | "general"): void {
+  dom.bodyRegions.hidden = tab !== "regions";
+  dom.bodyPage.hidden = tab !== "page";
+  dom.bodyGeneral.hidden = tab !== "general";
+  dom.tabRegions.classList.toggle("on", tab === "regions");
+  dom.tabPage.classList.toggle("on", tab === "page");
+  dom.tabGeneral.classList.toggle("on", tab === "general");
 }
 
 function render(): void {
-  dom.count.textContent = `${store.regions.length} region · ${store.general.length} general`;
+  renderPill();
   renderMarkers();
   renderRegions();
+  renderPages();
   renderGeneral();
+}
+
+/** Every unsent comment: regions, page comments and general ones, across all pages. */
+function renderPill(): void {
+  const total = store.regions.length + store.pages.length + store.general.length;
+  dom.comments.textContent = `${total} comment${total === 1 ? "" : "s"}`;
 }
 
 function renderMarkers(): void {
@@ -348,6 +485,43 @@ function renderRegions(): void {
 </div>`,
     )
     .join("");
+}
+
+function renderPages(): void {
+  if (!store.pages.length) {
+    dom.pageList.innerHTML = `<p class="fv-empty">No page comments yet.</p>`;
+    return;
+  }
+  dom.pageList.innerHTML = store.pages
+    .map((entry, index) => {
+      const editingThis = editingPage?.id === entry.id;
+      return `<div class="fv-item">
+  <div class="fv-item-head"><span class="fv-label">P${index + 1}</span><span class="fv-url">${esc(pageKey(entry.url))}</span></div>
+  ${
+    editingThis
+      ? `<textarea class="fv-input" data-fv-page-edit>${esc(editingPage?.draft ?? "")}</textarea>
+  <div class="fv-item-actions">
+    <button data-fv-action="save" data-fv-id="${esc(entry.id)}" type="button">Save</button>
+    <button data-fv-action="cancel" data-fv-id="${esc(entry.id)}" type="button">Cancel</button>
+  </div>`
+      : `<div class="fv-item-text">${esc(entry.comment) || "<em>(no comment)</em>"}</div>
+  <div class="fv-item-actions">
+    <button data-fv-action="edit" data-fv-id="${esc(entry.id)}" type="button">Edit</button>
+    <button data-fv-action="delete" data-fv-id="${esc(entry.id)}" type="button">Delete</button>
+  </div>`
+  }
+</div>`;
+    })
+    .join("");
+}
+
+function addPage(): void {
+  const comment = dom.pageInput.value.trim();
+  if (!comment) return;
+  store.pages.push({ id: uid(), url: location.href, comment });
+  dom.pageInput.value = "";
+  saveStore();
+  render();
 }
 
 function renderGeneral(): void {
@@ -455,7 +629,7 @@ async function captureRegion(rect: Rect): Promise<Omit<RegionFeedback, "url" | "
 }
 
 async function sendAll(): Promise<void> {
-  if (!store.regions.length && !store.general.length) {
+  if (!store.regions.length && !store.pages.length && !store.general.length) {
     setStatus("Nothing to send yet.");
     return;
   }
@@ -463,6 +637,7 @@ async function sendAll(): Promise<void> {
   setStatus("Sending…");
   const payload: FeedbackPayload = {
     regions: store.regions.map(stripId),
+    pages: store.pages.map(stripId),
     general: store.general.map(stripId),
   };
   try {
@@ -646,10 +821,33 @@ function loadStore(): Store {
     const parsed = JSON.parse(raw) as Partial<Store>;
     return {
       regions: Array.isArray(parsed.regions) ? parsed.regions : [],
+      pages: Array.isArray(parsed.pages) ? parsed.pages : [],
       general: Array.isArray(parsed.general) ? parsed.general : [],
     };
   } catch {
     return emptyStore();
+  }
+}
+
+/** Panel position survives reloads; a missing or corrupt value falls back to the default corner. */
+function loadPanelPos(): { x: number; y: number } | null {
+  try {
+    const raw = localStorage.getItem(PANEL_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as { x?: unknown; y?: unknown };
+    if (typeof parsed.x !== "number" || typeof parsed.y !== "number") return null;
+    return { x: parsed.x, y: parsed.y };
+  } catch {
+    return null;
+  }
+}
+
+function savePanelPos(): void {
+  if (!panelAt) return;
+  try {
+    localStorage.setItem(PANEL_KEY, JSON.stringify(panelAt));
+  } catch {
+    // Losing the panel position costs one drag.
   }
 }
 

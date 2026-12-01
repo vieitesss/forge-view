@@ -24,6 +24,13 @@ export interface RegionFeedback {
   image: string | null;
 }
 
+/** One free-text comment about the whole page it was made on. */
+export interface PageFeedback {
+  /** Page URL the comment belongs to. */
+  url: string;
+  comment: string;
+}
+
 /** One free-text comment about the whole prototype. */
 export interface GeneralFeedback {
   url: string;
@@ -32,5 +39,6 @@ export interface GeneralFeedback {
 
 export interface FeedbackPayload {
   regions: RegionFeedback[];
+  pages: PageFeedback[];
   general: GeneralFeedback[];
 }
