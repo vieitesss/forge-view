@@ -3,7 +3,8 @@
 // which is never earlier than mergedAt / closedAt: paging may stop at the 30-day edge of
 // `updatedAt`, while the Items kept are the ones merged or closed inside the window.
 
-import { collect, graphql, spawnRunner, splitRepo, type Connection, type GhRunner } from "./gh.ts";
+import { requireRepo } from "../repo-id.ts";
+import { collect, graphql, spawnRunner, type Connection, type GhRunner } from "./gh.ts";
 import { mapRepo, recent, type RawItem, type RawRepo } from "./map.ts";
 import {
   CLOSED_ISSUES_PAGE,
@@ -25,7 +26,7 @@ export async function fetchRepo(
   owner: string,
   runner: GhRunner = spawnRunner,
 ): Promise<RepoItems> {
-  const [nameOwner, name] = splitRepo(repo);
+  const { owner: nameOwner, name } = requireRepo(repo);
   const variables = { owner: nameOwner, name };
   const data = await graphql<{ repository: RawRepo }>(runner, REPO_QUERY, variables);
   const now = Date.now();

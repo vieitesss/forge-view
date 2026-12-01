@@ -12,7 +12,8 @@ import {
   type ItemKind,
   type RepoItems,
 } from "../github/index.ts";
-import { repoId, type Store } from "../store/index.ts";
+import { parseRepo } from "../repo-id.ts";
+import type { Store } from "../store/index.ts";
 
 /** How often each Tracked Repository is polled. ADR 0002 fixes it at five minutes. */
 export const POLL_EVERY_MS = 5 * 60 * 1000;
@@ -25,15 +26,6 @@ export const ITEM_FRESH_MS = 30 * 1000;
 
 /** How long to stay quiet when GitHub refused without saying when it resets: one interval. */
 export const BACKOFF_WITHOUT_RESET_MS = POLL_EVERY_MS;
-
-/** The store's one form of a repository id, or null when the name is not `owner/name`. */
-const normalizeRepo = (repo: string): string | null => {
-  try {
-    return repoId(repo);
-  } catch {
-    return null;
-  }
-};
 
 export interface RepoStatus {
   repo: string;
@@ -155,8 +147,8 @@ export function createPoller(deps: PollerDeps): Poller {
   const refreshRepo = (rawRepo: string): Promise<void> => {
     // One key per repository: `Prefapp/Claims` and `prefapp/claims` are fetched once. A name
     // that is not a repository is not an error here, it is nothing to refresh.
-    const repo = normalizeRepo(rawRepo);
-    if (repo === null) return Promise.resolve();
+    const repo = parseRepo(rawRepo)?.id;
+    if (repo === undefined) return Promise.resolve();
     // Untracking drops the cached row; a fetch that began before it must not restore it.
     const tracked = isTracked(repo);
     return share(repoFetches, repo, () =>
@@ -169,8 +161,8 @@ export function createPoller(deps: PollerDeps): Poller {
   };
 
   const refreshItem = (rawRepo: string, kind: ItemKind, number: number): Promise<void> => {
-    const repo = normalizeRepo(rawRepo);
-    if (repo === null) return Promise.resolve();
+    const repo = parseRepo(rawRepo)?.id;
+    if (repo === undefined) return Promise.resolve();
     const cached = store.getItem(repo, kind, number);
     if (cached !== null && now() - cached.fetchedAt.getTime() < ITEM_FRESH_MS) return Promise.resolve();
     const tracked = isTracked(repo);

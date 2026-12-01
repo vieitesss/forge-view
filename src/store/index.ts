@@ -1,3 +1,3 @@
 // The Allowlist plus the disposable GitHub cache, in SQLite.
 
-export { defaultStorePath, openStore, repoId, type Cached, type Store } from "./store.ts";
+export { defaultStorePath, openStore, type Cached, type Store } from "./store.ts";

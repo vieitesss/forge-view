@@ -1,7 +1,8 @@
 // One Item: full body and Links always, comments always, and — for a PR — review threads,
 // checks and changed files with their patches. Nothing here is fetched for a listing.
 
-import { collect, graphql, rest, spawnRunner, splitRepo, type Connection, type GhRunner } from "./gh.ts";
+import { requireRepo } from "../repo-id.ts";
+import { collect, graphql, rest, spawnRunner, type Connection, type GhRunner } from "./gh.ts";
 import {
   toChecks,
   toCommit,
@@ -24,7 +25,7 @@ export async function fetchItem(
   number: number,
   runner: GhRunner = spawnRunner,
 ): Promise<ItemDetail> {
-  const [nameOwner, name] = splitRepo(repo);
+  const { owner: nameOwner, name } = requireRepo(repo);
   const variables = { owner: nameOwner, name, number };
 
   if (kind === "issue") {

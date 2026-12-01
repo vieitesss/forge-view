@@ -1,7 +1,8 @@
 // Allowlist management from the command line. There is no UI for it: the owner edits the
 // Allowlist with `track`, `untrack` and `list`.
 
-import { repoId, type Store } from "./store/index.ts";
+import { repoId } from "./repo-id.ts";
+import type { Store } from "./store/index.ts";
 
 /**
  * Runs `track owner/name`, `untrack owner/name` or `list` against the store and returns the

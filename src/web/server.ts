@@ -5,7 +5,8 @@
 import { sendFeedback } from "../review/server.ts";
 import type { Item } from "../github/index.ts";
 import type { Poller } from "../poller/index.ts";
-import { repoId, type Store } from "../store/index.ts";
+import { parseRepo } from "../repo-id.ts";
+import type { Store } from "../store/index.ts";
 import { emptyMessage, homeContent, repoSection, skeletonSection } from "./home.ts";
 import { esc, page, pageEnd, repoShort, sectionChunk } from "./layout.ts";
 
@@ -96,12 +97,8 @@ export function createHandler(deps: AppDeps): (request: Request) => Promise<Resp
   /** The hover card's data, from the cached listing or the cached Item: never a GitHub call. */
   function hoverItem(owner: string, name: string, rawNumber: string): Response {
     const number = Number(rawNumber);
-    let repo: string;
-    try {
-      repo = repoId(`${owner}/${name}`);
-    } catch {
-      return new Response("not found", { status: 404 });
-    }
+    const repo = parseRepo(`${owner}/${name}`)?.id;
+    if (repo === undefined) return new Response("not found", { status: 404 });
     const listed = store.getRepo(repo)?.value;
     const found: Item | undefined = listed
       ? [...listed.openPRs, ...listed.openIssues, ...listed.mergedLast30Days, ...listed.closedLast30Days].find((item) => item.number === number)

@@ -145,12 +145,3 @@ export async function viewer(runner: GhRunner = spawnRunner): Promise<string> {
   const me = await rest<{ login: string }>(runner, "user");
   return me.login;
 }
-
-/** `"owner/name"` as GitHub writes it, split into its two parts. */
-export function splitRepo(repo: string): [string, string] {
-  const [owner, name, ...rest] = repo.split("/");
-  if (!owner || !name || rest.length > 0) {
-    throw new Error(`Repository must be "owner/name", got "${repo}"`);
-  }
-  return [owner, name];
-}

@@ -1,5 +1,6 @@
 // The one place that turns Item text into Links. Pure: no network, no state.
 
+import { foldRepo } from "../repo-id.ts";
 import type { Link, LinkTarget } from "./types.ts";
 
 /**
@@ -20,10 +21,10 @@ const GITHUB_URL = /^https?:\/\/github\.com\/([\w.-]+)\/([\w.-]+)\/(?:issues|pul
 
 const NAME = /[\w.-]/;
 
-const key = (repo: string, number: number): string => `${repo.toLowerCase()}#${number}`;
+const key = (repo: string, number: number): string => `${foldRepo(repo)}#${number}`;
 
 const isSelf = (repo: string, number: number, selfRepo: string, selfNumber: number): boolean =>
-  number === selfNumber && repo.toLowerCase() === selfRepo.toLowerCase();
+  number === selfNumber && foldRepo(repo) === foldRepo(selfRepo);
 
 /** The run of name characters and slashes ending right before `#`; "" when `#` starts a word. */
 function wordBefore(body: string, hash: number): string {

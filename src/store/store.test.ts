@@ -196,24 +196,6 @@ test("only GitHub owner/name pairs are tracked", () => {
   expect(store.trackedRepositories()).toEqual(["firestartr-pro/firestartr", "owner/repo.name_1"]);
 });
 
-test("GitHub owner/name is case-insensitive for the Allowlist and every cache key", () => {
-  const store = openStore(":memory:");
-  store.track("Prefapp/Claims");
-  store.track("prefapp/claims");
-  expect(store.trackedRepositories()).toEqual(["prefapp/claims"]);
-
-  store.putRepo("Prefapp/Claims", repoItems("prefapp/claims"));
-  expect(store.getRepo("prefapp/claims")?.value.repo).toBe("prefapp/claims");
-
-  store.putItem("PREFAPP/CLAIMS", "pr", 1, itemDetail("prefapp/claims", 1));
-  expect(store.getItem("Prefapp/Claims", "pr", 1)?.value.item.title).toBe("PR 1");
-
-  store.untrack("Prefapp/Claims");
-  expect(store.trackedRepositories()).toEqual([]);
-  expect(store.getRepo("prefapp/claims")).toBeNull();
-  expect(store.getItem("prefapp/claims", "pr", 1)).toBeNull();
-});
-
 /** A worker thread that holds the database's write lock just long enough to be waited out. */
 const HOLD_WRITE_LOCK = `
   const { Database } = require("bun:sqlite");

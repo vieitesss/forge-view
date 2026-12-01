@@ -9,32 +9,13 @@ import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 
 import type { ItemDetail, ItemKind, RepoItems } from "../github/types.ts";
+import { repoId } from "../repo-id.ts";
 
 /**
  * Bumped whenever the cached shape changes. On a mismatch the cache table is dropped and
  * recreated; the Allowlist survives, because the owner's list is not cache.
  */
 const SCHEMA_VERSION = 2;
-
-/** GitHub owners: alphanumeric words joined by single hyphens, no leading/trailing one. */
-const OWNER_SHAPE = /^[A-Za-z0-9]+(?:-[A-Za-z0-9]+)*$/;
-/** GitHub names: letters, digits, `.`, `_`, `-`; never a dot segment. */
-const NAME_SHAPE = /^(?!\.\.?$)[A-Za-z0-9._-]{1,100}$/;
-
-/**
- * The one form of a repository identifier. GitHub's `owner/name` is case-insensitive, so the
- * lowercase form is what the Allowlist and every cache key hold: `Prefapp/Claims` and
- * `prefapp/claims` are one repository, not two. Cache keys use `:` as a separator, and
- * neither shape allows it.
- */
-export const repoId = (repo: string): string => {
-  const id = repo.toLowerCase();
-  const [owner, name, ...rest] = id.split("/");
-  if (rest.length > 0 || !owner || !name || owner.length > 39 || !OWNER_SHAPE.test(owner) || !NAME_SHAPE.test(name)) {
-    throw new Error(`not an owner/name pair: ${JSON.stringify(repo)}`);
-  }
-  return id;
-};
 
 /** What `src/github` fetched, and when. `fetchedAt` is what the polling loop ages out. */
 export interface Cached<T> {
