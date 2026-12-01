@@ -3,7 +3,13 @@ import { afterEach, expect, test } from "bun:test";
 import { RateLimited } from "../github/gh.ts";
 import type { Item, ItemDetail, ItemKind, RepoItems } from "../github/types.ts";
 import { openStore, type Store } from "../store/index.ts";
-import { ITEM_FRESH_MS, POLL_EVERY_MS, createPoller, type Poller } from "./poller.ts";
+import {
+  BACKOFF_WITHOUT_RESET_MS,
+  ITEM_FRESH_MS,
+  POLL_EVERY_MS,
+  createPoller,
+  type Poller,
+} from "./poller.ts";
 
 const OWNER = "vieitesss";
 
@@ -276,6 +282,100 @@ test("an Item with nothing cached is fetched and stored", async () => {
   expect(github.itemCalls).toEqual(["prefapp/daggerverse#472"]);
   expect(store.getItem("prefapp/daggerverse", "issue", 472)?.value.item.kind).toBe("issue");
   expect(poller.status().repos).toEqual([]);
+});
+
+test("a repository name in any case is one repository: one fetch, one status entry", async () => {
+  const { poller, github, store, clock } = harness(["prefapp/claims"]);
+
+  await Promise.all([poller.refreshRepo("prefapp/claims"), poller.refreshRepo("Prefapp/Claims")]);
+
+  expect(github.repoCalls).toEqual(["prefapp/claims"]);
+  expect(store.getRepo("prefapp/claims")?.value.repo).toBe("prefapp/claims");
+  expect(poller.status().repos).toEqual([
+    { repo: "prefapp/claims", lastSuccessAt: new Date(clock.now()), lastError: null },
+  ]);
+
+  await Promise.all([
+    poller.refreshItem("prefapp/claims", "pr", 465),
+    poller.refreshItem("Prefapp/Claims", "pr", 465),
+  ]);
+
+  expect(github.itemCalls).toEqual(["prefapp/claims#465"]);
+  expect(store.getItem("prefapp/claims", "pr", 465)?.value.item.number).toBe(465);
+});
+
+test("a repository untracked mid-cycle is neither fetched nor written back to the cache", async () => {
+  const store = openStore(":memory:");
+  stores.push(store);
+  store.track("a/one");
+  store.track("b/two");
+  const repoCalls: string[] = [];
+  const releases: Array<() => void> = [];
+  const timer = fakeTimer();
+  const poller = createPoller({
+    store,
+    fetchRepo: async (repo) => {
+      repoCalls.push(repo);
+      await new Promise<void>((resolve) => releases.push(resolve));
+      return repoItems(repo);
+    },
+    fetchItem: async (repo, kind, number) => itemDetail(repo, kind, number),
+    viewer: async () => OWNER,
+    setTimer: timer.setTimer,
+  });
+
+  poller.start();
+  await drain();
+  expect(repoCalls).toEqual(["a/one"]);
+
+  store.untrack("a/one");
+  store.untrack("b/two");
+  releases.shift()?.();
+  await drain();
+  poller.stop();
+
+  expect(repoCalls).toEqual(["a/one"]);
+  expect(store.getRepo("a/one")).toBeNull();
+  expect(store.getRepo("b/two")).toBeNull();
+  expect(poller.status().repos).toEqual([]);
+
+  // Re-tracking starts clean: the untracked repository kept neither result nor error.
+  store.track("a/one");
+  expect(poller.status().repos).toEqual([{ repo: "a/one", lastSuccessAt: null, lastError: null }]);
+});
+
+test("a name that is not a repository resolves quietly, for a repository and for an Item", async () => {
+  const { poller, github } = harness([]);
+
+  await poller.refreshRepo("not-a-repo");
+  await poller.refreshItem("not-a-repo", "pr", 1);
+
+  expect(github.repoCalls).toEqual([]);
+  expect(github.itemCalls).toEqual([]);
+});
+
+test("a rate limit with an unusable reset still backs off for one interval", async () => {
+  const store = openStore(":memory:");
+  stores.push(store);
+  store.track("prefapp/daggerverse");
+  const clock = fakeClock();
+  let calls = 0;
+  const poller = createPoller({
+    store,
+    fetchRepo: async () => {
+      calls += 1;
+      throw new RateLimited(new Date(Number.NaN), "GitHub rate limit: slow down");
+    },
+    fetchItem: async (repo, kind, number) => itemDetail(repo, kind, number),
+    viewer: async () => OWNER,
+    ...clock,
+  });
+
+  await poller.refreshRepo("prefapp/daggerverse");
+  expect(poller.status().backedOffUntil).toEqual(new Date(clock.now() + BACKOFF_WITHOUT_RESET_MS));
+
+  await poller.refreshRepo("prefapp/daggerverse");
+  expect(calls).toBe(1);
 });
 
 test("status lists the Allowlist in order, with nothing known before the first poll", async () => {
