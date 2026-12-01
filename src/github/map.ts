@@ -138,19 +138,25 @@ export const toItem = (raw: RawItem, repo: string, kind: ItemKind): Item =>
 export const toFullItem = (raw: RawItem, repo: string, kind: ItemKind): Item =>
   shape(raw, repo, kind, raw.body ?? "");
 
-const CHECKS: Record<string, ChecksState> = {
-  SUCCESS: "SUCCESS",
-  FAILURE: "FAILURE",
-  ERROR: "FAILURE",
-  PENDING: "PENDING",
-  EXPECTED: "PENDING",
-};
+const CHECKS = new Map<string, ChecksState>([
+  ["SUCCESS", "SUCCESS"],
+  ["FAILURE", "FAILURE"],
+  ["ERROR", "FAILURE"],
+  ["PENDING", "PENDING"],
+  ["EXPECTED", "PENDING"],
+]);
+
+const REVIEW_DECISIONS = new Map<string, ReviewDecision>([
+  ["APPROVED", "APPROVED"],
+  ["CHANGES_REQUESTED", "CHANGES_REQUESTED"],
+  ["REVIEW_REQUIRED", "REVIEW_REQUIRED"],
+]);
 
 /** A PR as a listing shows it: an Item plus its checks and review decision. */
 export const toPullRequest = (raw: RawItem, repo: string): PullRequest => ({
   ...toItem(raw, repo, "pr"),
-  checks: CHECKS[raw.lastCommit?.nodes[0]?.commit.statusCheckRollup?.state ?? ""] ?? null,
-  reviewDecision: raw.reviewDecision ?? null,
+  checks: CHECKS.get(raw.lastCommit?.nodes[0]?.commit.statusCheckRollup?.state ?? "") ?? null,
+  reviewDecision: REVIEW_DECISIONS.get(raw.reviewDecision ?? "") ?? null,
 });
 
 /** An Item merged or closed inside the last 30 days. */
@@ -209,7 +215,7 @@ export function toCommit(raw: RawCommit): Commit {
     oid: raw.oid,
     abbreviatedOid: raw.abbreviatedOid,
     headline: raw.messageHeadline,
-    author: raw.author?.user?.login ?? raw.author?.name ?? null,
+    author: raw.author?.user?.login || raw.author?.name || null,
     committedDate: raw.committedDate,
     url: raw.url,
   };
