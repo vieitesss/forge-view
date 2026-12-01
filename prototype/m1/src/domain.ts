@@ -70,7 +70,13 @@ export interface GraphEdge {
 export interface GraphData {
   nodes: GraphNode[];
   edges: GraphEdge[];
+  /** The Item the graph is about; drawn highlighted. */
+  focus?: string;
 }
+
+/** Node fill by Item state, shared by the graph and its legend (GitHub's own state hues). */
+export const STATE_COLOR: Record<ItemState, string> = { OPEN: "#3fb950", MERGED: "#a371f7", CLOSED: "#f85149" };
+export const FOCUS_COLOR = "#f0f6fc";
 
 /** One changed file of a pull request, as the Item page renders it. */
 export interface ChangedFile {

@@ -17,11 +17,9 @@ import {
   commentsSection,
   diffHeading,
   homeContent,
-  incomingSection,
   itemContent,
   itemGraph,
   itemHead,
-  linksSection,
   repoContent,
   repoLists,
   repoMeta,
@@ -132,10 +130,7 @@ function itemResponse(owner: string, repo: string, rawNumber: string | undefined
     }
     send("head", { kind: summary.kind, title: summary.title, html: itemHead(summary).html });
     const core = await itemCore(full, number, summary.kind);
-    send("links", linksSection(core.links));
     if (core.checks) send("checks", checksSection(core.checks));
-    if (core.incoming.length) send("incoming", incomingSection(core.incoming));
-    else send("incoming", { remove: true });
     send("graph", { graph: itemGraph(core) });
     await Promise.all([
       bodySection(core).then((html) => send("body", { html })),

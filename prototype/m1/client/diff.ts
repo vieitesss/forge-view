@@ -13,44 +13,50 @@ let view: View = "stacked";
 let files: ChangedFile[] = [];
 const open = new Map<number, boolean>();
 
-function stackedHtml(patch: string): string {
-  const lines = patch.split("\n").map((line) => {
-    const cls = line.startsWith("@@") ? "hunk" : line.startsWith("+") ? "add" : line.startsWith("-") ? "del" : "";
-    return cls ? `<span class="${cls}">${esc(line)}</span>` : esc(line);
-  });
-  return `<div class="diff">${lines.join("\n")}</div>`;
+/** The line's kind and its text without the +/- marker: the background says add or remove. */
+function classify(line: string): { cls: "add" | "del" | "hunk" | ""; text: string } {
+  if (line.startsWith("@@") || line.startsWith("\\")) return { cls: "hunk", text: line };
+  if (line.startsWith("+")) return { cls: "add", text: line.slice(1) };
+  if (line.startsWith("-")) return { cls: "del", text: line.slice(1) };
+  return { cls: "", text: line.startsWith(" ") ? line.slice(1) : line };
 }
 
-/** Pair deletions with additions per hunk: the usual side-by-side reading of a patch. */
+function stackedHtml(patch: string): string {
+  const lines = patch.split("\n").map((line) => {
+    const { cls, text } = classify(line);
+    return `<div class="dl ${cls}">${esc(text)}</div>`;
+  });
+  return `<div class="diff">${lines.join("")}</div>`;
+}
+
+/**
+ * Side by side like GitHub: left is the old file (context and removals), right the new
+ * file (context and additions). A run of removals pairs row by row with the run of
+ * additions that follows it; whatever has no partner faces an empty cell.
+ */
 function splitHtml(patch: string): string {
   const lines = patch.split("\n");
   const rows: string[] = [];
+  const cell = (cls: string, text: string | undefined): string =>
+    text === undefined ? `<td class="${cls.replace(/add|del/, "gap")}"></td>` : `<td class="${cls}">${esc(text)}</td>`;
   let index = 0;
   while (index < lines.length) {
-    const line = lines[index] ?? "";
-    if (line.startsWith("@@") || line.startsWith("\\")) {
-      rows.push(`<tr class="hunk"><td colspan="2">${esc(line)}</td></tr>`);
+    const { cls, text } = classify(lines[index] ?? "");
+    if (cls === "hunk") {
+      rows.push(`<tr class="hunk"><td colspan="2">${esc(text)}</td></tr>`);
       index++;
-      continue;
-    }
-    if (line.startsWith("-")) {
+    } else if (cls === "") {
+      rows.push(`<tr><td class="left">${esc(text)}</td><td>${esc(text)}</td></tr>`);
+      index++;
+    } else {
       const removed: string[] = [];
-      while (index < lines.length && (lines[index] ?? "").startsWith("-")) removed.push((lines[index++] as string).slice(1));
       const added: string[] = [];
-      while (index < lines.length && (lines[index] ?? "").startsWith("+")) added.push((lines[index++] as string).slice(1));
+      while (index < lines.length && classify(lines[index] ?? "").cls === "del") removed.push(classify(lines[index++] ?? "").text);
+      while (index < lines.length && classify(lines[index] ?? "").cls === "add") added.push(classify(lines[index++] ?? "").text);
       for (let row = 0; row < Math.max(removed.length, added.length); row++) {
-        const left = removed[row];
-        const right = added[row];
-        rows.push(
-          `<tr><td class="left ${left === undefined ? "gap" : "del"}">${left === undefined ? "" : esc(left)}</td>` +
-            `<td class="${right === undefined ? "gap" : "add"}">${right === undefined ? "" : esc(right)}</td></tr>`,
-        );
+        rows.push(`<tr>${cell("left del", removed[row])}${cell("add", added[row])}</tr>`);
       }
-      continue;
     }
-    const text = esc(line.startsWith(" ") ? line.slice(1) : line);
-    rows.push(`<tr><td class="left">${text}</td><td>${text}</td></tr>`);
-    index++;
   }
   return `<table class="diff-split">${rows.join("")}</table>`;
 }

@@ -11,7 +11,7 @@ import {
   type SimulationLinkDatum,
   type SimulationNodeDatum,
 } from "d3-force";
-import type { GraphData } from "../src/domain.ts";
+import { FOCUS_COLOR, STATE_COLOR, type GraphData } from "../src/domain.ts";
 import { hideItemCard, showItemCard } from "./hover.ts";
 
 const SVG = "http://www.w3.org/2000/svg";
@@ -36,11 +36,26 @@ interface SimEdge extends SimulationLinkDatum<SimNode> {
   line?: SVGLineElement;
 }
 
-/** Stable colour per Tracked Repository. */
-function repoColor(repo: string): string {
-  let hash = 0;
-  for (let index = 0; index < repo.length; index++) hash = (hash * 31 + repo.charCodeAt(index)) % 360;
-  return `hsl(${hash}, 62%, 62%)`;
+const CLOSING = "#e0705a";
+const PLAIN = "#6b7a8c";
+
+/** One arrowhead per edge kind; the tip lands just outside the target node. */
+function arrowMarker(id: string, color: string): SVGMarkerElement {
+  const marker = document.createElementNS(SVG, "marker");
+  marker.setAttribute("id", id);
+  marker.setAttribute("viewBox", "0 0 10 10");
+  marker.setAttribute("refX", "21");
+  marker.setAttribute("refY", "5");
+  marker.setAttribute("markerWidth", "10");
+  marker.setAttribute("markerHeight", "10");
+  marker.setAttribute("markerUnits", "userSpaceOnUse");
+  marker.setAttribute("orient", "auto");
+  marker.setAttribute("overflow", "visible");
+  const path = document.createElementNS(SVG, "path");
+  path.setAttribute("d", "M0 0 L10 5 L0 10 Z");
+  path.setAttribute("fill", color);
+  marker.append(path);
+  return marker;
 }
 
 /** Mount the Relation Graph into `#graph` and report its size in `#graph-foot`. */
@@ -49,7 +64,9 @@ export function mountGraph(container: HTMLElement, footer: HTMLElement | null, d
   const svg = document.createElementNS(SVG, "svg");
   const edgeLayer = document.createElementNS(SVG, "g");
   const nodeLayer = document.createElementNS(SVG, "g");
-  svg.append(edgeLayer, nodeLayer);
+  const defs = document.createElementNS(SVG, "defs");
+  defs.append(arrowMarker("arrow-closing", CLOSING), arrowMarker("arrow-plain", PLAIN));
+  svg.append(defs, edgeLayer, nodeLayer);
   container.append(svg);
 
   let width = container.clientWidth || 600;
@@ -95,44 +112,45 @@ export function mountGraph(container: HTMLElement, footer: HTMLElement | null, d
         node.shape.setAttribute("cx", String(x));
         node.shape.setAttribute("cy", String(y));
       } else if (node.shape) {
-        node.shape.setAttribute("x", String(x - 6));
-        node.shape.setAttribute("y", String(y - 6));
+        const half = Number(node.shape.getAttribute("width")) / 2;
+        node.shape.setAttribute("x", String(x - half));
+        node.shape.setAttribute("y", String(y - half));
       }
       if (node.text) {
         node.text.setAttribute("x", String(x));
-        node.text.setAttribute("y", String(y + 18));
+        node.text.setAttribute("y", String(y + (node.id === data.focus ? 24 : 20)));
       }
     }
   }
 
   for (const edge of edges) {
     const line = document.createElementNS(SVG, "line");
-    line.setAttribute("stroke", edge.closing ? "#e0705a" : "#3a4553");
+    line.setAttribute("stroke", edge.closing ? CLOSING : PLAIN);
     line.setAttribute("stroke-width", edge.closing ? "2" : "1.2");
+    line.setAttribute("marker-end", `url(#arrow-${edge.closing ? "closing" : "plain"})`);
     if (!edge.closing) line.setAttribute("stroke-dasharray", "4 3");
     edge.line = line;
     edgeLayer.append(line);
   }
 
   for (const node of nodes) {
-    const color = repoColor(node.repo);
+    const color = STATE_COLOR[node.state as keyof typeof STATE_COLOR] ?? PLAIN;
+    const focused = node.id === data.focus;
     let shape: SVGCircleElement | SVGRectElement;
     if (node.kind === "issue") {
       const rect = document.createElementNS(SVG, "rect");
-      rect.setAttribute("width", "12");
-      rect.setAttribute("height", "12");
+      rect.setAttribute("width", focused ? "16" : "12");
+      rect.setAttribute("height", focused ? "16" : "12");
       rect.setAttribute("rx", "2");
-      rect.setAttribute("fill", color);
-      rect.setAttribute("stroke", BG);
       shape = rect;
     } else {
       const circle = document.createElementNS(SVG, "circle");
-      circle.setAttribute("r", "8");
-      circle.setAttribute("fill", color);
-      circle.setAttribute("stroke", BG);
-      circle.setAttribute("stroke-width", "2");
+      circle.setAttribute("r", focused ? "11" : "8");
       shape = circle;
     }
+    shape.setAttribute("fill", color);
+    shape.setAttribute("stroke", focused ? FOCUS_COLOR : BG);
+    shape.setAttribute("stroke-width", focused ? "3" : "2");
     shape.setAttribute("data-gh-item", node.id);
     shape.style.cursor = "pointer";
     shape.addEventListener("mouseenter", (event) => showItemCard(node.id, (event as MouseEvent).clientX, (event as MouseEvent).clientY));
@@ -142,6 +160,7 @@ export function mountGraph(container: HTMLElement, footer: HTMLElement | null, d
     text.textContent = node.label;
     text.setAttribute("fill", TEXT);
     text.setAttribute("font-size", "11");
+    if (node.id === data.focus) text.setAttribute("font-weight", "700");
     text.setAttribute("text-anchor", "middle");
     text.setAttribute("pointer-events", "none");
 

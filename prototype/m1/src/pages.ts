@@ -2,7 +2,7 @@
 // Repo pages return their shell at once and stream one section at a time.
 
 import type { Check, Comment, ItemCore } from "./data.ts";
-import { buildGraph, type ChangedFile, type GraphData, type ItemRef, type Link, type RepoSnapshot } from "./domain.ts";
+import { buildGraph, FOCUS_COLOR, STATE_COLOR, type ChangedFile, type GraphData, type ItemRef, type RepoSnapshot } from "./domain.ts";
 import { esc, itemLink, repoLink, stateBadge, userLink } from "./html.ts";
 import { RECENT_DAYS } from "./config.ts";
 import { markdownHtml } from "./markdown.ts";
@@ -17,10 +17,25 @@ function panel(section: string, heading: string, body: string, options: { hidden
   <div id="s-${section}">${body}</div></div>`;
 }
 
+/** Legend swatches use the same shapes and colours the graph draws. */
+function graphLegend(): string {
+  const swatch = (shape: string): string => `<svg width="16" height="16" viewBox="-8 -8 16 16" aria-hidden="true">${shape}</svg>`;
+  const dot = (color: string): string => `<i style="background:${color}"></i>`;
+  const edge = (cls: string): string =>
+    `<svg width="34" height="16" viewBox="0 0 34 16" aria-hidden="true"><line x1="1" y1="8" x2="26" y2="8" class="edge ${cls}"/><path d="M33 8 L25 4 L25 12 Z" class="arrow ${cls}"/></svg>`;
+  return `<div class="graph-legend">
+    <span>${swatch('<circle r="6" fill="#8b949e"/>')} pull request</span>
+    <span>${swatch('<rect x="-6" y="-6" width="12" height="12" rx="2" fill="#8b949e"/>')} issue</span>
+    <span>${dot(STATE_COLOR.OPEN)} open</span><span>${dot(STATE_COLOR.MERGED)} merged</span><span>${dot(STATE_COLOR.CLOSED)} closed</span>
+    <span>${swatch(`<circle r="6" fill="#8b949e" stroke="${FOCUS_COLOR}" stroke-width="2.5"/>`)} this Item</span>
+    <span>${edge("closing")} closes</span><span>${edge("plain")} mentions</span>
+  </div>`;
+}
+
 function graphPanel(title: string, height: number): string {
   return `<div class="panel" data-section="graph"><div class="panel-head"><h2>${esc(title)}</h2></div>
   <div class="graph-panel"><div class="graph-head"><span class="legend" id="graph-foot">d3-force + SVG · waiting for data</span></div>
-  <div id="graph" style="height:${height}px"><div class="skel tall"></div></div></div></div>`;
+  <div id="graph" style="height:${height}px"><div class="skel tall"></div></div>${graphLegend()}</div></div>`;
 }
 
 export function homeContent(): string {
@@ -37,10 +52,8 @@ export function itemContent(repo: string, number: number, known: ItemRef | null)
     <div class="row" id="item-meta">${skeleton(1)}</div>
   </div>
   <div id="page-errors"></div>
-  ${panel("links", "Links", skeleton(2))}
-  ${panel("incoming", "Linked from", "", { hidden: true })}
-  ${panel("body", "Body", skeleton(4, true))}
   ${graphPanel("Relation Graph · one hop", 340)}
+  ${panel("body", "Body", skeleton(4, true))}
   ${panel("checks", "CI checks", skeleton(3), { prOnly: true })}
   ${panel("threads", "Review threads", "", { hidden: true, prOnly: true })}
   ${panel("comments", "Comments", skeleton(3))}
@@ -66,25 +79,6 @@ async function markdownBlock(body: string, repo: string, cap: number): Promise<s
   const text = body.slice(0, cap);
   if (!text.trim()) return '<p class="muted">empty</p>';
   return `<div class="md">${await markdownHtml(text, repo)}</div>`;
-}
-
-function linksList(links: Link[]): string {
-  const ordered = [...links].sort((a, b) => Number(b.closing) - Number(a.closing));
-  return `<ul class="links">${ordered.map((link) => `<li>${itemLink(link.target, { closing: link.closing, showRepo: true })}</li>`).join("")}</ul>`;
-}
-
-export function linksSection(links: Link[]): { heading: string; html: string } {
-  return {
-    heading: `Links (${links.length})`,
-    html: links.length ? linksList(links) : '<p class="muted">No Links in this body and no Closing Links recorded by GitHub.</p>',
-  };
-}
-
-export function incomingSection(incoming: ItemRef[]): { heading: string; html: string } {
-  return {
-    heading: `Linked from (${incoming.length})`,
-    html: `<ul class="links">${incoming.map((ref) => `<li>${itemLink(ref, { showRepo: true })}</li>`).join("")}</ul>`,
-  };
 }
 
 export function bodySection(core: ItemCore): Promise<string> {
@@ -117,33 +111,58 @@ export async function threadsSection(core: ItemCore): Promise<{ heading: string;
 
 type CheckGroup = "failing" | "pending" | "success";
 
+const GROUP_ORDER: CheckGroup[] = ["failing", "pending", "success"];
+
 function checkGroup(state: string): CheckGroup {
   if (/fail|error|cancel|timed|action_required/.test(state)) return "failing";
   if (/success|passed|neutral|skipped/.test(state)) return "success";
   return "pending";
 }
 
-const GROUP_LABEL: Record<CheckGroup, string> = { failing: "failing", pending: "pending", success: "passing" };
+const checkRow = (check: Check): string =>
+  `<li><span class="state">${esc(check.state)}</span> ${esc(check.name)}${
+    check.url ? ` <a class="gh" href="${esc(check.url)}" target="_blank" rel="noreferrer">↗</a>` : ""
+  }</li>`;
 
-/** Checks as three collapsible groups — failing first, then pending, then passing. */
+/** One job: the checks that share a name before ` (`, e.g. every `unit-tests (pkg)` matrix leg. */
+interface Job {
+  name: string;
+  checks: Check[];
+  worst: CheckGroup;
+}
+
+function jobsOf(checks: Check[]): Job[] {
+  const byName = new Map<string, Check[]>();
+  for (const check of checks) {
+    const name = check.name.split(" (")[0] ?? check.name;
+    byName.set(name, [...(byName.get(name) ?? []), check]);
+  }
+  return [...byName.entries()]
+    .map(([name, members]) => {
+      const sorted = [...members].sort((a, b) => GROUP_ORDER.indexOf(checkGroup(a.state)) - GROUP_ORDER.indexOf(checkGroup(b.state)));
+      return { name, checks: sorted, worst: checkGroup(sorted[0]?.state ?? "") };
+    })
+    .sort((a, b) => GROUP_ORDER.indexOf(a.worst) - GROUP_ORDER.indexOf(b.worst));
+}
+
+function jobHtml(job: Job): string {
+  if (job.checks.length === 1) {
+    const [check] = job.checks as [Check];
+    return `<div class="check-row ${job.worst}"><span class="dot"></span><ul>${checkRow(check)}</ul></div>`;
+  }
+  const failing = job.checks.filter((check) => checkGroup(check.state) === "failing").length;
+  const summary =
+    job.worst === "success"
+      ? `${job.checks.length} checks · passing`
+      : `${job.worst === "failing" ? `${failing} failing` : "pending"} of ${job.checks.length} checks`;
+  return `<details class="check-group ${job.worst}"${job.worst === "success" ? "" : " open"}><summary><span class="dot"></span>${esc(job.name)} <span class="muted">· ${summary}</span></summary><ul>${job.checks
+    .map(checkRow)
+    .join("")}</ul></details>`;
+}
+
+/** Checks grouped by job, failing jobs first; a name that appears once stays a plain row. */
 export function checksSection(checks: { state: string; contexts: Check[] }): { heading: string; html: string } {
-  const groups: Record<CheckGroup, Check[]> = { failing: [], pending: [], success: [] };
-  for (const check of checks.contexts) groups[checkGroup(check.state)].push(check);
-  const html = (["failing", "pending", "success"] as const)
-    .filter((key) => groups[key].length)
-    .map(
-      (key) => `<details class="check-group ${key}"><summary><span class="dot"></span>${GROUP_LABEL[key]} · ${groups[key].length} check${
-        groups[key].length === 1 ? "" : "s"
-      }</summary><ul>${groups[key]
-        .map(
-          (check) =>
-            `<li><span class="state">${esc(check.state)}</span> ${esc(check.name)}${
-              check.url ? ` <a class="gh" href="${esc(check.url)}" target="_blank" rel="noreferrer">↗</a>` : ""
-            }</li>`,
-        )
-        .join("")}</ul></details>`,
-    )
-    .join("");
+  const html = jobsOf(checks.contexts).map(jobHtml).join("");
   return {
     heading: `CI checks · ${checks.state.toLowerCase()}`,
     html: `<div class="checks">${html || '<span class="muted">no checks reported</span>'}</div>`,
@@ -162,7 +181,11 @@ export function itemGraph(core: ItemCore): GraphData {
     if (graph.edges.some((edge) => edge.source === ref.id && edge.target === core.item.id)) continue;
     graph.edges.push({ source: ref.id, target: core.item.id, closing: core.links.some((link) => link.target.id === ref.id && link.closing) });
   }
-  return graph;
+  // Cross-repo nodes say where they live; the focused Item's own repository stays implicit.
+  for (const node of graph.nodes) {
+    if (node.repo.toLowerCase() !== core.item.repo.toLowerCase()) node.label = `${node.repo}${node.label}`;
+  }
+  return { ...graph, focus: core.item.id };
 }
 
 /* ---------- Repo page ---------- */

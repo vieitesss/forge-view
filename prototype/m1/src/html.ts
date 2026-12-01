@@ -228,8 +228,6 @@ h2 { font-size: 15px; }
 .pr-card { border-top: 1px solid var(--line); padding: 8px 0; }
 .pr-card:first-of-type { border-top: 0; }
 .pr-title { font-weight: 550; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.links { margin: 6px 0 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 3px; }
-.links li::before { content: "→ "; color: var(--muted); }
 .closing-link { color: var(--closing); }
 .item-ref .closes { margin-left: 4px; }
 .graph-panel { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; }
@@ -239,6 +237,12 @@ h2 { font-size: 15px; }
 #graph svg { width: 100%; height: 100%; display: block; }
 .legend { display: flex; gap: 12px; flex-wrap: wrap; font-size: 12px; color: var(--muted); }
 .legend i { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 4px; }
+.graph-legend { display: flex; flex-wrap: wrap; gap: 6px 16px; align-items: center; padding: 6px 10px; border-top: 1px solid var(--line);
+  font-size: 12px; color: var(--muted); }
+.graph-legend span { display: inline-flex; gap: 5px; align-items: center; }
+.graph-legend i { width: 10px; height: 10px; border-radius: 50%; display: inline-block; }
+.graph-legend .edge { stroke-width: 2; } .graph-legend .edge.closing { stroke: #e0705a; } .graph-legend .edge.plain { stroke: #6b7a8c; stroke-dasharray: 4 3; }
+.graph-legend .arrow.closing { fill: #e0705a; } .graph-legend .arrow.plain { fill: #6b7a8c; }
 .hover-card { position: fixed; z-index: 50; max-width: 420px; background: var(--panel-2); border: 1px solid var(--line);
   border-radius: 8px; padding: 8px 10px; box-shadow: 0 10px 28px #0009; pointer-events: none; display: none; font-size: 13px; }
 .hover-card.on { display: block; }
@@ -275,34 +279,40 @@ pre.body { white-space: pre-wrap; font: 13.5px/1.6 var(--mono); margin: 0; }
 .thread { border-left: 2px solid var(--line); padding-left: 10px; margin: 8px 0; }
 .thread.resolved { border-color: var(--ok); }
 .checks { display: flex; flex-direction: column; gap: 4px; font-size: 14px; }
-.check-group { border: 1px solid var(--line); border-radius: 6px; padding: 2px 8px; }
+.check-group, .check-row { border: 1px solid var(--line); border-radius: 6px; padding: 2px 8px; }
 .check-group summary { cursor: pointer; list-style: none; display: flex; gap: 8px; align-items: baseline; padding: 2px 0; }
 .check-group summary::-webkit-details-marker { display: none; }
 .check-group summary::before { content: "▸"; color: var(--muted); }
 .check-group[open] summary::before { content: "▾"; }
-.check-group .dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; }
-.check-group ul { list-style: none; margin: 4px 0 6px; padding: 0 0 0 18px; display: flex; flex-direction: column; gap: 2px; font-size: 13px; }
-.check-group li { display: flex; gap: 8px; align-items: baseline; }
-.check-group.failing .dot { background: var(--closing); } .check-group.failing summary { color: var(--closing); }
-.check-group.pending .dot { background: var(--warn); } .check-group.pending summary { color: var(--warn); }
-.check-group.success .dot { background: var(--ok); } .check-group.success summary { color: var(--ok); }
-.check-group .state { color: var(--muted); font-size: 12px; }
+.check-row { display: flex; gap: 8px; align-items: baseline; padding: 4px 8px; }
+.check-row ul { padding: 0; margin: 0; }
+.check-group .dot, .check-row .dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; flex: none; }
+.check-group ul, .check-row ul { list-style: none; display: flex; flex-direction: column; gap: 2px; font-size: 13px; }
+.check-group ul { margin: 4px 0 6px; padding: 0 0 0 18px; }
+.check-group li, .check-row li { display: flex; gap: 8px; align-items: baseline; }
+.failing .dot { background: var(--closing); } .check-group.failing summary { color: var(--closing); }
+.pending .dot { background: var(--warn); } .check-group.pending summary { color: var(--warn); }
+.success .dot { background: var(--ok); } .check-group.success summary { color: var(--ok); }
+.check-group .state, .check-row .state { color: var(--muted); font-size: 12px; }
 .file { border-top: 1px solid var(--line); padding: 6px 0; }
 .file:first-of-type { border-top: 0; }
 .file-head { display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; }
 .file-head .name { font: 14px var(--mono); }
 .file-toggle { background: none; border: 0; color: var(--muted); cursor: pointer; font: inherit; padding: 0 2px; }
 .diff { font: 12.5px/1.5 var(--mono); background: #0c0f13; border: 1px solid var(--line);
-  border-radius: 6px; padding: 6px 8px; overflow: auto; max-height: 420px; white-space: pre; margin-top: 6px; }
-.diff .add { color: #7fdca0; } .diff .del { color: #f0887a; } .diff .hunk { color: var(--muted); }
+  border-radius: 6px; padding: 4px 0; overflow: auto; max-height: 420px; white-space: pre; margin-top: 6px; }
+.diff .dl { padding: 0 8px; min-width: max-content; min-height: 1.5em; }
 .diff-split { width: 100%; border-collapse: collapse; font: 12.5px/1.5 var(--mono); background: #0c0f13; margin-top: 6px;
   border: 1px solid var(--line); border-radius: 6px; }
 .diff-split td { padding: 0 6px; vertical-align: top; white-space: pre-wrap; overflow-wrap: anywhere; width: 50%; }
 .diff-split td.left { border-right: 1px solid var(--line); }
-.diff-split td.add { color: #7fdca0; background: #12281b; }
-.diff-split td.del { color: #f0887a; background: #2b1614; }
+/* Added and removed lines are told apart by background alone, as on GitHub. */
+.diff .add, .diff-split td.add, .md .highlight-source-diff pre > .pl-mi1 { background: #12281b; }
+.diff .del, .diff-split td.del, .md .highlight-source-diff pre > .pl-md { background: #2b1614; }
+.diff .hunk, .diff-split tr.hunk td, .md .highlight-source-diff pre > .pl-mdr { color: var(--muted); background: #10141a; }
 .diff-split td.gap { background: #0a0d10; }
-.diff-split tr.hunk td { color: var(--muted); background: #10141a; }
+/* Fenced diff blocks: each coloured line spans the whole block width. */
+.md .highlight-source-diff pre > span { display: inline-block; min-width: calc(100% + 24px); margin: 0 -12px; padding: 0 12px; }
 .columns { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
 table.list { width: 100%; border-collapse: collapse; font-size: 14px; }
 table.list td { padding: 3px 6px; border-top: 1px solid var(--line); }
