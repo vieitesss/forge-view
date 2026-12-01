@@ -2,14 +2,15 @@
 //
 //   bun prototype/m1/server.ts        (PORT env, default 4747, bound to 127.0.0.1)
 //
-// Screens: /            home (In-flight PRs + Relation Graph, streamed per Tracked Repository)
-//          /repo/:o/:r  repo page
+// Screens: /            home (In-flight PRs streamed per Tracked Repository)
+//          /repo/:o/:r  repo page (lists, Relation Graph for that repository)
 //          /item/:o/:r/:number  Item page (PR or Issue)
 
 import { buildOverlay, sendFeedback } from "../feedback/server.ts";
 import { TRACKED_REPOS } from "./src/config.ts";
-import { itemDetail, itemSummary, repoSnapshot } from "./src/data.ts";
-import { stats, viewerLogin } from "./src/gh.ts";
+import { itemDetail, itemSummary, repoGraph, repoSnapshot } from "./src/data.ts";
+import type { GraphData } from "./src/domain.ts";
+import { viewerLogin } from "./src/gh.ts";
 import { esc } from "./src/html.ts";
 import { homePage, itemPage, repoPage } from "./src/pages.ts";
 
@@ -54,9 +55,7 @@ function streamHome(): Response {
   const encoder = new TextEncoder();
   const stream = new ReadableStream<Uint8Array>({
     async start(controller) {
-      const started = performance.now();
       const send = (event: string, data: unknown) => controller.enqueue(encoder.encode(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`));
-      const before = { calls: stats.calls, cacheHits: stats.cacheHits };
       await Promise.all(
         TRACKED_REPOS.map(async (repo) => {
           try {
@@ -66,11 +65,7 @@ function streamHome(): Response {
           }
         }),
       );
-      send("done", {
-        ms: Math.round(performance.now() - started),
-        ghCalls: stats.calls - before.calls,
-        cacheHits: stats.cacheHits - before.cacheHits,
-      });
+      send("done", {});
       controller.close();
     },
   });
@@ -86,6 +81,15 @@ async function itemResponse(owner: string, repo: string, rawNumber: string | und
   return html(itemPage(await viewerLogin(), await itemDetail(full, number, summary.kind)));
 }
 
+async function repoResponse(owner: string, repo: string): Promise<Response> {
+  const full = `${owner}/${repo}`;
+  const [snapshot, graph] = await Promise.all([
+    repoSnapshot(full),
+    repoGraph(full).catch<GraphData>(() => ({ nodes: [], edges: [] })),
+  ]);
+  return html(repoPage(owner, snapshot, snapshot.error ? { nodes: [], edges: [] } : graph));
+}
+
 const port = Number(process.env.PORT ?? 4747);
 await buildClient();
 const owner = await viewerLogin();
@@ -94,9 +98,11 @@ console.log(`gh login: ${owner}`);
 const server = Bun.serve({
   hostname: "127.0.0.1",
   port,
+  // Cold repo pages read several hundred Item bodies through `gh`, well past the 10 s default.
+  idleTimeout: 60,
   routes: {
-    "/": () => html(homePage(owner, bundleSizes)),
-    "/repo/:owner/:repo": async (req) => html(repoPage(owner, await repoSnapshot(`${req.params.owner}/${req.params.repo}`))),
+    "/": () => html(homePage(owner)),
+    "/repo/:owner/:repo": (req) => repoResponse(req.params.owner, req.params.repo),
     "/item/:owner/:repo/:number": async (req) => itemResponse(req.params.owner, req.params.repo, req.params.number),
     "/api/item/:owner/:repo/:number": async (req) => {
       const number = Number(req.params.number);

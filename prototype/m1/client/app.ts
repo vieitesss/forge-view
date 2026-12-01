@@ -10,7 +10,6 @@ installHoverCards();
 
 interface Embedded {
   graph?: GraphData;
-  bundles?: Record<string, number>;
 }
 
 function embedded(): Embedded {
@@ -28,8 +27,8 @@ const graphElement = document.getElementById("graph");
 const footer = document.getElementById("graph-foot");
 const list = document.getElementById("inflight");
 
-if (list && graphElement) {
-  startHome({ list, graph: graphElement, footer, status: document.getElementById("stream-status") });
+if (list) {
+  startHome({ list, errors: document.getElementById("home-errors") });
 } else if (graphElement) {
   mountGraph(graphElement, footer, data.graph ?? buildGraph([]));
 }

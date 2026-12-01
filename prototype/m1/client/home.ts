@@ -1,7 +1,7 @@
-// Home: render at once, then fill in each Tracked Repository as its snapshot arrives.
+// Home: render at once, then append one section per Tracked Repository as its snapshot
+// arrives. A repository gets a section only when it has at least one In-flight PR.
 
-import { buildGraph, type InFlightPR, type ItemRef, type RepoSnapshot } from "../src/domain.ts";
-import { mountGraph } from "./graph.ts";
+import type { InFlightPR, ItemRef, RepoSnapshot } from "../src/domain.ts";
 
 const esc = (value: string): string =>
   value.replace(/[&<>"']/g, (char) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[char] as string);
@@ -29,54 +29,46 @@ function prCard(entry: InFlightPR): string {
 </div>`;
 }
 
-function repoGroup(snapshot: RepoSnapshot): HTMLElement {
+/** One Tracked Repository with In-flight PRs: its own boundary, its name, its way out. */
+function repoSection(snapshot: RepoSnapshot): HTMLElement {
   const wrapper = document.createElement("section");
   wrapper.className = "repo-group";
-  if (snapshot.error) {
-    wrapper.innerHTML = `<h3><a href="/repo/${esc(snapshot.repo)}">${esc(snapshot.repo)}</a> <span class="badge state-closed">error</span></h3>
-      <pre class="body">${esc(snapshot.error)}</pre>`;
-    return wrapper;
-  }
   wrapper.innerHTML = `<h3><a href="/repo/${esc(snapshot.repo)}">${esc(snapshot.repo)}</a>
-    <span class="badge">${snapshot.inFlight.length} In-flight</span>
-    <span class="muted">${snapshot.ms} ms</span>
-    <a class="gh" href="https://github.com/${esc(snapshot.repo)}" target="_blank" rel="noreferrer">↗</a></h3>
-    ${snapshot.inFlight.length ? snapshot.inFlight.map(prCard).join("") : '<p class="muted">no open PRs authored by you</p>'}`;
+    <a class="gh" href="${esc(snapshot.url)}" target="_blank" rel="noreferrer">↗ GitHub</a></h3>
+    ${snapshot.inFlight.map(prCard).join("")}`;
   return wrapper;
 }
 
 export interface HomeOptions {
   list: HTMLElement;
-  graph: HTMLElement;
-  footer: HTMLElement | null;
-  status: HTMLElement | null;
+  errors: HTMLElement | null;
 }
 
-export function startHome(options: HomeOptions): void {
-  const view = mountGraph(options.graph, options.footer, { nodes: [], edges: [] });
-  const snapshots: RepoSnapshot[] = [];
-  options.list.replaceChildren();
-  if (options.status) options.status.textContent = "0 / 7 Tracked Repositories · streaming";
-
+export function startHome({ list, errors }: HomeOptions): void {
+  let shown = 0;
+  const failed: string[] = [];
   const source = new EventSource("/api/stream/home");
   source.addEventListener("repo", (event) => {
     const snapshot = JSON.parse((event as MessageEvent).data) as RepoSnapshot;
-    snapshots.push(snapshot);
-    options.list.append(repoGroup(snapshot));
-    view.setData(buildGraph(snapshots.flatMap((item) => item.inFlight)));
-    if (options.status) {
-      const inflight = snapshots.reduce((total, item) => total + item.inFlight.length, 0);
-      options.status.textContent = `${snapshots.length} repo(s) in · ${inflight} In-flight PR(s) · ${snapshots.reduce((total, item) => total + item.ms, 0)} ms of GitHub`;
+    if (snapshot.error) {
+      failed.push(`${snapshot.repo}: ${snapshot.error}`);
+      return;
     }
+    if (!snapshot.inFlight.length) return;
+    if (!shown) list.replaceChildren();
+    list.append(repoSection(snapshot));
+    shown++;
   });
-  source.addEventListener("done", (event) => {
-    const done = JSON.parse((event as MessageEvent).data) as { ms: number; ghCalls: number; cacheHits: number };
-    if (options.status) {
-      options.status.textContent = `${snapshots.length} repos · ${done.ms} ms total · ${done.ghCalls} gh call(s) · ${done.cacheHits} cache hit(s)`;
+  source.addEventListener("done", () => {
+    if (!shown) {
+      const empty = document.createElement("p");
+      empty.className = "muted";
+      empty.textContent = "No In-flight PRs in any Tracked Repository.";
+      list.replaceChildren(empty);
+    }
+    if (errors) {
+      errors.innerHTML = failed.map((failure) => `<p class="muted">could not load ${esc(failure)}</p>`).join("");
     }
     source.close();
-  });
-  source.addEventListener("error", () => {
-    if (options.status && source.readyState === EventSource.CLOSED) options.status.textContent = "stream closed";
   });
 }

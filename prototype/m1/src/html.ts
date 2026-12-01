@@ -114,8 +114,8 @@ h2 { font-size: 13px; }
 .badge.state-closed { color: var(--closing); border-color: #5a3630; }
 .badge.closing { color: var(--closing); border-color: #5a3630; text-transform: none; }
 .gh { font-size: 11px; color: var(--muted); }
-.home-layout { display: grid; grid-template-columns: minmax(320px, 1fr) minmax(420px, 1.1fr); gap: 18px; align-items: start; }
-.repo-group { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; margin-bottom: 12px; }
+.repo-group { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; margin-bottom: 14px;
+  max-width: 1100px; }
 .repo-group h3 { font-size: 12px; margin: 0 0 8px; display: flex; gap: 8px; align-items: baseline; }
 .pr-card { border-top: 1px solid var(--line); padding: 8px 0; }
 .pr-card:first-of-type { border-top: 0; }
@@ -125,7 +125,7 @@ h2 { font-size: 13px; }
 .links li::before { content: "→ "; color: var(--muted); }
 .closing-link { color: var(--closing); }
 .item-ref .closes { margin-left: 4px; }
-.graph-panel { position: sticky; top: 18px; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; }
+.graph-panel { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; }
 .graph-head { display: flex; gap: 10px; align-items: center; justify-content: space-between; padding: 8px 10px; border-bottom: 1px solid var(--line); }
 .graph-head h2 { margin: 0; }
 .lib-switch { display: flex; gap: 4px; }

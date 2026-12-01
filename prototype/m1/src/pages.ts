@@ -11,30 +11,26 @@ function linksList(links: Link[]): string {
   return `<ul class="links">${ordered.map((link) => `<li>${itemLink(link.target, { closing: link.closing, showRepo: true })}</li>`).join("")}</ul>`;
 }
 
-export function homePage(owner: string, bundles: Record<string, number>): string {
+export function homePage(owner: string): string {
   return page({
     title: "In-flight PRs",
     owner,
     active: "home",
-    data: { bundles },
     content: `<h1>In-flight PRs</h1>
 <p class="muted">Open pull requests you authored in any Tracked Repository, with their Links. Each Tracked Repository is one GraphQL request, fired in parallel; this page fills in as they arrive.</p>
-<p class="muted" id="stream-status">connecting…</p>
-<div class="home-layout">
-  <section id="inflight"><p class="muted">waiting for the first Tracked Repository…</p></section>
-  <section class="graph-panel">
-    <div class="graph-head">
-      <h2>Relation Graph</h2>
-      <div class="lib-switch" id="lib-switch">
-        <button data-lib="cytoscape" class="active">Cytoscape.js</button>
-        <button data-lib="d3">d3-force + SVG</button>
-      </div>
-    </div>
-    <div id="graph"></div>
-    <div class="graph-foot" id="graph-foot"><span class="legend">nodes: In-flight PRs and one hop of their Links</span></div>
-  </section>
-</div>`,
+<section id="inflight"><p class="muted" id="home-empty">waiting for the first Tracked Repository…</p></section>
+<div id="home-errors"></div>`,
   });
+}
+
+/** A Relation Graph panel: the library switch both screens share. */
+function graphBlock(title: string, height: number): string {
+  return `<div class="panel"><h2>${esc(title)}</h2><div class="graph-panel">
+    <div class="graph-head"><div class="lib-switch" id="lib-switch">
+      <button data-lib="cytoscape" class="active">Cytoscape.js</button>
+      <button data-lib="d3">d3-force + SVG</button>
+    </div><span class="muted" id="graph-foot"></span></div>
+    <div id="graph" style="height:${height}px"></div></div></div>`;
 }
 
 function diffBlock(patch: string): string {
@@ -77,12 +73,7 @@ export function itemPage(owner: string, detail: ItemDetail): string {
 
   sections.push(`<div class="panel"><h2>Body</h2><pre class="body">${esc(detail.body.slice(0, 20000)) || '<span class="muted">empty</span>'}</pre></div>`);
 
-  sections.push(`<div class="panel"><h2>Relation Graph · one hop</h2><div class="graph-panel" style="position:static">
-    <div class="graph-head"><div class="lib-switch" id="lib-switch">
-      <button data-lib="cytoscape" class="active">Cytoscape.js</button>
-      <button data-lib="d3">d3-force + SVG</button>
-    </div><span class="muted" id="graph-foot"></span></div>
-    <div id="graph" style="height:340px"></div></div></div>`);
+  sections.push(graphBlock("Relation Graph · one hop", 340));
 
   if (detail.checks) {
     sections.push(`<div class="panel"><h2>CI checks · ${esc(detail.checks.state.toLowerCase())}</h2><div class="checks">${
@@ -150,7 +141,7 @@ function itemRows(refs: ItemRef[], dateField?: "updated"): string {
     .join("")}</table>`;
 }
 
-export function repoPage(owner: string, snapshot: RepoSnapshot): string {
+export function repoPage(owner: string, snapshot: RepoSnapshot, graph: GraphData): string {
   const head = `<h1>${esc(snapshot.repo)}</h1>
 <div class="row muted">${repoLink(snapshot.repo)} · ${snapshot.ms} ms · fetched just now</div>`;
   const content = `${head}
@@ -160,6 +151,7 @@ ${snapshot.error ? `<div class="panel"><h2>error</h2><pre class="body">${esc(sna
   <div class="panel"><h2>Open issues (${snapshot.openIssues.length})</h2>${itemRows(snapshot.openIssues, "updated")}</div>
   <div class="panel"><h2>Merged in the last ${RECENT_DAYS} days (${snapshot.recentlyMerged.length})</h2>${itemRows(snapshot.recentlyMerged)}</div>
   <div class="panel"><h2>Closed in the last ${RECENT_DAYS} days (${snapshot.recentlyClosed.length})</h2>${itemRows(snapshot.recentlyClosed)}</div>
-</div>`;
-  return page({ title: repoShort(snapshot.repo), owner, active: snapshot.repo, content });
+</div>
+${graph.nodes.length ? graphBlock("Relation Graph · this repository", 460) : ""}`;
+  return page({ title: repoShort(snapshot.repo), owner, active: snapshot.repo, content, data: { graph } });
 }

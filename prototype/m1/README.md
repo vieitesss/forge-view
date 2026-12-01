@@ -21,11 +21,15 @@ bun prototype/m1/server.ts                   # http://127.0.0.1:4747
 
 | URL | Screen |
 | --- | --- |
-| `/` | Home: your In-flight PRs across all Tracked Repositories, each with its Links, and the Relation Graph |
-| `/?graph=d3` , `/?graph=cytoscape` | Same page with the other graph library (the toggle also writes the URL) |
-| `/repo/firestartr-pro/firestartr` | Repo page: open PRs, open issues, merged/closed in the last 30 days |
+| `/` | Home: your In-flight PRs, one section per Tracked Repository, each with its Links. A repository appears only when it has at least one In-flight PR |
+| `/repo/firestartr-pro/firestartr` | Repo page: open PRs, open issues, merged/closed in the last 30 days, and the Relation Graph for that repository |
+| `/repo/prefapp/daggerverse` | Same, another repository (more open Items than fit a graph comfortably) |
 | `/item/firestartr-pro/firestartr/314` | Item page for a PR: body, Links, comments, review threads, CI checks, changed files with diff, one-hop graph |
 | `/item/firestartr-pro/firestartr/111` | Item page for an Issue: body, Links, comments, one-hop graph |
+
+`?graph=d3` or `?graph=cytoscape` on a Repo or Item page switches the graph library (the
+toggle also writes the URL). Only those two screens have a Relation Graph: a graph belongs to
+one repository, one PR or one issue, never to Home.
 
 Hover any Item reference or any graph node for a card with title, state, repo and the first
 lines of the body. Every Item, repo and user also links to its GitHub URL.
@@ -34,8 +38,12 @@ lines of the body. Every Item, repo and user also links to its GitHub URL.
 
 - Home renders immediately, then streams one Server-Sent Event per Tracked Repository
   (`/api/stream/home`). Each repository is one GraphQL request; a second batched GraphQL
-  request resolves Link targets that point outside it.
-- Repo pages reuse the same in-memory snapshot (60 s TTL).
+  request resolves Link targets that point outside it. Repositories with no In-flight PR
+  send an event but render nothing.
+- Repo pages reuse the same in-memory snapshot (60 s TTL) **and** read the bodies of the
+  open PRs and Issues once more, in one GraphQL request, to build that repository's
+  Relation Graph: its open PRs and Issues as nodes, the Links among them, one hop out to
+  Linked Items. Cold, that is 5–8 s for a repository with ~50 + ~50 open Items.
 - Item pages fetch the rest on open: comments and review threads (GraphQL), CI checks
   (GraphQL `statusCheckRollup`), changed files and their patches (REST `pulls/:n/files`),
   plus a search for PRs that reference the Item (`incoming` Links).

@@ -5,7 +5,7 @@
 // Item page is opened.
 
 import { RECENT_DAYS } from "./config.ts";
-import { itemId, parseLinks, type ItemRef, type ItemState, type Link } from "./domain.ts";
+import { buildGraph, itemId, parseLinks, type GraphData, type ItemRef, type ItemState, type Link } from "./domain.ts";
 import { cached, graphql, rest, viewerLogin } from "./gh.ts";
 
 const BODY_CAP = 1200;
@@ -95,6 +95,23 @@ query Issue($owner: String!, $name: String!, $number: Int!) {
       comments(first: 50) {
         totalCount
         nodes { author { login url } bodyText createdAt url }
+      }
+    }
+  }
+}`;
+
+const REPO_GRAPH_QUERY = `
+query RepoGraph($owner: String!, $name: String!) {
+  repository(owner: $owner, name: $name) {
+    openIssues: issues(states: OPEN, first: 50, orderBy: { field: UPDATED_AT, direction: DESC }) {
+      nodes { ${ITEM_FIELDS} }
+    }
+    openPRs: pullRequests(states: OPEN, first: 50, orderBy: { field: UPDATED_AT, direction: DESC }) {
+      nodes {
+        ${ITEM_FIELDS}
+        closingIssuesReferences(first: 20) {
+          nodes { ${ITEM_FIELDS} }
+        }
       }
     }
   }
@@ -206,7 +223,48 @@ export function splitRepo(repo: string): [string, string] {
 
 const NAME_OK = /^[\w.-]+$/;
 
-/** Batched resolution of Link targets: one GraphQL document, aliased fields. */
+interface Target {
+  owner: string;
+  name: string;
+  number: number;
+}
+
+const aliasOf = (target: Target, index: number): string =>
+  `t${index}: repository(owner: "${target.owner}", name: "${target.name}") { issueOrPullRequest(number: ${target.number}) {` +
+  ` __typename ... on Issue { ${ITEM_FIELDS} } ... on PullRequest { ${ITEM_FIELDS} } } }`;
+
+/** One GraphQL document for a batch of targets. A target that does not exist fails all of it. */
+async function fetchAliases(batch: Target[]): Promise<Array<{ target: Target; raw: RawRef | null }>> {
+  const data = await graphql<Record<string, { issueOrPullRequest: RawRef | null } | null>>(
+    `query { ${batch.map(aliasOf).join("\n")} }`,
+  );
+  return batch.map((target, index) => ({ target, raw: data[`t${index}`]?.issueOrPullRequest ?? null }));
+}
+
+/**
+ * Resolve one batch. A body can name a Repository or a number that does not exist
+ * ("owner/repo#12" in docs), and GitHub fails the whole document for it, so a failing
+ * batch is halved — twice — until the targets that do exist are found. Anything still
+ * failing at five targets is plain text, not an Item.
+ */
+async function resolveBatch(batch: Target[], sink: ItemRef[], depth = 0): Promise<void> {
+  let rows: Array<{ target: Target; raw: RawRef | null }>;
+  try {
+    rows = await cached(`enrich:${batch.map((t) => `${t.owner}/${t.name}#${t.number}`).join(",")}`, () =>
+      fetchAliases(batch),
+    );
+  } catch {
+    if (depth === 2 || batch.length === 1) return;
+    const size = depth === 0 ? 10 : 5;
+    const halves: Target[][] = [];
+    for (let start = 0; start < batch.length; start += size) halves.push(batch.slice(start, start + size));
+    await Promise.all(halves.map((half) => resolveBatch(half, sink, depth + 1)));
+    return;
+  }
+  for (const { target, raw } of rows) if (raw) sink.push(toRef(raw, `${target.owner}/${target.name}`));
+}
+
+/** Batched resolution of Link targets: one GraphQL document per 20 targets, all at once. */
 async function enrich(targets: Array<{ repo: string; number: number }>): Promise<ItemRef[]> {
   const usable = targets.flatMap((t) => {
     const [owner, name] = t.repo.split("/");
@@ -214,22 +272,9 @@ async function enrich(targets: Array<{ repo: string; number: number }>): Promise
     return [{ owner, name, number: t.number }];
   });
   const refs: ItemRef[] = [];
-  for (let start = 0; start < usable.length; start += 20) {
-    const batch = usable.slice(start, start + 20);
-    const aliases = batch
-      .map(
-        (t, i) =>
-          `t${i}: repository(owner: "${t.owner}", name: "${t.name}") { issueOrPullRequest(number: ${t.number}) {` +
-          ` __typename ... on Issue { ${ITEM_FIELDS} } ... on PullRequest { ${ITEM_FIELDS} } } }`,
-      )
-      .join("\n");
-    const key = `enrich:${batch.map((t) => `${t.owner}/${t.name}#${t.number}`).join(",")}`;
-    const data = await cached(key, () => graphql<Record<string, { issueOrPullRequest: RawRef | null }>>(`query { ${aliases} }`));
-    batch.forEach((t, i) => {
-      const raw = data[`t${i}`]?.issueOrPullRequest;
-      if (raw) refs.push(toRef(raw, `${t.owner}/${t.name}`));
-    });
-  }
+  const batches: Target[][] = [];
+  for (let start = 0; start < usable.length; start += 20) batches.push(usable.slice(start, start + 20));
+  await Promise.all(batches.map((batch) => resolveBatch(batch, refs)));
   return refs;
 }
 
@@ -341,6 +386,41 @@ export async function repoSnapshot(repo: string): Promise<import("./domain.ts").
       error: error instanceof Error ? error.message : String(error),
     };
   }
+}
+
+/**
+ * The Relation Graph of one Tracked Repository: its open PRs and open Issues, the Links
+ * among them, and one hop out to Linked Items. Bodies are read here — never on Home — so
+ * Home's stream stays small.
+ */
+export async function repoGraph(repo: string): Promise<GraphData> {
+  const [owner, name] = splitRepo(repo);
+  const data = await cached(`repo-graph:${repo}`, () =>
+    graphql<{ repository: { openIssues: { nodes: RawRef[] }; openPRs: { nodes: RawPR[] } } | null }>(REPO_GRAPH_QUERY, {
+      owner,
+      name,
+    }),
+  );
+  const repository = data.repository;
+  if (!repository) return { nodes: [], edges: [] };
+
+  const entries = [
+    ...repository.openIssues.nodes.map((raw) => ({ raw, closing: [] as ItemRef[] })),
+    ...repository.openPRs.nodes.map((raw) => ({
+      raw,
+      closing: (raw.closingIssuesReferences?.nodes ?? []).map((ref) => toRef(ref, ref.repository?.nameWithOwner ?? repo)),
+    })),
+  ].map(({ raw, closing }) => ({ item: toRef(raw, repo), body: raw.bodyText ?? "", closing }));
+
+  const known = new Map<string, ItemRef>();
+  for (const entry of entries) {
+    known.set(entry.item.id, entry.item);
+    for (const ref of entry.closing) known.set(ref.id, ref);
+  }
+  const wants = entries.flatMap((entry) => parseLinks(entry.body, repo, entry.item.number));
+  for (const [id, ref] of await resolveTargets(wants, known)) known.set(id, ref);
+
+  return buildGraph(entries.map(({ item, body, closing }) => ({ item, links: linksOf(item, body, closing, known) })));
 }
 
 function toComment(raw: { author?: { login: string; url: string } | null; bodyText: string; createdAt: string; url: string; path?: string | null; line?: number | null }): Comment {
