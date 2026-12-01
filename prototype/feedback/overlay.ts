@@ -73,7 +73,8 @@ const CSS = `
 .fv-toggle { position: absolute; right: 14px; bottom: 14px; z-index: 3; pointer-events: auto;
   border-radius: 999px !important; padding: 6px 13px !important; box-shadow: 0 6px 20px #0009; }
 .fv-toggle.on { background: #2f6fdd !important; border-color: #5c9bff !important; color: #fff; }
-.fv-draw { position: fixed; inset: 0; z-index: 0; cursor: crosshair; user-select: none; touch-action: none; }
+.fv-draw { position: fixed; inset: 0; z-index: 0; cursor: crosshair; user-select: none; touch-action: none;
+  pointer-events: auto; }
 .fv-marquee { position: absolute; border: 1px dashed #5c9bff; background: #5c9bff26; pointer-events: none; }
 .fv-markers { position: fixed; inset: 0; z-index: 1; pointer-events: none; }
 .fv-marker { position: absolute; border: 2px solid #5c9bff; background: #5c9bff1f; border-radius: 4px;
