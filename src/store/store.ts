@@ -16,11 +16,24 @@ import type { ItemDetail, ItemKind, RepoItems } from "../github/types.ts";
  */
 const SCHEMA_VERSION = 1;
 
-/** `owner/name` as GitHub writes it. Cache keys use `:` as a separator, so none may appear. */
-const REPO_SHAPE = /^[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+$/;
+/** GitHub owners: alphanumeric words joined by single hyphens, no leading/trailing one. */
+const OWNER_SHAPE = /^[A-Za-z0-9]+(?:-[A-Za-z0-9]+)*$/;
+/** GitHub names: letters, digits, `.`, `_`, `-`; never a dot segment. */
+const NAME_SHAPE = /^(?!\.\.?$)[A-Za-z0-9._-]{1,100}$/;
 
-const assertRepo = (repo: string): void => {
-  if (!REPO_SHAPE.test(repo)) throw new Error(`not an owner/name pair: ${JSON.stringify(repo)}`);
+/**
+ * The one form of a repository identifier. GitHub's `owner/name` is case-insensitive, so the
+ * lowercase form is what the Allowlist and every cache key hold: `Prefapp/Claims` and
+ * `prefapp/claims` are one repository, not two. Cache keys use `:` as a separator, and
+ * neither shape allows it.
+ */
+const repoId = (repo: string): string => {
+  const id = repo.toLowerCase();
+  const [owner, name, ...rest] = id.split("/");
+  if (rest.length > 0 || !owner || !name || owner.length > 39 || !OWNER_SHAPE.test(owner) || !NAME_SHAPE.test(name)) {
+    throw new Error(`not an owner/name pair: ${JSON.stringify(repo)}`);
+  }
+  return id;
 };
 
 /** What `src/github` fetched, and when. `fetchedAt` is what the polling loop ages out. */
@@ -61,6 +74,13 @@ export function openStore(path: string = defaultStorePath()): Store {
   if (path !== ":memory:") mkdirSync(dirname(path), { recursive: true });
   const db = new Database(path, { create: true });
 
+  // Two processes share this file (the app plus a second instance), so a lock held elsewhere
+  // is waited out rather than failing the read or write with SQLITE_BUSY.
+  db.exec("PRAGMA busy_timeout = 5000");
+  // WAL lets a reader read while another process writes. It is a file-level mode with
+  // sidecar files, so an in-memory database has nothing to switch.
+  if (path !== ":memory:") db.exec("PRAGMA journal_mode = WAL");
+
   // The Allowlist is always created first: a schema change must never cost the owner their list.
   db.exec("CREATE TABLE IF NOT EXISTS allowlist (repo TEXT PRIMARY KEY)");
 
@@ -77,8 +97,9 @@ export function openStore(path: string = defaultStorePath()): Store {
   // IGNORE keeps a re-tracked repository where it was in the owner's order.
   const insertRepo = db.query<unknown, [string]>("INSERT OR IGNORE INTO allowlist (repo) VALUES (?)");
   const deleteRepo = db.query<unknown, [string]>("DELETE FROM allowlist WHERE repo = ?");
-  const deleteKeys = db.query<unknown, [string, string, string]>(
-    "DELETE FROM cache WHERE key = ? OR substr(key, 1, length(?)) = ?",
+  const deleteKey = db.query<unknown, [string]>("DELETE FROM cache WHERE key = ?");
+  const deletePrefix = db.query<unknown, [string, string]>(
+    "DELETE FROM cache WHERE substr(key, 1, length(?)) = ?",
   );
   const selectValue = db.query<{ fetched_at: number; value: Uint8Array }, [string]>(
     "SELECT fetched_at, value FROM cache WHERE key = ?",
@@ -89,29 +110,39 @@ export function openStore(path: string = defaultStorePath()): Store {
 
   const read = <T>(key: string): Cached<T> | null => {
     const row = selectValue.get(key);
-    return row === null ? null : { value: decode<T>(row.value), fetchedAt: new Date(row.fetched_at) };
+    if (row === null) return null;
+    let value: T;
+    try {
+      value = decode<T>(row.value);
+    } catch {
+      // The cache is disposable: an unreadable row is a miss, and the next fetch refills it.
+      deleteKey.run(key);
+      return null;
+    }
+    return { value, fetchedAt: new Date(row.fetched_at) };
   };
   const write = (key: string, value: unknown): void => {
     upsertValue.run(key, Date.now(), encode(value));
   };
 
   const untrack = db.transaction((repo: string): void => {
-    deleteRepo.run(repo);
-    const prefix = `item:${repo}:`;
-    deleteKeys.run(repoKey(repo), prefix, prefix);
+    const id = repoId(repo);
+    const prefix = `item:${id}:`;
+    deleteRepo.run(id);
+    deleteKey.run(repoKey(id));
+    deletePrefix.run(prefix, prefix);
   });
 
   return {
     trackedRepositories: () => listRepos.all().map((row) => row.repo),
     track: (repo) => {
-      assertRepo(repo);
-      insertRepo.run(repo);
+      insertRepo.run(repoId(repo));
     },
     untrack,
-    getRepo: (repo) => read<RepoItems>(repoKey(repo)),
-    putRepo: (repo, items) => write(repoKey(repo), items),
-    getItem: (repo, kind, number) => read<ItemDetail>(itemKey(repo, kind, number)),
-    putItem: (repo, kind, number, detail) => write(itemKey(repo, kind, number), detail),
+    getRepo: (repo) => read<RepoItems>(repoKey(repoId(repo))),
+    putRepo: (repo, items) => write(repoKey(repoId(repo)), items),
+    getItem: (repo, kind, number) => read<ItemDetail>(itemKey(repoId(repo), kind, number)),
+    putItem: (repo, kind, number, detail) => write(itemKey(repoId(repo), kind, number), detail),
     close: () => db.close(),
   };
 }
