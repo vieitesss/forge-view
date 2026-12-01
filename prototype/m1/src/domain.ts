@@ -72,6 +72,15 @@ export interface GraphData {
   edges: GraphEdge[];
 }
 
+/** One changed file of a pull request, as the Item page renders it. */
+export interface ChangedFile {
+  filename: string;
+  status: string;
+  additions: number;
+  deletions: number;
+  patch: string;
+}
+
 function nodeOf(ref: ItemRef): GraphNode {
   return { id: ref.id, label: `#${ref.number}`, repo: ref.repo, kind: ref.kind, state: ref.state, title: ref.title, url: ref.url };
 }

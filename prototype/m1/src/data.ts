@@ -5,13 +5,13 @@
 // Item page is opened.
 
 import { RECENT_DAYS } from "./config.ts";
-import { buildGraph, itemId, parseLinks, type GraphData, type ItemRef, type ItemState, type Link } from "./domain.ts";
+import { itemId, parseLinks, type ChangedFile, type ItemRef, type ItemState, type Link } from "./domain.ts";
 import { cached, graphql, rest, viewerLogin } from "./gh.ts";
 
 const BODY_CAP = 1200;
 
 const REF_FIELDS = "number title state url updatedAt author { login url }";
-const ITEM_FIELDS = `${REF_FIELDS} bodyText repository { nameWithOwner }`;
+const ITEM_FIELDS = `${REF_FIELDS} body repository { nameWithOwner }`;
 
 const SNAPSHOT_QUERY = `
 query Snapshot($owner: String!, $name: String!, $q: String!) {
@@ -66,7 +66,7 @@ query PR($owner: String!, $name: String!, $number: Int!) {
       }
       comments(first: 50) {
         totalCount
-        nodes { author { login url } bodyText createdAt url }
+        nodes { author { login url } body createdAt url }
       }
       reviewThreads(first: 30) {
         totalCount
@@ -74,7 +74,7 @@ query PR($owner: String!, $name: String!, $number: Int!) {
           isResolved
           isOutdated
           comments(first: 10) {
-            nodes { author { login url } bodyText path line createdAt url }
+            nodes { author { login url } body path line createdAt url }
           }
         }
       }
@@ -94,24 +94,7 @@ query Issue($owner: String!, $name: String!, $number: Int!) {
       closedAt
       comments(first: 50) {
         totalCount
-        nodes { author { login url } bodyText createdAt url }
-      }
-    }
-  }
-}`;
-
-const REPO_GRAPH_QUERY = `
-query RepoGraph($owner: String!, $name: String!) {
-  repository(owner: $owner, name: $name) {
-    openIssues: issues(states: OPEN, first: 50, orderBy: { field: UPDATED_AT, direction: DESC }) {
-      nodes { ${ITEM_FIELDS} }
-    }
-    openPRs: pullRequests(states: OPEN, first: 50, orderBy: { field: UPDATED_AT, direction: DESC }) {
-      nodes {
-        ${ITEM_FIELDS}
-        closingIssuesReferences(first: 20) {
-          nodes { ${ITEM_FIELDS} }
-        }
+        nodes { author { login url } body createdAt url }
       }
     }
   }
@@ -131,7 +114,7 @@ interface RawRef {
   url: string;
   updatedAt?: string | null;
   author?: { login: string; url: string } | null;
-  bodyText?: string | null;
+  body?: string | null;
   repository?: { nameWithOwner: string } | null;
 }
 
@@ -139,7 +122,7 @@ interface RawPR extends RawRef {
   closingIssuesReferences?: { nodes: RawRef[] } | null;
 }
 
-interface Comment {
+export interface Comment {
   author: string | null;
   authorUrl: string | null;
   body: string;
@@ -155,23 +138,13 @@ export interface Check {
   url: string | null;
 }
 
-export interface ChangedFile {
-  filename: string;
-  status: string;
-  additions: number;
-  deletions: number;
-  patch: string;
-}
-
-export interface ItemDetail {
+export interface ItemCore {
   item: ItemRef;
   body: string;
   comments: Comment[];
   commentCount: number;
   reviewThreads: Array<{ resolved: boolean; outdated: boolean; comments: Comment[] }>;
   checks: { state: string; contexts: Check[] } | null;
-  files: ChangedFile[] | null;
-  diffStat: { additions: number; deletions: number; changedFiles: number } | null;
   links: Link[];
   incoming: ItemRef[];
 }
@@ -210,7 +183,7 @@ function toRef(raw: RawRef, fallbackRepo: string): ItemRef {
     url: raw.url,
     author: raw.author?.login ?? null,
     authorUrl: raw.author?.url ?? null,
-    body: (raw.bodyText ?? "").slice(0, BODY_CAP),
+    body: (raw.body ?? "").slice(0, BODY_CAP),
     updatedAt: raw.updatedAt ?? null,
   });
 }
@@ -354,7 +327,7 @@ export async function repoSnapshot(repo: string): Promise<import("./domain.ts").
     });
 
     // Link targets that are outside the data we already hold cost one batched request.
-    const wants = inFlight.flatMap(({ item, pr }) => parseLinks(pr.bodyText ?? "", repo, item.number));
+    const wants = inFlight.flatMap(({ item, pr }) => parseLinks(pr.body ?? "", repo, item.number));
     const resolved = await resolveTargets(wants, known);
 
     const byId = new Map<string, ItemRef>(known);
@@ -365,7 +338,7 @@ export async function repoSnapshot(repo: string): Promise<import("./domain.ts").
       url: repository.url,
       inFlight: inFlight.map(({ item, pr, closingRefs }) => ({
         item,
-        links: linksOf(item, pr.bodyText ?? "", closingRefs, byId),
+        links: linksOf(item, pr.body ?? "", closingRefs, byId),
       })),
       openIssues,
       openPRs,
@@ -388,46 +361,11 @@ export async function repoSnapshot(repo: string): Promise<import("./domain.ts").
   }
 }
 
-/**
- * The Relation Graph of one Tracked Repository: its open PRs and open Issues, the Links
- * among them, and one hop out to Linked Items. Bodies are read here — never on Home — so
- * Home's stream stays small.
- */
-export async function repoGraph(repo: string): Promise<GraphData> {
-  const [owner, name] = splitRepo(repo);
-  const data = await cached(`repo-graph:${repo}`, () =>
-    graphql<{ repository: { openIssues: { nodes: RawRef[] }; openPRs: { nodes: RawPR[] } } | null }>(REPO_GRAPH_QUERY, {
-      owner,
-      name,
-    }),
-  );
-  const repository = data.repository;
-  if (!repository) return { nodes: [], edges: [] };
-
-  const entries = [
-    ...repository.openIssues.nodes.map((raw) => ({ raw, closing: [] as ItemRef[] })),
-    ...repository.openPRs.nodes.map((raw) => ({
-      raw,
-      closing: (raw.closingIssuesReferences?.nodes ?? []).map((ref) => toRef(ref, ref.repository?.nameWithOwner ?? repo)),
-    })),
-  ].map(({ raw, closing }) => ({ item: toRef(raw, repo), body: raw.bodyText ?? "", closing }));
-
-  const known = new Map<string, ItemRef>();
-  for (const entry of entries) {
-    known.set(entry.item.id, entry.item);
-    for (const ref of entry.closing) known.set(ref.id, ref);
-  }
-  const wants = entries.flatMap((entry) => parseLinks(entry.body, repo, entry.item.number));
-  for (const [id, ref] of await resolveTargets(wants, known)) known.set(id, ref);
-
-  return buildGraph(entries.map(({ item, body, closing }) => ({ item, links: linksOf(item, body, closing, known) })));
-}
-
-function toComment(raw: { author?: { login: string; url: string } | null; bodyText: string; createdAt: string; url: string; path?: string | null; line?: number | null }): Comment {
+function toComment(raw: { author?: { login: string; url: string } | null; body: string; createdAt: string; url: string; path?: string | null; line?: number | null }): Comment {
   return {
     author: raw.author?.login ?? null,
     authorUrl: raw.author?.url ?? null,
-    body: raw.bodyText ?? "",
+    body: raw.body ?? "",
     createdAt: raw.createdAt,
     url: raw.url,
     path: raw.path ?? null,
@@ -452,8 +390,8 @@ function checkContexts(nodes: Array<Record<string, unknown>>): Check[] {
   });
 }
 
-/** Everything an Item page shows. Diff and checks are only read here. */
-export async function itemDetail(repo: string, number: number, kind: "pr" | "issue"): Promise<ItemDetail> {
+/** Everything an Item page reads in one GraphQL request: body, Links, comments, checks. */
+export async function itemCore(repo: string, number: number, kind: "pr" | "issue"): Promise<ItemCore> {
   const [owner, name] = splitRepo(repo);
   const linksIn = await (kind === "pr"
     ? graphql<{ repository: { pullRequest: Record<string, unknown> | null } | null }>(PR_DETAIL_QUERY, { owner, name, number })
@@ -465,7 +403,7 @@ export async function itemDetail(repo: string, number: number, kind: "pr" | "iss
   if (!raw) throw new Error(`${repo}#${number} not found`);
 
   const item = toRef(raw, repo);
-  const body = String((raw as unknown as { bodyText?: string }).bodyText ?? "");
+  const body = String((raw as unknown as { body?: string }).body ?? "");
   const closingRaw = ((raw as unknown as { closingIssuesReferences?: { nodes: RawRef[] } }).closingIssuesReferences?.nodes ?? []) as RawRef[];
   const closingRefs = closingRaw.map((node) => toRef(node, node.repository?.nameWithOwner ?? repo));
 
@@ -473,10 +411,7 @@ export async function itemDetail(repo: string, number: number, kind: "pr" | "iss
   const resolved = await resolveTargets(parseLinks(body, repo, number), known);
   for (const [id, ref] of resolved) known.set(id, ref);
 
-  const [files, incoming] = await Promise.all([
-    kind === "pr" ? fetchFiles(repo, number) : Promise.resolve(null),
-    fetchIncoming(repo, number, item),
-  ]);
+  const incoming = await fetchIncoming(repo, number, item);
 
   const commentsRaw = ((raw as unknown as { comments?: { totalCount: number; nodes: Parameters<typeof toComment>[0][] } }).comments ?? { totalCount: 0, nodes: [] });
   const threadsRaw = ((raw as unknown as { reviewThreads?: { nodes: Array<{ isResolved: boolean; isOutdated: boolean; comments: { nodes: Parameters<typeof toComment>[0][] } }> } }).reviewThreads?.nodes ?? []);
@@ -493,21 +428,13 @@ export async function itemDetail(repo: string, number: number, kind: "pr" | "iss
       comments: thread.comments.nodes.map(toComment),
     })),
     checks: rollup ? { state: rollup.state, contexts: checkContexts(rollup.contexts.nodes) } : null,
-    files,
-    diffStat:
-      kind === "pr"
-        ? {
-            additions: Number((raw as unknown as { additions?: number }).additions ?? 0),
-            deletions: Number((raw as unknown as { deletions?: number }).deletions ?? 0),
-            changedFiles: Number((raw as unknown as { changedFiles?: number }).changedFiles ?? 0),
-          }
-        : null,
     links: linksOf(item, body, closingRefs, known),
     incoming,
   };
 }
 
-async function fetchFiles(repo: string, number: number): Promise<ChangedFile[]> {
+/** The changed files of a pull request, with their patches. */
+export async function itemFiles(repo: string, number: number): Promise<ChangedFile[]> {
   const raw = await cached(`files:${repo}#${number}`, () =>
     rest<Array<{ filename: string; status: string; additions: number; deletions: number; patch?: string }>>(
       `repos/${repo}/pulls/${number}/files?per_page=100`,
@@ -544,4 +471,9 @@ export async function itemSummary(repo: string, number: number): Promise<ItemRef
   if (cachedRef) return cachedRef;
   const [found] = await enrich([{ repo, number }]);
   return found ?? null;
+}
+
+/** An Item already read in this process, without touching GitHub. */
+export function peekItem(repo: string, number: number): ItemRef | null {
+  return recall(itemId(repo, number));
 }

@@ -1,123 +1,163 @@
-// Graph view: one Relation Graph, two candidate libraries behind a switch.
-// Each library is its own bundle, loaded on demand, so the switch shows the real cost.
+// The Relation Graph: a d3-force simulation drawn on plain SVG by hand.
 
+import {
+  forceCenter,
+  forceCollide,
+  forceLink,
+  forceManyBody,
+  forceSimulation,
+  forceX,
+  forceY,
+  type SimulationLinkDatum,
+  type SimulationNodeDatum,
+} from "d3-force";
 import type { GraphData } from "../src/domain.ts";
 import { hideItemCard, showItemCard } from "./hover.ts";
 
-export interface GraphRenderer {
-  update(data: GraphData): void;
-  destroy(): void;
+const SVG = "http://www.w3.org/2000/svg";
+const TEXT = "#d9e0ea";
+const BG = "#0f1115";
+
+interface SimNode extends SimulationNodeDatum {
+  id: string;
+  label: string;
+  repo: string;
+  kind: "pr" | "issue";
+  state: string;
+  cluster: { x: number; y: number };
+  shape?: SVGCircleElement | SVGRectElement;
+  text?: SVGTextElement;
 }
 
-export type GraphHover = (id: string | null, x: number, y: number) => void;
-export type GraphRendererFactory = (container: HTMLElement, hover: GraphHover) => GraphRenderer;
-
-declare global {
-  interface Window {
-    __forgeGraphRenderers?: Record<string, GraphRendererFactory>;
-  }
+interface SimEdge extends SimulationLinkDatum<SimNode> {
+  closing: boolean;
+  source: SimNode | string;
+  target: SimNode | string;
+  line?: SVGLineElement;
 }
 
-const scripts: Record<string, string> = {
-  cytoscape: "/assets/graph-cytoscape.js",
-  d3: "/assets/graph-d3.js",
-};
-
-const loading = new Map<string, Promise<void>>();
-
-function loadLibrary(name: string): Promise<void> {
-  const started = loading.get(name);
-  if (started) return started;
-  const promise = new Promise<void>((resolve, reject) => {
-    const script = document.createElement("script");
-    script.type = "module";
-    script.src = scripts[name] as string;
-    script.onload = () => resolve();
-    script.onerror = () => reject(new Error(`could not load ${scripts[name]}`));
-    document.head.append(script);
-  });
-  loading.set(name, promise);
-  return promise;
-}
-
-export interface GraphView {
-  setData(data: GraphData): void;
-}
-
-/**
- * Mount the Relation Graph into `container`, wired to the `#lib-switch` buttons.
- * If `footer` is given it reports nodes, edges, load time and bundle size.
- */
-export function mountGraph(container: HTMLElement, footer: HTMLElement | null, initial: GraphData): GraphView {
-  let data = initial;
-  let current: GraphRenderer | null = null;
-  let activeLib = "";
-
-  const hover: GraphHover = (id, x, y) => {
-    if (id) void showItemCard(id, x, y);
-    else hideItemCard();
-  };
-
-  const report = (extra: string) => {
-    if (!footer) return;
-    footer.innerHTML = `<span class="legend">${data.nodes.length} nodes · ${data.edges.length} edges · ${esc(activeLib)}${extra}</span>`;
-  };
-
-  const use = async (name: string): Promise<void> => {
-    const started = performance.now();
-    try {
-      await loadLibrary(name);
-    } catch (error) {
-      if (footer) footer.textContent = String(error);
-      return;
-    }
-    const factory = window.__forgeGraphRenderers?.[name];
-    if (!factory) {
-      if (footer) footer.textContent = `${name} did not register a renderer`;
-      return;
-    }
-    if (current) {
-      current.destroy();
-      container.replaceChildren();
-    }
-    current = factory(container, hover);
-    current.update(data);
-    activeLib = name === "d3" ? "d3-force + SVG" : "Cytoscape.js";
-    for (const button of document.querySelectorAll<HTMLButtonElement>("#lib-switch [data-lib]")) {
-      button.classList.toggle("active", button.dataset["lib"] === name);
-    }
-    report(` · mounted in ${Math.round(performance.now() - started)} ms`);
-    localStorage.setItem("forge-graph-lib", name);
-  };
-
-  const requested = new URLSearchParams(location.search).get("graph") ?? localStorage.getItem("forge-graph-lib");
-  const initialLib = requested === "d3" || requested === "cytoscape" ? requested : "cytoscape";
-  void use(initialLib);
-  for (const button of document.querySelectorAll<HTMLButtonElement>("#lib-switch [data-lib]")) {
-    button.addEventListener("click", () => {
-      void use(button.dataset["lib"] as string);
-      const url = new URL(location.href);
-      url.searchParams.set("graph", button.dataset["lib"] as string);
-      history.replaceState(null, "", url);
-    });
-  }
-
-  return {
-    setData(next: GraphData) {
-      data = next;
-      current?.update(data);
-      report("");
-    },
-  };
-}
-
-function esc(value: string): string {
-  return value.replace(/[&<>"']/g, (char) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[char] as string);
-}
-
-/** Stable colour per Tracked Repository, shared by both renderers. */
-export function repoColor(repo: string): string {
+/** Stable colour per Tracked Repository. */
+function repoColor(repo: string): string {
   let hash = 0;
-  for (let i = 0; i < repo.length; i++) hash = (hash * 31 + repo.charCodeAt(i)) % 360;
+  for (let index = 0; index < repo.length; index++) hash = (hash * 31 + repo.charCodeAt(index)) % 360;
   return `hsl(${hash}, 62%, 62%)`;
+}
+
+/** Mount the Relation Graph into `#graph` and report its size in `#graph-foot`. */
+export function mountGraph(container: HTMLElement, footer: HTMLElement | null, data: GraphData): void {
+  container.replaceChildren();
+  const svg = document.createElementNS(SVG, "svg");
+  const edgeLayer = document.createElementNS(SVG, "g");
+  const nodeLayer = document.createElementNS(SVG, "g");
+  svg.append(edgeLayer, nodeLayer);
+  container.append(svg);
+
+  let width = container.clientWidth || 600;
+  let height = container.clientHeight || 420;
+
+  const repos = [...new Set(data.nodes.map((node) => node.repo))];
+  const radius = Math.min(width, height) * 0.33;
+  let nodes: SimNode[] = data.nodes.map((node) => {
+    const index = repos.indexOf(node.repo);
+    const angle = (index / Math.max(repos.length, 1)) * Math.PI * 2;
+    return {
+      ...node,
+      cluster: { x: width / 2 + Math.cos(angle) * radius, y: height / 2 + Math.sin(angle) * radius },
+      x: width / 2 + (Math.random() - 0.5) * 60,
+      y: height / 2 + (Math.random() - 0.5) * 60,
+    };
+  });
+  let edges: SimEdge[] = data.edges.map((edge) => ({ source: edge.source, target: edge.target, closing: edge.closing }));
+
+  const simulation = forceSimulation<SimNode>([])
+    .force("charge", forceManyBody<SimNode>().strength(-190))
+    .force("link", forceLink<SimNode, SimEdge>([]).id((node) => node.id).distance(72).strength(0.45))
+    .force("collide", forceCollide<SimNode>(14))
+    .force("x", forceX<SimNode>(width / 2).strength(0.04))
+    .force("y", forceY<SimNode>(height / 2).strength(0.04))
+    .force("center", forceCenter(width / 2, height / 2))
+    .on("tick", draw);
+
+  function draw(): void {
+    for (const edge of edges) {
+      if (!edge.line) continue;
+      const source = edge.source as SimNode;
+      const target = edge.target as SimNode;
+      edge.line.setAttribute("x1", String(source.x ?? 0));
+      edge.line.setAttribute("y1", String(source.y ?? 0));
+      edge.line.setAttribute("x2", String(target.x ?? 0));
+      edge.line.setAttribute("y2", String(target.y ?? 0));
+    }
+    for (const node of nodes) {
+      const x = node.x ?? 0;
+      const y = node.y ?? 0;
+      if (node.shape instanceof SVGCircleElement) {
+        node.shape.setAttribute("cx", String(x));
+        node.shape.setAttribute("cy", String(y));
+      } else if (node.shape) {
+        node.shape.setAttribute("x", String(x - 6));
+        node.shape.setAttribute("y", String(y - 6));
+      }
+      if (node.text) {
+        node.text.setAttribute("x", String(x));
+        node.text.setAttribute("y", String(y + 18));
+      }
+    }
+  }
+
+  for (const edge of edges) {
+    const line = document.createElementNS(SVG, "line");
+    line.setAttribute("stroke", edge.closing ? "#e0705a" : "#3a4553");
+    line.setAttribute("stroke-width", edge.closing ? "2" : "1.2");
+    if (!edge.closing) line.setAttribute("stroke-dasharray", "4 3");
+    edge.line = line;
+    edgeLayer.append(line);
+  }
+
+  for (const node of nodes) {
+    const color = repoColor(node.repo);
+    let shape: SVGCircleElement | SVGRectElement;
+    if (node.kind === "issue") {
+      const rect = document.createElementNS(SVG, "rect");
+      rect.setAttribute("width", "12");
+      rect.setAttribute("height", "12");
+      rect.setAttribute("rx", "2");
+      rect.setAttribute("fill", color);
+      rect.setAttribute("stroke", BG);
+      shape = rect;
+    } else {
+      const circle = document.createElementNS(SVG, "circle");
+      circle.setAttribute("r", "8");
+      circle.setAttribute("fill", color);
+      circle.setAttribute("stroke", BG);
+      circle.setAttribute("stroke-width", "2");
+      shape = circle;
+    }
+    shape.setAttribute("data-gh-item", node.id);
+    shape.style.cursor = "pointer";
+    shape.addEventListener("mouseenter", (event) => showItemCard(node.id, (event as MouseEvent).clientX, (event as MouseEvent).clientY));
+    shape.addEventListener("mouseleave", hideItemCard);
+
+    const text = document.createElementNS(SVG, "text");
+    text.textContent = node.label;
+    text.setAttribute("fill", TEXT);
+    text.setAttribute("font-size", "11");
+    text.setAttribute("text-anchor", "middle");
+    text.setAttribute("pointer-events", "none");
+
+    node.shape = shape;
+    node.text = text;
+    nodeLayer.append(shape, text);
+  }
+
+  simulation.nodes(nodes).force("link", forceLink<SimNode, SimEdge>(edges).id((node) => node.id).distance(72).strength(0.45)).alpha(0.9).restart();
+  draw();
+
+  window.addEventListener("resize", () => {
+    width = container.clientWidth || width;
+    height = container.clientHeight || height;
+    simulation.force("center", forceCenter(width / 2, height / 2)).alpha(0.3).restart();
+  });
+
+  if (footer) footer.textContent = `${nodes.length} nodes · ${edges.length} edges · d3-force + SVG`;
 }

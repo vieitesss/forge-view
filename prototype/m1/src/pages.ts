@@ -1,157 +1,207 @@
 // The three prototype screens. Home is a shell the client fills repo by repo; Item and
-// Repo pages are server-rendered.
+// Repo pages return their shell at once and stream one section at a time.
 
-import type { ItemDetail } from "./data.ts";
-import { buildGraph, type GraphData, type ItemRef, type Link, type RepoSnapshot } from "./domain.ts";
-import { esc, itemLink, page, repoHref, repoLink, repoShort, stateBadge, userLink } from "./html.ts";
+import type { Check, Comment, ItemCore } from "./data.ts";
+import { buildGraph, type ChangedFile, type GraphData, type ItemRef, type Link, type RepoSnapshot } from "./domain.ts";
+import { esc, itemLink, repoLink, stateBadge, userLink } from "./html.ts";
 import { RECENT_DAYS } from "./config.ts";
+import { markdownHtml } from "./markdown.ts";
+
+const skeleton = (rows: number, tall = false): string =>
+  `<div class="skel head"></div>${Array.from({ length: rows }, (_, index) => `<div class="skel${index % 3 === 2 ? " w60" : ""}${tall ? " tall" : ""}"></div>`).join("")}`;
+
+/** A panel whose `#s-<section>` the stream fills. `head` is extra chrome in the heading row. */
+function panel(section: string, heading: string, body: string, options: { hidden?: boolean; prOnly?: boolean; head?: string } = {}): string {
+  return `<div class="panel" data-section="${section}"${options.prOnly ? " data-pr-only" : ""}${options.hidden ? " hidden" : ""}>
+  <div class="panel-head"><h2 id="h-${section}">${esc(heading)}</h2>${options.head ?? ""}</div>
+  <div id="s-${section}">${body}</div></div>`;
+}
+
+function graphPanel(title: string, height: number): string {
+  return `<div class="panel" data-section="graph"><div class="panel-head"><h2>${esc(title)}</h2></div>
+  <div class="graph-panel"><div class="graph-head"><span class="legend" id="graph-foot">d3-force + SVG · waiting for data</span></div>
+  <div id="graph" style="height:${height}px"><div class="skel tall"></div></div></div></div>`;
+}
+
+export function homeContent(): string {
+  return `<h1>In-flight PRs</h1>
+<p class="muted">Open pull requests you authored in any Tracked Repository, with their Links. Each Tracked Repository is one GraphQL request, fired in parallel; this page fills in as they arrive.</p>
+<section id="inflight"><p class="muted" id="home-empty">waiting for the first Tracked Repository…</p></section>
+<div id="home-errors"></div>`;
+}
+
+/* ---------- Item page ---------- */
+
+export function itemContent(repo: string, number: number, known: ItemRef | null): string {
+  return `<div id="item-page">
+  <div class="item-head">
+    <h1 id="item-title">${esc(known?.title ?? `${repo}#${number}`)}</h1>
+    <div class="row" id="item-meta">${skeleton(1)}</div>
+  </div>
+  <div id="page-errors"></div>
+  ${panel("links", "Links", skeleton(2))}
+  ${panel("incoming", "Linked from", "", { hidden: true })}
+  ${panel("body", "Body", skeleton(4, true))}
+  ${graphPanel("Relation Graph · one hop", 340)}
+  ${panel("checks", "CI checks", skeleton(3), { prOnly: true })}
+  ${panel("threads", "Review threads", "", { hidden: true, prOnly: true })}
+  ${panel("comments", "Comments", skeleton(3))}
+  ${panel("diff", "Changed files", skeleton(4, true), {
+    prOnly: true,
+    head: `<div class="seg" id="diff-view-switch"><button data-view="stacked">Stacked</button><button data-view="split">Split</button></div>`,
+  })}
+</div>`;
+}
+
+/** The title row, once the Item itself is known. */
+export function itemHead(item: ItemRef): { html: string } {
+  return {
+    html: `${stateBadge(item.state)}<span class="muted">${esc(item.repo)}#${item.number}</span>
+      ${repoLink(item.repo)}${userLink(item.author, item.authorUrl)}
+      <span class="muted">updated ${esc((item.updatedAt ?? "").slice(0, 10))}</span>
+      <a class="gh" href="${esc(item.url)}" target="_blank" rel="noreferrer">open on GitHub ↗</a>`,
+  };
+}
+
+/** GitHub-flavoured Markdown, capped so one huge body cannot dominate the page. */
+async function markdownBlock(body: string, repo: string, cap: number): Promise<string> {
+  const text = body.slice(0, cap);
+  if (!text.trim()) return '<p class="muted">empty</p>';
+  return `<div class="md">${await markdownHtml(text, repo)}</div>`;
+}
 
 function linksList(links: Link[]): string {
   const ordered = [...links].sort((a, b) => Number(b.closing) - Number(a.closing));
   return `<ul class="links">${ordered.map((link) => `<li>${itemLink(link.target, { closing: link.closing, showRepo: true })}</li>`).join("")}</ul>`;
 }
 
-export function homePage(owner: string): string {
-  return page({
-    title: "In-flight PRs",
-    owner,
-    active: "home",
-    content: `<h1>In-flight PRs</h1>
-<p class="muted">Open pull requests you authored in any Tracked Repository, with their Links. Each Tracked Repository is one GraphQL request, fired in parallel; this page fills in as they arrive.</p>
-<section id="inflight"><p class="muted" id="home-empty">waiting for the first Tracked Repository…</p></section>
-<div id="home-errors"></div>`,
-  });
+export function linksSection(links: Link[]): { heading: string; html: string } {
+  return {
+    heading: `Links (${links.length})`,
+    html: links.length ? linksList(links) : '<p class="muted">No Links in this body and no Closing Links recorded by GitHub.</p>',
+  };
 }
 
-/** A Relation Graph panel: the library switch both screens share. */
-function graphBlock(title: string, height: number): string {
-  return `<div class="panel"><h2>${esc(title)}</h2><div class="graph-panel">
-    <div class="graph-head"><div class="lib-switch" id="lib-switch">
-      <button data-lib="cytoscape" class="active">Cytoscape.js</button>
-      <button data-lib="d3">d3-force + SVG</button>
-    </div><span class="muted" id="graph-foot"></span></div>
-    <div id="graph" style="height:${height}px"></div></div></div>`;
+export function incomingSection(incoming: ItemRef[]): { heading: string; html: string } {
+  return {
+    heading: `Linked from (${incoming.length})`,
+    html: `<ul class="links">${incoming.map((ref) => `<li>${itemLink(ref, { showRepo: true })}</li>`).join("")}</ul>`,
+  };
 }
 
-function diffBlock(patch: string): string {
-  const lines = patch.split("\n").map((line) => {
-    const cls = line.startsWith("@@") ? "hunk" : line.startsWith("+") ? "add" : line.startsWith("-") ? "del" : "";
-    return cls ? `<span class="${cls}">${esc(line)}</span>` : esc(line);
-  });
-  return `<div class="diff">${lines.join("\n")}</div>`;
+export function bodySection(core: ItemCore): Promise<string> {
+  return markdownBlock(core.body, core.item.repo, 20_000);
 }
 
-function commentBlock(comment: ItemDetail["comments"][number]): string {
-  return `<div class="comment"><div class="who">${userLink(comment.author, comment.authorUrl)} <span>${esc(comment.createdAt.slice(0, 16).replace("T", " "))}</span>${
+function commentBlock(comment: Comment, repo: string): Promise<string> {
+  const who = `<div class="who">${userLink(comment.author, comment.authorUrl)} <span>${esc(comment.createdAt.slice(0, 16).replace("T", " "))}</span>${
     comment.path ? `<span>${esc(comment.path)}${comment.line ? `:${comment.line}` : ""}</span>` : ""
-  } <a class="gh" href="${esc(comment.url)}" target="_blank" rel="noreferrer">↗</a></div><pre class="body">${esc(comment.body.slice(0, 4000))}</pre></div>`;
+  } <a class="gh" href="${esc(comment.url)}" target="_blank" rel="noreferrer">↗</a></div>`;
+  return markdownBlock(comment.body, repo, 4000).then((body) => `<div class="comment">${who}${body}</div>`);
 }
 
-export function itemPage(owner: string, detail: ItemDetail): string {
-  const { item } = detail;
-  const graph: GraphData = buildGraph(
-    [{ item, links: detail.links }],
-    detail.incoming,
+export async function commentsSection(core: ItemCore): Promise<{ heading: string; html: string }> {
+  const rendered = await Promise.all(core.comments.map((comment) => commentBlock(comment, core.item.repo)));
+  return { heading: `Comments (${core.commentCount})`, html: rendered.join("") || '<p class="muted">no comments</p>' };
+}
+
+export async function threadsSection(core: ItemCore): Promise<{ heading: string; html: string }> {
+  const rendered = await Promise.all(
+    core.reviewThreads.map(async (thread) => {
+      const comments = await Promise.all(thread.comments.map((comment) => commentBlock(comment, core.item.repo)));
+      return `<div class="thread${thread.resolved ? " resolved" : ""}"><div class="muted">${thread.resolved ? "resolved" : "open"}${
+        thread.outdated ? " · outdated" : ""
+      }</div>${comments.join("")}</div>`;
+    }),
   );
-  for (const incoming of detail.incoming) {
-    const edge = { source: incoming.id, target: item.id, closing: detail.links.some((l) => l.target.id === incoming.id && l.closing) };
-    if (!graph.edges.some((e) => e.source === edge.source && e.target === edge.target)) graph.edges.push(edge);
-    if (!graph.nodes.some((n) => n.id === incoming.id)) graph.nodes.push({ id: incoming.id, label: `#${incoming.number}`, repo: incoming.repo, kind: incoming.kind, state: incoming.state, title: incoming.title, url: incoming.url });
-  }
-
-  const sections: string[] = [];
-
-  sections.push(`<div class="panel"><h2>Links (${detail.links.length})</h2>${
-    detail.links.length ? linksList(detail.links) : '<p class="muted">No Links in this body and no Closing Links recorded by GitHub.</p>'
-  }</div>`);
-
-  if (detail.incoming.length) {
-    sections.push(`<div class="panel"><h2>Linked from (${detail.incoming.length})</h2><ul class="links">${detail.incoming
-      .map((ref) => `<li>${itemLink(ref, { showRepo: true })}</li>`)
-      .join("")}</ul></div>`);
-  }
-
-  sections.push(`<div class="panel"><h2>Body</h2><pre class="body">${esc(detail.body.slice(0, 20000)) || '<span class="muted">empty</span>'}</pre></div>`);
-
-  sections.push(graphBlock("Relation Graph · one hop", 340));
-
-  if (detail.checks) {
-    sections.push(`<div class="panel"><h2>CI checks · ${esc(detail.checks.state.toLowerCase())}</h2><div class="checks">${
-      detail.checks.contexts
-        .map((check) => {
-          const good = /success|passed|neutral|skipped/.test(check.state);
-          const bad = /fail|error|cancel|timed|action_required/.test(check.state);
-          return `<div class="${good ? "ok" : bad ? "bad" : ""}">${esc(check.state || "unknown")} · ${esc(check.name)}${
-            check.url ? ` <a class="gh" href="${esc(check.url)}" target="_blank" rel="noreferrer">↗</a>` : ""
-          }</div>`;
-        })
-        .join("") || '<span class="muted">no checks reported</span>'
-    }</div></div>`);
-  }
-
-  if (detail.reviewThreads.length) {
-    sections.push(`<div class="panel"><h2>Review threads (${detail.reviewThreads.length})</h2>${detail.reviewThreads
-      .map(
-        (thread) =>
-          `<div class="thread${thread.resolved ? " resolved" : ""}"><div class="muted">${thread.resolved ? "resolved" : "open"}${thread.outdated ? " · outdated" : ""}</div>${thread.comments
-            .map(commentBlock)
-            .join("")}</div>`,
-      )
-      .join("")}</div>`);
-  }
-
-  sections.push(`<div class="panel"><h2>Comments (${detail.commentCount})</h2>${
-    detail.comments.map(commentBlock).join("") || '<p class="muted">no comments</p>'
-  }</div>`);
-
-  if (detail.files) {
-    sections.push(`<div class="panel"><h2>Changed files (${detail.diffStat?.changedFiles ?? detail.files.length}) · +${detail.diffStat?.additions ?? 0} −${
-      detail.diffStat?.deletions ?? 0
-    }</h2>${detail.files
-      .map(
-        (file) =>
-          `<div class="file"><div class="name">${esc(file.filename)} <span class="muted">${esc(file.status)} +${file.additions} −${file.deletions}</span></div>${diffBlock(
-            file.patch,
-          )}</div>`,
-      )
-      .join("") || '<p class="muted">no changed files</p>'}</div>`);
-  }
-
-  const content = `<div class="item-head">
-  <h1>${esc(item.title)}</h1>
-  <div class="row">${stateBadge(item.state)}<span class="muted">${esc(item.repo)}#${item.number}</span>
-    ${repoLink(item.repo)}${userLink(item.author, item.authorUrl)}
-    <span class="muted">updated ${esc((item.updatedAt ?? "").slice(0, 10))}</span>
-    <a class="gh" href="${esc(item.url)}" target="_blank" rel="noreferrer">open on GitHub ↗</a></div>
-</div>
-${sections.join("\n")}`;
-
-  return page({ title: `${repoShort(item.repo)}#${item.number}`, owner, active: item.repo, content, data: { graph } });
+  return { heading: `Review threads (${core.reviewThreads.length})`, html: rendered.join("") };
 }
 
-function itemRows(refs: ItemRef[], dateField?: "updated"): string {
+type CheckGroup = "failing" | "pending" | "success";
+
+function checkGroup(state: string): CheckGroup {
+  if (/fail|error|cancel|timed|action_required/.test(state)) return "failing";
+  if (/success|passed|neutral|skipped/.test(state)) return "success";
+  return "pending";
+}
+
+const GROUP_LABEL: Record<CheckGroup, string> = { failing: "failing", pending: "pending", success: "passing" };
+
+/** Checks as three collapsible groups — failing first, then pending, then passing. */
+export function checksSection(checks: { state: string; contexts: Check[] }): { heading: string; html: string } {
+  const groups: Record<CheckGroup, Check[]> = { failing: [], pending: [], success: [] };
+  for (const check of checks.contexts) groups[checkGroup(check.state)].push(check);
+  const html = (["failing", "pending", "success"] as const)
+    .filter((key) => groups[key].length)
+    .map(
+      (key) => `<details class="check-group ${key}"><summary><span class="dot"></span>${GROUP_LABEL[key]} · ${groups[key].length} check${
+        groups[key].length === 1 ? "" : "s"
+      }</summary><ul>${groups[key]
+        .map(
+          (check) =>
+            `<li><span class="state">${esc(check.state)}</span> ${esc(check.name)}${
+              check.url ? ` <a class="gh" href="${esc(check.url)}" target="_blank" rel="noreferrer">↗</a>` : ""
+            }</li>`,
+        )
+        .join("")}</ul></details>`,
+    )
+    .join("");
+  return {
+    heading: `CI checks · ${checks.state.toLowerCase()}`,
+    html: `<div class="checks">${html || '<span class="muted">no checks reported</span>'}</div>`,
+  };
+}
+
+export function diffHeading(files: ChangedFile[]): string {
+  const additions = files.reduce((sum, file) => sum + file.additions, 0);
+  const deletions = files.reduce((sum, file) => sum + file.deletions, 0);
+  return `Changed files (${files.length}) · +${additions} −${deletions}`;
+}
+
+export function itemGraph(core: ItemCore): GraphData {
+  const graph = buildGraph([{ item: core.item, links: core.links }], core.incoming);
+  for (const ref of core.incoming) {
+    if (graph.edges.some((edge) => edge.source === ref.id && edge.target === core.item.id)) continue;
+    graph.edges.push({ source: ref.id, target: core.item.id, closing: core.links.some((link) => link.target.id === ref.id && link.closing) });
+  }
+  return graph;
+}
+
+/* ---------- Repo page ---------- */
+
+export function repoContent(repo: string): string {
+  return `<div id="repo-page">
+  <h1>${esc(repo)}</h1>
+  <div class="row muted" id="s-meta">${skeleton(1)}</div>
+  <div id="page-errors"></div>
+  <div class="columns">
+    ${panel("open-prs", "Open PRs", skeleton(5))}
+    ${panel("open-issues", "Open issues", skeleton(5))}
+    ${panel("merged", `Merged in the last ${RECENT_DAYS} days`, skeleton(4))}
+    ${panel("closed", `Closed in the last ${RECENT_DAYS} days`, skeleton(4))}
+  </div>
+</div>`;
+}
+
+function itemRows(refs: ItemRef[]): string {
   if (!refs.length) return '<p class="muted">nothing here</p>';
   return `<table class="list">${refs
     .map(
       (ref) =>
-        `<tr><td class="num">#${ref.number}</td><td>${itemLink(ref)}</td><td class="num muted">${esc(
-          (dateField === "updated" ? ref.updatedAt ?? "" : ref.updatedAt ?? "").slice(0, 10),
-        )}</td></tr>`,
+        `<tr><td class="num">#${ref.number}</td><td>${itemLink(ref)}</td><td class="num muted">${esc((ref.updatedAt ?? "").slice(0, 10))}</td></tr>`,
     )
     .join("")}</table>`;
 }
 
-export function repoPage(owner: string, snapshot: RepoSnapshot, graph: GraphData): string {
-  const head = `<h1>${esc(snapshot.repo)}</h1>
-<div class="row muted">${repoLink(snapshot.repo)} · ${snapshot.ms} ms · fetched just now</div>`;
-  const content = `${head}
-${snapshot.error ? `<div class="panel"><h2>error</h2><pre class="body">${esc(snapshot.error)}</pre></div>` : ""}
-<div class="columns">
-  <div class="panel"><h2>Open PRs (${snapshot.openPRs.length})</h2>${itemRows(snapshot.openPRs, "updated")}</div>
-  <div class="panel"><h2>Open issues (${snapshot.openIssues.length})</h2>${itemRows(snapshot.openIssues, "updated")}</div>
-  <div class="panel"><h2>Merged in the last ${RECENT_DAYS} days (${snapshot.recentlyMerged.length})</h2>${itemRows(snapshot.recentlyMerged)}</div>
-  <div class="panel"><h2>Closed in the last ${RECENT_DAYS} days (${snapshot.recentlyClosed.length})</h2>${itemRows(snapshot.recentlyClosed)}</div>
-</div>
-${graph.nodes.length ? graphBlock("Relation Graph · this repository", 460) : ""}`;
-  return page({ title: repoShort(snapshot.repo), owner, active: snapshot.repo, content, data: { graph } });
+export function repoMeta(snapshot: RepoSnapshot): { html: string } {
+  return { html: `${repoLink(snapshot.repo)} · ${snapshot.ms} ms · fetched just now` };
+}
+
+export function repoLists(snapshot: RepoSnapshot): Record<string, { heading: string; html: string }> {
+  return {
+    "open-prs": { heading: `Open PRs (${snapshot.openPRs.length})`, html: itemRows(snapshot.openPRs) },
+    "open-issues": { heading: `Open issues (${snapshot.openIssues.length})`, html: itemRows(snapshot.openIssues) },
+    merged: { heading: `Merged in the last ${RECENT_DAYS} days (${snapshot.recentlyMerged.length})`, html: itemRows(snapshot.recentlyMerged) },
+    closed: { heading: `Closed in the last ${RECENT_DAYS} days (${snapshot.recentlyClosed.length})`, html: itemRows(snapshot.recentlyClosed) },
+  };
 }

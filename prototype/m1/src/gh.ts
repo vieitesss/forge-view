@@ -57,6 +57,14 @@ export async function rest<T>(path: string): Promise<T> {
   return JSON.parse(await gh(["api", "--paginate", path])) as T;
 }
 
+/**
+ * Render Markdown exactly as GitHub renders it, in the context of one Repository, so
+ * `#12` and `owner/repo#12` resolve the way they do on github.com.
+ */
+export async function ghMarkdown(text: string, context: string): Promise<string> {
+  return gh(["api", "--method", "POST", "markdown", "--input", "-"], JSON.stringify({ text, mode: "gfm", context }));
+}
+
 /** The owner of this machine's `gh` login; In-flight PRs are the ones they authored. */
 export async function viewerLogin(): Promise<string> {
   return cached("viewer", async () => (JSON.parse(await gh(["api", "user"])) as { login: string }).login);

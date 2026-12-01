@@ -7,14 +7,14 @@
 // shape, wall time, cost, and whether the Item context we can produce fits in a prompt.
 
 import { query } from "@anthropic-ai/claude-agent-sdk";
-import { itemDetail } from "../src/data.ts";
+import { itemCore } from "../src/data.ts";
 
 const repo = process.argv[2] ?? "firestartr-pro/firestartr";
 const number = Number(process.argv[3] ?? 314);
 const kind = process.argv[4] === "issue" ? "issue" : "pr";
 
 const started = performance.now();
-const detail = await itemDetail(repo, number, kind);
+const detail = await itemCore(repo, number, kind);
 const contextMs = Math.round(performance.now() - started);
 
 const context = [

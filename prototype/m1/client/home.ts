@@ -2,9 +2,7 @@
 // arrives. A repository gets a section only when it has at least one In-flight PR.
 
 import type { InFlightPR, ItemRef, RepoSnapshot } from "../src/domain.ts";
-
-const esc = (value: string): string =>
-  value.replace(/[&<>"']/g, (char) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[char] as string);
+import { esc } from "./sections.ts";
 
 function itemAnchor(ref: ItemRef, options: { closing?: boolean; showRepo?: boolean } = {}): string {
   const label = `${options.showRepo ? `${ref.repo.split("/")[1] ?? ref.repo}#` : "#"}${ref.number}`;
@@ -16,7 +14,13 @@ function itemAnchor(ref: ItemRef, options: { closing?: boolean; showRepo?: boole
 }
 
 function bodyHead(body: string): string {
-  const lines = body.split("\n").filter((line) => line.trim().length > 0).slice(0, 2).join("\n");
+  // The body is Markdown: strip the leading markers so the preview reads as text.
+  const lines = body
+    .split("\n")
+    .filter((line) => line.trim().length > 0)
+    .slice(0, 2)
+    .map((line) => line.replace(/^[\s>#*+-]+/, ""))
+    .join("\n");
   return lines ? `<div class="pr-body">${esc(lines.slice(0, 240))}</div>` : "";
 }
 
@@ -48,8 +52,21 @@ export function startHome({ list, errors }: HomeOptions): void {
   let shown = 0;
   const failed: string[] = [];
   const source = new EventSource("/api/stream/home");
-  source.addEventListener("repo", (event) => {
-    const snapshot = JSON.parse((event as MessageEvent).data) as RepoSnapshot;
+  source.onmessage = (event) => {
+    const message = JSON.parse((event as MessageEvent).data as string) as { section: string; snapshot?: RepoSnapshot };
+    if (message.section === "done") {
+      if (!shown) {
+        const empty = document.createElement("p");
+        empty.className = "muted";
+        empty.textContent = "No In-flight PRs in any Tracked Repository.";
+        list.replaceChildren(empty);
+      }
+      if (errors) errors.innerHTML = failed.map((failure) => `<p class="muted">could not load ${esc(failure)}</p>`).join("");
+      source.close();
+      return;
+    }
+    const snapshot = message.snapshot;
+    if (!snapshot) return;
     if (snapshot.error) {
       failed.push(`${snapshot.repo}: ${snapshot.error}`);
       return;
@@ -58,17 +75,5 @@ export function startHome({ list, errors }: HomeOptions): void {
     if (!shown) list.replaceChildren();
     list.append(repoSection(snapshot));
     shown++;
-  });
-  source.addEventListener("done", () => {
-    if (!shown) {
-      const empty = document.createElement("p");
-      empty.className = "muted";
-      empty.textContent = "No In-flight PRs in any Tracked Repository.";
-      list.replaceChildren(empty);
-    }
-    if (errors) {
-      errors.innerHTML = failed.map((failure) => `<p class="muted">could not load ${esc(failure)}</p>`).join("");
-    }
-    source.close();
-  });
+  };
 }
