@@ -1,0 +1,3 @@
+# GitHub is read-only, synced by polling into a minimal SQLite cache
+
+In v1 Forge View never writes to GitHub. It reads through the machine's `gh` login, polling each Tracked Repository every 5 minutes. It also refreshes an Item when it is opened and backs off when the rate limit runs low. Results go into a minimal, machine-only SQLite database. Webhooks were rejected because they need a public URL, and Forge View binds only to `127.0.0.1`. Write operations will be added one by one, only when a concrete use case justifies them. The cache keeps only what the website and agents need, so the website can render instantly from it and refresh in the background.

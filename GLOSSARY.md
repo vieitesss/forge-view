@@ -1,0 +1,59 @@
+# Forge View
+
+A local, single-user website that shows GitHub issues and pull requests the way its owner wants to navigate them, with a local agent they can question about each one.
+
+## Language
+
+**Tracked Repository**:
+A GitHub repository the owner has explicitly listed in the allowlist. Only Tracked Repositories are ever shown or fetched.
+_Avoid_: Watched repo, synced repo, project
+
+**Allowlist**:
+The owner's configured set of Tracked Repositories. Never derived from an organization or account.
+_Avoid_: Whitelist, workspace
+
+**Item**:
+An issue or a pull request in a Tracked Repository.
+_Avoid_: Ticket, thread (reserved for agent conversations), card
+
+**Related Repository**:
+A Tracked Repository that Repo Mapping records as related to another Tracked Repository.
+_Avoid_: Dependency, sibling repo
+
+**In-flight PR**:
+An open pull request the owner authored in a Tracked Repository. In-flight PRs and their Links are what home shows first.
+_Avoid_: My PRs, active work, WIP
+
+**Link**:
+A reference from one Item to another, found in a pull request body or recorded by GitHub as a closing reference. A **Closing Link** means the pull request closes the issue; any other Link means "relates to".
+_Avoid_: Connection, edge (that word is for the drawing)
+
+**Relation Graph**:
+A drawing of Items as nodes and Links as edges.
+_Avoid_: Dependency graph, tree
+
+## Agent work
+
+**Agent Session**:
+Any agent run started and driven entirely from the website. Every Thread, Triage and Repo Mapping is an Agent Session.
+_Avoid_: Job, task, chat
+
+**Thread**:
+An Agent Session attached to exactly one Item, where the owner asks questions about it.
+_Avoid_: Chat, session, global chat
+
+**Triage**:
+An Agent Session that takes one Tracked Repository as input and ranks the open issues of that repository and its Related Repositories. Issues with a higher worth-implementing score rank higher.
+_Avoid_: Prioritization, backlog grooming
+
+**Ranking**:
+The ordered list of issues, with scores, that a Triage produces.
+_Avoid_: Backlog, priority list
+
+**Repo Mapping**:
+An Agent Session in which the owner tells the agent which relations between Tracked Repositories they care about, ending in the structured record of Related Repositories.
+_Avoid_: Repo graph, dependency scan
+
+**Handoff**:
+A document an Agent Session writes, using the owner's `/handoff` skill, so a different session in the terminal can continue the work. It is the only point where work leaves the website.
+_Avoid_: Export, prompt file
