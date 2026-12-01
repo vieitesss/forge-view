@@ -1,0 +1,60 @@
+// Forge View's entry point: `bun src/main.ts` serves the app; `track`, `untrack` and `list`
+// manage the Allowlist and exit. `--review` (or REVIEW=1) mounts the feedback overlay.
+//
+// Environment: PORT (default 4747), FORGE_VIEW_DB (store path, default ~/.forge-view/forge-view.db),
+// REVIEW, and FEEDBACK_DIR / FEEDBACK_TO for the overlay's send route.
+
+import { allowlistCommand } from "./cli.ts";
+import { viewer } from "./github/index.ts";
+import { createPoller } from "./poller/index.ts";
+import { defaultStorePath, openStore } from "./store/index.ts";
+import { buildAssets } from "./web/assets.ts";
+import { createHandler } from "./web/server.ts";
+
+const args = process.argv.slice(2);
+const store = openStore(process.env["FORGE_VIEW_DB"] || defaultStorePath());
+
+let lines: string[] | null;
+try {
+  lines = allowlistCommand(store, args);
+} catch (error) {
+  console.error(error instanceof Error ? error.message : String(error));
+  store.close();
+  process.exit(1);
+}
+if (lines) {
+  for (const line of lines) console.log(line);
+  store.close();
+  process.exit(0);
+}
+
+const review = args.includes("--review") || process.env["REVIEW"] === "1";
+const port = Number(process.env["PORT"] || 4747);
+
+const assets = await buildAssets(review);
+for (const [name, code] of assets) console.log(`bundled ${name} (${(code.length / 1024).toFixed(1)} kB)`);
+
+const poller = createPoller({ store });
+const login = await viewer().catch(() => null);
+const server = Bun.serve({
+  hostname: "127.0.0.1",
+  port,
+  // Home holds the response open while the poller fetches an uncached repository.
+  idleTimeout: 120,
+  fetch: createHandler({ store, poller, assets, review, login }),
+});
+
+poller.start();
+console.log(`Forge View on http://127.0.0.1:${server.port}${review ? " (review mode)" : ""}`);
+if (!store.trackedRepositories().length) {
+  console.log("No Tracked Repositories yet. Add one: bun src/main.ts track owner/name");
+}
+
+const shutdown = (): void => {
+  poller.stop();
+  void server.stop();
+  store.close();
+  process.exit(0);
+};
+process.on("SIGINT", shutdown);
+process.on("SIGTERM", shutdown);
