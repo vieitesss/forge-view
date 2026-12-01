@@ -1,4 +1,4 @@
-import { afterEach, expect, test } from "bun:test";
+import { afterEach, expect, spyOn, test } from "bun:test";
 
 import type { ListedPR, RepoItems } from "../github/index.ts";
 import type { Poller, PollerStatus } from "../poller/index.ts";
@@ -166,4 +166,48 @@ test("Repo and Item pages are not built yet but stay inside the layout", async (
   expect(repo).toContain("Not built yet");
   expect(repo).toContain(`class="sidebar"`);
   expect(item).toContain("Not built yet");
+});
+
+test("a malformed percent-encoding in the path is a plain 404, not a 500", async () => {
+  const { handler } = app();
+  const logged = spyOn(console, "error").mockImplementation(() => {});
+
+  const res = await get(handler, "/%E0%A4%A");
+
+  expect(res.status).toBe(404);
+  expect(logged).not.toHaveBeenCalled();
+  logged.mockRestore();
+});
+
+test("page and asset routes answer GET and HEAD only; the send route answers POST only", async () => {
+  const { handler } = app({ review: true, assets: new Map([["feedback.js", "// overlay"]]) });
+  const call = (method: string, path: string) => handler(new Request(`http://local${path}`, { method }));
+
+  const home = await call("POST", "/");
+  const asset = await call("DELETE", "/assets/feedback.js");
+  const send = await call("GET", "/api/feedback/send");
+
+  expect([home.status, asset.status, send.status]).toEqual([405, 405, 405]);
+  expect(home.headers.get("allow")).toBe("GET, HEAD");
+  expect(asset.headers.get("allow")).toBe("GET, HEAD");
+  expect(send.headers.get("allow")).toBe("POST");
+  expect((await call("HEAD", "/")).status).toBe(200);
+});
+
+test("a Home row shows draft, review-decision and checks icons from the PR's fields", async () => {
+  const { store, handler } = app();
+  store.track("acme/app");
+  store.putRepo("acme/app", listing("acme/app", [
+    pr("acme/app", 1, { isDraft: true, reviewDecision: "CHANGES_REQUESTED", checks: "FAILURE" }),
+    pr("acme/app", 2),
+  ]));
+
+  const html = await (await get(handler, "/")).text();
+  const rows = html.split(`<span class="pr-flags">`);
+
+  expect(rows).toHaveLength(2); // only the PR with fields shows a flags group
+  const flagged = rows[1]!.split("</span></span>")[0]!;
+  expect(flagged).toContain(`aria-label="Draft"`);
+  expect(flagged).toContain(`aria-label="Review: changes requested"`);
+  expect(flagged).toContain(`aria-label="Checks: failing"`);
 });
