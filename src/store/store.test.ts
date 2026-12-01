@@ -3,6 +3,7 @@ import { Database } from "bun:sqlite";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { Worker } from "node:worker_threads";
 
 import type { Item, ItemDetail, RepoItems } from "../github/types.ts";
 import { openStore } from "./store.ts";
@@ -145,4 +146,104 @@ test("a schema version bump keeps the Allowlist and drops the cache", () => {
   expect(second.trackedRepositories()).toEqual(["prefapp/claims"]);
   expect(second.getRepo("prefapp/claims")).toBeNull();
   second.close();
+});
+
+test("only GitHub owner/name pairs are tracked", () => {
+  const store = openStore(":memory:");
+  const longOwner = `${"a".repeat(39)}-${"b"}`;
+  for (const bad of [
+    "../..",
+    "../foo",
+    "foo/..",
+    "./.",
+    ".",
+    "..",
+    "-owner/repo",
+    "owner-/repo",
+    "own--er/repo",
+    `${longOwner}/repo`,
+    `owner/${"a".repeat(101)}`,
+    "owner/repo/",
+  ]) {
+    expect(() => store.track(bad)).toThrow();
+  }
+  expect(store.trackedRepositories()).toEqual([]);
+
+  store.track("firestartr-pro/firestartr");
+  store.track("owner/repo.name_1");
+  expect(store.trackedRepositories()).toEqual(["firestartr-pro/firestartr", "owner/repo.name_1"]);
+});
+
+test("GitHub owner/name is case-insensitive for the Allowlist and every cache key", () => {
+  const store = openStore(":memory:");
+  store.track("Prefapp/Claims");
+  store.track("prefapp/claims");
+  expect(store.trackedRepositories()).toEqual(["prefapp/claims"]);
+
+  store.putRepo("Prefapp/Claims", repoItems("prefapp/claims"));
+  expect(store.getRepo("prefapp/claims")?.value.repo).toBe("prefapp/claims");
+
+  store.putItem("PREFAPP/CLAIMS", "pr", 1, itemDetail("prefapp/claims", 1));
+  expect(store.getItem("Prefapp/Claims", "pr", 1)?.value.item.title).toBe("PR 1");
+
+  store.untrack("Prefapp/Claims");
+  expect(store.trackedRepositories()).toEqual([]);
+  expect(store.getRepo("prefapp/claims")).toBeNull();
+  expect(store.getItem("prefapp/claims", "pr", 1)).toBeNull();
+});
+
+/** A worker thread that holds the database's write lock just long enough to be waited out. */
+const HOLD_WRITE_LOCK = `
+  const { Database } = require("bun:sqlite");
+  const { parentPort, workerData } = require("node:worker_threads");
+  const db = new Database(workerData);
+  db.exec("PRAGMA busy_timeout = 0");
+  db.exec("BEGIN IMMEDIATE");
+  parentPort.postMessage("locked");
+  setTimeout(() => { db.exec("COMMIT"); db.close(); }, 300);
+`;
+
+test("a second handle on the same file gets WAL and waits out a held lock", async () => {
+  const path = storePath();
+  const first = openStore(path);
+  const second = openStore(path);
+
+  const raw = new Database(path);
+  const journal = raw.query<{ journal_mode: string }, []>("PRAGMA journal_mode").get();
+  raw.close();
+  expect(journal?.journal_mode).toBe("wal");
+
+  const worker = new Worker(HOLD_WRITE_LOCK, { eval: true, workerData: path });
+  await new Promise((locked) => worker.once("message", locked));
+  // Without `busy_timeout` this throws SQLITE_BUSY instead of waiting for the commit.
+  expect(() => second.putRepo("prefapp/claims", repoItems("prefapp/claims"))).not.toThrow();
+  await worker.terminate();
+
+  expect(first.getRepo("prefapp/claims")?.value.repo).toBe("prefapp/claims");
+  first.close();
+  second.close();
+});
+
+test("an unreadable cache row is a miss, not an error", () => {
+  const path = storePath();
+  const first = openStore(path);
+  first.putRepo("prefapp/claims", repoItems("prefapp/claims"));
+  first.putItem("prefapp/claims", "pr", 1, itemDetail("prefapp/claims", 1));
+  first.close();
+
+  const raw = new Database(path);
+  const update = raw.query<unknown, [Uint8Array, string]>("UPDATE cache SET value = ? WHERE key = ?");
+  update.run(new Uint8Array([1, 2, 3, 4]), "repo:prefapp/claims");
+  update.run(Bun.zstdCompressSync(new TextEncoder().encode("not json")), "item:prefapp/claims:pr:1");
+  raw.close();
+
+  const second = openStore(path);
+  expect(second.getRepo("prefapp/claims")).toBeNull();
+  expect(second.getItem("prefapp/claims", "pr", 1)).toBeNull();
+  second.close();
+
+  const after = new Database(path);
+  const left = after.query<{ n: number }, []>("SELECT count(*) AS n FROM cache").get();
+  after.close();
+  expect(left?.n).toBe(0);
 });
