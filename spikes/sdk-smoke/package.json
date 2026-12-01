@@ -1,0 +1,25 @@
+{
+  "name": "sdk-smoke",
+  "private": true,
+  "type": "module",
+  "description": "Smoke spike: can the Claude Agent SDK back forge-view Agent Sessions (ADR 0001)? Every script is one tiny prompt with a small maxTurns. Run with ANTHROPIC_API_KEY unset.",
+  "scripts": {
+    "q1-bun-query": "bun run q1-bun-query.ts",
+    "q2-auth": "bun run q2-auth.ts",
+    "q3-model-effort": "bun run q3-model-effort.ts",
+    "q3b-effort-validation": "bun run q3b-effort-validation.ts",
+    "q3c-effort-init": "bun run q3c-effort-init.ts",
+    "q4-auto-mode": "bun run q4-auto-mode.ts",
+    "q4b-auto-block": "bun run q4b-auto-block.ts",
+    "q4c-auto-block-network": "bun run q4c-auto-block-network.ts",
+    "q4d-headless-deny": "bun run q4d-headless-deny.ts",
+    "q5-can-use-tool": "bun run q5-can-use-tool.ts",
+    "q6-resume": "bun run q6-resume-a.ts && bun run q6-resume-b.ts",
+    "q7-skill-slash": "bun run q7-skill-slash.ts",
+    "q8-streaming": "bun run q8-streaming.ts",
+    "q9-setting-sources": "bun run q9-setting-sources.ts"
+  },
+  "dependencies": {
+    "@anthropic-ai/claude-agent-sdk": "0.3.333"
+  }
+}
