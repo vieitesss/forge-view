@@ -15,8 +15,9 @@ import { FOCUS_COLOR, STATE_COLOR, type GraphData } from "../src/domain.ts";
 import { hideItemCard, showItemCard } from "./hover.ts";
 
 const SVG = "http://www.w3.org/2000/svg";
-const TEXT = "#d9e0ea";
-const BG = "#0f1115";
+// Theme colours live in CSS custom properties (html.ts), so the graph follows the system theme.
+const TEXT = "var(--text)";
+const BG = "var(--bg)";
 
 interface SimNode extends SimulationNodeDatum {
   id: string;
@@ -36,8 +37,8 @@ interface SimEdge extends SimulationLinkDatum<SimNode> {
   line?: SVGLineElement;
 }
 
-const CLOSING = "#e0705a";
-const PLAIN = "#6b7a8c";
+const CLOSING = "var(--closing)";
+const PLAIN = "var(--edge)";
 
 /** One arrowhead per edge kind; the tip lands just outside the target node. */
 function arrowMarker(id: string, color: string): SVGMarkerElement {
@@ -53,7 +54,7 @@ function arrowMarker(id: string, color: string): SVGMarkerElement {
   marker.setAttribute("overflow", "visible");
   const path = document.createElementNS(SVG, "path");
   path.setAttribute("d", "M0 0 L10 5 L0 10 Z");
-  path.setAttribute("fill", color);
+  path.style.fill = color;
   marker.append(path);
   return marker;
 }
@@ -125,7 +126,7 @@ export function mountGraph(container: HTMLElement, footer: HTMLElement | null, d
 
   for (const edge of edges) {
     const line = document.createElementNS(SVG, "line");
-    line.setAttribute("stroke", edge.closing ? CLOSING : PLAIN);
+    line.style.stroke = edge.closing ? CLOSING : PLAIN;
     line.setAttribute("stroke-width", edge.closing ? "2" : "1.2");
     line.setAttribute("marker-end", `url(#arrow-${edge.closing ? "closing" : "plain"})`);
     if (!edge.closing) line.setAttribute("stroke-dasharray", "4 3");
@@ -148,8 +149,8 @@ export function mountGraph(container: HTMLElement, footer: HTMLElement | null, d
       circle.setAttribute("r", focused ? "11" : "8");
       shape = circle;
     }
-    shape.setAttribute("fill", color);
-    shape.setAttribute("stroke", focused ? FOCUS_COLOR : BG);
+    shape.style.fill = color;
+    shape.style.stroke = focused ? FOCUS_COLOR : BG;
     shape.setAttribute("stroke-width", focused ? "3" : "2");
     shape.setAttribute("data-gh-item", node.id);
     shape.style.cursor = "pointer";
@@ -158,7 +159,7 @@ export function mountGraph(container: HTMLElement, footer: HTMLElement | null, d
 
     const text = document.createElementNS(SVG, "text");
     text.textContent = node.label;
-    text.setAttribute("fill", TEXT);
+    text.style.fill = TEXT;
     text.setAttribute("font-size", "11");
     if (node.id === data.focus) text.setAttribute("font-weight", "700");
     text.setAttribute("text-anchor", "middle");

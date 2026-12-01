@@ -34,9 +34,10 @@ The left sidebar is the navigation for every screen: Home, then the Tracked Repo
 grouped under their owner. It carries controls that persist in `localStorage`:
 
 - Sidebar: the collapse button leaves a narrow rail with one initial per repository.
-- Font pair: **Geist + Helix** (default, self-hosted in `fonts/`: Geist for the interface,
-  Helix Mono for code and diffs), System, Inter, IBM Plex. The Inter and IBM Plex pairs load
-  from Google Fonts.
+- Home list variant: A (dense GitHub-style rows), B (two lines), C (compact table).
+
+Fonts are fixed, self-hosted in `fonts/`: Geist for the interface, Helix Mono for code and
+diffs. Colours follow the system theme (`prefers-color-scheme`); there is no manual toggle.
 - Diff view, on a PR Item page: stacked (default) or split side by side. Files over 300
   changed lines start collapsed; so do files GitHub sends without a patch.
 
