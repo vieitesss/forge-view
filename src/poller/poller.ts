@@ -1,22 +1,32 @@
-// Keeps the cache fresh from GitHub (ADR 0002): every Tracked Repository on a fixed
-// interval, one Item when it is opened, and silence while GitHub's rate limit is spent.
-// Nothing here talks to GitHub or to SQLite itself: `src/github` fetches, `src/store`
-// stores, and both come in as functions so tests need neither the network nor a wait.
+// Keeps the cache fresh from GitHub (ADR 0002): a change probe on every Tracked Repository each
+// minute and a full listing refresh only when one says so (or after five anyway), one Item when
+// it is opened, and silence while GitHub's rate limit is spent. Nothing here talks to GitHub or
+// to SQLite itself: `src/github` fetches, `src/store` stores, and both come in as functions so
+// tests need neither the network nor a wait.
 
 import {
   RateLimited,
   fetchItem as githubItem,
   fetchRepo as githubRepo,
+  probeRepo as githubProbe,
   viewer as githubViewer,
+  type Item,
   type ItemDetail,
   type ItemKind,
   type RepoItems,
+  type RepoProbe,
 } from "../github/index.ts";
 import { systemClock, type Clock } from "../clock.ts";
 import { parseRepo } from "../repo-id.ts";
 import type { Store } from "../store/index.ts";
 
-/** How often each Tracked Repository is polled. ADR 0002 fixes it at five minutes. */
+/** How often each Tracked Repository's listing is probed for a change. ADR 0002 fixes it at a minute. */
+export const PROBE_EVERY_MS = 60 * 1000;
+
+/**
+ * How often each Tracked Repository is fully refetched at the latest. A probe cannot see a
+ * check or Copilot status move, because neither bumps the Item's `updatedAt`.
+ */
 export const POLL_EVERY_MS = 5 * 60 * 1000;
 
 /**
@@ -48,6 +58,7 @@ export interface PollerDeps {
   store: Store;
   /** Defaults to the read-only GitHub layer; injected in tests. */
   fetchRepo?: (repo: string, owner: string) => Promise<RepoItems>;
+  fetchProbe?: (repo: string, etag: string | null) => Promise<RepoProbe>;
   fetchItem?: (repo: string, kind: ItemKind, number: number) => Promise<ItemDetail>;
   /** The owner's login, asked for once. */
   viewer?: () => Promise<string>;
@@ -57,7 +68,7 @@ export interface PollerDeps {
 }
 
 export interface Poller {
-  /** Polls now, then every POLL_EVERY_MS. Starting a started poller does nothing. */
+  /** Probes now, then every PROBE_EVERY_MS. Starting a started poller does nothing. */
   start(): void;
   /** Cancels the schedule. A cycle already running stops before its next repository. */
   stop(): void;
@@ -78,6 +89,7 @@ export function createPoller(deps: PollerDeps): Poller {
     store,
     fetchRepo = (repo, owner) => githubRepo(repo, owner, undefined, clock),
     fetchItem = (repo, kind, number) => githubItem(repo, kind, number, undefined, clock),
+    fetchProbe = (repo, etag) => githubProbe(repo, etag, undefined, clock),
     viewer = () => githubViewer(undefined, clock),
     clock = systemClock,
     setTimer = defaultTimer,
@@ -85,6 +97,8 @@ export function createPoller(deps: PollerDeps): Poller {
 
   const lastSuccess = new Map<string, number>();
   const lastError = new Map<string, string>();
+  /** The ETag each repository's last probe was answered with; memory only, so a restart misses once. */
+  const etags = new Map<string, string>();
   /** The fetch already running for each key, so a second caller shares it. */
   const repoFetches = new Map<string, Promise<void>>();
   const itemFetches = new Map<string, Promise<void>>();
@@ -163,18 +177,61 @@ export function createPoller(deps: PollerDeps): Poller {
     );
   };
 
+  /**
+   * Whether the cached listing contradicts a fresh Item: a list of open ones holds an Item that
+   * is not open, or a list of merged or closed ones holds an Item that is. Belonging to no list
+   * contradicts nothing — an Item older than the 30-day window is in none of them.
+   */
+  const contradictsListing = (repo: string, fresh: Item): boolean => {
+    const listing = store.getRepo(repo)?.value;
+    if (listing === undefined) return false;
+    const holds = (items: Item[]): boolean => items.some((listed) => listed.number === fresh.number);
+    const open = holds(listing.openPRs) || holds(listing.openIssues);
+    const closed = holds(listing.mergedLast30Days) || holds(listing.closedLast30Days);
+    return fresh.state === "OPEN" ? !open && closed : open;
+  };
+
   const refreshItem = (rawRepo: string, kind: ItemKind, number: number, options?: { force?: boolean }): Promise<void> => {
     const repo = parseRepo(rawRepo)?.id;
     if (repo === undefined) return Promise.resolve();
     const cached = store.getItem(repo, number);
     if (options?.force !== true && cached !== null && clock() - cached.fetchedAt.getTime() < ITEM_FRESH_MS) return Promise.resolve();
     if (!isTracked(repo)) return Promise.resolve();
-    return share(itemFetches, `${repo}:${number}`, () =>
-      attempt(repo, async () => {
+    return share(itemFetches, `${repo}:${number}`, async () => {
+      // A fresh Item whose open/closed state moved means the listing it was read from is stale.
+      let reconcile = false;
+      await attempt(repo, async () => {
         const detail = await fetchItem(repo, kind, number);
-        return store.putItem(repo, number, detail);
-      }),
-    );
+        const stored = store.putItem(repo, number, detail);
+        reconcile = stored && contradictsListing(repo, detail.item);
+        return stored;
+      });
+      // One listing fetch fixes every list at once, which beats patching the cached copy by hand.
+      if (reconcile) await refreshRepo(repo);
+    });
+  };
+
+  /**
+   * Whether one repository's listing moved. Probes go through `attempt` like every other call,
+   * so a rate limit silences them too; a failed probe is a quiet `false`, and the full-refresh
+   * safety net still gets its turn.
+   */
+  const probeChanged = async (repo: string): Promise<boolean> => {
+    let changed = false;
+    await attempt(repo, async () => {
+      const probe = await fetchProbe(repo, etags.get(repo) ?? null);
+      if (probe.etag === null) etags.delete(repo);
+      else etags.set(repo, probe.etag);
+      changed = probe.changed;
+      return true;
+    });
+    return changed;
+  };
+
+  /** Whether a repository's cached listing is old enough — or missing — to fetch whole again. */
+  const dueForRefresh = (repo: string): boolean => {
+    const listing = store.getRepo(repo);
+    return listing === null || clock() - listing.fetchedAt.getTime() >= POLL_EVERY_MS;
   };
 
   /** One pass over the Allowlist, one repository at a time, stopping early if told to. */
@@ -184,9 +241,9 @@ export function createPoller(deps: PollerDeps): Poller {
     try {
       for (const repo of store.trackedRepositories()) {
         if (cancel === null) break;
-        // Untracked while it waited its turn: nothing to fetch and nothing to write.
+        // Untracked while it waited its turn: nothing to probe and nothing to fetch.
         if (!isTracked(repo)) continue;
-        await refreshRepo(repo);
+        if ((await probeChanged(repo)) || dueForRefresh(repo)) await refreshRepo(repo);
       }
     } finally {
       cycling = false;
@@ -195,7 +252,7 @@ export function createPoller(deps: PollerDeps): Poller {
 
   const start = (): void => {
     if (cancel !== null) return;
-    cancel = setTimer(() => void cycle(), POLL_EVERY_MS);
+    cancel = setTimer(() => void cycle(), PROBE_EVERY_MS);
     // The owner does not wait an interval for their first listing.
     void cycle();
   };
@@ -211,6 +268,7 @@ export function createPoller(deps: PollerDeps): Poller {
     const ids = new Set(tracked);
     for (const repo of [...lastSuccess.keys()]) if (!ids.has(repo)) lastSuccess.delete(repo);
     for (const repo of [...lastError.keys()]) if (!ids.has(repo)) lastError.delete(repo);
+    for (const repo of [...etags.keys()]) if (!ids.has(repo)) etags.delete(repo);
     return {
       repos: tracked.map((repo) => {
         const success = lastSuccess.get(repo);

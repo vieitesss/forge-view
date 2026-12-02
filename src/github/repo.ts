@@ -1,11 +1,14 @@
-// One Tracked Repository: a single GraphQL call for the listing, and a follow-up only when
-// a list outgrows one page of 100. `mergedPRs` / `closedIssues` are ordered by UPDATED_AT,
-// which is never earlier than mergedAt / closedAt: paging may stop at the 30-day edge of
-// `updatedAt`, while the Items kept are the ones merged or closed inside the window.
+// One Tracked Repository: whether its listing changed, and the listing itself when it did.
+// The probe is one conditional REST request over the repository's Issues (PRs are Issues too),
+// so a poller can ask every minute and pay no rate limit for "still nothing". The listing is a
+// single GraphQL call, and a follow-up only when a list outgrows one page of 100.
+// `mergedPRs` / `closedIssues` are ordered by UPDATED_AT, which is never earlier than mergedAt /
+// closedAt: paging may stop at the 30-day edge of `updatedAt`, while the Items kept are the ones
+// merged or closed inside the window.
 
 import { systemClock, type Clock } from "../clock.ts";
 import { requireRepo } from "../repo-id.ts";
-import { collect, graphql, spawnRunner, type Connection, type GhRunner, RateLimited } from "./gh.ts";
+import { collect, conditionalRest, graphql, spawnRunner, type ConditionalResponse, type Connection, type GhRunner, RateLimited } from "./gh.ts";
 import { mapRepo, recent, type RawItem, type RawRepo } from "./map.ts";
 import {
   CLOSED_ISSUES_PAGE,
@@ -21,6 +24,23 @@ const withNodes = <T>(connection: Connection<T>, nodes: T[]): Connection<T> => (
 
 /** The PR fields `COPILOT_QUERY` answers with: a number to merge by, and Copilot's status. */
 type RawCopilotPR = Pick<RawItem, "number" | "copilotReviews" | "reviewRequests">;
+
+/** What the change probe learned: whether the listing moved, and the ETag to ask with next. */
+export type RepoProbe = ConditionalResponse;
+
+/**
+ * Whether anything in a Tracked Repository moved since `etag`: one conditional REST request over
+ * its Issues, newest first, one per page — enough for the ETag, and PRs are listed there too.
+ */
+export async function probeRepo(
+  repo: string,
+  etag: string | null,
+  runner: GhRunner = spawnRunner,
+  clock: Clock = systemClock,
+): Promise<RepoProbe> {
+  const { owner, name } = requireRepo(repo);
+  return conditionalRest(runner, `repos/${owner}/${name}/issues?state=all&sort=updated&direction=desc&per_page=1`, etag, clock);
+}
 
 /**
  * Every open PR and issue of a Tracked Repository, the PRs merged and issues closed in the

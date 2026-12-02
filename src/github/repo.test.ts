@@ -4,7 +4,7 @@ import { fakeClock } from "../fake-clock.ts";
 import { RateLimited, type GhResponse, type GhRunner } from "./gh.ts";
 import { copilotVerdict, mapRepo, toCommit, type RawItem, type RawRepo } from "./map.ts";
 import { OPEN_PRS_PAGE, MERGED_PRS_PAGE, COPILOT_QUERY, PR_QUERY, REPO_QUERY } from "./queries.ts";
-import { fetchRepo } from "./repo.ts";
+import { fetchRepo, probeRepo } from "./repo.ts";
 
 const repo = (fixture as unknown as { data: { repository: RawRepo } }).data.repository;
 const NOW = Date.parse("2026-12-01T20:00:00Z");
@@ -544,4 +544,51 @@ test("a rate-limited Copilot query still propagates, so the poller backs off", a
   const runner = failingCopilot(() => json({ errors: [{ message: "API rate limit exceeded", type: "RATE_LIMITED" }] }));
 
   await expect(fetchRepo("acme/widgets", "someone", runner, fakeClock(NOW))).rejects.toBeInstanceOf(RateLimited);
+});
+
+const PROBE_PATH = "repos/acme/widgets/issues?state=all&sort=updated&direction=desc&per_page=1";
+
+/** A gh that answers every probe with `response` and keeps the arguments it was given. */
+const probed = (response: Partial<GhResponse>): { runner: GhRunner; calls: string[][] } => {
+  const calls: string[][] = [];
+  return {
+    calls,
+    runner: async (args) => {
+      calls.push(args);
+      return { status: 200, body: "[]", stderr: "", headers: {}, ...response };
+    },
+  };
+};
+
+test("the first probe asks unconditionally and keeps the ETag GitHub answered with", async () => {
+  const { runner, calls } = probed({ headers: { etag: 'W/"v1"' } });
+
+  expect(await probeRepo("acme/widgets", null, runner)).toEqual({ changed: true, etag: 'W/"v1"' });
+  expect(calls).toEqual([["api", "--include", PROBE_PATH]]);
+});
+
+test("a probe sends the ETag it was given, and a 304 is unchanged rather than an error", async () => {
+  // `gh api` exits 1 for a 304 and writes the response head all the same.
+  const { runner, calls } = probed({ status: 304, body: "", stderr: "gh: HTTP 304", headers: { etag: '"v1"' } });
+
+  expect(await probeRepo("acme/widgets", 'W/"v1"', runner)).toEqual({ changed: false, etag: '"v1"' });
+  expect(calls).toEqual([["api", "--include", "-H", 'If-None-Match: W/"v1"', PROBE_PATH]]);
+});
+
+test("a 304 that repeats no ETag keeps the one it was sent", async () => {
+  const { runner } = probed({ status: 304, body: "", stderr: "gh: HTTP 304" });
+
+  expect(await probeRepo("acme/widgets", 'W/"v1"', runner)).toEqual({ changed: false, etag: 'W/"v1"' });
+});
+
+test("a 200 is a change, with the ETag to send next time", async () => {
+  const { runner } = probed({ headers: { etag: 'W/"v2"' } });
+
+  expect(await probeRepo("acme/widgets", 'W/"v1"', runner)).toEqual({ changed: true, etag: 'W/"v2"' });
+});
+
+test("a rate limit on the probe propagates, so the poller backs off", async () => {
+  const { runner } = probed({ status: 403, body: JSON.stringify({ message: "API rate limit exceeded" }) });
+
+  await expect(probeRepo("acme/widgets", null, runner)).rejects.toBeInstanceOf(RateLimited);
 });
