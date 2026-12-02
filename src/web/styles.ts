@@ -265,7 +265,7 @@ pre.body { white-space: pre-wrap; font: 13px/1.5 var(--mono); margin: 0; }
   background: none; color: var(--text); font: 14px/1.5 var(--sans); outline: none; }
 .search-hint { margin: 0; padding: var(--space-4) var(--space-5); font-size: 12px; color: var(--muted); }
 .search-results { max-height: 60vh; overflow-y: auto; padding: var(--space-2) 0 var(--space-3); }
-.search-group { padding: var(--space-3) var(--space-5) var(--space-1); font-size: 11px; letter-spacing: .1em; text-transform: uppercase; color: var(--muted); }
+.search-group { padding: var(--space-3) var(--space-5) var(--space-1); font-size: 12px; letter-spacing: .1em; text-transform: uppercase; color: var(--muted); }
 .search-row { display: flex; gap: var(--space-3); align-items: baseline; padding: var(--space-2) var(--space-5); font-size: 14px; cursor: pointer; }
 .search-row[aria-selected="true"] { background: var(--hover); }
 .search-row .title { flex: 1 1 auto; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
