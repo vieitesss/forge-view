@@ -255,8 +255,6 @@ html:not([data-tab]) .tab-pane[data-pane="overview"], html:not([data-tab]) .tab-
 .md .highlight-source-diff pre > span { display: inline-block; min-width: calc(100% + 24px); margin: 0 calc(-1 * var(--space-4)); padding: 0 var(--space-4); }
 .md img { max-width: 100%; }
 .md hr { border: 0; border-top: 1px solid var(--line); margin: var(--space-6) 0; }
-/* A body over its cap renders whole, its box capped so it scrolls where it sits. */
-.md.long { max-height: 60vh; overflow: auto; }
 pre.body { white-space: pre-wrap; font: 13px/1.5 var(--mono); margin: 0; }
 /* History: events are separated by space; a thread is a quieter, tighter block,
    and consecutive commits sit tight because a run of commits reads as one list. */
