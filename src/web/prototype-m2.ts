@@ -276,12 +276,21 @@ const readyCommands = (view: PrototypeView, actions: readonly PrototypeAction[])
 
 /* ---------- the panel and the one control that opens it ---------- */
 
+/**
+ * The composer: one prompt box holding the textarea and the send button, the commands the owner may
+ * type named under it. The button is a glyph — the return arrow Enter types — off while the box is
+ * empty, and the box is one line tall until the text makes it grow.
+ */
+const RETURN_ICON = raw(
+  '<svg viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M12.5 2.5v5a2 2 0 0 1-2 2H3.5M7 6.5 3.5 9.5l3.5 3"/></svg>',
+);
+
 const composer = (view: PrototypeView, offered: readonly PrototypeAction[], commands: readonly string[]): SafeHtml => {
   const locked = LOCKED.has(view.state);
   return html`<div class="proto-composer" data-proto-compose>
   ${verbRack(offered)}
-  <textarea class="proto-input" data-proto-input rows="2"${locked && html` disabled`} placeholder="${PLACEHOLDER[view.state]}" aria-label="Ask the Thread about this Item, or type a command"></textarea>
-  <div class="proto-composer-row"><span class="proto-note">${composerNote(view.state, commands)}</span><span class="proto-spacer"></span><button type="button" class="proto-send" data-proto-send${locked && html` disabled`}>Ask</button></div>
+  <div class="proto-prompt"><textarea class="proto-input" data-proto-input rows="1"${locked && html` disabled`} placeholder="${PLACEHOLDER[view.state]}" aria-label="Ask the Thread about this Item, or type a command"></textarea><button type="button" class="proto-send" data-proto-send aria-label="Ask (Enter)" title="Ask (Enter)" disabled>${RETURN_ICON}</button></div>
+  <span class="proto-note">${composerNote(view.state, commands)}</span>
 </div>`;
 };
 
@@ -358,8 +367,7 @@ const PROTOTYPE_STYLES = `
    Item's column, which is outside the Item page's own element. */
 body:has(#item-page[data-proto]) { --proto-dock: 380px; }
 #item-page[data-proto] { padding-bottom: calc(var(--space-7) * 2); }
-#item-page[data-proto] .proto-head { display: flex; align-items: center; padding: var(--space-1) 0 var(--space-3); border-bottom: 1px solid var(--line); }
-.proto-spacer { flex: 1 1 auto; }
+#item-page[data-proto] .proto-head { display: flex; align-items: center; justify-content: flex-end; padding: var(--space-1) 0 var(--space-3); border-bottom: 1px solid var(--line); }
 /* The Agent button: the menu's gold word, now the panel's toggle. It never wears a box — in the
    title line it closes the row, and while the panel is open it is the panel's own header. */
 .proto-agent-button { display: inline-flex; align-items: center; gap: var(--space-2); padding: var(--space-1) 0; border: 0; background: none;
@@ -368,12 +376,10 @@ body:has(#item-page[data-proto]) { --proto-dock: 380px; }
 .proto-agent-button:hover { text-decoration: underline; }
 /* Open, the button is the panel's header: the title line's copy makes way for it. */
 #item-page[data-proto]:not([data-proto-collapsed]) .item-agents .proto-agent-button { display: none; }
-/* The composer's buttons: Ask, Copy, and one AskUserQuestion option. */
-.proto-send, .proto-copy, .proto-option { font: inherit; font-size: 12px; color: var(--text);
+/* The composer's buttons: Copy and one AskUserQuestion option; the send button is the box's own. */
+.proto-copy, .proto-option { font: inherit; font-size: 12px; color: var(--text);
   background: none; border: 1px solid var(--line); border-radius: 6px; padding: var(--space-1) var(--space-3); cursor: pointer; }
-.proto-send:hover, .proto-copy:hover, .proto-option:hover { background: var(--hover); }
-.proto-send[disabled] { color: var(--muted); cursor: default; background: none; }
-.proto-send { border-color: var(--focus); }
+.proto-copy:hover, .proto-option:hover { background: var(--hover); }
 /* The turns: the owner's question in its own tinted block, the agent's answer as open prose. */
 .proto-turns { list-style: none; margin: 0; padding: var(--space-5) 0; display: flex; flex-direction: column; gap: var(--space-6); }
 .proto-turn { margin: 0; }
@@ -406,12 +412,29 @@ body:has(#item-page[data-proto]) { --proto-dock: 380px; }
 .proto-handoff p { margin: 0 0 var(--space-3); }
 .proto-path { margin: 0 0 var(--space-2); }
 .proto-path code { font-size: 13px; }
-/* The composer: one box, the note under it, the verb at its right. */
+/* The composer: one prompt box with the textarea and the send button inside it, the note under it. */
 .proto-composer { border-top: 1px solid var(--line); padding-top: var(--space-3); }
-.proto-input { display: block; width: 100%; resize: vertical; padding: var(--space-3); border: 1px solid var(--line); border-radius: 8px;
-  background: var(--bg); color: var(--text); font: 14px/1.5 var(--sans); }
-.proto-input:disabled { color: var(--muted); background: var(--panel); }
-.proto-composer-row { display: flex; align-items: center; gap: var(--space-3); margin-top: var(--space-2); }
+.proto-prompt { display: flex; align-items: flex-end; gap: var(--space-2);
+  padding: var(--space-2) var(--space-2) var(--space-2) var(--space-3);
+  border: 1px solid var(--line); border-radius: 10px; background: var(--panel); }
+/* The textarea carries no frame of its own: the box is the frame. It starts at one line, grows with
+   its text, and stops at eight lines, where it scrolls inside instead of pushing the panel. */
+.proto-input { display: block; flex: 1 1 auto; min-width: 0; width: 100%; margin: 0; padding: 0;
+  resize: none; border: 0; background: none; color: var(--text); font: 14px/1.5 var(--sans);
+  min-height: 1.5em; max-height: 12em; overflow-y: auto; }
+.proto-input:disabled { color: var(--muted); }
+/* The box is the only frame, focus included: the ring is its own border, never a second rectangle
+   drawn inside it. */
+.proto-input:focus { outline: none; }
+.proto-prompt:focus-within { border-color: var(--focus); }
+/* The send button: one glyph at the box's bottom-right, off while there is nothing to send. */
+.proto-send { flex: none; display: inline-flex; align-items: center; justify-content: center;
+  width: 26px; height: 26px; padding: 0; border: 0; border-radius: 6px; cursor: pointer;
+  background: color-mix(in srgb, var(--text) 10%, transparent); color: var(--text); }
+.proto-send svg { width: 16px; height: 16px; }
+.proto-send:hover { background: var(--hover); }
+.proto-send[disabled] { color: var(--muted); background: none; cursor: default; }
+.proto-composer .proto-note { display: block; margin-top: var(--space-2); }
 /* The Item keeps its column on the page; open, that column gives the panel the width it takes, and
    folded it has today's width back. */
 body:has(#item-page[data-proto]) main.shell { max-width: 1180px; }

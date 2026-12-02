@@ -107,6 +107,22 @@ function appendTurn(turn: HTMLElement): boolean {
 /** The composer nearest a node: the box whose question it answers. */
 const composerOf = (node: Element | null): HTMLElement | null => node?.closest<HTMLElement>("[data-proto-compose]") ?? null;
 
+/** The send button of the box this textarea sits in. */
+const sendOf = (input: HTMLTextAreaElement): HTMLButtonElement | null =>
+  composerOf(input)?.querySelector<HTMLButtonElement>("[data-proto-send]") ?? null;
+
+/**
+ * The prompt box follows what it holds: one line at rest, taller as the text grows, and no taller
+ * than the stylesheet allows (`max-height: 12em`, eight lines) where the textarea scrolls instead.
+ * The send button is off while there is nothing to send.
+ */
+function measure(input: HTMLTextAreaElement): void {
+  const send = sendOf(input);
+  if (send !== null) send.disabled = input.value.trim() === "";
+  input.style.height = "auto";
+  input.style.height = `${input.scrollHeight}px`;
+}
+
 /** One turn's name line: who said it, and when. */
 function whoLine(label: string, at = "now"): HTMLElement {
   const who = document.createElement("div");
@@ -169,7 +185,10 @@ function ask(button: HTMLButtonElement): void {
     if (note) note.textContent = "PROTOTYPE: nothing is sent.";
     return;
   }
-  if (input) input.value = "";
+  if (input) {
+    input.value = "";
+    measure(input);
+  }
   if (note) note.textContent = SENT;
   if (text.startsWith("/")) command(composer, text);
 }
@@ -366,6 +385,11 @@ export function installPrototype(): void {
     if (select?.value) location.href = select.value;
   });
 
+  document.addEventListener("input", (event) => {
+    const input = event.target as HTMLTextAreaElement | null;
+    if (input?.dataset["protoInput"] !== undefined) measure(input);
+  });
+
   document.addEventListener("keydown", (event) => {
     // The chord is the panel's own, and it fires in a text field too: a chord types nothing.
     if (agentKey({
@@ -379,6 +403,14 @@ export function installPrototype(): void {
     })) {
       event.preventDefault(); // the page claims the chord before the browser where it allows it
       fold(!isFolded());
+      return;
+    }
+    // Enter sends from the prompt box, Shift+Enter breaks the line: the box behaves like a chat's.
+    const field = event.target as HTMLTextAreaElement | null;
+    if (event.key === "Enter" && !event.shiftKey && !event.isComposing && field !== null && field.dataset["protoInput"] !== undefined) {
+      event.preventDefault();
+      const send = sendOf(field);
+      if (send !== null && !send.disabled) ask(send);
       return;
     }
     // `\` folds the Thread from anywhere else on the page, and the button's tooltip says so.

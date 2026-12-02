@@ -14,6 +14,8 @@ interface Fake {
   className: string;
   textContent: string;
   value: string;
+  disabled: boolean;
+  style: Record<string, string>;
   dataset: Record<string, string>;
   attrs: Record<string, string>;
   children: Fake[];
@@ -52,6 +54,8 @@ const element = (tag = "div", parts: Partial<Fake> = {}): Fake => {
     className: "",
     textContent: "",
     value: "",
+    disabled: false,
+    style: {},
     dataset: {},
     attrs: {},
     children: [],
@@ -177,8 +181,14 @@ const fakePage = (shell: Fake) => {
   return {
     /** One click on `target`, as the browser dispatches it. */
     click: (target: Fake) => listeners.get("click")?.({ target }),
-    /** One keydown, with the browser's own `preventDefault` on it. */
-    key: (event: Record<string, unknown>) => listeners.get("keydown")?.({ preventDefault: () => {}, ...event }),
+    /** One keystroke in `target`; returns whether the page claimed it. */
+    key: (event: Record<string, unknown>) => {
+      let claimed = false;
+      listeners.get("keydown")?.({ ...event, preventDefault: () => { claimed = true; } });
+      return claimed;
+    },
+    /** What the browser fires while the owner types in `target`. */
+    typed: (target: Fake) => listeners.get("input")?.({ target }),
   };
 };
 
@@ -218,6 +228,33 @@ test("the chord folds the panel from inside a text field, and opening puts the c
 
   page.key({ key: "k", metaKey: true, shiftKey: true, target: input });
   expect(shell.hasAttribute("data-proto-collapsed")).toBe(true);
+});
+
+test("the prompt box grows with the text, Enter sends, and the send button is off while it is empty", () => {
+  const { shell, list, input, send } = panel([PR_BODY]);
+  const page = fakePage(shell);
+  installPrototype();
+
+  // An empty box has nothing to send: the server renders the button off, and sending puts it
+  // back off once the box is empty again (the last assertion).
+
+  // Typing turns it on and sizes the box to the text it holds.
+  input.value = "What does this change break?";
+  input.scrollHeight = 84;
+  page.typed(input);
+  expect(send.disabled).toBe(false);
+  expect(input.style["height"]).toBe("84px");
+
+  // Shift+Enter breaks the line: the page leaves the keystroke to the textarea.
+  expect(page.key({ key: "Enter", shiftKey: true, target: input })).toBe(false);
+  expect(list.children).toHaveLength(0);
+
+  // Enter sends it instead: the question lands in the conversation and the box clears.
+  expect(page.key({ key: "Enter", target: input })).toBe(true);
+  expect(list.children).toHaveLength(1);
+  expect(list.children[0]?.children[1]?.textContent).toBe("What does this change break?");
+  expect(input.value).toBe("");
+  expect(send.disabled).toBe(true);
 });
 
 test("a verb typed at the composer runs the same fake run, and the button wears the dot while it runs", () => {

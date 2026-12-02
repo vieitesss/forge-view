@@ -2924,6 +2924,39 @@ test("the composer names the commands this Item offers, and the pills above it a
   expect(answered).toContain(`data-proto-resume="claude --resume `);
 });
 
+test("the composer is one prompt box: the textarea and an icon send button inside it", async () => {
+  const { store: s, handler } = app();
+  s.track("acme/busy");
+  s.putItem("acme/busy", 7, ownPr("acme/busy", 7));
+  const page = await (await get(handler, "/item/acme/busy/7?variant=agent&state=answer")).text();
+
+  // One frame holding both parts, a card's radius on the panel's background; the note stays under
+  // it, where it has always been.
+  const box = page.indexOf(`<div class="proto-prompt">`);
+  const input = page.indexOf(`data-proto-input`);
+  const send = page.indexOf(`data-proto-send`);
+  const note = page.indexOf(`class="proto-note"`, send);
+  expect(box).toBeGreaterThan(-1);
+  expect(input).toBeGreaterThan(box);
+  expect(send).toBeGreaterThan(input);
+  expect(note).toBeGreaterThan(send);
+  expect(page).toMatch(/\.proto-prompt \{[^}]*border: 1px solid var\(--line\); border-radius: 10px;/);
+  expect(page).toMatch(/\.proto-input \{[^}]*resize: none;/);
+  // One line at rest, eight before it scrolls inside: the textarea's frame is the box's.
+  expect(page).toContain(`rows="1"`);
+  expect(page).toMatch(/\.proto-input \{[^}]*max-height: 12em;(?=\s*overflow-y: auto;)/);
+  // The box is the only frame: focus lights its border instead of drawing a ring inside it.
+  expect(page).toContain(".proto-input:focus { outline: none; }");
+  expect(page).toContain(".proto-prompt:focus-within { border-color: var(--focus); }");
+  // The button is the return arrow, not the word Ask, and it is off until there is something to
+  // send. Enter is the shortcut its name and tooltip promise.
+  expect(page).toMatch(/<button type="button" class="proto-send" data-proto-send aria-label="Ask \(Enter\)" title="Ask \(Enter\)"[^>]*disabled>/);
+  expect(page).toContain(`<svg viewBox="0 0 16 16" aria-hidden="true" fill="none"`);
+  expect(page).not.toContain(`>Ask<`);
+  // The Agent button closes the header row, at the panel's right edge.
+  expect(page).toMatch(/\.proto-head \{[^}]*justify-content: flex-end;/);
+});
+
 test("the panel is a full-height column beside the Item, never under its header", async () => {
   const { store: s, handler } = app();
   s.track("acme/busy");
