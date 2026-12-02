@@ -26,6 +26,7 @@ const ITEM_FIELDS = `
  */
 const PR_FIELDS = `${ITEM_FIELDS}
   isDraft
+  isCrossRepository
   mergedAt
   reviewDecision
   lastCommit: commits(last: 1) { nodes { commit { statusCheckRollup { state } } } }

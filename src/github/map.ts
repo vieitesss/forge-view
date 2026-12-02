@@ -126,6 +126,8 @@ export interface RawPullRequest extends RawItem {
   headRefName: string;
   baseRefName: string;
   viewerDidAuthor: boolean;
+  /** Whether the head branch belongs to another repository: the PR came from a fork. */
+  isCrossRepository: boolean;
   comments: Connection<RawComment>;
   reviewThreads: Connection<RawThread>;
   reviews: Connection<RawReview>;

@@ -55,18 +55,21 @@ export const canUpdatePrBody = (detail: ItemDetail): detail is ItemDetail & { he
   isOwnOpenPr(detail) && isCarriedRef(detail.headRefName);
 
 /**
- * Whether this PR gets the Resolve with agent button: one of the owner's own open PRs that
- * conflicts with its base, whose head and base branches a command may carry. The server asks
- * the same question before it starts anything, so a detail it accepts carries both branches
- * the prompt needs.
+ * Whether this PR gets the Resolve with agent button: one of the owner's own open PRs, whose
+ * branch is the repository's own and is not also its base, and that conflicts with its base.
+ * The run pushes `HEAD` to the head branch, so a fork's branch has no repository to land in,
+ * and a head that is the base would push onto the base. The server asks the same question
+ * before it starts anything, so a detail it accepts carries both branches the prompt needs.
  */
 export const canResolveConflicts = (
   detail: ItemDetail,
 ): detail is ItemDetail & { headRefName: string; baseRefName: string } =>
   isOwnOpenPr(detail) &&
+  !detail.isCrossRepository &&
   detail.merge?.mergeable === "CONFLICTING" &&
   isCarriedRef(detail.headRefName) &&
-  isCarriedRef(detail.baseRefName);
+  isCarriedRef(detail.baseRefName) &&
+  detail.headRefName !== detail.baseRefName;
 
 /** What one kind of Agent Session looked like on the page: its gate and the words of its button. */
 interface AgentButton {

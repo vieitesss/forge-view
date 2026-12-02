@@ -36,6 +36,7 @@ test("a PR page carries the full body, comments, threads, checks, commits and fi
               isDraft: true,
               headRefName: "feature/gizmo",
               baseRefName: "main",
+              isCrossRepository: true,
               viewerDidAuthor: true,
               closingIssuesReferences: { nodes: [{ number: 3, repository: { nameWithOwner: "acme/widgets" } }] },
               comments: {
@@ -121,6 +122,7 @@ test("a PR page carries the full body, comments, threads, checks, commits and fi
   expect(detail.item.isDraft).toBe(true);
   expect(detail.headRefName).toBe("feature/gizmo");
   expect(detail.baseRefName).toBe("main");
+  expect(detail.isCrossRepository).toBe(true);
   expect(detail.viewerDidAuthor).toBe(true);
   expect(detail.item.links).toEqual([
     { repo: "acme/widgets", number: 3, closing: true },

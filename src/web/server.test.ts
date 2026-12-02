@@ -215,7 +215,7 @@ test("the hover card finds an Item cached only as detail, whichever kind and rep
   const { store: s, handler } = app();
   s.track("acme/busy");
   const issue = { ...pr("Acme/Busy", 31, { title: "Only fetched in full" }), kind: "issue" as const };
-  s.putItem("acme/busy", 31, { item: issue, headRefName: null, baseRefName: null, viewerDidAuthor: false, copilot: null, merge: null, comments: [], reviewThreads: [], reviews: [], checks: [], files: [], commits: [] });
+  s.putItem("acme/busy", 31, { item: issue, headRefName: null, baseRefName: null, viewerDidAuthor: false, isCrossRepository: false, copilot: null, merge: null, comments: [], reviewThreads: [], reviews: [], checks: [], files: [], commits: [] });
 
   const res = await get(handler, "/api/item/ACME/busy/31");
 
@@ -538,6 +538,7 @@ const detail = (repo: string, number: number, extra: Partial<ItemDetail> = {}): 
   headRefName: "widget",
   baseRefName: "main",
   viewerDidAuthor: true,
+  isCrossRepository: false,
   copilot: null,
   merge: null,
   comments: [],
@@ -1806,7 +1807,7 @@ test("a POST on the owner's own conflicting PR starts one run that merges the ba
   expect(agent.prompts[0]).toContain("git push origin HEAD:'widget'");
 });
 
-test("the resolve route refuses a PR it may not touch, and starts nothing", async () => {
+test("the resolve route refuses a forked PR, a PR whose head is its base, and a PR it may not touch, and starts nothing", async () => {
   const agent = fakeAgent([]);
   const { store: s, handler } = app({ agentRunner: agent });
   s.track("acme/busy");
@@ -1816,12 +1817,16 @@ test("the resolve route refuses a PR it may not touch, and starts nothing", asyn
   s.putItem("acme/busy", 10, ownPr("acme/busy", 10, { merge: { mergeable: "MERGEABLE", status: "CLEAN", viewerCanUpdateBranch: false } }));
   s.putItem("acme/busy", 11, conflictedPr("acme/busy", 11, { headRefName: "feat/`x`;y" }));
   s.putItem("acme/busy", 12, conflictedPr("acme/busy", 12, { baseRefName: "--force" }));
+  // A fork's PR: `origin` is upstream, so a push of its head would land in the wrong repository.
+  s.putItem("acme/busy", 13, conflictedPr("acme/busy", 13, { isCrossRepository: true }));
+  // A fork PR whose head shares the base name would push `HEAD` onto the base branch itself.
+  s.putItem("acme/busy", 14, conflictedPr("acme/busy", 14, { headRefName: "main", isCrossRepository: true }));
 
-  const statuses = await Promise.all([8, 9, 10, 11, 12].map(async (number) => (await post(handler, `${RESOLVE}/${number}`)).status));
+  const statuses = await Promise.all([8, 9, 10, 11, 12, 13, 14].map(async (number) => (await post(handler, `${RESOLVE}/${number}`)).status));
   const untracked = await post(handler, "/api/agent/resolve-conflicts/other/thing/7");
   const foreign = await post(handler, `${RESOLVE}/7`, { origin: "https://elsewhere.example" });
 
-  expect(statuses).toEqual([404, 404, 404, 422, 422]);
+  expect(statuses).toEqual([404, 404, 404, 422, 422, 404, 404]);
   expect(untracked.status).toBe(404);
   expect(foreign.status).toBe(403);
   expect(agent.prompts).toHaveLength(0);
@@ -1850,7 +1855,21 @@ test("a conflict fixed since the last poll is refused, because the click reads t
   expect(agent.prompts).toHaveLength(0);
 });
 
-test("one Item runs one Agent Session, whichever of its buttons started it", async () => {
+test("a resolve-conflicts run is refused when the click's read of the PR fails, so no cache is judged", async () => {
+  const agent = fakeAgent([]);
+  const { store: s, handler } = app({ agentRunner: agent, poller: fakePoller(["acme/busy"], { itemRefreshFails: true }) });
+  s.track("acme/busy");
+  s.putItem("acme/busy", 7, conflictedPr("acme/busy", 7));
+
+  const res = await post(handler, `${RESOLVE}/7`);
+
+  expect(res.status).toBe(503);
+  expect(await res.text()).toContain("GitHub could not be read");
+  expect(agent.prompts).toHaveLength(0);
+  expect((await get(handler, `${RESOLVE}/7`)).status).toBe(404);
+});
+
+test("one Item runs one Agent Session, and the other kind's click says who is running", async () => {
   const agent = fakeAgent("in flight");
   const { store: s, handler } = app({ agentRunner: agent });
   s.track("acme/busy");
@@ -1874,15 +1893,17 @@ test("the Resolve with agent button sits beside the conflict link on the owner's
   store.putItem("acme/busy", 8, conflictedPr("acme/busy", 8, { viewerDidAuthor: false }));
   store.putItem("acme/busy", 9, conflictedPr("acme/busy", 9, { item: pr("acme/busy", 9, { state: "CLOSED" }) }));
   store.putItem("acme/busy", 10, ownPr("acme/busy", 10, { merge: { mergeable: "MERGEABLE", status: "CLEAN", viewerCanUpdateBranch: false } }));
+  // A fork's PR: the button would push to the wrong repository.
+  store.putItem("acme/busy", 11, conflictedPr("acme/busy", 11, { isCrossRepository: true }));
 
-  const pages = await Promise.all([7, 8, 9, 10].map(async (number) => (await get(handler, `/item/acme/busy/${number}`)).text()));
+  const pages = await Promise.all([7, 8, 9, 10, 11].map(async (number) => (await get(handler, `/item/acme/busy/${number}`)).text()));
   const button = tagOf(pages[0] as string, `data-agent-session="${RESOLVE}/7"`);
 
   expect(button).toContain(`<button class="resolve-conflicts" type="button"`);
   expect(button).toContain(`data-agent-running="Resolving conflicts…"`);
   expect(pages[0]).toContain("Resolve with agent</button>");
   expect(pages[0]).toContain("Conflicts with base");
-  expect(pages.slice(1).map((page) => page.includes(RESOLVE))).toEqual([false, false, false]);
+  expect(pages.slice(1).map((page) => page.includes(RESOLVE))).toEqual([false, false, false, false]);
 });
 
 test("a finished conflict run says what it did, what it was refused, and how to resume it", async () => {

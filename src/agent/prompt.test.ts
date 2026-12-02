@@ -118,6 +118,12 @@ test("a base branch or a head branch no command may carry is refused", () => {
   );
 });
 
+test("a PR whose head and base are the same branch is refused, because the push would name the base", () => {
+  expect(() => buildResolveConflictsPrompt(conflictedPr("acme/widgets", 42, "main", "main"))).toThrow(
+    "head and base are the same branch: main",
+  );
+});
+
 test("a branch name a command would read as its own is refused", () => {
   expect(isLegalBranchName("feature/body")).toBe(true);
   expect(isLegalBranchName("release-2.0")).toBe(true);

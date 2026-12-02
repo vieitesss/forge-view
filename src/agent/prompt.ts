@@ -108,13 +108,17 @@ export interface ResolveConflictsPromptInput {
 /**
  * The text of the one prompt a `resolve-conflicts` session runs: merge the base branch into the
  * head branch, resolve what conflicts, run the checks, push the head branch. Throws when `repo`
- * is not `owner/name` or when either branch is not a name a command may carry.
+ * is not `owner/name`, when either branch is not a name a command may carry, or when the two
+ * branches are one: the push of the head would then be a push onto the base.
  */
 export function buildResolveConflictsPrompt(input: ResolveConflictsPromptInput): string {
   const repo = parseRepo(input.repo);
   if (!repo) throw new Error(`not an owner/name repository: ${input.repo}`);
   if (!isLegalBranchName(input.headBranch)) throw new Error(`not a legal branch name: ${input.headBranch}`);
   if (!isLegalBranchName(input.baseBranch)) throw new Error(`not a legal branch name: ${input.baseBranch}`);
+  if (input.headBranch === input.baseBranch) {
+    throw new Error(`head and base are the same branch: ${input.headBranch}`);
+  }
   const workspace = workspaceOf(repo.owner, repo.name, input.number);
   return [
     `Resolve the conflicts on one pull request: ${repo.display}#${input.number}, head branch \`${input.headBranch}\`, base branch \`${input.baseBranch}\`.`,

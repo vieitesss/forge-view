@@ -6,7 +6,7 @@
  * Bumped whenever a cached type below (`RepoItems`, `ItemDetail`) or the store's key layout
  * changes. `store.test.ts` pins a hash of those shapes next to this number.
  */
-export const CACHE_SCHEMA_VERSION = 10;
+export const CACHE_SCHEMA_VERSION = 11;
 
 export type ItemKind = "pr" | "issue";
 export type ItemState = "OPEN" | "CLOSED" | "MERGED";
@@ -165,6 +165,11 @@ export interface ItemDetail {
   headRefName: string | null;
   /** The PR's base branch, as GitHub reports it: the branch a conflict is resolved against. Null for an issue. */
   baseRefName: string | null;
+  /**
+   * Whether the PR's head is another repository's branch (a fork's). `origin` is then upstream,
+   * so a push of the head branch would not land where the PR comes from. Always false for an issue.
+   */
+  isCrossRepository: boolean;
   /** GitHub's answer on whether the owner opened this PR: the body write's gate. Always false for an issue. */
   viewerDidAuthor: boolean;
   /** Copilot's status on a PR; null for an issue. */
