@@ -16,6 +16,7 @@ const parse = (raw: string): URL | null => {
 /**
  * Is this POST the app's own? The Host must name loopback — a rebinding hostname answers its
  * own Origin and must still be refused — the Origin must be present and name that same Host,
+ * scheme and port included (a browser treats `http://` and `https://` as different origins),
  * and `Sec-Fetch-Site`, when the browser sends one, must say `same-origin`.
  */
 export function sameOrigin(request: Request): boolean {
@@ -25,5 +26,5 @@ export function sameOrigin(request: Request): boolean {
   if (fetchSite !== null && fetchSite !== "same-origin") return false;
   const origin = request.headers.get("origin");
   if (origin === null) return false;
-  return parse(origin)?.host === self.host;
+  return parse(origin)?.origin === self.origin;
 }

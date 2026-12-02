@@ -311,6 +311,39 @@ test("a PR's Links also come from its comments, reviews and review-thread commen
   ]);
 });
 
+test("a comment's Link names the Item's own repository, whatever spelling the caller asked with", async () => {
+  const runner: GhRunner = async (args) => {
+    if (!args.includes("graphql")) return json([]);
+    return json({
+      data: {
+        repository: {
+          nameWithOwner: "acme/widgets",
+          issue: {
+            number: 7,
+            title: "Case",
+            state: "OPEN",
+            url: "https://github.com/acme/widgets/issues/7",
+            updatedAt: at,
+            body: "Body #1.",
+            author: { login: "vieitesss" },
+            comments: {
+              pageInfo: { hasNextPage: false, endCursor: null },
+              nodes: [{ author: { login: "rev" }, body: "Since #2 this works.", createdAt: at, url: "u" }],
+            },
+          },
+        },
+      },
+    });
+  };
+
+  const detail = await fetchItem("ACME/Widgets", "issue", 7, runner);
+
+  expect(detail.item.links).toEqual([
+    { repo: "acme/widgets", number: 1, closing: false },
+    { repo: "acme/widgets", number: 2, closing: false },
+  ]);
+});
+
 test("a PR's reviews are fetched with the PR, paginated, and mapped (author, body, state, submittedAt, url)", async () => {
   const review = (n: number, login: string | null, state: string, body: string) => ({
     author: login === null ? null : { login },
