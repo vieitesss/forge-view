@@ -320,58 +320,69 @@ test("Copilot's verdict is the emoji its review body heads with, and nothing els
   expect(copilotVerdict("### \u{1F535} Needs a closer look\n\n### \u{1F7E2} Approval recommended")).toBe("blue");
 });
 
-const copilotReview = (login: string, body: string) => ({ author: { login }, body });
+const copilotReview = (body: string) => ({ body });
 const asked = (login: string | null, typename = "Bot") => ({
   requestedReviewer: login === null ? { __typename: "Team", slug: "core" } : { __typename: typename, login },
 });
 
+/** Copilot's own reviews, as the query asks for them: the author filter is GitHub's job. */
+const COPILOT_REVIEWS = 'copilotReviews: reviews(last: 3, author: "copilot-pull-request-reviewer[bot]")';
+
 test("a listed PR with no Copilot review has no verdict, and is pending only when asked for", () => {
-  expect(listed({ latestReviews: undefined, reviewRequests: undefined }).copilot).toEqual({ verdict: null, pending: false });
-  expect(listed({ latestReviews: { nodes: [] }, reviewRequests: { nodes: [asked("rev", "User")] } }).copilot).toEqual({
+  expect(listed({ copilotReviews: undefined, reviewRequests: undefined }).copilot).toEqual({ verdict: null, pending: false });
+  expect(listed({ copilotReviews: { nodes: [] }, reviewRequests: { nodes: [asked("rev", "User")] } }).copilot).toEqual({
     verdict: null,
     pending: false,
   });
 });
 
-test("Copilot's reviews are the ones it wrote, whatever login case GitHub used, and the latest wins", () => {
-  const reviews = [
-    copilotReview("copilot-pull-request-reviewer", "### \u{1F535} Needs a closer look"),
-    copilotReview("rev", "### \u{1F7E2} Approval recommended"),
-    copilotReview("Copilot", "### \u{1F7E1} Changes recommended"),
+test("Copilot's verdict is the heading its review body carries, one per emoji", () => {
+  const verdicts: Array<[string, "green" | "blue" | "yellow"]> = [
+    ["### \u{1F7E2} Approval recommended", "green"],
+    ["### \u{1F535} Needs a closer look", "blue"],
+    ["### \u{1F7E1} Changes recommended", "yellow"],
   ];
 
-  expect(listed({ latestReviews: { nodes: reviews } }).copilot).toEqual({ verdict: "yellow", pending: false });
+  for (const [body, verdict] of verdicts) {
+    expect(listed({ copilotReviews: { nodes: [copilotReview(body)] } }).copilot).toEqual({ verdict, pending: false });
+  }
 });
 
-test("a non-Copilot review's heading is not Copilot's verdict", () => {
-  const reviews = [copilotReview("rev", "### \u{1F7E2} Approval recommended")];
+test("the newest Copilot review with a heading wins, and no heading anywhere means no verdict", () => {
+  const nodes = [
+    copilotReview("### \u{1F7E2} Approval recommended"),
+    copilotReview("### \u{1F7E1} Changes recommended"),
+    // Copilot's newest review can say nothing, and then the one before it still counts.
+    copilotReview("## Pull request overview\n\nNo heading here."),
+  ];
 
-  expect(listed({ latestReviews: { nodes: reviews } }).copilot).toEqual({ verdict: null, pending: false });
+  expect(listed({ copilotReviews: { nodes } }).copilot).toEqual({ verdict: "yellow", pending: false });
+  expect(listed({ copilotReviews: { nodes: [copilotReview("## Pull request overview")] } }).copilot).toEqual({
+    verdict: null,
+    pending: false,
+  });
 });
 
 test("a pending Copilot review is a request, and it does not hide a verdict already posted", () => {
   const pending = { nodes: [asked("copilot-pull-request-reviewer")] };
-  const reviews = { nodes: [copilotReview("copilot-pull-request-reviewer", "### \u{1F7E2} Approval recommended")] };
+  const reviews = { nodes: [copilotReview("### \u{1F7E2} Approval recommended")] };
 
-  expect(listed({ latestReviews: reviews, reviewRequests: pending }).copilot).toEqual({ verdict: "green", pending: true });
-  expect(listed({ latestReviews: undefined, reviewRequests: pending }).copilot).toEqual({ verdict: null, pending: true });
+  expect(listed({ copilotReviews: reviews, reviewRequests: pending }).copilot).toEqual({ verdict: "green", pending: true });
+  expect(listed({ copilotReviews: undefined, reviewRequests: pending }).copilot).toEqual({ verdict: null, pending: true });
 });
 
-test("a login that only starts with copilot is a person, not Copilot", () => {
-  const reviews = {
-    nodes: [
-      copilotReview("copilot-pull-request-reviewer", "### \u{1F7E2} Approval recommended"),
-      copilotReview("copilot-fan", "### \u{1F535} Needs a closer look"),
-    ],
-  };
-  const requests = { nodes: [asked("copilot-fan", "User")] };
-
-  expect(listed({ latestReviews: reviews, reviewRequests: requests }).copilot).toEqual({ verdict: "green", pending: false });
+test("a login that only starts with copilot is a person, not a pending Copilot review", () => {
+  expect(listed({ reviewRequests: { nodes: [asked("copilot-fan", "User")] } }).copilot).toEqual({
+    verdict: null,
+    pending: false,
+  });
 });
 
-test("the listing queries ask for Copilot's latest reviews and requested reviewers", () => {
-  expect(REPO_QUERY).toContain("latestReviews(first: 50)");
-  expect(REPO_QUERY).toContain("reviewRequests(first: 50)");
-  expect(PR_QUERY).toContain("latestReviews(first: 50)");
-  expect(PR_QUERY).toContain("reviewRequests(first: 50)");
+test("the queries ask for three Copilot reviews and ten review requests, and no reviewer-by-reviewer bodies", () => {
+  expect(REPO_QUERY).toContain(COPILOT_REVIEWS);
+  expect(PR_QUERY).toContain(COPILOT_REVIEWS);
+  expect(REPO_QUERY).toContain("reviewRequests(first: 10)");
+  expect(PR_QUERY).toContain("reviewRequests(first: 10)");
+  expect(REPO_QUERY).not.toContain("latestReviews");
+  expect(OPEN_PRS_PAGE).not.toContain("latestReviews");
 });
