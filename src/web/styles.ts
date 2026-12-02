@@ -197,6 +197,7 @@ code { font: .85em/1.5 var(--mono); background: var(--panel-2); border-radius: 4
 .branch-conflict { display: inline-flex; align-items: center; gap: var(--space-2); font-size: 12px; color: var(--closing); }
 .branch-conflict svg { width: 12px; height: 12px; fill: currentColor; }
 .branch-error { font-size: 12px; color: var(--closing); }
+.branch-error.queued { color: var(--muted); }
 .checks-pop { position: relative; font-size: 12px; }
 .checks-pop > summary { cursor: pointer; list-style: none; display: inline-flex; gap: var(--space-2); align-items: center; }
 .checks-pop > summary::-webkit-details-marker { display: none; }
