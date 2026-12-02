@@ -212,7 +212,7 @@ export function createHandler(deps: AppDeps): (request: Request) => Promise<Resp
       }
       if (review && pathname === "/api/feedback/send") {
         if (request.method !== "POST") return new Response("method not allowed", { status: 405, headers: { allow: "POST" } });
-        return await sendFeedback(request);
+        return await sendFeedback(request, clock);
       }
       if (head === "assets" && a && parts.length === 2) {
         return get(() => {
