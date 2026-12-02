@@ -987,7 +987,7 @@ test("the Relation Graph has the focus, its Link targets and the cached Items th
   expect(html).toContain(`<details class="graph-legend"><summary>Legend</summary>`); // collapsed: no `open`
 });
 
-test("the graph legend speaks the app icon's language: rounded square PR, circle Issue, ink hub, thick closing stem", async () => {
+test("the graph legend speaks the app icon's language: rounded square PR, circle Issue, ink hub, thick solid closing stem, thin dashed mention", async () => {
   const { store, handler } = app();
   store.track("acme/app");
   store.putItem("acme/app", 1, withItem(pr("acme/app", 1, { links: [{ repo: "acme/app", number: 2, closing: true }] })));
@@ -1004,9 +1004,8 @@ test("the graph legend speaks the app icon's language: rounded square PR, circle
   expect(legend).toContain(`<circle r="6"`); // an Issue
   expect(legend).toContain(`<circle r="9" style="fill:var(--ink)"`); // the focus Item is the hub
   expect(legend).toContain(`class="edge closing"`);
-  expect(legend).toContain(`class="edge plain"`);
+  expect(legend).toContain(`class="edge mention"`);
   expect(legend).not.toContain("arrow"); // the edges carry no arrowhead any more
-  expect(legend).not.toContain("stroke-dasharray");
 });
 
 for (const closings of [[true, false], [false, true]]) {

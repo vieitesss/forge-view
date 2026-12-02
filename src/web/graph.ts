@@ -34,7 +34,7 @@ export interface GraphData {
 
 /** Theme colours live in CSS custom properties (styles.ts), so the graph follows the system theme. */
 export const STATE_COLOR: Record<ItemState, string> = { OPEN: "var(--ok)", MERGED: "var(--merged)", CLOSED: "var(--closing)" };
-/** The app icon's ink (styles.ts): every edge, and the focus Item's fill. */
+/** The app icon's ink (styles.ts): the focus Item's fill, so the hub is the darkest thing in the graph. */
 export const INK_COLOR = "var(--ink)";
 
 /** Drawn sizes in px. A PR is the icon's rounded square, an Issue its small circle, and the focus Item is the hub. */
@@ -86,8 +86,8 @@ export const scriptJson = (value: unknown): string => JSON.stringify(value).repl
 const swatch = (size: number, shape: Child): SafeHtml =>
   html`<svg width="${size}" height="${size}" viewBox="${-size / 2} ${-size / 2} ${size} ${size}" aria-hidden="true">${shape}</svg>`;
 const dot = (color: string): SafeHtml => html`<i style="background:${color}"></i>`;
-/** Closing Links are the thick stem; a mention is the thin one. No arrowheads any more. */
-const stemSwatch = (kind: "closing" | "plain"): SafeHtml =>
+/** A Link that closes is the thick flared stem; a mention is the thin dashed line. No arrowheads. */
+const stemSwatch = (kind: "closing" | "mention"): SafeHtml =>
   html`<svg width="34" height="16" viewBox="0 0 34 16" aria-hidden="true"><line x1="1" y1="8" x2="33" y2="8" class="edge ${kind}"/></svg>`;
 
 /** A collapsed pill at the graph's top-right; opening it lists the shapes, colours and stems. */
@@ -97,7 +97,7 @@ function legend(): SafeHtml {
     <span>${swatch(NODE_RADIUS * 2, html`<circle r="${NODE_RADIUS}" style="fill:var(--muted)"/>`)} issue</span>
     <span>${dot(STATE_COLOR.OPEN)} open</span><span>${dot(STATE_COLOR.MERGED)} merged</span><span>${dot(STATE_COLOR.CLOSED)} closed</span>
     <span>${swatch(HUB_RADIUS * 2 + 2, html`<circle r="${HUB_RADIUS}" style="fill:${INK_COLOR}"/>`)} this Item</span>
-    <span>${stemSwatch("closing")} closes</span><span>${stemSwatch("plain")} mentions</span>
+    <span>${stemSwatch("closing")} closes</span><span>${stemSwatch("mention")} mentions</span>
   </div></details>`;
 }
 
