@@ -36,6 +36,8 @@ export interface AppDeps {
   login: string | null;
   /** Reads "ago" text against the same time the store stamps rows with. */
   clock?: Clock;
+  /** Waits between reads while a queued branch update lands; injected so tests never wait. */
+  sleep?: (ms: number) => Promise<void>;
   /** Asks Copilot for a review; the one write, injected so tests never reach GitHub. */
   copilotReview: (repo: string, number: number) => Promise<CopilotRequestResult>;
   /** Merges a PR's base branch into it; the second write, injected so tests never reach GitHub. */
@@ -53,6 +55,15 @@ const ICONS = new Map([
   ["icon.svg", "image/svg+xml"],
   ["apple-touch-icon.png", "image/png"],
 ]);
+
+/**
+ * How long the Update branch route waits for GitHub to land the merge the write only queued, and
+ * how often it reads the Item while it waits: a few reads, ten seconds at the outside.
+ */
+const BRANCH_UPDATE_SETTLE_MS = 9 * 1000;
+const BRANCH_UPDATE_READ_EVERY_MS = 2500;
+
+const defaultSleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
 
 /** A whole page as a Response: the one place SafeHtml becomes a string. */
 const htmlResponse = (body: SafeHtml, status = 200): Response => new Response(String(body), { status, headers: HTML });
@@ -125,7 +136,18 @@ const AGENT_BRANCHES: Record<AgentSessionKind, (detail: ItemDetail) => (string |
 };
 
 export function createHandler(deps: AppDeps): (request: Request) => Promise<Response> {
-  const { store, poller, assets, review, login, clock = systemClock, copilotReview, updateBranch, agentRunner } = deps;
+  const {
+    store,
+    poller,
+    assets,
+    review,
+    login,
+    clock = systemClock,
+    sleep = defaultSleep,
+    copilotReview,
+    updateBranch,
+    agentRunner,
+  } = deps;
 
   // The latest run of each kind per Item, kept in the store. A run that ends makes the Item stale
   // — the agent just wrote the PR body or pushed the PR's head branch — so the poller reads it
@@ -293,9 +315,25 @@ export function createHandler(deps: AppDeps): (request: Request) => Promise<Resp
   }
 
   /**
+   * Waits for an update GitHub only queued: the read right after the write still sees the old
+   * head, so it reads the Item again until the PR is no longer behind its base, or the wait runs
+   * out. Answers whether a read saw the update land.
+   */
+  async function settleBranchUpdate(repo: string, number: number): Promise<boolean> {
+    const deadline = clock() + BRANCH_UPDATE_SETTLE_MS;
+    for (;;) {
+      await poller.refreshItem(repo, "pr", number, { force: true });
+      // Not behind is what puts the button away: the page shows it for BEHIND and nothing else.
+      if (store.getItem(repo, number)?.value.merge?.status !== "BEHIND") return true;
+      if (clock() + BRANCH_UPDATE_READ_EVERY_MS >= deadline) return false;
+      await sleep(BRANCH_UPDATE_READ_EVERY_MS);
+    }
+  }
+
+  /**
    * POST /api/update-branch/<owner>/<name>/<n>: the app's second write, one click and no
    * question. Same guards as Copilot's — this origin, a Tracked Repository, an open PR — and a
-   * click that went through forces the Item's refresh, because the write made it stale.
+   * click that went through waits for the queued merge to land, because the write made it stale.
    */
   async function requestBranchUpdate(owner: string, name: string, rawNumber: string, request: Request): Promise<Response> {
     if (request.method !== "POST") return new Response("method not allowed", { status: 405, headers: { allow: "POST" } });
@@ -315,7 +353,12 @@ export function createHandler(deps: AppDeps): (request: Request) => Promise<Resp
       if (error instanceof RateLimited) poller.backOff(error);
       result = { status: "error", message: error instanceof Error ? error.message : String(error) };
     }
-    if (result.status === "updated") void poller.refreshItem(ref.repo, "pr", ref.number, { force: true });
+    if (result.status === "updated") {
+      // GitHub merges in the background, so the page must not reload onto the head it just left:
+      // a wait that runs out answers `queued`, and the client says so instead of showing the button.
+      const landed = await settleBranchUpdate(ref.repo, ref.number);
+      if (!landed) return Response.json({ status: "queued" });
+    }
     return Response.json(result, { status: { updated: 200, conflict: 409, forbidden: 403, error: 502 }[result.status] });
   }
 

@@ -4,7 +4,7 @@ import { rmSync } from "node:fs";
 import type { AgentEvent, AgentRunner } from "../agent/index.ts";
 import { fakeClock } from "../fake-clock.ts";
 import { RateLimited, fetchItem } from "../github/index.ts";
-import type { BranchUpdateResult, CopilotRequestResult, FullItem, GhRunner, Item, ItemDetail, ListedPR, RepoItems, Review } from "../github/index.ts";
+import type { BranchUpdateResult, Commit, CopilotRequestResult, FullItem, GhRunner, Item, ItemDetail, ListedPR, RepoItems, Review } from "../github/index.ts";
 import type { Poller, PollerStatus } from "../poller/index.ts";
 import { openStore, type Store } from "../store/index.ts";
 import { avatar } from "./avatar.ts";
@@ -112,6 +112,8 @@ const app = (
   const handler = createHandler({
     store,
     clock,
+    // The route's wait is the clock's too: a test decides what each read sees, and never waits.
+    sleep: async (ms) => clock.advance(ms),
     poller: options.poller ?? fakePoller([]),
     assets: options.assets ?? new Map([["app.js", "// app"]]),
     review: options.review ?? false,
@@ -1602,12 +1604,31 @@ const behindMerge: Pick<ItemDetail, "merge"> = { merge: { mergeable: "MERGEABLE"
 
 const behind = (repo: string, number: number): ItemDetail => detail(repo, number, behindMerge);
 
-test("a POST on a tracked, open PR updates its branch, then forces the Item's refresh", async () => {
+/** GitHub's update-branch commit: the head the page must see before it reloads. */
+const mergedHead: Commit = {
+  oid: "merged-head",
+  abbreviatedOid: "merged",
+  headline: "Merge branch 'main' into widget",
+  author: "owner",
+  committedDate: "2026-12-02T15:00:00Z",
+  url: "https://github.com/acme/busy/commit/merged-head",
+};
+
+/** The same PR once GitHub's update landed: a new head, no longer behind its base, so no button. */
+const notBehind = (repo: string, number: number): ItemDetail =>
+  detail(repo, number, { merge: { mergeable: "MERGEABLE", status: "BLOCKED", viewerCanUpdateBranch: true }, commits: [mergedHead] });
+
+test("a POST on a tracked, open PR updates its branch, waits for GitHub's merge to land, then forces the Item's refresh", async () => {
   const asked: Array<[string, number]> = [];
   const refreshed: string[] = [];
+  let landed: (() => void) | null = null;
   const poller = fakePoller(["acme/busy"], {
     onRefresh: (repo) => refreshed.push(`repo:${repo}`),
-    onRefreshItem: (repo, kind, number, force) => refreshed.push(`${repo}:${kind}:${number}:force=${force}`),
+    onRefreshItem: (repo, kind, number, force) => {
+      refreshed.push(`${repo}:${kind}:${number}:force=${force}`);
+      // GitHub had already landed this one: the first read after the write sees the new head.
+      landed?.();
+    },
   });
   const { store: s, handler } = app({
     poller,
@@ -1616,6 +1637,7 @@ test("a POST on a tracked, open PR updates its branch, then forces the Item's re
       return { status: "updated" };
     },
   });
+  landed = () => s.putItem("acme/busy", 7, notBehind("acme/busy", 7));
   s.track("acme/busy");
   s.putItem("acme/busy", 7, behind("acme/busy", 7));
 
@@ -1625,6 +1647,24 @@ test("a POST on a tracked, open PR updates its branch, then forces the Item's re
   expect(await res.json()).toEqual({ status: "updated" });
   expect(asked).toEqual([["acme/busy", 7]]);
   expect(refreshed).toEqual(["acme/busy:pr:7:force=true"]);
+});
+
+test("an update GitHub has not landed by the wait's end answers queued, after a bounded wait", async () => {
+  let reads = 0;
+  const poller = fakePoller(["acme/busy"], { onRefreshItem: () => reads++ });
+  const { store: s, handler, clock } = app({ poller, updateBranch: async () => ({ status: "updated" }) });
+  s.track("acme/busy");
+  s.putItem("acme/busy", 7, behind("acme/busy", 7));
+
+  const asked = clock();
+  const res = await post(handler, "/api/update-branch/acme/busy/7");
+
+  expect(res.status).toBe(200);
+  expect(await res.json()).toEqual({ status: "queued" });
+  // A few reads, ten seconds at the outside: the click never hangs on GitHub's schedule.
+  expect(reads).toBeGreaterThan(1);
+  expect(reads).toBeLessThanOrEqual(5);
+  expect(clock() - asked).toBeLessThan(10 * 1000);
 });
 
 test("the read after a queued update sees GitHub's new head before the page reloads, so no Update branch button comes back", async () => {
@@ -1639,13 +1679,7 @@ test("the read after a queued update sees GitHub's new head before the page relo
     },
   });
   const { store: s, handler } = app({ poller, updateBranch: async () => ({ status: "updated" }) });
-  const merged = detail("acme/busy", 7, {
-    merge: { mergeable: "MERGEABLE", status: "BLOCKED", viewerCanUpdateBranch: true },
-    commits: [
-      { oid: "merged-head", abbreviatedOid: "merged", headline: "Merge branch 'main'", author: "owner", committedDate: "2026-12-02T15:00:00Z", url: "https://github.com/acme/busy/commit/merged-head" },
-    ],
-  });
-  landed = () => s.putItem("acme/busy", 7, merged);
+  landed = () => s.putItem("acme/busy", 7, notBehind("acme/busy", 7));
   s.track("acme/busy");
   s.putItem("acme/busy", 7, behind("acme/busy", 7));
 

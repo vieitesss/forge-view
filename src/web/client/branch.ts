@@ -2,9 +2,14 @@
 // The handler is delegated, so it also covers a header that streams in later.
 
 /** What the route answers: what happened, or why GitHub would not do it. */
-type Answer = { status: "updated" } | { status: "conflict" | "forbidden" | "error"; message?: string };
+type Answer =
+  | { status: "updated" }
+  /** The write went through and GitHub had not landed the merge yet. */
+  | { status: "queued" }
+  | { status: "conflict" | "forbidden" | "error"; message?: string };
 
 const FAILED_NOTE = "Could not update the branch";
+const QUEUED_NOTE = "Branch update queued on GitHub";
 
 async function update(button: HTMLButtonElement): Promise<void> {
   const [repo, number] = (button.dataset["updateBranch"] ?? "").split("#");
@@ -24,6 +29,16 @@ async function update(button: HTMLButtonElement): Promise<void> {
   // The branch moved, so the page holds the state from before the click: read it again.
   if (answer.status === "updated") {
     location.reload();
+    return;
+  }
+  // GitHub still reports the old head: the button would only queue the same update again, so it
+  // goes away and says what is pending instead.
+  if (answer.status === "queued") {
+    button.remove();
+    if (note) {
+      note.classList.add("queued");
+      note.textContent = QUEUED_NOTE;
+    }
     return;
   }
   button.disabled = false;
