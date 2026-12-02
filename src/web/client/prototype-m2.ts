@@ -1,6 +1,7 @@
 // PROTOTYPE (M2 Thread + Handoff): the browser half of the fake Thread. It types out a streaming
-// answer, folds the docked panel, opens the drawer, copies the resume command and walks the
-// variants with ← and →. Nothing here fetches: no SDK call, no POST, nothing stored.
+// answer, folds and unfolds the docked panel (one click, or `\`), remembers that fold in this
+// browser alone, copies the resume command and walks the variants with ← and →. Nothing here
+// fetches: no SDK call, no POST, nothing sent anywhere.
 
 /** A streamed answer types a word at a time, so the streaming state reads as streaming. */
 const WORD_MS = 26;
@@ -37,17 +38,12 @@ function typeOut(node: HTMLElement): void {
   }, WORD_MS);
 }
 
-/** The pinned bar's own height, which the drawer and the switcher stand on in variant C. */
-function syncBar(): void {
-  const shell = page();
-  const bar = shell?.querySelector<HTMLElement>(".proto-bar-composer") ?? null;
-  if (!shell || !bar) return;
-  shell.style.setProperty("--proto-bar-h", `${bar.offsetHeight}px`);
-}
+/** The fold each variant was last left in, in this browser only: a prototype's own memory. */
+const STORE = "proto-m2.collapsed";
 
-/** Starts every streamed answer on the page: at load, and again when a streamed Item replaces it. */
+/** Starts every streamed answer on the page, and the Thread's fold: at load, and again when a streamed Item replaces it. */
 export function mountPrototype(): void {
-  syncBar();
+  hydrate();
   for (const node of document.querySelectorAll<HTMLElement>("[data-proto-stream]")) typeOut(node);
 }
 
@@ -113,20 +109,59 @@ async function copy(button: HTMLButtonElement): Promise<void> {
   }, 1400);
 }
 
-/** The docked panel folds to a rail and back: the Item never moves while it does. */
-function fold(panel: HTMLElement, collapsed: boolean): void {
-  panel.toggleAttribute("data-proto-collapsed", collapsed);
+/**
+ * The collapsed control's one job: paint the fold the stylesheet reads, and tell every copy of
+ * the button (B2 keeps one in the panel's head and one floating) what pressing it will do. The
+ * tooltip names the keystroke that does the same thing.
+ */
+function paint(shell: HTMLElement, folded: boolean): void {
+  shell.toggleAttribute("data-proto-collapsed", folded);
+  const words = `${folded ? "Open" : "Collapse"} the Thread`;
+  for (const button of shell.querySelectorAll<HTMLElement>("[data-proto-toggle]")) {
+    button.setAttribute("aria-expanded", String(!folded));
+    button.setAttribute("aria-label", words);
+    button.setAttribute("title", `${words} (\\)`);
+  }
 }
 
-/** The drawer slides over the content, and takes the keyboard's focus with it. */
-function drawer(open: boolean): void {
-  const shell = page();
-  if (shell === null) return;
-  shell.toggleAttribute("data-proto-open", open);
-  const toggle = shell.querySelector<HTMLElement>("[data-proto-drawer-toggle]");
-  toggle?.setAttribute("aria-expanded", String(open));
-  if (open) shell.querySelector<HTMLElement>("[data-proto-input]")?.focus();
+/** The fold this browser last left this variant in, or null when it has never said. */
+function saved(shell: HTMLElement): boolean | null {
+  try {
+    const one = localStorage.getItem(`${STORE}.${shell.dataset["proto"] ?? ""}`);
+    return one === null ? null : one === "1";
+  } catch {
+    return null;
+  }
 }
+
+/** Keeps the fold across reloads; a browser that refuses storage still folds, it just forgets. */
+function remember(shell: HTMLElement, folded: boolean): void {
+  try {
+    localStorage.setItem(`${STORE}.${shell.dataset["proto"] ?? ""}`, folded ? "1" : "0");
+  } catch {
+    // nothing to remember it with.
+  }
+}
+
+/** One click, or one keystroke: the panel folds or unfolds, and the Item takes the width it frees. */
+function fold(folded: boolean): void {
+  const shell = page();
+  if (shell === null || shell.dataset["proto"] === undefined) return;
+  paint(shell, folded);
+  // An Item with no Thread yet always starts folded, so it has no fold of its own to keep.
+  if (shell.dataset["protoState"] !== "empty") remember(shell, folded);
+}
+
+/** On load: the stored fold, except that an Item with no Thread yet starts folded regardless. */
+function hydrate(): void {
+  const shell = page();
+  if (shell === null || shell.dataset["proto"] === undefined) return;
+  const mine = shell.dataset["protoState"] === "empty" ? null : saved(shell);
+  paint(shell, mine ?? shell.hasAttribute("data-proto-collapsed"));
+}
+
+/** Whether the panel is folded right now. */
+const isFolded = (): boolean => page()?.hasAttribute("data-proto-collapsed") ?? false;
 
 /** ← and → walk the variants, unless the keystroke belongs to something the owner is typing in. */
 function walk(step: -1 | 1): void {
@@ -145,7 +180,6 @@ const inField = (target: EventTarget | null): boolean => {
 /** The handlers, delegated once: a Thread that streams in later is covered by the same ones. */
 export function installPrototype(): void {
   document.addEventListener("DOMContentLoaded", mountPrototype);
-  window.addEventListener("resize", syncBar);
 
   document.addEventListener("click", (event) => {
     const target = event.target as Element | null;
@@ -157,22 +191,8 @@ export function installPrototype(): void {
       void copy(button);
       return;
     }
-    if (button.dataset["protoCollapse"] !== undefined) {
-      const panel = button.closest<HTMLElement>("[data-proto-panel]");
-      if (panel) fold(panel, true);
-      return;
-    }
-    if (button.dataset["protoExpand"] !== undefined) {
-      const panel = button.closest<HTMLElement>("[data-proto-panel]");
-      if (panel) fold(panel, false);
-      return;
-    }
-    if (button.dataset["protoDrawerToggle"] !== undefined) {
-      drawer(!(page()?.hasAttribute("data-proto-open") ?? false));
-      return;
-    }
-    if (button.dataset["protoDrawerClose"] !== undefined) {
-      drawer(false);
+    if (button.dataset["protoToggle"] !== undefined) {
+      fold(!isFolded());
       return;
     }
     if (button.dataset["protoHandoff"] !== undefined) {
@@ -189,11 +209,12 @@ export function installPrototype(): void {
   });
 
   document.addEventListener("keydown", (event) => {
-    if (event.key === "Escape" && page()?.hasAttribute("data-proto-open")) {
-      drawer(false);
+    if (inField(event.target)) return;
+    // `\` folds the Thread from anywhere else on the page, and the toggle's tooltip says so.
+    if (event.key === "\\") {
+      fold(!isFolded());
       return;
     }
-    if (inField(event.target)) return;
     if (event.key === "ArrowLeft") walk(-1);
     if (event.key === "ArrowRight") walk(1);
   });

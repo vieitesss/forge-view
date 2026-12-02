@@ -1,16 +1,18 @@
 // PROTOTYPE (M2 Thread + Handoff): throwaway UI, on the branch `m2-prototype`, never merged.
 // It exists to answer one question: what should a Thread look like on the Item page?
 //
-// Gated by `?variant=A|B|C` (see `prototypeView`); with no variant the Item page is today's page,
-// byte for byte. Every Thread here is fake data in this file: nothing starts an Agent Session,
-// nothing is posted, and nothing is stored. The browser half is `client/prototype-m2.ts`.
+// B won: the Thread is a panel docked beside the Item, and it folds away. The expanded panel is one
+// panel, so the three variants are three ways of folding it: gated by `?variant=B1|B2|B3` (see
+// `prototypeView`). With no variant the Item page is today's page, byte for byte.
+// Every Thread here is fake data in this file: nothing starts an Agent Session, nothing is posted,
+// and nothing is stored. The browser half is `client/prototype-m2.ts`.
 
 import type { Item } from "../github/index.ts";
 import { html, raw, type Child, type SafeHtml } from "./html.ts";
 import { AGENT_ICON } from "./icons.ts";
 
-/** The three structurally different places a Thread can live on the Item page. */
-export type PrototypeVariant = "A" | "B" | "C";
+/** The three structurally different ways the docked panel can fold away. */
+export type PrototypeVariant = "B1" | "B2" | "B3";
 /** The fake Thread situations every variant must be judged in. */
 export type ThreadState = "empty" | "streaming" | "answer" | "question" | "blocked" | "handoff" | "running";
 /** What a prototype URL asks for: one variant, one fake state. */
@@ -19,13 +21,13 @@ export interface PrototypeView {
   state: ThreadState;
 }
 
-const VARIANTS: readonly PrototypeVariant[] = ["A", "B", "C"];
+const VARIANTS: readonly PrototypeVariant[] = ["B1", "B2", "B3"];
 const STATES: readonly ThreadState[] = ["empty", "streaming", "answer", "question", "blocked", "handoff", "running"];
 
 const VARIANT_NAMES: Record<PrototypeVariant, string> = {
-  A: "fourth tab",
-  B: "docked panel",
-  C: "composer + drawer",
+  B1: "hairline rail",
+  B2: "floating button",
+  B3: "bar toggle",
 };
 
 const STATE_NAMES: Record<ThreadState, string> = {
@@ -52,6 +54,18 @@ const CHIP: Record<ThreadState, string> = {
   blocked: "stopped — blocked",
   handoff: "done · Handoff",
   running: "running…",
+};
+
+/** What the collapsed control says about the Thread without opening it: one tone, one dot. */
+type ThreadTone = "none" | "running" | "waiting" | "blocked" | "done";
+const STATUS: Record<ThreadState, { tone: ThreadTone; words: string }> = {
+  empty: { tone: "none", words: "not started" },
+  streaming: { tone: "running", words: "running" },
+  answer: { tone: "done", words: "done" },
+  question: { tone: "waiting", words: "waiting for you" },
+  blocked: { tone: "blocked", words: "blocked" },
+  handoff: { tone: "done", words: "done · Handoff" },
+  running: { tone: "running", words: "running" },
 };
 
 /** States whose composer is closed: something else owns the turn. */
@@ -186,8 +200,6 @@ function turnsFor(state: ThreadState, item: Item): SafeHtml[] {
   }
 }
 
-const turnCount = (view: PrototypeView, item: Item): number => turnsFor(view.state, item).length;
-
 /** The conversation itself: an empty state names the first question the Thread waits for. */
 function transcript(view: PrototypeView, item: Item): SafeHtml {
   const turns = turnsFor(view.state, item);
@@ -221,59 +233,35 @@ const composer = (view: PrototypeView): SafeHtml => {
 </div>`;
 };
 
-const head = (view: PrototypeView, title: string, extra: Child = null): SafeHtml =>
-  html`<div class="proto-head"><h2>${title}</h2>${chip(view)}<span class="proto-spacer"></span>${handoffButton(view)}${extra}</div>`;
+/* ---------- the Thread's one collapsed control, wherever a variant places it ---------- */
 
-/** One small square verb in a Thread's head: the pair that folds a docked panel, the one that shuts a drawer. */
-const collapseButtons = html`<button type="button" class="proto-icon-button" data-proto-expand aria-label="Open the Thread" title="Open the Thread">‹</button><button type="button" class="proto-icon-button" data-proto-collapse aria-label="Collapse the Thread" title="Collapse the Thread">›</button>`;
-const closeButton = html`<button type="button" class="proto-icon-button" data-proto-drawer-close aria-label="Close the Thread" title="Close the Thread">✕</button>`;
+/**
+ * The collapsed control every variant places somewhere different: the Thread icon, the dot that
+ * says what the Thread is doing, and the chevron that says which way the panel will move. One
+ * button both ways, and one keystroke (`\`) with it, which its tooltip names.
+ */
+const threadToggle = (view: PrototypeView, folded: boolean): SafeHtml => {
+  const status = STATUS[view.state];
+  const action = folded ? "Open" : "Collapse";
+  return html`<button type="button" class="proto-thread-toggle" data-proto-toggle aria-controls="proto-thread" aria-expanded="${folded ? "false" : "true"}" aria-label="${action} the Thread" title="${action} the Thread (\\)">${AGENT_ICON}<span class="proto-dot ${status.tone}" role="img" aria-label="Thread ${status.words}" title="Thread ${status.words}"></span><span class="proto-chevron" aria-hidden="true">›</span></button>`;
+};
 
-/* ---------- A: a fourth tab beside Overview / History / Diff ---------- */
+/** An Item with no Thread yet starts folded: there is nothing to open onto. */
+const startsFolded = (view: PrototypeView): boolean => view.state === "empty";
 
-/** A's tab, in the header's own tab strip. */
-export const prototypeThreadTab = (): SafeHtml =>
-  html`<a class="tab" data-tab="thread" href="#thread">Thread</a>`;
+/** B3's toggle, in the Item's pinned bar beside the tabs; null where a variant puts it elsewhere. */
+export const prototypeBarToggle = (view: PrototypeView): SafeHtml | null =>
+  view.variant === "B3" ? threadToggle(view, startsFolded(view)) : null;
 
-/** A: the whole width of the content column, the composer stuck to the bottom of the viewport. */
-export const prototypeThreadPane = (view: PrototypeView, item: Item): SafeHtml =>
-  html`<div class="tab-pane" data-pane="thread"><section class="proto-thread proto-a" data-proto-thread>
-  ${head(view, "Thread")}
-  ${transcript(view, item)}
-  ${composer(view)}
-</section></div>`;
+/* ---------- B: the docked panel, and the three ways it folds ---------- */
 
-/* ---------- B: a docked panel beside the Item ---------- */
-
+/** The expanded panel, one panel in all three variants: B1 and B2 collapse it from its own head. */
 const dock = (view: PrototypeView, item: Item): SafeHtml =>
-  html`<aside class="proto-dock" data-proto-panel data-proto-thread>
-  ${head(view, "Thread", collapseButtons)}
+  html`<aside class="proto-dock" id="proto-thread" data-proto-thread>
+  <div class="proto-head"><h2>Thread</h2>${chip(view)}<span class="proto-spacer"></span>${handoffButton(view)}${view.variant === "B3" ? null : threadToggle(view, startsFolded(view))}</div>
   <div class="proto-body">${transcript(view, item)}</div>
   ${composer(view)}
 </aside>`;
-
-/* ---------- C: a composer pinned at the bottom, the conversation behind a drawer ---------- */
-
-const drawer = (view: PrototypeView, item: Item): SafeHtml =>
-  html`<div class="proto-drawer" data-proto-drawer data-proto-thread>
-  <div class="proto-inner">
-    <div class="proto-head"><h2>Thread</h2><span class="proto-spacer"></span>${closeButton}</div>
-    <div class="proto-body">${transcript(view, item)}</div>
-  </div>
-</div>`;
-
-/** The pinned composer: the Thread's own toolbar lives here, not in the page header. */
-const pinnedBar = (view: PrototypeView, item: Item): SafeHtml =>
-  html`<div class="proto-bar-composer" data-proto-thread>
-  <div class="proto-inner">
-    <div class="proto-bar-row">
-      <button type="button" class="proto-open" data-proto-drawer-toggle aria-expanded="false" aria-controls="proto-drawer">${AGENT_ICON}Thread<span class="muted">${turnCount(view, item) ? `${turnCount(view, item)} messages` : "ask the first question"}</span></button>
-      ${chip(view)}
-      <span class="proto-spacer"></span>
-      ${handoffButton(view)}
-    </div>
-    ${composer(view)}
-  </div>
-</div>`;
 
 /* ---------- the switcher: variants on the left, fake states on the right ---------- */
 
@@ -295,16 +283,16 @@ const switcher = (view: PrototypeView): SafeHtml => {
 /**
  * The Item page with one prototype variant around it, or without any when the URL names none.
  * Everything a variant adds lives inside `#item-page`, because that is the element the streamed
- * Item replaces: chrome outside it would be orphaned by the second render.
+ * Item replaces: chrome outside it would be orphaned by the second render. `data-proto-state` is
+ * the fake Thread's state, which the client reads so an Item with no Thread yet starts folded.
  */
 export function prototypeItemPage(view: PrototypeView, item: Item, content: SafeHtml): SafeHtml {
-  return html`<div id="item-page" data-proto="${view.variant}">
+  const folded = startsFolded(view);
+  return html`<div id="item-page" data-proto="${view.variant}" data-proto-state="${view.state}"${folded && html` data-proto-collapsed`}>
 <style>${raw(PROTOTYPE_STYLES)}</style>
-${view.variant === "B"
-  ? html`<div class="proto-main">${content}</div>${dock(view, item)}`
-  : view.variant === "C"
-    ? html`${content}${drawer(view, item)}${pinnedBar(view, item)}`
-    : content}
+<div class="proto-main">${content}</div>
+${dock(view, item)}
+${view.variant === "B2" ? html`<div class="proto-float">${threadToggle(view, folded)}</div>` : null}
 ${switcher(view)}
 </div>`;
 }
@@ -323,15 +311,12 @@ const PROTOTYPE_STYLES = `
 .proto-chip svg { width: 14px; height: 14px; fill: currentColor; }
 .proto-chip.running { animation: copilot-pending 1.6s ease-in-out infinite; }
 @media (prefers-reduced-motion: reduce) { .proto-chip.running { animation: none; } }
-.proto-verb, .proto-send, .proto-copy, .proto-open, .proto-icon-button, .proto-option { font: inherit; font-size: 12px; color: var(--text);
+.proto-verb, .proto-send, .proto-copy, .proto-option { font: inherit; font-size: 12px; color: var(--text);
   background: none; border: 1px solid var(--line); border-radius: 6px; padding: var(--space-1) var(--space-3); cursor: pointer; }
-.proto-verb:hover, .proto-send:hover, .proto-copy:hover, .proto-open:hover, .proto-option:hover, .proto-icon-button:hover { background: var(--hover); }
+.proto-verb:hover, .proto-send:hover, .proto-copy:hover, .proto-option:hover { background: var(--hover); }
 .proto-verb[disabled], .proto-send[disabled] { color: var(--muted); cursor: default; background: none; }
 .proto-send { border-color: var(--focus); }
-.proto-open { display: inline-flex; align-items: center; gap: var(--space-2); }
-.proto-open svg { width: 14px; height: 14px; fill: currentColor; color: var(--agent); }
 .proto-handoff-verb { display: inline-flex; align-items: center; gap: var(--space-2); }
-.proto-icon-button { padding: 0 var(--space-2); line-height: 1.6; }
 /* The turns: the owner's question in a quiet box, the agent's answer as open prose. */
 .proto-turns { list-style: none; margin: 0; padding: var(--space-5) 0; display: flex; flex-direction: column; gap: var(--space-6); }
 .proto-turn { margin: 0; }
@@ -363,41 +348,52 @@ const PROTOTYPE_STYLES = `
   background: var(--bg); color: var(--text); font: 14px/1.5 var(--sans); }
 .proto-input:disabled { color: var(--muted); background: var(--panel); }
 .proto-composer-row { display: flex; align-items: center; gap: var(--space-3); margin-top: var(--space-2); }
-/* A: the Thread tab, its own full-width column, the composer stuck to the viewport's bottom. */
-#item-page[data-proto="A"] .proto-a { display: flex; flex-direction: column; min-height: calc(100vh - var(--space-7) * 4); }
-#item-page[data-proto="A"] .proto-a .proto-turns { flex: 1 1 auto; }
-#item-page[data-proto="A"] .proto-a .proto-composer { position: sticky; bottom: 0; background: var(--bg); padding-bottom: var(--space-4); }
-html[data-tab="thread"] .tab[data-tab="thread"] { color: var(--text); border-bottom-color: var(--focus); }
-html[data-tab="thread"] .tab-pane[data-pane="thread"] { display: block; }
-/* B: the Item stays in its column, the Thread docks beside it. */
-body:has(#item-page[data-proto="B"]) main.shell { max-width: 1180px; }
-#item-page[data-proto="B"] { display: flex; align-items: flex-start; gap: var(--space-6); }
-#item-page[data-proto="B"] > .proto-main { flex: 1 1 auto; min-width: 0; }
+/* B: the Item stays in its column, the Thread docks beside it, and folding it away gives the
+   Item the width it frees. */
+body:has(#item-page[data-proto]) main.shell { max-width: 1180px; }
+#item-page[data-proto] { display: flex; align-items: flex-start; gap: var(--space-6); }
+#item-page[data-proto] > .proto-main { flex: 1 1 auto; min-width: 0; }
 .proto-dock { flex: 0 0 var(--proto-dock); position: sticky; top: var(--space-5); max-height: calc(100vh - var(--space-7));
   display: flex; flex-direction: column; padding: var(--space-3) var(--space-4); background: var(--panel); border: 1px solid var(--line); border-radius: 10px; }
 /* The conversation is the one thing that scrolls: the Item beside it never moves, and the
    composer stays put under it. */
 .proto-dock .proto-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; }
-.proto-dock [data-proto-expand] { display: none; }
-#item-page[data-proto="B"] .proto-dock[data-proto-collapsed] { flex-basis: 48px; padding: var(--space-2); }
-.proto-dock[data-proto-collapsed] .proto-body, .proto-dock[data-proto-collapsed] .proto-head > :not([data-proto-expand]) { display: none; }
-.proto-dock[data-proto-collapsed] .proto-head { border: 0; justify-content: center; }
-.proto-dock[data-proto-collapsed] [data-proto-expand] { display: inline-flex; }
-/* C: the composer pinned to the bottom of the window, the conversation a drawer over the page. */
-body:has(#item-page[data-proto="C"]) main.shell { padding-bottom: calc(var(--space-7) * 4); }
-#item-page[data-proto="C"] .proto-bar-composer { position: fixed; z-index: 40; left: 232px; right: 0; bottom: 0;
-  padding: var(--space-3) var(--space-6); background: var(--bg); border-top: 1px solid var(--line); }
-html[data-sidebar="collapsed"] #item-page[data-proto="C"] .proto-bar-composer { left: 58px; }
-.proto-bar-row { display: flex; align-items: center; gap: var(--space-3); margin-bottom: var(--space-2); }
-#item-page[data-proto="C"] .proto-drawer { position: fixed; z-index: 39; left: 232px; right: 0; top: 0; bottom: var(--proto-bar-h, calc(var(--space-7) * 4));
-  display: flex; flex-direction: column; background: var(--bg); border-bottom: 1px solid var(--line);
-  box-shadow: 0 -18px 40px var(--shadow); transform: translateY(100%); visibility: hidden; transition: transform 160ms ease; }
-html[data-sidebar="collapsed"] #item-page[data-proto="C"] .proto-drawer { left: 58px; }
-#item-page[data-proto="C"][data-proto-open] .proto-drawer { transform: none; visibility: visible; }
-@media (prefers-reduced-motion: reduce) { #item-page[data-proto="C"] .proto-drawer { transition: none; } }
-.proto-drawer .proto-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; }
-.proto-inner { width: 100%; max-width: var(--shell); margin: 0 auto; display: flex; flex-direction: column; min-height: 0; }
-.proto-drawer .proto-inner { flex: 1 1 auto; }
+/* The one collapsed control: the Thread icon, the dot that says what it is doing, the chevron
+   that says which way it moves. Placed in the panel's head, floating, or in the pinned bar. */
+.proto-thread-toggle { display: inline-flex; align-items: center; gap: var(--space-2); padding: var(--space-1) var(--space-2);
+  background: none; border: 1px solid transparent; border-radius: 6px; color: var(--muted); font: inherit; cursor: pointer; }
+.proto-thread-toggle:hover { background: var(--hover); color: var(--text); }
+.proto-thread-toggle svg { width: 16px; height: 16px; flex: none; fill: currentColor; color: var(--agent); }
+.proto-chevron { display: inline-block; font-size: 12px; line-height: 1; }
+#item-page[data-proto-collapsed] .proto-chevron { transform: rotate(180deg); }
+/* The status dot: hollow before there is a Thread, animated while one runs, accent when it waits
+   on the owner, red when blocked, green when done. */
+.proto-dot { width: 8px; height: 8px; flex: none; border-radius: 50%; background: var(--line); }
+.proto-dot.none { background: transparent; border: 1px solid var(--line); }
+.proto-dot.running { background: var(--warn); animation: copilot-pending 1.6s ease-in-out infinite; }
+.proto-dot.waiting { background: var(--agent); }
+.proto-dot.blocked { background: var(--closing); }
+.proto-dot.done { background: var(--ok); }
+@media (prefers-reduced-motion: reduce) { .proto-dot.running { animation: none; } }
+/* Folded, the transcript and the composer are gone in every variant. */
+#item-page[data-proto-collapsed] .proto-dock .proto-body, #item-page[data-proto-collapsed] .proto-dock .proto-composer { display: none; }
+/* B1 — the hairline rail: the panel is a 28px strip on the edge with the icon and the dot only. */
+#item-page[data-proto="B1"][data-proto-collapsed] .proto-dock { flex-basis: 28px; min-height: calc(100vh - var(--space-7));
+  padding: var(--space-4) 0; align-items: center; background: none; border: 0; border-left: 1px solid var(--line); border-radius: 0; }
+#item-page[data-proto="B1"][data-proto-collapsed] .proto-head { padding: 0; border: 0; justify-content: center; }
+#item-page[data-proto="B1"][data-proto-collapsed] .proto-head > :not(.proto-thread-toggle) { display: none; }
+#item-page[data-proto="B1"][data-proto-collapsed] .proto-thread-toggle { flex-direction: column; gap: var(--space-2); padding: var(--space-1); border: 0; }
+#item-page[data-proto="B1"][data-proto-collapsed] .proto-thread-toggle .proto-chevron { display: none; }
+/* B2 — no rail at all: the panel is gone and a round button floats above the switcher bar. */
+#item-page[data-proto="B2"][data-proto-collapsed] .proto-dock { display: none; }
+#item-page[data-proto="B2"] .proto-float { display: none; }
+#item-page[data-proto="B2"][data-proto-collapsed] .proto-float { display: block; position: fixed; z-index: 45; right: var(--space-6); bottom: calc(var(--space-7) * 2); }
+#item-page[data-proto="B2"] .proto-float .proto-thread-toggle { width: 44px; height: 44px; justify-content: center; padding: 0;
+  border: 1px solid var(--line); border-radius: 999px; background: var(--panel); box-shadow: 0 6px 18px var(--shadow); }
+#item-page[data-proto="B2"] .proto-float .proto-chevron { display: none; }
+/* B3 — no rail and no floating button: the toggle sits in the pinned item bar, beside the tabs. */
+#item-page[data-proto="B3"][data-proto-collapsed] .proto-dock { display: none; }
+#item-page[data-proto="B3"] .item-bar .proto-thread-toggle { position: absolute; right: var(--space-6); bottom: var(--space-4); }
 /* The switcher: fixed, high-contrast, obviously not part of the design being judged. */
 .proto-switcher { position: fixed; z-index: 60; left: 50%; bottom: var(--space-5); transform: translateX(-50%);
   display: flex; align-items: center; gap: var(--space-3); padding: var(--space-2) var(--space-3);
@@ -408,7 +404,4 @@ html[data-sidebar="collapsed"] #item-page[data-proto="C"] .proto-drawer { left: 
 .proto-switcher .proto-label { white-space: nowrap; }
 .proto-switcher .proto-state { display: inline-flex; align-items: center; gap: var(--space-2); opacity: .85; }
 .proto-switcher select { background: none; border: 1px solid currentColor; border-radius: 6px; font: inherit; padding: 0 var(--space-1); }
-/* C's composer and the switcher both sit at the window's bottom: the bar's own height is what
-   the drawer and the switcher stand on, measured by the client. */
-#item-page[data-proto="C"] .proto-switcher { bottom: calc(var(--proto-bar-h, calc(var(--space-7) * 4)) + var(--space-4)); }
 `;

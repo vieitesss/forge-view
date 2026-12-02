@@ -11,7 +11,7 @@ import { graphSlot, type GraphData } from "./graph.ts";
 import { html, raw, type Child, type SafeHtml } from "./html.ts";
 import { AGENT_ICON, CONFLICT_ICON, ISSUE_CLOSED_ICON, ISSUE_ICON, PR_DRAFT_ICON, PR_ICON, SYNC_ICON } from "./icons.ts";
 import { localLinks } from "./markdown.ts";
-import { prototypeItemPage, prototypeThreadPane, prototypeThreadTab, type PrototypeView } from "./prototype-m2.ts";
+import { prototypeBarToggle, prototypeItemPage, type PrototypeView } from "./prototype-m2.ts";
 import { flag, reviewFlag } from "./review.ts";
 
 const when = (iso: string): string => iso.slice(0, 16).replace("T", " ");
@@ -241,7 +241,7 @@ function header(
   login: string | null,
   sessions: AgentSession[],
   implementation: Implementation | null,
-  threadTab: SafeHtml | null = null,
+  barSlot: SafeHtml | null = null, // everything the pinned bar carries beside the tabs
 ): SafeHtml {
   const { item } = detail;
   const state = item.state.toLowerCase();
@@ -249,7 +249,6 @@ function header(
     html`<a class="tab" data-tab="overview" href="#overview">Overview</a>`,
     html`<a class="tab" data-tab="history" href="#history">History</a>`,
     item.kind === "pr" && html`<a class="tab" data-tab="diff" href="#diff">Diff</a>`,
-    threadTab,
   ];
   // Copilot's icon sits with the PR's other health; an issue has no Copilot. The slot is
   // rendered for every PR: `copilotSlot` speaks for a null status as "nothing yet".
@@ -273,7 +272,7 @@ function header(
   <div class="row" id="item-meta"><span class="badge state-${state}">${state}</span><a class="gh-ref" href="${item.url}" target="_blank" rel="noreferrer">${item.repo}#${item.number}</a><span class="meta-small meta-end">${userLink(item.author)} <span class="muted">updated ${item.updatedAt.slice(0, 10)}</span></span></div>
   ${health.some(Boolean) && html`<div class="row" id="item-health">${health}</div>`}
 </div>
-<div class="item-sticky item-bar">${compactBar(item)}<nav class="tabs" aria-label="Item views">${tabs}</nav></div>`;
+<div class="item-sticky item-bar">${compactBar(item)}<nav class="tabs" aria-label="Item views">${tabs}</nav>${barSlot}</div>`;
 }
 
 /** One body, in the box every body shares. The box grows with its body: the page owns the
@@ -419,9 +418,9 @@ const panel = (id: string, heading: string, body: Child): SafeHtml =>
  * The whole page body for a fetched Item; `login` is the owner's, which marks their own PRs, and
  * `implementation` is where its Implement verb would open, or null when it offers none.
  *
- * PROTOTYPE (M2 Thread + Handoff): `prototype` names one of the throwaway Thread variants, and
- * the Thread tab, pane and chrome around the page come from `prototype-m2.ts`. Without it the
- * page is exactly today's.
+ * PROTOTYPE (M2 Thread + Handoff): `prototype` names one of the throwaway variants of the
+ * docked Thread panel, and the panel and its collapsed control come from `prototype-m2.ts`.
+ * Without it the page is exactly today's.
  */
 export function itemPage(
   detail: ItemDetail,
@@ -435,13 +434,13 @@ export function itemPage(
   const body = bodyHtml(item.body, item.bodyHTML);
   const history = historyHtml(detail);
   const diff = item.kind === "pr" && html`<div class="tab-pane" data-pane="diff">${diffPane(detail.files)}</div>`;
-  // A Thread is a fourth tab in variant A and chrome around the page in B and C.
-  const threadTab = prototype?.variant === "A" ? prototypeThreadTab() : null;
-  const threadPane = prototype?.variant === "A" ? prototypeThreadPane(prototype, item) : null;
-  const content = html`${header(detail, login, sessions, implementation, threadTab)}
+  // A Thread is chrome around the Item: the panel docks beside it in every variant, and variant
+  // B3's toggle is the one piece of it that rides in the pinned bar.
+  const barSlot = prototype ? prototypeBarToggle(prototype) : null;
+  const content = html`${header(detail, login, sessions, implementation, barSlot)}
   <div class="tab-pane" data-pane="overview"><div id="graph-slot">${graphSlot(graph)}</div>${body}</div>
   <div class="tab-pane" data-pane="history">${panel("history", "History", history)}</div>
-  ${diff}${threadPane}`;
+  ${diff}`;
   return prototype ? prototypeItemPage(prototype, item, content) : html`<div id="item-page">${content}</div>`;
 }
 
