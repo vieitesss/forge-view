@@ -329,8 +329,8 @@ const switcher = (view: PrototypeView): SafeHtml =>
  * The Item page with the prototype around it, or without any when the URL names none. Everything
  * it adds lives inside `#item-page`, because that is the element the streamed Item replaces:
  * chrome outside it would be orphaned by the second render. `data-proto-state` is the fake
- * Thread's state, which the client reads so an Item with no Thread yet starts folded. The head is
- * outside the two columns, so the panel hangs from the header the page pins.
+ * Thread's state, which the client reads so an Item with no Thread yet starts folded. The head and
+ * the panes are the Item's column; the panel is its own column, fixed at the viewport's edge.
  */
 export function prototypeItemPage(
   view: PrototypeView,
@@ -343,7 +343,8 @@ export function prototypeItemPage(
   return html`<div id="item-page" data-proto="agent" data-proto-state="${view.state}"${folded && html` data-proto-collapsed`}>
 <style>${raw(PROTOTYPE_STYLES)}</style>
 ${head}
-<div class="proto-cols"><div class="proto-main">${panes}</div>${dock(view, item, offeredVerbs(actions), readyCommands(view, actions))}</div>
+${panes}
+${dock(view, item, offeredVerbs(actions), readyCommands(view, actions))}
 ${switcher(view)}
 </div>`;
 }
@@ -353,7 +354,10 @@ ${switcher(view)}
 const PROTOTYPE_STYLES = `
 /* PROTOTYPE (M2 Thread + Handoff). Scoped to a prototype page: no rule here applies without
    #item-page[data-proto]. Reuses the app's tokens; removed with the branch. */
-#item-page[data-proto] { --proto-dock: 380px; --proto-bar: 0px; --proto-switcher: 44px; padding-bottom: calc(var(--space-7) * 2); }
+/* The panel's width lives on the page, not on the panel: opening it takes that width from the
+   Item's column, which is outside the Item page's own element. */
+body:has(#item-page[data-proto]) { --proto-dock: 380px; }
+#item-page[data-proto] { padding-bottom: calc(var(--space-7) * 2); }
 #item-page[data-proto] .proto-head { display: flex; align-items: center; padding: var(--space-1) 0 var(--space-3); border-bottom: 1px solid var(--line); }
 .proto-spacer { flex: 1 1 auto; }
 /* The Agent button: the menu's gold word, now the panel's toggle. It never wears a box — in the
@@ -408,22 +412,23 @@ const PROTOTYPE_STYLES = `
   background: var(--bg); color: var(--text); font: 14px/1.5 var(--sans); }
 .proto-input:disabled { color: var(--muted); background: var(--panel); }
 .proto-composer-row { display: flex; align-items: center; gap: var(--space-3); margin-top: var(--space-2); }
-/* The Item stays in its column and the Thread docks beside it, in the row under the fixed header,
-   so the panel can hang from that header. Folding it away gives the Item the width it frees. */
+/* The Item keeps its column on the page; open, that column gives the panel the width it takes, and
+   folded it has today's width back. */
 body:has(#item-page[data-proto]) main.shell { max-width: 1180px; }
-.proto-cols { display: flex; align-items: flex-start; gap: var(--space-6); }
-.proto-cols > .proto-main { flex: 1 1 auto; min-width: 0; }
-/* The panel starts where the pinned header ends and reaches the viewport's bottom, whether the
-   Thread is long or empty. --proto-bar is the bar's height, measured by the client. */
-.proto-dock { flex: 0 0 var(--proto-dock); position: sticky; top: var(--proto-bar);
-  height: calc(100vh - var(--proto-bar)); height: calc(100dvh - var(--proto-bar));
-  display: flex; flex-direction: column; padding: var(--space-3) var(--space-4) 0;
-  background: var(--panel); border: 1px solid var(--line); border-radius: 10px; }
-/* The conversation is the one thing that scrolls: the Item beside it never moves, and the
-   composer stays put at the panel's foot. */
+body:has(#item-page[data-proto]:not([data-proto-collapsed])) main.shell { margin-right: var(--proto-dock); }
+/* The panel is a column of its own at the page's right edge: its top is the top of the viewport,
+   beside the Item's header rather than below it, and it is exactly as tall as the viewport, so the
+   composer and its button at its foot are always on screen. Nothing measured stands between the
+   two: the header's height, pinned or not, never enters this height. */
+.proto-dock { position: fixed; top: 0; right: 0; z-index: 30; width: var(--proto-dock);
+  height: 100vh; height: 100dvh; display: flex; flex-direction: column;
+  padding: var(--space-3) var(--space-4) var(--space-4);
+  background: var(--panel); border-left: 1px solid var(--line); }
+/* The conversation is the one thing that scrolls: the panel itself never moves and its head stays
+   at its top, with the composer put at its foot. */
+.proto-dock .proto-head { flex: none; }
 .proto-dock .proto-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; }
-/* The composer keeps the floating prototype bar's footprint clear of its box. */
-.proto-dock .proto-composer { flex: none; padding-bottom: var(--proto-switcher); }
+.proto-dock .proto-composer { flex: none; }
 /* Folded, the panel is gone: the Agent button is the only trace of it on the page. */
 #item-page[data-proto-collapsed] .proto-dock { display: none; }
 /* The status dot: only a Thread that is not idle wears one — animated while it runs, accent when
@@ -433,12 +438,14 @@ body:has(#item-page[data-proto]) main.shell { max-width: 1180px; }
 .proto-dot.waiting { background: var(--agent); }
 .proto-dot.blocked { background: var(--closing); }
 @media (prefers-reduced-motion: reduce) { .proto-dot.running { animation: none; } }
-/* The switcher: fixed, high-contrast, obviously not part of the design being judged. */
+/* The switcher: fixed, high-contrast, obviously not part of the design being judged. Open, it sits
+   over the Item's column instead of the page's middle, so it never covers the composer. */
 .proto-switcher { position: fixed; z-index: 60; left: 50%; bottom: var(--space-5); transform: translateX(-50%);
   display: flex; align-items: center; gap: var(--space-3); padding: var(--space-2) var(--space-3);
   background: var(--text); color: var(--bg); border-radius: 999px; box-shadow: 0 10px 28px var(--shadow); font-size: 12px; }
 .proto-switcher select, .proto-switcher .proto-label { color: inherit; }
 .proto-switcher .proto-label { white-space: nowrap; }
+#item-page[data-proto]:not([data-proto-collapsed]) .proto-switcher { left: calc((100vw - var(--proto-dock)) / 2); }
 .proto-switcher .proto-state { display: inline-flex; align-items: center; gap: var(--space-2); opacity: .85; }
 .proto-switcher select { background: none; border: 1px solid currentColor; border-radius: 6px; font: inherit; padding: 0 var(--space-1); }
 `;

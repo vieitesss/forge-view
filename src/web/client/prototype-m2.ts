@@ -76,25 +76,7 @@ const STORE = "proto-m2.collapsed";
 /** Starts every streamed answer on the page, and the Thread's fold: at load, and again when a streamed Item replaces it. */
 export function mountPrototype(): void {
   hydrate();
-  measureBar();
   for (const node of document.querySelectorAll<HTMLElement>("[data-proto-stream]")) typeOut(node);
-}
-
-/**
- * The panel hangs under the Item's pinned bar and fills the rest of the viewport, and the stylesheet
- * cannot read a sticky sibling's height: measure the bar into `--proto-bar`, and again whenever it
- * changes, because the compact line adds a row to it once the title scrolls away.
- */
-function measureBar(): void {
-  const shell = page();
-  if (shell === null || shell.dataset["proto"] === undefined) return;
-  const bar = document.querySelector<HTMLElement>(".item-sticky.item-bar");
-  if (bar === null) return;
-  const note = (): void => {
-    shell.style.setProperty("--proto-bar", `${Math.round(bar.getBoundingClientRect().height)}px`);
-  };
-  note();
-  if (typeof ResizeObserver !== "undefined") new ResizeObserver(note).observe(bar);
 }
 
 /** The one Thread on the page. */

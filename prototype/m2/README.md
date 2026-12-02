@@ -14,9 +14,10 @@ right of the Item**, not a tab and not a drawer.
 
 **This round:** the `<icon> Agent` button is the panel. While the panel is shut it sits at the end
 of the title line; open, it *is* the panel's header — same ✦ icon, same `Agent` word, no pressed
-box — and clicking it there shuts the panel and gives the title line its button back. The panel
-fills the viewport under the pinned header, and the old quick-action pills are gone: the verbs are
-slash commands typed into the composer.
+box — and clicking it there shuts the panel and gives the title line its button back. Open, the
+panel is a full-height column of its own at the page's right edge, beside the header rather than
+below it, and the old quick-action pills are gone: the verbs are slash commands typed into the
+composer.
 
 ## Run it
 
@@ -55,14 +56,19 @@ Drop `?variant=` and the Item page is today's page, unchanged. A conflicting PR 
 
 ## The panel's frame
 
-- It starts where the **pinned header** ends and reaches the **bottom of the viewport**, whether
-  the Thread is long or short: it is sticky under the header, and the page scrolls behind it. The
-  header's height is measured into `--proto-bar` (the compact line adds a row to it while
-  scrolling), so the panel never overlaps the tabs and never leaves a gap under itself.
-- The **conversation is the one thing that scrolls inside it**; the Item beside it never moves,
-  and the composer stays put at the panel's foot. An empty Thread fills the panel the same way.
-- The floating prototype bar at the bottom of the page **does not cover the composer**: the
-  composer keeps its footprint clear.
+- It is a **column of its own at the page's right edge**: its top is the top of the viewport,
+  beside the Item's header rather than under it, and it is exactly as tall as the viewport
+  (`100dvh`). Nothing about the header — its height, its pinned compact line — is measured into the
+  panel's height, so there is no offset left to get wrong.
+- The Item's header, its pinned bar and its body stay in the left column, which gives the panel the
+  width it takes; the header still pins and still compacts inside that column. Shut, the Item has
+  the page's full width back.
+- The **conversation is the one thing that scrolls inside the panel**; the panel itself never
+  moves, its head stays at its top, and the composer — hint line and **Ask** button included — is
+  always on screen at its foot, at any scroll position and any window height. An empty Thread
+  fills the panel the same way.
+- The floating prototype bar at the bottom of the page **does not cover the composer**: while the
+  panel is open the bar sits over the Item's column, centered there.
 
 The floating bar is the prototype's own: `?state=` picks the fake Thread state, each entry a URL,
 so a state is shareable and survives a reload.

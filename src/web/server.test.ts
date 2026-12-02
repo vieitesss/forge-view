@@ -2924,15 +2924,26 @@ test("the composer names the commands this Item offers, and the pills above it a
   expect(answered).toContain(`data-proto-resume="claude --resume `);
 });
 
-test("the panel fills the viewport under the pinned bar, and its conversation is the only inner scroll", async () => {
+test("the panel is a full-height column beside the Item, never under its header", async () => {
   const { store: s, handler } = app();
   s.track("acme/busy");
   s.putItem("acme/busy", 7, ownPr("acme/busy", 7));
   const page = await (await get(handler, "/item/acme/busy/7?variant=agent&state=answer")).text();
 
-  // The bar pins itself and the panel hangs from it, as tall as the viewport leaves: a short
-  // Thread fills the panel too, and the composer keeps the floating bar's footprint clear.
-  expect(page).toContain("top: var(--proto-bar)");
-  expect(page).toContain("height: calc(100dvh - var(--proto-bar)");
-  expect(page).toContain("padding-bottom: var(--proto-switcher)");
+  // Its own column at the viewport's right edge: it starts at the very top of the viewport, beside
+  // the Item's header rather than below it, and it is exactly as tall as the viewport — so the
+  // composer at its foot, hint and button included, is on screen at any scroll position.
+  expect(page).toContain(".proto-dock { position: fixed; top: 0; right: 0;");
+  expect(page).toContain("height: 100dvh;");
+  // Nothing measures the header into it any more: a measured offset is what pushed the composer
+  // past the bottom of the window.
+  expect(page).not.toContain("--proto-bar");
+  // Open, the Item's column gives the panel the width it takes; folded, the page is today's.
+  expect(page).toContain("main.shell { margin-right: var(--proto-dock); }");
+  // The floating prototype bar moves over the Item's column, so it never covers the composer.
+  expect(page).toContain(".proto-switcher { left: calc((100vw - var(--proto-dock)) / 2); }");
+  // The header, its pinned bar and the body stay in the Item's column, ahead of the panel.
+  const dock = page.indexOf(`<aside class="proto-dock"`);
+  expect(page.slice(0, dock)).toContain(`<div class="item-head">`);
+  expect(page.slice(0, dock)).toContain(`class="item-sticky item-bar"`);
 });
