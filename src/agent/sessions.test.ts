@@ -110,7 +110,7 @@ test("a pr-body session records its SDK session id, result and Clock times", asy
   expect(done.result).toBe("Rewrote the body.");
   expect(done.error).toBeNull();
   expect(done.finishedAt).toBe(EPOCH + 1500);
-  expect(sessions.get("acme/widgets", 42, "pr-body")).toBe(done);
+  expect(sessions.get("acme/widgets", 42, "pr-body")).toEqual(done);
 });
 
 test("a second session of the same kind for an Item that has one running returns the one running", () => {

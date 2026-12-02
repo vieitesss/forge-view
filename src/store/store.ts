@@ -45,8 +45,15 @@ export interface Store {
    * read again.
    */
   agentSessions<T>(valid?: (record: unknown) => boolean): T[];
+  /** One saved Agent Session record, by the `key` it was saved under; null when there is none. */
+  agentSession<T>(key: string, valid?: (record: unknown) => boolean): T | null;
   /** Saves an Agent Session record under `key`; refused (false) for a repository outside the Allowlist. */
   putAgentSession(repo: string, key: string, value: unknown): boolean;
+  /**
+   * Replaces the Agent Session record already under `key`; refused (false) when there is none, so a
+   * run cannot bring back a record an untrack or a dismissal removed.
+   */
+  updateAgentSession(repo: string, key: string, value: unknown): boolean;
   /** Forgets one Agent Session record, by the `key` it was saved under. */
   deleteAgentSession(key: string): void;
   close(): void;
@@ -112,6 +119,8 @@ export function openStore(path: string = defaultStorePath(), clock: Clock = syst
     "INSERT OR REPLACE INTO cache (key, fetched_at, value) VALUES (?, ?, ?)",
   );
   const selectSessionValues = db.query<{ key: string; value: Uint8Array }, []>("SELECT key, value FROM agent_session");
+  const selectSessionValue = db.query<{ value: Uint8Array }, [string]>("SELECT value FROM agent_session WHERE key = ?");
+  const selectSessionKey = db.query<unknown, [string]>("SELECT 1 FROM agent_session WHERE key = ?");
   const deleteSessionKey = db.query<unknown, [string]>("DELETE FROM agent_session WHERE key = ?");
   const deleteSessionRepo = db.query<unknown, [string]>("DELETE FROM agent_session WHERE repo = ?");
   const upsertSession = db.query<unknown, [string, string, Uint8Array]>(
@@ -147,6 +156,29 @@ export function openStore(path: string = defaultStorePath(), clock: Clock = syst
     upsertSession.run(key, repo, encode(value));
     return true;
   });
+
+  // An update, not a write: the record has to be there already. So a run that outlives an untrack
+  // cannot put its record back, not even once the repository is tracked again.
+  const updateSession = db.transaction((repo: string, key: string, value: unknown): boolean => {
+    if (selectSessionKey.get(key) === null) return false;
+    upsertSession.run(key, repo, encode(value));
+    return true;
+  });
+
+  /** A record read from a row: skipped when it cannot be decoded, dropped when `valid` refuses it. */
+  const sessionFrom = <T>(key: string, value: Uint8Array, valid: (record: unknown) => boolean): T | null => {
+    let record: unknown;
+    try {
+      record = decode<unknown>(value);
+    } catch {
+      // An unreadable record has nothing to fall back on: it is skipped, never a crash.
+      return null;
+    }
+    if (valid(record)) return record as T;
+    // Nor has one of a shape this app never wrote: it is dropped, so it never comes back.
+    deleteSessionKey.run(key);
+    return null;
+  };
 
   const untrack = db.transaction((repo: string): void => {
     const id = repoId(repo);
@@ -203,23 +235,17 @@ export function openStore(path: string = defaultStorePath(), clock: Clock = syst
     agentSessions: <T>(valid: (record: unknown) => boolean = () => true): T[] => {
       const records: T[] = [];
       for (const row of selectSessionValues.all()) {
-        let record: unknown;
-        try {
-          record = decode<unknown>(row.value);
-        } catch {
-          // An unreadable record has nothing to fall back on: it is skipped, never a crash.
-          continue;
-        }
-        if (!valid(record)) {
-          // Nor has one of a shape this app never wrote: it is dropped, so it never comes back.
-          deleteSessionKey.run(row.key);
-          continue;
-        }
-        records.push(record as T);
+        const record = sessionFrom<T>(row.key, row.value, valid);
+        if (record !== null) records.push(record);
       }
       return records;
     },
+    agentSession: <T>(key: string, valid: (record: unknown) => boolean = () => true): T | null => {
+      const row = selectSessionValue.get(key);
+      return row === null ? null : sessionFrom<T>(key, row.value, valid);
+    },
     putAgentSession: (repo, key, value) => writeSession.immediate(repoId(repo), key, value),
+    updateAgentSession: (repo, key, value) => updateSession.immediate(repoId(repo), key, value),
     deleteAgentSession: (key) => {
       deleteSessionKey.run(key);
     },

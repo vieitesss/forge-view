@@ -1,8 +1,8 @@
-// Every Agent Session the website is running and has run, in memory and keyed by Item and kind:
-// the latest run of each kind, the SDK session id for `claude --resume`, the final result and
-// the actions the run refused. Each one is saved to the store, so a reload or a restart keeps it
-// until the owner dismisses it. No route and no UI: part 2 reads this and forces the Item's
-// refresh through `onFinish`.
+// Every Agent Session the website is running and has run, keyed by Item and kind: the latest run of
+// each kind, the SDK session id for `claude --resume`, the final result and the actions the run
+// refused. A run is in memory while this process drives it; its record is saved to the store, so a
+// reload or a restart keeps it until the owner dismisses it. No route and no UI: part 2 reads this
+// and forces the Item's refresh through `onFinish`.
 
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -17,7 +17,7 @@ import type { AgentRunner, DeniedAction } from "./runner.ts";
 export type AgentSessionKind = "pr-body" | "resolve-conflicts";
 export type AgentSessionState = "running" | "done" | "failed";
 
-/** One run of one prompt for one Item. The registry hands out this object and keeps it live. */
+/** One run of one prompt for one Item. The registry hands out this object while it drives the run. */
 export interface AgentSession {
   /** `owner/name` of the Item's repository, as GitHub wrote it. */
   repo: string;
@@ -71,7 +71,7 @@ export interface AgentSessionsDeps {
 const messageOf = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 
 /** The kinds and states a record can carry; anything else is a shape this server never wrote. */
-const KINDS: readonly string[] = ["pr-body", "resolve-conflicts"];
+const KINDS: readonly AgentSessionKind[] = ["pr-body", "resolve-conflicts"];
 const STATES: readonly string[] = ["running", "done", "failed"];
 const isTime = (value: unknown): boolean => typeof value === "number" && Number.isFinite(value);
 const isText = (value: unknown): boolean => typeof value === "string";
@@ -91,7 +91,7 @@ const isAgentSession = (record: unknown): record is AgentSession => {
     typeof session.number === "number" &&
     Number.isSafeInteger(session.number) &&
     session.number > 0 &&
-    KINDS.includes(session.kind as string) &&
+    KINDS.some((kind) => kind === session.kind) &&
     STATES.includes(session.state as string) &&
     isTime(session.startedAt) &&
     (session.finishedAt === null || isTime(session.finishedAt)) &&
@@ -120,7 +120,10 @@ const recordDenial = (session: AgentSession, denial: DeniedAction): void => {
 };
 
 export function createAgentSessions({ runner, clock, store, onFinish }: AgentSessionsDeps): AgentSessions {
-  const sessions = new Map<string, AgentSession>();
+  // Only what the store cannot hold: the runs this process is driving. A finished record is read
+  // from the store, so the one place that removes a repository's records — untrack — is also the
+  // one place that forgets its sessions, and no copy here can outlive it.
+  const inFlight = new Map<string, AgentSession>();
   // A repository name and a kind both refuse `:`, so one key never reads as another session's.
   const keyOf = (repo: string, number: number, kind: AgentSessionKind): string =>
     `${foldRepo(repo)}:${number}:${kind}`;
@@ -128,24 +131,25 @@ export function createAgentSessions({ runner, clock, store, onFinish }: AgentSes
   /** Whether the Allowlist still holds the session's repository, as the store's own writes check. */
   const tracked = (repo: string): boolean => store.trackedRepositories().includes(foldRepo(repo));
 
+  /**
+   * Writes the run's record, while it is still the Item's latest run and the record is still there.
+   * A run overtaken by a newer one writes nothing; neither does a run whose repository was untracked
+   * since it began, so a re-track starts clean.
+   */
   const save = (session: AgentSession): void => {
-    // A run overtaken by a dismissal or a newer run is no longer the Item's session: it never
-    // writes back, however it ends.
-    if (sessions.get(keyOf(session.repo, session.number, session.kind)) !== session) return;
-    // A repository outside the Allowlist keeps no record: the store refuses the row.
-    store.putAgentSession(session.repo, keyOf(session.repo, session.number, session.kind), session);
+    const key = keyOf(session.repo, session.number, session.kind);
+    if (inFlight.get(key) !== session) return;
+    store.updateAgentSession(session.repo, key, session);
   };
 
   // Nothing is running yet, so a record still `running` belongs to a server that stopped. It says
   // so, and it is never rerun; the id it saved is still there to resume by hand.
   for (const saved of store.agentSessions<AgentSession>(isAgentSession)) {
-    sessions.set(keyOf(saved.repo, saved.number, saved.kind), saved);
-    if (saved.state === "running") {
-      saved.state = "failed";
-      saved.error = STOPPED;
-      saved.finishedAt = clock();
-      save(saved);
-    }
+    if (saved.state !== "running") continue;
+    saved.state = "failed";
+    saved.error = STOPPED;
+    saved.finishedAt = clock();
+    store.putAgentSession(saved.repo, keyOf(saved.repo, saved.number, saved.kind), saved);
   }
 
   const end = (session: AgentSession, state: "done" | "failed", finish: { result?: string; error?: string }): void => {
@@ -153,21 +157,28 @@ export function createAgentSessions({ runner, clock, store, onFinish }: AgentSes
     session.result = finish.result ?? null;
     session.error = finish.error ?? null;
     session.finishedAt = clock();
+    const key = keyOf(session.repo, session.number, session.kind);
+    // The record on disk is the only copy once a run ends; an overtaken run leaves the newer one.
+    if (inFlight.get(key) !== session) return;
     save(session);
+    inFlight.delete(key);
   };
 
-  /**
-   * The session held under `key`, if its repository is still in the Allowlist. An untrack forgets
-   * a repository's records on disk, and the copy in memory goes with them: no read path serves a
-   * session the owner removed, and a re-track starts clean.
-   */
-  const live = (key: string): AgentSession | undefined => {
-    const session = sessions.get(key);
-    if (session === undefined) return undefined;
-    if (tracked(session.repo)) return session;
-    sessions.delete(key);
-    return undefined;
+  /** The Item's session of that kind: the run this process is driving, else the record on disk. */
+  const get = (repo: string, number: number, kind: AgentSessionKind): AgentSession | null => {
+    const key = keyOf(repo, number, kind);
+    const driving = inFlight.get(key);
+    // A run in flight has no other copy; one whose repository left the Allowlist is not served,
+    // as the store keeps no record of it either.
+    if (driving !== undefined) return tracked(repo) ? driving : null;
+    return store.agentSession<AgentSession>(key, isAgentSession);
   };
+
+  /** Both kinds run beside each other, so the time each started is what orders them. */
+  const list = (repo: string, number: number): AgentSession[] =>
+    KINDS.map((kind) => get(repo, number, kind))
+      .filter((session): session is AgentSession => session !== null)
+      .sort((a, b) => a.startedAt - b.startedAt);
 
   const run = async (session: AgentSession, prompt: string): Promise<void> => {
     try {
@@ -196,8 +207,8 @@ export function createAgentSessions({ runner, clock, store, onFinish }: AgentSes
   return {
     start(input) {
       const key = keyOf(input.repo, input.number, input.kind);
-      const running = live(key);
-      if (running?.state === "running") return running;
+      const current = inFlight.get(key);
+      if (current?.state === "running") return current;
       const session: AgentSession = {
         repo: input.repo,
         number: input.number,
@@ -210,32 +221,20 @@ export function createAgentSessions({ runner, clock, store, onFinish }: AgentSes
         error: null,
         denials: [],
       };
-      sessions.set(key, session);
-      // On disk before the first event, so a restart can mark it instead of losing it.
-      save(session);
+      inFlight.set(key, session);
+      // The one write that creates the record: on disk before the first event, so a restart can
+      // mark it instead of losing it. Every write after it updates that record.
+      store.putAgentSession(input.repo, key, session);
       void run(session, input.prompt);
       return session;
     },
-    get(repo, number, kind) {
-      return live(keyOf(repo, number, kind)) ?? null;
-    },
-    list(repo, number) {
-      const id = foldRepo(repo);
-      const found: AgentSession[] = [];
-      for (const [key, session] of sessions) {
-        if (foldRepo(session.repo) !== id || session.number !== number) continue;
-        const kept = live(key);
-        if (kept !== undefined) found.push(kept);
-      }
-      return found;
-    },
+    get,
+    list,
     dismiss(repo, number, kind) {
       const key = keyOf(repo, number, kind);
-      const session = live(key);
-      if (!session) return "none";
       // A run still going has an agent process behind it: dismissing it would hide a live run.
-      if (session.state === "running") return "running";
-      sessions.delete(key);
+      if (inFlight.has(key)) return "running";
+      if (store.agentSession<AgentSession>(key, isAgentSession) === null) return "none";
       store.deleteAgentSession(key);
       return "dismissed";
     },
