@@ -12,6 +12,7 @@ import { graphData } from "./graph.ts";
 import { itemPage, itemSkeleton, untrackedItem } from "./item.ts";
 import { esc, page, pageEnd, repoShort, sectionChunk } from "./layout.ts";
 import { cachedMarkdown, type RenderMarkdown } from "./markdown.ts";
+import { repoPage, repoSkeleton, untrackedRepo } from "./repo.ts";
 
 export interface AppDeps {
   store: Store;
@@ -129,10 +130,22 @@ export function createHandler(deps: AppDeps): (request: Request) => Promise<Resp
     });
   }
 
-  /** The Repo page is a later Work Item; until then it says so inside the layout. */
-  function notBuilt(title: string, active: string): Response {
-    const content = `<h1>${esc(title)}</h1><p class="muted">Not built yet.</p>`;
-    return html(shell(title, active, content) + pageEnd(review));
+  /**
+   * A Repo page: the cached listing at once; a repository never fetched shows skeletons and
+   * then streams its lists in, like Home. A repository outside the Allowlist is never fetched.
+   */
+  function repo(owner: string, name: string): Response {
+    const display = `${owner}/${name}`;
+    const id = parseRepo(display)?.id;
+    if (id === undefined) return new Response("not found", { status: 404 });
+    if (!store.trackedRepositories().includes(id)) return html(shell(display, "", untrackedRepo(display)) + pageEnd(review));
+
+    const cached = store.getRepo(id);
+    if (cached) return html(shell(display, id, repoPage(id, cached, errorOf(id), clock())) + pageEnd(review));
+    return streamedPage(shell(display, id, repoSkeleton(id)), pageEnd(review), async (send) => {
+      await poller.refreshRepo(id);
+      send("repo", { repo: id, html: repoPage(id, store.getRepo(id), errorOf(id), clock()) });
+    });
   }
 
   /** The hover card's data, from the cached listing or the cached Item: never a GitHub call. */
@@ -170,7 +183,7 @@ export function createHandler(deps: AppDeps): (request: Request) => Promise<Resp
       }
       const [head, a, b, c] = parts;
       if (pathname === "/") return get(home);
-      if (head === "repo" && a && b && parts.length === 3) return get(() => notBuilt(repoShort(`${a}/${b}`), `${a}/${b}`));
+      if (head === "repo" && a && b && parts.length === 3) return get(() => repo(a, b));
       if (head === "item" && a && b && c && parts.length === 4) return get(() => item(a, b, c));
       if (head === "api" && a === "item" && b && c && parts.length === 5 && parts[4]) return get(() => hoverItem(b, c, parts[4]!));
       if (review && pathname === "/api/feedback/send") {
