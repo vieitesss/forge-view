@@ -10,7 +10,8 @@ import type { Clock } from "../clock.ts";
 import { foldRepo } from "../repo-id.ts";
 import type { AgentRunner, DeniedAction } from "./runner.ts";
 
-export type AgentSessionKind = "pr-body";
+/** The one prompt each kind of run gets: `pr-body` rewrites a body, `resolve-conflicts` merges. */
+export type AgentSessionKind = "pr-body" | "resolve-conflicts";
 export type AgentSessionState = "running" | "done" | "failed";
 
 /** One run of one prompt for one Item. The registry hands out this object and keeps it live. */
@@ -37,7 +38,7 @@ export interface StartAgentSession {
   repo: string;
   number: number;
   kind: AgentSessionKind;
-  /** What to run; `buildPrBodyPrompt` builds a `pr-body` one. */
+  /** What to run; `buildPrBodyPrompt` and `buildResolveConflictsPrompt` build one for their kind. */
   prompt: string;
 }
 
