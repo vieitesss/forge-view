@@ -135,6 +135,20 @@ test("a branch name a command would read as its own is refused", () => {
   expect(isLegalBranchName("..")).toBe(false);
 });
 
+test("a branch name git refuses as a path is refused", () => {
+  // `git check-ref-format --branch` refuses a `.lock` component, an empty component, and an
+  // empty or leading/trailing slash: none of these can name a branch.
+  expect(isLegalBranchName("feat.lock")).toBe(false);
+  expect(isLegalBranchName("a/b.lock")).toBe(false);
+  expect(isLegalBranchName("/")).toBe(false);
+  expect(isLegalBranchName("/feat")).toBe(false);
+  expect(isLegalBranchName("feat/")).toBe(false);
+  expect(isLegalBranchName("feat//body")).toBe(false);
+  // A `.lock` or a dot only where the whole component has that name stays legal.
+  expect(isLegalBranchName("feat/lock")).toBe(true);
+  expect(isLegalBranchName("feat.locked")).toBe(true);
+});
+
 test("a repository that is not owner/name is refused", () => {
   expect(() => buildPrBodyPrompt(pr("acme", 42, "main"))).toThrow("not an owner/name repository: acme");
 });

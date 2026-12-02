@@ -102,11 +102,18 @@ const AGENT_PROMPTS: Record<AgentSessionKind, (detail: ItemDetail) => string | n
 /** Whether a path segment names an Agent Session kind, without trusting a prototype's keys. */
 const isAgentKind = (value: string): value is AgentSessionKind => Object.hasOwn(AGENT_PROMPTS, value);
 
+/** The branches each kind's run carries: only these decide whether a name is legal for it. */
+const AGENT_BRANCHES: Record<AgentSessionKind, (detail: ItemDetail) => (string | null)[]> = {
+  "pr-body": (detail) => [detail.headRefName],
+  "resolve-conflicts": (detail) => [detail.headRefName, detail.baseRefName],
+};
+
 export function createHandler(deps: AppDeps): (request: Request) => Promise<Response> {
   const { store, poller, assets, review, login, clock = systemClock, copilotReview, updateBranch, agentRunner } = deps;
   const markdown = cachedMarkdown(deps.markdown);
-  // One session per Item. A run that ends makes the Item stale — the agent just wrote its body —
-  // so the poller reads it again and the page shows the new body without waiting.
+  // One session per Item. A run that ends makes the Item stale — the agent just wrote the PR
+  // body or pushed the PR's head branch — so the poller reads it again and the page shows what
+  // changed without waiting.
   const sessions = createAgentSessions({
     runner: agentRunner,
     clock,
@@ -317,8 +324,13 @@ export function createHandler(deps: AppDeps): (request: Request) => Promise<Resp
     if (!fresh) return new Response("GitHub could not be read for this pull request", { status: 503 });
     const detail = store.getItem(ref.repo, ref.number)?.value;
     if (detail === undefined) return new Response("not found", { status: 404 });
+    // One session per Item: the other kind's click is refused with the run that holds the Item.
+    const current = sessions.get(ref.repo, ref.number);
+    if (current?.state === "running" && current.kind !== kind) {
+      return new Response(`a ${current.kind} run is already running for this pull request`, { status: 409 });
+    }
     // A branch no command may carry is its own refusal, so the click does not read as a missing PR.
-    const legal = [detail.headRefName, detail.baseRefName].every((branch) => branch === null || isLegalBranchName(branch));
+    const legal = AGENT_BRANCHES[kind](detail).every((branch) => branch === null || isLegalBranchName(branch));
     const prompt = AGENT_PROMPTS[kind](detail);
     if (prompt === null) {
       return legal
@@ -330,12 +342,12 @@ export function createHandler(deps: AppDeps): (request: Request) => Promise<Resp
     return Response.json({ status: session.state }, { status: 202 });
   }
 
-  /** GET /api/agent/<kind>/…: where the Item's session stands; 404 when none was started. */
-  function agentStatus(owner: string, name: string, rawNumber: string): Response {
+  /** GET /api/agent/<kind>/…: where the Item's session of that kind stands; 404 when none was started. */
+  function agentStatus(kind: AgentSessionKind, owner: string, name: string, rawNumber: string): Response {
     const ref = parseItemRef(owner, name, rawNumber);
     if (!ref) return new Response("not found", { status: 404 });
     const session = sessions.get(ref.repo, ref.number);
-    return session ? Response.json({ status: session.state }) : new Response("not found", { status: 404 });
+    return session?.kind === kind ? Response.json({ status: session.state }) : new Response("not found", { status: 404 });
   }
 
   async function font(file: string): Promise<Response> {
@@ -379,7 +391,7 @@ export function createHandler(deps: AppDeps): (request: Request) => Promise<Resp
         // POST starts the run; a read says where it stands. Any other method, or a bad number,
         // answers before the registry is touched.
         if (request.method === "POST") return await requestAgent(b, c, parts[4], parts[5], request);
-        return readOnly ? agentStatus(c, parts[4], parts[5]) : new Response("method not allowed", { status: 405, headers: { allow: "GET, HEAD, POST" } });
+        return readOnly ? agentStatus(b, c, parts[4], parts[5]) : new Response("method not allowed", { status: 405, headers: { allow: "GET, HEAD, POST" } });
       }
       if (review && pathname === "/api/feedback/send") {
         if (request.method !== "POST") return new Response("method not allowed", { status: 405, headers: { allow: "POST" } });

@@ -1,6 +1,7 @@
-// The prompt for a `pr-body` Agent Session: update one PR body with the owner's /visual-pr
-// skill, from a checkout when the machine has one. Pure, so the rules it states are readable
-// here and testable without the SDK.
+// The prompts for the two kinds of Agent Session: `pr-body` updates one PR body with the
+// owner's /visual-pr skill, from a checkout when the machine has one; `resolve-conflicts`
+// merges a PR's base branch into its head. Pure, so the rules they state are readable here and
+// testable without the SDK.
 
 import { parseRepo } from "../repo-id.ts";
 
@@ -25,11 +26,20 @@ interface Workspace {
 /**
  * A head branch a command and a prompt may carry: git's own ref characters, and nothing that a
  * shell, a Markdown backtick or a line of the prompt could read as its own — a leading `-`
- * reads as an option, `..` is a range. GitHub can report a legal ref that this refuses, so every
- * caller checks before it hands one on.
+ * reads as an option, `..` is a range, a `.lock` component or an empty path component is not a
+ * ref git accepts. GitHub can report a legal ref that this refuses, so every caller checks
+ * before it hands one on.
  */
 export const isLegalBranchName = (ref: string): boolean =>
-  /^[A-Za-z0-9._/-]+$/.test(ref) && !ref.startsWith("-") && !ref.includes("..");
+  /^[A-Za-z0-9._/-]+$/.test(ref) &&
+  !ref.startsWith("-") &&
+  !ref.includes("..") &&
+  // `git check-ref-format` refuses these path shapes: no component ends `.lock`, and no
+  // leading, trailing or doubled slash.
+  !/\.lock(\/|$)/.test(ref) &&
+  !ref.startsWith("/") &&
+  !ref.endsWith("/") &&
+  !ref.includes("//");
 
 /** The owner's three layouts: work repositories, personal ones, and the one always-at-home repo. */
 const workspaceOf = (owner: string, name: string, number: number): Workspace => {

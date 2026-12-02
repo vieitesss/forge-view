@@ -1660,6 +1660,18 @@ test("a head branch no command may carry hides the button and is refused before 
   expect(agent.prompts).toHaveLength(0);
 });
 
+test("a pr-body PR whose base branch is odd answers as missing, because that kind never carries the base", async () => {
+  const agent = fakeAgent([]);
+  const { store: s, handler } = app({ agentRunner: agent });
+  s.track("acme/busy");
+  s.putItem("acme/busy", 7, ownPr("acme/busy", 7, { item: pr("acme/busy", 7, { state: "CLOSED" }), baseRefName: "bad..base" }));
+
+  const res = await post(handler, "/api/agent/pr-body/acme/busy/7");
+
+  expect(res.status).toBe(404);
+  expect(agent.prompts).toHaveLength(0);
+});
+
 test("a second click while a session runs starts no second one", async () => {  const agent = fakeAgent("in flight");
   const { store: s, handler } = app({ agentRunner: agent });
   s.track("acme/busy");
@@ -1878,10 +1890,18 @@ test("one Item runs one Agent Session, and the other kind's click says who is ru
 
   const body = await post(handler, "/api/agent/pr-body/acme/busy/7");
   const resolve = await post(handler, `${RESOLVE}/7`);
+  const again = await post(handler, "/api/agent/pr-body/acme/busy/7");
+  const otherStatus = await get(handler, `${RESOLVE}/7`);
+  const sameStatus = await get(handler, "/api/agent/pr-body/acme/busy/7");
 
   expect(await body.json()).toEqual({ status: "running" });
-  expect(resolve.status).toBe(202);
-  expect(await resolve.json()).toEqual({ status: "running" });
+  // The second kind is refused as a conflict, not as the same run starting again.
+  expect(resolve.status).toBe(409);
+  expect(await resolve.text()).toContain("a pr-body run is already running for this pull request");
+  expect(await again.json()).toEqual({ status: "running" });
+  // The kind that is not running has no session of its own.
+  expect(otherStatus.status).toBe(404);
+  expect(await sameStatus.json()).toEqual({ status: "running" });
   expect(agent.prompts).toHaveLength(1);
   expect(agent.prompts[0]).toContain("/visual-pr");
 });
