@@ -93,6 +93,7 @@ h2 { font-size: 15px; }
 .pr-flag svg { width: 14px; height: 14px; }
 .pr-flag.ok { color: var(--ok); } .pr-flag.bad { color: var(--closing); } .pr-flag.wait { color: var(--warn); } .pr-flag.off { color: var(--muted); }
 .pr-num, .pr-updated { color: var(--muted); font-size: 13px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.pr-author { color: var(--muted); font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 16ch; }
 .pr-num { min-width: 5ch; }
 .pr-updated { min-width: 8ch; text-align: right; }
 .hover-card { position: fixed; z-index: 50; max-width: 420px; background: var(--panel-2); border: 1px solid var(--line);
@@ -125,8 +126,10 @@ code { font: .85em/1.5 var(--mono); background: var(--panel-2); border-radius: 4
 .tabs { display: flex; gap: var(--space-6); margin-top: var(--space-3); }
 .tab { padding: var(--space-3) 0; margin-bottom: -1px; font-size: 14px; color: var(--muted); text-decoration: none; border-bottom: 2px solid transparent; }
 .tab:hover { color: var(--text); text-decoration: none; }
-html[data-tab="overview"] .tab[data-tab="overview"], html[data-tab="history"] .tab[data-tab="history"], html[data-tab="diff"] .tab[data-tab="diff"] {
+html[data-tab="overview"] .tab[data-tab="overview"], html[data-tab="history"] .tab[data-tab="history"], html[data-tab="diff"] .tab[data-tab="diff"],
+html[data-tab="prs"] .tab[data-tab="prs"], html[data-tab="issues"] .tab[data-tab="issues"] {
   color: var(--text); border-bottom-color: var(--focus); }
+.tab .count { color: var(--muted); font-variant-numeric: tabular-nums; }
 .panel-head { display: flex; align-items: baseline; justify-content: space-between; gap: var(--space-3); margin-bottom: var(--space-3); }
 .panel .panel-head h2 { margin: 0; }
 .seg { display: inline-flex; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; }
@@ -153,7 +156,10 @@ html[data-diff-view="split"] .diff-split { display: table; }
 .diff-split td.gap { background: var(--gap-bg); }
 .tab-pane { display: none; }
 html[data-tab="overview"] .tab-pane[data-pane="overview"], html[data-tab="history"] .tab-pane[data-pane="history"], html[data-tab="diff"] .tab-pane[data-pane="diff"],
-html:not([data-tab]) .tab-pane[data-pane="overview"] { display: block; }
+html[data-tab="prs"] .tab-pane[data-pane="prs"], html[data-tab="issues"] .tab-pane[data-pane="issues"],
+html:not([data-tab]) .tab-pane[data-pane="overview"], html:not([data-tab]) .tab-pane[data-pane="prs"] { display: block; }
+/* The Repo page's first row sits under the sticky header's own rule. */
+#repo-page .tab-pane > .pr-row:first-child { border-top: 0; }
 .panel { margin-bottom: var(--space-6); }
 .panel h2 { margin: 0 0 var(--space-3); font-size: 12px; text-transform: uppercase; letter-spacing: .07em; color: var(--muted); }
 /* GitHub-flavoured Markdown from the render API: headings carry hierarchy in size and weight, never colour. */

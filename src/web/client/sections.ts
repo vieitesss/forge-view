@@ -16,6 +16,7 @@ function replaceRepo(repo: string, html: string): void {
   if (!skeleton) return;
   if (html) skeleton.outerHTML = html;
   else skeleton.remove();
+  syncTab(); // a Repo page's tabs can arrive with its lists
 }
 
 function handle(section: string, payload: SectionPayload): void {

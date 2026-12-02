@@ -1,7 +1,7 @@
 import { afterEach, expect, spyOn, test } from "bun:test";
 
 import { fakeClock } from "../fake-clock.ts";
-import type { ItemDetail, ListedPR, RepoItems, Review } from "../github/index.ts";
+import type { Item, ItemDetail, ListedPR, RepoItems, Review } from "../github/index.ts";
 import type { Poller, PollerStatus } from "../poller/index.ts";
 import { openStore, type Store } from "../store/index.ts";
 import type { RenderMarkdown } from "./markdown.ts";
@@ -179,13 +179,114 @@ test("the hover card finds an Item cached only as detail, whichever kind and rep
   expect(await res.json()).toMatchObject({ repo: "Acme/Busy", number: 31, kind: "issue", title: "Only fetched in full" });
 });
 
-test("the Repo page is not built yet but stays inside the layout", async () => {
-  const { handler } = app();
+/** An issue as a repository listing holds it: an Item with none of a PR's extra fields. */
+const issue = (repo: string, number: number, extra: Partial<Item> = {}): Item => ({
+  repo,
+  number,
+  kind: "issue",
+  title: `Issue ${number}`,
+  state: "OPEN",
+  author: "owner",
+  url: `https://github.com/${repo}/issues/${number}`,
+  updatedAt: "2026-05-01T09:00:00Z",
+  body: `Body of ${number}`,
+  isDraft: false,
+  mergedAt: null,
+  closedAt: null,
+  links: [],
+  ...extra,
+});
 
-  const repo = await (await get(handler, "/repo/acme/busy")).text();
+test("the Repo page shows the repository as the GitHub link, both tabs with counts, and one row per Item", async () => {
+  const { store, handler } = app();
+  store.track("acme/app");
+  store.putRepo("acme/app", {
+    ...listing("acme/app", [pr("acme/app", 7, { title: "Fix the thing", author: "alice" })]),
+    openIssues: [issue("acme/app", 12, { title: "Something broken", author: "bob" })],
+  });
 
-  expect(repo).toContain("Not built yet");
-  expect(repo).toContain(`class="sidebar"`);
+  const html = await (await get(handler, "/repo/acme/app")).text();
+  const rows = html.split(`<div class="pr-row">`).slice(1);
+
+  expect(html).toContain(`<a class="repo-name" href="https://github.com/acme/app" target="_blank" rel="noreferrer">acme/app</a>`);
+  expect(html).toMatch(/Pull requests\s*<span class="count">\(1\)<\/span>/);
+  expect(html).toMatch(/Issues\s*<span class="count">\(1\)<\/span>/);
+  expect(rows).toHaveLength(2);
+  expect(rows[0]).toContain(`#7`);
+  expect(rows[0]).toContain("Fix the thing");
+  expect(rows[0]).toContain("alice");
+  expect(rows[0]).toContain(`>7mo ago</time>`); // 2026-05-01 against the test clock's 2026-12-01
+  expect(rows[1]).toContain(`#12`);
+  expect(rows[1]).toContain("Something broken");
+  expect(rows[1]).toContain("bob");
+  expect(rows[1]).not.toContain("pr-flag"); // no checks, draft or review on an issue
+  expect(html).toContain(`href="/item/acme/app/7"`);
+});
+
+test("a PR row on the Repo page carries the same draft, review and checks flags as Home's rows", async () => {
+  const { store, handler } = app();
+  store.track("acme/app");
+  store.putRepo("acme/app", listing("acme/app", [pr("acme/app", 7, { isDraft: true, reviewDecision: "APPROVED", checks: "PENDING" })]));
+
+  const row = (await (await get(handler, "/repo/acme/app")).text()).split(`<div class="pr-row">`)[1] ?? "";
+
+  expect(row).toContain(`aria-label="Draft"`);
+  expect(row).toContain(`aria-label="Review: approved"`);
+  expect(row).toContain(`aria-label="Checks: running"`);
+});
+
+test("a repository with no cached listing streams its tabs and lists in once the poller has fetched it", async () => {
+  const poller = fakePoller(["acme/app"], {
+    onRefresh: () => store?.putRepo("acme/app", listing("acme/app", [pr("acme/app", 3, { title: "Brand new" })])),
+  });
+  const { store: s, handler } = app({ poller });
+  s.track("acme/app");
+
+  const html = await (await get(handler, "/repo/acme/app")).text();
+
+  expect(poller.refreshed).toEqual(["acme/app"]);
+  expect(html).toContain(`<div id="repo-page" data-repo="acme/app"><div class="item-sticky"><div class="skel head">`);
+  expect(html).toContain(`__section("repo",{"repo":"acme/app"`);
+  expect(html).toContain("Brand new");
+  expect(html).toContain(`data-tab="prs"`); // the tabs arrive with the lists they count
+  expect(html).toContain(`data-pane="issues"`);
+});
+
+test("a repository outside the Allowlist says so and is never fetched", async () => {
+  const asked: string[] = [];
+  const { handler } = app({ poller: fakePoller([], { onRefresh: (repo) => asked.push(repo) }) });
+
+  const html = await (await get(handler, "/repo/other/thing")).text();
+
+  expect(html).toContain("other/thing");
+  expect(html).toContain("Not a tracked repository");
+  expect(html).toContain(`href="https://github.com/other/thing"`);
+  expect(html).toContain(`class="sidebar"`);
+  expect(asked).toEqual([]);
+});
+
+test("an empty list on the Repo page is a muted line under a zero count", async () => {
+  const { store, handler } = app();
+  store.track("acme/app");
+  store.putRepo("acme/app", listing("acme/app", []));
+
+  const html = await (await get(handler, "/repo/acme/app")).text();
+
+  expect(html).toMatch(/Pull requests\s*<span class="count">\(0\)<\/span>/);
+  expect(html).toMatch(/Issues\s*<span class="count">\(0\)<\/span>/);
+  expect(html).toContain(`<p class="muted">No open pull requests.</p>`);
+  expect(html).toContain(`<p class="muted">No open issues.</p>`);
+});
+
+test("a poller error for the repository shows inline on its Repo page", async () => {
+  const { store: s, handler } = app({ poller: fakePoller(["acme/app"], { errors: { "acme/app": "HTTP 502" } }) });
+  s.track("acme/app");
+  s.putRepo("acme/app", listing("acme/app", [pr("acme/app", 7)]));
+
+  const html = await (await get(handler, "/repo/acme/app")).text();
+
+  expect(html).toContain(`<p class="repo-error">could not refresh: HTTP 502</p>`);
+  expect(html).toContain("PR 7"); // the cached rows still show
 });
 
 test("a malformed percent-encoding in the path is a plain 404, not a 500", async () => {

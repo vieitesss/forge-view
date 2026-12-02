@@ -8,7 +8,7 @@ import { APPROVED_ICON, CHANGES_ICON, CHECKS_ICON, DRAFT_ICON, PR_ICON, REVIEW_I
 import { esc, itemHref, repoHref } from "./layout.ts";
 
 /** "3d ago" style age; the full timestamp stays in the title attribute. */
-function ago(iso: string, now: number): string {
+export function ago(iso: string, now: number): string {
   const minutes = Math.max(0, Math.round((now - Date.parse(iso)) / 60_000));
   if (Number.isNaN(minutes)) return "";
   if (minutes < 60) return `${minutes}m ago`;
@@ -35,7 +35,7 @@ const flag = (tone: string, label: string, icon: string): string =>
 const EMPTY_FLAG = `<span class="pr-flag" aria-hidden="true"></span>`;
 
 /** Draft, review decision and checks in fixed slots, so the column keeps its width; an absent flag is an empty slot. */
-function flags(pr: ListedPR): string {
+export function flags(pr: ListedPR): string {
   const review = pr.reviewDecision && REVIEW_FLAG[pr.reviewDecision];
   const checks = pr.checks && CHECKS_FLAG[pr.checks];
   const slots = [
