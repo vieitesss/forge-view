@@ -19,19 +19,26 @@ const ITEM_FIELDS = `
 
 /**
  * A PR also records its Closing Links, which a body scan can never see, and what a PR row
- * shows: review decision, the rollup state of its latest commit's checks and Copilot's
- * status. The commit is aliased so the PR page can also ask for its whole commit list.
- * `latestReviews` holds one review per reviewer, so Copilot's latest is always in it, at
- * the cost of one body per reviewer; `reviewRequests` says whether a review is pending.
+ * shows: review decision and the rollup state of its latest commit's checks. The commit is
+ * aliased so the PR page can also ask for its whole commit list. Copilot's status is not in
+ * here: with up to 100 PRs per connection the listing is already at GitHub's resource limit,
+ * so `COPILOT_QUERY` reads it for open PRs and a single PR page reads it for itself.
  */
 const PR_FIELDS = `${ITEM_FIELDS}
   isDraft
   mergedAt
   reviewDecision
   lastCommit: commits(last: 1) { nodes { commit { statusCheckRollup { state } } } }
-  latestReviews(first: 50) { nodes { author { login } body } }
-  reviewRequests(first: 50) { nodes { requestedReviewer { __typename ... on Bot { login } ... on User { login } } } }
   closingIssuesReferences(first: 20) { nodes { number repository { nameWithOwner } } }
+`;
+
+/**
+ * Copilot's status on a PR. `copilotReviews` is filtered to Copilot by author, so it costs
+ * three bodies rather than one per reviewer; `reviewRequests` says whether one is pending.
+ */
+const COPILOT_FIELDS = `
+  copilotReviews: reviews(last: 3, author: "copilot-pull-request-reviewer[bot]") { nodes { body } }
+  reviewRequests(first: 10) { nodes { requestedReviewer { __typename ... on Bot { login } ... on User { login } } } }
 `;
 
 /** One repository's Items: open PRs and issues, plus the last 30 days of merged and closed. */
@@ -76,8 +83,20 @@ query ${alias}Page($owner: String!, $name: String!, $after: String!) {
 
 export const OPEN_PRS_PAGE = repoPage("openPRs", "pullRequests", "OPEN", PR_FIELDS);
 export const OPEN_ISSUES_PAGE = repoPage("openIssues", "issues", "OPEN", ITEM_FIELDS);
+// Merged PRs are a month of history, not what the owner works on: no Copilot status there.
 export const MERGED_PRS_PAGE = repoPage("mergedPRs", "pullRequests", "MERGED", PR_FIELDS);
 export const CLOSED_ISSUES_PAGE = repoPage("closedIssues", "issues", "CLOSED", ITEM_FIELDS);
+
+/** Copilot's status on every open PR, with nothing else, so it fits a query of its own. */
+export const COPILOT_QUERY = `
+query OpenPRsCopilot($owner: String!, $name: String!, $after: String) {
+  repository(owner: $owner, name: $name) {
+    openPRs: pullRequests(states: OPEN, first: 100, after: $after, ${NEWEST_FIRST}) {
+      ${PAGE_INFO}
+      nodes { number ${COPILOT_FIELDS} }
+    }
+  }
+}`;
 
 const ISSUE_COMMENT_FIELDS = `author { login } body createdAt url`;
 /** A review comment hangs on a file and a line. */
@@ -107,7 +126,7 @@ query PullRequest($owner: String!, $name: String!, $number: Int!) {
   repository(owner: $owner, name: $name) {
     nameWithOwner
     pullRequest(number: $number) {
-      ${PR_FIELDS}
+      ${PR_FIELDS}${COPILOT_FIELDS}
       comments(first: 100) {
         ${PAGE_INFO}
         nodes { ${ISSUE_COMMENT_FIELDS} }

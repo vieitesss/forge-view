@@ -80,3 +80,22 @@ test("retry-after wins over x-ratelimit-reset", async () => {
   expect(failure).toBeInstanceOf(RateLimited);
   expect((failure as RateLimited).resetAt).toEqual(new Date("2026-12-01T00:01:00Z"));
 });
+
+test("repeated GraphQL error messages are reported once, with how often GitHub said them", async () => {
+  const limits = "Resource limits for this query exceeded.";
+  const runner = respond({
+    body: JSON.stringify({ data: null, errors: [{ message: limits }, { message: "Something else" }, { message: limits }, { message: limits }] }),
+  });
+
+  const failure = await graphql(runner, "{ viewer { login } }").catch((error: unknown) => error);
+
+  expect((failure as Error).message).toBe(`GraphQL: ${limits} (×3); Something else`);
+});
+
+test("a GraphQL error said once carries no count", async () => {
+  const runner = respond({ body: JSON.stringify({ data: null, errors: [{ message: "Could not resolve to a Repository" }] }) });
+
+  const failure = await graphql(runner, "{ viewer { login } }").catch((error: unknown) => error);
+
+  expect((failure as Error).message).toBe("GraphQL: Could not resolve to a Repository");
+});

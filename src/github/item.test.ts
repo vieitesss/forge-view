@@ -344,9 +344,7 @@ test("a PR page carries Copilot's status, and an issue page has none", async () 
             comments: { pageInfo: { hasNextPage: false, endCursor: null }, nodes: [] },
             reviewThreads: { pageInfo: { hasNextPage: false, endCursor: null }, nodes: [] },
             reviews: { pageInfo: { hasNextPage: false, endCursor: null }, nodes: [] },
-            latestReviews: {
-              nodes: [{ author: { login: "copilot-pull-request-reviewer" }, body: "### \u{1F7E2} Approval recommended" }],
-            },
+            copilotReviews: { nodes: [{ body: "### \u{1F7E2} Approval recommended" }] },
             reviewRequests: {
               nodes: [{ requestedReviewer: { __typename: "Bot", login: "copilot-pull-request-reviewer" } }],
             },

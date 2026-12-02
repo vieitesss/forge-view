@@ -1,9 +1,9 @@
 import { expect, test } from "bun:test";
 import fixture from "../../test/fixtures/repo.json" with { type: "json" };
 import { fakeClock } from "../fake-clock.ts";
-import { type GhRunner } from "./gh.ts";
+import { RateLimited, type GhResponse, type GhRunner } from "./gh.ts";
 import { copilotVerdict, mapRepo, toCommit, type RawItem, type RawRepo } from "./map.ts";
-import { OPEN_PRS_PAGE, PR_QUERY, REPO_QUERY } from "./queries.ts";
+import { OPEN_PRS_PAGE, MERGED_PRS_PAGE, COPILOT_QUERY, PR_QUERY, REPO_QUERY } from "./queries.ts";
 import { fetchRepo } from "./repo.ts";
 
 const repo = (fixture as unknown as { data: { repository: RawRepo } }).data.repository;
@@ -40,6 +40,11 @@ test("each Item carries its own fields, its Links and its In-flight mark", () =>
 
   expect(other?.inFlight).toBe(false);
   expect(other?.links).toEqual([{ repo: "prefapp/features", number: 138, closing: false }]);
+});
+
+test("In-flight is the viewer's own login, whatever its case", () => {
+  // GitHub logins fold case: `Vieitesss` is the same person as `vieitesss`.
+  expect(mapRepo({ repository: repo }, "VIEITESSS", NOW).openPRs.map((pr) => pr.inFlight)).toEqual([true, false]);
 });
 
 test("an issue's Links are read from its body in every written form", () => {
@@ -112,6 +117,9 @@ test("fetchRepo asks for one page and pages further only when the list has more"
     queries.push(query);
 
     const empty = { pageInfo: { hasNextPage: false, endCursor: null }, nodes: [] };
+    if (query.includes("OpenPRsCopilot(")) {
+      return json({ data: { repository: { openPRs: empty } } });
+    }
     if (query.includes("query Repo(")) {
       return json({
         data: {
@@ -135,7 +143,7 @@ test("fetchRepo asks for one page and pages further only when the list has more"
 
   const items = await fetchRepo("acme/widgets", "someone", runner, fakeClock(NOW));
 
-  expect(queries.length).toBe(2);
+  expect(queries.length).toBe(3);
   expect(items.repo).toBe("acme/widgets");
   expect(items.openPRs).toEqual([]);
   expect(items.mergedLast30Days.map((pr) => pr.number)).toEqual([1]);
@@ -150,7 +158,8 @@ test("an old PR recently commented on does not end the paging of merged PRs", as
   const empty = { pageInfo: { hasNextPage: false, endCursor: null }, nodes: [] };
   const runner: GhRunner = async (_args, input) => {
     calls++;
-    const { variables } = JSON.parse(input ?? "{}") as { variables: { after?: string } };
+    const { query, variables } = JSON.parse(input ?? "{}") as { query: string; variables: { after?: string | null } };
+    if (query.includes("OpenPRsCopilot(")) return json({ data: { repository: { openPRs: empty } } });
     if (variables.after === undefined) {
       return json({
         data: {
@@ -178,7 +187,8 @@ test("an old PR recently commented on does not end the paging of merged PRs", as
 
   const items = await fetchRepo("acme/widgets", "someone", runner, fakeClock(NOW));
 
-  expect(calls).toBe(2);
+  // The repository listing, Copilot's own small query, then the second page of merged PRs.
+  expect(calls).toBe(3);
   expect(items.mergedLast30Days.map((pr) => pr.number)).toEqual([2, 3]);
 });
 
@@ -207,7 +217,8 @@ test("paging stops once a page ends before the 30-day window", async () => {
 
   const items = await fetchRepo("acme/widgets", "someone", runner, fakeClock(NOW));
 
-  expect(calls).toBe(1);
+  // The listing and Copilot's own query; no second page.
+  expect(calls).toBe(2);
   expect(items.mergedLast30Days).toEqual([]);
 });
 
@@ -320,58 +331,217 @@ test("Copilot's verdict is the emoji its review body heads with, and nothing els
   expect(copilotVerdict("### \u{1F535} Needs a closer look\n\n### \u{1F7E2} Approval recommended")).toBe("blue");
 });
 
-const copilotReview = (login: string, body: string) => ({ author: { login }, body });
+const copilotReview = (body: string) => ({ body });
 const asked = (login: string | null, typename = "Bot") => ({
   requestedReviewer: login === null ? { __typename: "Team", slug: "core" } : { __typename: typename, login },
 });
 
-test("a listed PR with no Copilot review has no verdict, and is pending only when asked for", () => {
-  expect(listed({ latestReviews: undefined, reviewRequests: undefined }).copilot).toEqual({ verdict: null, pending: false });
-  expect(listed({ latestReviews: { nodes: [] }, reviewRequests: { nodes: [asked("rev", "User")] } }).copilot).toEqual({
+/** Copilot's own reviews, as its own small query asks for them: the author filter is GitHub's job. */
+const COPILOT_REVIEWS = 'copilotReviews: reviews(last: 3, author: "copilot-pull-request-reviewer[bot]")';
+
+test("a PR the listing did not ask Copilot about carries no Copilot status at all", () => {
+  expect(listed({ copilotReviews: undefined, reviewRequests: undefined }).copilot).toBeNull();
+});
+
+test("a PR Copilot never reviewed has no verdict, and is pending only when asked for", () => {
+  expect(listed({ copilotReviews: { nodes: [] }, reviewRequests: { nodes: [] } }).copilot).toEqual({
+    verdict: null,
+    pending: false,
+  });
+  expect(
+    listed({ copilotReviews: { nodes: [] }, reviewRequests: { nodes: [asked("rev", "User")] } }).copilot,
+  ).toEqual({ verdict: null, pending: false });
+});
+
+test("Copilot's verdict is the heading its review body carries, one per emoji", () => {
+  const verdicts: Array<[string, "green" | "blue" | "yellow"]> = [
+    ["### \u{1F7E2} Approval recommended", "green"],
+    ["### \u{1F535} Needs a closer look", "blue"],
+    ["### \u{1F7E1} Changes recommended", "yellow"],
+  ];
+
+  for (const [body, verdict] of verdicts) {
+    expect(listed({ copilotReviews: { nodes: [copilotReview(body)] } }).copilot).toEqual({ verdict, pending: false });
+  }
+});
+
+test("the newest Copilot review with a heading wins, and no heading anywhere means no verdict", () => {
+  const nodes = [
+    copilotReview("### \u{1F7E2} Approval recommended"),
+    copilotReview("### \u{1F7E1} Changes recommended"),
+    // Copilot's newest review can say nothing, and then the one before it still counts.
+    copilotReview("## Pull request overview\n\nNo heading here."),
+  ];
+
+  expect(listed({ copilotReviews: { nodes } }).copilot).toEqual({ verdict: "yellow", pending: false });
+  expect(listed({ copilotReviews: { nodes: [copilotReview("## Pull request overview")] } }).copilot).toEqual({
     verdict: null,
     pending: false,
   });
 });
 
-test("Copilot's reviews are the ones it wrote, whatever login case GitHub used, and the latest wins", () => {
-  const reviews = [
-    copilotReview("copilot-pull-request-reviewer", "### \u{1F535} Needs a closer look"),
-    copilotReview("rev", "### \u{1F7E2} Approval recommended"),
-    copilotReview("Copilot", "### \u{1F7E1} Changes recommended"),
-  ];
-
-  expect(listed({ latestReviews: { nodes: reviews } }).copilot).toEqual({ verdict: "yellow", pending: false });
-});
-
-test("a non-Copilot review's heading is not Copilot's verdict", () => {
-  const reviews = [copilotReview("rev", "### \u{1F7E2} Approval recommended")];
-
-  expect(listed({ latestReviews: { nodes: reviews } }).copilot).toEqual({ verdict: null, pending: false });
-});
-
 test("a pending Copilot review is a request, and it does not hide a verdict already posted", () => {
   const pending = { nodes: [asked("copilot-pull-request-reviewer")] };
-  const reviews = { nodes: [copilotReview("copilot-pull-request-reviewer", "### \u{1F7E2} Approval recommended")] };
+  const reviews = { nodes: [copilotReview("### \u{1F7E2} Approval recommended")] };
 
-  expect(listed({ latestReviews: reviews, reviewRequests: pending }).copilot).toEqual({ verdict: "green", pending: true });
-  expect(listed({ latestReviews: undefined, reviewRequests: pending }).copilot).toEqual({ verdict: null, pending: true });
+  expect(listed({ copilotReviews: reviews, reviewRequests: pending }).copilot).toEqual({ verdict: "green", pending: true });
+  expect(listed({ copilotReviews: { nodes: [] }, reviewRequests: pending }).copilot).toEqual({
+    verdict: null,
+    pending: true,
+  });
 });
 
-test("a login that only starts with copilot is a person, not Copilot", () => {
-  const reviews = {
-    nodes: [
-      copilotReview("copilot-pull-request-reviewer", "### \u{1F7E2} Approval recommended"),
-      copilotReview("copilot-fan", "### \u{1F535} Needs a closer look"),
-    ],
+test("a login that only starts with copilot is a person, not a pending Copilot review", () => {
+  expect(listed({ copilotReviews: { nodes: [] }, reviewRequests: { nodes: [asked("copilot-fan", "User")] } }).copilot).toEqual({
+    verdict: null,
+    pending: false,
+  });
+});
+
+test("the repository listing carries no Copilot fields; its own small query does", () => {
+  expect(REPO_QUERY).not.toContain("copilot");
+  expect(REPO_QUERY).not.toContain("reviewRequests");
+
+  expect(COPILOT_QUERY).toContain(COPILOT_REVIEWS);
+  expect(COPILOT_QUERY).toContain("number");
+  expect(COPILOT_QUERY).toContain("first: 100");
+
+  // Paging open PRs asks for no Copilot field — `COPILOT_QUERY` covers all of them; merged
+  // PRs never ask for it either; a PR page is one PR and asks there.
+  expect(OPEN_PRS_PAGE).not.toContain("copilot");
+  expect(MERGED_PRS_PAGE).not.toContain("copilotReviews");
+  expect(MERGED_PRS_PAGE).not.toContain("reviewRequests");
+  expect(PR_QUERY).toContain(COPILOT_REVIEWS);
+});
+
+test("Copilot's own query pages when the open PRs outgrow one page", async () => {
+  const inside = new Date(NOW - 24 * 60 * 60 * 1000).toISOString();
+  const cursors: Array<string | null> = [];
+  const empty = { pageInfo: { hasNextPage: false, endCursor: null }, nodes: [] };
+
+  const runner: GhRunner = async (_args, input) => {
+    const { query, variables } = JSON.parse(input ?? "{}") as { query: string; variables: { after: string | null } };
+
+    if (query.includes("OpenPRsCopilot(")) {
+      cursors.push(variables.after);
+      const second = variables.after === "copilot-2";
+      return json({
+        data: {
+          repository: {
+            openPRs: second
+              ? {
+                  pageInfo: { hasNextPage: false, endCursor: null },
+                  nodes: [{ number: 8, copilotReviews: { nodes: [{ body: "### \u{1F535} Needs a closer look" }] }, reviewRequests: { nodes: [] } }],
+                }
+              : {
+                  pageInfo: { hasNextPage: true, endCursor: "copilot-2" },
+                  nodes: [{ number: 7, copilotReviews: { nodes: [{ body: "### \u{1F7E2} Approval recommended" }] }, reviewRequests: { nodes: [] } }],
+                },
+          },
+        },
+      });
+    }
+    return json({
+      data: {
+        repository: {
+          nameWithOwner: "acme/widgets",
+          url: "https://github.com/acme/widgets",
+          openPRs: { ...empty, nodes: [{ ...item(7, null), state: "OPEN" }, { ...item(8, null), state: "OPEN" }] },
+          openIssues: empty,
+          mergedPRs: empty,
+          closedIssues: empty,
+        },
+      },
+    });
   };
-  const requests = { nodes: [asked("copilot-fan", "User")] };
 
-  expect(listed({ latestReviews: reviews, reviewRequests: requests }).copilot).toEqual({ verdict: "green", pending: false });
+  const items = await fetchRepo("acme/widgets", "someone", runner, fakeClock(NOW));
+
+  expect(cursors).toEqual([null, "copilot-2"]);
+  expect(items.openPRs.map((pr) => [pr.number, pr.copilot])).toEqual([
+    [7, { verdict: "green", pending: false }],
+    [8, { verdict: "blue", pending: false }],
+  ]);
 });
 
-test("the listing queries ask for Copilot's latest reviews and requested reviewers", () => {
-  expect(REPO_QUERY).toContain("latestReviews(first: 50)");
-  expect(REPO_QUERY).toContain("reviewRequests(first: 50)");
-  expect(PR_QUERY).toContain("latestReviews(first: 50)");
-  expect(PR_QUERY).toContain("reviewRequests(first: 50)");
+test("fetchRepo reads Copilot's status in its own query and merges it into open PRs by number", async () => {
+  const inside = new Date(NOW - 24 * 60 * 60 * 1000).toISOString();
+  const queries: string[] = [];
+  const empty = { pageInfo: { hasNextPage: false, endCursor: null }, nodes: [] };
+
+  const runner: GhRunner = async (_args, input) => {
+    const { query } = JSON.parse(input ?? "{}") as { query: string };
+    queries.push(query);
+
+    if (query.includes("OpenPRsCopilot(")) {
+      return json({
+        data: {
+          repository: {
+            openPRs: {
+              ...empty,
+              nodes: [
+                { number: 7, copilotReviews: { nodes: [{ body: "### \u{1F7E1} Changes recommended" }] }, reviewRequests: { nodes: [] } },
+                { number: 8, copilotReviews: { nodes: [] }, reviewRequests: { nodes: [{ requestedReviewer: { __typename: "Bot", login: "copilot-pull-request-reviewer" } }] } },
+              ],
+            },
+          },
+        },
+      });
+    }
+    return json({
+      data: {
+        repository: {
+          nameWithOwner: "acme/widgets",
+          url: "https://github.com/acme/widgets",
+          openPRs: { ...empty, nodes: [{ ...item(7, null), state: "OPEN" }, { ...item(8, null), state: "OPEN" }] },
+          openIssues: empty,
+          mergedPRs: { ...empty, nodes: [item(9, inside)] },
+          closedIssues: empty,
+        },
+      },
+    });
+  };
+
+  const items = await fetchRepo("acme/widgets", "someone", runner, fakeClock(NOW));
+
+  expect(queries.filter((query) => query.includes("OpenPRsCopilot(")).length).toBe(1);
+  expect(items.openPRs.map((pr) => [pr.number, pr.copilot])).toEqual([
+    [7, { verdict: "yellow", pending: false }],
+    [8, { verdict: null, pending: true }],
+  ]);
+  // Copilot is not asked about merged PRs, so they carry no status rather than "none pending".
+  expect(items.mergedLast30Days.map((pr) => [pr.number, pr.copilot])).toEqual([[9, null]]);
+});
+
+/** A runner that answers the listing and fails `COPILOT_QUERY` the way `copilot` says. */
+const failingCopilot = (copilot: () => GhResponse): GhRunner => async (_args, input) => {
+  const { query } = JSON.parse(input ?? "{}") as { query: string };
+  const empty = { pageInfo: { hasNextPage: false, endCursor: null }, nodes: [] };
+  if (query.includes("OpenPRsCopilot(")) return copilot();
+  return json({
+    data: {
+      repository: {
+        nameWithOwner: "acme/widgets",
+        url: "https://github.com/acme/widgets",
+        openPRs: { ...empty, nodes: [{ ...item(7, null), state: "OPEN" }] },
+        openIssues: empty,
+        mergedPRs: empty,
+        closedIssues: empty,
+      },
+    },
+  });
+};
+
+test("a Copilot query that fails leaves every open PR without a status and finishes the refresh", async () => {
+  const runner = failingCopilot(() => json({ errors: [{ message: "Something went wrong" }] }));
+
+  const items = await fetchRepo("acme/widgets", "someone", runner, fakeClock(NOW));
+
+  expect(items.openPRs.map((pr) => [pr.number, pr.copilot])).toEqual([[7, null]]);
+});
+
+test("a rate-limited Copilot query still propagates, so the poller backs off", async () => {
+  const runner = failingCopilot(() => json({ errors: [{ message: "API rate limit exceeded", type: "RATE_LIMITED" }] }));
+
+  await expect(fetchRepo("acme/widgets", "someone", runner, fakeClock(NOW))).rejects.toBeInstanceOf(RateLimited);
 });
