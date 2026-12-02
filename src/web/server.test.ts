@@ -778,6 +778,10 @@ test("the sidebar opens the Search picker above Home, and every page carries the
   expect(html.indexOf(`id="search-open"`)).toBeLessThan(html.indexOf(`class="home-link`));
   expect(html).toContain(`<dialog class="search-modal" id="search-modal"`);
   expect(html).toContain(`role="dialog" aria-modal="true"`);
+  // A `type="search"` field eats the first Escape to clear itself, so one Esc would not close.
+  const input = html.slice(html.indexOf(`id="search-input"`), html.indexOf(`id="search-hint"`));
+  expect(input).toContain(`type="text"`);
+  expect(input).not.toContain(`type="search"`);
   expect(html).toContain(`role="combobox"`);
   expect(html).toContain(`role="listbox"`);
 });
