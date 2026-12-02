@@ -730,3 +730,54 @@ test("a title with </script> cannot break out of the graph's JSON block", async 
   expect(html).not.toContain("<img src=x");
   expect(graphOf(html)!.nodes.find((node) => node.id === "acme/app#2")!.title).toBe(evil);
 });
+
+test("the Search picker's data comes from the cached listings, and no repository is refreshed", async () => {
+  const poller = fakePoller(["acme/app"]);
+  const { store, handler } = app({ poller });
+  store.track("acme/app");
+  store.putRepo("acme/app", {
+    ...listing("acme/app", [pr("acme/app", 7, { title: "Fix the parser" })]),
+    openIssues: [issue("acme/app", 12, { title: "Parser drops a byte" })],
+    mergedLast30Days: [pr("acme/app", 3, { title: "Old parser", state: "MERGED" })],
+  });
+
+  const response = await get(handler, "/api/search?q=parser");
+  const groups = await response.json();
+
+  expect(response.status).toBe(200);
+  expect(groups.pullRequests.map((hit: { number: number; href: string }) => [hit.number, hit.href])).toEqual([
+    [7, "/item/acme/app/7"],
+    [3, "/item/acme/app/3"],
+  ]);
+  expect(groups.issues.map((hit: { number: number }) => hit.number)).toEqual([12]);
+  expect(groups.repositories).toEqual([]);
+  expect(poller.refreshed).toEqual([]);
+});
+
+test("a never-fetched Tracked Repository is still found by name, without a fetch", async () => {
+  const poller = fakePoller(["acme/new"]);
+  const { store, handler } = app({ poller });
+  store.track("acme/new");
+
+  const groups = await (await get(handler, "/api/search?q=new")).json();
+
+  expect(groups.repositories.map((hit: { href: string }) => hit.href)).toEqual(["/repo/acme/new"]);
+  expect(groups.pullRequests).toEqual([]);
+  expect(poller.refreshed).toEqual([]);
+});
+
+test("the sidebar opens the Search picker above Home, and every page carries the dialog", async () => {
+  const { store, handler } = app();
+  store.track("acme/app");
+
+  const html = await (await get(handler, "/")).text();
+  const entry = html.slice(html.indexOf(`id="search-open"`), html.indexOf(`class="home-link`));
+
+  expect(html).toContain(`id="search-open"`);
+  expect(entry).toContain("⌘K");
+  expect(html.indexOf(`id="search-open"`)).toBeLessThan(html.indexOf(`class="home-link`));
+  expect(html).toContain(`<dialog class="search-modal" id="search-modal"`);
+  expect(html).toContain(`role="dialog" aria-modal="true"`);
+  expect(html).toContain(`role="combobox"`);
+  expect(html).toContain(`role="listbox"`);
+});

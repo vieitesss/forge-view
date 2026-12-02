@@ -1,0 +1,189 @@
+// The Search picker: ⌘K from any page opens a modal that asks the server what the cache holds.
+// Rows are built with textContent, so a title can never inject markup; a stale answer is
+// dropped by sequence number.
+
+import { ISSUE_ICON, PR_ICON } from "../icons.ts";
+
+interface Hit {
+  kind: "pr" | "issue" | "repo";
+  repo: string;
+  number: number | null;
+  title: string;
+  state: string | null;
+  href: string;
+}
+
+interface Groups {
+  pullRequests: Hit[];
+  issues: Hit[];
+  repositories: Hit[];
+}
+
+const GROUPS: { key: keyof Groups; label: string }[] = [
+  { key: "pullRequests", label: "Pull requests" },
+  { key: "issues", label: "Issues" },
+  { key: "repositories", label: "Repositories" },
+];
+
+const isSearchKey = (event: KeyboardEvent): boolean => (event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k";
+
+export function installSearch(): void {
+  const modal = document.getElementById("search-modal") as HTMLDialogElement | null;
+  const input = document.getElementById("search-input") as HTMLInputElement | null;
+  const hint = document.getElementById("search-hint");
+  const list = document.getElementById("search-results");
+  const trigger = document.getElementById("search-open");
+  if (!modal || !input || !hint || !list || !trigger) return;
+  /** The hint line as the page shipped it, restored whenever the query goes empty. */
+  const hintContent = [...hint.childNodes];
+
+  /** The flattened hits, in the order the rows appear: `rows()[i]` shows `hits[i]`. */
+  let hits: Hit[] = [];
+  let selected = -1;
+  /** The sequence number of the newest query; an older answer is ignored. */
+  let asked = 0;
+  let pending: AbortController | null = null;
+
+  const rows = (): HTMLElement[] => [...list.querySelectorAll<HTMLElement>('[role="option"]')];
+
+  const select = (index: number): void => {
+    const options = rows();
+    const at = options.length ? (index + options.length) % options.length : -1;
+    selected = at;
+    options.forEach((option, i) => option.setAttribute("aria-selected", String(i === at)));
+    if (at < 0) input.removeAttribute("aria-activedescendant");
+    else {
+      input.setAttribute("aria-activedescendant", options[at]!.id);
+      options[at]!.scrollIntoView({ block: "nearest" });
+    }
+  };
+
+  const go = (hit: Hit, newTab: boolean): void => {
+    modal.close();
+    if (newTab) window.open(hit.href, "_blank", "noopener");
+    else window.location.href = hit.href;
+  };
+
+  const row = (hit: Hit, index: number): HTMLElement => {
+    const element = document.createElement("div");
+    element.className = "search-row";
+    element.id = `search-hit-${index}`;
+    element.setAttribute("role", "option");
+    element.setAttribute("aria-selected", "false");
+    if (hit.kind !== "repo") {
+      const icon = document.createElement("span");
+      icon.className = `pr-icon state-${(hit.state ?? "open").toLowerCase()}`;
+      icon.innerHTML = hit.kind === "issue" ? ISSUE_ICON : PR_ICON; // a constant, never data
+      const number = document.createElement("span");
+      number.className = "num";
+      number.textContent = `#${hit.number}`;
+      element.append(icon, number);
+    }
+    const title = document.createElement("span");
+    title.className = "title";
+    title.textContent = hit.title;
+    const repo = document.createElement("span");
+    repo.className = "repo";
+    repo.textContent = hit.repo;
+    element.append(title, repo);
+    element.addEventListener("click", (event) => go(hit, event.metaKey || event.ctrlKey));
+    return element;
+  };
+
+  const clear = (): void => {
+    hits = [];
+    list.replaceChildren();
+    select(-1);
+    hint.replaceChildren(...hintContent);
+    hint.hidden = false;
+    input.setAttribute("aria-expanded", "false");
+  };
+
+  const show = (groups: Groups): void => {
+    hits = [];
+    const contents = document.createDocumentFragment();
+    for (const { key, label } of GROUPS) {
+      const found = groups[key];
+      if (!found.length) continue;
+      const group = document.createElement("div");
+      group.className = "search-group-wrap";
+      group.setAttribute("role", "group");
+      group.setAttribute("aria-label", label);
+      const heading = document.createElement("div");
+      heading.className = "search-group";
+      heading.setAttribute("aria-hidden", "true");
+      heading.textContent = label;
+      group.append(heading);
+      for (const hit of found) {
+        group.append(row(hit, hits.length));
+        hits.push(hit);
+      }
+      contents.append(group);
+    }
+    if (!hits.length) {
+      hint.textContent = "No matches.";
+      hint.hidden = false;
+    } else hint.hidden = true;
+    list.replaceChildren(contents);
+    input.setAttribute("aria-expanded", String(hits.length > 0));
+    select(hits.length ? 0 : -1);
+  };
+
+  async function ask(query: string): Promise<void> {
+    const mine = ++asked;
+    pending?.abort();
+    const controller = new AbortController();
+    pending = controller;
+    try {
+      const response = await fetch(`/api/search?q=${encodeURIComponent(query)}`, { signal: controller.signal });
+      const groups = (await response.json()) as Groups;
+      if (mine === asked) show(groups);
+    } catch {
+      // Aborted by a newer keystroke, or the server is gone: keep what is already on screen.
+    }
+  }
+
+  const openPicker = (): void => {
+    input.value = "";
+    clear();
+    modal.showModal();
+    input.focus();
+  };
+
+  trigger.addEventListener("click", openPicker);
+
+  // ⌘K toggles from anywhere, including while another field has focus. A modal dialog gives
+  // the dimmed backdrop, Esc to close, and focus back to the previous element on close.
+  document.addEventListener("keydown", (event) => {
+    if (!isSearchKey(event)) return;
+    event.preventDefault();
+    if (modal.open) modal.close();
+    else openPicker();
+  });
+
+  modal.addEventListener("click", (event) => {
+    if (event.target === modal) modal.close(); // the backdrop: clicks inside land on a child
+  });
+
+  input.addEventListener("input", () => {
+    if (!input.value.trim()) {
+      asked++;
+      pending?.abort();
+      clear();
+      return;
+    }
+    void ask(input.value);
+  });
+
+  input.addEventListener("keydown", (event) => {
+    if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+      event.preventDefault();
+      select(selected + (event.key === "ArrowDown" ? 1 : -1));
+    } else if (event.key === "Enter") {
+      const hit = hits[selected];
+      if (!hit) return;
+      event.preventDefault();
+      go(hit, event.metaKey || event.ctrlKey);
+    }
+  });
+}

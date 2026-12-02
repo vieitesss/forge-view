@@ -6,11 +6,13 @@ import { installChecksPopover } from "./checks.ts";
 import { installDiffView } from "./diff.ts";
 import { installHoverCards } from "./hover.ts";
 import { installSections } from "./sections.ts";
+import { installSearch } from "./search.ts";
 import { installSidebar } from "./sidebar.ts";
 import { installTabs } from "./tabs.ts";
 
 installSections();
 installSidebar();
+installSearch();
 installHoverCards();
 installTabs();
 installDiffView();

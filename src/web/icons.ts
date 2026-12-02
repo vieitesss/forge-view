@@ -19,3 +19,6 @@ export const CHANGES_ICON = stroke('<circle cx="8" cy="8" r="6"/><path d="M5.8 5
 export const REVIEW_ICON = stroke('<circle cx="8" cy="8" r="6"/><circle cx="8" cy="8" r="1.2" fill="currentColor"/>');
 /** Checks: a filled dot. */
 export const CHECKS_ICON = '<svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="4.5" fill="currentColor"/></svg>';
+/** The Search picker: a magnifier, for the sidebar entry and its collapsed rail. */
+export const SEARCH_ICON =
+  '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M10.68 11.74a6 6 0 0 1-7.922-8.982 6 6 0 0 1 8.982 7.922l3.04 3.04a.749.749 0 0 1-.326 1.275.749.749 0 0 1-.734-.215ZM11.5 7a4.499 4.499 0 1 0-8.997 0A4.499 4.499 0 0 0 11.5 7Z"/></svg>';

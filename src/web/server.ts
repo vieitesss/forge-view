@@ -13,6 +13,7 @@ import { itemPage, itemSkeleton, untrackedItem } from "./item.ts";
 import { esc, page, pageEnd, repoShort, sectionChunk } from "./layout.ts";
 import { cachedMarkdown, type RenderMarkdown } from "./markdown.ts";
 import { repoPage, repoSkeleton, untrackedRepo } from "./repo.ts";
+import { search, type SearchIndex, type SearchItem } from "./search.ts";
 
 export interface AppDeps {
   store: Store;
@@ -159,6 +160,25 @@ export function createHandler(deps: AppDeps): (request: Request) => Promise<Resp
     return Response.json({ repo: itemRepo, number: itemNumber, kind, title, state, author, body });
   }
 
+  /**
+   * The Search picker's index: every Tracked Repository, plus the Items of the ones the store
+   * has a listing for. A repository never fetched contributes only its name.
+   */
+  function searchIndex(): SearchIndex {
+    const repos = store.trackedRepositories();
+    const items: SearchItem[] = [];
+    for (const repo of repos) {
+      const cached = store.getRepo(repo);
+      if (!cached) continue;
+      const { openPRs, mergedLast30Days, openIssues, closedLast30Days } = cached.value;
+      const lists = [...openPRs, ...mergedLast30Days, ...openIssues, ...closedLast30Days];
+      for (const { repo: itemRepo, number, kind, title, state, updatedAt } of lists) {
+        items.push({ repo: itemRepo, number, kind, title, state, updatedAt });
+      }
+    }
+    return { repos, items };
+  }
+
   async function font(file: string): Promise<Response> {
     if (!/^[A-Za-z0-9._-]+\.(woff2|txt)$/.test(file)) return new Response("no such font", { status: 404 });
     const path = Bun.file(`${FONT_DIR}/${file}`);
@@ -186,6 +206,10 @@ export function createHandler(deps: AppDeps): (request: Request) => Promise<Resp
       if (head === "repo" && a && b && parts.length === 3) return get(() => repo(a, b));
       if (head === "item" && a && b && c && parts.length === 4) return get(() => item(a, b, c));
       if (head === "api" && a === "item" && b && c && parts.length === 5 && parts[4]) return get(() => hoverItem(b, c, parts[4]!));
+      if (head === "api" && a === "search" && parts.length === 2) {
+        const query = new URL(request.url).searchParams.get("q") ?? "";
+        return get(() => Response.json(search(searchIndex(), query)));
+      }
       if (review && pathname === "/api/feedback/send") {
         if (request.method !== "POST") return new Response("method not allowed", { status: 405, headers: { allow: "POST" } });
         return await sendFeedback(request);
