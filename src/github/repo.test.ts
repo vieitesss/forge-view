@@ -153,7 +153,8 @@ test("an old PR recently commented on does not end the paging of merged PRs", as
   const empty = { pageInfo: { hasNextPage: false, endCursor: null }, nodes: [] };
   const runner: GhRunner = async (_args, input) => {
     calls++;
-    const { variables } = JSON.parse(input ?? "{}") as { variables: { after?: string } };
+    const { query, variables } = JSON.parse(input ?? "{}") as { query: string; variables: { after?: string | null } };
+    if (query.includes("OpenPRsCopilot(")) return json({ data: { repository: { openPRs: empty } } });
     if (variables.after === undefined) {
       return json({
         data: {
@@ -405,6 +406,56 @@ test("the repository listing carries no Copilot fields; its own small query does
   expect(MERGED_PRS_PAGE).not.toContain("copilotReviews");
   expect(MERGED_PRS_PAGE).not.toContain("reviewRequests");
   expect(PR_QUERY).toContain(COPILOT_REVIEWS);
+});
+
+test("Copilot's own query pages when the open PRs outgrow one page", async () => {
+  const inside = new Date(NOW - 24 * 60 * 60 * 1000).toISOString();
+  const cursors: Array<string | null> = [];
+  const empty = { pageInfo: { hasNextPage: false, endCursor: null }, nodes: [] };
+
+  const runner: GhRunner = async (_args, input) => {
+    const { query, variables } = JSON.parse(input ?? "{}") as { query: string; variables: { after: string | null } };
+
+    if (query.includes("OpenPRsCopilot(")) {
+      cursors.push(variables.after);
+      const second = variables.after === "copilot-2";
+      return json({
+        data: {
+          repository: {
+            openPRs: second
+              ? {
+                  pageInfo: { hasNextPage: false, endCursor: null },
+                  nodes: [{ number: 8, copilotReviews: { nodes: [{ body: "### \u{1F535} Needs a closer look" }] }, reviewRequests: { nodes: [] } }],
+                }
+              : {
+                  pageInfo: { hasNextPage: true, endCursor: "copilot-2" },
+                  nodes: [{ number: 7, copilotReviews: { nodes: [{ body: "### \u{1F7E2} Approval recommended" }] }, reviewRequests: { nodes: [] } }],
+                },
+          },
+        },
+      });
+    }
+    return json({
+      data: {
+        repository: {
+          nameWithOwner: "acme/widgets",
+          url: "https://github.com/acme/widgets",
+          openPRs: { ...empty, nodes: [{ ...item(7, null), state: "OPEN" }, { ...item(8, null), state: "OPEN" }] },
+          openIssues: empty,
+          mergedPRs: empty,
+          closedIssues: empty,
+        },
+      },
+    });
+  };
+
+  const items = await fetchRepo("acme/widgets", "someone", runner, fakeClock(NOW));
+
+  expect(cursors).toEqual([null, "copilot-2"]);
+  expect(items.openPRs.map((pr) => [pr.number, pr.copilot])).toEqual([
+    [7, { verdict: "green", pending: false }],
+    [8, { verdict: "blue", pending: false }],
+  ]);
 });
 
 test("fetchRepo reads Copilot's status in its own query and merges it into open PRs by number", async () => {

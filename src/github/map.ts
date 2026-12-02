@@ -55,7 +55,6 @@ export interface RawItem {
 export interface RawCopilotReview {
   body: string;
 }
-
 /** A requested reviewer. A user or Bot has a login; a team has a slug, so no login. */
 export interface RawRequestedReviewer {
   __typename: string;
@@ -225,8 +224,12 @@ export const toPullRequest = (raw: RawItem, repo: string): PullRequest => ({
   ...toItem(raw, repo, "pr"),
   checks: CHECKS.get(raw.lastCommit?.nodes[0]?.commit.statusCheckRollup?.state ?? "") ?? null,
   reviewDecision: REVIEW_DECISIONS.get(raw.reviewDecision ?? "") ?? null,
-  copilot: copilotOf(raw),
+  copilot: copilotAsked(raw) ? copilotOf(raw) : null,
 });
+
+/** Only a query that asked for Copilot's fields can say anything about them. */
+const copilotAsked = (raw: Pick<RawItem, "copilotReviews" | "reviewRequests">): boolean =>
+  raw.copilotReviews !== undefined || raw.reviewRequests !== undefined;
 
 /** An Item merged or closed inside the last 30 days. */
 export const recent = (at: string | null | undefined, now: number): boolean =>
