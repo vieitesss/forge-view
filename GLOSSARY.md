@@ -28,6 +28,10 @@ _Avoid_: My PRs, active work, WIP
 A reference from one Item to another, found in a pull request body or recorded by GitHub as a closing reference. A **Closing Link** means the pull request closes the issue; any other Link means "relates to".
 _Avoid_: Connection, edge (that word is for the drawing)
 
+**Search**:
+A picker, opened from any screen, that finds Items by number or title and Tracked Repositories by name, among what Forge View already holds. Pull requests come first, then issues, then repositories. Older closed Items it does not hold are not found.
+_Avoid_: Command palette (it runs no commands), quick open, finder
+
 **Relation Graph**:
 A drawing of Items as nodes and Links as edges.
 _Avoid_: Dependency graph, tree
