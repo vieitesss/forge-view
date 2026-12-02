@@ -2940,14 +2940,18 @@ test("the composer is one prompt box: the textarea and an icon send button insid
   expect(input).toBeGreaterThan(box);
   expect(send).toBeGreaterThan(input);
   expect(note).toBeGreaterThan(send);
-  expect(page).toMatch(/\.proto-prompt \{[^}]*border: 1px solid var\(--line\); border-radius: 10px;/);
+  expect(page).toMatch(/\.proto-prompt \{[^}]*border: 1px solid var\(--line\); border-radius: 6px;/);
   expect(page).toMatch(/\.proto-input \{[^}]*resize: none;/);
   // One line at rest, eight before it scrolls inside: the textarea's frame is the box's.
   expect(page).toContain(`rows="1"`);
   expect(page).toMatch(/\.proto-input \{[^}]*max-height: 12em;(?=\s*overflow-y: auto;)/);
-  // The box is the only frame: focus lights its border instead of drawing a ring inside it.
+  // A single line and the send button are both the box's height, so they share its middle; a
+  // taller box keeps them on its last line.
+  expect(page).toMatch(/\.proto-input \{[^}]*padding: 2\.5px 0;/);
+  // The box is the only frame: focus darkens its line instead of drawing a ring inside it, and
+  // never turns it the near-white --focus, which reads as a second, heavier frame.
   expect(page).toContain(".proto-input:focus { outline: none; }");
-  expect(page).toContain(".proto-prompt:focus-within { border-color: var(--focus); }");
+  expect(page).toContain(".proto-prompt:focus-within { border-color: var(--muted); }");
   // The button is the return arrow, not the word Ask, and it is off until there is something to
   // send. Enter is the shortcut its name and tooltip promise.
   expect(page).toMatch(/<button type="button" class="proto-send" data-proto-send aria-label="Ask \(Enter\)" title="Ask \(Enter\)"[^>]*disabled>/);
@@ -2955,6 +2959,23 @@ test("the composer is one prompt box: the textarea and an icon send button insid
   expect(page).not.toContain(`>Ask<`);
   // The Agent button closes the header row, at the panel's right edge.
   expect(page).toMatch(/\.proto-head \{[^}]*justify-content: flex-end;/);
+});
+
+test("the Agent button keeps the title line's place and look while the panel is open", async () => {
+  const { store: s, handler } = app();
+  s.track("acme/busy");
+  s.putItem("acme/busy", 7, ownPr("acme/busy", 7));
+  const page = await (await get(handler, "/item/acme/busy/7?variant=agent&state=answer")).text();
+
+  // The button's own weight and line, so the title's h1 and the panel's body dress it alike.
+  expect(page).toMatch(/\.proto-agent-button \{[^}]*font-weight: 700; line-height: 1\.3;/);
+  // The panel is anchored to the viewport, the title row is not: its header is padded by the row's
+  // 12px gutter plus whatever the centred column leaves, so both copies of the button share one
+  // right edge and one top.
+  expect(page).toContain("--proto-shell: 1180px; --proto-sidebar: 232px;");
+  expect(page).toContain(`html[data-sidebar="collapsed"] body:has(#item-page[data-proto]) { --proto-sidebar: 58px; }`);
+  expect(page).toMatch(/body:has\(#item-page\[data-proto\]\) main\.shell \{ max-width: var\(--proto-shell\); \}/);
+  expect(page).toMatch(/\#item-page\[data-proto\] \.proto-dock \.proto-head \{ padding: var\(--space-4\) calc\(var\(--space-4\) \+ max\(0px, \(100vw - var\(--proto-sidebar\) - var\(--proto-shell\)\) \/ 2\)\) var\(--space-1\) 0; \}/);
 });
 
 test("the panel is a full-height column beside the Item, never under its header", async () => {

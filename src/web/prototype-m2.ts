@@ -364,14 +364,19 @@ const PROTOTYPE_STYLES = `
 /* PROTOTYPE (M2 Thread + Handoff). Scoped to a prototype page: no rule here applies without
    #item-page[data-proto]. Reuses the app's tokens; removed with the branch. */
 /* The panel's width lives on the page, not on the panel: opening it takes that width from the
-   Item's column, which is outside the Item page's own element. */
-body:has(#item-page[data-proto]) { --proto-dock: 380px; }
+   Item's column, which is outside the Item page's own element. The column's width and the sidebar
+   it sits beside live here too: the panel's header needs both to put the Agent button where the
+   title line's copy sits. */
+body:has(#item-page[data-proto]) { --proto-dock: 380px; --proto-shell: 1180px; --proto-sidebar: 232px; }
+html[data-sidebar="collapsed"] body:has(#item-page[data-proto]) { --proto-sidebar: 58px; }
 #item-page[data-proto] { padding-bottom: calc(var(--space-7) * 2); }
 #item-page[data-proto] .proto-head { display: flex; align-items: center; justify-content: flex-end; padding: var(--space-1) 0 var(--space-3); border-bottom: 1px solid var(--line); }
 /* The Agent button: the menu's gold word, now the panel's toggle. It never wears a box — in the
-   title line it closes the row, and while the panel is open it is the panel's own header. */
+   title line it closes the row, and while the panel is open it is the panel's own header. Its
+   weight and line are its own, not the title's: both copies must look alike, so neither place may
+   lend it its font. */
 .proto-agent-button { display: inline-flex; align-items: center; gap: var(--space-2); padding: var(--space-1) 0; border: 0; background: none;
-  color: var(--agent); font: inherit; font-size: 12px; cursor: pointer; }
+  color: var(--agent); font: inherit; font-size: 12px; font-weight: 700; line-height: 1.3; cursor: pointer; }
 .proto-agent-button svg { width: 16px; height: 16px; flex: none; fill: currentColor; }
 .proto-agent-button:hover { text-decoration: underline; }
 /* Open, the button is the panel's header: the title line's copy makes way for it. */
@@ -416,17 +421,20 @@ body:has(#item-page[data-proto]) { --proto-dock: 380px; }
 .proto-composer { border-top: 1px solid var(--line); padding-top: var(--space-3); }
 .proto-prompt { display: flex; align-items: flex-end; gap: var(--space-2);
   padding: var(--space-2) var(--space-2) var(--space-2) var(--space-3);
-  border: 1px solid var(--line); border-radius: 10px; background: var(--panel); }
+  border: 1px solid var(--line); border-radius: 6px; background: var(--panel); }
 /* The textarea carries no frame of its own: the box is the frame. It starts at one line, grows with
-   its text, and stops at eight lines, where it scrolls inside instead of pushing the panel. */
-.proto-input { display: block; flex: 1 1 auto; min-width: 0; width: 100%; margin: 0; padding: 0;
+   its text, and stops at eight lines, where it scrolls inside instead of pushing the panel. Half a
+   line of padding above and below keeps a single line and the send button the same height, so both
+   sit on the box's middle; a taller box keeps both on its last line. */
+.proto-input { display: block; flex: 1 1 auto; min-width: 0; width: 100%; margin: 0; padding: 2.5px 0;
   resize: none; border: 0; background: none; color: var(--text); font: 14px/1.5 var(--sans);
   min-height: 1.5em; max-height: 12em; overflow-y: auto; }
 .proto-input:disabled { color: var(--muted); }
 /* The box is the only frame, focus included: the ring is its own border, never a second rectangle
-   drawn inside it. */
+   drawn inside it. The line darkens without turning into the near-white --focus, which around a
+   box this wide reads as a second, heavier frame. */
 .proto-input:focus { outline: none; }
-.proto-prompt:focus-within { border-color: var(--focus); }
+.proto-prompt:focus-within { border-color: var(--muted); }
 /* The send button: one glyph at the box's bottom-right, off while there is nothing to send. */
 .proto-send { flex: none; display: inline-flex; align-items: center; justify-content: center;
   width: 26px; height: 26px; padding: 0; border: 0; border-radius: 6px; cursor: pointer;
@@ -437,7 +445,7 @@ body:has(#item-page[data-proto]) { --proto-dock: 380px; }
 .proto-composer .proto-note { display: block; margin-top: var(--space-2); }
 /* The Item keeps its column on the page; open, that column gives the panel the width it takes, and
    folded it has today's width back. */
-body:has(#item-page[data-proto]) main.shell { max-width: 1180px; }
+body:has(#item-page[data-proto]) main.shell { max-width: var(--proto-shell); }
 body:has(#item-page[data-proto]:not([data-proto-collapsed])) main.shell { margin-right: var(--proto-dock); }
 /* The panel is a column of its own at the page's right edge: its top is the top of the viewport,
    beside the Item's header rather than below it, and it is exactly as tall as the viewport, so the
@@ -450,6 +458,11 @@ body:has(#item-page[data-proto]:not([data-proto-collapsed])) main.shell { margin
 /* The conversation is the one thing that scrolls: the panel itself never moves and its head stays
    at its top, with the composer put at its foot. */
 .proto-dock .proto-head { flex: none; }
+/* Open, the Agent button holds the very place it had on the title line — same right edge, same top
+   — so folding the panel around it never moves it. The panel is anchored to the viewport and the
+   title row is not: the row sits the page's 12px gutter inside the column, and the column is
+   centred once the screen is wider than the sidebar and the 1180px column together. */
+#item-page[data-proto] .proto-dock .proto-head { padding: var(--space-4) calc(var(--space-4) + max(0px, (100vw - var(--proto-sidebar) - var(--proto-shell)) / 2)) var(--space-1) 0; }
 .proto-dock .proto-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; }
 .proto-dock .proto-composer { flex: none; }
 /* Folded, the panel is gone: the Agent button is the only trace of it on the page. */
