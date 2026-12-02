@@ -245,7 +245,7 @@ const detail = (repo: string, number: number, extra: Partial<ItemDetail> = {}): 
   ...extra,
 });
 
-test("a tracked, cached PR shows header, tabs, body and checks grouped by job with failing first", async () => {
+test("a tracked, cached PR shows header, tabs and body, with the checks popover listing the failing job first", async () => {
   const { store, handler } = app({ markdown: async (text) => `<p class="rendered">${text}</p>` });
   store.track("acme/app");
   store.putItem("acme/app", 5, detail("acme/app", 5, {
@@ -262,7 +262,8 @@ test("a tracked, cached PR shows header, tabs, body and checks grouped by job wi
   expect(html).toContain(`badge state-open`);
   expect(html).toContain("acme/app#5");
   expect(html).toContain("alice");
-  expect(html).toContain("open on GitHub");
+  expect(html).toContain(`<a class="gh-ref" href="https://github.com/acme/app/pull/5" target="_blank" rel="noreferrer">acme/app#5</a>`);
+  expect(html).not.toContain("open on GitHub");
   expect(html.match(/class="tab" data-tab="(\w+)"/g)).toEqual([
     `class="tab" data-tab="overview"`, `class="tab" data-tab="history"`, `class="tab" data-tab="diff"`,
   ]);
@@ -306,6 +307,54 @@ test("an issue has no Diff tab and no checks", async () => {
   expect(html).not.toContain(`class="tab" data-tab="diff"`);
   expect(html).not.toContain("panel-diff");
   expect(html).not.toContain("panel-checks");
+  expect(html.slice(html.indexOf("<main"))).not.toContain("checks-pop");
+});
+
+const checkRun = (name: string, conclusion: string | null, status = "COMPLETED") => ({ name, status, conclusion, url: null });
+const headerOf = async (checks: ReturnType<typeof checkRun>[]): Promise<string> => {
+  const { store, handler } = app();
+  store.track("acme/app");
+  store.putItem("acme/app", 8, detail("acme/app", 8, { checks }));
+  const html = await (await get(handler, "/item/acme/app/8")).text();
+  return html.slice(html.indexOf(`id="item-meta"`), html.indexOf(`class="tabs"`));
+};
+
+test("the header's checks summary counts passing, failing and pending checks, or says there are none", async () => {
+  const passing = await headerOf([checkRun("a", "SUCCESS"), checkRun("b", "SUCCESS")]);
+  expect(passing).toContain("2/2 checks passing");
+  expect(passing).toContain(`class="checks-pop success"`);
+
+  const failing = await headerOf([checkRun("a", "SUCCESS"), checkRun("b", "FAILURE"), checkRun("c", null, "IN_PROGRESS")]);
+  expect(failing).toContain("1/3 checks failing");
+  expect(failing).toContain(`class="checks-pop failing"`);
+
+  const pending = await headerOf([checkRun("a", "SUCCESS"), checkRun("c", null, "IN_PROGRESS")]);
+  expect(pending).toContain("1/2 checks pending");
+  expect(pending).toContain(`class="checks-pop pending"`);
+
+  const none = await headerOf([]);
+  expect(none).toContain("no checks");
+  expect(none).not.toContain("checks-pop");
+});
+
+test("the checks popover lists the failing job before the passing one", async () => {
+  const head = await headerOf([checkRun("lint", "SUCCESS"), checkRun("unit", "FAILURE")]);
+  expect(head.indexOf("unit")).toBeGreaterThan(-1);
+  expect(head.indexOf("unit")).toBeLessThan(head.indexOf("lint"));
+});
+
+test("the Overview carries the graph slot and the body, with no Body or CI checks headings", async () => {
+  const { store, handler } = app({ markdown: async (text) => `<p class="rendered">${text}</p>` });
+  store.track("acme/app");
+  store.putItem("acme/app", 9, detail("acme/app", 9, { checks: [checkRun("lint", "SUCCESS")] }));
+  const html = await (await get(handler, "/item/acme/app/9")).text();
+  const overview = html.slice(html.indexOf(`<div class="tab-pane" data-pane="overview"`), html.indexOf(`<div class="tab-pane" data-pane="history"`));
+
+  expect(overview).toContain(`id="graph-slot"`);
+  expect(overview).toContain(`<p class="rendered">Widget **body**</p>`);
+  expect(overview).not.toContain("<h2>");
+  expect(overview).not.toContain("check-row");
+  expect(html).not.toContain("panel-body");
 });
 
 test("an Item never fetched shows a skeleton, then the page once the poller has stored it", async () => {
