@@ -153,10 +153,12 @@ code { font: .85em/1.5 var(--mono); background: var(--panel-2); border-radius: 4
    PR's health. Only the compact line and the tabs below it stay pinned. */
 .item-head { margin: calc(-1 * var(--space-6)) calc(-1 * var(--space-6)) 0; padding: var(--space-5) var(--space-6) 0; }
 .item-head .row { display: flex; gap: var(--space-3); align-items: baseline; flex-wrap: wrap; }
-#item-title { display: flex; align-items: center; gap: var(--space-3); flex-wrap: wrap; }
-#item-title .item-title-text { min-width: 0; }
+/* The title's text takes whatever width the row leaves and wraps inside it; the menu keeps the
+   right end of the first line, because the row itself never wraps. */
+#item-title { display: flex; align-items: baseline; gap: var(--space-3); }
+#item-title .item-title-text { flex: 1; min-width: 0; }
 /* The Agent menu and its chips close the title line: the menu is the last thing on that row. */
-.item-agents { margin-left: auto; display: inline-flex; align-items: center; gap: var(--space-3); flex-wrap: wrap; }
+.item-agents { flex: none; display: inline-flex; align-items: center; gap: var(--space-3); flex-wrap: wrap; }
 /* Being at the right end, their dropdowns open leftwards: into the page, never off its edge. */
 .item-agents .agent-verbs, .item-agents .agent-chip-body { left: auto; right: 0; }
 #item-health { align-items: center; margin-top: var(--space-1); }

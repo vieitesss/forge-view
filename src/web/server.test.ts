@@ -12,6 +12,7 @@ import { openStore, type Store } from "../store/index.ts";
 import { avatar } from "./avatar.ts";
 import { ISSUE_CLOSED_ICON, MERGED_ICON, PR_CLOSED_ICON, PR_DRAFT_ICON, PR_ICON } from "./icons.ts";
 import { createHandler } from "./server.ts";
+import { STYLES } from "./styles.ts";
 
 let store: Store | undefined;
 /** Every run's working directory: a real temp directory the registry created. */
@@ -844,6 +845,28 @@ test("the Agent menu closes the title line and stays out of the identity row", a
   expect(title).toContain(`id="agent-menu"`);
   expect(title).not.toContain(`id="item-meta"`);
   expect(identity).not.toContain("agent-menu");
+});
+
+test("a title that wraps keeps the Agent menu on the right of its first line", async () => {
+  const { store, handler } = app();
+  store.track("acme/busy");
+  store.putItem("acme/busy", 7, ownPr("acme/busy", 7));
+
+  const html = await (await get(handler, "/item/acme/busy/7")).text();
+  const title = html.slice(html.indexOf(`<h1 id="item-title">`), html.indexOf("</h1>"));
+  /** One rule's declarations, as the stylesheet writes them. */
+  const rule = (selector: string): string => {
+    const start = STYLES.indexOf(`${selector} {`);
+    return STYLES.slice(start, STYLES.indexOf("}", start));
+  };
+
+  // The text comes first and takes the remaining width, so the menu keeps the right end.
+  expect(title.indexOf(`<span class="item-title-text">`)).toBeLessThan(title.indexOf(`class="item-agents"`));
+  expect(rule("#item-title .item-title-text")).toContain("flex: 1");
+  expect(rule("#item-title .item-title-text")).toContain("min-width: 0");
+  // The menu keeps its width, and the line never wraps it onto a row of its own.
+  expect(rule(".item-agents")).toContain("flex: none");
+  expect(rule("#item-title")).not.toContain("flex-wrap");
 });
 
 test("the pinned line keeps the PR's state icon, number and one-line title", async () => {
