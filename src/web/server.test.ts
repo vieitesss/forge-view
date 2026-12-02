@@ -5,6 +5,7 @@ import type { Item, ItemDetail, ListedPR, RepoItems, Review } from "../github/in
 import type { Poller, PollerStatus } from "../poller/index.ts";
 import { openStore, type Store } from "../store/index.ts";
 import type { RenderMarkdown } from "./markdown.ts";
+import { PR_DRAFT_ICON, PR_ICON } from "./icons.ts";
 import { createHandler } from "./server.ts";
 
 let store: Store | undefined;
@@ -223,14 +224,46 @@ test("the Repo page shows the repository as the GitHub link, both tabs with coun
   expect(html).toContain(`href="/item/acme/app/7"`);
 });
 
-test("a PR row on the Repo page carries the same draft, review and checks flags as Home's rows", async () => {
+test("a Repo row shows its author's GitHub avatar, with the login on hover", async () => {
   const { store, handler } = app();
   store.track("acme/app");
-  store.putRepo("acme/app", listing("acme/app", [pr("acme/app", 7, { isDraft: true, reviewDecision: "APPROVED", checks: "PENDING" })]));
+  store.putRepo("acme/app", listing("acme/app", [pr("acme/app", 7, { author: "alice" })]));
 
   const row = (await (await get(handler, "/repo/acme/app")).text()).split(`<div class="pr-row">`)[1] ?? "";
 
-  expect(row).toContain(`aria-label="Draft"`);
+  expect(row).toContain(`<img class="avatar" src="https://github.com/alice.png?size=40" alt="alice" title="alice" loading="lazy" width="20" height="20">`);
+});
+
+test("a Repo row whose author is null keeps the ghost text and shows no image", async () => {
+  const { store, handler } = app();
+  store.track("acme/app");
+  store.putRepo("acme/app", listing("acme/app", [pr("acme/app", 7, { author: null })]));
+
+  const row = (await (await get(handler, "/repo/acme/app")).text()).split(`<div class="pr-row">`)[1] ?? "";
+
+  expect(row).toContain("ghost");
+  expect(row).not.toContain("<img");
+});
+
+test("a draft PR row on the Repo page shows GitHub's draft octicon in the state slot and no Draft flag", async () => {
+  const { store, handler } = app();
+  store.track("acme/app");
+  store.putRepo("acme/app", listing("acme/app", [pr("acme/app", 7, { isDraft: true })]));
+
+  const row = (await (await get(handler, "/repo/acme/app")).text()).split(`<div class="pr-row">`)[1] ?? "";
+
+  expect(row).toContain(`<span class="pr-icon draft">${PR_DRAFT_ICON}</span>`);
+  expect(row).not.toContain(PR_ICON);
+  expect(row).not.toContain(`aria-label="Draft"`);
+});
+
+test("a PR row on the Repo page carries the same review and checks flags as Home's rows", async () => {
+  const { store, handler } = app();
+  store.track("acme/app");
+  store.putRepo("acme/app", listing("acme/app", [pr("acme/app", 7, { reviewDecision: "APPROVED", checks: "PENDING" })]));
+
+  const row = (await (await get(handler, "/repo/acme/app")).text()).split(`<div class="pr-row">`)[1] ?? "";
+
   expect(row).toContain(`aria-label="Review: approved"`);
   expect(row).toContain(`aria-label="Checks: running"`);
 });
@@ -315,11 +348,11 @@ test("page and asset routes answer GET and HEAD only; the send route answers POS
   expect((await call("HEAD", "/")).status).toBe(200);
 });
 
-test("a Home row shows draft, review-decision and checks icons from the PR's fields", async () => {
+test("a Home row shows review-decision and checks icons from the PR's fields", async () => {
   const { store, handler } = app();
   store.track("acme/app");
   store.putRepo("acme/app", listing("acme/app", [
-    pr("acme/app", 1, { isDraft: true, reviewDecision: "CHANGES_REQUESTED", checks: "FAILURE" }),
+    pr("acme/app", 1, { reviewDecision: "CHANGES_REQUESTED", checks: "FAILURE" }),
     pr("acme/app", 2),
   ]));
 
@@ -328,12 +361,39 @@ test("a Home row shows draft, review-decision and checks icons from the PR's fie
 
   expect(rows).toHaveLength(3); // every row has a flags group
   const slots = (row: string) => row.split("</span></span>")[0]!.match(/<span class="pr-flag[ "]/g)!.length;
-  expect([slots(rows[1]!), slots(rows[2]!)]).toEqual([3, 3]); // fixed slots keep the columns aligned
+  expect([slots(rows[1]!), slots(rows[2]!)]).toEqual([2, 2]); // fixed slots keep the columns aligned
   const flagged = rows[1]!.split("</span></span>")[0]!;
-  expect(rows[2]!.split("</span></span>")[0]!).not.toContain("aria-label");
-  expect(flagged).toContain(`aria-label="Draft"`);
   expect(flagged).toContain(`aria-label="Review: changes requested"`);
   expect(flagged).toContain(`aria-label="Checks: failing"`);
+  expect(flagged).not.toContain(`aria-label="Draft"`);
+});
+
+test("a non-draft PR with no review decision asks for review, and a draft with none asks for nothing", async () => {
+  const { store, handler } = app();
+  store.track("acme/app");
+  store.putRepo("acme/app", listing("acme/app", [
+    pr("acme/app", 1, { reviewDecision: null }),
+    pr("acme/app", 2, { isDraft: true, reviewDecision: null }),
+  ]));
+
+  const html = await (await get(handler, "/")).text();
+  const slots = (row: string) => row.split("</span></span>")[0]!;
+  const rows = html.split(`<span class="pr-flags">`);
+
+  expect(slots(rows[1]!)).toContain(`aria-label="Review: needed"`);
+  expect(slots(rows[2]!)).not.toContain("aria-label");
+});
+
+test("a draft PR row on Home shows GitHub's draft octicon and no Draft flag", async () => {
+  const { store, handler } = app();
+  store.track("acme/app");
+  store.putRepo("acme/app", listing("acme/app", [pr("acme/app", 1, { isDraft: true })]));
+
+  const row = (await (await get(handler, "/")).text()).split(`<div class="pr-row">`)[1] ?? "";
+
+  expect(row).toContain(`<span class="pr-icon draft">${PR_DRAFT_ICON}</span>`);
+  expect(row).not.toContain(PR_ICON);
+  expect(row).not.toContain(`aria-label="Draft"`);
 });
 
 const detail = (repo: string, number: number, extra: Partial<ItemDetail> = {}): ItemDetail => ({
@@ -374,6 +434,35 @@ test("a tracked, cached PR shows header, tabs and body, with the checks popover 
   expect(html).not.toContain("Not built yet");
   expect(html.indexOf("unit")).toBeLessThan(html.indexOf("lint")); // the failing job leads
   expect(html).toContain("1 failing of 2 checks");
+});
+
+test("the Item header and each comment show the author's avatar inside the profile link", async () => {
+  const { store, handler } = app({ markdown: async (text) => text });
+  store.track("acme/app");
+  store.putItem("acme/app", 5, detail("acme/app", 5, {
+    comments: [{ author: "bob", body: "hi", createdAt: "2026-05-02T10:00:00Z", url: "https://x/c", path: null, line: null }],
+  }));
+
+  const html = await (await get(handler, "/item/acme/app/5")).text();
+
+  expect(html).toContain(`<a class="user-ref" href="https://github.com/alice" target="_blank" rel="noreferrer"><img class="avatar" src="https://github.com/alice.png?size=40" alt="alice" title="alice"`);
+  expect(html).toContain(`<img class="avatar" src="https://github.com/bob.png?size=40" alt="bob" title="bob"`);
+});
+
+test("an Item and a comment with no author show ghost text and no avatar", async () => {
+  const { store, handler } = app({ markdown: async (text) => text });
+  store.track("acme/app");
+  const base = detail("acme/app", 5);
+  store.putItem("acme/app", 5, {
+    ...base,
+    item: { ...base.item, author: null },
+    comments: [{ author: null, body: "hi", createdAt: "2026-05-02T10:00:00Z", url: "https://x/c", path: null, line: null }],
+  });
+
+  const html = await (await get(handler, "/item/acme/app/5")).text();
+
+  expect(html.match(/ghost/g)).toHaveLength(2); // the header and the comment
+  expect(html).not.toContain(`class="avatar"`);
 });
 
 test("a PR's Diff pane shows counts, one block per file, escaped patches and a muted line for a null patch", async () => {
