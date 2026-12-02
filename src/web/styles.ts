@@ -164,11 +164,13 @@ code { font: .85em/1.5 var(--mono); background: var(--panel-2); border-radius: 4
 #item-health { align-items: center; margin-top: var(--space-1); }
 /* The compact line is a Home PR row: state icon, #number, and the title ellipsised to one line.
    It takes no room until the client sees the #item-title leave the viewport. */
-.item-sticky.item-bar { margin-top: 0; padding-top: 0; }
+.item-sticky.item-bar { margin-top: 0; padding-top: 0; transition: padding-top 120ms ease; }
 .item-compact { display: flex; align-items: center; gap: var(--space-3); height: 0; overflow: hidden; visibility: hidden;
   transition: height 120ms ease; }
+/* Pinned, the line sits a space below the viewport top, and takes that space with it as it grows. */
+html[data-compact] .item-sticky.item-bar { padding-top: var(--space-4); }
 html[data-compact] .item-compact { height: 32px; visibility: visible; }
-@media (prefers-reduced-motion: reduce) { .item-compact { transition: none; } }
+@media (prefers-reduced-motion: reduce) { .item-compact, .item-sticky.item-bar { transition: none; } }
 .meta-small { display: inline-flex; gap: var(--space-3); align-items: baseline; flex-wrap: wrap; font-size: 12px; }
 .meta-end { margin-left: auto; }
 .gh-ref { font-size: 12px; color: var(--muted); }
