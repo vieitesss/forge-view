@@ -412,3 +412,11 @@ test("a Home row flags Ready to merge only for a non-draft, approved PR with pas
   expect(rows.map((row) => flagsOf(row).match(/<span class="pr-flag[ "]/g)!.length)).toEqual([4, 4, 4, 4, 4]);
   expect(rows.map((row) => flagsOf(row).includes(`aria-label="Ready to merge"`))).toEqual([true, false, false, false, false]);
 });
+
+test("an Item number is plain decimal digits from 1: 1e3, 0x10, +1, 1.0, 01 are 404", async () => {
+  const { handler } = app();
+
+  for (const n of ["1e3", "0x10", "+1", "1.0", "01", "0", "-1", "abc", "99999999999999999999"]) {
+    expect((await get(handler, `/item/acme/app/${n}`)).status).toBe(404);
+  }
+});

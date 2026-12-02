@@ -101,7 +101,7 @@ export function createHandler(deps: AppDeps): (request: Request) => Promise<Resp
    * is never fetched.
    */
   async function item(owner: string, name: string, rawNumber: string): Promise<Response> {
-    const number = Number(rawNumber);
+    const number = /^[1-9]\d*$/.test(rawNumber) ? Number(rawNumber) : NaN;
     const display = `${owner}/${name}`;
     const title = `${repoShort(display)}#${rawNumber}`;
     const repo = parseRepo(display)?.id;
@@ -136,7 +136,7 @@ export function createHandler(deps: AppDeps): (request: Request) => Promise<Resp
 
   /** The hover card's data, from the cached listing or the cached Item: never a GitHub call. */
   function hoverItem(owner: string, name: string, rawNumber: string): Response {
-    const number = Number(rawNumber);
+    const number = /^[1-9]\d*$/.test(rawNumber) ? Number(rawNumber) : NaN;
     const repo = parseRepo(`${owner}/${name}`)?.id;
     if (repo === undefined) return new Response("not found", { status: 404 });
     const item = store.itemSummary(repo, number);
