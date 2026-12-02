@@ -10,6 +10,7 @@ import {
   fetchRepo as githubRepo,
   probeRepo as githubProbe,
   viewer as githubViewer,
+  type Item,
   type ItemDetail,
   type ItemKind,
   type RepoItems,
@@ -176,18 +177,38 @@ export function createPoller(deps: PollerDeps): Poller {
     );
   };
 
+  /**
+   * Whether the cached listing contradicts a fresh Item: a list of open ones holds an Item that
+   * is not open, or a list of merged or closed ones holds an Item that is. Belonging to no list
+   * contradicts nothing — an Item older than the 30-day window is in none of them.
+   */
+  const contradictsListing = (repo: string, fresh: Item): boolean => {
+    const listing = store.getRepo(repo)?.value;
+    if (listing === undefined) return false;
+    const holds = (items: Item[]): boolean => items.some((listed) => listed.number === fresh.number);
+    const open = holds(listing.openPRs) || holds(listing.openIssues);
+    const closed = holds(listing.mergedLast30Days) || holds(listing.closedLast30Days);
+    return fresh.state === "OPEN" ? !open && closed : open;
+  };
+
   const refreshItem = (rawRepo: string, kind: ItemKind, number: number, options?: { force?: boolean }): Promise<void> => {
     const repo = parseRepo(rawRepo)?.id;
     if (repo === undefined) return Promise.resolve();
     const cached = store.getItem(repo, number);
     if (options?.force !== true && cached !== null && clock() - cached.fetchedAt.getTime() < ITEM_FRESH_MS) return Promise.resolve();
     if (!isTracked(repo)) return Promise.resolve();
-    return share(itemFetches, `${repo}:${number}`, () =>
-      attempt(repo, async () => {
+    return share(itemFetches, `${repo}:${number}`, async () => {
+      // A fresh Item whose open/closed state moved means the listing it was read from is stale.
+      let reconcile = false;
+      await attempt(repo, async () => {
         const detail = await fetchItem(repo, kind, number);
-        return store.putItem(repo, number, detail);
-      }),
-    );
+        const stored = store.putItem(repo, number, detail);
+        reconcile = stored && contradictsListing(repo, detail.item);
+        return stored;
+      });
+      // One listing fetch fixes every list at once, which beats patching the cached copy by hand.
+      if (reconcile) await refreshRepo(repo);
+    });
   };
 
   /**

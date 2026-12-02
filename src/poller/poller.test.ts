@@ -429,6 +429,70 @@ test("an Item fetched a moment ago is served from the cache, not refetched", asy
   expect(store.getItem("prefapp/daggerverse", 465)?.value.item.number).toBe(465);
 });
 
+test("an Item refreshed as merged while the listing still has it open refetches the listing", async () => {
+  const { poller, github, store } = harness(["prefapp/daggerverse"]);
+  store.putRepo("prefapp/daggerverse", {
+    ...repoItems("prefapp/daggerverse"),
+    openPRs: [listedPR("prefapp/daggerverse", 465)],
+  });
+  github.states.set("prefapp/daggerverse#465", "MERGED");
+
+  await poller.refreshItem("prefapp/daggerverse", "pr", 465);
+
+  expect(github.itemCalls).toEqual(["prefapp/daggerverse#465"]);
+  expect(github.repoCalls).toEqual(["prefapp/daggerverse"]);
+  // The listing the page reads no longer holds it open.
+  expect(store.getRepo("prefapp/daggerverse")?.value.openPRs).toEqual([]);
+});
+
+test("an Item refreshed as closed while the listing still has it open refetches the listing", async () => {
+  const { poller, github, store } = harness(["prefapp/daggerverse"]);
+  store.putRepo("prefapp/daggerverse", {
+    ...repoItems("prefapp/daggerverse"),
+    openIssues: [item("prefapp/daggerverse", "issue", 472)],
+  });
+  github.states.set("prefapp/daggerverse#472", "CLOSED");
+
+  await poller.refreshItem("prefapp/daggerverse", "issue", 472);
+
+  expect(github.repoCalls).toEqual(["prefapp/daggerverse"]);
+  expect(store.getRepo("prefapp/daggerverse")?.value.openIssues).toEqual([]);
+});
+
+test("an Item refreshed as open while the listing has it merged refetches the listing", async () => {
+  const { poller, github, store } = harness(["prefapp/daggerverse"]);
+  store.putRepo("prefapp/daggerverse", {
+    ...repoItems("prefapp/daggerverse"),
+    mergedLast30Days: [mergedPR("prefapp/daggerverse", 465)],
+  });
+
+  await poller.refreshItem("prefapp/daggerverse", "pr", 465);
+
+  expect(github.repoCalls).toEqual(["prefapp/daggerverse"]);
+});
+
+test("an Item whose state matches the listing's list fetches no listing", async () => {
+  const { poller, github, store } = harness(["prefapp/daggerverse"]);
+  store.putRepo("prefapp/daggerverse", {
+    ...repoItems("prefapp/daggerverse"),
+    openPRs: [listedPR("prefapp/daggerverse", 465)],
+  });
+
+  await poller.refreshItem("prefapp/daggerverse", "pr", 465);
+
+  expect(github.itemCalls).toEqual(["prefapp/daggerverse#465"]);
+  expect(github.repoCalls).toEqual([]);
+});
+
+test("an Item the listing holds nowhere contradicts nothing, so no listing is fetched", async () => {
+  const { poller, github, store } = harness(["prefapp/daggerverse"]);
+  store.putRepo("prefapp/daggerverse", repoItems("prefapp/daggerverse"));
+
+  await poller.refreshItem("prefapp/daggerverse", "pr", 465);
+
+  expect(github.repoCalls).toEqual([]);
+});
+
 test("a forced refresh drops the freshness rule, so a write's new state can be read back", async () => {
   const { poller, github, store } = harness(["prefapp/daggerverse"]);
   store.putItem("prefapp/daggerverse", 465, itemDetail("prefapp/daggerverse", "pr", 465));
