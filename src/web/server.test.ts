@@ -1,8 +1,8 @@
 import { afterEach, expect, spyOn, test } from "bun:test";
 
 import { fakeClock } from "../fake-clock.ts";
-import { RateLimited } from "../github/index.ts";
-import type { BranchUpdateResult, CopilotRequestResult, Item, ItemDetail, ListedPR, RepoItems, Review } from "../github/index.ts";
+import { RateLimited, fetchItem } from "../github/index.ts";
+import type { BranchUpdateResult, CopilotRequestResult, GhRunner, Item, ItemDetail, ListedPR, RepoItems, Review } from "../github/index.ts";
 import type { Poller, PollerStatus } from "../poller/index.ts";
 import { openStore, type Store } from "../store/index.ts";
 import type { RenderMarkdown } from "./markdown.ts";
@@ -787,6 +787,44 @@ const graphOf = (html: string) => {
   const match = /<script type="application\/json" id="graph-data">(.*?)<\/script>/s.exec(html);
   return match ? (JSON.parse(match[1]!) as { focus: string; nodes: Array<{ id: string; kind: string | null; state: string | null; title: string }>; edges: Array<{ source: string; target: string; closing: boolean }> }) : null;
 };
+
+test("the Relation Graph draws a Link that only a comment writes", async () => {
+  const { store, handler } = app();
+  store.track("acme/app");
+  const ok = (data: unknown) => ({ status: 200, body: JSON.stringify(data), stderr: "", headers: {} });
+  const runner: GhRunner = async (args) => {
+    if (!args.includes("graphql")) return ok([]);
+    return ok({
+      data: {
+        repository: {
+          nameWithOwner: "acme/app",
+          pullRequest: {
+            number: 1,
+            title: "Add gizmo",
+            state: "OPEN",
+            url: "https://github.com/acme/app/pull/1",
+            updatedAt: "2026-05-01T09:00:00Z",
+            body: "Body",
+            author: { login: "owner" },
+            comments: {
+              pageInfo: { hasNextPage: false, endCursor: null },
+              nodes: [{ author: { login: "owner" }, body: "The remaining work is tracked in #2", createdAt: "2026-05-01T09:00:00Z", url: "u" }],
+            },
+            reviews: { pageInfo: { hasNextPage: false, endCursor: null }, nodes: [] },
+            reviewThreads: { pageInfo: { hasNextPage: false, endCursor: null }, nodes: [] },
+            statusCheckRollup: null,
+            commits: { nodes: [] },
+          },
+        },
+      },
+    });
+  };
+  store.putItem("acme/app", 1, await fetchItem("acme/app", "pr", 1, runner));
+
+  const graph = graphOf(await (await get(handler, "/item/acme/app/1")).text())!;
+
+  expect(graph.edges).toEqual([{ source: "acme/app#1", target: "acme/app#2", closing: false }]);
+});
 
 test("the Relation Graph has the focus, its Link targets and the cached Items that link to it, with closing flags", async () => {
   const { store, handler } = app();
