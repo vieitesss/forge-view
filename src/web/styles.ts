@@ -14,6 +14,7 @@ export const STYLES = `
 :root {
   --bg: #ffffff; --panel: #f7f7f8; --panel-2: #ececee; --line: #d4d4d8; --text: #1a1a1c;
   --muted: #5c5c63; --closing: #cf222e; --ok: #1a7f37; --warn: #9a6700; --merged: #8250df;
+  --agent: #0b62c4;
   --code-bg: #f7f7f8; --add-bg: #dafbe1; --del-bg: #ffebe9; --hunk-bg: #ececee; --gap-bg: #f1f1f3;
   --skel: #e6e6e9; --ink: #1b2a3d; --edge: #6b6b73; --focus: #1a1a1c; --shadow: #1a1a1c26; --hover: #ececee;
   --sans: "Geist", ui-sans-serif, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
@@ -25,6 +26,7 @@ export const STYLES = `
   :root {
     --bg: #0e0e0f; --panel: #151516; --panel-2: #1d1d1f; --line: #2c2c2f; --text: #ececee;
     --muted: #9a9aa1; --closing: #e0705a; --ok: #5fbf86; --warn: #d9a750; --merged: #b18ae0;
+    --agent: #7cb3f0;
     --code-bg: #0a0a0b; --add-bg: #12281b; --del-bg: #2b1614; --hunk-bg: #121213; --gap-bg: #080809;
     --skel: #202022; --ink: #c9d4e3; --edge: #9a9aa1; --focus: #f5f5f7; --shadow: #0009; --hover: #1d1d1f;
   }
@@ -151,19 +153,46 @@ code { font: .85em/1.5 var(--mono); background: var(--panel-2); border-radius: 4
 .meta-small { display: inline-flex; gap: var(--space-3); align-items: baseline; flex-wrap: wrap; font-size: 12px; }
 .meta-end { margin-left: auto; }
 .gh-ref { font-size: 12px; color: var(--muted); }
-/* The writes: GitHub's "Update branch", and an Agent Session's one-click run. */
-.branch-update, .pr-body-update, .resolve-conflicts { display: inline-flex; align-items: center; gap: var(--space-2); padding: var(--space-1) var(--space-3);
+/* The writes: GitHub's "Update branch", and the Agent menu's confirm steps. */
+.branch-update, .agent-start, .agent-cancel { display: inline-flex; align-items: center; gap: var(--space-2); padding: var(--space-1) var(--space-3);
   border: 1px solid var(--line); border-radius: 6px; background: none; color: var(--text); font: inherit; font-size: 12px; cursor: pointer; }
 .branch-update svg { width: 12px; height: 12px; fill: currentColor; }
-.branch-update:hover, .pr-body-update:hover, .resolve-conflicts:hover { background: var(--hover); }
-.branch-update[disabled], .pr-body-update[disabled], .resolve-conflicts[disabled] { color: var(--muted); cursor: default; }
+.branch-update:hover, .agent-start:hover, .agent-cancel:hover { background: var(--hover); }
+.branch-update[disabled], .agent-start[disabled], .agent-cancel[disabled] { color: var(--muted); cursor: default; }
 /* A finished Agent Session: its one-line result or its error, what it was refused, and the
    command that resumes it. The denials span the row, because each is a sentence, not a word. */
-.agent-session { display: inline-flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-3); font-size: 12px; }
 .agent-session-status { color: var(--muted); }
 .agent-session-status.failed, .agent-session-denials li { color: var(--closing); }
 .agent-session-denials { flex: 1 0 100%; margin: 0; padding: 0; list-style: none; }
 .agent-session-resume { font-family: var(--mono); color: var(--muted); user-select: all; }
+/* The Agent menu: every kind this Item may start, each opening a confirm step. It shares the one
+   agent accent with the chips, so a run reads as a run wherever it sits. */
+.agent-menu { position: relative; font-size: 12px; }
+.agent-menu > summary { display: inline-flex; align-items: center; gap: var(--space-2); color: var(--agent); cursor: pointer; list-style: none; }
+.agent-menu > summary::-webkit-details-marker { display: none; }
+.agent-menu svg, .agent-chip svg { width: 16px; height: 16px; flex: none; fill: currentColor; }
+.agent-verbs { position: absolute; z-index: 30; top: calc(100% + var(--space-2)); left: 0; min-width: 220px; max-width: min(360px, 90vw);
+  background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: var(--space-2); box-shadow: 0 10px 28px var(--shadow); }
+.agent-verb > summary { display: flex; padding: var(--space-2) var(--space-3); border-radius: 5px; cursor: pointer; list-style: none; }
+.agent-verb > summary::-webkit-details-marker { display: none; }
+.agent-verb > summary:hover { background: var(--hover); }
+.agent-verb[disabled] { display: block; width: 100%; padding: var(--space-2) var(--space-3); border: 0; background: none; color: var(--muted); font: inherit; text-align: left; }
+.agent-confirm { padding: var(--space-2) var(--space-3) var(--space-3); }
+.agent-confirm p { margin: 0 0 var(--space-3); font-size: 12px; }
+.agent-error { display: block; margin-top: var(--space-2); color: var(--closing); }
+/* One chip per kind with a record, beside the menu. A run still going reads as in progress. */
+.agent-chip { position: relative; font-size: 12px; }
+.agent-chip > summary { display: inline-flex; align-items: center; gap: var(--space-2); padding: var(--space-1) var(--space-3);
+  border: 1px solid var(--line); border-radius: 999px; color: var(--agent); cursor: pointer; list-style: none; }
+.agent-chip > summary::-webkit-details-marker { display: none; }
+.agent-chip.failed > summary { color: var(--closing); }
+.agent-chip.running > summary { animation: copilot-pending 1.6s ease-in-out infinite; }
+@media (prefers-reduced-motion: reduce) { .agent-chip.running > summary { animation: none; } }
+.agent-chip-body { position: absolute; z-index: 30; top: calc(100% + var(--space-2)); left: 0; min-width: 220px; max-width: min(420px, 90vw);
+  background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: var(--space-3); box-shadow: 0 10px 28px var(--shadow); }
+.agent-dismiss { position: absolute; top: var(--space-2); right: var(--space-2); padding: 0 var(--space-2); border: 0; background: none;
+  color: var(--muted); font: inherit; line-height: 1.4; cursor: pointer; }
+.agent-dismiss:hover { color: var(--closing); }
 .branch-conflict { display: inline-flex; align-items: center; gap: var(--space-2); font-size: 12px; color: var(--closing); }
 .branch-conflict svg { width: 12px; height: 12px; fill: currentColor; }
 .branch-error { font-size: 12px; color: var(--closing); }

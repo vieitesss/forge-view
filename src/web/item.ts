@@ -8,7 +8,7 @@ import { copilotSlot } from "./copilot.ts";
 import { diffPane } from "./diff.ts";
 import { graphSlot, type GraphData } from "./graph.ts";
 import { html, raw, type Child, type SafeHtml } from "./html.ts";
-import { CONFLICT_ICON, SYNC_ICON } from "./icons.ts";
+import { AGENT_ICON, CONFLICT_ICON, SYNC_ICON } from "./icons.ts";
 import { localLinks } from "./markdown.ts";
 
 /** Caps mark a body or comment long enough to cap its box's height, so one enormous body cannot
@@ -76,56 +76,88 @@ export const canResolveConflicts = (
   isCarriedRef(detail.baseRefName) &&
   detail.headRefName !== detail.baseRefName;
 
-/** What one kind of Agent Session looked like on the page: its gate and the words of its button. */
+/** What one kind of Agent Session offers on the page: its gate, its verb, and what its run does. */
 interface AgentButton {
   eligible: (detail: ItemDetail) => boolean;
-  /** The button's own class, so the two runs read differently at a glance. */
-  className: string;
+  /** The plain verb, on the menu entry and on the run's chip. */
   label: string;
-  running: string;
+  /** The confirm step's words: what the run will do, said before anything starts. */
+  confirm: (detail: ItemDetail) => SafeHtml;
 }
 
-/** One entry per Agent Session kind an Item page may start. */
+/** One entry per Agent Session kind an Item page may start, in the order the menu lists them. */
 const AGENT_BUTTONS: Record<AgentSessionKind, AgentButton> = {
-  "pr-body": { eligible: canUpdatePrBody, className: "pr-body-update", label: "Update PR body", running: "Updating PR body…" },
-  "resolve-conflicts": { eligible: canResolveConflicts, className: "resolve-conflicts", label: "Resolve with agent", running: "Resolving conflicts…" },
+  "pr-body": {
+    eligible: canUpdatePrBody,
+    label: "Update PR body",
+    confirm: () => html`Rewrites this PR's body with <code>/visual-pr</code> and publishes it to GitHub.`,
+  },
+  "resolve-conflicts": {
+    eligible: canResolveConflicts,
+    label: "Resolve conflicts",
+    // The gate runs first, so an eligible PR carries both branches the words name.
+    confirm: (detail) =>
+      html`Merges <code>${detail.baseRefName}</code> into <code>${detail.headRefName}</code>, resolves the conflicts, runs the repo's checks and pushes <code>${detail.headRefName}</code>.`,
+  },
 };
 
+const AGENT_KINDS: readonly AgentSessionKind[] = ["pr-body", "resolve-conflicts"];
+
+/** Where an Item's run of one kind is started, followed and dismissed. */
+const agentPath = (item: Item, kind: AgentSessionKind): string => `/api/agent/${kind}/${item.repo}/${item.number}`;
+
 /**
- * One kind's button and its run: one click starts the Agent Session, the latest run of each kind
- * per Item (two kinds may run at once), and a finished run says what it did or why it stopped,
- * what it was refused, and how to resume it. The server refuses the rest before running anything.
- *
- * A run can make its own PR stop qualifying — a resolved conflict is no longer conflicting — so
- * a run this page already knows about keeps its lines even when its button is gone.
+ * The Agent menu: one entry per kind this Item may start, and one confirm step behind it, so the
+ * owner reads what the run will do before anything starts. A kind already running offers no
+ * second run; another kind is free to run beside it. No menu when no kind is eligible.
  */
-function agentNote(detail: ItemDetail, kind: AgentSessionKind, sessions: AgentSession[]): SafeHtml | null {
+function agentMenu(detail: ItemDetail, sessions: AgentSession[]): SafeHtml | null {
   const { item } = detail;
-  const words = AGENT_BUTTONS[kind];
-  const own = sessions.find((session) => session.kind === kind) ?? null;
-  const eligible = words.eligible(detail);
-  if (!eligible && own === null) return null;
-  const running = own?.state === "running";
-  const note = own === null || running ? null : own.state === "done" ? own.result : own.error;
-  const button = eligible
-    ? html`<button class="${words.className}" type="button" data-agent-session="/api/agent/${kind}/${item.repo}/${item.number}" data-agent-running="${words.running}"${running && html` disabled`}>${running ? words.running : words.label}</button>`
+  const running = new Set(sessions.filter((session) => session.state === "running").map((session) => session.kind));
+  const verbs = AGENT_KINDS.filter((kind) => AGENT_BUTTONS[kind].eligible(detail)).map((kind) => {
+    const words = AGENT_BUTTONS[kind];
+    return running.has(kind)
+      ? html`<button class="agent-verb" type="button" disabled>${words.label}</button>`
+      : html`<details class="agent-verb"><summary>${words.label}</summary><div class="agent-confirm"><p>${words.confirm(detail)}</p><button class="agent-start" type="button" data-agent-session="${agentPath(item, kind)}">Run</button><button class="agent-cancel" type="button">Cancel</button><span class="agent-error" role="status"></span></div></details>`;
+  });
+  return verbs.length > 0
+    ? html`<details class="agent-menu" id="agent-menu"><summary>${AGENT_ICON}Agent</summary><div class="agent-verbs">${verbs}</div></details>`
     : null;
-  const status = html`<span class="agent-session-status${own?.state === "failed" ? " failed" : ""}" role="status">${note ?? ""}</span>`;
-  const denied = own?.denials ?? [];
-  const refused = denied.length > 0 && html`<ul class="agent-session-denials">${denied.map(denialLine)}</ul>`;
-  const resume = own?.sessionId
-    ? html`<code class="agent-session-resume" title="Copy to resume this Agent Session in the terminal">claude --resume ${own.sessionId}</code>`
-    : null;
-  return html`<span class="agent-session">${button}${status}${refused}${resume}</span>`;
 }
 
 /**
- * The merge state's slot: GitHub's page for a conflict a person resolves by hand, the one-click
- * update for a branch behind its base, and the run that resolves a conflict itself. Only an
- * open PR has a branch to bring up to date, and a detail cached before the merge state was
- * fetched has none at all.
+ * One kind's run, as a chip: what it says, what it was refused, how to resume it, and — once it
+ * has finished — the ✕ that dismisses the record. A run can make its own PR stop qualifying (a
+ * resolved conflict is no longer conflicting), so a chip outlives the menu entry that started it.
  */
-function mergeNote(detail: ItemDetail, sessions: AgentSession[]): SafeHtml | null {
+function agentChip(detail: ItemDetail, session: AgentSession): SafeHtml {
+  const { item } = detail;
+  const running = session.state === "running";
+  const note = running ? "running…" : session.state === "done" ? session.result : session.error;
+  const refused =
+    session.denials.length > 0 && html`<ul class="agent-session-denials">${session.denials.map(denialLine)}</ul>`;
+  const resume = session.sessionId
+    ? html`<code class="agent-session-resume" title="Copy to resume this Agent Session in the terminal">claude --resume ${session.sessionId}</code>`
+    : null;
+  const dismiss = running
+    ? null
+    : html`<button class="agent-dismiss" type="button" data-agent-dismiss title="Dismiss this run" aria-label="Dismiss this run">✕</button>`;
+  return html`<details class="agent-chip ${session.state}" data-agent-session="${agentPath(item, session.kind)}"><summary>${AGENT_ICON}${AGENT_BUTTONS[session.kind].label}</summary><div class="agent-chip-body"><span class="agent-session-status${session.state === "failed" ? " failed" : ""}" role="status">${note ?? ""}</span>${refused}${resume}${dismiss}</div></details>`;
+}
+
+/** The menu and the chips beside it: what this Item may start, and what it has already run. */
+function agentBlock(detail: ItemDetail, sessions: AgentSession[]): SafeHtml | null {
+  const menu = agentMenu(detail, sessions);
+  const chips = sessions.map((session) => agentChip(detail, session));
+  return menu === null && chips.length === 0 ? null : html`${menu}${chips}`;
+}
+
+/**
+ * The merge state's slot: GitHub's page for a conflict a person resolves by hand, and the
+ * one-click update for a branch behind its base. Only an open PR has a branch to bring up to
+ * date, and a detail cached before the merge state was fetched has none at all.
+ */
+function mergeNote(detail: ItemDetail): SafeHtml | null {
   const { item, merge } = detail;
   const open = item.state === "OPEN";
   const conflict = open && merge?.mergeable === "CONFLICTING" ? conflictNote(item.url) : null;
@@ -133,8 +165,7 @@ function mergeNote(detail: ItemDetail, sessions: AgentSession[]): SafeHtml | nul
     open && merge != null && merge.mergeable !== "CONFLICTING" && merge.viewerCanUpdateBranch && merge.status === "BEHIND"
       ? updateButton(item.repo, item.number)
       : null;
-  const resolve = agentNote(detail, "resolve-conflicts", sessions);
-  return conflict || update || resolve ? html`${conflict}${update}${resolve}` : null;
+  return conflict || update ? html`${conflict}${update}` : null;
 }
 
 /** One refused action, after the fact: the tool, why it was refused, and never an approval. */
@@ -167,7 +198,7 @@ function header(detail: ItemDetail, login: string | null, sessions: AgentSession
     : null;
   return html`<div class="item-sticky">
   <h1 id="item-title">${item.title}</h1>
-  <div class="row" id="item-meta"><span class="badge state-${state}">${state}</span>${item.kind === "pr" && checksSummary(detail.checks)}${copilot}${item.kind === "pr" && mergeNote(detail, sessions)}${item.kind === "pr" && agentNote(detail, "pr-body", sessions)}<a class="gh-ref" href="${item.url}" target="_blank" rel="noreferrer">${item.repo}#${item.number}</a><span class="meta-small meta-end">${userLink(item.author)} <span class="muted">updated ${item.updatedAt.slice(0, 10)}</span></span></div>
+  <div class="row" id="item-meta"><span class="badge state-${state}">${state}</span>${item.kind === "pr" && checksSummary(detail.checks)}${copilot}${item.kind === "pr" && mergeNote(detail)}${item.kind === "pr" && agentBlock(detail, sessions)}<a class="gh-ref" href="${item.url}" target="_blank" rel="noreferrer">${item.repo}#${item.number}</a><span class="meta-small meta-end">${userLink(item.author)} <span class="muted">updated ${item.updatedAt.slice(0, 10)}</span></span></div>
   <nav class="tabs" aria-label="Item views">${tabs}</nav>
 </div>`;
 }
