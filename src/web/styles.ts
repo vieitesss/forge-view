@@ -43,9 +43,12 @@ main.shell { flex: 1 1 auto; min-width: 0; padding: 20px 20px 80px; }
   background: var(--panel); border-right: 1px solid var(--line); font-size: 14px; }
 .sidebar-top { display: flex; align-items: baseline; justify-content: space-between; gap: var(--space-3); }
 .brand { font-weight: 650; font-size: 17px; color: var(--text); display: flex; align-items: baseline; gap: var(--space-3); }
-#sidebar-toggle { background: none; color: var(--muted); border: 1px solid var(--line); border-radius: 5px;
-  padding: var(--space-1) 7px; font: inherit; line-height: 1.2; cursor: pointer; }
-#sidebar-toggle::before { content: "«"; }
+#sidebar-toggle { display: inline-flex; align-items: center; background: none; color: var(--muted); border: 1px solid var(--line); border-radius: 5px;
+  padding: var(--space-1) var(--space-2); font: inherit; line-height: 1.2; cursor: pointer; }
+/* Both toggle octicons ship in the markup; html[data-sidebar] shows the one that matches the rail. */
+#sidebar-toggle .icon { display: inline-flex; }
+#sidebar-toggle .icon.expand, html[data-sidebar="collapsed"] #sidebar-toggle .icon.collapse { display: none; }
+html[data-sidebar="collapsed"] #sidebar-toggle .icon.expand { display: inline-flex; }
 #sidebar-toggle:hover { color: var(--text); border-color: var(--focus); }
 .sidebar-nav { display: flex; flex-direction: column; gap: 0; }
 .sidebar-nav .nav-label { margin: 6px 0 0; font-size: 11px; letter-spacing: .1em; text-transform: uppercase; color: var(--muted); }
@@ -62,11 +65,12 @@ main.shell { flex: 1 1 auto; min-width: 0; padding: 20px 20px 80px; }
 .sidebar .search-link { display: flex; gap: var(--space-3); align-items: baseline; width: 100%; padding: 1px var(--space-3);
   border: 0; border-radius: 5px; background: none; color: var(--text); font: 13px/1.45 var(--sans); text-align: left; cursor: pointer; }
 .sidebar .search-link .icon { display: none; }
-.sidebar .search-link .icon svg { width: 14px; height: 14px; fill: currentColor; }
+/* The rail draws the toggle, Search and Home at one size, so the three octicons read as one set. */
+.sidebar .search-link .icon svg, .sidebar .home-link .icon svg, #sidebar-toggle .icon svg {
+  display: block; width: 16px; height: 16px; fill: currentColor; }
 .sidebar .search-link .hint, .sidebar .home-link .hint { margin-left: auto; color: var(--muted); font-size: 11px; letter-spacing: .04em; }
 .sidebar .search-link:hover { background: var(--hover); }
 html[data-sidebar="collapsed"] .sidebar { width: 58px; padding: var(--space-3) 6px; }
-html[data-sidebar="collapsed"] #sidebar-toggle::before { content: "»"; }
 html[data-sidebar="collapsed"] .sidebar .sidebar-top { flex-direction: column; align-items: center; }
 html[data-sidebar="collapsed"] .sidebar .brand, html[data-sidebar="collapsed"] .sidebar .label,
 html[data-sidebar="collapsed"] .sidebar .nav-label, html[data-sidebar="collapsed"] .sidebar .nav-owner,

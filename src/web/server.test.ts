@@ -917,6 +917,23 @@ test("the Home link shows the g h shortcut the way Search shows ⌘K, and names 
   expect(link).toContain(`<span class="hint">G H</span>`);
 });
 
+test("the sidebar rail draws the toggle, Search and Home from one octicon family", async () => {
+  const { store, handler } = app();
+  store.track("acme/app");
+
+  const html = await (await get(handler, "/")).text();
+  const toggle = html.slice(html.indexOf(`id="sidebar-toggle"`), html.indexOf(`<nav class="sidebar-nav"`));
+  const search = html.slice(html.indexOf(`id="search-open"`), html.indexOf(`class="home-link`));
+  const home = html.slice(html.indexOf(`class="home-link`), html.indexOf(`class="nav-label`));
+
+  // Three octicons at one size, so the collapsed rail reads as one family.
+  expect(toggle).toContain(`<svg viewBox="0 0 16 16"`);
+  expect(search).toContain(`<svg viewBox="0 0 16 16"`);
+  expect(home).toContain(`<svg viewBox="0 0 16 16"`);
+  // The home glyph was a font character, which no font family could align with the octicons.
+  expect(html).not.toContain("⌂");
+});
+
 /* ---------- Copilot: one icon per PR, one click asks for a balanced review ---------- */
 
 /** The opening tag of whatever carries `marker`: its class, title and disabled state. */
