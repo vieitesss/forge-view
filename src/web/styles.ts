@@ -102,6 +102,18 @@ h2 { font-size: 15px; }
 .pr-flag { width: 14px; height: 14px; }
 .pr-flag svg { width: 14px; height: 14px; }
 .pr-flag.ok { color: var(--ok); } .pr-flag.bad { color: var(--closing); } .pr-flag.wait { color: var(--warn); } .pr-flag.off { color: var(--muted); }
+/* Copilot's icon: one fixed slot after the flags, whatever it has to say. */
+.pr-copilot { display: inline-flex; flex: none; align-self: center; align-items: center; justify-content: center; width: 16px; height: 16px; }
+.copilot { display: inline-flex; align-items: center; justify-content: center; width: 16px; height: 16px; padding: 0;
+  border: 0; border-radius: 4px; background: none; color: var(--muted); font: inherit; cursor: pointer; }
+.copilot svg { width: 14px; height: 14px; fill: currentColor; }
+.copilot:hover { color: var(--text); }
+.copilot.green { color: var(--ok); } .copilot.blue { color: var(--merged); } .copilot.yellow { color: var(--warn); }
+/* Pending is the one state that moves: a request is in flight, and the button waits for it. */
+.copilot.pending { cursor: default; animation: copilot-pending 1.6s ease-in-out infinite; }
+.copilot[disabled] { cursor: default; }
+@keyframes copilot-pending { 0%, 100% { opacity: .45; } 50% { opacity: 1; } }
+@media (prefers-reduced-motion: reduce) { .copilot.pending { animation: none; } }
 .pr-num, .pr-updated { color: var(--muted); font-size: 13px; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .pr-author { flex: none; display: inline-flex; align-items: center; width: 96px; overflow: hidden; color: var(--muted); font-size: 13px; white-space: nowrap; }
 /* One avatar per name, one 20px round slot, so authors line up down every column. */

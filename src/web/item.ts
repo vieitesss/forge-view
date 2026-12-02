@@ -3,6 +3,7 @@
 
 import type { CheckRun, Comment, Commit, ItemDetail, Review, ReviewThread } from "../github/index.ts";
 import { avatar } from "./avatar.ts";
+import { copilotSlot } from "./copilot.ts";
 import { diffPane } from "./diff.ts";
 import { graphSlot, type GraphData } from "./graph.ts";
 import { esc } from "./layout.ts";
@@ -29,7 +30,7 @@ export const itemSkeleton = (title: string): string =>
   `<div id="item-page"><div class="item-sticky"><h1 id="item-title">${esc(title)}</h1></div>` +
   `<div class="skel"></div><div class="skel w60"></div><div class="skel"></div></div>`;
 
-function header(detail: ItemDetail): string {
+function header(detail: ItemDetail, login: string | null): string {
   const { item } = detail;
   const state = item.state.toLowerCase();
   const tabs = [
@@ -37,10 +38,22 @@ function header(detail: ItemDetail): string {
     `<a class="tab" data-tab="history" href="#history">History</a>`,
     ...(item.kind === "pr" ? [`<a class="tab" data-tab="diff" href="#diff">Diff</a>`] : []),
   ];
+  // Copilot's icon sits with the PR's other state; an issue has no Copilot.
+  const copilot =
+    item.kind === "pr" && detail.copilot
+      ? copilotSlot({
+          repo: item.repo,
+          number: item.number,
+          isDraft: item.isDraft,
+          own: login !== null && item.author === login,
+          copilot: detail.copilot,
+        })
+      : "";
   return `<div class="item-sticky">
   <h1 id="item-title">${esc(item.title)}</h1>
   <div class="row" id="item-meta"><span class="badge state-${esc(state)}">${esc(state)}</span>` +
     `${item.kind === "pr" ? checksSummary(detail.checks) : ""}` +
+    `${copilot}` +
     `<a class="gh-ref" href="${esc(item.url)}" target="_blank" rel="noreferrer">${esc(item.repo)}#${item.number}</a>` +
     `<span class="meta-small meta-end">${userLink(item.author)} <span class="muted">updated ${esc(item.updatedAt.slice(0, 10))}</span></span></div>
   <nav class="tabs" aria-label="Item views">${tabs.join("")}</nav>
@@ -182,12 +195,12 @@ async function historyHtml(markdown: Markdown, detail: ItemDetail): Promise<stri
 const panel = (id: string, heading: string, body: string): string =>
   `<section class="panel" id="panel-${id}"><h2>${heading}</h2>${body}</section>`;
 
-/** The whole page body for a fetched Item. */
-export async function itemPage(detail: ItemDetail, markdown: Markdown, graph: GraphData): Promise<string> {
+/** The whole page body for a fetched Item; `login` is the owner's, which marks their own PRs. */
+export async function itemPage(detail: ItemDetail, markdown: Markdown, graph: GraphData, login: string | null): Promise<string> {
   const { item } = detail;
   const [body, history] = await Promise.all([markdownBlock(markdown, item.body, item.repo, BODY_CAP), historyHtml(markdown, detail)]);
   const diff = item.kind === "pr" ? `<div class="tab-pane" data-pane="diff">${diffPane(detail.files)}</div>` : "";
-  return `<div id="item-page">${header(detail)}
+  return `<div id="item-page">${header(detail, login)}
   <div class="tab-pane" data-pane="overview"><div id="graph-slot">${graphSlot(graph)}</div>${body}</div>
   <div class="tab-pane" data-pane="history">${panel("history", "History", history)}</div>
   ${diff}

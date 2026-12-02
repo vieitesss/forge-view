@@ -3,6 +3,7 @@
 // `(Request) => Response` so tests drive it without opening a port.
 
 import { systemClock, type Clock } from "../clock.ts";
+import type { CopilotRequestResult } from "../github/index.ts";
 import { sendFeedback } from "../review/server.ts";
 import type { Poller } from "../poller/index.ts";
 import { parseRepo } from "../repo-id.ts";
@@ -28,6 +29,8 @@ export interface AppDeps {
   login: string | null;
   /** Reads "ago" text against the same time the store stamps rows with. */
   clock?: Clock;
+  /** Asks Copilot for a review; the one write, injected so tests never reach GitHub. */
+  copilotReview: (repo: string, number: number) => Promise<CopilotRequestResult>;
 }
 
 const HTML = { "content-type": "text/html; charset=utf-8" };
@@ -60,7 +63,7 @@ function streamedPage(shell: string, end: string, run: (send: SendSection) => Pr
 }
 
 export function createHandler(deps: AppDeps): (request: Request) => Promise<Response> {
-  const { store, poller, assets, review, login, clock = systemClock } = deps;
+  const { store, poller, assets, review, login, clock = systemClock, copilotReview } = deps;
   const markdown = cachedMarkdown(deps.markdown);
 
   const shell = (title: string, active: string, content: string): string =>
@@ -114,7 +117,7 @@ export function createHandler(deps: AppDeps): (request: Request) => Promise<Resp
     }
 
     const cached = store.getItem(repo, number);
-    const content = cached ? await itemPage(cached.value, markdown, graphData(store, cached.value.item)) : itemSkeleton(`${display}#${number}`);
+    const content = cached ? await itemPage(cached.value, markdown, graphData(store, cached.value.item), login) : itemSkeleton(`${display}#${number}`);
     return streamedPage(shell(title, repo, content), pageEnd(review), async (send) => {
       const known = cached?.value.item.kind ?? store.itemSummary(repo, number)?.kind;
       // The kind is unknown for an Item never listed: try a PR, then an issue.
@@ -126,7 +129,7 @@ export function createHandler(deps: AppDeps): (request: Request) => Promise<Resp
       if (!fresh) {
         send("error", { message: errorOf(repo) ?? "GitHub returned nothing for this Item" });
       } else if (fresh.fetchedAt.getTime() !== cached?.fetchedAt.getTime()) {
-        send("item", { html: await itemPage(fresh.value, markdown, graphData(store, fresh.value.item)) });
+        send("item", { html: await itemPage(fresh.value, markdown, graphData(store, fresh.value.item), login) });
       }
     });
   }
@@ -179,6 +182,32 @@ export function createHandler(deps: AppDeps): (request: Request) => Promise<Resp
     return { repos, items };
   }
 
+  /**
+   * POST /api/copilot-review/<owner>/<name>/<n>: the one write in the app. A repository
+   * outside the Allowlist is refused before anything is asked of GitHub, and a request that
+   * went through refreshes what the click changed, so the pending state survives a reload.
+   */
+  async function requestCopilot(owner: string, name: string, rawNumber: string, request: Request): Promise<Response> {
+    if (request.method !== "POST") return new Response("method not allowed", { status: 405, headers: { allow: "POST" } });
+    // Every request to this server is same-origin: another page's POST spends the owner's credits.
+    const origin = request.headers.get("origin");
+    if (origin !== null && new URL(origin).host !== new URL(request.url).host) return new Response("forbidden", { status: 403 });
+
+    const repo = parseRepo(`${owner}/${name}`)?.id;
+    const number = /^[1-9]\d*$/.test(rawNumber) ? Number(rawNumber) : NaN;
+    if (repo === undefined || !Number.isSafeInteger(number)) return new Response("not found", { status: 404 });
+    if (!store.trackedRepositories().includes(repo)) return new Response("not found", { status: 404 });
+
+    const result = await copilotReview(repo, number);
+    if (result.status !== "error") {
+      // The Item's detail and its repository's listing both now say pending: refresh each, the
+      // Item even though it was read a moment ago, because the click is what made it stale.
+      void poller.refreshItem(repo, "pr", number, { force: true });
+      void poller.refreshRepo(repo);
+    }
+    return Response.json(result, { status: result.status === "error" ? 502 : 200 });
+  }
+
   async function font(file: string): Promise<Response> {
     if (!/^[A-Za-z0-9._-]+\.(woff2|txt)$/.test(file)) return new Response("no such font", { status: 404 });
     const path = Bun.file(`${FONT_DIR}/${file}`);
@@ -209,6 +238,9 @@ export function createHandler(deps: AppDeps): (request: Request) => Promise<Resp
       if (head === "api" && a === "search" && parts.length === 2) {
         const query = new URL(request.url).searchParams.get("q") ?? "";
         return get(() => Response.json(search(searchIndex(), query)));
+      }
+      if (head === "api" && a === "copilot-review" && b && c && parts[4] && parts.length === 5) {
+        return await requestCopilot(b, c, parts[4], request);
       }
       if (review && pathname === "/api/feedback/send") {
         if (request.method !== "POST") return new Response("method not allowed", { status: 405, headers: { allow: "POST" } });

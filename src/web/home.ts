@@ -4,6 +4,7 @@
 
 import type { ChecksState, ListedPR, RepoItems, ReviewDecision } from "../github/index.ts";
 import type { Cached } from "../store/index.ts";
+import { copilotSlot } from "./copilot.ts";
 import { APPROVED_ICON, CHANGES_ICON, CHECKS_ICON, PR_DRAFT_ICON, PR_ICON, REVIEW_ICON } from "./icons.ts";
 import { esc, itemHref, repoHref } from "./layout.ts";
 
@@ -41,13 +42,15 @@ function reviewFlagOf(pr: ListedPR): { icon: string; tone: string; label: string
   return pr.reviewDecision ? REVIEW_FLAG[pr.reviewDecision] : REVIEW_FLAG.REVIEW_REQUIRED;
 }
 
-/** Review decision and checks in fixed slots, so the column keeps its width; an absent flag is an empty slot. */
+/** Review decision, checks and Copilot in fixed slots, so the column keeps its width; an absent flag is an empty slot. */
 export function flags(pr: ListedPR): string {
   const review = reviewFlagOf(pr);
   const checks = pr.checks && CHECKS_FLAG[pr.checks];
+  const copilot = copilotSlot({ repo: pr.repo, number: pr.number, isDraft: pr.isDraft, own: pr.inFlight, copilot: pr.copilot });
   const slots = [
     review ? flag(review.tone, review.label, review.icon) : EMPTY_FLAG,
     checks ? flag(checks.tone, checks.label, CHECKS_ICON) : EMPTY_FLAG,
+    copilot,
   ];
   return `<span class="pr-flags">${slots.join("")}</span>`;
 }

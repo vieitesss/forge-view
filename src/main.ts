@@ -6,7 +6,7 @@
 
 import { allowlistCommand } from "./cli.ts";
 import { systemClock } from "./clock.ts";
-import { markdown, viewer } from "./github/index.ts";
+import { markdown, requestCopilotReview, spawnRunner, viewer } from "./github/index.ts";
 import { createPoller } from "./poller/index.ts";
 import { defaultStorePath, openStore } from "./store/index.ts";
 import { buildAssets } from "./web/assets.ts";
@@ -42,7 +42,16 @@ const server = Bun.serve({
   port,
   // Home holds the response open while the poller fetches an uncached repository.
   idleTimeout: 120,
-  fetch: createHandler({ store, poller, assets, review, login, markdown, clock: systemClock }),
+  fetch: createHandler({
+    store,
+    poller,
+    assets,
+    review,
+    login,
+    markdown,
+    clock: systemClock,
+    copilotReview: (repo, number) => requestCopilotReview(spawnRunner, repo, number),
+  }),
 });
 
 poller.start();
