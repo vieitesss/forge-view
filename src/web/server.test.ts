@@ -853,11 +853,14 @@ test("the same body in the same repository is rendered once", async () => {
   expect(calls).toBe(1);
 });
 
-test("an Item number is plain decimal digits from 1: 1e3, 0x10, +1, 1.0, 01 are 404", async () => {
+test("an Item number is plain decimal digits from 1: the page, its hover data and a write route all answer 404", async () => {
   const { handler } = app();
 
   for (const n of ["1e3", "0x10", "+1", "1.0", "01", "0", "-1", "abc", "99999999999999999999"]) {
-    expect((await get(handler, `/item/acme/app/${n}`)).status).toBe(404);
+    const page = await get(handler, `/item/acme/app/${n}`);
+    const hover = await get(handler, `/api/item/acme/app/${n}`);
+    const write = await post(handler, `/api/agent/pr-body/acme/app/${n}`);
+    expect([page.status, hover.status, write.status]).toEqual([404, 404, 404]);
   }
 });
 
