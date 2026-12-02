@@ -2813,21 +2813,30 @@ test("the Agent button in the title line is the Thread's only toggle, and an emp
   expect(thread).toContain(`aria-expanded="true"`);
 });
 
-test("the Agent button carries the Thread's status dot while the panel is closed", async () => {
+test("the Agent button wears the Thread's status dot only while the Thread is not idle", async () => {
   const { store: s, handler } = app();
   s.track("acme/busy");
   s.putItem("acme/busy", 7, ownPr("acme/busy", 7));
 
-  const tone = async (state: string): Promise<string | undefined> =>
-    dotOf(await (await get(handler, `/item/acme/busy/7?variant=agent&state=${state}`)).text());
+  const pageOf = async (state: string): Promise<string> =>
+    (await get(handler, `/item/acme/busy/7?variant=agent&state=${state}`)).text();
+  const tone = async (state: string): Promise<string | undefined> => dotOf(await pageOf(state));
 
-  expect([
-    await tone("empty"),
-    await tone("streaming"),
-    await tone("question"),
-    await tone("answer"),
-    await tone("blocked"),
-  ]).toEqual(["none", "running", "waiting", "done", "blocked"]);
+  // Running, waiting for you, blocked: a Thread that wants the owner wears a dot.
+  expect([await tone("streaming"), await tone("question"), await tone("blocked"), await tone("running")]).toEqual([
+    "running",
+    "waiting",
+    "blocked",
+    "running",
+  ]);
+  // No Thread yet, and a Thread with nothing left to do: no dot at all. Not an empty circle and
+  // not a slot kept for one, so the button is the plain Agent button.
+  for (const idle of ["empty", "answer", "handoff"]) {
+    const page = await pageOf(idle);
+    expect(dotOf(page)).toBeUndefined();
+    expect(page).not.toContain("proto-dot");
+    expect(page).toContain("Agent</button>");
+  }
 });
 
 test("the panel's quick actions are the ones the Item allows, and Handoff waits for a message", async () => {
