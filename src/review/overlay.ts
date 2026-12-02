@@ -654,6 +654,7 @@ async function sendAll(): Promise<void> {
     stopStream();
     render();
     setStatus(`Sent. Folder: ${result.dir ?? "(unknown)"}`, "ok");
+    setPanel(false); // the send is the end of the session: the panel has nothing left to say
   } catch (error) {
     setStatus(`Send failed: ${error instanceof Error ? error.message : String(error)}`, "bad");
   } finally {
