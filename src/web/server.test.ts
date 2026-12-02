@@ -218,10 +218,31 @@ test("a Home row shows draft, review-decision and checks icons from the PR's fie
 
   expect(rows).toHaveLength(3); // every row has a flags group
   const slots = (row: string) => row.split("</span></span>")[0]!.match(/<span class="pr-flag[ "]/g)!.length;
-  expect([slots(rows[1]!), slots(rows[2]!)]).toEqual([3, 3]); // fixed slots keep the columns aligned
+  expect([slots(rows[1]!), slots(rows[2]!)]).toEqual([4, 4]); // fixed slots keep the columns aligned
   const flagged = rows[1]!.split("</span></span>")[0]!;
   expect(rows[2]!.split("</span></span>")[0]!).not.toContain("aria-label");
   expect(flagged).toContain(`aria-label="Draft"`);
   expect(flagged).toContain(`aria-label="Review: changes requested"`);
   expect(flagged).toContain(`aria-label="Checks: failing"`);
+});
+
+test("a Home row flags Ready to merge only for a non-draft, approved PR with passing checks", async () => {
+  const { store, handler } = app();
+  store.track("acme/app");
+  const ready = { reviewDecision: "APPROVED", checks: "SUCCESS" } as const;
+  store.putRepo("acme/app", listing("acme/app", [
+    pr("acme/app", 1, ready),
+    pr("acme/app", 2, { ...ready, checks: "FAILURE" }),
+    pr("acme/app", 3, { ...ready, checks: "PENDING" }),
+    pr("acme/app", 4, { ...ready, isDraft: true }),
+    pr("acme/app", 5, { ...ready, reviewDecision: null }),
+  ]));
+
+  const html = await (await get(handler, "/")).text();
+  const rows = html.split(`<span class="pr-flags">`).slice(1);
+
+  expect(rows).toHaveLength(5);
+  const flagsOf = (row: string) => row.split("</span></span>")[0]!;
+  expect(rows.map((row) => flagsOf(row).match(/<span class="pr-flag[ "]/g)!.length)).toEqual([4, 4, 4, 4, 4]);
+  expect(rows.map((row) => flagsOf(row).includes(`aria-label="Ready to merge"`))).toEqual([true, false, false, false, false]);
 });
