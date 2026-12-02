@@ -74,8 +74,13 @@ export interface Poller {
   stop(): void;
   /** Refreshes one repository now, outside the schedule. Never rejects. */
   refreshRepo(repo: string): Promise<void>;
-  /** Stores a fresh copy of one Item unless its cached copy is younger than ITEM_FRESH_MS. `force` skips that rule for a caller whose own write just made the cached copy stale. */
-  refreshItem(repo: string, kind: ItemKind, number: number, options?: { force?: boolean }): Promise<void>;
+  /**
+   * Stores a fresh copy of one Item unless its cached copy is younger than ITEM_FRESH_MS;
+   * `force` skips that rule for a caller whose own write just made the cached copy stale.
+   * Answers whether GitHub was read and its answer stored, so a caller that forced the read
+   * can refuse instead of acting on the cached copy.
+   */
+  refreshItem(repo: string, kind: ItemKind, number: number, options?: { force?: boolean }): Promise<boolean>;
   /** Stops every GitHub call until the limit resets, for a write that met it outside a fetch. */
   backOff(error: RateLimited): void;
   status(): PollerStatus;
@@ -103,7 +108,7 @@ export function createPoller(deps: PollerDeps): Poller {
   const etags = new Map<string, string>();
   /** The fetch already running for each key, so a second caller shares it. */
   const repoFetches = new Map<string, Promise<void>>();
-  const itemFetches = new Map<string, Promise<void>>();
+  const itemFetches = new Map<string, Promise<boolean>>();
 
   let owner: Promise<string> | null = null;
   let cancel: (() => void) | null = null;
@@ -151,28 +156,26 @@ export function createPoller(deps: PollerDeps): Poller {
 
   /**
    * Every GitHub call goes through here. While backed off it returns without calling, so a
-   * caller sees a quiet no-op instead of an error. A failure is recorded for its repository
-   * and keeps the cached value; only a rate limit is worth stopping everything for.
+   * caller sees a quiet no-op instead of an error. It answers whether the read succeeded, so a
+   * caller whose own write needs the fresh data can refuse. A failure is recorded for its
+   * repository and keeps the cached value; only a rate limit is worth stopping everything for.
    */
-  const attempt = async (repo: string, call: () => Promise<boolean>): Promise<void> => {
-    if (backedOff()) return;
+  const attempt = async (repo: string, call: () => Promise<boolean>): Promise<boolean> => {
+    if (backedOff()) return false;
     try {
       // A write the store refused (untracked mid-flight) is not a success.
-      if (await call()) {
-        lastSuccess.set(repo, clock());
-        lastError.delete(repo);
-      }
+      if (!(await call())) return false;
+      lastSuccess.set(repo, clock());
+      lastError.delete(repo);
+      return true;
     } catch (error: unknown) {
       lastError.set(repo, error instanceof Error ? error.message : String(error));
       if (error instanceof RateLimited) backOff(error);
+      return false;
     }
   };
 
-  const share = (
-    fetches: Map<string, Promise<void>>,
-    key: string,
-    start: () => Promise<void>,
-  ): Promise<void> => {
+  const share = <T>(fetches: Map<string, Promise<T>>, key: string, start: () => Promise<T>): Promise<T> => {
     const existing = fetches.get(key);
     if (existing !== undefined) return existing;
     const run = start().finally(() => {
@@ -190,13 +193,13 @@ export function createPoller(deps: PollerDeps): Poller {
     // Forge View never fetches a repository outside the Allowlist; the store also refuses
     // the write, so an untrack during the fetch leaves no row.
     if (!isTracked(repo)) return Promise.resolve();
-    return share(repoFetches, repo, () =>
-      attempt(repo, async () => {
+    return share(repoFetches, repo, async () => {
+      await attempt(repo, async () => {
         const owner = await login();
         const items = await fetchRepo(repo, owner);
         return store.putRepo(repo, items);
-      }),
-    );
+      });
+    });
   };
 
   /**
@@ -213,16 +216,16 @@ export function createPoller(deps: PollerDeps): Poller {
     return fresh.state === "OPEN" ? !open && closed : open;
   };
 
-  const refreshItem = (rawRepo: string, kind: ItemKind, number: number, options?: { force?: boolean }): Promise<void> => {
+  const refreshItem = (rawRepo: string, kind: ItemKind, number: number, options?: { force?: boolean }): Promise<boolean> => {
     const repo = parseRepo(rawRepo)?.id;
-    if (repo === undefined) return Promise.resolve();
+    if (repo === undefined) return Promise.resolve(false);
     const cached = store.getItem(repo, number);
-    if (options?.force !== true && cached !== null && clock() - cached.fetchedAt.getTime() < ITEM_FRESH_MS) return Promise.resolve();
-    if (!isTracked(repo)) return Promise.resolve();
+    if (options?.force !== true && cached !== null && clock() - cached.fetchedAt.getTime() < ITEM_FRESH_MS) return Promise.resolve(false);
+    if (!isTracked(repo)) return Promise.resolve(false);
     return share(itemFetches, `${repo}:${number}`, async () => {
       // A fresh Item whose open/closed state moved means the listing it was read from is stale.
       let reconcile = false;
-      await attempt(repo, async () => {
+      const read = await attempt(repo, async () => {
         const detail = await fetchItem(repo, kind, number);
         const stored = store.putItem(repo, number, detail);
         reconcile = stored && contradictsListing(repo, detail.item);
@@ -230,6 +233,7 @@ export function createPoller(deps: PollerDeps): Poller {
       });
       // One listing fetch fixes every list at once, which beats patching the cached copy by hand.
       if (reconcile) await refreshRepo(repo);
+      return read;
     });
   };
 

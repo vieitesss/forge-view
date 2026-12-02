@@ -65,6 +65,8 @@ const fakePoller = (
     errors?: Record<string, string>;
     onRefresh?: (repo: string) => void;
     onRefreshItem?: (repo: string, kind: string, number: number, force: boolean) => void;
+    /** The Item read GitHub never answers: `refreshItem` answers `false`, as a failed read does. */
+    itemRefreshFails?: boolean;
   } = {},
 ): FakePoller => {
   const refreshed: string[] = [];
@@ -85,6 +87,7 @@ const fakePoller = (
     },
     refreshItem: async (repo, kind, number, refresh) => {
       options.onRefreshItem?.(repo, kind, number, refresh?.force === true);
+      return options.itemRefreshFails !== true;
     },
     status,
   };
@@ -1624,6 +1627,19 @@ test("a PR closed since the last poll is refused, because the click reads it aga
 
   expect(asked).toBe("acme/busy:pr:7:force=true");
   expect(res.status).toBe(404);
+  expect(agent.prompts).toHaveLength(0);
+});
+
+test("a PR body run is refused when the click's read of the PR fails, so no cache is judged", async () => {
+  const agent = fakeAgent([]);
+  const { store: s, handler } = app({ agentRunner: agent, poller: fakePoller(["acme/busy"], { itemRefreshFails: true }) });
+  s.track("acme/busy");
+  s.putItem("acme/busy", 7, ownPr("acme/busy", 7));
+
+  const res = await post(handler, "/api/agent/pr-body/acme/busy/7");
+
+  expect(res.status).toBe(503);
+  expect(await res.text()).toContain("GitHub could not be read");
   expect(agent.prompts).toHaveLength(0);
 });
 

@@ -273,8 +273,10 @@ export function createHandler(deps: AppDeps): (request: Request) => Promise<Resp
     if (!ref || !store.trackedRepositories().includes(ref.repo)) return new Response("not found", { status: 404 });
 
     // The page's copy can be a poll old, and the write is the one moment it matters: read the
-    // PR again, then judge the PR GitHub just described.
-    await poller.refreshItem(ref.repo, "pr", ref.number, { force: true });
+    // PR again, then judge the PR GitHub just described. A read that failed leaves only the
+    // cached copy, which is no basis for a write, so this click is refused.
+    const fresh = await poller.refreshItem(ref.repo, "pr", ref.number, { force: true });
+    if (!fresh) return new Response("GitHub could not be read for this pull request", { status: 503 });
     const detail = store.getItem(ref.repo, ref.number)?.value;
     if (detail === undefined) return new Response("not found", { status: 404 });
     // One-shot, on the owner's own open PRs: nothing else has a body to write. A head branch no
