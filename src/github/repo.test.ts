@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import fixture from "../../test/fixtures/repo.json" with { type: "json" };
 import { fakeClock } from "../fake-clock.ts";
 import { RateLimited, type GhResponse, type GhRunner } from "./gh.ts";
-import { copilotVerdict, mapRepo, toCommit, type RawItem, type RawRepo } from "./map.ts";
+import { copilotVerdict, mapRepo, toCommit, type RawItem, type RawLatestReview, type RawRepo } from "./map.ts";
 import { OPEN_PRS_PAGE, CLOSED_PRS_PAGE, COPILOT_QUERY, PR_QUERY, REPO_QUERY } from "./queries.ts";
 import { fetchRepo, probeRepo } from "./repo.ts";
 
@@ -289,6 +289,16 @@ test("paging stops once a page ends before the 30-day window", async () => {
   expect(items.closedPRsLast30Days).toEqual([]);
 });
 
+/** One reviewer's latest review; `type` is GitHub's own name for a Bot. */
+const review = (state: string, login: string | null, type: "User" | "Bot" = "User"): RawLatestReview => ({
+  state,
+  author: login === null ? null : { __typename: type, login },
+});
+
+const withReviews = (...reviews: RawLatestReview[]): Pick<RawItem, "latestReviews"> => ({
+  latestReviews: { nodes: reviews },
+});
+
 const withRollup = (state: string | null): Pick<RawItem, "lastCommit"> => ({
   lastCommit: { nodes: [{ commit: { statusCheckRollup: state === null ? null : { state } } }] },
 });
@@ -324,16 +334,52 @@ test("a listed PR with no commit node has no checks", () => {
   expect(listed({ lastCommit: undefined }).checks).toBeNull();
 });
 
-test("a listed PR passes its review decision through, and null when there is none", () => {
+test("a listed PR passes GitHub's review decision through", () => {
   for (const decision of ["APPROVED", "CHANGES_REQUESTED", "REVIEW_REQUIRED"] as const) {
     expect(listed({ reviewDecision: decision }).reviewDecision).toBe(decision);
   }
-  expect(listed({ reviewDecision: null }).reviewDecision).toBeNull();
-  expect(listed({ reviewDecision: undefined }).reviewDecision).toBeNull();
 });
 
-test("a listed PR with a review decision GitHub added later has none", () => {
-  expect(listed({ reviewDecision: "UNKNOWN_DECISION" as RawItem["reviewDecision"] }).reviewDecision).toBeNull();
+test("a PR GitHub decides nothing about needs a review, as an empty repository does", () => {
+  expect(listed({ reviewDecision: null }).reviewDecision).toBe("REVIEW_REQUIRED");
+  expect(listed({ reviewDecision: undefined }).reviewDecision).toBe("REVIEW_REQUIRED");
+});
+
+test("a listed PR with a review decision GitHub added later is only what its reviews say", () => {
+  expect(listed({ reviewDecision: "UNKNOWN_DECISION" as RawItem["reviewDecision"] }).reviewDecision).toBe("REVIEW_REQUIRED");
+});
+
+test("no decision from GitHub: a human's latest approval approves the PR", () => {
+  expect(listed({ reviewDecision: null, ...withReviews(review("APPROVED", "ana")) }).reviewDecision).toBe("APPROVED");
+});
+
+test("no decision from GitHub: a human's change request beats another human's approval", () => {
+  const decisions = withReviews(review("APPROVED", "ana"), review("CHANGES_REQUESTED", "beto"));
+
+  expect(listed({ reviewDecision: null, ...decisions }).reviewDecision).toBe("CHANGES_REQUESTED");
+});
+
+test("no decision from GitHub: bots are no reviewer, so their approval approves nothing", () => {
+  const bots = withReviews(review("APPROVED", "copilot-pull-request-reviewer", "Bot"), review("APPROVED", "dependabot", "Bot"));
+
+  expect(listed({ reviewDecision: null, ...bots }).reviewDecision).toBe("REVIEW_REQUIRED");
+});
+
+test("no decision from GitHub: a human's review outranks a bot's change request", () => {
+  const reviews = withReviews(review("CHANGES_REQUESTED", "copilot-pull-request-reviewer", "Bot"), review("APPROVED", "ana"));
+
+  expect(listed({ reviewDecision: null, ...reviews }).reviewDecision).toBe("APPROVED");
+});
+
+test("no decision from GitHub: a review nobody wrote counts for nothing", () => {
+  expect(listed({ reviewDecision: null, ...withReviews(review("APPROVED", null)) }).reviewDecision).toBe("REVIEW_REQUIRED");
+});
+
+test("GitHub's own decision wins over any review", () => {
+  const approved = withReviews(review("APPROVED", "ana"));
+
+  expect(listed({ reviewDecision: "REVIEW_REQUIRED", ...approved }).reviewDecision).toBe("REVIEW_REQUIRED");
+  expect(listed({ reviewDecision: "CHANGES_REQUESTED", ...approved }).reviewDecision).toBe("CHANGES_REQUESTED");
 });
 
 test("a rollup state named like an Object.prototype key is no checks state", () => {
@@ -380,9 +426,11 @@ test("a merged PR carries checks and review decision too; issues carry neither",
   expect(merged.openIssues[0]).not.toHaveProperty("reviewDecision");
 });
 
-test("the listing queries ask for checks and review decision inside the one query per repository", () => {
+test("the listing queries ask for checks, review decision and the reviewers' latest reviews in one query per repository", () => {
   expect(REPO_QUERY).toContain("reviewDecision");
+  expect(REPO_QUERY).toContain("latestReviews(first: 20) { nodes { state author { __typename login } } }");
   expect(REPO_QUERY).toContain("statusCheckRollup { state }");
+  expect(OPEN_PRS_PAGE).toContain("latestReviews");
   expect(OPEN_PRS_PAGE).toContain("statusCheckRollup { state }");
 });
 

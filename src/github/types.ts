@@ -82,7 +82,7 @@ export interface MergeState {
 /** What a PR row shows beyond an Item. An issue has neither. */
 export interface PullRequest extends Item {
   checks: ChecksState | null;
-  /** Null when the repository does not require reviews, or none has been asked for. */
+  /** GitHub's decision, or — when it gives none — the one its latest reviews imply. */
   reviewDecision: ReviewDecision | null;
   /**
    * Copilot's one icon: never reviewed, a request pending, or its latest Verdict. Null when
