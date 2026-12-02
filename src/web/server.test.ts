@@ -5,6 +5,8 @@ import type { AgentEvent, AgentRunner } from "../agent/index.ts";
 import { fakeClock } from "../fake-clock.ts";
 import { RateLimited, fetchItem } from "../github/index.ts";
 import type { BranchUpdateResult, CopilotRequestResult, FullItem, GhRunner, Item, ItemDetail, ListedPR, RepoItems, Review } from "../github/index.ts";
+import { fakeRex, rexPayload } from "../implement/fake-rex.ts";
+import type { Implementation, RexRunner } from "../implement/index.ts";
 import type { Poller, PollerStatus } from "../poller/index.ts";
 import { openStore, type Store } from "../store/index.ts";
 import { avatar } from "./avatar.ts";
@@ -103,6 +105,9 @@ const app = (
     copilotReview?: (repo: string, number: number) => Promise<CopilotRequestResult>;
     updateBranch?: (repo: string, number: number) => Promise<BranchUpdateResult>;
     agentRunner?: AgentRunner;
+    /** Where a repository's Implementation would open; null offers no verb, as a missing directory does. */
+    implementation?: (repo: string) => Implementation | null;
+    rexRunner?: RexRunner;
     /** A store to share with an earlier server, as a restart does. */
     store?: Store;
   } = {},
@@ -119,6 +124,8 @@ const app = (
     copilotReview: options.copilotReview ?? (async () => ({ status: "requested" })),
     updateBranch: options.updateBranch ?? (async () => ({ status: "updated" })),
     agentRunner: options.agentRunner ?? fakeAgent([]),
+    implementation: options.implementation ?? (() => null),
+    rexRunner: options.rexRunner ?? fakeRex({}).runner,
   });
   return { store, handler, clock };
 };
@@ -2457,4 +2464,118 @@ test("a run that resolved the conflict keeps its result once GitHub says the PR 
   // The conflict is gone, so the menu entry is too; the run's own chip stays readable.
   expect(page).not.toContain("<summary>Resolve conflicts</summary>");
   expect(chipOf(page, `${RESOLVE}/7`)).toContain(`class="agent-chip done"`);
+});
+
+/* ---------- Implement: the owner's manager, opened in a Rex terminal ---------- */
+
+/** Where the Implement tests would open: a session label and a directory the route need not check. */
+const WORK: Implementation = { label: "work_home", directory: "/Users/owner/work/home" };
+
+/** An open issue of a tracked repository, as its own page carries it. */
+const openIssue = (repo: string, number: number, extra: Partial<Item> = {}): ItemDetail =>
+  detail(repo, number, { item: fullIssue(repo, number, extra) });
+
+/** A rex whose every session and window is already there, so one call opens the window. */
+const rexWithNoWindow = () =>
+  fakeRex({
+    "session.list": { sessions: [{ session_id: "session:1", label: "work_home" }] },
+    "session.view": { windows: [] },
+    "session.new_window": { window_id: "window:1", block_ids: ["block:1"] },
+  });
+
+test("an open issue offers Implement, and its confirm step says where the manager will open", async () => {
+  const { store: s, handler } = app({ implementation: () => WORK });
+  s.track("acme/app");
+  s.putItem("acme/app", 7, openIssue("acme/app", 7));
+
+  const page = await (await get(handler, "/item/acme/app/7")).text();
+
+  expect(page).toContain("<summary>Implement</summary>");
+  expect(page).toContain("Rex session <code>work_home</code>");
+  expect(page).toContain("in <code>/Users/owner/work/home</code>");
+  expect(page).toContain(`data-implement="/api/implement/acme/app/7"`);
+});
+
+test("a POST opens the manager in Rex and answers the session it opened in", async () => {
+  const rex = rexWithNoWindow();
+  const { store: s, handler } = app({ implementation: () => WORK, rexRunner: rex.runner });
+  s.track("acme/app");
+  s.putItem("acme/app", 7, openIssue("acme/app", 7));
+
+  const res = await post(handler, "/api/implement/acme/app/7");
+
+  expect(res.status).toBe(200);
+  expect(await res.json()).toEqual({ label: "work_home" });
+  expect(rexPayload(rex.calls.at(-1))).toEqual({
+    session_id: "session:1",
+    window_label: "acme/app#7",
+    layout: {
+      block: {
+        flavor: "com.superlogical.terminal.shell",
+        options: {
+          cwd: "/Users/owner/work/home",
+          command: [
+            "claude",
+            "--model",
+            "claude-opus-5-5",
+            "--effort",
+            "medium",
+            "/manager Implement https://github.com/acme/app/issues/7",
+          ],
+        },
+      },
+    },
+  });
+});
+
+test("Implement offers nothing for a pull request, a closed issue, or an issue with no directory", async () => {
+  const rex = rexWithNoWindow();
+  const { store: s, handler } = app({
+    implementation: (repo) => (repo === "acme/app" ? WORK : null),
+    rexRunner: rex.runner,
+  });
+  s.track("acme/app");
+  s.track("acme/closed");
+  s.putItem("acme/app", 7, ownPr("acme/app", 7));
+  s.putItem("acme/app", 8, openIssue("acme/app", 8, { state: "CLOSED" }));
+  s.putItem("acme/closed", 9, openIssue("acme/closed", 9));
+
+  const page = await (await get(handler, "/item/acme/app/7")).text();
+  const closedPage = await (await get(handler, "/item/acme/app/8")).text();
+  const noDirectoryPage = await (await get(handler, "/item/acme/closed/9")).text();
+  const aPr = await post(handler, "/api/implement/acme/app/7");
+  const closed = await post(handler, "/api/implement/acme/app/8");
+  const noDirectory = await post(handler, "/api/implement/acme/closed/9");
+
+  expect(page).not.toContain("data-implement");
+  expect(closedPage).not.toContain("data-implement");
+  expect(noDirectoryPage).not.toContain("data-implement");
+  expect([aPr.status, closed.status, noDirectory.status]).toEqual([404, 404, 404]);
+  expect(rex.calls).toEqual([]);
+});
+
+test("the Implement route refuses an untracked repository, another origin and any method but POST", async () => {
+  const rex = rexWithNoWindow();
+  const { store: s, handler } = app({ implementation: () => WORK, rexRunner: rex.runner });
+  s.track("acme/app");
+  s.putItem("acme/app", 7, openIssue("acme/app", 7));
+
+  const untracked = await post(handler, "/api/implement/other/thing/7");
+  const foreign = await post(handler, "/api/implement/acme/app/7", { origin: "https://elsewhere.example" });
+  const read = await get(handler, "/api/implement/acme/app/7");
+
+  expect([untracked.status, foreign.status, read.status]).toEqual([404, 403, 405]);
+  expect(rex.calls).toEqual([]);
+});
+
+test("a rex that refuses the call says so, and the click opens nothing", async () => {
+  const rex = fakeRex({});
+  const { store: s, handler } = app({ implementation: () => WORK, rexRunner: rex.runner });
+  s.track("acme/app");
+  s.putItem("acme/app", 7, openIssue("acme/app", 7));
+
+  const res = await post(handler, "/api/implement/acme/app/7");
+
+  expect(res.status).toBe(502);
+  expect(await res.text()).toContain("unexpected call: api call session.list");
 });

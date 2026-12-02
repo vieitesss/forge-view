@@ -3,6 +3,7 @@
 
 import { isLegalBranchName, type AgentSession, type AgentSessionKind, type DeniedAction } from "../agent/index.ts";
 import type { CheckRun, Comment, Commit, Item, ItemDetail, MergeState, Review, ReviewThread } from "../github/index.ts";
+import type { Implementation } from "../implement/index.ts";
 import { avatar } from "./avatar.ts";
 import { copilotSlot } from "./copilot.ts";
 import { diffPane } from "./diff.ts";
@@ -101,22 +102,41 @@ const AGENT_KINDS: readonly AgentSessionKind[] = ["pr-body", "resolve-conflicts"
 /** Where an Item's run of one kind is started, followed and dismissed. */
 const agentPath = (item: Item, kind: AgentSessionKind): string => `/api/agent/${kind}/${item.repo}/${item.number}`;
 
+/** Where an Item's Implementation is opened: one POST, and the terminal takes it from there. */
+const implementPath = (item: Item): string => `/api/implement/${item.repo}/${item.number}`;
+
 /**
- * The Agent menu: one entry per kind this Item may start, and one confirm step behind it, so the
- * owner reads what the run will do before anything starts. A kind already running offers no
- * second run; another kind is free to run beside it. No menu when no kind is eligible.
+ * Whether this Item offers Implement: an open issue whose directory to open it in exists. Only an
+ * issue is implemented — a pull request's work is already in flight.
  */
-function agentMenu(detail: ItemDetail, sessions: AgentSession[]): SafeHtml | null {
+const canImplement = (detail: ItemDetail, implementation: Implementation | null): implementation is Implementation =>
+  implementation !== null && detail.item.kind === "issue" && detail.item.state === "OPEN";
+
+/**
+ * The Implement verb's confirm step: where the manager will open, said before it opens there. The
+ * page keeps no chip for it — the terminal is the only place the work and its questions live.
+ */
+const implementVerb = (item: Item, implementation: Implementation): SafeHtml =>
+  html`<details class="agent-verb"><summary>Implement</summary><div class="agent-confirm"><p>Opens <code>claude</code> as the manager in Rex session <code>${implementation.label}</code>, in <code>${implementation.directory}</code>, and leaves the work there.</p><button class="agent-start" type="button" data-implement="${implementPath(item)}">Run</button><button class="agent-cancel" type="button">Cancel</button><span class="agent-error" role="status"></span></div></details>`;
+
+/**
+ * The Agent menu: one entry per verb this Item offers, and one confirm step behind it, so the
+ * owner reads what will happen before anything starts. A kind already running offers no second
+ * run; another kind is free to run beside it. Implement comes first: it opens the manager, and
+ * the terminal does the rest. No menu when no verb is offered.
+ */
+function agentMenu(detail: ItemDetail, sessions: AgentSession[], implementation: Implementation | null): SafeHtml | null {
   const { item } = detail;
   const running = new Set(sessions.filter((session) => session.state === "running").map((session) => session.kind));
+  const implement = canImplement(detail, implementation) ? implementVerb(item, implementation) : null;
   const verbs = AGENT_KINDS.filter((kind) => AGENT_BUTTONS[kind].eligible(detail)).map((kind) => {
     const words = AGENT_BUTTONS[kind];
     return running.has(kind)
       ? html`<button class="agent-verb" type="button" disabled>${words.label}</button>`
       : html`<details class="agent-verb"><summary>${words.label}</summary><div class="agent-confirm"><p>${words.confirm(detail)}</p><button class="agent-start" type="button" data-agent-session="${agentPath(item, kind)}">Run</button><button class="agent-cancel" type="button">Cancel</button><span class="agent-error" role="status"></span></div></details>`;
   });
-  return verbs.length > 0
-    ? html`<details class="agent-menu" id="agent-menu"><summary>${AGENT_ICON}Agent</summary><div class="agent-verbs">${verbs}</div></details>`
+  return implement || verbs.length > 0
+    ? html`<details class="agent-menu" id="agent-menu"><summary>${AGENT_ICON}Agent</summary><div class="agent-verbs">${implement}${verbs}</div></details>`
     : null;
 }
 
@@ -141,8 +161,8 @@ function agentChip(detail: ItemDetail, session: AgentSession): SafeHtml {
 }
 
 /** The menu and the chips beside it: what this Item may start, and what it has already run. */
-function agentBlock(detail: ItemDetail, sessions: AgentSession[]): SafeHtml | null {
-  const menu = agentMenu(detail, sessions);
+function agentBlock(detail: ItemDetail, sessions: AgentSession[], implementation: Implementation | null): SafeHtml | null {
+  const menu = agentMenu(detail, sessions, implementation);
   const chips = sessions.map((session) => agentChip(detail, session));
   return menu === null && chips.length === 0 ? null : html`${menu}${chips}`;
 }
@@ -170,7 +190,12 @@ function denialLine(denial: DeniedAction): SafeHtml {
   return html`<li><code>${denial.tool}</code>${said ? html` ${String(said).slice(0, 120)}` : null}</li>`;
 }
 
-function header(detail: ItemDetail, login: string | null, sessions: AgentSession[]): SafeHtml {
+function header(
+  detail: ItemDetail,
+  login: string | null,
+  sessions: AgentSession[],
+  implementation: Implementation | null,
+): SafeHtml {
   const { item } = detail;
   const state = item.state.toLowerCase();
   const tabs = [
@@ -193,7 +218,7 @@ function header(detail: ItemDetail, login: string | null, sessions: AgentSession
     : null;
   return html`<div class="item-sticky">
   <h1 id="item-title">${item.title}</h1>
-  <div class="row" id="item-meta"><span class="badge state-${state}">${state}</span>${item.kind === "pr" && checksSummary(detail.checks)}${copilot}${item.kind === "pr" && mergeNote(detail)}${item.kind === "pr" && agentBlock(detail, sessions)}<a class="gh-ref" href="${item.url}" target="_blank" rel="noreferrer">${item.repo}#${item.number}</a><span class="meta-small meta-end">${userLink(item.author)} <span class="muted">updated ${item.updatedAt.slice(0, 10)}</span></span></div>
+  <div class="row" id="item-meta"><span class="badge state-${state}">${state}</span>${item.kind === "pr" && checksSummary(detail.checks)}${copilot}${item.kind === "pr" && mergeNote(detail)}${agentBlock(detail, sessions, implementation)}<a class="gh-ref" href="${item.url}" target="_blank" rel="noreferrer">${item.repo}#${item.number}</a><span class="meta-small meta-end">${userLink(item.author)} <span class="muted">updated ${item.updatedAt.slice(0, 10)}</span></span></div>
   <nav class="tabs" aria-label="Item views">${tabs}</nav>
 </div>`;
 }
@@ -337,18 +362,22 @@ function historyHtml(detail: ItemDetail): SafeHtml {
 const panel = (id: string, heading: string, body: Child): SafeHtml =>
   html`<section class="panel" id="panel-${id}"><h2>${heading}</h2>${body}</section>`;
 
-/** The whole page body for a fetched Item; `login` is the owner's, which marks their own PRs. */
+/**
+ * The whole page body for a fetched Item; `login` is the owner's, which marks their own PRs, and
+ * `implementation` is where its Implement verb would open, or null when it offers none.
+ */
 export function itemPage(
   detail: ItemDetail,
   graph: GraphData,
   login: string | null,
   sessions: AgentSession[] = [],
+  implementation: Implementation | null = null,
 ): SafeHtml {
   const { item } = detail;
   const body = bodyHtml(item.body, item.bodyHTML);
   const history = historyHtml(detail);
   const diff = item.kind === "pr" && html`<div class="tab-pane" data-pane="diff">${diffPane(detail.files)}</div>`;
-  return html`<div id="item-page">${header(detail, login, sessions)}
+  return html`<div id="item-page">${header(detail, login, sessions, implementation)}
   <div class="tab-pane" data-pane="overview"><div id="graph-slot">${graphSlot(graph)}</div>${body}</div>
   <div class="tab-pane" data-pane="history">${panel("history", "History", history)}</div>
   ${diff}
