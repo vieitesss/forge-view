@@ -1,8 +1,10 @@
 import { afterEach, expect, spyOn, test } from "bun:test";
 
-import type { ListedPR, RepoItems } from "../github/index.ts";
+import { fakeClock } from "../fake-clock.ts";
+import type { ItemDetail, ListedPR, RepoItems } from "../github/index.ts";
 import type { Poller, PollerStatus } from "../poller/index.ts";
 import { openStore, type Store } from "../store/index.ts";
+import type { RenderMarkdown } from "./markdown.ts";
 import { createHandler } from "./server.ts";
 
 let store: Store | undefined;
@@ -47,7 +49,11 @@ interface FakePoller extends Poller {
 /** A poller that never reaches GitHub; `errors` is what `status()` reports per repository. */
 const fakePoller = (
   repos: string[],
-  options: { errors?: Record<string, string>; onRefresh?: (repo: string) => void } = {},
+  options: {
+    errors?: Record<string, string>;
+    onRefresh?: (repo: string) => void;
+    onRefreshItem?: (repo: string, kind: string, number: number) => void;
+  } = {},
 ): FakePoller => {
   const refreshed: string[] = [];
   const status = (): PollerStatus => ({
@@ -62,19 +68,24 @@ const fakePoller = (
       refreshed.push(repo);
       options.onRefresh?.(repo);
     },
-    refreshItem: async () => {},
+    refreshItem: async (repo, kind, number) => {
+      options.onRefreshItem?.(repo, kind, number);
+    },
     status,
   };
 };
 
-const app = (options: { review?: boolean; poller?: FakePoller; assets?: Map<string, string> } = {}) => {
-  store = openStore(":memory:");
+const app = (options: { review?: boolean; poller?: FakePoller; assets?: Map<string, string>; markdown?: RenderMarkdown } = {}) => {
+  const clock = fakeClock();
+  store = openStore(":memory:", clock);
   const handler = createHandler({
     store,
+    clock,
     poller: options.poller ?? fakePoller([]),
     assets: options.assets ?? new Map([["app.js", "// app"]]),
     review: options.review ?? false,
     login: "owner",
+    markdown: options.markdown ?? (async (text) => `<p>${text}</p>`),
   });
   return { store, handler };
 };
@@ -168,15 +179,13 @@ test("the hover card finds an Item cached only as detail, whichever kind and rep
   expect(await res.json()).toMatchObject({ repo: "Acme/Busy", number: 31, kind: "issue", title: "Only fetched in full" });
 });
 
-test("Repo and Item pages are not built yet but stay inside the layout", async () => {
+test("the Repo page is not built yet but stays inside the layout", async () => {
   const { handler } = app();
 
   const repo = await (await get(handler, "/repo/acme/busy")).text();
-  const item = await (await get(handler, "/item/acme/busy/7")).text();
 
   expect(repo).toContain("Not built yet");
   expect(repo).toContain(`class="sidebar"`);
-  expect(item).toContain("Not built yet");
 });
 
 test("a malformed percent-encoding in the path is a plain 404, not a 500", async () => {
@@ -226,6 +235,163 @@ test("a Home row shows draft, review-decision and checks icons from the PR's fie
   expect(flagged).toContain(`aria-label="Checks: failing"`);
 });
 
+const detail = (repo: string, number: number, extra: Partial<ItemDetail> = {}): ItemDetail => ({
+  item: pr(repo, number, { title: "Add the widget", body: "Widget **body**", author: "alice" }),
+  comments: [],
+  reviewThreads: [],
+  checks: [],
+  files: [],
+  commits: [],
+  ...extra,
+});
+
+test("a tracked, cached PR shows header, tabs, body and checks grouped by job with failing first", async () => {
+  const { store, handler } = app({ markdown: async (text) => `<p class="rendered">${text}</p>` });
+  store.track("acme/app");
+  store.putItem("acme/app", 5, detail("acme/app", 5, {
+    checks: [
+      { name: "lint", status: "COMPLETED", conclusion: "SUCCESS", url: null },
+      { name: "unit (a)", status: "COMPLETED", conclusion: "SUCCESS", url: null },
+      { name: "unit (b)", status: "COMPLETED", conclusion: "FAILURE", url: null },
+    ],
+  }));
+
+  const html = await (await get(handler, "/item/acme/app/5")).text();
+
+  expect(html).toContain("Add the widget");
+  expect(html).toContain(`badge state-open`);
+  expect(html).toContain("acme/app#5");
+  expect(html).toContain("alice");
+  expect(html).toContain("open on GitHub");
+  expect(html.match(/class="tab" data-tab="(\w+)"/g)).toEqual([
+    `class="tab" data-tab="overview"`, `class="tab" data-tab="history"`, `class="tab" data-tab="diff"`,
+  ]);
+  expect(html).toContain("Diff coming soon");
+  expect(html).toContain(`<div id="graph-slot"></div>`);
+  expect(html).toContain(`<p class="rendered">Widget **body**</p>`);
+  expect(html).not.toContain("Not built yet");
+  expect(html.indexOf("unit")).toBeLessThan(html.indexOf("lint")); // the failing job leads
+  expect(html).toContain("1 failing of 2 checks");
+});
+
+test("an issue has no Diff tab and no checks", async () => {
+  const { store, handler } = app();
+  store.track("acme/app");
+  const issue = detail("acme/app", 6);
+  store.putItem("acme/app", 6, { ...issue, item: { ...issue.item, kind: "issue" } });
+
+  const html = await (await get(handler, "/item/acme/app/6")).text();
+
+  expect(html).not.toContain(`class="tab" data-tab="diff"`);
+  expect(html).not.toContain("Diff coming soon");
+  expect(html).not.toContain("panel-checks");
+});
+
+test("an Item never fetched shows a skeleton, then the page once the poller has stored it", async () => {
+  const asked: string[] = [];
+  const poller = fakePoller(["acme/app"], {
+    onRefreshItem: (repo, kind, number) => {
+      asked.push(`${repo}:${kind}:${number}`);
+      if (kind === "issue") store?.putItem(repo, number, detail(repo, number));
+    },
+  });
+  const { store: s, handler } = app({ poller });
+  s.track("acme/app");
+
+  const html = await (await get(handler, "/item/acme/app/9")).text();
+
+  expect(asked).toEqual(["acme/app:pr:9", "acme/app:issue:9"]); // kind unknown: PR first, then issue
+  expect(html).toContain(`<div class="skel">`);
+  expect(html).toContain(`__section("item"`);
+  expect(html).toContain("Add the widget");
+});
+
+test("a failed fetch is an error line inside the page, not a 500", async () => {
+  const { store: s, handler } = app({ poller: fakePoller(["acme/app"], { errors: { "acme/app": "HTTP 502" } }) });
+  s.track("acme/app");
+
+  const res = await get(handler, "/item/acme/app/9");
+  const html = await res.text();
+
+  expect(res.status).toBe(200);
+  expect(html).toContain(`__section("error",{"message":"HTTP 502"})`);
+  expect(html).toContain(`class="sidebar"`);
+});
+
+test("an untracked repository shows the notice and the GitHub link and fetches nothing", async () => {
+  const asked: string[] = [];
+  const { handler } = app({ poller: fakePoller([], { onRefreshItem: (repo) => asked.push(repo) }) });
+
+  const html = await (await get(handler, "/item/other/thing/3")).text();
+
+  expect(html).toContain("other/thing#3");
+  expect(html).toContain("Not a tracked repository");
+  expect(html).toContain(`href="https://github.com/other/thing/issues/3"`);
+  expect(asked).toEqual([]);
+});
+
+test("History interleaves comments, review threads and commits, newest first", async () => {
+  const comment = (body: string, createdAt: string) => ({ author: "bob", body, createdAt, url: "https://x/c", path: null, line: null });
+  const { store, handler } = app({ markdown: async (text) => text });
+  store.track("acme/app");
+  store.putItem("acme/app", 5, detail("acme/app", 5, {
+    comments: [comment("middle-comment", "2026-05-02T10:00:00Z")],
+    reviewThreads: [{ resolved: false, outdated: false, comments: [{ ...comment("newest-thread", "2026-05-03T10:00:00Z"), path: "a.ts", line: 4 }] }],
+    commits: [{ oid: "abc1234def", abbreviatedOid: "abc1234", headline: "oldest-commit", author: "alice", committedDate: "2026-05-01T10:00:00Z", url: "https://x/commit" }],
+  }));
+
+  const html = await (await get(handler, "/item/acme/app/5")).text();
+  const order = ["newest-thread", "middle-comment", "oldest-commit"].map((text) => html.indexOf(text));
+
+  expect(order.every((at) => at > 0)).toBe(true);
+  expect(order).toEqual([...order].sort((a, b) => a - b));
+});
+
+test("a resolved review thread is collapsed and an open one is not", async () => {
+  const thread = (resolved: boolean) => ({ resolved, outdated: false, comments: [{ author: "bob", body: "x", createdAt: "2026-05-03T10:00:00Z", url: "https://x", path: "a.ts", line: 1 }] });
+  const { store, handler } = app();
+  store.track("acme/app");
+  store.putItem("acme/app", 5, detail("acme/app", 5, { reviewThreads: [thread(true), thread(false)] }));
+
+  const html = await (await get(handler, "/item/acme/app/5")).text();
+
+  expect(html).toContain(`<details class="thread resolved">`);
+  expect(html).toContain(`<details class="thread" open>`);
+});
+
+test("Markdown links to GitHub Items point at local pages with a hover-card hook", async () => {
+  const { store, handler } = app({ markdown: async () => `<a href="https://github.com/acme/app/pull/12">#12</a> <a href="https://example.com/x">x</a>` });
+  store.track("acme/app");
+  store.putItem("acme/app", 5, detail("acme/app", 5));
+
+  const html = await (await get(handler, "/item/acme/app/5")).text();
+
+  expect(html).toContain(`href="/item/acme/app/12" data-gh-item="acme/app#12"`);
+  expect(html).toContain(`href="https://example.com/x"`);
+});
+
+test("when GitHub's Markdown fails the body falls back to plain text", async () => {
+  const { store, handler } = app({ markdown: async () => { throw new Error("gh down"); } });
+  store.track("acme/app");
+  store.putItem("acme/app", 5, detail("acme/app", 5, { item: { ...detail("acme/app", 5).item, body: "a <b> & c" } }));
+
+  const html = await (await get(handler, "/item/acme/app/5")).text();
+
+  expect(html).toContain(`<pre class="body">a &lt;b&gt; &amp; c</pre>`);
+});
+
+test("the same body in the same repository is rendered once", async () => {
+  let calls = 0;
+  const { store, handler } = app({ markdown: async (text) => { calls++; return text; } });
+  store.track("acme/app");
+  store.putItem("acme/app", 5, detail("acme/app", 5));
+
+  await (await get(handler, "/item/acme/app/5")).text();
+  await (await get(handler, "/item/acme/app/5")).text();
+
+  expect(calls).toBe(1);
+});
+
 test("a Home row flags Ready to merge only for a non-draft, approved PR with passing checks", async () => {
   const { store, handler } = app();
   store.track("acme/app");
@@ -245,4 +411,12 @@ test("a Home row flags Ready to merge only for a non-draft, approved PR with pas
   const flagsOf = (row: string) => row.split("</span></span>")[0]!;
   expect(rows.map((row) => flagsOf(row).match(/<span class="pr-flag[ "]/g)!.length)).toEqual([4, 4, 4, 4, 4]);
   expect(rows.map((row) => flagsOf(row).includes(`aria-label="Ready to merge"`))).toEqual([true, false, false, false, false]);
+});
+
+test("an Item number is plain decimal digits from 1: 1e3, 0x10, +1, 1.0, 01 are 404", async () => {
+  const { handler } = app();
+
+  for (const n of ["1e3", "0x10", "+1", "1.0", "01", "0", "-1", "abc", "99999999999999999999"]) {
+    expect((await get(handler, `/item/acme/app/${n}`)).status).toBe(404);
+  }
 });

@@ -1,6 +1,8 @@
 // Sections: the shell ships skeletons, the server streams one chunk per section, and this
 // is the one place that puts a section on screen.
 
+import { syncTab } from "./tabs.ts";
+
 export interface SectionPayload {
   repo?: string;
   html?: string;
@@ -20,6 +22,12 @@ function handle(section: string, payload: SectionPayload): void {
     case "repo":
       if (payload.repo) replaceRepo(payload.repo, payload.html ?? "");
       return;
+    case "item": {
+      const page = document.getElementById("item-page");
+      if (page && payload.html) page.outerHTML = payload.html;
+      syncTab();
+      return;
+    }
     case "empty": {
       const empty = document.getElementById("home-empty");
       if (empty) empty.innerHTML = payload.html ?? "";
