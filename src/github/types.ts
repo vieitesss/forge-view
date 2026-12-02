@@ -6,7 +6,7 @@
  * Bumped whenever a cached type below (`RepoItems`, `ItemDetail`) or the store's key layout
  * changes. `store.test.ts` pins a hash of those shapes next to this number.
  */
-export const CACHE_SCHEMA_VERSION = 5;
+export const CACHE_SCHEMA_VERSION = 6;
 
 export type ItemKind = "pr" | "issue";
 export type ItemState = "OPEN" | "CLOSED" | "MERGED";
@@ -136,6 +136,8 @@ export interface Commit {
 
 export interface ItemDetail {
   item: Item;
+  /** Copilot's status on a PR; null for an issue. */
+  copilot: CopilotStatus | null;
   comments: Comment[];
   /** Always empty for an issue. */
   reviewThreads: ReviewThread[];

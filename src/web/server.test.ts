@@ -173,7 +173,7 @@ test("the hover card finds an Item cached only as detail, whichever kind and rep
   const { store: s, handler } = app();
   s.track("acme/busy");
   const issue = { ...pr("Acme/Busy", 31, { title: "Only fetched in full" }), kind: "issue" as const };
-  s.putItem("acme/busy", 31, { item: issue, comments: [], reviewThreads: [], reviews: [], checks: [], files: [], commits: [] });
+  s.putItem("acme/busy", 31, { item: issue, copilot: null, comments: [], reviewThreads: [], reviews: [], checks: [], files: [], commits: [] });
 
   const res = await get(handler, "/api/item/ACME/busy/31");
 
@@ -339,6 +339,7 @@ test("a Home row shows draft, review-decision and checks icons from the PR's fie
 
 const detail = (repo: string, number: number, extra: Partial<ItemDetail> = {}): ItemDetail => ({
   item: pr(repo, number, { title: "Add the widget", body: "Widget **body**", author: "alice" }),
+  copilot: null,
   comments: [],
   reviewThreads: [],
   reviews: [],

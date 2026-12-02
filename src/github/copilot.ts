@@ -33,5 +33,5 @@ export async function requestCopilotReview(
 
   if (response.status === 201) return { status: "requested" };
   if (response.status === 409) return { status: "already-pending" };
-  return { status: "error", message: (response.body || response.stderr).slice(0, 400) };
+  return { status: "error", message: (response.body || response.stderr).slice(0, 400) || `HTTP ${response.status}` };
 }

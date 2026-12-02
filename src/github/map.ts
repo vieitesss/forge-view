@@ -198,10 +198,11 @@ export function copilotVerdict(body: string): CopilotVerdict | null {
 }
 
 /**
- * Copilot reviews and is requested as `copilot-pull-request-reviewer`, a Bot. The match
- * folds the login case, so the `Copilot` spelling GitHub has also used still counts.
+ * Copilot reviews and is requested as `copilot-pull-request-reviewer`, a Bot; GitHub has also
+ * used `copilot`. Only those exact logins count — one that merely starts with `copilot` is a
+ * person — and the match folds case.
  */
-const COPILOT_LOGIN = /^copilot/i;
+const COPILOT_LOGIN = /^(copilot-pull-request-reviewer|copilot)(\[bot\])?$/i;
 
 const isCopilot = (login: string | undefined | null): boolean => COPILOT_LOGIN.test(login ?? "");
 

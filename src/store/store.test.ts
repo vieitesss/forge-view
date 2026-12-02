@@ -57,6 +57,7 @@ const repoItems = (repo: string): RepoItems => ({
 
 const itemDetail = (repo: string, number: number): ItemDetail => ({
   item: pullRequest(repo, number),
+  copilot: null,
   comments: [{ author: "vieitesprefapp", body: "Comment", createdAt: "2026-01-02T03:04:05Z", url: "u", path: null, line: null }],
   reviewThreads: [],
   reviews: [],
@@ -325,6 +326,7 @@ test("the cached shape and CACHE_SCHEMA_VERSION change together", () => {
   const pr = { ...item, checks: "SUCCESS" as const, reviewDecision: "APPROVED" as const, copilot: { verdict: "green" as const, pending: false } };
   const detail: ItemDetail = {
     item,
+    copilot: null,
     comments: [{ author: "a", body: "b", createdAt: "c", url: "u", path: "p", line: 1 }],
     reviewThreads: [
       { resolved: true, outdated: false, comments: [{ author: "a", body: "b", createdAt: "c", url: "u", path: "p", line: 1 }] },
@@ -346,7 +348,7 @@ test("the cached shape and CACHE_SCHEMA_VERSION change together", () => {
   const hash = Bun.hash(shapeOf(repo).sort().join(" ") + "|" + shapeOf(detail).sort().join(" ")).toString(36);
 
   // Changing a cached type changes the hash: bump CACHE_SCHEMA_VERSION and update both literals here.
-  expect([CACHE_SCHEMA_VERSION, hash]).toEqual([5, "5elmjjzj1sqq"]);
+  expect([CACHE_SCHEMA_VERSION, hash]).toEqual([6, "2ujmkbfoxpn12"]);
 });
 
 test("incoming Links are the cached Items, in tracked repositories, that point at an Item; a detail row beats its listing", () => {

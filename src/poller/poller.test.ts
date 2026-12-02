@@ -41,6 +41,7 @@ const repoItems = (repo: string): RepoItems => ({
 
 const itemDetail = (repo: string, kind: ItemKind, number: number): ItemDetail => ({
   item: item(repo, kind, number),
+  copilot: null,
   comments: [],
   reviewThreads: [],
   reviews: [],
