@@ -76,7 +76,7 @@
           }
         ]
       },
-      "mergedPRs": {
+      "closedPRs": {
         "pageInfo": {
           "hasNextPage": true,
           "endCursor": "Y3Vyc29yOnYyOpK0MjAyNS0xMC0wOVQxMDoyMjo1M1rOq5EVgQ=="

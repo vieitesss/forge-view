@@ -134,7 +134,7 @@ export function openStore(path: string = defaultStorePath(), clock: Clock = syst
     if (detail !== null) return detail.value.item;
     const listing = read<RepoItems>(repoKey(id))?.value;
     if (listing === undefined) return null;
-    const listed: Item[] = [...listing.openPRs, ...listing.openIssues, ...listing.mergedLast30Days, ...listing.closedLast30Days];
+    const listed: Item[] = [...listing.openPRs, ...listing.openIssues, ...listing.closedPRsLast30Days, ...listing.closedLast30Days];
     return listed.find((item) => item.number === number) ?? null;
   };
 
@@ -143,7 +143,7 @@ export function openStore(path: string = defaultStorePath(), clock: Clock = syst
     const items = new Map<string, Item>();
     for (const tracked of listRepos.all().map((row) => row.repo)) {
       const listing = read<RepoItems>(repoKey(tracked))?.value;
-      for (const item of listing ? [...listing.openPRs, ...listing.openIssues, ...listing.mergedLast30Days, ...listing.closedLast30Days] : []) {
+      for (const item of listing ? [...listing.openPRs, ...listing.openIssues, ...listing.closedPRsLast30Days, ...listing.closedLast30Days] : []) {
         items.set(`${tracked}#${item.number}`, item);
       }
       const prefix = itemKey(tracked, 0).slice(0, -1);
