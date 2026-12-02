@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 
-import { buildPrBodyPrompt, type PrBodyPromptInput } from "./prompt.ts";
+import { buildPrBodyPrompt, isLegalBranchName, type PrBodyPromptInput } from "./prompt.ts";
 
 const pr = (repo: string, number: number, headBranch: string): PrBodyPromptInput => ({
   repo,
@@ -66,6 +66,17 @@ test("a pr-body prompt carries the safety rules and asks for a one-line result",
   expect(prompt).toContain("Do not edit any files.");
   expect(prompt).toContain("The only write is the PR body, through `gh pr edit`.");
   expect(prompt).toContain("Finish with one line");
+});
+
+test("a branch name a command would read as its own is refused", () => {
+  expect(isLegalBranchName("feature/body")).toBe(true);
+  expect(isLegalBranchName("release-2.0")).toBe(true);
+  // A leading dash reads as an option to every command that carries the branch.
+  expect(isLegalBranchName("-f")).toBe(false);
+  expect(isLegalBranchName("--force")).toBe(false);
+  // `..` is git's own range separator: a ref holding one names something else in a command.
+  expect(isLegalBranchName("feature/../main")).toBe(false);
+  expect(isLegalBranchName("..")).toBe(false);
 });
 
 test("a repository that is not owner/name is refused", () => {

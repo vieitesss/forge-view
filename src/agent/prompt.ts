@@ -24,10 +24,12 @@ interface Workspace {
 
 /**
  * A head branch a command and a prompt may carry: git's own ref characters, and nothing that a
- * shell, a Markdown backtick or a line of the prompt could read as its own. GitHub can report a
- * legal ref that this refuses, so every caller checks before it hands one on.
+ * shell, a Markdown backtick or a line of the prompt could read as its own — a leading `-`
+ * reads as an option, `..` is a range. GitHub can report a legal ref that this refuses, so every
+ * caller checks before it hands one on.
  */
-export const isLegalBranchName = (ref: string): boolean => /^[A-Za-z0-9._/-]+$/.test(ref);
+export const isLegalBranchName = (ref: string): boolean =>
+  /^[A-Za-z0-9._/-]+$/.test(ref) && !ref.startsWith("-") && !ref.includes("..");
 
 /** The owner's three layouts: work repositories, personal ones, and the one always-at-home repo. */
 const workspaceOf = (owner: string, name: string, number: number): Workspace => {
