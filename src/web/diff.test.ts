@@ -57,6 +57,18 @@ test("split pairing leaves the left empty for a pure addition", () => {
   expect(last && "left" in last ? [last.left, last.right?.text] : null).toEqual([null, "b"]);
 });
 
+test("the Diff pane sends one rendering per file, and the stacked line carries what split needs", () => {
+  const html = String(diffPane([{ path: "a.ts", additions: 1, deletions: 1, patch }]));
+  expect(html.match(/diff-stacked/g)).toHaveLength(1);
+  expect(html).not.toContain("diff-split");
+  // The kind is the line's class; the two `.ln` cells are the old and new number; the `.tx` cell
+  // holds the marker that the split cells drop, then the text.
+  expect(html).toContain(`<div class="dl ctx"><span class="ln">1</span><span class="ln">1</span><span class="tx"> keep</span></div>`);
+  expect(html).toContain(`<div class="dl del"><span class="ln">2</span><span class="ln"></span><span class="tx">-old</span></div>`);
+  expect(html).toContain(`<div class="dl add"><span class="ln"></span><span class="ln">2</span><span class="tx">+new</span></div>`);
+  expect(html).toContain(`<div class="dl note"><span class="ln"></span><span class="ln"></span><span class="tx">\\ No newline at end of file</span></div>`);
+});
+
 test("a file with more than 400 changed lines starts collapsed, a smaller one open", () => {
   const html = String(diffPane([
     { path: "big.ts", additions: 401, deletions: 0, patch: "@@ -0,0 +1 @@\n+x" },
