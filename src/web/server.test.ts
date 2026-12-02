@@ -972,6 +972,28 @@ test("the Relation Graph has the focus, its Link targets and the cached Items th
   expect(html).toContain(`<details class="graph-legend"><summary>Legend</summary>`); // collapsed: no `open`
 });
 
+test("the graph legend speaks the app icon's language: rounded square PR, circle Issue, ink hub, thick closing stem", async () => {
+  const { store, handler } = app();
+  store.track("acme/app");
+  store.putItem("acme/app", 1, withItem(pr("acme/app", 1, { links: [{ repo: "acme/app", number: 2, closing: true }] })));
+
+  const html = await (await get(handler, "/item/acme/app/1")).text();
+  const legend = /<details class="graph-legend">.*?<\/details>/s.exec(html)?.[0] ?? "";
+
+  expect(legend).toContain("pull request");
+  expect(legend).toContain("issue");
+  expect(legend).toContain("this Item");
+  expect(legend).toContain("closes");
+  expect(legend).toContain("mentions");
+  expect(legend).toContain(`<rect x="-6" y="-6" width="12" height="12" rx="2.6"`); // 22% corners, as the icon's square
+  expect(legend).toContain(`<circle r="6"`); // an Issue
+  expect(legend).toContain(`<circle r="9" style="fill:var(--ink)"`); // the focus Item is the hub
+  expect(legend).toContain(`class="edge closing"`);
+  expect(legend).toContain(`class="edge plain"`);
+  expect(legend).not.toContain("arrow"); // the edges carry no arrowhead any more
+  expect(legend).not.toContain("stroke-dasharray");
+});
+
 for (const closings of [[true, false], [false, true]]) {
   test(`duplicate outgoing Links to one Item, mixed casing, closing ${closings.join(" then ")}: one closing edge`, async () => {
     const { store, handler } = app();
