@@ -81,7 +81,7 @@ query ${alias}Page($owner: String!, $name: String!, $after: String!) {
   }
 }`;
 
-export const OPEN_PRS_PAGE = repoPage("openPRs", "pullRequests", "OPEN", `${PR_FIELDS}${COPILOT_FIELDS}`);
+export const OPEN_PRS_PAGE = repoPage("openPRs", "pullRequests", "OPEN", PR_FIELDS);
 export const OPEN_ISSUES_PAGE = repoPage("openIssues", "issues", "OPEN", ITEM_FIELDS);
 // Merged PRs are a month of history, not what the owner works on: no Copilot status there.
 export const MERGED_PRS_PAGE = repoPage("mergedPRs", "pullRequests", "MERGED", PR_FIELDS);

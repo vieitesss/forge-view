@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import fixture from "../../test/fixtures/repo.json" with { type: "json" };
 import { fakeClock } from "../fake-clock.ts";
-import { type GhRunner } from "./gh.ts";
+import { RateLimited, type GhResponse, type GhRunner } from "./gh.ts";
 import { copilotVerdict, mapRepo, toCommit, type RawItem, type RawRepo } from "./map.ts";
 import { OPEN_PRS_PAGE, MERGED_PRS_PAGE, COPILOT_QUERY, PR_QUERY, REPO_QUERY } from "./queries.ts";
 import { fetchRepo } from "./repo.ts";
@@ -40,6 +40,11 @@ test("each Item carries its own fields, its Links and its In-flight mark", () =>
 
   expect(other?.inFlight).toBe(false);
   expect(other?.links).toEqual([{ repo: "prefapp/features", number: 138, closing: false }]);
+});
+
+test("In-flight is the viewer's own login, whatever its case", () => {
+  // GitHub logins fold case: `Vieitesss` is the same person as `vieitesss`.
+  expect(mapRepo({ repository: repo }, "VIEITESSS", NOW).openPRs.map((pr) => pr.inFlight)).toEqual([true, false]);
 });
 
 test("an issue's Links are read from its body in every written form", () => {
@@ -401,8 +406,9 @@ test("the repository listing carries no Copilot fields; its own small query does
   expect(COPILOT_QUERY).toContain("number");
   expect(COPILOT_QUERY).toContain("first: 100");
 
-  // Paging open PRs still carries Copilot; merged PRs never ask for it; a PR page is one PR.
-  expect(OPEN_PRS_PAGE).toContain(COPILOT_REVIEWS);
+  // Paging open PRs asks for no Copilot field — `COPILOT_QUERY` covers all of them; merged
+  // PRs never ask for it either; a PR page is one PR and asks there.
+  expect(OPEN_PRS_PAGE).not.toContain("copilot");
   expect(MERGED_PRS_PAGE).not.toContain("copilotReviews");
   expect(MERGED_PRS_PAGE).not.toContain("reviewRequests");
   expect(PR_QUERY).toContain(COPILOT_REVIEWS);
@@ -505,4 +511,37 @@ test("fetchRepo reads Copilot's status in its own query and merges it into open 
   ]);
   // Copilot is not asked about merged PRs, so they carry no status rather than "none pending".
   expect(items.mergedLast30Days.map((pr) => [pr.number, pr.copilot])).toEqual([[9, null]]);
+});
+
+/** A runner that answers the listing and fails `COPILOT_QUERY` the way `copilot` says. */
+const failingCopilot = (copilot: () => GhResponse): GhRunner => async (_args, input) => {
+  const { query } = JSON.parse(input ?? "{}") as { query: string };
+  const empty = { pageInfo: { hasNextPage: false, endCursor: null }, nodes: [] };
+  if (query.includes("OpenPRsCopilot(")) return copilot();
+  return json({
+    data: {
+      repository: {
+        nameWithOwner: "acme/widgets",
+        url: "https://github.com/acme/widgets",
+        openPRs: { ...empty, nodes: [{ ...item(7, null), state: "OPEN" }] },
+        openIssues: empty,
+        mergedPRs: empty,
+        closedIssues: empty,
+      },
+    },
+  });
+};
+
+test("a Copilot query that fails leaves every open PR without a status and finishes the refresh", async () => {
+  const runner = failingCopilot(() => json({ errors: [{ message: "Something went wrong" }] }));
+
+  const items = await fetchRepo("acme/widgets", "someone", runner, fakeClock(NOW));
+
+  expect(items.openPRs.map((pr) => [pr.number, pr.copilot])).toEqual([[7, null]]);
+});
+
+test("a rate-limited Copilot query still propagates, so the poller backs off", async () => {
+  const runner = failingCopilot(() => json({ errors: [{ message: "API rate limit exceeded", type: "RATE_LIMITED" }] }));
+
+  await expect(fetchRepo("acme/widgets", "someone", runner, fakeClock(NOW))).rejects.toBeInstanceOf(RateLimited);
 });

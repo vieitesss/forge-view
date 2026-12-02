@@ -246,7 +246,7 @@ export function mapRepo(response: { repository: RawRepo }, viewer: string, now: 
     url: repository.url,
     openPRs: repository.openPRs.nodes.map((raw) => ({
       ...toPullRequest(raw, repo),
-      inFlight: raw.author?.login === viewer,
+      inFlight: raw.author?.login?.toLowerCase() === viewer.toLowerCase(),
     })),
     openIssues: repository.openIssues.nodes.map((raw) => toItem(raw, repo, "issue")),
     mergedLast30Days: repository.mergedPRs.nodes.filter(inWindow).map((raw) => toPullRequest(raw, repo)),

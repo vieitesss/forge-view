@@ -5,8 +5,8 @@
 
 import { systemClock, type Clock } from "../clock.ts";
 import { requireRepo } from "../repo-id.ts";
-import { collect, graphql, spawnRunner, type Connection, type GhRunner } from "./gh.ts";
-import { copilotOf, mapRepo, recent, type RawItem, type RawRepo } from "./map.ts";
+import { collect, graphql, spawnRunner, type Connection, type GhRunner, RateLimited } from "./gh.ts";
+import { mapRepo, recent, type RawItem, type RawRepo } from "./map.ts";
 import {
   CLOSED_ISSUES_PAGE,
   COPILOT_QUERY,
@@ -62,6 +62,8 @@ export async function fetchRepo(
   ]);
 
   // Copilot's status costs a query of its own: asked of every open PR, never of a merged one.
+  // A status is a nicety, so a failing Copilot query costs the statuses and not the refresh —
+  // except a rate limit, which the poller has to see to back off.
   const copilotPage = async (after?: string): Promise<Connection<RawCopilotPR>> => {
     const next = await graphql<{ repository: { openPRs: Connection<RawCopilotPR> } }>(runner, COPILOT_QUERY, {
       ...variables,
@@ -69,7 +71,12 @@ export async function fetchRepo(
     }, clock);
     return next.repository.openPRs;
   };
-  const copilot = new Map((await collect(await copilotPage(), (after) => copilotPage(after))).map((pr) => [pr.number, pr]));
+  const copilot = new Map<number, RawCopilotPR>();
+  try {
+    for (const pr of await collect(await copilotPage(), (after) => copilotPage(after))) copilot.set(pr.number, pr);
+  } catch (error) {
+    if (error instanceof RateLimited) throw error;
+  }
   const withCopilot = (raw: RawItem): RawItem => {
     const status = copilot.get(raw.number);
     return status === undefined
