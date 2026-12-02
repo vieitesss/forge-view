@@ -267,6 +267,15 @@ test("an Item fetched a moment ago is served from the cache, not refetched", asy
   expect(store.getItem("prefapp/daggerverse", 465)?.value.item.number).toBe(465);
 });
 
+test("a forced refresh drops the freshness rule, so a write's new state can be read back", async () => {
+  const { poller, github, store } = harness(["prefapp/daggerverse"]);
+  store.putItem("prefapp/daggerverse", 465, itemDetail("prefapp/daggerverse", "pr", 465));
+
+  await poller.refreshItem("prefapp/daggerverse", "pr", 465, { force: true });
+
+  expect(github.itemCalls).toEqual(["prefapp/daggerverse#465"]);
+});
+
 test("an Item with nothing cached is fetched and stored", async () => {
   const { poller, github, store } = harness(["prefapp/daggerverse"]);
 

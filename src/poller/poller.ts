@@ -63,8 +63,8 @@ export interface Poller {
   stop(): void;
   /** Refreshes one repository now, outside the schedule. Never rejects. */
   refreshRepo(repo: string): Promise<void>;
-  /** Stores a fresh copy of one Item unless its cached copy is younger than ITEM_FRESH_MS. */
-  refreshItem(repo: string, kind: ItemKind, number: number): Promise<void>;
+  /** Stores a fresh copy of one Item unless its cached copy is younger than ITEM_FRESH_MS. `force` skips that rule for a caller whose own write just made the cached copy stale. */
+  refreshItem(repo: string, kind: ItemKind, number: number, options?: { force?: boolean }): Promise<void>;
   status(): PollerStatus;
 }
 
@@ -163,11 +163,11 @@ export function createPoller(deps: PollerDeps): Poller {
     );
   };
 
-  const refreshItem = (rawRepo: string, kind: ItemKind, number: number): Promise<void> => {
+  const refreshItem = (rawRepo: string, kind: ItemKind, number: number, options?: { force?: boolean }): Promise<void> => {
     const repo = parseRepo(rawRepo)?.id;
     if (repo === undefined) return Promise.resolve();
     const cached = store.getItem(repo, number);
-    if (cached !== null && clock() - cached.fetchedAt.getTime() < ITEM_FRESH_MS) return Promise.resolve();
+    if (options?.force !== true && cached !== null && clock() - cached.fetchedAt.getTime() < ITEM_FRESH_MS) return Promise.resolve();
     if (!isTracked(repo)) return Promise.resolve();
     return share(itemFetches, `${repo}:${number}`, () =>
       attempt(repo, async () => {
