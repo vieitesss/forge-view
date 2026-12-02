@@ -149,13 +149,14 @@ export function createPoller(deps: PollerDeps): Poller {
     // that is not a repository is not an error here, it is nothing to refresh.
     const repo = parseRepo(rawRepo)?.id;
     if (repo === undefined) return Promise.resolve();
-    // Untracking drops the cached row; a fetch that began before it must not restore it.
-    const tracked = isTracked(repo);
+    // Forge View never fetches a repository outside the Allowlist; the store also refuses
+    // the write, so an untrack during the fetch leaves no row.
+    if (!isTracked(repo)) return Promise.resolve();
     return share(repoFetches, repo, () =>
       attempt(repo, async () => {
         const owner = await login();
         const items = await fetchRepo(repo, owner);
-        if (!tracked || isTracked(repo)) store.putRepo(repo, items);
+        store.putRepo(repo, items);
       }),
     );
   };
@@ -165,11 +166,11 @@ export function createPoller(deps: PollerDeps): Poller {
     if (repo === undefined) return Promise.resolve();
     const cached = store.getItem(repo, number);
     if (cached !== null && now() - cached.fetchedAt.getTime() < ITEM_FRESH_MS) return Promise.resolve();
-    const tracked = isTracked(repo);
+    if (!isTracked(repo)) return Promise.resolve();
     return share(itemFetches, `${repo}:${number}`, () =>
       attempt(repo, async () => {
         const detail = await fetchItem(repo, kind, number);
-        if (!tracked || isTracked(repo)) store.putItem(repo, number, detail);
+        store.putItem(repo, number, detail);
       }),
     );
   };

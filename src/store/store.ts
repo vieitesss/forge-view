@@ -27,10 +27,12 @@ export interface Store {
   /** Removes a Tracked Repository together with every cached row about it. */
   untrack(repo: string): void;
   getRepo(repo: string): Cached<RepoItems> | null;
-  putRepo(repo: string, items: RepoItems): void;
+  /** Stores the listing; refused (false) for a repository not in the Allowlist, so no row outlives untrack. */
+  putRepo(repo: string, items: RepoItems): boolean;
   /** Issues and PRs share one number space per repository, so an Item is found by number alone. */
   getItem(repo: string, number: number): Cached<ItemDetail> | null;
-  putItem(repo: string, number: number, detail: ItemDetail): void;
+  /** Stores the detail; refused (false) for a repository not in the Allowlist. */
+  putItem(repo: string, number: number, detail: ItemDetail): boolean;
   /** An Item's summary, from its cached detail, else from the cached repository listing. */
   itemSummary(repo: string, number: number): Item | null;
   close(): void;
@@ -85,6 +87,7 @@ export function openStore(path: string = defaultStorePath()): Store {
   const selectValue = db.query<{ fetched_at: number; value: Uint8Array }, [string]>(
     "SELECT fetched_at, value FROM cache WHERE key = ?",
   );
+  const selectTracked = db.query<unknown, [string]>("SELECT 1 FROM allowlist WHERE repo = ?");
   const upsertValue = db.query<unknown, [string, number, Uint8Array]>(
     "INSERT OR REPLACE INTO cache (key, fetched_at, value) VALUES (?, ?, ?)",
   );
@@ -102,9 +105,14 @@ export function openStore(path: string = defaultStorePath()): Store {
     }
     return { value, fetchedAt: new Date(row.fetched_at) };
   };
-  const write = (key: string, value: unknown): void => {
+  // The tracked check and the write share one transaction, so an untrack between a fetch
+  // and its write leaves no row behind. Run IMMEDIATE: a read that upgrades to a write fails
+  // at once under another process's lock instead of waiting out `busy_timeout`.
+  const write = db.transaction((repo: string, key: string, value: unknown): boolean => {
+    if (selectTracked.get(repo) === null) return false;
     upsertValue.run(key, Date.now(), encode(value));
-  };
+    return true;
+  });
 
   const untrack = db.transaction((repo: string): void => {
     const id = repoId(repo);
@@ -131,9 +139,9 @@ export function openStore(path: string = defaultStorePath()): Store {
     },
     untrack,
     getRepo: (repo) => read<RepoItems>(repoKey(repoId(repo))),
-    putRepo: (repo, items) => write(repoKey(repoId(repo)), items),
+    putRepo: (repo, items) => write.immediate(repoId(repo), repoKey(repoId(repo)), items),
     getItem: (repo, number) => read<ItemDetail>(itemKey(repoId(repo), number)),
-    putItem: (repo, number, detail) => write(itemKey(repoId(repo), number), detail),
+    putItem: (repo, number, detail) => write.immediate(repoId(repo), itemKey(repoId(repo), number), detail),
     itemSummary,
     close: () => db.close(),
   };

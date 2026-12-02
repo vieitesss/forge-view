@@ -159,6 +159,7 @@ test("the hover card's data comes from the cache, and an unknown Item is a 404",
 
 test("the hover card finds an Item cached only as detail, whichever kind and repository case", async () => {
   const { store: s, handler } = app();
+  s.track("acme/busy");
   const issue = { ...pr("Acme/Busy", 31, { title: "Only fetched in full" }), kind: "issue" as const };
   s.putItem("acme/busy", 31, { item: issue, comments: [], reviewThreads: [], checks: [], files: [], commits: [] });
 

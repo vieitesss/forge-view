@@ -104,9 +104,31 @@ test("untrack drops that repository's cache rows and no others", () => {
   expect(store.getItem("prefapp/claims-v2", 3)).not.toBeNull();
 });
 
+test("a repository that is not tracked gets no row, and an untrack between fetch and write leaves none", () => {
+  const store = openStore(":memory:");
+
+  expect(store.putRepo("prefapp/claims", repoItems("prefapp/claims"))).toBe(false);
+  expect(store.putItem("prefapp/claims", 1, itemDetail("prefapp/claims", 1))).toBe(false);
+  expect(store.getRepo("prefapp/claims")).toBeNull();
+  expect(store.getItem("prefapp/claims", 1)).toBeNull();
+
+  store.track("prefapp/claims");
+  store.untrack("prefapp/claims");
+
+  expect(store.putRepo("Prefapp/Claims", repoItems("prefapp/claims"))).toBe(false);
+  expect(store.putItem("Prefapp/Claims", 1, itemDetail("prefapp/claims", 1))).toBe(false);
+  expect(store.getRepo("prefapp/claims")).toBeNull();
+  expect(store.getItem("prefapp/claims", 1)).toBeNull();
+
+  store.track("prefapp/claims");
+  expect(store.putRepo("prefapp/claims", repoItems("prefapp/claims"))).toBe(true);
+  expect(store.getRepo("prefapp/claims")).not.toBeNull();
+});
+
 test("put then get round-trips the value and its fetched-at time", () => {
   setSystemTime(new Date("2026-03-04T05:06:07.000Z"));
   const store = openStore(":memory:");
+  store.track("prefapp/claims");
   const items = repoItems("prefapp/claims");
   const detail = itemDetail("prefapp/claims", 465);
 
@@ -211,6 +233,7 @@ test("a second handle on the same file gets WAL and waits out a held lock", asyn
   const path = storePath();
   const first = openStore(path);
   const second = openStore(path);
+  first.track("prefapp/claims");
 
   const raw = new Database(path);
   const journal = raw.query<{ journal_mode: string }, []>("PRAGMA journal_mode").get();
@@ -254,6 +277,7 @@ test("an unreadable cache row is a miss, not an error", () => {
 
 test("an Item is stored by repository and number, whichever kind it is, in any repository case", () => {
   const store = openStore(":memory:");
+  store.track("prefapp/claims");
   const issue = itemDetail("Prefapp/Claims", 12);
   issue.item.kind = "issue";
 
@@ -266,6 +290,7 @@ test("an Item is stored by repository and number, whichever kind it is, in any r
 
 test("an Item summary comes from the cached detail first, else the cached listing, else nothing", () => {
   const store = openStore(":memory:");
+  store.track("prefapp/claims");
   const listed = repoItems("Prefapp/Claims");
   const merged = { ...pullRequest("Prefapp/Claims", 5), state: "MERGED" as const, checks: null, reviewDecision: null };
   const openIssue = { ...pullRequest("Prefapp/Claims", 6), kind: "issue" as const };

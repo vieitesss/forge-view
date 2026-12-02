@@ -250,7 +250,7 @@ test("one failing repository keeps its cached value and does not block the other
 });
 
 test("concurrent manual refreshes of one repository share a single fetch", async () => {
-  const { poller, github } = harness([]);
+  const { poller, github } = harness(["prefapp/daggerverse"]);
 
   await Promise.all([
     poller.refreshRepo("prefapp/daggerverse"),
@@ -262,7 +262,7 @@ test("concurrent manual refreshes of one repository share a single fetch", async
 });
 
 test("an Item fetched a moment ago is served from the cache, not refetched", async () => {
-  const { poller, github, store, clock } = harness([]);
+  const { poller, github, store, clock } = harness(["prefapp/daggerverse"]);
   store.putItem("prefapp/daggerverse", 465, itemDetail("prefapp/daggerverse", "pr", 465));
 
   await poller.refreshItem("prefapp/daggerverse", "pr", 465);
@@ -276,12 +276,24 @@ test("an Item fetched a moment ago is served from the cache, not refetched", asy
 });
 
 test("an Item with nothing cached is fetched and stored", async () => {
-  const { poller, github, store } = harness([]);
+  const { poller, github, store } = harness(["prefapp/daggerverse"]);
 
   await poller.refreshItem("prefapp/daggerverse", "issue", 472);
 
   expect(github.itemCalls).toEqual(["prefapp/daggerverse#472"]);
   expect(store.getItem("prefapp/daggerverse", 472)?.value.item.kind).toBe("issue");
+});
+
+test("untracked: no fetch, no row", async () => {
+  const { poller, github, store } = harness([]);
+
+  await poller.refreshRepo("prefapp/daggerverse");
+  await poller.refreshItem("prefapp/daggerverse", "pr", 465);
+
+  expect(github.repoCalls).toEqual([]);
+  expect(github.itemCalls).toEqual([]);
+  expect(store.getRepo("prefapp/daggerverse")).toBeNull();
+  expect(store.getItem("prefapp/daggerverse", 465)).toBeNull();
   expect(poller.status().repos).toEqual([]);
 });
 
