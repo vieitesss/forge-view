@@ -39,6 +39,15 @@ const rules: Rule[] = [
         : null,
   },
   {
+    // Markup goes through the `html` template (src/web/html.ts), which owns the only escaper.
+    files: ["src/**/*.ts", "scripts/**/*.ts"],
+    skip: (path) => path === "src/web/html.ts",
+    check: (line) =>
+      /\b(function|const|let)\s+(esc|escape|escapeHtml)\b/.test(line) || /\.replace\([^)]*&amp;/.test(line)
+        ? "escape markup with the html template from src/web/html.ts, not a local escaper"
+        : null,
+  },
+  {
     // Spacing that sits on the scale uses its token, so the scale stays the single source.
     files: ["src/web/styles.ts"],
     check: (line) => {
