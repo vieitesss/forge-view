@@ -1,5 +1,6 @@
 // Server-side HTML shared by every page. Plain template strings, no framework.
 
+import { SEARCH_ICON } from "./icons.ts";
 import { STYLES } from "./styles.ts";
 
 export function esc(value: string): string {
@@ -48,6 +49,9 @@ function sidebar(repos: string[], login: string | null, active: string): string 
     <button id="sidebar-toggle" type="button" aria-controls="sidebar-nav" aria-label="Collapse sidebar"></button>
   </div>
   <nav class="sidebar-nav" id="sidebar-nav">
+    <button class="search-link" id="search-open" type="button" title="Search (⌘K)">
+      <span class="icon">${SEARCH_ICON}</span><span class="label">Search</span><span class="hint">⌘K</span>
+    </button>
     <a class="home-link${active === "home" ? " active" : ""}" href="/" title="Home">
       <span class="icon">⌂</span><span class="label">Home</span>
     </a>
@@ -70,6 +74,17 @@ export interface PageOptions {
 }
 
 /**
+ * The Search picker's shell. Every page carries it, so ⌘K opens it from anywhere; the client
+ * fills the listbox from `/api/search`, and a closed dialog is display: none.
+ */
+const searchDialog = `<dialog class="search-modal" id="search-modal" role="dialog" aria-modal="true" aria-label="Search">
+<input class="search-input" id="search-input" type="text" role="combobox" placeholder="Search Items and Tracked Repositories"
+  autocomplete="off" spellcheck="false" aria-autocomplete="list" aria-expanded="false" aria-controls="search-results" aria-describedby="search-hint">
+<p class="search-hint" id="search-hint">Type a number like <code>#123</code>, a title, or <code>repo#123</code>. ⌘Enter opens a new tab.</p>
+<div class="search-results" id="search-results" role="listbox" aria-label="Search results"></div>
+</dialog>`;
+
+/**
  * The page shell: document head, sidebar, and the content column. A streamed page appends
  * its sections after this and closes with `pageEnd`; a one-shot page concatenates both.
  */
@@ -85,6 +100,7 @@ window.__pending=[];window.__section=function(n,p){window.__pending.push([n,p])}
 <style>${STYLES}</style>
 </head>
 <body>
+${searchDialog}
 <div class="layout">
 ${sidebar(repos, login, active)}
 <script src="/assets/app.js"></script>

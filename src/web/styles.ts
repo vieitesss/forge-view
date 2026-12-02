@@ -58,6 +58,13 @@ main.shell { flex: 1 1 auto; min-width: 0; padding: 20px 20px 80px; }
 .sidebar .repos a.active, .sidebar .home-link.active { background: var(--hover); font-weight: 600; text-decoration: none; }
 .sidebar-foot { margin-top: auto; display: flex; flex-direction: column; gap: 8px; }
 .sidebar .who { font-size: 13px; }
+/* The Search entry: a button, styled as Home is, with the ⌘K hint at its right. */
+.sidebar .search-link { display: flex; gap: 8px; align-items: baseline; width: 100%; padding: 1px 8px;
+  border: 0; border-radius: 5px; background: none; color: var(--text); font: 13px/1.45 var(--sans); text-align: left; cursor: pointer; }
+.sidebar .search-link .icon { display: none; }
+.sidebar .search-link .icon svg { width: 14px; height: 14px; fill: currentColor; }
+.sidebar .search-link .hint { margin-left: auto; color: var(--muted); font-size: 11px; letter-spacing: .04em; }
+.sidebar .search-link:hover { background: var(--hover); }
 html[data-sidebar="collapsed"] .sidebar { width: 58px; padding: 8px 6px; }
 html[data-sidebar="collapsed"] #sidebar-toggle::before { content: "»"; }
 html[data-sidebar="collapsed"] .sidebar .sidebar-top { flex-direction: column; align-items: center; }
@@ -66,6 +73,9 @@ html[data-sidebar="collapsed"] .sidebar .nav-label, html[data-sidebar="collapsed
 html[data-sidebar="collapsed"] .sidebar .who { display: none; }
 html[data-sidebar="collapsed"] .sidebar .home-link .icon { display: inline; }
 html[data-sidebar="collapsed"] .sidebar .home-link { justify-content: center; gap: 0; padding: 3px 0; }
+html[data-sidebar="collapsed"] .sidebar .search-link { justify-content: center; gap: 0; padding: 3px 0; }
+html[data-sidebar="collapsed"] .sidebar .search-link .icon { display: inline; }
+html[data-sidebar="collapsed"] .sidebar .search-link .hint { display: none; }
 h1 { font-size: 22px; line-height: 1.3; margin: 0 0 4px; }
 h2 { font-size: 15px; }
 .muted { color: var(--muted); }
@@ -252,4 +262,17 @@ pre.body { white-space: pre-wrap; font: 13px/1.5 var(--mono); margin: 0; }
 .graph-legend i { width: 9px; height: 9px; border-radius: 50%; display: inline-block; }
 .graph-legend .edge { stroke-width: 2; } .graph-legend .edge.closing { stroke: var(--closing); } .graph-legend .edge.plain { stroke: var(--edge); stroke-dasharray: 4 3; }
 .graph-legend .arrow.closing { fill: var(--closing); } .graph-legend .arrow.plain { fill: var(--edge); }
+/* The Search picker: a centered modal over a dimmed backdrop, opened from any page. */
+.search-modal { width: min(640px, calc(100vw - var(--space-7))); margin: auto; padding: 0; border: 1px solid var(--line);
+  border-radius: 10px; background: var(--bg); color: var(--text); box-shadow: 0 18px 48px var(--shadow); }
+.search-modal::backdrop { background: color-mix(in srgb, #000 45%, transparent); }
+.search-input { display: block; width: 100%; padding: var(--space-4) var(--space-5); border: 0; border-bottom: 1px solid var(--line);
+  background: none; color: var(--text); font: 14px/1.5 var(--sans); outline: none; }
+.search-hint { margin: 0; padding: var(--space-4) var(--space-5); font-size: 12px; color: var(--muted); }
+.search-results { max-height: 60vh; overflow-y: auto; padding: var(--space-2) 0 var(--space-3); }
+.search-group { padding: var(--space-3) var(--space-5) var(--space-1); font-size: 12px; letter-spacing: .1em; text-transform: uppercase; color: var(--muted); }
+.search-row { display: flex; gap: var(--space-3); align-items: baseline; padding: var(--space-2) var(--space-5); font-size: 14px; cursor: pointer; }
+.search-row[aria-selected="true"] { background: var(--hover); }
+.search-row .title { flex: 1 1 auto; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.search-row .num, .search-row .repo { flex: none; color: var(--muted); font-size: 12px; white-space: nowrap; }
 `;
