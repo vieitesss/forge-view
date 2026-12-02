@@ -325,3 +325,57 @@ test("a PR's reviews are fetched with the PR, paginated, and mapped (author, bod
     },
   ]);
 });
+
+test("a PR page carries Copilot's status, and an issue page has none", async () => {
+  const prRunner: GhRunner = async (args) => {
+    if (!args.includes("graphql")) return json([]);
+    return json({
+      data: {
+        repository: {
+          nameWithOwner: "acme/widgets",
+          pullRequest: {
+            number: 7,
+            title: "Add gizmo",
+            state: "OPEN",
+            url: "https://github.com/acme/widgets/pull/7",
+            updatedAt: at,
+            body: "b",
+            author: { login: "vieitesss" },
+            comments: { pageInfo: { hasNextPage: false, endCursor: null }, nodes: [] },
+            reviewThreads: { pageInfo: { hasNextPage: false, endCursor: null }, nodes: [] },
+            reviews: { pageInfo: { hasNextPage: false, endCursor: null }, nodes: [] },
+            latestReviews: {
+              nodes: [{ author: { login: "copilot-pull-request-reviewer" }, body: "### \u{1F7E2} Approval recommended" }],
+            },
+            reviewRequests: {
+              nodes: [{ requestedReviewer: { __typename: "Bot", login: "copilot-pull-request-reviewer" } }],
+            },
+            statusCheckRollup: null,
+            commits: { nodes: [] },
+          },
+        },
+      },
+    });
+  };
+  const issueRunner: GhRunner = async () =>
+    json({
+      data: {
+        repository: {
+          nameWithOwner: "acme/widgets",
+          issue: {
+            number: 3,
+            title: "Gizmo is missing",
+            state: "OPEN",
+            url: "https://github.com/acme/widgets/issues/3",
+            updatedAt: at,
+            body: "b",
+            author: { login: "reporter" },
+            comments: { pageInfo: { hasNextPage: false, endCursor: null }, nodes: [] },
+          },
+        },
+      },
+    });
+
+  expect((await fetchItem("acme/widgets", "pr", 7, prRunner)).copilot).toEqual({ verdict: "green", pending: true });
+  expect((await fetchItem("acme/widgets", "issue", 3, issueRunner)).copilot).toBeNull();
+});

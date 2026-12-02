@@ -45,3 +45,9 @@ test("any other answer is an error carrying GitHub's words for the owner to read
     message: "gh: not logged in",
   });
 });
+
+test("an error with no body and no stderr still names the HTTP status", async () => {
+  const silent = respond({ status: 500, body: "", stderr: "" });
+
+  expect(await requestCopilotReview(silent.runner, "acme/widgets", 7)).toEqual({ status: "error", message: "HTTP 500" });
+});

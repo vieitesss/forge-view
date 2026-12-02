@@ -357,6 +357,18 @@ test("a pending Copilot review is a request, and it does not hide a verdict alre
   expect(listed({ latestReviews: undefined, reviewRequests: pending }).copilot).toEqual({ verdict: null, pending: true });
 });
 
+test("a login that only starts with copilot is a person, not Copilot", () => {
+  const reviews = {
+    nodes: [
+      copilotReview("copilot-pull-request-reviewer", "### \u{1F7E2} Approval recommended"),
+      copilotReview("copilot-fan", "### \u{1F535} Needs a closer look"),
+    ],
+  };
+  const requests = { nodes: [asked("copilot-fan", "User")] };
+
+  expect(listed({ latestReviews: reviews, reviewRequests: requests }).copilot).toEqual({ verdict: "green", pending: false });
+});
+
 test("the listing queries ask for Copilot's latest reviews and requested reviewers", () => {
   expect(REPO_QUERY).toContain("latestReviews(first: 50)");
   expect(REPO_QUERY).toContain("reviewRequests(first: 50)");
