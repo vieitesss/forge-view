@@ -266,12 +266,33 @@ test("a tracked, cached PR shows header, tabs, body and checks grouped by job wi
   expect(html.match(/class="tab" data-tab="(\w+)"/g)).toEqual([
     `class="tab" data-tab="overview"`, `class="tab" data-tab="history"`, `class="tab" data-tab="diff"`,
   ]);
-  expect(html).toContain("Diff coming soon");
   expect(html).toContain(`<div id="graph-slot"><p class="muted">No linked Items</p></div>`);
   expect(html).toContain(`<p class="rendered">Widget **body**</p>`);
   expect(html).not.toContain("Not built yet");
   expect(html.indexOf("unit")).toBeLessThan(html.indexOf("lint")); // the failing job leads
   expect(html).toContain("1 failing of 2 checks");
+});
+
+test("a PR's Diff pane shows counts, one block per file, escaped patches and a muted line for a null patch", async () => {
+  const { store, handler } = app();
+  store.track("acme/app");
+  store.putItem("acme/app", 5, detail("acme/app", 5, {
+    files: [
+      { path: "src/a.ts", additions: 2, deletions: 1, patch: "@@ -1,2 +1,3 @@\n keep\n-old\n+<script>alert(1)</script>\n+more" },
+      { path: "logo.png", additions: 0, deletions: 0, patch: null },
+    ],
+  }));
+
+  const html = await (await get(handler, "/item/acme/app/5")).text();
+
+  expect(html).toContain("Changed files · 2 files");
+  expect(html).toContain(`<span class="add-count">+2</span> <span class="del-count">−1</span></h2>`);
+  expect(html).toContain(`<span class="name">src/a.ts</span>`);
+  expect(html).toContain(`<span class="name">logo.png</span>`);
+  expect(html).toContain("&lt;script&gt;alert(1)&lt;/script&gt;");
+  expect(html).not.toContain("<script>alert(1)");
+  expect(html).toContain(`<p class="muted">No diff shown</p>`);
+  expect(html).toContain(`data-diff-view="split"`);
 });
 
 test("an issue has no Diff tab and no checks", async () => {
@@ -283,7 +304,7 @@ test("an issue has no Diff tab and no checks", async () => {
   const html = await (await get(handler, "/item/acme/app/6")).text();
 
   expect(html).not.toContain(`class="tab" data-tab="diff"`);
-  expect(html).not.toContain("Diff coming soon");
+  expect(html).not.toContain("panel-diff");
   expect(html).not.toContain("panel-checks");
 });
 

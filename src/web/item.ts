@@ -2,6 +2,7 @@
 // History. Pure HTML from an `ItemDetail`; the server decides when to send it (see server.ts).
 
 import type { CheckRun, Comment, Commit, ItemDetail, ReviewThread } from "../github/index.ts";
+import { diffPane } from "./diff.ts";
 import { graphSlot, type GraphData } from "./graph.ts";
 import { esc } from "./layout.ts";
 
@@ -161,7 +162,7 @@ export async function itemPage(detail: ItemDetail, markdown: Markdown, graph: Gr
   const { item } = detail;
   const [body, history] = await Promise.all([markdownBlock(markdown, item.body, item.repo, BODY_CAP), historyHtml(markdown, detail)]);
   const checks = item.kind === "pr" ? panel("checks", "CI checks", checksSection(detail.checks)) : "";
-  const diff = item.kind === "pr" ? `<div class="tab-pane" data-pane="diff"><p class="muted">Diff coming soon</p></div>` : "";
+  const diff = item.kind === "pr" ? `<div class="tab-pane" data-pane="diff">${diffPane(detail.files)}</div>` : "";
   return `<div id="item-page">${header(detail)}
   <div class="tab-pane" data-pane="overview"><div id="graph-slot">${graphSlot(graph)}</div>${panel("body", "Body", body)}${checks}</div>
   <div class="tab-pane" data-pane="history">${panel("history", "History", history)}</div>

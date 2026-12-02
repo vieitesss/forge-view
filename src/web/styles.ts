@@ -119,6 +119,30 @@ code { font: .85em/1.5 var(--mono); background: var(--panel-2); border-radius: 4
 .tab:hover { color: var(--text); text-decoration: none; }
 html[data-tab="overview"] .tab[data-tab="overview"], html[data-tab="history"] .tab[data-tab="history"], html[data-tab="diff"] .tab[data-tab="diff"] {
   color: var(--text); border-bottom-color: var(--focus); }
+.panel-head { display: flex; align-items: baseline; justify-content: space-between; gap: var(--space-3); margin-bottom: var(--space-3); }
+.panel-head h2 { margin: 0; }
+.seg { display: inline-flex; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; }
+.seg button { background: none; border: 0; color: var(--muted); cursor: pointer; font: inherit; font-size: 12px; padding: 2px 10px; }
+.seg button + button { border-left: 1px solid var(--line); }
+html:not([data-diff-view]) .seg button[data-diff-view="stacked"], html[data-diff-view="split"] .seg button[data-diff-view="split"] { background: var(--panel-2); color: var(--text); }
+.add-count { color: var(--ok); } .del-count { color: var(--closing); }
+.file { border-top: 1px solid var(--line); padding: 6px 0; }
+.file:first-of-type { border-top: 0; }
+.file > summary { cursor: pointer; }
+.file .name { font: 13px var(--mono); }
+.diff { font: 12px/1.5 var(--mono); background: var(--code-bg); border: 1px solid var(--line); border-radius: 6px; margin-top: 6px; overflow: auto; max-height: 520px; }
+.diff-stacked { padding: 4px 0; }
+.diff-stacked .dl { display: flex; min-width: max-content; min-height: 1.5em; white-space: pre; }
+.diff .ln { color: var(--muted); text-align: right; user-select: none; padding: 0 6px; min-width: 4ch; }
+.diff-split { display: none; width: 100%; border-collapse: collapse; }
+.diff-split td.ln { width: 1%; vertical-align: top; }
+.diff-split td.tx { width: 50%; padding: 0 6px; vertical-align: top; white-space: pre-wrap; overflow-wrap: anywhere; }
+.diff-split td.tx + td.ln { border-left: 1px solid var(--line); }
+html[data-diff-view="split"] .diff-stacked { display: none; }
+html[data-diff-view="split"] .diff-split { display: table; }
+.diff .add { background: var(--add-bg); } .diff .del { background: var(--del-bg); }
+.diff .hunk { color: var(--muted); background: var(--hunk-bg); } .diff .note { color: var(--muted); }
+.diff-split td.gap { background: var(--gap-bg); }
 .tab-pane { display: none; }
 html[data-tab="overview"] .tab-pane[data-pane="overview"], html[data-tab="history"] .tab-pane[data-pane="history"], html[data-tab="diff"] .tab-pane[data-pane="diff"],
 html:not([data-tab]) .tab-pane[data-pane="overview"] { display: block; }
