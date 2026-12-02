@@ -2,6 +2,7 @@
 // History. Pure HTML from an `ItemDetail`; the server decides when to send it (see server.ts).
 
 import type { CheckRun, Comment, Commit, ItemDetail, ReviewThread } from "../github/index.ts";
+import { graphSlot, type GraphData } from "./graph.ts";
 import { esc } from "./layout.ts";
 
 /** Markdown to HTML for one body in one repository (see markdown.ts). */
@@ -156,13 +157,13 @@ const panel = (id: string, heading: string, body: string): string =>
   `<section class="panel" id="panel-${id}"><h2>${heading}</h2>${body}</section>`;
 
 /** The whole page body for a fetched Item. */
-export async function itemPage(detail: ItemDetail, markdown: Markdown): Promise<string> {
+export async function itemPage(detail: ItemDetail, markdown: Markdown, graph: GraphData): Promise<string> {
   const { item } = detail;
   const [body, history] = await Promise.all([markdownBlock(markdown, item.body, item.repo, BODY_CAP), historyHtml(markdown, detail)]);
   const checks = item.kind === "pr" ? panel("checks", "CI checks", checksSection(detail.checks)) : "";
   const diff = item.kind === "pr" ? `<div class="tab-pane" data-pane="diff"><p class="muted">Diff coming soon</p></div>` : "";
   return `<div id="item-page">${header(detail)}
-  <div class="tab-pane" data-pane="overview"><div id="graph-slot"></div>${panel("body", "Body", body)}${checks}</div>
+  <div class="tab-pane" data-pane="overview"><div id="graph-slot">${graphSlot(graph)}</div>${panel("body", "Body", body)}${checks}</div>
   <div class="tab-pane" data-pane="history">${panel("history", "History", history)}</div>
   ${diff}
 </div>`;

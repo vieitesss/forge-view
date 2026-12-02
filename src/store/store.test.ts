@@ -346,3 +346,21 @@ test("the cached shape and CACHE_SCHEMA_VERSION change together", () => {
   // Changing a cached type changes the hash: bump CACHE_SCHEMA_VERSION and update both literals here.
   expect([CACHE_SCHEMA_VERSION, hash]).toEqual([3, "2126elpt616xk"]);
 });
+
+test("incoming Links are the cached Items, in tracked repositories, that point at an Item; a detail row beats its listing", () => {
+  const store = openStore(":memory:");
+  store.track("acme/a");
+  store.track("acme/b");
+  const to = (repo: string, number: number) => ({ repo, number, closing: false });
+  const listed = (number: number, links: Item["links"]) => ({ ...pullRequest("acme/a", number), links, checks: null, reviewDecision: null, inFlight: true });
+  store.putRepo("acme/a", { ...repoItems("acme/a"), openPRs: [listed(1, [to("ACME/b", 9)]), listed(2, [to("acme/b", 8)]), listed(3, [to("acme/b", 9)])] });
+  // The detail of #3 is newer: it no longer links to b#9.
+  store.putItem("acme/a", 3, { ...itemDetail("acme/a", 3), item: { ...pullRequest("acme/a", 3), links: [] } });
+  store.putItem("acme/b", 4, { ...itemDetail("acme/b", 4), item: { ...pullRequest("acme/b", 4), links: [to("acme/b", 9)] } });
+
+  const incoming = store.incomingLinks("acme/b", 9).map((item) => `${item.repo}#${item.number}`).sort();
+
+  expect(incoming).toEqual(["acme/a#1", "acme/b#4"]);
+  expect(store.incomingLinks("acme/b", 77)).toEqual([]);
+  store.close();
+});
