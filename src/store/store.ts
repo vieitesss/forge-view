@@ -12,7 +12,7 @@ import { systemClock, type Clock } from "../clock.ts";
 import { CACHE_SCHEMA_VERSION, type Item, type ItemDetail, type RepoItems } from "../github/types.ts";
 import { foldRepo, repoId } from "../repo-id.ts";
 
-// On a `CACHE_SCHEMA_VERSION` mismatch the cache table is dropped and recreated; the
+// On a `CACHE_SCHEMA_VERSION` mismatch the cache tables are dropped and recreated; the
 // Allowlist survives, because the owner's list is not cache.
 
 /** What `src/github` fetched, and when. `fetchedAt` is what the polling loop ages out. */
@@ -75,23 +75,39 @@ export function openStore(path: string = defaultStorePath(), clock: Clock = syst
   };
   if (version !== CACHE_SCHEMA_VERSION) {
     db.exec("DROP TABLE IF EXISTS cache");
+    db.exec("DROP TABLE IF EXISTS links");
     db.exec(`PRAGMA user_version = ${CACHE_SCHEMA_VERSION}`);
   }
   db.exec("CREATE TABLE IF NOT EXISTS cache (key TEXT PRIMARY KEY, fetched_at INTEGER NOT NULL, value BLOB NOT NULL)");
+  // Every Link of every cached Item, written with its cache row: finding the Items that point at
+  // one Item reads these rows instead of decompressing the whole cache.
+  db.exec(
+    "CREATE TABLE IF NOT EXISTS links (key TEXT NOT NULL, source_repo TEXT NOT NULL, source_number INTEGER NOT NULL, repo TEXT NOT NULL, number INTEGER NOT NULL)",
+  );
+  db.exec("CREATE INDEX IF NOT EXISTS links_key ON links (key)");
+  db.exec("CREATE INDEX IF NOT EXISTS links_target ON links (repo, number)");
 
   const listRepos = db.query<{ repo: string }, []>("SELECT repo FROM allowlist ORDER BY rowid");
   // IGNORE keeps a re-tracked repository where it was in the owner's order.
   const insertRepo = db.query<unknown, [string]>("INSERT OR IGNORE INTO allowlist (repo) VALUES (?)");
   const deleteRepo = db.query<unknown, [string]>("DELETE FROM allowlist WHERE repo = ?");
-  const deleteKey = db.query<unknown, [string]>("DELETE FROM cache WHERE key = ?");
+  const deleteValue = db.query<unknown, [string]>("DELETE FROM cache WHERE key = ?");
+  const deleteLinks = db.query<unknown, [string]>("DELETE FROM links WHERE key = ?");
   const deletePrefix = db.query<unknown, [string, string]>(
     "DELETE FROM cache WHERE substr(key, 1, length(?)) = ?",
   );
+  const deleteLinksPrefix = db.query<unknown, [string, string]>(
+    "DELETE FROM links WHERE substr(key, 1, length(?)) = ?",
+  );
+  const insertLink = db.query<unknown, [string, string, number, string, number]>(
+    "INSERT INTO links (key, source_repo, source_number, repo, number) VALUES (?, ?, ?, ?, ?)",
+  );
+  const selectSources = db.query<{ source_repo: string; source_number: number }, [string, number]>(
+    `SELECT DISTINCT source_repo, source_number FROM links JOIN allowlist ON allowlist.repo = source_repo
+     WHERE links.repo = ? AND links.number = ? ORDER BY allowlist.rowid, source_number`,
+  );
   const selectValue = db.query<{ fetched_at: number; value: Uint8Array }, [string]>(
     "SELECT fetched_at, value FROM cache WHERE key = ?",
-  );
-  const selectDetails = db.query<{ value: Uint8Array }, [string, string]>(
-    "SELECT value FROM cache WHERE substr(key, 1, length(?)) = ?",
   );
   const selectTracked = db.query<unknown, [string]>("SELECT 1 FROM allowlist WHERE repo = ?");
   const upsertValue = db.query<unknown, [string, number, Uint8Array]>(
@@ -106,17 +122,25 @@ export function openStore(path: string = defaultStorePath(), clock: Clock = syst
       value = decode<T>(row.value);
     } catch {
       // The cache is disposable: an unreadable row is a miss, and the next fetch refills it.
-      deleteKey.run(key);
+      deleteKey(key);
       return null;
     }
     return { value, fetchedAt: new Date(row.fetched_at) };
   };
+  const deleteKey = (key: string): void => {
+    deleteValue.run(key);
+    deleteLinks.run(key);
+  };
   // The tracked check and the write share one transaction, so an untrack between a fetch
   // and its write leaves no row behind. Run IMMEDIATE: a read that upgrades to a write fails
   // at once under another process's lock instead of waiting out `busy_timeout`.
-  const write = db.transaction((repo: string, key: string, value: unknown): boolean => {
+  const write = db.transaction((repo: string, key: string, value: unknown, items: Item[]): boolean => {
     if (selectTracked.get(repo) === null) return false;
     upsertValue.run(key, clock(), encode(value));
+    deleteLinks.run(key);
+    for (const item of items) {
+      for (const link of item.links) insertLink.run(key, repo, item.number, foldRepo(link.repo), link.number);
+    }
     return true;
   });
 
@@ -124,39 +148,48 @@ export function openStore(path: string = defaultStorePath(), clock: Clock = syst
     const id = repoId(repo);
     const prefix = `item:${id}:`;
     deleteRepo.run(id);
-    deleteKey.run(repoKey(id));
+    deleteKey(repoKey(id));
     deletePrefix.run(prefix, prefix);
+    deleteLinksPrefix.run(prefix, prefix);
   });
+
+  const listed = (listing: RepoItems): Item[] => [
+    ...listing.openPRs,
+    ...listing.openIssues,
+    ...listing.closedPRsLast30Days,
+    ...listing.closedLast30Days,
+  ];
 
   const itemSummary = (repo: string, number: number): Item | null => {
     const id = repoId(repo);
     const detail = read<ItemDetail>(itemKey(id, number));
     if (detail !== null) return detail.value.item;
     const listing = read<RepoItems>(repoKey(id))?.value;
-    if (listing === undefined) return null;
-    const listed: Item[] = [...listing.openPRs, ...listing.openIssues, ...listing.closedPRsLast30Days, ...listing.closedLast30Days];
-    return listed.find((item) => item.number === number) ?? null;
+    return listing ? (listed(listing).find((item) => item.number === number) ?? null) : null;
   };
 
   const incomingLinks = (repo: string, number: number): Item[] => {
     const target = repoId(repo);
-    const items = new Map<string, Item>();
-    for (const tracked of listRepos.all().map((row) => row.repo)) {
-      const listing = read<RepoItems>(repoKey(tracked))?.value;
-      for (const item of listing ? [...listing.openPRs, ...listing.openIssues, ...listing.closedPRsLast30Days, ...listing.closedLast30Days] : []) {
-        items.set(`${tracked}#${item.number}`, item);
+    // Each repository's listing is decoded once, however many of its Items link here.
+    const listings = new Map<string, Item[]>();
+    const summary = (source: string, sourceNumber: number): Item | undefined => {
+      const detail = read<ItemDetail>(itemKey(source, sourceNumber));
+      if (detail !== null) return detail.value.item;
+      let items = listings.get(source);
+      if (items === undefined) {
+        const listing = read<RepoItems>(repoKey(source))?.value;
+        items = listing ? listed(listing) : [];
+        listings.set(source, items);
       }
-      const prefix = itemKey(tracked, 0).slice(0, -1);
-      for (const row of selectDetails.all(prefix, prefix)) {
-        try {
-          const { item } = decode<ItemDetail>(row.value);
-          items.set(`${tracked}#${item.number}`, item);
-        } catch {
-          // Disposable cache: an unreadable row is skipped; `read` removes it on its next direct read.
-        }
-      }
-    }
-    return [...items.values()].filter((item) => item.links.some((link) => foldRepo(link.repo) === target && link.number === number));
+      return items.find((item) => item.number === sourceNumber);
+    };
+    // A Link row says where to look; the cached Item decides, so a newer detail that dropped
+    // the Link beats the listing row that still has it.
+    return selectSources
+      .all(target, number)
+      .map((row) => summary(row.source_repo, row.source_number))
+      .filter((item): item is Item => item !== undefined)
+      .filter((item) => item.links.some((link) => foldRepo(link.repo) === target && link.number === number));
   };
 
   return {
@@ -166,9 +199,9 @@ export function openStore(path: string = defaultStorePath(), clock: Clock = syst
     },
     untrack,
     getRepo: (repo) => read<RepoItems>(repoKey(repoId(repo))),
-    putRepo: (repo, items) => write.immediate(repoId(repo), repoKey(repoId(repo)), items),
+    putRepo: (repo, items) => write.immediate(repoId(repo), repoKey(repoId(repo)), items, listed(items)),
     getItem: (repo, number) => read<ItemDetail>(itemKey(repoId(repo), number)),
-    putItem: (repo, number, detail) => write.immediate(repoId(repo), itemKey(repoId(repo), number), detail),
+    putItem: (repo, number, detail) => write.immediate(repoId(repo), itemKey(repoId(repo), number), detail, [detail.item]),
     itemSummary,
     incomingLinks,
     close: () => db.close(),
