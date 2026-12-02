@@ -2,6 +2,7 @@
 // still streaming, so each section can replace its skeleton the moment it arrives.
 
 import { mountPageGraph } from "./graph.ts";
+import { installDiffView } from "./diff.ts";
 import { installHoverCards } from "./hover.ts";
 import { installSections } from "./sections.ts";
 import { installSidebar } from "./sidebar.ts";
@@ -11,5 +12,6 @@ installSections();
 installSidebar();
 installHoverCards();
 installTabs();
+installDiffView();
 // The script runs before the page body: a server-rendered Item page is mounted once it is parsed.
 document.addEventListener("DOMContentLoaded", mountPageGraph);

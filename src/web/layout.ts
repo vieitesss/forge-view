@@ -80,7 +80,7 @@ export function page({ title, repos, login, active, content }: PageOptions): str
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>${esc(title)} · Forge View</title>
-<script>try{var s=localStorage.getItem("forge-sidebar");if(s==="collapsed")document.documentElement.dataset.sidebar=s}catch(e){}
+<script>try{var s=localStorage.getItem("forge-sidebar");if(s==="collapsed")document.documentElement.dataset.sidebar=s;if(localStorage.getItem("forge-diff-view")==="split")document.documentElement.dataset.diffView="split"}catch(e){}
 window.__pending=[];window.__section=function(n,p){window.__pending.push([n,p])};</script>
 <style>${STYLES}</style>
 </head>
