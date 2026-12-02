@@ -3,7 +3,7 @@
 // `(Request) => Response` so tests drive it without opening a port.
 
 import { systemClock, type Clock } from "../clock.ts";
-import type { BranchUpdateResult, CopilotRequestResult } from "../github/index.ts";
+import { RateLimited, type BranchUpdateResult, type CopilotRequestResult } from "../github/index.ts";
 import { sendFeedback } from "../review/server.ts";
 import type { Poller } from "../poller/index.ts";
 import { parseRepo } from "../repo-id.ts";
@@ -20,7 +20,7 @@ import { search, type SearchIndex, type SearchItem } from "./search.ts";
 
 export interface AppDeps {
   store: Store;
-  poller: Pick<Poller, "refreshRepo" | "refreshItem" | "status">;
+  poller: Pick<Poller, "refreshRepo" | "refreshItem" | "status" | "backOff">;
   /** Renders Markdown through GitHub; the server caches it and falls back to plain text. */
   markdown: RenderMarkdown;
   /** Built client bundles by file name, served under `/assets/`. */
@@ -234,6 +234,7 @@ export function createHandler(deps: AppDeps): (request: Request) => Promise<Resp
       result = await updateBranch(repo, number);
     } catch (error) {
       // A rate limit, or a `gh` that never reached GitHub: the client shows the words inline.
+      if (error instanceof RateLimited) poller.backOff(error);
       result = { status: "error", message: error instanceof Error ? error.message : String(error) };
     }
     if (result.status === "updated") void poller.refreshItem(repo, "pr", number, { force: true });

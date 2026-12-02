@@ -38,9 +38,13 @@ const conflictNote = (url: string): SafeHtml =>
 const updateButton = (repo: string, number: number): SafeHtml =>
   html`<button class="branch-update" type="button" data-update-branch="${`${repo}#${number}`}" title="Update branch" aria-label="Update branch">${SYNC_ICON}Update branch</button><span class="branch-error" role="status"></span>`;
 
-/** A conflict is resolved by hand and a branch behind its base is fixed in one click; else nothing. */
+/**
+ * A conflict is resolved by hand and a branch behind its base is fixed in one click; else
+ * nothing. Only an open PR has a branch to bring up to date, and a detail cached before the
+ * merge state was fetched has none at all.
+ */
 function mergeNote(item: Item, merge: MergeState | null): SafeHtml | null {
-  if (merge === null) return null;
+  if (item.state !== "OPEN" || merge == null) return null;
   if (merge.mergeable === "CONFLICTING") return conflictNote(item.url);
   return merge.viewerCanUpdateBranch && merge.status === "BEHIND" ? updateButton(item.repo, item.number) : null;
 }
