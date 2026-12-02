@@ -91,3 +91,20 @@ export function linksOf(
   }
   return [...links.values()];
 }
+
+/**
+ * Those Links plus every reference written in one of `texts` (an Item's comments) that is not
+ * already there: a Link only a comment writes merely relates, and a comment never turns a
+ * Closing Link into a plain one.
+ */
+export function withTextLinks(links: Link[], texts: string[], repo: string, number: number): Link[] {
+  const all = new Map<string, Link>();
+  for (const link of links) all.set(key(link.repo, link.number), link);
+  for (const text of texts) {
+    for (const target of parseLinks(text, repo, number)) {
+      const id = key(target.repo, target.number);
+      if (!all.has(id)) all.set(id, { ...target, closing: false });
+    }
+  }
+  return [...all.values()];
+}

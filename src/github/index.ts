@@ -3,9 +3,10 @@
 // are later modules that call this one.
 
 export { RateLimited, markdown, spawnRunner, viewer, type GhResponse, type GhRunner } from "./gh.ts";
-export { fetchRepo } from "./repo.ts";
+export { fetchRepo, probeRepo, type RepoProbe } from "./repo.ts";
 export { fetchItem } from "./item.ts";
 export { requestCopilotReview, type CopilotRequestResult } from "./copilot.ts";
+export { updatePullRequestBranch, type BranchUpdateResult } from "./branch.ts";
 export type {
   ChangedFile,
   CheckRun,
@@ -21,6 +22,9 @@ export type {
   Link,
   LinkTarget,
   ListedPR,
+  Mergeable,
+  MergeState,
+  MergeStateStatus,
   PullRequest,
   RepoItems,
   ReviewDecision,

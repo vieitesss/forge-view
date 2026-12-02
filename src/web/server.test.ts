@@ -1,12 +1,13 @@
 import { afterEach, expect, spyOn, test } from "bun:test";
 
 import { fakeClock } from "../fake-clock.ts";
-import type { CopilotRequestResult, Item, ItemDetail, ListedPR, RepoItems, Review } from "../github/index.ts";
+import { RateLimited, fetchItem } from "../github/index.ts";
+import type { BranchUpdateResult, CopilotRequestResult, GhRunner, Item, ItemDetail, ListedPR, RepoItems, Review } from "../github/index.ts";
 import type { Poller, PollerStatus } from "../poller/index.ts";
 import { openStore, type Store } from "../store/index.ts";
 import type { RenderMarkdown } from "./markdown.ts";
 import { avatar } from "./avatar.ts";
-import { PR_DRAFT_ICON, PR_ICON } from "./icons.ts";
+import { ISSUE_CLOSED_ICON, MERGED_ICON, PR_DRAFT_ICON, PR_ICON } from "./icons.ts";
 import { createHandler } from "./server.ts";
 
 let store: Store | undefined;
@@ -36,17 +37,20 @@ const pr = (repo: string, number: number, extra: Partial<ListedPR> = {}): Listed
   ...extra,
 });
 
-const listing = (repo: string, openPRs: ListedPR[]): RepoItems => ({
+const listing = (repo: string, openPRs: ListedPR[], extra: Partial<RepoItems> = {}): RepoItems => ({
   repo,
   url: `https://github.com/${repo}`,
   openPRs,
   openIssues: [],
   mergedLast30Days: [],
   closedLast30Days: [],
+  ...extra,
 });
 
 interface FakePoller extends Poller {
   refreshed: string[];
+  /** Every RateLimited the app handed the poller, in order. */
+  backedOff: RateLimited[];
 }
 
 /** A poller that never reaches GitHub; `errors` is what `status()` reports per repository. */
@@ -55,24 +59,27 @@ const fakePoller = (
   options: {
     errors?: Record<string, string>;
     onRefresh?: (repo: string) => void;
-    onRefreshItem?: (repo: string, kind: string, number: number) => void;
+    onRefreshItem?: (repo: string, kind: string, number: number, force: boolean) => void;
   } = {},
 ): FakePoller => {
   const refreshed: string[] = [];
+  const backedOff: RateLimited[] = [];
   const status = (): PollerStatus => ({
     repos: repos.map((repo) => ({ repo, lastSuccessAt: null, lastError: options.errors?.[repo] ?? null })),
     backedOffUntil: null,
   });
   return {
     refreshed,
+    backedOff,
     start: () => {},
     stop: () => {},
+    backOff: (error) => backedOff.push(error),
     refreshRepo: async (repo) => {
       refreshed.push(repo);
       options.onRefresh?.(repo);
     },
-    refreshItem: async (repo, kind, number) => {
-      options.onRefreshItem?.(repo, kind, number);
+    refreshItem: async (repo, kind, number, refresh) => {
+      options.onRefreshItem?.(repo, kind, number, refresh?.force === true);
     },
     status,
   };
@@ -85,6 +92,7 @@ const app = (
     assets?: Map<string, string>;
     markdown?: RenderMarkdown;
     copilotReview?: (repo: string, number: number) => Promise<CopilotRequestResult>;
+    updateBranch?: (repo: string, number: number) => Promise<BranchUpdateResult>;
   } = {},
 ) => {
   const clock = fakeClock();
@@ -98,6 +106,7 @@ const app = (
     login: "owner",
     markdown: options.markdown ?? (async (text) => `<p>${text}</p>`),
     copilotReview: options.copilotReview ?? (async () => ({ status: "requested" })),
+    updateBranch: options.updateBranch ?? (async () => ({ status: "updated" })),
   });
   return { store, handler };
 };
@@ -196,7 +205,7 @@ test("the hover card finds an Item cached only as detail, whichever kind and rep
   const { store: s, handler } = app();
   s.track("acme/busy");
   const issue = { ...pr("Acme/Busy", 31, { title: "Only fetched in full" }), kind: "issue" as const };
-  s.putItem("acme/busy", 31, { item: issue, copilot: null, comments: [], reviewThreads: [], reviews: [], checks: [], files: [], commits: [] });
+  s.putItem("acme/busy", 31, { item: issue, copilot: null, merge: null, comments: [], reviewThreads: [], reviews: [], checks: [], files: [], commits: [] });
 
   const res = await get(handler, "/api/item/ACME/busy/31");
 
@@ -340,6 +349,77 @@ test("an empty list on the Repo page is a muted line under a zero count", async 
   expect(html).toContain(`<p class="muted">No open issues.</p>`);
 });
 
+test("each Repo pane offers Open and Closed, the switch counting its own list while the tab keeps the open count", async () => {
+  const { store, handler } = app();
+  store.track("acme/app");
+  store.putRepo("acme/app", listing("acme/app", [pr("acme/app", 7), pr("acme/app", 8)], {
+    openIssues: [issue("acme/app", 12)],
+    mergedLast30Days: [pr("acme/app", 3, { state: "MERGED" })],
+    closedLast30Days: [issue("acme/app", 9, { state: "CLOSED" }), issue("acme/app", 10, { state: "CLOSED" })],
+  }));
+
+  const html = await (await get(handler, "/repo/acme/app")).text();
+
+  expect(html).toContain(`<a class="tab" data-tab="prs" href="#prs">Pull requests <span class="count">(2)</span></a>`);
+  expect(html).toContain(`<a class="tab" data-tab="issues" href="#issues">Issues <span class="count">(1)</span></a>`);
+  expect(html).toContain(`<a class="switch" data-list="open" href="#prs"><span class="count">2</span> Open</a>`);
+  expect(html).toContain(`<a class="switch" data-list="closed" href="#prs-closed"><span class="count">1</span> Closed</a>`);
+  expect(html).toContain(`<a class="switch" data-list="open" href="#issues"><span class="count">1</span> Open</a>`);
+  expect(html).toContain(`<a class="switch" data-list="closed" href="#issues-closed"><span class="count">2</span> Closed</a>`);
+});
+
+test("the closed lists show merged PRs and closed issues with their state octicons and none of Home's flags", async () => {
+  const { store, handler } = app();
+  store.track("acme/app");
+  store.putRepo("acme/app", listing("acme/app", [], {
+    mergedLast30Days: [pr("acme/app", 3, { state: "MERGED", title: "Merged thing" })],
+    closedLast30Days: [issue("acme/app", 9, { state: "CLOSED", title: "Closed thing" })],
+  }));
+
+  const html = await (await get(handler, "/repo/acme/app")).text();
+  const body = html.slice(html.indexOf(`<div id="repo-page"`));
+  const prs = body.slice(body.indexOf(`data-pane="prs"`), body.indexOf(`data-pane="issues"`));
+  const merged = prs.slice(prs.indexOf(`<div class="repo-list" data-list="closed">`));
+  const closed = body.slice(body.indexOf(`data-pane="issues"`)).split(`<div class="repo-list" data-list="closed">`)[1] ?? "";
+
+  expect(merged).toContain(`<span class="pr-icon state-merged">${MERGED_ICON}</span>`);
+  expect(merged).toContain(`<a class="pr-title item-ref" href="/item/acme/app/3"`);
+  expect(merged).not.toContain(`class="pr-flags"`);
+  expect(closed).toContain(`<span class="pr-icon state-closed">${ISSUE_CLOSED_ICON}</span>`);
+  expect(closed).toContain(`<a class="pr-title item-ref" href="/item/acme/app/9"`);
+  expect(closed).not.toContain(`class="pr-flags"`);
+  expect(merged).toContain(`<p class="muted">Merged or closed in the last 30 days.</p>`);
+  expect(closed).toContain(`<p class="muted">Merged or closed in the last 30 days.</p>`);
+});
+
+test("an empty closed list says nothing was merged or closed in the last 30 days", async () => {
+  const { store, handler } = app();
+  store.track("acme/app");
+  store.putRepo("acme/app", listing("acme/app", [pr("acme/app", 7)]));
+
+  const html = await (await get(handler, "/repo/acme/app")).text();
+
+  expect(html).toContain(`<p class="muted">No pull requests merged in the last 30 days.</p>`);
+  expect(html).toContain(`<p class="muted">No issues closed in the last 30 days.</p>`);
+});
+
+test("a row's number links to the Item on GitHub, so the browser's own menu can copy the link", async () => {
+  const { store, handler } = app();
+  store.track("acme/app");
+  store.putRepo("acme/app", listing("acme/app", [pr("acme/app", 7)], {
+    mergedLast30Days: [pr("acme/app", 3, { state: "MERGED" })],
+    closedLast30Days: [issue("acme/app", 9, { state: "CLOSED" })],
+  }));
+
+  const home = await (await get(handler, "/")).text();
+  const repo = await (await get(handler, "/repo/acme/app")).text();
+
+  expect(home).toContain(`<a class="pr-num" href="https://github.com/acme/app/pull/7" target="_blank" rel="noreferrer">#7</a>`);
+  expect(repo).toContain(`<a class="pr-num" href="https://github.com/acme/app/pull/7" target="_blank" rel="noreferrer">#7</a>`);
+  expect(repo).toContain(`<a class="pr-num" href="https://github.com/acme/app/pull/3" target="_blank" rel="noreferrer">#3</a>`);
+  expect(repo).toContain(`<a class="pr-num" href="https://github.com/acme/app/issues/9" target="_blank" rel="noreferrer">#9</a>`);
+});
+
 test("a poller error for the repository shows inline on its Repo page", async () => {
   const { store: s, handler } = app({ poller: fakePoller(["acme/app"], { errors: { "acme/app": "HTTP 502" } }) });
   s.track("acme/app");
@@ -397,6 +477,24 @@ test("a Home row shows review-decision and checks icons from the PR's fields", a
   expect(flagged).not.toContain(`aria-label="Draft"`);
 });
 
+test("the approved and changes-requested flags are filled octicons, not stroked rings", async () => {
+  const { store, handler } = app();
+  store.track("acme/app");
+  store.putRepo("acme/app", listing("acme/app", [
+    pr("acme/app", 1, { reviewDecision: "APPROVED" }),
+    pr("acme/app", 2, { reviewDecision: "CHANGES_REQUESTED" }),
+  ]));
+
+  const html = await (await get(handler, "/")).text();
+  const icon = (label: string) => html.split(`aria-label="${label}"`)[1]?.split("</span>")[0] ?? "";
+
+  for (const label of ["Review: approved", "Review: changes requested"]) {
+    expect(icon(label)).toContain(`viewBox="0 0 16 16"`);
+    expect(icon(label)).toContain(`fill="currentColor"`);
+    expect(icon(label)).not.toContain("stroke=");
+  }
+});
+
 test("a non-draft PR with no review decision asks for review, and a draft with none asks for nothing", async () => {
   const { store, handler } = app();
   store.track("acme/app");
@@ -428,6 +526,7 @@ test("a draft PR row on Home shows GitHub's draft octicon and no Draft flag", as
 const detail = (repo: string, number: number, extra: Partial<ItemDetail> = {}): ItemDetail => ({
   item: pr(repo, number, { title: "Add the widget", body: "Widget **body**", author: "alice" }),
   copilot: null,
+  merge: null,
   comments: [],
   reviewThreads: [],
   reviews: [],
@@ -761,6 +860,44 @@ const graphOf = (html: string) => {
   return match ? (JSON.parse(match[1]!) as { focus: string; nodes: Array<{ id: string; kind: string | null; state: string | null; title: string }>; edges: Array<{ source: string; target: string; closing: boolean }> }) : null;
 };
 
+test("the Relation Graph draws a Link that only a comment writes", async () => {
+  const { store, handler } = app();
+  store.track("acme/app");
+  const ok = (data: unknown) => ({ status: 200, body: JSON.stringify(data), stderr: "", headers: {} });
+  const runner: GhRunner = async (args) => {
+    if (!args.includes("graphql")) return ok([]);
+    return ok({
+      data: {
+        repository: {
+          nameWithOwner: "acme/app",
+          pullRequest: {
+            number: 1,
+            title: "Add gizmo",
+            state: "OPEN",
+            url: "https://github.com/acme/app/pull/1",
+            updatedAt: "2026-05-01T09:00:00Z",
+            body: "Body",
+            author: { login: "owner" },
+            comments: {
+              pageInfo: { hasNextPage: false, endCursor: null },
+              nodes: [{ author: { login: "owner" }, body: "The remaining work is tracked in #2", createdAt: "2026-05-01T09:00:00Z", url: "u" }],
+            },
+            reviews: { pageInfo: { hasNextPage: false, endCursor: null }, nodes: [] },
+            reviewThreads: { pageInfo: { hasNextPage: false, endCursor: null }, nodes: [] },
+            statusCheckRollup: null,
+            commits: { nodes: [] },
+          },
+        },
+      },
+    });
+  };
+  store.putItem("acme/app", 1, await fetchItem("acme/app", "pr", 1, runner));
+
+  const graph = graphOf(await (await get(handler, "/item/acme/app/1")).text())!;
+
+  expect(graph.edges).toEqual([{ source: "acme/app#1", target: "acme/app#2", closing: false }]);
+});
+
 test("the Relation Graph has the focus, its Link targets and the cached Items that link to it, with closing flags", async () => {
   const { store, handler } = app();
   store.track("acme/app");
@@ -905,16 +1042,16 @@ test("the sidebar opens the Search picker above Home, and every page carries the
   expect(html).toContain(`role="listbox"`);
 });
 
-test("the Home link shows the g h shortcut the way Search shows ⌘K, and names it for assistive tech", async () => {
+test("the Home link shows the ⌘⇧H shortcut the way Search shows ⌘K, and names it for assistive tech", async () => {
   const { store, handler } = app();
   store.track("acme/app");
 
   const html = await (await get(handler, "/")).text();
   const link = html.slice(html.indexOf(`class="home-link`), html.indexOf(`class="nav-label`));
 
-  expect(link).toContain(`title="Home (G H)"`);
-  expect(link).toContain(`aria-keyshortcuts="g h"`);
-  expect(link).toContain(`<span class="hint">G H</span>`);
+  expect(link).toContain(`title="Home (⌘⇧H)"`);
+  expect(link).toContain(`aria-keyshortcuts="Meta+Shift+H Control+Shift+H"`);
+  expect(link).toContain(`<span class="hint">⌘⇧H</span>`);
 });
 
 test("the sidebar rail draws the toggle, Search and Home from one octicon family", async () => {
@@ -1204,4 +1341,184 @@ test("every refused POST shape is a 403 that never asks Copilot", async () => {
 
   expect(answers.map((res) => res.status)).toEqual([403, 403, 403, 403, 403, 403]);
   expect(calls).toBe(0);
+});
+
+/* ---------- Update branch: the app's second write, one click, no confirm ---------- */
+
+/** Merge data that earns the button on an open PR: behind its base, updatable by the owner. */
+const behindMerge: Pick<ItemDetail, "merge"> = { merge: { mergeable: "MERGEABLE", status: "BEHIND", viewerCanUpdateBranch: true } };
+
+const behind = (repo: string, number: number): ItemDetail => detail(repo, number, behindMerge);
+
+test("a POST on a tracked, open PR updates its branch, then forces the Item's refresh", async () => {
+  const asked: Array<[string, number]> = [];
+  const refreshed: string[] = [];
+  const poller = fakePoller(["acme/busy"], {
+    onRefresh: (repo) => refreshed.push(`repo:${repo}`),
+    onRefreshItem: (repo, kind, number, force) => refreshed.push(`${repo}:${kind}:${number}:force=${force}`),
+  });
+  const { store: s, handler } = app({
+    poller,
+    updateBranch: async (repo, number) => {
+      asked.push([repo, number]);
+      return { status: "updated" };
+    },
+  });
+  s.track("acme/busy");
+  s.putItem("acme/busy", 7, behind("acme/busy", 7));
+
+  const res = await post(handler, "/api/update-branch/acme/busy/7");
+
+  expect(res.status).toBe(200);
+  expect(await res.json()).toEqual({ status: "updated" });
+  expect(asked).toEqual([["acme/busy", 7]]);
+  expect(refreshed).toEqual(["acme/busy:pr:7:force=true"]);
+});
+
+test("the update route refuses an untracked repository, a merged or closed PR and an issue, and never reaches the runner", async () => {
+  let calls = 0;
+  const { store: s, handler } = app({
+    updateBranch: async () => {
+      calls++;
+      return { status: "updated" };
+    },
+  });
+  s.track("acme/busy");
+  // Behind its base and updatable by the owner: only the state keeps these out.
+  s.putItem("acme/busy", 7, detail("acme/busy", 7, { item: pr("acme/busy", 7, { state: "MERGED" }), ...behindMerge }));
+  s.putItem("acme/busy", 8, detail("acme/busy", 8, { item: pr("acme/busy", 8, { state: "CLOSED" }), ...behindMerge }));
+  s.putItem("acme/busy", 3, detail("acme/busy", 3, { item: issue("acme/busy", 3) }));
+
+  const untracked = await post(handler, "/api/update-branch/other/thing/7");
+  const merged = await post(handler, "/api/update-branch/acme/busy/7");
+  const closed = await post(handler, "/api/update-branch/acme/busy/8");
+  const numberless = await post(handler, "/api/update-branch/acme/busy/3");
+
+  expect([untracked.status, merged.status, closed.status, numberless.status]).toEqual([404, 404, 404, 404]);
+  expect(calls).toBe(0);
+});
+
+test("a conflict answers 409 with GitHub's words, and refreshes nothing", async () => {
+  const refreshed: string[] = [];
+  const poller = fakePoller(["acme/busy"], {
+    onRefresh: (repo) => refreshed.push(`repo:${repo}`),
+    onRefreshItem: (repo, kind, number) => refreshed.push(`${repo}:${kind}:${number}`),
+  });
+  const { store: s, handler } = app({
+    poller,
+    updateBranch: async () => ({ status: "conflict", message: "Pull request has merge conflicts" }),
+  });
+  s.track("acme/busy");
+  s.putItem("acme/busy", 7, behind("acme/busy", 7));
+
+  const res = await post(handler, "/api/update-branch/acme/busy/7");
+
+  expect(res.status).toBe(409);
+  expect(await res.json()).toEqual({ status: "conflict", message: "Pull request has merge conflicts" });
+  expect(refreshed).toEqual([]);
+});
+
+test("a rate limit answers 502 with the message the client shows inline, and stops the poller", async () => {
+  const resetAt = new Date("2026-12-01T01:00:00Z");
+  const poller = fakePoller(["acme/busy"]);
+  const { store: s, handler } = app({
+    poller,
+    updateBranch: async () => {
+      throw new RateLimited(resetAt, "GitHub rate limit: API rate limit exceeded");
+    },
+  });
+  s.track("acme/busy");
+  s.putItem("acme/busy", 7, behind("acme/busy", 7));
+
+  const res = await post(handler, "/api/update-branch/acme/busy/7");
+
+  expect(res.status).toBe(502);
+  expect(await res.json()).toEqual({ status: "error", message: "GitHub rate limit: API rate limit exceeded" });
+  // The write met the limit too: no further GitHub call until it resets.
+  expect(poller.backedOff.map((error) => error.resetAt)).toEqual([resetAt]);
+});
+
+test("the update route takes POST from this origin only", async () => {
+  let calls = 0;
+  const { store: s, handler } = app({
+    updateBranch: async () => {
+      calls++;
+      return { status: "updated" };
+    },
+  });
+  s.track("acme/busy");
+  s.putItem("acme/busy", 7, behind("acme/busy", 7));
+
+  const read = await get(handler, "/api/update-branch/acme/busy/7");
+  const foreign = await post(handler, "/api/update-branch/acme/busy/7", { origin: "https://elsewhere.example" });
+
+  expect(read.status).toBe(405);
+  expect(read.headers.get("allow")).toBe("POST");
+  expect(foreign.status).toBe(403);
+  expect(calls).toBe(0);
+});
+
+test("a PR that is behind its base, and whose branch the owner may update, shows the button", async () => {
+  const { store, handler } = app();
+  store.track("acme/busy");
+  store.putItem("acme/busy", 7, behind("acme/busy", 7));
+
+  const page = await (await get(handler, "/item/acme/busy/7")).text();
+  const button = tagOf(page, `data-update-branch="acme/busy#7"`);
+
+  expect(button).toContain(`<button class="branch-update" type="button"`);
+  expect(button).toContain(`title="Update branch"`);
+  expect(button).toContain(`aria-label="Update branch"`);
+  expect(page).toContain("Update branch</button>");
+});
+
+test("a PR that is not behind, one the owner may not push to, a merged or closed PR, and one with no merge state show no button", async () => {
+  const { store, handler } = app();
+  store.track("acme/busy");
+  store.putItem("acme/busy", 7, detail("acme/busy", 7, { merge: { mergeable: "MERGEABLE", status: "CLEAN", viewerCanUpdateBranch: true } }));
+  store.putItem("acme/busy", 8, detail("acme/busy", 8, { merge: { mergeable: "MERGEABLE", status: "BEHIND", viewerCanUpdateBranch: false } }));
+  // Behind and updatable, so only the state can keep the button off these two.
+  store.putItem("acme/busy", 9, detail("acme/busy", 9, { item: pr("acme/busy", 9, { state: "MERGED" }), ...behindMerge }));
+  store.putItem("acme/busy", 10, detail("acme/busy", 10, { item: pr("acme/busy", 10, { state: "CLOSED" }), ...behindMerge }));
+  store.putItem("acme/busy", 11, detail("acme/busy", 11, { merge: null }));
+  // Conflicting and closed: no link to GitHub's conflict page either.
+  store.putItem("acme/busy", 12, detail("acme/busy", 12, {
+    item: pr("acme/busy", 12, { state: "CLOSED" }),
+    merge: { mergeable: "CONFLICTING", status: "BEHIND", viewerCanUpdateBranch: true },
+  }));
+
+  const pages = await Promise.all([7, 8, 9, 10, 11, 12].map(async (number) => (await get(handler, `/item/acme/busy/${number}`)).text()));
+
+  expect(pages.map((page) => page.includes("data-update-branch"))).toEqual([false, false, false, false, false, false]);
+  expect(pages.map((page) => page.includes("Conflicts with base"))).toEqual([false, false, false, false, false, false]);
+});
+
+test("a cached detail from before merge state was fetched renders, without the button", async () => {
+  const { store, handler } = app();
+  store.track("acme/busy");
+  // A detail cached before `merge` existed has no field at all, not a null one.
+  const legacy = { ...detail("acme/busy", 7) } as Partial<ItemDetail>;
+  delete legacy.merge;
+  store.putItem("acme/busy", 7, legacy as ItemDetail);
+
+  const res = await get(handler, "/item/acme/busy/7");
+  const page = await res.text();
+
+  expect(res.status).toBe(200);
+  expect(page).toContain("Add the widget");
+  expect(page).not.toContain("data-update-branch");
+});
+
+test("a PR that conflicts with its base says so, with GitHub's way to resolve it, instead of the button", async () => {
+  const { store, handler } = app();
+  store.track("acme/busy");
+  store.putItem("acme/busy", 7, detail("acme/busy", 7, {
+    merge: { mergeable: "CONFLICTING", status: "BEHIND", viewerCanUpdateBranch: true },
+  }));
+
+  const page = await (await get(handler, "/item/acme/busy/7")).text();
+
+  expect(page).toContain("Conflicts with base");
+  expect(page).toContain(`<a class="branch-conflict" href="https://github.com/acme/busy/pull/7/conflicts" target="_blank" rel="noreferrer"`);
+  expect(page).not.toContain("data-update-branch");
 });

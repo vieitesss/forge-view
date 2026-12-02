@@ -3,7 +3,7 @@
 // `(Request) => Response` so tests drive it without opening a port.
 
 import { systemClock, type Clock } from "../clock.ts";
-import type { CopilotRequestResult } from "../github/index.ts";
+import { RateLimited, type BranchUpdateResult, type CopilotRequestResult } from "../github/index.ts";
 import { sendFeedback } from "../review/server.ts";
 import type { Poller } from "../poller/index.ts";
 import { parseRepo } from "../repo-id.ts";
@@ -20,7 +20,7 @@ import { search, type SearchIndex, type SearchItem } from "./search.ts";
 
 export interface AppDeps {
   store: Store;
-  poller: Pick<Poller, "refreshRepo" | "refreshItem" | "status">;
+  poller: Pick<Poller, "refreshRepo" | "refreshItem" | "status" | "backOff">;
   /** Renders Markdown through GitHub; the server caches it and falls back to plain text. */
   markdown: RenderMarkdown;
   /** Built client bundles by file name, served under `/assets/`. */
@@ -33,6 +33,8 @@ export interface AppDeps {
   clock?: Clock;
   /** Asks Copilot for a review; the one write, injected so tests never reach GitHub. */
   copilotReview: (repo: string, number: number) => Promise<CopilotRequestResult>;
+  /** Merges a PR's base branch into it; the second write, injected so tests never reach GitHub. */
+  updateBranch: (repo: string, number: number) => Promise<BranchUpdateResult>;
 }
 
 const HTML = { "content-type": "text/html; charset=utf-8" };
@@ -66,7 +68,7 @@ function streamedPage(shell: SafeHtml, end: SafeHtml, run: (send: SendSection) =
 }
 
 export function createHandler(deps: AppDeps): (request: Request) => Promise<Response> {
-  const { store, poller, assets, review, login, clock = systemClock, copilotReview } = deps;
+  const { store, poller, assets, review, login, clock = systemClock, copilotReview, updateBranch } = deps;
   const markdown = cachedMarkdown(deps.markdown);
 
   const shell = (title: string, active: string, content: Child): SafeHtml =>
@@ -210,6 +212,35 @@ export function createHandler(deps: AppDeps): (request: Request) => Promise<Resp
     return Response.json(result, { status: result.status === "error" ? 502 : 200 });
   }
 
+  /**
+   * POST /api/update-branch/<owner>/<name>/<n>: the app's second write, one click and no
+   * question. Same guards as Copilot's — this origin, a Tracked Repository, an open PR — and a
+   * click that went through forces the Item's refresh, because the write made it stale.
+   */
+  async function requestBranchUpdate(owner: string, name: string, rawNumber: string, request: Request): Promise<Response> {
+    if (request.method !== "POST") return new Response("method not allowed", { status: 405, headers: { allow: "POST" } });
+    if (!sameOrigin(request)) return new Response("forbidden", { status: 403 });
+
+    const repo = parseRepo(`${owner}/${name}`)?.id;
+    const number = /^[1-9]\d*$/.test(rawNumber) ? Number(rawNumber) : NaN;
+    if (repo === undefined || !Number.isSafeInteger(number)) return new Response("not found", { status: 404 });
+    if (!store.trackedRepositories().includes(repo)) return new Response("not found", { status: 404 });
+
+    const item = store.itemSummary(repo, number);
+    if (item?.kind !== "pr" || item.state !== "OPEN") return new Response("not found", { status: 404 });
+
+    let result: BranchUpdateResult;
+    try {
+      result = await updateBranch(repo, number);
+    } catch (error) {
+      // A rate limit, or a `gh` that never reached GitHub: the client shows the words inline.
+      if (error instanceof RateLimited) poller.backOff(error);
+      result = { status: "error", message: error instanceof Error ? error.message : String(error) };
+    }
+    if (result.status === "updated") void poller.refreshItem(repo, "pr", number, { force: true });
+    return Response.json(result, { status: { updated: 200, conflict: 409, forbidden: 403, error: 502 }[result.status] });
+  }
+
   async function font(file: string): Promise<Response> {
     if (!/^[A-Za-z0-9._-]+\.(woff2|txt)$/.test(file)) return new Response("no such font", { status: 404 });
     const path = Bun.file(`${FONT_DIR}/${file}`);
@@ -243,6 +274,9 @@ export function createHandler(deps: AppDeps): (request: Request) => Promise<Resp
       }
       if (head === "api" && a === "copilot-review" && b && c && parts[4] && parts.length === 5) {
         return await requestCopilot(b, c, parts[4], request);
+      }
+      if (head === "api" && a === "update-branch" && b && c && parts[4] && parts.length === 5) {
+        return await requestBranchUpdate(b, c, parts[4], request);
       }
       if (review && pathname === "/api/feedback/send") {
         if (request.method !== "POST") return new Response("method not allowed", { status: 405, headers: { allow: "POST" } });

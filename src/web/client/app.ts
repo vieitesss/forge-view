@@ -2,6 +2,7 @@
 // still streaming, so each section can replace its skeleton the moment it arrives.
 
 import { installAvatarFallback } from "./avatar.ts";
+import { installUpdateBranch } from "./branch.ts";
 import { mountPageGraph } from "./graph.ts";
 import { installChecksPopover } from "./checks.ts";
 import { installCopilot } from "./copilot.ts";
@@ -23,5 +24,6 @@ installTabs();
 installDiffView();
 installChecksPopover();
 installCopilot();
+installUpdateBranch();
 // The script runs before the page body: a server-rendered Item page is mounted once it is parsed.
 document.addEventListener("DOMContentLoaded", mountPageGraph);

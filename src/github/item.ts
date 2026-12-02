@@ -4,6 +4,7 @@
 import { systemClock, type Clock } from "../clock.ts";
 import { requireRepo } from "../repo-id.ts";
 import { collect, graphql, rest, spawnRunner, type Connection, type GhRunner } from "./gh.ts";
+import { withTextLinks } from "./links.ts";
 import {
   copilotOf,
   toChecks,
@@ -11,6 +12,7 @@ import {
   toComment,
   toFiles,
   toFullItem,
+  toMergeState,
   toReview,
   toThread,
   type RawComment,
@@ -53,16 +55,21 @@ export async function fetchItem(
       return next.repository.issue.comments;
     });
 
-    return {
-      item: toFullItem(issue, data.repository.nameWithOwner, "issue"),
-      copilot: null,
-      comments: comments.map(toComment),
-      reviewThreads: [],
-      reviews: [],
-      checks: [],
-      files: [],
-      commits: [],
-    };
+    return withCommentLinks(
+      {
+        item: toFullItem(issue, data.repository.nameWithOwner, "issue"),
+        copilot: null,
+        merge: null,
+        comments: comments.map(toComment),
+        reviewThreads: [],
+        reviews: [],
+        checks: [],
+        files: [],
+        commits: [],
+      },
+      repo,
+      number,
+    );
   }
 
   const data = await graphql<{ repository: { nameWithOwner: string; pullRequest: RawPullRequest | null } }>(
@@ -105,16 +112,32 @@ export async function fetchItem(
     fetchFiles(runner, repo, number, clock),
   ]);
 
-  return {
-    item: toFullItem(pullRequest, data.repository.nameWithOwner, "pr"),
-    copilot: copilotOf(pullRequest),
-    comments: comments.map(toComment),
-    reviewThreads: threads.map(toThread),
-    reviews: reviews.map(toReview),
-    checks: toChecks(pullRequest.statusCheckRollup),
-    files,
-    commits: pullRequest.commits.nodes.map((node) => toCommit(node.commit)),
-  };
+  return withCommentLinks(
+    {
+      item: toFullItem(pullRequest, data.repository.nameWithOwner, "pr"),
+      copilot: copilotOf(pullRequest),
+      merge: toMergeState(pullRequest),
+      comments: comments.map(toComment),
+      reviewThreads: threads.map(toThread),
+      reviews: reviews.map(toReview),
+      checks: toChecks(pullRequest.statusCheckRollup),
+      files,
+      commits: pullRequest.commits.nodes.map((node) => toCommit(node.commit)),
+    },
+    repo,
+    number,
+  );
+}
+
+/**
+ * The Item's Links also come from the text around it: its conversation comments, a review's
+ * body and every review-thread comment. They are fetched with the Item either way, so no
+ * Link needs a request of its own.
+ */
+function withCommentLinks(detail: ItemDetail, repo: string, number: number): ItemDetail {
+  const comments = [...detail.comments, ...detail.reviews, ...detail.reviewThreads.flatMap((thread) => thread.comments)];
+  const links = withTextLinks(detail.item.links, comments.map((comment) => comment.body), repo, number);
+  return { ...detail, item: { ...detail.item, links } };
 }
 
 /** Changed files, with their patches, 100 per REST page. */
