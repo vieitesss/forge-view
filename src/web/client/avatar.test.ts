@@ -22,11 +22,11 @@ const listened = (): Array<{ type: string; handler: Handler; capture: boolean }>
 };
 
 test("a login GitHub has no picture for becomes the name in the avatar's slot", () => {
-  expect(avatarName("github-actions")).toBe(`<span class="avatar-name" title="github-actions">github-actions</span>`);
+  expect(String(avatarName("github-actions"))).toBe(`<span class="avatar-name" title="github-actions">github-actions</span>`);
 });
 
 test("a name in the avatar's slot is escaped", () => {
-  expect(avatarName(`a"b<c`)).toBe(`<span class="avatar-name" title="a&quot;b&lt;c">a&quot;b&lt;c</span>`);
+  expect(String(avatarName(`a"b<c`))).toBe(`<span class="avatar-name" title="a&quot;b&lt;c">a&quot;b&lt;c</span>`);
 });
 
 test("a broken img.avatar is swapped for the name while other images are left alone", () => {
@@ -44,18 +44,18 @@ test("a broken img.avatar is swapped for the name while other images are left al
 });
 
 test("the client's avatar markup percent-encodes the login like the server's", () => {
-  expect(avatarMarkup("a/b")).toContain(`src="https://github.com/a%2Fb.png?size=40"`);
-  expect(avatarMarkup("a?x=1#y")).toContain(`src="https://github.com/a%3Fx%3D1%23y.png?size=40"`);
+  expect(String(avatarMarkup("a/b"))).toContain(`src="https://github.com/a%2Fb.png?size=40"`);
+  expect(String(avatarMarkup("a?x=1#y"))).toContain(`src="https://github.com/a%3Fx%3D1%23y.png?size=40"`);
 });
 
 test("an author slot is the avatar, or ghost text when there is no author", () => {
-  expect(authorMarkup("alice")).toContain(`alt="alice" title="alice"`);
-  expect(authorMarkup(null)).toBe("ghost");
+  expect(String(authorMarkup("alice"))).toContain(`alt="alice" title="alice"`);
+  expect(String(authorMarkup(null))).toBe("ghost");
 });
 
 test("the hover card's metadata line carries the author's avatar", () => {
   const summary = { repo: "acme/app", number: 7, kind: "pr" as const, title: "Fix it", state: "OPEN" as const, author: "alice", body: "" };
 
-  expect(cardMeta(summary)).toContain(`<img class="avatar" src="https://github.com/alice.png?size=40" alt="alice" title="alice"`);
-  expect(cardMeta({ ...summary, author: null })).toContain("ghost");
+  expect(String(cardMeta(summary))).toContain(`<img class="avatar" src="https://github.com/alice.png?size=40" alt="alice" title="alice"`);
+  expect(String(cardMeta({ ...summary, author: null }))).toContain("ghost");
 });
