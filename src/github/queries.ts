@@ -21,16 +21,16 @@ const ITEM_FIELDS = `
  * A PR also records its Closing Links, which a body scan can never see, and what a PR row
  * shows: review decision, the rollup state of its latest commit's checks and Copilot's
  * status. The commit is aliased so the PR page can also ask for its whole commit list.
- * `latestReviews` holds one review per reviewer, so Copilot's latest is always in it, at
- * the cost of one body per reviewer; `reviewRequests` says whether a review is pending.
+ * `copilotReviews` is filtered to Copilot by author, so it costs three bodies rather than
+ * one per reviewer; `reviewRequests` says whether a review is pending.
  */
 const PR_FIELDS = `${ITEM_FIELDS}
   isDraft
   mergedAt
   reviewDecision
   lastCommit: commits(last: 1) { nodes { commit { statusCheckRollup { state } } } }
-  latestReviews(first: 50) { nodes { author { login } body } }
-  reviewRequests(first: 50) { nodes { requestedReviewer { __typename ... on Bot { login } ... on User { login } } } }
+  copilotReviews: reviews(last: 3, author: "copilot-pull-request-reviewer[bot]") { nodes { body } }
+  reviewRequests(first: 10) { nodes { requestedReviewer { __typename ... on Bot { login } ... on User { login } } } }
   closingIssuesReferences(first: 20) { nodes { number repository { nameWithOwner } } }
 `;
 

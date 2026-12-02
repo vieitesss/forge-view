@@ -121,6 +121,19 @@ async function send(runner: GhRunner, clock: Clock, args: string[], input?: stri
   return response;
 }
 
+/**
+ * GitHub repeats one message per failed node, so the same words can arrive dozens of times;
+ * report each once, with how often it was said.
+ */
+function errorText(errors: Array<{ message: string }>): string {
+  const counts = new Map<string, number>();
+  for (const error of errors) counts.set(error.message, (counts.get(error.message) ?? 0) + 1);
+
+  return [...counts]
+    .map(([message, count]) => (count === 1 ? message : `${message} (\u00d7${count})`))
+    .join("; ");
+}
+
 /** One GraphQL request. */
 export async function graphql<T>(
   runner: GhRunner,
@@ -131,7 +144,7 @@ export async function graphql<T>(
   const response = await send(runner, clock, ["api", "--include", "graphql", "--input", "-"], JSON.stringify({ query, variables }));
   const payload = JSON.parse(response.body) as { data?: T; errors?: Array<{ message: string }> };
   if (payload.errors?.length) {
-    throw new Error(`GraphQL: ${payload.errors.map((error) => error.message).join("; ")}`);
+    throw new Error(`GraphQL: ${errorText(payload.errors)}`);
   }
   if (payload.data === undefined) throw new Error("GraphQL: no data");
   return payload.data;

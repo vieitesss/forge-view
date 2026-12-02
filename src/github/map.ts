@@ -45,15 +45,14 @@ export interface RawItem {
   reviewDecision?: ReviewDecision | null;
   /** Only a PR has checks: the rollup of its latest commit. */
   lastCommit?: { nodes: Array<{ commit: { statusCheckRollup: { state: string } | null } }> };
-  /** Only a PR: one review per reviewer, Copilot's Verdict among them. */
-  latestReviews?: { nodes: RawLatestReview[] };
+  /** Only a PR: its last three reviews, all of them Copilot's because the query filters by author. */
+  copilotReviews?: { nodes: RawCopilotReview[] };
   /** Only a PR: who was asked to review, Copilot among them while a review is pending. */
   reviewRequests?: { nodes: Array<{ requestedReviewer: RawRequestedReviewer | null }> };
 }
 
-/** A reviewer's latest review; its body is where Copilot's heading lives. */
-export interface RawLatestReview {
-  author: { login: string } | null;
+/** One of Copilot's reviews; its body is where the heading lives. */
+export interface RawCopilotReview {
   body: string;
 }
 
@@ -206,12 +205,19 @@ const COPILOT_LOGIN = /^(copilot-pull-request-reviewer|copilot)(\[bot\])?$/i;
 
 const isCopilot = (login: string | undefined | null): boolean => COPILOT_LOGIN.test(login ?? "");
 
-/** Copilot's status on a PR: the Verdict of its latest review (last one wins), and pending. */
-export function copilotOf(raw: Pick<RawItem, "latestReviews" | "reviewRequests">): CopilotStatus {
-  const reviews = (raw.latestReviews?.nodes ?? []).filter((review) => isCopilot(review.author?.login));
+/**
+ * Copilot's status on a PR: the Verdict of the newest of its reviews that heads with one, and
+ * whether a review is pending. The reviews arrive already filtered to Copilot's own.
+ */
+export function copilotOf(raw: Pick<RawItem, "copilotReviews" | "reviewRequests">): CopilotStatus {
+  const reviews = raw.copilotReviews?.nodes ?? [];
+  const verdict = reviews.reduceRight<CopilotVerdict | null>(
+    (found, review) => found ?? copilotVerdict(review.body),
+    null,
+  );
   const pending = (raw.reviewRequests?.nodes ?? []).some((node) => isCopilot(node.requestedReviewer?.login));
 
-  return { verdict: copilotVerdict(reviews.at(-1)?.body ?? ""), pending };
+  return { verdict, pending };
 }
 
 /** A PR as a listing shows it: an Item plus its checks, review decision and Copilot status. */
