@@ -27,7 +27,7 @@ import type {
 /** A repository listing carries an excerpt; opening the Item fetches the whole body. */
 export const BODY_EXCERPT = 300;
 
-/** How far back merged PRs and closed issues are listed. */
+/** How far back closed PRs and closed issues are listed. */
 export const RECENT_MS = 30 * 24 * 60 * 60 * 1000;
 
 export interface RawItem {
@@ -73,7 +73,7 @@ export interface RawRepo {
   url: string;
   openPRs: Connection<RawItem>;
   openIssues: Connection<RawItem>;
-  mergedPRs: Connection<RawItem>;
+  closedPRs: Connection<RawItem>;
   closedIssues: Connection<RawItem>;
 }
 
@@ -284,7 +284,7 @@ export function mapRepo(response: { repository: RawRepo }, viewer: string, now: 
       inFlight: raw.author?.login?.toLowerCase() === viewer.toLowerCase(),
     })),
     openIssues: repository.openIssues.nodes.map((raw) => toItem(raw, repo, "issue")),
-    mergedLast30Days: repository.mergedPRs.nodes.filter(inWindow).map((raw) => toPullRequest(raw, repo)),
+    closedPRsLast30Days: repository.closedPRs.nodes.filter(inWindow).map((raw) => toPullRequest(raw, repo)),
     closedLast30Days: repository.closedIssues.nodes.filter(inWindow).map((raw) => toItem(raw, repo, "issue")),
   };
 }

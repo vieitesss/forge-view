@@ -19,7 +19,7 @@ const [items, repoMs] = await elapsed(() => fetchRepo(repo, owner));
 console.log(`fetchRepo ${items.repo} (${repoMs} ms)`);
 console.log(`  open PRs:      ${items.openPRs.length} (in-flight: ${items.openPRs.filter((pr) => pr.inFlight).length})`);
 console.log(`  open issues:   ${items.openIssues.length}`);
-console.log(`  merged 30d:    ${items.mergedLast30Days.length}`);
+console.log(`  closed PR 30d: ${items.closedPRsLast30Days.length}`);
 console.log(`  closed 30d:    ${items.closedLast30Days.length}`);
 for (const pr of items.openPRs.filter((candidate) => candidate.inFlight)) {
   console.log(`  in-flight:     #${pr.number} ${pr.title}`);

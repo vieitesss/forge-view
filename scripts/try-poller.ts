@@ -31,7 +31,7 @@ console.log(
       cached: {
         openPRs: cached?.openPRs.length ?? 0,
         openIssues: cached?.openIssues.length ?? 0,
-        mergedLast30Days: cached?.mergedLast30Days.length ?? 0,
+        closedPRsLast30Days: cached?.closedPRsLast30Days.length ?? 0,
         closedLast30Days: cached?.closedLast30Days.length ?? 0,
       },
     },

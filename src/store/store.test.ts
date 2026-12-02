@@ -51,7 +51,7 @@ const repoItems = (repo: string): RepoItems => ({
     { ...pullRequest(repo, 2), checks: null, reviewDecision: null, copilot: { verdict: null, pending: false }, inFlight: false },
   ],
   openIssues: [],
-  mergedLast30Days: [],
+  closedPRsLast30Days: [],
   closedLast30Days: [],
 });
 
@@ -300,7 +300,7 @@ test("an Item summary comes from the cached detail first, else the cached listin
   const listed = repoItems("Prefapp/Claims");
   const merged = { ...pullRequest("Prefapp/Claims", 5), state: "MERGED" as const, checks: null, reviewDecision: null, copilot: { verdict: null, pending: false } };
   const openIssue = { ...pullRequest("Prefapp/Claims", 6), kind: "issue" as const };
-  store.putRepo("prefapp/claims", { ...listed, mergedLast30Days: [merged], openIssues: [openIssue] });
+  store.putRepo("prefapp/claims", { ...listed, closedPRsLast30Days: [merged], openIssues: [openIssue] });
 
   expect(store.itemSummary("prefapp/claims", 1)?.title).toBe("PR 1");
   expect(store.itemSummary("PREFAPP/claims", 5)?.state).toBe("MERGED");
@@ -351,14 +351,14 @@ test("the cached shape and CACHE_SCHEMA_VERSION change together", () => {
     url: "u",
     openPRs: [{ ...pr, inFlight: true }],
     openIssues: [item],
-    mergedLast30Days: [pr],
+    closedPRsLast30Days: [pr],
     closedLast30Days: [item],
   };
 
   const hash = Bun.hash(shapeOf(repo).sort().join(" ") + "|" + shapeOf(detail).sort().join(" ")).toString(36);
 
   // Changing a cached type changes the hash: bump CACHE_SCHEMA_VERSION and update both literals here.
-  expect([CACHE_SCHEMA_VERSION, hash]).toEqual([11, "17c1xltslyb1g"]);
+  expect([CACHE_SCHEMA_VERSION, hash]).toEqual([11, "12xbv3ocnrw28"]);
 });
 
 test("incoming Links are the cached Items, in tracked repositories, that point at an Item; a detail row beats its listing", () => {

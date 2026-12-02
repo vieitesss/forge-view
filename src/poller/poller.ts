@@ -212,7 +212,7 @@ export function createPoller(deps: PollerDeps): Poller {
     if (listing === undefined) return false;
     const holds = (items: Item[]): boolean => items.some((listed) => listed.number === fresh.number);
     const open = holds(listing.openPRs) || holds(listing.openIssues);
-    const closed = holds(listing.mergedLast30Days) || holds(listing.closedLast30Days);
+    const closed = holds(listing.closedPRsLast30Days) || holds(listing.closedLast30Days);
     return fresh.state === "OPEN" ? !open && closed : open;
   };
 

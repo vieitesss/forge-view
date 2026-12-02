@@ -9,7 +9,7 @@ import type { Poller, PollerStatus } from "../poller/index.ts";
 import { openStore, type Store } from "../store/index.ts";
 import type { RenderMarkdown } from "./markdown.ts";
 import { avatar } from "./avatar.ts";
-import { ISSUE_CLOSED_ICON, MERGED_ICON, PR_DRAFT_ICON, PR_ICON } from "./icons.ts";
+import { ISSUE_CLOSED_ICON, MERGED_ICON, PR_CLOSED_ICON, PR_DRAFT_ICON, PR_ICON } from "./icons.ts";
 import { createHandler } from "./server.ts";
 
 let store: Store | undefined;
@@ -47,7 +47,7 @@ const listing = (repo: string, openPRs: ListedPR[], extra: Partial<RepoItems> = 
   url: `https://github.com/${repo}`,
   openPRs,
   openIssues: [],
-  mergedLast30Days: [],
+  closedPRsLast30Days: [],
   closedLast30Days: [],
   ...extra,
 });
@@ -364,7 +364,7 @@ test("each Repo pane offers Open and Closed, the switch counting its own list wh
   store.track("acme/app");
   store.putRepo("acme/app", listing("acme/app", [pr("acme/app", 7), pr("acme/app", 8)], {
     openIssues: [issue("acme/app", 12)],
-    mergedLast30Days: [pr("acme/app", 3, { state: "MERGED" })],
+    closedPRsLast30Days: [pr("acme/app", 3, { state: "MERGED" })],
     closedLast30Days: [issue("acme/app", 9, { state: "CLOSED" }), issue("acme/app", 10, { state: "CLOSED" })],
   }));
 
@@ -382,7 +382,7 @@ test("the closed lists show merged PRs and closed issues with their state octico
   const { store, handler } = app();
   store.track("acme/app");
   store.putRepo("acme/app", listing("acme/app", [], {
-    mergedLast30Days: [pr("acme/app", 3, { state: "MERGED", title: "Merged thing" })],
+    closedPRsLast30Days: [pr("acme/app", 3, { state: "MERGED", title: "Merged thing" })],
     closedLast30Days: [issue("acme/app", 9, { state: "CLOSED", title: "Closed thing" })],
   }));
 
@@ -402,6 +402,44 @@ test("the closed lists show merged PRs and closed issues with their state octico
   expect(closed).toContain(`<p class="muted">Merged or closed in the last 30 days.</p>`);
 });
 
+test("a closed-unmerged PR carries the closed PR octicon while a merged one keeps the merge icon", async () => {
+  const { store, handler } = app();
+  store.track("acme/app");
+  store.putRepo("acme/app", listing("acme/app", [], {
+    closedPRsLast30Days: [
+      pr("acme/app", 4, { state: "CLOSED", closedAt: "2026-05-02T09:00:00Z", title: "Abandoned thing" }),
+      pr("acme/app", 3, { state: "MERGED", title: "Merged thing" }),
+    ],
+  }));
+
+  const html = await (await get(handler, "/repo/acme/app")).text();
+  const body = html.slice(html.indexOf(`<div id="repo-page"`));
+  const closed = body.slice(body.indexOf(`data-pane="prs"`), body.indexOf(`data-pane="issues"`));
+
+  expect(closed).toContain(`<span class="pr-icon state-closed">${PR_CLOSED_ICON}</span>`);
+  expect(closed).toContain(`<a class="pr-title item-ref" href="/item/acme/app/4"`);
+  expect(closed).toContain(`<span class="pr-icon state-merged">${MERGED_ICON}</span>`);
+  expect(closed).toContain(`<a class="pr-title item-ref" href="/item/acme/app/3"`);
+});
+
+test("a draft closed without merging shows the closed PR octicon, while an open draft keeps the draft one", async () => {
+  const { store, handler } = app();
+  store.track("acme/app");
+  store.putRepo("acme/app", listing("acme/app", [pr("acme/app", 8, { isDraft: true })], {
+    closedPRsLast30Days: [pr("acme/app", 4, { state: "CLOSED", isDraft: true, closedAt: "2026-05-02T09:00:00Z" })],
+  }));
+
+  const html = await (await get(handler, "/repo/acme/app")).text();
+  const body = html.slice(html.indexOf(`<div id="repo-page"`));
+  const prs = body.slice(body.indexOf(`data-pane="prs"`), body.indexOf(`data-pane="issues"`));
+  const open = prs.slice(prs.indexOf(`<div class="repo-list" data-list="open">`), prs.indexOf(`<div class="repo-list" data-list="closed">`));
+  const closed = prs.slice(prs.indexOf(`<div class="repo-list" data-list="closed">`));
+
+  expect(closed).toContain(`<span class="pr-icon state-closed">${PR_CLOSED_ICON}</span>`);
+  expect(closed).not.toContain(`class="pr-icon draft"`);
+  expect(open).toContain(`<span class="pr-icon draft">${PR_DRAFT_ICON}</span>`);
+});
+
 test("an empty closed list says nothing was merged or closed in the last 30 days", async () => {
   const { store, handler } = app();
   store.track("acme/app");
@@ -409,7 +447,7 @@ test("an empty closed list says nothing was merged or closed in the last 30 days
 
   const html = await (await get(handler, "/repo/acme/app")).text();
 
-  expect(html).toContain(`<p class="muted">No pull requests merged in the last 30 days.</p>`);
+  expect(html).toContain(`<p class="muted">No pull requests merged or closed in the last 30 days.</p>`);
   expect(html).toContain(`<p class="muted">No issues closed in the last 30 days.</p>`);
 });
 
@@ -417,7 +455,7 @@ test("a row's number links to the Item on GitHub, so the browser's own menu can 
   const { store, handler } = app();
   store.track("acme/app");
   store.putRepo("acme/app", listing("acme/app", [pr("acme/app", 7)], {
-    mergedLast30Days: [pr("acme/app", 3, { state: "MERGED" })],
+    closedPRsLast30Days: [pr("acme/app", 3, { state: "MERGED" })],
     closedLast30Days: [issue("acme/app", 9, { state: "CLOSED" })],
   }));
 
@@ -1011,7 +1049,7 @@ test("the Search picker's data comes from the cached listings, and no repository
   store.putRepo("acme/app", {
     ...listing("acme/app", [pr("acme/app", 7, { title: "Fix the parser" })]),
     openIssues: [issue("acme/app", 12, { title: "Parser drops a byte" })],
-    mergedLast30Days: [pr("acme/app", 3, { title: "Old parser", state: "MERGED" })],
+    closedPRsLast30Days: [pr("acme/app", 3, { title: "Old parser", state: "MERGED" })],
   });
 
   const response = await get(handler, "/api/search?q=parser");

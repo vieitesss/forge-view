@@ -51,7 +51,7 @@ const MERGE_FIELDS = `
   mergeStateStatus
   viewerCanUpdateBranch
 `;
-/** One repository's Items: open PRs and issues, plus the last 30 days of merged and closed. */
+/** One repository's Items: open PRs and issues, plus the last 30 days of closed ones. */
 export const REPO_QUERY = `
 query Repo($owner: String!, $name: String!) {
   repository(owner: $owner, name: $name) {
@@ -65,7 +65,7 @@ query Repo($owner: String!, $name: String!) {
       ${PAGE_INFO}
       nodes { ${ITEM_FIELDS} }
     }
-    mergedPRs: pullRequests(states: MERGED, first: 100, ${NEWEST_FIRST}) {
+    closedPRs: pullRequests(states: [MERGED, CLOSED], first: 100, ${NEWEST_FIRST}) {
       ${PAGE_INFO}
       nodes { ${PR_FIELDS} }
     }
@@ -93,8 +93,9 @@ query ${alias}Page($owner: String!, $name: String!, $after: String!) {
 
 export const OPEN_PRS_PAGE = repoPage("openPRs", "pullRequests", "OPEN", PR_FIELDS);
 export const OPEN_ISSUES_PAGE = repoPage("openIssues", "issues", "OPEN", ITEM_FIELDS);
-// Merged PRs are a month of history, not what the owner works on: no Copilot status there.
-export const MERGED_PRS_PAGE = repoPage("mergedPRs", "pullRequests", "MERGED", PR_FIELDS);
+// Closed PRs — merged, or closed without merging — are a month of history, not what the owner
+// works on: no Copilot status there.
+export const CLOSED_PRS_PAGE = repoPage("closedPRs", "pullRequests", "[MERGED, CLOSED]", PR_FIELDS);
 export const CLOSED_ISSUES_PAGE = repoPage("closedIssues", "issues", "CLOSED", ITEM_FIELDS);
 
 /** Copilot's status on every open PR, with nothing else, so it fits a query of its own. */

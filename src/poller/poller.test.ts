@@ -50,7 +50,7 @@ const repoItems = (repo: string): RepoItems => ({
   url: `https://github.com/${repo}`,
   openPRs: [],
   openIssues: [],
-  mergedLast30Days: [],
+  closedPRsLast30Days: [],
   closedLast30Days: [],
 });
 
@@ -468,7 +468,7 @@ test("an Item refreshed as open while the listing has it merged refetches the li
   const { poller, github, store } = harness(["prefapp/daggerverse"]);
   store.putRepo("prefapp/daggerverse", {
     ...repoItems("prefapp/daggerverse"),
-    mergedLast30Days: [mergedPR("prefapp/daggerverse", 465)],
+    closedPRsLast30Days: [mergedPR("prefapp/daggerverse", 465)],
   });
 
   await poller.refreshItem("prefapp/daggerverse", "pr", 465);
