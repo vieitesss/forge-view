@@ -7,6 +7,8 @@ import { syncTab } from "./tabs.ts";
 
 export interface SectionPayload {
   repo?: string;
+  /** The Markdown box this section fills; the box carries the same id. */
+  id?: string;
   html?: string;
   message?: string;
 }
@@ -31,6 +33,12 @@ function handle(section: string, payload: SectionPayload): void {
       syncTab();
       mountPageGraph();
       resumeAgentSessions(); // a run the streamed Item arrived in the middle of
+      return;
+    }
+    case "markdown": {
+      // A body GitHub rendered after the page went out: its box waits in place under this id.
+      const box = payload.id ? document.getElementById(payload.id) : null;
+      if (box && payload.html) box.outerHTML = payload.html;
       return;
     }
     case "empty": {
