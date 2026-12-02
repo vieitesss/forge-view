@@ -78,6 +78,13 @@ const searchDialog = html`<dialog class="search-modal" id="search-modal" role="d
  * The page shell: document head, sidebar, and the content column. A streamed page appends
  * its sections after this and closes with `pageEnd`; a one-shot page concatenates both.
  */
+/**
+ * The faces the first screen draws its text in: body, row titles and headings. The inline
+ * styles only ask for a face once layout needs it, so without these the text first paints in
+ * the fallback font and shifts when Geist arrives. Mono and Bold wait for their first use.
+ */
+const PRELOADED_FONTS = ["Geist-Regular.woff2", "Geist-Medium.woff2", "Geist-SemiBold.woff2"];
+
 export function page({ title, repos, login, active, content }: PageOptions): SafeHtml {
   return html`<!doctype html>
 <html lang="en">
@@ -87,7 +94,8 @@ export function page({ title, repos, login, active, content }: PageOptions): Saf
 <link rel="icon" href="/icon.svg" type="image/svg+xml">
 <link rel="icon" href="/favicon.ico" sizes="32x32">
 <link rel="apple-touch-icon" href="/apple-touch-icon.png">
-<title>${title} · Forge View</title>
+${PRELOADED_FONTS.map((font) => html`<link rel="preload" href="/fonts/${font}" as="font" type="font/woff2" crossorigin>
+`)}<title>${title} · Forge View</title>
 <script>try{var s=localStorage.getItem("forge-sidebar");if(s==="collapsed")document.documentElement.dataset.sidebar=s;if(localStorage.getItem("forge-diff-view")==="split")document.documentElement.dataset.diffView="split"}catch(e){}
 window.__pending=[];window.__section=function(n,p){window.__pending.push([n,p])};</script>
 <style>${raw(STYLES)}</style>

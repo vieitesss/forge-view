@@ -3,10 +3,10 @@
 // GitHub; `gh.ts` does, and `repo.ts` / `item.ts` shape its answers into these.
 
 /**
- * Bumped whenever a cached type below (`RepoItems`, `ItemDetail`) or the store's key layout
- * changes. `store.test.ts` pins a hash of those shapes next to this number.
+ * Bumped whenever a cached type below (`RepoItems`, `ItemDetail`), the store's key layout or
+ * its cache tables change. `store.test.ts` pins a hash of those shapes next to this number.
  */
-export const CACHE_SCHEMA_VERSION = 11;
+export const CACHE_SCHEMA_VERSION = 12;
 
 export type ItemKind = "pr" | "issue";
 export type ItemState = "OPEN" | "CLOSED" | "MERGED";

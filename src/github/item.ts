@@ -74,16 +74,15 @@ export async function fetchItem(
     );
   }
 
-  const data = await graphql<{ repository: { nameWithOwner: string; pullRequest: RawPullRequest | null } }>(
-    runner,
-    PR_QUERY,
-    variables,
-    clock,
-  );
+  // The changed files need nothing from the PR query, so both go out together.
+  const [data, files] = await Promise.all([
+    graphql<{ repository: { nameWithOwner: string; pullRequest: RawPullRequest | null } }>(runner, PR_QUERY, variables, clock),
+    fetchFiles(runner, repo, number, clock),
+  ]);
   const pullRequest = data.repository.pullRequest;
   if (pullRequest === null) throw new Error(`No pull request ${repo}#${number}`);
 
-  const [comments, threads, reviews, files] = await Promise.all([
+  const [comments, threads, reviews] = await Promise.all([
     collect(pullRequest.comments, async (after) => {
       const next = await graphql<{ repository: { pullRequest: { comments: Connection<RawComment> } } }>(
         runner,
@@ -111,7 +110,6 @@ export async function fetchItem(
       );
       return next.repository.pullRequest.reviews;
     }),
-    fetchFiles(runner, repo, number, clock),
   ]);
 
   return withCommentLinks(

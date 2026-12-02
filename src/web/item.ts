@@ -9,9 +9,7 @@ import { diffPane } from "./diff.ts";
 import { graphSlot, type GraphData } from "./graph.ts";
 import { html, type Child, type SafeHtml } from "./html.ts";
 import { CONFLICT_ICON, SYNC_ICON } from "./icons.ts";
-
-/** Markdown to HTML for one body in one repository (see markdown.ts). */
-export type Markdown = (text: string, repo: string) => Promise<SafeHtml>;
+import type { Markdown } from "./markdown.ts";
 
 /** Caps keep one enormous body or comment from dominating the page. */
 const BODY_CAP = 20_000;
@@ -27,9 +25,15 @@ const userLink = (login: string | null): SafeHtml =>
 const ghLink = (url: string, label: Child = "↗"): SafeHtml =>
   html`<a class="gh" href="${url}" target="_blank" rel="noreferrer">${label}</a>`;
 
-/** The page's one-line stand-in while the Item is fetched: its name, skeleton lines, no tabs. */
-export const itemSkeleton = (title: string): SafeHtml =>
-  html`<div id="item-page"><div class="item-sticky"><h1 id="item-title">${title}</h1></div><div class="skel"></div><div class="skel w60"></div><div class="skel"></div></div>`;
+/**
+ * The page's stand-in while the Item is fetched: its name and skeleton lines, plus the header
+ * the store's summary already knows, so an Item never listed still shows what it is.
+ */
+export const itemSkeleton = (title: string, summary: Item | null = null): SafeHtml =>
+  html`<div id="item-page"><div class="item-sticky">${summary ? summaryHeader(summary) : html`<h1 id="item-title">${title}</h1>`}</div><div class="skel"></div><div class="skel w60"></div><div class="skel"></div></div>`;
+
+/** What a summary alone can say about an Item: its title, its state and its number. */
+const summaryHeader = (item: Item): SafeHtml => html`<h1 id="item-title">${item.title}</h1><div class="row" id="item-meta"><span class="badge state-${item.state.toLowerCase()}">${item.state.toLowerCase()}</span><a class="gh-ref" href="${item.url}" target="_blank" rel="noreferrer">${item.repo}#${item.number}</a></div>`;
 
 /** A PR GitHub cannot merge: its words, and the page where a person resolves it. */
 const conflictNote = (url: string): SafeHtml =>
@@ -167,11 +171,57 @@ function header(detail: ItemDetail, login: string | null, sessions: AgentSession
 </div>`;
 }
 
-async function markdownBlock(markdown: Markdown, body: string, repo: string, cap: number): Promise<SafeHtml> {
-  const text = body.slice(0, cap);
-  if (!text.trim()) return html`<p class="muted">empty</p>`;
-  return html`<div class="md">${await markdown(text, repo)}</div>`;
+/** One Markdown body: the box is the same before and after, so the client swaps it in place. */
+const markdownBox = (id: string, body: Child): SafeHtml => html`<div class="md" id="${id}">${body}</div>`;
+
+/** A body GitHub has not answered yet: the page carries its text, under the id that replaces it. */
+export interface MarkdownBlock {
+  id: string;
+  text: string;
+  repo: string;
 }
+
+/** An Item's page: its structure, and the Markdown bodies it left for later. */
+export interface ItemPage {
+  html: SafeHtml;
+  blocks: MarkdownBlock[];
+}
+
+/** One body's box, as the page's renderers ask for it. */
+type MarkdownBody = (body: string, repo: string, cap: number) => SafeHtml;
+
+/** Where a page's Markdown boxes come from: the ids, and the bodies the cache could not answer. */
+interface MarkdownBoxes {
+  blocks: MarkdownBlock[];
+  body: MarkdownBody;
+}
+
+/**
+ * Every page numbers its boxes from its own count, so a body that arrives after the page it
+ * belonged to was replaced finds no box to fill, and never lands in the page that replaced it.
+ */
+let pages = 0;
+
+const markdownBoxes = (markdown: Markdown): MarkdownBoxes => {
+  const blocks: MarkdownBlock[] = [];
+  const page = `md-${(pages += 1)}`;
+  let boxes = 0;
+  return {
+    blocks,
+    body(body, repo, cap) {
+      const id = `${page}-${(boxes += 1)}`;
+      const text = body.slice(0, cap);
+      if (!text.trim()) return markdownBox(id, html`<p class="muted">empty</p>`);
+      const known = markdown.rendered(text, repo);
+      if (known) return markdownBox(id, known);
+      blocks.push({ id, text, repo });
+      return markdownBox(id, html`<pre class="body">${text}</pre>`);
+    },
+  };
+};
+
+/** The rendered block that replaces a placeholder: the same box, with GitHub's markup in it. */
+export const markdownBlockHtml = (block: MarkdownBlock, body: SafeHtml): SafeHtml => markdownBox(block.id, body);
 
 /* ---------- checks ---------- */
 
@@ -238,19 +288,19 @@ function checksSummary(checks: CheckRun[]): SafeHtml {
 
 /* ---------- history ---------- */
 
-async function commentBlock(markdown: Markdown, comment: Comment, repo: string): Promise<SafeHtml> {
+function commentBlock(body: MarkdownBody, comment: Comment, repo: string): SafeHtml {
   const where = comment.path && html`<span>${comment.path}${comment.line ? `:${comment.line}` : null}</span>`;
   const who = html`<div class="who">${userLink(comment.author)} <span>${when(comment.createdAt)}</span>${where} ${ghLink(comment.url)}</div>`;
-  return html`<div class="comment">${who}${await markdownBlock(markdown, comment.body, repo, COMMENT_CAP)}</div>`;
+  return html`<div class="comment">${who}${body(comment.body, repo, COMMENT_CAP)}</div>`;
 }
 
 /** A review thread is one summary line; resolved ones start collapsed, open ones start open. */
-async function threadBlock(markdown: Markdown, thread: ReviewThread, repo: string): Promise<SafeHtml> {
+function threadBlock(body: MarkdownBody, thread: ReviewThread, repo: string): SafeHtml {
   const first = thread.comments[0];
   const where = first?.path ? `${first.path}${first.line ? `:${first.line}` : ""}` : "review thread";
   const count = `${thread.comments.length} comment${thread.comments.length === 1 ? "" : "s"}`;
   const state = `${thread.resolved ? "resolved" : "open"}${thread.outdated ? " · outdated" : ""}`;
-  const comments = await Promise.all(thread.comments.map((comment) => commentBlock(markdown, comment, repo)));
+  const comments = thread.comments.map((comment) => commentBlock(body, comment, repo));
   return html`<details class="thread${thread.resolved && " resolved"}"${!thread.resolved && html` open`}><summary><span class="path">${where}</span> <span class="muted">${userLink(first?.author ?? null)} · ${count} · ${state}</span></summary>${comments}</details>`;
 }
 
@@ -272,47 +322,51 @@ const REVIEW_STATE: Record<string, string> = {
 
 /** A review's summary body as a comment card with its verdict. A state GitHub adds later
  * falls back to its own words, so an unknown value never prints `undefined`. */
-async function reviewBlock(markdown: Markdown, review: Review, repo: string): Promise<SafeHtml> {
+function reviewBlock(body: MarkdownBody, review: Review, repo: string): SafeHtml {
   const kind = String(review.state).toLowerCase();
   const label = REVIEW_STATE[kind] ?? kind.replaceAll("_", " ");
   const who = html`<div class="who">${userLink(review.author)} <span class="review-state ${kind}">${label}</span> <span>${when(review.submittedAt)}</span> ${ghLink(review.url)}</div>`;
-  return html`<div class="comment review">${who}${await markdownBlock(markdown, review.body, repo, COMMENT_CAP)}</div>`;
+  return html`<div class="comment review">${who}${body(review.body, repo, COMMENT_CAP)}</div>`;
 }
 
 /** Comments, reviews with a body, review threads (at their first comment) and commits, newest first. */
-async function historyHtml(markdown: Markdown, detail: ItemDetail): Promise<SafeHtml> {
+function historyHtml(body: MarkdownBody, detail: ItemDetail): SafeHtml {
   const repo = detail.item.repo;
   const entries = [
-    ...detail.commits.map((commit) => ({ at: commit.committedDate, html: Promise.resolve(commitBlock(commit)) })),
-    ...detail.comments.map((comment) => ({ at: comment.createdAt, html: commentBlock(markdown, comment, repo) })),
+    ...detail.commits.map((commit) => ({ at: commit.committedDate, html: commitBlock(commit) })),
+    ...detail.comments.map((comment) => ({ at: comment.createdAt, html: commentBlock(body, comment, repo) })),
     ...detail.reviews
       .filter((review) => review.body.trim() !== "")
-      .map((review) => ({ at: review.submittedAt, html: reviewBlock(markdown, review, repo) })),
-    ...detail.reviewThreads.map((thread) => ({ at: thread.comments[0]?.createdAt ?? "", html: threadBlock(markdown, thread, repo) })),
+      .map((review) => ({ at: review.submittedAt, html: reviewBlock(body, review, repo) })),
+    ...detail.reviewThreads.map((thread) => ({ at: thread.comments[0]?.createdAt ?? "", html: threadBlock(body, thread, repo) })),
   ].sort((a, b) => b.at.localeCompare(a.at));
-  const rendered = await Promise.all(entries.map((entry) => entry.html));
-  return rendered.length ? html`${rendered.map((entry) => html`<div class="event">${entry}</div>`)}` : html`<p class="muted">nothing yet</p>`;
+  return entries.length ? html`${entries.map((entry) => html`<div class="event">${entry.html}</div>`)}` : html`<p class="muted">nothing yet</p>`;
 }
 
 const panel = (id: string, heading: string, body: Child): SafeHtml =>
   html`<section class="panel" id="panel-${id}"><h2>${heading}</h2>${body}</section>`;
 
 /** The whole page body for a fetched Item; `login` is the owner's, which marks their own PRs. */
-export async function itemPage(
+export function itemPage(
   detail: ItemDetail,
   markdown: Markdown,
   graph: GraphData,
   login: string | null,
   sessions: AgentSession[] = [],
-): Promise<SafeHtml> {
+): ItemPage {
   const { item } = detail;
-  const [body, history] = await Promise.all([markdownBlock(markdown, item.body, item.repo, BODY_CAP), historyHtml(markdown, detail)]);
+  const boxes = markdownBoxes(markdown);
+  const body = boxes.body(item.body, item.repo, BODY_CAP);
+  const history = historyHtml(boxes.body, detail);
   const diff = item.kind === "pr" && html`<div class="tab-pane" data-pane="diff">${diffPane(detail.files)}</div>`;
-  return html`<div id="item-page">${header(detail, login, sessions)}
+  return {
+    blocks: boxes.blocks,
+    html: html`<div id="item-page">${header(detail, login, sessions)}
   <div class="tab-pane" data-pane="overview"><div id="graph-slot">${graphSlot(graph)}</div>${body}</div>
   <div class="tab-pane" data-pane="history">${panel("history", "History", history)}</div>
   ${diff}
-</div>`;
+</div>`,
+  };
 }
 
 /** An Item of a repository outside the Allowlist: its name and the way to GitHub, nothing fetched. */
