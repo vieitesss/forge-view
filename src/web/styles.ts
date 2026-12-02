@@ -93,10 +93,12 @@ h2 { font-size: 15px; }
 .pr-flag svg { width: 14px; height: 14px; }
 .pr-flag.ok { color: var(--ok); } .pr-flag.bad { color: var(--closing); } .pr-flag.wait { color: var(--warn); } .pr-flag.off { color: var(--muted); }
 .pr-num, .pr-updated { color: var(--muted); font-size: 13px; white-space: nowrap; font-variant-numeric: tabular-nums; }
-.pr-author { flex: none; display: inline-flex; align-items: center; min-width: 20px; color: var(--muted); font-size: 13px; white-space: nowrap; }
+.pr-author { flex: none; display: inline-flex; align-items: center; width: 96px; overflow: hidden; color: var(--muted); font-size: 13px; white-space: nowrap; }
 /* One avatar per name, one 20px round slot, so authors line up down every column. */
 .avatar { width: 20px; height: 20px; border-radius: 50%; flex: none; align-self: center; vertical-align: middle;
   object-fit: cover; background: var(--panel-2); color: var(--muted); font-size: 10px; }
+/* A login GitHub has no picture for fills the same slot with its name, ellipsised when long. */
+.avatar-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-size: 13px; }
 .pr-num { min-width: 5ch; }
 .pr-updated { min-width: 8ch; text-align: right; }
 .hover-card { position: fixed; z-index: 50; max-width: 420px; background: var(--panel-2); border: 1px solid var(--line);

@@ -2,6 +2,7 @@
 // the server's cache. One request per Item, ever, per page load.
 
 import type { Item } from "../../github/types.ts";
+import { authorMarkup } from "./avatar.ts";
 
 type Summary = Pick<Item, "repo" | "number" | "kind" | "title" | "state" | "author" | "body">;
 
@@ -33,6 +34,10 @@ function cardElement(): HTMLDivElement {
   return card;
 }
 
+/** The card's metadata line: repo#n · kind · the author's avatar (the name is in its title). */
+export const cardMeta = (summary: Summary): string =>
+  `<div class="meta">${esc(summary.repo)}#${summary.number} · ${esc(summary.kind)} · ${authorMarkup(summary.author)}</div>`;
+
 export function hideItemCard(): void {
   pending = null;
   card?.classList.remove("on");
@@ -55,7 +60,7 @@ export async function showItemCard(id: string, x: number, y: number): Promise<vo
   element.innerHTML =
     `<div class="head"><span class="badge state-${esc(summary.state.toLowerCase())}">${esc(summary.state.toLowerCase())}</span>` +
     `<span>${esc(summary.title)}</span></div>` +
-    `<div class="meta">${esc(summary.repo)}#${summary.number} · ${esc(summary.kind)} · ${esc(summary.author ?? "ghost")}</div>` +
+    cardMeta(summary) +
     `<pre>${esc(summary.body.split("\n").slice(0, 6).join("\n").slice(0, 420)) || "no body"}</pre>`;
 }
 

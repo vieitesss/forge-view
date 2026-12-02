@@ -1,6 +1,7 @@
 // Client entry for every screen. A classic script on purpose: it runs while the page is
 // still streaming, so each section can replace its skeleton the moment it arrives.
 
+import { installAvatarFallback } from "./avatar.ts";
 import { mountPageGraph } from "./graph.ts";
 import { installChecksPopover } from "./checks.ts";
 import { installDiffView } from "./diff.ts";
@@ -9,6 +10,7 @@ import { installSections } from "./sections.ts";
 import { installSidebar } from "./sidebar.ts";
 import { installTabs } from "./tabs.ts";
 
+installAvatarFallback();
 installSections();
 installSidebar();
 installHoverCards();

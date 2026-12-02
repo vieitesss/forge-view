@@ -5,4 +5,4 @@ import { esc } from "./layout.ts";
 
 /** A login's GitHub avatar in a 20px round slot; `alt` and `title` carry the name. */
 export const avatar = (login: string): string =>
-  `<img class="avatar" src="https://github.com/${esc(login)}.png?size=40" alt="${esc(login)}" title="${esc(login)}" loading="lazy" width="20" height="20">`;
+  `<img class="avatar" src="https://github.com/${esc(encodeURIComponent(login))}.png?size=40" alt="${esc(login)}" title="${esc(login)}" loading="lazy" width="20" height="20">`;
