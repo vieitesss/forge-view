@@ -146,17 +146,20 @@ const commitBlock = (commit: Commit): string => {
     `</div>`;
 };
 
-const REVIEW_STATE: Record<Review["state"], string> = {
-  APPROVED: "approved",
-  CHANGES_REQUESTED: "changes requested",
-  COMMENTED: "commented",
-  DISMISSED: "dismissed",
-  PENDING: "pending",
+const REVIEW_STATE: Record<string, string> = {
+  approved: "approved",
+  changes_requested: "changes requested",
+  commented: "commented",
+  dismissed: "dismissed",
+  pending: "pending",
 };
 
-/** A review's summary body as a comment card with its verdict. */
+/** A review's summary body as a comment card with its verdict. A state GitHub adds later
+ * falls back to its own words, so an unknown value never prints `undefined`. */
 async function reviewBlock(markdown: Markdown, review: Review, repo: string): Promise<string> {
-  const who = `<div class="who">${userLink(review.author)} <span class="review-state ${review.state.toLowerCase()}">${REVIEW_STATE[review.state]}</span> <span>${esc(when(review.submittedAt))}</span> ${ghLink(review.url)}</div>`;
+  const kind = String(review.state).toLowerCase();
+  const label = REVIEW_STATE[kind] ?? kind.replaceAll("_", " ");
+  const who = `<div class="who">${userLink(review.author)} <span class="review-state ${esc(kind)}">${esc(label)}</span> <span>${esc(when(review.submittedAt))}</span> ${ghLink(review.url)}</div>`;
   return `<div class="comment review">${who}${await markdownBlock(markdown, review.body, repo, COMMENT_CAP)}</div>`;
 }
 
