@@ -118,10 +118,38 @@ const app = (
     updateBranch: options.updateBranch ?? (async () => ({ status: "updated" })),
     agentRunner: options.agentRunner ?? fakeAgent([]),
   });
-  return { store, handler };
+  return { store, handler, clock };
 };
 
 const get = (handler: ReturnType<typeof app>["handler"], path: string) => handler(new Request(`http://local${path}`));
+
+/** The streamed sections a page sent, as the browser runs them: name and payload. */
+const sections = (html: string): Array<{ name: string; payload: { id?: string; html?: string; message?: string } }> =>
+  [...html.matchAll(/<script>__section\("(\w+)",([\s\S]*?)\)<\/script>/g)].map((match) => ({
+    name: match[1]!,
+    payload: JSON.parse(match[2]!) as { id?: string; html?: string; message?: string },
+  }));
+
+/** The page as the browser ends up with it: the shell, then every section's markup in its place. */
+const settled = (html: string): string => sections(html).reduce((page, section) => page + (section.payload.html ?? ""), html);
+
+/** A Markdown renderer whose answers the test releases by hand, so it sees what arrives first. */
+const heldMarkdown = () => {
+  const waiting: Array<{ text: string; release: () => void }> = [];
+  const render: RenderMarkdown = (text) =>
+    new Promise((resolve) => waiting.push({ text, release: () => resolve(`<p class="rendered">${text}</p>`) }));
+  return { render, waiting };
+};
+
+/** Reads a streamed page one chunk at a time, so a test sees each part when the browser saw it. */
+const chunks = (response: Response) => {
+  const reader = response.body!.getReader();
+  const decoder = new TextDecoder();
+  return async (): Promise<string> => {
+    const { value, done } = await reader.read();
+    return done ? "" : decoder.decode(value);
+  };
+};
 
 test("Home lists cached In-flight PRs under their repository and hides repositories with none", async () => {
   const { store, handler } = app();
@@ -611,7 +639,7 @@ test("a tracked, cached PR shows header, tabs and body, with the checks popover 
     `class="tab" data-tab="overview"`, `class="tab" data-tab="history"`, `class="tab" data-tab="diff"`,
   ]);
   expect(html).toContain(`<div id="graph-slot"><p class="muted">No linked Items</p></div>`);
-  expect(html).toContain(`<p class="rendered">Widget **body**</p>`);
+  expect(settled(html)).toContain(`<p class="rendered">Widget **body**</p>`);
   expect(html).not.toContain("Not built yet");
   expect(html.indexOf("unit")).toBeLessThan(html.indexOf("lint")); // the failing job leads
   expect(html).toContain("1 failing of 2 checks");
@@ -723,7 +751,8 @@ test("the Overview carries the graph slot and the body, with no Body or CI check
   const overview = html.slice(html.indexOf(`<div class="tab-pane" data-pane="overview"`), html.indexOf(`<div class="tab-pane" data-pane="history"`));
 
   expect(overview).toContain(`id="graph-slot"`);
-  expect(overview).toContain(`<p class="rendered">Widget **body**</p>`);
+  expect(overview).toContain(`<pre class="body">Widget **body**</pre>`); // its box, rendered in place later
+  expect(settled(html)).toContain(`<p class="rendered">Widget **body**</p>`);
   expect(overview).not.toContain("<h2>");
   expect(overview).not.toContain("check-row");
   expect(html).not.toContain("panel-body");
@@ -746,6 +775,111 @@ test("an Item never fetched shows a skeleton, then the page once the poller has 
   expect(html).toContain(`<div class="skel">`);
   expect(html).toContain(`__section("item"`);
   expect(html).toContain("Add the widget");
+});
+
+test("an Item never fetched shows the header its summary already knows while the read runs", async () => {
+  const { store: s, handler } = app({ poller: fakePoller(["acme/app"]) });
+  s.track("acme/app");
+  s.putRepo("acme/app", listing("acme/app", [pr("acme/app", 7, { title: "Fix the thing", state: "OPEN" })]));
+
+  const html = await (await get(handler, "/item/acme/app/7")).text();
+
+  expect(html).toContain(`<h1 id="item-title">Fix the thing</h1>`);
+  expect(html).toContain(`<span class="badge state-open">open</span>`);
+  expect(html).toContain(`href="https://github.com/acme/app/pull/7"`);
+  expect(html).toContain(`acme/app#7`);
+  expect(html).toContain(`<div class="skel"></div>`); // the rest of the page is still to come
+});
+
+test("an Item's structure arrives before any Markdown does, then each body as it is rendered", async () => {
+  const markdown = heldMarkdown();
+  const { store, handler } = app({ markdown: markdown.render });
+  store.track("acme/app");
+  store.putItem("acme/app", 5, detail("acme/app", 5, {
+    comments: [{ author: "bob", body: "a comment", createdAt: "2026-05-02T10:00:00Z", url: "https://x/c", path: null, line: null }],
+  }));
+
+  const next = chunks(await get(handler, "/item/acme/app/5"));
+  const structure = await next();
+
+  // Nothing has come back from GitHub's Markdown yet, and the page is already whole.
+  expect(structure).toContain("Add the widget");
+  expect(structure).toContain(`id="graph-slot"`);
+  expect(structure).toContain(`<pre class="body">Widget **body**</pre>`);
+  expect(structure).toContain(`<pre class="body">a comment</pre>`);
+  expect(structure).not.toContain(`class="rendered"`);
+  const boxes = [...structure.matchAll(/<div class="md" id="([\w-]+)">/g)].map((match) => match[1]!);
+  expect(boxes).toHaveLength(2);
+  expect(markdown.waiting.map((call) => call.text)).toEqual(["Widget **body**", "a comment"]);
+
+  // The comment is answered first: it replaces its own box, and the body's box is left alone.
+  markdown.waiting[1]!.release();
+  const comment = await next();
+  const sent = sections(comment);
+  expect(sent.map((section) => section.name)).toEqual(["markdown"]);
+  expect(sent[0]!.payload.id).toBe(boxes[1]);
+  expect(settled(comment)).toContain(`<p class="rendered">a comment</p>`);
+
+  markdown.waiting[0]!.release();
+  const body = await next();
+  expect(sections(body)[0]!.payload.id).toBe(boxes[0]);
+  expect(settled(body)).toContain(`<p class="rendered">Widget **body**</p>`);
+});
+
+test("a body the Markdown cache already holds goes out with the page, with no placeholder to fill", async () => {
+  let calls = 0;
+  const { store, handler } = app({
+    markdown: async (text) => {
+      calls++;
+      return `<p class="rendered">${text}</p>`;
+    },
+  });
+  store.track("acme/app");
+  store.putItem("acme/app", 5, detail("acme/app", 5));
+
+  await (await get(handler, "/item/acme/app/5")).text(); // the first view fills the cache
+  const next = chunks(await get(handler, "/item/acme/app/5"));
+  const structure = await next();
+
+  expect(structure).toContain(`<p class="rendered">Widget **body**</p>`);
+  expect(structure).not.toContain(`<pre class="body">`);
+  expect(calls).toBe(1);
+  expect(await next()).not.toContain(`__section("markdown"`);
+});
+
+test("a refreshed Item is sent again the same way: the structure, its Markdown still to come", async () => {
+  const markdown = heldMarkdown();
+  const poller = fakePoller(["acme/app"], {
+    onRefreshItem: (repo, kind, number) => {
+      if (kind !== "pr") return;
+      store?.putItem(repo, number, detail(repo, number, { item: pr(repo, number, { title: "Renamed since the click", body: "New **body**" }) }));
+    },
+  });
+  const { store: s, handler, clock } = app({ poller, markdown: markdown.render });
+  s.track("acme/app");
+  s.putItem("acme/app", 5, detail("acme/app", 5));
+  clock.advance(60_000); // the read that follows is newer than the copy in the store
+
+  const next = chunks(await get(handler, "/item/acme/app/5"));
+  const cached = await next();
+  expect(cached).toContain(`<pre class="body">Widget **body**</pre>`);
+
+  const resent = await next();
+  expect(sections(resent).map((section) => section.name)).toEqual(["item"]);
+  expect(settled(resent)).toContain("Renamed since the click");
+  expect(settled(resent)).toContain(`<pre class="body">New **body**</pre>`);
+  expect(settled(resent)).not.toContain(`class="rendered"`);
+
+  // The two pages' boxes are numbered apart, so the body the old page was waiting for cannot
+  // land in the page that replaced it.
+  const idsIn = (html: string) => [...settled(html).matchAll(/<div class="md" id="([\w-]+)">/g)].map((match) => match[1]!);
+  expect(idsIn(cached).length).toBeGreaterThan(0);
+  expect(idsIn(resent).filter((id) => idsIn(cached).includes(id))).toEqual([]);
+
+  for (const call of markdown.waiting) call.release();
+  let rest = "";
+  for (let chunk = await next(); chunk; chunk = await next()) rest += chunk;
+  expect(settled(rest)).toContain(`<p class="rendered">New **body**</p>`);
 });
 
 test("a failed fetch is an error line inside the page, not a 500", async () => {
@@ -870,8 +1004,8 @@ test("Markdown links to GitHub Items point at local pages with a hover-card hook
 
   const html = await (await get(handler, "/item/acme/app/5")).text();
 
-  expect(html).toContain(`href="/item/acme/app/12" data-gh-item="acme/app#12"`);
-  expect(html).toContain(`href="https://example.com/x"`);
+  expect(settled(html)).toContain(`href="/item/acme/app/12" data-gh-item="acme/app#12"`);
+  expect(settled(html)).toContain(`href="https://example.com/x"`);
 });
 
 test("when GitHub's Markdown fails the body falls back to plain text", async () => {

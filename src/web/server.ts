@@ -19,7 +19,7 @@ import type { Store } from "../store/index.ts";
 import { emptyMessage, homeContent, repoSection, skeletonSection } from "./home.ts";
 import { graphData } from "./graph.ts";
 import { html, type Child, type SafeHtml } from "./html.ts";
-import { canResolveConflicts, canUpdatePrBody, itemPage, itemSkeleton, untrackedItem } from "./item.ts";
+import { canResolveConflicts, canUpdatePrBody, itemPage, itemSkeleton, markdownBlockHtml, untrackedItem, type ItemPage, type MarkdownBlock } from "./item.ts";
 import { page, pageEnd, repoShort, sectionChunk } from "./layout.ts";
 import { cachedMarkdown, type RenderMarkdown } from "./markdown.ts";
 import { repoPage, repoSkeleton, untrackedRepo } from "./repo.ts";
@@ -54,6 +54,9 @@ const FONT_DIR = `${import.meta.dir}/fonts`;
 const htmlResponse = (body: SafeHtml, status = 200): Response => new Response(String(body), { status, headers: HTML });
 
 type SendSection = (name: string, payload: unknown) => void;
+
+/** How many of a page's Markdown bodies Forge View asks GitHub to render at once. */
+const MARKDOWN_CONCURRENCY = 12;
 
 /**
  * A page that paints at once: the shell and its skeletons go out immediately, then each
@@ -110,7 +113,24 @@ const AGENT_BRANCHES: Record<AgentSessionKind, (detail: ItemDetail) => (string |
 
 export function createHandler(deps: AppDeps): (request: Request) => Promise<Response> {
   const { store, poller, assets, review, login, clock = systemClock, copilotReview, updateBranch, agentRunner } = deps;
+  /** The Markdown an Item's page left for later, rendered as it comes. */
   const markdown = cachedMarkdown(deps.markdown);
+
+  /**
+   * Streams a page's Markdown as it comes back, a few bodies at a time: each one is its own
+   * section, so a body appears when GitHub answers it and never holds up the ones beside it.
+   */
+  async function streamMarkdown(send: SendSection, blocks: MarkdownBlock[]): Promise<void> {
+    let next = 0;
+    const render = async (): Promise<void> => {
+      while (next < blocks.length) {
+        const block = blocks[next++]!;
+        send("markdown", { id: block.id, html: String(markdownBlockHtml(block, await markdown(block.text, block.repo))) });
+      }
+    };
+    await Promise.all(Array.from({ length: Math.min(MARKDOWN_CONCURRENCY, blocks.length) }, render));
+  }
+
   // One session per Item. A run that ends makes the Item stale — the agent just wrote the PR
   // body or pushed the PR's head branch — so the poller reads it again and the page shows what
   // changed without waiting.
@@ -172,11 +192,15 @@ export function createHandler(deps: AppDeps): (request: Request) => Promise<Resp
       return htmlResponse(html`${shell(title, "", untrackedItem(display, number, `${display}#${number}`))}${pageEnd(review)}`);
     }
 
+    /** An Item's page, and the Markdown bodies it leaves to stream once it is sent. */
+    const render = (detail: ItemDetail): ItemPage =>
+      itemPage(detail, markdown, graphData(store, detail.item), login, sessions.get(detail.item.repo, detail.item.number));
     const cached = store.getItem(repo, number);
-    const content = cached
-      ? await itemPage(cached.value, markdown, graphData(store, cached.value.item), login, sessions.get(repo, number))
-      : itemSkeleton(`${display}#${number}`);
+    const page = cached ? render(cached.value) : null;
+    const content = page?.html ?? itemSkeleton(`${display}#${number}`, store.itemSummary(repo, number));
     return streamedPage(shell(title, repo, content), pageEnd(review), async (send) => {
+      // The cached page's bodies and GitHub's read happen at once: neither waits on the other.
+      const cachedBodies = page ? streamMarkdown(send, page.blocks) : Promise.resolve();
       const known = cached?.value.item.kind ?? store.itemSummary(repo, number)?.kind;
       // The kind is unknown for an Item never listed: try a PR, then an issue.
       for (const kind of known ? [known] : (["pr", "issue"] as const)) {
@@ -187,8 +211,12 @@ export function createHandler(deps: AppDeps): (request: Request) => Promise<Resp
       if (!fresh) {
         send("error", { message: errorOf(repo) ?? "GitHub returned nothing for this Item" });
       } else if (fresh.fetchedAt.getTime() !== cached?.fetchedAt.getTime()) {
-        send("item", { html: await itemPage(fresh.value, markdown, graphData(store, fresh.value.item), login, sessions.get(repo, number)) });
+        // The same rule as the first page: the structure at once, its bodies as they come back.
+        const freshPage = render(fresh.value);
+        send("item", { html: String(freshPage.html) });
+        await streamMarkdown(send, freshPage.blocks);
       }
+      await cachedBodies;
     });
   }
 
