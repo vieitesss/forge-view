@@ -32,15 +32,18 @@ const CHECKS_FLAG: Record<ChecksState, { tone: string; label: string }> = {
 const flag = (tone: string, label: string, icon: string): string =>
   `<span class="pr-flag ${tone}" title="${esc(label)}" role="img" aria-label="${esc(label)}">${icon}</span>`;
 
-/** Draft, review decision and checks as compact icons; a PR with none of them shows no flags. */
+const EMPTY_FLAG = `<span class="pr-flag" aria-hidden="true"></span>`;
+
+/** Draft, review decision and checks in fixed slots, so the column keeps its width; an absent flag is an empty slot. */
 function flags(pr: ListedPR): string {
-  const parts: string[] = [];
-  if (pr.isDraft) parts.push(flag("off", "Draft", DRAFT_ICON));
   const review = pr.reviewDecision && REVIEW_FLAG[pr.reviewDecision];
-  if (review) parts.push(flag(review.tone, review.label, review.icon));
   const checks = pr.checks && CHECKS_FLAG[pr.checks];
-  if (checks) parts.push(flag(checks.tone, checks.label, CHECKS_ICON));
-  return parts.length ? `<span class="pr-flags">${parts.join("")}</span>` : "";
+  const slots = [
+    pr.isDraft ? flag("off", "Draft", DRAFT_ICON) : EMPTY_FLAG,
+    review ? flag(review.tone, review.label, review.icon) : EMPTY_FLAG,
+    checks ? flag(checks.tone, checks.label, CHECKS_ICON) : EMPTY_FLAG,
+  ];
+  return `<span class="pr-flags">${slots.join("")}</span>`;
 }
 
 /** One In-flight PR as one row. The title is the only link, so it takes focus first and carries the hover card. */
