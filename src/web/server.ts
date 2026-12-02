@@ -332,10 +332,11 @@ export function createHandler(deps: AppDeps): (request: Request) => Promise<Resp
     if (!fresh) return new Response("GitHub could not be read for this pull request", { status: 503 });
     const detail = store.getItem(ref.repo, ref.number)?.value;
     if (detail === undefined) return new Response("not found", { status: 404 });
-    // One session per Item: the other kind's click is refused with the run that holds the Item.
-    const current = sessions.list(ref.repo, ref.number).find((session) => session.state === "running" && session.kind !== kind);
-    if (current) {
-      return new Response(`a ${current.kind} run is already running for this pull request`, { status: 409 });
+    // One run of a kind at a time: the same kind's second click is refused with the run it holds.
+    // Another kind is free to run beside it, on the same Item.
+    const current = sessions.get(ref.repo, ref.number, kind);
+    if (current?.state === "running") {
+      return new Response(`a ${kind} run is already running for this pull request`, { status: 409 });
     }
     // A branch no command may carry is its own refusal, so the click does not read as a missing PR.
     const legal = AGENT_BRANCHES[kind](detail).every((branch) => branch === null || isLegalBranchName(branch));
@@ -356,6 +357,28 @@ export function createHandler(deps: AppDeps): (request: Request) => Promise<Resp
     if (!ref) return new Response("not found", { status: 404 });
     const session = sessions.get(ref.repo, ref.number, kind);
     return session ? Response.json({ status: session.state }) : new Response("not found", { status: 404 });
+  }
+
+  /**
+   * DELETE /api/agent/<kind>/…: the owner dismisses a finished run, so its result leaves the page
+   * and the disk. The same origin check as the POST guards it; a run still going is refused.
+   */
+  function dismissAgent(
+    kind: AgentSessionKind,
+    owner: string,
+    name: string,
+    rawNumber: string,
+    request: Request,
+  ): Response {
+    if (!sameOrigin(request)) return new Response("forbidden", { status: 403 });
+
+    const ref = parseItemRef(owner, name, rawNumber);
+    if (!ref || !store.trackedRepositories().includes(ref.repo)) return new Response("not found", { status: 404 });
+
+    const result = sessions.dismiss(ref.repo, ref.number, kind);
+    if (result === "dismissed") return new Response(null, { status: 204 });
+    if (result === "running") return new Response(`a ${kind} run is still going for this pull request`, { status: 409 });
+    return new Response("not found", { status: 404 });
   }
 
   async function font(file: string): Promise<Response> {
@@ -404,10 +427,11 @@ export function createHandler(deps: AppDeps): (request: Request) => Promise<Resp
         return await requestBranchUpdate(b, c, parts[4], request);
       }
       if (head === "api" && a === "agent" && b && isAgentKind(b) && c && parts[4] && parts[5] && parts.length === 6) {
-        // POST starts the run; a read says where it stands. Any other method, or a bad number,
-        // answers before the registry is touched.
+        // POST starts the run, a read says where it stands, DELETE dismisses a finished one. Any
+        // other method, or a bad number, answers before the registry is touched.
         if (request.method === "POST") return await requestAgent(b, c, parts[4], parts[5], request);
-        return readOnly ? agentStatus(b, c, parts[4], parts[5]) : new Response("method not allowed", { status: 405, headers: { allow: "GET, HEAD, POST" } });
+        if (request.method === "DELETE") return dismissAgent(b, c, parts[4], parts[5], request);
+        return readOnly ? agentStatus(b, c, parts[4], parts[5]) : new Response("method not allowed", { status: 405, headers: { allow: "GET, HEAD, POST, DELETE" } });
       }
       if (review && pathname === "/api/feedback/send") {
         if (request.method !== "POST") return new Response("method not allowed", { status: 405, headers: { allow: "POST" } });

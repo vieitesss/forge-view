@@ -102,10 +102,12 @@ const app = (
     copilotReview?: (repo: string, number: number) => Promise<CopilotRequestResult>;
     updateBranch?: (repo: string, number: number) => Promise<BranchUpdateResult>;
     agentRunner?: AgentRunner;
+    /** A store to share with an earlier server, as a restart does. */
+    store?: Store;
   } = {},
 ) => {
   const clock = fakeClock();
-  store = openStore(":memory:", clock);
+  store = options.store ?? openStore(":memory:", clock);
   const handler = createHandler({
     store,
     clock,
@@ -1160,6 +1162,8 @@ const tagOf = (html: string, marker: string): string => {
 const HERE = "http://127.0.0.1:4747";
 const post = (handler: ReturnType<typeof app>["handler"], path: string, headers: Record<string, string> = {}) =>
   handler(new Request(`${HERE}${path}`, { method: "POST", headers: { origin: HERE, ...headers } }));
+const del = (handler: ReturnType<typeof app>["handler"], path: string, headers: Record<string, string> = {}) =>
+  handler(new Request(`${HERE}${path}`, { method: "DELETE", headers: { origin: HERE, ...headers } }));
 
 test("a PR Copilot never reviewed offers a request in the icon slot beside the flags", async () => {
   const { store, handler } = app();
@@ -1732,7 +1736,8 @@ test("a pr-body PR whose base branch is odd answers as missing, because that kin
   expect(agent.prompts).toHaveLength(0);
 });
 
-test("a second click while a session runs starts no second one", async () => {  const agent = fakeAgent("in flight");
+test("a second click of the kind already running is refused, and starts no second one", async () => {
+  const agent = fakeAgent("in flight");
   const { store: s, handler } = app({ agentRunner: agent });
   s.track("acme/busy");
   s.putItem("acme/busy", 7, ownPr("acme/busy", 7));
@@ -1741,7 +1746,8 @@ test("a second click while a session runs starts no second one", async () => {  
   const again = await post(handler, "/api/agent/pr-body/acme/busy/7");
 
   expect(await first.json()).toEqual({ status: "running" });
-  expect(await again.json()).toEqual({ status: "running" });
+  expect(again.status).toBe(409);
+  expect(await again.text()).toContain("a pr-body run is already running for this pull request");
   expect(agent.prompts).toHaveLength(1);
 });
 
@@ -1776,6 +1782,25 @@ test("a finished run forces the Item's refresh, so the new body shows without wa
   // One forced read before the run is allowed to start, one after it wrote the body.
   expect(refreshed).toEqual(["acme/busy:pr:7:force=true", "acme/busy:pr:7:force=true"]);
   expect(await (await get(handler, "/api/agent/pr-body/acme/busy/7")).json()).toEqual({ status: "done" });
+});
+
+test("a finished run survives a restart: the next server reads it back from the store", async () => {
+  const agent = fakeAgent([
+    { type: "session-id", id: "s-9" },
+    { type: "result", text: "Rewrote the body" },
+  ]);
+  const first = app({ agentRunner: agent });
+  first.store.track("acme/busy");
+  first.store.putItem("acme/busy", 7, ownPr("acme/busy", 7));
+  await post(first.handler, "/api/agent/pr-body/acme/busy/7");
+  await settle();
+
+  const restarted = app({ store: first.store });
+  const page = await (await get(restarted.handler, "/item/acme/busy/7")).text();
+
+  expect(page).toContain(`<span class="agent-session-status" role="status">Rewrote the body</span>`);
+  expect(page).toContain("claude --resume s-9");
+  expect(await (await get(restarted.handler, "/api/agent/pr-body/acme/busy/7")).json()).toEqual({ status: "done" });
 });
 
 test("the Update PR body button shows on the owner's own open PRs only", async () => {
@@ -1983,7 +2008,7 @@ test("a resolve-conflicts run is refused when the click's read of the PR fails, 
   expect((await get(handler, `${RESOLVE}/7`)).status).toBe(404);
 });
 
-test("one Item runs one Agent Session, and the other kind's click says who is running", async () => {
+test("one Item runs both kinds at once, each with its own status", async () => {
   const agent = fakeAgent("in flight");
   const { store: s, handler } = app({ agentRunner: agent });
   s.track("acme/busy");
@@ -1992,20 +2017,83 @@ test("one Item runs one Agent Session, and the other kind's click says who is ru
 
   const body = await post(handler, "/api/agent/pr-body/acme/busy/7");
   const resolve = await post(handler, `${RESOLVE}/7`);
-  const again = await post(handler, "/api/agent/pr-body/acme/busy/7");
-  const otherStatus = await get(handler, `${RESOLVE}/7`);
-  const sameStatus = await get(handler, "/api/agent/pr-body/acme/busy/7");
+  const bodyStatus = await get(handler, "/api/agent/pr-body/acme/busy/7");
+  const resolveStatus = await get(handler, `${RESOLVE}/7`);
 
   expect(await body.json()).toEqual({ status: "running" });
-  // The second kind is refused as a conflict, not as the same run starting again.
-  expect(resolve.status).toBe(409);
-  expect(await resolve.text()).toContain("a pr-body run is already running for this pull request");
-  expect(await again.json()).toEqual({ status: "running" });
-  // The kind that is not running has no session of its own.
-  expect(otherStatus.status).toBe(404);
-  expect(await sameStatus.json()).toEqual({ status: "running" });
-  expect(agent.prompts).toHaveLength(1);
+  expect(await resolve.json()).toEqual({ status: "running" });
+  expect(await bodyStatus.json()).toEqual({ status: "running" });
+  expect(await resolveStatus.json()).toEqual({ status: "running" });
+  expect(agent.prompts).toHaveLength(2);
   expect(agent.prompts[0]).toContain("/visual-pr");
+  expect(agent.prompts[1]).toContain("git merge");
+});
+
+test("a page shows each kind's own finished run: its result, its denials and its resume command", async () => {
+  // Each kind's run answers in its own words, so the page's two lines cannot be one run twice.
+  const agent: AgentRunner = {
+    run: (prompt, options) => {
+      agentCwds.push(options.cwd);
+      const body = prompt.includes("/visual-pr");
+      return (async function* () {
+        yield { type: "session-id", id: body ? "body-1" : "merge-1" } satisfies AgentEvent;
+        yield { type: "result", text: body ? "Rewrote the body" : "Merged origin/main" } satisfies AgentEvent;
+      })();
+    },
+  };
+  const { store: s, handler } = app({ agentRunner: agent });
+  s.track("acme/busy");
+  s.putItem("acme/busy", 7, conflictedPr("acme/busy", 7));
+
+  await post(handler, "/api/agent/pr-body/acme/busy/7");
+  await post(handler, `${RESOLVE}/7`);
+  await settle();
+  const page = await (await get(handler, "/item/acme/busy/7")).text();
+
+  expect(page).toContain(`<span class="agent-session-status" role="status">Rewrote the body</span>`);
+  expect(page).toContain(`<span class="agent-session-status" role="status">Merged origin/main</span>`);
+  expect(page).toContain("claude --resume body-1");
+  expect(page).toContain("claude --resume merge-1");
+});
+
+test("DELETE dismisses a finished run, 404s one that never ran, and 409s one still going", async () => {
+  const agent = fakeAgent([{ type: "session-id", id: "s-1" }, { type: "result", text: "Rewrote the body" }]);
+  const { store: s, handler } = app({ agentRunner: agent });
+  s.track("acme/busy");
+  s.putItem("acme/busy", 7, ownPr("acme/busy", 7));
+  s.putItem("acme/busy", 8, ownPr("acme/busy", 8));
+
+  const never = await del(handler, "/api/agent/pr-body/acme/busy/8");
+  const otherKind = await del(handler, `${RESOLVE}/7`);
+  await post(handler, "/api/agent/pr-body/acme/busy/7");
+  await settle();
+  const foreign = await del(handler, "/api/agent/pr-body/acme/busy/7", { origin: "https://elsewhere.example" });
+  const untracked = await del(handler, "/api/agent/pr-body/other/thing/7");
+  const dismissed = await del(handler, "/api/agent/pr-body/acme/busy/7");
+  const page = await (await get(handler, "/item/acme/busy/7")).text();
+  const status = await get(handler, "/api/agent/pr-body/acme/busy/7");
+
+  expect([never.status, otherKind.status, untracked.status]).toEqual([404, 404, 404]);
+  expect(foreign.status).toBe(403);
+  expect(dismissed.status).toBe(204);
+  expect(s.agentSessions()).toEqual([]);
+  expect(page).not.toContain("Rewrote the body");
+  expect(page).not.toContain("claude --resume s-1");
+  expect(status.status).toBe(404);
+});
+
+test("DELETE refuses a run still going, and leaves it running", async () => {
+  const agent = fakeAgent("in flight");
+  const { store: s, handler } = app({ agentRunner: agent });
+  s.track("acme/busy");
+  s.putItem("acme/busy", 7, conflictedPr("acme/busy", 7));
+
+  await post(handler, `${RESOLVE}/7`);
+  const refused = await del(handler, `${RESOLVE}/7`);
+
+  expect(refused.status).toBe(409);
+  expect(await refused.text()).toContain("a resolve-conflicts run is still going for this pull request");
+  expect(await (await get(handler, `${RESOLVE}/7`)).json()).toEqual({ status: "running" });
 });
 
 test("the Resolve with agent button sits beside the conflict link on the owner's own conflicting PRs only", async () => {
