@@ -9,14 +9,14 @@ afterEach(() => {
   delete globals["IntersectionObserver"];
 });
 
-/** A document whose Item page has (or lacks) the full title, and the observer it installs. */
-const page = (title: object | null) => {
+/** A document whose Item page has (or lacks) the head above the tabs, and the observer it installs. */
+const page = (head: object | null) => {
   const dataset: Record<string, string> = {};
   const observed: object[] = [];
   let seen: ((entries: { isIntersecting: boolean }[]) => void) | null = null;
   globals["document"] = {
     documentElement: { dataset },
-    getElementById: (id: string) => (id === "item-title" ? title : null),
+    querySelector: (selector: string) => (selector === ".item-head" ? head : null),
   };
   globals["IntersectionObserver"] = class {
     constructor(callback: (entries: { isIntersecting: boolean }[]) => void) {
@@ -36,13 +36,15 @@ const page = (title: object | null) => {
   };
 };
 
-test("the compact line shows once the title leaves the viewport, and hides again when it returns", () => {
-  const title = {};
-  const { dataset, observed, scrolled } = page(title);
+// The title leaves the viewport well before the head above the tabs is gone: watching the title
+// made the line arrive while the tabs were still in flow, which pushed the page down.
+test("the compact line shows once the whole head is gone, and hides again when it returns", () => {
+  const head = {};
+  const { dataset, observed, scrolled } = page(head);
 
   syncCompactBar();
 
-  expect(observed).toEqual([title]);
+  expect(observed).toEqual([head]);
   expect(dataset["compact"]).toBeUndefined();
   scrolled(false);
   expect(dataset["compact"]).toBe("1");
@@ -50,7 +52,7 @@ test("the compact line shows once the title leaves the viewport, and hides again
   expect(dataset["compact"]).toBeUndefined();
 });
 
-test("a page with no Item title marks nothing, so Home and a Repo page keep their header", () => {
+test("a page with no Item head marks nothing, so Home and a Repo page keep their header", () => {
   const { dataset, observed } = page(null);
 
   syncCompactBar();
