@@ -185,8 +185,10 @@ html:not([data-tab]) .tab-pane[data-pane="overview"] { display: block; }
 .md img { max-width: 100%; }
 .md hr { border: 0; border-top: 1px solid var(--line); margin: var(--space-6) 0; }
 pre.body { white-space: pre-wrap; font: 13px/1.5 var(--mono); margin: 0; }
-/* History: events are separated by space; a thread is a quieter, tighter block. */
+/* History: events are separated by space; a thread is a quieter, tighter block,
+   and consecutive commits sit tight because a run of commits reads as one list. */
 .event { margin: 0 0 var(--space-5); }
+.event:has(> .commit) + .event:has(> .commit) { margin-top: calc(var(--space-4) * -1); }
 .comment { background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: var(--space-4); }
 .review-state { font-weight: 500; }
 .review-state.approved { color: var(--ok); }
