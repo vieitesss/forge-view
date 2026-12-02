@@ -50,6 +50,7 @@ export function flags(pr: ListedPR): SafeHtml {
   const copilot = copilotSlot({
     repo: pr.repo,
     number: pr.number,
+    state: pr.state,
     isDraft: pr.isDraft,
     own: pr.inFlight,
     copilot: pr.copilot,

@@ -3,7 +3,7 @@
 // `client/copilot.ts`'s. A request is a write, so the server checks the Allowlist before
 // anything here is ever clickable.
 
-import type { CopilotStatus, CopilotVerdict } from "../github/index.ts";
+import type { CopilotStatus, CopilotVerdict, ItemState } from "../github/index.ts";
 import { COPILOT_ICON } from "./icons.ts";
 import { html, type SafeHtml } from "./html.ts";
 
@@ -17,10 +17,11 @@ const VERDICT_LABEL: Record<CopilotVerdict, string> = {
 export const PENDING_LABEL = "Copilot: review pending";
 export const REQUEST_LABEL = "Request Copilot review";
 
-/** One PR's Copilot icon: which Item it is, whether the owner authored it as a draft, and what Copilot said. */
+/** One PR's Copilot icon: which Item it is, whether it is still open, whether the owner authored it as a draft, and what Copilot said. */
 export interface CopilotSubject {
   repo: string;
   number: number;
+  state: ItemState;
   isDraft: boolean;
   /** The owner authored this PR: asking Copilot to review their own draft is not offered. */
   own: boolean;
@@ -39,7 +40,8 @@ const iconSlot = (className: string, label: string): SafeHtml =>
  * one about to land, so the icon says pending and the button waits. A PR is clickable
  * whenever it is not pending, including one that already has a Verdict (a new review can be
  * asked for); the owner's own drafts are not clickable at all, and say nothing when Copilot
- * has said nothing.
+ * has said nothing. Nor is a merged or closed PR: Copilot loses its status once the PR is
+ * merged, so a click would ask for a review of something already done.
  */
 export function copilotSlot(subject: CopilotSubject): SafeHtml {
   const { verdict, pending } = subject.copilot ?? { verdict: null, pending: false };
@@ -47,9 +49,8 @@ export function copilotSlot(subject: CopilotSubject): SafeHtml {
   const tone = pending ? "pending" : (verdict ?? "");
   const className = `copilot${tone ? ` ${tone}` : ""}`;
 
-  if (subject.own && subject.isDraft) {
-    if (!verdict && !pending) return EMPTY_SLOT;
-    return iconSlot(className, label);
+  if (subject.state !== "OPEN" || (subject.own && subject.isDraft)) {
+    return verdict || pending ? iconSlot(className, label) : EMPTY_SLOT;
   }
 
   const disabled = pending && html` disabled`;

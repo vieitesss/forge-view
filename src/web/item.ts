@@ -43,6 +43,7 @@ function header(detail: ItemDetail, login: string | null): SafeHtml {
     ? copilotSlot({
         repo: item.repo,
         number: item.number,
+        state: item.state,
         isDraft: item.isDraft,
         // GitHub logins are case-insensitive: `Owner` is the owner as surely as `owner` is.
         own: login !== null && item.author?.toLowerCase() === login.toLowerCase(),
