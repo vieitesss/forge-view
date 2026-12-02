@@ -38,6 +38,12 @@ export const ITEM_FRESH_MS = 30 * 1000;
 /** How long to stay quiet when GitHub refused without saying when it resets: one interval. */
 export const BACKOFF_WITHOUT_RESET_MS = POLL_EVERY_MS;
 
+/**
+ * How many Tracked Repositories one pass probes (and refreshes) at once: enough that a long
+ * Allowlist does not wait out one round trip per repository, few enough to stay a gentle client.
+ */
+export const POLL_CONCURRENCY = 4;
+
 export interface RepoStatus {
   repo: string;
   /** When a GitHub read for this repository last succeeded; null until one does. */
@@ -263,17 +269,23 @@ export function createPoller(deps: PollerDeps): Poller {
     return listing === null || clock() - listing.fetchedAt.getTime() >= POLL_EVERY_MS;
   };
 
-  /** One pass over the Allowlist, one repository at a time, stopping early if told to. */
+  /** One pass over the Allowlist, `POLL_CONCURRENCY` repositories at a time, stopping early if told to. */
   const cycle = async (): Promise<void> => {
     if (cycling) return;
     cycling = true;
     try {
-      for (const repo of tracked()) {
-        if (cancel === null) break;
-        // Untracked while it waited its turn: nothing to probe and nothing to fetch.
-        if (!isTracked(repo)) continue;
-        if ((await probeChanged(repo)) || dueForRefresh(repo)) await refreshRepo(repo);
-      }
+      // The workers share one iterator, so each repository is taken by exactly one of them.
+      const queue = tracked()[Symbol.iterator]();
+      const worker = async (): Promise<void> => {
+        for (let next = queue.next(); !next.done; next = queue.next()) {
+          if (cancel === null) return;
+          const repo = next.value;
+          // Untracked while it waited its turn: nothing to probe and nothing to fetch.
+          if (!isTracked(repo)) continue;
+          if ((await probeChanged(repo)) || dueForRefresh(repo)) await refreshRepo(repo);
+        }
+      };
+      await Promise.all(Array.from({ length: POLL_CONCURRENCY }, worker));
     } finally {
       cycling = false;
     }
