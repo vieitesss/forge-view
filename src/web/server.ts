@@ -60,21 +60,33 @@ const MARKDOWN_CONCURRENCY = 12;
 
 /**
  * A page that paints at once: the shell and its skeletons go out immediately, then each
- * section as the poller's read finishes.
+ * section as the poller's read finishes. A client that goes away leaves a closed stream, and
+ * whatever the page was still rendering writes into it as a no-op: the page's work never
+ * decides whether the process lives.
  */
 function streamedPage(shell: SafeHtml, end: SafeHtml, run: (send: SendSection) => Promise<void>): Response {
   const encoder = new TextEncoder();
+  /** Whether the page may still write: false once it ended or the client cancelled. */
+  let open = true;
   const stream = new ReadableStream<Uint8Array>({
     async start(controller) {
-      const send: SendSection = (name, payload) => controller.enqueue(encoder.encode(String(sectionChunk(name, payload))));
-      controller.enqueue(encoder.encode(String(shell)));
+      const write = (chunk: string): void => {
+        if (open) controller.enqueue(encoder.encode(chunk));
+      };
+      const send: SendSection = (name, payload) => write(String(sectionChunk(name, payload)));
+      write(String(shell));
       try {
         await run(send);
       } catch (error) {
         send("error", { message: error instanceof Error ? error.message : String(error) });
       }
-      controller.enqueue(encoder.encode(String(end)));
+      if (!open) return;
+      write(String(end));
+      open = false;
       controller.close();
+    },
+    cancel() {
+      open = false;
     },
   });
   return new Response(stream, { headers: HTML });
@@ -201,22 +213,26 @@ export function createHandler(deps: AppDeps): (request: Request) => Promise<Resp
     return streamedPage(shell(title, repo, content), pageEnd(review), async (send) => {
       // The cached page's bodies and GitHub's read happen at once: neither waits on the other.
       const cachedBodies = page ? streamMarkdown(send, page.blocks) : Promise.resolve();
-      const known = cached?.value.item.kind ?? store.itemSummary(repo, number)?.kind;
-      // The kind is unknown for an Item never listed: try a PR, then an issue.
-      for (const kind of known ? [known] : (["pr", "issue"] as const)) {
-        await poller.refreshItem(repo, kind, number);
-        if (store.getItem(repo, number)) break;
+      try {
+        const known = cached?.value.item.kind ?? store.itemSummary(repo, number)?.kind;
+        // The kind is unknown for an Item never listed: try a PR, then an issue.
+        for (const kind of known ? [known] : (["pr", "issue"] as const)) {
+          await poller.refreshItem(repo, kind, number);
+          if (store.getItem(repo, number)) break;
+        }
+        const fresh = store.getItem(repo, number);
+        if (!fresh) {
+          send("error", { message: errorOf(repo) ?? "GitHub returned nothing for this Item" });
+        } else if (fresh.fetchedAt.getTime() !== cached?.fetchedAt.getTime()) {
+          // The same rule as the first page: the structure at once, its bodies as they come back.
+          const freshPage = render(fresh.value);
+          send("item", { html: String(freshPage.html) });
+          await streamMarkdown(send, freshPage.blocks);
+        }
+      } finally {
+        // However the read above ended, the bodies it started go out before the page does.
+        await cachedBodies;
       }
-      const fresh = store.getItem(repo, number);
-      if (!fresh) {
-        send("error", { message: errorOf(repo) ?? "GitHub returned nothing for this Item" });
-      } else if (fresh.fetchedAt.getTime() !== cached?.fetchedAt.getTime()) {
-        // The same rule as the first page: the structure at once, its bodies as they come back.
-        const freshPage = render(fresh.value);
-        send("item", { html: String(freshPage.html) });
-        await streamMarkdown(send, freshPage.blocks);
-      }
-      await cachedBodies;
     });
   }
 
