@@ -11,11 +11,6 @@ import { html, raw, type Child, type SafeHtml } from "./html.ts";
 import { CONFLICT_ICON, SYNC_ICON } from "./icons.ts";
 import { localLinks } from "./markdown.ts";
 
-/** Caps mark a body or comment long enough to cap its box's height, so one enormous body cannot
- * dominate the page. */
-const BODY_CAP = 20_000;
-const COMMENT_CAP = 4_000;
-
 const when = (iso: string): string => iso.slice(0, 16).replace("T", " ");
 
 const userLink = (login: string | null): SafeHtml =>
@@ -172,21 +167,20 @@ function header(detail: ItemDetail, login: string | null, sessions: AgentSession
 </div>`;
 }
 
-/** One body, in the box every body shares. A body over its cap gets `long`, which caps the box in
- * height so it scrolls where it sits instead of pushing the rest of the page away. */
-const bodyBox = (content: Child, long = false): SafeHtml => html`<div class="md${long ? " long" : ""}">${content}</div>`;
+/** One body, in the box every body shares. The box grows with its body: the page owns the
+ * scroll, so no body gets a scrollbar of its own. */
+const bodyBox = (content: Child): SafeHtml => html`<div class="md">${content}</div>`;
 
 /**
  * A body as GitHub rendered it: sanitised, so it goes out as raw HTML, with its Item links
- * pointed at local pages. A body over its cap still renders whole, in a box capped in height.
+ * pointed at local pages. A long body renders whole.
  * When GitHub rendered nothing for a non-empty body, its escaped text stands in.
  */
-const bodyHtml = (body: string, bodyHTML: string, cap: number): SafeHtml => {
+const bodyHtml = (body: string, bodyHTML: string): SafeHtml => {
   if (body.trim() === "") return bodyBox(html`<p class="muted">empty</p>`);
-  const long = body.length > cap;
   return bodyHTML.trim() === ""
-    ? bodyBox(html`<pre class="body">${body}</pre>`, long)
-    : bodyBox(raw(localLinks(bodyHTML)), long);
+    ? bodyBox(html`<pre class="body">${body}</pre>`)
+    : bodyBox(raw(localLinks(bodyHTML)));
 };
 
 
@@ -258,7 +252,7 @@ function checksSummary(checks: CheckRun[]): SafeHtml {
 function commentBlock(comment: Comment): SafeHtml {
   const where = comment.path && html`<span>${comment.path}${comment.line ? `:${comment.line}` : null}</span>`;
   const who = html`<div class="who">${userLink(comment.author)} <span>${when(comment.createdAt)}</span>${where} ${ghLink(comment.url)}</div>`;
-  return html`<div class="comment">${who}${bodyHtml(comment.body, comment.bodyHTML, COMMENT_CAP)}</div>`;
+  return html`<div class="comment">${who}${bodyHtml(comment.body, comment.bodyHTML)}</div>`;
 }
 
 /** A review thread is one summary line; resolved ones start collapsed, open ones start open. */
@@ -293,7 +287,7 @@ function reviewBlock(review: Review): SafeHtml {
   const kind = String(review.state).toLowerCase();
   const label = REVIEW_STATE[kind] ?? kind.replaceAll("_", " ");
   const who = html`<div class="who">${userLink(review.author)} <span class="review-state ${kind}">${label}</span> <span>${when(review.submittedAt)}</span> ${ghLink(review.url)}</div>`;
-  return html`<div class="comment review">${who}${bodyHtml(review.body, review.bodyHTML, COMMENT_CAP)}</div>`;
+  return html`<div class="comment review">${who}${bodyHtml(review.body, review.bodyHTML)}</div>`;
 }
 
 /** Comments, reviews with a body, review threads (at their first comment) and commits, newest first. */
@@ -320,7 +314,7 @@ export function itemPage(
   sessions: AgentSession[] = [],
 ): SafeHtml {
   const { item } = detail;
-  const body = bodyHtml(item.body, item.bodyHTML, BODY_CAP);
+  const body = bodyHtml(item.body, item.bodyHTML);
   const history = historyHtml(detail);
   const diff = item.kind === "pr" && html`<div class="tab-pane" data-pane="diff">${diffPane(detail.files)}</div>`;
   return html`<div id="item-page">${header(detail, login, sessions)}
