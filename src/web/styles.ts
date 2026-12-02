@@ -43,7 +43,6 @@ main.shell { flex: 1 1 auto; min-width: 0; padding: 20px 20px 80px; }
   background: var(--panel); border-right: 1px solid var(--line); font-size: 14px; }
 .sidebar-top { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
 .brand { font-weight: 650; font-size: 17px; color: var(--text); display: flex; align-items: baseline; gap: 8px; }
-.brand-mark { display: none; font: 600 15px/1 var(--mono); }
 #sidebar-toggle { background: none; color: var(--muted); border: 1px solid var(--line); border-radius: 5px;
   padding: 2px 7px; font: inherit; line-height: 1.2; cursor: pointer; }
 #sidebar-toggle::before { content: "«"; }
@@ -54,7 +53,7 @@ main.shell { flex: 1 1 auto; min-width: 0; padding: 20px 20px 80px; }
 .sidebar .repos { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 0; }
 .sidebar .repos a, .sidebar .home-link { display: flex; gap: 8px; align-items: baseline;
   padding: 1px 8px; line-height: 1.45; border-radius: 5px; color: var(--text); font-size: 13px; }
-.sidebar .repos a .initial { display: none; }
+.sidebar .home-link .icon { display: none; }
 .sidebar .repos a:hover, .sidebar .home-link:hover { background: var(--hover); text-decoration: none; }
 .sidebar .repos a.active, .sidebar .home-link.active { background: var(--hover); font-weight: 600; text-decoration: none; }
 .sidebar-foot { margin-top: auto; display: flex; flex-direction: column; gap: 8px; }
@@ -62,13 +61,11 @@ main.shell { flex: 1 1 auto; min-width: 0; padding: 20px 20px 80px; }
 html[data-sidebar="collapsed"] .sidebar { width: 58px; padding: 8px 6px; }
 html[data-sidebar="collapsed"] #sidebar-toggle::before { content: "»"; }
 html[data-sidebar="collapsed"] .sidebar .sidebar-top { flex-direction: column; align-items: center; }
-html[data-sidebar="collapsed"] .sidebar .brand-name, html[data-sidebar="collapsed"] .sidebar .label,
-html[data-sidebar="collapsed"] .sidebar .nav-label, html[data-sidebar="collapsed"] .sidebar .nav-owner h2,
+html[data-sidebar="collapsed"] .sidebar .brand, html[data-sidebar="collapsed"] .sidebar .label,
+html[data-sidebar="collapsed"] .sidebar .nav-label, html[data-sidebar="collapsed"] .sidebar .nav-owner,
 html[data-sidebar="collapsed"] .sidebar .who { display: none; }
-html[data-sidebar="collapsed"] .sidebar .brand-mark, html[data-sidebar="collapsed"] .sidebar .repos a .initial { display: inline; }
-html[data-sidebar="collapsed"] .sidebar .home-link, html[data-sidebar="collapsed"] .sidebar .repos a {
-  justify-content: center; gap: 0; padding: 3px 0; }
-html[data-sidebar="collapsed"] .sidebar .nav-owner + .nav-owner { margin-top: 6px; }
+html[data-sidebar="collapsed"] .sidebar .home-link .icon { display: inline; }
+html[data-sidebar="collapsed"] .sidebar .home-link { justify-content: center; gap: 0; padding: 3px 0; }
 h1 { font-size: 22px; line-height: 1.3; margin: 0 0 4px; }
 h2 { font-size: 15px; }
 .muted { color: var(--muted); }

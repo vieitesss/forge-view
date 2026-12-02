@@ -32,7 +32,6 @@ function sidebar(repos: string[], login: string | null, active: string): string 
         .map(
           (repo) =>
             `<li><a href="${esc(repoHref(repo))}"${active === repo ? ' class="active"' : ""} title="${esc(repo)}">` +
-            `<span class="initial">${esc(repoShort(repo).slice(0, 1).toUpperCase())}</span>` +
             `<span class="label">${esc(repoShort(repo))}</span></a></li>`,
         )
         .join("")}</ul></div>`,
@@ -44,14 +43,13 @@ function sidebar(repos: string[], login: string | null, active: string): string 
   return `<aside class="sidebar" id="sidebar">
   <div class="sidebar-top">
     <a class="brand" href="/" title="Forge View">
-      <span class="brand-mark">FV</span>
       <span class="brand-name">Forge View</span>
     </a>
     <button id="sidebar-toggle" type="button" aria-controls="sidebar-nav" aria-label="Collapse sidebar"></button>
   </div>
   <nav class="sidebar-nav" id="sidebar-nav">
     <a class="home-link${active === "home" ? " active" : ""}" href="/" title="Home">
-      <span class="initial">⌂</span><span class="label">Home</span>
+      <span class="icon">⌂</span><span class="label">Home</span>
     </a>
     <p class="nav-label">Tracked Repositories</p>
     ${groups}
