@@ -38,6 +38,10 @@ test("a POST from another origin is refused", () => {
   expect(sameOrigin(post({ origin: "http://127.0.0.1:5000" }))).toBe(false);
 });
 
+test("a POST from the same host over another scheme is refused", () => {
+  expect(sameOrigin(post({ origin: "https://127.0.0.1:4747" }))).toBe(false);
+});
+
 test("a rebinding Host is refused even when Origin matches it", () => {
   expect(sameOrigin(post({ origin: "http://evil.test:4747" }, "http://evil.test:4747/"))).toBe(false);
 });
