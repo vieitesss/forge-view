@@ -88,8 +88,12 @@ function legend(): string {
   </div></details>`;
 }
 
+export const GRAPH_MAX_HEIGHT = 520;
+/** Canvas height in px: 130 + 20 per node (2 nodes 170, 3 nodes 190), up to the cap at 20 nodes. */
+const graphHeight = (nodeCount: number): number => Math.min(GRAPH_MAX_HEIGHT, 130 + 20 * nodeCount);
+
 /** The slot's content: the graph canvas with its data, or one muted line when the Item has no Links. */
 export function graphSlot(data: GraphData): string {
   if (data.edges.length === 0) return `<p class="muted">No linked Items</p>`;
-  return `<div id="graph">${legend()}</div><script type="application/json" id="graph-data">${scriptJson(data)}</script>`;
+  return `<div id="graph" style="--graph-h:${graphHeight(data.nodes.length)}px">${legend()}</div><script type="application/json" id="graph-data">${scriptJson(data)}</script>`;
 }

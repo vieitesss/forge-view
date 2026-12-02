@@ -178,8 +178,8 @@ html:not([data-tab]) .tab-pane[data-pane="overview"] { display: block; }
 .md .pl-k, .md .pl-en, .md .pl-ent { color: var(--merged); }
 .md .pl-s, .md .pl-pds, .md .pl-sr { color: var(--ok); }
 .md .pl-c1, .md .pl-v, .md .pl-smi, .md .pl-e, .md .pl-sre { color: var(--warn); }
-.md .highlight-source-diff pre > .pl-mi1 { background: var(--add-bg); color: var(--ok); }
-.md .highlight-source-diff pre > .pl-md { background: var(--del-bg); color: var(--closing); }
+.md .highlight-source-diff pre > .pl-mi1 { background: var(--add-bg); }
+.md .highlight-source-diff pre > .pl-md { background: var(--del-bg); }
 .md .highlight-source-diff pre > .pl-mdr { background: var(--hunk-bg); color: var(--muted); }
 .md .highlight-source-diff pre > span { display: inline-block; min-width: calc(100% + 24px); margin: 0 -12px; padding: 0 12px; }
 .md img { max-width: 100%; }
@@ -223,7 +223,7 @@ pre.body { white-space: pre-wrap; font: 13px/1.5 var(--mono); margin: 0; }
 .check-group .state, .check-row .state { color: var(--muted); font-size: 12px; }
 
 /* The graph sits directly on the page: no box, just the canvas and a legend pill at its top-right. */
-#graph { position: relative; height: min(60vh, 520px); margin-bottom: 12px; }
+#graph { position: relative; height: min(60vh, var(--graph-h, 520px)); margin-bottom: 12px; }
 #graph svg.graph-canvas { width: 100%; height: 100%; display: block; }
 .graph-legend { position: absolute; top: 4px; right: 4px; z-index: 1; font-size: 12px; color: var(--muted); text-align: right; }
 .graph-legend summary { display: inline-block; cursor: pointer; padding: 1px 10px; border: 1px solid var(--line); border-radius: 999px; background: var(--bg); list-style: none; }

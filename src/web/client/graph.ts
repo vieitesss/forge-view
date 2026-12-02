@@ -71,8 +71,8 @@ export function mountGraph(container: HTMLElement, data: GraphData): void {
     .force("charge", forceManyBody<SimNode>().strength(-190))
     .force("link", forceLink<SimNode, SimEdge>(edges).id((node) => node.id).distance(80).strength(0.45))
     .force("collide", forceCollide<SimNode>(16))
-    .force("x", forceX<SimNode>(width / 2).strength(0.04))
-    .force("y", forceY<SimNode>(height / 2).strength(0.04))
+    .force("x", forceX<SimNode>(width / 2).strength(0.02))
+    .force("y", forceY<SimNode>(height / 2).strength(0.25))
     .force("center", forceCenter(width / 2, height / 2))
     .on("tick", draw);
 
@@ -182,8 +182,8 @@ export function mountGraph(container: HTMLElement, data: GraphData): void {
     height = h;
     simulation
       .force("center", forceCenter(width / 2, height / 2))
-      .force("x", forceX<SimNode>(width / 2).strength(0.04))
-      .force("y", forceY<SimNode>(height / 2).strength(0.04))
+      .force("x", forceX<SimNode>(width / 2).strength(0.02))
+      .force("y", forceY<SimNode>(height / 2).strength(0.25))
       .alpha(0.3)
       .restart();
   }).observe(container);
