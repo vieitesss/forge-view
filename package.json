@@ -11,7 +11,8 @@
     "try-poller": "bun scripts/try-poller.ts",
     "check": "bunx tsc --noEmit && bun scripts/lint.ts && bun test",
     "lint": "bun scripts/lint.ts",
-    "prepare": "git config core.hooksPath .githooks"
+    "prepare": "git config core.hooksPath .githooks",
+    "sandbox": "bun scripts/sandbox.ts"
   },
   "devDependencies": {
     "@types/bun": "^1.3.4",
