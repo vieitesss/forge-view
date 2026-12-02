@@ -3,6 +3,7 @@
 
 import { mountPageGraph } from "./graph.ts";
 import { resumeAgentSessions } from "./agent-session.ts";
+import { syncSplitViews } from "./diff.ts";
 import { syncTab } from "./tabs.ts";
 
 export interface SectionPayload {
@@ -31,6 +32,7 @@ function handle(section: string, payload: SectionPayload): void {
       syncTab();
       mountPageGraph();
       resumeAgentSessions(); // a run the streamed Item arrived in the middle of
+      syncSplitViews(); // a Diff pane that arrives after split was picked
       return;
     }
     case "empty": {

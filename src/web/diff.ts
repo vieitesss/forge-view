@@ -1,6 +1,7 @@
-// The Diff pane: a PR's changed files, each with its patch, in a stacked (unified) and a
-// split (side by side) rendering. Both are in the page; CSS shows the one `data-diff-view`
-// on <html> names (see client/diff.ts), so the choice needs no re-render.
+// The Diff pane: a PR's changed files, each with its patch, in a stacked (unified) rendering.
+// The split (side by side) table is built in the browser from the stacked lines, the first time
+// split shows a file (client/diff.ts), so a PR read stacked never pays for it. CSS shows the one
+// `data-diff-view` on <html> names.
 
 import type { ChangedFile } from "../github/index.ts";
 import { html, type SafeHtml } from "./html.ts";
@@ -73,7 +74,8 @@ export function pairRows(rows: Row[]): SplitRow[] {
   return out;
 }
 
-const MARK = { add: "+", del: "-", ctx: " ", hunk: "", note: "" } as const;
+/** The marker each stacked line's `.tx` starts with; the browser drops it to read the row's text. */
+export const MARK = { add: "+", del: "-", ctx: " ", hunk: "", note: "" } as const;
 const num = (n: number | null): SafeHtml => html`<span class="ln">${n}</span>`;
 
 function stackedHtml(rows: Row[]): SafeHtml {
@@ -83,7 +85,11 @@ function stackedHtml(rows: Row[]): SafeHtml {
   return html`<div class="diff diff-stacked">${lines}</div>`;
 }
 
-function splitHtml(rows: SplitRow[]): SafeHtml {
+/**
+ * The split table for one file, built in the browser from that file's stacked lines. It is the
+ * only renderer of the side-by-side markup, so the CSS and both paths agree on it.
+ */
+export function splitHtml(rows: SplitRow[]): SafeHtml {
   const cell = (row: Row | null, side: "old" | "new"): SafeHtml =>
     row ? html`<td class="ln">${row[side]}</td><td class="tx ${row.kind}">${row.text}</td>` : html`<td class="ln"></td><td class="tx gap"></td>`;
   const trs = rows.map((r) =>
@@ -97,7 +103,7 @@ function splitHtml(rows: SplitRow[]): SafeHtml {
 function fileBlock(file: ChangedFile): SafeHtml {
   const open = file.additions + file.deletions <= COLLAPSE_OVER && html` open`;
   const rows = file.patch ? parsePatch(file.patch) : [];
-  const body = rows.length ? html`${stackedHtml(rows)}${splitHtml(pairRows(rows))}` : html`<p class="muted">No diff shown</p>`;
+  const body = rows.length ? stackedHtml(rows) : html`<p class="muted">No diff shown</p>`;
   return html`<details class="file"${open}><summary><span class="name">${file.path}</span> <span class="add-count">+${file.additions}</span> <span class="del-count">−${file.deletions}</span></summary>${body}</details>`;
 }
 
