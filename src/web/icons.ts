@@ -13,8 +13,6 @@ export const PR_DRAFT_ICON =
 const stroke = (shape: string): string =>
   `<svg viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">${shape}</svg>`;
 
-/** A draft PR: a dashed ring. */
-export const DRAFT_ICON = stroke('<circle cx="8" cy="8" r="5.5" stroke-dasharray="2.4 2.4"/>');
 /** Review approved: a check in a ring. */
 export const APPROVED_ICON = stroke('<circle cx="8" cy="8" r="6"/><path d="M5.2 8.2l2 2 3.6-4"/>');
 /** Changes requested: a cross in a ring. */

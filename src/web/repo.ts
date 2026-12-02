@@ -3,8 +3,9 @@
 
 import type { Item, ItemKind, ListedPR, RepoItems } from "../github/index.ts";
 import type { Cached } from "../store/index.ts";
+import { avatar } from "./avatar.ts";
 import { ago, flags } from "./home.ts";
-import { ISSUE_ICON, PR_ICON } from "./icons.ts";
+import { ISSUE_ICON, PR_DRAFT_ICON, PR_ICON } from "./icons.ts";
 import { esc, itemHref } from "./layout.ts";
 
 const ICON: Record<ItemKind, string> = { pr: PR_ICON, issue: ISSUE_ICON };
@@ -12,10 +13,11 @@ const ICON: Record<ItemKind, string> = { pr: PR_ICON, issue: ISSUE_ICON };
 /** One row: state icon, #n, title, author, updated. A PR row also carries Home's flags. */
 function row(item: Item, now: number, flagSlots: string): string {
   const state = item.isDraft ? "draft" : `state-${item.state.toLowerCase()}`;
+  const icon = item.isDraft ? PR_DRAFT_ICON : ICON[item.kind];
   return `<div class="pr-row">
-    <span class="pr-icon ${state}">${ICON[item.kind]}</span><span class="pr-num">#${item.number}</span>
+    <span class="pr-icon ${state}">${icon}</span><span class="pr-num">#${item.number}</span>
     <a class="pr-title item-ref" href="${esc(itemHref(item.repo, item.number))}" data-gh-item="${esc(`${item.repo}#${item.number}`)}">${esc(item.title)}</a>
-    ${flagSlots}<span class="pr-author">${esc(item.author ?? "ghost")}</span>
+    ${flagSlots}<span class="pr-author">${item.author ? avatar(item.author) : "ghost"}</span>
     <time class="pr-updated" datetime="${esc(item.updatedAt)}" title="${esc(item.updatedAt)}">${esc(ago(item.updatedAt, now))}</time></div>`;
 }
 

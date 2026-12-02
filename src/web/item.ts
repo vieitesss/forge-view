@@ -2,6 +2,7 @@
 // History. Pure HTML from an `ItemDetail`; the server decides when to send it (see server.ts).
 
 import type { CheckRun, Comment, Commit, ItemDetail, Review, ReviewThread } from "../github/index.ts";
+import { avatar } from "./avatar.ts";
 import { diffPane } from "./diff.ts";
 import { graphSlot, type GraphData } from "./graph.ts";
 import { esc } from "./layout.ts";
@@ -17,7 +18,7 @@ const when = (iso: string): string => iso.slice(0, 16).replace("T", " ");
 
 const userLink = (login: string | null): string =>
   login
-    ? `<a class="user-ref" href="https://github.com/${esc(login)}" target="_blank" rel="noreferrer">${esc(login)}</a>`
+    ? `<a class="user-ref" href="https://github.com/${esc(login)}" target="_blank" rel="noreferrer">${avatar(login)}</a>`
     : `<span class="muted">ghost</span>`;
 
 const ghLink = (url: string, label = "↗"): string =>
@@ -131,7 +132,7 @@ async function threadBlock(markdown: Markdown, thread: ReviewThread, repo: strin
   const count = `${thread.comments.length} comment${thread.comments.length === 1 ? "" : "s"}`;
   const state = `${thread.resolved ? "resolved" : "open"}${thread.outdated ? " · outdated" : ""}`;
   const comments = await Promise.all(thread.comments.map((comment) => commentBlock(markdown, comment, repo)));
-  return `<details class="thread${thread.resolved ? " resolved" : ""}"${thread.resolved ? "" : " open"}><summary><span class="path">${esc(where)}</span> <span class="muted">${esc(first?.author ?? "ghost")} · ${count} · ${state}</span></summary>${comments.join("")}</details>`;
+  return `<details class="thread${thread.resolved ? " resolved" : ""}"${thread.resolved ? "" : " open"}><summary><span class="path">${esc(where)}</span> <span class="muted">${userLink(first?.author ?? null)} · ${count} · ${state}</span></summary>${comments.join("")}</details>`;
 }
 
 const COMMIT_ICON = `<svg class="commit-icon" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" focusable="false"><path d="M0 8h5M11 8h5" stroke="currentColor" stroke-width="1.5" fill="none"/><circle cx="8" cy="8" r="3" stroke="currentColor" stroke-width="1.5" fill="none"/></svg>`;

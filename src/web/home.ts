@@ -4,7 +4,7 @@
 
 import type { ChecksState, ListedPR, RepoItems, ReviewDecision } from "../github/index.ts";
 import type { Cached } from "../store/index.ts";
-import { APPROVED_ICON, CHANGES_ICON, CHECKS_ICON, DRAFT_ICON, PR_ICON, REVIEW_ICON } from "./icons.ts";
+import { APPROVED_ICON, CHANGES_ICON, CHECKS_ICON, PR_DRAFT_ICON, PR_ICON, REVIEW_ICON } from "./icons.ts";
 import { esc, itemHref, repoHref } from "./layout.ts";
 
 /** "3d ago" style age; the full timestamp stays in the title attribute. */
@@ -20,7 +20,7 @@ export function ago(iso: string, now: number): string {
 const REVIEW_FLAG: Record<ReviewDecision, { icon: string; tone: string; label: string }> = {
   APPROVED: { icon: APPROVED_ICON, tone: "ok", label: "Review: approved" },
   CHANGES_REQUESTED: { icon: CHANGES_ICON, tone: "bad", label: "Review: changes requested" },
-  REVIEW_REQUIRED: { icon: REVIEW_ICON, tone: "off", label: "Review: required" },
+  REVIEW_REQUIRED: { icon: REVIEW_ICON, tone: "off", label: "Review: needed" },
 };
 
 const CHECKS_FLAG: Record<ChecksState, { tone: string; label: string }> = {
@@ -34,12 +34,18 @@ const flag = (tone: string, label: string, icon: string): string =>
 
 const EMPTY_FLAG = `<span class="pr-flag" aria-hidden="true"></span>`;
 
-/** Draft, review decision and checks in fixed slots, so the column keeps its width; an absent flag is an empty slot. */
+/** A PR's review flag: an undecided PR needs a review even when the repository asks for none,
+ * which GitHub reports as no decision at all. A draft waits for nothing: it carries no flag. */
+function reviewFlagOf(pr: ListedPR): { icon: string; tone: string; label: string } | null {
+  if (pr.isDraft) return null;
+  return pr.reviewDecision ? REVIEW_FLAG[pr.reviewDecision] : REVIEW_FLAG.REVIEW_REQUIRED;
+}
+
+/** Review decision and checks in fixed slots, so the column keeps its width; an absent flag is an empty slot. */
 export function flags(pr: ListedPR): string {
-  const review = pr.reviewDecision && REVIEW_FLAG[pr.reviewDecision];
+  const review = reviewFlagOf(pr);
   const checks = pr.checks && CHECKS_FLAG[pr.checks];
   const slots = [
-    pr.isDraft ? flag("off", "Draft", DRAFT_ICON) : EMPTY_FLAG,
     review ? flag(review.tone, review.label, review.icon) : EMPTY_FLAG,
     checks ? flag(checks.tone, checks.label, CHECKS_ICON) : EMPTY_FLAG,
   ];
@@ -49,7 +55,7 @@ export function flags(pr: ListedPR): string {
 /** One In-flight PR as one row. The title is the only link, so it takes focus first and carries the hover card. */
 function prRow(pr: ListedPR, now: number): string {
   const state = pr.isDraft ? "draft" : `state-${pr.state.toLowerCase()}`;
-  return `<div class="pr-row"><span class="pr-icon ${state}">${PR_ICON}</span><span class="pr-num">#${pr.number}</span>
+  return `<div class="pr-row"><span class="pr-icon ${state}">${pr.isDraft ? PR_DRAFT_ICON : PR_ICON}</span><span class="pr-num">#${pr.number}</span>
     <a class="pr-title item-ref" href="${esc(itemHref(pr.repo, pr.number))}" data-gh-item="${esc(`${pr.repo}#${pr.number}`)}">${esc(pr.title)}</a>
     ${flags(pr)}<time class="pr-updated" datetime="${esc(pr.updatedAt)}" title="${esc(pr.updatedAt)}">${esc(ago(pr.updatedAt, now))}</time></div>`;
 }
