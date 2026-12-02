@@ -1,4 +1,4 @@
-// Inline SVG icons for PR rows. Octicon-style, filled with currentColor so the theme colours them.
+// Inline SVG icons for PR rows and the sidebar. Octicon-style, filled with currentColor so the theme colours them.
 // Each is a vetted constant, so `raw` marks it SafeHtml for the `html` templates that embed it.
 
 import { html, raw, type Child, type SafeHtml } from "./html.ts";
@@ -32,6 +32,18 @@ export const CHECKS_ICON = raw('<svg viewBox="0 0 16 16" aria-hidden="true"><cir
 /** The Search picker: a magnifier, for the sidebar entry and its collapsed rail. */
 export const SEARCH_ICON = raw(
   '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M10.68 11.74a6 6 0 0 1-7.922-8.982 6 6 0 0 1 8.982 7.922l3.04 3.04a.749.749 0 0 1-.326 1.275.749.749 0 0 1-.734-.215ZM11.5 7a4.499 4.499 0 1 0-8.997 0A4.499 4.499 0 0 0 11.5 7Z"/></svg>',
+);
+/** Home: GitHub's home octicon, for the sidebar entry and its collapsed rail. */
+export const HOME_ICON = raw(
+  '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M6.906.664a1.749 1.749 0 0 1 2.187 0l5.25 4.2c.415.332.657.835.657 1.367v7.019A1.75 1.75 0 0 1 13.25 15h-3.5a.75.75 0 0 1-.75-.75V9H7v5.25a.75.75 0 0 1-.75.75h-3.5A1.75 1.75 0 0 1 1 13.25V6.23c0-.531.242-1.034.657-1.366l5.25-4.2Zm1.25 1.171a.25.25 0 0 0-.312 0l-5.25 4.2a.25.25 0 0 0-.094.196v7.019c0 .138.112.25.25.25H5.5V8.25a.75.75 0 0 1 .75-.75h3.5a.75.75 0 0 1 .75.75v5.25h2.75a.25.25 0 0 0 .25-.25V6.23a.25.25 0 0 0-.094-.195Z"/></svg>',
+);
+/** The sidebar toggle while open: GitHub's sidebar-collapse octicon. */
+export const SIDEBAR_COLLAPSE_ICON = raw(
+  '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M6.823 7.823a.25.25 0 0 1 0 .354l-2.396 2.396A.25.25 0 0 1 4 10.396V5.604a.25.25 0 0 1 .427-.177Z"/><path d="M1.75 0h12.5C15.216 0 16 .784 16 1.75v12.5A1.75 1.75 0 0 1 14.25 16H1.75A1.75 1.75 0 0 1 0 14.25V1.75C0 .784.784 0 1.75 0ZM1.5 1.75v12.5c0 .138.112.25.25.25H9.5v-13H1.75a.25.25 0 0 0-.25.25ZM11 14.5h3.25a.25.25 0 0 0 .25-.25V1.75a.25.25 0 0 0-.25-.25H11Z"/></svg>',
+);
+/** The sidebar toggle while collapsed: GitHub's sidebar-expand octicon. */
+export const SIDEBAR_EXPAND_ICON = raw(
+  '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4.177 7.823 2.396-2.396A.25.25 0 0 1 7 5.604v4.792a.25.25 0 0 1-.427.177L4.177 8.177a.25.25 0 0 1 0-.354Z"/><path d="M0 1.75C0 .784.784 0 1.75 0h12.5C15.216 0 16 .784 16 1.75v12.5A1.75 1.75 0 0 1 14.25 16H1.75A1.75 1.75 0 0 1 0 14.25Zm1.75-.25a.25.25 0 0 0-.25.25v12.5c0 .138.112.25.25.25H9.5v-13Zm12.5 13a.25.25 0 0 0 .25-.25V1.75a.25.25 0 0 0-.25-.25H11v13Z"/></svg>',
 );
 
 /** Copilot's own octicon: the one mark a PR row carries for Copilot's review. */

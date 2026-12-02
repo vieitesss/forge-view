@@ -1,7 +1,7 @@
 // Server-side HTML shared by every page. `html` templates (html.ts), no framework.
 
 import { html, raw, type Child, type SafeHtml } from "./html.ts";
-import { SEARCH_ICON } from "./icons.ts";
+import { HOME_ICON, SEARCH_ICON, SIDEBAR_COLLAPSE_ICON, SIDEBAR_EXPAND_ICON } from "./icons.ts";
 import { STYLES } from "./styles.ts";
 
 export const itemHref = (repo: string, number: number): string => `/item/${repo}/${number}`;
@@ -36,14 +36,14 @@ function sidebar(repos: string[], login: string | null, active: string): SafeHtm
     <a class="brand" href="/" title="Forge View">
       <span class="brand-name">Forge View</span>
     </a>
-    <button id="sidebar-toggle" type="button" aria-controls="sidebar-nav" aria-label="Collapse sidebar"></button>
+    <button id="sidebar-toggle" type="button" aria-controls="sidebar-nav" aria-label="Collapse sidebar"><span class="icon collapse">${SIDEBAR_COLLAPSE_ICON}</span><span class="icon expand">${SIDEBAR_EXPAND_ICON}</span></button>
   </div>
   <nav class="sidebar-nav" id="sidebar-nav">
     <button class="search-link" id="search-open" type="button" title="Search (⌘K)">
       <span class="icon">${SEARCH_ICON}</span><span class="label">Search</span><span class="hint">⌘K</span>
     </button>
     <a class="home-link${active === "home" && " active"}" href="/" title="Home (G H)" aria-keyshortcuts="g h">
-      <span class="icon">⌂</span><span class="label">Home</span><span class="hint">G H</span>
+      <span class="icon">${HOME_ICON}</span><span class="label">Home</span><span class="hint">G H</span>
     </a>
     <p class="nav-label">Tracked Repositories</p>
     ${groups}
