@@ -67,6 +67,8 @@ const fakePoller = (
     onRefreshItem?: (repo: string, kind: string, number: number, force: boolean) => void;
     /** The Item read GitHub never answers: `refreshItem` answers `false`, as a failed read does. */
     itemRefreshFails?: boolean;
+    /** The Item read that blows up: `refreshItem` throws, as a poller's read can. */
+    itemRefreshThrows?: boolean;
   } = {},
 ): FakePoller => {
   const refreshed: string[] = [];
@@ -87,6 +89,7 @@ const fakePoller = (
     },
     refreshItem: async (repo, kind, number, refresh) => {
       options.onRefreshItem?.(repo, kind, number, refresh?.force === true);
+      if (options.itemRefreshThrows === true) throw new Error("poller boom");
       return options.itemRefreshFails !== true;
     },
     status,
@@ -892,6 +895,59 @@ test("a failed fetch is an error line inside the page, not a 500", async () => {
   expect(res.status).toBe(200);
   expect(html).toContain(`__section("error",{"message":"HTTP 502"})`);
   expect(html).toContain(`class="sidebar"`);
+});
+
+test("an Item whose refresh throws still sends its cached bodies before the error line", async () => {
+  const rejections: unknown[] = [];
+  const capture = (reason: unknown): number => rejections.push(reason);
+  process.on("unhandledRejection", capture);
+  try {
+    const markdown = heldMarkdown();
+    const poller = fakePoller(["acme/app"], { itemRefreshThrows: true });
+    const { store: s, handler } = app({ poller, markdown: markdown.render });
+    s.track("acme/app");
+    s.putItem("acme/app", 5, detail("acme/app", 5));
+
+    const next = chunks(await get(handler, "/item/acme/app/5"));
+    expect(await next()).toContain(`<pre class="body">Widget **body**</pre>`);
+    expect(markdown.waiting).toHaveLength(1);
+
+    // The read throws while the body is still with GitHub: the body goes out first.
+    markdown.waiting[0]!.release();
+    const body = await next();
+    expect(sections(body).map((section) => section.name)).toEqual(["markdown"]);
+    expect(settled(body)).toContain(`<p class="rendered">Widget **body**</p>`);
+
+    let rest = "";
+    for (let chunk = await next(); chunk; chunk = await next()) rest += chunk;
+    expect(rest).toContain(`__section("error",{"message":"poller boom"})`);
+    expect(rejections).toEqual([]);
+  } finally {
+    process.off("unhandledRejection", capture);
+  }
+});
+
+test("a client that cancels mid-page leaves the page's later sections as a no-op", async () => {
+  const rejections: unknown[] = [];
+  const capture = (reason: unknown): number => rejections.push(reason);
+  process.on("unhandledRejection", capture);
+  try {
+    const markdown = heldMarkdown();
+    const { store: s, handler } = app({ markdown: markdown.render });
+    s.track("acme/app");
+    s.putItem("acme/app", 5, detail("acme/app", 5));
+
+    const response = await get(handler, "/item/acme/app/5");
+    const reader = response.body!.getReader();
+    await reader.read(); // the shell and the cached page
+    await reader.cancel(); // the tab is gone while its body is still with GitHub
+
+    for (const call of markdown.waiting) call.release();
+    await settle();
+    expect(rejections).toEqual([]);
+  } finally {
+    process.off("unhandledRejection", capture);
+  }
 });
 
 test("an untracked repository shows the notice and the GitHub link and fetches nothing", async () => {
