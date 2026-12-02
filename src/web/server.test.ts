@@ -4,10 +4,9 @@ import { rmSync } from "node:fs";
 import type { AgentEvent, AgentRunner } from "../agent/index.ts";
 import { fakeClock } from "../fake-clock.ts";
 import { RateLimited, fetchItem } from "../github/index.ts";
-import type { BranchUpdateResult, CopilotRequestResult, GhRunner, Item, ItemDetail, ListedPR, RepoItems, Review } from "../github/index.ts";
+import type { BranchUpdateResult, CopilotRequestResult, FullItem, GhRunner, Item, ItemDetail, ListedPR, RepoItems, Review } from "../github/index.ts";
 import type { Poller, PollerStatus } from "../poller/index.ts";
 import { openStore, type Store } from "../store/index.ts";
-import type { RenderMarkdown } from "./markdown.ts";
 import { avatar } from "./avatar.ts";
 import { ISSUE_CLOSED_ICON, MERGED_ICON, PR_CLOSED_ICON, PR_DRAFT_ICON, PR_ICON } from "./icons.ts";
 import { createHandler } from "./server.ts";
@@ -101,7 +100,6 @@ const app = (
     review?: boolean;
     poller?: FakePoller;
     assets?: Map<string, string>;
-    markdown?: RenderMarkdown;
     copilotReview?: (repo: string, number: number) => Promise<CopilotRequestResult>;
     updateBranch?: (repo: string, number: number) => Promise<BranchUpdateResult>;
     agentRunner?: AgentRunner;
@@ -118,7 +116,6 @@ const app = (
     assets: options.assets ?? new Map([["app.js", "// app"]]),
     review: options.review ?? false,
     login: "owner",
-    markdown: options.markdown ?? (async (text) => `<p>${text}</p>`),
     copilotReview: options.copilotReview ?? (async () => ({ status: "requested" })),
     updateBranch: options.updateBranch ?? (async () => ({ status: "updated" })),
     agentRunner: options.agentRunner ?? fakeAgent([]),
@@ -137,14 +134,6 @@ const sections = (html: string): Array<{ name: string; payload: { id?: string; h
 
 /** The page as the browser ends up with it: the shell, then every section's markup in its place. */
 const settled = (html: string): string => sections(html).reduce((page, section) => page + (section.payload.html ?? ""), html);
-
-/** A Markdown renderer whose answers the test releases by hand, so it sees what arrives first. */
-const heldMarkdown = () => {
-  const waiting: Array<{ text: string; release: () => void }> = [];
-  const render: RenderMarkdown = (text) =>
-    new Promise((resolve) => waiting.push({ text, release: () => resolve(`<p class="rendered">${text}</p>`) }));
-  return { render, waiting };
-};
 
 /** Reads a streamed page one chunk at a time, so a test sees each part when the browser saw it. */
 const chunks = (response: Response) => {
@@ -272,7 +261,7 @@ test("the hover card's data comes from the cache, and an unknown Item is a 404",
 test("the hover card finds an Item cached only as detail, whichever kind and repository case", async () => {
   const { store: s, handler } = app();
   s.track("acme/busy");
-  const issue = { ...pr("Acme/Busy", 31, { title: "Only fetched in full" }), kind: "issue" as const };
+  const issue = { ...pr("Acme/Busy", 31, { title: "Only fetched in full" }), kind: "issue" as const, bodyHTML: "<p>Body of 31</p>" };
   s.putItem("acme/busy", 31, { item: issue, headRefName: null, baseRefName: null, viewerDidAuthor: false, isCrossRepository: false, copilot: null, merge: null, comments: [], reviewThreads: [], reviews: [], checks: [], files: [], commits: [] });
 
   const res = await get(handler, "/api/item/ACME/busy/31");
@@ -296,6 +285,12 @@ const issue = (repo: string, number: number, extra: Partial<Item> = {}): Item =>
   closedAt: null,
   links: [],
   ...extra,
+});
+
+/** The same issue, as its own page carries it: plus GitHub's HTML for the body. */
+const fullIssue = (repo: string, number: number, extra: Partial<Item> = {}): FullItem => ({
+  ...issue(repo, number, extra),
+  bodyHTML: `<p>Body of ${number}</p>`,
 });
 
 test("the Repo page shows the repository as the GitHub link, both tabs with counts, and one row per Item", async () => {
@@ -629,8 +624,14 @@ test("a draft PR row on Home shows GitHub's draft octicon and no Draft flag", as
   expect(row).not.toContain(`aria-label="Draft"`);
 });
 
+/** An Item as its own page carries it: a listing's fields, plus GitHub's HTML for the body. */
+const fullItem = (repo: string, number: number, extra: Partial<ListedPR> & { bodyHTML?: string } = {}): FullItem => {
+  const item = pr(repo, number, extra);
+  return { ...item, bodyHTML: `<p>${item.body}</p>`, ...extra };
+};
+
 const detail = (repo: string, number: number, extra: Partial<ItemDetail> = {}): ItemDetail => ({
-  item: pr(repo, number, { title: "Add the widget", body: "Widget **body**", author: "alice" }),
+  item: fullItem(repo, number, { title: "Add the widget", body: "Widget **body**", author: "alice" }),
   headRefName: "widget",
   baseRefName: "main",
   viewerDidAuthor: true,
@@ -647,7 +648,7 @@ const detail = (repo: string, number: number, extra: Partial<ItemDetail> = {}): 
 });
 
 test("a tracked, cached PR shows header, tabs and body, with the checks popover listing the failing job first", async () => {
-  const { store, handler } = app({ markdown: async (text) => `<p class="rendered">${text}</p>` });
+  const { store, handler } = app();
   store.track("acme/app");
   store.putItem("acme/app", 5, detail("acme/app", 5, {
     checks: [
@@ -669,17 +670,17 @@ test("a tracked, cached PR shows header, tabs and body, with the checks popover 
     `class="tab" data-tab="overview"`, `class="tab" data-tab="history"`, `class="tab" data-tab="diff"`,
   ]);
   expect(html).toContain(`<div id="graph-slot"><p class="muted">No linked Items</p></div>`);
-  expect(settled(html)).toContain(`<p class="rendered">Widget **body**</p>`);
+  expect(html).toContain(`<div class="md"><p>Widget **body**</p></div>`);
   expect(html).not.toContain("Not built yet");
   expect(html.indexOf("unit")).toBeLessThan(html.indexOf("lint")); // the failing job leads
   expect(html).toContain("1 failing of 2 checks");
 });
 
 test("the Item header and each comment show the author's avatar inside the profile link", async () => {
-  const { store, handler } = app({ markdown: async (text) => text });
+  const { store, handler } = app();
   store.track("acme/app");
   store.putItem("acme/app", 5, detail("acme/app", 5, {
-    comments: [{ author: "bob", body: "hi", createdAt: "2026-05-02T10:00:00Z", url: "https://x/c", path: null, line: null }],
+    comments: [{ author: "bob", body: "hi", bodyHTML: "<p>hi</p>", createdAt: "2026-05-02T10:00:00Z", url: "https://x/c", path: null, line: null }],
   }));
 
   const html = await (await get(handler, "/item/acme/app/5")).text();
@@ -689,13 +690,13 @@ test("the Item header and each comment show the author's avatar inside the profi
 });
 
 test("an Item and a comment with no author show ghost text and no avatar", async () => {
-  const { store, handler } = app({ markdown: async (text) => text });
+  const { store, handler } = app();
   store.track("acme/app");
   const base = detail("acme/app", 5);
   store.putItem("acme/app", 5, {
     ...base,
     item: { ...base.item, author: null },
-    comments: [{ author: null, body: "hi", createdAt: "2026-05-02T10:00:00Z", url: "https://x/c", path: null, line: null }],
+    comments: [{ author: null, body: "hi", bodyHTML: "<p>hi</p>", createdAt: "2026-05-02T10:00:00Z", url: "https://x/c", path: null, line: null }],
   });
 
   const html = await (await get(handler, "/item/acme/app/5")).text();
@@ -774,15 +775,14 @@ test("the checks popover lists the failing job before the passing one", async ()
 });
 
 test("the Overview carries the graph slot and the body, with no Body or CI checks headings", async () => {
-  const { store, handler } = app({ markdown: async (text) => `<p class="rendered">${text}</p>` });
+  const { store, handler } = app();
   store.track("acme/app");
   store.putItem("acme/app", 9, detail("acme/app", 9, { checks: [checkRun("lint", "SUCCESS")] }));
   const html = await (await get(handler, "/item/acme/app/9")).text();
   const overview = html.slice(html.indexOf(`<div class="tab-pane" data-pane="overview"`), html.indexOf(`<div class="tab-pane" data-pane="history"`));
 
   expect(overview).toContain(`id="graph-slot"`);
-  expect(overview).toContain(`<pre class="body">Widget **body**</pre>`); // its box, rendered in place later
-  expect(settled(html)).toContain(`<p class="rendered">Widget **body**</p>`);
+  expect(overview).toContain(`<div class="md"><p>Widget **body**</p></div>`);
   expect(overview).not.toContain("<h2>");
   expect(overview).not.toContain("check-row");
   expect(html).not.toContain("panel-body");
@@ -821,95 +821,44 @@ test("an Item never fetched shows the header its summary already knows while the
   expect(html).toContain(`<div class="skel"></div>`); // the rest of the page is still to come
 });
 
-test("an Item's structure arrives before any Markdown does, then each body as it is rendered", async () => {
-  const markdown = heldMarkdown();
-  const { store, handler } = app({ markdown: markdown.render });
+test("an Item's page carries each body's GitHub HTML in its first HTML, with no section left to fill", async () => {
+  const { store, handler } = app();
   store.track("acme/app");
   store.putItem("acme/app", 5, detail("acme/app", 5, {
-    comments: [{ author: "bob", body: "a comment", createdAt: "2026-05-02T10:00:00Z", url: "https://x/c", path: null, line: null }],
+    comments: [{ author: "bob", body: "a comment", bodyHTML: "<p>comment <em>html</em></p>", createdAt: "2026-05-02T10:00:00Z", url: "https://x/c", path: null, line: null }],
   }));
 
   const next = chunks(await get(handler, "/item/acme/app/5"));
-  const structure = await next();
+  const page = await next();
 
-  // Nothing has come back from GitHub's Markdown yet, and the page is already whole.
-  expect(structure).toContain("Add the widget");
-  expect(structure).toContain(`id="graph-slot"`);
-  expect(structure).toContain(`<pre class="body">Widget **body**</pre>`);
-  expect(structure).toContain(`<pre class="body">a comment</pre>`);
-  expect(structure).not.toContain(`class="rendered"`);
-  const boxes = [...structure.matchAll(/<div class="md" id="([\w-]+)">/g)].map((match) => match[1]!);
-  expect(boxes).toHaveLength(2);
-  expect(markdown.waiting.map((call) => call.text)).toEqual(["Widget **body**", "a comment"]);
-
-  // The comment is answered first: it replaces its own box, and the body's box is left alone.
-  markdown.waiting[1]!.release();
-  const comment = await next();
-  const sent = sections(comment);
-  expect(sent.map((section) => section.name)).toEqual(["markdown"]);
-  expect(sent[0]!.payload.id).toBe(boxes[1]);
-  expect(settled(comment)).toContain(`<p class="rendered">a comment</p>`);
-
-  markdown.waiting[0]!.release();
-  const body = await next();
-  expect(sections(body)[0]!.payload.id).toBe(boxes[0]);
-  expect(settled(body)).toContain(`<p class="rendered">Widget **body**</p>`);
-});
-
-test("a body the Markdown cache already holds goes out with the page, with no placeholder to fill", async () => {
-  let calls = 0;
-  const { store, handler } = app({
-    markdown: async (text) => {
-      calls++;
-      return `<p class="rendered">${text}</p>`;
-    },
-  });
-  store.track("acme/app");
-  store.putItem("acme/app", 5, detail("acme/app", 5));
-
-  await (await get(handler, "/item/acme/app/5")).text(); // the first view fills the cache
-  const next = chunks(await get(handler, "/item/acme/app/5"));
-  const structure = await next();
-
-  expect(structure).toContain(`<p class="rendered">Widget **body**</p>`);
-  expect(structure).not.toContain(`<pre class="body">`);
-  expect(calls).toBe(1);
+  expect(page).toContain("Add the widget");
+  expect(page).toContain(`id="graph-slot"`);
+  expect(page).toContain(`<div class="md"><p>Widget **body**</p></div>`);
+  expect(page).toContain(`<div class="md"><p>comment <em>html</em></p></div>`);
+  expect(page).not.toContain(`<pre class="body">`);
   expect(await next()).not.toContain(`__section("markdown"`);
 });
 
-test("a refreshed Item is sent again the same way: the structure, its Markdown still to come", async () => {
-  const markdown = heldMarkdown();
+test("a refreshed Item is sent again as one section, its bodies already in place", async () => {
   const poller = fakePoller(["acme/app"], {
     onRefreshItem: (repo, kind, number) => {
       if (kind !== "pr") return;
-      store?.putItem(repo, number, detail(repo, number, { item: pr(repo, number, { title: "Renamed since the click", body: "New **body**" }) }));
+      store?.putItem(repo, number, detail(repo, number, { item: fullItem(repo, number, { title: "Renamed since the click", body: "New **body**" }) }));
     },
   });
-  const { store: s, handler, clock } = app({ poller, markdown: markdown.render });
+  const { store: s, handler, clock } = app({ poller });
   s.track("acme/app");
   s.putItem("acme/app", 5, detail("acme/app", 5));
   clock.advance(60_000); // the read that follows is newer than the copy in the store
 
-  const next = chunks(await get(handler, "/item/acme/app/5"));
-  const cached = await next();
-  expect(cached).toContain(`<pre class="body">Widget **body**</pre>`);
+  const html = await (await get(handler, "/item/acme/app/5")).text();
 
-  const resent = await next();
-  expect(sections(resent).map((section) => section.name)).toEqual(["item"]);
-  expect(settled(resent)).toContain("Renamed since the click");
-  expect(settled(resent)).toContain(`<pre class="body">New **body**</pre>`);
-  expect(settled(resent)).not.toContain(`class="rendered"`);
-
-  // The two pages' boxes are numbered apart, so the body the old page was waiting for cannot
-  // land in the page that replaced it.
-  const idsIn = (html: string) => [...settled(html).matchAll(/<div class="md" id="([\w-]+)">/g)].map((match) => match[1]!);
-  expect(idsIn(cached).length).toBeGreaterThan(0);
-  expect(idsIn(resent).filter((id) => idsIn(cached).includes(id))).toEqual([]);
-
-  for (const call of markdown.waiting) call.release();
-  let rest = "";
-  for (let chunk = await next(); chunk; chunk = await next()) rest += chunk;
-  expect(settled(rest)).toContain(`<p class="rendered">New **body**</p>`);
+  expect(html).toContain(`<div class="md"><p>Widget **body**</p></div>`); // the cached page, at once
+  const sent = sections(html);
+  expect(sent.map((section) => section.name)).toEqual(["item"]);
+  expect(String(sent[0]!.payload.html)).toContain("Renamed since the click");
+  expect(String(sent[0]!.payload.html)).toContain(`<div class="md"><p>New **body**</p></div>`);
+  expect(String(sent[0]!.payload.html)).not.toContain(`<pre class="body">`);
 });
 
 test("a failed fetch is an error line inside the page, not a 500", async () => {
@@ -924,26 +873,18 @@ test("a failed fetch is an error line inside the page, not a 500", async () => {
   expect(html).toContain(`class="sidebar"`);
 });
 
-test("an Item whose refresh throws still sends its cached bodies before the error line", async () => {
+test("an Item whose refresh throws sends its cached page first, then the error line", async () => {
   const rejections: unknown[] = [];
   const capture = (reason: unknown): number => rejections.push(reason);
   process.on("unhandledRejection", capture);
   try {
-    const markdown = heldMarkdown();
     const poller = fakePoller(["acme/app"], { itemRefreshThrows: true });
-    const { store: s, handler } = app({ poller, markdown: markdown.render });
+    const { store: s, handler } = app({ poller });
     s.track("acme/app");
     s.putItem("acme/app", 5, detail("acme/app", 5));
 
     const next = chunks(await get(handler, "/item/acme/app/5"));
-    expect(await next()).toContain(`<pre class="body">Widget **body**</pre>`);
-    expect(markdown.waiting).toHaveLength(1);
-
-    // The read throws while the body is still with GitHub: the body goes out first.
-    markdown.waiting[0]!.release();
-    const body = await next();
-    expect(sections(body).map((section) => section.name)).toEqual(["markdown"]);
-    expect(settled(body)).toContain(`<p class="rendered">Widget **body**</p>`);
+    expect(await next()).toContain(`<div class="md"><p>Widget **body**</p></div>`);
 
     let rest = "";
     for (let chunk = await next(); chunk; chunk = await next()) rest += chunk;
@@ -959,8 +900,15 @@ test("a client that cancels mid-page leaves the page's later sections as a no-op
   const capture = (reason: unknown): number => rejections.push(reason);
   process.on("unhandledRejection", capture);
   try {
-    const markdown = heldMarkdown();
-    const { store: s, handler } = app({ markdown: markdown.render });
+    const poller = fakePoller(["acme/app"]);
+    const read = poller.refreshItem;
+    /** The GitHub read the tab is gone during. */
+    let release = (): void => {};
+    poller.refreshItem = async (repo, kind, number, refresh) => {
+      await new Promise<void>((resolve) => (release = resolve));
+      return read(repo, kind, number, refresh);
+    };
+    const { store: s, handler } = app({ poller });
     s.track("acme/app");
     s.putItem("acme/app", 5, detail("acme/app", 5));
 
@@ -969,7 +917,7 @@ test("a client that cancels mid-page leaves the page's later sections as a no-op
     await reader.read(); // the shell and the cached page
     await reader.cancel(); // the tab is gone while its body is still with GitHub
 
-    for (const call of markdown.waiting) call.release();
+    for (const call of [release]) call();
     await settle();
     expect(rejections).toEqual([]);
   } finally {
@@ -990,8 +938,8 @@ test("an untracked repository shows the notice and the GitHub link and fetches n
 });
 
 test("History interleaves comments, review threads and commits, newest first", async () => {
-  const comment = (body: string, createdAt: string) => ({ author: "bob", body, createdAt, url: "https://x/c", path: null, line: null });
-  const { store, handler } = app({ markdown: async (text) => text });
+  const comment = (body: string, createdAt: string) => ({ author: "bob", body, bodyHTML: `<p>${body}</p>`, createdAt, url: "https://x/c", path: null, line: null });
+  const { store, handler } = app();
   store.track("acme/app");
   store.putItem("acme/app", 5, detail("acme/app", 5, {
     comments: [comment("middle-comment", "2026-05-02T10:00:00Z")],
@@ -1007,11 +955,11 @@ test("History interleaves comments, review threads and commits, newest first", a
 });
 
 test("History shows a review body with its state at submittedAt and skips empty-body reviews", async () => {
-  const review = (body: string, state: "APPROVED" | "CHANGES_REQUESTED" | "COMMENTED", submittedAt: string) => ({ author: "copilot", body, state, submittedAt, url: "https://x/review" });
-  const { store, handler } = app({ markdown: async (text) => text });
+  const review = (body: string, state: "APPROVED" | "CHANGES_REQUESTED" | "COMMENTED", submittedAt: string) => ({ author: "copilot", body, bodyHTML: `<p>${body}</p>`, state, submittedAt, url: "https://x/review" });
+  const { store, handler } = app();
   store.track("acme/app");
   store.putItem("acme/app", 5, detail("acme/app", 5, {
-    comments: [{ author: "bob", body: "older-comment", createdAt: "2026-05-01T10:00:00Z", url: "https://x/c", path: null, line: null }],
+    comments: [{ author: "bob", body: "older-comment", bodyHTML: "<p>older-comment</p>", createdAt: "2026-05-01T10:00:00Z", url: "https://x/c", path: null, line: null }],
     reviews: [
       review("Pull request overview", "COMMENTED", "2026-05-02T10:00:00Z"),
       review("", "APPROVED", "2026-05-03T10:00:00Z"),
@@ -1031,7 +979,7 @@ test("History shows a review body with its state at submittedAt and skips empty-
 
 test("a review state outside the label map shows its own words, not 'undefined', and its class is escaped", async () => {
   const review = (body: string, state: string, submittedAt: string) =>
-    ({ author: "copilot", body, state: state as Review["state"], submittedAt, url: "https://x/review" });
+    ({ author: "copilot", body, bodyHTML: `<p>${body}</p>`, state: state as Review["state"], submittedAt, url: "https://x/review" });
   const { store, handler } = app();
   store.track("acme/app");
   store.putItem("acme/app", 5, detail("acme/app", 5, {
@@ -1069,7 +1017,7 @@ test("a commit row is an icon with the date as its tooltip, no 'commit' word and
 });
 
 test("a resolved review thread is collapsed and an open one is not", async () => {
-  const thread = (resolved: boolean) => ({ resolved, outdated: false, comments: [{ author: "bob", body: "x", createdAt: "2026-05-03T10:00:00Z", url: "https://x", path: "a.ts", line: 1 }] });
+  const thread = (resolved: boolean) => ({ resolved, outdated: false, comments: [{ author: "bob", body: "x", bodyHTML: "<p>x</p>", createdAt: "2026-05-03T10:00:00Z", url: "https://x", path: "a.ts", line: 1 }] });
   const { store, handler } = app();
   store.track("acme/app");
   store.putItem("acme/app", 5, detail("acme/app", 5, { reviewThreads: [thread(true), thread(false)] }));
@@ -1080,37 +1028,41 @@ test("a resolved review thread is collapsed and an open one is not", async () =>
   expect(html).toContain(`<details class="thread" open>`);
 });
 
-test("Markdown links to GitHub Items point at local pages with a hover-card hook", async () => {
-  const { store, handler } = app({ markdown: async () => `<a href="https://github.com/acme/app/pull/12">#12</a> <a href="https://example.com/x">x</a>` });
+test("GitHub's HTML for a body has its Item links pointed at local pages, with a hover-card hook", async () => {
+  const { store, handler } = app();
   store.track("acme/app");
-  store.putItem("acme/app", 5, detail("acme/app", 5));
+  store.putItem("acme/app", 5, detail("acme/app", 5, {
+    item: fullItem("acme/app", 5, { bodyHTML: `<p><a href="https://github.com/acme/app/pull/12">#12</a> <a href="https://example.com/x">x</a></p>` }),
+  }));
 
   const html = await (await get(handler, "/item/acme/app/5")).text();
 
-  expect(settled(html)).toContain(`href="/item/acme/app/12" data-gh-item="acme/app#12"`);
-  expect(settled(html)).toContain(`href="https://example.com/x"`);
+  expect(html).toContain(`href="/item/acme/app/12" data-gh-item="acme/app#12"`);
+  expect(html).toContain(`href="https://example.com/x"`);
 });
 
-test("when GitHub's Markdown fails the body falls back to plain text", async () => {
-  const { store, handler } = app({ markdown: async () => { throw new Error("gh down"); } });
+test("a body over the page's cap still renders whole, in a box capped in height so it scrolls", async () => {
+  const body = "x".repeat(20_001);
+  const { store, handler } = app();
   store.track("acme/app");
-  store.putItem("acme/app", 5, detail("acme/app", 5, { item: { ...detail("acme/app", 5).item, body: "a <b> & c" } }));
+  store.putItem("acme/app", 5, detail("acme/app", 5, { item: fullItem("acme/app", 5, { body, bodyHTML: `<p>${body}</p>` }) }));
 
   const html = await (await get(handler, "/item/acme/app/5")).text();
 
-  expect(html).toContain(`<pre class="body">a &lt;b&gt; &amp; c</pre>`);
+  expect(html).toContain(`<div class="md long"><p>${body}</p></div>`);
+  expect(html).not.toContain(`<pre class="body">`);
 });
 
-test("the same body in the same repository is rendered once", async () => {
-  let calls = 0;
-  const { store, handler } = app({ markdown: async (text) => { calls++; return text; } });
+test("a body GitHub rendered nothing for falls back to its escaped text, not a blank box", async () => {
+  const { store, handler } = app();
   store.track("acme/app");
-  store.putItem("acme/app", 5, detail("acme/app", 5));
+  store.putItem("acme/app", 5, detail("acme/app", 5, {
+    item: fullItem("acme/app", 5, { body: "Untrusted <b>text</b>", bodyHTML: "" }),
+  }));
 
-  await (await get(handler, "/item/acme/app/5")).text();
-  await (await get(handler, "/item/acme/app/5")).text();
+  const html = await (await get(handler, "/item/acme/app/5")).text();
 
-  expect(calls).toBe(1);
+  expect(html).toContain(`<div class="md"><pre class="body">Untrusted &lt;b&gt;text&lt;/b&gt;</pre></div>`);
 });
 
 test("an Item number is plain decimal digits from 1: the page, its hover data and a write route all answer 404", async () => {
@@ -1124,7 +1076,7 @@ test("an Item number is plain decimal digits from 1: the page, its hover data an
   }
 });
 
-const withItem = (item: ListedPR): ItemDetail => detail(item.repo, item.number, { item });
+const withItem = (item: ListedPR): ItemDetail => detail(item.repo, item.number, { item: { ...item, bodyHTML: `<p>${item.body}</p>` } });
 
 /** The Relation Graph's data, read back from the page the way the client reads it. */
 const graphOf = (html: string) => {
@@ -1478,7 +1430,7 @@ test("the owner's own draft is recognised whatever the case of the login", async
     "acme/app",
     5,
     detail("acme/app", 5, {
-      item: pr("acme/app", 5, { author: "Owner", isDraft: true }),
+      item: fullItem("acme/app", 5, { author: "Owner", isDraft: true }),
       copilot: { verdict: null, pending: false },
     }),
   );
@@ -1495,7 +1447,7 @@ test("the owner's own draft PR page shows the status, never the request button",
     "acme/app",
     5,
     detail("acme/app", 5, {
-      item: pr("acme/app", 5, { author: "owner", isDraft: true }),
+      item: fullItem("acme/app", 5, { author: "owner", isDraft: true }),
       copilot: { verdict: "green", pending: false },
     }),
   );
@@ -1522,7 +1474,7 @@ test("a merged PR on the Repo page offers no request button", async () => {
 test("a closed PR's page offers no request button", async () => {
   const { store, handler } = app();
   store.track("acme/app");
-  store.putItem("acme/app", 5, detail("acme/app", 5, { item: pr("acme/app", 5, { state: "CLOSED", copilot: null }) }));
+  store.putItem("acme/app", 5, detail("acme/app", 5, { item: fullItem("acme/app", 5, { state: "CLOSED", copilot: null }) }));
 
   const html = await (await get(handler, "/item/acme/app/5")).text();
 
@@ -1680,9 +1632,9 @@ test("the update route refuses an untracked repository, a merged or closed PR an
   });
   s.track("acme/busy");
   // Behind its base and updatable by the owner: only the state keeps these out.
-  s.putItem("acme/busy", 7, detail("acme/busy", 7, { item: pr("acme/busy", 7, { state: "MERGED" }), ...behindMerge }));
-  s.putItem("acme/busy", 8, detail("acme/busy", 8, { item: pr("acme/busy", 8, { state: "CLOSED" }), ...behindMerge }));
-  s.putItem("acme/busy", 3, detail("acme/busy", 3, { item: issue("acme/busy", 3) }));
+  s.putItem("acme/busy", 7, detail("acme/busy", 7, { item: fullItem("acme/busy", 7, { state: "MERGED" }), ...behindMerge }));
+  s.putItem("acme/busy", 8, detail("acme/busy", 8, { item: fullItem("acme/busy", 8, { state: "CLOSED" }), ...behindMerge }));
+  s.putItem("acme/busy", 3, detail("acme/busy", 3, { item: fullIssue("acme/busy", 3) }));
 
   const untracked = await post(handler, "/api/update-branch/other/thing/7");
   const merged = await post(handler, "/api/update-branch/acme/busy/7");
@@ -1773,12 +1725,12 @@ test("a PR that is not behind, one the owner may not push to, a merged or closed
   store.putItem("acme/busy", 7, detail("acme/busy", 7, { merge: { mergeable: "MERGEABLE", status: "CLEAN", viewerCanUpdateBranch: true } }));
   store.putItem("acme/busy", 8, detail("acme/busy", 8, { merge: { mergeable: "MERGEABLE", status: "BEHIND", viewerCanUpdateBranch: false } }));
   // Behind and updatable, so only the state can keep the button off these two.
-  store.putItem("acme/busy", 9, detail("acme/busy", 9, { item: pr("acme/busy", 9, { state: "MERGED" }), ...behindMerge }));
-  store.putItem("acme/busy", 10, detail("acme/busy", 10, { item: pr("acme/busy", 10, { state: "CLOSED" }), ...behindMerge }));
+  store.putItem("acme/busy", 9, detail("acme/busy", 9, { item: fullItem("acme/busy", 9, { state: "MERGED" }), ...behindMerge }));
+  store.putItem("acme/busy", 10, detail("acme/busy", 10, { item: fullItem("acme/busy", 10, { state: "CLOSED" }), ...behindMerge }));
   store.putItem("acme/busy", 11, detail("acme/busy", 11, { merge: null }));
   // Conflicting and closed: no link to GitHub's conflict page either.
   store.putItem("acme/busy", 12, detail("acme/busy", 12, {
-    item: pr("acme/busy", 12, { state: "CLOSED" }),
+    item: fullItem("acme/busy", 12, { state: "CLOSED" }),
     merge: { mergeable: "CONFLICTING", status: "BEHIND", viewerCanUpdateBranch: true },
   }));
 
@@ -1848,7 +1800,7 @@ const settle = (): Promise<void> => new Promise((resolve) => setTimeout(resolve,
 
 /** The PR the body write is about: the owner's own, open, from a branch called `widget`. */
 const ownPr = (repo: string, number: number, extra: Partial<ItemDetail> = {}): ItemDetail =>
-  detail(repo, number, { item: pr(repo, number, { author: "owner" }), ...extra });
+  detail(repo, number, { item: fullItem(repo, number, { author: "owner" }), ...extra });
 
 test("a POST on the owner's own open PR starts one Agent Session for that PR", async () => {
   const agent = fakeAgent([{ type: "session-id", id: "s-1" }]);
@@ -1870,9 +1822,9 @@ test("the PR body route refuses a closed PR, someone else's PR, an issue, an unt
   const agent = fakeAgent([]);
   const { store: s, handler } = app({ agentRunner: agent });
   s.track("acme/busy");
-  s.putItem("acme/busy", 7, ownPr("acme/busy", 7, { item: pr("acme/busy", 7, { state: "CLOSED" }) }));
+  s.putItem("acme/busy", 7, ownPr("acme/busy", 7, { item: fullItem("acme/busy", 7, { state: "CLOSED" }) }));
   s.putItem("acme/busy", 8, ownPr("acme/busy", 8, { viewerDidAuthor: false }));
-  s.putItem("acme/busy", 9, ownPr("acme/busy", 9, { item: issue("acme/busy", 9) }));
+  s.putItem("acme/busy", 9, ownPr("acme/busy", 9, { item: fullIssue("acme/busy", 9) }));
   s.putItem("acme/busy", 10, ownPr("acme/busy", 10, { headRefName: null }));
 
   const closed = await post(handler, "/api/agent/pr-body/acme/busy/7");
@@ -1896,7 +1848,7 @@ test("a PR closed since the last poll is refused, because the click reads it aga
       // GitHub answers the forced read with a PR that closed after the page was rendered.
       onRefreshItem: (repo, kind, number, force) => {
         asked = `${repo}:${kind}:${number}:force=${force}`;
-        s.putItem(repo, number, ownPr(repo, number, { item: pr(repo, number, { state: "CLOSED" }) }));
+        s.putItem(repo, number, ownPr(repo, number, { item: fullItem(repo, number, { state: "CLOSED" }) }));
       },
     }),
   });
@@ -1942,7 +1894,7 @@ test("a pr-body PR whose base branch is odd answers as missing, because that kin
   const agent = fakeAgent([]);
   const { store: s, handler } = app({ agentRunner: agent });
   s.track("acme/busy");
-  s.putItem("acme/busy", 7, ownPr("acme/busy", 7, { item: pr("acme/busy", 7, { state: "CLOSED" }), baseRefName: "bad..base" }));
+  s.putItem("acme/busy", 7, ownPr("acme/busy", 7, { item: fullItem("acme/busy", 7, { state: "CLOSED" }), baseRefName: "bad..base" }));
 
   const res = await post(handler, "/api/agent/pr-body/acme/busy/7");
 
@@ -2085,8 +2037,8 @@ test("the Update PR body button shows on the owner's own open PRs only", async (
   store.track("acme/busy");
   store.putItem("acme/busy", 7, ownPr("acme/busy", 7));
   store.putItem("acme/busy", 8, ownPr("acme/busy", 8, { viewerDidAuthor: false }));
-  store.putItem("acme/busy", 9, ownPr("acme/busy", 9, { item: pr("acme/busy", 9, { state: "CLOSED" }) }));
-  store.putItem("acme/busy", 10, ownPr("acme/busy", 10, { item: issue("acme/busy", 10) }));
+  store.putItem("acme/busy", 9, ownPr("acme/busy", 9, { item: fullItem("acme/busy", 9, { state: "CLOSED" }) }));
+  store.putItem("acme/busy", 10, ownPr("acme/busy", 10, { item: fullIssue("acme/busy", 10) }));
 
   const pages = await Promise.all([7, 8, 9, 10].map(async (number) => (await get(handler, `/item/acme/busy/${number}`)).text()));
 
@@ -2228,7 +2180,7 @@ test("the resolve route refuses a forked PR, a PR whose head is its base, and a 
   const { store: s, handler } = app({ agentRunner: agent });
   s.track("acme/busy");
   s.putItem("acme/busy", 8, conflictedPr("acme/busy", 8, { viewerDidAuthor: false }));
-  s.putItem("acme/busy", 9, conflictedPr("acme/busy", 9, { item: pr("acme/busy", 9, { state: "CLOSED" }) }));
+  s.putItem("acme/busy", 9, conflictedPr("acme/busy", 9, { item: fullItem("acme/busy", 9, { state: "CLOSED" }) }));
   // Open and the owner's, so only the merge state can refuse it.
   s.putItem("acme/busy", 10, ownPr("acme/busy", 10, { merge: { mergeable: "MERGEABLE", status: "CLEAN", viewerCanUpdateBranch: false } }));
   s.putItem("acme/busy", 11, conflictedPr("acme/busy", 11, { headRefName: "feat/`x`;y" }));
@@ -2378,7 +2330,7 @@ test("the Resolve with agent button sits beside the conflict link on the owner's
   store.track("acme/busy");
   store.putItem("acme/busy", 7, conflictedPr("acme/busy", 7));
   store.putItem("acme/busy", 8, conflictedPr("acme/busy", 8, { viewerDidAuthor: false }));
-  store.putItem("acme/busy", 9, conflictedPr("acme/busy", 9, { item: pr("acme/busy", 9, { state: "CLOSED" }) }));
+  store.putItem("acme/busy", 9, conflictedPr("acme/busy", 9, { item: fullItem("acme/busy", 9, { state: "CLOSED" }) }));
   store.putItem("acme/busy", 10, ownPr("acme/busy", 10, { merge: { mergeable: "MERGEABLE", status: "CLEAN", viewerCanUpdateBranch: false } }));
   // A fork's PR: the button would push to the wrong repository.
   store.putItem("acme/busy", 11, conflictedPr("acme/busy", 11, { isCrossRepository: true }));

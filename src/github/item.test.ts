@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { type GhRunner } from "./gh.ts";
 import { fetchItem } from "./item.ts";
-import { PR_QUERY, PR_REVIEWS_PAGE } from "./queries.ts";
+import { ISSUE_QUERY, OPEN_ISSUES_PAGE, OPEN_PRS_PAGE, PR_QUERY, PR_REVIEWS_PAGE } from "./queries.ts";
 
 const json = (data: unknown): { status: number; body: string; stderr: string; headers: Record<string, string> } => ({
   status: 200,
@@ -32,6 +32,7 @@ test("a PR page carries the full body, comments, threads, checks, commits and fi
               url: "https://github.com/acme/widgets/pull/7",
               updatedAt: at,
               body: longBody,
+              bodyHTML: "<p>rendered gizmo</p>",
               author: { login: "vieitesss" },
               isDraft: true,
               headRefName: "feature/gizmo",
@@ -119,6 +120,7 @@ test("a PR page carries the full body, comments, threads, checks, commits and fi
   const detail = await fetchItem("acme/widgets", "pr", 7, runner);
 
   expect(detail.item.body).toBe(longBody);
+  expect(detail.item.bodyHTML).toBe("<p>rendered gizmo</p>");
   expect(detail.item.isDraft).toBe(true);
   expect(detail.headRefName).toBe("feature/gizmo");
   expect(detail.baseRefName).toBe("main");
@@ -129,7 +131,7 @@ test("a PR page carries the full body, comments, threads, checks, commits and fi
     { repo: "other/tools", number: 4, closing: false },
   ]);
   expect(detail.comments).toEqual([
-    { author: "rev", body: "nit", createdAt: at, url: "https://github.com/acme/widgets/pull/7#c1", path: null, line: null },
+    { author: "rev", body: "nit", bodyHTML: "", createdAt: at, url: "https://github.com/acme/widgets/pull/7#c1", path: null, line: null },
   ]);
   expect(detail.reviewThreads).toEqual([
     {
@@ -139,6 +141,7 @@ test("a PR page carries the full body, comments, threads, checks, commits and fi
         {
           author: "rev",
           body: "change this",
+          bodyHTML: "",
           createdAt: at,
           url: "https://github.com/acme/widgets/pull/7#rc1",
           path: "src/a.ts",
@@ -184,6 +187,14 @@ test("a PR page carries the full body, comments, threads, checks, commits and fi
 test("the PR query asks for the last 100 commits next to the one-commit checks rollup, under different aliases", () => {
   expect(PR_QUERY).toContain("commits(last: 100)");
   expect(PR_QUERY).toContain("lastCommit: commits(last: 1)");
+});
+
+test("an Item's page asks GitHub for each body's HTML, and a listing does not", () => {
+  expect(PR_QUERY).toContain("bodyHTML");
+  expect(ISSUE_QUERY).toContain("bodyHTML");
+  // A listing shows a plain-text excerpt: 400 bodies' markup would be most of its payload.
+  expect(OPEN_PRS_PAGE).not.toContain("bodyHTML");
+  expect(OPEN_ISSUES_PAGE).not.toContain("bodyHTML");
 });
 
 test("an issue page carries comments and nothing a PR alone has", async () => {
@@ -352,6 +363,7 @@ test("a PR's reviews are fetched with the PR, paginated, and mapped (author, bod
   const review = (n: number, login: string | null, state: string, body: string) => ({
     author: login === null ? null : { login },
     body,
+    bodyHTML: body === "" ? "" : `<p>${body}</p>`,
     state,
     submittedAt: `2026-11-2${n}T10:00:00Z`,
     url: `https://github.com/acme/widgets/pull/7#pullrequestreview-${n}`,
@@ -406,6 +418,7 @@ test("a PR's reviews are fetched with the PR, paginated, and mapped (author, bod
     {
       author: "copilot-pull-request-reviewer",
       body: "## Pull request overview",
+      bodyHTML: "<p>## Pull request overview</p>",
       state: "COMMENTED",
       submittedAt: "2026-11-21T10:00:00Z",
       url: "https://github.com/acme/widgets/pull/7#pullrequestreview-1",
@@ -413,6 +426,7 @@ test("a PR's reviews are fetched with the PR, paginated, and mapped (author, bod
     {
       author: null,
       body: "",
+      bodyHTML: "",
       state: "APPROVED",
       submittedAt: "2026-11-22T10:00:00Z",
       url: "https://github.com/acme/widgets/pull/7#pullrequestreview-2",

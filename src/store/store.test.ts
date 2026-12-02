@@ -56,14 +56,14 @@ const repoItems = (repo: string): RepoItems => ({
 });
 
 const itemDetail = (repo: string, number: number): ItemDetail => ({
-  item: pullRequest(repo, number),
+  item: { ...pullRequest(repo, number), bodyHTML: "<p>Body</p>" },
   headRefName: "widget",
   baseRefName: "main",
   viewerDidAuthor: true,
   isCrossRepository: false,
   copilot: null,
   merge: null,
-  comments: [{ author: "vieitesprefapp", body: "Comment", createdAt: "2026-01-02T03:04:05Z", url: "u", path: null, line: null }],
+  comments: [{ author: "vieitesprefapp", body: "Comment", bodyHTML: "<p>Comment</p>", createdAt: "2026-01-02T03:04:05Z", url: "u", path: null, line: null }],
   reviewThreads: [],
   reviews: [],
   checks: [],
@@ -339,18 +339,18 @@ test("the cached shape and CACHE_SCHEMA_VERSION change together", () => {
   const item: Item = { ...pullRequest("a/b", 1) };
   const pr = { ...item, checks: "SUCCESS" as const, reviewDecision: "APPROVED" as const, copilot: { verdict: "green" as const, pending: false } };
   const detail: ItemDetail = {
-    item,
+    item: { ...item, bodyHTML: "<p>b</p>" },
     headRefName: "widget",
     baseRefName: "main",
     viewerDidAuthor: true,
     isCrossRepository: false,
     copilot: null,
     merge: { mergeable: "CONFLICTING", status: "BEHIND", viewerCanUpdateBranch: true },
-    comments: [{ author: "a", body: "b", createdAt: "c", url: "u", path: "p", line: 1 }],
+    comments: [{ author: "a", body: "b", bodyHTML: "<p>b</p>", createdAt: "c", url: "u", path: "p", line: 1 }],
     reviewThreads: [
-      { resolved: true, outdated: false, comments: [{ author: "a", body: "b", createdAt: "c", url: "u", path: "p", line: 1 }] },
+      { resolved: true, outdated: false, comments: [{ author: "a", body: "b", bodyHTML: "<p>b</p>", createdAt: "c", url: "u", path: "p", line: 1 }] },
     ],
-    reviews: [{ author: "a", body: "b", state: "COMMENTED", submittedAt: "d", url: "u" }],
+    reviews: [{ author: "a", body: "b", bodyHTML: "<p>b</p>", state: "COMMENTED", submittedAt: "d", url: "u" }],
     checks: [{ name: "n", status: "s", conclusion: "c", url: "u" }],
     files: [{ path: "p", additions: 1, deletions: 1, patch: "x" }],
     commits: [{ oid: "o", abbreviatedOid: "a", headline: "h", author: "a", committedDate: "d", url: "u" }],
@@ -367,7 +367,7 @@ test("the cached shape and CACHE_SCHEMA_VERSION change together", () => {
   const hash = Bun.hash(shapeOf(repo).sort().join(" ") + "|" + shapeOf(detail).sort().join(" ")).toString(36);
 
   // Changing a cached type changes the hash: bump CACHE_SCHEMA_VERSION and update both literals here.
-  expect([CACHE_SCHEMA_VERSION, hash]).toEqual([12, "12xbv3ocnrw28"]);
+  expect([CACHE_SCHEMA_VERSION, hash]).toEqual([13, "1ssqjcj8qsnmt"]);
 });
 
 test("incoming Links are the cached Items, in tracked repositories, that point at an Item; a detail row beats its listing", () => {
@@ -378,8 +378,8 @@ test("incoming Links are the cached Items, in tracked repositories, that point a
   const listed = (number: number, links: Item["links"]) => ({ ...pullRequest("acme/a", number), links, checks: null, reviewDecision: null, copilot: { verdict: null, pending: false }, inFlight: true });
   store.putRepo("acme/a", { ...repoItems("acme/a"), openPRs: [listed(1, [to("ACME/b", 9)]), listed(2, [to("acme/b", 8)]), listed(3, [to("acme/b", 9)])] });
   // The detail of #3 is newer: it no longer links to b#9.
-  store.putItem("acme/a", 3, { ...itemDetail("acme/a", 3), item: { ...pullRequest("acme/a", 3), links: [] } });
-  store.putItem("acme/b", 4, { ...itemDetail("acme/b", 4), item: { ...pullRequest("acme/b", 4), links: [to("acme/b", 9)] } });
+  store.putItem("acme/a", 3, { ...itemDetail("acme/a", 3), item: { ...pullRequest("acme/a", 3), bodyHTML: "", links: [] } });
+  store.putItem("acme/b", 4, { ...itemDetail("acme/b", 4), item: { ...pullRequest("acme/b", 4), bodyHTML: "", links: [to("acme/b", 9)] } });
 
   const incoming = store.incomingLinks("acme/b", 9).map((item) => `${item.repo}#${item.number}`).sort();
 

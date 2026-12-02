@@ -7,7 +7,7 @@
 import { allowlistCommand } from "./cli.ts";
 import { sdkRunner } from "./agent/index.ts";
 import { systemClock } from "./clock.ts";
-import { markdown, requestCopilotReview, spawnRunner, updatePullRequestBranch, viewer } from "./github/index.ts";
+import { requestCopilotReview, spawnRunner, updatePullRequestBranch, viewer } from "./github/index.ts";
 import { createPoller } from "./poller/index.ts";
 import { defaultStorePath, openStore } from "./store/index.ts";
 import { buildAssets } from "./web/assets.ts";
@@ -49,7 +49,6 @@ const server = Bun.serve({
     assets,
     review,
     login,
-    markdown,
     clock: systemClock,
     copilotReview: (repo, number) => requestCopilotReview(spawnRunner, repo, number),
     updateBranch: (repo, number) => updatePullRequestBranch(spawnRunner, repo, number),
