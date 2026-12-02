@@ -1,20 +1,19 @@
-// An Agent Session's button: one click starts the run, then the page follows it until it ends,
-// and reads the page again so the server's render of the result replaces it. Every kind of run
-// reaches it the same way — the server writes the route and the running words into the button.
-// The handler is delegated, so it also covers a header that streams in later.
+// An Agent Session, from the page: a verb in the Agent menu opens a confirm step, the confirm
+// starts the run, and the chip beside the menu follows it until it ends, says what it did or why
+// it stopped, and can be dismissed. The handler is delegated, so it also covers a header that
+// streams in later. The server writes every word, including the route.
 
 /** What the routes answer: where the Item's session stands. */
 type Answer = { status: "running" | "done" | "failed" };
 
-/** A run's words while it runs come from the server, which owns every other word too. */
-const RUNNING_FALLBACK = "Running…";
+/** A confirm the server refused and the browser could not reach say the same thing: nothing ran. */
 const FAILED = "Could not start the run";
 /** A run takes minutes, so a modest poll is enough; a reload ends it either way. */
 const EVERY_MS = 2000;
 
-/** The route this button's Item runs and follows, or null when its dataset names none. */
-function pathOf(button: HTMLButtonElement): string | null {
-  const path = button.dataset["agentSession"];
+/** The route a run sits behind, or null when its dataset names none. */
+function pathOf(node: HTMLElement): string | null {
+  const path = node.dataset["agentSession"];
   return path ? path : null;
 }
 
@@ -42,58 +41,72 @@ async function follow(path: string): Promise<void> {
   }
 }
 
-/** Puts the button back with the reason it did not start, inline where the result would go. */
-function failed(button: HTMLButtonElement, note: HTMLElement | null, label: string, message: string): void {
+/** Puts the reason a run did not start in its confirm step, where the run's own words would go. */
+function failed(button: HTMLButtonElement, message: string): void {
   button.disabled = false;
-  button.textContent = label;
-  if (!note) return;
-  note.textContent = message;
-  note.className = "agent-session-status failed";
+  const note = button.closest(".agent-confirm")?.querySelector<HTMLElement>(".agent-error") ?? null;
+  if (note) note.textContent = message;
 }
 
-async function update(button: HTMLButtonElement): Promise<void> {
+/** Confirm: the run starts. The page is read again, and the running chip is what follows it. */
+async function start(button: HTMLButtonElement): Promise<void> {
   const path = pathOf(button);
   if (!path) return;
-  const note = button.closest(".agent-session")?.querySelector<HTMLElement>(".agent-session-status") ?? null;
-  // The idle label is the server's render: a run that never starts puts back its own words.
-  const label = button.textContent ?? "";
   button.disabled = true;
-  button.textContent = button.dataset["agentRunning"] ?? RUNNING_FALLBACK;
-  if (note) {
-    note.textContent = "";
-    note.className = "agent-session-status";
-  }
-
   try {
     const response = await fetch(path, { method: "POST" });
     if (!response.ok) {
-      failed(button, note, label, (await response.text()) || FAILED);
+      failed(button, (await response.text()) || FAILED);
       return;
     }
   } catch (error) {
-    failed(button, note, label, error instanceof Error ? error.message : String(error));
+    failed(button, error instanceof Error ? error.message : String(error));
     return;
   }
+  location.reload();
+}
 
-  // The run's own page state only exists once it has finished: ask until it is not running.
-  void follow(path);
+/** Cancel: the confirm step closes and nothing was started. */
+function close(button: HTMLButtonElement): void {
+  const step = button.closest("details") as (Element & { open: boolean }) | null;
+  if (step) step.open = false;
+}
+
+/** ✕: a finished run's chip goes, and so does its record. A run still going stays where it is. */
+async function drop(button: HTMLButtonElement): Promise<void> {
+  const chip = button.closest<HTMLElement>(".agent-chip");
+  const path = chip ? pathOf(chip) : null;
+  if (!chip || !path) return;
+  const response = await fetch(path, { method: "DELETE" }).catch(() => null);
+  if (response?.ok) chip.remove();
 }
 
 /**
- * Follows the run the page was rendered in the middle of: a page opened or read again while a
- * session runs shows the button disabled, and nothing else would start the poll.
+ * Follows the runs the page was rendered in the middle of: a page opened or read again while a
+ * session runs shows its chip running, and nothing else would start the poll.
  */
 export function resumeAgentSessions(): void {
-  const running = document.querySelector<HTMLButtonElement>("button[data-agent-session][disabled]");
-  const path = running ? pathOf(running) : null;
-  if (path) void follow(path);
+  for (const chip of document.querySelectorAll<HTMLElement>(".agent-chip.running[data-agent-session]")) {
+    const path = pathOf(chip);
+    if (path) void follow(path);
+  }
 }
 
 export function installAgentSessions(): void {
   document.addEventListener("click", (event) => {
-    const button = (event.target as Element | null)?.closest<HTMLButtonElement>("button[data-agent-session]");
-    if (!button || button.disabled) return;
-    void update(button);
+    const target = event.target as Element | null;
+    const run = target?.closest<HTMLButtonElement>("button[data-agent-session]");
+    if (run) {
+      if (!run.disabled) void start(run);
+      return;
+    }
+    const cancel = target?.closest<HTMLButtonElement>(".agent-cancel");
+    if (cancel) {
+      close(cancel);
+      return;
+    }
+    const dismiss = target?.closest<HTMLButtonElement>("[data-agent-dismiss]");
+    if (dismiss) void drop(dismiss);
   });
   // The script runs before the page body is parsed: the rendered state is read once it is.
   document.addEventListener("DOMContentLoaded", resumeAgentSessions);

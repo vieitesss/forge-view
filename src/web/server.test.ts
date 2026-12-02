@@ -1325,6 +1325,10 @@ const tagOf = (html: string, marker: string): string => {
   return at === -1 ? "" : html.slice(html.lastIndexOf("<", at), html.indexOf(">", at) + 1);
 };
 
+/** Every run chip's opening tag, in page order, so a test can count runs and pick one by route. */
+const chipsOf = (page: string): string[] => [...page.matchAll(/<details class="agent-chip[^>]*>/g)].map((match) => match[0]);
+const chipOf = (page: string, path: string): string => chipsOf(page).find((tag) => tag.includes(path)) ?? "";
+
 /** The app's own origin: a real browser POST reaches a loopback Host and names it in Origin. */
 const HERE = "http://127.0.0.1:4747";
 const post = (handler: ReturnType<typeof app>["handler"], path: string, headers: Record<string, string> = {}) =>
@@ -2033,32 +2037,75 @@ test("a finished run survives a restart: the next server reads it back from the 
   expect(await (await get(restarted.handler, "/api/agent/pr-body/acme/busy/7")).json()).toEqual({ status: "done" });
 });
 
-test("the Update PR body button shows on the owner's own open PRs only", async () => {
+test("the Agent menu holds the verbs each kind's gate allows, and Copilot's icon is not one", async () => {
   const { store, handler } = app();
   store.track("acme/busy");
+  // Own and open: the body run always qualifies; the conflict run needs a conflict.
   store.putItem("acme/busy", 7, ownPr("acme/busy", 7));
-  store.putItem("acme/busy", 8, ownPr("acme/busy", 8, { viewerDidAuthor: false }));
-  store.putItem("acme/busy", 9, ownPr("acme/busy", 9, { item: fullItem("acme/busy", 9, { state: "CLOSED" }) }));
-  store.putItem("acme/busy", 10, ownPr("acme/busy", 10, { item: fullIssue("acme/busy", 10) }));
+  store.putItem("acme/busy", 8, conflictedPr("acme/busy", 8));
 
-  const pages = await Promise.all([7, 8, 9, 10].map(async (number) => (await get(handler, `/item/acme/busy/${number}`)).text()));
+  const pages = await Promise.all([7, 8].map(async (number) => (await get(handler, `/item/acme/busy/${number}`)).text()));
+  const plain = pages[0] as string;
+  const conflicting = pages[1] as string;
 
-  expect(tagOf(pages[0] as string, `data-agent-session="/api/agent/pr-body/acme/busy/7"`)).toContain(`<button class="pr-body-update" type="button"`);
-  expect(pages[0]).toContain("Update PR body</button>");
-  expect(pages.slice(1).map((page) => page.includes("data-agent-session"))).toEqual([false, false, false]);
+  expect(plain).toContain(`<details class="agent-menu" id="agent-menu"><summary>`);
+  expect(plain).toContain("<summary>Update PR body</summary>");
+  expect(plain).toContain(`data-agent-session="/api/agent/pr-body/acme/busy/7"`);
+  expect(plain).not.toContain("Resolve conflicts");
+  expect(plain).not.toContain(`/api/agent/resolve-conflicts/acme/busy/7`);
+
+  // A conflict adds the one other kind: one menu, two verbs, no second menu.
+  expect(conflicting.match(/class="agent-menu"/g)).toHaveLength(1);
+  expect(conflicting).toContain("<summary>Update PR body</summary>");
+  expect(conflicting).toContain("<summary>Resolve conflicts</summary>");
+  expect(conflicting).toContain("Conflicts with base"); // the manual link stays
 });
 
-test("a session still running says it is updating, with the button disabled", async () => {
+test("a PR no kind may start for has no Agent menu at all", async () => {
+  const { store, handler } = app();
+  store.track("acme/busy");
+  store.putItem("acme/busy", 7, ownPr("acme/busy", 7, { viewerDidAuthor: false }));
+  store.putItem("acme/busy", 8, ownPr("acme/busy", 8, { item: fullItem("acme/busy", 8, { state: "CLOSED" }) }));
+  store.putItem("acme/busy", 9, ownPr("acme/busy", 9, { item: fullIssue("acme/busy", 9) }));
+
+  const pages = await Promise.all([7, 8, 9].map(async (number) => (await get(handler, `/item/acme/busy/${number}`)).text()));
+
+  expect(pages.map((page) => [page.includes('id="agent-menu"'), page.includes("data-agent-session")])).toEqual([
+    [false, false],
+    [false, false],
+    [false, false],
+  ]);
+});
+
+test("each verb opens a confirm step that says what its run will do before anything starts", async () => {
+  const { store, handler } = app();
+  store.track("acme/busy");
+  store.putItem("acme/busy", 7, conflictedPr("acme/busy", 7));
+
+  const page = await (await get(handler, "/item/acme/busy/7")).text();
+
+  expect(page).toContain("Rewrites this PR's body with <code>/visual-pr</code> and publishes it to GitHub.");
+  expect(page).toContain("Merges <code>main</code> into <code>widget</code>, resolves the conflicts, runs the repo's checks and pushes <code>widget</code>.");
+  expect(page).toContain(`<button class="agent-start" type="button" data-agent-session="/api/agent/pr-body/acme/busy/7">Run</button>`);
+  expect(page).toContain(`<button class="agent-cancel" type="button">Cancel</button>`);
+});
+
+test("a kind already running is disabled in the menu, and its chip says it is still going", async () => {
   const agent = fakeAgent("in flight");
   const { store: s, handler } = app({ agentRunner: agent });
   s.track("acme/busy");
-  s.putItem("acme/busy", 7, ownPr("acme/busy", 7));
+  s.putItem("acme/busy", 7, conflictedPr("acme/busy", 7));
 
   await post(handler, "/api/agent/pr-body/acme/busy/7");
   const page = await (await get(handler, "/item/acme/busy/7")).text();
+  const chip = chipOf(page, "/api/agent/pr-body/acme/busy/7");
 
-  expect(page).toContain("Updating PR body…");
-  expect(tagOf(page, `data-agent-session="/api/agent/pr-body/acme/busy/7"`)).toContain("disabled");
+  // The running verb offers no second run; the other kind is still there to start.
+  expect(page).toContain(`<button class="agent-verb" type="button" disabled>Update PR body</button>`);
+  expect(page).toContain("<summary>Resolve conflicts</summary>");
+  expect(chip).toContain(`class="agent-chip running"`);
+  expect(page).toContain(`<span class="agent-session-status" role="status">running…</span>`);
+  expect(page).not.toContain("data-agent-dismiss"); // nothing to dismiss mid-run
 });
 
 test("a finished run shows its result line, what it was refused, and the command that resumes it", async () => {
@@ -2084,8 +2131,11 @@ test("a finished run shows its result line, what it was refused, and the command
   expect(page).toContain("<code>Edit</code> src/web/styles.ts");
   expect(page).toContain("<li><code>WebFetch</code></li>");
   expect(page).toContain(`<code class="agent-session-resume" title="Copy to resume this Agent Session in the terminal">claude --resume abc-123</code>`);
-  expect(page).not.toContain(">Updating PR body…<");
-  expect(tagOf(page, `data-agent-session="/api/agent/pr-body/acme/busy/7"`)).not.toContain("disabled");
+  // One chip, done, with the ✕ that dismisses it: the verb is the chip's own label.
+  expect(chipsOf(page)).toHaveLength(1);
+  expect(chipOf(page, "/api/agent/pr-body/acme/busy/7")).toContain(`class="agent-chip done"`);
+  expect(page).toContain("<summary>Update PR body</summary>");
+  expect(page).toContain(`<button class="agent-dismiss" type="button" data-agent-dismiss`);
 });
 
 test("a run that failed says why, reports what it was refused, and offers no approval", async () => {
@@ -2105,6 +2155,7 @@ test("a run that failed says why, reports what it was refused, and offers no app
   expect(page).toContain(`<span class="agent-session-status failed" role="status">the SDK stream ended</span>`);
   expect(page).toContain(`<ul class="agent-session-denials"><li><code>Bash</code> auto mode blocked this</li></ul>`);
   expect(page).toContain("claude --resume abc-456");
+  expect(chipOf(page, "/api/agent/pr-body/acme/busy/7")).toContain(`class="agent-chip failed"`);
   expect(page).not.toContain("Approve");
 });
 
@@ -2326,24 +2377,23 @@ test("DELETE refuses a run still going, and leaves it running", async () => {
   expect(await (await get(handler, `${RESOLVE}/7`)).json()).toEqual({ status: "running" });
 });
 
-test("the Resolve with agent button sits beside the conflict link on the owner's own conflicting PRs only", async () => {
-  const { store, handler } = app();
-  store.track("acme/busy");
-  store.putItem("acme/busy", 7, conflictedPr("acme/busy", 7));
-  store.putItem("acme/busy", 8, conflictedPr("acme/busy", 8, { viewerDidAuthor: false }));
-  store.putItem("acme/busy", 9, conflictedPr("acme/busy", 9, { item: fullItem("acme/busy", 9, { state: "CLOSED" }) }));
-  store.putItem("acme/busy", 10, ownPr("acme/busy", 10, { merge: { mergeable: "MERGEABLE", status: "CLEAN", viewerCanUpdateBranch: false } }));
-  // A fork's PR: the button would push to the wrong repository.
-  store.putItem("acme/busy", 11, conflictedPr("acme/busy", 11, { isCrossRepository: true }));
+test("a chip outlives its menu entry: a resolved PR keeps the run's record and offers no conflict run", async () => {
+  const agent = fakeAgent([{ type: "session-id", id: "abc-789" }, { type: "result", text: "Merged origin/main: resolved src/a.ts" }]);
+  const { store: s, handler } = app({ agentRunner: agent });
+  s.track("acme/busy");
+  s.putItem("acme/busy", 7, conflictedPr("acme/busy", 7));
 
-  const pages = await Promise.all([7, 8, 9, 10, 11].map(async (number) => (await get(handler, `/item/acme/busy/${number}`)).text()));
-  const button = tagOf(pages[0] as string, `data-agent-session="${RESOLVE}/7"`);
+  await post(handler, `${RESOLVE}/7`);
+  await settle();
+  // GitHub now says the PR merges: the conflict is gone, so the kind is no longer eligible.
+  s.putItem("acme/busy", 7, ownPr("acme/busy", 7, { merge: { mergeable: "MERGEABLE", status: "CLEAN", viewerCanUpdateBranch: false } }));
+  const page = await (await get(handler, "/item/acme/busy/7")).text();
 
-  expect(button).toContain(`<button class="resolve-conflicts" type="button"`);
-  expect(button).toContain(`data-agent-running="Resolving conflicts…"`);
-  expect(pages[0]).toContain("Resolve with agent</button>");
-  expect(pages[0]).toContain("Conflicts with base");
-  expect(pages.slice(1).map((page) => page.includes(RESOLVE))).toEqual([false, false, false, false]);
+  expect(page).not.toContain("<summary>Resolve conflicts</summary>"); // no menu entry any more
+  expect(chipOf(page, `${RESOLVE}/7`)).toContain(`class="agent-chip done"`);
+  expect(page).toContain("<span class=\"agent-session-status\" role=\"status\">Merged origin/main: resolved src/a.ts</span>");
+  expect(page).toContain("claude --resume abc-789");
+  expect(page).toContain("data-agent-dismiss");
 });
 
 test("a finished conflict run says what it did, what it was refused, and how to resume it", async () => {
@@ -2363,10 +2413,12 @@ test("a finished conflict run says what it did, what it was refused, and how to 
   expect(page).toContain(`<span class="agent-session-status" role="status">Merged origin/main: resolved src/a.ts</span>`);
   expect(page).toContain(`<ul class="agent-session-denials"><li><code>Bash</code> auto mode blocked this</li></ul>`);
   expect(page).toContain("claude --resume abc-789");
-  expect(tagOf(page, `data-agent-session="${RESOLVE}/7"`)).not.toContain("disabled");
+  expect(chipOf(page, `${RESOLVE}/7`)).toContain(`class="agent-chip done"`);
+  // Still conflicting, so the kind is still offered: one chip, and the menu entry that can run it again.
+  expect(page).toContain("<summary>Resolve conflicts</summary>");
 });
 
-test("a run still going says it is resolving conflicts, with the button disabled", async () => {
+test("a run still going says it is resolving conflicts on its chip, and the verb offers no second run", async () => {
   const agent = fakeAgent("in flight");
   const { store: s, handler } = app({ agentRunner: agent });
   s.track("acme/busy");
@@ -2375,8 +2427,9 @@ test("a run still going says it is resolving conflicts, with the button disabled
   await post(handler, `${RESOLVE}/7`);
   const page = await (await get(handler, "/item/acme/busy/7")).text();
 
-  expect(page).toContain(">Resolving conflicts…</button>");
-  expect(tagOf(page, `data-agent-session="${RESOLVE}/7"`)).toContain("disabled");
+  expect(chipOf(page, `${RESOLVE}/7`)).toContain(`class="agent-chip running"`);
+  expect(page).toContain("Resolve conflicts"); // the chip's label
+  expect(page).toContain(`<button class="agent-verb" type="button" disabled>Resolve conflicts</button>`);
 });
 
 test("a run that resolved the conflict keeps its result once GitHub says the PR merges", async () => {
@@ -2401,6 +2454,7 @@ test("a run that resolved the conflict keeps its result once GitHub says the PR 
   expect(refreshed).toBeGreaterThan(1);
   expect(page).not.toContain("Conflicts with base");
   expect(page).toContain("Merged origin/main");
-  // The conflict is gone, so the button is too; the run's own lines stay readable.
-  expect(page).not.toContain(`${RESOLVE}/7`);
+  // The conflict is gone, so the menu entry is too; the run's own chip stays readable.
+  expect(page).not.toContain("<summary>Resolve conflicts</summary>");
+  expect(chipOf(page, `${RESOLVE}/7`)).toContain(`class="agent-chip done"`);
 });
