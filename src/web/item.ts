@@ -7,9 +7,9 @@ import { avatar } from "./avatar.ts";
 import { copilotSlot } from "./copilot.ts";
 import { diffPane } from "./diff.ts";
 import { graphSlot, type GraphData } from "./graph.ts";
-import { html, type Child, type SafeHtml } from "./html.ts";
+import { html, raw, type Child, type SafeHtml } from "./html.ts";
 import { CONFLICT_ICON, SYNC_ICON } from "./icons.ts";
-import type { Markdown } from "./markdown.ts";
+import { localLinks } from "./markdown.ts";
 
 /** Caps keep one enormous body or comment from dominating the page. */
 const BODY_CAP = 20_000;
@@ -171,57 +171,20 @@ function header(detail: ItemDetail, login: string | null, session: AgentSession 
 </div>`;
 }
 
-/** One Markdown body: the box is the same before and after, so the client swaps it in place. */
-const markdownBox = (id: string, body: Child): SafeHtml => html`<div class="md" id="${id}">${body}</div>`;
-
-/** A body GitHub has not answered yet: the page carries its text, under the id that replaces it. */
-export interface MarkdownBlock {
-  id: string;
-  text: string;
-  repo: string;
-}
-
-/** An Item's page: its structure, and the Markdown bodies it left for later. */
-export interface ItemPage {
-  html: SafeHtml;
-  blocks: MarkdownBlock[];
-}
-
-/** One body's box, as the page's renderers ask for it. */
-type MarkdownBody = (body: string, repo: string, cap: number) => SafeHtml;
-
-/** Where a page's Markdown boxes come from: the ids, and the bodies the cache could not answer. */
-interface MarkdownBoxes {
-  blocks: MarkdownBlock[];
-  body: MarkdownBody;
-}
+/** One body, in the box every body shares. */
+const bodyBox = (content: Child): SafeHtml => html`<div class="md">${content}</div>`;
 
 /**
- * Every page numbers its boxes from its own count, so a body that arrives after the page it
- * belonged to was replaced finds no box to fill, and never lands in the page that replaced it.
+ * A body as GitHub rendered it: sanitised, so it goes out as raw HTML, with its Item links
+ * pointed at local pages. A body over its cap keeps the cap: its raw text stands in instead.
  */
-let pages = 0;
+const bodyHtml = (body: string, bodyHTML: string, cap: number): SafeHtml =>
+  body.trim() === ""
+    ? bodyBox(html`<p class="muted">empty</p>`)
+    : body.length > cap
+      ? bodyBox(html`<pre class="body">${body.slice(0, cap)}</pre>`)
+      : bodyBox(raw(localLinks(bodyHTML)));
 
-const markdownBoxes = (markdown: Markdown): MarkdownBoxes => {
-  const blocks: MarkdownBlock[] = [];
-  const page = `md-${(pages += 1)}`;
-  let boxes = 0;
-  return {
-    blocks,
-    body(body, repo, cap) {
-      const id = `${page}-${(boxes += 1)}`;
-      const text = body.slice(0, cap);
-      if (!text.trim()) return markdownBox(id, html`<p class="muted">empty</p>`);
-      const known = markdown.rendered(text, repo);
-      if (known) return markdownBox(id, known);
-      blocks.push({ id, text, repo });
-      return markdownBox(id, html`<pre class="body">${text}</pre>`);
-    },
-  };
-};
-
-/** The rendered block that replaces a placeholder: the same box, with GitHub's markup in it. */
-export const markdownBlockHtml = (block: MarkdownBlock, body: SafeHtml): SafeHtml => markdownBox(block.id, body);
 
 /* ---------- checks ---------- */
 
@@ -288,19 +251,19 @@ function checksSummary(checks: CheckRun[]): SafeHtml {
 
 /* ---------- history ---------- */
 
-function commentBlock(body: MarkdownBody, comment: Comment, repo: string): SafeHtml {
+function commentBlock(comment: Comment): SafeHtml {
   const where = comment.path && html`<span>${comment.path}${comment.line ? `:${comment.line}` : null}</span>`;
   const who = html`<div class="who">${userLink(comment.author)} <span>${when(comment.createdAt)}</span>${where} ${ghLink(comment.url)}</div>`;
-  return html`<div class="comment">${who}${body(comment.body, repo, COMMENT_CAP)}</div>`;
+  return html`<div class="comment">${who}${bodyHtml(comment.body, comment.bodyHTML, COMMENT_CAP)}</div>`;
 }
 
 /** A review thread is one summary line; resolved ones start collapsed, open ones start open. */
-function threadBlock(body: MarkdownBody, thread: ReviewThread, repo: string): SafeHtml {
+function threadBlock(thread: ReviewThread): SafeHtml {
   const first = thread.comments[0];
   const where = first?.path ? `${first.path}${first.line ? `:${first.line}` : ""}` : "review thread";
   const count = `${thread.comments.length} comment${thread.comments.length === 1 ? "" : "s"}`;
   const state = `${thread.resolved ? "resolved" : "open"}${thread.outdated ? " · outdated" : ""}`;
-  const comments = thread.comments.map((comment) => commentBlock(body, comment, repo));
+  const comments = thread.comments.map(commentBlock);
   return html`<details class="thread${thread.resolved && " resolved"}"${!thread.resolved && html` open`}><summary><span class="path">${where}</span> <span class="muted">${userLink(first?.author ?? null)} · ${count} · ${state}</span></summary>${comments}</details>`;
 }
 
@@ -322,23 +285,22 @@ const REVIEW_STATE: Record<string, string> = {
 
 /** A review's summary body as a comment card with its verdict. A state GitHub adds later
  * falls back to its own words, so an unknown value never prints `undefined`. */
-function reviewBlock(body: MarkdownBody, review: Review, repo: string): SafeHtml {
+function reviewBlock(review: Review): SafeHtml {
   const kind = String(review.state).toLowerCase();
   const label = REVIEW_STATE[kind] ?? kind.replaceAll("_", " ");
   const who = html`<div class="who">${userLink(review.author)} <span class="review-state ${kind}">${label}</span> <span>${when(review.submittedAt)}</span> ${ghLink(review.url)}</div>`;
-  return html`<div class="comment review">${who}${body(review.body, repo, COMMENT_CAP)}</div>`;
+  return html`<div class="comment review">${who}${bodyHtml(review.body, review.bodyHTML, COMMENT_CAP)}</div>`;
 }
 
 /** Comments, reviews with a body, review threads (at their first comment) and commits, newest first. */
-function historyHtml(body: MarkdownBody, detail: ItemDetail): SafeHtml {
-  const repo = detail.item.repo;
+function historyHtml(detail: ItemDetail): SafeHtml {
   const entries = [
     ...detail.commits.map((commit) => ({ at: commit.committedDate, html: commitBlock(commit) })),
-    ...detail.comments.map((comment) => ({ at: comment.createdAt, html: commentBlock(body, comment, repo) })),
+    ...detail.comments.map((comment) => ({ at: comment.createdAt, html: commentBlock(comment) })),
     ...detail.reviews
       .filter((review) => review.body.trim() !== "")
-      .map((review) => ({ at: review.submittedAt, html: reviewBlock(body, review, repo) })),
-    ...detail.reviewThreads.map((thread) => ({ at: thread.comments[0]?.createdAt ?? "", html: threadBlock(body, thread, repo) })),
+      .map((review) => ({ at: review.submittedAt, html: reviewBlock(review) })),
+    ...detail.reviewThreads.map((thread) => ({ at: thread.comments[0]?.createdAt ?? "", html: threadBlock(thread) })),
   ].sort((a, b) => b.at.localeCompare(a.at));
   return entries.length ? html`${entries.map((entry) => html`<div class="event">${entry.html}</div>`)}` : html`<p class="muted">nothing yet</p>`;
 }
@@ -349,24 +311,19 @@ const panel = (id: string, heading: string, body: Child): SafeHtml =>
 /** The whole page body for a fetched Item; `login` is the owner's, which marks their own PRs. */
 export function itemPage(
   detail: ItemDetail,
-  markdown: Markdown,
   graph: GraphData,
   login: string | null,
   session: AgentSession | null = null,
-): ItemPage {
+): SafeHtml {
   const { item } = detail;
-  const boxes = markdownBoxes(markdown);
-  const body = boxes.body(item.body, item.repo, BODY_CAP);
-  const history = historyHtml(boxes.body, detail);
+  const body = bodyHtml(item.body, item.bodyHTML, BODY_CAP);
+  const history = historyHtml(detail);
   const diff = item.kind === "pr" && html`<div class="tab-pane" data-pane="diff">${diffPane(detail.files)}</div>`;
-  return {
-    blocks: boxes.blocks,
-    html: html`<div id="item-page">${header(detail, login, session)}
+  return html`<div id="item-page">${header(detail, login, session)}
   <div class="tab-pane" data-pane="overview"><div id="graph-slot">${graphSlot(graph)}</div>${body}</div>
   <div class="tab-pane" data-pane="history">${panel("history", "History", history)}</div>
   ${diff}
-</div>`,
-  };
+</div>`;
 }
 
 /** An Item of a repository outside the Allowlist: its name and the way to GitHub, nothing fetched. */

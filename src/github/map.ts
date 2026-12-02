@@ -9,6 +9,7 @@ import type {
   ChecksState,
   Comment,
   Commit,
+  FullItem,
   Item,
   ItemKind,
   ItemState,
@@ -37,6 +38,8 @@ export interface RawItem {
   url: string;
   updatedAt: string;
   body: string;
+  /** Only an Item's own page asks: a listing carries an excerpt in plain text. */
+  bodyHTML?: string;
   author: { login: string } | null;
   /** Only a PR records Closing Links. */
   closingIssuesReferences?: { nodes: Array<{ number: number; repository: { nameWithOwner: string } }> };
@@ -80,6 +83,7 @@ export interface RawRepo {
 export interface RawComment {
   author: { login: string } | null;
   body: string;
+  bodyHTML?: string;
   createdAt: string;
   url: string;
   path?: string | null;
@@ -89,6 +93,7 @@ export interface RawComment {
 export interface RawReview {
   author: { login: string } | null;
   body: string;
+  bodyHTML?: string;
   state: Review["state"];
   submittedAt: string | null;
   url: string;
@@ -173,9 +178,11 @@ function closingTargets(raw: RawItem): Array<{ repo: string; number: number }> {
 export const toItem = (raw: RawItem, repo: string, kind: ItemKind): Item =>
   shape(raw, repo, kind, (raw.body ?? "").slice(0, BODY_EXCERPT));
 
-/** An Item as its own page shows it: the whole body. */
-export const toFullItem = (raw: RawItem, repo: string, kind: ItemKind): Item =>
-  shape(raw, repo, kind, raw.body ?? "");
+/** An Item as its own page shows it: the whole body, and GitHub's HTML for it. */
+export const toFullItem = (raw: RawItem, repo: string, kind: ItemKind): FullItem => ({
+  ...shape(raw, repo, kind, raw.body ?? ""),
+  bodyHTML: raw.bodyHTML ?? "",
+});
 
 const CHECKS = new Map<string, ChecksState>([
   ["SUCCESS", "SUCCESS"],
@@ -293,6 +300,7 @@ export function toComment(raw: RawComment): Comment {
   return {
     author: raw.author?.login ?? null,
     body: raw.body ?? "",
+    bodyHTML: raw.bodyHTML ?? "",
     createdAt: raw.createdAt,
     url: raw.url,
     path: raw.path ?? null,
@@ -304,6 +312,7 @@ export function toReview(raw: RawReview): Review {
   return {
     author: raw.author?.login ?? null,
     body: raw.body ?? "",
+    bodyHTML: raw.bodyHTML ?? "",
     state: raw.state,
     submittedAt: raw.submittedAt ?? "",
     url: raw.url,

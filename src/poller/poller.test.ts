@@ -56,7 +56,7 @@ const repoItems = (repo: string): RepoItems => ({
 });
 
 const itemDetail = (repo: string, kind: ItemKind, number: number, state: ItemState = "OPEN"): ItemDetail => ({
-  item: item(repo, kind, number, state),
+  item: { ...item(repo, kind, number, state), bodyHTML: "" },
   headRefName: null,
   baseRefName: null,
   viewerDidAuthor: false,

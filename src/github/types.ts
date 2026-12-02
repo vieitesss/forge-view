@@ -6,7 +6,7 @@
  * Bumped whenever a cached type below (`RepoItems`, `ItemDetail`), the store's key layout or
  * its cache tables change. `store.test.ts` pins a hash of those shapes next to this number.
  */
-export const CACHE_SCHEMA_VERSION = 12;
+export const CACHE_SCHEMA_VERSION = 13;
 
 export type ItemKind = "pr" | "issue";
 export type ItemState = "OPEN" | "CLOSED" | "MERGED";
@@ -110,6 +110,8 @@ export interface RepoItems {
 export interface Comment {
   author: string | null;
   body: string;
+  /** GitHub's rendering of `body`, sanitised: the page inserts it as is. */
+  bodyHTML: string;
   createdAt: string;
   url: string;
   /** Review comments hang on a file and line; ordinary comments have neither. */
@@ -128,6 +130,8 @@ export interface Review {
   author: string | null;
   /** Empty when the reviewer only left inline comments. */
   body: string;
+  /** GitHub's rendering of `body`, sanitised: the page inserts it as is. */
+  bodyHTML: string;
   state: "APPROVED" | "CHANGES_REQUESTED" | "COMMENTED" | "DISMISSED" | "PENDING";
   submittedAt: string;
   url: string;
@@ -159,8 +163,17 @@ export interface Commit {
   url: string;
 }
 
+/**
+ * An Item as its own page renders it: the whole body, and GitHub's HTML for it. A listing
+ * carries an excerpt instead, so only the page's own read asks for the HTML.
+ */
+export interface FullItem extends Item {
+  /** GitHub renders `body` and sanitises the answer; the page inserts it as raw HTML. */
+  bodyHTML: string;
+}
+
 export interface ItemDetail {
-  item: Item;
+  item: FullItem;
   /** The PR's head branch, as GitHub reports it: the branch a write reads. Null for an issue. */
   headRefName: string | null;
   /** The PR's base branch, as GitHub reports it: the branch a conflict is resolved against. Null for an issue. */

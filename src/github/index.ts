@@ -2,7 +2,7 @@
 // write there is — asking Copilot for a review. No caching, no polling and no UI: those
 // are later modules that call this one.
 
-export { RateLimited, markdown, spawnRunner, viewer, type GhResponse, type GhRunner } from "./gh.ts";
+export { RateLimited, spawnRunner, viewer, type GhResponse, type GhRunner } from "./gh.ts";
 export { fetchRepo, probeRepo, type RepoProbe } from "./repo.ts";
 export { fetchItem } from "./item.ts";
 export { requestCopilotReview, type CopilotRequestResult } from "./copilot.ts";
@@ -15,6 +15,7 @@ export type {
   Commit,
   CopilotStatus,
   CopilotVerdict,
+  FullItem,
   Item,
   ItemDetail,
   ItemKind,

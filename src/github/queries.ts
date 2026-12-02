@@ -109,7 +109,7 @@ query OpenPRsCopilot($owner: String!, $name: String!, $after: String) {
   }
 }`;
 
-const ISSUE_COMMENT_FIELDS = `author { login } body createdAt url`;
+const ISSUE_COMMENT_FIELDS = `author { login } body bodyHTML createdAt url`;
 /** A review comment hangs on a file and a line. */
 const REVIEW_COMMENT_FIELDS = `${ISSUE_COMMENT_FIELDS} path line`;
 
@@ -124,12 +124,20 @@ const ROLLUP_FIELDS = `statusCheckRollup {
 }`;
 
 /** A review's body is where Copilot's overview lives; its inline comments come as threads. */
-const REVIEW_FIELDS = `author { login } body state submittedAt url`;
+const REVIEW_FIELDS = `author { login } body bodyHTML state submittedAt url`;
 
 /** The last 100 commits, oldest first; a longer PR loses its earliest. */
 const COMMIT_FIELDS = `commits(last: 100) {
   nodes { commit { oid abbreviatedOid messageHeadline committedDate url author { name user { login } } } }
 }`;
+
+/**
+ * The body as GitHub renders it, sanitised, so the page carries it in its first HTML instead of
+ * rendering each one a call at a time. Only an Item's own page asks: a listing shows a plain-text
+ * excerpt, and its 400 Items would make the markup most of the payload.
+ */
+const BODY_HTML_FIELDS = `
+  bodyHTML`;
 
 /**
  * One PR: full body, comments, review threads, checks, commits; changed files come from REST.
@@ -144,7 +152,7 @@ query PullRequest($owner: String!, $name: String!, $number: Int!) {
       headRefName
       baseRefName
       viewerDidAuthor
-      ${PR_FIELDS}${COPILOT_FIELDS}${MERGE_FIELDS}
+      ${PR_FIELDS}${BODY_HTML_FIELDS}${COPILOT_FIELDS}${MERGE_FIELDS}
       comments(first: 100) {
         ${PAGE_INFO}
         nodes { ${ISSUE_COMMENT_FIELDS} }
@@ -172,7 +180,7 @@ query Issue($owner: String!, $name: String!, $number: Int!) {
   repository(owner: $owner, name: $name) {
     nameWithOwner
     issue(number: $number) {
-      ${ITEM_FIELDS}
+      ${ITEM_FIELDS}${BODY_HTML_FIELDS}
       comments(first: 100) {
         ${PAGE_INFO}
         nodes { ${ISSUE_COMMENT_FIELDS} }
