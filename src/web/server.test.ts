@@ -1,7 +1,7 @@
 import { afterEach, expect, spyOn, test } from "bun:test";
 
 import { fakeClock } from "../fake-clock.ts";
-import type { ItemDetail, ListedPR, RepoItems } from "../github/index.ts";
+import type { ItemDetail, ListedPR, RepoItems, Review } from "../github/index.ts";
 import type { Poller, PollerStatus } from "../poller/index.ts";
 import { openStore, type Store } from "../store/index.ts";
 import type { RenderMarkdown } from "./markdown.ts";
@@ -439,6 +439,27 @@ test("History shows a review body with its state at submittedAt and skips empty-
   expect(html).toContain("changes requested");
   expect(html).not.toContain(">approved<");
   expect(html.match(/class="comment review"/g)?.length).toBe(2);
+});
+
+test("a review state outside the label map shows its own words, not 'undefined', and its class is escaped", async () => {
+  const review = (body: string, state: string, submittedAt: string) =>
+    ({ author: "copilot", body, state: state as Review["state"], submittedAt, url: "https://x/review" });
+  const { store, handler } = app();
+  store.track("acme/app");
+  store.putItem("acme/app", 5, detail("acme/app", 5, {
+    reviews: [
+      review("dismissed-body", "DISMISSED", "2026-05-02T10:00:00Z"),
+      review("unknown-body", "FUTURE_STATE", "2026-05-03T10:00:00Z"),
+      review("quoted-body", `A"B`, "2026-05-04T10:00:00Z"),
+    ],
+  }));
+
+  const html = await (await get(handler, "/item/acme/app/5")).text();
+
+  expect(html).toContain(`<span class="review-state dismissed">dismissed</span>`);
+  expect(html).toContain(`<span class="review-state future_state">future state</span>`);
+  expect(html).toContain(`<span class="review-state a&quot;b">a&quot;b</span>`);
+  expect(html).not.toContain("undefined");
 });
 
 test("a commit row is an icon with the date as its tooltip, no 'commit' word and no visible date, author beside the headline", async () => {
