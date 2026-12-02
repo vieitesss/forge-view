@@ -58,3 +58,12 @@ test("a page with no Item title marks nothing, so Home and a Repo page keep thei
   expect(observed).toEqual([]);
   expect(dataset["compact"]).toBeUndefined();
 });
+
+test("a runtime without IntersectionObserver leaves the full header and does not throw", () => {
+  const title = {};
+  const { dataset } = page(title);
+  delete globals["IntersectionObserver"];
+
+  expect(() => syncCompactBar()).not.toThrow();
+  expect(dataset["compact"]).toBeUndefined();
+});

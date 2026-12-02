@@ -56,7 +56,7 @@ const page = (pops: FakeDetails[]) => {
   installPopovers();
   return {
     click: (target: unknown) => handlers.get("click")?.({ target }),
-    escape: () => handlers.get("keydown")?.({ key: "Escape", target: null }),
+    escape: (target: unknown = null) => handlers.get("keydown")?.({ key: "Escape", target }),
   };
 };
 
@@ -91,4 +91,24 @@ test("Escape closes the open checks popover and returns focus to its summary", (
 
   expect(checks.open).toBe(false);
   expect(checks.focused).toBe(true);
+});
+
+test("Escape typed in a field outside the open popovers neither closes them nor moves focus", () => {
+  const field = (extra: object) => Object.assign(new FakeNode(), extra);
+  const fields = [
+    field({ tagName: "INPUT" }),
+    field({ tagName: "TEXTAREA" }),
+    field({ tagName: "SELECT" }),
+    field({ isContentEditable: true }),
+  ];
+
+  for (const focused of fields) {
+    const menu = details("agent-menu", true);
+    const { escape } = page([menu]);
+
+    escape(focused);
+
+    expect(menu.open).toBe(true);
+    expect(menu.focused).toBe(false);
+  }
 });

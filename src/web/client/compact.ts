@@ -12,6 +12,8 @@ export function syncCompactBar(): void {
   delete document.documentElement.dataset["compact"];
   const title = document.getElementById("item-title");
   if (title === null) return;
+  // Without an observer nothing can leave the viewport unseen: the full header simply stays.
+  if (typeof IntersectionObserver === "undefined") return;
   observer = new IntersectionObserver((entries) => {
     const entry = entries[0];
     if (entry === undefined) return;
