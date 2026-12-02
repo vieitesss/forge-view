@@ -93,7 +93,12 @@ h2 { font-size: 15px; }
 .pr-flag svg { width: 14px; height: 14px; }
 .pr-flag.ok { color: var(--ok); } .pr-flag.bad { color: var(--closing); } .pr-flag.wait { color: var(--warn); } .pr-flag.off { color: var(--muted); }
 .pr-num, .pr-updated { color: var(--muted); font-size: 13px; white-space: nowrap; font-variant-numeric: tabular-nums; }
-.pr-author { color: var(--muted); font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 16ch; }
+.pr-author { flex: none; display: inline-flex; align-items: center; width: 96px; overflow: hidden; color: var(--muted); font-size: 13px; white-space: nowrap; }
+/* One avatar per name, one 20px round slot, so authors line up down every column. */
+.avatar { width: 20px; height: 20px; border-radius: 50%; flex: none; align-self: center; vertical-align: middle;
+  object-fit: cover; background: var(--panel-2); color: var(--muted); font-size: 10px; }
+/* A login GitHub has no picture for fills the same slot with its name, ellipsised when long. */
+.avatar-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-size: 13px; }
 .pr-num { min-width: 5ch; }
 .pr-updated { min-width: 8ch; text-align: right; }
 .hover-card { position: fixed; z-index: 50; max-width: 420px; background: var(--panel-2); border: 1px solid var(--line);
@@ -198,7 +203,7 @@ pre.body { white-space: pre-wrap; font: 13px/1.5 var(--mono); margin: 0; }
 .comment { background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: var(--space-4); }
 .review-state { font-weight: 500; }
 .review-state.approved { color: var(--ok); }
-.comment .who { font-size: 12px; color: var(--muted); margin-bottom: var(--space-3); display: flex; gap: var(--space-3); flex-wrap: wrap; }
+.comment .who { font-size: 12px; color: var(--muted); margin-bottom: var(--space-3); display: flex; gap: var(--space-3); align-items: center; flex-wrap: wrap; }
 .thread { border-left: 2px solid var(--line); padding-left: var(--space-4); }
 .thread.resolved { border-color: var(--ok); }
 .thread > summary, .checks-all > summary { cursor: pointer; list-style: none; display: flex; gap: var(--space-3); align-items: baseline; flex-wrap: wrap; font-size: 14px; }
