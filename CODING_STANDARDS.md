@@ -1,0 +1,33 @@
+# Coding standards
+
+Read at review time. `bun run check` already enforces the mechanical rules (types,
+`scripts/lint.ts`, tests); these are the judgement calls it cannot make. Each rule names the
+review finding that produced it.
+
+## Data from GitHub
+
+- Every GitHub request is for a Tracked Repository. A code path that could reach `gh` for a
+  repository outside the Allowlist (a URL parameter, a cross-reference, a search hit) checks
+  the Allowlist first.
+- A value GitHub leaves out is `null`, never `""` or a placeholder, and every enum from GitHub
+  has a rendered fallback for values the code does not know. (An empty author became `""`; an
+  unknown review state rendered `undefined`.)
+- Parsers of GitHub text match on boundaries: `#12` inside `abc#123` or a URL is not a
+  reference. Handle CRLF wherever text is split into lines.
+
+## Web layer
+
+- Input from the URL or a request body is untrusted: malformed input (bad percent-encoding, an
+  unknown method, a path with `..`) answers 4xx, never 500 and never a filesystem access.
+- Markup goes through the escaping helper; an opt-out wraps only HTML the code built itself or
+  rendered from trusted markdown, and the diff says why.
+- A new CSS rule wins over the rules it is meant to override: check the cascade against the
+  existing selectors for the same elements (`.panel h2` beat `.panel-head h2`).
+- Spacing uses the `--space-*` scale. A value off the scale needs a reason in the diff.
+
+## Shape
+
+- One implementation per behaviour: import or export the existing helper instead of writing a
+  second copy (three `esc` copies once lived side by side).
+- Names follow `GLOSSARY.md`. A new domain concept gets a glossary entry in the same change.
+- Tests drive time through a fake Clock and never sleep to wait for state.

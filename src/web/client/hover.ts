@@ -2,6 +2,7 @@
 // the server's cache. One request per Item, ever, per page load.
 
 import type { Item } from "../../github/types.ts";
+import { html, type SafeHtml } from "../html.ts";
 import { authorMarkup } from "./avatar.ts";
 
 type Summary = Pick<Item, "repo" | "number" | "kind" | "title" | "state" | "author" | "body">;
@@ -19,9 +20,6 @@ function load(id: string): Promise<Summary | null> {
   return request;
 }
 
-const esc = (value: string): string =>
-  value.replace(/[&<>"']/g, (char) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[char] as string);
-
 let card: HTMLDivElement | null = null;
 let pending: string | null = null;
 
@@ -35,8 +33,8 @@ function cardElement(): HTMLDivElement {
 }
 
 /** The card's metadata line: repo#n · kind · the author's avatar (the name is in its title). */
-export const cardMeta = (summary: Summary): string =>
-  `<div class="meta">${esc(summary.repo)}#${summary.number} · ${esc(summary.kind)} · ${authorMarkup(summary.author)}</div>`;
+export const cardMeta = (summary: Summary): SafeHtml =>
+  html`<div class="meta">${summary.repo}#${summary.number} · ${summary.kind} · ${authorMarkup(summary.author)}</div>`;
 
 export function hideItemCard(): void {
   pending = null;
@@ -47,21 +45,21 @@ export function hideItemCard(): void {
 export async function showItemCard(id: string, x: number, y: number): Promise<void> {
   pending = id;
   const element = cardElement();
-  element.innerHTML = `<div class="meta">${esc(id)}</div>`;
+  element.innerHTML = String(html`<div class="meta">${id}</div>`);
   element.style.left = `${Math.min(x + 12, window.innerWidth - 440)}px`;
   element.style.top = `${Math.min(y + 14, window.innerHeight - 220)}px`;
   element.classList.add("on");
   const summary = await load(id);
   if (pending !== id) return;
   if (!summary) {
-    element.innerHTML = `<div class="meta">${esc(id)}</div><div class="muted">not in the cache</div>`;
+    element.innerHTML = String(html`<div class="meta">${id}</div><div class="muted">not in the cache</div>`);
     return;
   }
-  element.innerHTML =
-    `<div class="head"><span class="badge state-${esc(summary.state.toLowerCase())}">${esc(summary.state.toLowerCase())}</span>` +
-    `<span>${esc(summary.title)}</span></div>` +
-    cardMeta(summary) +
-    `<pre>${esc(summary.body.split("\n").slice(0, 6).join("\n").slice(0, 420)) || "no body"}</pre>`;
+  const state = summary.state.toLowerCase();
+  const body = summary.body.split("\n").slice(0, 6).join("\n").slice(0, 420);
+  element.innerHTML = String(
+    html`<div class="head"><span class="badge state-${state}">${state}</span><span>${summary.title}</span></div>${cardMeta(summary)}<pre>${body || "no body"}</pre>`,
+  );
 }
 
 /** Delegated hover for any element carrying data-gh-item (Item refs, list rows, cards). */

@@ -1,19 +1,18 @@
 // The client's copy of the one avatar (src/web/avatar.ts), plus the one job only the browser can do:
 // a login GitHub has no picture for (github-actions 404s) shows its name in the same slot.
 
-const esc = (value: string): string =>
-  value.replace(/[&<>"']/g, (char) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[char] as string);
+import { html, type SafeHtml } from "../html.ts";
 
 /** A login's GitHub avatar in a 20px round slot; `alt` and `title` carry the name. */
-export const avatarMarkup = (login: string): string =>
-  `<img class="avatar" src="https://github.com/${esc(encodeURIComponent(login))}.png?size=40" alt="${esc(login)}" title="${esc(login)}" loading="lazy" width="20" height="20">`;
+export const avatarMarkup = (login: string): SafeHtml =>
+  html`<img class="avatar" src="https://github.com/${encodeURIComponent(login)}.png?size=40" alt="${login}" title="${login}" loading="lazy" width="20" height="20">`;
 
 /** The name in an avatar's place, for a login GitHub has no picture for. */
-export const avatarName = (login: string): string =>
-  `<span class="avatar-name" title="${esc(login)}">${esc(login)}</span>`;
+export const avatarName = (login: string): SafeHtml =>
+  html`<span class="avatar-name" title="${login}">${login}</span>`;
 
 /** An author slot: the avatar, or ghost text when the Item has no author. */
-export const authorMarkup = (login: string | null): string => (login ? avatarMarkup(login) : "ghost");
+export const authorMarkup = (login: string | null): SafeHtml => (login ? avatarMarkup(login) : html`ghost`);
 
 /**
  * Swap every broken avatar for the name. `error` does not bubble, so the listener captures it;
@@ -25,7 +24,7 @@ export function installAvatarFallback(): void {
     (event) => {
       const target = event.target as HTMLElement | null;
       if (!target?.classList?.contains("avatar")) return;
-      target.outerHTML = avatarName((target as HTMLImageElement).alt);
+      target.outerHTML = String(avatarName((target as HTMLImageElement).alt));
     },
     true,
   );

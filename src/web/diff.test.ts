@@ -58,10 +58,10 @@ test("split pairing leaves the left empty for a pure addition", () => {
 });
 
 test("a file with more than 400 changed lines starts collapsed, a smaller one open", () => {
-  const html = diffPane([
+  const html = String(diffPane([
     { path: "big.ts", additions: 401, deletions: 0, patch: "@@ -0,0 +1 @@\n+x" },
     { path: "small.ts", additions: 1, deletions: 0, patch: "@@ -0,0 +1 @@\n+x" },
-  ]);
+  ]));
   expect(html).toContain(`<details class="file"><summary><span class="name">big.ts`);
   expect(html).toContain(`<details class="file" open><summary><span class="name">small.ts`);
 });

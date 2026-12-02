@@ -14,6 +14,7 @@
 
 import { mkdir } from "node:fs/promises";
 import { join, resolve } from "node:path";
+import type { Clock } from "../clock.ts";
 import type { FeedbackPayload, GeneralFeedback, PageFeedback, Rect, RegionFeedback } from "./types.ts";
 
 /** Bundle the overlay for the browser; the caller serves it as /assets/feedback.js. */
@@ -30,7 +31,7 @@ export async function buildOverlay(): Promise<string> {
 }
 
 /** POST /api/feedback/send: write the folder, then announce it with recado. */
-export async function sendFeedback(request: Request): Promise<Response> {
+export async function sendFeedback(request: Request, clock: Clock): Promise<Response> {
   const dir = process.env.FEEDBACK_DIR?.trim();
   const to = process.env.FEEDBACK_TO?.trim();
   if (!dir || !to) {
@@ -51,7 +52,7 @@ export async function sendFeedback(request: Request): Promise<Response> {
   }
   const payload = normalize(raw);
 
-  const sentAt = new Date();
+  const sentAt = new Date(clock());
   const folder = join(resolve(dir), `feedback-${fileStamp(sentAt)}`);
   await mkdir(folder, { recursive: true });
 
