@@ -23,6 +23,16 @@ const SPACE_TOKENS: Record<string, string> = {
   "32": "--space-7",
 };
 
+// Spacing the scale cannot express, kept on purpose. An entry needs its reason on the line.
+const SPACE_ALLOWED: Record<string, string> = {
+  "1": "hairline",
+  "-1": "hairline",
+  "-20": "cancels main.shell's 20px padding (.item-sticky)",
+  "20": "the shell gutter (.shell, main.shell, .item-sticky)",
+  "28": "the .repo-group rhythm",
+  "80": "main.shell's bottom padding",
+};
+
 const rules: Rule[] = [
   {
     // Server code reads time through the injected Clock so tests can fake it.
@@ -48,17 +58,24 @@ const rules: Rule[] = [
         : null,
   },
   {
-    // Spacing that sits on the scale uses its token, so the scale stays the single source.
+    // Spacing — margins, padding, gaps and pins — uses the scale, so the scale stays the single
+    // source: an on-scale value is its token, and anything else is allowed above or a fix.
     files: ["src/web/styles.ts"],
     check: (line) => {
       const hits: string[] = [];
-      for (const decl of line.matchAll(/(?<![-\w])(?:margin|padding|gap|row-gap|column-gap)(?:-[a-z]+)?\s*:\s*([^;}]+)/g)) {
-        for (const px of (decl[1] ?? "").matchAll(/(?<![\w.-])(\d+)px/g)) {
-          const token = SPACE_TOKENS[px[1] ?? ""];
-          if (token) hits.push(`${px[1]}px is var(${token})`);
+      for (const decl of line.matchAll(
+        /(?<![-\w])(?:margin|padding|gap|row-gap|column-gap|inset|top|left|right|bottom)(?:-[a-z]+)?\s*:\s*([^;}]+)/g,
+      )) {
+        for (const px of (decl[1] ?? "").matchAll(/(?<![\w.])(-?\d+)px/g)) {
+          const value = px[1] ?? "";
+          if (value in SPACE_ALLOWED) continue;
+          const token = SPACE_TOKENS[String(Math.abs(Number(value)))];
+          if (!token) hits.push(`${value}px is off the scale (2, 4, 8, 12, 16, 24, 32)`);
+          else if (value.startsWith("-")) hits.push(`${value}px is calc(-1 * var(${token}))`);
+          else hits.push(`${value}px is var(${token})`);
         }
       }
-      return hits.length ? `use the spacing token: ${hits.join(", ")}` : null;
+      return hits.length ? `use the spacing scale: ${hits.join(", ")}` : null;
     },
   },
 ];
