@@ -92,9 +92,12 @@ h2 { font-size: 15px; }
 .pr-icon.state-open { color: var(--ok); } .pr-icon.state-merged { color: var(--merged); } .pr-icon.state-closed { color: var(--closing); }
 .pr-icon.draft { color: var(--muted); }
 .pr-flags { display: inline-flex; gap: 6px; flex: none; }
+.pr-flag { width: 14px; height: 14px; }
 .pr-flag svg { width: 14px; height: 14px; }
 .pr-flag.ok { color: var(--ok); } .pr-flag.bad { color: var(--closing); } .pr-flag.wait { color: var(--warn); } .pr-flag.off { color: var(--muted); }
-.pr-num, .pr-updated { color: var(--muted); font-size: 13px; white-space: nowrap; }
+.pr-num, .pr-updated { color: var(--muted); font-size: 13px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.pr-num { min-width: 5ch; }
+.pr-updated { min-width: 8ch; text-align: right; }
 .hover-card { position: fixed; z-index: 50; max-width: 420px; background: var(--panel-2); border: 1px solid var(--line);
   border-radius: 8px; padding: 8px 10px; box-shadow: 0 10px 28px var(--shadow); pointer-events: none; display: none; font-size: 13px; }
 .hover-card.on { display: block; }

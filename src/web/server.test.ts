@@ -215,8 +215,11 @@ test("a Home row shows draft, review-decision and checks icons from the PR's fie
   const html = await (await get(handler, "/")).text();
   const rows = html.split(`<span class="pr-flags">`);
 
-  expect(rows).toHaveLength(2); // only the PR with fields shows a flags group
+  expect(rows).toHaveLength(3); // every row has a flags group
+  const slots = (row: string) => row.split("</span></span>")[0]!.match(/<span class="pr-flag[ "]/g)!.length;
+  expect([slots(rows[1]!), slots(rows[2]!)]).toEqual([3, 3]); // fixed slots keep the columns aligned
   const flagged = rows[1]!.split("</span></span>")[0]!;
+  expect(rows[2]!.split("</span></span>")[0]!).not.toContain("aria-label");
   expect(flagged).toContain(`aria-label="Draft"`);
   expect(flagged).toContain(`aria-label="Review: changes requested"`);
   expect(flagged).toContain(`aria-label="Checks: failing"`);
