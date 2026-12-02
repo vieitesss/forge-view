@@ -112,13 +112,18 @@ function resetAt(headers: Record<string, string>, clock: Clock): Date | null {
 
 async function send(runner: GhRunner, clock: Clock, args: string[], input?: string): Promise<GhResponse> {
   const response = await runner(args, input);
+  failOn(args, response, clock);
+  return response;
+}
+
+/** Throws for a spent rate limit, which the caller backs off from, and for any other non-2xx. */
+function failOn(args: string[], response: GhResponse, clock: Clock): void {
   if (isRateLimited(response)) {
     throw new RateLimited(resetAt(response.headers, clock), `GitHub rate limit: ${(response.body || response.stderr).slice(0, 300)}`);
   }
   if (response.status < 200 || response.status >= 300) {
     throw new Error(`gh ${args.join(" ")} failed (${response.status}): ${(response.body || response.stderr).slice(0, 400)}`);
   }
-  return response;
 }
 
 /**
@@ -154,6 +159,34 @@ export async function graphql<T>(
 export async function rest<T>(runner: GhRunner, path: string, clock: Clock = systemClock): Promise<T> {
   const response = await send(runner, clock, ["api", "--include", path]);
   return JSON.parse(response.body) as T;
+}
+
+/** What a conditional REST request learned: the resource moved or it did not, and its ETag. */
+export interface ConditionalResponse {
+  /** False for `304 Not Modified`: nothing changed since the ETag that was sent. */
+  changed: boolean;
+  /** The ETag to send next time, null when GitHub has never given one. */
+  etag: string | null;
+}
+
+/**
+ * One REST request that asks only for what changed. GitHub answers `304 Not Modified` when the
+ * ETag still holds; `gh` exits 1 for it and writes the response head all the same, so the head
+ * is what decides. A 304 is an answer, not a failure, and costs no rate limit.
+ */
+export async function conditionalRest(
+  runner: GhRunner,
+  path: string,
+  etag: string | null,
+  clock: Clock = systemClock,
+): Promise<ConditionalResponse> {
+  const args = ["api", "--include", ...(etag === null ? [] : ["-H", `If-None-Match: ${etag}`]), path];
+  const response = await runner(args);
+  // GitHub answers a 304 with the same ETag, sometimes in its strong form; either is sendable.
+  const next = response.headers.etag ?? etag;
+  if (response.status === 304) return { changed: false, etag: next };
+  failOn(args, response, clock);
+  return { changed: true, etag: response.headers.etag ?? null };
 }
 
 /** The owner's login. In-flight PRs are the ones they authored. */

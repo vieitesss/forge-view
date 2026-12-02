@@ -2,33 +2,48 @@ import { afterEach, expect, test } from "bun:test";
 
 import { fakeClock, type FakeClock } from "../fake-clock.ts";
 import { RateLimited } from "../github/gh.ts";
-import type { Item, ItemDetail, ItemKind, RepoItems } from "../github/types.ts";
+import type { RepoProbe } from "../github/repo.ts";
+import type { Item, ItemDetail, ItemKind, ItemState, ListedPR, PullRequest, RepoItems } from "../github/types.ts";
 import { openStore, type Store } from "../store/index.ts";
 import {
   BACKOFF_WITHOUT_RESET_MS,
   ITEM_FRESH_MS,
   POLL_EVERY_MS,
+  PROBE_EVERY_MS,
   createPoller,
   type Poller,
 } from "./poller.ts";
 
 const OWNER = "vieitesss";
 
-const item = (repo: string, kind: ItemKind, number: number): Item => ({
+const item = (repo: string, kind: ItemKind, number: number, state: ItemState = "OPEN"): Item => ({
   repo,
   number,
   kind,
   title: `Item ${number}`,
-  state: "OPEN",
+  state,
   author: OWNER,
   url: `https://github.com/${repo}/${kind === "pr" ? "pull" : "issues"}/${number}`,
   updatedAt: "2026-05-01T09:00:00Z",
   body: "",
   isDraft: false,
-  mergedAt: null,
-  closedAt: null,
+  mergedAt: state === "MERGED" ? "2026-05-02T09:00:00Z" : null,
+  closedAt: state === "CLOSED" ? "2026-05-02T09:00:00Z" : null,
   links: [],
 });
+
+const listedPR = (repo: string, number: number, state: ItemState = "OPEN"): ListedPR => ({
+  ...item(repo, "pr", number, state),
+  inFlight: false,
+  checks: null,
+  reviewDecision: null,
+  copilot: null,
+});
+
+const mergedPR = (repo: string, number: number): PullRequest => {
+  const { inFlight: _inFlight, ...pr } = listedPR(repo, number, "MERGED");
+  return pr;
+};
 
 const repoItems = (repo: string): RepoItems => ({
   repo,
@@ -39,8 +54,8 @@ const repoItems = (repo: string): RepoItems => ({
   closedLast30Days: [],
 });
 
-const itemDetail = (repo: string, kind: ItemKind, number: number): ItemDetail => ({
-  item: item(repo, kind, number),
+const itemDetail = (repo: string, kind: ItemKind, number: number, state: ItemState = "OPEN"): ItemDetail => ({
+  item: item(repo, kind, number, state),
   copilot: null,
   comments: [],
   reviewThreads: [],
@@ -77,16 +92,23 @@ const fakeTimer = (): {
 
 /** Lets the async cycle that a tick started run to its end. */
 const drain = async (): Promise<void> => {
-  for (let i = 0; i < 5; i += 1) await new Promise((resolve) => setTimeout(resolve, 0));
+  for (let i = 0; i < 10; i += 1) await new Promise((resolve) => setTimeout(resolve, 0));
 };
 
 interface Github {
   repoCalls: string[];
   itemCalls: string[];
+  /** Every probe, with the ETag it carried. */
+  probes: Array<{ repo: string; etag: string | null }>;
+  /** What the fake probe answers, and which repositories it fails for. Mutated by a test. */
+  probe: { changed: boolean; etag: string | null; failures: Record<string, Error> };
+  /** The state a fetched Item comes back with, by `repo#number`. Defaults to OPEN. */
+  states: Map<string, ItemState>;
   /** The most `fetchRepo` calls that were ever in flight at once. */
   peak: () => number;
   fetchRepo: (repo: string, owner: string) => Promise<RepoItems>;
   fetchItem: (repo: string, kind: ItemKind, number: number) => Promise<ItemDetail>;
+  fetchProbe: (repo: string, etag: string | null) => Promise<RepoProbe>;
   viewer: () => Promise<string>;
 }
 
@@ -94,11 +116,17 @@ interface Github {
 const fakeGithub = (failures: Record<string, Error> = {}): Github => {
   const repoCalls: string[] = [];
   const itemCalls: string[] = [];
+  const probes: Array<{ repo: string; etag: string | null }> = [];
+  const probe = { changed: false, etag: 'W/"v1"' as string | null, failures: {} as Record<string, Error> };
+  const states = new Map<string, ItemState>();
   let active = 0;
   let peak = 0;
   return {
     repoCalls,
     itemCalls,
+    probes,
+    probe,
+    states,
     peak: () => peak,
     fetchRepo: async (repo) => {
       repoCalls.push(repo);
@@ -116,11 +144,20 @@ const fakeGithub = (failures: Record<string, Error> = {}): Github => {
     fetchItem: async (repo, kind, number) => {
       itemCalls.push(`${repo}#${number}`);
       await new Promise((resolve) => setTimeout(resolve, 0));
-      return itemDetail(repo, kind, number);
+      return itemDetail(repo, kind, number, states.get(`${repo}#${number}`) ?? "OPEN");
+    },
+    fetchProbe: async (repo, etag) => {
+      probes.push({ repo, etag });
+      const failure = probe.failures[repo];
+      if (failure !== undefined) throw failure;
+      return { changed: probe.changed, etag: probe.etag };
     },
     viewer: async () => OWNER,
   };
 };
+
+/** A probe that finds nothing new: enough for a test that is not about probing. */
+const quietProbe = async (_repo: string, etag: string | null): Promise<RepoProbe> => ({ changed: false, etag });
 
 interface Harness {
   store: Store;
@@ -142,7 +179,15 @@ const harness = (repos: string[], failures: Record<string, Error> = {}): Harness
   for (const repo of repos) store.track(repo);
   const github = fakeGithub(failures);
   const timer = fakeTimer();
-  const poller = createPoller({ store, ...github, clock, setTimer: timer.setTimer });
+  const poller = createPoller({
+    store,
+    fetchRepo: github.fetchRepo,
+    fetchItem: github.fetchItem,
+    fetchProbe: github.fetchProbe,
+    viewer: github.viewer,
+    clock,
+    setTimer: timer.setTimer,
+  });
   return { store, poller, github, clock, timer };
 };
 
@@ -156,21 +201,135 @@ test("starting polls every Tracked Repository once, one at a time", async () => 
   expect(github.repoCalls).toEqual(["prefapp/daggerverse", "prefapp/claims"]);
   expect(github.peak()).toBe(1);
   expect(store.getRepo("prefapp/claims")?.value.repo).toBe("prefapp/claims");
-  expect(timer.everyMs()).toBe(POLL_EVERY_MS);
+  expect(timer.everyMs()).toBe(PROBE_EVERY_MS);
   expect(timer.cancelled()).toBe(true);
 });
 
-test("every tick polls the Allowlist as it is now, so an untracked repository stops", async () => {
+test("every tick reads the Allowlist as it is now, so an untracked repository stops", async () => {
   const { poller, github, timer, store } = harness(["prefapp/daggerverse", "prefapp/claims"]);
   poller.start();
   await drain();
 
   store.untrack("prefapp/claims");
+  github.probe.changed = true;
   timer.tick();
   await drain();
   poller.stop();
 
+  expect(github.probes.map((probe) => probe.repo)).toEqual(["prefapp/daggerverse", "prefapp/claims", "prefapp/daggerverse"]);
   expect(github.repoCalls).toEqual(["prefapp/daggerverse", "prefapp/claims", "prefapp/daggerverse"]);
+});
+
+test("a probe that finds no change refetches no listing", async () => {
+  const { poller, github, store } = harness(["prefapp/daggerverse"]);
+  store.putRepo("prefapp/daggerverse", repoItems("prefapp/daggerverse"));
+
+  poller.start();
+  await drain();
+  poller.stop();
+
+  expect(github.repoCalls).toEqual([]);
+  // Nothing is cached about the listing's ETag, so the first probe asks unconditionally.
+  expect(github.probes).toEqual([{ repo: "prefapp/daggerverse", etag: null }]);
+});
+
+test("a probe that finds a change refetches the listing once, with the ETag it was answered", async () => {
+  const { poller, github, store, clock, timer } = harness(["prefapp/daggerverse"]);
+  store.putRepo("prefapp/daggerverse", repoItems("prefapp/daggerverse"));
+  github.probe.changed = true;
+  github.probe.etag = 'W/"v1"';
+  poller.start();
+  await drain();
+
+  github.probe.changed = false;
+  github.probe.etag = 'W/"v2"';
+  clock.advance(PROBE_EVERY_MS);
+  timer.tick();
+  await drain();
+  poller.stop();
+
+  expect(github.repoCalls).toEqual(["prefapp/daggerverse"]);
+  expect(github.probes.map((probe) => probe.etag)).toEqual([null, 'W/"v1"']);
+});
+
+test("the full refresh runs after POLL_EVERY_MS even when no probe saw a change", async () => {
+  const { poller, github, store, clock, timer } = harness(["prefapp/daggerverse"]);
+  store.putRepo("prefapp/daggerverse", repoItems("prefapp/daggerverse"));
+  poller.start();
+  await drain();
+
+  clock.advance(POLL_EVERY_MS - PROBE_EVERY_MS);
+  timer.tick();
+  await drain();
+  expect(github.repoCalls).toEqual([]);
+
+  clock.advance(PROBE_EVERY_MS);
+  timer.tick();
+  await drain();
+  poller.stop();
+
+  expect(github.repoCalls).toEqual(["prefapp/daggerverse"]);
+});
+
+test("a rate limit on a probe silences every probe until it resets", async () => {
+  const clock = fakeClock();
+  const resetAt = new Date(clock() + 60_000);
+  const store = openStore(":memory:", clock);
+  stores.push(store);
+  store.track("prefapp/daggerverse");
+  const probes: Array<string | null> = [];
+  const repoCalls: string[] = [];
+  const timer = fakeTimer();
+  let limited = true;
+  const poller = createPoller({
+    store,
+    fetchRepo: async (repo) => {
+      repoCalls.push(repo);
+      return repoItems(repo);
+    },
+    fetchItem: async (repo, kind, number) => itemDetail(repo, kind, number),
+    fetchProbe: async (_repo, etag) => {
+      probes.push(etag);
+      if (limited) throw new RateLimited(resetAt, "GitHub rate limit: slow down");
+      return { changed: false, etag };
+    },
+    viewer: async () => OWNER,
+    clock,
+    setTimer: timer.setTimer,
+  });
+
+  poller.start();
+  await drain();
+  expect(poller.status().backedOffUntil).toEqual(resetAt);
+  expect(repoCalls).toEqual([]);
+
+  timer.tick();
+  await drain();
+  expect(probes).toHaveLength(1);
+
+  limited = false;
+  clock.advance(60_000);
+  timer.tick();
+  await drain();
+  poller.stop();
+
+  expect(probes).toHaveLength(2);
+  expect(repoCalls).toEqual(["prefapp/daggerverse"]);
+  expect(poller.status().backedOffUntil).toBeNull();
+});
+
+test("an untracked repository is never probed", async () => {
+  const { poller, github, store, timer } = harness(["prefapp/daggerverse"]);
+  poller.start();
+  await drain();
+  store.untrack("prefapp/daggerverse");
+
+  timer.tick();
+  await drain();
+  poller.stop();
+
+  expect(github.probes.map((probe) => probe.repo)).toEqual(["prefapp/daggerverse"]);
+  expect(github.repoCalls).toEqual(["prefapp/daggerverse"]);
 });
 
 test("a rate limit stops every call until it resets, then polling resumes", async () => {
@@ -193,6 +352,7 @@ test("a rate limit stops every call until it resets, then polling resumes", asyn
       return repoItems(repo);
     },
     fetchItem: async (repo, kind, number) => itemDetail(repo, kind, number),
+    fetchProbe: quietProbe,
     viewer: async () => OWNER,
     clock,
     setTimer: timer.setTimer,
@@ -226,6 +386,7 @@ test("one failing repository keeps its cached value and does not block the other
     "prefapp/b": new Error("gh api graphql failed (502): bad gateway"),
   });
   store.putRepo("prefapp/b", repoItems("prefapp/b"));
+  github.probe.changed = true;
 
   poller.start();
   await drain();
@@ -234,11 +395,12 @@ test("one failing repository keeps its cached value and does not block the other
   expect(github.repoCalls).toEqual(["prefapp/a", "prefapp/b", "prefapp/c"]);
   const [a, b, c] = poller.status().repos;
   expect([a?.lastSuccessAt !== null, c?.lastSuccessAt !== null]).toEqual([true, true]);
-  expect(b?.lastSuccessAt).toBeNull();
+  // Its probe answered, so that read succeeded; what failed is the listing fetch.
+  expect(b?.lastSuccessAt).not.toBeNull();
   expect(b?.lastError).toContain("502");
   expect(store.getRepo("prefapp/b")?.value.repo).toBe("prefapp/b");
   expect(store.getRepo("prefapp/c")?.value.repo).toBe("prefapp/c");
-  expect(timer.everyMs()).toBe(POLL_EVERY_MS);
+  expect(timer.everyMs()).toBe(PROBE_EVERY_MS);
 });
 
 test("concurrent manual refreshes of one repository share a single fetch", async () => {
@@ -334,6 +496,7 @@ test("a repository untracked mid-cycle is neither fetched nor written back to th
       return repoItems(repo);
     },
     fetchItem: async (repo, kind, number) => itemDetail(repo, kind, number),
+    fetchProbe: quietProbe,
     viewer: async () => OWNER,
     setTimer: timer.setTimer,
   });
@@ -373,6 +536,7 @@ test("a write the store refused is no success: untrack mid-fetch leaves no lastS
       return repoItems(repo);
     },
     fetchItem: async (repo, kind, number) => itemDetail(repo, kind, number),
+    fetchProbe: quietProbe,
     viewer: async () => OWNER,
     clock,
   });
@@ -410,6 +574,7 @@ test("a rate limit with an unusable reset still backs off for one interval", asy
       calls += 1;
       throw new RateLimited(new Date(Number.NaN), "GitHub rate limit: slow down");
     },
+    fetchProbe: quietProbe,
     fetchItem: async (repo, kind, number) => itemDetail(repo, kind, number),
     viewer: async () => OWNER,
     clock,
