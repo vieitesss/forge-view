@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { type GhRunner } from "./gh.ts";
 import { fetchItem } from "./item.ts";
-import { PR_QUERY } from "./queries.ts";
+import { PR_QUERY, PR_REVIEWS_PAGE } from "./queries.ts";
 
 const json = (data: unknown): { status: number; body: string; stderr: string; headers: Record<string, string> } => ({
   status: 200,
@@ -39,6 +39,7 @@ test("a PR page carries the full body, comments, threads, checks, commits and fi
                 pageInfo: { hasNextPage: false, endCursor: null },
                 nodes: [{ author: { login: "rev" }, body: "nit", createdAt: at, url: "https://github.com/acme/widgets/pull/7#c1" }],
               },
+              reviews: { pageInfo: { hasNextPage: false, endCursor: null }, nodes: [] },
               reviewThreads: {
                 pageInfo: { hasNextPage: false, endCursor: null },
                 nodes: [
@@ -211,6 +212,7 @@ test("an issue page carries comments and nothing a PR alone has", async () => {
   expect(detail.item.links).toEqual([{ repo: "acme/widgets", number: 7, closing: false }]);
   expect(detail.comments.map((comment) => comment.body)).toEqual(["on it"]);
   expect(detail.reviewThreads).toEqual([]);
+  expect(detail.reviews).toEqual([]);
   expect(detail.checks).toEqual([]);
   expect(detail.files).toEqual([]);
   expect(detail.commits).toEqual([]);
@@ -235,6 +237,7 @@ test("the body is the raw markdown, so a markdown link is a Link too", async () 
               author: { login: "vieitesss" },
               comments: { pageInfo: { hasNextPage: false, endCursor: null }, nodes: [] },
               reviewThreads: { pageInfo: { hasNextPage: false, endCursor: null }, nodes: [] },
+              reviews: { pageInfo: { hasNextPage: false, endCursor: null }, nodes: [] },
               statusCheckRollup: null,
               commits: { nodes: [] },
             },
@@ -249,4 +252,76 @@ test("the body is the raw markdown, so a markdown link is a Link too", async () 
 
   expect(detail.item.body).toBe(markdown);
   expect(detail.item.links).toEqual([{ repo: "other/tools", number: 12, closing: false }]);
+});
+
+test("a PR's reviews are fetched with the PR, paginated, and mapped (author, body, state, submittedAt, url)", async () => {
+  const review = (n: number, login: string | null, state: string, body: string) => ({
+    author: login === null ? null : { login },
+    body,
+    state,
+    submittedAt: `2026-11-2${n}T10:00:00Z`,
+    url: `https://github.com/acme/widgets/pull/7#pullrequestreview-${n}`,
+  });
+  const requested: Array<{ query: string; after?: string }> = [];
+
+  const runner: GhRunner = async (args, input) => {
+    if (!args.includes("graphql")) return json([]);
+    const { query, variables } = JSON.parse(input ?? "{}") as { query: string; variables: { after?: string } };
+    requested.push({ query, after: variables.after });
+    if (query === PR_REVIEWS_PAGE) {
+      return json({
+        data: {
+          repository: {
+            pullRequest: {
+              reviews: { pageInfo: { hasNextPage: false, endCursor: null }, nodes: [review(2, null, "APPROVED", "")] },
+            },
+          },
+        },
+      });
+    }
+    return json({
+      data: {
+        repository: {
+          nameWithOwner: "acme/widgets",
+          pullRequest: {
+            number: 7,
+            title: "Add gizmo",
+            state: "OPEN",
+            url: "https://github.com/acme/widgets/pull/7",
+            updatedAt: at,
+            body: "b",
+            author: { login: "vieitesss" },
+            comments: { pageInfo: { hasNextPage: false, endCursor: null }, nodes: [] },
+            reviewThreads: { pageInfo: { hasNextPage: false, endCursor: null }, nodes: [] },
+            reviews: {
+              pageInfo: { hasNextPage: true, endCursor: "r-1" },
+              nodes: [review(1, "copilot-pull-request-reviewer", "COMMENTED", "## Pull request overview")],
+            },
+            statusCheckRollup: null,
+            commits: { nodes: [] },
+          },
+        },
+      },
+    });
+  };
+
+  const detail = await fetchItem("acme/widgets", "pr", 7, runner);
+
+  expect(requested.filter((call) => call.query === PR_REVIEWS_PAGE).map((call) => call.after)).toEqual(["r-1"]);
+  expect(detail.reviews).toEqual([
+    {
+      author: "copilot-pull-request-reviewer",
+      body: "## Pull request overview",
+      state: "COMMENTED",
+      submittedAt: "2026-11-21T10:00:00Z",
+      url: "https://github.com/acme/widgets/pull/7#pullrequestreview-1",
+    },
+    {
+      author: null,
+      body: "",
+      state: "APPROVED",
+      submittedAt: "2026-11-22T10:00:00Z",
+      url: "https://github.com/acme/widgets/pull/7#pullrequestreview-2",
+    },
+  ]);
 });

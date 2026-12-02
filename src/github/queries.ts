@@ -89,6 +89,9 @@ const ROLLUP_FIELDS = `statusCheckRollup {
   }
 }`;
 
+/** A review's body is where Copilot's overview lives; its inline comments come as threads. */
+const REVIEW_FIELDS = `author { login } body state submittedAt url`;
+
 /** The last 100 commits, oldest first; a longer PR loses its earliest. */
 const COMMIT_FIELDS = `commits(last: 100) {
   nodes { commit { oid abbreviatedOid messageHeadline committedDate url author { name user { login } } } }
@@ -112,6 +115,10 @@ query PullRequest($owner: String!, $name: String!, $number: Int!) {
           isOutdated
           comments(first: 100) { nodes { ${REVIEW_COMMENT_FIELDS} } }
         }
+      }
+      reviews(first: 100) {
+        ${PAGE_INFO}
+        nodes { ${REVIEW_FIELDS} }
       }
       ${ROLLUP_FIELDS}
       ${COMMIT_FIELDS}
@@ -159,6 +166,18 @@ query PullRequestThreadsPage($owner: String!, $name: String!, $number: Int!, $af
           isOutdated
           comments(first: 100) { nodes { ${REVIEW_COMMENT_FIELDS} } }
         }
+      }
+    }
+  }
+}`;
+
+export const PR_REVIEWS_PAGE = `
+query PullRequestReviewsPage($owner: String!, $name: String!, $number: Int!, $after: String!) {
+  repository(owner: $owner, name: $name) {
+    pullRequest(number: $number) {
+      reviews(first: 100, after: $after) {
+        ${PAGE_INFO}
+        nodes { ${REVIEW_FIELDS} }
       }
     }
   }

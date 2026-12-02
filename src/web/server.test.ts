@@ -1,7 +1,7 @@
 import { afterEach, expect, spyOn, test } from "bun:test";
 
 import { fakeClock } from "../fake-clock.ts";
-import type { ItemDetail, ListedPR, RepoItems } from "../github/index.ts";
+import type { ItemDetail, ListedPR, RepoItems, Review } from "../github/index.ts";
 import type { Poller, PollerStatus } from "../poller/index.ts";
 import { openStore, type Store } from "../store/index.ts";
 import type { RenderMarkdown } from "./markdown.ts";
@@ -172,7 +172,7 @@ test("the hover card finds an Item cached only as detail, whichever kind and rep
   const { store: s, handler } = app();
   s.track("acme/busy");
   const issue = { ...pr("Acme/Busy", 31, { title: "Only fetched in full" }), kind: "issue" as const };
-  s.putItem("acme/busy", 31, { item: issue, comments: [], reviewThreads: [], checks: [], files: [], commits: [] });
+  s.putItem("acme/busy", 31, { item: issue, comments: [], reviewThreads: [], reviews: [], checks: [], files: [], commits: [] });
 
   const res = await get(handler, "/api/item/ACME/busy/31");
 
@@ -239,6 +239,7 @@ const detail = (repo: string, number: number, extra: Partial<ItemDetail> = {}): 
   item: pr(repo, number, { title: "Add the widget", body: "Widget **body**", author: "alice" }),
   comments: [],
   reviewThreads: [],
+  reviews: [],
   checks: [],
   files: [],
   commits: [],
@@ -415,6 +416,68 @@ test("History interleaves comments, review threads and commits, newest first", a
 
   expect(order.every((at) => at > 0)).toBe(true);
   expect(order).toEqual([...order].sort((a, b) => a - b));
+});
+
+test("History shows a review body with its state at submittedAt and skips empty-body reviews", async () => {
+  const review = (body: string, state: "APPROVED" | "CHANGES_REQUESTED" | "COMMENTED", submittedAt: string) => ({ author: "copilot", body, state, submittedAt, url: "https://x/review" });
+  const { store, handler } = app({ markdown: async (text) => text });
+  store.track("acme/app");
+  store.putItem("acme/app", 5, detail("acme/app", 5, {
+    comments: [{ author: "bob", body: "older-comment", createdAt: "2026-05-01T10:00:00Z", url: "https://x/c", path: null, line: null }],
+    reviews: [
+      review("Pull request overview", "COMMENTED", "2026-05-02T10:00:00Z"),
+      review("", "APPROVED", "2026-05-03T10:00:00Z"),
+      review("please fix", "CHANGES_REQUESTED", "2026-05-04T10:00:00Z"),
+    ],
+  }));
+
+  const html = await (await get(handler, "/item/acme/app/5")).text();
+  const order = ["please fix", "Pull request overview", "older-comment"].map((text) => html.indexOf(text));
+
+  expect(order.every((at) => at > 0)).toBe(true);
+  expect(order).toEqual([...order].sort((a, b) => a - b));
+  expect(html).toContain("changes requested");
+  expect(html).not.toContain(">approved<");
+  expect(html.match(/class="comment review"/g)?.length).toBe(2);
+});
+
+test("a review state outside the label map shows its own words, not 'undefined', and its class is escaped", async () => {
+  const review = (body: string, state: string, submittedAt: string) =>
+    ({ author: "copilot", body, state: state as Review["state"], submittedAt, url: "https://x/review" });
+  const { store, handler } = app();
+  store.track("acme/app");
+  store.putItem("acme/app", 5, detail("acme/app", 5, {
+    reviews: [
+      review("dismissed-body", "DISMISSED", "2026-05-02T10:00:00Z"),
+      review("unknown-body", "FUTURE_STATE", "2026-05-03T10:00:00Z"),
+      review("quoted-body", `A"B`, "2026-05-04T10:00:00Z"),
+    ],
+  }));
+
+  const html = await (await get(handler, "/item/acme/app/5")).text();
+
+  expect(html).toContain(`<span class="review-state dismissed">dismissed</span>`);
+  expect(html).toContain(`<span class="review-state future_state">future state</span>`);
+  expect(html).toContain(`<span class="review-state a&quot;b">a&quot;b</span>`);
+  expect(html).not.toContain("undefined");
+});
+
+test("a commit row is an icon with the date as its tooltip, no 'commit' word and no visible date, author beside the headline", async () => {
+  const { store, handler } = app();
+  store.track("acme/app");
+  store.putItem("acme/app", 5, detail("acme/app", 5, {
+    commits: [{ oid: "abc1234def", abbreviatedOid: "abc1234", headline: "the-headline", author: "alice", committedDate: "2026-05-01T10:00:00Z", url: "https://x/commit" }],
+  }));
+
+  const html = await (await get(handler, "/item/acme/app/5")).text();
+  const row = html.match(/<div class="commit">.*?<\/div>/s)?.[0] ?? "";
+
+  expect(row).toContain(`<svg class="commit-icon"`);
+  expect(row).toMatch(/title="[^"]*2026[^"]*"/);
+  expect(row).toMatch(/aria-label="[^"]*2026[^"]*"/);
+  expect(row).not.toContain(">commit<");
+  expect(row.replace(/<svg.*?<\/svg>/s, "").replace(/(title|aria-label)="[^"]*"/g, "")).not.toMatch(/ago|2026|May/);
+  expect(row.indexOf("the-headline")).toBeLessThan(row.indexOf("alice"));
 });
 
 test("a resolved review thread is collapsed and an open one is not", async () => {

@@ -1,7 +1,7 @@
 // The Item page: a sticky header with tabs, then Overview (graph slot, body) and
 // History. Pure HTML from an `ItemDetail`; the server decides when to send it (see server.ts).
 
-import type { CheckRun, Comment, Commit, ItemDetail, ReviewThread } from "../github/index.ts";
+import type { CheckRun, Comment, Commit, ItemDetail, Review, ReviewThread } from "../github/index.ts";
 import { diffPane } from "./diff.ts";
 import { graphSlot, type GraphData } from "./graph.ts";
 import { esc } from "./layout.ts";
@@ -134,17 +134,44 @@ async function threadBlock(markdown: Markdown, thread: ReviewThread, repo: strin
   return `<details class="thread${thread.resolved ? " resolved" : ""}"${thread.resolved ? "" : " open"}><summary><span class="path">${esc(where)}</span> <span class="muted">${esc(first?.author ?? "ghost")} · ${count} · ${state}</span></summary>${comments.join("")}</details>`;
 }
 
-const commitBlock = (commit: Commit): string =>
-  `<div class="commit"><span class="muted">commit</span> <a class="sha" href="${esc(commit.url)}" target="_blank" rel="noreferrer">${esc(commit.abbreviatedOid)}</a> ` +
-  `<span class="headline">${esc(commit.headline)}</span> ` +
-  `<span class="muted">${commit.author ? `${esc(commit.author)} · ` : ""}${esc(when(commit.committedDate))}</span></div>`;
+const COMMIT_ICON = `<svg class="commit-icon" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" focusable="false"><path d="M0 8h5M11 8h5" stroke="currentColor" stroke-width="1.5" fill="none"/><circle cx="8" cy="8" r="3" stroke="currentColor" stroke-width="1.5" fill="none"/></svg>`;
 
-/** Comments, review threads (at their first comment) and commits, newest first. */
+/** One line: icon (date on hover), sha, headline (truncates), author. */
+const commitBlock = (commit: Commit): string => {
+  const date = esc(when(commit.committedDate));
+  return `<div class="commit"><span class="muted commit-mark" title="${date}" aria-label="${date}" role="img">${COMMIT_ICON}</span>` +
+    `<a class="sha" href="${esc(commit.url)}" target="_blank" rel="noreferrer">${esc(commit.abbreviatedOid)}</a>` +
+    `<span class="headline">${esc(commit.headline)}</span>` +
+    (commit.author ? `<span class="muted author">${esc(commit.author)}</span>` : "") +
+    `</div>`;
+};
+
+const REVIEW_STATE: Record<string, string> = {
+  approved: "approved",
+  changes_requested: "changes requested",
+  commented: "commented",
+  dismissed: "dismissed",
+  pending: "pending",
+};
+
+/** A review's summary body as a comment card with its verdict. A state GitHub adds later
+ * falls back to its own words, so an unknown value never prints `undefined`. */
+async function reviewBlock(markdown: Markdown, review: Review, repo: string): Promise<string> {
+  const kind = String(review.state).toLowerCase();
+  const label = REVIEW_STATE[kind] ?? kind.replaceAll("_", " ");
+  const who = `<div class="who">${userLink(review.author)} <span class="review-state ${esc(kind)}">${esc(label)}</span> <span>${esc(when(review.submittedAt))}</span> ${ghLink(review.url)}</div>`;
+  return `<div class="comment review">${who}${await markdownBlock(markdown, review.body, repo, COMMENT_CAP)}</div>`;
+}
+
+/** Comments, reviews with a body, review threads (at their first comment) and commits, newest first. */
 async function historyHtml(markdown: Markdown, detail: ItemDetail): Promise<string> {
   const repo = detail.item.repo;
   const entries = [
     ...detail.commits.map((commit) => ({ at: commit.committedDate, html: Promise.resolve(commitBlock(commit)) })),
     ...detail.comments.map((comment) => ({ at: comment.createdAt, html: commentBlock(markdown, comment, repo) })),
+    ...detail.reviews
+      .filter((review) => review.body.trim() !== "")
+      .map((review) => ({ at: review.submittedAt, html: reviewBlock(markdown, review, repo) })),
     ...detail.reviewThreads.map((thread) => ({ at: thread.comments[0]?.createdAt ?? "", html: threadBlock(markdown, thread, repo) })),
   ].sort((a, b) => b.at.localeCompare(a.at));
   const rendered = await Promise.all(entries.map((entry) => entry.html));

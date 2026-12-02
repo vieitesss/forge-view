@@ -10,14 +10,16 @@ import {
   toComment,
   toFiles,
   toFullItem,
+  toReview,
   toThread,
   type RawComment,
   type RawFile,
   type RawIssue,
   type RawPullRequest,
+  type RawReview,
   type RawThread,
 } from "./map.ts";
-import { ISSUE_COMMENTS_PAGE, ISSUE_QUERY, PR_COMMENTS_PAGE, PR_QUERY, PR_THREADS_PAGE } from "./queries.ts";
+import { ISSUE_COMMENTS_PAGE, ISSUE_QUERY, PR_COMMENTS_PAGE, PR_QUERY, PR_REVIEWS_PAGE, PR_THREADS_PAGE } from "./queries.ts";
 import type { ChangedFile, ItemDetail, ItemKind } from "./types.ts";
 
 export async function fetchItem(
@@ -54,6 +56,7 @@ export async function fetchItem(
       item: toFullItem(issue, data.repository.nameWithOwner, "issue"),
       comments: comments.map(toComment),
       reviewThreads: [],
+      reviews: [],
       checks: [],
       files: [],
       commits: [],
@@ -69,7 +72,7 @@ export async function fetchItem(
   const pullRequest = data.repository.pullRequest;
   if (pullRequest === null) throw new Error(`No pull request ${repo}#${number}`);
 
-  const [comments, threads, files] = await Promise.all([
+  const [comments, threads, reviews, files] = await Promise.all([
     collect(pullRequest.comments, async (after) => {
       const next = await graphql<{ repository: { pullRequest: { comments: Connection<RawComment> } } }>(
         runner,
@@ -88,6 +91,15 @@ export async function fetchItem(
       );
       return next.repository.pullRequest.reviewThreads;
     }),
+    collect(pullRequest.reviews, async (after) => {
+      const next = await graphql<{ repository: { pullRequest: { reviews: Connection<RawReview> } } }>(
+        runner,
+        PR_REVIEWS_PAGE,
+        { ...variables, after },
+        clock,
+      );
+      return next.repository.pullRequest.reviews;
+    }),
     fetchFiles(runner, repo, number, clock),
   ]);
 
@@ -95,6 +107,7 @@ export async function fetchItem(
     item: toFullItem(pullRequest, data.repository.nameWithOwner, "pr"),
     comments: comments.map(toComment),
     reviewThreads: threads.map(toThread),
+    reviews: reviews.map(toReview),
     checks: toChecks(pullRequest.statusCheckRollup),
     files,
     commits: pullRequest.commits.nodes.map((node) => toCommit(node.commit)),

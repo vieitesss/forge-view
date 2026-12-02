@@ -59,6 +59,7 @@ const itemDetail = (repo: string, number: number): ItemDetail => ({
   item: pullRequest(repo, number),
   comments: [{ author: "vieitesprefapp", body: "Comment", createdAt: "2026-01-02T03:04:05Z", url: "u", path: null, line: null }],
   reviewThreads: [],
+  reviews: [],
   checks: [],
   files: [],
   commits: [],
@@ -328,6 +329,7 @@ test("the cached shape and CACHE_SCHEMA_VERSION change together", () => {
     reviewThreads: [
       { resolved: true, outdated: false, comments: [{ author: "a", body: "b", createdAt: "c", url: "u", path: "p", line: 1 }] },
     ],
+    reviews: [{ author: "a", body: "b", state: "COMMENTED", submittedAt: "d", url: "u" }],
     checks: [{ name: "n", status: "s", conclusion: "c", url: "u" }],
     files: [{ path: "p", additions: 1, deletions: 1, patch: "x" }],
     commits: [{ oid: "o", abbreviatedOid: "a", headline: "h", author: "a", committedDate: "d", url: "u" }],
@@ -344,7 +346,7 @@ test("the cached shape and CACHE_SCHEMA_VERSION change together", () => {
   const hash = Bun.hash(shapeOf(repo).sort().join(" ") + "|" + shapeOf(detail).sort().join(" ")).toString(36);
 
   // Changing a cached type changes the hash: bump CACHE_SCHEMA_VERSION and update both literals here.
-  expect([CACHE_SCHEMA_VERSION, hash]).toEqual([3, "2126elpt616xk"]);
+  expect([CACHE_SCHEMA_VERSION, hash]).toEqual([4, "3hn2hjodip7p9"]);
 });
 
 test("incoming Links are the cached Items, in tracked repositories, that point at an Item; a detail row beats its listing", () => {

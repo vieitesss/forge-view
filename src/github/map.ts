@@ -15,6 +15,7 @@ import type {
   PullRequest,
   RepoItems,
   ReviewDecision,
+  Review,
   ReviewThread,
 } from "./types.ts";
 
@@ -62,6 +63,14 @@ export interface RawComment {
   line?: number | null;
 }
 
+export interface RawReview {
+  author: { login: string } | null;
+  body: string;
+  state: Review["state"];
+  submittedAt: string | null;
+  url: string;
+}
+
 export interface RawThread {
   isResolved: boolean;
   isOutdated: boolean;
@@ -92,6 +101,7 @@ export interface RawIssue extends RawItem {
 export interface RawPullRequest extends RawItem {
   comments: Connection<RawComment>;
   reviewThreads: Connection<RawThread>;
+  reviews: Connection<RawReview>;
   statusCheckRollup: RawRollup | null;
   commits: { nodes: Array<{ commit: RawCommit }> };
 }
@@ -190,6 +200,16 @@ export function toComment(raw: RawComment): Comment {
     url: raw.url,
     path: raw.path ?? null,
     line: raw.line ?? null,
+  };
+}
+
+export function toReview(raw: RawReview): Review {
+  return {
+    author: raw.author?.login ?? null,
+    body: raw.body ?? "",
+    state: raw.state,
+    submittedAt: raw.submittedAt ?? "",
+    url: raw.url,
   };
 }
 

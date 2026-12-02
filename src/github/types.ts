@@ -6,7 +6,7 @@
  * Bumped whenever a cached type below (`RepoItems`, `ItemDetail`) or the store's key layout
  * changes. `store.test.ts` pins a hash of those shapes next to this number.
  */
-export const CACHE_SCHEMA_VERSION = 3;
+export const CACHE_SCHEMA_VERSION = 4;
 
 export type ItemKind = "pr" | "issue";
 export type ItemState = "OPEN" | "CLOSED" | "MERGED";
@@ -87,6 +87,16 @@ export interface ReviewThread {
   comments: Comment[];
 }
 
+/** A PR review as a whole: its summary body and verdict, apart from its inline comments. */
+export interface Review {
+  author: string | null;
+  /** Empty when the reviewer only left inline comments. */
+  body: string;
+  state: "APPROVED" | "CHANGES_REQUESTED" | "COMMENTED" | "DISMISSED" | "PENDING";
+  submittedAt: string;
+  url: string;
+}
+
 export interface CheckRun {
   name: string;
   status: string;
@@ -118,6 +128,8 @@ export interface ItemDetail {
   comments: Comment[];
   /** Always empty for an issue. */
   reviewThreads: ReviewThread[];
+  /** Always empty for an issue. */
+  reviews: Review[];
   /** Always empty for an issue. */
   checks: CheckRun[];
   /** Always empty for an issue. */
