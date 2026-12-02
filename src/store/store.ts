@@ -10,7 +10,7 @@ import { dirname, join } from "node:path";
 
 import { systemClock, type Clock } from "../clock.ts";
 import { CACHE_SCHEMA_VERSION, type Item, type ItemDetail, type RepoItems } from "../github/types.ts";
-import { repoId } from "../repo-id.ts";
+import { foldRepo, repoId } from "../repo-id.ts";
 
 // On a `CACHE_SCHEMA_VERSION` mismatch the cache table is dropped and recreated; the
 // Allowlist survives, because the owner's list is not cache.
@@ -36,6 +36,8 @@ export interface Store {
   putItem(repo: string, number: number, detail: ItemDetail): boolean;
   /** An Item's summary, from its cached detail, else from the cached repository listing. */
   itemSummary(repo: string, number: number): Item | null;
+  /** Cached Items in Tracked Repositories whose Links point at this Item; a cached detail beats its listing row. */
+  incomingLinks(repo: string, number: number): Item[];
   close(): void;
 }
 
@@ -88,6 +90,9 @@ export function openStore(path: string = defaultStorePath(), clock: Clock = syst
   const selectValue = db.query<{ fetched_at: number; value: Uint8Array }, [string]>(
     "SELECT fetched_at, value FROM cache WHERE key = ?",
   );
+  const selectDetails = db.query<{ value: Uint8Array }, [string, string]>(
+    "SELECT value FROM cache WHERE substr(key, 1, length(?)) = ?",
+  );
   const selectTracked = db.query<unknown, [string]>("SELECT 1 FROM allowlist WHERE repo = ?");
   const upsertValue = db.query<unknown, [string, number, Uint8Array]>(
     "INSERT OR REPLACE INTO cache (key, fetched_at, value) VALUES (?, ?, ?)",
@@ -133,6 +138,27 @@ export function openStore(path: string = defaultStorePath(), clock: Clock = syst
     return listed.find((item) => item.number === number) ?? null;
   };
 
+  const incomingLinks = (repo: string, number: number): Item[] => {
+    const target = repoId(repo);
+    const items = new Map<string, Item>();
+    for (const tracked of listRepos.all().map((row) => row.repo)) {
+      const listing = read<RepoItems>(repoKey(tracked))?.value;
+      for (const item of listing ? [...listing.openPRs, ...listing.openIssues, ...listing.mergedLast30Days, ...listing.closedLast30Days] : []) {
+        items.set(`${tracked}#${item.number}`, item);
+      }
+      const prefix = itemKey(tracked, 0).slice(0, -1);
+      for (const row of selectDetails.all(prefix, prefix)) {
+        try {
+          const { item } = decode<ItemDetail>(row.value);
+          items.set(`${tracked}#${item.number}`, item);
+        } catch {
+          // Disposable cache: an unreadable row is skipped; `read` removes it on its next direct read.
+        }
+      }
+    }
+    return [...items.values()].filter((item) => item.links.some((link) => foldRepo(link.repo) === target && link.number === number));
+  };
+
   return {
     trackedRepositories: () => listRepos.all().map((row) => row.repo),
     track: (repo) => {
@@ -144,6 +170,7 @@ export function openStore(path: string = defaultStorePath(), clock: Clock = syst
     getItem: (repo, number) => read<ItemDetail>(itemKey(repoId(repo), number)),
     putItem: (repo, number, detail) => write.immediate(repoId(repo), itemKey(repoId(repo), number), detail),
     itemSummary,
+    incomingLinks,
     close: () => db.close(),
   };
 }

@@ -1,6 +1,7 @@
 // Sections: the shell ships skeletons, the server streams one chunk per section, and this
 // is the one place that puts a section on screen.
 
+import { mountPageGraph } from "./graph.ts";
 import { syncTab } from "./tabs.ts";
 
 export interface SectionPayload {
@@ -26,6 +27,7 @@ function handle(section: string, payload: SectionPayload): void {
       const page = document.getElementById("item-page");
       if (page && payload.html) page.outerHTML = payload.html;
       syncTab();
+      mountPageGraph();
       return;
     }
     case "empty": {

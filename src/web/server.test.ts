@@ -267,7 +267,7 @@ test("a tracked, cached PR shows header, tabs, body and checks grouped by job wi
     `class="tab" data-tab="overview"`, `class="tab" data-tab="history"`, `class="tab" data-tab="diff"`,
   ]);
   expect(html).toContain("Diff coming soon");
-  expect(html).toContain(`<div id="graph-slot"></div>`);
+  expect(html).toContain(`<div id="graph-slot"><p class="muted">No linked Items</p></div>`);
   expect(html).toContain(`<p class="rendered">Widget **body**</p>`);
   expect(html).not.toContain("Not built yet");
   expect(html.indexOf("unit")).toBeLessThan(html.indexOf("lint")); // the failing job leads
@@ -398,4 +398,101 @@ test("an Item number is plain decimal digits from 1: 1e3, 0x10, +1, 1.0, 01 are 
   for (const n of ["1e3", "0x10", "+1", "1.0", "01", "0", "-1", "abc", "99999999999999999999"]) {
     expect((await get(handler, `/item/acme/app/${n}`)).status).toBe(404);
   }
+});
+
+const withItem = (item: ListedPR): ItemDetail => detail(item.repo, item.number, { item });
+
+/** The Relation Graph's data, read back from the page the way the client reads it. */
+const graphOf = (html: string) => {
+  const match = /<script type="application\/json" id="graph-data">(.*?)<\/script>/s.exec(html);
+  return match ? (JSON.parse(match[1]!) as { focus: string; nodes: Array<{ id: string; kind: string | null; state: string | null; title: string }>; edges: Array<{ source: string; target: string; closing: boolean }> }) : null;
+};
+
+test("the Relation Graph has the focus, its Link targets and the cached Items that link to it, with closing flags", async () => {
+  const { store, handler } = app();
+  store.track("acme/app");
+  const links = [{ repo: "acme/app", number: 2, closing: true }, { repo: "acme/app", number: 3, closing: false }];
+  store.putRepo("acme/app", listing("acme/app", [pr("acme/app", 2, { title: "Cached target", state: "MERGED" }), pr("acme/app", 5, { links: [{ repo: "ACME/app", number: 1, closing: true }] })]));
+  store.putItem("acme/app", 1, withItem(pr("acme/app", 1, { links })));
+
+  const html = await (await get(handler, "/item/acme/app/1")).text();
+  const graph = graphOf(html)!;
+
+  expect(graph.focus).toBe("acme/app#1");
+  expect(graph.nodes.map((node) => node.id).sort()).toEqual(["acme/app#1", "acme/app#2", "acme/app#3", "acme/app#5"]);
+  expect(graph.nodes.find((node) => node.id === "acme/app#2")).toMatchObject({ kind: "pr", state: "MERGED", title: "Cached target" });
+  expect(graph.nodes.find((node) => node.id === "acme/app#3")).toMatchObject({ kind: null, state: null }); // not cached: neutral
+  expect(graph.edges).toContainEqual({ source: "acme/app#1", target: "acme/app#2", closing: true });
+  expect(graph.edges).toContainEqual({ source: "acme/app#1", target: "acme/app#3", closing: false });
+  expect(graph.edges).toContainEqual({ source: "acme/app#5", target: "acme/app#1", closing: true });
+  expect(html).not.toContain("one hop");
+  expect(html).toContain(`<details class="graph-legend"><summary>Legend</summary>`); // collapsed: no `open`
+});
+
+for (const closings of [[true, false], [false, true]]) {
+  test(`duplicate outgoing Links to one Item, mixed casing, closing ${closings.join(" then ")}: one closing edge`, async () => {
+    const { store, handler } = app();
+    store.track("acme/app");
+    const links = [
+      { repo: "acme/app", number: 2, closing: closings[0]! },
+      { repo: "ACME/App", number: 2, closing: closings[1]! },
+    ];
+    store.putItem("acme/app", 1, withItem(pr("acme/app", 1, { links })));
+
+    const graph = graphOf(await (await get(handler, "/item/acme/app/1")).text())!;
+
+    expect(graph.edges).toEqual([{ source: "acme/app#1", target: "acme/app#2", closing: true }]);
+  });
+}
+
+test("duplicate incoming Links, plain then closing, make one closing edge", async () => {
+  const { store, handler } = app();
+  store.track("acme/app");
+  const links = [{ repo: "acme/app", number: 1, closing: false }, { repo: "ACME/app", number: 1, closing: true }];
+  store.putRepo("acme/app", listing("acme/app", [pr("acme/app", 5, { links })]));
+  store.putItem("acme/app", 1, withItem(pr("acme/app", 1, { links: [{ repo: "acme/app", number: 7, closing: false }] })));
+
+  const graph = graphOf(await (await get(handler, "/item/acme/app/1")).text())!;
+
+  expect(graph.edges).toContainEqual({ source: "acme/app#5", target: "acme/app#1", closing: true });
+  expect(graph.edges.filter((edge) => edge.source === "acme/app#5")).toHaveLength(1);
+});
+
+test("a Link into an untracked repository is a node and never a fetch", async () => {
+  const asked: string[] = [];
+  const { store, handler } = app({ poller: fakePoller(["acme/app"], { onRefreshItem: (repo) => asked.push(repo) }) });
+  store.track("acme/app");
+  store.putItem("acme/app", 1, withItem(pr("acme/app", 1, { links: [{ repo: "other/thing", number: 8, closing: false }] })));
+
+  const html = await (await get(handler, "/item/acme/app/1")).text();
+
+  expect(graphOf(html)!.nodes.map((node) => node.id)).toContain("other/thing#8");
+  expect(asked.every((repo) => repo === "acme/app")).toBe(true);
+});
+
+test("an Item with no Links says so instead of drawing an empty canvas", async () => {
+  const { store, handler } = app();
+  store.track("acme/app");
+  store.putItem("acme/app", 1, withItem(pr("acme/app", 1)));
+
+  const html = await (await get(handler, "/item/acme/app/1")).text();
+
+  expect(html).toContain(`<p class="muted">No linked Items</p>`);
+  expect(graphOf(html)).toBeNull();
+  expect(html).not.toContain(`id="graph"`);
+});
+
+test("a title with </script> cannot break out of the graph's JSON block", async () => {
+  const { store, handler } = app();
+  store.track("acme/app");
+  const evil = `</script><img src=x onerror=alert(1)><!--`;
+  store.putRepo("acme/app", listing("acme/app", [pr("acme/app", 2, { title: evil })]));
+  store.putItem("acme/app", 1, withItem(pr("acme/app", 1, { links: [{ repo: "acme/app", number: 2, closing: false }] })));
+
+  const html = await (await get(handler, "/item/acme/app/1")).text();
+  const block = html.slice(html.indexOf(`id="graph-data">`));
+
+  expect(block.slice(0, block.indexOf("</script>"))).toContain("\\u003c/script>");
+  expect(html).not.toContain("<img src=x");
+  expect(graphOf(html)!.nodes.find((node) => node.id === "acme/app#2")!.title).toBe(evil);
 });

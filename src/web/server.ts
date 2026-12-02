@@ -8,6 +8,7 @@ import type { Poller } from "../poller/index.ts";
 import { parseRepo } from "../repo-id.ts";
 import type { Store } from "../store/index.ts";
 import { emptyMessage, homeContent, repoSection, skeletonSection } from "./home.ts";
+import { graphData } from "./graph.ts";
 import { itemPage, itemSkeleton, untrackedItem } from "./item.ts";
 import { esc, page, pageEnd, repoShort, sectionChunk } from "./layout.ts";
 import { cachedMarkdown, type RenderMarkdown } from "./markdown.ts";
@@ -111,7 +112,7 @@ export function createHandler(deps: AppDeps): (request: Request) => Promise<Resp
     }
 
     const cached = store.getItem(repo, number);
-    const content = cached ? await itemPage(cached.value, markdown) : itemSkeleton(`${display}#${number}`);
+    const content = cached ? await itemPage(cached.value, markdown, graphData(store, cached.value.item)) : itemSkeleton(`${display}#${number}`);
     return streamedPage(shell(title, repo, content), pageEnd(review), async (send) => {
       const known = cached?.value.item.kind ?? store.itemSummary(repo, number)?.kind;
       // The kind is unknown for an Item never listed: try a PR, then an issue.
@@ -123,7 +124,7 @@ export function createHandler(deps: AppDeps): (request: Request) => Promise<Resp
       if (!fresh) {
         send("error", { message: errorOf(repo) ?? "GitHub returned nothing for this Item" });
       } else if (fresh.fetchedAt.getTime() !== cached?.fetchedAt.getTime()) {
-        send("item", { html: await itemPage(fresh.value, markdown) });
+        send("item", { html: await itemPage(fresh.value, markdown, graphData(store, fresh.value.item)) });
       }
     });
   }

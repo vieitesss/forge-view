@@ -180,4 +180,16 @@ pre.body { white-space: pre-wrap; font: 13px/1.5 var(--mono); margin: 0; }
 .pending .dot { background: var(--warn); } .check-group.pending summary { color: var(--warn); }
 .success .dot { background: var(--ok); } .check-group.success summary { color: var(--ok); }
 .check-group .state, .check-row .state { color: var(--muted); font-size: 12px; }
+
+/* The graph sits directly on the page: no box, just the canvas and a legend pill at its top-right. */
+#graph { position: relative; height: min(60vh, 520px); margin-bottom: 12px; }
+#graph svg.graph-canvas { width: 100%; height: 100%; display: block; }
+.graph-legend { position: absolute; top: 4px; right: 4px; z-index: 1; font-size: 12px; color: var(--muted); text-align: right; }
+.graph-legend summary { display: inline-block; cursor: pointer; padding: 1px 10px; border: 1px solid var(--line); border-radius: 999px; background: var(--bg); list-style: none; }
+.graph-legend summary::-webkit-details-marker { display: none; }
+.graph-legend[open] > div { display: flex; flex-direction: column; gap: 2px; align-items: flex-start; margin-top: 4px; padding: 6px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); }
+.graph-legend span { display: inline-flex; gap: 6px; align-items: center; }
+.graph-legend i { width: 9px; height: 9px; border-radius: 50%; display: inline-block; }
+.graph-legend .edge { stroke-width: 2; } .graph-legend .edge.closing { stroke: var(--closing); } .graph-legend .edge.plain { stroke: var(--edge); stroke-dasharray: 4 3; }
+.graph-legend .arrow.closing { fill: var(--closing); } .graph-legend .arrow.plain { fill: var(--edge); }
 `;
