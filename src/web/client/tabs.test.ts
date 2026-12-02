@@ -34,3 +34,27 @@ test("a known hash selects its tab", () => {
 
   expect(dataset["tab"]).toBe("files");
 });
+
+test("a -closed hash selects the tab and its closed list", () => {
+  const dataset = page("#prs-closed", ["prs", "issues"]);
+
+  syncTab();
+
+  expect(dataset).toEqual({ tab: "prs", list: "closed" });
+});
+
+test("a bare tab hash selects its tab and the open list", () => {
+  const dataset = page("#issues", ["prs", "issues"], "prs");
+
+  syncTab();
+
+  expect(dataset).toEqual({ tab: "issues", list: "open" });
+});
+
+test("an unknown hash keeps the tab it found", () => {
+  const dataset = page("#issue-12", ["prs", "issues"], "issues");
+
+  syncTab();
+
+  expect(dataset["tab"]).toBe("issues");
+});

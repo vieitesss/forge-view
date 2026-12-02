@@ -6,7 +6,7 @@ import type { Poller, PollerStatus } from "../poller/index.ts";
 import { openStore, type Store } from "../store/index.ts";
 import type { RenderMarkdown } from "./markdown.ts";
 import { avatar } from "./avatar.ts";
-import { PR_DRAFT_ICON, PR_ICON } from "./icons.ts";
+import { ISSUE_CLOSED_ICON, MERGED_ICON, PR_DRAFT_ICON, PR_ICON } from "./icons.ts";
 import { createHandler } from "./server.ts";
 
 let store: Store | undefined;
@@ -36,13 +36,14 @@ const pr = (repo: string, number: number, extra: Partial<ListedPR> = {}): Listed
   ...extra,
 });
 
-const listing = (repo: string, openPRs: ListedPR[]): RepoItems => ({
+const listing = (repo: string, openPRs: ListedPR[], extra: Partial<RepoItems> = {}): RepoItems => ({
   repo,
   url: `https://github.com/${repo}`,
   openPRs,
   openIssues: [],
   mergedLast30Days: [],
   closedLast30Days: [],
+  ...extra,
 });
 
 interface FakePoller extends Poller {
@@ -338,6 +339,60 @@ test("an empty list on the Repo page is a muted line under a zero count", async 
   expect(html).toMatch(/Issues\s*<span class="count">\(0\)<\/span>/);
   expect(html).toContain(`<p class="muted">No open pull requests.</p>`);
   expect(html).toContain(`<p class="muted">No open issues.</p>`);
+});
+
+test("each Repo pane offers Open and Closed, the switch counting its own list while the tab keeps the open count", async () => {
+  const { store, handler } = app();
+  store.track("acme/app");
+  store.putRepo("acme/app", listing("acme/app", [pr("acme/app", 7), pr("acme/app", 8)], {
+    openIssues: [issue("acme/app", 12)],
+    mergedLast30Days: [pr("acme/app", 3, { state: "MERGED" })],
+    closedLast30Days: [issue("acme/app", 9, { state: "CLOSED" }), issue("acme/app", 10, { state: "CLOSED" })],
+  }));
+
+  const html = await (await get(handler, "/repo/acme/app")).text();
+
+  expect(html).toContain(`<a class="tab" data-tab="prs" href="#prs">Pull requests <span class="count">(2)</span></a>`);
+  expect(html).toContain(`<a class="tab" data-tab="issues" href="#issues">Issues <span class="count">(1)</span></a>`);
+  expect(html).toContain(`<a class="switch" data-list="open" href="#prs"><span class="count">2</span> Open</a>`);
+  expect(html).toContain(`<a class="switch" data-list="closed" href="#prs-closed"><span class="count">1</span> Closed</a>`);
+  expect(html).toContain(`<a class="switch" data-list="open" href="#issues"><span class="count">1</span> Open</a>`);
+  expect(html).toContain(`<a class="switch" data-list="closed" href="#issues-closed"><span class="count">2</span> Closed</a>`);
+});
+
+test("the closed lists show merged PRs and closed issues with their state octicons and none of Home's flags", async () => {
+  const { store, handler } = app();
+  store.track("acme/app");
+  store.putRepo("acme/app", listing("acme/app", [], {
+    mergedLast30Days: [pr("acme/app", 3, { state: "MERGED", title: "Merged thing" })],
+    closedLast30Days: [issue("acme/app", 9, { state: "CLOSED", title: "Closed thing" })],
+  }));
+
+  const html = await (await get(handler, "/repo/acme/app")).text();
+  const body = html.slice(html.indexOf(`<div id="repo-page"`));
+  const prs = body.slice(body.indexOf(`data-pane="prs"`), body.indexOf(`data-pane="issues"`));
+  const merged = prs.slice(prs.indexOf(`<div class="repo-list" data-list="closed">`));
+  const closed = body.slice(body.indexOf(`data-pane="issues"`)).split(`<div class="repo-list" data-list="closed">`)[1] ?? "";
+
+  expect(merged).toContain(`<span class="pr-icon state-merged">${MERGED_ICON}</span>`);
+  expect(merged).toContain(`<a class="pr-title item-ref" href="/item/acme/app/3"`);
+  expect(merged).not.toContain(`class="pr-flags"`);
+  expect(closed).toContain(`<span class="pr-icon state-closed">${ISSUE_CLOSED_ICON}</span>`);
+  expect(closed).toContain(`<a class="pr-title item-ref" href="/item/acme/app/9"`);
+  expect(closed).not.toContain(`class="pr-flags"`);
+  expect(merged).toContain(`<p class="muted">Merged or closed in the last 30 days.</p>`);
+  expect(closed).toContain(`<p class="muted">Merged or closed in the last 30 days.</p>`);
+});
+
+test("an empty closed list says nothing was merged or closed in the last 30 days", async () => {
+  const { store, handler } = app();
+  store.track("acme/app");
+  store.putRepo("acme/app", listing("acme/app", [pr("acme/app", 7)]));
+
+  const html = await (await get(handler, "/repo/acme/app")).text();
+
+  expect(html).toContain(`<p class="muted">No pull requests merged in the last 30 days.</p>`);
+  expect(html).toContain(`<p class="muted">No issues closed in the last 30 days.</p>`);
 });
 
 test("a poller error for the repository shows inline on its Repo page", async () => {

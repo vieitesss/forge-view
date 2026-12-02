@@ -163,6 +163,21 @@ html[data-tab="overview"] .tab[data-tab="overview"], html[data-tab="history"] .t
 html[data-tab="prs"] .tab[data-tab="prs"], html[data-tab="issues"] .tab[data-tab="issues"] {
   color: var(--text); border-bottom-color: var(--focus); }
 .tab .count { color: var(--muted); font-variant-numeric: tabular-nums; }
+/* The Repo page's Open / Closed switch: GitHub's two-option toggle above each list. */
+.list-switch { display: flex; gap: var(--space-2); margin: var(--space-3) 0; }
+.list-switch .switch { display: inline-flex; gap: var(--space-2); align-items: baseline; padding: var(--space-1) var(--space-3);
+  border-radius: 6px; color: var(--muted); font-size: 14px; }
+.list-switch .switch .count { color: var(--muted); font-variant-numeric: tabular-nums; }
+.list-switch .switch:hover { color: var(--text); text-decoration: none; }
+/* The chosen option carries GitHub's check; CSS draws it so the markup stays two plain links. */
+html:not([data-list]) .list-switch .switch[data-list="open"], html[data-list="open"] .list-switch .switch[data-list="open"],
+html[data-list="closed"] .list-switch .switch[data-list="closed"] { background: var(--panel-2); color: var(--text); }
+html:not([data-list]) .list-switch .switch[data-list="open"]::before, html[data-list="open"] .list-switch .switch[data-list="open"]::before,
+html[data-list="closed"] .list-switch .switch[data-list="closed"]::before { content: "✓"; }
+/* Only the chosen list is shown: Open until the hash asks for the -closed one. */
+.repo-list[data-list="closed"] { display: none; }
+html[data-list="closed"] .repo-list[data-list="open"] { display: none; }
+html[data-list="closed"] .repo-list[data-list="closed"] { display: block; }
 .panel-head { display: flex; align-items: baseline; justify-content: space-between; gap: var(--space-3); margin-bottom: var(--space-3); }
 .panel .panel-head h2 { margin: 0; }
 .seg { display: inline-flex; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; }
@@ -193,8 +208,6 @@ html[data-diff-view="split"] .diff-split { display: table; }
 html[data-tab="overview"] .tab-pane[data-pane="overview"], html[data-tab="history"] .tab-pane[data-pane="history"], html[data-tab="diff"] .tab-pane[data-pane="diff"],
 html[data-tab="prs"] .tab-pane[data-pane="prs"], html[data-tab="issues"] .tab-pane[data-pane="issues"],
 html:not([data-tab]) .tab-pane[data-pane="overview"], html:not([data-tab]) .tab-pane[data-pane="prs"] { display: block; }
-/* The Repo page's first row sits under the sticky header's own rule. */
-#repo-page .tab-pane > .pr-row:first-child { border-top: 0; }
 .panel { margin-bottom: var(--space-6); }
 .panel h2 { margin: 0 0 var(--space-3); font-size: 12px; text-transform: uppercase; letter-spacing: .07em; color: var(--muted); }
 /* GitHub-flavoured Markdown from the render API: headings carry hierarchy in size and weight, never colour. */
