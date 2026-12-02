@@ -76,6 +76,8 @@ export interface Poller {
   refreshRepo(repo: string): Promise<void>;
   /** Stores a fresh copy of one Item unless its cached copy is younger than ITEM_FRESH_MS. `force` skips that rule for a caller whose own write just made the cached copy stale. */
   refreshItem(repo: string, kind: ItemKind, number: number, options?: { force?: boolean }): Promise<void>;
+  /** Stops every GitHub call until the limit resets, for a write that met it outside a fetch. */
+  backOff(error: RateLimited): void;
   status(): PollerStatus;
 }
 
@@ -111,6 +113,16 @@ export function createPoller(deps: PollerDeps): Poller {
   // Reading the clock once per question keeps a caller's fake clock coherent.
   const backedOff = (): boolean => backedOffUntil !== null && clock() < backedOffUntil;
 
+  /**
+   * Stops every call until the limit resets. The one place a rate limit becomes a deadline, so a
+   * fetch that met it and a write that met it wait exactly the same time.
+   */
+  const backOff = (error: RateLimited): void => {
+    const reset = error.resetAt?.getTime();
+    // An unusable reset (missing or an Invalid Date) still earns one quiet interval.
+    backedOffUntil = reset !== undefined && Number.isFinite(reset) ? reset : clock() + BACKOFF_WITHOUT_RESET_MS;
+  };
+
   /** Whether a repository is in the Allowlist right now. */
   const isTracked = (repo: string): boolean => store.trackedRepositories().includes(repo);
 
@@ -138,11 +150,7 @@ export function createPoller(deps: PollerDeps): Poller {
       }
     } catch (error: unknown) {
       lastError.set(repo, error instanceof Error ? error.message : String(error));
-      if (error instanceof RateLimited) {
-        const reset = error.resetAt?.getTime();
-        // An unusable reset (missing or an Invalid Date) still earns one quiet interval.
-        backedOffUntil = reset !== undefined && Number.isFinite(reset) ? reset : clock() + BACKOFF_WITHOUT_RESET_MS;
-      }
+      if (error instanceof RateLimited) backOff(error);
     }
   };
 
@@ -282,5 +290,5 @@ export function createPoller(deps: PollerDeps): Poller {
     };
   };
 
-  return { start, stop, refreshRepo, refreshItem, status };
+  return { start, stop, refreshRepo, refreshItem, backOff, status };
 }

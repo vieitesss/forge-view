@@ -33,6 +33,23 @@ export class RateLimited extends Error {
   }
 }
 
+/**
+ * GitHub refused a GraphQL request. `type` is the word GitHub named it with (`FORBIDDEN`,
+ * `UNPROCESSABLE`, …) and `details` its words alone, so a caller can tell the refusals apart.
+ */
+export class GraphQLRefused extends Error {
+  /** Null when GitHub named no type. */
+  readonly type: string | null;
+  readonly details: string;
+
+  constructor(type: string | null, details: string) {
+    super(`GraphQL: ${details}`);
+    this.name = "GraphQLRefused";
+    this.type = type;
+    this.details = details;
+  }
+}
+
 /** One page of a GitHub connection, and how to ask for the next one. */
 export interface Connection<T> {
   nodes: T[];
@@ -147,9 +164,9 @@ export async function graphql<T>(
   clock: Clock = systemClock,
 ): Promise<T> {
   const response = await send(runner, clock, ["api", "--include", "graphql", "--input", "-"], JSON.stringify({ query, variables }));
-  const payload = JSON.parse(response.body) as { data?: T; errors?: Array<{ message: string }> };
+  const payload = JSON.parse(response.body) as { data?: T; errors?: Array<{ message: string; type?: string }> };
   if (payload.errors?.length) {
-    throw new Error(`GraphQL: ${errorText(payload.errors)}`);
+    throw new GraphQLRefused(payload.errors[0]?.type ?? null, errorText(payload.errors));
   }
   if (payload.data === undefined) throw new Error("GraphQL: no data");
   return payload.data;

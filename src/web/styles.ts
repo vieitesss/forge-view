@@ -150,6 +150,15 @@ code { font: .85em/1.5 var(--mono); background: var(--panel-2); border-radius: 4
 .meta-small { display: inline-flex; gap: var(--space-3); align-items: baseline; flex-wrap: wrap; font-size: 12px; }
 .meta-end { margin-left: auto; }
 .gh-ref { font-size: 12px; color: var(--muted); }
+/* The second write: GitHub's "Update branch", one click, and the conflict note that replaces it. */
+.branch-update { display: inline-flex; align-items: center; gap: var(--space-2); padding: var(--space-1) var(--space-3);
+  border: 1px solid var(--line); border-radius: 6px; background: none; color: var(--text); font: inherit; font-size: 12px; cursor: pointer; }
+.branch-update svg { width: 12px; height: 12px; fill: currentColor; }
+.branch-update:hover { background: var(--hover); }
+.branch-update[disabled] { color: var(--muted); cursor: default; }
+.branch-conflict { display: inline-flex; align-items: center; gap: var(--space-2); font-size: 12px; color: var(--closing); }
+.branch-conflict svg { width: 12px; height: 12px; fill: currentColor; }
+.branch-error { font-size: 12px; color: var(--closing); }
 .checks-pop { position: relative; font-size: 12px; }
 .checks-pop > summary { cursor: pointer; list-style: none; display: inline-flex; gap: var(--space-2); align-items: center; }
 .checks-pop > summary::-webkit-details-marker { display: none; }

@@ -11,6 +11,7 @@ import {
   toComment,
   toFiles,
   toFullItem,
+  toMergeState,
   toReview,
   toThread,
   type RawComment,
@@ -56,6 +57,7 @@ export async function fetchItem(
     return {
       item: toFullItem(issue, data.repository.nameWithOwner, "issue"),
       copilot: null,
+      merge: null,
       comments: comments.map(toComment),
       reviewThreads: [],
       reviews: [],
@@ -108,6 +110,7 @@ export async function fetchItem(
   return {
     item: toFullItem(pullRequest, data.repository.nameWithOwner, "pr"),
     copilot: copilotOf(pullRequest),
+    merge: toMergeState(pullRequest),
     comments: comments.map(toComment),
     reviewThreads: threads.map(toThread),
     reviews: reviews.map(toReview),

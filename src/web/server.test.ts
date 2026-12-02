@@ -1,7 +1,8 @@
 import { afterEach, expect, spyOn, test } from "bun:test";
 
 import { fakeClock } from "../fake-clock.ts";
-import type { CopilotRequestResult, Item, ItemDetail, ListedPR, RepoItems, Review } from "../github/index.ts";
+import { RateLimited } from "../github/index.ts";
+import type { BranchUpdateResult, CopilotRequestResult, Item, ItemDetail, ListedPR, RepoItems, Review } from "../github/index.ts";
 import type { Poller, PollerStatus } from "../poller/index.ts";
 import { openStore, type Store } from "../store/index.ts";
 import type { RenderMarkdown } from "./markdown.ts";
@@ -47,6 +48,8 @@ const listing = (repo: string, openPRs: ListedPR[]): RepoItems => ({
 
 interface FakePoller extends Poller {
   refreshed: string[];
+  /** Every RateLimited the app handed the poller, in order. */
+  backedOff: RateLimited[];
 }
 
 /** A poller that never reaches GitHub; `errors` is what `status()` reports per repository. */
@@ -55,24 +58,27 @@ const fakePoller = (
   options: {
     errors?: Record<string, string>;
     onRefresh?: (repo: string) => void;
-    onRefreshItem?: (repo: string, kind: string, number: number) => void;
+    onRefreshItem?: (repo: string, kind: string, number: number, force: boolean) => void;
   } = {},
 ): FakePoller => {
   const refreshed: string[] = [];
+  const backedOff: RateLimited[] = [];
   const status = (): PollerStatus => ({
     repos: repos.map((repo) => ({ repo, lastSuccessAt: null, lastError: options.errors?.[repo] ?? null })),
     backedOffUntil: null,
   });
   return {
     refreshed,
+    backedOff,
     start: () => {},
     stop: () => {},
+    backOff: (error) => backedOff.push(error),
     refreshRepo: async (repo) => {
       refreshed.push(repo);
       options.onRefresh?.(repo);
     },
-    refreshItem: async (repo, kind, number) => {
-      options.onRefreshItem?.(repo, kind, number);
+    refreshItem: async (repo, kind, number, refresh) => {
+      options.onRefreshItem?.(repo, kind, number, refresh?.force === true);
     },
     status,
   };
@@ -85,6 +91,7 @@ const app = (
     assets?: Map<string, string>;
     markdown?: RenderMarkdown;
     copilotReview?: (repo: string, number: number) => Promise<CopilotRequestResult>;
+    updateBranch?: (repo: string, number: number) => Promise<BranchUpdateResult>;
   } = {},
 ) => {
   const clock = fakeClock();
@@ -98,6 +105,7 @@ const app = (
     login: "owner",
     markdown: options.markdown ?? (async (text) => `<p>${text}</p>`),
     copilotReview: options.copilotReview ?? (async () => ({ status: "requested" })),
+    updateBranch: options.updateBranch ?? (async () => ({ status: "updated" })),
   });
   return { store, handler };
 };
@@ -196,7 +204,7 @@ test("the hover card finds an Item cached only as detail, whichever kind and rep
   const { store: s, handler } = app();
   s.track("acme/busy");
   const issue = { ...pr("Acme/Busy", 31, { title: "Only fetched in full" }), kind: "issue" as const };
-  s.putItem("acme/busy", 31, { item: issue, copilot: null, comments: [], reviewThreads: [], reviews: [], checks: [], files: [], commits: [] });
+  s.putItem("acme/busy", 31, { item: issue, copilot: null, merge: null, comments: [], reviewThreads: [], reviews: [], checks: [], files: [], commits: [] });
 
   const res = await get(handler, "/api/item/ACME/busy/31");
 
@@ -446,6 +454,7 @@ test("a draft PR row on Home shows GitHub's draft octicon and no Draft flag", as
 const detail = (repo: string, number: number, extra: Partial<ItemDetail> = {}): ItemDetail => ({
   item: pr(repo, number, { title: "Add the widget", body: "Widget **body**", author: "alice" }),
   copilot: null,
+  merge: null,
   comments: [],
   reviewThreads: [],
   reviews: [],
@@ -1222,4 +1231,184 @@ test("every refused POST shape is a 403 that never asks Copilot", async () => {
 
   expect(answers.map((res) => res.status)).toEqual([403, 403, 403, 403, 403, 403]);
   expect(calls).toBe(0);
+});
+
+/* ---------- Update branch: the app's second write, one click, no confirm ---------- */
+
+/** Merge data that earns the button on an open PR: behind its base, updatable by the owner. */
+const behindMerge: Pick<ItemDetail, "merge"> = { merge: { mergeable: "MERGEABLE", status: "BEHIND", viewerCanUpdateBranch: true } };
+
+const behind = (repo: string, number: number): ItemDetail => detail(repo, number, behindMerge);
+
+test("a POST on a tracked, open PR updates its branch, then forces the Item's refresh", async () => {
+  const asked: Array<[string, number]> = [];
+  const refreshed: string[] = [];
+  const poller = fakePoller(["acme/busy"], {
+    onRefresh: (repo) => refreshed.push(`repo:${repo}`),
+    onRefreshItem: (repo, kind, number, force) => refreshed.push(`${repo}:${kind}:${number}:force=${force}`),
+  });
+  const { store: s, handler } = app({
+    poller,
+    updateBranch: async (repo, number) => {
+      asked.push([repo, number]);
+      return { status: "updated" };
+    },
+  });
+  s.track("acme/busy");
+  s.putItem("acme/busy", 7, behind("acme/busy", 7));
+
+  const res = await post(handler, "/api/update-branch/acme/busy/7");
+
+  expect(res.status).toBe(200);
+  expect(await res.json()).toEqual({ status: "updated" });
+  expect(asked).toEqual([["acme/busy", 7]]);
+  expect(refreshed).toEqual(["acme/busy:pr:7:force=true"]);
+});
+
+test("the update route refuses an untracked repository, a merged or closed PR and an issue, and never reaches the runner", async () => {
+  let calls = 0;
+  const { store: s, handler } = app({
+    updateBranch: async () => {
+      calls++;
+      return { status: "updated" };
+    },
+  });
+  s.track("acme/busy");
+  // Behind its base and updatable by the owner: only the state keeps these out.
+  s.putItem("acme/busy", 7, detail("acme/busy", 7, { item: pr("acme/busy", 7, { state: "MERGED" }), ...behindMerge }));
+  s.putItem("acme/busy", 8, detail("acme/busy", 8, { item: pr("acme/busy", 8, { state: "CLOSED" }), ...behindMerge }));
+  s.putItem("acme/busy", 3, detail("acme/busy", 3, { item: issue("acme/busy", 3) }));
+
+  const untracked = await post(handler, "/api/update-branch/other/thing/7");
+  const merged = await post(handler, "/api/update-branch/acme/busy/7");
+  const closed = await post(handler, "/api/update-branch/acme/busy/8");
+  const numberless = await post(handler, "/api/update-branch/acme/busy/3");
+
+  expect([untracked.status, merged.status, closed.status, numberless.status]).toEqual([404, 404, 404, 404]);
+  expect(calls).toBe(0);
+});
+
+test("a conflict answers 409 with GitHub's words, and refreshes nothing", async () => {
+  const refreshed: string[] = [];
+  const poller = fakePoller(["acme/busy"], {
+    onRefresh: (repo) => refreshed.push(`repo:${repo}`),
+    onRefreshItem: (repo, kind, number) => refreshed.push(`${repo}:${kind}:${number}`),
+  });
+  const { store: s, handler } = app({
+    poller,
+    updateBranch: async () => ({ status: "conflict", message: "Pull request has merge conflicts" }),
+  });
+  s.track("acme/busy");
+  s.putItem("acme/busy", 7, behind("acme/busy", 7));
+
+  const res = await post(handler, "/api/update-branch/acme/busy/7");
+
+  expect(res.status).toBe(409);
+  expect(await res.json()).toEqual({ status: "conflict", message: "Pull request has merge conflicts" });
+  expect(refreshed).toEqual([]);
+});
+
+test("a rate limit answers 502 with the message the client shows inline, and stops the poller", async () => {
+  const resetAt = new Date("2026-12-01T01:00:00Z");
+  const poller = fakePoller(["acme/busy"]);
+  const { store: s, handler } = app({
+    poller,
+    updateBranch: async () => {
+      throw new RateLimited(resetAt, "GitHub rate limit: API rate limit exceeded");
+    },
+  });
+  s.track("acme/busy");
+  s.putItem("acme/busy", 7, behind("acme/busy", 7));
+
+  const res = await post(handler, "/api/update-branch/acme/busy/7");
+
+  expect(res.status).toBe(502);
+  expect(await res.json()).toEqual({ status: "error", message: "GitHub rate limit: API rate limit exceeded" });
+  // The write met the limit too: no further GitHub call until it resets.
+  expect(poller.backedOff.map((error) => error.resetAt)).toEqual([resetAt]);
+});
+
+test("the update route takes POST from this origin only", async () => {
+  let calls = 0;
+  const { store: s, handler } = app({
+    updateBranch: async () => {
+      calls++;
+      return { status: "updated" };
+    },
+  });
+  s.track("acme/busy");
+  s.putItem("acme/busy", 7, behind("acme/busy", 7));
+
+  const read = await get(handler, "/api/update-branch/acme/busy/7");
+  const foreign = await post(handler, "/api/update-branch/acme/busy/7", { origin: "https://elsewhere.example" });
+
+  expect(read.status).toBe(405);
+  expect(read.headers.get("allow")).toBe("POST");
+  expect(foreign.status).toBe(403);
+  expect(calls).toBe(0);
+});
+
+test("a PR that is behind its base, and whose branch the owner may update, shows the button", async () => {
+  const { store, handler } = app();
+  store.track("acme/busy");
+  store.putItem("acme/busy", 7, behind("acme/busy", 7));
+
+  const page = await (await get(handler, "/item/acme/busy/7")).text();
+  const button = tagOf(page, `data-update-branch="acme/busy#7"`);
+
+  expect(button).toContain(`<button class="branch-update" type="button"`);
+  expect(button).toContain(`title="Update branch"`);
+  expect(button).toContain(`aria-label="Update branch"`);
+  expect(page).toContain("Update branch</button>");
+});
+
+test("a PR that is not behind, one the owner may not push to, a merged or closed PR, and one with no merge state show no button", async () => {
+  const { store, handler } = app();
+  store.track("acme/busy");
+  store.putItem("acme/busy", 7, detail("acme/busy", 7, { merge: { mergeable: "MERGEABLE", status: "CLEAN", viewerCanUpdateBranch: true } }));
+  store.putItem("acme/busy", 8, detail("acme/busy", 8, { merge: { mergeable: "MERGEABLE", status: "BEHIND", viewerCanUpdateBranch: false } }));
+  // Behind and updatable, so only the state can keep the button off these two.
+  store.putItem("acme/busy", 9, detail("acme/busy", 9, { item: pr("acme/busy", 9, { state: "MERGED" }), ...behindMerge }));
+  store.putItem("acme/busy", 10, detail("acme/busy", 10, { item: pr("acme/busy", 10, { state: "CLOSED" }), ...behindMerge }));
+  store.putItem("acme/busy", 11, detail("acme/busy", 11, { merge: null }));
+  // Conflicting and closed: no link to GitHub's conflict page either.
+  store.putItem("acme/busy", 12, detail("acme/busy", 12, {
+    item: pr("acme/busy", 12, { state: "CLOSED" }),
+    merge: { mergeable: "CONFLICTING", status: "BEHIND", viewerCanUpdateBranch: true },
+  }));
+
+  const pages = await Promise.all([7, 8, 9, 10, 11, 12].map(async (number) => (await get(handler, `/item/acme/busy/${number}`)).text()));
+
+  expect(pages.map((page) => page.includes("data-update-branch"))).toEqual([false, false, false, false, false, false]);
+  expect(pages.map((page) => page.includes("Conflicts with base"))).toEqual([false, false, false, false, false, false]);
+});
+
+test("a cached detail from before merge state was fetched renders, without the button", async () => {
+  const { store, handler } = app();
+  store.track("acme/busy");
+  // A detail cached before `merge` existed has no field at all, not a null one.
+  const legacy = { ...detail("acme/busy", 7) } as Partial<ItemDetail>;
+  delete legacy.merge;
+  store.putItem("acme/busy", 7, legacy as ItemDetail);
+
+  const res = await get(handler, "/item/acme/busy/7");
+  const page = await res.text();
+
+  expect(res.status).toBe(200);
+  expect(page).toContain("Add the widget");
+  expect(page).not.toContain("data-update-branch");
+});
+
+test("a PR that conflicts with its base says so, with GitHub's way to resolve it, instead of the button", async () => {
+  const { store, handler } = app();
+  store.track("acme/busy");
+  store.putItem("acme/busy", 7, detail("acme/busy", 7, {
+    merge: { mergeable: "CONFLICTING", status: "BEHIND", viewerCanUpdateBranch: true },
+  }));
+
+  const page = await (await get(handler, "/item/acme/busy/7")).text();
+
+  expect(page).toContain("Conflicts with base");
+  expect(page).toContain(`<a class="branch-conflict" href="https://github.com/acme/busy/pull/7/conflicts" target="_blank" rel="noreferrer"`);
+  expect(page).not.toContain("data-update-branch");
 });

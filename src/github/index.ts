@@ -6,6 +6,7 @@ export { RateLimited, markdown, spawnRunner, viewer, type GhResponse, type GhRun
 export { fetchRepo, probeRepo, type RepoProbe } from "./repo.ts";
 export { fetchItem } from "./item.ts";
 export { requestCopilotReview, type CopilotRequestResult } from "./copilot.ts";
+export { updatePullRequestBranch, type BranchUpdateResult } from "./branch.ts";
 export type {
   ChangedFile,
   CheckRun,
@@ -21,6 +22,9 @@ export type {
   Link,
   LinkTarget,
   ListedPR,
+  Mergeable,
+  MergeState,
+  MergeStateStatus,
   PullRequest,
   RepoItems,
   ReviewDecision,

@@ -57,6 +57,7 @@ const repoItems = (repo: string): RepoItems => ({
 const itemDetail = (repo: string, kind: ItemKind, number: number, state: ItemState = "OPEN"): ItemDetail => ({
   item: item(repo, kind, number, state),
   copilot: null,
+  merge: null,
   comments: [],
   reviewThreads: [],
   reviews: [],
@@ -624,6 +625,35 @@ test("a name that is not a repository resolves quietly, for a repository and for
 
   expect(github.repoCalls).toEqual([]);
   expect(github.itemCalls).toEqual([]);
+});
+
+test("a rate limit met by a write, outside a fetch, stops every call until it resets", async () => {
+  const clock = fakeClock();
+  const store = openStore(":memory:", clock);
+  stores.push(store);
+  store.track("prefapp/daggerverse");
+  const repoCalls: string[] = [];
+  const poller = createPoller({
+    store,
+    fetchRepo: async (repo) => {
+      repoCalls.push(repo);
+      return repoItems(repo);
+    },
+    fetchItem: async (repo, kind, number) => itemDetail(repo, kind, number),
+    viewer: async () => OWNER,
+    clock,
+  });
+
+  poller.backOff(new RateLimited(new Date(clock() + 60_000), "GitHub rate limit: slow down"));
+  expect(poller.status().backedOffUntil).toEqual(new Date(clock() + 60_000));
+
+  await poller.refreshRepo("prefapp/daggerverse");
+  expect(repoCalls).toEqual([]);
+
+  // Past the reset the next refresh reaches GitHub again, as it does after a fetch met the limit.
+  clock.advance(60_000);
+  await poller.refreshRepo("prefapp/daggerverse");
+  expect(repoCalls).toEqual(["prefapp/daggerverse"]);
 });
 
 test("a rate limit with an unusable reset still backs off for one interval", async () => {
