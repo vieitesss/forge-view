@@ -122,8 +122,9 @@ export interface RawIssue extends RawItem {
 }
 
 export interface RawPullRequest extends RawItem {
-  /** The branch the PR comes from, and whether the viewer opened it: only the PR page asks. */
+  /** The branches the PR comes from and merges into, and whether the viewer opened it: only the PR page asks. */
   headRefName: string;
+  baseRefName: string;
   viewerDidAuthor: boolean;
   comments: Connection<RawComment>;
   reviewThreads: Connection<RawThread>;

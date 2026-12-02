@@ -59,6 +59,7 @@ export async function fetchItem(
       {
         item: toFullItem(issue, data.repository.nameWithOwner, "issue"),
         headRefName: null,
+        baseRefName: null,
         viewerDidAuthor: false,
         copilot: null,
         merge: null,
@@ -118,6 +119,7 @@ export async function fetchItem(
     {
       item: toFullItem(pullRequest, data.repository.nameWithOwner, "pr"),
       headRefName: pullRequest.headRefName,
+      baseRefName: pullRequest.baseRefName ?? null,
       viewerDidAuthor: pullRequest.viewerDidAuthor === true,
       copilot: copilotOf(pullRequest),
       merge: toMergeState(pullRequest),
