@@ -59,12 +59,20 @@ export function graphData(store: Store, focus: Item): GraphData {
     nodes.set(id, made);
     return made;
   };
-  const edge = (source: GraphNode, target: GraphNode, closing: boolean): void => {
-    if (source.id === target.id) return;
-    const key = `${source.id}->${target.id}`;
+  // One edge per unordered pair of Items: a Link and its counterpart are the same relation seen
+  // from both sides, so the pair's Closing Link, if it has one, is the edge and it points away
+  // from the Item that closes. Two Closing Links (each Item closes the other) keep the first,
+  // which is the focus Item's own.
+  const edge = (from: GraphNode, to: GraphNode, closing: boolean): void => {
+    if (from.id === to.id) return;
+    const key = from.id < to.id ? `${from.id}<->${to.id}` : `${to.id}<->${from.id}`;
     const existing = edges.get(key);
-    if (existing) existing.closing ||= closing;
-    else edges.set(key, { source: source.id, target: target.id, closing });
+    if (existing === undefined) edges.set(key, { source: from.id, target: to.id, closing });
+    else if (closing && !existing.closing) {
+      existing.source = from.id;
+      existing.target = to.id;
+      existing.closing = true;
+    }
   };
 
   const center = node(focus.repo, focus.number, focus);
