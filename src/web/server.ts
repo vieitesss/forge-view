@@ -416,7 +416,13 @@ export function createHandler(deps: AppDeps): (request: Request) => Promise<Resp
       if (head === "assets" && a && parts.length === 2) {
         return get(() => {
           const code = assets.get(a);
-          return code ? new Response(code, { headers: { "content-type": "text/javascript; charset=utf-8" } }) : new Response("no such asset", { status: 404 });
+          if (!code) return new Response("no such asset", { status: 404 });
+          // The bundle only changes with a restart: the browser revalidates each page load and
+          // a 304 keeps its cached (and already compiled) copy.
+          const etag = `"${Bun.hash(code).toString(36)}"`;
+          const headers = { "content-type": "text/javascript; charset=utf-8", "cache-control": "no-cache", etag };
+          if (request.headers.get("if-none-match") === etag) return new Response(null, { status: 304, headers });
+          return new Response(code, { headers });
         });
       }
       if (head === "fonts" && a && parts.length === 2) return await get(() => font(a));

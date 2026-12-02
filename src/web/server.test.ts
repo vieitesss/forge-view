@@ -150,6 +150,19 @@ test("the review overlay's send route refuses a POST from another page", async (
   expect(own.status).not.toBe(403);
 });
 
+test("a client bundle carries an ETag, and a matching If-None-Match gets a 304 without the code", async () => {
+  const { handler } = app({ assets: new Map([["app.js", "// app"]]) });
+
+  const first = await get(handler, "/assets/app.js");
+  const etag = first.headers.get("etag") ?? "";
+  const again = await handler(new Request("http://local/assets/app.js", { headers: { "if-none-match": etag } }));
+
+  expect(first.status).toBe(200);
+  expect(etag).not.toBe("");
+  expect(again.status).toBe(304);
+  expect(await again.text()).toBe("");
+});
+
 test("review routes 404 without review mode", async () => {
   const { handler } = app();
 
