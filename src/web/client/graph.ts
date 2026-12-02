@@ -7,11 +7,10 @@ import { select } from "d3-selection";
 
 import { HUB_RADIUS, INK_COLOR, NODE_RADIUS, PR_RADIUS, PR_SIDE, STATE_COLOR, type GraphData, type GraphNode } from "../graph.ts";
 import { stemPath } from "./geometry.ts";
-import { hideItemCard } from "./hover.ts";
+import { suppressItemCard } from "./hover.ts";
 
 const SVG = "http://www.w3.org/2000/svg";
-/** Half the stem's width: a mention is 3px plain, a Link that closes 5px. */
-const EDGE_HALF = 1.5;
+/** Half the closing stem's drawn width: a Link that closes is the app icon's 5px flared stem. */
 const CLOSING_HALF = 2.5;
 
 interface SimNode extends SimulationNodeDatum, GraphNode {
@@ -23,11 +22,12 @@ interface SimEdge extends SimulationLinkDatum<SimNode> {
   closing: boolean;
   source: SimNode | string;
   target: SimNode | string;
-  path?: SVGPathElement;
+  /** A Link that closes draws as a filled flared stem; a mention as a plain dashed line. */
+  shape?: SVGPathElement | SVGLineElement;
 }
 
-/** Half the drawn size plus the node's own background stroke: how far its edge is from the centre. */
-const nodeRadius = (node: GraphNode, focused: boolean): number => (focused ? HUB_RADIUS : node.kind === "pr" ? PR_SIDE / 2 : NODE_RADIUS) + (focused ? 0 : 1);
+/** How far a node's fill reaches from its centre: where its edges end, so they tuck under the fill. */
+const nodeRadius = (node: GraphNode, focused: boolean): number => (focused ? HUB_RADIUS : node.kind === "pr" ? PR_SIDE / 2 : NODE_RADIUS);
 
 /** Draw `data` into `container`. Drag a node to move it (it stays pinned; double-click unpins); click opens its page. */
 export function mountGraph(container: HTMLElement, data: GraphData): void {
@@ -59,17 +59,26 @@ export function mountGraph(container: HTMLElement, data: GraphData): void {
     for (const edge of edges) {
       const source = edge.source as SimNode;
       const target = edge.target as SimNode;
-      if (!edge.path) continue;
-      edge.path.setAttribute(
-        "d",
-        stemPath(
-          { x: source.x ?? 0, y: source.y ?? 0 },
-          { x: target.x ?? 0, y: target.y ?? 0 },
-          nodeRadius(source, focused(source)),
-          nodeRadius(target, focused(target)),
-          edge.closing ? CLOSING_HALF : EDGE_HALF,
-        ),
-      );
+      const from = { x: source.x ?? 0, y: source.y ?? 0 };
+      const to = { x: target.x ?? 0, y: target.y ?? 0 };
+      const fromRadius = nodeRadius(source, focused(source));
+      const toRadius = nodeRadius(target, focused(target));
+      if (edge.shape instanceof SVGPathElement) {
+        edge.shape.setAttribute("d", stemPath(from, to, fromRadius, toRadius, CLOSING_HALF));
+        continue;
+      }
+      if (!(edge.shape instanceof SVGLineElement)) continue;
+      // A mention: a straight line from one boundary to the other, flaring into neither.
+      const dx = to.x - from.x;
+      const dy = to.y - from.y;
+      const length = Math.hypot(dx, dy);
+      if (length === 0) continue; // coincident nodes: no edge to draw
+      const ux = dx / length;
+      const uy = dy / length;
+      edge.shape.setAttribute("x1", String(from.x + ux * fromRadius));
+      edge.shape.setAttribute("y1", String(from.y + uy * fromRadius));
+      edge.shape.setAttribute("x2", String(to.x - ux * toRadius));
+      edge.shape.setAttribute("y2", String(to.y - uy * toRadius));
     }
     for (const node of nodes) {
       const x = node.x ?? 0;
@@ -93,7 +102,8 @@ export function mountGraph(container: HTMLElement, data: GraphData): void {
       if (!event.active) simulation.alphaTarget(0.3).restart();
       node.fx = node.x;
       node.fy = node.y;
-      hideItemCard();
+      // The pointer is dragging, not hovering: no card until the node is dropped.
+      suppressItemCard(true);
     })
     .on("drag", (event, node) => {
       node.fx = event.x;
@@ -101,13 +111,15 @@ export function mountGraph(container: HTMLElement, data: GraphData): void {
     })
     .on("end", (event) => {
       if (!event.active) simulation.alphaTarget(0);
+      suppressItemCard(false);
     });
 
   for (const edge of edges) {
-    const path = document.createElementNS(SVG, "path");
-    path.style.fill = INK_COLOR;
-    edge.path = path;
-    edgeLayer.append(path);
+    const shape = document.createElementNS(SVG, edge.closing ? "path" : "line");
+    // The classes carry the styling (styles.ts): one rule draws the canvas and the legend swatches.
+    shape.setAttribute("class", `edge ${edge.closing ? "closing" : "mention"}`);
+    edge.shape = shape;
+    edgeLayer.append(shape);
   }
 
   for (const node of nodes) {
@@ -126,12 +138,9 @@ export function mountGraph(container: HTMLElement, data: GraphData): void {
       circle.setAttribute("r", String(isFocus ? HUB_RADIUS : NODE_RADIUS));
       shape = circle;
     }
+    // The focus hub is marked by its size and ink; it wears no ring, and neither does any other
+    // node, so the stem flares into the fill instead of stopping a pixel short of it.
     shape.style.fill = isFocus ? INK_COLOR : node.state ? STATE_COLOR[node.state] : "var(--muted)";
-    // The focus hub is marked by its size and ink, so it wears no ring.
-    if (!isFocus) {
-      shape.style.stroke = "var(--bg)";
-      shape.setAttribute("stroke-width", "2");
-    }
     shape.setAttribute("data-gh-item", node.id); // the delegated hover card (hover.ts) reads this
     shape.style.cursor = "grab";
     shape.addEventListener("click", (event) => {

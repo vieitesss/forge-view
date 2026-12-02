@@ -22,6 +22,7 @@ function load(id: string): Promise<Summary | null> {
 
 let card: HTMLDivElement | null = null;
 let pending: string | null = null;
+let suppressed = false;
 
 function cardElement(): HTMLDivElement {
   if (!card) {
@@ -39,6 +40,15 @@ export const cardMeta = (summary: Summary): SafeHtml =>
 export function hideItemCard(): void {
   pending = null;
   card?.classList.remove("on");
+}
+
+/**
+ * Hold the card down while something else owns the pointer, as a node drag does: hovering mid-drag
+ * must not raise it. Releasing leaves it hidden until the next hover.
+ */
+export function suppressItemCard(on: boolean): void {
+  suppressed = on;
+  if (on) hideItemCard();
 }
 
 /** Show the card for `id` at viewport coordinates (x, y). */
@@ -68,7 +78,7 @@ export function installHoverCards(): void {
     const target = (event.target as Element | null)?.closest?.("[data-gh-item]") as HTMLElement | null;
     if (!target) return;
     const id = target.dataset["ghItem"];
-    if (!id || id === pending) return;
+    if (!id || id === pending || suppressed) return;
     const box = target.getBoundingClientRect();
     void showItemCard(id, box.left, box.bottom);
   });
