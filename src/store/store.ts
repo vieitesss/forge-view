@@ -39,8 +39,12 @@ export interface Store {
   itemSummary(repo: string, number: number): Item | null;
   /** Cached Items in Tracked Repositories whose Links point at this Item; a cached detail beats its listing row. */
   incomingLinks(repo: string, number: number): Item[];
-  /** Every saved Agent Session record, as `src/agent` wrote it: GitHub cannot refetch one. */
-  agentSessions<T>(): T[];
+  /**
+   * Every saved Agent Session record, as `src/agent` wrote it: GitHub cannot refetch one. A
+   * record `valid` refuses, like an undecodable one, is not a record: it is skipped, and not
+   * read again.
+   */
+  agentSessions<T>(valid?: (record: unknown) => boolean): T[];
   /** Saves an Agent Session record under `key`; refused (false) for a repository outside the Allowlist. */
   putAgentSession(repo: string, key: string, value: unknown): boolean;
   /** Forgets one Agent Session record, by the `key` it was saved under. */
@@ -107,7 +111,7 @@ export function openStore(path: string = defaultStorePath(), clock: Clock = syst
   const upsertValue = db.query<unknown, [string, number, Uint8Array]>(
     "INSERT OR REPLACE INTO cache (key, fetched_at, value) VALUES (?, ?, ?)",
   );
-  const selectSessionValues = db.query<{ value: Uint8Array }, []>("SELECT value FROM agent_session");
+  const selectSessionValues = db.query<{ key: string; value: Uint8Array }, []>("SELECT key, value FROM agent_session");
   const deleteSessionKey = db.query<unknown, [string]>("DELETE FROM agent_session WHERE key = ?");
   const deleteSessionRepo = db.query<unknown, [string]>("DELETE FROM agent_session WHERE repo = ?");
   const upsertSession = db.query<unknown, [string, string, Uint8Array]>(
@@ -196,14 +200,22 @@ export function openStore(path: string = defaultStorePath(), clock: Clock = syst
     putItem: (repo, number, detail) => write.immediate(repoId(repo), itemKey(repoId(repo), number), detail),
     itemSummary,
     incomingLinks,
-    agentSessions: <T>(): T[] => {
+    agentSessions: <T>(valid: (record: unknown) => boolean = () => true): T[] => {
       const records: T[] = [];
       for (const row of selectSessionValues.all()) {
+        let record: unknown;
         try {
-          records.push(decode<T>(row.value));
+          record = decode<unknown>(row.value);
         } catch {
           // An unreadable record has nothing to fall back on: it is skipped, never a crash.
+          continue;
         }
+        if (!valid(record)) {
+          // Nor has one of a shape this app never wrote: it is dropped, so it never comes back.
+          deleteSessionKey.run(row.key);
+          continue;
+        }
+        records.push(record as T);
       }
       return records;
     },

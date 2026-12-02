@@ -9,7 +9,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import type { Clock } from "../clock.ts";
-import { foldRepo } from "../repo-id.ts";
+import { foldRepo, parseRepo } from "../repo-id.ts";
 import type { Store } from "../store/index.ts";
 import type { AgentRunner, DeniedAction } from "./runner.ts";
 
@@ -70,6 +70,38 @@ export interface AgentSessionsDeps {
 
 const messageOf = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 
+/** The kinds and states a record can carry; anything else is a shape this server never wrote. */
+const KINDS: readonly string[] = ["pr-body", "resolve-conflicts"];
+const STATES: readonly string[] = ["running", "done", "failed"];
+const isTime = (value: unknown): boolean => typeof value === "number" && Number.isFinite(value);
+const isText = (value: unknown): boolean => typeof value === "string";
+const isTextOrNull = (value: unknown): boolean => value === null || isText(value);
+
+/**
+ * Whether a record read from disk is an Agent Session this server wrote. An older or foreign
+ * shape has no fields to read, so it is skipped like an undecodable row instead of crashing
+ * startup.
+ */
+const isAgentSession = (record: unknown): record is AgentSession => {
+  if (typeof record !== "object" || record === null) return false;
+  const session = record as Partial<AgentSession>;
+  return (
+    typeof session.repo === "string" &&
+    parseRepo(session.repo) !== null &&
+    typeof session.number === "number" &&
+    Number.isSafeInteger(session.number) &&
+    session.number > 0 &&
+    KINDS.includes(session.kind as string) &&
+    STATES.includes(session.state as string) &&
+    isTime(session.startedAt) &&
+    (session.finishedAt === null || isTime(session.finishedAt)) &&
+    isTextOrNull(session.sessionId) &&
+    isTextOrNull(session.result) &&
+    isTextOrNull(session.error) &&
+    Array.isArray(session.denials)
+  );
+};
+
 /** What a record still `running` at startup means: the process that ran it is gone, so it never finishes. */
 const STOPPED = "the server stopped while this run was going";
 
@@ -93,21 +125,27 @@ export function createAgentSessions({ runner, clock, store, onFinish }: AgentSes
   const keyOf = (repo: string, number: number, kind: AgentSessionKind): string =>
     `${foldRepo(repo)}:${number}:${kind}`;
 
+  /** Whether the Allowlist still holds the session's repository, as the store's own writes check. */
+  const tracked = (repo: string): boolean => store.trackedRepositories().includes(foldRepo(repo));
+
   const save = (session: AgentSession): void => {
+    // A run overtaken by a dismissal or a newer run is no longer the Item's session: it never
+    // writes back, however it ends.
+    if (sessions.get(keyOf(session.repo, session.number, session.kind)) !== session) return;
     // A repository outside the Allowlist keeps no record: the store refuses the row.
     store.putAgentSession(session.repo, keyOf(session.repo, session.number, session.kind), session);
   };
 
   // Nothing is running yet, so a record still `running` belongs to a server that stopped. It says
   // so, and it is never rerun; the id it saved is still there to resume by hand.
-  for (const saved of store.agentSessions<AgentSession>()) {
+  for (const saved of store.agentSessions<AgentSession>(isAgentSession)) {
+    sessions.set(keyOf(saved.repo, saved.number, saved.kind), saved);
     if (saved.state === "running") {
       saved.state = "failed";
       saved.error = STOPPED;
       saved.finishedAt = clock();
       save(saved);
     }
-    sessions.set(keyOf(saved.repo, saved.number, saved.kind), saved);
   }
 
   const end = (session: AgentSession, state: "done" | "failed", finish: { result?: string; error?: string }): void => {
@@ -116,6 +154,19 @@ export function createAgentSessions({ runner, clock, store, onFinish }: AgentSes
     session.error = finish.error ?? null;
     session.finishedAt = clock();
     save(session);
+  };
+
+  /**
+   * The session held under `key`, if its repository is still in the Allowlist. An untrack forgets
+   * a repository's records on disk, and the copy in memory goes with them: no read path serves a
+   * session the owner removed, and a re-track starts clean.
+   */
+  const live = (key: string): AgentSession | undefined => {
+    const session = sessions.get(key);
+    if (session === undefined) return undefined;
+    if (tracked(session.repo)) return session;
+    sessions.delete(key);
+    return undefined;
   };
 
   const run = async (session: AgentSession, prompt: string): Promise<void> => {
@@ -145,7 +196,7 @@ export function createAgentSessions({ runner, clock, store, onFinish }: AgentSes
   return {
     start(input) {
       const key = keyOf(input.repo, input.number, input.kind);
-      const running = sessions.get(key);
+      const running = live(key);
       if (running?.state === "running") return running;
       const session: AgentSession = {
         repo: input.repo,
@@ -166,15 +217,21 @@ export function createAgentSessions({ runner, clock, store, onFinish }: AgentSes
       return session;
     },
     get(repo, number, kind) {
-      return sessions.get(keyOf(repo, number, kind)) ?? null;
+      return live(keyOf(repo, number, kind)) ?? null;
     },
     list(repo, number) {
       const id = foldRepo(repo);
-      return [...sessions.values()].filter((session) => foldRepo(session.repo) === id && session.number === number);
+      const found: AgentSession[] = [];
+      for (const [key, session] of sessions) {
+        if (foldRepo(session.repo) !== id || session.number !== number) continue;
+        const kept = live(key);
+        if (kept !== undefined) found.push(kept);
+      }
+      return found;
     },
     dismiss(repo, number, kind) {
       const key = keyOf(repo, number, kind);
-      const session = sessions.get(key);
+      const session = live(key);
       if (!session) return "none";
       // A run still going has an agent process behind it: dismissing it would hide a live run.
       if (session.state === "running") return "running";

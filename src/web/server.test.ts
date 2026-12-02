@@ -1766,6 +1766,20 @@ test("the status route reports the run until it ends, and nothing for a PR never
   expect(await running.json()).toEqual({ status: "running" });
 });
 
+test("a run of an untracked repository is neither served nor listed, and keeps no record", async () => {
+  const agent = fakeAgent([{ type: "session-id", id: "s-1" }, { type: "result", text: "Rewrote the body" }]);
+  const { store: s, handler } = app({ agentRunner: agent });
+  s.track("acme/busy");
+  s.putItem("acme/busy", 7, ownPr("acme/busy", 7));
+
+  await post(handler, "/api/agent/pr-body/acme/busy/7");
+  await settle();
+  s.untrack("acme/busy");
+
+  expect((await get(handler, "/api/agent/pr-body/acme/busy/7")).status).toBe(404);
+  expect(s.agentSessions()).toEqual([]);
+});
+
 test("a finished run forces the Item's refresh, so the new body shows without waiting", async () => {
   const refreshed: string[] = [];
   const poller = fakePoller(["acme/busy"], {

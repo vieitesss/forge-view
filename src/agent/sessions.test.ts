@@ -2,6 +2,7 @@ import { afterEach, expect, test } from "bun:test";
 import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { Database } from "bun:sqlite";
 
 import { EPOCH, fakeClock } from "../fake-clock.ts";
 import { openStore, type Store } from "../store/index.ts";
@@ -310,12 +311,93 @@ test("dismiss forgets a finished session in memory and on disk, and refuses a ru
 
 test("a session for a repository outside the Allowlist is never written to disk", async () => {
   const store = trackedStore();
-  const sessions = createAgentSessions({ runner: fakeRunner([]), clock: fakeClock(), store });
+  const { next, onFinish } = finishWatcher();
+  const sessions = createAgentSessions({ runner: fakeRunner([]), clock: fakeClock(), store, onFinish });
 
   sessions.start({ repo: "other/thing", number: 7, kind: "pr-body", prompt: "Update PR 7" });
-  await settle();
+  const done = await next();
 
-  expect(sessions.get("other/thing", 7, "pr-body")?.state).toBe("failed");
+  expect(done.state).toBe("failed");
+  expect(sessions.get("other/thing", 7, "pr-body")).toBeNull();
+  expect(sessions.list("other/thing", 7)).toEqual([]);
   expect(store.agentSessions()).toEqual([]);
+  store.close();
+});
+
+test("a run dismissed while its cleanup fails never writes the session back", async () => {
+  const store = trackedStore();
+  let releaseCleanup!: () => void;
+  const cleanup = new Promise<void>((resolve) => {
+    releaseCleanup = resolve;
+  });
+  const runner: AgentRunner = {
+    run: () =>
+      (async function* () {
+        try {
+          yield { type: "session-id", id: "sdk-1" } satisfies AgentEvent;
+          yield { type: "result", text: "Rewrote the body." } satisfies AgentEvent;
+        } finally {
+          await cleanup;
+          throw new Error("cleanup failed");
+        }
+      })(),
+  };
+  const { next, onFinish } = finishWatcher();
+  const sessions = createAgentSessions({ runner, clock: fakeClock(), store, onFinish });
+
+  sessions.start(start());
+  await settle();
+  // The result is in, and the run is still inside the generator's cleanup.
+  expect(sessions.dismiss("acme/widgets", 42, "pr-body")).toBe("dismissed");
+  expect(store.agentSessions()).toEqual([]);
+
+  releaseCleanup();
+  await next();
+
+  expect(store.agentSessions()).toEqual([]);
+  expect(sessions.get("acme/widgets", 42, "pr-body")).toBeNull();
+  store.close();
+});
+
+test("a record on disk with a shape this server never wrote is dropped, not a crash", () => {
+  const path = join(tempDir(), "forge-view.db");
+  const first = openStore(path);
+  first.track("acme/widgets");
+  const kept: AgentSession = {
+    repo: "acme/widgets",
+    number: 42,
+    kind: "pr-body",
+    state: "done",
+    sessionId: "sdk-1",
+    startedAt: EPOCH,
+    finishedAt: EPOCH + 1000,
+    result: "Rewrote the body.",
+    error: null,
+    denials: [],
+  };
+  first.putAgentSession("acme/widgets", "acme/widgets:42:pr-body", kept);
+  first.close();
+
+  const raw = new Database(path);
+  const insert = raw.query("INSERT INTO agent_session (key, repo, value) VALUES (?, ?, ?)");
+  const records: Array<[string, unknown]> = [
+    ["older-format", { old: true }],
+    ["json-null", null],
+    ["unknown-kind", { ...kept, kind: "pr-title" }],
+    ["unknown-state", { ...kept, state: "queued" }],
+    ["half-written", { repo: "acme/widgets", number: 43, kind: "pr-body" }],
+  ];
+  for (const [key, record] of records) {
+    insert.run(key, "acme/widgets", Bun.zstdCompressSync(JSON.stringify(record)));
+  }
+  raw.close();
+
+  const store = openStore(path);
+  const sessions = createAgentSessions({ runner: fakeRunner([]), clock: fakeClock(), store });
+
+  expect(sessions.get("acme/widgets", 42, "pr-body")).toMatchObject({ state: "done", result: "Rewrote the body." });
+  expect(sessions.get("acme/widgets", 43, "pr-body")).toBeNull();
+  // Dropped, so no further startup reads them again.
+  expect(store.agentSessions()).toMatchObject([{ result: "Rewrote the body." }]);
   store.close();
 });
