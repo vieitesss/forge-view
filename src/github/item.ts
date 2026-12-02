@@ -69,8 +69,6 @@ export async function fetchItem(
         files: [],
         commits: [],
       },
-      repo,
-      number,
     );
   }
 
@@ -128,17 +126,17 @@ export async function fetchItem(
       files,
       commits: pullRequest.commits.nodes.map((node) => toCommit(node.commit)),
     },
-    repo,
-    number,
   );
 }
 
 /**
  * The Item's Links also come from the text around it: its conversation comments, a review's
  * body and every review-thread comment. They are fetched with the Item either way, so no
- * Link needs a request of its own.
+ * Link needs a request of its own. A bare `#12` names the Item's own repository — the one
+ * GitHub answered with, not the spelling the caller asked for.
  */
-function withCommentLinks(detail: ItemDetail, repo: string, number: number): ItemDetail {
+function withCommentLinks(detail: ItemDetail): ItemDetail {
+  const { repo, number } = detail.item;
   const comments = [...detail.comments, ...detail.reviews, ...detail.reviewThreads.flatMap((thread) => thread.comments)];
   const links = withTextLinks(detail.item.links, comments.map((comment) => comment.body), repo, number);
   return { ...detail, item: { ...detail.item, links } };
