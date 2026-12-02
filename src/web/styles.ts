@@ -149,7 +149,24 @@ code { font: .85em/1.5 var(--mono); background: var(--panel-2); border-radius: 4
 .item-sticky { position: sticky; top: 0; z-index: 20; background: var(--bg);
   margin: calc(-1 * var(--space-6)) calc(-1 * var(--space-6)) var(--space-6);
   padding: var(--space-5) var(--space-6) 0; border-bottom: 1px solid var(--line); }
-.item-sticky .row { display: flex; gap: var(--space-3); align-items: baseline; flex-wrap: wrap; }
+/* The Item page's head scrolls away with the page: the title line, the identity row and the
+   PR's health. Only the compact line and the tabs below it stay pinned. */
+.item-head { margin: calc(-1 * var(--space-6)) calc(-1 * var(--space-6)) 0; padding: var(--space-5) var(--space-6) 0; }
+.item-head .row { display: flex; gap: var(--space-3); align-items: baseline; flex-wrap: wrap; }
+#item-title { display: flex; align-items: center; gap: var(--space-3); flex-wrap: wrap; }
+#item-title .item-title-text { min-width: 0; }
+/* The Agent menu and its chips close the title line: the menu is the last thing on that row. */
+.item-agents { margin-left: auto; display: inline-flex; align-items: center; gap: var(--space-3); flex-wrap: wrap; }
+/* Being at the right end, their dropdowns open leftwards: into the page, never off its edge. */
+.item-agents .agent-verbs, .item-agents .agent-chip-body { left: auto; right: 0; }
+#item-health { align-items: center; margin-top: var(--space-1); }
+/* The compact line is a Home PR row: state icon, #number, and the title ellipsised to one line.
+   It takes no room until the client sees the #item-title leave the viewport. */
+.item-sticky.item-bar { margin-top: 0; padding-top: 0; }
+.item-compact { display: flex; align-items: center; gap: var(--space-3); height: 0; overflow: hidden; visibility: hidden;
+  transition: height 120ms ease; }
+html[data-compact] .item-compact { height: 32px; visibility: visible; }
+@media (prefers-reduced-motion: reduce) { .item-compact { transition: none; } }
 .meta-small { display: inline-flex; gap: var(--space-3); align-items: baseline; flex-wrap: wrap; font-size: 12px; }
 .meta-end { margin-left: auto; }
 .gh-ref { font-size: 12px; color: var(--muted); }

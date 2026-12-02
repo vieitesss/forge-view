@@ -269,7 +269,7 @@ test("the hover card finds an Item cached only as detail, whichever kind and rep
   const { store: s, handler } = app();
   s.track("acme/busy");
   const issue = { ...pr("Acme/Busy", 31, { title: "Only fetched in full" }), kind: "issue" as const, bodyHTML: "<p>Body of 31</p>" };
-  s.putItem("acme/busy", 31, { item: issue, headRefName: null, baseRefName: null, viewerDidAuthor: false, isCrossRepository: false, copilot: null, merge: null, comments: [], reviewThreads: [], reviews: [], checks: [], files: [], commits: [] });
+  s.putItem("acme/busy", 31, { item: issue, headRefName: null, baseRefName: null, viewerDidAuthor: false, isCrossRepository: false, copilot: null, reviewDecision: null, merge: null, comments: [], reviewThreads: [], reviews: [], checks: [], files: [], commits: [] });
 
   const res = await get(handler, "/api/item/ACME/busy/31");
 
@@ -644,6 +644,7 @@ const detail = (repo: string, number: number, extra: Partial<ItemDetail> = {}): 
   viewerDidAuthor: true,
   isCrossRepository: false,
   copilot: null,
+  reviewDecision: null,
   merge: null,
   comments: [],
   reviewThreads: [],
@@ -779,6 +780,118 @@ test("the checks popover lists the failing job before the passing one", async ()
   const head = await headerOf([checkRun("lint", "SUCCESS"), checkRun("unit", "FAILURE")]);
   expect(head.indexOf("unit")).toBeGreaterThan(-1);
   expect(head.indexOf("unit")).toBeLessThan(head.indexOf("lint"));
+});
+
+/** An Item page's header, split where its rows are: the identity row, then the PR health row. */
+const rowsOf = (html: string): { identity: string; health: string } => ({
+  identity: html.slice(html.indexOf(`id="item-meta"`), html.indexOf(`id="item-health"`)),
+  health: html.slice(html.indexOf(`id="item-health"`), html.indexOf(`class="tabs"`)),
+});
+
+test("the Item header keeps identity on its own row and PR health on the next", async () => {
+  const { store, handler } = app();
+  store.track("acme/app");
+  store.putItem("acme/app", 5, detail("acme/app", 5, {
+    reviewDecision: "APPROVED",
+    checks: [checkRun("lint", "SUCCESS")],
+    merge: { mergeable: "CONFLICTING", status: "DIRTY", viewerCanUpdateBranch: false },
+  }));
+
+  const html = await (await get(handler, "/item/acme/app/5")).text();
+  const { identity, health } = rowsOf(html);
+
+  expect(identity).toContain(`<span class="badge state-open">open</span>`);
+  expect(identity).toContain(`<a class="gh-ref" href="https://github.com/acme/app/pull/5" target="_blank" rel="noreferrer">acme/app#5</a>`);
+  expect(identity).toContain("alice");
+  expect(identity).toContain("updated 2026-05-01");
+  expect(identity).not.toContain("checks-pop");
+  expect(identity).not.toContain("pr-copilot");
+  expect(identity).not.toContain("Checks");
+
+  expect(health).toContain(`1/1 checks passing`);
+  expect(health).toContain("pr-copilot");
+  expect(health).toContain("Conflicts with base");
+  // The review decision leads the row, then the checks, then Copilot, then the merge note.
+  expect(health.indexOf(`class="pr-flag ok"`)).toBeLessThan(health.indexOf("checks-pop"));
+  expect(health.indexOf("checks-pop")).toBeLessThan(health.indexOf("pr-copilot"));
+  expect(health.indexOf("pr-copilot")).toBeLessThan(health.indexOf("Conflicts with base"));
+});
+
+test("an issue's header has no PR health row", async () => {
+  const { store, handler } = app();
+  store.track("acme/app");
+  const issue = detail("acme/app", 6);
+  store.putItem("acme/app", 6, { ...issue, item: { ...issue.item, kind: "issue" } });
+
+  const html = await (await get(handler, "/item/acme/app/6")).text();
+
+  expect(html).toContain(`id="item-meta"`);
+  expect(html).not.toContain(`id="item-health"`);
+});
+
+test("the Agent menu closes the title line and stays out of the identity row", async () => {
+  const { store, handler } = app();
+  store.track("acme/busy");
+  store.putItem("acme/busy", 7, ownPr("acme/busy", 7));
+
+  const html = await (await get(handler, "/item/acme/busy/7")).text();
+  const title = html.slice(html.indexOf(`<h1 id="item-title">`), html.indexOf("</h1>"));
+  const { identity } = rowsOf(html);
+
+  expect(title).toContain(`<span class="item-title-text">PR 7</span>`);
+  expect(title).toContain(`id="agent-menu"`);
+  expect(title).not.toContain(`id="item-meta"`);
+  expect(identity).not.toContain("agent-menu");
+});
+
+test("the pinned line keeps the PR's state icon, number and one-line title", async () => {
+  const { store, handler } = app();
+  store.track("acme/app");
+  store.putItem("acme/app", 5, detail("acme/app", 5, { item: fullItem("acme/app", 5, { title: "Add <script>alert(1)</script> the widget" }) }));
+
+  const html = await (await get(handler, "/item/acme/app/5")).text();
+  const bar = html.slice(html.indexOf(`class="item-compact"`), html.indexOf(`class="tabs"`));
+
+  expect(bar).toContain(`<span class="pr-icon state-open">${PR_ICON}</span>`);
+  expect(bar).toContain(`<span class="pr-num">#5</span>`);
+  expect(bar).toContain(`<span class="pr-title">Add &lt;script&gt;alert(1)&lt;/script&gt; the widget</span>`);
+  expect(bar).not.toContain("<script>");
+  expect(html.indexOf(`class="item-compact"`)).toBeLessThan(html.indexOf(`class="tabs"`));
+});
+
+test("the review chip names the reviewers whose verdict GitHub's decision reports", async () => {
+  const { store, handler } = app();
+  store.track("acme/app");
+  const review = (author: string, state: Review["state"], submittedAt: string): Review => ({
+    author, state, submittedAt, body: "", bodyHTML: "", url: `https://x/${author}`,
+  });
+  store.putItem("acme/app", 5, detail("acme/app", 5, {
+    reviewDecision: "APPROVED",
+    // bob changed his mind; dave only commented; the bot is no approval.
+    reviews: [
+      review("bob", "CHANGES_REQUESTED", "2026-05-01T10:00:00Z"),
+      review("bob", "APPROVED", "2026-05-02T10:00:00Z"),
+      review("dave", "COMMENTED", "2026-05-02T11:00:00Z"),
+      review("carol", "APPROVED", "2026-05-02T12:00:00Z"),
+    ],
+  }));
+
+  const html = await (await get(handler, "/item/acme/app/5")).text();
+
+  expect(html).toContain(`<span class="pr-flag ok" title="Review: approved — bob, carol" role="img" aria-label="Review: approved — bob, carol">`);
+});
+
+test("a draft PR carries no review chip, as its Home row carries none", async () => {
+  const { store, handler } = app();
+  store.track("acme/app");
+  store.putItem("acme/app", 5, detail("acme/app", 5, {
+    reviewDecision: "REVIEW_REQUIRED",
+    item: fullItem("acme/app", 5, { isDraft: true }),
+  }));
+
+  const html = await (await get(handler, "/item/acme/app/5")).text();
+
+  expect(rowsOf(html).health).not.toContain("pr-flag");
 });
 
 test("the Overview carries the graph slot and the body, with no Body or CI checks headings", async () => {

@@ -62,6 +62,7 @@ const itemDetail = (repo: string, kind: ItemKind, number: number, state: ItemSta
   viewerDidAuthor: false,
   isCrossRepository: false,
   copilot: null,
+  reviewDecision: null,
   merge: null,
   comments: [],
   reviewThreads: [],
