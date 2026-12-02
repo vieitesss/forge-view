@@ -82,10 +82,14 @@ export function installSearch(): void {
     const title = document.createElement("span");
     title.className = "title";
     title.textContent = hit.title;
-    const repo = document.createElement("span");
-    repo.className = "repo";
-    repo.textContent = hit.repo;
-    element.append(title, repo);
+    element.append(title);
+    // A Repository row's title is already its name, so the repository column would repeat it.
+    if (hit.kind !== "repo") {
+      const repo = document.createElement("span");
+      repo.className = "repo";
+      repo.textContent = hit.repo;
+      element.append(repo);
+    }
     element.addEventListener("click", (event) => go(hit, event.metaKey || event.ctrlKey));
     return element;
   };
