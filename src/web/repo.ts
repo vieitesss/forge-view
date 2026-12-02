@@ -12,7 +12,8 @@ import { itemHref } from "./layout.ts";
 
 /** One row: state icon, #n, title, author, updated. A PR row also carries Home's flags. */
 function row(item: Item, now: number, flagSlots: Child, icon: SafeHtml): SafeHtml {
-  const state = item.isDraft ? "draft" : `state-${item.state.toLowerCase()}`;
+  // A draft PR can still be closed unmerged; GitHub then shows it as closed, not as a draft.
+  const state = item.state === "OPEN" && item.isDraft ? "draft" : `state-${item.state.toLowerCase()}`;
   return html`<div class="pr-row">
     <span class="pr-icon ${state}">${icon}</span><a class="pr-num" href="${item.url}" target="_blank" rel="noreferrer">#${item.number}</a>
     <a class="pr-title item-ref" href="${itemHref(item.repo, item.number)}" data-gh-item="${`${item.repo}#${item.number}`}">${item.title}</a>
