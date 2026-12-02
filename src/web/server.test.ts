@@ -419,6 +419,24 @@ test("a closed-unmerged PR carries the closed PR octicon while a merged one keep
   expect(closed).toContain(`<a class="pr-title item-ref" href="/item/acme/app/3"`);
 });
 
+test("a draft closed without merging shows the closed PR octicon, while an open draft keeps the draft one", async () => {
+  const { store, handler } = app();
+  store.track("acme/app");
+  store.putRepo("acme/app", listing("acme/app", [pr("acme/app", 8, { isDraft: true })], {
+    closedPRsLast30Days: [pr("acme/app", 4, { state: "CLOSED", isDraft: true, closedAt: "2026-05-02T09:00:00Z" })],
+  }));
+
+  const html = await (await get(handler, "/repo/acme/app")).text();
+  const body = html.slice(html.indexOf(`<div id="repo-page"`));
+  const prs = body.slice(body.indexOf(`data-pane="prs"`), body.indexOf(`data-pane="issues"`));
+  const open = prs.slice(prs.indexOf(`<div class="repo-list" data-list="open">`), prs.indexOf(`<div class="repo-list" data-list="closed">`));
+  const closed = prs.slice(prs.indexOf(`<div class="repo-list" data-list="closed">`));
+
+  expect(closed).toContain(`<span class="pr-icon state-closed">${PR_CLOSED_ICON}</span>`);
+  expect(closed).not.toContain(`class="pr-icon draft"`);
+  expect(open).toContain(`<span class="pr-icon draft">${PR_DRAFT_ICON}</span>`);
+});
+
 test("an empty closed list says nothing was merged or closed in the last 30 days", async () => {
   const { store, handler } = app();
   store.track("acme/app");
