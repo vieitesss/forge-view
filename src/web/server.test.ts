@@ -1041,7 +1041,7 @@ test("GitHub's HTML for a body has its Item links pointed at local pages, with a
   expect(html).toContain(`href="https://example.com/x"`);
 });
 
-test("a body over the page's cap keeps the cap: its raw text stands in, not the whole HTML", async () => {
+test("a body over the page's cap still renders whole, in a box capped in height so it scrolls", async () => {
   const body = "x".repeat(20_001);
   const { store, handler } = app();
   store.track("acme/app");
@@ -1049,8 +1049,20 @@ test("a body over the page's cap keeps the cap: its raw text stands in, not the 
 
   const html = await (await get(handler, "/item/acme/app/5")).text();
 
-  expect(html).toContain(`<pre class="body">${"x".repeat(20_000)}</pre>`);
-  expect(html).not.toContain(`<p>${"x".repeat(20_000)}`);
+  expect(html).toContain(`<div class="md long"><p>${body}</p></div>`);
+  expect(html).not.toContain(`<pre class="body">`);
+});
+
+test("a body GitHub rendered nothing for falls back to its escaped text, not a blank box", async () => {
+  const { store, handler } = app();
+  store.track("acme/app");
+  store.putItem("acme/app", 5, detail("acme/app", 5, {
+    item: fullItem("acme/app", 5, { body: "Untrusted <b>text</b>", bodyHTML: "" }),
+  }));
+
+  const html = await (await get(handler, "/item/acme/app/5")).text();
+
+  expect(html).toContain(`<div class="md"><pre class="body">Untrusted &lt;b&gt;text&lt;/b&gt;</pre></div>`);
 });
 
 test("an Item number is plain decimal digits from 1: the page, its hover data and a write route all answer 404", async () => {
