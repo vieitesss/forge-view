@@ -197,7 +197,7 @@ test("an issue page carries comments and nothing a PR alone has", async () => {
             author: { login: "reporter" },
             comments: {
               pageInfo: { hasNextPage: false, endCursor: null },
-              nodes: [{ author: { login: "vieitesss" }, body: "on it", createdAt: at, url: "https://github.com/acme/widgets/issues/3#c1" }],
+              nodes: [{ author: { login: "vieitesss" }, body: "on it: #8, #7 and #3.", createdAt: at, url: "https://github.com/acme/widgets/issues/3#c1" }],
             },
           },
         },
@@ -209,8 +209,11 @@ test("an issue page carries comments and nothing a PR alone has", async () => {
 
   expect(calls.length).toBe(1);
   expect(detail.item.kind).toBe("issue");
-  expect(detail.item.links).toEqual([{ repo: "acme/widgets", number: 7, closing: false }]);
-  expect(detail.comments.map((comment) => comment.body)).toEqual(["on it"]);
+  expect(detail.item.links).toEqual([
+    { repo: "acme/widgets", number: 7, closing: false },
+    { repo: "acme/widgets", number: 8, closing: false },
+  ]);
+  expect(detail.comments.map((comment) => comment.body)).toEqual(["on it: #8, #7 and #3."]);
   expect(detail.reviewThreads).toEqual([]);
   expect(detail.reviews).toEqual([]);
   expect(detail.checks).toEqual([]);
@@ -252,6 +255,56 @@ test("the body is the raw markdown, so a markdown link is a Link too", async () 
 
   expect(detail.item.body).toBe(markdown);
   expect(detail.item.links).toEqual([{ repo: "other/tools", number: 12, closing: false }]);
+});
+
+test("a PR's Links also come from its comments, reviews and review-thread comments: deduplicated, no self-reference, none from code", async () => {
+  const comment = (body: string) => ({ author: { login: "rev" }, body, createdAt: at, url: "https://github.com/acme/widgets/pull/7#c" });
+
+  const runner: GhRunner = async (args) => {
+    if (!args.includes("graphql")) return json([]);
+    return json({
+      data: {
+        repository: {
+          nameWithOwner: "acme/widgets",
+          pullRequest: {
+            number: 7,
+            title: "Add gizmo",
+            state: "OPEN",
+            url: "https://github.com/acme/widgets/pull/7",
+            updatedAt: at,
+            body: "Closes #3 and relates to #4.",
+            author: { login: "vieitesss" },
+            closingIssuesReferences: { nodes: [{ number: 3, repository: { nameWithOwner: "acme/widgets" } }] },
+            comments: {
+              pageInfo: { hasNextPage: false, endCursor: null },
+              nodes: [comment("Since #5 this works.\n```\ncloses #6\n```\nAlso #4, #7 and other/tools#8.")],
+            },
+            reviews: {
+              pageInfo: { hasNextPage: false, endCursor: null },
+              nodes: [{ author: { login: "rev" }, body: "Follow up in #9.", state: "COMMENTED", submittedAt: at, url: "u" }],
+            },
+            reviewThreads: {
+              pageInfo: { hasNextPage: false, endCursor: null },
+              nodes: [{ isResolved: false, isOutdated: false, comments: { nodes: [comment("see #10")] } }],
+            },
+            statusCheckRollup: null,
+            commits: { nodes: [] },
+          },
+        },
+      },
+    });
+  };
+
+  const detail = await fetchItem("acme/widgets", "pr", 7, runner);
+
+  expect(detail.item.links).toEqual([
+    { repo: "acme/widgets", number: 3, closing: true },
+    { repo: "acme/widgets", number: 4, closing: false },
+    { repo: "acme/widgets", number: 5, closing: false },
+    { repo: "other/tools", number: 8, closing: false },
+    { repo: "acme/widgets", number: 9, closing: false },
+    { repo: "acme/widgets", number: 10, closing: false },
+  ]);
 });
 
 test("a PR's reviews are fetched with the PR, paginated, and mapped (author, body, state, submittedAt, url)", async () => {

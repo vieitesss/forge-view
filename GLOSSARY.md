@@ -25,7 +25,7 @@ An open pull request the owner authored in a Tracked Repository. In-flight PRs a
 _Avoid_: My PRs, active work, WIP
 
 **Link**:
-A reference from one Item to another, found in a pull request body or recorded by GitHub as a closing reference. A **Closing Link** means the pull request closes the issue; any other Link means "relates to".
+A reference from one Item to another, found in an Item's body or comments, or recorded by GitHub as a closing reference. A **Closing Link** means the pull request closes the issue; any other Link means "relates to".
 _Avoid_: Connection, edge (that word is for the drawing)
 
 **Search**:

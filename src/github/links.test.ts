@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { linksOf, parseLinks } from "./links.ts";
+import { linksOf, parseLinks, withTextLinks } from "./links.ts";
 
 const self = { repo: "acme/widgets", number: 7 };
 
@@ -43,6 +43,20 @@ test("a Closing Link GitHub recorded without any body text is still a Link", () 
   const links = linksOf("", self.repo, self.number, [{ repo: "acme/widgets", number: 9 }]);
 
   expect(links).toEqual([{ repo: "acme/widgets", number: 9, closing: true }]);
+});
+
+test("a reference only a comment writes is a plain Link, and a comment never downgrades a Closing Link", () => {
+  const links = withTextLinks(
+    linksOf("Closes #21.", self.repo, self.number, [{ repo: "acme/widgets", number: 21 }]),
+    ["It still closes #21, and #31 is next.", "Again #31."],
+    self.repo,
+    self.number,
+  );
+
+  expect(links).toEqual([
+    { repo: "acme/widgets", number: 21, closing: true },
+    { repo: "acme/widgets", number: 31, closing: false },
+  ]);
 });
 
 test("a 200k-character unbroken token is scanned in linear time", () => {
