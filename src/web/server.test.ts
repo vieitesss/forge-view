@@ -163,6 +163,18 @@ test("a client bundle carries an ETag, and a matching If-None-Match gets a 304 w
   expect(await again.text()).toBe("");
 });
 
+test("a page preloads the Geist faces its first screen draws text in, and each one is served", async () => {
+  const { handler } = app();
+
+  const head = (await (await get(handler, "/")).text()).split("</head>")[0] ?? "";
+  const preloaded = [...head.matchAll(/<link rel="preload" href="([^"]+)" as="font" type="font\/woff2" crossorigin>/g)].map(
+    (match) => match[1] ?? "",
+  );
+
+  expect(preloaded).toEqual(["/fonts/Geist-Regular.woff2", "/fonts/Geist-Medium.woff2", "/fonts/Geist-SemiBold.woff2"]);
+  for (const href of preloaded) expect((await get(handler, href)).status).toBe(200);
+});
+
 test("review routes 404 without review mode", async () => {
   const { handler } = app();
 
