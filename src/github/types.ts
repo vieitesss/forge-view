@@ -6,7 +6,7 @@
  * Bumped whenever a cached type below (`RepoItems`, `ItemDetail`) or the store's key layout
  * changes. `store.test.ts` pins a hash of those shapes next to this number.
  */
-export const CACHE_SCHEMA_VERSION = 9;
+export const CACHE_SCHEMA_VERSION = 10;
 
 export type ItemKind = "pr" | "issue";
 export type ItemState = "OPEN" | "CLOSED" | "MERGED";
@@ -86,7 +86,7 @@ export interface PullRequest extends Item {
   reviewDecision: ReviewDecision | null;
   /**
    * Copilot's one icon: never reviewed, a request pending, or its latest Verdict. Null when
-   * the listing did not ask — merged PRs are read without Copilot, so they carry none.
+   * the listing did not ask — closed PRs are read without Copilot, so they carry none.
    */
   copilot: CopilotStatus | null;
 }
@@ -101,8 +101,8 @@ export interface RepoItems {
   url: string;
   openPRs: ListedPR[];
   openIssues: Item[];
-  /** PRs merged in the last 30 days. */
-  mergedLast30Days: PullRequest[];
+  /** PRs merged, or closed without merging, in the last 30 days. */
+  closedPRsLast30Days: PullRequest[];
   /** Issues closed in the last 30 days. */
   closedLast30Days: Item[];
 }

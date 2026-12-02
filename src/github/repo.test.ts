@@ -3,7 +3,7 @@ import fixture from "../../test/fixtures/repo.json" with { type: "json" };
 import { fakeClock } from "../fake-clock.ts";
 import { RateLimited, type GhResponse, type GhRunner } from "./gh.ts";
 import { copilotVerdict, mapRepo, toCommit, type RawItem, type RawRepo } from "./map.ts";
-import { OPEN_PRS_PAGE, MERGED_PRS_PAGE, COPILOT_QUERY, PR_QUERY, REPO_QUERY } from "./queries.ts";
+import { OPEN_PRS_PAGE, CLOSED_PRS_PAGE, COPILOT_QUERY, PR_QUERY, REPO_QUERY } from "./queries.ts";
 import { fetchRepo, probeRepo } from "./repo.ts";
 
 const repo = (fixture as unknown as { data: { repository: RawRepo } }).data.repository;
@@ -62,16 +62,16 @@ test("a listing shows a body excerpt, not the whole body", () => {
   expect(pr?.body.length).toBe(300);
 });
 
-test("only PRs merged and issues closed in the last 30 days are listed", () => {
+test("only PRs merged or closed and issues closed in the last 30 days are listed", () => {
   const items = mapRepo({ repository: repo }, "vieitesss", NOW);
 
   // #493 merged 2026-11-19 and #486 closed 2026-11-19 are inside; #495 and #504 are not.
-  expect(items.mergedLast30Days.map((pr) => pr.number)).toEqual([493]);
+  expect(items.closedPRsLast30Days.map((pr) => pr.number)).toEqual([493]);
   expect(items.closedLast30Days.map((issue) => issue.number)).toEqual([486]);
 });
 
 test("a merged PR keeps the Closing Link it recorded and when it merged", () => {
-  const [merged] = mapRepo({ repository: repo }, "vieitesss", NOW).mergedLast30Days;
+  const [merged] = mapRepo({ repository: repo }, "vieitesss", NOW).closedPRsLast30Days;
 
   expect(merged?.kind).toBe("pr");
   expect(merged?.mergedAt).toBe("2026-11-19T11:07:43Z");
@@ -106,6 +106,73 @@ const item = (number: number, mergedAt: string | null, updatedAt?: string): RawI
   mergedAt,
 });
 
+/** A PR GitHub closed without merging it. */
+const unmerged = (number: number, closedAt: string): RawItem => ({
+  ...item(number, null, closedAt),
+  state: "CLOSED",
+  closedAt,
+});
+
+test("the repository listing asks for merged and closed-unmerged PRs in one connection", () => {
+  expect(REPO_QUERY).toContain("closedPRs: pullRequests(states: [MERGED, CLOSED]");
+  expect(CLOSED_PRS_PAGE).toContain("closedPRs: pullRequests(states: [MERGED, CLOSED]");
+});
+
+test("a PR closed without merging maps as a CLOSED PR with when it closed", () => {
+  const closedAt = new Date(NOW - 24 * 60 * 60 * 1000).toISOString();
+  const items = mapRepo(
+    { repository: { ...repo, closedPRs: { ...repo.closedPRs, nodes: [unmerged(500, closedAt)] } } },
+    "vieitesss",
+    NOW,
+  );
+
+  expect(items.closedPRsLast30Days.map((pr) => [pr.number, pr.kind, pr.state, pr.mergedAt, pr.closedAt])).toEqual([
+    [500, "pr", "CLOSED", null, closedAt],
+  ]);
+});
+
+test("a second page of closed PRs follows the same both-states page query", async () => {
+  const now = NOW;
+  const ago = (days: number): string => new Date(now - days * 24 * 60 * 60 * 1000).toISOString();
+  const queries: string[] = [];
+  const empty = { pageInfo: { hasNextPage: false, endCursor: null }, nodes: [] };
+
+  const runner: GhRunner = async (_args, input) => {
+    const { query, variables } = JSON.parse(input ?? "{}") as { query: string; variables: { after?: string | null } };
+    queries.push(query);
+    if (query.includes("OpenPRsCopilot(")) return json({ data: { repository: { openPRs: empty } } });
+    if (variables.after === undefined) {
+      return json({
+        data: {
+          repository: {
+            nameWithOwner: "acme/widgets",
+            url: "https://github.com/acme/widgets",
+            openPRs: empty,
+            openIssues: empty,
+            closedPRs: { pageInfo: { hasNextPage: true, endCursor: "closed-2" }, nodes: [item(1, ago(2))] },
+            closedIssues: empty,
+          },
+        },
+      });
+    }
+    return json({
+      data: {
+        repository: { closedPRs: { pageInfo: { hasNextPage: false, endCursor: null }, nodes: [unmerged(2, ago(3))] } },
+      },
+    });
+  };
+
+  const items = await fetchRepo("acme/widgets", "someone", runner, fakeClock(NOW));
+
+  const closedPageQueries = queries.filter((query) => query.includes("closedPRsPage("));
+  expect(closedPageQueries).toHaveLength(1);
+  expect(closedPageQueries[0]).toContain("closedPRs: pullRequests(states: [MERGED, CLOSED]");
+  expect(items.closedPRsLast30Days.map((pr) => [pr.number, pr.state])).toEqual([
+    [1, "MERGED"],
+    [2, "CLOSED"],
+  ]);
+});
+
 test("fetchRepo asks for one page and pages further only when the list has more", async () => {
   const now = NOW;
   const inside = new Date(now - 24 * 60 * 60 * 1000).toISOString();
@@ -128,7 +195,7 @@ test("fetchRepo asks for one page and pages further only when the list has more"
             url: "https://github.com/acme/widgets",
             openPRs: empty,
             openIssues: empty,
-            mergedPRs: { pageInfo: { hasNextPage: true, endCursor: "cursor-1" }, nodes: [item(1, inside)] },
+            closedPRs: { pageInfo: { hasNextPage: true, endCursor: "cursor-1" }, nodes: [item(1, inside)] },
             closedIssues: empty,
           },
         },
@@ -136,7 +203,7 @@ test("fetchRepo asks for one page and pages further only when the list has more"
     }
     return json({
       data: {
-        repository: { mergedPRs: { pageInfo: { hasNextPage: false, endCursor: null }, nodes: [item(2, outside)] } },
+        repository: { closedPRs: { pageInfo: { hasNextPage: false, endCursor: null }, nodes: [item(2, outside)] } },
       },
     });
   };
@@ -146,10 +213,10 @@ test("fetchRepo asks for one page and pages further only when the list has more"
   expect(queries.length).toBe(3);
   expect(items.repo).toBe("acme/widgets");
   expect(items.openPRs).toEqual([]);
-  expect(items.mergedLast30Days.map((pr) => pr.number)).toEqual([1]);
+  expect(items.closedPRsLast30Days.map((pr) => pr.number)).toEqual([1]);
 });
 
-test("an old PR recently commented on does not end the paging of merged PRs", async () => {
+test("an old PR recently commented on does not end the paging of closed PRs", async () => {
   const now = NOW;
   const day = 24 * 60 * 60 * 1000;
   const ago = (days: number): string => new Date(now - days * day).toISOString();
@@ -169,7 +236,7 @@ test("an old PR recently commented on does not end the paging of merged PRs", as
             openPRs: empty,
             openIssues: empty,
             // Merged inside the window, but touched last: the page must not stop here.
-            mergedPRs: {
+            closedPRs: {
               pageInfo: { hasNextPage: true, endCursor: "page-2" },
               nodes: [item(2, ago(5), ago(5)), item(1, ago(60), ago(6))],
             },
@@ -180,16 +247,16 @@ test("an old PR recently commented on does not end the paging of merged PRs", as
     }
     return json({
       data: {
-        repository: { mergedPRs: { pageInfo: { hasNextPage: false, endCursor: null }, nodes: [item(3, ago(10), ago(10))] } },
+        repository: { closedPRs: { pageInfo: { hasNextPage: false, endCursor: null }, nodes: [item(3, ago(10), ago(10))] } },
       },
     });
   };
 
   const items = await fetchRepo("acme/widgets", "someone", runner, fakeClock(NOW));
 
-  // The repository listing, Copilot's own small query, then the second page of merged PRs.
+  // The repository listing, Copilot's own small query, then the second page of closed PRs.
   expect(calls).toBe(3);
-  expect(items.mergedLast30Days.map((pr) => pr.number)).toEqual([2, 3]);
+  expect(items.closedPRsLast30Days.map((pr) => pr.number)).toEqual([2, 3]);
 });
 
 test("paging stops once a page ends before the 30-day window", async () => {
@@ -208,7 +275,7 @@ test("paging stops once a page ends before the 30-day window", async () => {
           url: "https://github.com/acme/widgets",
           openPRs: empty,
           openIssues: empty,
-          mergedPRs: { pageInfo: { hasNextPage: true, endCursor: "page-2" }, nodes: [item(1, ago(90), ago(40))] },
+          closedPRs: { pageInfo: { hasNextPage: true, endCursor: "page-2" }, nodes: [item(1, ago(90), ago(40))] },
           closedIssues: empty,
         },
       },
@@ -219,7 +286,7 @@ test("paging stops once a page ends before the 30-day window", async () => {
 
   // The listing and Copilot's own query; no second page.
   expect(calls).toBe(2);
-  expect(items.mergedLast30Days).toEqual([]);
+  expect(items.closedPRsLast30Days).toEqual([]);
 });
 
 const withRollup = (state: string | null): Pick<RawItem, "lastCommit"> => ({
@@ -298,9 +365,9 @@ test("a merged PR carries checks and review decision too; issues carry neither",
     {
       repository: {
         ...repo,
-        mergedPRs: {
-          ...repo.mergedPRs,
-          nodes: [{ ...repo.mergedPRs.nodes[0]!, reviewDecision: "APPROVED", ...withRollup("SUCCESS") }],
+        closedPRs: {
+          ...repo.closedPRs,
+          nodes: [{ ...repo.closedPRs.nodes[0]!, reviewDecision: "APPROVED", ...withRollup("SUCCESS") }],
         },
       },
     },
@@ -308,7 +375,7 @@ test("a merged PR carries checks and review decision too; issues carry neither",
     NOW,
   );
 
-  expect(merged.mergedLast30Days[0]).toMatchObject({ checks: "SUCCESS", reviewDecision: "APPROVED" });
+  expect(merged.closedPRsLast30Days[0]).toMatchObject({ checks: "SUCCESS", reviewDecision: "APPROVED" });
   expect(merged.openIssues[0]).not.toHaveProperty("checks");
   expect(merged.openIssues[0]).not.toHaveProperty("reviewDecision");
 });
@@ -409,8 +476,8 @@ test("the repository listing carries no Copilot fields; its own small query does
   // Paging open PRs asks for no Copilot field — `COPILOT_QUERY` covers all of them; merged
   // PRs never ask for it either; a PR page is one PR and asks there.
   expect(OPEN_PRS_PAGE).not.toContain("copilot");
-  expect(MERGED_PRS_PAGE).not.toContain("copilotReviews");
-  expect(MERGED_PRS_PAGE).not.toContain("reviewRequests");
+  expect(CLOSED_PRS_PAGE).not.toContain("copilotReviews");
+  expect(CLOSED_PRS_PAGE).not.toContain("reviewRequests");
   expect(PR_QUERY).toContain(COPILOT_REVIEWS);
 });
 
@@ -448,7 +515,7 @@ test("Copilot's own query pages when the open PRs outgrow one page", async () =>
           url: "https://github.com/acme/widgets",
           openPRs: { ...empty, nodes: [{ ...item(7, null), state: "OPEN" }, { ...item(8, null), state: "OPEN" }] },
           openIssues: empty,
-          mergedPRs: empty,
+          closedPRs: empty,
           closedIssues: empty,
         },
       },
@@ -495,7 +562,7 @@ test("fetchRepo reads Copilot's status in its own query and merges it into open 
           url: "https://github.com/acme/widgets",
           openPRs: { ...empty, nodes: [{ ...item(7, null), state: "OPEN" }, { ...item(8, null), state: "OPEN" }] },
           openIssues: empty,
-          mergedPRs: { ...empty, nodes: [item(9, inside)] },
+          closedPRs: { ...empty, nodes: [item(9, inside)] },
           closedIssues: empty,
         },
       },
@@ -509,8 +576,8 @@ test("fetchRepo reads Copilot's status in its own query and merges it into open 
     [7, { verdict: "yellow", pending: false }],
     [8, { verdict: null, pending: true }],
   ]);
-  // Copilot is not asked about merged PRs, so they carry no status rather than "none pending".
-  expect(items.mergedLast30Days.map((pr) => [pr.number, pr.copilot])).toEqual([[9, null]]);
+  // Copilot is not asked about closed PRs, so they carry no status rather than "none pending".
+  expect(items.closedPRsLast30Days.map((pr) => [pr.number, pr.copilot])).toEqual([[9, null]]);
 });
 
 /** A runner that answers the listing and fails `COPILOT_QUERY` the way `copilot` says. */
@@ -525,7 +592,7 @@ const failingCopilot = (copilot: () => GhResponse): GhRunner => async (_args, in
         url: "https://github.com/acme/widgets",
         openPRs: { ...empty, nodes: [{ ...item(7, null), state: "OPEN" }] },
         openIssues: empty,
-        mergedPRs: empty,
+        closedPRs: empty,
         closedIssues: empty,
       },
     },

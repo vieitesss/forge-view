@@ -2,7 +2,7 @@
 // The probe is one conditional REST request over the repository's Issues (PRs are Issues too),
 // so a poller can ask every minute and pay no rate limit for "still nothing". The listing is a
 // single GraphQL call, and a follow-up only when a list outgrows one page of 100.
-// `mergedPRs` / `closedIssues` are ordered by UPDATED_AT, which is never earlier than mergedAt /
+// `closedPRs` / `closedIssues` are ordered by UPDATED_AT, which is never earlier than mergedAt /
 // closedAt: paging may stop at the 30-day edge of `updatedAt`, while the Items kept are the ones
 // merged or closed inside the window.
 
@@ -12,8 +12,8 @@ import { collect, conditionalRest, graphql, spawnRunner, type ConditionalRespons
 import { mapRepo, recent, type RawItem, type RawRepo } from "./map.ts";
 import {
   CLOSED_ISSUES_PAGE,
+  CLOSED_PRS_PAGE,
   COPILOT_QUERY,
-  MERGED_PRS_PAGE,
   OPEN_ISSUES_PAGE,
   OPEN_PRS_PAGE,
   REPO_QUERY,
@@ -43,8 +43,9 @@ export async function probeRepo(
 }
 
 /**
- * Every open PR and issue of a Tracked Repository, the PRs merged and issues closed in the
- * last 30 days, each with its Links. `owner` is the viewer's login: it marks In-flight PRs.
+ * Every open PR and issue of a Tracked Repository, the PRs merged or closed without merging and
+ * the issues closed in the last 30 days, each with its Links. `owner` is the viewer's login: it
+ * marks In-flight PRs.
  */
 export async function fetchRepo(
   repo: string,
@@ -74,10 +75,10 @@ export async function fetchRepo(
   const inWindow = (raw: RawItem): boolean => recent(raw.mergedAt ?? raw.closedAt, now);
   const touchedInWindow = (raw: RawItem): boolean => recent(raw.updatedAt, now);
 
-  const [openPRs, openIssues, mergedPRs, closedIssues] = await Promise.all([
+  const [openPRs, openIssues, closedPRs, closedIssues] = await Promise.all([
     collect(data.repository.openPRs, page(OPEN_PRS_PAGE, "openPRs")),
     collect(data.repository.openIssues, page(OPEN_ISSUES_PAGE, "openIssues")),
-    collect(data.repository.mergedPRs, page(MERGED_PRS_PAGE, "mergedPRs"), inWindow, touchedInWindow),
+    collect(data.repository.closedPRs, page(CLOSED_PRS_PAGE, "closedPRs"), inWindow, touchedInWindow),
     collect(data.repository.closedIssues, page(CLOSED_ISSUES_PAGE, "closedIssues"), inWindow, touchedInWindow),
   ]);
 
@@ -110,7 +111,7 @@ export async function fetchRepo(
         ...data.repository,
         openPRs: withNodes(data.repository.openPRs, openPRs.map(withCopilot)),
         openIssues: withNodes(data.repository.openIssues, openIssues),
-        mergedPRs: withNodes(data.repository.mergedPRs, mergedPRs),
+        closedPRs: withNodes(data.repository.closedPRs, closedPRs),
         closedIssues: withNodes(data.repository.closedIssues, closedIssues),
       },
     },

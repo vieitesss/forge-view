@@ -46,7 +46,7 @@ for (const repo of REPOS) {
     `${repo.padEnd(32)} ${String(elapsed).padStart(5)} ms  ` +
       `prs ${String(items.openPRs.length).padStart(3)} (in-flight ${items.openPRs.filter((pr) => pr.inFlight).length})  ` +
       `issues ${String(items.openIssues.length).padStart(4)}  ` +
-      `merged30d ${String(items.mergedLast30Days.length).padStart(3)}  ` +
+      `closedPRs   ${String(items.closedPRsLast30Days.length).padStart(3)}  ` +
       `closed30d ${String(items.closedLast30Days.length).padStart(3)}  ` +
       `json ${raw} B  zstd ${compressed} B`,
   );

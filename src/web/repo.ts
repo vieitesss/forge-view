@@ -7,7 +7,7 @@ import type { Cached } from "../store/index.ts";
 import { avatar } from "./avatar.ts";
 import { ago, flags } from "./home.ts";
 import { html, type Child, type SafeHtml } from "./html.ts";
-import { ISSUE_CLOSED_ICON, ISSUE_ICON, MERGED_ICON, PR_DRAFT_ICON, PR_ICON } from "./icons.ts";
+import { ISSUE_CLOSED_ICON, ISSUE_ICON, MERGED_ICON, PR_CLOSED_ICON, PR_DRAFT_ICON, PR_ICON } from "./icons.ts";
 import { itemHref } from "./layout.ts";
 
 /** One row: state icon, #n, title, author, updated. A PR row also carries Home's flags. */
@@ -33,10 +33,10 @@ const openPRs = (prs: ListedPR[], now: number): SafeHtml =>
 const openIssues = (issues: Item[], now: number): SafeHtml =>
   issues.length ? html`${issues.map((issue) => row(issue, now, null, ISSUE_ICON))}` : muted("No open issues.");
 
-const mergedPRs = (prs: PullRequest[], now: number): SafeHtml =>
+const closedPRs = (prs: PullRequest[], now: number): SafeHtml =>
   prs.length
-    ? html`${prs.map((pr) => row(pr, now, null, MERGED_ICON))}${WINDOW_LINE}`
-    : html`${muted("No pull requests merged in the last 30 days.")}${WINDOW_LINE}`;
+    ? html`${prs.map((pr) => row(pr, now, null, pr.state === "MERGED" ? MERGED_ICON : PR_CLOSED_ICON))}${WINDOW_LINE}`
+    : html`${muted("No pull requests merged or closed in the last 30 days.")}${WINDOW_LINE}`;
 
 const closedIssues = (issues: Item[], now: number): SafeHtml =>
   issues.length
@@ -79,8 +79,8 @@ export function repoPage(repo: string, cached: Cached<RepoItems> | null, error: 
     "prs",
     "Pull request state",
     cached && openPRs(cached.value.openPRs, now),
-    cached && mergedPRs(cached.value.mergedLast30Days, now),
-    cached ? [cached.value.openPRs.length, cached.value.mergedLast30Days.length] : null,
+    cached && closedPRs(cached.value.closedPRsLast30Days, now),
+    cached ? [cached.value.openPRs.length, cached.value.closedPRsLast30Days.length] : null,
   )}
   ${pane(
     "issues",
