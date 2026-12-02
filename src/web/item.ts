@@ -1,7 +1,7 @@
 // The Item page: a sticky header with tabs, then Overview (graph slot, body) and
 // History. Pure HTML from an `ItemDetail`; the server decides when to send it (see server.ts).
 
-import type { AgentSession, DeniedAction } from "../agent/index.ts";
+import { isLegalBranchName, type AgentSession, type DeniedAction } from "../agent/index.ts";
 import type { CheckRun, Comment, Commit, Item, ItemDetail, MergeState, Review, ReviewThread } from "../github/index.ts";
 import { avatar } from "./avatar.ts";
 import { copilotSlot } from "./copilot.ts";
@@ -51,12 +51,24 @@ function mergeNote(item: Item, merge: MergeState | null): SafeHtml | null {
 }
 
 /**
+ * Whether this PR gets the Update PR body button: one of the owner's own open PRs, whose head
+ * branch a command may carry. The server asks the same question before it starts anything, so
+ * a detail it accepts carries the branch the prompt needs.
+ */
+export const canUpdatePrBody = (detail: ItemDetail): detail is ItemDetail & { headRefName: string } =>
+  detail.item.kind === "pr" &&
+  detail.item.state === "OPEN" &&
+  detail.viewerDidAuthor &&
+  detail.headRefName !== null &&
+  isLegalBranchName(detail.headRefName);
+
+/**
  * One click runs the /visual-pr Agent Session that rewrites the body; one run per PR at a time.
  * Only the owner's own open PRs get it, and the server refuses the rest before running anything.
  */
 function prBodyNote(detail: ItemDetail, session: AgentSession | null): SafeHtml | null {
   const { item } = detail;
-  if (item.state !== "OPEN" || !detail.viewerDidAuthor || detail.headRefName === null) return null;
+  if (!canUpdatePrBody(detail)) return null;
   const running = session?.state === "running";
   // A finished run says what it did or why it stopped, what it was refused, and how to resume it.
   const note = session === null || running ? null : session.state === "done" ? session.result : session.error;

@@ -22,16 +22,25 @@ interface Workspace {
   worktree: string;
 }
 
+/**
+ * A head branch a command and a prompt may carry: git's own ref characters, and nothing that a
+ * shell, a Markdown backtick or a line of the prompt could read as its own. GitHub can report a
+ * legal ref that this refuses, so every caller checks before it hands one on.
+ */
+export const isLegalBranchName = (ref: string): boolean => /^[A-Za-z0-9._/-]+$/.test(ref);
+
 /** The owner's three layouts: work repositories, personal ones, and the one always-at-home repo. */
 const workspaceOf = (owner: string, name: string, number: number): Workspace => {
-  if (owner === "vieitesss" && name === "dotfiles") {
+  // GitHub's owner and repository names are case-insensitive: `Vieitesss` is the same owner.
+  const personal = owner.toLowerCase() === "vieitesss";
+  if (personal && name.toLowerCase() === "dotfiles") {
     return {
       layout: "Workspace. `vieitesss/dotfiles` always lives at `~/dotfiles`:",
       clone: "~/dotfiles",
       worktree: `~/dotfiles-wt/pr-${number}`,
     };
   }
-  if (owner === "vieitesss") {
+  if (personal) {
     return {
       layout: "Workspace. The owner's personal repositories live under `~/personal`:",
       clone: `~/personal/${name}`,
@@ -45,10 +54,14 @@ const workspaceOf = (owner: string, name: string, number: number): Workspace => 
   };
 };
 
-/** The text of the one prompt a `pr-body` session runs. Throws when `repo` is not `owner/name`. */
+/**
+ * The text of the one prompt a `pr-body` session runs. Throws when `repo` is not `owner/name`
+ * or when the head branch is not a name a command may carry.
+ */
 export function buildPrBodyPrompt(input: PrBodyPromptInput): string {
   const repo = parseRepo(input.repo);
   if (!repo) throw new Error(`not an owner/name repository: ${input.repo}`);
+  if (!isLegalBranchName(input.headBranch)) throw new Error(`not a legal branch name: ${input.headBranch}`);
   const { layout, clone, worktree } = workspaceOf(repo.owner, repo.name, input.number);
   return [
     `Update the body of one pull request: ${repo.display}#${input.number}, head branch \`${input.headBranch}\`.`,
@@ -58,7 +71,7 @@ export function buildPrBodyPrompt(input: PrBodyPromptInput): string {
     "",
     layout,
     `- run \`git worktree list\` in \`${clone}\` and work in the worktree that has \`${input.headBranch}\` checked out;`,
-    `- if none has it, run \`git fetch origin ${input.headBranch}\` in \`${clone}\` and create a worktree at \`${worktree}\` from the fetched head branch, then work there.`,
+    `- if none has it, run \`git fetch origin -- '${input.headBranch}'\` in \`${clone}\` and create a worktree at \`${worktree}\` from the fetched head branch, then work there.`,
     "",
     "If there is no local clone to work in, work through `gh` only, with no checkout, and do not clone anything.",
     "",

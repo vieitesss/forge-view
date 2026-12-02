@@ -1601,8 +1601,45 @@ test("the PR body route refuses a closed PR, someone else's PR, an issue, an unt
   expect(agent.prompts).toHaveLength(0);
 });
 
-test("a second click while a session runs starts no second one", async () => {
-  const agent = fakeAgent("in flight");
+test("a PR closed since the last poll is refused, because the click reads it again first", async () => {
+  const agent = fakeAgent([]);
+  let asked = "";
+  const { store: s, handler } = app({
+    agentRunner: agent,
+    poller: fakePoller(["acme/busy"], {
+      // GitHub answers the forced read with a PR that closed after the page was rendered.
+      onRefreshItem: (repo, kind, number, force) => {
+        asked = `${repo}:${kind}:${number}:force=${force}`;
+        s.putItem(repo, number, ownPr(repo, number, { item: pr(repo, number, { state: "CLOSED" }) }));
+      },
+    }),
+  });
+  s.track("acme/busy");
+  s.putItem("acme/busy", 7, ownPr("acme/busy", 7));
+
+  const res = await post(handler, "/api/agent/pr-body/acme/busy/7");
+
+  expect(asked).toBe("acme/busy:pr:7:force=true");
+  expect(res.status).toBe(404);
+  expect(agent.prompts).toHaveLength(0);
+});
+
+test("a head branch no command may carry hides the button and is refused before any run", async () => {
+  const agent = fakeAgent([]);
+  const { store: s, handler } = app({ agentRunner: agent });
+  s.track("acme/busy");
+  s.putItem("acme/busy", 7, ownPr("acme/busy", 7, { headRefName: "feat/`x`;y" }));
+
+  const page = await (await get(handler, "/item/acme/busy/7")).text();
+  const res = await post(handler, "/api/agent/pr-body/acme/busy/7");
+
+  expect(page).not.toContain("data-pr-body");
+  expect(res.status).toBe(422);
+  expect(await res.text()).toContain("legal branch name");
+  expect(agent.prompts).toHaveLength(0);
+});
+
+test("a second click while a session runs starts no second one", async () => {  const agent = fakeAgent("in flight");
   const { store: s, handler } = app({ agentRunner: agent });
   s.track("acme/busy");
   s.putItem("acme/busy", 7, ownPr("acme/busy", 7));
@@ -1643,7 +1680,8 @@ test("a finished run forces the Item's refresh, so the new body shows without wa
   await post(handler, "/api/agent/pr-body/acme/busy/7");
   await settle();
 
-  expect(refreshed).toEqual(["acme/busy:pr:7:force=true"]);
+  // One forced read before the run is allowed to start, one after it wrote the body.
+  expect(refreshed).toEqual(["acme/busy:pr:7:force=true", "acme/busy:pr:7:force=true"]);
   expect(await (await get(handler, "/api/agent/pr-body/acme/busy/7")).json()).toEqual({ status: "done" });
 });
 

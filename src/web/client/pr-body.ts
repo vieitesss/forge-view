@@ -11,11 +11,34 @@ const FAILED = "Could not update the PR body";
 /** A run takes minutes, so a modest poll is enough; a reload ends it either way. */
 const EVERY_MS = 2000;
 
+/** The status route for this button's Item, or null when its dataset names no Item. */
+function pathOf(button: HTMLButtonElement): string | null {
+  const [repo, number] = (button.dataset["prBody"] ?? "").split("#");
+  return repo && number ? `/api/agent/pr-body/${repo}/${number}` : null;
+}
+
 /** Where the run stands, or null when the server has no session to report. */
 async function statusOf(path: string): Promise<string | null> {
   const response = await fetch(path);
   if (!response.ok) return null;
   return ((await response.json()) as Answer).status;
+}
+
+/** The Item paths this page follows already, so a second trigger does not poll them twice. */
+const following = new Set<string>();
+
+/** Follows the run until it is not running, then reads the page again to show what it did. */
+async function follow(path: string): Promise<void> {
+  if (following.has(path)) return;
+  following.add(path);
+  for (;;) {
+    const status = await statusOf(path).catch(() => null);
+    if (status !== "running") {
+      location.reload();
+      return;
+    }
+    await new Promise((resolve) => setTimeout(resolve, EVERY_MS));
+  }
 }
 
 /** Puts the button back with the reason it did not start, inline where the result would go. */
@@ -28,9 +51,8 @@ function failed(button: HTMLButtonElement, note: HTMLElement | null, message: st
 }
 
 async function update(button: HTMLButtonElement): Promise<void> {
-  const [repo, number] = (button.dataset["prBody"] ?? "").split("#");
-  if (!repo || !number) return;
-  const path = `/api/agent/pr-body/${repo}/${number}`;
+  const path = pathOf(button);
+  if (!path) return;
   const note = button.closest(".pr-body")?.querySelector<HTMLElement>(".pr-body-status") ?? null;
   button.disabled = true;
   button.textContent = RUNNING;
@@ -51,14 +73,17 @@ async function update(button: HTMLButtonElement): Promise<void> {
   }
 
   // The run's own page state only exists once it has finished: ask until it is not running.
-  for (;;) {
-    await new Promise((resolve) => setTimeout(resolve, EVERY_MS));
-    const status = await statusOf(path).catch(() => null);
-    if (status !== "running") {
-      location.reload();
-      return;
-    }
-  }
+  void follow(path);
+}
+
+/**
+ * Follows the run the page was rendered in the middle of: a page opened or read again while a
+ * session runs shows the button disabled, and nothing else would start the poll.
+ */
+export function resumePrBody(): void {
+  const running = document.querySelector<HTMLButtonElement>("button[data-pr-body][disabled]");
+  const path = running ? pathOf(running) : null;
+  if (path) void follow(path);
 }
 
 export function installPrBody(): void {
@@ -67,4 +92,6 @@ export function installPrBody(): void {
     if (!button || button.disabled) return;
     void update(button);
   });
+  // The script runs before the page body is parsed: the rendered state is read once it is.
+  document.addEventListener("DOMContentLoaded", resumePrBody);
 }

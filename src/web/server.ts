@@ -3,7 +3,7 @@
 // `(Request) => Response` so tests drive it without opening a port.
 
 import { systemClock, type Clock } from "../clock.ts";
-import { buildPrBodyPrompt, createAgentSessions, type AgentRunner } from "../agent/index.ts";
+import { buildPrBodyPrompt, createAgentSessions, isLegalBranchName, type AgentRunner } from "../agent/index.ts";
 import { RateLimited, type BranchUpdateResult, type CopilotRequestResult } from "../github/index.ts";
 import { sendFeedback } from "../review/server.ts";
 import type { Poller } from "../poller/index.ts";
@@ -12,7 +12,7 @@ import type { Store } from "../store/index.ts";
 import { emptyMessage, homeContent, repoSection, skeletonSection } from "./home.ts";
 import { graphData } from "./graph.ts";
 import { html, type Child, type SafeHtml } from "./html.ts";
-import { itemPage, itemSkeleton, untrackedItem } from "./item.ts";
+import { canUpdatePrBody, itemPage, itemSkeleton, untrackedItem } from "./item.ts";
 import { page, pageEnd, repoShort, sectionChunk } from "./layout.ts";
 import { cachedMarkdown, type RenderMarkdown } from "./markdown.ts";
 import { repoPage, repoSkeleton, untrackedRepo } from "./repo.ts";
@@ -261,7 +261,7 @@ export function createHandler(deps: AppDeps): (request: Request) => Promise<Resp
    * is open and that the owner wrote it. The run takes minutes, so the answer is the session it
    * started; GET on the same path says where that session stands.
    */
-  function requestPrBody(owner: string, name: string, rawNumber: string, request: Request): Response {
+  async function requestPrBody(owner: string, name: string, rawNumber: string, request: Request): Promise<Response> {
     if (!sameOrigin(request)) return new Response("forbidden", { status: 403 });
 
     const repo = parseRepo(`${owner}/${name}`)?.id;
@@ -269,10 +269,17 @@ export function createHandler(deps: AppDeps): (request: Request) => Promise<Resp
     if (repo === undefined || !Number.isSafeInteger(number)) return new Response("not found", { status: 404 });
     if (!store.trackedRepositories().includes(repo)) return new Response("not found", { status: 404 });
 
+    // The page's copy can be a poll old, and the write is the one moment it matters: read the
+    // PR again, then judge the PR GitHub just described.
+    await poller.refreshItem(repo, "pr", number, { force: true });
     const detail = store.getItem(repo, number)?.value;
-    // One-shot, on the owner's own open PRs: nothing else has a body to write.
-    if (detail?.item.kind !== "pr" || detail.item.state !== "OPEN" || !detail.viewerDidAuthor || detail.headRefName === null) {
-      return new Response("not found", { status: 404 });
+    if (detail === undefined) return new Response("not found", { status: 404 });
+    // One-shot, on the owner's own open PRs: nothing else has a body to write. A head branch no
+    // command may carry is its own refusal, so the click does not read as a missing PR.
+    if (!canUpdatePrBody(detail)) {
+      return detail.headRefName !== null && !isLegalBranchName(detail.headRefName)
+        ? new Response("the PR's head branch is not a legal branch name", { status: 422 })
+        : new Response("not found", { status: 404 });
     }
 
     const session = sessions.start({
@@ -333,7 +340,7 @@ export function createHandler(deps: AppDeps): (request: Request) => Promise<Resp
       if (head === "api" && a === "agent" && b === "pr-body" && c && parts[4] && parts[5] && parts.length === 6) {
         // POST starts the run; a read says where it stands. Any other method, or a bad number,
         // answers before the registry is touched.
-        if (request.method === "POST") return requestPrBody(c, parts[4], parts[5], request);
+        if (request.method === "POST") return await requestPrBody(c, parts[4], parts[5], request);
         return readOnly ? prBodyStatus(c, parts[4], parts[5]) : new Response("method not allowed", { status: 405, headers: { allow: "GET, HEAD, POST" } });
       }
       if (review && pathname === "/api/feedback/send") {
