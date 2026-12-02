@@ -2820,21 +2820,24 @@ test("the Agent button wears the Thread's status dot only while the Thread is no
 
   const pageOf = async (state: string): Promise<string> =>
     (await get(handler, `/item/acme/busy/7?variant=agent&state=${state}`)).text();
-  const tone = async (state: string): Promise<string | undefined> => dotOf(await pageOf(state));
 
-  // Running, waiting for you, blocked: a Thread that wants the owner wears a dot.
-  expect([await tone("streaming"), await tone("question"), await tone("blocked"), await tone("running")]).toEqual([
-    "running",
-    "waiting",
-    "blocked",
-    "running",
-  ]);
+  // Running, waiting for you, blocked: a Thread that wants the owner wears a dot, right after the
+  // word.
+  for (const [state, worn] of [
+    ["streaming", "running"],
+    ["question", "waiting"],
+    ["blocked", "blocked"],
+    ["running", "running"],
+  ] as const) {
+    const page = await pageOf(state);
+    expect(dotOf(page)).toBe(worn);
+    expect(page).toContain(`Agent<span class="proto-dot ${worn}"`);
+  }
   // No Thread yet, and a Thread with nothing left to do: no dot at all. Not an empty circle and
   // not a slot kept for one, so the button is the plain Agent button.
   for (const idle of ["empty", "answer", "handoff"]) {
     const page = await pageOf(idle);
     expect(dotOf(page)).toBeUndefined();
-    expect(page).not.toContain("proto-dot");
     expect(page).toContain("Agent</button>");
   }
 });

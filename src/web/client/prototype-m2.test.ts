@@ -50,7 +50,11 @@ const element = (tag = "div", parts: Partial<Fake> = {}): Fake => {
     scrollTop: 0,
     scrollHeight: 0,
     append: (...nodes) => {
-      for (const one of nodes) if (typeof one !== "string") node.children.push(one);
+      for (const one of nodes) {
+        if (typeof one === "string") continue;
+        one.parent = node;
+        node.children.push(one);
+      }
     },
     remove: () => {
       if (node.parent) node.parent.children = node.parent.children.filter((one) => one !== node);

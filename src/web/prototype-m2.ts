@@ -37,15 +37,15 @@ const SESSION_ID = "5c1f0a8e-3b0d-4c2f-9e6a-7d1b2f4a9c31";
 const RESUME = `claude --resume ${SESSION_ID}`;
 const HANDOFF_DOC = "docs/handoffs/m2-thread-handoff.md";
 
-/** What the panel's own status line says, and what the Agent button's dot says while it is closed. */
-type ThreadTone = "none" | "running" | "waiting" | "blocked" | "done";
-const STATUS: Record<ThreadState, { tone: ThreadTone; words: string }> = {
-  empty: { tone: "none", words: "not started" },
+/** What the Agent button's dot says, and the tone it wears: only a Thread that is not idle has one. */
+type ThreadTone = "running" | "waiting" | "blocked";
+const DOT: Record<ThreadState, { tone: ThreadTone; words: string } | null> = {
+  empty: null,
   streaming: { tone: "running", words: "running" },
-  answer: { tone: "done", words: "done" },
+  answer: null,
   question: { tone: "waiting", words: "waiting for you" },
   blocked: { tone: "blocked", words: "blocked" },
-  handoff: { tone: "done", words: "done · Handoff" },
+  handoff: null,
   running: { tone: "running", words: "running" },
 };
 
@@ -281,14 +281,15 @@ const startsFolded = (view: PrototypeView): boolean => view.state === "empty";
 const pressWords = (folded: boolean): string => (folded ? "Open" : "Collapse");
 
 /**
- * The Agent button the title line already had, now the panel's only toggle: the panel's fold and
- * the Thread's status dot, pressed while the panel is open. The tooltip names the keystroke.
+ * The Agent button the title line already had, now the panel's only toggle: the panel's fold, and
+ * the Thread's status dot while the Thread is not idle. An idle Thread wears no dot and keeps no
+ * room for one, so the button is the plain Agent button. The tooltip names the keystroke.
  */
 export const prototypeAgentButton = (view: PrototypeView): SafeHtml => {
-  const status = STATUS[view.state];
+  const dot = DOT[view.state];
   const folded = startsFolded(view);
   const words = pressWords(folded);
-  return html`<button type="button" class="proto-agent-button" data-proto-toggle aria-controls="proto-thread" aria-expanded="${folded ? "false" : "true"}" aria-label="${words} the Thread" title="${words} the Thread (\\)">${AGENT_ICON}Agent<span class="proto-dot ${status.tone}" role="img" aria-label="Thread ${status.words}" title="Thread ${status.words}"></span></button>`;
+  return html`<button type="button" class="proto-agent-button" data-proto-toggle aria-controls="proto-thread" aria-expanded="${folded ? "false" : "true"}" aria-label="${words} the Thread" title="${words} the Thread (\\)">${AGENT_ICON}Agent${dot && html`<span class="proto-dot ${dot.tone}" role="img" aria-label="Thread ${dot.words}" title="Thread ${dot.words}"></span>`}</button>`;
 };
 
 /** The panel itself: its title, the quick actions, the conversation, the composer. The status
@@ -415,14 +416,12 @@ body:has(#item-page[data-proto]) main.shell { max-width: 1180px; }
 .proto-dock .proto-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; }
 /* Folded, the panel is gone: the Agent button is the only trace of it on the page. */
 #item-page[data-proto-collapsed] .proto-dock { display: none; }
-/* The status dot: hollow before there is a Thread, animated while one runs, accent when it waits
-   on the owner, red when blocked, green when done. */
-.proto-dot { width: 8px; height: 8px; flex: none; border-radius: 50%; background: var(--line); }
-.proto-dot.none { background: transparent; border: 1px solid var(--line); }
+/* The status dot: only a Thread that is not idle wears one — animated while it runs, accent when
+   it waits on the owner, red when blocked. */
+.proto-dot { width: 8px; height: 8px; flex: none; border-radius: 50%; }
 .proto-dot.running { background: var(--warn); animation: copilot-pending 1.6s ease-in-out infinite; }
 .proto-dot.waiting { background: var(--agent); }
 .proto-dot.blocked { background: var(--closing); }
-.proto-dot.done { background: var(--ok); }
 @media (prefers-reduced-motion: reduce) { .proto-dot.running { animation: none; } }
 /* The switcher: fixed, high-contrast, obviously not part of the design being judged. */
 .proto-switcher { position: fixed; z-index: 60; left: 50%; bottom: var(--space-5); transform: translateX(-50%);

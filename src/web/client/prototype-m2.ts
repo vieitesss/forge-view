@@ -139,9 +139,30 @@ function commandRow(command: string): HTMLElement {
 }
 
 /**
+ * The dot the Agent button wears while the Thread is not idle, and what it says there. An idle
+ * Thread wears none: no dot, and no room kept for one.
+ */
+const DOT_WORDS = { running: "running", blocked: "blocked" } as const;
+
+/** Puts the Thread's dot on the Agent button, or takes it away so the button reads plain again. */
+function wear(tone: keyof typeof DOT_WORDS | null): void {
+  const button = page()?.querySelector<HTMLElement>("[data-proto-toggle]") ?? null;
+  if (button === null) return;
+  button.querySelector(".proto-dot")?.remove();
+  if (tone === null) return;
+  const dot = document.createElement("span");
+  dot.className = `proto-dot ${tone}`;
+  dot.setAttribute("role", "img");
+  dot.setAttribute("aria-label", `Thread ${DOT_WORDS[tone]}`);
+  dot.setAttribute("title", `Thread ${DOT_WORDS[tone]}`);
+  button.append(dot);
+}
+
+/**
  * A quick action's run. The button carries the whole fake: what it will say it did, and whether
  * it ended done or blocked. It lands in the conversation as one status line that starts running
- * and then says how it ended, so the panel shows the run the way a real Thread would.
+ * and then says how it ended, so the panel shows the run the way a real Thread would — and the
+ * Agent button wears the same status while the run is under way.
  */
 function run(button: HTMLButtonElement): void {
   const data = button.dataset;
@@ -158,6 +179,7 @@ function run(button: HTMLButtonElement): void {
   line.textContent = `${label}: running…`;
   turn.append(whoLine("Agent"), line);
   if (!appendTurn(turn)) return;
+  wear("running");
   setTimeout(() => {
     line.className = `proto-run-line ${blocked ? "blocked" : "done"}`;
     line.textContent = `${label}: ${blocked ? "blocked" : "done"}`;
@@ -167,6 +189,7 @@ function run(button: HTMLButtonElement): void {
     turn.append(said);
     if (path) turn.append(pathLine(path));
     if (resume) turn.append(commandRow(resume));
+    wear(blocked ? "blocked" : null);
     toBottom();
   }, RUN_MS);
 }
