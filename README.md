@@ -17,11 +17,16 @@
 
 ## Requirements
 
-Install these tools before you set up Forge View:
+Install these required tools before you set up Forge View:
 
 - [Bun](https://bun.sh) installs dependencies and runs the server.
 - [GitHub CLI](https://cli.github.com), signed in with `gh auth login`, fetches repositories, issues, and pull requests.
-- [just](https://github.com/casey/just) is optional and runs the `justfile` recipes below.
+
+Install these optional tools to enable extra features:
+
+- A signed-in `claude` CLI enables the **Agent** menu on item pages for PR body updates and conflict resolution.
+- `rex`, `claude`, and a local checkout of the repository enable **Implement** on open issues. **Implement** opens a Rex terminal running Claude Code on the issue.
+- [just](https://github.com/casey/just) runs the `justfile` recipes below.
 
 ## Setup
 
@@ -67,13 +72,6 @@ Configure the server with these environment variables:
 | `REVIEW` | unset | Set to `1` to mount the review feedback overlay. You can also pass `--review` to `bun src/main.ts`. |
 | `FEEDBACK_DIR` | unset | Sets the output directory for the review overlay send route. |
 | `FEEDBACK_TO` | unset | Sets the recipient address for the review overlay send route. |
-
-## Optional features
-
-Forge View browses issues and pull requests with only Bun and `gh`. Two optional features need extra local tools:
-
-- The agent menu starts PR Body Update and Conflict Resolution from an item page, and it requires a signed-in `claude` CLI.
-- Implementation opens an open issue in your manager from the issue page, and it requires `rex`, `claude`, and a local checkout.
 
 ## Development
 
