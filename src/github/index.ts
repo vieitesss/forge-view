@@ -1,7 +1,7 @@
 // The read-only GitHub layer. One Tracked Repository in one call, one Item on demand.
 // No caching, no polling and no UI: those are later modules that call this one.
 
-export { RateLimited, viewer, type GhResponse, type GhRunner } from "./gh.ts";
+export { RateLimited, markdown, viewer, type GhResponse, type GhRunner } from "./gh.ts";
 export { fetchRepo } from "./repo.ts";
 export { fetchItem } from "./item.ts";
 export type {

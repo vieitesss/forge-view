@@ -110,4 +110,77 @@ h2 { font-size: 15px; }
 @keyframes skel { 0%, 100% { opacity: .55; } 50% { opacity: 1; } }
 @media (prefers-reduced-motion: reduce) { .skel { animation: none; } }
 code { font: .85em/1.5 var(--mono); background: var(--panel-2); border-radius: 4px; padding: 1px 4px; }
+/* Item page. Spacing tokens: m1-spacing-research.md (4px base). */
+:root { --space-1: 2px; --space-2: 4px; --space-3: 8px; --space-4: 12px; --space-5: 16px; --space-6: 24px; --space-7: 32px; }
+/* The header stays on top while the page scrolls: title, state, small metadata, tabs. */
+.item-sticky { position: sticky; top: 0; z-index: 20; background: var(--bg); margin: -20px -20px var(--space-6);
+  padding: var(--space-5) 20px 0; border-bottom: 1px solid var(--line); }
+.item-sticky .row { display: flex; gap: var(--space-3); align-items: baseline; flex-wrap: wrap; }
+.meta-small { display: inline-flex; gap: var(--space-3); align-items: baseline; flex-wrap: wrap; font-size: 12px; }
+.tabs { display: flex; gap: var(--space-6); margin-top: var(--space-3); }
+.tab { padding: var(--space-3) 0; margin-bottom: -1px; font-size: 14px; color: var(--muted); text-decoration: none; border-bottom: 2px solid transparent; }
+.tab:hover { color: var(--text); text-decoration: none; }
+html[data-tab="overview"] .tab[data-tab="overview"], html[data-tab="history"] .tab[data-tab="history"], html[data-tab="diff"] .tab[data-tab="diff"] {
+  color: var(--text); border-bottom-color: var(--focus); }
+.tab-pane { display: none; }
+html[data-tab="overview"] .tab-pane[data-pane="overview"], html[data-tab="history"] .tab-pane[data-pane="history"], html[data-tab="diff"] .tab-pane[data-pane="diff"],
+html:not([data-tab]) .tab-pane[data-pane="overview"] { display: block; }
+.panel { margin-bottom: var(--space-6); }
+.panel h2 { margin: 0 0 var(--space-3); font-size: 12px; text-transform: uppercase; letter-spacing: .07em; color: var(--muted); }
+/* GitHub-flavoured Markdown from the render API: headings carry hierarchy in size and weight, never colour. */
+.md { font-size: 16px; line-height: 1.5; overflow-wrap: anywhere; }
+.md > :first-child { margin-top: 0; }
+.md > :last-child { margin-bottom: 0; }
+.md a { text-decoration: underline; text-decoration-color: var(--muted); text-underline-offset: 2px; }
+.md h1, .md h2, .md h3, .md h4 { margin: var(--space-6) 0 var(--space-3); line-height: 1.25; font-weight: 600; color: var(--text); border: 0; padding: 0; }
+.md h1 { font-size: 24px; } .md h2 { font-size: 20px; } .md h3 { font-size: 18px; } .md h4 { font-size: 16px; }
+.md p, .md ul, .md ol, .md blockquote, .md table { margin: 0 0 var(--space-5); }
+.md ul, .md ol { padding-left: var(--space-6); }
+.md li { margin: var(--space-1) 0; }
+.md blockquote { border-left: 3px solid var(--line); margin-left: 0; padding-left: var(--space-4); color: var(--muted); }
+.md code { font: 12px/1.33 var(--mono); }
+.md pre { font: 12px/1.33 var(--mono); background: var(--code-bg); border: 1px solid var(--line); border-radius: 6px;
+  padding: var(--space-3) var(--space-4); overflow: auto; margin: 0 0 var(--space-5); }
+.md pre code { font: inherit; background: none; padding: 0; }
+.md table { border-collapse: collapse; }
+.md th, .md td { border: 1px solid var(--line); padding: var(--space-2) var(--space-3); }
+.md img { max-width: 100%; }
+.md hr { border: 0; border-top: 1px solid var(--line); margin: var(--space-6) 0; }
+pre.body { white-space: pre-wrap; font: 13px/1.5 var(--mono); margin: 0; }
+/* History: events are separated by space; a thread is a quieter, tighter block. */
+.event { margin: 0 0 var(--space-5); }
+.comment .who { font-size: 12px; color: var(--muted); margin-bottom: var(--space-3); display: flex; gap: var(--space-3); flex-wrap: wrap; }
+.thread { border-left: 2px solid var(--line); padding-left: var(--space-4); }
+.thread.resolved { border-color: var(--ok); }
+.thread > summary, .checks-all > summary { cursor: pointer; list-style: none; display: flex; gap: var(--space-3); align-items: baseline; flex-wrap: wrap; font-size: 14px; }
+.thread > summary::-webkit-details-marker, .checks-all > summary::-webkit-details-marker { display: none; }
+.thread > summary::before, .checks-all > summary::before { content: "▸"; color: var(--muted); }
+.thread[open] > summary::before, .checks-all[open] > summary::before { content: "▾"; }
+.thread .path { font: 13px var(--mono); }
+.thread .comment { margin-top: var(--space-4); padding-top: var(--space-3); border-top: 1px solid var(--line); }
+.thread .md { font-size: 14px; line-height: 1.4; }
+.thread .md p { margin-bottom: var(--space-3); }
+.thread .md pre, .thread .md code { font-size: 12px; }
+.commit { display: flex; gap: var(--space-3); align-items: baseline; flex-wrap: wrap; font-size: 14px; }
+.commit .sha { font: 13px var(--mono); }
+.commit .headline { font-weight: 500; }
+/* CI checks, grouped by job, failing first. */
+.checks-all > summary { margin-bottom: var(--space-3); }
+.dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; flex: none; }
+.checks-all.failing > summary { color: var(--closing); } .checks-all.pending > summary { color: var(--warn); } .checks-all.success > summary { color: var(--ok); }
+.checks { display: flex; flex-direction: column; gap: var(--space-2); font-size: 14px; }
+.check-group, .check-row { border: 1px solid var(--line); border-radius: 6px; padding: var(--space-1) var(--space-3); }
+.check-group summary { cursor: pointer; list-style: none; display: flex; gap: var(--space-3); align-items: baseline; padding: var(--space-1) 0; }
+.check-group summary::-webkit-details-marker { display: none; }
+.check-group summary::before { content: "▸"; color: var(--muted); }
+.check-group[open] summary::before { content: "▾"; }
+.check-row { display: flex; gap: var(--space-3); align-items: baseline; padding: var(--space-2) var(--space-3); }
+.check-row ul { padding: 0; margin: 0; }
+.check-group ul, .check-row ul { list-style: none; display: flex; flex-direction: column; gap: var(--space-1); font-size: 13px; }
+.check-group ul { margin: var(--space-2) 0 6px; padding: 0 0 0 18px; }
+.check-group li, .check-row li { display: flex; gap: var(--space-3); align-items: baseline; }
+.failing .dot { background: var(--closing); } .check-group.failing summary { color: var(--closing); }
+.pending .dot { background: var(--warn); } .check-group.pending summary { color: var(--warn); }
+.success .dot { background: var(--ok); } .check-group.success summary { color: var(--ok); }
+.check-group .state, .check-row .state { color: var(--muted); font-size: 12px; }
 `;

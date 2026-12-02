@@ -145,3 +145,16 @@ export async function viewer(runner: GhRunner = spawnRunner): Promise<string> {
   const me = await rest<{ login: string }>(runner, "user");
   return me.login;
 }
+
+/**
+ * Renders Markdown the way GitHub does (GFM), in the context of one repository so `#12`
+ * resolves as it does on github.com. Returns HTML, not JSON.
+ */
+export async function markdown(text: string, context: string, runner: GhRunner = spawnRunner): Promise<string> {
+  const response = await send(
+    runner,
+    ["api", "--include", "--method", "POST", "markdown", "--input", "-"],
+    JSON.stringify({ text, mode: "gfm", context }),
+  );
+  return response.body;
+}

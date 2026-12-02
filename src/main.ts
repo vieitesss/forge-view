@@ -5,7 +5,7 @@
 // REVIEW, and FEEDBACK_DIR / FEEDBACK_TO for the overlay's send route.
 
 import { allowlistCommand } from "./cli.ts";
-import { viewer } from "./github/index.ts";
+import { markdown, viewer } from "./github/index.ts";
 import { createPoller } from "./poller/index.ts";
 import { defaultStorePath, openStore } from "./store/index.ts";
 import { buildAssets } from "./web/assets.ts";
@@ -41,7 +41,7 @@ const server = Bun.serve({
   port,
   // Home holds the response open while the poller fetches an uncached repository.
   idleTimeout: 120,
-  fetch: createHandler({ store, poller, assets, review, login }),
+  fetch: createHandler({ store, poller, assets, review, login, markdown }),
 });
 
 poller.start();

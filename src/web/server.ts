@@ -7,11 +7,15 @@ import type { Poller } from "../poller/index.ts";
 import { parseRepo } from "../repo-id.ts";
 import type { Store } from "../store/index.ts";
 import { emptyMessage, homeContent, repoSection, skeletonSection } from "./home.ts";
+import { itemPage, itemSkeleton, untrackedItem } from "./item.ts";
 import { esc, page, pageEnd, repoShort, sectionChunk } from "./layout.ts";
+import { cachedMarkdown, type RenderMarkdown } from "./markdown.ts";
 
 export interface AppDeps {
   store: Store;
-  poller: Pick<Poller, "refreshRepo" | "status">;
+  poller: Pick<Poller, "refreshRepo" | "refreshItem" | "status">;
+  /** Renders Markdown through GitHub; the server caches it and falls back to plain text. */
+  markdown: RenderMarkdown;
   /** Built client bundles by file name, served under `/assets/`. */
   assets: Map<string, string>;
   /** Review mode: the feedback overlay script and its send route exist only when true. */
@@ -51,6 +55,7 @@ function streamedPage(shell: string, end: string, run: (send: SendSection) => Pr
 
 export function createHandler(deps: AppDeps): (request: Request) => Promise<Response> {
   const { store, poller, assets, review, login } = deps;
+  const markdown = cachedMarkdown(deps.markdown);
 
   const shell = (title: string, active: string, content: string): string =>
     page({ title, repos: store.trackedRepositories(), login, active, content });
@@ -87,7 +92,40 @@ export function createHandler(deps: AppDeps): (request: Request) => Promise<Resp
     });
   }
 
-  /** Repo and Item pages are later Work Items; until then they say so inside the layout. */
+  /**
+   * An Item page: the cached detail at once, then, if the poller has a fresher copy (or the
+   * Item was never fetched), the page again in its place. A repository outside the Allowlist
+   * is never fetched.
+   */
+  async function item(owner: string, name: string, rawNumber: string): Promise<Response> {
+    const number = Number(rawNumber);
+    const display = `${owner}/${name}`;
+    const title = `${repoShort(display)}#${rawNumber}`;
+    const repo = parseRepo(display)?.id;
+    if (repo === undefined || !Number.isSafeInteger(number) || number < 1) return new Response("not found", { status: 404 });
+    if (!store.trackedRepositories().includes(repo)) {
+      return html(shell(title, "", untrackedItem(display, number, `${display}#${number}`)) + pageEnd(review));
+    }
+
+    const cached = store.getItem(repo, number);
+    const content = cached ? await itemPage(cached.value, markdown) : itemSkeleton(`${display}#${number}`);
+    return streamedPage(shell(title, repo, content), pageEnd(review), async (send) => {
+      const known = cached?.value.item.kind ?? store.itemSummary(repo, number)?.kind;
+      // The kind is unknown for an Item never listed: try a PR, then an issue.
+      for (const kind of known ? [known] : (["pr", "issue"] as const)) {
+        await poller.refreshItem(repo, kind, number);
+        if (store.getItem(repo, number)) break;
+      }
+      const fresh = store.getItem(repo, number);
+      if (!fresh) {
+        send("error", { message: errorOf(repo) ?? "GitHub returned nothing for this Item" });
+      } else if (fresh.fetchedAt.getTime() !== cached?.fetchedAt.getTime()) {
+        send("item", { html: await itemPage(fresh.value, markdown) });
+      }
+    });
+  }
+
+  /** The Repo page is a later Work Item; until then it says so inside the layout. */
   function notBuilt(title: string, active: string): Response {
     const content = `<h1>${esc(title)}</h1><p class="muted">Not built yet.</p>`;
     return html(shell(title, active, content) + pageEnd(review));
@@ -129,7 +167,7 @@ export function createHandler(deps: AppDeps): (request: Request) => Promise<Resp
       const [head, a, b, c] = parts;
       if (pathname === "/") return get(home);
       if (head === "repo" && a && b && parts.length === 3) return get(() => notBuilt(repoShort(`${a}/${b}`), `${a}/${b}`));
-      if (head === "item" && a && b && c && parts.length === 4) return get(() => notBuilt(`${repoShort(`${a}/${b}`)}#${c}`, `${a}/${b}`));
+      if (head === "item" && a && b && c && parts.length === 4) return get(() => item(a, b, c));
       if (head === "api" && a === "item" && b && c && parts.length === 5 && parts[4]) return get(() => hoverItem(b, c, parts[4]!));
       if (review && pathname === "/api/feedback/send") {
         if (request.method !== "POST") return new Response("method not allowed", { status: 405, headers: { allow: "POST" } });
