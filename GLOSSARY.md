@@ -32,6 +32,10 @@ _Avoid_: Connection, edge (that word is for the drawing)
 A drawing of Items as nodes and Links as edges.
 _Avoid_: Dependency graph, tree
 
+**Copilot Verdict**:
+The outcome Copilot's latest review states on a pull request. There are three: Approval recommended (green), Needs a closer look (blue), Changes recommended (yellow).
+_Avoid_: Copilot status, AI score
+
 ## Agent work
 
 **Agent Session**:
