@@ -395,6 +395,23 @@ test("an empty closed list says nothing was merged or closed in the last 30 days
   expect(html).toContain(`<p class="muted">No issues closed in the last 30 days.</p>`);
 });
 
+test("a row's number links to the Item on GitHub, so the browser's own menu can copy the link", async () => {
+  const { store, handler } = app();
+  store.track("acme/app");
+  store.putRepo("acme/app", listing("acme/app", [pr("acme/app", 7)], {
+    mergedLast30Days: [pr("acme/app", 3, { state: "MERGED" })],
+    closedLast30Days: [issue("acme/app", 9, { state: "CLOSED" })],
+  }));
+
+  const home = await (await get(handler, "/")).text();
+  const repo = await (await get(handler, "/repo/acme/app")).text();
+
+  expect(home).toContain(`<a class="pr-num" href="https://github.com/acme/app/pull/7" target="_blank" rel="noreferrer">#7</a>`);
+  expect(repo).toContain(`<a class="pr-num" href="https://github.com/acme/app/pull/7" target="_blank" rel="noreferrer">#7</a>`);
+  expect(repo).toContain(`<a class="pr-num" href="https://github.com/acme/app/pull/3" target="_blank" rel="noreferrer">#3</a>`);
+  expect(repo).toContain(`<a class="pr-num" href="https://github.com/acme/app/issues/9" target="_blank" rel="noreferrer">#9</a>`);
+});
+
 test("a poller error for the repository shows inline on its Repo page", async () => {
   const { store: s, handler } = app({ poller: fakePoller(["acme/app"], { errors: { "acme/app": "HTTP 502" } }) });
   s.track("acme/app");

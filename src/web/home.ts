@@ -62,10 +62,11 @@ export function flags(pr: ListedPR): SafeHtml {
   ]}</span>`;
 }
 
-/** One In-flight PR as one row. The title is the only link, so it takes focus first and carries the hover card. */
+/** One In-flight PR as one row. The title takes focus first and carries the hover card; the
+ * number is its own link to GitHub, so the browser's menu can copy it. */
 function prRow(pr: ListedPR, now: number): SafeHtml {
   const state = pr.isDraft ? "draft" : `state-${pr.state.toLowerCase()}`;
-  return html`<div class="pr-row"><span class="pr-icon ${state}">${pr.isDraft ? PR_DRAFT_ICON : PR_ICON}</span><span class="pr-num">#${pr.number}</span>
+  return html`<div class="pr-row"><span class="pr-icon ${state}">${pr.isDraft ? PR_DRAFT_ICON : PR_ICON}</span><a class="pr-num" href="${pr.url}" target="_blank" rel="noreferrer">#${pr.number}</a>
     <a class="pr-title item-ref" href="${itemHref(pr.repo, pr.number)}" data-gh-item="${`${pr.repo}#${pr.number}`}">${pr.title}</a>
     ${flags(pr)}<time class="pr-updated" datetime="${pr.updatedAt}" title="${pr.updatedAt}">${ago(pr.updatedAt, now)}</time></div>`;
 }
