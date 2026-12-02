@@ -12,6 +12,7 @@ import {
   type ItemKind,
   type RepoItems,
 } from "../github/index.ts";
+import { systemClock, type Clock } from "../clock.ts";
 import { parseRepo } from "../repo-id.ts";
 import type { Store } from "../store/index.ts";
 
@@ -50,8 +51,7 @@ export interface PollerDeps {
   fetchItem?: (repo: string, kind: ItemKind, number: number) => Promise<ItemDetail>;
   /** The owner's login, asked for once. */
   viewer?: () => Promise<string>;
-  /** The clock, in milliseconds. */
-  now?: () => number;
+  clock?: Clock;
   /** Starts a repeating tick and returns its cancel; injected so tests never wait. */
   setTimer?: (tick: () => void, everyMs: number) => () => void;
 }
@@ -76,10 +76,10 @@ const defaultTimer = (tick: () => void, everyMs: number): (() => void) => {
 export function createPoller(deps: PollerDeps): Poller {
   const {
     store,
-    fetchRepo = githubRepo,
-    fetchItem = githubItem,
-    viewer = githubViewer,
-    now = Date.now,
+    fetchRepo = (repo, owner) => githubRepo(repo, owner, undefined, clock),
+    fetchItem = (repo, kind, number) => githubItem(repo, kind, number, undefined, clock),
+    viewer = () => githubViewer(undefined, clock),
+    clock = systemClock,
     setTimer = defaultTimer,
   } = deps;
 
@@ -95,7 +95,7 @@ export function createPoller(deps: PollerDeps): Poller {
   let backedOffUntil: number | null = null;
 
   // Reading the clock once per question keeps a caller's fake clock coherent.
-  const backedOff = (): boolean => backedOffUntil !== null && now() < backedOffUntil;
+  const backedOff = (): boolean => backedOffUntil !== null && clock() < backedOffUntil;
 
   /** Whether a repository is in the Allowlist right now. */
   const isTracked = (repo: string): boolean => store.trackedRepositories().includes(repo);
@@ -114,18 +114,20 @@ export function createPoller(deps: PollerDeps): Poller {
    * caller sees a quiet no-op instead of an error. A failure is recorded for its repository
    * and keeps the cached value; only a rate limit is worth stopping everything for.
    */
-  const attempt = async (repo: string, call: () => Promise<void>): Promise<void> => {
+  const attempt = async (repo: string, call: () => Promise<boolean>): Promise<void> => {
     if (backedOff()) return;
     try {
-      await call();
-      lastSuccess.set(repo, now());
-      lastError.delete(repo);
+      // A write the store refused (untracked mid-flight) is not a success.
+      if (await call()) {
+        lastSuccess.set(repo, clock());
+        lastError.delete(repo);
+      }
     } catch (error: unknown) {
       lastError.set(repo, error instanceof Error ? error.message : String(error));
       if (error instanceof RateLimited) {
         const reset = error.resetAt?.getTime();
         // An unusable reset (missing or an Invalid Date) still earns one quiet interval.
-        backedOffUntil = reset !== undefined && Number.isFinite(reset) ? reset : now() + BACKOFF_WITHOUT_RESET_MS;
+        backedOffUntil = reset !== undefined && Number.isFinite(reset) ? reset : clock() + BACKOFF_WITHOUT_RESET_MS;
       }
     }
   };
@@ -156,7 +158,7 @@ export function createPoller(deps: PollerDeps): Poller {
       attempt(repo, async () => {
         const owner = await login();
         const items = await fetchRepo(repo, owner);
-        store.putRepo(repo, items);
+        return store.putRepo(repo, items);
       }),
     );
   };
@@ -165,12 +167,12 @@ export function createPoller(deps: PollerDeps): Poller {
     const repo = parseRepo(rawRepo)?.id;
     if (repo === undefined) return Promise.resolve();
     const cached = store.getItem(repo, number);
-    if (cached !== null && now() - cached.fetchedAt.getTime() < ITEM_FRESH_MS) return Promise.resolve();
+    if (cached !== null && clock() - cached.fetchedAt.getTime() < ITEM_FRESH_MS) return Promise.resolve();
     if (!isTracked(repo)) return Promise.resolve();
     return share(itemFetches, `${repo}:${number}`, () =>
       attempt(repo, async () => {
         const detail = await fetchItem(repo, kind, number);
-        store.putItem(repo, number, detail);
+        return store.putItem(repo, number, detail);
       }),
     );
   };

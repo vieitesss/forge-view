@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import fixture from "../../test/fixtures/repo.json" with { type: "json" };
+import { fakeClock } from "../fake-clock.ts";
 import { type GhRunner } from "./gh.ts";
 import { mapRepo, toCommit, type RawItem, type RawRepo } from "./map.ts";
 import { OPEN_PRS_PAGE, REPO_QUERY } from "./queries.ts";
@@ -101,7 +102,7 @@ const item = (number: number, mergedAt: string | null, updatedAt?: string): RawI
 });
 
 test("fetchRepo asks for one page and pages further only when the list has more", async () => {
-  const now = Date.now();
+  const now = NOW;
   const inside = new Date(now - 24 * 60 * 60 * 1000).toISOString();
   const outside = new Date(now - 60 * 24 * 60 * 60 * 1000).toISOString();
   const queries: string[] = [];
@@ -132,7 +133,7 @@ test("fetchRepo asks for one page and pages further only when the list has more"
     });
   };
 
-  const items = await fetchRepo("acme/widgets", "someone", runner);
+  const items = await fetchRepo("acme/widgets", "someone", runner, fakeClock(NOW));
 
   expect(queries.length).toBe(2);
   expect(items.repo).toBe("acme/widgets");
@@ -141,7 +142,7 @@ test("fetchRepo asks for one page and pages further only when the list has more"
 });
 
 test("an old PR recently commented on does not end the paging of merged PRs", async () => {
-  const now = Date.now();
+  const now = NOW;
   const day = 24 * 60 * 60 * 1000;
   const ago = (days: number): string => new Date(now - days * day).toISOString();
   let calls = 0;
@@ -175,14 +176,14 @@ test("an old PR recently commented on does not end the paging of merged PRs", as
     });
   };
 
-  const items = await fetchRepo("acme/widgets", "someone", runner);
+  const items = await fetchRepo("acme/widgets", "someone", runner, fakeClock(NOW));
 
   expect(calls).toBe(2);
   expect(items.mergedLast30Days.map((pr) => pr.number)).toEqual([2, 3]);
 });
 
 test("paging stops once a page ends before the 30-day window", async () => {
-  const now = Date.now();
+  const now = NOW;
   const day = 24 * 60 * 60 * 1000;
   const ago = (days: number): string => new Date(now - days * day).toISOString();
   let calls = 0;
@@ -204,7 +205,7 @@ test("paging stops once a page ends before the 30-day window", async () => {
     });
   };
 
-  const items = await fetchRepo("acme/widgets", "someone", runner);
+  const items = await fetchRepo("acme/widgets", "someone", runner, fakeClock(NOW));
 
   expect(calls).toBe(1);
   expect(items.mergedLast30Days).toEqual([]);

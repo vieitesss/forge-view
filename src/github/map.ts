@@ -164,7 +164,7 @@ export const recent = (at: string | null | undefined, now: number): boolean =>
   at != null && Date.parse(at) >= now - RECENT_MS;
 
 /** One repository's listing. `viewer` is the owner's login, which marks In-flight PRs. */
-export function mapRepo(response: { repository: RawRepo }, viewer: string, now = Date.now()): RepoItems {
+export function mapRepo(response: { repository: RawRepo }, viewer: string, now: number): RepoItems {
   const repository = response.repository;
   const repo = repository.nameWithOwner;
   const inWindow = (raw: RawItem): boolean => recent(raw.mergedAt ?? raw.closedAt, now);

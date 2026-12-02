@@ -2,6 +2,7 @@
 // It reads the store and asks the poller to refresh; it never calls GitHub itself. A plain
 // `(Request) => Response` so tests drive it without opening a port.
 
+import { systemClock, type Clock } from "../clock.ts";
 import { sendFeedback } from "../review/server.ts";
 import type { Poller } from "../poller/index.ts";
 import { parseRepo } from "../repo-id.ts";
@@ -18,6 +19,8 @@ export interface AppDeps {
   review: boolean;
   /** The owner's GitHub login, for the sidebar; null when it could not be read. */
   login: string | null;
+  /** Reads "ago" text against the same time the store stamps rows with. */
+  clock?: Clock;
 }
 
 const HTML = { "content-type": "text/html; charset=utf-8" };
@@ -50,7 +53,7 @@ function streamedPage(shell: string, end: string, run: (send: SendSection) => Pr
 }
 
 export function createHandler(deps: AppDeps): (request: Request) => Promise<Response> {
-  const { store, poller, assets, review, login } = deps;
+  const { store, poller, assets, review, login, clock = systemClock } = deps;
 
   const shell = (title: string, active: string, content: string): string =>
     page({ title, repos: store.trackedRepositories(), login, active, content });
@@ -60,7 +63,7 @@ export function createHandler(deps: AppDeps): (request: Request) => Promise<Resp
   /** Cache first: each repository renders from the store; the ones never fetched stream in. */
   function home(): Response {
     const tracked = store.trackedRepositories();
-    const now = Date.now();
+    const now = clock();
     const pending: string[] = [];
     let visible = 0;
     const sections = tracked.map((repo) => {
@@ -78,7 +81,7 @@ export function createHandler(deps: AppDeps): (request: Request) => Promise<Resp
       await Promise.all(
         pending.map(async (repo) => {
           await poller.refreshRepo(repo);
-          const section = repoSection(repo, store.getRepo(repo), errorOf(repo), Date.now());
+          const section = repoSection(repo, store.getRepo(repo), errorOf(repo), clock());
           if (section) visible++;
           send("repo", { repo, html: section });
         }),

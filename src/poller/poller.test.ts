@@ -1,5 +1,6 @@
 import { afterEach, expect, test } from "bun:test";
 
+import { fakeClock, type FakeClock } from "../fake-clock.ts";
 import { RateLimited } from "../github/gh.ts";
 import type { Item, ItemDetail, ItemKind, RepoItems } from "../github/types.ts";
 import { openStore, type Store } from "../store/index.ts";
@@ -46,17 +47,6 @@ const itemDetail = (repo: string, kind: ItemKind, number: number): ItemDetail =>
   files: [],
   commits: [],
 });
-
-/** A clock the test moves by hand. It starts at the real time, which the store also reads. */
-const fakeClock = (): { now: () => number; advance: (by: number) => void } => {
-  let ms = Date.now();
-  return {
-    now: () => ms,
-    advance: (by) => {
-      ms += by;
-    },
-  };
-};
 
 /** The repeating timer, reduced to the tick the test fires by hand. */
 const fakeTimer = (): {
@@ -134,7 +124,7 @@ interface Harness {
   store: Store;
   poller: Poller;
   github: Github;
-  clock: { now: () => number; advance: (by: number) => void };
+  clock: FakeClock;
   timer: ReturnType<typeof fakeTimer>;
 }
 
@@ -144,13 +134,13 @@ afterEach(() => {
 });
 
 const harness = (repos: string[], failures: Record<string, Error> = {}): Harness => {
-  const store = openStore(":memory:");
+  const clock = fakeClock();
+  const store = openStore(":memory:", clock);
   stores.push(store);
   for (const repo of repos) store.track(repo);
   const github = fakeGithub(failures);
-  const clock = fakeClock();
   const timer = fakeTimer();
-  const poller = createPoller({ store, ...github, ...clock, setTimer: timer.setTimer });
+  const poller = createPoller({ store, ...github, clock, setTimer: timer.setTimer });
   return { store, poller, github, clock, timer };
 };
 
@@ -183,10 +173,10 @@ test("every tick polls the Allowlist as it is now, so an untracked repository st
 
 test("a rate limit stops every call until it resets, then polling resumes", async () => {
   const clock = fakeClock();
-  const resetAt = new Date(clock.now() + 60_000);
+  const resetAt = new Date(clock() + 60_000);
   let limited = true;
   const repoCalls: string[] = [];
-  const store = openStore(":memory:");
+  const store = openStore(":memory:", clock);
   stores.push(store);
   store.track("prefapp/daggerverse");
   const timer = fakeTimer();
@@ -202,7 +192,7 @@ test("a rate limit stops every call until it resets, then polling resumes", asyn
     },
     fetchItem: async (repo, kind, number) => itemDetail(repo, kind, number),
     viewer: async () => OWNER,
-    ...clock,
+    clock,
     setTimer: timer.setTimer,
   });
 
@@ -226,7 +216,7 @@ test("a rate limit stops every call until it resets, then polling resumes", asyn
 
   expect(repoCalls).toEqual(["prefapp/daggerverse", "prefapp/daggerverse"]);
   expect(poller.status().repos[0]?.lastError).toBeNull();
-  expect(poller.status().repos[0]?.lastSuccessAt).toEqual(new Date(clock.now()));
+  expect(poller.status().repos[0]?.lastSuccessAt).toEqual(new Date(clock()));
 });
 
 test("one failing repository keeps its cached value and does not block the others", async () => {
@@ -305,7 +295,7 @@ test("a repository name in any case is one repository: one fetch, one status ent
   expect(github.repoCalls).toEqual(["prefapp/claims"]);
   expect(store.getRepo("prefapp/claims")?.value.repo).toBe("prefapp/claims");
   expect(poller.status().repos).toEqual([
-    { repo: "prefapp/claims", lastSuccessAt: new Date(clock.now()), lastError: null },
+    { repo: "prefapp/claims", lastSuccessAt: new Date(clock()), lastError: null },
   ]);
 
   await Promise.all([
@@ -357,6 +347,36 @@ test("a repository untracked mid-cycle is neither fetched nor written back to th
   expect(poller.status().repos).toEqual([{ repo: "a/one", lastSuccessAt: null, lastError: null }]);
 });
 
+test("a write the store refused is no success: untrack mid-fetch leaves no lastSuccessAt after re-track", async () => {
+  const clock = fakeClock();
+  const store = openStore(":memory:", clock);
+  stores.push(store);
+  store.track("a/one");
+  let release = (): void => {};
+  const poller = createPoller({
+    store,
+    fetchRepo: async (repo) => {
+      await new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      return repoItems(repo);
+    },
+    fetchItem: async (repo, kind, number) => itemDetail(repo, kind, number),
+    viewer: async () => OWNER,
+    clock,
+  });
+
+  const refreshing = poller.refreshRepo("a/one");
+  await drain();
+  store.untrack("a/one");
+  release();
+  await refreshing;
+  store.track("a/one");
+
+  expect(store.getRepo("a/one")).toBeNull();
+  expect(poller.status().repos).toEqual([{ repo: "a/one", lastSuccessAt: null, lastError: null }]);
+});
+
 test("a name that is not a repository resolves quietly, for a repository and for an Item", async () => {
   const { poller, github } = harness([]);
 
@@ -368,10 +388,10 @@ test("a name that is not a repository resolves quietly, for a repository and for
 });
 
 test("a rate limit with an unusable reset still backs off for one interval", async () => {
-  const store = openStore(":memory:");
+  const clock = fakeClock();
+  const store = openStore(":memory:", clock);
   stores.push(store);
   store.track("prefapp/daggerverse");
-  const clock = fakeClock();
   let calls = 0;
   const poller = createPoller({
     store,
@@ -381,11 +401,11 @@ test("a rate limit with an unusable reset still backs off for one interval", asy
     },
     fetchItem: async (repo, kind, number) => itemDetail(repo, kind, number),
     viewer: async () => OWNER,
-    ...clock,
+    clock,
   });
 
   await poller.refreshRepo("prefapp/daggerverse");
-  expect(poller.status().backedOffUntil).toEqual(new Date(clock.now() + BACKOFF_WITHOUT_RESET_MS));
+  expect(poller.status().backedOffUntil).toEqual(new Date(clock() + BACKOFF_WITHOUT_RESET_MS));
 
   await poller.refreshRepo("prefapp/daggerverse");
   expect(calls).toBe(1);

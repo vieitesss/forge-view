@@ -1,6 +1,7 @@
 // One Item: full body and Links always, comments always, and — for a PR — review threads,
 // checks and changed files with their patches. Nothing here is fetched for a listing.
 
+import { systemClock, type Clock } from "../clock.ts";
 import { requireRepo } from "../repo-id.ts";
 import { collect, graphql, rest, spawnRunner, type Connection, type GhRunner } from "./gh.ts";
 import {
@@ -24,6 +25,7 @@ export async function fetchItem(
   kind: ItemKind,
   number: number,
   runner: GhRunner = spawnRunner,
+  clock: Clock = systemClock,
 ): Promise<ItemDetail> {
   const { owner: nameOwner, name } = requireRepo(repo);
   const variables = { owner: nameOwner, name, number };
@@ -33,6 +35,7 @@ export async function fetchItem(
       runner,
       ISSUE_QUERY,
       variables,
+      clock,
     );
     const issue = data.repository.issue;
     if (issue === null) throw new Error(`No issue ${repo}#${number}`);
@@ -42,6 +45,7 @@ export async function fetchItem(
         runner,
         ISSUE_COMMENTS_PAGE,
         { ...variables, after },
+        clock,
       );
       return next.repository.issue.comments;
     });
@@ -60,6 +64,7 @@ export async function fetchItem(
     runner,
     PR_QUERY,
     variables,
+    clock,
   );
   const pullRequest = data.repository.pullRequest;
   if (pullRequest === null) throw new Error(`No pull request ${repo}#${number}`);
@@ -70,6 +75,7 @@ export async function fetchItem(
         runner,
         PR_COMMENTS_PAGE,
         { ...variables, after },
+        clock,
       );
       return next.repository.pullRequest.comments;
     }),
@@ -78,10 +84,11 @@ export async function fetchItem(
         runner,
         PR_THREADS_PAGE,
         { ...variables, after },
+        clock,
       );
       return next.repository.pullRequest.reviewThreads;
     }),
-    fetchFiles(runner, repo, number),
+    fetchFiles(runner, repo, number, clock),
   ]);
 
   return {
@@ -95,10 +102,10 @@ export async function fetchItem(
 }
 
 /** Changed files, with their patches, 100 per REST page. */
-async function fetchFiles(runner: GhRunner, repo: string, number: number): Promise<ChangedFile[]> {
+async function fetchFiles(runner: GhRunner, repo: string, number: number, clock: Clock): Promise<ChangedFile[]> {
   const files: ChangedFile[] = [];
   for (let page = 1; ; page++) {
-    const batch = await rest<RawFile[]>(runner, `repos/${repo}/pulls/${number}/files?per_page=100&page=${page}`);
+    const batch = await rest<RawFile[]>(runner, `repos/${repo}/pulls/${number}/files?per_page=100&page=${page}`, clock);
     files.push(...toFiles(batch));
     if (batch.length < 100) return files;
   }

@@ -8,6 +8,7 @@ import { mkdirSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 
+import { systemClock, type Clock } from "../clock.ts";
 import { CACHE_SCHEMA_VERSION, type Item, type ItemDetail, type RepoItems } from "../github/types.ts";
 import { repoId } from "../repo-id.ts";
 
@@ -53,7 +54,7 @@ const decode = <T>(stored: Uint8Array): T =>
  * Opens the database, creating it and its directory when missing. `":memory:"` gives a
  * throwaway store, which is what the tests use.
  */
-export function openStore(path: string = defaultStorePath()): Store {
+export function openStore(path: string = defaultStorePath(), clock: Clock = systemClock): Store {
   if (path !== ":memory:") mkdirSync(dirname(path), { recursive: true });
   const db = new Database(path, { create: true });
 
@@ -110,7 +111,7 @@ export function openStore(path: string = defaultStorePath()): Store {
   // at once under another process's lock instead of waiting out `busy_timeout`.
   const write = db.transaction((repo: string, key: string, value: unknown): boolean => {
     if (selectTracked.get(repo) === null) return false;
-    upsertValue.run(key, Date.now(), encode(value));
+    upsertValue.run(key, clock(), encode(value));
     return true;
   });
 

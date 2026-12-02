@@ -3,6 +3,7 @@
 // which is never earlier than mergedAt / closedAt: paging may stop at the 30-day edge of
 // `updatedAt`, while the Items kept are the ones merged or closed inside the window.
 
+import { systemClock, type Clock } from "../clock.ts";
 import { requireRepo } from "../repo-id.ts";
 import { collect, graphql, spawnRunner, type Connection, type GhRunner } from "./gh.ts";
 import { mapRepo, recent, type RawItem, type RawRepo } from "./map.ts";
@@ -25,11 +26,12 @@ export async function fetchRepo(
   repo: string,
   owner: string,
   runner: GhRunner = spawnRunner,
+  clock: Clock = systemClock,
 ): Promise<RepoItems> {
   const { owner: nameOwner, name } = requireRepo(repo);
   const variables = { owner: nameOwner, name };
-  const data = await graphql<{ repository: RawRepo }>(runner, REPO_QUERY, variables);
-  const now = Date.now();
+  const data = await graphql<{ repository: RawRepo }>(runner, REPO_QUERY, variables, clock);
+  const now = clock();
 
   const page =
     <T>(query: string, alias: string) =>
@@ -37,7 +39,7 @@ export async function fetchRepo(
       const next = await graphql<{ repository: Record<string, Connection<T>> }>(runner, query, {
         ...variables,
         after,
-      });
+      }, clock);
       const connection = next.repository[alias];
       if (connection === undefined) throw new Error(`GraphQL: ${alias} missing from the page`);
       return connection;
