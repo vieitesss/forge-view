@@ -50,7 +50,11 @@ export function graphData(store: Store, focus: Item): GraphData {
     return made;
   };
   const edge = (source: GraphNode, target: GraphNode, closing: boolean): void => {
-    if (source.id !== target.id) edges.set(`${source.id}->${target.id}`, { source: source.id, target: target.id, closing });
+    if (source.id === target.id) return;
+    const key = `${source.id}->${target.id}`;
+    const existing = edges.get(key);
+    if (existing) existing.closing ||= closing;
+    else edges.set(key, { source: source.id, target: target.id, closing });
   };
 
   const center = node(focus.repo, focus.number, focus);
@@ -59,8 +63,8 @@ export function graphData(store: Store, focus: Item): GraphData {
     edge(center, node(link.repo, link.number, known), link.closing);
   }
   for (const from of store.incomingLinks(focus.repo, focus.number)) {
-    const link = from.links.find((candidate) => nodeId(candidate.repo, candidate.number) === center.id);
-    edge(node(from.repo, from.number, from), center, link?.closing ?? false);
+    const closing = from.links.some((candidate) => candidate.closing && nodeId(candidate.repo, candidate.number) === center.id);
+    edge(node(from.repo, from.number, from), center, closing);
   }
   return { focus: center.id, nodes: [...nodes.values()], edges: [...edges.values()] };
 }

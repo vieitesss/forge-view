@@ -450,6 +450,35 @@ test("the Relation Graph has the focus, its Link targets and the cached Items th
   expect(html).toContain(`<details class="graph-legend"><summary>Legend</summary>`); // collapsed: no `open`
 });
 
+for (const closings of [[true, false], [false, true]]) {
+  test(`duplicate outgoing Links to one Item, mixed casing, closing ${closings.join(" then ")}: one closing edge`, async () => {
+    const { store, handler } = app();
+    store.track("acme/app");
+    const links = [
+      { repo: "acme/app", number: 2, closing: closings[0]! },
+      { repo: "ACME/App", number: 2, closing: closings[1]! },
+    ];
+    store.putItem("acme/app", 1, withItem(pr("acme/app", 1, { links })));
+
+    const graph = graphOf(await (await get(handler, "/item/acme/app/1")).text())!;
+
+    expect(graph.edges).toEqual([{ source: "acme/app#1", target: "acme/app#2", closing: true }]);
+  });
+}
+
+test("duplicate incoming Links, plain then closing, make one closing edge", async () => {
+  const { store, handler } = app();
+  store.track("acme/app");
+  const links = [{ repo: "acme/app", number: 1, closing: false }, { repo: "ACME/app", number: 1, closing: true }];
+  store.putRepo("acme/app", listing("acme/app", [pr("acme/app", 5, { links })]));
+  store.putItem("acme/app", 1, withItem(pr("acme/app", 1, { links: [{ repo: "acme/app", number: 7, closing: false }] })));
+
+  const graph = graphOf(await (await get(handler, "/item/acme/app/1")).text())!;
+
+  expect(graph.edges).toContainEqual({ source: "acme/app#5", target: "acme/app#1", closing: true });
+  expect(graph.edges.filter((edge) => edge.source === "acme/app#5")).toHaveLength(1);
+});
+
 test("a Link into an untracked repository is a node and never a fetch", async () => {
   const asked: string[] = [];
   const { store, handler } = app({ poller: fakePoller(["acme/app"], { onRefreshItem: (repo) => asked.push(repo) }) });
