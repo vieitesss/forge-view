@@ -2780,7 +2780,7 @@ test("a rex that refuses the call says so, and the click opens nothing", async (
   expect(await res.text()).toContain("unexpected call: api call session.list");
 });
 
-/* ---------- PROTOTYPE (M2): the Agent button opens the docked Thread panel ---------- */
+/* ---------- PROTOTYPE (M2): the Agent button is the Thread panel, its verbs are commands ---------- */
 
 /** The prototype shell's opening tag: the fold is an attribute on it, never on a stylesheet line. */
 const prototypeShell = (page: string): string => {
@@ -2790,27 +2790,56 @@ const prototypeShell = (page: string): string => {
 
 const dotOf = (page: string): string | undefined => /class="proto-dot (\w+)"/.exec(page)?.[1];
 
-test("the Agent button in the title line is the Thread's only toggle, and an empty Thread starts folded", async () => {
+/** Every slash command the page's composer carries, in the order it renders them. */
+const commandsOf = (page: string): string[] => [...page.matchAll(/data-proto-command="([\w/-]+)"/g)].map((one) => one[1] as string);
+
+test("the Agent button is one control: the title line's while folded, the panel's header while open", async () => {
   const { store: s, handler } = app();
   s.track("acme/busy");
   s.putItem("acme/busy", 7, ownPr("acme/busy", 7));
 
-  const noThread = await (await get(handler, "/item/acme/busy/7?variant=agent")).text();
-  const thread = await (await get(handler, "/item/acme/busy/7?variant=agent&state=answer")).text();
+  const folded = await (await get(handler, "/item/acme/busy/7?variant=agent")).text();
+  const open = await (await get(handler, "/item/acme/busy/7?variant=agent&state=answer")).text();
 
-  // One control, and it is the Agent button that was already on the title line: no menu behind
-  // it, no rail, no floating button, no second toggle in the item bar.
-  expect(prototypeShell(noThread)).toContain(`data-proto="agent"`);
-  expect(noThread.match(/data-proto-toggle/g)).toHaveLength(1);
-  expect(noThread).toContain(`<span class="item-agents"><button type="button" class="proto-agent-button"`);
-  expect(noThread).not.toContain(`id="agent-menu"`);
+  // The same button, rendered in both places so the fold alone decides where it sits: no menu
+  // behind it, no rail, no floating button, no second control anywhere else on the page.
+  expect(folded.match(/data-proto-toggle/g)).toHaveLength(2);
+  expect(folded).toContain(`<span class="item-agents"><button type="button" class="proto-agent-button"`);
+  expect(folded).toContain(`<div class="proto-head"><button type="button" class="proto-agent-button"`);
+  expect(folded).not.toContain(`id="agent-menu"`);
+  // Open, the button is the panel's header: the uppercase Thread label is gone, and with it the
+  // pressed box the title line used to get. Its tooltip names the chord.
+  expect(open).not.toContain("<h2>Thread</h2>");
+  expect(open).not.toContain(".proto-agent-button[aria-expanded");
+  expect(open).toContain("⌘⇧K");
 
   // Nothing to open onto yet: folded. An answer is something to look at: open, and the button
-  // says so.
-  expect(prototypeShell(noThread)).toContain("data-proto-collapsed");
-  expect(prototypeShell(thread)).not.toContain("data-proto-collapsed");
-  expect(noThread).toContain(`aria-expanded="false"`);
-  expect(thread).toContain(`aria-expanded="true"`);
+  // says so in the place it sits.
+  expect(prototypeShell(folded)).toContain("data-proto-collapsed");
+  expect(prototypeShell(open)).not.toContain("data-proto-collapsed");
+  expect(folded).toContain(`aria-expanded="false"`);
+  expect(open).toContain(`aria-expanded="true"`);
+});
+
+test("the panel renders folded and open for the owner's PR and for an issue, in every fake state", async () => {
+  const { store: s, handler } = app({ implementation: () => WORK });
+  s.track("acme/busy");
+  s.putItem("acme/busy", 255, ownPr("acme/busy", 255));
+  s.putItem("acme/busy", 901, openIssue("acme/busy", 901));
+
+  for (const number of [255, 901]) {
+    for (const state of [undefined, "empty", "streaming", "answer", "running", "handoff"] as const) {
+      const page = await (await get(handler, `/item/acme/busy/${number}?variant=agent${state === undefined ? "" : `&state=${state}`}`)).text();
+      expect(page).toContain(`<div id="item-page" data-proto="agent" data-proto-state="${state ?? "empty"}"`);
+      expect(page.match(/data-proto-toggle/g)).toHaveLength(2);
+      expect(page).toContain(`<aside class="proto-dock" id="proto-thread"`);
+      expect(page).toContain(`data-proto-compose`);
+      // Only a Thread with nothing in it arrives folded; the rest arrive open.
+      expect(prototypeShell(page).includes("data-proto-collapsed")).toBe((state ?? "empty") === "empty");
+      // Nothing here POSTs: every run the page shows is its own fake.
+      expect(page).not.toContain("/api/agent/");
+    }
+  }
 });
 
 test("the Agent button wears the Thread's status dot only while the Thread is not idle", async () => {
@@ -2842,7 +2871,7 @@ test("the Agent button wears the Thread's status dot only while the Thread is no
   }
 });
 
-test("the panel's quick actions are the ones the Item allows, and Handoff waits for a message", async () => {
+test("the panel's verbs are the slash commands the Item allows, and Handoff waits for a message", async () => {
   const { store: s, handler } = app({ implementation: () => WORK });
   s.track("acme/busy");
   s.putItem("acme/busy", 7, ownPr("acme/busy", 7));
@@ -2851,35 +2880,59 @@ test("the panel's quick actions are the ones the Item allows, and Handoff waits 
 
   const page = async (number: number): Promise<string> =>
     (await get(handler, `/item/acme/busy/${number}?variant=agent&state=answer`)).text();
-  const actions = (html: string): string[] => [...html.matchAll(/data-proto-act="([\w-]+)"/g)].map((one) => one[1] as string);
 
   // An own open PR gets its body rewritten; only a conflicting one gets a conflict run.
-  expect(actions(await page(7))).toEqual(["pr-body", "handoff"]);
-  expect(actions(await page(8))).toEqual(["pr-body", "resolve-conflicts", "handoff"]);
-  // An open issue is implemented, and only ever on its own side.
-  expect(actions(await page(9))).toEqual(["implement", "handoff"]);
-  // An Item with no Thread yet offers no Handoff: there is nothing to hand over.
-  expect(actions(await (await get(handler, "/item/acme/busy/7?variant=agent")).text())).toEqual(["pr-body"]);
+  expect(commandsOf(await page(7))).toEqual(["/update-pr-body", "/handoff"]);
+  expect(commandsOf(await page(8))).toEqual(["/update-pr-body", "/resolve-conflicts", "/handoff"]);
+  // An open issue is implemented, and Handoff rides along with whatever the Item allows.
+  expect(commandsOf(await page(9))).toEqual(["/implement", "/handoff"]);
+  // A Thread with no message yet still carries Handoff, marked as waiting for one: sending
+  // anything at the composer makes it runnable.
+  const noThread = await (await get(handler, "/item/acme/busy/7?variant=agent")).text();
+  expect(commandsOf(noThread)).toEqual(["/update-pr-body", "/handoff"]);
+  expect(noThread).toContain(`data-proto-needs="message"`);
   // A repository with nowhere to open the manager offers no Implement.
   const noWork = app();
   noWork.store.track("acme/busy");
   noWork.store.putItem("acme/busy", 9, openIssue("acme/busy", 9));
   const bare = await (await get(noWork.handler, "/item/acme/busy/9?variant=agent&state=answer")).text();
-  expect(actions(bare)).toEqual(["handoff"]);
+  expect(commandsOf(bare)).toEqual(["/handoff"]);
 });
 
-test("a quick action opens a confirm step that says what it will do before anything runs", async () => {
+test("the composer names the commands this Item offers, and the pills above it are gone", async () => {
   const { store: s, handler } = app();
   s.track("acme/busy");
-  s.putItem("acme/busy", 8, conflictedPr("acme/busy", 8));
+  s.putItem("acme/busy", 7, ownPr("acme/busy", 7));
 
-  const page = await (await get(handler, "/item/acme/busy/8?variant=agent&state=answer")).text();
+  const noThread = await (await get(handler, "/item/acme/busy/7?variant=agent")).text();
+  const answered = await (await get(handler, "/item/acme/busy/7?variant=agent&state=answer")).text();
 
-  expect(page).toContain("Rewrites this PR's body with <code>/visual-pr</code> and publishes it to GitHub.");
-  expect(page).toContain(`<button class="proto-run" type="button" data-proto-run="pr-body"`);
-  expect(page).toContain(`<button class="proto-cancel" type="button" data-proto-cancel>Cancel</button>`);
-  // Nothing here POSTs: the fake run carries its own ending, and Handoff its document and command.
-  expect(page).not.toContain("/api/agent/");
-  expect(page).toContain(`data-proto-path="docs/handoffs/m2-thread-handoff.md"`);
-  expect(page).toContain(`data-proto-resume="claude --resume `);
+  // One short line under the composer, naming what this Item can run; Handoff joins it once the
+  // Thread has something to hand over.
+  expect(noThread).toContain("Ask anything, or type /update-pr-body.");
+  expect(answered).toContain("Ask anything, or type /update-pr-body, /handoff.");
+  // The empty state says the same thing before there is a Thread to read.
+  expect(noThread).toContain("<b>No questions yet.</b>");
+  expect(noThread).toContain("or type /update-pr-body to make it act");
+  // The strip of pills is gone: the composer is the only place a verb is sent from.
+  expect(answered).not.toContain(`class="proto-actions"`);
+  expect(answered).not.toContain(`data-proto-act=`);
+  expect(answered).not.toContain(`data-proto-run=`);
+  // Nothing here POSTs: each verb carries its own fake run, and Handoff its document and command.
+  expect(answered).toContain(`data-proto-says="Rewrote the PR body`);
+  expect(answered).toContain(`data-proto-path="docs/handoffs/m2-thread-handoff.md"`);
+  expect(answered).toContain(`data-proto-resume="claude --resume `);
+});
+
+test("the panel fills the viewport under the pinned bar, and its conversation is the only inner scroll", async () => {
+  const { store: s, handler } = app();
+  s.track("acme/busy");
+  s.putItem("acme/busy", 7, ownPr("acme/busy", 7));
+  const page = await (await get(handler, "/item/acme/busy/7?variant=agent&state=answer")).text();
+
+  // The bar pins itself and the panel hangs from it, as tall as the viewport leaves: a short
+  // Thread fills the panel too, and the composer keeps the floating bar's footprint clear.
+  expect(page).toContain("top: var(--proto-bar)");
+  expect(page).toContain("height: calc(100dvh - var(--proto-bar)");
+  expect(page).toContain("padding-bottom: var(--proto-switcher)");
 });
