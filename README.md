@@ -25,7 +25,7 @@ Install these required tools before you set up Forge View:
 Install these optional tools to enable extra features:
 
 - A signed-in `claude` CLI enables the **Agent** menu on item pages for PR body updates and conflict resolution.
-- `rex`, `claude`, and a local checkout of the repository enable **Implement** on open issues. **Implement** starts an agent session to work on the issue.
+- `rex`, `claude`, and a local checkout of the repository enable **Implement** on open issues. **Implement** opens a Rex terminal running Claude Code on the issue.
 - [just](https://github.com/casey/just) runs the `justfile` recipes below.
 
 ## Setup
