@@ -43,6 +43,7 @@ const itemDetail = (repo: string, kind: ItemKind, number: number): ItemDetail =>
   item: item(repo, kind, number),
   comments: [],
   reviewThreads: [],
+  reviews: [],
   checks: [],
   files: [],
   commits: [],

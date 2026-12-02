@@ -187,6 +187,9 @@ html:not([data-tab]) .tab-pane[data-pane="overview"] { display: block; }
 pre.body { white-space: pre-wrap; font: 13px/1.5 var(--mono); margin: 0; }
 /* History: events are separated by space; a thread is a quieter, tighter block. */
 .event { margin: 0 0 var(--space-5); }
+.comment { background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: var(--space-4); }
+.review-state { font-weight: 500; }
+.review-state.approved { color: var(--ok); }
 .comment .who { font-size: 12px; color: var(--muted); margin-bottom: var(--space-3); display: flex; gap: var(--space-3); flex-wrap: wrap; }
 .thread { border-left: 2px solid var(--line); padding-left: var(--space-4); }
 .thread.resolved { border-color: var(--ok); }
@@ -195,11 +198,14 @@ pre.body { white-space: pre-wrap; font: 13px/1.5 var(--mono); margin: 0; }
 .thread > summary::before, .checks-all > summary::before { content: "▸"; color: var(--muted); }
 .thread[open] > summary::before, .checks-all[open] > summary::before { content: "▾"; }
 .thread .path { font: 13px var(--mono); }
-.thread .comment { margin-top: var(--space-4); padding-top: var(--space-3); border-top: 1px solid var(--line); }
+.thread .comment { margin-top: var(--space-4); }
 .thread .md { font-size: 14px; line-height: 1.4; }
 .thread .md p { margin-bottom: var(--space-3); }
 .thread .md pre, .thread .md code { font-size: 12px; }
-.commit { display: flex; gap: var(--space-3); align-items: baseline; flex-wrap: wrap; font-size: 14px; }
+.commit { display: flex; gap: var(--space-3); align-items: center; flex-wrap: nowrap; font-size: 14px; min-width: 0; }
+.commit .commit-mark { display: inline-flex; flex: none; cursor: default; }
+.commit .headline { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.commit .author { flex: none; white-space: nowrap; }
 .commit .sha { font: 13px var(--mono); }
 .commit .headline { font-weight: 500; }
 /* CI checks, grouped by job, failing first. */

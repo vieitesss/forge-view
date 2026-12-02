@@ -20,5 +20,6 @@ export type {
   PullRequest,
   RepoItems,
   ReviewDecision,
+  Review,
   ReviewThread,
 } from "./types.ts";
