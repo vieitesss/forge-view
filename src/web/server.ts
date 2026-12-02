@@ -215,8 +215,8 @@ export function createHandler(deps: AppDeps): (request: Request) => Promise<Resp
     if (ref === null) return new Response("not found", { status: 404 });
     const { repo, number } = ref;
     const title = `${repoShort(display)}#${number}`;
-    // PROTOTYPE (M2 Thread + Handoff): `?variant=` picks one of the throwaway Thread layouts and
-    // `?state=` one of its fake Thread states. With no variant both are null and the page is today's.
+    // PROTOTYPE (M2 Thread + Handoff): `?variant=agent` puts the throwaway Thread panel on the
+    // page and `?state=` picks one of its fake Thread states. With no variant the page is today's.
     const prototype = prototypeView(search);
     if (!store.trackedRepositories().includes(repo)) {
       return htmlResponse(html`${shell(title, "", untrackedItem(display, number, `${display}#${number}`))}${pageEnd(review)}`);

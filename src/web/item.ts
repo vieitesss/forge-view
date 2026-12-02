@@ -11,7 +11,7 @@ import { graphSlot, type GraphData } from "./graph.ts";
 import { html, raw, type Child, type SafeHtml } from "./html.ts";
 import { AGENT_ICON, CONFLICT_ICON, ISSUE_CLOSED_ICON, ISSUE_ICON, PR_DRAFT_ICON, PR_ICON, SYNC_ICON } from "./icons.ts";
 import { localLinks } from "./markdown.ts";
-import { prototypeBarToggle, prototypeItemPage, type PrototypeView } from "./prototype-m2.ts";
+import { prototypeAgentButton, prototypeItemPage, type PrototypeAction, type PrototypeView } from "./prototype-m2.ts";
 import { flag, reviewFlag } from "./review.ts";
 
 const when = (iso: string): string => iso.slice(0, 16).replace("T", " ");
@@ -134,6 +134,16 @@ const canImplement = (detail: ItemDetail, implementation: Implementation | null)
   implementation !== null && detail.item.kind === "issue" && detail.item.state === "OPEN";
 
 /**
+ * PROTOTYPE (M2 Thread + Handoff): the quick actions the fake Thread panel offers, taken from the
+ * same rules the real verbs use so the prototype shows the set the Item actually has. Handoff is
+ * the panel's own (it needs a message to hand over), so it is not listed here.
+ */
+const prototypeActions = (detail: ItemDetail, implementation: Implementation | null): PrototypeAction[] => [
+  ...AGENT_KINDS.filter((kind) => AGENT_BUTTONS[kind].eligible(detail)),
+  ...(canImplement(detail, implementation) ? (["implement"] as const) : []),
+];
+
+/**
  * The Implement verb's confirm step: where the manager will open, said before it opens there. The
  * page keeps no chip for it — the terminal is the only place the work and its questions live.
  */
@@ -241,7 +251,7 @@ function header(
   login: string | null,
   sessions: AgentSession[],
   implementation: Implementation | null,
-  barSlot: SafeHtml | null = null, // everything the pinned bar carries beside the tabs
+  prototype: PrototypeView | null = null, // PROTOTYPE (M2): the Thread's fold lives on its own button
 ): SafeHtml {
   const { item } = detail;
   const state = item.state.toLowerCase();
@@ -263,7 +273,9 @@ function header(
         copilot: detail.copilot,
       })
     : null;
-  const agents = agentBlock(detail, sessions, implementation);
+  // PROTOTYPE (M2 Thread + Handoff): the Agent button the title line already had is the Thread
+  // panel's only toggle, so the menu and its chips make way for it.
+  const agents = prototype ? prototypeAgentButton(prototype) : agentBlock(detail, sessions, implementation);
   // The third row is a PR's health: its review decision, its checks, Copilot's icon and the
   // merge note. An issue carries none of the four, so it has no row at all.
   const health = item.kind === "pr" ? [reviewChip(detail), checksSummary(detail.checks), copilot, mergeNote(detail)] : [];
@@ -272,7 +284,7 @@ function header(
   <div class="row" id="item-meta"><span class="badge state-${state}">${state}</span><a class="gh-ref" href="${item.url}" target="_blank" rel="noreferrer">${item.repo}#${item.number}</a><span class="meta-small meta-end">${userLink(item.author)} <span class="muted">updated ${item.updatedAt.slice(0, 10)}</span></span></div>
   ${health.some(Boolean) && html`<div class="row" id="item-health">${health}</div>`}
 </div>
-<div class="item-sticky item-bar">${compactBar(item)}<nav class="tabs" aria-label="Item views">${tabs}</nav>${barSlot}</div>`;
+<div class="item-sticky item-bar">${compactBar(item)}<nav class="tabs" aria-label="Item views">${tabs}</nav></div>`;
 }
 
 /** One body, in the box every body shares. The box grows with its body: the page owns the
@@ -418,9 +430,8 @@ const panel = (id: string, heading: string, body: Child): SafeHtml =>
  * The whole page body for a fetched Item; `login` is the owner's, which marks their own PRs, and
  * `implementation` is where its Implement verb would open, or null when it offers none.
  *
- * PROTOTYPE (M2 Thread + Handoff): `prototype` names one of the throwaway variants of the
- * docked Thread panel, and the panel and its collapsed control come from `prototype-m2.ts`.
- * Without it the page is exactly today's.
+ * PROTOTYPE (M2 Thread + Handoff): `prototype` names the throwaway docked Thread panel, and the
+ * panel and its toggle come from `prototype-m2.ts`. Without it the page is exactly today's.
  */
 export function itemPage(
   detail: ItemDetail,
@@ -434,14 +445,13 @@ export function itemPage(
   const body = bodyHtml(item.body, item.bodyHTML);
   const history = historyHtml(detail);
   const diff = item.kind === "pr" && html`<div class="tab-pane" data-pane="diff">${diffPane(detail.files)}</div>`;
-  // A Thread is chrome around the Item: the panel docks beside it in every variant, and variant
-  // B3's toggle is the one piece of it that rides in the pinned bar.
-  const barSlot = prototype ? prototypeBarToggle(prototype) : null;
-  const content = html`${header(detail, login, sessions, implementation, barSlot)}
+  const content = html`${header(detail, login, sessions, implementation, prototype)}
   <div class="tab-pane" data-pane="overview"><div id="graph-slot">${graphSlot(graph)}</div>${body}</div>
   <div class="tab-pane" data-pane="history">${panel("history", "History", history)}</div>
   ${diff}`;
-  return prototype ? prototypeItemPage(prototype, item, content) : html`<div id="item-page">${content}</div>`;
+  return prototype
+    ? prototypeItemPage(prototype, item, content, prototypeActions(detail, implementation))
+    : html`<div id="item-page">${content}</div>`;
 }
 
 /** An Item of a repository outside the Allowlist: its name and the way to GitHub, nothing fetched. */

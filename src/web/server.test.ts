@@ -2779,3 +2779,95 @@ test("a rex that refuses the call says so, and the click opens nothing", async (
   expect(res.status).toBe(502);
   expect(await res.text()).toContain("unexpected call: api call session.list");
 });
+
+/* ---------- PROTOTYPE (M2): the Agent button opens the docked Thread panel ---------- */
+
+/** The prototype shell's opening tag: the fold is an attribute on it, never on a stylesheet line. */
+const prototypeShell = (page: string): string => {
+  const at = page.indexOf(`<div id="item-page"`);
+  return page.slice(at, page.indexOf(">", at) + 1);
+};
+
+const dotOf = (page: string): string | undefined => /class="proto-dot (\w+)"/.exec(page)?.[1];
+
+test("the Agent button in the title line is the Thread's only toggle, and an empty Thread starts folded", async () => {
+  const { store: s, handler } = app();
+  s.track("acme/busy");
+  s.putItem("acme/busy", 7, ownPr("acme/busy", 7));
+
+  const noThread = await (await get(handler, "/item/acme/busy/7?variant=agent")).text();
+  const thread = await (await get(handler, "/item/acme/busy/7?variant=agent&state=answer")).text();
+
+  // One control, and it is the Agent button that was already on the title line: no menu behind
+  // it, no rail, no floating button, no second toggle in the item bar.
+  expect(prototypeShell(noThread)).toContain(`data-proto="agent"`);
+  expect(noThread.match(/data-proto-toggle/g)).toHaveLength(1);
+  expect(noThread).toContain(`<span class="item-agents"><button type="button" class="proto-agent-button"`);
+  expect(noThread).not.toContain(`id="agent-menu"`);
+
+  // Nothing to open onto yet: folded. An answer is something to look at: open, and the button
+  // says so.
+  expect(prototypeShell(noThread)).toContain("data-proto-collapsed");
+  expect(prototypeShell(thread)).not.toContain("data-proto-collapsed");
+  expect(noThread).toContain(`aria-expanded="false"`);
+  expect(thread).toContain(`aria-expanded="true"`);
+});
+
+test("the Agent button carries the Thread's status dot while the panel is closed", async () => {
+  const { store: s, handler } = app();
+  s.track("acme/busy");
+  s.putItem("acme/busy", 7, ownPr("acme/busy", 7));
+
+  const tone = async (state: string): Promise<string | undefined> =>
+    dotOf(await (await get(handler, `/item/acme/busy/7?variant=agent&state=${state}`)).text());
+
+  expect([
+    await tone("empty"),
+    await tone("streaming"),
+    await tone("question"),
+    await tone("answer"),
+    await tone("blocked"),
+  ]).toEqual(["none", "running", "waiting", "done", "blocked"]);
+});
+
+test("the panel's quick actions are the ones the Item allows, and Handoff waits for a message", async () => {
+  const { store: s, handler } = app({ implementation: () => WORK });
+  s.track("acme/busy");
+  s.putItem("acme/busy", 7, ownPr("acme/busy", 7));
+  s.putItem("acme/busy", 8, conflictedPr("acme/busy", 8));
+  s.putItem("acme/busy", 9, openIssue("acme/busy", 9));
+
+  const page = async (number: number): Promise<string> =>
+    (await get(handler, `/item/acme/busy/${number}?variant=agent&state=answer`)).text();
+  const actions = (html: string): string[] => [...html.matchAll(/data-proto-act="([\w-]+)"/g)].map((one) => one[1] as string);
+
+  // An own open PR gets its body rewritten; only a conflicting one gets a conflict run.
+  expect(actions(await page(7))).toEqual(["pr-body", "handoff"]);
+  expect(actions(await page(8))).toEqual(["pr-body", "resolve-conflicts", "handoff"]);
+  // An open issue is implemented, and only ever on its own side.
+  expect(actions(await page(9))).toEqual(["implement", "handoff"]);
+  // An Item with no Thread yet offers no Handoff: there is nothing to hand over.
+  expect(actions(await (await get(handler, "/item/acme/busy/7?variant=agent")).text())).toEqual(["pr-body"]);
+  // A repository with nowhere to open the manager offers no Implement.
+  const noWork = app();
+  noWork.store.track("acme/busy");
+  noWork.store.putItem("acme/busy", 9, openIssue("acme/busy", 9));
+  const bare = await (await get(noWork.handler, "/item/acme/busy/9?variant=agent&state=answer")).text();
+  expect(actions(bare)).toEqual(["handoff"]);
+});
+
+test("a quick action opens a confirm step that says what it will do before anything runs", async () => {
+  const { store: s, handler } = app();
+  s.track("acme/busy");
+  s.putItem("acme/busy", 8, conflictedPr("acme/busy", 8));
+
+  const page = await (await get(handler, "/item/acme/busy/8?variant=agent&state=answer")).text();
+
+  expect(page).toContain("Rewrites this PR's body with <code>/visual-pr</code> and publishes it to GitHub.");
+  expect(page).toContain(`<button class="proto-run" type="button" data-proto-run="pr-body"`);
+  expect(page).toContain(`<button class="proto-cancel" type="button" data-proto-cancel>Cancel</button>`);
+  // Nothing here POSTs: the fake run carries its own ending, and Handoff its document and command.
+  expect(page).not.toContain("/api/agent/");
+  expect(page).toContain(`data-proto-path="docs/handoffs/m2-thread-handoff.md"`);
+  expect(page).toContain(`data-proto-resume="claude --resume `);
+});

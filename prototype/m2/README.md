@@ -1,18 +1,20 @@
-# PROTOTYPE — M2 Thread + Handoff: how the docked Thread panel folds away
+# PROTOTYPE — M2 Thread + Handoff: the Agent button opens the Thread
 
 Throwaway. Branch `m2-prototype`, never merged. Nothing here starts an Agent Session, calls the
-SDK or writes anything: every Thread on these pages is fake data in `src/web/prototype-m2.ts`, and
-the browser half in `src/web/client/prototype-m2.ts` only types, folds and copies.
+SDK or writes anything: every Thread on this page is fake data in `src/web/prototype-m2.ts`, and
+the browser half in `src/web/client/prototype-m2.ts` only types, folds, runs a fake action and
+copies.
 
 **The question:** what should a Thread look like on the Item page?
 
 **Already decided:** one Thread per Item, continued (reopening the Item shows it and you keep
 asking) · Handoff makes the agent write a `/handoff` document, and the site shows its path plus a
 copyable `claude --resume <id>` command · it opens nothing · the Thread is a **panel docked at the
-right of the Item** (variant B of the first round), not a tab and not a drawer.
+right of the Item**, not a tab and not a drawer.
 
-**This round:** B won, and the collapsed B was too big. So B's expanded panel is now one panel and
-the three variants are three ways of folding it away.
+**This round:** the `<icon> Agent` button the title line already had *is* the panel. Clicking it
+(or `\`) opens and closes the Thread; its dropdown menu and its session chip are gone, and
+everything they offered now lives inside the panel.
 
 ## Run it
 
@@ -20,64 +22,63 @@ the three variants are three ways of folding it away.
 bun run sandbox firestartr-pro/firestartr
 ```
 
-It prints a private URL (`http://127.0.0.1:<port>`); the port changes per start. Then open a PR and
-add `variant`:
+It prints a private URL (`http://127.0.0.1:<port>`); the port changes per start. Then open a PR or
+an issue and add `variant=agent`:
 
 | URL | What it shows |
 | --- | --- |
-| `/item/firestartr-pro/firestartr/255?variant=B1` | B1 — hairline rail: a ~28px strip on the right edge, Thread icon and status dot only; the Item takes the rest of the width |
-| `/item/firestartr-pro/firestartr/255?variant=B2` | B2 — no rail at all: a small round button at the bottom right, above the switcher bar |
-| `/item/firestartr-pro/firestartr/255?variant=B3` | B3 — no rail, no floating button: the toggle lives in the pinned item bar, beside the tabs |
+| `/item/firestartr-pro/firestartr/255?variant=agent` | PR #255 — the owner's own open PR: **Update PR body** and, once the Thread has a message, **Handoff** |
+| `/item/firestartr-pro/firestartr/255?variant=agent&state=answer` | the same Item with a finished answer, so the panel arrives open |
+| `/item/firestartr-pro/firestartr/901?variant=agent&state=answer` | issue 901 (seeded in the sandbox store) — an open issue: **Implement** and **Handoff**, and no Diff tab |
 
-Drop `?variant=` and the Item page is today's page, unchanged. An issue works the same way —
-`/item/firestartr-pro/firestartr/901?variant=B1` (seeded in the sandbox store, for the issue shape,
-which has no Diff tab).
+Drop `?variant=` and the Item page is today's page, unchanged. A conflicting PR of your own adds
+**Resolve conflicts** beside **Update PR body**; #255 does not conflict, so it does not show it.
 
-## Folding it
+## The one control
 
-- **One click** on the toggle folds or unfolds the panel, and so does **`\`**; the tooltip on the
-  toggle names the keystroke. In all three, the expanded panel is the same panel: Thread head with
-  the session chip and the Handoff button, the conversation (the only thing that scrolls), the
-  composer under it. Fold it and the Item takes the width the panel frees.
-- The fold is **remembered per variant in this browser only** (`localStorage`, prototype afterthought,
-  no server state), so a reload keeps what you last chose. An Item with **no Thread yet** always
-  starts folded: there is nothing to open onto.
-- The toggle carries the Thread's **status dot** wherever it sits, so the folded panel still says
-  what is happening without opening it:
+- The **`✦ Agent` button in the title line** is the only toggle: one click, or **`\`**, opens or
+  closes the panel, and it reads as pressed while the panel is open. Its tooltip names the
+  keystroke. There is no rail, no floating button and nothing in the item bar.
+- The button carries the Thread's **status dot**, so a closed panel still says what is happening:
+  hollow with no Thread yet, animated warn while running, accent when it waits on you, red when
+  blocked, green when done.
+- The fold is **remembered in this browser only** (`localStorage`, prototype afterthought, no
+  server state), so a reload keeps what you last chose. An Item with **no Thread yet** always
+  starts closed: there is nothing to open onto.
+- The expanded panel: a `Thread` head, the quick actions under it, the conversation (the only
+  thing that scrolls), the composer at the foot. The status words stay on the Agent button's dot,
+  which is still on screen while the panel is open.
 
-| state (`?state=`) | dot |
-| --- | --- |
-| `empty` (default) | hollow — no Thread yet |
-| `streaming` | animated, warn-coloured — running |
-| `answer` | green — done |
-| `question` | solid accent — waiting on you |
-| `blocked` | red — blocked |
-| `handoff` | green — done, Handoff written |
-| `running` | animated, warn-coloured — running while you were away |
+The floating bar at the bottom is the prototype's own: `?state=` picks the fake Thread state, each
+entry a URL, so a state is shareable and survives a reload.
 
-`?state=` is still the picker in the bottom bar, and each entry is a URL, so a state is shareable
-and survives a reload. The bar also walks the variants (`‹` `›`, or ← →).
+## Reading a Thread at a glance
 
-## The three folds
+- **Your messages have their own background**: a tinted block (the agent accent mixed into the
+  page background, so it follows light and dark from the same tokens).
+- **Agent messages are plain prose** at 16px/1.5 — markdown, lists and code, no bubble.
 
-They disagree about where the affordance lives, not about colour:
+## The quick actions
 
-- **B1 — hairline rail.** The panel never goes away: it becomes a 28px strip on the right edge with
-  the Thread icon, the status dot, and a hairline where the panel's border was. The most "still
-  there", the least reclaimed width.
-- **B2 — floating button.** The panel goes away entirely; a round button in the bottom-right corner
-  (clear of the switcher bar) is the only trace. The most reclaimed width, the least obvious.
-- **B3 — bar toggle.** No rail, no floater: the toggle joins the pinned item bar beside the tabs, so
-  the Thread is one of the Item's own controls. It is where the tabs are, so it is only as visible
-  as they are.
+Under the panel's header, one pill per verb the Item allows, each opening a confirm step that says
+what it will do before anything runs (the same confirm pattern the real Agent menu uses):
+
+| Action | Offered when | Its fake run |
+| --- | --- | --- |
+| Update PR body | the owner's own open PR | running → done |
+| Resolve conflicts | that PR conflicts with its base | running → blocked, with the resume command |
+| Implement | an open issue whose directory to open in exists | running → done |
+| Handoff | the Thread has at least one message | running → done, with the document path and the copyable `claude --resume <id>` |
+
+Each run lands in the conversation as one status line — running first, then done or blocked — so
+the panel shows a run the way a real Thread would. **Nothing is real:** no POST, no route, no SDK;
+the status is the button's own dataset.
 
 ## The fake Thread states
 
-The same fake transcript is shown in all three variants, folded or not:
-
-| State | What you see when it is open |
+| State (`?state=`) | What you see when it is open |
 | --- | --- |
-| `empty` (default) | the first-question prompt, composer ready |
+| `empty` (default) | the first-question prompt, composer ready, no Handoff yet |
 | `streaming` | owner question, then the answer typed out on a fake timer |
 | `answer` | a finished answer: markdown, a list, a code block |
 | `question` | AskUserQuestion on the site: three option buttons, one answer |
@@ -85,16 +86,20 @@ The same fake transcript is shown in all three variants, folded or not:
 | `handoff` | Handoff done: the document's path and the copyable command; it opens nothing |
 | `running` | a Thread still running — leave the page, come back, it is still there |
 
+The dot maps `empty→none`, `streaming→running`, `answer→done`, `question→waiting`,
+`blocked→blocked`, `handoff→done`, `running→running`.
+
 ## Judging it
 
-- Which fold reads as "still there, still working" while staying out of the way — and is the dot
-  enough to tell you it is waiting on you, or does a folded Thread need a word?
-- B1 keeps a permanent 28px of the page; is that trade worth the constant reminder?
-- B2's corner button sits near the switcher bar: does it read as a prototype control or as the app's?
-- B3's toggle lives in the tab strip: is it findable there, and does it belong beside Overview /
-  History / Diff?
-- Folded, does any of them still make the Item read as "this has a Thread", or does the Thread
-  disappear from the page's story?
+- Does the existing `✦ Agent` button read as "this page has a Thread" — and is the dot enough to
+  tell you it is waiting on you while the panel is closed, or does a closed Thread need a word?
+- Pressed/unpressed is the only signal that the panel is open; is that enough, or does the button
+  need to say "Thread" rather than "Agent"?
+- Are your messages and the agent's tellable apart at a glance, without reading who said what?
+- Four pills is a lot to put at the top of a panel: do they crowd the conversation, and should the
+  ones that do not apply to this Item be shown greyed instead of hidden?
+- Once an action has run, is its status line enough of a record, or does it want to become a chip
+  that stays?
 
-Ask for combinations freely ("B1's rail with B3's toggle"); that is the answer this prototype is
-after.
+Ask for combinations freely ("the button says Thread, the panel keeps the pills"); that is the
+answer this prototype is after.
