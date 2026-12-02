@@ -50,7 +50,6 @@ const MERGE_FIELDS = `
   mergeStateStatus
   viewerCanUpdateBranch
 `;
-
 /** One repository's Items: open PRs and issues, plus the last 30 days of merged and closed. */
 export const REPO_QUERY = `
 query Repo($owner: String!, $name: String!) {
@@ -130,12 +129,18 @@ const COMMIT_FIELDS = `commits(last: 100) {
   nodes { commit { oid abbreviatedOid messageHeadline committedDate url author { name user { login } } } }
 }`;
 
-/** One PR: full body, comments, review threads, checks, commits; changed files come from REST. */
+/**
+ * One PR: full body, comments, review threads, checks, commits; changed files come from REST.
+ * The head branch and `viewerDidAuthor` ride along here rather than in `PR_FIELDS`: only the
+ * PR page's body write needs them, and the listing is already at GitHub's resource limit.
+ */
 export const PR_QUERY = `
 query PullRequest($owner: String!, $name: String!, $number: Int!) {
   repository(owner: $owner, name: $name) {
     nameWithOwner
     pullRequest(number: $number) {
+      headRefName
+      viewerDidAuthor
       ${PR_FIELDS}${COPILOT_FIELDS}${MERGE_FIELDS}
       comments(first: 100) {
         ${PAGE_INFO}

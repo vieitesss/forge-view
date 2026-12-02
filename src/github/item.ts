@@ -58,6 +58,8 @@ export async function fetchItem(
     return withCommentLinks(
       {
         item: toFullItem(issue, data.repository.nameWithOwner, "issue"),
+        headRefName: null,
+        viewerDidAuthor: false,
         copilot: null,
         merge: null,
         comments: comments.map(toComment),
@@ -115,6 +117,8 @@ export async function fetchItem(
   return withCommentLinks(
     {
       item: toFullItem(pullRequest, data.repository.nameWithOwner, "pr"),
+      headRefName: pullRequest.headRefName,
+      viewerDidAuthor: pullRequest.viewerDidAuthor === true,
       copilot: copilotOf(pullRequest),
       merge: toMergeState(pullRequest),
       comments: comments.map(toComment),
