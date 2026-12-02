@@ -1627,6 +1627,36 @@ test("a POST on a tracked, open PR updates its branch, then forces the Item's re
   expect(refreshed).toEqual(["acme/busy:pr:7:force=true"]);
 });
 
+test("the read after a queued update sees GitHub's new head before the page reloads, so no Update branch button comes back", async () => {
+  // What the owner met: the write answers "updated" while the read right after it still reports
+  // the old head as BEHIND. GitHub's merge lands a moment later, on the next read.
+  let reads = 0;
+  let landed: (() => void) | null = null;
+  const poller = fakePoller(["acme/busy"], {
+    onRefreshItem: () => {
+      reads++;
+      if (reads === 2) landed?.();
+    },
+  });
+  const { store: s, handler } = app({ poller, updateBranch: async () => ({ status: "updated" }) });
+  const merged = detail("acme/busy", 7, {
+    merge: { mergeable: "MERGEABLE", status: "BLOCKED", viewerCanUpdateBranch: true },
+    commits: [
+      { oid: "merged-head", abbreviatedOid: "merged", headline: "Merge branch 'main'", author: "owner", committedDate: "2026-12-02T15:00:00Z", url: "https://github.com/acme/busy/commit/merged-head" },
+    ],
+  });
+  landed = () => s.putItem("acme/busy", 7, merged);
+  s.track("acme/busy");
+  s.putItem("acme/busy", 7, behind("acme/busy", 7));
+
+  const res = await post(handler, "/api/update-branch/acme/busy/7");
+
+  expect(await res.json()).toEqual({ status: "updated" });
+  expect(reads).toBe(2);
+  const page = await (await get(handler, "/item/acme/busy/7")).text();
+  expect(page).not.toContain("data-update-branch");
+});
+
 test("the update route refuses an untracked repository, a merged or closed PR and an issue, and never reaches the runner", async () => {
   let calls = 0;
   const { store: s, handler } = app({
