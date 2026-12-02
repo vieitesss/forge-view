@@ -159,7 +159,14 @@ export function mountGraph(container: HTMLElement, data: GraphData): void {
   }
 
   draw();
-  new ResizeObserver(() => {
+  const resized = new ResizeObserver(() => {
+    // A replaced page detaches the graph, which reports one last 0×0 size: let it go, and stop
+    // the simulation drawing into a node no one sees.
+    if (!container.isConnected) {
+      resized.disconnect();
+      simulation.stop();
+      return;
+    }
     const w = container.clientWidth;
     const h = container.clientHeight;
     if (!w || !h || (w === width && h === height)) return;
@@ -171,7 +178,8 @@ export function mountGraph(container: HTMLElement, data: GraphData): void {
       .force("y", forceY<SimNode>(height / 2).strength(0.25))
       .alpha(0.3)
       .restart();
-  }).observe(container);
+  });
+  resized.observe(container);
 }
 
 const mounted = new WeakSet<HTMLElement>();
