@@ -51,10 +51,20 @@ test("a bare tab hash selects its tab and the open list", () => {
   expect(dataset).toEqual({ tab: "issues", list: "open" });
 });
 
-test("an unknown hash keeps the tab it found", () => {
+test("an unknown hash keeps the tab and the list it found", () => {
   const dataset = page("#issue-12", ["prs", "issues"], "issues");
+  dataset["list"] = "closed";
 
   syncTab();
 
-  expect(dataset["tab"]).toBe("issues");
+  expect(dataset).toEqual({ tab: "issues", list: "closed" });
+});
+
+test("an empty hash goes back to the default tab and the open list", () => {
+  const dataset = page("", ["prs", "issues"], "prs");
+  dataset["list"] = "closed";
+
+  syncTab();
+
+  expect(dataset).toEqual({ tab: "prs", list: "open" });
 });
