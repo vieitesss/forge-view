@@ -1,6 +1,8 @@
-// Every Agent Session the website is running, in memory and keyed by Item: one run per Item,
-// the SDK session id for `claude --resume`, the final result and the actions the run refused.
-// No route and no UI: part 2 reads this and forces the Item's refresh through `onFinish`.
+// Every Agent Session the website is running and has run, in memory and keyed by Item and kind:
+// the latest run of each kind, the SDK session id for `claude --resume`, the final result and
+// the actions the run refused. Each one is saved to the store, so a reload or a restart keeps it
+// until the owner dismisses it. No route and no UI: part 2 reads this and forces the Item's
+// refresh through `onFinish`.
 
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -8,6 +10,7 @@ import { join } from "node:path";
 
 import type { Clock } from "../clock.ts";
 import { foldRepo } from "../repo-id.ts";
+import type { Store } from "../store/index.ts";
 import type { AgentRunner, DeniedAction } from "./runner.ts";
 
 /** The one prompt each kind of run gets: `pr-body` rewrites a body, `resolve-conflicts` merges. */
@@ -42,21 +45,33 @@ export interface StartAgentSession {
   prompt: string;
 }
 
+/** What `dismiss` did, for the route: 204, 404 and 409. */
+export type DismissAgentSession = "dismissed" | "none" | "running";
+
 export interface AgentSessions {
-  /** Starts the session, or returns the one already running for this Item. */
+  /** Starts the session, or returns the one already running for this Item and kind. */
   start(input: StartAgentSession): AgentSession;
-  /** The Item's current session, running or finished; null when none was started. */
-  get(repo: string, number: number): AgentSession | null;
+  /** The Item's session of that kind, running or finished; null when none was started. */
+  get(repo: string, number: number, kind: AgentSessionKind): AgentSession | null;
+  /** Every kind's session for the Item, in the order they were started. */
+  list(repo: string, number: number): AgentSession[];
+  /** Forgets a finished session, in memory and on disk; a running one is refused. */
+  dismiss(repo: string, number: number, kind: AgentSessionKind): DismissAgentSession;
 }
 
 export interface AgentSessionsDeps {
   runner: AgentRunner;
   clock: Clock;
+  /** Where each session's record is kept between reloads and restarts. */
+  store: Store;
   /** Runs once per session when it finishes, so the caller can refresh the Item. */
   onFinish?: (session: AgentSession) => void;
 }
 
 const messageOf = (error: unknown): string => (error instanceof Error ? error.message : String(error));
+
+/** What a record still `running` at startup means: the process that ran it is gone, so it never finishes. */
+const STOPPED = "the server stopped while this run was going";
 
 /** Writes what a later, richer report needs into the denial already recorded for that call. */
 const recordDenial = (session: AgentSession, denial: DeniedAction): void => {
@@ -72,15 +87,35 @@ const recordDenial = (session: AgentSession, denial: DeniedAction): void => {
   recorded.message = denial.message ?? recorded.message;
 };
 
-export function createAgentSessions({ runner, clock, onFinish }: AgentSessionsDeps): AgentSessions {
+export function createAgentSessions({ runner, clock, store, onFinish }: AgentSessionsDeps): AgentSessions {
   const sessions = new Map<string, AgentSession>();
-  const keyOf = (repo: string, number: number): string => `${foldRepo(repo)}:${number}`;
+  // A repository name and a kind both refuse `:`, so one key never reads as another session's.
+  const keyOf = (repo: string, number: number, kind: AgentSessionKind): string =>
+    `${foldRepo(repo)}:${number}:${kind}`;
+
+  const save = (session: AgentSession): void => {
+    // A repository outside the Allowlist keeps no record: the store refuses the row.
+    store.putAgentSession(session.repo, keyOf(session.repo, session.number, session.kind), session);
+  };
+
+  // Nothing is running yet, so a record still `running` belongs to a server that stopped. It says
+  // so, and it is never rerun; the id it saved is still there to resume by hand.
+  for (const saved of store.agentSessions<AgentSession>()) {
+    if (saved.state === "running") {
+      saved.state = "failed";
+      saved.error = STOPPED;
+      saved.finishedAt = clock();
+      save(saved);
+    }
+    sessions.set(keyOf(saved.repo, saved.number, saved.kind), saved);
+  }
 
   const end = (session: AgentSession, state: "done" | "failed", finish: { result?: string; error?: string }): void => {
     session.state = state;
     session.result = finish.result ?? null;
     session.error = finish.error ?? null;
     session.finishedAt = clock();
+    save(session);
   };
 
   const run = async (session: AgentSession, prompt: string): Promise<void> => {
@@ -93,11 +128,12 @@ export function createAgentSessions({ runner, clock, onFinish }: AgentSessionsDe
           recordDenial(session, event.denial);
         } else if (event.type === "result") {
           end(session, "done", { result: event.text });
-          break;
         } else {
           end(session, "failed", { error: event.message });
-          break;
         }
+        if (session.state !== "running") break;
+        // Each step is saved too, so a run cut off by a restart still resumes by its id.
+        save(session);
       }
       if (session.state === "running") end(session, "failed", { error: "the run ended without a result" });
     } catch (error) {
@@ -108,7 +144,7 @@ export function createAgentSessions({ runner, clock, onFinish }: AgentSessionsDe
 
   return {
     start(input) {
-      const key = keyOf(input.repo, input.number);
+      const key = keyOf(input.repo, input.number, input.kind);
       const running = sessions.get(key);
       if (running?.state === "running") return running;
       const session: AgentSession = {
@@ -124,11 +160,27 @@ export function createAgentSessions({ runner, clock, onFinish }: AgentSessionsDe
         denials: [],
       };
       sessions.set(key, session);
+      // On disk before the first event, so a restart can mark it instead of losing it.
+      save(session);
       void run(session, input.prompt);
       return session;
     },
-    get(repo, number) {
-      return sessions.get(keyOf(repo, number)) ?? null;
+    get(repo, number, kind) {
+      return sessions.get(keyOf(repo, number, kind)) ?? null;
+    },
+    list(repo, number) {
+      const id = foldRepo(repo);
+      return [...sessions.values()].filter((session) => foldRepo(session.repo) === id && session.number === number);
+    },
+    dismiss(repo, number, kind) {
+      const key = keyOf(repo, number, kind);
+      const session = sessions.get(key);
+      if (!session) return "none";
+      // A run still going has an agent process behind it: dismissing it would hide a live run.
+      if (session.state === "running") return "running";
+      sessions.delete(key);
+      store.deleteAgentSession(key);
+      return "dismissed";
     },
   };
 }

@@ -118,12 +118,13 @@ const AGENT_BRANCHES: Record<AgentSessionKind, (detail: ItemDetail) => (string |
 export function createHandler(deps: AppDeps): (request: Request) => Promise<Response> {
   const { store, poller, assets, review, login, clock = systemClock, copilotReview, updateBranch, agentRunner } = deps;
   const markdown = cachedMarkdown(deps.markdown);
-  // One session per Item. A run that ends makes the Item stale — the agent just wrote the PR
-  // body or pushed the PR's head branch — so the poller reads it again and the page shows what
-  // changed without waiting.
+  // The latest run of each kind per Item, kept in the store. A run that ends makes the Item stale
+  // — the agent just wrote the PR body or pushed the PR's head branch — so the poller reads it
+  // again and the page shows what changed without waiting.
   const sessions = createAgentSessions({
     runner: agentRunner,
     clock,
+    store,
     onFinish: (session) => {
       void poller.refreshItem(session.repo, "pr", session.number, { force: true });
     },
@@ -181,7 +182,7 @@ export function createHandler(deps: AppDeps): (request: Request) => Promise<Resp
 
     const cached = store.getItem(repo, number);
     const content = cached
-      ? await itemPage(cached.value, markdown, graphData(store, cached.value.item), login, sessions.get(repo, number))
+      ? await itemPage(cached.value, markdown, graphData(store, cached.value.item), login, sessions.list(repo, number))
       : itemSkeleton(`${display}#${number}`);
     return streamedPage(shell(title, repo, content), pageEnd(review), async (send) => {
       const known = cached?.value.item.kind ?? store.itemSummary(repo, number)?.kind;
@@ -194,7 +195,7 @@ export function createHandler(deps: AppDeps): (request: Request) => Promise<Resp
       if (!fresh) {
         send("error", { message: errorOf(repo) ?? "GitHub returned nothing for this Item" });
       } else if (fresh.fetchedAt.getTime() !== cached?.fetchedAt.getTime()) {
-        send("item", { html: await itemPage(fresh.value, markdown, graphData(store, fresh.value.item), login, sessions.get(repo, number)) });
+        send("item", { html: await itemPage(fresh.value, markdown, graphData(store, fresh.value.item), login, sessions.list(repo, number)) });
       }
     });
   }
@@ -310,7 +311,7 @@ export function createHandler(deps: AppDeps): (request: Request) => Promise<Resp
    * POST /api/agent/<kind>/<owner>/<name>/<n>: one Agent Session's button. Same guards as the
    * other writes — this origin, a Tracked Repository — plus the kind's own gate on the PR GitHub
    * just described. The run takes minutes, so the answer is the session it started; GET on the
-   * same path says where that session stands.
+   * same path says where that session stands, and DELETE dismisses a finished one.
    */
   async function requestAgent(
     kind: AgentSessionKind,
@@ -332,8 +333,8 @@ export function createHandler(deps: AppDeps): (request: Request) => Promise<Resp
     const detail = store.getItem(ref.repo, ref.number)?.value;
     if (detail === undefined) return new Response("not found", { status: 404 });
     // One session per Item: the other kind's click is refused with the run that holds the Item.
-    const current = sessions.get(ref.repo, ref.number);
-    if (current?.state === "running" && current.kind !== kind) {
+    const current = sessions.list(ref.repo, ref.number).find((session) => session.state === "running" && session.kind !== kind);
+    if (current) {
       return new Response(`a ${current.kind} run is already running for this pull request`, { status: 409 });
     }
     // A branch no command may carry is its own refusal, so the click does not read as a missing PR.
@@ -353,8 +354,8 @@ export function createHandler(deps: AppDeps): (request: Request) => Promise<Resp
   function agentStatus(kind: AgentSessionKind, owner: string, name: string, rawNumber: string): Response {
     const ref = parseItemRef(owner, name, rawNumber);
     if (!ref) return new Response("not found", { status: 404 });
-    const session = sessions.get(ref.repo, ref.number);
-    return session?.kind === kind ? Response.json({ status: session.state }) : new Response("not found", { status: 404 });
+    const session = sessions.get(ref.repo, ref.number, kind);
+    return session ? Response.json({ status: session.state }) : new Response("not found", { status: 404 });
   }
 
   async function font(file: string): Promise<Response> {

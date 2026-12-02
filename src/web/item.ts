@@ -87,17 +87,17 @@ const AGENT_BUTTONS: Record<AgentSessionKind, AgentButton> = {
 };
 
 /**
- * One kind's button and its run: one click starts the Agent Session, one run per Item at a time,
- * and a finished run says what it did or why it stopped, what it was refused, and how to resume
- * it. The server refuses the rest before running anything.
+ * One kind's button and its run: one click starts the Agent Session, the latest run of each kind
+ * per Item (two kinds may run at once), and a finished run says what it did or why it stopped,
+ * what it was refused, and how to resume it. The server refuses the rest before running anything.
  *
  * A run can make its own PR stop qualifying — a resolved conflict is no longer conflicting — so
  * a run this page already knows about keeps its lines even when its button is gone.
  */
-function agentNote(detail: ItemDetail, kind: AgentSessionKind, session: AgentSession | null): SafeHtml | null {
+function agentNote(detail: ItemDetail, kind: AgentSessionKind, sessions: AgentSession[]): SafeHtml | null {
   const { item } = detail;
   const words = AGENT_BUTTONS[kind];
-  const own = session?.kind === kind ? session : null;
+  const own = sessions.find((session) => session.kind === kind) ?? null;
   const eligible = words.eligible(detail);
   if (!eligible && own === null) return null;
   const running = own?.state === "running";
@@ -120,7 +120,7 @@ function agentNote(detail: ItemDetail, kind: AgentSessionKind, session: AgentSes
  * open PR has a branch to bring up to date, and a detail cached before the merge state was
  * fetched has none at all.
  */
-function mergeNote(detail: ItemDetail, session: AgentSession | null): SafeHtml | null {
+function mergeNote(detail: ItemDetail, sessions: AgentSession[]): SafeHtml | null {
   const { item, merge } = detail;
   const open = item.state === "OPEN";
   const conflict = open && merge?.mergeable === "CONFLICTING" ? conflictNote(item.url) : null;
@@ -128,7 +128,7 @@ function mergeNote(detail: ItemDetail, session: AgentSession | null): SafeHtml |
     open && merge != null && merge.mergeable !== "CONFLICTING" && merge.viewerCanUpdateBranch && merge.status === "BEHIND"
       ? updateButton(item.repo, item.number)
       : null;
-  const resolve = agentNote(detail, "resolve-conflicts", session);
+  const resolve = agentNote(detail, "resolve-conflicts", sessions);
   return conflict || update || resolve ? html`${conflict}${update}${resolve}` : null;
 }
 
@@ -139,7 +139,7 @@ function denialLine(denial: DeniedAction): SafeHtml {
   return html`<li><code>${denial.tool}</code>${said ? html` ${String(said).slice(0, 120)}` : null}</li>`;
 }
 
-function header(detail: ItemDetail, login: string | null, session: AgentSession | null): SafeHtml {
+function header(detail: ItemDetail, login: string | null, sessions: AgentSession[]): SafeHtml {
   const { item } = detail;
   const state = item.state.toLowerCase();
   const tabs = [
@@ -162,7 +162,7 @@ function header(detail: ItemDetail, login: string | null, session: AgentSession 
     : null;
   return html`<div class="item-sticky">
   <h1 id="item-title">${item.title}</h1>
-  <div class="row" id="item-meta"><span class="badge state-${state}">${state}</span>${item.kind === "pr" && checksSummary(detail.checks)}${copilot}${item.kind === "pr" && mergeNote(detail, session)}${item.kind === "pr" && agentNote(detail, "pr-body", session)}<a class="gh-ref" href="${item.url}" target="_blank" rel="noreferrer">${item.repo}#${item.number}</a><span class="meta-small meta-end">${userLink(item.author)} <span class="muted">updated ${item.updatedAt.slice(0, 10)}</span></span></div>
+  <div class="row" id="item-meta"><span class="badge state-${state}">${state}</span>${item.kind === "pr" && checksSummary(detail.checks)}${copilot}${item.kind === "pr" && mergeNote(detail, sessions)}${item.kind === "pr" && agentNote(detail, "pr-body", sessions)}<a class="gh-ref" href="${item.url}" target="_blank" rel="noreferrer">${item.repo}#${item.number}</a><span class="meta-small meta-end">${userLink(item.author)} <span class="muted">updated ${item.updatedAt.slice(0, 10)}</span></span></div>
   <nav class="tabs" aria-label="Item views">${tabs}</nav>
 </div>`;
 }
@@ -303,12 +303,12 @@ export async function itemPage(
   markdown: Markdown,
   graph: GraphData,
   login: string | null,
-  session: AgentSession | null = null,
+  sessions: AgentSession[] = [],
 ): Promise<SafeHtml> {
   const { item } = detail;
   const [body, history] = await Promise.all([markdownBlock(markdown, item.body, item.repo, BODY_CAP), historyHtml(markdown, detail)]);
   const diff = item.kind === "pr" && html`<div class="tab-pane" data-pane="diff">${diffPane(detail.files)}</div>`;
-  return html`<div id="item-page">${header(detail, login, session)}
+  return html`<div id="item-page">${header(detail, login, sessions)}
   <div class="tab-pane" data-pane="overview"><div id="graph-slot">${graphSlot(graph)}</div>${body}</div>
   <div class="tab-pane" data-pane="history">${panel("history", "History", history)}</div>
   ${diff}
