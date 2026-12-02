@@ -1,7 +1,8 @@
-// The Allowlist and the disposable cache in one SQLite file. Only the Allowlist is the
-// owner's data; every cached row can be refetched from GitHub, so the cache is shaped for
-// small size, not for reading by eye: JSON compressed with zstd, one row per RepoItems or
-// ItemDetail. No polling here — this module only stores what `src/github` fetched.
+// The Allowlist, the Agent Session records and the disposable cache in one SQLite file. The
+// Allowlist and the Agent Session records are the owner's data; every cached row can be
+// refetched from GitHub, so the cache is shaped for small size, not for reading by eye: JSON
+// compressed with zstd, one row per RepoItems or ItemDetail. No polling here — this module only
+// stores what `src/github` fetched and what `src/agent` ran.
 
 import { Database } from "bun:sqlite";
 import { mkdirSync } from "node:fs";
@@ -13,7 +14,7 @@ import { CACHE_SCHEMA_VERSION, type Item, type ItemDetail, type RepoItems } from
 import { foldRepo, repoId } from "../repo-id.ts";
 
 // On a `CACHE_SCHEMA_VERSION` mismatch the cache tables are dropped and recreated; the
-// Allowlist survives, because the owner's list is not cache.
+// Allowlist and the Agent Session records survive, because neither is cache.
 
 /** What `src/github` fetched, and when. `fetchedAt` is what the polling loop ages out. */
 export interface Cached<T> {
@@ -38,6 +39,23 @@ export interface Store {
   itemSummary(repo: string, number: number): Item | null;
   /** Cached Items in Tracked Repositories whose Links point at this Item; a cached detail beats its listing row. */
   incomingLinks(repo: string, number: number): Item[];
+  /**
+   * Every saved Agent Session record, as `src/agent` wrote it: GitHub cannot refetch one. A
+   * record `valid` refuses, like an undecodable one, is not a record: it is skipped, and not
+   * read again.
+   */
+  agentSessions<T>(valid?: (record: unknown) => boolean): T[];
+  /** One saved Agent Session record, by the `key` it was saved under; null when there is none. */
+  agentSession<T>(key: string, valid?: (record: unknown) => boolean): T | null;
+  /** Saves an Agent Session record under `key`; refused (false) for a repository outside the Allowlist. */
+  putAgentSession(repo: string, key: string, value: unknown): boolean;
+  /**
+   * Replaces the Agent Session record already under `key`; refused (false) when there is none, so a
+   * run cannot bring back a record an untrack or a dismissal removed.
+   */
+  updateAgentSession(repo: string, key: string, value: unknown): boolean;
+  /** Forgets one Agent Session record, by the `key` it was saved under. */
+  deleteAgentSession(key: string): void;
   close(): void;
 }
 
@@ -69,6 +87,9 @@ export function openStore(path: string = defaultStorePath(), clock: Clock = syst
 
   // The Allowlist is always created first: a schema change must never cost the owner their list.
   db.exec("CREATE TABLE IF NOT EXISTS allowlist (repo TEXT PRIMARY KEY)");
+  // Agent Session records are the app's own state, not cache: GitHub cannot refetch them and the
+  // owner dismisses them by hand, so they outlive a cache schema change in their own table.
+  db.exec("CREATE TABLE IF NOT EXISTS agent_session (key TEXT PRIMARY KEY, repo TEXT NOT NULL, value BLOB NOT NULL)");
 
   const { user_version: version } = db.query<{ user_version: number }, []>("PRAGMA user_version").get() ?? {
     user_version: 0,
@@ -113,6 +134,14 @@ export function openStore(path: string = defaultStorePath(), clock: Clock = syst
   const upsertValue = db.query<unknown, [string, number, Uint8Array]>(
     "INSERT OR REPLACE INTO cache (key, fetched_at, value) VALUES (?, ?, ?)",
   );
+  const selectSessionValues = db.query<{ key: string; value: Uint8Array }, []>("SELECT key, value FROM agent_session");
+  const selectSessionValue = db.query<{ value: Uint8Array }, [string]>("SELECT value FROM agent_session WHERE key = ?");
+  const selectSessionKey = db.query<unknown, [string]>("SELECT 1 FROM agent_session WHERE key = ?");
+  const deleteSessionKey = db.query<unknown, [string]>("DELETE FROM agent_session WHERE key = ?");
+  const deleteSessionRepo = db.query<unknown, [string]>("DELETE FROM agent_session WHERE repo = ?");
+  const upsertSession = db.query<unknown, [string, string, Uint8Array]>(
+    "INSERT OR REPLACE INTO agent_session (key, repo, value) VALUES (?, ?, ?)",
+  );
 
   const read = <T>(key: string): Cached<T> | null => {
     const row = selectValue.get(key);
@@ -144,12 +173,44 @@ export function openStore(path: string = defaultStorePath(), clock: Clock = syst
     return true;
   });
 
+  // Same tracked check, same transaction: an untrack between a run's start and its finish leaves
+  // no session record behind.
+  const writeSession = db.transaction((repo: string, key: string, value: unknown): boolean => {
+    if (selectTracked.get(repo) === null) return false;
+    upsertSession.run(key, repo, encode(value));
+    return true;
+  });
+
+  // An update, not a write: the record has to be there already. So a run that outlives an untrack
+  // cannot put its record back, not even once the repository is tracked again.
+  const updateSession = db.transaction((repo: string, key: string, value: unknown): boolean => {
+    if (selectSessionKey.get(key) === null) return false;
+    upsertSession.run(key, repo, encode(value));
+    return true;
+  });
+
+  /** A record read from a row: skipped when it cannot be decoded, dropped when `valid` refuses it. */
+  const sessionFrom = <T>(key: string, value: Uint8Array, valid: (record: unknown) => boolean): T | null => {
+    let record: unknown;
+    try {
+      record = decode<unknown>(value);
+    } catch {
+      // An unreadable record has nothing to fall back on: it is skipped, never a crash.
+      return null;
+    }
+    if (valid(record)) return record as T;
+    // Nor has one of a shape this app never wrote: it is dropped, so it never comes back.
+    deleteSessionKey.run(key);
+    return null;
+  };
+
   const untrack = db.transaction((repo: string): void => {
     const id = repoId(repo);
     const prefix = `item:${id}:`;
     deleteRepo.run(id);
     deleteKey(repoKey(id));
     deletePrefix.run(prefix, prefix);
+    deleteSessionRepo.run(id);
     deleteLinksPrefix.run(prefix, prefix);
   });
 
@@ -204,6 +265,23 @@ export function openStore(path: string = defaultStorePath(), clock: Clock = syst
     putItem: (repo, number, detail) => write.immediate(repoId(repo), itemKey(repoId(repo), number), detail, [detail.item]),
     itemSummary,
     incomingLinks,
+    agentSessions: <T>(valid: (record: unknown) => boolean = () => true): T[] => {
+      const records: T[] = [];
+      for (const row of selectSessionValues.all()) {
+        const record = sessionFrom<T>(row.key, row.value, valid);
+        if (record !== null) records.push(record);
+      }
+      return records;
+    },
+    agentSession: <T>(key: string, valid: (record: unknown) => boolean = () => true): T | null => {
+      const row = selectSessionValue.get(key);
+      return row === null ? null : sessionFrom<T>(key, row.value, valid);
+    },
+    putAgentSession: (repo, key, value) => writeSession.immediate(repoId(repo), key, value),
+    updateAgentSession: (repo, key, value) => updateSession.immediate(repoId(repo), key, value),
+    deleteAgentSession: (key) => {
+      deleteSessionKey.run(key);
+    },
     close: () => db.close(),
   };
 }

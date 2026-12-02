@@ -1,5 +1,6 @@
 // The Agent Session layer: one prompt through the Claude Agent SDK (docs/adr/0001), and the
-// in-memory record of what each run did. No route and no UI: part 2 reads this layer.
+// record of what each run did, kept in the store and in memory. No route and no UI: part 2
+// reads this layer.
 
 export {
   createAgentSessions,
@@ -8,6 +9,7 @@ export {
   type AgentSessionState,
   type AgentSessions,
   type AgentSessionsDeps,
+  type DismissAgentSession,
   type StartAgentSession,
 } from "./sessions.ts";
 export { sdkRunner, type AgentEvent, type AgentRunner, type AgentRunOptions, type DeniedAction } from "./runner.ts";
