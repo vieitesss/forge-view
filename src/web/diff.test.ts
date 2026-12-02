@@ -36,6 +36,15 @@ test("a hunk header with a single-line range and a trailing newline still parse"
   expect(rows.map((r) => [r.kind, r.new])).toEqual([["hunk", null], ["add", 1]]);
 });
 
+test("CRLF patches parse without a trailing carriage return", () => {
+  const rows = parsePatch("@@ -1,2 +1,2 @@\r\n-old\r\n+new\r\n");
+  expect(rows.map((r) => [r.kind, r.old, r.new, r.text])).toEqual([
+    ["hunk", null, null, "@@ -1,2 +1,2 @@"],
+    ["del", 1, null, "old"],
+    ["add", null, 1, "new"],
+  ]);
+});
+
 test("split pairing lines a removal run up with the additions after it", () => {
   const rows = pairRows(parsePatch("@@ -1,3 +1,2 @@\n a\n-b\n-c\n+B\n d"));
   const cells = rows.map((r) => ("full" in r ? r.full.kind : [r.left?.text ?? null, r.right?.text ?? null]));
