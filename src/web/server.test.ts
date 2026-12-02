@@ -397,6 +397,24 @@ test("a Home row shows review-decision and checks icons from the PR's fields", a
   expect(flagged).not.toContain(`aria-label="Draft"`);
 });
 
+test("the approved and changes-requested flags are filled octicons, not stroked rings", async () => {
+  const { store, handler } = app();
+  store.track("acme/app");
+  store.putRepo("acme/app", listing("acme/app", [
+    pr("acme/app", 1, { reviewDecision: "APPROVED" }),
+    pr("acme/app", 2, { reviewDecision: "CHANGES_REQUESTED" }),
+  ]));
+
+  const html = await (await get(handler, "/")).text();
+  const icon = (label: string) => html.split(`aria-label="${label}"`)[1]?.split("</span>")[0] ?? "";
+
+  for (const label of ["Review: approved", "Review: changes requested"]) {
+    expect(icon(label)).toContain(`viewBox="0 0 16 16"`);
+    expect(icon(label)).toContain(`fill="currentColor"`);
+    expect(icon(label)).not.toContain("stroke=");
+  }
+});
+
 test("a non-draft PR with no review decision asks for review, and a draft with none asks for nothing", async () => {
   const { store, handler } = app();
   store.track("acme/app");
