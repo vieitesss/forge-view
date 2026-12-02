@@ -55,8 +55,6 @@ export async function fetchRepo(
 ): Promise<RepoItems> {
   const { owner: nameOwner, name } = requireRepo(repo);
   const variables = { owner: nameOwner, name };
-  const data = await graphql<{ repository: RawRepo }>(runner, REPO_QUERY, variables, clock);
-  const now = clock();
 
   const page =
     <T>(query: string, alias: string) =>
@@ -70,17 +68,22 @@ export async function fetchRepo(
       return connection;
     };
 
-  // A PR merged (or an issue closed) inside the window is kept; a page whose last node was
-  // last touched before it cannot be followed by a kept node, so paging stops there.
-  const inWindow = (raw: RawItem): boolean => recent(raw.mergedAt ?? raw.closedAt, now);
-  const touchedInWindow = (raw: RawItem): boolean => recent(raw.updatedAt, now);
+  const listing = async () => {
+    const data = await graphql<{ repository: RawRepo }>(runner, REPO_QUERY, variables, clock);
+    const now = clock();
+    // A PR merged (or an issue closed) inside the window is kept; a page whose last node was
+    // last touched before it cannot be followed by a kept node, so paging stops there.
+    const inWindow = (raw: RawItem): boolean => recent(raw.mergedAt ?? raw.closedAt, now);
+    const touchedInWindow = (raw: RawItem): boolean => recent(raw.updatedAt, now);
 
-  const [openPRs, openIssues, closedPRs, closedIssues] = await Promise.all([
-    collect(data.repository.openPRs, page(OPEN_PRS_PAGE, "openPRs")),
-    collect(data.repository.openIssues, page(OPEN_ISSUES_PAGE, "openIssues")),
-    collect(data.repository.closedPRs, page(CLOSED_PRS_PAGE, "closedPRs"), inWindow, touchedInWindow),
-    collect(data.repository.closedIssues, page(CLOSED_ISSUES_PAGE, "closedIssues"), inWindow, touchedInWindow),
-  ]);
+    const [openPRs, openIssues, closedPRs, closedIssues] = await Promise.all([
+      collect(data.repository.openPRs, page(OPEN_PRS_PAGE, "openPRs")),
+      collect(data.repository.openIssues, page(OPEN_ISSUES_PAGE, "openIssues")),
+      collect(data.repository.closedPRs, page(CLOSED_PRS_PAGE, "closedPRs"), inWindow, touchedInWindow),
+      collect(data.repository.closedIssues, page(CLOSED_ISSUES_PAGE, "closedIssues"), inWindow, touchedInWindow),
+    ]);
+    return { data, now, openPRs, openIssues, closedPRs, closedIssues };
+  };
 
   // Copilot's status costs a query of its own: asked of every open PR, never of a merged one.
   // A status is a nicety, so a failing Copilot query costs the statuses and not the refresh —
@@ -92,12 +95,21 @@ export async function fetchRepo(
     }, clock);
     return next.repository.openPRs;
   };
-  const copilot = new Map<number, RawCopilotPR>();
-  try {
-    for (const pr of await collect(await copilotPage(), (after) => copilotPage(after))) copilot.set(pr.number, pr);
-  } catch (error) {
-    if (error instanceof RateLimited) throw error;
-  }
+  const copilotStatuses = async (): Promise<Map<number, RawCopilotPR>> => {
+    const statuses = new Map<number, RawCopilotPR>();
+    try {
+      for (const pr of await collect(await copilotPage(), (after) => copilotPage(after))) statuses.set(pr.number, pr);
+    } catch (error) {
+      if (error instanceof RateLimited) throw error;
+    }
+    return statuses;
+  };
+
+  // The Copilot query needs nothing from the listing, so both go out together.
+  const [{ data, now, openPRs, openIssues, closedPRs, closedIssues }, copilot] = await Promise.all([
+    listing(),
+    copilotStatuses(),
+  ]);
   const withCopilot = (raw: RawItem): RawItem => {
     const status = copilot.get(raw.number);
     return status === undefined
