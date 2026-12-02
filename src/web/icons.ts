@@ -17,5 +17,7 @@ export const APPROVED_ICON = stroke('<circle cx="8" cy="8" r="6"/><path d="M5.2 
 export const CHANGES_ICON = stroke('<circle cx="8" cy="8" r="6"/><path d="M5.8 5.8l4.4 4.4M10.2 5.8l-4.4 4.4"/>');
 /** Review required: an empty ring with a dot. */
 export const REVIEW_ICON = stroke('<circle cx="8" cy="8" r="6"/><circle cx="8" cy="8" r="1.2" fill="currentColor"/>');
+/** Ready to merge: a merge glyph, two branches joining into one. */
+export const MERGE_ICON = stroke('<circle cx="4.5" cy="3.5" r="1.6"/><circle cx="4.5" cy="12.5" r="1.6"/><circle cx="11.5" cy="8" r="1.6"/><path d="M4.5 5.1v5.8M4.5 5.1C4.5 7 8 8 9.9 8"/>');
 /** Checks: a filled dot. */
 export const CHECKS_ICON = '<svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="4.5" fill="currentColor"/></svg>';
