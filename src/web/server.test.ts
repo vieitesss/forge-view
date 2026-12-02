@@ -884,6 +884,21 @@ test("the pinned line keeps the PR's state icon, number and one-line title", asy
   expect(html.indexOf(`class="item-compact"`)).toBeLessThan(html.indexOf(`class="tabs"`));
 });
 
+test("the pinned line keeps its distance from the viewport top", () => {
+  /** One rule's declarations, as the stylesheet writes them. */
+  const rule = (selector: string): string => {
+    const start = STYLES.indexOf(`${selector} {`);
+    return STYLES.slice(start, STYLES.indexOf("}", start));
+  };
+
+  // Pinned only: with the full head on screen the tabs keep the space they had.
+  expect(rule(".item-sticky.item-bar")).not.toContain("padding-top: var(");
+  expect(rule("html[data-compact] .item-sticky.item-bar")).toContain("padding-top: var(--space-4)");
+  // It grows with the compact line, and neither animates when motion is reduced.
+  expect(rule(".item-sticky.item-bar")).toContain("transition: padding-top");
+  expect(STYLES).toContain("@media (prefers-reduced-motion: reduce) { .item-compact, .item-sticky.item-bar { transition: none; } }");
+});
+
 test("the review chip names the reviewers whose verdict GitHub's decision reports", async () => {
   const { store, handler } = app();
   store.track("acme/app");
