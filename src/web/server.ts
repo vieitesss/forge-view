@@ -10,8 +10,9 @@ import { parseRepo } from "../repo-id.ts";
 import type { Store } from "../store/index.ts";
 import { emptyMessage, homeContent, repoSection, skeletonSection } from "./home.ts";
 import { graphData } from "./graph.ts";
+import { html, type Child, type SafeHtml } from "./html.ts";
 import { itemPage, itemSkeleton, untrackedItem } from "./item.ts";
-import { esc, page, pageEnd, repoShort, sectionChunk } from "./layout.ts";
+import { page, pageEnd, repoShort, sectionChunk } from "./layout.ts";
 import { cachedMarkdown, type RenderMarkdown } from "./markdown.ts";
 import { repoPage, repoSkeleton, untrackedRepo } from "./repo.ts";
 import { sameOrigin } from "./same-origin.ts";
@@ -37,7 +38,8 @@ export interface AppDeps {
 const HTML = { "content-type": "text/html; charset=utf-8" };
 const FONT_DIR = `${import.meta.dir}/fonts`;
 
-const html = (body: string, status = 200): Response => new Response(body, { status, headers: HTML });
+/** A whole page as a Response: the one place SafeHtml becomes a string. */
+const htmlResponse = (body: SafeHtml, status = 200): Response => new Response(String(body), { status, headers: HTML });
 
 type SendSection = (name: string, payload: unknown) => void;
 
@@ -45,18 +47,18 @@ type SendSection = (name: string, payload: unknown) => void;
  * A page that paints at once: the shell and its skeletons go out immediately, then each
  * section as the poller's read finishes.
  */
-function streamedPage(shell: string, end: string, run: (send: SendSection) => Promise<void>): Response {
+function streamedPage(shell: SafeHtml, end: SafeHtml, run: (send: SendSection) => Promise<void>): Response {
   const encoder = new TextEncoder();
   const stream = new ReadableStream<Uint8Array>({
     async start(controller) {
-      const send: SendSection = (name, payload) => controller.enqueue(encoder.encode(sectionChunk(name, payload)));
-      controller.enqueue(encoder.encode(shell));
+      const send: SendSection = (name, payload) => controller.enqueue(encoder.encode(String(sectionChunk(name, payload))));
+      controller.enqueue(encoder.encode(String(shell)));
       try {
         await run(send);
       } catch (error) {
         send("error", { message: error instanceof Error ? error.message : String(error) });
       }
-      controller.enqueue(encoder.encode(end));
+      controller.enqueue(encoder.encode(String(end)));
       controller.close();
     },
   });
@@ -67,7 +69,7 @@ export function createHandler(deps: AppDeps): (request: Request) => Promise<Resp
   const { store, poller, assets, review, login, clock = systemClock, copilotReview } = deps;
   const markdown = cachedMarkdown(deps.markdown);
 
-  const shell = (title: string, active: string, content: string): string =>
+  const shell = (title: string, active: string, content: Child): SafeHtml =>
     page({ title, repos: store.trackedRepositories(), login, active, content });
 
   const errorOf = (repo: string): string | null => poller.status().repos.find((status) => status.repo === repo)?.lastError ?? null;
@@ -89,13 +91,13 @@ export function createHandler(deps: AppDeps): (request: Request) => Promise<Resp
       return section;
     });
     const empty = pending.length || visible ? "" : emptyMessage(tracked.length);
-    return streamedPage(shell("In-flight PRs", "home", homeContent(sections.join(""), empty)), pageEnd(review), async (send) => {
+    return streamedPage(shell("In-flight PRs", "home", homeContent(sections, empty)), pageEnd(review), async (send) => {
       await Promise.all(
         pending.map(async (repo) => {
           await poller.refreshRepo(repo);
           const section = repoSection(repo, store.getRepo(repo), errorOf(repo), clock());
           if (section) visible++;
-          send("repo", { repo, html: section });
+          send("repo", { repo, html: section ?? "" });
         }),
       );
       if (pending.length && !visible) send("empty", { html: emptyMessage(tracked.length) });
@@ -114,7 +116,7 @@ export function createHandler(deps: AppDeps): (request: Request) => Promise<Resp
     const repo = parseRepo(display)?.id;
     if (repo === undefined || !Number.isSafeInteger(number) || number < 1) return new Response("not found", { status: 404 });
     if (!store.trackedRepositories().includes(repo)) {
-      return html(shell(title, "", untrackedItem(display, number, `${display}#${number}`)) + pageEnd(review));
+      return htmlResponse(html`${shell(title, "", untrackedItem(display, number, `${display}#${number}`))}${pageEnd(review)}`);
     }
 
     const cached = store.getItem(repo, number);
@@ -143,10 +145,10 @@ export function createHandler(deps: AppDeps): (request: Request) => Promise<Resp
     const display = `${owner}/${name}`;
     const id = parseRepo(display)?.id;
     if (id === undefined) return new Response("not found", { status: 404 });
-    if (!store.trackedRepositories().includes(id)) return html(shell(display, "", untrackedRepo(display)) + pageEnd(review));
+    if (!store.trackedRepositories().includes(id)) return htmlResponse(html`${shell(display, "", untrackedRepo(display))}${pageEnd(review)}`);
 
     const cached = store.getRepo(id);
-    if (cached) return html(shell(display, id, repoPage(id, cached, errorOf(id), clock())) + pageEnd(review));
+    if (cached) return htmlResponse(html`${shell(display, id, repoPage(id, cached, errorOf(id), clock()))}${pageEnd(review)}`);
     return streamedPage(shell(display, id, repoSkeleton(id)), pageEnd(review), async (send) => {
       await poller.refreshRepo(id);
       send("repo", { repo: id, html: repoPage(id, store.getRepo(id), errorOf(id), clock()) });
@@ -245,7 +247,7 @@ export function createHandler(deps: AppDeps): (request: Request) => Promise<Resp
       if (review && pathname === "/api/feedback/send") {
         if (request.method !== "POST") return new Response("method not allowed", { status: 405, headers: { allow: "POST" } });
         if (!sameOrigin(request)) return new Response("forbidden", { status: 403 });
-        return await sendFeedback(request);
+        return await sendFeedback(request, clock);
       }
       if (head === "assets" && a && parts.length === 2) {
         return get(() => {
@@ -258,7 +260,8 @@ export function createHandler(deps: AppDeps): (request: Request) => Promise<Resp
     } catch (error) {
       console.error(error);
       const message = error instanceof Error ? error.message : String(error);
-      return html(shell("Error", "", `<h1>Forge View hit an error</h1><pre class="muted">${esc(message)}</pre><p><a href="/">back home</a></p>`) + pageEnd(review), 500);
+      const body = html`<h1>Forge View hit an error</h1><pre class="muted">${message}</pre><p><a href="/">back home</a></p>`;
+      return htmlResponse(html`${shell("Error", "", body)}${pageEnd(review)}`, 500);
     }
   };
 }

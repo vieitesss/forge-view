@@ -38,34 +38,34 @@ a:focus-visible, button:focus-visible, summary:focus-visible { outline: 2px soli
 .shell { width: 100%; max-width: var(--shell); margin: 0 auto; padding: 0 20px; }
 main.shell { flex: 1 1 auto; min-width: 0; padding: 20px 20px 80px; }
 .layout { display: flex; align-items: flex-start; }
-.sidebar { position: sticky; top: 0; flex: 0 0 auto; display: flex; flex-direction: column; gap: 8px;
-  width: 232px; height: 100vh; overflow-y: auto; padding: 10px 12px 14px;
+.sidebar { position: sticky; top: 0; flex: 0 0 auto; display: flex; flex-direction: column; gap: var(--space-3);
+  width: 232px; height: 100vh; overflow-y: auto; padding: 10px var(--space-4) 14px;
   background: var(--panel); border-right: 1px solid var(--line); font-size: 14px; }
-.sidebar-top { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
-.brand { font-weight: 650; font-size: 17px; color: var(--text); display: flex; align-items: baseline; gap: 8px; }
+.sidebar-top { display: flex; align-items: baseline; justify-content: space-between; gap: var(--space-3); }
+.brand { font-weight: 650; font-size: 17px; color: var(--text); display: flex; align-items: baseline; gap: var(--space-3); }
 #sidebar-toggle { background: none; color: var(--muted); border: 1px solid var(--line); border-radius: 5px;
-  padding: 2px 7px; font: inherit; line-height: 1.2; cursor: pointer; }
+  padding: var(--space-1) 7px; font: inherit; line-height: 1.2; cursor: pointer; }
 #sidebar-toggle::before { content: "«"; }
 #sidebar-toggle:hover { color: var(--text); border-color: var(--focus); }
 .sidebar-nav { display: flex; flex-direction: column; gap: 0; }
 .sidebar-nav .nav-label { margin: 6px 0 0; font-size: 11px; letter-spacing: .1em; text-transform: uppercase; color: var(--muted); }
 .nav-owner h2 { margin: 6px 0 1px; font-size: 12px; font-weight: 600; }
 .sidebar .repos { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 0; }
-.sidebar .repos a, .sidebar .home-link { display: flex; gap: 8px; align-items: baseline;
-  padding: 1px 8px; line-height: 1.45; border-radius: 5px; color: var(--text); font-size: 13px; }
+.sidebar .repos a, .sidebar .home-link { display: flex; gap: var(--space-3); align-items: baseline;
+  padding: 1px var(--space-3); line-height: 1.45; border-radius: 5px; color: var(--text); font-size: 13px; }
 .sidebar .home-link .icon { display: none; }
 .sidebar .repos a:hover, .sidebar .home-link:hover { background: var(--hover); text-decoration: none; }
 .sidebar .repos a.active, .sidebar .home-link.active { background: var(--hover); font-weight: 600; text-decoration: none; }
-.sidebar-foot { margin-top: auto; display: flex; flex-direction: column; gap: 8px; }
+.sidebar-foot { margin-top: auto; display: flex; flex-direction: column; gap: var(--space-3); }
 .sidebar .who { font-size: 13px; }
 /* The Search entry: a button, styled as Home is, with the ⌘K hint at its right. */
-.sidebar .search-link { display: flex; gap: 8px; align-items: baseline; width: 100%; padding: 1px 8px;
+.sidebar .search-link { display: flex; gap: var(--space-3); align-items: baseline; width: 100%; padding: 1px var(--space-3);
   border: 0; border-radius: 5px; background: none; color: var(--text); font: 13px/1.45 var(--sans); text-align: left; cursor: pointer; }
 .sidebar .search-link .icon { display: none; }
 .sidebar .search-link .icon svg { width: 14px; height: 14px; fill: currentColor; }
 .sidebar .search-link .hint { margin-left: auto; color: var(--muted); font-size: 11px; letter-spacing: .04em; }
 .sidebar .search-link:hover { background: var(--hover); }
-html[data-sidebar="collapsed"] .sidebar { width: 58px; padding: 8px 6px; }
+html[data-sidebar="collapsed"] .sidebar { width: 58px; padding: var(--space-3) 6px; }
 html[data-sidebar="collapsed"] #sidebar-toggle::before { content: "»"; }
 html[data-sidebar="collapsed"] .sidebar .sidebar-top { flex-direction: column; align-items: center; }
 html[data-sidebar="collapsed"] .sidebar .brand, html[data-sidebar="collapsed"] .sidebar .label,
@@ -76,7 +76,7 @@ html[data-sidebar="collapsed"] .sidebar .home-link { justify-content: center; ga
 html[data-sidebar="collapsed"] .sidebar .search-link { justify-content: center; gap: 0; padding: 3px 0; }
 html[data-sidebar="collapsed"] .sidebar .search-link .icon { display: inline; }
 html[data-sidebar="collapsed"] .sidebar .search-link .hint { display: none; }
-h1 { font-size: 22px; line-height: 1.3; margin: 0 0 4px; }
+h1 { font-size: 22px; line-height: 1.3; margin: 0 0 var(--space-2); }
 h2 { font-size: 15px; }
 .muted { color: var(--muted); }
 .badge { font-size: 11px; text-transform: uppercase; letter-spacing: .06em; padding: 1px 6px; border-radius: 4px;
@@ -87,11 +87,11 @@ h2 { font-size: 15px; }
 .gh { font-size: 12px; color: var(--muted); }
 /* A Tracked Repository on Home: a heading and its list, no box. */
 .repo-group { margin-bottom: 28px; }
-.repo-group h2 { font-size: 22px; line-height: 1.3; margin: 0 0 6px; display: flex; gap: 8px; align-items: baseline; }
+.repo-group h2 { font-size: 22px; line-height: 1.3; margin: 0 0 6px; display: flex; gap: var(--space-3); align-items: baseline; }
 .repo-group h2 .gh { font-size: 12px; font-weight: 400; }
-.repo-error { margin: 2px 4px 0; font-size: 12px; color: var(--muted); }
+.repo-error { margin: var(--space-1) var(--space-2) 0; font-size: 12px; color: var(--muted); }
 /* Dense GitHub-style rows: state icon, #n, title, status icons, updated time at the right. */
-.pr-row { display: flex; align-items: center; gap: 8px; padding: 5px 4px; border-top: 1px solid var(--line); }
+.pr-row { display: flex; align-items: center; gap: var(--space-3); padding: 5px var(--space-2); border-top: 1px solid var(--line); }
 .pr-row:hover { background: var(--hover); }
 .pr-title { flex: 1 1 auto; min-width: 0; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .pr-icon, .pr-flag { display: inline-flex; flex: none; }
@@ -124,17 +124,17 @@ h2 { font-size: 15px; }
 .pr-num { min-width: 5ch; }
 .pr-updated { min-width: 8ch; text-align: right; }
 .hover-card { position: fixed; z-index: 50; max-width: 420px; background: var(--panel-2); border: 1px solid var(--line);
-  border-radius: 8px; padding: 8px 10px; box-shadow: 0 10px 28px var(--shadow); pointer-events: none; display: none; font-size: 13px; }
+  border-radius: 8px; padding: var(--space-3) 10px; box-shadow: 0 10px 28px var(--shadow); pointer-events: none; display: none; font-size: 13px; }
 .hover-card.on { display: block; }
 .hover-card .head { display: flex; gap: 6px; align-items: baseline; font-weight: 600; }
-.hover-card .meta { color: var(--muted); font-size: 12px; margin: 2px 0 4px; }
+.hover-card .meta { color: var(--muted); font-size: 12px; margin: var(--space-1) 0 var(--space-2); }
 .hover-card pre { margin: 0; font: 12px/1.45 var(--mono); color: var(--text); white-space: pre-wrap; max-height: 12em; overflow: hidden; }
-.skel { border-radius: 4px; background: var(--skel); height: 12px; margin: 8px 0; animation: skel 1.1s ease-in-out infinite; }
-.skel.head { height: 26px; width: 55%; margin-bottom: 12px; }
+.skel { border-radius: 4px; background: var(--skel); height: 12px; margin: var(--space-3) 0; animation: skel 1.1s ease-in-out infinite; }
+.skel.head { height: 26px; width: 55%; margin-bottom: var(--space-4); }
 .skel.w60 { width: 60%; }
 @keyframes skel { 0%, 100% { opacity: .55; } 50% { opacity: 1; } }
 @media (prefers-reduced-motion: reduce) { .skel { animation: none; } }
-code { font: .85em/1.5 var(--mono); background: var(--panel-2); border-radius: 4px; padding: 1px 4px; }
+code { font: .85em/1.5 var(--mono); background: var(--panel-2); border-radius: 4px; padding: 1px var(--space-2); }
 /* Item page. Spacing tokens: m1-spacing-research.md (4px base). */
 :root { --space-1: 2px; --space-2: 4px; --space-3: 8px; --space-4: 12px; --space-5: 16px; --space-6: 24px; --space-7: 32px; }
 /* The header stays on top while the page scrolls: title, state, small metadata, tabs. */
@@ -160,7 +160,7 @@ html[data-tab="prs"] .tab[data-tab="prs"], html[data-tab="issues"] .tab[data-tab
 .panel-head { display: flex; align-items: baseline; justify-content: space-between; gap: var(--space-3); margin-bottom: var(--space-3); }
 .panel .panel-head h2 { margin: 0; }
 .seg { display: inline-flex; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; }
-.seg button { background: none; border: 0; color: var(--muted); cursor: pointer; font: inherit; font-size: 12px; padding: 2px 10px; }
+.seg button { background: none; border: 0; color: var(--muted); cursor: pointer; font: inherit; font-size: 12px; padding: var(--space-1) 10px; }
 .seg button + button { border-left: 1px solid var(--line); }
 html:not([data-diff-view]) .seg button[data-diff-view="stacked"], html[data-diff-view="split"] .seg button[data-diff-view="split"] { background: var(--panel-2); color: var(--text); }
 .add-count { color: var(--ok); } .del-count { color: var(--closing); }
@@ -169,7 +169,7 @@ html:not([data-diff-view]) .seg button[data-diff-view="stacked"], html[data-diff
 .file > summary { cursor: pointer; }
 .file .name { font: 13px var(--mono); }
 .diff { font: 12px/1.5 var(--mono); background: var(--code-bg); border: 1px solid var(--line); border-radius: 6px; margin-top: 6px; overflow: auto; max-height: 520px; }
-.diff-stacked { padding: 4px 0; }
+.diff-stacked { padding: var(--space-2) 0; }
 .diff-stacked .dl { display: flex; min-width: max-content; min-height: 1.5em; white-space: pre; }
 .diff .ln { color: var(--muted); text-align: right; user-select: none; padding: 0 6px; min-width: 4ch; }
 .diff-split { display: none; width: 100%; border-collapse: collapse; }
@@ -214,7 +214,7 @@ html:not([data-tab]) .tab-pane[data-pane="overview"], html:not([data-tab]) .tab-
 .md .highlight-source-diff pre > .pl-mi1 { background: var(--add-bg); }
 .md .highlight-source-diff pre > .pl-md { background: var(--del-bg); }
 .md .highlight-source-diff pre > .pl-mdr { background: var(--hunk-bg); color: var(--muted); }
-.md .highlight-source-diff pre > span { display: inline-block; min-width: calc(100% + 24px); margin: 0 -12px; padding: 0 12px; }
+.md .highlight-source-diff pre > span { display: inline-block; min-width: calc(100% + 24px); margin: 0 -12px; padding: 0 var(--space-4); }
 .md img { max-width: 100%; }
 .md hr { border: 0; border-top: 1px solid var(--line); margin: var(--space-6) 0; }
 pre.body { white-space: pre-wrap; font: 13px/1.5 var(--mono); margin: 0; }
@@ -264,12 +264,12 @@ pre.body { white-space: pre-wrap; font: 13px/1.5 var(--mono); margin: 0; }
 .check-group .state, .check-row .state { color: var(--muted); font-size: 12px; }
 
 /* The graph sits directly on the page: no box, just the canvas and a legend pill at its top-right. */
-#graph { position: relative; height: min(60vh, var(--graph-h, 520px)); margin-bottom: 12px; }
+#graph { position: relative; height: min(60vh, var(--graph-h, 520px)); margin-bottom: var(--space-4); }
 #graph svg.graph-canvas { width: 100%; height: 100%; display: block; }
 .graph-legend { position: absolute; top: 4px; right: 4px; z-index: 1; font-size: 12px; color: var(--muted); text-align: right; }
 .graph-legend summary { display: inline-block; cursor: pointer; padding: 1px 10px; border: 1px solid var(--line); border-radius: 999px; background: var(--bg); list-style: none; }
 .graph-legend summary::-webkit-details-marker { display: none; }
-.graph-legend[open] > div { display: flex; flex-direction: column; gap: 2px; align-items: flex-start; margin-top: 4px; padding: 6px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); }
+.graph-legend[open] > div { display: flex; flex-direction: column; gap: var(--space-1); align-items: flex-start; margin-top: var(--space-2); padding: 6px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); }
 .graph-legend span { display: inline-flex; gap: 6px; align-items: center; }
 .graph-legend i { width: 9px; height: 9px; border-radius: 50%; display: inline-block; }
 .graph-legend .edge { stroke-width: 2; } .graph-legend .edge.closing { stroke: var(--closing); } .graph-legend .edge.plain { stroke: var(--edge); stroke-dasharray: 4 3; }

@@ -258,9 +258,9 @@ test("a Repo row shows its author's GitHub avatar, with the login on hover", asy
 });
 
 test("an avatar's src percent-encodes the login, so no slash or query escapes the path", () => {
-  expect(avatar("a/b")).toContain(`src="https://github.com/a%2Fb.png?size=40"`);
-  expect(avatar("a?x=1#y")).toContain(`src="https://github.com/a%3Fx%3D1%23y.png?size=40"`);
-  expect(avatar("a?x=1#y")).toContain(`alt="a?x=1#y" title="a?x=1#y"`);
+  expect(String(avatar("a/b"))).toContain(`src="https://github.com/a%2Fb.png?size=40"`);
+  expect(String(avatar("a?x=1#y"))).toContain(`src="https://github.com/a%3Fx%3D1%23y.png?size=40"`);
+  expect(String(avatar("a?x=1#y"))).toContain(`alt="a?x=1#y" title="a?x=1#y"`);
 });
 
 test("a Repo row whose author is null keeps the ghost text and shows no image", async () => {
@@ -282,7 +282,7 @@ test("a draft PR row on the Repo page shows GitHub's draft octicon in the state 
   const row = (await (await get(handler, "/repo/acme/app")).text()).split(`<div class="pr-row">`)[1] ?? "";
 
   expect(row).toContain(`<span class="pr-icon draft">${PR_DRAFT_ICON}</span>`);
-  expect(row).not.toContain(PR_ICON);
+  expect(row).not.toContain(String(PR_ICON));
   expect(row).not.toContain(`aria-label="Draft"`);
 });
 
@@ -421,7 +421,7 @@ test("a draft PR row on Home shows GitHub's draft octicon and no Draft flag", as
   const row = (await (await get(handler, "/")).text()).split(`<div class="pr-row">`)[1] ?? "";
 
   expect(row).toContain(`<span class="pr-icon draft">${PR_DRAFT_ICON}</span>`);
-  expect(row).not.toContain(PR_ICON);
+  expect(row).not.toContain(String(PR_ICON));
   expect(row).not.toContain(`aria-label="Draft"`);
 });
 

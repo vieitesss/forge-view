@@ -6,7 +6,7 @@
  * Bumped whenever a cached type below (`RepoItems`, `ItemDetail`) or the store's key layout
  * changes. `store.test.ts` pins a hash of those shapes next to this number.
  */
-export const CACHE_SCHEMA_VERSION = 6;
+export const CACHE_SCHEMA_VERSION = 7;
 
 export type ItemKind = "pr" | "issue";
 export type ItemState = "OPEN" | "CLOSED" | "MERGED";
@@ -62,8 +62,11 @@ export interface PullRequest extends Item {
   checks: ChecksState | null;
   /** Null when the repository does not require reviews, or none has been asked for. */
   reviewDecision: ReviewDecision | null;
-  /** Copilot's one icon: never reviewed, a request pending, or its latest Verdict. */
-  copilot: CopilotStatus;
+  /**
+   * Copilot's one icon: never reviewed, a request pending, or its latest Verdict. Null when
+   * the listing did not ask — merged PRs are read without Copilot, so they carry none.
+   */
+  copilot: CopilotStatus | null;
 }
 
 /** An open PR listed for its repository, marked as In-flight when the owner authored it. */

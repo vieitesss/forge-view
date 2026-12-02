@@ -73,7 +73,7 @@ export function installSearch(): void {
     if (hit.kind !== "repo") {
       const icon = document.createElement("span");
       icon.className = `pr-icon state-${(hit.state ?? "open").toLowerCase()}`;
-      icon.innerHTML = hit.kind === "issue" ? ISSUE_ICON : PR_ICON; // a constant, never data
+      icon.innerHTML = String(hit.kind === "issue" ? ISSUE_ICON : PR_ICON); // a constant, never data
       const number = document.createElement("span");
       number.className = "num";
       number.textContent = `#${hit.number}`;

@@ -5,10 +5,11 @@
 
 import { systemClock, type Clock } from "../clock.ts";
 import { requireRepo } from "../repo-id.ts";
-import { collect, graphql, spawnRunner, type Connection, type GhRunner } from "./gh.ts";
+import { collect, graphql, spawnRunner, type Connection, type GhRunner, RateLimited } from "./gh.ts";
 import { mapRepo, recent, type RawItem, type RawRepo } from "./map.ts";
 import {
   CLOSED_ISSUES_PAGE,
+  COPILOT_QUERY,
   MERGED_PRS_PAGE,
   OPEN_ISSUES_PAGE,
   OPEN_PRS_PAGE,
@@ -17,6 +18,9 @@ import {
 import type { RepoItems } from "./types.ts";
 
 const withNodes = <T>(connection: Connection<T>, nodes: T[]): Connection<T> => ({ ...connection, nodes });
+
+/** The PR fields `COPILOT_QUERY` answers with: a number to merge by, and Copilot's status. */
+type RawCopilotPR = Pick<RawItem, "number" | "copilotReviews" | "reviewRequests">;
 
 /**
  * Every open PR and issue of a Tracked Repository, the PRs merged and issues closed in the
@@ -57,11 +61,34 @@ export async function fetchRepo(
     collect(data.repository.closedIssues, page(CLOSED_ISSUES_PAGE, "closedIssues"), inWindow, touchedInWindow),
   ]);
 
+  // Copilot's status costs a query of its own: asked of every open PR, never of a merged one.
+  // A status is a nicety, so a failing Copilot query costs the statuses and not the refresh —
+  // except a rate limit, which the poller has to see to back off.
+  const copilotPage = async (after?: string): Promise<Connection<RawCopilotPR>> => {
+    const next = await graphql<{ repository: { openPRs: Connection<RawCopilotPR> } }>(runner, COPILOT_QUERY, {
+      ...variables,
+      after: after ?? null,
+    }, clock);
+    return next.repository.openPRs;
+  };
+  const copilot = new Map<number, RawCopilotPR>();
+  try {
+    for (const pr of await collect(await copilotPage(), (after) => copilotPage(after))) copilot.set(pr.number, pr);
+  } catch (error) {
+    if (error instanceof RateLimited) throw error;
+  }
+  const withCopilot = (raw: RawItem): RawItem => {
+    const status = copilot.get(raw.number);
+    return status === undefined
+      ? raw
+      : { ...raw, copilotReviews: status.copilotReviews, reviewRequests: status.reviewRequests };
+  };
+
   return mapRepo(
     {
       repository: {
         ...data.repository,
-        openPRs: withNodes(data.repository.openPRs, openPRs),
+        openPRs: withNodes(data.repository.openPRs, openPRs.map(withCopilot)),
         openIssues: withNodes(data.repository.openIssues, openIssues),
         mergedPRs: withNodes(data.repository.mergedPRs, mergedPRs),
         closedIssues: withNodes(data.repository.closedIssues, closedIssues),

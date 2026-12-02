@@ -1,11 +1,8 @@
-// Server-side HTML shared by every page. Plain template strings, no framework.
+// Server-side HTML shared by every page. `html` templates (html.ts), no framework.
 
+import { html, raw, type Child, type SafeHtml } from "./html.ts";
 import { SEARCH_ICON } from "./icons.ts";
 import { STYLES } from "./styles.ts";
-
-export function esc(value: string): string {
-  return value.replace(/[&<>"']/g, (char) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[char] as string);
-}
 
 export const itemHref = (repo: string, number: number): string => `/item/${repo}/${number}`;
 export const repoHref = (repo: string): string => `/repo/${repo}`;
@@ -26,22 +23,15 @@ function byOwner(repos: string[]): Map<string, string[]> {
  * owner. The collapse button leaves a narrow rail; the state lives in `localStorage` and is
  * applied by the inline script in <head>, so a collapsed page never flashes open.
  */
-function sidebar(repos: string[], login: string | null, active: string): string {
-  const groups = [...byOwner(repos)]
-    .map(
-      ([org, group]) => `<div class="nav-owner"><h2>${esc(org)}</h2><ul class="repos">${group
-        .map(
-          (repo) =>
-            `<li><a href="${esc(repoHref(repo))}"${active === repo ? ' class="active"' : ""} title="${esc(repo)}">` +
-            `<span class="label">${esc(repoShort(repo))}</span></a></li>`,
-        )
-        .join("")}</ul></div>`,
-    )
-    .join("");
-  const who = login
-    ? `<span class="who"><a href="https://github.com/${esc(login)}" target="_blank" rel="noreferrer">${esc(login)}</a></span>`
-    : "";
-  return `<aside class="sidebar" id="sidebar">
+function sidebar(repos: string[], login: string | null, active: string): SafeHtml {
+  const groups = [...byOwner(repos)].map(
+    ([org, group]) => html`<div class="nav-owner"><h2>${org}</h2><ul class="repos">${group.map(
+      (repo) =>
+        html`<li><a href="${repoHref(repo)}"${active === repo && html` class="active"`} title="${repo}"><span class="label">${repoShort(repo)}</span></a></li>`,
+    )}</ul></div>`,
+  );
+  const who = login && html`<span class="who"><a href="https://github.com/${login}" target="_blank" rel="noreferrer">${login}</a></span>`;
+  return html`<aside class="sidebar" id="sidebar">
   <div class="sidebar-top">
     <a class="brand" href="/" title="Forge View">
       <span class="brand-name">Forge View</span>
@@ -52,7 +42,7 @@ function sidebar(repos: string[], login: string | null, active: string): string 
     <button class="search-link" id="search-open" type="button" title="Search (⌘K)">
       <span class="icon">${SEARCH_ICON}</span><span class="label">Search</span><span class="hint">⌘K</span>
     </button>
-    <a class="home-link${active === "home" ? " active" : ""}" href="/" title="Home">
+    <a class="home-link${active === "home" && " active"}" href="/" title="Home">
       <span class="icon">⌂</span><span class="label">Home</span>
     </a>
     <p class="nav-label">Tracked Repositories</p>
@@ -70,14 +60,14 @@ export interface PageOptions {
   login: string | null;
   /** `"home"` or the repository the page is about; highlights its sidebar entry. */
   active: string;
-  content: string;
+  content: Child;
 }
 
 /**
  * The Search picker's shell. Every page carries it, so ⌘K opens it from anywhere; the client
  * fills the listbox from `/api/search`, and a closed dialog is display: none.
  */
-const searchDialog = `<dialog class="search-modal" id="search-modal" role="dialog" aria-modal="true" aria-label="Search">
+const searchDialog = html`<dialog class="search-modal" id="search-modal" role="dialog" aria-modal="true" aria-label="Search">
 <input class="search-input" id="search-input" type="text" role="combobox" placeholder="Search Items and Tracked Repositories"
   autocomplete="off" spellcheck="false" aria-autocomplete="list" aria-expanded="false" aria-controls="search-results" aria-describedby="search-hint">
 <p class="search-hint" id="search-hint">Type a number like <code>#123</code>, a title, or <code>repo#123</code>. ⌘Enter opens a new tab.</p>
@@ -88,16 +78,16 @@ const searchDialog = `<dialog class="search-modal" id="search-modal" role="dialo
  * The page shell: document head, sidebar, and the content column. A streamed page appends
  * its sections after this and closes with `pageEnd`; a one-shot page concatenates both.
  */
-export function page({ title, repos, login, active, content }: PageOptions): string {
-  return `<!doctype html>
+export function page({ title, repos, login, active, content }: PageOptions): SafeHtml {
+  return html`<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>${esc(title)} · Forge View</title>
+<title>${title} · Forge View</title>
 <script>try{var s=localStorage.getItem("forge-sidebar");if(s==="collapsed")document.documentElement.dataset.sidebar=s;if(localStorage.getItem("forge-diff-view")==="split")document.documentElement.dataset.diffView="split"}catch(e){}
 window.__pending=[];window.__section=function(n,p){window.__pending.push([n,p])};</script>
-<style>${STYLES}</style>
+<style>${raw(STYLES)}</style>
 </head>
 <body>
 ${searchDialog}
@@ -108,14 +98,14 @@ ${sidebar(repos, login, active)}
 }
 
 /** The end of every page. Review mode adds the feedback overlay; without it no overlay script ships. */
-export const pageEnd = (review: boolean): string => `</main>
+export const pageEnd = (review: boolean): SafeHtml => html`</main>
 </div>
-${review ? '<script type="module" src="/assets/feedback.js"></script>\n' : ""}</body>
+${review && html`<script type="module" src="/assets/feedback.js"></script>\n`}</body>
 </html>`;
 
 /** One section, sent while the page streams: the client puts it on screen as it arrives. */
-export function sectionChunk(section: string, payload: unknown): string {
+export function sectionChunk(section: string, payload: unknown): SafeHtml {
   // `<\/` cannot close the script element, and inside a JSON string it still means `/`.
   const json = JSON.stringify(payload).replace(/<\//g, "<\\/");
-  return `<script>__section(${JSON.stringify(section)},${json})</script>`;
+  return raw(`<script>__section(${JSON.stringify(section)},${json})</script>`);
 }
