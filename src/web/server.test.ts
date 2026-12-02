@@ -1045,6 +1045,29 @@ test("the owner's own draft PR page shows the status, never the request button",
   expect(html).not.toContain("data-copilot");
 });
 
+test("a merged PR on the Repo page offers no request button", async () => {
+  const { store, handler } = app();
+  store.track("acme/app");
+  // A listing cached before the merge still holds the row, and Copilot has no status for a
+  // merged PR, so nothing in it can be asked for.
+  store.putRepo("acme/app", listing("acme/app", [pr("acme/app", 7), pr("acme/app", 3, { state: "MERGED", inFlight: false, copilot: null })]));
+
+  const body = await (await get(handler, "/repo/acme/app")).text();
+
+  expect(body).toContain(`data-copilot="acme/app#7"`);
+  expect(body).not.toContain(`data-copilot="acme/app#3"`);
+});
+
+test("a closed PR's page offers no request button", async () => {
+  const { store, handler } = app();
+  store.track("acme/app");
+  store.putItem("acme/app", 5, detail("acme/app", 5, { item: pr("acme/app", 5, { state: "CLOSED", copilot: null }) }));
+
+  const html = await (await get(handler, "/item/acme/app/5")).text();
+
+  expect(html).not.toContain("data-copilot");
+});
+
 test("a POST on a tracked PR asks the injected runner, then refreshes the Item and its repository", async () => {
   const requested: Array<[string, number]> = [];
   const refreshed: string[] = [];
