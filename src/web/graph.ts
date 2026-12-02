@@ -109,9 +109,33 @@ function legend(): SafeHtml {
   </div></details>`;
 }
 
+/** The label's baseline under its node: `#123` at 11px, hanging `LABEL_GAP` below the fill's edge. */
+export const LABEL_GAP = 13;
+/** 11px type descends about this far under its baseline, so a label ends here. */
+const LABEL_DESCENT = 3;
+
+/**
+ * The canvas height that fits a laid-out graph: from the topmost fill to the lowest label, plus a
+ * margin above and below.
+ */
+export function fittedHeight(nodes: readonly { y: number; radius: number }[], margins: { top: number; bottom: number }): number {
+  let top = Infinity;
+  let bottom = -Infinity;
+  for (const node of nodes) {
+    top = Math.min(top, node.y - node.radius);
+    bottom = Math.max(bottom, node.y + node.radius + LABEL_GAP + LABEL_DESCENT);
+  }
+  return Math.ceil(bottom - top) + margins.top + margins.bottom;
+}
+
 export const GRAPH_MAX_HEIGHT = 520;
-/** Canvas height in px: 130 + 20 per node (2 nodes 170, 3 nodes 190), up to the cap at 20 nodes. */
-const graphHeight = (nodeCount: number): number => Math.min(GRAPH_MAX_HEIGHT, 130 + 20 * nodeCount);
+/**
+ * Canvas height in px before the client fits the canvas to its layout (client/graph.ts): this only
+ * sizes the first paint. The settled layout packs its nodes into a disc, so its fitted height grows
+ * with the square root of their number — about 70px at 2 nodes, 215 at 20, 305 at 60 — far less than
+ * one row per node; estimating that keeps the page below almost still instead of jumping by a band.
+ */
+const graphHeight = (nodeCount: number): number => Math.min(GRAPH_MAX_HEIGHT, Math.round(40 + 33 * Math.sqrt(nodeCount)));
 
 /** The slot's content: the graph canvas with its data, or one muted line when the Item has no Links. */
 export function graphSlot(data: GraphData): SafeHtml {

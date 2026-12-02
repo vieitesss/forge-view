@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { fakeClock } from "../fake-clock.ts";
 import type { Link, ListedPR, RepoItems } from "../github/index.ts";
 import { openStore } from "../store/index.ts";
-import { GRAPH_MAX_HEIGHT, graphData, graphSlot, type GraphData } from "./graph.ts";
+import { fittedHeight, GRAPH_MAX_HEIGHT, graphData, graphSlot, type GraphData } from "./graph.ts";
 import { STYLES } from "./styles.ts";
 
 const graphOf = (count: number): GraphData => {
@@ -59,13 +59,22 @@ const relationGraph = (focus: ListedPR, others: ListedPR[] = []): GraphData => {
 
 const heightOf = (count: number): number => Number(/--graph-h:(\d+)px/.exec(String(graphSlot(graphOf(count))))?.[1]);
 
-test("graph height grows with node count and is capped", () => {
-  expect(heightOf(2)).toBeGreaterThanOrEqual(160);
-  expect(heightOf(2)).toBeLessThanOrEqual(200);
+test("the graph height estimates the settled layout and is capped", () => {
+  // Measured from the simulation's settled spreads: 2 nodes fill ~70px of canvas, 20 ~215, 60 ~305.
+  expect(heightOf(2)).toBeGreaterThanOrEqual(60);
+  expect(heightOf(2)).toBeLessThanOrEqual(90);
+  expect(heightOf(20)).toBeGreaterThanOrEqual(180);
+  expect(heightOf(20)).toBeLessThanOrEqual(240);
   expect(heightOf(2)).toBeLessThan(heightOf(20));
-  expect(heightOf(3)).toBeLessThanOrEqual(200);
-  expect(heightOf(20)).toBe(GRAPH_MAX_HEIGHT);
-  expect(heightOf(200)).toBe(GRAPH_MAX_HEIGHT);
+  expect(heightOf(20)).toBeLessThan(heightOf(60));
+  expect(heightOf(400)).toBe(GRAPH_MAX_HEIGHT);
+});
+
+test("the fitted height spans the topmost fill to the lowest label, plus a margin", () => {
+  // Two nodes 50px apart, the lower one the hub; a label hangs 16px under its node's fill.
+  const laid = [{ y: 100, radius: 6 }, { y: 150, radius: 9 }];
+  expect(fittedHeight(laid, { top: 30, bottom: 8 })).toBe(119);
+  expect(fittedHeight([...laid].reverse(), { top: 30, bottom: 8 })).toBe(119);
 });
 
 test("each theme gives the edges its own grey, lighter than the hub's ink, so the hub stands out", () => {

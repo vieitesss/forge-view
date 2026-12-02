@@ -5,13 +5,15 @@ import { drag } from "d3-drag";
 import { forceCenter, forceCollide, forceLink, forceManyBody, forceSimulation, forceX, forceY, type SimulationLinkDatum, type SimulationNodeDatum } from "d3-force";
 import { select } from "d3-selection";
 
-import { HUB_RADIUS, INK_COLOR, NODE_RADIUS, PR_RADIUS, PR_SIDE, STATE_COLOR, type GraphData, type GraphNode } from "../graph.ts";
+import { fittedHeight, HUB_RADIUS, INK_COLOR, LABEL_GAP, NODE_RADIUS, PR_RADIUS, PR_SIDE, STATE_COLOR, type GraphData, type GraphNode } from "../graph.ts";
 import { stemPath } from "./geometry.ts";
 import { suppressItemCard } from "./hover.ts";
 
 const SVG = "http://www.w3.org/2000/svg";
 /** Half the closing stem's drawn width: a Link that closes is the app icon's 5px flared stem. */
 const CLOSING_HALF = 2.5;
+/** The canvas's own breathing room over the legend and under the lowest label: the --space-3 step. */
+const GRAPH_GAP = 8;
 
 interface SimNode extends SimulationNodeDatum, GraphNode {
   shape?: SVGCircleElement | SVGRectElement;
@@ -53,7 +55,45 @@ export function mountGraph(container: HTMLElement, data: GraphData): void {
     .force("x", forceX<SimNode>(width / 2).strength(0.02))
     .force("y", forceY<SimNode>(height / 2).strength(0.25))
     .force("center", forceCenter(width / 2, height / 2))
-    .on("tick", draw);
+    .on("tick", tick);
+
+  /** Point the layout at a canvas of this size. */
+  function recentre(w: number, h: number): void {
+    width = w;
+    height = h;
+    simulation
+      .force("center", forceCenter(w / 2, h / 2))
+      .force("x", forceX<SimNode>(w / 2).strength(0.02))
+      .force("y", forceY<SimNode>(h / 2).strength(0.25));
+  }
+
+  /** The legend's pill covers the canvas's top-right: leave its height clear above the topmost node. */
+  function legendRoom(): number {
+    const legend = container.querySelector<HTMLElement>(".graph-legend");
+    return (legend ? legend.offsetTop + legend.offsetHeight : 0) + GRAPH_GAP;
+  }
+
+  // The canvas fits its layout instead of a guess from the node count: once the nodes have spread
+  // into it, their own vertical span (labels included) becomes its height, so the graph does not
+  // float in empty bands. One fit per layout; a resize brings a new one.
+  let fitted = false;
+  function fit(): void {
+    if (fitted) return;
+    fitted = true;
+    const laid = nodes.map((node) => ({ y: node.y ?? 0, radius: nodeRadius(node, focused(node)) }));
+    container.style.setProperty("--graph-h", `${fittedHeight(laid, { top: legendRoom(), bottom: GRAPH_GAP })}px`);
+    // On a short window the 60vh cap still wins: the layout recentres on the height the canvas has.
+    const h = container.clientHeight;
+    if (h && h !== height) recentre(width, h);
+  }
+
+  /** Draw the frame, and fit the canvas once the nodes have spread: about 30 ticks, half a second. */
+  function tick(): void {
+    draw();
+    // Alpha falls from 1 to alphaMin over ~5 seconds; by 0.5 the span is already final, and fitting
+    // here keeps the empty band off the screen instead of leaving it there until the simulation ends.
+    if (!fitted && simulation.alpha() < 0.5) fit();
+  }
 
   function draw(): void {
     for (const edge of edges) {
@@ -92,7 +132,7 @@ export function mountGraph(container: HTMLElement, data: GraphData): void {
         node.shape.setAttribute("y", String(y - half));
       }
       node.text?.setAttribute("x", String(x));
-      node.text?.setAttribute("y", String(y + nodeRadius(node, focused(node)) + 13));
+      node.text?.setAttribute("y", String(y + nodeRadius(node, focused(node)) + LABEL_GAP));
     }
   }
 
@@ -179,14 +219,9 @@ export function mountGraph(container: HTMLElement, data: GraphData): void {
     const w = container.clientWidth;
     const h = container.clientHeight;
     if (!w || !h || (w === width && h === height)) return;
-    width = w;
-    height = h;
-    simulation
-      .force("center", forceCenter(width / 2, height / 2))
-      .force("x", forceX<SimNode>(width / 2).strength(0.02))
-      .force("y", forceY<SimNode>(height / 2).strength(0.25))
-      .alpha(0.3)
-      .restart();
+    fitted = false; // a new layout: fit its height again as the layout settles
+    recentre(w, h);
+    simulation.alpha(0.3).restart();
   });
   resized.observe(container);
 }
