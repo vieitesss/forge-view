@@ -9,6 +9,7 @@
 //
 // Comments live in localStorage until they are sent, so they survive navigation.
 
+import { html } from "../web/html.ts";
 import type { FeedbackPayload, GeneralFeedback, PageFeedback, Rect, RegionFeedback } from "./types.ts";
 
 const ROOT_ID = "fv-root";
@@ -473,18 +474,18 @@ function renderRegions(): void {
     dom.regionList.innerHTML = `<p class="fv-empty">No region comments yet. Drag a rectangle over the page.</p>`;
     return;
   }
-  dom.regionList.innerHTML = store.regions
-    .map(
-      (region, index) => `<div class="fv-item">
-  <div class="fv-item-head"><span class="fv-label">#${index + 1}</span><span class="fv-url">${esc(pageKey(region.url))}</span></div>
-  <div class="fv-item-text">${esc(region.comment) || "<em>(no comment)</em>"}</div>
+  dom.regionList.innerHTML = String(
+    html`${store.regions.map(
+      (region, index) => html`<div class="fv-item">
+  <div class="fv-item-head"><span class="fv-label">#${index + 1}</span><span class="fv-url">${pageKey(region.url)}</span></div>
+  <div class="fv-item-text">${region.comment || html`<em>(no comment)</em>`}</div>
   <div class="fv-item-actions">
-    <button data-fv-action="edit" data-fv-id="${esc(region.id)}" type="button">Edit</button>
-    <button data-fv-action="delete" data-fv-id="${esc(region.id)}" type="button">Delete</button>
+    <button data-fv-action="edit" data-fv-id="${region.id}" type="button">Edit</button>
+    <button data-fv-action="delete" data-fv-id="${region.id}" type="button">Delete</button>
   </div>
 </div>`,
-    )
-    .join("");
+    )}`,
+  );
 }
 
 function renderPages(): void {
@@ -492,27 +493,27 @@ function renderPages(): void {
     dom.pageList.innerHTML = `<p class="fv-empty">No page comments yet.</p>`;
     return;
   }
-  dom.pageList.innerHTML = store.pages
-    .map((entry, index) => {
+  dom.pageList.innerHTML = String(
+    html`${store.pages.map((entry, index) => {
       const editingThis = editingPage?.id === entry.id;
-      return `<div class="fv-item">
-  <div class="fv-item-head"><span class="fv-label">P${index + 1}</span><span class="fv-url">${esc(pageKey(entry.url))}</span></div>
+      return html`<div class="fv-item">
+  <div class="fv-item-head"><span class="fv-label">P${index + 1}</span><span class="fv-url">${pageKey(entry.url)}</span></div>
   ${
     editingThis
-      ? `<textarea class="fv-input" data-fv-page-edit>${esc(editingPage?.draft ?? "")}</textarea>
+      ? html`<textarea class="fv-input" data-fv-page-edit>${editingPage?.draft}</textarea>
   <div class="fv-item-actions">
-    <button data-fv-action="save" data-fv-id="${esc(entry.id)}" type="button">Save</button>
-    <button data-fv-action="cancel" data-fv-id="${esc(entry.id)}" type="button">Cancel</button>
+    <button data-fv-action="save" data-fv-id="${entry.id}" type="button">Save</button>
+    <button data-fv-action="cancel" data-fv-id="${entry.id}" type="button">Cancel</button>
   </div>`
-      : `<div class="fv-item-text">${esc(entry.comment) || "<em>(no comment)</em>"}</div>
+      : html`<div class="fv-item-text">${entry.comment || html`<em>(no comment)</em>`}</div>
   <div class="fv-item-actions">
-    <button data-fv-action="edit" data-fv-id="${esc(entry.id)}" type="button">Edit</button>
-    <button data-fv-action="delete" data-fv-id="${esc(entry.id)}" type="button">Delete</button>
+    <button data-fv-action="edit" data-fv-id="${entry.id}" type="button">Edit</button>
+    <button data-fv-action="delete" data-fv-id="${entry.id}" type="button">Delete</button>
   </div>`
   }
 </div>`;
-    })
-    .join("");
+    })}`,
+  );
 }
 
 function addPage(): void {
@@ -529,15 +530,15 @@ function renderGeneral(): void {
     dom.generalList.innerHTML = `<p class="fv-empty">No general comments yet.</p>`;
     return;
   }
-  dom.generalList.innerHTML = store.general
-    .map(
-      (entry, index) => `<div class="fv-item">
-  <div class="fv-item-head"><span class="fv-label">G${index + 1}</span><span class="fv-url">${esc(pageKey(entry.url))}</span></div>
-  <div class="fv-item-text">${esc(entry.comment)}</div>
-  <div class="fv-item-actions"><button data-fv-action="delete" data-fv-id="${esc(entry.id)}" type="button">Delete</button></div>
+  dom.generalList.innerHTML = String(
+    html`${store.general.map(
+      (entry, index) => html`<div class="fv-item">
+  <div class="fv-item-head"><span class="fv-label">G${index + 1}</span><span class="fv-url">${pageKey(entry.url)}</span></div>
+  <div class="fv-item-text">${entry.comment}</div>
+  <div class="fv-item-actions"><button data-fv-action="delete" data-fv-id="${entry.id}" type="button">Delete</button></div>
 </div>`,
-    )
-    .join("");
+    )}`,
+  );
 }
 
 function addGeneral(): void {
@@ -916,11 +917,4 @@ async function frames(count: number): Promise<void> {
   for (let index = 0; index < count; index++) {
     await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
   }
-}
-
-function esc(value: string): string {
-  return value.replace(
-    /[&<>"']/g,
-    (char) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[char] ?? char,
-  );
 }
