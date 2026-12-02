@@ -20,7 +20,7 @@ export type SplitRow = { full: Row } | { left: Row | null; right: Row | null };
 
 /** Rows of a unified-diff patch, numbered from each hunk header. */
 export function parsePatch(patch: string): Row[] {
-  const lines = patch.split("\n");
+  const lines = patch.split(/\r?\n/);
   if (lines[lines.length - 1] === "") lines.pop();
   const rows: Row[] = [];
   let old = 0;

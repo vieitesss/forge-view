@@ -120,7 +120,7 @@ code { font: .85em/1.5 var(--mono); background: var(--panel-2); border-radius: 4
 html[data-tab="overview"] .tab[data-tab="overview"], html[data-tab="history"] .tab[data-tab="history"], html[data-tab="diff"] .tab[data-tab="diff"] {
   color: var(--text); border-bottom-color: var(--focus); }
 .panel-head { display: flex; align-items: baseline; justify-content: space-between; gap: var(--space-3); margin-bottom: var(--space-3); }
-.panel-head h2 { margin: 0; }
+.panel .panel-head h2 { margin: 0; }
 .seg { display: inline-flex; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; }
 .seg button { background: none; border: 0; color: var(--muted); cursor: pointer; font: inherit; font-size: 12px; padding: 2px 10px; }
 .seg button + button { border-left: 1px solid var(--line); }
