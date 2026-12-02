@@ -19,6 +19,9 @@ import type {
   CopilotVerdict,
   Review,
   ReviewThread,
+  Mergeable,
+  MergeState,
+  MergeStateStatus,
 } from "./types.ts";
 
 /** A repository listing carries an excerpt; opening the Item fetches the whole body. */
@@ -49,6 +52,10 @@ export interface RawItem {
   copilotReviews?: { nodes: RawCopilotReview[] };
   /** Only a PR: who was asked to review, Copilot among them while a review is pending. */
   reviewRequests?: { nodes: Array<{ requestedReviewer: RawRequestedReviewer | null }> };
+  /** Only a PR page asks: GitHub's word for whether it can merge, and whether it is behind. */
+  mergeable?: string;
+  mergeStateStatus?: string;
+  viewerCanUpdateBranch?: boolean;
 }
 
 /** One of Copilot's reviews; its body is where the heading lives. */
@@ -178,6 +185,16 @@ const REVIEW_DECISIONS = new Map<string, ReviewDecision>([
   ["REVIEW_REQUIRED", "REVIEW_REQUIRED"],
 ]);
 
+const MERGEABLE = new Map<string, Mergeable>([
+  ["MERGEABLE", "MERGEABLE"],
+  ["CONFLICTING", "CONFLICTING"],
+  ["UNKNOWN", "UNKNOWN"],
+]);
+
+const MERGE_STATES = new Map<string, MergeStateStatus>(
+  (["BEHIND", "BLOCKED", "CLEAN", "DIRTY", "DRAFT", "HAS_HOOKS", "UNKNOWN", "UNSTABLE"] as const).map((status) => [status, status]),
+);
+
 /** The three headings Copilot's overview opens with, and the Verdict each one means. */
 const COPILOT_HEADINGS: Array<[string, CopilotVerdict]> = [
   ["\u{1F7E2}", "green"],
@@ -217,6 +234,18 @@ export function copilotOf(raw: Pick<RawItem, "copilotReviews" | "reviewRequests"
   const pending = (raw.reviewRequests?.nodes ?? []).some((node) => isCopilot(node.requestedReviewer?.login));
 
   return { verdict, pending };
+}
+
+/**
+ * A PR's merge state. `CONFLICTING` is the one a person has to resolve in GitHub, `BEHIND` the
+ * one an update of the branch fixes. GitHub's values this app does not know say nothing.
+ */
+export function toMergeState(raw: Pick<RawItem, "mergeable" | "mergeStateStatus" | "viewerCanUpdateBranch">): MergeState {
+  return {
+    mergeable: MERGEABLE.get(raw.mergeable ?? "") ?? "UNKNOWN",
+    status: MERGE_STATES.get(raw.mergeStateStatus ?? "") ?? null,
+    viewerCanUpdateBranch: raw.viewerCanUpdateBranch === true,
+  };
 }
 
 /** A PR as a listing shows it: an Item plus its checks, review decision and Copilot status. */

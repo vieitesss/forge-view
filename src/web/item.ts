@@ -1,12 +1,13 @@
 // The Item page: a sticky header with tabs, then Overview (graph slot, body) and
 // History. Pure HTML from an `ItemDetail`; the server decides when to send it (see server.ts).
 
-import type { CheckRun, Comment, Commit, ItemDetail, Review, ReviewThread } from "../github/index.ts";
+import type { CheckRun, Comment, Commit, Item, ItemDetail, MergeState, Review, ReviewThread } from "../github/index.ts";
 import { avatar } from "./avatar.ts";
 import { copilotSlot } from "./copilot.ts";
 import { diffPane } from "./diff.ts";
 import { graphSlot, type GraphData } from "./graph.ts";
 import { html, type Child, type SafeHtml } from "./html.ts";
+import { CONFLICT_ICON, SYNC_ICON } from "./icons.ts";
 
 /** Markdown to HTML for one body in one repository (see markdown.ts). */
 export type Markdown = (text: string, repo: string) => Promise<SafeHtml>;
@@ -28,6 +29,21 @@ const ghLink = (url: string, label: Child = "↗"): SafeHtml =>
 /** The page's one-line stand-in while the Item is fetched: its name, skeleton lines, no tabs. */
 export const itemSkeleton = (title: string): SafeHtml =>
   html`<div id="item-page"><div class="item-sticky"><h1 id="item-title">${title}</h1></div><div class="skel"></div><div class="skel w60"></div><div class="skel"></div></div>`;
+
+/** A PR GitHub cannot merge: its words, and the page where a person resolves it. */
+const conflictNote = (url: string): SafeHtml =>
+  html`<a class="branch-conflict" href="${url}/conflicts" target="_blank" rel="noreferrer">${CONFLICT_ICON}Conflicts with base</a>`;
+
+/** One click merges the base branch in, as GitHub's own "Update branch" does: no menu, no confirm. */
+const updateButton = (repo: string, number: number): SafeHtml =>
+  html`<button class="branch-update" type="button" data-update-branch="${`${repo}#${number}`}" title="Update branch" aria-label="Update branch">${SYNC_ICON}Update branch</button><span class="branch-error" role="status"></span>`;
+
+/** A conflict is resolved by hand and a branch behind its base is fixed in one click; else nothing. */
+function mergeNote(item: Item, merge: MergeState | null): SafeHtml | null {
+  if (merge === null) return null;
+  if (merge.mergeable === "CONFLICTING") return conflictNote(item.url);
+  return merge.viewerCanUpdateBranch && merge.status === "BEHIND" ? updateButton(item.repo, item.number) : null;
+}
 
 function header(detail: ItemDetail, login: string | null): SafeHtml {
   const { item } = detail;
@@ -52,7 +68,7 @@ function header(detail: ItemDetail, login: string | null): SafeHtml {
     : null;
   return html`<div class="item-sticky">
   <h1 id="item-title">${item.title}</h1>
-  <div class="row" id="item-meta"><span class="badge state-${state}">${state}</span>${item.kind === "pr" && checksSummary(detail.checks)}${copilot}<a class="gh-ref" href="${item.url}" target="_blank" rel="noreferrer">${item.repo}#${item.number}</a><span class="meta-small meta-end">${userLink(item.author)} <span class="muted">updated ${item.updatedAt.slice(0, 10)}</span></span></div>
+  <div class="row" id="item-meta"><span class="badge state-${state}">${state}</span>${item.kind === "pr" && checksSummary(detail.checks)}${copilot}${item.kind === "pr" && mergeNote(item, detail.merge)}<a class="gh-ref" href="${item.url}" target="_blank" rel="noreferrer">${item.repo}#${item.number}</a><span class="meta-small meta-end">${userLink(item.author)} <span class="muted">updated ${item.updatedAt.slice(0, 10)}</span></span></div>
   <nav class="tabs" aria-label="Item views">${tabs}</nav>
 </div>`;
 }

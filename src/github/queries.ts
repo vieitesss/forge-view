@@ -41,6 +41,16 @@ const COPILOT_FIELDS = `
   reviewRequests(first: 10) { nodes { requestedReviewer { __typename ... on Bot { login } ... on User { login } } } }
 `;
 
+/**
+ * What GitHub says about merging a PR against its base branch. Only the PR page asks: the
+ * listing already sits at GitHub's resource limit, and a row shows none of it.
+ */
+const MERGE_FIELDS = `
+  mergeable
+  mergeStateStatus
+  viewerCanUpdateBranch
+`;
+
 /** One repository's Items: open PRs and issues, plus the last 30 days of merged and closed. */
 export const REPO_QUERY = `
 query Repo($owner: String!, $name: String!) {
@@ -126,7 +136,7 @@ query PullRequest($owner: String!, $name: String!, $number: Int!) {
   repository(owner: $owner, name: $name) {
     nameWithOwner
     pullRequest(number: $number) {
-      ${PR_FIELDS}${COPILOT_FIELDS}
+      ${PR_FIELDS}${COPILOT_FIELDS}${MERGE_FIELDS}
       comments(first: 100) {
         ${PAGE_INFO}
         nodes { ${ISSUE_COMMENT_FIELDS} }

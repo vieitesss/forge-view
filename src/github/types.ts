@@ -6,7 +6,7 @@
  * Bumped whenever a cached type below (`RepoItems`, `ItemDetail`) or the store's key layout
  * changes. `store.test.ts` pins a hash of those shapes next to this number.
  */
-export const CACHE_SCHEMA_VERSION = 7;
+export const CACHE_SCHEMA_VERSION = 8;
 
 export type ItemKind = "pr" | "issue";
 export type ItemState = "OPEN" | "CLOSED" | "MERGED";
@@ -55,6 +55,28 @@ export type CopilotVerdict = "green" | "blue" | "yellow";
 export interface CopilotStatus {
   verdict: CopilotVerdict | null;
   pending: boolean;
+}
+
+/** Whether GitHub can merge a PR: `CONFLICTING` means it cannot, without a human. */
+export type Mergeable = "MERGEABLE" | "CONFLICTING" | "UNKNOWN";
+
+/** How a PR stands against its base branch. `BEHIND` is the one an update of the branch fixes. */
+export type MergeStateStatus =
+  | "BEHIND"
+  | "BLOCKED"
+  | "CLEAN"
+  | "DIRTY"
+  | "DRAFT"
+  | "HAS_HOOKS"
+  | "UNKNOWN"
+  | "UNSTABLE";
+
+/** A PR's merge state, and whether the owner may ask GitHub to bring its branch up to date. */
+export interface MergeState {
+  mergeable: Mergeable;
+  /** Null when GitHub said a value this app does not know, so nothing is rendered for it. */
+  status: MergeStateStatus | null;
+  viewerCanUpdateBranch: boolean;
 }
 
 /** What a PR row shows beyond an Item. An issue has neither. */
@@ -141,6 +163,8 @@ export interface ItemDetail {
   item: Item;
   /** Copilot's status on a PR; null for an issue. */
   copilot: CopilotStatus | null;
+  /** The PR's merge state; null for an issue. */
+  merge: MergeState | null;
   comments: Comment[];
   /** Always empty for an issue. */
   reviewThreads: ReviewThread[];

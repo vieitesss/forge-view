@@ -377,3 +377,70 @@ test("a PR page carries Copilot's status, and an issue page has none", async () 
   expect((await fetchItem("acme/widgets", "pr", 7, prRunner)).copilot).toEqual({ verdict: "green", pending: true });
   expect((await fetchItem("acme/widgets", "issue", 3, issueRunner)).copilot).toBeNull();
 });
+
+test("a PR page carries its merge state and whether the owner may update its branch; an issue page has none", async () => {
+  const pageOf = (merge: Record<string, string | boolean>): GhRunner => async (args) => {
+    if (!args.includes("graphql")) return json([]);
+    return json({
+      data: {
+        repository: {
+          nameWithOwner: "acme/widgets",
+          pullRequest: {
+            number: 7,
+            title: "Add gizmo",
+            state: "OPEN",
+            url: "https://github.com/acme/widgets/pull/7",
+            updatedAt: at,
+            body: "b",
+            author: { login: "vieitesss" },
+            comments: { pageInfo: { hasNextPage: false, endCursor: null }, nodes: [] },
+            reviewThreads: { pageInfo: { hasNextPage: false, endCursor: null }, nodes: [] },
+            reviews: { pageInfo: { hasNextPage: false, endCursor: null }, nodes: [] },
+            statusCheckRollup: null,
+            commits: { nodes: [] },
+            ...merge,
+          },
+        },
+      },
+    });
+  };
+  const issueRunner: GhRunner = async () =>
+    json({
+      data: {
+        repository: {
+          nameWithOwner: "acme/widgets",
+          issue: {
+            number: 3,
+            title: "Gizmo is missing",
+            state: "OPEN",
+            url: "https://github.com/acme/widgets/issues/3",
+            updatedAt: at,
+            body: "b",
+            author: { login: "reporter" },
+            comments: { pageInfo: { hasNextPage: false, endCursor: null }, nodes: [] },
+          },
+        },
+      },
+    });
+
+  const behind = pageOf({ mergeable: "CONFLICTING", mergeStateStatus: "DIRTY", viewerCanUpdateBranch: false });
+  expect((await fetchItem("acme/widgets", "pr", 7, behind)).merge).toEqual({
+    mergeable: "CONFLICTING",
+    status: "DIRTY",
+    viewerCanUpdateBranch: false,
+  });
+
+  // A value GitHub adds later is unknown, not a name this app prints.
+  const novel = pageOf({ mergeable: "MERGEABLE", mergeStateStatus: "SOMETHING_NEW", viewerCanUpdateBranch: true });
+  expect((await fetchItem("acme/widgets", "pr", 7, novel)).merge).toEqual({
+    mergeable: "MERGEABLE",
+    status: null,
+    viewerCanUpdateBranch: true,
+  });
+
+  expect((await fetchItem("acme/widgets", "issue", 3, issueRunner)).merge).toBeNull();
+  // The listing's query stays as it is: its cost limit is tight on big repositories.
+  expect(PR_QUERY).toContain("mergeable");
+  expect(PR_QUERY).toContain("mergeStateStatus");
+  expect(PR_QUERY).toContain("viewerCanUpdateBranch");
+});
