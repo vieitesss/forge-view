@@ -33,8 +33,9 @@ interface Fake {
   focus: () => void;
 }
 
-/** The selectors the module asks for: an id, a class, a `data-` attribute, or a tag. */
+/** The selectors the module asks for: an id, a class, a `data-` attribute, a tag — or several. */
 const matches = (node: Fake, selector: string): boolean => {
+  if (selector.includes(",")) return selector.split(",").some((one) => matches(node, one.trim()));
   if (selector.startsWith("#")) return node.attrs["id"] === selector.slice(1);
   if (selector.startsWith(".")) return node.className.split(" ").includes(selector.slice(1));
   if (selector.startsWith("[")) {
@@ -138,18 +139,17 @@ const RESOLVE = {
 
 /** The page's panel: the button in both its places, the conversation, and the composer below it. */
 const panel = (verbs: Record<string, string>[] = []) => {
-  const shell = element("div", { attrs: { "data-proto": "agent", "data-proto-collapsed": "" } });
-  shell.attrs["id"] = "item-page";
+  const shell = element("div", { dataset: { proto: "agent" }, attrs: { id: "item-page", "data-proto-collapsed": "" } });
   const dock = element("aside", { className: "proto-dock" });
-  const titleToggle = element("button", { attrs: { "data-proto-toggle": "" } });
-  const headToggle = element("button", { attrs: { "data-proto-toggle": "" } });
+  const titleToggle = element("button", { dataset: { protoToggle: "" } });
+  const headToggle = element("button", { dataset: { protoToggle: "" } });
   const body = element("div", { className: "proto-body" });
-  const list = element("ol", { attrs: { "data-proto-turns": "" } });
-  const composer = element("div", { attrs: { "data-proto-compose": "" } });
-  const rack = element("div", { attrs: { "data-proto-verbs": "" } });
-  const input = element("textarea", { attrs: { "data-proto-input": "" } });
+  const list = element("ol", { dataset: { protoTurns: "" } });
+  const composer = element("div", { dataset: { protoCompose: "" } });
+  const rack = element("div", { dataset: { protoVerbs: "" } });
+  const input = element("textarea", { dataset: { protoInput: "" } });
   const note = element("span", { className: "proto-note" });
-  const send = element("button", { attrs: { "data-proto-send": "" } });
+  const send = element("button", { dataset: { protoSend: "" } });
 
   const join = (parent: Fake, ...kids: Fake[]): void => {
     for (const kid of kids) {

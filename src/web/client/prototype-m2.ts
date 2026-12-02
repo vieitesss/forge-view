@@ -1,14 +1,44 @@
 // PROTOTYPE (M2 Thread + Handoff): the browser half of the fake Thread. It types out a streaming
-// answer, opens and closes the docked panel from the Agent button (one click, or `\`), remembers
-// that fold in this browser alone, runs a quick action's fake run into the conversation, copies
-// the resume command. Nothing here fetches: no SDK call, no POST, nothing sent anywhere.
+// answer, opens and closes the docked panel from the Agent button (one click, ⌘⇧K, or `\`),
+// remembers that fold in this browser alone, runs a sent slash command's fake run into the
+// conversation, copies the resume command. Nothing here fetches: no SDK call, no POST, nothing
+// sent anywhere.
 
 /** A streamed answer types a word at a time, so the streaming state reads as streaming. */
 const WORD_MS = 26;
 /** What the streaming state says once the last word has landed. */
 const STREAMED = "done";
-/** How long a quick action's fake run says it is running before it says how it ended. */
+/** How long a verb's fake run says it is running before it says how it ended. */
 const RUN_MS = 1200;
+/** What the composer says once a message has landed: this page keeps it and nothing leaves. */
+const SENT = "PROTOTYPE: kept on this page only — nothing is sent.";
+
+/** A keydown as the Thread chord reads it: the browser's own fields, and nothing else. */
+export interface AgentKeyContext {
+  /** `event.key`. */
+  key: string;
+  /** `event.metaKey`. */
+  metaKey: boolean;
+  /** `event.ctrlKey`: the ⌘ stand-in off macOS. */
+  ctrlKey: boolean;
+  /** `event.altKey`: Alt is held, so this is another shortcut. */
+  altKey: boolean;
+  /** `event.shiftKey`. */
+  shiftKey: boolean;
+  /** The key belongs to an IME composition (`event.isComposing`, or `keyCode` 229). */
+  composing: boolean;
+  /** The key is a hold's auto-repeat, not a fresh press. */
+  repeat: boolean;
+}
+
+/**
+ * Whether this keydown is the Thread chord: ⌘⇧K, or Ctrl+Shift+K off macOS. It fires in a text
+ * field too, because a chord types nothing — `\` is the keystroke that waits for a field to end.
+ */
+export function agentKey({ key, metaKey, ctrlKey, altKey, shiftKey, composing, repeat }: AgentKeyContext): boolean {
+  if (composing || repeat) return false;
+  return !altKey && shiftKey && (metaKey || ctrlKey) && key.toLowerCase() === "k";
+}
 
 /** The elements already typing, so a section that arrives twice does not restart one. */
 const typing = new WeakSet<HTMLElement>();
@@ -46,7 +76,25 @@ const STORE = "proto-m2.collapsed";
 /** Starts every streamed answer on the page, and the Thread's fold: at load, and again when a streamed Item replaces it. */
 export function mountPrototype(): void {
   hydrate();
+  measureBar();
   for (const node of document.querySelectorAll<HTMLElement>("[data-proto-stream]")) typeOut(node);
+}
+
+/**
+ * The panel hangs under the Item's pinned bar and fills the rest of the viewport, and the stylesheet
+ * cannot read a sticky sibling's height: measure the bar into `--proto-bar`, and again whenever it
+ * changes, because the compact line adds a row to it once the title scrolls away.
+ */
+function measureBar(): void {
+  const shell = page();
+  if (shell === null || shell.dataset["proto"] === undefined) return;
+  const bar = document.querySelector<HTMLElement>(".item-sticky.item-bar");
+  if (bar === null) return;
+  const note = (): void => {
+    shell.style.setProperty("--proto-bar", `${Math.round(bar.getBoundingClientRect().height)}px`);
+  };
+  note();
+  if (typeof ResizeObserver !== "undefined") new ResizeObserver(note).observe(bar);
 }
 
 /** The one Thread on the page. */
@@ -89,9 +137,39 @@ function whoLine(label: string, at = "now"): HTMLElement {
   return who;
 }
 
+/** The verbs the composer carries, in the order the Item offers them. */
+const verbsOf = (composer: HTMLElement | null): HTMLElement[] => [...(composer?.querySelectorAll<HTMLElement>("[data-proto-verb]") ?? [])];
+
+/** A verb can run once what it waits for exists: Handoff needs a message to hand over. */
+const ready = (verb: HTMLElement): boolean => verb.dataset["protoNeeds"] !== "message" || (turns()?.children.length ?? 0) > 0;
+
+/** A line the Thread answers with, with no run behind it. */
+function saysLine(text: string): HTMLElement {
+  const turn = document.createElement("li");
+  turn.className = "proto-turn proto-agent";
+  const line = document.createElement("p");
+  line.className = "proto-run-line";
+  line.textContent = text;
+  turn.append(whoLine("Agent"), line);
+  return turn;
+}
+
 /**
- * Ask: the question is written into the transcript on this page only, and the box clears. The
- * prototype sends nothing, which is what the note above the verb says.
+ * A sent slash command: its fake run lands in the conversation, the way the old pills' runs did. A
+ * name this Item does not offer — or one with nothing to work on yet — answers with the ones there.
+ */
+function command(composer: HTMLElement | null, text: string): void {
+  const name = text.split(/\s+/)[0] ?? "";
+  const verbs = verbsOf(composer);
+  const chosen = verbs.find((verb) => verb.dataset["protoCommand"] === name);
+  if (chosen !== undefined && ready(chosen)) return run(chosen);
+  const offers = verbs.filter(ready).map((verb) => verb.dataset["protoCommand"] ?? "");
+  appendTurn(saysLine(offers.length ? `${name} is not available here. Try ${offers.join(", ")}.` : `${name} is not available here, and this Item has no commands.`));
+}
+
+/**
+ * Send: what the owner typed is written into the transcript on this page only, and the box clears.
+ * A slash command is the Thread's verb, so its fake run follows the message in.
  */
 function ask(button: HTMLButtonElement): void {
   const composer = composerOf(button);
@@ -110,7 +188,8 @@ function ask(button: HTMLButtonElement): void {
     return;
   }
   if (input) input.value = "";
-  if (note) note.textContent = "PROTOTYPE: kept on this page only — nothing is sent.";
+  if (note) note.textContent = SENT;
+  if (text.startsWith("/")) command(composer, text);
 }
 
 /** The document a done Handoff wrote, shown as the path it would be opened from. */
@@ -124,15 +203,15 @@ function pathLine(path: string): HTMLElement {
 }
 
 /** The command that resumes the Agent Session in a terminal, and the button that copies it. */
-function commandRow(command: string): HTMLElement {
+function commandRow(resume: string): HTMLElement {
   const row = document.createElement("div");
   row.className = "proto-command";
   const code = document.createElement("code");
-  code.textContent = command;
+  code.textContent = resume;
   const copy = document.createElement("button");
   copy.type = "button";
   copy.className = "proto-copy";
-  copy.dataset["protoCopy"] = command;
+  copy.dataset["protoCopy"] = resume;
   copy.textContent = "Copy";
   row.append(code, copy);
   return row;
@@ -144,34 +223,33 @@ function commandRow(command: string): HTMLElement {
  */
 const DOT_WORDS = { running: "running", blocked: "blocked" } as const;
 
-/** Puts the Thread's dot on the Agent button, or takes it away so the button reads plain again. */
+/** Puts the Thread's dot on every Agent button, or takes it away so the button reads plain again. */
 function wear(tone: keyof typeof DOT_WORDS | null): void {
-  const button = page()?.querySelector<HTMLElement>("[data-proto-toggle]") ?? null;
-  if (button === null) return;
-  button.querySelector(".proto-dot")?.remove();
-  if (tone === null) return;
-  const dot = document.createElement("span");
-  dot.className = `proto-dot ${tone}`;
-  dot.setAttribute("role", "img");
-  dot.setAttribute("aria-label", `Thread ${DOT_WORDS[tone]}`);
-  dot.setAttribute("title", `Thread ${DOT_WORDS[tone]}`);
-  button.append(dot);
+  for (const button of page()?.querySelectorAll<HTMLElement>("[data-proto-toggle]") ?? []) {
+    button.querySelector(".proto-dot")?.remove();
+    if (tone === null) continue;
+    const dot = document.createElement("span");
+    dot.className = `proto-dot ${tone}`;
+    dot.setAttribute("role", "img");
+    dot.setAttribute("aria-label", `Thread ${DOT_WORDS[tone]}`);
+    dot.setAttribute("title", `Thread ${DOT_WORDS[tone]}`);
+    button.append(dot);
+  }
 }
 
 /**
- * A quick action's run. The button carries the whole fake: what it will say it did, and whether
- * it ended done or blocked. It lands in the conversation as one status line that starts running
- * and then says how it ended, so the panel shows the run the way a real Thread would — and the
- * Agent button wears the same status while the run is under way.
+ * A verb's run. The verb carries the whole fake: what it will say it did, and whether it ended done
+ * or blocked. It lands in the conversation as one status line that starts running and then says how
+ * it ended, so the panel shows the run the way a real Thread would — and the Agent button wears the
+ * same status while the run is under way.
  */
-function run(button: HTMLButtonElement): void {
-  const data = button.dataset;
+function run(verb: HTMLElement): void {
+  const data = verb.dataset;
   const label = data["protoLabel"] ?? "Run";
   const says = data["protoSays"] ?? "";
   const blocked = data["protoOutcome"] === "blocked";
   const path = data["protoPath"] ?? null;
   const resume = data["protoResume"] ?? null;
-  button.closest("details")?.removeAttribute("open");
   const turn = document.createElement("li");
   turn.className = "proto-turn proto-agent";
   const line = document.createElement("p");
@@ -220,7 +298,7 @@ async function copy(button: HTMLButtonElement): Promise<void> {
 
 /**
  * The Agent button's one job: paint the fold the stylesheet reads, and say what pressing it will
- * do next. The tooltip names the keystroke that does the same thing.
+ * do next. The tooltip names the chord that does the same thing.
  */
 function paint(shell: HTMLElement, folded: boolean): void {
   shell.toggleAttribute("data-proto-collapsed", folded);
@@ -228,8 +306,13 @@ function paint(shell: HTMLElement, folded: boolean): void {
   for (const button of shell.querySelectorAll<HTMLElement>("[data-proto-toggle]")) {
     button.setAttribute("aria-expanded", String(!folded));
     button.setAttribute("aria-label", words);
-    button.setAttribute("title", `${words} (\\)`);
+    button.setAttribute("title", `${words} (⌘⇧K)`);
   }
+}
+
+/** Opening the panel puts the caret where the owner types: the composer's box. */
+function focusComposer(): void {
+  page()?.querySelector<HTMLTextAreaElement>("[data-proto-input]")?.focus();
 }
 
 /** The fold this browser last left the panel in, or null when it has never said. */
@@ -251,11 +334,12 @@ function remember(shell: HTMLElement, folded: boolean): void {
   }
 }
 
-/** One click, or one keystroke: the panel folds or unfolds, and the Item takes the width it frees. */
+/** One click, one keystroke: the panel folds or unfolds, and the Item takes the width it frees. */
 function fold(folded: boolean): void {
   const shell = page();
   if (shell === null || shell.dataset["proto"] === undefined) return;
   paint(shell, folded);
+  if (!folded) focusComposer();
   // An Item with no Thread yet always starts folded, so it has no fold of its own to keep.
   if (shell.dataset["protoState"] !== "empty") remember(shell, folded);
 }
@@ -289,11 +373,6 @@ export function installPrototype(): void {
     if (!button || button.disabled) return;
     if (button.dataset["protoToggle"] !== undefined) return fold(!isFolded());
     if (button.dataset["protoSend"] !== undefined) return ask(button);
-    if (button.dataset["protoRun"] !== undefined) return run(button);
-    if (button.dataset["protoCancel"] !== undefined) {
-      button.closest("details")?.removeAttribute("open");
-      return;
-    }
     if (button.dataset["protoOption"] !== undefined) return choose(button);
     if (button.dataset["protoCopy"] !== undefined) void copy(button);
   });
@@ -306,8 +385,21 @@ export function installPrototype(): void {
   });
 
   document.addEventListener("keydown", (event) => {
-    if (inField(event.target)) return;
+    // The chord is the panel's own, and it fires in a text field too: a chord types nothing.
+    if (agentKey({
+      key: event.key,
+      metaKey: event.metaKey,
+      ctrlKey: event.ctrlKey,
+      altKey: event.altKey,
+      shiftKey: event.shiftKey,
+      composing: event.isComposing || event.keyCode === 229,
+      repeat: event.repeat,
+    })) {
+      event.preventDefault(); // the page claims the chord before the browser where it allows it
+      fold(!isFolded());
+      return;
+    }
     // `\` folds the Thread from anywhere else on the page, and the button's tooltip says so.
-    if (event.key === "\\") fold(!isFolded());
+    if (event.key === "\\" && !inField(event.target)) fold(!isFolded());
   });
 }

@@ -36,6 +36,8 @@ const STATE_NAMES: Record<ThreadState, string> = {
 const SESSION_ID = "5c1f0a8e-3b0d-4c2f-9e6a-7d1b2f4a9c31";
 const RESUME = `claude --resume ${SESSION_ID}`;
 const HANDOFF_DOC = "docs/handoffs/m2-thread-handoff.md";
+/** The chord that folds the panel from anywhere, a text field included: ⌘⇧K, or Ctrl+Shift+K. */
+const CHORD = "⌘⇧K";
 
 /** What the Agent button's dot says, and the tone it wears: only a Thread that is not idle has one. */
 type ThreadTone = "running" | "waiting" | "blocked";
@@ -52,15 +54,22 @@ const DOT: Record<ThreadState, { tone: ThreadTone; words: string } | null> = {
 /** States whose composer is closed: something else owns the turn. */
 const LOCKED: ReadonlySet<ThreadState> = new Set<ThreadState>(["streaming", "blocked", "running"]);
 
-const COMPOSER_NOTE: Record<ThreadState, string> = {
-  empty: "Ask about this Item. One Thread per Item: it comes back when you reopen the page.",
+/** The states where the composer is not the owner's to type in: something else owns the turn. */
+type Owned = Exclude<ThreadState, "empty" | "answer">;
+
+const OWNED_NOTE: Record<Owned, string> = {
   streaming: "The agent is answering. Ask again when it is done.",
-  answer: "Ask a follow-up: the Thread continues.",
   question: "Answer above, or ask your own question.",
   blocked: "Auto mode refused an action. Resume the Agent Session in the terminal to take over.",
   handoff: "The Handoff is written. Continue in the terminal from here.",
   running: "Still running: leave the page and come back, the Thread is still here.",
 };
+
+/** The composer's one line: where the owner types freely, it names the commands instead. */
+const composerNote = (state: ThreadState, commands: readonly string[]): string =>
+  state === "empty" || state === "answer"
+    ? (commands.length ? `Ask anything, or type ${commands.join(", ")}.` : "Ask anything about this Item.")
+    : OWNED_NOTE[state];
 
 const PLACEHOLDER: Record<ThreadState, string> = {
   empty: "Ask what this Item leaves unclear…",
@@ -179,15 +188,15 @@ function turnsFor(state: ThreadState, item: Item): SafeHtml[] {
 }
 
 /**
- * The conversation. The list is always there, empty or not, because a quick action and the
- * composer both land their next turn in it; the empty state above it goes when one does.
+ * The conversation. The list is always there, empty or not, because a command and the composer
+ * both land their next turn in it; the empty state above it goes when one does.
  */
-function transcript(view: PrototypeView, item: Item): SafeHtml {
+function transcript(view: PrototypeView, item: Item, commands: readonly string[]): SafeHtml {
   const turns = turnsFor(view.state, item);
   const empty = turns.length
     ? null
     : html`<div class="proto-empty">
-  <p><b>No questions yet.</b> This Thread is about ${item.repo}#${item.number}: ask anything and it keeps the answer.</p>
+  <p><b>No questions yet.</b> This Thread is about ${item.repo}#${item.number}: ask anything and it keeps the answer${commands.length ? html`, or type ${commands.join(", ")} to make it act` : null}.</p>
   <ul class="muted">
     <li>“What does this change break?”</li>
     <li>“Which checks fail, and why?”</li>
@@ -197,80 +206,82 @@ function transcript(view: PrototypeView, item: Item): SafeHtml {
   return html`${empty}<ol class="proto-turns" data-proto-turns>${turns}</ol>`;
 }
 
-/* ---------- the quick actions: one fake run each, no routes ---------- */
+/* ---------- the verbs: one slash command each, one fake run, no routes ---------- */
 
-/** What one verb offers: its words, what its confirm step promises, and how its fake run ends. */
+/** What one verb offers: the command that sends it, and how its fake run ends. */
 interface PrototypeVerb {
+  /** The slash command the owner types into the composer. */
+  command: string;
   label: string;
-  /** What the run will do, said before anything starts. */
-  confirm: SafeHtml;
   /** What the fake run says it did — a blocked one says why it stopped. */
   says: string;
   outcome: "done" | "blocked";
   /** A done Handoff shows the document it wrote; a blocked run shows the command that resumes it. */
   path?: string;
   resume?: string;
+  /** A verb the Thread must have something to work on: it waits for a message. */
+  needsMessage?: boolean;
 }
 
 const VERBS: Record<PrototypeAction, PrototypeVerb> = {
   "pr-body": {
+    command: "update-pr-body",
     label: "Update PR body",
-    confirm: html`Rewrites this PR's body with <code>/visual-pr</code> and publishes it to GitHub.`,
     says: "Rewrote the PR body and published it to GitHub.",
     outcome: "done",
   },
   "resolve-conflicts": {
+    command: "resolve-conflicts",
     label: "Resolve conflicts",
-    confirm: html`Merges the base branch into the head, resolves the conflicts, runs the repo's checks and pushes the head.`,
     says: "The run stopped: auto mode refused git push, so nothing left this machine.",
     outcome: "blocked",
     resume: RESUME,
   },
   implement: {
+    command: "implement",
     label: "Implement",
-    confirm: html`Opens <code>claude</code> as the manager in a Rex session and leaves the work there.`,
     says: "Opened the manager in its Rex session.",
     outcome: "done",
   },
   handoff: {
+    command: "handoff",
     label: "Handoff",
-    confirm: html`Writes a <code>/handoff</code> document for this Thread and shows its path. It opens nothing.`,
     says: "Handoff written with /handoff; the document is the whole handover.",
     outcome: "done",
     path: HANDOFF_DOC,
     resume: RESUME,
+    needsMessage: true,
   },
 };
 
 /**
- * One action as a confirm step: the words first, then the verb that runs it. The fake run
- * carries its own ending in its dataset, so the browser never fetches anything to show it.
+ * The verbs as data, hidden in the composer: every command the owner may type carries its own fake
+ * run, so sending one fetches nothing. The confirm step the pills used to open is gone — typing the
+ * command is the confirmation.
  */
-const actionStep = (id: PrototypeAction): SafeHtml => {
-  const verb = VERBS[id];
-  return html`<details class="proto-act" data-proto-act="${id}"><summary>${verb.label}</summary><div class="proto-confirm">
-  <p>${verb.confirm}</p>
-  <button class="proto-run" type="button" data-proto-run="${id}" data-proto-label="${verb.label}" data-proto-outcome="${verb.outcome}" data-proto-says="${verb.says}"${verb.path && html` data-proto-path="${verb.path}"`}${verb.resume && html` data-proto-resume="${verb.resume}"`}>Run</button>
-  <button class="proto-cancel" type="button" data-proto-cancel>Cancel</button><span class="proto-note" role="status"></span>
-</div></details>`;
-};
+const verbRack = (offered: readonly PrototypeAction[]): SafeHtml =>
+  html`<div class="proto-verbs" data-proto-verbs hidden>${offered.map((id) => {
+    const verb = VERBS[id];
+    return html`<span data-proto-verb="${id}" data-proto-command="/${verb.command}" data-proto-label="${verb.label}" data-proto-outcome="${verb.outcome}" data-proto-says="${verb.says}"${verb.path && html` data-proto-path="${verb.path}"`}${verb.resume && html` data-proto-resume="${verb.resume}"`}${verb.needsMessage && html` data-proto-needs="message"`}></span>`;
+  })}</div>`;
 
-/**
- * The strip under the panel's header. Handoff is always offered once the Thread has something to
- * hand over; the rest are the ones the Item's own rules allowed (`prototypeActions` in item.ts).
- */
-const actionStrip = (view: PrototypeView, actions: readonly PrototypeAction[]): SafeHtml | null => {
-  const offered: PrototypeAction[] = view.state === "empty" ? [...actions] : [...actions, "handoff"];
-  return offered.length ? html`<div class="proto-actions" data-proto-actions>${offered.map(actionStep)}</div>` : null;
-};
+/** Every verb the panel carries: the ones the Item allows, and Handoff, which is the Thread's own. */
+const offeredVerbs = (actions: readonly PrototypeAction[]): PrototypeAction[] => [...actions, "handoff"];
+
+/** The commands this Thread can run now: Handoff waits until there is a message to hand over. */
+const readyCommands = (view: PrototypeView, actions: readonly PrototypeAction[]): string[] =>
+  offeredVerbs(actions)
+    .filter((id) => !VERBS[id].needsMessage || view.state !== "empty")
+    .map((id) => `/${VERBS[id].command}`);
 
 /* ---------- the panel and the one control that opens it ---------- */
 
-const composer = (view: PrototypeView): SafeHtml => {
+const composer = (view: PrototypeView, offered: readonly PrototypeAction[], commands: readonly string[]): SafeHtml => {
   const locked = LOCKED.has(view.state);
   return html`<div class="proto-composer" data-proto-compose>
-  <textarea class="proto-input" data-proto-input rows="2"${locked && html` disabled`} placeholder="${PLACEHOLDER[view.state]}" aria-label="Ask the Thread about this Item"></textarea>
-  <div class="proto-composer-row"><span class="proto-note">${COMPOSER_NOTE[view.state]}</span><span class="proto-spacer"></span><button type="button" class="proto-send" data-proto-send${locked && html` disabled`}>Ask</button></div>
+  ${verbRack(offered)}
+  <textarea class="proto-input" data-proto-input rows="2"${locked && html` disabled`} placeholder="${PLACEHOLDER[view.state]}" aria-label="Ask the Thread about this Item, or type a command"></textarea>
+  <div class="proto-composer-row"><span class="proto-note">${composerNote(view.state, commands)}</span><span class="proto-spacer"></span><button type="button" class="proto-send" data-proto-send${locked && html` disabled`}>Ask</button></div>
 </div>`;
 };
 
@@ -281,25 +292,25 @@ const startsFolded = (view: PrototypeView): boolean => view.state === "empty";
 const pressWords = (folded: boolean): string => (folded ? "Open" : "Collapse");
 
 /**
- * The Agent button the title line already had, now the panel's only toggle: the panel's fold, and
+ * The Agent button the title line already had, now the panel's only control: the panel's fold, and
  * the Thread's status dot while the Thread is not idle. An idle Thread wears no dot and keeps no
- * room for one, so the button is the plain Agent button. The tooltip names the keystroke.
+ * room for one. It is rendered in both places it belongs — the title line while folded, the panel's
+ * header while open — so the fold alone decides where it sits. The tooltip names the chord.
  */
 export const prototypeAgentButton = (view: PrototypeView): SafeHtml => {
   const dot = DOT[view.state];
   const folded = startsFolded(view);
   const words = pressWords(folded);
-  return html`<button type="button" class="proto-agent-button" data-proto-toggle aria-controls="proto-thread" aria-expanded="${folded ? "false" : "true"}" aria-label="${words} the Thread" title="${words} the Thread (\\)">${AGENT_ICON}Agent${dot && html`<span class="proto-dot ${dot.tone}" role="img" aria-label="Thread ${dot.words}" title="Thread ${dot.words}"></span>`}</button>`;
+  return html`<button type="button" class="proto-agent-button" data-proto-toggle aria-controls="proto-thread" aria-expanded="${folded ? "false" : "true"}" aria-label="${words} the Thread" aria-keyshortcuts="Meta+Shift+K Control+Shift+K" title="${words} the Thread (${CHORD})">${AGENT_ICON}Agent${dot && html`<span class="proto-dot ${dot.tone}" role="img" aria-label="Thread ${dot.words}" title="Thread ${dot.words}"></span>`}</button>`;
 };
 
-/** The panel itself: its title, the quick actions, the conversation, the composer. The status
- * words live on the Agent button's dot, so the open panel does not repeat them. */
-const dock = (view: PrototypeView, item: Item, actions: readonly PrototypeAction[]): SafeHtml =>
+/** The panel itself: the Agent button as its header, the conversation, the composer at its foot. The
+ * status words live on the button's dot, so the open panel does not repeat them. */
+const dock = (view: PrototypeView, item: Item, offered: readonly PrototypeAction[], commands: readonly string[]): SafeHtml =>
   html`<aside class="proto-dock" id="proto-thread" data-proto-thread>
-  <div class="proto-head"><h2>Thread</h2></div>
-  ${actionStrip(view, actions)}
-  <div class="proto-body">${transcript(view, item)}</div>
-  ${composer(view)}
+  <div class="proto-head">${prototypeAgentButton(view)}</div>
+  <div class="proto-body">${transcript(view, item, commands)}</div>
+  ${composer(view, offered, commands)}
 </aside>`;
 
 /* ---------- the switcher: the fake state, and nothing else ---------- */
@@ -318,19 +329,21 @@ const switcher = (view: PrototypeView): SafeHtml =>
  * The Item page with the prototype around it, or without any when the URL names none. Everything
  * it adds lives inside `#item-page`, because that is the element the streamed Item replaces:
  * chrome outside it would be orphaned by the second render. `data-proto-state` is the fake
- * Thread's state, which the client reads so an Item with no Thread yet starts folded.
+ * Thread's state, which the client reads so an Item with no Thread yet starts folded. The head is
+ * outside the two columns, so the panel hangs from the header the page pins.
  */
 export function prototypeItemPage(
   view: PrototypeView,
   item: Item,
-  content: SafeHtml,
+  head: SafeHtml,
+  panes: SafeHtml,
   actions: readonly PrototypeAction[],
 ): SafeHtml {
   const folded = startsFolded(view);
   return html`<div id="item-page" data-proto="agent" data-proto-state="${view.state}"${folded && html` data-proto-collapsed`}>
 <style>${raw(PROTOTYPE_STYLES)}</style>
-<div class="proto-main">${content}</div>
-${dock(view, item, actions)}
+${head}
+<div class="proto-cols"><div class="proto-main">${panes}</div>${dock(view, item, offeredVerbs(actions), readyCommands(view, actions))}</div>
 ${switcher(view)}
 </div>`;
 }
@@ -340,30 +353,21 @@ ${switcher(view)}
 const PROTOTYPE_STYLES = `
 /* PROTOTYPE (M2 Thread + Handoff). Scoped to a prototype page: no rule here applies without
    #item-page[data-proto]. Reuses the app's tokens; removed with the branch. */
-#item-page[data-proto] { --proto-dock: 380px; padding-bottom: calc(var(--space-7) * 2); }
-#item-page[data-proto] .proto-head { display: flex; align-items: center; gap: var(--space-3); padding: var(--space-3) 0; border-bottom: 1px solid var(--line); }
-#item-page[data-proto] .proto-head h2 { margin: 0; font-size: 12px; text-transform: uppercase; letter-spacing: .07em; color: var(--muted); }
+#item-page[data-proto] { --proto-dock: 380px; --proto-bar: 0px; --proto-switcher: 44px; padding-bottom: calc(var(--space-7) * 2); }
+#item-page[data-proto] .proto-head { display: flex; align-items: center; padding: var(--space-1) 0 var(--space-3); border-bottom: 1px solid var(--line); }
 .proto-spacer { flex: 1 1 auto; }
-/* The Agent button: the menu's gold word, now a toggle. Pressed while the panel is open. */
-.proto-agent-button { display: inline-flex; align-items: center; gap: var(--space-2); padding: var(--space-1) var(--space-3);
-  border: 1px solid transparent; border-radius: 6px; background: none; color: var(--agent); font: inherit; font-size: 12px; cursor: pointer; }
+/* The Agent button: the menu's gold word, now the panel's toggle. It never wears a box — in the
+   title line it closes the row, and while the panel is open it is the panel's own header. */
+.proto-agent-button { display: inline-flex; align-items: center; gap: var(--space-2); padding: var(--space-1) 0; border: 0; background: none;
+  color: var(--agent); font: inherit; font-size: 12px; cursor: pointer; }
 .proto-agent-button svg { width: 16px; height: 16px; flex: none; fill: currentColor; }
-.proto-agent-button:hover { background: var(--hover); }
-.proto-agent-button[aria-expanded="true"] { background: var(--panel); border-color: var(--line); }
-/* The quick actions: pills that open their confirm step under the strip, never a popover that
-   leaves the panel. */
-.proto-actions { display: flex; flex-wrap: wrap; align-items: flex-start; gap: var(--space-2); padding: var(--space-3) 0; border-bottom: 1px solid var(--line); }
-.proto-act > summary { padding: var(--space-1) var(--space-3); border: 1px solid var(--line); border-radius: 999px;
-  font-size: 12px; cursor: pointer; list-style: none; }
-.proto-act > summary::-webkit-details-marker { display: none; }
-.proto-act > summary:hover { background: var(--hover); }
-.proto-act[open] { flex: 1 0 100%; }
-.proto-act[open] > summary { background: var(--hover); }
-.proto-confirm { margin-top: var(--space-2); padding: var(--space-3); border: 1px solid var(--line); border-radius: 8px; background: var(--bg); }
-.proto-confirm p { margin: 0 0 var(--space-3); font-size: 12px; }
-.proto-run, .proto-cancel, .proto-send, .proto-copy, .proto-option { font: inherit; font-size: 12px; color: var(--text);
+.proto-agent-button:hover { text-decoration: underline; }
+/* Open, the button is the panel's header: the title line's copy makes way for it. */
+#item-page[data-proto]:not([data-proto-collapsed]) .item-agents .proto-agent-button { display: none; }
+/* The composer's buttons: Ask, Copy, and one AskUserQuestion option. */
+.proto-send, .proto-copy, .proto-option { font: inherit; font-size: 12px; color: var(--text);
   background: none; border: 1px solid var(--line); border-radius: 6px; padding: var(--space-1) var(--space-3); cursor: pointer; }
-.proto-run:hover, .proto-cancel:hover, .proto-send:hover, .proto-copy:hover, .proto-option:hover { background: var(--hover); }
+.proto-send:hover, .proto-copy:hover, .proto-option:hover { background: var(--hover); }
 .proto-send[disabled] { color: var(--muted); cursor: default; background: none; }
 .proto-send { border-color: var(--focus); }
 /* The turns: the owner's question in its own tinted block, the agent's answer as open prose. */
@@ -404,16 +408,22 @@ const PROTOTYPE_STYLES = `
   background: var(--bg); color: var(--text); font: 14px/1.5 var(--sans); }
 .proto-input:disabled { color: var(--muted); background: var(--panel); }
 .proto-composer-row { display: flex; align-items: center; gap: var(--space-3); margin-top: var(--space-2); }
-/* The Item stays in its column, the Thread docks beside it, and folding it away gives the Item
-   the width it frees. */
+/* The Item stays in its column and the Thread docks beside it, in the row under the fixed header,
+   so the panel can hang from that header. Folding it away gives the Item the width it frees. */
 body:has(#item-page[data-proto]) main.shell { max-width: 1180px; }
-#item-page[data-proto] { display: flex; align-items: flex-start; gap: var(--space-6); }
-#item-page[data-proto] > .proto-main { flex: 1 1 auto; min-width: 0; }
-.proto-dock { flex: 0 0 var(--proto-dock); position: sticky; top: var(--space-5); max-height: calc(100vh - var(--space-7));
-  display: flex; flex-direction: column; padding: var(--space-3) var(--space-4); background: var(--panel); border: 1px solid var(--line); border-radius: 10px; }
+.proto-cols { display: flex; align-items: flex-start; gap: var(--space-6); }
+.proto-cols > .proto-main { flex: 1 1 auto; min-width: 0; }
+/* The panel starts where the pinned header ends and reaches the viewport's bottom, whether the
+   Thread is long or empty. --proto-bar is the bar's height, measured by the client. */
+.proto-dock { flex: 0 0 var(--proto-dock); position: sticky; top: var(--proto-bar);
+  height: calc(100vh - var(--proto-bar)); height: calc(100dvh - var(--proto-bar));
+  display: flex; flex-direction: column; padding: var(--space-3) var(--space-4) 0;
+  background: var(--panel); border: 1px solid var(--line); border-radius: 10px; }
 /* The conversation is the one thing that scrolls: the Item beside it never moves, and the
-   composer stays put under it. */
+   composer stays put at the panel's foot. */
 .proto-dock .proto-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; }
+/* The composer keeps the floating prototype bar's footprint clear of its box. */
+.proto-dock .proto-composer { flex: none; padding-bottom: var(--proto-switcher); }
 /* Folded, the panel is gone: the Agent button is the only trace of it on the page. */
 #item-page[data-proto-collapsed] .proto-dock { display: none; }
 /* The status dot: only a Thread that is not idle wears one — animated while it runs, accent when

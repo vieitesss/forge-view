@@ -445,13 +445,15 @@ export function itemPage(
   const body = bodyHtml(item.body, item.bodyHTML);
   const history = historyHtml(detail);
   const diff = item.kind === "pr" && html`<div class="tab-pane" data-pane="diff">${diffPane(detail.files)}</div>`;
-  const content = html`${header(detail, login, sessions, implementation, prototype)}
-  <div class="tab-pane" data-pane="overview"><div id="graph-slot">${graphSlot(graph)}</div>${body}</div>
+  const content = html`<div class="tab-pane" data-pane="overview"><div id="graph-slot">${graphSlot(graph)}</div>${body}</div>
   <div class="tab-pane" data-pane="history">${panel("history", "History", history)}</div>
   ${diff}`;
+  const head = header(detail, login, sessions, implementation, prototype);
+  // PROTOTYPE (M2): the head stands outside the thrownaway panel's two columns, so the panel can
+  // hang from the header the page pins. Without a variant the page is exactly today's.
   return prototype
-    ? prototypeItemPage(prototype, item, content, prototypeActions(detail, implementation))
-    : html`<div id="item-page">${content}</div>`;
+    ? prototypeItemPage(prototype, item, head, content, prototypeActions(detail, implementation))
+    : html`<div id="item-page">${head}${content}</div>`;
 }
 
 /** An Item of a repository outside the Allowlist: its name and the way to GitHub, nothing fetched. */

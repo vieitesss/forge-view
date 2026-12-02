@@ -1,8 +1,8 @@
-# PROTOTYPE — M2 Thread + Handoff: the Agent button opens the Thread
+# PROTOTYPE — M2 Thread + Handoff: the Agent button is the Thread panel
 
 Throwaway. Branch `m2-prototype`, never merged. Nothing here starts an Agent Session, calls the
 SDK or writes anything: every Thread on this page is fake data in `src/web/prototype-m2.ts`, and
-the browser half in `src/web/client/prototype-m2.ts` only types, folds, runs a fake action and
+the browser half in `src/web/client/prototype-m2.ts` only types, folds, runs a fake command and
 copies.
 
 **The question:** what should a Thread look like on the Item page?
@@ -12,9 +12,11 @@ asking) · Handoff makes the agent write a `/handoff` document, and the site sho
 copyable `claude --resume <id>` command · it opens nothing · the Thread is a **panel docked at the
 right of the Item**, not a tab and not a drawer.
 
-**This round:** the `<icon> Agent` button the title line already had *is* the panel. Clicking it
-(or `\`) opens and closes the Thread; its dropdown menu and its session chip are gone, and
-everything they offered now lives inside the panel.
+**This round:** the `<icon> Agent` button is the panel. While the panel is shut it sits at the end
+of the title line; open, it *is* the panel's header — same ✦ icon, same `Agent` word, no pressed
+box — and clicking it there shuts the panel and gives the title line its button back. The panel
+fills the viewport under the pinned header, and the old quick-action pills are gone: the verbs are
+slash commands typed into the composer.
 
 ## Run it
 
@@ -27,30 +29,43 @@ an issue and add `variant=agent`:
 
 | URL | What it shows |
 | --- | --- |
-| `/item/firestartr-pro/firestartr/255?variant=agent` | PR #255 — the owner's own open PR: **Update PR body** and, once the Thread has a message, **Handoff** |
+| `/item/firestartr-pro/firestartr/255?variant=agent` | PR #255 — the owner's own open PR: `update-pr-body` and, once the Thread has a message, `handoff` |
 | `/item/firestartr-pro/firestartr/255?variant=agent&state=answer` | the same Item with a finished answer, so the panel arrives open |
-| `/item/firestartr-pro/firestartr/901?variant=agent&state=answer` | issue 901 (seeded in the sandbox store) — an open issue: **Implement** and **Handoff**, and no Diff tab |
+| `/item/firestartr-pro/firestartr/901?variant=agent&state=answer` | issue 901 (seeded in the sandbox store) — an open issue: `implement` and `handoff`, and no Diff tab |
 
 Drop `?variant=` and the Item page is today's page, unchanged. A conflicting PR of your own adds
-**Resolve conflicts** beside **Update PR body**; #255 does not conflict, so it does not show it.
+`resolve-conflicts`; #255 does not conflict, so it does not offer it.
 
 ## The one control
 
-- The **`✦ Agent` button in the title line** is the only toggle: one click, or **`\`**, opens or
-  closes the panel, and it reads as pressed while the panel is open. Its tooltip names the
-  keystroke. There is no rail, no floating button and nothing in the item bar.
-- The button carries the Thread's **status dot**, so a closed panel still says what is happening:
-  hollow with no Thread yet, animated warn while running, accent when it waits on you, red when
-  blocked, green when done.
+- The **`✦ Agent` button** is the only toggle. While the panel is shut it closes the title line;
+  while the panel is open it is the panel's header, in place of the old `THREAD` label. Both are
+  the same button, rendered in both places, so the fold alone decides where it sits — and it never
+  wears a border or a pressed background.
+- **⌘⇧K** (Ctrl+Shift+K off macOS) opens and closes it from anywhere, **a text field included**:
+  a chord types nothing, so the browser's fields do not swallow it. `\` still folds the panel too,
+  but only outside text fields, where it would otherwise type. The chord is in the button's
+  tooltip; opening the panel puts the caret in the composer.
+- The button carries the Thread's **status dot**, so a shut panel still says what is happening:
+  none while the Thread is idle (no Thread yet, or a finished one), animated warn while it runs,
+  accent when it waits on you, red when it is blocked.
 - The fold is **remembered in this browser only** (`localStorage`, prototype afterthought, no
   server state), so a reload keeps what you last chose. An Item with **no Thread yet** always
-  starts closed: there is nothing to open onto.
-- The expanded panel: a `Thread` head, the quick actions under it, the conversation (the only
-  thing that scrolls), the composer at the foot. The status words stay on the Agent button's dot,
-  which is still on screen while the panel is open.
+  starts shut: there is nothing to open onto.
 
-The floating bar at the bottom is the prototype's own: `?state=` picks the fake Thread state, each
-entry a URL, so a state is shareable and survives a reload.
+## The panel's frame
+
+- It starts where the **pinned header** ends and reaches the **bottom of the viewport**, whether
+  the Thread is long or short: it is sticky under the header, and the page scrolls behind it. The
+  header's height is measured into `--proto-bar` (the compact line adds a row to it while
+  scrolling), so the panel never overlaps the tabs and never leaves a gap under itself.
+- The **conversation is the one thing that scrolls inside it**; the Item beside it never moves,
+  and the composer stays put at the panel's foot. An empty Thread fills the panel the same way.
+- The floating prototype bar at the bottom of the page **does not cover the composer**: the
+  composer keeps its footprint clear.
+
+The floating bar is the prototype's own: `?state=` picks the fake Thread state, each entry a URL,
+so a state is shareable and survives a reload.
 
 ## Reading a Thread at a glance
 
@@ -58,21 +73,26 @@ entry a URL, so a state is shareable and survives a reload.
   page background, so it follows light and dark from the same tokens).
 - **Agent messages are plain prose** at 16px/1.5 — markdown, lists and code, no bubble.
 
-## The quick actions
+## The commands
 
-Under the panel's header, one pill per verb the Item allows, each opening a confirm step that says
-what it will do before anything runs (the same confirm pattern the real Agent menu uses):
+No pills any more. A verb is a **slash command typed into the composer**, and the one line under
+the composer names the ones this Item offers — `Ask anything, or type /update-pr-body.` The empty
+state says the same thing before there is a Thread to read.
 
-| Action | Offered when | Its fake run |
+| Command | Offered when | Its fake run |
 | --- | --- | --- |
-| Update PR body | the owner's own open PR | running → done |
-| Resolve conflicts | that PR conflicts with its base | running → blocked, with the resume command |
-| Implement | an open issue whose directory to open in exists | running → done |
-| Handoff | the Thread has at least one message | running → done, with the document path and the copyable `claude --resume <id>` |
+| `/update-pr-body` | the owner's own open PR | running → done |
+| `/resolve-conflicts` | that PR conflicts with its base | running → blocked, with the resume command |
+| `/implement` | an open issue whose directory to open in exists | running → done |
+| `/handoff` | the Thread has at least one message | running → done, with the document path and the copyable `claude --resume <id>` |
 
-Each run lands in the conversation as one status line — running first, then done or blocked — so
-the panel shows a run the way a real Thread would. **Nothing is real:** no POST, no route, no SDK;
-the status is the button's own dataset.
+- A sent command lands as your message, then its run lands under it as one status line — running
+  first, then done or blocked — so the panel shows a run the way a real Thread would.
+- **There is no confirm step.** Typing the command is the confirmation; the old "say what it will
+  do, then Run" step did not fit a single line you already committed to by sending it.
+- An unknown command, or one this Item does not offer, answers with one short line naming the
+  commands that are there.
+- **Nothing is real:** no POST, no route, no SDK; the status is the command's own dataset.
 
 ## The fake Thread states
 
@@ -91,15 +111,14 @@ The dot maps `empty→none`, `streaming→running`, `answer→done`, `question�
 
 ## Judging it
 
-- Does the existing `✦ Agent` button read as "this page has a Thread" — and is the dot enough to
-  tell you it is waiting on you while the panel is closed, or does a closed Thread need a word?
-- Pressed/unpressed is the only signal that the panel is open; is that enough, or does the button
-  need to say "Thread" rather than "Agent"?
-- Are your messages and the agent's tellable apart at a glance, without reading who said what?
-- Four pills is a lot to put at the top of a panel: do they crowd the conversation, and should the
-  ones that do not apply to this Item be shown greyed instead of hidden?
-- Once an action has run, is its status line enough of a record, or does it want to become a chip
+- Open, the ✦ Agent button is the panel's title: does it read as the Thread's header, or does a
+  panel want its own word (`THREAD`) back?
+- Closing it means clicking that header. Is that discoverable, or does the panel want a ✕ as well?
+- Is ⌘⇧K the chord you would reach for, and does the tooltip say enough?
+- Are slash commands the right shape for the verbs — and does the one line under the composer name
+  enough of them, or does the Thread want a command list to open?
+- Once a command has run, is its status line enough of a record, or does it want to become a chip
   that stays?
 
-Ask for combinations freely ("the button says Thread, the panel keeps the pills"); that is the
+Ask for combinations freely ("the button says Thread, the panel keeps a close ✕"); that is the
 answer this prototype is after.
