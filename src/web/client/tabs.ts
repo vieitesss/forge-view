@@ -21,7 +21,8 @@ const hashed = (hash: string): { tab: string; closed: boolean } => {
 /** The hashed tab; an unknown hash (a Markdown anchor, say) keeps the current tab, else the first. */
 export function syncTab(): void {
   const names = tabNames();
-  const chosen = hashed(location.hash);
+  // No hash is the default state: the first tab, and the list that tab starts on (Open).
+  const chosen = location.hash === "" ? { tab: names[0] ?? "", closed: false } : hashed(location.hash);
   if (names.includes(chosen.tab)) {
     setTab(chosen.tab);
     document.documentElement.dataset["list"] = chosen.closed ? "closed" : "open";
