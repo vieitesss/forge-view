@@ -5,6 +5,7 @@ import { syncCompactBar } from "./compact.ts";
 import { mountPageGraph } from "./graph.ts";
 import { resumeAgentSessions } from "./agent-session.ts";
 import { syncSplitViews } from "./diff.ts";
+import { mountPrototype } from "./prototype-m2.ts";
 import { syncTab } from "./tabs.ts";
 
 export interface SectionPayload {
@@ -35,6 +36,7 @@ function handle(section: string, payload: SectionPayload): void {
       syncCompactBar(); // the title the header's pinned line follows has just been replaced
       resumeAgentSessions(); // a run the streamed Item arrived in the middle of
       syncSplitViews(); // a Diff pane that arrives after split was picked
+      mountPrototype(); // PROTOTYPE (M2): a fake Thread whose Item streamed in after the load
       return;
     }
     case "empty": {

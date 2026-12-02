@@ -21,6 +21,7 @@ import { emptyMessage, homeContent, repoSection, skeletonSection } from "./home.
 import { graphData } from "./graph.ts";
 import { html, type Child, type SafeHtml } from "./html.ts";
 import { canResolveConflicts, canUpdatePrBody, itemPage, itemSkeleton, untrackedItem } from "./item.ts";
+import { prototypeView } from "./prototype-m2.ts";
 import { page, pageEnd, repoShort, sectionChunk } from "./layout.ts";
 import { repoPage, repoSkeleton, untrackedRepo } from "./repo.ts";
 import { sameOrigin } from "./same-origin.ts";
@@ -208,12 +209,15 @@ export function createHandler(deps: AppDeps): (request: Request) => Promise<Resp
    * Item was never fetched), the page again in its place. A repository outside the Allowlist
    * is never fetched.
    */
-  async function item(owner: string, name: string, rawNumber: string): Promise<Response> {
+  async function item(owner: string, name: string, rawNumber: string, search: URLSearchParams): Promise<Response> {
     const display = `${owner}/${name}`;
     const ref = parseItemRef(owner, name, rawNumber);
     if (ref === null) return new Response("not found", { status: 404 });
     const { repo, number } = ref;
     const title = `${repoShort(display)}#${number}`;
+    // PROTOTYPE (M2 Thread + Handoff): `?variant=` picks one of the throwaway Thread layouts and
+    // `?state=` one of its fake Thread states. With no variant both are null and the page is today's.
+    const prototype = prototypeView(search);
     if (!store.trackedRepositories().includes(repo)) {
       return htmlResponse(html`${shell(title, "", untrackedItem(display, number, `${display}#${number}`))}${pageEnd(review)}`);
     }
@@ -226,6 +230,7 @@ export function createHandler(deps: AppDeps): (request: Request) => Promise<Resp
         login,
         sessions.list(detail.item.repo, detail.item.number),
         implementation(detail.item.repo),
+        prototype,
       );
     const cached = store.getItem(repo, number);
     const content = cached
@@ -497,7 +502,8 @@ export function createHandler(deps: AppDeps): (request: Request) => Promise<Resp
   }
 
   return async (request) => {
-    const { pathname } = new URL(request.url);
+    const url = new URL(request.url);
+    const { pathname } = url;
     const readOnly = request.method === "GET" || request.method === "HEAD";
     /** Page, API and asset routes are read-only: any other method is refused with the ones allowed. */
     const get = (route: () => Response | Promise<Response>): Response | Promise<Response> =>
@@ -513,7 +519,7 @@ export function createHandler(deps: AppDeps): (request: Request) => Promise<Resp
       const [head, a, b, c] = parts;
       if (pathname === "/") return get(home);
       if (head === "repo" && a && b && parts.length === 3) return get(() => repo(a, b));
-      if (head === "item" && a && b && c && parts.length === 4) return get(() => item(a, b, c));
+      if (head === "item" && a && b && c && parts.length === 4) return get(() => item(a, b, c, url.searchParams));
       if (head === "api" && a === "item" && b && c && parts.length === 5 && parts[4]) return get(() => hoverItem(b, c, parts[4]!));
       if (head === "api" && a === "search" && parts.length === 2) {
         const query = new URL(request.url).searchParams.get("q") ?? "";
