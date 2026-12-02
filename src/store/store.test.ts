@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { Worker } from "node:worker_threads";
 
-import type { Item, ItemDetail, RepoItems } from "../github/types.ts";
+import { CACHE_SCHEMA_VERSION, type Item, type ItemDetail, type RepoItems } from "../github/types.ts";
 import { openStore } from "./store.ts";
 
 const temporary = (): { dir: string; path: string } => {
@@ -92,16 +92,16 @@ test("untrack drops that repository's cache rows and no others", () => {
   store.track("prefapp/claims");
   store.track("prefapp/claims-v2");
   store.putRepo("prefapp/claims", repoItems("prefapp/claims"));
-  store.putItem("prefapp/claims", "pr", 1, itemDetail("prefapp/claims", 1));
+  store.putItem("prefapp/claims", 1, itemDetail("prefapp/claims", 1));
   store.putRepo("prefapp/claims-v2", repoItems("prefapp/claims-v2"));
-  store.putItem("prefapp/claims-v2", "issue", 3, itemDetail("prefapp/claims-v2", 3));
+  store.putItem("prefapp/claims-v2", 3, itemDetail("prefapp/claims-v2", 3));
 
   store.untrack("prefapp/claims");
 
   expect(store.getRepo("prefapp/claims")).toBeNull();
-  expect(store.getItem("prefapp/claims", "pr", 1)).toBeNull();
+  expect(store.getItem("prefapp/claims", 1)).toBeNull();
   expect(store.getRepo("prefapp/claims-v2")).not.toBeNull();
-  expect(store.getItem("prefapp/claims-v2", "issue", 3)).not.toBeNull();
+  expect(store.getItem("prefapp/claims-v2", 3)).not.toBeNull();
 });
 
 test("put then get round-trips the value and its fetched-at time", () => {
@@ -113,13 +113,13 @@ test("put then get round-trips the value and its fetched-at time", () => {
   expect(store.getRepo("prefapp/claims")).toBeNull();
 
   store.putRepo("prefapp/claims", items);
-  store.putItem("prefapp/claims", "pr", 465, detail);
+  store.putItem("prefapp/claims", 465, detail);
 
   const cachedRepo = store.getRepo("prefapp/claims");
   expect(cachedRepo?.value).toEqual(items);
   expect(cachedRepo?.fetchedAt.getTime()).toBe(new Date("2026-03-04T05:06:07.000Z").getTime());
 
-  const cachedItem = store.getItem("prefapp/claims", "pr", 465);
+  const cachedItem = store.getItem("prefapp/claims", 465);
   expect(cachedItem?.value).toEqual(detail);
   expect(cachedItem?.fetchedAt.getTime()).toBe(new Date("2026-03-04T05:06:07.000Z").getTime());
 
@@ -152,21 +152,21 @@ test("a schema version bump keeps the Allowlist and drops the cache", () => {
   second.close();
 });
 
-test("a row cached under version 1, before PR checks, review decision and commits, is a miss", () => {
+test("a row cached under version 2, keyed by kind, is a miss", () => {
   const path = storePath();
   const first = openStore(path);
   first.track("prefapp/claims");
   first.putRepo("prefapp/claims", repoItems("prefapp/claims"));
-  first.putItem("prefapp/claims", "pr", 1, itemDetail("prefapp/claims", 1));
+  first.putItem("prefapp/claims", 1, itemDetail("prefapp/claims", 1));
   first.close();
 
   const raw = new Database(path);
-  raw.exec("PRAGMA user_version = 1");
+  raw.exec("PRAGMA user_version = 2");
   raw.close();
 
   const second = openStore(path);
   expect(second.getRepo("prefapp/claims")).toBeNull();
-  expect(second.getItem("prefapp/claims", "pr", 1)).toBeNull();
+  expect(second.getItem("prefapp/claims", 1)).toBeNull();
   second.close();
 });
 
@@ -232,22 +232,93 @@ test("an unreadable cache row is a miss, not an error", () => {
   const path = storePath();
   const first = openStore(path);
   first.putRepo("prefapp/claims", repoItems("prefapp/claims"));
-  first.putItem("prefapp/claims", "pr", 1, itemDetail("prefapp/claims", 1));
+  first.putItem("prefapp/claims", 1, itemDetail("prefapp/claims", 1));
   first.close();
 
   const raw = new Database(path);
   const update = raw.query<unknown, [Uint8Array, string]>("UPDATE cache SET value = ? WHERE key = ?");
   update.run(new Uint8Array([1, 2, 3, 4]), "repo:prefapp/claims");
-  update.run(Bun.zstdCompressSync(new TextEncoder().encode("not json")), "item:prefapp/claims:pr:1");
+  update.run(Bun.zstdCompressSync(new TextEncoder().encode("not json")), "item:prefapp/claims:1");
   raw.close();
 
   const second = openStore(path);
   expect(second.getRepo("prefapp/claims")).toBeNull();
-  expect(second.getItem("prefapp/claims", "pr", 1)).toBeNull();
+  expect(second.getItem("prefapp/claims", 1)).toBeNull();
   second.close();
 
   const after = new Database(path);
   const left = after.query<{ n: number }, []>("SELECT count(*) AS n FROM cache").get();
   after.close();
   expect(left?.n).toBe(0);
+});
+
+test("an Item is stored by repository and number, whichever kind it is, in any repository case", () => {
+  const store = openStore(":memory:");
+  const issue = itemDetail("Prefapp/Claims", 12);
+  issue.item.kind = "issue";
+
+  store.putItem("Prefapp/Claims", 12, issue);
+
+  expect(store.getItem("prefapp/claims", 12)?.value.item.kind).toBe("issue");
+  expect(store.getItem("prefapp/claims", 13)).toBeNull();
+  expect(store.getItem("prefapp/other", 12)).toBeNull();
+});
+
+test("an Item summary comes from the cached detail first, else the cached listing, else nothing", () => {
+  const store = openStore(":memory:");
+  const listed = repoItems("Prefapp/Claims");
+  const merged = { ...pullRequest("Prefapp/Claims", 5), state: "MERGED" as const, checks: null, reviewDecision: null };
+  const openIssue = { ...pullRequest("Prefapp/Claims", 6), kind: "issue" as const };
+  store.putRepo("prefapp/claims", { ...listed, mergedLast30Days: [merged], openIssues: [openIssue] });
+
+  expect(store.itemSummary("prefapp/claims", 1)?.title).toBe("PR 1");
+  expect(store.itemSummary("PREFAPP/claims", 5)?.state).toBe("MERGED");
+  expect(store.itemSummary("prefapp/claims", 6)?.kind).toBe("issue");
+  expect(store.itemSummary("prefapp/claims", 99)).toBeNull();
+  expect(store.itemSummary("prefapp/nothing-cached", 1)).toBeNull();
+
+  const detail = itemDetail("Prefapp/Claims", 1);
+  detail.item.title = "From the detail";
+  store.putItem("prefapp/claims", 1, detail);
+  store.putItem("prefapp/claims", 99, itemDetail("Prefapp/Claims", 99));
+
+  expect(store.itemSummary("prefapp/claims", 1)?.title).toBe("From the detail");
+  expect(store.itemSummary("prefapp/claims", 99)?.number).toBe(99);
+});
+
+/** Every key path of the cached types, built from complete values, so a field change is seen. */
+const shapeOf = (value: unknown, path = ""): string[] => {
+  if (Array.isArray(value)) return value.flatMap((entry) => shapeOf(entry, `${path}[]`));
+  if (value !== null && typeof value === "object") {
+    return Object.entries(value).flatMap(([key, entry]) => shapeOf(entry, `${path}.${key}`));
+  }
+  return [path];
+};
+
+test("the cached shape and CACHE_SCHEMA_VERSION change together", () => {
+  const item: Item = { ...pullRequest("a/b", 1) };
+  const pr = { ...item, checks: "SUCCESS" as const, reviewDecision: "APPROVED" as const };
+  const detail: ItemDetail = {
+    item,
+    comments: [{ author: "a", body: "b", createdAt: "c", url: "u", path: "p", line: 1 }],
+    reviewThreads: [
+      { resolved: true, outdated: false, comments: [{ author: "a", body: "b", createdAt: "c", url: "u", path: "p", line: 1 }] },
+    ],
+    checks: [{ name: "n", status: "s", conclusion: "c", url: "u" }],
+    files: [{ path: "p", additions: 1, deletions: 1, patch: "x" }],
+    commits: [{ oid: "o", abbreviatedOid: "a", headline: "h", author: "a", committedDate: "d", url: "u" }],
+  };
+  const repo: RepoItems = {
+    repo: "a/b",
+    url: "u",
+    openPRs: [{ ...pr, inFlight: true }],
+    openIssues: [item],
+    mergedLast30Days: [pr],
+    closedLast30Days: [item],
+  };
+
+  const hash = Bun.hash(shapeOf(repo).sort().join(" ") + "|" + shapeOf(detail).sort().join(" ")).toString(36);
+
+  // Changing a cached type changes the hash: bump CACHE_SCHEMA_VERSION and update both literals here.
+  expect([CACHE_SCHEMA_VERSION, hash]).toEqual([3, "2126elpt616xk"]);
 });

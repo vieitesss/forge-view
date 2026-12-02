@@ -163,13 +163,13 @@ export function createPoller(deps: PollerDeps): Poller {
   const refreshItem = (rawRepo: string, kind: ItemKind, number: number): Promise<void> => {
     const repo = parseRepo(rawRepo)?.id;
     if (repo === undefined) return Promise.resolve();
-    const cached = store.getItem(repo, kind, number);
+    const cached = store.getItem(repo, number);
     if (cached !== null && now() - cached.fetchedAt.getTime() < ITEM_FRESH_MS) return Promise.resolve();
     const tracked = isTracked(repo);
-    return share(itemFetches, `${repo}:${kind}:${number}`, () =>
+    return share(itemFetches, `${repo}:${number}`, () =>
       attempt(repo, async () => {
         const detail = await fetchItem(repo, kind, number);
-        if (!tracked || isTracked(repo)) store.putItem(repo, kind, number, detail);
+        if (!tracked || isTracked(repo)) store.putItem(repo, number, detail);
       }),
     );
   };

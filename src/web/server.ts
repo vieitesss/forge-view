@@ -3,7 +3,6 @@
 // `(Request) => Response` so tests drive it without opening a port.
 
 import { sendFeedback } from "../review/server.ts";
-import type { Item } from "../github/index.ts";
 import type { Poller } from "../poller/index.ts";
 import { parseRepo } from "../repo-id.ts";
 import type { Store } from "../store/index.ts";
@@ -99,11 +98,7 @@ export function createHandler(deps: AppDeps): (request: Request) => Promise<Resp
     const number = Number(rawNumber);
     const repo = parseRepo(`${owner}/${name}`)?.id;
     if (repo === undefined) return new Response("not found", { status: 404 });
-    const listed = store.getRepo(repo)?.value;
-    const found: Item | undefined = listed
-      ? [...listed.openPRs, ...listed.openIssues, ...listed.mergedLast30Days, ...listed.closedLast30Days].find((item) => item.number === number)
-      : undefined;
-    const item = found ?? store.getItem(repo, "pr", number)?.value.item ?? store.getItem(repo, "issue", number)?.value.item;
+    const item = store.itemSummary(repo, number);
     if (!item) return new Response("not found", { status: 404 });
     const { repo: itemRepo, number: itemNumber, kind, title, state, author, body } = item;
     return Response.json({ repo: itemRepo, number: itemNumber, kind, title, state, author, body });

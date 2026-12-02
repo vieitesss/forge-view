@@ -8,14 +8,11 @@ import { mkdirSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 
-import type { ItemDetail, ItemKind, RepoItems } from "../github/types.ts";
+import { CACHE_SCHEMA_VERSION, type Item, type ItemDetail, type RepoItems } from "../github/types.ts";
 import { repoId } from "../repo-id.ts";
 
-/**
- * Bumped whenever the cached shape changes. On a mismatch the cache table is dropped and
- * recreated; the Allowlist survives, because the owner's list is not cache.
- */
-const SCHEMA_VERSION = 2;
+// On a `CACHE_SCHEMA_VERSION` mismatch the cache table is dropped and recreated; the
+// Allowlist survives, because the owner's list is not cache.
 
 /** What `src/github` fetched, and when. `fetchedAt` is what the polling loop ages out. */
 export interface Cached<T> {
@@ -31,8 +28,11 @@ export interface Store {
   untrack(repo: string): void;
   getRepo(repo: string): Cached<RepoItems> | null;
   putRepo(repo: string, items: RepoItems): void;
-  getItem(repo: string, kind: ItemKind, number: number): Cached<ItemDetail> | null;
-  putItem(repo: string, kind: ItemKind, number: number, detail: ItemDetail): void;
+  /** Issues and PRs share one number space per repository, so an Item is found by number alone. */
+  getItem(repo: string, number: number): Cached<ItemDetail> | null;
+  putItem(repo: string, number: number, detail: ItemDetail): void;
+  /** An Item's summary, from its cached detail, else from the cached repository listing. */
+  itemSummary(repo: string, number: number): Item | null;
   close(): void;
 }
 
@@ -40,7 +40,7 @@ export interface Store {
 export const defaultStorePath = (): string => join(homedir(), ".forge-view", "forge-view.db");
 
 const repoKey = (repo: string): string => `repo:${repo}`;
-const itemKey = (repo: string, kind: ItemKind, number: number): string => `item:${repo}:${kind}:${number}`;
+const itemKey = (repo: string, number: number): string => `item:${repo}:${number}`;
 
 const encode = (value: unknown): Uint8Array => Bun.zstdCompressSync(JSON.stringify(value));
 
@@ -68,9 +68,9 @@ export function openStore(path: string = defaultStorePath()): Store {
   const { user_version: version } = db.query<{ user_version: number }, []>("PRAGMA user_version").get() ?? {
     user_version: 0,
   };
-  if (version !== SCHEMA_VERSION) {
+  if (version !== CACHE_SCHEMA_VERSION) {
     db.exec("DROP TABLE IF EXISTS cache");
-    db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
+    db.exec(`PRAGMA user_version = ${CACHE_SCHEMA_VERSION}`);
   }
   db.exec("CREATE TABLE IF NOT EXISTS cache (key TEXT PRIMARY KEY, fetched_at INTEGER NOT NULL, value BLOB NOT NULL)");
 
@@ -114,6 +114,16 @@ export function openStore(path: string = defaultStorePath()): Store {
     deletePrefix.run(prefix, prefix);
   });
 
+  const itemSummary = (repo: string, number: number): Item | null => {
+    const id = repoId(repo);
+    const detail = read<ItemDetail>(itemKey(id, number));
+    if (detail !== null) return detail.value.item;
+    const listing = read<RepoItems>(repoKey(id))?.value;
+    if (listing === undefined) return null;
+    const listed: Item[] = [...listing.openPRs, ...listing.openIssues, ...listing.mergedLast30Days, ...listing.closedLast30Days];
+    return listed.find((item) => item.number === number) ?? null;
+  };
+
   return {
     trackedRepositories: () => listRepos.all().map((row) => row.repo),
     track: (repo) => {
@@ -122,8 +132,9 @@ export function openStore(path: string = defaultStorePath()): Store {
     untrack,
     getRepo: (repo) => read<RepoItems>(repoKey(repoId(repo))),
     putRepo: (repo, items) => write(repoKey(repoId(repo)), items),
-    getItem: (repo, kind, number) => read<ItemDetail>(itemKey(repoId(repo), kind, number)),
-    putItem: (repo, kind, number, detail) => write(itemKey(repoId(repo), kind, number), detail),
+    getItem: (repo, number) => read<ItemDetail>(itemKey(repoId(repo), number)),
+    putItem: (repo, number, detail) => write(itemKey(repoId(repo), number), detail),
+    itemSummary,
     close: () => db.close(),
   };
 }

@@ -157,6 +157,16 @@ test("the hover card's data comes from the cache, and an unknown Item is a 404",
   expect(miss.status).toBe(404);
 });
 
+test("the hover card finds an Item cached only as detail, whichever kind and repository case", async () => {
+  const { store: s, handler } = app();
+  const issue = { ...pr("Acme/Busy", 31, { title: "Only fetched in full" }), kind: "issue" as const };
+  s.putItem("acme/busy", 31, { item: issue, comments: [], reviewThreads: [], checks: [], files: [], commits: [] });
+
+  const res = await get(handler, "/api/item/ACME/busy/31");
+
+  expect(await res.json()).toMatchObject({ repo: "Acme/Busy", number: 31, kind: "issue", title: "Only fetched in full" });
+});
+
 test("Repo and Item pages are not built yet but stay inside the layout", async () => {
   const { handler } = app();
 

@@ -263,7 +263,7 @@ test("concurrent manual refreshes of one repository share a single fetch", async
 
 test("an Item fetched a moment ago is served from the cache, not refetched", async () => {
   const { poller, github, store, clock } = harness([]);
-  store.putItem("prefapp/daggerverse", "pr", 465, itemDetail("prefapp/daggerverse", "pr", 465));
+  store.putItem("prefapp/daggerverse", 465, itemDetail("prefapp/daggerverse", "pr", 465));
 
   await poller.refreshItem("prefapp/daggerverse", "pr", 465);
   expect(github.itemCalls).toEqual([]);
@@ -272,7 +272,7 @@ test("an Item fetched a moment ago is served from the cache, not refetched", asy
   await poller.refreshItem("prefapp/daggerverse", "pr", 465);
 
   expect(github.itemCalls).toEqual(["prefapp/daggerverse#465"]);
-  expect(store.getItem("prefapp/daggerverse", "pr", 465)?.value.item.number).toBe(465);
+  expect(store.getItem("prefapp/daggerverse", 465)?.value.item.number).toBe(465);
 });
 
 test("an Item with nothing cached is fetched and stored", async () => {
@@ -281,7 +281,7 @@ test("an Item with nothing cached is fetched and stored", async () => {
   await poller.refreshItem("prefapp/daggerverse", "issue", 472);
 
   expect(github.itemCalls).toEqual(["prefapp/daggerverse#472"]);
-  expect(store.getItem("prefapp/daggerverse", "issue", 472)?.value.item.kind).toBe("issue");
+  expect(store.getItem("prefapp/daggerverse", 472)?.value.item.kind).toBe("issue");
   expect(poller.status().repos).toEqual([]);
 });
 
@@ -302,7 +302,7 @@ test("a repository name in any case is one repository: one fetch, one status ent
   ]);
 
   expect(github.itemCalls).toEqual(["prefapp/claims#465"]);
-  expect(store.getItem("prefapp/claims", "pr", 465)?.value.item.number).toBe(465);
+  expect(store.getItem("prefapp/claims", 465)?.value.item.number).toBe(465);
 });
 
 test("a repository untracked mid-cycle is neither fetched nor written back to the cache", async () => {

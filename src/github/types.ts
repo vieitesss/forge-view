@@ -2,6 +2,12 @@
 // Tracked Repository, Item, In-flight PR, Link, Closing Link. Nothing here talks to
 // GitHub; `gh.ts` does, and `repo.ts` / `item.ts` shape its answers into these.
 
+/**
+ * Bumped whenever a cached type below (`RepoItems`, `ItemDetail`) or the store's key layout
+ * changes. `store.test.ts` pins a hash of those shapes next to this number.
+ */
+export const CACHE_SCHEMA_VERSION = 3;
+
 export type ItemKind = "pr" | "issue";
 export type ItemState = "OPEN" | "CLOSED" | "MERGED";
 
