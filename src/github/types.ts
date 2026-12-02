@@ -6,7 +6,7 @@
  * Bumped whenever a cached type below (`RepoItems`, `ItemDetail`) or the store's key layout
  * changes. `store.test.ts` pins a hash of those shapes next to this number.
  */
-export const CACHE_SCHEMA_VERSION = 8;
+export const CACHE_SCHEMA_VERSION = 9;
 
 export type ItemKind = "pr" | "issue";
 export type ItemState = "OPEN" | "CLOSED" | "MERGED";
@@ -161,6 +161,10 @@ export interface Commit {
 
 export interface ItemDetail {
   item: Item;
+  /** The PR's head branch, as GitHub reports it: the branch the body write reads. Null for an issue. */
+  headRefName: string | null;
+  /** GitHub's answer on whether the owner opened this PR: the body write's gate. Always false for an issue. */
+  viewerDidAuthor: boolean;
   /** Copilot's status on a PR; null for an issue. */
   copilot: CopilotStatus | null;
   /** The PR's merge state; null for an issue. */

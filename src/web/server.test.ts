@@ -1,5 +1,7 @@
 import { afterEach, expect, spyOn, test } from "bun:test";
+import { rmSync } from "node:fs";
 
+import type { AgentEvent, AgentRunner } from "../agent/index.ts";
 import { fakeClock } from "../fake-clock.ts";
 import { RateLimited, fetchItem } from "../github/index.ts";
 import type { BranchUpdateResult, CopilotRequestResult, GhRunner, Item, ItemDetail, ListedPR, RepoItems, Review } from "../github/index.ts";
@@ -11,9 +13,12 @@ import { ISSUE_CLOSED_ICON, MERGED_ICON, PR_DRAFT_ICON, PR_ICON } from "./icons.
 import { createHandler } from "./server.ts";
 
 let store: Store | undefined;
+/** Every run's working directory: a real temp directory the registry created. */
+const agentCwds: string[] = [];
 afterEach(() => {
   store?.close();
   store = undefined;
+  for (const cwd of agentCwds.splice(0)) rmSync(cwd, { recursive: true, force: true });
 });
 
 const pr = (repo: string, number: number, extra: Partial<ListedPR> = {}): ListedPR => ({
@@ -93,6 +98,7 @@ const app = (
     markdown?: RenderMarkdown;
     copilotReview?: (repo: string, number: number) => Promise<CopilotRequestResult>;
     updateBranch?: (repo: string, number: number) => Promise<BranchUpdateResult>;
+    agentRunner?: AgentRunner;
   } = {},
 ) => {
   const clock = fakeClock();
@@ -107,6 +113,7 @@ const app = (
     markdown: options.markdown ?? (async (text) => `<p>${text}</p>`),
     copilotReview: options.copilotReview ?? (async () => ({ status: "requested" })),
     updateBranch: options.updateBranch ?? (async () => ({ status: "updated" })),
+    agentRunner: options.agentRunner ?? fakeAgent([]),
   });
   return { store, handler };
 };
@@ -205,7 +212,7 @@ test("the hover card finds an Item cached only as detail, whichever kind and rep
   const { store: s, handler } = app();
   s.track("acme/busy");
   const issue = { ...pr("Acme/Busy", 31, { title: "Only fetched in full" }), kind: "issue" as const };
-  s.putItem("acme/busy", 31, { item: issue, copilot: null, merge: null, comments: [], reviewThreads: [], reviews: [], checks: [], files: [], commits: [] });
+  s.putItem("acme/busy", 31, { item: issue, headRefName: null, viewerDidAuthor: false, copilot: null, merge: null, comments: [], reviewThreads: [], reviews: [], checks: [], files: [], commits: [] });
 
   const res = await get(handler, "/api/item/ACME/busy/31");
 
@@ -525,6 +532,8 @@ test("a draft PR row on Home shows GitHub's draft octicon and no Draft flag", as
 
 const detail = (repo: string, number: number, extra: Partial<ItemDetail> = {}): ItemDetail => ({
   item: pr(repo, number, { title: "Add the widget", body: "Widget **body**", author: "alice" }),
+  headRefName: "widget",
+  viewerDidAuthor: true,
   copilot: null,
   merge: null,
   comments: [],
@@ -1521,4 +1530,232 @@ test("a PR that conflicts with its base says so, with GitHub's way to resolve it
   expect(page).toContain("Conflicts with base");
   expect(page).toContain(`<a class="branch-conflict" href="https://github.com/acme/busy/pull/7/conflicts" target="_blank" rel="noreferrer"`);
   expect(page).not.toContain("data-update-branch");
+});
+
+/* ---------- Update PR body: one Agent Session per PR, started from the page ---------- */
+
+/** A runner that yields the script, or — for "in flight" — never ends, as a live run would not. */
+interface FakeAgent extends AgentRunner {
+  prompts: string[];
+}
+
+const fakeAgent = (events: AgentEvent[] | "in flight"): FakeAgent => {
+  const prompts: string[] = [];
+  return {
+    prompts,
+    run: (prompt, options) => {
+      prompts.push(prompt);
+      agentCwds.push(options.cwd);
+      return events === "in flight"
+        ? (async function* () {
+            await new Promise<void>(() => {});
+          })()
+        : (async function* () {
+            for (const event of events) yield event;
+          })();
+    },
+  };
+};
+
+/** A run is driven in the background: a macrotask flush lands its finish after the response. */
+const settle = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 0));
+
+/** The PR the body write is about: the owner's own, open, from a branch called `widget`. */
+const ownPr = (repo: string, number: number, extra: Partial<ItemDetail> = {}): ItemDetail =>
+  detail(repo, number, { item: pr(repo, number, { author: "owner" }), ...extra });
+
+test("a POST on the owner's own open PR starts one Agent Session for that PR", async () => {
+  const agent = fakeAgent([{ type: "session-id", id: "s-1" }]);
+  const { store: s, handler } = app({ agentRunner: agent });
+  s.track("acme/busy");
+  s.putItem("acme/busy", 7, ownPr("acme/busy", 7));
+
+  const res = await post(handler, "/api/agent/pr-body/acme/busy/7");
+
+  expect(res.status).toBe(202);
+  expect(await res.json()).toEqual({ status: "running" });
+  expect(agent.prompts).toHaveLength(1);
+  expect(agent.prompts[0]).toContain("acme/busy#7");
+  expect(agent.prompts[0]).toContain("`widget`");
+  expect(agent.prompts[0]).toContain("https://github.com/acme/busy/pull/7");
+});
+
+test("the PR body route refuses a closed PR, someone else's PR, an issue, an untracked repository and a cross-origin POST", async () => {
+  const agent = fakeAgent([]);
+  const { store: s, handler } = app({ agentRunner: agent });
+  s.track("acme/busy");
+  s.putItem("acme/busy", 7, ownPr("acme/busy", 7, { item: pr("acme/busy", 7, { state: "CLOSED" }) }));
+  s.putItem("acme/busy", 8, ownPr("acme/busy", 8, { viewerDidAuthor: false }));
+  s.putItem("acme/busy", 9, ownPr("acme/busy", 9, { item: issue("acme/busy", 9) }));
+  s.putItem("acme/busy", 10, ownPr("acme/busy", 10, { headRefName: null }));
+
+  const closed = await post(handler, "/api/agent/pr-body/acme/busy/7");
+  const notOwn = await post(handler, "/api/agent/pr-body/acme/busy/8");
+  const anIssue = await post(handler, "/api/agent/pr-body/acme/busy/9");
+  const noBranch = await post(handler, "/api/agent/pr-body/acme/busy/10");
+  const untracked = await post(handler, "/api/agent/pr-body/other/thing/7");
+  const foreign = await post(handler, "/api/agent/pr-body/acme/busy/7", { origin: "https://elsewhere.example" });
+
+  expect([closed.status, notOwn.status, anIssue.status, noBranch.status, untracked.status]).toEqual([404, 404, 404, 404, 404]);
+  expect(foreign.status).toBe(403);
+  expect(agent.prompts).toHaveLength(0);
+});
+
+test("a PR closed since the last poll is refused, because the click reads it again first", async () => {
+  const agent = fakeAgent([]);
+  let asked = "";
+  const { store: s, handler } = app({
+    agentRunner: agent,
+    poller: fakePoller(["acme/busy"], {
+      // GitHub answers the forced read with a PR that closed after the page was rendered.
+      onRefreshItem: (repo, kind, number, force) => {
+        asked = `${repo}:${kind}:${number}:force=${force}`;
+        s.putItem(repo, number, ownPr(repo, number, { item: pr(repo, number, { state: "CLOSED" }) }));
+      },
+    }),
+  });
+  s.track("acme/busy");
+  s.putItem("acme/busy", 7, ownPr("acme/busy", 7));
+
+  const res = await post(handler, "/api/agent/pr-body/acme/busy/7");
+
+  expect(asked).toBe("acme/busy:pr:7:force=true");
+  expect(res.status).toBe(404);
+  expect(agent.prompts).toHaveLength(0);
+});
+
+test("a head branch no command may carry hides the button and is refused before any run", async () => {
+  const agent = fakeAgent([]);
+  const { store: s, handler } = app({ agentRunner: agent });
+  s.track("acme/busy");
+  s.putItem("acme/busy", 7, ownPr("acme/busy", 7, { headRefName: "feat/`x`;y" }));
+
+  const page = await (await get(handler, "/item/acme/busy/7")).text();
+  const res = await post(handler, "/api/agent/pr-body/acme/busy/7");
+
+  expect(page).not.toContain("data-pr-body");
+  expect(res.status).toBe(422);
+  expect(await res.text()).toContain("legal branch name");
+  expect(agent.prompts).toHaveLength(0);
+});
+
+test("a second click while a session runs starts no second one", async () => {  const agent = fakeAgent("in flight");
+  const { store: s, handler } = app({ agentRunner: agent });
+  s.track("acme/busy");
+  s.putItem("acme/busy", 7, ownPr("acme/busy", 7));
+
+  const first = await post(handler, "/api/agent/pr-body/acme/busy/7");
+  const again = await post(handler, "/api/agent/pr-body/acme/busy/7");
+
+  expect(await first.json()).toEqual({ status: "running" });
+  expect(await again.json()).toEqual({ status: "running" });
+  expect(agent.prompts).toHaveLength(1);
+});
+
+test("the status route reports the run until it ends, and nothing for a PR never run", async () => {
+  const agent = fakeAgent("in flight");
+  const { store: s, handler } = app({ agentRunner: agent });
+  s.track("acme/busy");
+  s.putItem("acme/busy", 7, ownPr("acme/busy", 7));
+  s.putItem("acme/busy", 8, ownPr("acme/busy", 8));
+
+  const never = await get(handler, "/api/agent/pr-body/acme/busy/8");
+  await post(handler, "/api/agent/pr-body/acme/busy/7");
+  const running = await get(handler, "/api/agent/pr-body/acme/busy/7");
+
+  expect(never.status).toBe(404);
+  expect(await running.json()).toEqual({ status: "running" });
+});
+
+test("a finished run forces the Item's refresh, so the new body shows without waiting", async () => {
+  const refreshed: string[] = [];
+  const poller = fakePoller(["acme/busy"], {
+    onRefreshItem: (repo, kind, number, force) => refreshed.push(`${repo}:${kind}:${number}:force=${force}`),
+  });
+  const agent = fakeAgent([{ type: "session-id", id: "s-1" }, { type: "result", text: "Rewrote the body" }]);
+  const { store: s, handler } = app({ poller, agentRunner: agent });
+  s.track("acme/busy");
+  s.putItem("acme/busy", 7, ownPr("acme/busy", 7));
+
+  await post(handler, "/api/agent/pr-body/acme/busy/7");
+  await settle();
+
+  // One forced read before the run is allowed to start, one after it wrote the body.
+  expect(refreshed).toEqual(["acme/busy:pr:7:force=true", "acme/busy:pr:7:force=true"]);
+  expect(await (await get(handler, "/api/agent/pr-body/acme/busy/7")).json()).toEqual({ status: "done" });
+});
+
+test("the Update PR body button shows on the owner's own open PRs only", async () => {
+  const { store, handler } = app();
+  store.track("acme/busy");
+  store.putItem("acme/busy", 7, ownPr("acme/busy", 7));
+  store.putItem("acme/busy", 8, ownPr("acme/busy", 8, { viewerDidAuthor: false }));
+  store.putItem("acme/busy", 9, ownPr("acme/busy", 9, { item: pr("acme/busy", 9, { state: "CLOSED" }) }));
+  store.putItem("acme/busy", 10, ownPr("acme/busy", 10, { item: issue("acme/busy", 10) }));
+
+  const pages = await Promise.all([7, 8, 9, 10].map(async (number) => (await get(handler, `/item/acme/busy/${number}`)).text()));
+
+  expect(tagOf(pages[0] as string, `data-pr-body="acme/busy#7"`)).toContain(`<button class="pr-body-update" type="button"`);
+  expect(pages[0]).toContain("Update PR body</button>");
+  expect(pages.slice(1).map((page) => page.includes("data-pr-body"))).toEqual([false, false, false]);
+});
+
+test("a session still running says it is updating, with the button disabled", async () => {
+  const agent = fakeAgent("in flight");
+  const { store: s, handler } = app({ agentRunner: agent });
+  s.track("acme/busy");
+  s.putItem("acme/busy", 7, ownPr("acme/busy", 7));
+
+  await post(handler, "/api/agent/pr-body/acme/busy/7");
+  const page = await (await get(handler, "/item/acme/busy/7")).text();
+
+  expect(page).toContain("Updating PR body…");
+  expect(tagOf(page, `data-pr-body="acme/busy#7"`)).toContain("disabled");
+});
+
+test("a finished run shows its result line, what it was refused, and the command that resumes it", async () => {
+  const agent = fakeAgent([
+    { type: "session-id", id: "abc-123" },
+    { type: "denied", denial: { id: "t1", tool: "Bash", input: { command: "git push origin main" }, message: "auto mode blocked this" } },
+    // A denial the run only listed: no message, so the call itself is the line.
+    { type: "denied", denial: { id: "t2", tool: "Edit", input: { file_path: "src/web/styles.ts" }, message: null } },
+    // Neither a message nor an input: the tool alone is still worth reporting.
+    { type: "denied", denial: { id: "t3", tool: "WebFetch", input: {}, message: null } },
+    { type: "result", text: "Rewrote the body: the why, then the change" },
+  ]);
+  const { store: s, handler } = app({ agentRunner: agent });
+  s.track("acme/busy");
+  s.putItem("acme/busy", 7, ownPr("acme/busy", 7));
+
+  await post(handler, "/api/agent/pr-body/acme/busy/7");
+  await settle();
+  const page = await (await get(handler, "/item/acme/busy/7")).text();
+
+  expect(page).toContain(`<span class="pr-body-status" role="status">Rewrote the body: the why, then the change</span>`);
+  expect(page).toContain("<code>Bash</code> auto mode blocked this");
+  expect(page).toContain("<code>Edit</code> src/web/styles.ts");
+  expect(page).toContain("<li><code>WebFetch</code></li>");
+  expect(page).toContain(`<code class="pr-body-resume" title="Copy to resume this Agent Session in the terminal">claude --resume abc-123</code>`);
+  expect(page).not.toContain("Updating PR body");
+  expect(tagOf(page, `data-pr-body="acme/busy#7"`)).not.toContain("disabled");
+});
+
+test("a run that failed says why, reports what it was refused, and offers no approval", async () => {
+  const agent = fakeAgent([
+    { type: "session-id", id: "abc-456" },
+    { type: "denied", denial: { id: "t1", tool: "Bash", input: { command: "git push origin main" }, message: "auto mode blocked this" } },
+    { type: "error", message: "the SDK stream ended" },
+  ]);
+  const { store: s, handler } = app({ agentRunner: agent });
+  s.track("acme/busy");
+  s.putItem("acme/busy", 7, ownPr("acme/busy", 7));
+
+  await post(handler, "/api/agent/pr-body/acme/busy/7");
+  await settle();
+  const page = await (await get(handler, "/item/acme/busy/7")).text();
+
+  expect(page).toContain(`<span class="pr-body-status failed" role="status">the SDK stream ended</span>`);
+  expect(page).toContain(`<ul class="pr-body-denials"><li><code>Bash</code> auto mode blocked this</li></ul>`);
+  expect(page).toContain("claude --resume abc-456");
+  expect(page).not.toContain("Approve");
 });

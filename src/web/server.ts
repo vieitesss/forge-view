@@ -3,6 +3,7 @@
 // `(Request) => Response` so tests drive it without opening a port.
 
 import { systemClock, type Clock } from "../clock.ts";
+import { buildPrBodyPrompt, createAgentSessions, isLegalBranchName, type AgentRunner } from "../agent/index.ts";
 import { RateLimited, type BranchUpdateResult, type CopilotRequestResult } from "../github/index.ts";
 import { sendFeedback } from "../review/server.ts";
 import type { Poller } from "../poller/index.ts";
@@ -11,7 +12,7 @@ import type { Store } from "../store/index.ts";
 import { emptyMessage, homeContent, repoSection, skeletonSection } from "./home.ts";
 import { graphData } from "./graph.ts";
 import { html, type Child, type SafeHtml } from "./html.ts";
-import { itemPage, itemSkeleton, untrackedItem } from "./item.ts";
+import { canUpdatePrBody, itemPage, itemSkeleton, untrackedItem } from "./item.ts";
 import { page, pageEnd, repoShort, sectionChunk } from "./layout.ts";
 import { cachedMarkdown, type RenderMarkdown } from "./markdown.ts";
 import { repoPage, repoSkeleton, untrackedRepo } from "./repo.ts";
@@ -35,6 +36,8 @@ export interface AppDeps {
   copilotReview: (repo: string, number: number) => Promise<CopilotRequestResult>;
   /** Merges a PR's base branch into it; the second write, injected so tests never reach GitHub. */
   updateBranch: (repo: string, number: number) => Promise<BranchUpdateResult>;
+  /** Runs the Agent Sessions' prompts through the SDK; injected so tests never reach it. */
+  agentRunner: AgentRunner;
 }
 
 const HTML = { "content-type": "text/html; charset=utf-8" };
@@ -68,8 +71,17 @@ function streamedPage(shell: SafeHtml, end: SafeHtml, run: (send: SendSection) =
 }
 
 export function createHandler(deps: AppDeps): (request: Request) => Promise<Response> {
-  const { store, poller, assets, review, login, clock = systemClock, copilotReview, updateBranch } = deps;
+  const { store, poller, assets, review, login, clock = systemClock, copilotReview, updateBranch, agentRunner } = deps;
   const markdown = cachedMarkdown(deps.markdown);
+  // One session per Item. A run that ends makes the Item stale — the agent just wrote its body —
+  // so the poller reads it again and the page shows the new body without waiting.
+  const sessions = createAgentSessions({
+    runner: agentRunner,
+    clock,
+    onFinish: (session) => {
+      void poller.refreshItem(session.repo, "pr", session.number, { force: true });
+    },
+  });
 
   const shell = (title: string, active: string, content: Child): SafeHtml =>
     page({ title, repos: store.trackedRepositories(), login, active, content });
@@ -122,7 +134,9 @@ export function createHandler(deps: AppDeps): (request: Request) => Promise<Resp
     }
 
     const cached = store.getItem(repo, number);
-    const content = cached ? await itemPage(cached.value, markdown, graphData(store, cached.value.item), login) : itemSkeleton(`${display}#${number}`);
+    const content = cached
+      ? await itemPage(cached.value, markdown, graphData(store, cached.value.item), login, sessions.get(repo, number))
+      : itemSkeleton(`${display}#${number}`);
     return streamedPage(shell(title, repo, content), pageEnd(review), async (send) => {
       const known = cached?.value.item.kind ?? store.itemSummary(repo, number)?.kind;
       // The kind is unknown for an Item never listed: try a PR, then an issue.
@@ -134,7 +148,7 @@ export function createHandler(deps: AppDeps): (request: Request) => Promise<Resp
       if (!fresh) {
         send("error", { message: errorOf(repo) ?? "GitHub returned nothing for this Item" });
       } else if (fresh.fetchedAt.getTime() !== cached?.fetchedAt.getTime()) {
-        send("item", { html: await itemPage(fresh.value, markdown, graphData(store, fresh.value.item), login) });
+        send("item", { html: await itemPage(fresh.value, markdown, graphData(store, fresh.value.item), login, sessions.get(repo, number)) });
       }
     });
   }
@@ -188,6 +202,16 @@ export function createHandler(deps: AppDeps): (request: Request) => Promise<Resp
   }
 
   /**
+   * One write route's `<owner>/<name>/<n>` as the store's keys: null when it names no Item, so
+   * every handler refuses a bad path the same way before it asks GitHub anything.
+   */
+  function parseItemRef(owner: string, name: string, rawNumber: string): { repo: string; number: number } | null {
+    const repo = parseRepo(`${owner}/${name}`)?.id;
+    const number = /^[1-9]\d*$/.test(rawNumber) ? Number(rawNumber) : NaN;
+    return repo === undefined || !Number.isSafeInteger(number) ? null : { repo, number };
+  }
+
+  /**
    * POST /api/copilot-review/<owner>/<name>/<n>: the one write in the app. A repository
    * outside the Allowlist is refused before anything is asked of GitHub, and a request that
    * went through refreshes what the click changed, so the pending state survives a reload.
@@ -197,17 +221,15 @@ export function createHandler(deps: AppDeps): (request: Request) => Promise<Resp
     // Every request to this server is same-origin: another page's POST spends the owner's credits.
     if (!sameOrigin(request)) return new Response("forbidden", { status: 403 });
 
-    const repo = parseRepo(`${owner}/${name}`)?.id;
-    const number = /^[1-9]\d*$/.test(rawNumber) ? Number(rawNumber) : NaN;
-    if (repo === undefined || !Number.isSafeInteger(number)) return new Response("not found", { status: 404 });
-    if (!store.trackedRepositories().includes(repo)) return new Response("not found", { status: 404 });
+    const ref = parseItemRef(owner, name, rawNumber);
+    if (!ref || !store.trackedRepositories().includes(ref.repo)) return new Response("not found", { status: 404 });
 
-    const result = await copilotReview(repo, number);
+    const result = await copilotReview(ref.repo, ref.number);
     if (result.status !== "error") {
       // The Item's detail and its repository's listing both now say pending: refresh each, the
       // Item even though it was read a moment ago, because the click is what made it stale.
-      void poller.refreshItem(repo, "pr", number, { force: true });
-      void poller.refreshRepo(repo);
+      void poller.refreshItem(ref.repo, "pr", ref.number, { force: true });
+      void poller.refreshRepo(ref.repo);
     }
     return Response.json(result, { status: result.status === "error" ? 502 : 200 });
   }
@@ -221,24 +243,64 @@ export function createHandler(deps: AppDeps): (request: Request) => Promise<Resp
     if (request.method !== "POST") return new Response("method not allowed", { status: 405, headers: { allow: "POST" } });
     if (!sameOrigin(request)) return new Response("forbidden", { status: 403 });
 
-    const repo = parseRepo(`${owner}/${name}`)?.id;
-    const number = /^[1-9]\d*$/.test(rawNumber) ? Number(rawNumber) : NaN;
-    if (repo === undefined || !Number.isSafeInteger(number)) return new Response("not found", { status: 404 });
-    if (!store.trackedRepositories().includes(repo)) return new Response("not found", { status: 404 });
+    const ref = parseItemRef(owner, name, rawNumber);
+    if (!ref || !store.trackedRepositories().includes(ref.repo)) return new Response("not found", { status: 404 });
 
-    const item = store.itemSummary(repo, number);
+    const item = store.itemSummary(ref.repo, ref.number);
     if (item?.kind !== "pr" || item.state !== "OPEN") return new Response("not found", { status: 404 });
 
     let result: BranchUpdateResult;
     try {
-      result = await updateBranch(repo, number);
+      result = await updateBranch(ref.repo, ref.number);
     } catch (error) {
       // A rate limit, or a `gh` that never reached GitHub: the client shows the words inline.
       if (error instanceof RateLimited) poller.backOff(error);
       result = { status: "error", message: error instanceof Error ? error.message : String(error) };
     }
-    if (result.status === "updated") void poller.refreshItem(repo, "pr", number, { force: true });
+    if (result.status === "updated") void poller.refreshItem(ref.repo, "pr", ref.number, { force: true });
     return Response.json(result, { status: { updated: 200, conflict: 409, forbidden: 403, error: 502 }[result.status] });
+  }
+
+  /**
+   * POST /api/agent/pr-body/<owner>/<name>/<n>: the Update PR body button. Same guards as the
+   * other writes — this origin, a Tracked Repository — plus GitHub's own answers that the PR
+   * is open and that the owner wrote it. The run takes minutes, so the answer is the session it
+   * started; GET on the same path says where that session stands.
+   */
+  async function requestPrBody(owner: string, name: string, rawNumber: string, request: Request): Promise<Response> {
+    if (!sameOrigin(request)) return new Response("forbidden", { status: 403 });
+
+    const ref = parseItemRef(owner, name, rawNumber);
+    if (!ref || !store.trackedRepositories().includes(ref.repo)) return new Response("not found", { status: 404 });
+
+    // The page's copy can be a poll old, and the write is the one moment it matters: read the
+    // PR again, then judge the PR GitHub just described.
+    await poller.refreshItem(ref.repo, "pr", ref.number, { force: true });
+    const detail = store.getItem(ref.repo, ref.number)?.value;
+    if (detail === undefined) return new Response("not found", { status: 404 });
+    // One-shot, on the owner's own open PRs: nothing else has a body to write. A head branch no
+    // command may carry is its own refusal, so the click does not read as a missing PR.
+    if (!canUpdatePrBody(detail)) {
+      return detail.headRefName !== null && !isLegalBranchName(detail.headRefName)
+        ? new Response("the PR's head branch is not a legal branch name", { status: 422 })
+        : new Response("not found", { status: 404 });
+    }
+
+    const session = sessions.start({
+      repo: detail.item.repo,
+      number: ref.number,
+      kind: "pr-body",
+      prompt: buildPrBodyPrompt({ repo: detail.item.repo, number: ref.number, headBranch: detail.headRefName, url: detail.item.url }),
+    });
+    return Response.json({ status: session.state }, { status: 202 });
+  }
+
+  /** GET /api/agent/pr-body/…: where the Item's session stands; 404 when none was started. */
+  function prBodyStatus(owner: string, name: string, rawNumber: string): Response {
+    const ref = parseItemRef(owner, name, rawNumber);
+    if (!ref) return new Response("not found", { status: 404 });
+    const session = sessions.get(ref.repo, ref.number);
+    return session ? Response.json({ status: session.state }) : new Response("not found", { status: 404 });
   }
 
   async function font(file: string): Promise<Response> {
@@ -277,6 +339,12 @@ export function createHandler(deps: AppDeps): (request: Request) => Promise<Resp
       }
       if (head === "api" && a === "update-branch" && b && c && parts[4] && parts.length === 5) {
         return await requestBranchUpdate(b, c, parts[4], request);
+      }
+      if (head === "api" && a === "agent" && b === "pr-body" && c && parts[4] && parts[5] && parts.length === 6) {
+        // POST starts the run; a read says where it stands. Any other method, or a bad number,
+        // answers before the registry is touched.
+        if (request.method === "POST") return await requestPrBody(c, parts[4], parts[5], request);
+        return readOnly ? prBodyStatus(c, parts[4], parts[5]) : new Response("method not allowed", { status: 405, headers: { allow: "GET, HEAD, POST" } });
       }
       if (review && pathname === "/api/feedback/send") {
         if (request.method !== "POST") return new Response("method not allowed", { status: 405, headers: { allow: "POST" } });

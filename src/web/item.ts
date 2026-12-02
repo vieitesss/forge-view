@@ -1,6 +1,7 @@
 // The Item page: a sticky header with tabs, then Overview (graph slot, body) and
 // History. Pure HTML from an `ItemDetail`; the server decides when to send it (see server.ts).
 
+import { isLegalBranchName, type AgentSession, type DeniedAction } from "../agent/index.ts";
 import type { CheckRun, Comment, Commit, Item, ItemDetail, MergeState, Review, ReviewThread } from "../github/index.ts";
 import { avatar } from "./avatar.ts";
 import { copilotSlot } from "./copilot.ts";
@@ -49,7 +50,46 @@ function mergeNote(item: Item, merge: MergeState | null): SafeHtml | null {
   return merge.viewerCanUpdateBranch && merge.status === "BEHIND" ? updateButton(item.repo, item.number) : null;
 }
 
-function header(detail: ItemDetail, login: string | null): SafeHtml {
+/**
+ * Whether this PR gets the Update PR body button: one of the owner's own open PRs, whose head
+ * branch a command may carry. The server asks the same question before it starts anything, so
+ * a detail it accepts carries the branch the prompt needs.
+ */
+export const canUpdatePrBody = (detail: ItemDetail): detail is ItemDetail & { headRefName: string } =>
+  detail.item.kind === "pr" &&
+  detail.item.state === "OPEN" &&
+  detail.viewerDidAuthor &&
+  detail.headRefName !== null &&
+  isLegalBranchName(detail.headRefName);
+
+/**
+ * One click runs the /visual-pr Agent Session that rewrites the body; one run per PR at a time.
+ * Only the owner's own open PRs get it, and the server refuses the rest before running anything.
+ */
+function prBodyNote(detail: ItemDetail, session: AgentSession | null): SafeHtml | null {
+  const { item } = detail;
+  if (!canUpdatePrBody(detail)) return null;
+  const running = session?.state === "running";
+  // A finished run says what it did or why it stopped, what it was refused, and how to resume it.
+  const note = session === null || running ? null : session.state === "done" ? session.result : session.error;
+  const denials = session?.denials ?? [];
+  const button = html`<button class="pr-body-update" type="button" data-pr-body="${`${item.repo}#${item.number}`}"${running && html` disabled`}>${running ? "Updating PR body…" : "Update PR body"}</button>`;
+  const status = html`<span class="pr-body-status${session?.state === "failed" ? " failed" : ""}" role="status">${note ?? ""}</span>`;
+  const refused = denials.length > 0 && html`<ul class="pr-body-denials">${denials.map(denialLine)}</ul>`;
+  const resume = session?.sessionId
+    ? html`<code class="pr-body-resume" title="Copy to resume this Agent Session in the terminal">claude --resume ${session.sessionId}</code>`
+    : null;
+  return html`<span class="pr-body">${button}${status}${refused}${resume}</span>`;
+}
+
+/** One refused action, after the fact: the tool, why it was refused, and never an approval. */
+function denialLine(denial: DeniedAction): SafeHtml {
+  // A denial the run only listed carries no message: the call it refused is then the line.
+  const said = denial.message ?? Object.values(denial.input).find((value) => typeof value === "string");
+  return html`<li><code>${denial.tool}</code>${said ? html` ${String(said).slice(0, 120)}` : null}</li>`;
+}
+
+function header(detail: ItemDetail, login: string | null, session: AgentSession | null): SafeHtml {
   const { item } = detail;
   const state = item.state.toLowerCase();
   const tabs = [
@@ -72,7 +112,7 @@ function header(detail: ItemDetail, login: string | null): SafeHtml {
     : null;
   return html`<div class="item-sticky">
   <h1 id="item-title">${item.title}</h1>
-  <div class="row" id="item-meta"><span class="badge state-${state}">${state}</span>${item.kind === "pr" && checksSummary(detail.checks)}${copilot}${item.kind === "pr" && mergeNote(item, detail.merge)}<a class="gh-ref" href="${item.url}" target="_blank" rel="noreferrer">${item.repo}#${item.number}</a><span class="meta-small meta-end">${userLink(item.author)} <span class="muted">updated ${item.updatedAt.slice(0, 10)}</span></span></div>
+  <div class="row" id="item-meta"><span class="badge state-${state}">${state}</span>${item.kind === "pr" && checksSummary(detail.checks)}${copilot}${item.kind === "pr" && mergeNote(item, detail.merge)}${item.kind === "pr" && prBodyNote(detail, session)}<a class="gh-ref" href="${item.url}" target="_blank" rel="noreferrer">${item.repo}#${item.number}</a><span class="meta-small meta-end">${userLink(item.author)} <span class="muted">updated ${item.updatedAt.slice(0, 10)}</span></span></div>
   <nav class="tabs" aria-label="Item views">${tabs}</nav>
 </div>`;
 }
@@ -208,11 +248,17 @@ const panel = (id: string, heading: string, body: Child): SafeHtml =>
   html`<section class="panel" id="panel-${id}"><h2>${heading}</h2>${body}</section>`;
 
 /** The whole page body for a fetched Item; `login` is the owner's, which marks their own PRs. */
-export async function itemPage(detail: ItemDetail, markdown: Markdown, graph: GraphData, login: string | null): Promise<SafeHtml> {
+export async function itemPage(
+  detail: ItemDetail,
+  markdown: Markdown,
+  graph: GraphData,
+  login: string | null,
+  session: AgentSession | null = null,
+): Promise<SafeHtml> {
   const { item } = detail;
   const [body, history] = await Promise.all([markdownBlock(markdown, item.body, item.repo, BODY_CAP), historyHtml(markdown, detail)]);
   const diff = item.kind === "pr" && html`<div class="tab-pane" data-pane="diff">${diffPane(detail.files)}</div>`;
-  return html`<div id="item-page">${header(detail, login)}
+  return html`<div id="item-page">${header(detail, login, session)}
   <div class="tab-pane" data-pane="overview"><div id="graph-slot">${graphSlot(graph)}</div>${body}</div>
   <div class="tab-pane" data-pane="history">${panel("history", "History", history)}</div>
   ${diff}

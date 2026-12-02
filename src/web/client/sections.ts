@@ -2,6 +2,7 @@
 // is the one place that puts a section on screen.
 
 import { mountPageGraph } from "./graph.ts";
+import { resumePrBody } from "./pr-body.ts";
 import { syncTab } from "./tabs.ts";
 
 export interface SectionPayload {
@@ -29,6 +30,7 @@ function handle(section: string, payload: SectionPayload): void {
       if (page && payload.html) page.outerHTML = payload.html;
       syncTab();
       mountPageGraph();
+      resumePrBody(); // a run the streamed Item arrived in the middle of
       return;
     }
     case "empty": {

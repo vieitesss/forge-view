@@ -5,6 +5,7 @@
 // REVIEW, and FEEDBACK_DIR / FEEDBACK_TO for the overlay's send route.
 
 import { allowlistCommand } from "./cli.ts";
+import { sdkRunner } from "./agent/index.ts";
 import { systemClock } from "./clock.ts";
 import { markdown, requestCopilotReview, spawnRunner, updatePullRequestBranch, viewer } from "./github/index.ts";
 import { createPoller } from "./poller/index.ts";
@@ -52,6 +53,7 @@ const server = Bun.serve({
     clock: systemClock,
     copilotReview: (repo, number) => requestCopilotReview(spawnRunner, repo, number),
     updateBranch: (repo, number) => updatePullRequestBranch(spawnRunner, repo, number),
+    agentRunner: sdkRunner,
   }),
 });
 
