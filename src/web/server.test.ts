@@ -5,6 +5,7 @@ import type { Item, ItemDetail, ListedPR, RepoItems, Review } from "../github/in
 import type { Poller, PollerStatus } from "../poller/index.ts";
 import { openStore, type Store } from "../store/index.ts";
 import type { RenderMarkdown } from "./markdown.ts";
+import { avatar } from "./avatar.ts";
 import { PR_DRAFT_ICON, PR_ICON } from "./icons.ts";
 import { createHandler } from "./server.ts";
 
@@ -232,6 +233,12 @@ test("a Repo row shows its author's GitHub avatar, with the login on hover", asy
   const row = (await (await get(handler, "/repo/acme/app")).text()).split(`<div class="pr-row">`)[1] ?? "";
 
   expect(row).toContain(`<img class="avatar" src="https://github.com/alice.png?size=40" alt="alice" title="alice" loading="lazy" width="20" height="20">`);
+});
+
+test("an avatar's src percent-encodes the login, so no slash or query escapes the path", () => {
+  expect(avatar("a/b")).toContain(`src="https://github.com/a%2Fb.png?size=40"`);
+  expect(avatar("a?x=1#y")).toContain(`src="https://github.com/a%3Fx%3D1%23y.png?size=40"`);
+  expect(avatar("a?x=1#y")).toContain(`alt="a?x=1#y" title="a?x=1#y"`);
 });
 
 test("a Repo row whose author is null keeps the ghost text and shows no image", async () => {
