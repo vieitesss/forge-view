@@ -8,6 +8,7 @@ import { allowlistCommand } from "./cli.ts";
 import { sdkRunner } from "./agent/index.ts";
 import { systemClock } from "./clock.ts";
 import { requestCopilotReview, spawnRunner, updatePullRequestBranch, viewer } from "./github/index.ts";
+import { implementationFor, rexRunner } from "./implement/index.ts";
 import { createPoller } from "./poller/index.ts";
 import { defaultStorePath, openStore } from "./store/index.ts";
 import { buildAssets } from "./web/assets.ts";
@@ -53,6 +54,8 @@ const server = Bun.serve({
     copilotReview: (repo, number) => requestCopilotReview(spawnRunner, repo, number),
     updateBranch: (repo, number) => updatePullRequestBranch(spawnRunner, repo, number),
     agentRunner: sdkRunner,
+    implementation: (repo) => implementationFor(repo),
+    rexRunner,
   }),
 });
 

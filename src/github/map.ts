@@ -53,6 +53,8 @@ export interface RawItem {
   lastCommit?: { nodes: Array<{ commit: { statusCheckRollup: { state: string } | null } }> };
   /** Only a PR: its last three reviews, all of them Copilot's because the query filters by author. */
   copilotReviews?: { nodes: RawCopilotReview[] };
+  /** Only a PR: the latest review of each of its reviewers, which is all a review flag needs. */
+  latestReviews?: { nodes: RawLatestReview[] };
   /** Only a PR: who was asked to review, Copilot among them while a review is pending. */
   reviewRequests?: { nodes: Array<{ requestedReviewer: RawRequestedReviewer | null }> };
   /** Only a PR page asks: GitHub's word for whether it can merge, and whether it is behind. */
@@ -64,6 +66,12 @@ export interface RawItem {
 /** One of Copilot's reviews; its body is where the heading lives. */
 export interface RawCopilotReview {
   body: string;
+}
+
+/** One reviewer's latest review. `__typename` is GitHub's own name for the reviewer: a `Bot` is nobody's approval. */
+export interface RawLatestReview {
+  state: string;
+  author: { __typename?: string; login?: string } | null;
 }
 /** A requested reviewer. A user or Bot has a login; a team has a slug, so no login. */
 export interface RawRequestedReviewer {
@@ -265,9 +273,23 @@ export function toMergeState(raw: Pick<RawItem, "mergeable" | "mergeStateStatus"
 export const toPullRequest = (raw: RawItem, repo: string): PullRequest => ({
   ...toItem(raw, repo, "pr"),
   checks: CHECKS.get(raw.lastCommit?.nodes[0]?.commit.statusCheckRollup?.state ?? "") ?? null,
-  reviewDecision: REVIEW_DECISIONS.get(raw.reviewDecision ?? "") ?? null,
+  reviewDecision: reviewDecisionOf(raw),
   copilot: copilotAsked(raw) ? copilotOf(raw) : null,
 });
+
+/**
+ * The review decision a row shows. GitHub gives none when the base branch's rules ask for no
+ * review, and then the reviews decide: a human's outstanding change request wins, then a human's
+ * approval, and a PR no human has approved needs one. A Bot's review, Copilot's among them, is
+ * no approval, and a review nobody wrote says nothing.
+ */
+function reviewDecisionOf(raw: Pick<RawItem, "reviewDecision" | "latestReviews">): ReviewDecision {
+  const decided = REVIEW_DECISIONS.get(raw.reviewDecision ?? "");
+  if (decided !== undefined) return decided;
+  const human = (raw.latestReviews?.nodes ?? []).filter(({ author }) => author !== null && author.__typename !== "Bot");
+  if (human.some((review) => review.state === "CHANGES_REQUESTED")) return "CHANGES_REQUESTED";
+  return human.some((review) => review.state === "APPROVED") ? "APPROVED" : "REVIEW_REQUIRED";
+}
 
 /** Only a query that asked for Copilot's fields can say anything about them. */
 const copilotAsked = (raw: Pick<RawItem, "copilotReviews" | "reviewRequests">): boolean =>
