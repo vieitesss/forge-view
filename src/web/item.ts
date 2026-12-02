@@ -1,4 +1,4 @@
-// The Item page: a sticky header with tabs, then Overview (graph slot, Body, CI checks) and
+// The Item page: a sticky header with tabs, then Overview (graph slot, body) and
 // History. Pure HTML from an `ItemDetail`; the server decides when to send it (see server.ts).
 
 import type { CheckRun, Comment, Commit, ItemDetail, ReviewThread } from "../github/index.ts";
@@ -38,10 +38,10 @@ function header(detail: ItemDetail): string {
   ];
   return `<div class="item-sticky">
   <h1 id="item-title">${esc(item.title)}</h1>
-  <div class="row" id="item-meta"><span class="badge state-${esc(state)}">${esc(state)}</span><span class="meta-small">` +
-    `<span class="muted">${esc(item.repo)}#${item.number}</span> ${userLink(item.author)} ` +
-    `<span class="muted">updated ${esc(item.updatedAt.slice(0, 10))}</span> ` +
-    `${ghLink(item.url, "open on GitHub ↗")}</span></div>
+  <div class="row" id="item-meta"><span class="badge state-${esc(state)}">${esc(state)}</span>` +
+    `${item.kind === "pr" ? checksSummary(detail.checks) : ""}` +
+    `<a class="gh-ref" href="${esc(item.url)}" target="_blank" rel="noreferrer">${esc(item.repo)}#${item.number}</a>` +
+    `<span class="meta-small meta-end">${userLink(item.author)} <span class="muted">updated ${esc(item.updatedAt.slice(0, 10))}</span></span></div>
   <nav class="tabs" aria-label="Item views">${tabs.join("")}</nav>
 </div>`;
 }
@@ -104,19 +104,16 @@ function jobHtml(job: Job): string {
   return `<details class="check-group ${job.worst}"${job.worst === "success" ? "" : " open"}><summary><span class="dot"></span>${esc(job.name)} <span class="muted">· ${summary}</span></summary><ul>${job.checks.map(checkRow).join("")}</ul></details>`;
 }
 
-/** Jobs with failures first. The whole list starts collapsed when everything passes. */
-function checksSection(checks: CheckRun[]): string {
-  if (checks.length === 0) return `<p class="muted">no checks reported</p>`;
+/** The header's checks summary ("2/3 checks failing") and a popover of jobs, failing first. */
+function checksSummary(checks: CheckRun[]): string {
+  if (checks.length === 0) return `<span class="muted">no checks</span>`;
   const counts = { failing: 0, pending: 0, success: 0 };
   for (const check of checks) counts[groupOf(check)]++;
   const overall: CheckGroup = counts.failing ? "failing" : counts.pending ? "pending" : "success";
-  const parts = [
-    `${checks.length} check${checks.length === 1 ? "" : "s"}`,
-    ...(counts.failing ? [`${counts.failing} failing`] : []),
-    ...(counts.pending ? [`${counts.pending} pending`] : []),
-    ...(counts.success ? [`${counts.success} passing`] : []),
-  ];
-  return `<details class="checks-all ${overall}"${overall === "success" ? "" : " open"}><summary><span class="dot"></span>${esc(parts.join(" · "))}</summary><div class="checks">${jobsOf(checks).map(jobHtml).join("")}</div></details>`;
+  const label = overall === "success" ? "passing" : overall;
+  const n = overall === "success" ? checks.length : counts[overall];
+  return `<details class="checks-pop ${overall}" id="checks-pop"><summary><span class="dot"></span>${n}/${checks.length} checks ${label}</summary>` +
+    `<div class="checks">${jobsOf(checks).map(jobHtml).join("")}</div></details>`;
 }
 
 /* ---------- history ---------- */
@@ -161,10 +158,9 @@ const panel = (id: string, heading: string, body: string): string =>
 export async function itemPage(detail: ItemDetail, markdown: Markdown, graph: GraphData): Promise<string> {
   const { item } = detail;
   const [body, history] = await Promise.all([markdownBlock(markdown, item.body, item.repo, BODY_CAP), historyHtml(markdown, detail)]);
-  const checks = item.kind === "pr" ? panel("checks", "CI checks", checksSection(detail.checks)) : "";
   const diff = item.kind === "pr" ? `<div class="tab-pane" data-pane="diff">${diffPane(detail.files)}</div>` : "";
   return `<div id="item-page">${header(detail)}
-  <div class="tab-pane" data-pane="overview"><div id="graph-slot">${graphSlot(graph)}</div>${panel("body", "Body", body)}${checks}</div>
+  <div class="tab-pane" data-pane="overview"><div id="graph-slot">${graphSlot(graph)}</div>${body}</div>
   <div class="tab-pane" data-pane="history">${panel("history", "History", history)}</div>
   ${diff}
 </div>`;

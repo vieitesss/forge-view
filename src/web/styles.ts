@@ -114,6 +114,14 @@ code { font: .85em/1.5 var(--mono); background: var(--panel-2); border-radius: 4
   padding: var(--space-5) 20px 0; border-bottom: 1px solid var(--line); }
 .item-sticky .row { display: flex; gap: var(--space-3); align-items: baseline; flex-wrap: wrap; }
 .meta-small { display: inline-flex; gap: var(--space-3); align-items: baseline; flex-wrap: wrap; font-size: 12px; }
+.meta-end { margin-left: auto; }
+.gh-ref { font-size: 12px; color: var(--muted); }
+.checks-pop { position: relative; font-size: 12px; }
+.checks-pop > summary { cursor: pointer; list-style: none; display: inline-flex; gap: var(--space-2); align-items: center; }
+.checks-pop > summary::-webkit-details-marker { display: none; }
+.checks-pop.failing > summary { color: var(--closing); } .checks-pop.pending > summary { color: var(--warn); } .checks-pop.success > summary { color: var(--ok); }
+.checks-pop > .checks { position: absolute; z-index: 30; top: calc(100% + var(--space-2)); left: 0; width: max-content; max-width: min(420px, 90vw);
+  max-height: 60vh; overflow: auto; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: var(--space-3); box-shadow: 0 10px 28px var(--shadow); }
 .tabs { display: flex; gap: var(--space-6); margin-top: var(--space-3); }
 .tab { padding: var(--space-3) 0; margin-bottom: -1px; font-size: 14px; color: var(--muted); text-decoration: none; border-bottom: 2px solid transparent; }
 .tab:hover { color: var(--text); text-decoration: none; }
@@ -165,6 +173,15 @@ html:not([data-tab]) .tab-pane[data-pane="overview"] { display: block; }
 .md pre code { font: inherit; background: none; padding: 0; }
 .md table { border-collapse: collapse; }
 .md th, .md td { border: 1px solid var(--line); padding: var(--space-2) var(--space-3); }
+/* Highlighted code from the render API (GitHub's pl-* classes), on the existing tokens. */
+.md .pl-c, .md .pl-c span { color: var(--muted); font-style: italic; }
+.md .pl-k, .md .pl-en, .md .pl-ent { color: var(--merged); }
+.md .pl-s, .md .pl-pds, .md .pl-sr { color: var(--ok); }
+.md .pl-c1, .md .pl-v, .md .pl-smi, .md .pl-e, .md .pl-sre { color: var(--warn); }
+.md .highlight-source-diff pre > .pl-mi1 { background: var(--add-bg); color: var(--ok); }
+.md .highlight-source-diff pre > .pl-md { background: var(--del-bg); color: var(--closing); }
+.md .highlight-source-diff pre > .pl-mdr { background: var(--hunk-bg); color: var(--muted); }
+.md .highlight-source-diff pre > span { display: inline-block; min-width: calc(100% + 24px); margin: 0 -12px; padding: 0 12px; }
 .md img { max-width: 100%; }
 .md hr { border: 0; border-top: 1px solid var(--line); margin: var(--space-6) 0; }
 pre.body { white-space: pre-wrap; font: 13px/1.5 var(--mono); margin: 0; }
