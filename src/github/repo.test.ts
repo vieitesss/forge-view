@@ -2,8 +2,8 @@ import { expect, test } from "bun:test";
 import fixture from "../../test/fixtures/repo.json" with { type: "json" };
 import { fakeClock } from "../fake-clock.ts";
 import { type GhRunner } from "./gh.ts";
-import { mapRepo, toCommit, type RawItem, type RawRepo } from "./map.ts";
-import { OPEN_PRS_PAGE, REPO_QUERY } from "./queries.ts";
+import { copilotVerdict, mapRepo, toCommit, type RawItem, type RawRepo } from "./map.ts";
+import { OPEN_PRS_PAGE, PR_QUERY, REPO_QUERY } from "./queries.ts";
 import { fetchRepo } from "./repo.ts";
 
 const repo = (fixture as unknown as { data: { repository: RawRepo } }).data.repository;
@@ -306,4 +306,72 @@ test("the listing queries ask for checks and review decision inside the one quer
   expect(REPO_QUERY).toContain("reviewDecision");
   expect(REPO_QUERY).toContain("statusCheckRollup { state }");
   expect(OPEN_PRS_PAGE).toContain("statusCheckRollup { state }");
+});
+
+test("Copilot's verdict is the emoji its review body heads with, and nothing else", () => {
+  expect(copilotVerdict("### \u{1F7E2} Approval recommended\n\nNo active review issues.")).toBe("green");
+  expect(copilotVerdict("<!-- ccr-overview-v2 -->\n\n### \u{1F535} Needs a closer look\n\nHuman assessment.")).toBe("blue");
+  expect(copilotVerdict("### \u{1F7E1} Changes recommended\n\nSee below.")).toBe("yellow");
+  // A heading with another emoji, an ordinary review, and an empty body say nothing.
+  expect(copilotVerdict("### \u{1F534} Blocked")).toBeNull();
+  expect(copilotVerdict("## Pull request overview\n\nLooks fine to me.")).toBeNull();
+  expect(copilotVerdict("")).toBeNull();
+  // The first heading wins when a body carries two.
+  expect(copilotVerdict("### \u{1F535} Needs a closer look\n\n### \u{1F7E2} Approval recommended")).toBe("blue");
+});
+
+const copilotReview = (login: string, body: string) => ({ author: { login }, body });
+const asked = (login: string | null, typename = "Bot") => ({
+  requestedReviewer: login === null ? { __typename: "Team", slug: "core" } : { __typename: typename, login },
+});
+
+test("a listed PR with no Copilot review has no verdict, and is pending only when asked for", () => {
+  expect(listed({ latestReviews: undefined, reviewRequests: undefined }).copilot).toEqual({ verdict: null, pending: false });
+  expect(listed({ latestReviews: { nodes: [] }, reviewRequests: { nodes: [asked("rev", "User")] } }).copilot).toEqual({
+    verdict: null,
+    pending: false,
+  });
+});
+
+test("Copilot's reviews are the ones it wrote, whatever login case GitHub used, and the latest wins", () => {
+  const reviews = [
+    copilotReview("copilot-pull-request-reviewer", "### \u{1F535} Needs a closer look"),
+    copilotReview("rev", "### \u{1F7E2} Approval recommended"),
+    copilotReview("Copilot", "### \u{1F7E1} Changes recommended"),
+  ];
+
+  expect(listed({ latestReviews: { nodes: reviews } }).copilot).toEqual({ verdict: "yellow", pending: false });
+});
+
+test("a non-Copilot review's heading is not Copilot's verdict", () => {
+  const reviews = [copilotReview("rev", "### \u{1F7E2} Approval recommended")];
+
+  expect(listed({ latestReviews: { nodes: reviews } }).copilot).toEqual({ verdict: null, pending: false });
+});
+
+test("a pending Copilot review is a request, and it does not hide a verdict already posted", () => {
+  const pending = { nodes: [asked("copilot-pull-request-reviewer")] };
+  const reviews = { nodes: [copilotReview("copilot-pull-request-reviewer", "### \u{1F7E2} Approval recommended")] };
+
+  expect(listed({ latestReviews: reviews, reviewRequests: pending }).copilot).toEqual({ verdict: "green", pending: true });
+  expect(listed({ latestReviews: undefined, reviewRequests: pending }).copilot).toEqual({ verdict: null, pending: true });
+});
+
+test("a login that only starts with copilot is a person, not Copilot", () => {
+  const reviews = {
+    nodes: [
+      copilotReview("copilot-pull-request-reviewer", "### \u{1F7E2} Approval recommended"),
+      copilotReview("copilot-fan", "### \u{1F535} Needs a closer look"),
+    ],
+  };
+  const requests = { nodes: [asked("copilot-fan", "User")] };
+
+  expect(listed({ latestReviews: reviews, reviewRequests: requests }).copilot).toEqual({ verdict: "green", pending: false });
+});
+
+test("the listing queries ask for Copilot's latest reviews and requested reviewers", () => {
+  expect(REPO_QUERY).toContain("latestReviews(first: 50)");
+  expect(REPO_QUERY).toContain("reviewRequests(first: 50)");
+  expect(PR_QUERY).toContain("latestReviews(first: 50)");
+  expect(PR_QUERY).toContain("reviewRequests(first: 50)");
 });

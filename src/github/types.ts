@@ -6,7 +6,7 @@
  * Bumped whenever a cached type below (`RepoItems`, `ItemDetail`) or the store's key layout
  * changes. `store.test.ts` pins a hash of those shapes next to this number.
  */
-export const CACHE_SCHEMA_VERSION = 4;
+export const CACHE_SCHEMA_VERSION = 6;
 
 export type ItemKind = "pr" | "issue";
 export type ItemState = "OPEN" | "CLOSED" | "MERGED";
@@ -48,11 +48,22 @@ export interface Item {
 export type ChecksState = "SUCCESS" | "FAILURE" | "PENDING";
 export type ReviewDecision = "APPROVED" | "CHANGES_REQUESTED" | "REVIEW_REQUIRED";
 
+/** What the heading of Copilot's latest review says; null when it said none of the three. */
+export type CopilotVerdict = "green" | "blue" | "yellow";
+
+/** Copilot's status on a PR: the verdict of its latest review, and whether one is pending. */
+export interface CopilotStatus {
+  verdict: CopilotVerdict | null;
+  pending: boolean;
+}
+
 /** What a PR row shows beyond an Item. An issue has neither. */
 export interface PullRequest extends Item {
   checks: ChecksState | null;
   /** Null when the repository does not require reviews, or none has been asked for. */
   reviewDecision: ReviewDecision | null;
+  /** Copilot's one icon: never reviewed, a request pending, or its latest Verdict. */
+  copilot: CopilotStatus;
 }
 
 /** An open PR listed for its repository, marked as In-flight when the owner authored it. */
@@ -125,6 +136,8 @@ export interface Commit {
 
 export interface ItemDetail {
   item: Item;
+  /** Copilot's status on a PR; null for an issue. */
+  copilot: CopilotStatus | null;
   comments: Comment[];
   /** Always empty for an issue. */
   reviewThreads: ReviewThread[];

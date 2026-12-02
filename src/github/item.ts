@@ -5,6 +5,7 @@ import { systemClock, type Clock } from "../clock.ts";
 import { requireRepo } from "../repo-id.ts";
 import { collect, graphql, rest, spawnRunner, type Connection, type GhRunner } from "./gh.ts";
 import {
+  copilotOf,
   toChecks,
   toCommit,
   toComment,
@@ -54,6 +55,7 @@ export async function fetchItem(
 
     return {
       item: toFullItem(issue, data.repository.nameWithOwner, "issue"),
+      copilot: null,
       comments: comments.map(toComment),
       reviewThreads: [],
       reviews: [],
@@ -105,6 +107,7 @@ export async function fetchItem(
 
   return {
     item: toFullItem(pullRequest, data.repository.nameWithOwner, "pr"),
+    copilot: copilotOf(pullRequest),
     comments: comments.map(toComment),
     reviewThreads: threads.map(toThread),
     reviews: reviews.map(toReview),

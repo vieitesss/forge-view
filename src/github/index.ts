@@ -1,15 +1,19 @@
-// The read-only GitHub layer. One Tracked Repository in one call, one Item on demand.
-// No caching, no polling and no UI: those are later modules that call this one.
+// The GitHub layer: one Tracked Repository in one call, one Item on demand, and the one
+// write there is — asking Copilot for a review. No caching, no polling and no UI: those
+// are later modules that call this one.
 
-export { RateLimited, markdown, viewer, type GhResponse, type GhRunner } from "./gh.ts";
+export { RateLimited, markdown, spawnRunner, viewer, type GhResponse, type GhRunner } from "./gh.ts";
 export { fetchRepo } from "./repo.ts";
 export { fetchItem } from "./item.ts";
+export { requestCopilotReview, type CopilotRequestResult } from "./copilot.ts";
 export type {
   ChangedFile,
   CheckRun,
   ChecksState,
   Comment,
   Commit,
+  CopilotStatus,
+  CopilotVerdict,
   Item,
   ItemDetail,
   ItemKind,
