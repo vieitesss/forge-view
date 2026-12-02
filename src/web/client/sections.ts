@@ -32,7 +32,7 @@ function handle(section: string, payload: SectionPayload): void {
       if (page && payload.html) page.outerHTML = payload.html;
       syncTab();
       mountPageGraph();
-      syncCompactBar(); // the title the header's pinned line follows has just been replaced
+      syncCompactBar(); // the head the header's pinned line follows has just been replaced
       resumeAgentSessions(); // a run the streamed Item arrived in the middle of
       syncSplitViews(); // a Diff pane that arrives after split was picked
       return;

@@ -898,6 +898,9 @@ test("the pinned line keeps its distance from the viewport top, and its arrival 
   expect(rule(".item-compact")).toContain("position: absolute");
   expect(rule(".item-compact")).toContain("bottom: 100%");
   expect(rule(".item-compact")).toContain("padding: var(--space-4) var(--space-6) 0");
+  // The gap above the tabs is the bar's padding, so no margin escapes the bar's painted box.
+  expect(rule(".item-sticky.item-bar")).toContain("padding-top: var(--space-3)");
+  expect(rule(".item-sticky.item-bar .tabs")).toContain("margin-top: 0");
   // Nothing grows the bar for the line; only its own visibility changes.
   expect(STYLES).not.toContain("html[data-compact] .item-sticky");
   expect(rule("html[data-compact] .item-compact")).toContain("visibility: visible");
