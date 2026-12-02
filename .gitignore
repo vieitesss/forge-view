@@ -1,2 +1,5 @@
 node_modules/
 .pi/
+.claude/worktrees/
+.sandbox/
+.e2e/

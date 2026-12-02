@@ -7,7 +7,7 @@ const graphOf = (count: number): GraphData => {
   return { focus: nodes[0]!.id, nodes, edges };
 };
 
-const heightOf = (count: number): number => Number(/--graph-h:(\d+)px/.exec(graphSlot(graphOf(count)))?.[1]);
+const heightOf = (count: number): number => Number(/--graph-h:(\d+)px/.exec(String(graphSlot(graphOf(count))))?.[1]);
 
 test("graph height grows with node count and is capped", () => {
   expect(heightOf(2)).toBeGreaterThanOrEqual(160);
