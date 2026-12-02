@@ -5,7 +5,7 @@
 
 import { existsSync, statSync } from "node:fs";
 import { homedir } from "node:os";
-import { basename, dirname, join } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 
 import { parseRepo } from "../repo-id.ts";
 
@@ -42,9 +42,10 @@ const isDirectory = (path: string): boolean => existsSync(path) && statSync(path
  * `dotfiles`, because every directory directly under home is its own label.
  */
 export function sessionLabel(directory: string, home: string): string {
-  const name = basename(directory).replaceAll(".", "_");
-  const parent = dirname(directory);
-  return parent === home ? name : `${basename(parent).replaceAll(".", "_")}_${name}`;
+  const place = resolve(directory);
+  const name = basename(place).replaceAll(".", "_");
+  const parent = dirname(place);
+  return parent === resolve(home) ? name : `${basename(parent).replaceAll(".", "_")}_${name}`;
 }
 
 /**
@@ -105,9 +106,39 @@ async function sessionFor(runner: RexRunner, place: Implementation): Promise<str
 /**
  * Opens the manager for this Item in Rex, in the session labelled for `place`'s directory: one
  * window per Item. A window already there is focused and starts nothing, so a second click never
- * opens a second manager; any other Item's window is left alone.
+ * opens a second manager; any other Item's window is left alone. Two calls for one session run one
+ * after the other, so the second finds the window the first opened instead of opening its own.
  */
 export async function openImplementation(
+  place: Implementation,
+  item: { repo: string; number: number; url: string },
+  runner: RexRunner,
+): Promise<void> {
+  await inOrder(place.label, () => open(place, item, runner));
+}
+
+/**
+ * The open still running for each session label: the next one for that label waits for it, so the
+ * find-or-create below sees what the one before it made. The server is one process, so this chain
+ * is the whole of the guarantee.
+ */
+const running = new Map<string, Promise<void>>();
+
+/** Runs `work` after every earlier run for `key`, whichever way those ended. */
+async function inOrder(key: string, work: () => Promise<void>): Promise<void> {
+  const ahead = running.get(key) ?? Promise.resolve();
+  const done = ahead.then(work);
+  // The next caller waits on a run that cannot fail; this call alone reports the failure.
+  const settled = done.catch(() => {});
+  running.set(key, settled);
+  void settled.then(() => {
+    if (running.get(key) === settled) running.delete(key);
+  });
+  await done;
+}
+
+/** The find-or-create itself: the session's window for this Item, focused or opened. */
+async function open(
   place: Implementation,
   item: { repo: string; number: number; url: string },
   runner: RexRunner,

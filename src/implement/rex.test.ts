@@ -55,6 +55,10 @@ test("a dot in a directory's name is an underscore in the label", () => {
   expect(sessionLabel(`${HOME}/personal/forge.view`, HOME)).toBe("personal_forge_view");
 });
 
+test("a home written with a trailing slash labels a directory under it the same", () => {
+  expect(sessionLabel(`${HOME}/dotfiles`, `${HOME}/`)).toBe("dotfiles");
+});
+
 test("a window is named the way the Item's page names it", () => {
   expect(windowLabel("acme/app", 7)).toBe("acme/app#7");
 });
@@ -154,6 +158,52 @@ test("an Item whose window is already open is focused, and starts no second mana
 
   expect(methods(rex.calls)).toEqual(["session.list", "session.view", "session.focus_window"]);
   expect(payload(rex.calls[2])).toEqual({ session_id: "session:1", window_id: "window:7" });
+});
+
+/**
+ * A rex that keeps the sessions and windows it is given and answers slowly, so two calls made at
+ * once overlap the way two clicks on the same Item do.
+ */
+const slowRex = () => {
+  const sessions: { session_id: string; label: string }[] = [];
+  const windows: { window_id: string; label: string }[] = [];
+  const runner: RexRunner = async (args) => {
+    const body = JSON.parse(args[3] ?? "null") as { label?: string; window_label?: string };
+    const answer = (value: unknown) => ({ ok: true, stdout: JSON.stringify(value), stderr: "" });
+    await Bun.sleep(1);
+    switch (args[2]) {
+      case "session.list":
+        return answer({ sessions: [...sessions] });
+      case "session.create": {
+        const session = { session_id: `session:${sessions.length + 1}`, label: body.label ?? "" };
+        sessions.push(session);
+        return answer(session);
+      }
+      case "session.view":
+        return answer({ windows: [...windows] });
+      case "session.new_window": {
+        const window = { window_id: `window:${windows.length + 1}`, label: body.window_label ?? "" };
+        windows.push(window);
+        return answer(window);
+      }
+      default:
+        return answer({});
+    }
+  };
+  return { runner, sessions, windows };
+};
+
+test("two Implementations asked for at once open one session and one window", async () => {
+  const home = homeWith("work/acme", "work/home");
+  const rex = slowRex();
+
+  await Promise.all([
+    openImplementation(place(home), ISSUE, rex.runner),
+    openImplementation(place(home), ISSUE, rex.runner),
+  ]);
+
+  expect(rex.sessions).toHaveLength(1);
+  expect(rex.windows).toHaveLength(1);
 });
 
 test("a refused rex call reports what rex said", async () => {

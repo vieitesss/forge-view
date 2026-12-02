@@ -75,5 +75,5 @@ A document an Agent Session writes, using the owner's `/handoff` skill, so a dif
 _Avoid_: Export, prompt file
 
 **Implementation**:
-An open issue the owner hands to their own manager from the issue's page. Forge View opens the manager in a Rex terminal, running `claude` with `/manager Implement <issue URL>`, and does nothing else with it. It is not an Agent Session: the terminal drives it, so the website shows no output and keeps no record of it.
+An open issue the owner hands to their own manager from the issue's page. Forge View starts the owner's manager on the issue in a Rex terminal, and does nothing else with it. It is not an Agent Session: the terminal drives it, so the website shows no output and keeps no record of it.
 _Avoid_: Implement job, agent task, work session
