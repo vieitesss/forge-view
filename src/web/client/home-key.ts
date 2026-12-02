@@ -18,6 +18,10 @@ export interface HomeKeyContext {
   modified: boolean;
   /** The Search picker is open. */
   searchOpen: boolean;
+  /** The key belongs to an IME composition (`event.isComposing`, or `keyCode` 229). */
+  composing: boolean;
+  /** The key is a hold's auto-repeat, not a fresh press. */
+  repeat: boolean;
 }
 
 export interface HomeKeyResult {
@@ -27,11 +31,10 @@ export interface HomeKeyResult {
   navigate: boolean;
 }
 
-export function homeKey({ key, time, pendingAt, field, modified, searchOpen }: HomeKeyContext): HomeKeyResult {
-  const keyed = key.toLowerCase();
-  if (field || modified || searchOpen) return { pendingAt: null, navigate: false };
-  if (keyed === "g") return { pendingAt: time, navigate: false };
-  if (keyed === "h" && pendingAt !== null && time - pendingAt <= HOME_KEY_GAP_MS) return { pendingAt: null, navigate: true };
+export function homeKey({ key, time, pendingAt, field, modified, searchOpen, composing, repeat }: HomeKeyContext): HomeKeyResult {
+  if (field || modified || searchOpen || composing || repeat) return { pendingAt: null, navigate: false };
+  if (key === "g") return { pendingAt: time, navigate: false };
+  if (key === "h" && pendingAt !== null && time - pendingAt <= HOME_KEY_GAP_MS) return { pendingAt: null, navigate: true };
   return { pendingAt: null, navigate: false };
 }
 
@@ -51,6 +54,8 @@ export function installHomeKey(): void {
       field: isField(event.target),
       modified: event.metaKey || event.ctrlKey || event.altKey || event.shiftKey,
       searchOpen: modal.open,
+      composing: event.isComposing || event.keyCode === 229,
+      repeat: event.repeat,
     });
     pendingAt = result.pendingAt;
     if (result.navigate) window.location.href = "/"; // on Home this is just a reload

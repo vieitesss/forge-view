@@ -52,7 +52,7 @@ function sidebar(repos: string[], login: string | null, active: string): string 
     <button class="search-link" id="search-open" type="button" title="Search (⌘K)">
       <span class="icon">${SEARCH_ICON}</span><span class="label">Search</span><span class="hint">⌘K</span>
     </button>
-    <a class="home-link${active === "home" ? " active" : ""}" href="/" title="Home" aria-keyshortcuts="g h">
+    <a class="home-link${active === "home" ? " active" : ""}" href="/" title="Home (G H)" aria-keyshortcuts="g h">
       <span class="icon">⌂</span><span class="label">Home</span><span class="hint">G H</span>
     </a>
     <p class="nav-label">Tracked Repositories</p>
