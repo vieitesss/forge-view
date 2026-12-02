@@ -20,15 +20,18 @@ const ITEM_FIELDS = `
 /**
  * A PR also records its Closing Links, which a body scan can never see, and what a PR row
  * shows: review decision and the rollup state of its latest commit's checks. The commit is
- * aliased so the PR page can also ask for its whole commit list. Copilot's status is not in
- * here: with up to 100 PRs per connection the listing is already at GitHub's resource limit,
- * so `COPILOT_QUERY` reads it for open PRs and a single PR page reads it for itself.
+ * aliased so the PR page can also ask for its whole commit list. `latestReviews` is one node per
+ * reviewer, and only matters when GitHub gives no decision; with 100 PRs per connection it takes
+ * the listing from 4600 estimated nodes to 5600, well inside the 500,000 a query may ask for.
+ * Copilot's status is not in here: the listing stays close to GitHub's resource limit, so
+ * `COPILOT_QUERY` reads it for open PRs and a single PR page reads it for itself.
  */
 const PR_FIELDS = `${ITEM_FIELDS}
   isDraft
   isCrossRepository
   mergedAt
   reviewDecision
+  latestReviews(first: 20) { nodes { state author { __typename login } } }
   lastCommit: commits(last: 1) { nodes { commit { statusCheckRollup { state } } } }
   closingIssuesReferences(first: 20) { nodes { number repository { nameWithOwner } } }
 `;
