@@ -884,19 +884,27 @@ test("the pinned line keeps the PR's state icon, number and one-line title", asy
   expect(html.indexOf(`class="item-compact"`)).toBeLessThan(html.indexOf(`class="tabs"`));
 });
 
-test("the pinned line keeps its distance from the viewport top", () => {
+test("the pinned line keeps its distance from the viewport top, and its arrival moves nothing", () => {
   /** One rule's declarations, as the stylesheet writes them. */
   const rule = (selector: string): string => {
     const start = STYLES.indexOf(`${selector} {`);
     return STYLES.slice(start, STYLES.indexOf("}", start));
   };
 
-  // Pinned only: with the full head on screen the tabs keep the space they had.
-  expect(rule(".item-sticky.item-bar")).not.toContain("padding-top: var(");
-  expect(rule("html[data-compact] .item-sticky.item-bar")).toContain("padding-top: var(--space-4)");
-  // It grows with the compact line, and neither animates when motion is reduced.
-  expect(rule(".item-sticky.item-bar")).toContain("transition: padding-top");
-  expect(STYLES).toContain("@media (prefers-reduced-motion: reduce) { .item-compact, .item-sticky.item-bar { transition: none; } }");
+  // The bar pins one line's height below the top, and the line is drawn in that strip, out of
+  // flow: it adds no height, so it cannot push the tabs or the body down.
+  expect(rule(".item-sticky.item-bar")).toContain("--item-compact: calc(var(--space-4) + 32px)");
+  expect(rule(".item-sticky.item-bar")).toContain("top: var(--item-compact)");
+  expect(rule(".item-compact")).toContain("position: absolute");
+  expect(rule(".item-compact")).toContain("bottom: 100%");
+  expect(rule(".item-compact")).toContain("padding: var(--space-4) var(--space-6) 0");
+  // The gap above the tabs is the bar's padding, so no margin escapes the bar's painted box.
+  expect(rule(".item-sticky.item-bar")).toContain("padding-top: var(--space-3)");
+  expect(rule(".item-sticky.item-bar .tabs")).toContain("margin-top: 0");
+  // Nothing grows the bar for the line; only its own visibility changes.
+  expect(STYLES).not.toContain("html[data-compact] .item-sticky");
+  expect(rule("html[data-compact] .item-compact")).toContain("visibility: visible");
+  expect(STYLES).toContain("@media (prefers-reduced-motion: reduce) { .item-compact, html[data-compact] .item-compact { transition: none; } }");
 });
 
 test("the review chip names the reviewers whose verdict GitHub's decision reports", async () => {

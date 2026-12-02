@@ -45,9 +45,10 @@ const stateIcon = (item: Item): SafeHtml => {
 const stateClass = (item: Item): string => (item.isDraft ? "draft" : `state-${item.state.toLowerCase()}`);
 
 /**
- * The line that stays pinned once the title has scrolled away: the Item's state, its number and
- * its title in one ellipsised row, shaped like a Home PR row. Hidden until the client sees the
- * title leave the viewport, and hidden from screen readers always: the title above says all of it.
+ * The line that stays pinned once the head above the tabs has scrolled away: the Item's state, its
+ * number and its title in one ellipsised row, shaped like a Home PR row. Hidden until the client
+ * sees the whole head leave the viewport, and hidden from screen readers always: it repeats the
+ * title and the number the page already says.
  */
 const compactBar = (item: Item): SafeHtml =>
   html`<div class="item-compact" aria-hidden="true"><span class="pr-icon ${stateClass(item)}">${stateIcon(item)}</span><span class="pr-num">#${item.number}</span><span class="pr-title">${item.title}</span></div>`;
