@@ -35,8 +35,8 @@ body { margin: 0; background: var(--bg); color: var(--text); font: 16px/1.6 var(
 a { color: var(--text); text-decoration: none; }
 a:hover { text-decoration: underline; }
 a:focus-visible, button:focus-visible, summary:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; border-radius: 3px; }
-.shell { width: 100%; max-width: var(--shell); margin: 0 auto; padding: 0 20px; }
-main.shell { flex: 1 1 auto; min-width: 0; padding: 20px 20px 80px; }
+.shell { width: 100%; max-width: var(--shell); margin: 0 auto; padding: 0 var(--space-6); }
+main.shell { flex: 1 1 auto; min-width: 0; padding: var(--space-6) var(--space-6) 80px; }
 .layout { display: flex; align-items: flex-start; }
 .sidebar { position: sticky; top: 0; flex: 0 0 auto; display: flex; flex-direction: column; gap: var(--space-3);
   width: 232px; height: 100vh; overflow-y: auto; padding: var(--space-3) var(--space-4) var(--space-4);
@@ -91,7 +91,7 @@ h2 { font-size: 15px; }
 .badge.state-closed { color: var(--closing); }
 .gh { font-size: 12px; color: var(--muted); }
 /* A Tracked Repository on Home: a heading and its list, no box. */
-.repo-group { margin-bottom: 28px; }
+.repo-group { margin-bottom: var(--space-6); }
 .repo-group h2 { font-size: 22px; line-height: 1.3; margin: 0 0 var(--space-2); display: flex; gap: var(--space-3); align-items: baseline; }
 .repo-group h2 .gh { font-size: 12px; font-weight: 400; }
 .repo-error { margin: var(--space-1) var(--space-2) 0; font-size: 12px; color: var(--muted); }
@@ -143,8 +143,9 @@ code { font: .85em/1.5 var(--mono); background: var(--panel-2); border-radius: 4
 /* Item page. Spacing tokens: m1-spacing-research.md (4px base). */
 :root { --space-1: 2px; --space-2: 4px; --space-3: 8px; --space-4: 12px; --space-5: 16px; --space-6: 24px; --space-7: 32px; }
 /* The header stays on top while the page scrolls: title, state, small metadata, tabs. */
-.item-sticky { position: sticky; top: 0; z-index: 20; background: var(--bg); margin: -20px -20px var(--space-6);
-  padding: var(--space-5) 20px 0; border-bottom: 1px solid var(--line); }
+.item-sticky { position: sticky; top: 0; z-index: 20; background: var(--bg);
+  margin: calc(-1 * var(--space-6)) calc(-1 * var(--space-6)) var(--space-6);
+  padding: var(--space-5) var(--space-6) 0; border-bottom: 1px solid var(--line); }
 .item-sticky .row { display: flex; gap: var(--space-3); align-items: baseline; flex-wrap: wrap; }
 .meta-small { display: inline-flex; gap: var(--space-3); align-items: baseline; flex-wrap: wrap; font-size: 12px; }
 .meta-end { margin-left: auto; }

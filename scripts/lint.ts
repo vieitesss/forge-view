@@ -27,9 +27,6 @@ const SPACE_TOKENS: Record<string, string> = {
 const SPACE_ALLOWED: Record<string, string> = {
   "1": "hairline",
   "-1": "hairline",
-  "-20": "cancels main.shell's 20px padding (.item-sticky)",
-  "20": "the shell gutter (.shell, main.shell, .item-sticky)",
-  "28": "the .repo-group rhythm",
   "80": "main.shell's bottom padding",
 };
 
