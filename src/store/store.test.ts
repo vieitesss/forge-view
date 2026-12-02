@@ -47,8 +47,8 @@ const repoItems = (repo: string): RepoItems => ({
   repo,
   url: `https://github.com/${repo}`,
   openPRs: [
-    { ...pullRequest(repo, 1), checks: null, reviewDecision: null, inFlight: true },
-    { ...pullRequest(repo, 2), checks: null, reviewDecision: null, inFlight: false },
+    { ...pullRequest(repo, 1), checks: null, reviewDecision: null, copilot: { verdict: null, pending: false }, inFlight: true },
+    { ...pullRequest(repo, 2), checks: null, reviewDecision: null, copilot: { verdict: null, pending: false }, inFlight: false },
   ],
   openIssues: [],
   mergedLast30Days: [],
@@ -292,7 +292,7 @@ test("an Item summary comes from the cached detail first, else the cached listin
   const store = openStore(":memory:");
   store.track("prefapp/claims");
   const listed = repoItems("Prefapp/Claims");
-  const merged = { ...pullRequest("Prefapp/Claims", 5), state: "MERGED" as const, checks: null, reviewDecision: null };
+  const merged = { ...pullRequest("Prefapp/Claims", 5), state: "MERGED" as const, checks: null, reviewDecision: null, copilot: { verdict: null, pending: false } };
   const openIssue = { ...pullRequest("Prefapp/Claims", 6), kind: "issue" as const };
   store.putRepo("prefapp/claims", { ...listed, mergedLast30Days: [merged], openIssues: [openIssue] });
 
@@ -322,7 +322,7 @@ const shapeOf = (value: unknown, path = ""): string[] => {
 
 test("the cached shape and CACHE_SCHEMA_VERSION change together", () => {
   const item: Item = { ...pullRequest("a/b", 1) };
-  const pr = { ...item, checks: "SUCCESS" as const, reviewDecision: "APPROVED" as const };
+  const pr = { ...item, checks: "SUCCESS" as const, reviewDecision: "APPROVED" as const, copilot: { verdict: "green" as const, pending: false } };
   const detail: ItemDetail = {
     item,
     comments: [{ author: "a", body: "b", createdAt: "c", url: "u", path: "p", line: 1 }],
@@ -346,7 +346,7 @@ test("the cached shape and CACHE_SCHEMA_VERSION change together", () => {
   const hash = Bun.hash(shapeOf(repo).sort().join(" ") + "|" + shapeOf(detail).sort().join(" ")).toString(36);
 
   // Changing a cached type changes the hash: bump CACHE_SCHEMA_VERSION and update both literals here.
-  expect([CACHE_SCHEMA_VERSION, hash]).toEqual([4, "3hn2hjodip7p9"]);
+  expect([CACHE_SCHEMA_VERSION, hash]).toEqual([5, "5elmjjzj1sqq"]);
 });
 
 test("incoming Links are the cached Items, in tracked repositories, that point at an Item; a detail row beats its listing", () => {
@@ -354,7 +354,7 @@ test("incoming Links are the cached Items, in tracked repositories, that point a
   store.track("acme/a");
   store.track("acme/b");
   const to = (repo: string, number: number) => ({ repo, number, closing: false });
-  const listed = (number: number, links: Item["links"]) => ({ ...pullRequest("acme/a", number), links, checks: null, reviewDecision: null, inFlight: true });
+  const listed = (number: number, links: Item["links"]) => ({ ...pullRequest("acme/a", number), links, checks: null, reviewDecision: null, copilot: { verdict: null, pending: false }, inFlight: true });
   store.putRepo("acme/a", { ...repoItems("acme/a"), openPRs: [listed(1, [to("ACME/b", 9)]), listed(2, [to("acme/b", 8)]), listed(3, [to("acme/b", 9)])] });
   // The detail of #3 is newer: it no longer links to b#9.
   store.putItem("acme/a", 3, { ...itemDetail("acme/a", 3), item: { ...pullRequest("acme/a", 3), links: [] } });

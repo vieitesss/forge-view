@@ -15,6 +15,8 @@ import type {
   PullRequest,
   RepoItems,
   ReviewDecision,
+  CopilotStatus,
+  CopilotVerdict,
   Review,
   ReviewThread,
 } from "./types.ts";
@@ -43,6 +45,22 @@ export interface RawItem {
   reviewDecision?: ReviewDecision | null;
   /** Only a PR has checks: the rollup of its latest commit. */
   lastCommit?: { nodes: Array<{ commit: { statusCheckRollup: { state: string } | null } }> };
+  /** Only a PR: one review per reviewer, Copilot's Verdict among them. */
+  latestReviews?: { nodes: RawLatestReview[] };
+  /** Only a PR: who was asked to review, Copilot among them while a review is pending. */
+  reviewRequests?: { nodes: Array<{ requestedReviewer: RawRequestedReviewer | null }> };
+}
+
+/** A reviewer's latest review; its body is where Copilot's heading lives. */
+export interface RawLatestReview {
+  author: { login: string } | null;
+  body: string;
+}
+
+/** A requested reviewer. A user or Bot has a login; a team has a slug, so no login. */
+export interface RawRequestedReviewer {
+  __typename: string;
+  login?: string;
 }
 
 export interface RawRepo {
@@ -162,11 +180,45 @@ const REVIEW_DECISIONS = new Map<string, ReviewDecision>([
   ["REVIEW_REQUIRED", "REVIEW_REQUIRED"],
 ]);
 
-/** A PR as a listing shows it: an Item plus its checks and review decision. */
+/** The three headings Copilot's overview opens with, and the Verdict each one means. */
+const COPILOT_HEADINGS: Array<[string, CopilotVerdict]> = [
+  ["\u{1F7E2}", "green"],
+  ["\u{1F535}", "blue"],
+  ["\u{1F7E1}", "yellow"],
+];
+
+/** A Copilot review body's Verdict: the first of its three headings, else null. */
+export function copilotVerdict(body: string): CopilotVerdict | null {
+  let first: { at: number; verdict: CopilotVerdict } | null = null;
+  for (const [emoji, verdict] of COPILOT_HEADINGS) {
+    const at = body.indexOf(emoji);
+    if (at !== -1 && (first === null || at < first.at)) first = { at, verdict };
+  }
+  return first?.verdict ?? null;
+}
+
+/**
+ * Copilot reviews and is requested as `copilot-pull-request-reviewer`, a Bot. The match
+ * folds the login case, so the `Copilot` spelling GitHub has also used still counts.
+ */
+const COPILOT_LOGIN = /^copilot/i;
+
+const isCopilot = (login: string | undefined | null): boolean => COPILOT_LOGIN.test(login ?? "");
+
+/** Copilot's status on a PR: the Verdict of its latest review (last one wins), and pending. */
+export function copilotOf(raw: Pick<RawItem, "latestReviews" | "reviewRequests">): CopilotStatus {
+  const reviews = (raw.latestReviews?.nodes ?? []).filter((review) => isCopilot(review.author?.login));
+  const pending = (raw.reviewRequests?.nodes ?? []).some((node) => isCopilot(node.requestedReviewer?.login));
+
+  return { verdict: copilotVerdict(reviews.at(-1)?.body ?? ""), pending };
+}
+
+/** A PR as a listing shows it: an Item plus its checks, review decision and Copilot status. */
 export const toPullRequest = (raw: RawItem, repo: string): PullRequest => ({
   ...toItem(raw, repo, "pr"),
   checks: CHECKS.get(raw.lastCommit?.nodes[0]?.commit.statusCheckRollup?.state ?? "") ?? null,
   reviewDecision: REVIEW_DECISIONS.get(raw.reviewDecision ?? "") ?? null,
+  copilot: copilotOf(raw),
 });
 
 /** An Item merged or closed inside the last 30 days. */

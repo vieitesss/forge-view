@@ -29,6 +29,7 @@ const pr = (repo: string, number: number, extra: Partial<ListedPR> = {}): Listed
   links: [],
   checks: null,
   reviewDecision: null,
+  copilot: { verdict: null, pending: false },
   inFlight: true,
   ...extra,
 });
