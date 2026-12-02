@@ -157,6 +157,8 @@ html:not([data-diff-view]) .seg button[data-diff-view="stacked"], html[data-diff
 .file:first-of-type { border-top: 0; }
 .file > summary { cursor: pointer; }
 .file .name { font: 13px var(--mono); }
+/* A File row's counts sit next to its path, so they take the path's size and mono face and the digits line up. */
+.file > summary .add-count, .file > summary .del-count { font: 13px var(--mono); }
 .diff { font: 12px/1.5 var(--mono); background: var(--code-bg); border: 1px solid var(--line); border-radius: 6px; margin-top: 6px; overflow: auto; max-height: 520px; }
 .diff-stacked { padding: var(--space-2) 0; }
 .diff-stacked .dl { display: flex; min-width: max-content; min-height: 1.5em; white-space: pre; }
