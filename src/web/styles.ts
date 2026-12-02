@@ -15,7 +15,7 @@ export const STYLES = `
   --bg: #ffffff; --panel: #f7f7f8; --panel-2: #ececee; --line: #d4d4d8; --text: #1a1a1c;
   --muted: #5c5c63; --closing: #cf222e; --ok: #1a7f37; --warn: #9a6700; --merged: #8250df;
   --code-bg: #f7f7f8; --add-bg: #dafbe1; --del-bg: #ffebe9; --hunk-bg: #ececee; --gap-bg: #f1f1f3;
-  --skel: #e6e6e9; --edge: #77777e; --focus: #1a1a1c; --shadow: #1a1a1c26; --hover: #ececee;
+  --skel: #e6e6e9; --ink: #1b2a3d; --focus: #1a1a1c; --shadow: #1a1a1c26; --hover: #ececee;
   --sans: "Geist", ui-sans-serif, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
   --mono: "Helix Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   --shell: 810px;
@@ -26,7 +26,7 @@ export const STYLES = `
     --bg: #0e0e0f; --panel: #151516; --panel-2: #1d1d1f; --line: #2c2c2f; --text: #ececee;
     --muted: #9a9aa1; --closing: #e0705a; --ok: #5fbf86; --warn: #d9a750; --merged: #b18ae0;
     --code-bg: #0a0a0b; --add-bg: #12281b; --del-bg: #2b1614; --hunk-bg: #121213; --gap-bg: #080809;
-    --skel: #202022; --edge: #77777e; --focus: #f5f5f7; --shadow: #0009; --hover: #1d1d1f;
+    --skel: #202022; --ink: #c9d4e3; --focus: #f5f5f7; --shadow: #0009; --hover: #1d1d1f;
   }
 }
 * { box-sizing: border-box; }
@@ -43,6 +43,7 @@ main.shell { flex: 1 1 auto; min-width: 0; padding: var(--space-6) var(--space-6
   background: var(--panel); border-right: 1px solid var(--line); font-size: 14px; }
 .sidebar-top { display: flex; align-items: baseline; justify-content: space-between; gap: var(--space-3); }
 .brand { font-weight: 650; font-size: 17px; color: var(--text); display: flex; align-items: baseline; gap: var(--space-3); }
+.brand .brand-icon { width: 20px; height: 20px; flex: none; align-self: center; color: var(--ink); }
 #sidebar-toggle { display: inline-flex; align-items: center; background: none; color: var(--muted); border: 1px solid var(--line); border-radius: 5px;
   padding: var(--space-1) var(--space-2); font: inherit; line-height: 1.2; cursor: pointer; }
 /* Both toggle octicons ship in the markup; html[data-sidebar] shows the one that matches the rail. */
@@ -309,8 +310,8 @@ pre.body { white-space: pre-wrap; font: 13px/1.5 var(--mono); margin: 0; }
 .graph-legend[open] > div { display: flex; flex-direction: column; gap: var(--space-1); align-items: flex-start; margin-top: var(--space-2); padding: var(--space-2) var(--space-3); border: 1px solid var(--line); border-radius: 8px; background: var(--panel); }
 .graph-legend span { display: inline-flex; gap: var(--space-2); align-items: center; }
 .graph-legend i { width: 9px; height: 9px; border-radius: 50%; display: inline-block; }
-.graph-legend .edge { stroke-width: 2; } .graph-legend .edge.closing { stroke: var(--closing); } .graph-legend .edge.plain { stroke: var(--edge); stroke-dasharray: 4 3; }
-.graph-legend .arrow.closing { fill: var(--closing); } .graph-legend .arrow.plain { fill: var(--edge); }
+/* The stems are the app icon's ink; a closing Link is thick, a mention thin, and neither has a head. */
+.graph-legend .edge { stroke: var(--ink); } .graph-legend .edge.closing { stroke-width: 5; } .graph-legend .edge.plain { stroke-width: 3; }
 /* The Search picker: a centered modal over a dimmed backdrop, opened from any page. */
 .search-modal { width: min(640px, calc(100vw - var(--space-7))); margin: auto; padding: 0; border: 1px solid var(--line);
   border-radius: 10px; background: var(--bg); color: var(--text); box-shadow: 0 18px 48px var(--shadow); }

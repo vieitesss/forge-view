@@ -974,6 +974,28 @@ test("the Relation Graph has the focus, its Link targets and the cached Items th
   expect(html).toContain(`<details class="graph-legend"><summary>Legend</summary>`); // collapsed: no `open`
 });
 
+test("the graph legend speaks the app icon's language: rounded square PR, circle Issue, ink hub, thick closing stem", async () => {
+  const { store, handler } = app();
+  store.track("acme/app");
+  store.putItem("acme/app", 1, withItem(pr("acme/app", 1, { links: [{ repo: "acme/app", number: 2, closing: true }] })));
+
+  const html = await (await get(handler, "/item/acme/app/1")).text();
+  const legend = /<details class="graph-legend">.*?<\/details>/s.exec(html)?.[0] ?? "";
+
+  expect(legend).toContain("pull request");
+  expect(legend).toContain("issue");
+  expect(legend).toContain("this Item");
+  expect(legend).toContain("closes");
+  expect(legend).toContain("mentions");
+  expect(legend).toContain(`<rect x="-6" y="-6" width="12" height="12" rx="2.6"`); // 22% corners, as the icon's square
+  expect(legend).toContain(`<circle r="6"`); // an Issue
+  expect(legend).toContain(`<circle r="9" style="fill:var(--ink)"`); // the focus Item is the hub
+  expect(legend).toContain(`class="edge closing"`);
+  expect(legend).toContain(`class="edge plain"`);
+  expect(legend).not.toContain("arrow"); // the edges carry no arrowhead any more
+  expect(legend).not.toContain("stroke-dasharray");
+});
+
 for (const closings of [[true, false], [false, true]]) {
   test(`duplicate outgoing Links to one Item, mixed casing, closing ${closings.join(" then ")}: one closing edge`, async () => {
     const { store, handler } = app();
@@ -1829,6 +1851,48 @@ test("a run that failed says why, reports what it was refused, and offers no app
   expect(page).toContain(`<ul class="agent-session-denials"><li><code>Bash</code> auto mode blocked this</li></ul>`);
   expect(page).toContain("claude --resume abc-456");
   expect(page).not.toContain("Approve");
+});
+
+/* ---------- The app icon: the head's links, the sidebar's logo and the routes that serve it ---------- */
+
+test("every page's head links the app icon: the SVG first, the ico fallback, and the apple-touch-icon", async () => {
+  const { handler } = app();
+  const html = await (await get(handler, "/")).text();
+
+  expect(html).toContain(`<link rel="icon" href="/icon.svg" type="image/svg+xml">`);
+  expect(html).toContain(`<link rel="icon" href="/favicon.ico" sizes="32x32">`);
+  expect(html).toContain(`<link rel="apple-touch-icon" href="/apple-touch-icon.png">`);
+});
+
+test("the brand is the app icon before the name, with no white square behind it", async () => {
+  const { handler } = app();
+  const html = await (await get(handler, "/")).text();
+  const brand = /<a class="brand".*?<\/a>/s.exec(html)?.[0] ?? "";
+
+  expect(brand).toContain(`<svg class="brand-icon" viewBox="0 0 64 64"`);
+  expect(brand).toContain(`<circle cx="20" cy="20" r="9"`); // the hub
+  expect(brand).toContain(`<rect x="42" y="14.5" width="11" height="11" rx="2.4"`); // the PR square
+  expect(brand).not.toContain(`fill="#ffffff"`);
+  expect(brand).toContain(`<span class="brand-name">Forge View</span>`);
+});
+
+test("the favicon, the SVG icon and the apple-touch-icon are served with their own content types", async () => {
+  const { handler } = app();
+
+  const favicon = await get(handler, "/favicon.ico");
+  expect(favicon.status).toBe(200);
+  expect(favicon.headers.get("content-type")).toBe("image/x-icon");
+
+  const svg = await get(handler, "/icon.svg");
+  expect(svg.status).toBe(200);
+  expect(svg.headers.get("content-type")).toBe("image/svg+xml");
+  expect(await svg.text()).toContain(`#1b2a3d`); // the icon's ink
+
+  const apple = await get(handler, "/apple-touch-icon.png");
+  expect(apple.status).toBe(200);
+  expect(apple.headers.get("content-type")).toBe("image/png");
+
+  expect((await get(handler, "/icon.png")).status).toBe(404);
 });
 
 /* ---------- Resolve conflicts: the same machinery, one kind over ---------- */
