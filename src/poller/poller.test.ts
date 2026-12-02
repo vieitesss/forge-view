@@ -8,6 +8,7 @@ import { openStore, type Store } from "../store/index.ts";
 import {
   BACKOFF_WITHOUT_RESET_MS,
   ITEM_FRESH_MS,
+  POLL_CONCURRENCY,
   POLL_EVERY_MS,
   PROBE_EVERY_MS,
   createPoller,
@@ -196,16 +197,17 @@ const harness = (repos: string[], failures: Record<string, Error> = {}): Harness
   return { store, poller, github, clock, timer };
 };
 
-test("starting polls every Tracked Repository once, one at a time", async () => {
-  const { poller, github, timer, store } = harness(["prefapp/daggerverse", "prefapp/claims"]);
+test("starting polls every Tracked Repository once, POLL_CONCURRENCY at a time", async () => {
+  const repos = Array.from({ length: POLL_CONCURRENCY + 2 }, (_, index) => `prefapp/repo-${index}`);
+  const { poller, github, timer, store } = harness(repos);
 
   poller.start();
   await drain();
   poller.stop();
 
-  expect(github.repoCalls).toEqual(["prefapp/daggerverse", "prefapp/claims"]);
-  expect(github.peak()).toBe(1);
-  expect(store.getRepo("prefapp/claims")?.value.repo).toBe("prefapp/claims");
+  expect([...github.repoCalls].sort()).toEqual([...repos].sort());
+  expect(github.peak()).toBe(POLL_CONCURRENCY);
+  expect(store.getRepo(repos.at(-1) ?? "")?.value.repo).toBe(repos.at(-1));
   expect(timer.everyMs()).toBe(PROBE_EVERY_MS);
   expect(timer.cancelled()).toBe(true);
 });
@@ -552,8 +554,9 @@ test("a repository name in any case is one repository: one fetch, one status ent
 test("a repository untracked mid-cycle is neither fetched nor written back to the cache", async () => {
   const store = openStore(":memory:");
   stores.push(store);
-  store.track("a/one");
-  store.track("b/two");
+  // Enough in flight to take every worker, so "b/two" waits its turn.
+  const inFlight = Array.from({ length: POLL_CONCURRENCY }, (_, index) => `a/${index}`);
+  for (const repo of [...inFlight, "b/two"]) store.track(repo);
   const repoCalls: string[] = [];
   const releases: Array<() => void> = [];
   const timer = fakeTimer();
@@ -572,22 +575,20 @@ test("a repository untracked mid-cycle is neither fetched nor written back to th
 
   poller.start();
   await drain();
-  expect(repoCalls).toEqual(["a/one"]);
+  expect(repoCalls).toEqual(inFlight);
 
-  store.untrack("a/one");
-  store.untrack("b/two");
-  releases.shift()?.();
+  for (const repo of [...inFlight, "b/two"]) store.untrack(repo);
+  for (const release of releases.splice(0)) release();
   await drain();
   poller.stop();
 
-  expect(repoCalls).toEqual(["a/one"]);
-  expect(store.getRepo("a/one")).toBeNull();
-  expect(store.getRepo("b/two")).toBeNull();
+  expect(repoCalls).toEqual(inFlight);
+  for (const repo of [...inFlight, "b/two"]) expect(store.getRepo(repo)).toBeNull();
   expect(poller.status().repos).toEqual([]);
 
   // Re-tracking starts clean: the untracked repository kept neither result nor error.
-  store.track("a/one");
-  expect(poller.status().repos).toEqual([{ repo: "a/one", lastSuccessAt: null, lastError: null }]);
+  store.track("a/0");
+  expect(poller.status().repos).toEqual([{ repo: "a/0", lastSuccessAt: null, lastError: null }]);
 });
 
 test("a write the store refused is no success: untrack mid-fetch leaves no lastSuccessAt after re-track", async () => {
