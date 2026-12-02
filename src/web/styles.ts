@@ -180,6 +180,7 @@ code { font: .85em/1.5 var(--mono); background: var(--panel-2); border-radius: 4
 .agent-confirm { padding: var(--space-2) var(--space-3) var(--space-3); }
 .agent-confirm p { margin: 0 0 var(--space-3); font-size: 12px; }
 .agent-error { display: block; margin-top: var(--space-2); color: var(--closing); }
+.implement-opened { color: var(--muted); }
 /* One chip per kind with a record, beside the menu. A run still going reads as in progress. */
 .agent-chip { position: relative; font-size: 12px; }
 .agent-chip > summary { display: inline-flex; align-items: center; gap: var(--space-2); padding: var(--space-1) var(--space-3);

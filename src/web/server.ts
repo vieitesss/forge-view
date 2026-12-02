@@ -12,6 +12,7 @@ import {
   type AgentSessionKind,
 } from "../agent/index.ts";
 import { RateLimited, type BranchUpdateResult, type CopilotRequestResult, type ItemDetail } from "../github/index.ts";
+import { openImplementation, type Implementation, type RexRunner } from "../implement/index.ts";
 import { sendFeedback } from "../review/server.ts";
 import type { Poller } from "../poller/index.ts";
 import { parseRepo } from "../repo-id.ts";
@@ -42,6 +43,10 @@ export interface AppDeps {
   updateBranch: (repo: string, number: number) => Promise<BranchUpdateResult>;
   /** Runs the Agent Sessions' prompts through the SDK; injected so tests never reach it. */
   agentRunner: AgentRunner;
+  /** Where a repository's Implementation would open, or null when it has nowhere to open. */
+  implementation: (repo: string) => Implementation | null;
+  /** Runs the rex CLI; injected so tests never reach the owner's Rex sessions. */
+  rexRunner: RexRunner;
 }
 
 const HTML = { "content-type": "text/html; charset=utf-8" };
@@ -125,7 +130,19 @@ const AGENT_BRANCHES: Record<AgentSessionKind, (detail: ItemDetail) => (string |
 };
 
 export function createHandler(deps: AppDeps): (request: Request) => Promise<Response> {
-  const { store, poller, assets, review, login, clock = systemClock, copilotReview, updateBranch, agentRunner } = deps;
+  const {
+    store,
+    poller,
+    assets,
+    review,
+    login,
+    clock = systemClock,
+    copilotReview,
+    updateBranch,
+    agentRunner,
+    implementation,
+    rexRunner,
+  } = deps;
 
   // The latest run of each kind per Item, kept in the store. A run that ends makes the Item stale
   // — the agent just wrote the PR body or pushed the PR's head branch — so the poller reads it
@@ -191,7 +208,13 @@ export function createHandler(deps: AppDeps): (request: Request) => Promise<Resp
 
     /** An Item's page: its structure and its bodies, in one piece. */
     const render = (detail: ItemDetail): SafeHtml =>
-      itemPage(detail, graphData(store, detail.item), login, sessions.list(detail.item.repo, detail.item.number));
+      itemPage(
+        detail,
+        graphData(store, detail.item),
+        login,
+        sessions.list(detail.item.repo, detail.item.number),
+        implementation(detail.item.repo),
+      );
     const cached = store.getItem(repo, number);
     const content = cached
       ? render(cached.value)
@@ -393,6 +416,37 @@ export function createHandler(deps: AppDeps): (request: Request) => Promise<Resp
     return new Response("not found", { status: 404 });
   }
 
+  /**
+   * POST /api/implement/<owner>/<name>/<n>: the owner's manager, opened in a Rex terminal. Same
+   * guards as the other writes — this origin, a Tracked Repository, an open issue — plus a
+   * directory to open it in, which must exist. Nothing is recorded: the terminal is the record.
+   */
+  async function requestImplementation(
+    owner: string,
+    name: string,
+    rawNumber: string,
+    request: Request,
+  ): Promise<Response> {
+    if (request.method !== "POST") return new Response("method not allowed", { status: 405, headers: { allow: "POST" } });
+    if (!sameOrigin(request)) return new Response("forbidden", { status: 403 });
+
+    const ref = parseItemRef(owner, name, rawNumber);
+    if (!ref || !store.trackedRepositories().includes(ref.repo)) return new Response("not found", { status: 404 });
+
+    const item = store.itemSummary(ref.repo, ref.number);
+    if (item?.kind !== "issue" || item.state !== "OPEN") return new Response("not found", { status: 404 });
+    const place = implementation(item.repo);
+    if (place === null) return new Response("nowhere to implement this issue", { status: 404 });
+
+    try {
+      await openImplementation(place, { repo: item.repo, number: item.number, url: item.url }, rexRunner);
+      return Response.json({ label: place.label });
+    } catch (error) {
+      // A rex that is not running, or a session it refused: the client shows its words inline.
+      return new Response(error instanceof Error ? error.message : String(error), { status: 502 });
+    }
+  }
+
   async function font(file: string): Promise<Response> {
     if (!/^[A-Za-z0-9._-]+\.(woff2|txt)$/.test(file)) return new Response("no such font", { status: 404 });
     const path = Bun.file(`${FONT_DIR}/${file}`);
@@ -437,6 +491,9 @@ export function createHandler(deps: AppDeps): (request: Request) => Promise<Resp
       }
       if (head === "api" && a === "update-branch" && b && c && parts[4] && parts.length === 5) {
         return await requestBranchUpdate(b, c, parts[4], request);
+      }
+      if (head === "api" && a === "implement" && b && c && parts[4] && parts.length === 5) {
+        return await requestImplementation(b, c, parts[4], request);
       }
       if (head === "api" && a === "agent" && b && isAgentKind(b) && c && parts[4] && parts[5] && parts.length === 6) {
         // POST starts the run, a read says where it stands, DELETE dismisses a finished one. Any

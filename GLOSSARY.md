@@ -71,5 +71,9 @@ An Agent Session, started from one Item's page, that merges the base branch of o
 _Avoid_: Rebase job, merge bot, auto-merge
 
 **Handoff**:
-A document an Agent Session writes, using the owner's `/handoff` skill, so a different session in the terminal can continue the work. It is the only point where work leaves the website.
+A document an Agent Session writes, using the owner's `/handoff` skill, so a different session in the terminal can continue the work. A Handoff is the only way an Agent Session's work leaves the website: an Implementation leaves the website as it opens, because it never enters it.
 _Avoid_: Export, prompt file
+
+**Implementation**:
+An open issue the owner hands to their own manager from the issue's page. Forge View starts the owner's manager on the issue in a Rex terminal, and does nothing else with it. It is not an Agent Session: the terminal drives it, so the website shows no output and keeps no record of it.
+_Avoid_: Implement job, agent task, work session

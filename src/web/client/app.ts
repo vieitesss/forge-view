@@ -10,6 +10,7 @@ import { installCopilot } from "./copilot.ts";
 import { installDiffView } from "./diff.ts";
 import { installHomeKey } from "./home-key.ts";
 import { installHoverCards } from "./hover.ts";
+import { installImplement } from "./implement.ts";
 import { installSections } from "./sections.ts";
 import { installSearch } from "./search.ts";
 import { installSidebar } from "./sidebar.ts";
@@ -27,5 +28,6 @@ installChecksPopover();
 installCopilot();
 installUpdateBranch();
 installAgentSessions();
+installImplement();
 // The script runs before the page body: a server-rendered Item page is mounted once it is parsed.
 document.addEventListener("DOMContentLoaded", mountPageGraph);
