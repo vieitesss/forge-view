@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { GRAPH_MAX_HEIGHT, graphSlot, type GraphData } from "./graph.ts";
 
 const graphOf = (count: number): GraphData => {
-  const nodes = Array.from({ length: count }, (_, index) => ({ id: `o/r#${index + 1}`, repo: "o/r", number: index + 1, kind: "PULL_REQUEST" as const, state: "OPEN" as const, title: "t" }));
+  const nodes = Array.from({ length: count }, (_, index) => ({ id: `o/r#${index + 1}`, repo: "o/r", number: index + 1, kind: "pr" as const, state: "OPEN" as const, title: "t" }));
   const edges = nodes.slice(1).map((node) => ({ source: nodes[0]!.id, target: node.id, closing: false }));
   return { focus: nodes[0]!.id, nodes, edges };
 };
