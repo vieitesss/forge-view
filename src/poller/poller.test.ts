@@ -620,6 +620,59 @@ test("a write the store refused is no success: untrack mid-fetch leaves no lastS
   expect(poller.status().repos).toEqual([{ repo: "a/one", lastSuccessAt: null, lastError: null }]);
 });
 
+test("a probe answered after its repository was untracked records neither ETag nor success", async () => {
+  const clock = fakeClock();
+  const store = openStore(":memory:", clock);
+  stores.push(store);
+  store.track("a/one");
+  const probes: Array<{ etag: string | null; answer: (probe: RepoProbe) => void }> = [];
+  const etags: Array<string | null> = [];
+  const poller = createPoller({
+    store,
+    fetchRepo: async (repo) => repoItems(repo),
+    fetchItem: async (repo, kind, number) => itemDetail(repo, kind, number),
+    fetchProbe: (_repo, etag) =>
+      new Promise<RepoProbe>((answer) => {
+        etags.push(etag);
+        probes.push({ etag, answer });
+      }),
+    viewer: async () => OWNER,
+    clock,
+    setTimer: () => () => {},
+  });
+
+  poller.start();
+  await drain();
+  store.untrack("a/one");
+  probes.shift()?.answer({ changed: true, etag: '"stale"' });
+  await drain();
+  store.track("a/one");
+
+  // The re-tracked repository starts fresh: no ETag, no success, from the untracked run.
+  poller.stop();
+  poller.start();
+  await drain();
+  expect(etags).toEqual([null, null]);
+  expect(poller.status().repos).toEqual([{ repo: "a/one", lastSuccessAt: null, lastError: null }]);
+  probes.shift()?.answer({ changed: false, etag: null });
+  await drain();
+  poller.stop();
+});
+
+test("a repository untracked before its re-track starts fresh", async () => {
+  const { poller, store, clock, github } = harness(["a/one"]);
+  await poller.refreshRepo("a/one");
+  expect(poller.status().repos[0]?.lastSuccessAt).toEqual(new Date(clock()));
+
+  store.untrack("a/one");
+  // The poller reads the Allowlist and finds the repository gone: it forgets it.
+  await poller.refreshRepo("a/one");
+  expect(github.repoCalls).toEqual(["a/one"]);
+  store.track("a/one");
+
+  expect(poller.status().repos).toEqual([{ repo: "a/one", lastSuccessAt: null, lastError: null }]);
+});
+
 test("a name that is not a repository resolves quietly, for a repository and for an Item", async () => {
   const { poller, github } = harness([]);
 

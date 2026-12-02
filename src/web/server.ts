@@ -156,11 +156,11 @@ export function createHandler(deps: AppDeps): (request: Request) => Promise<Resp
    * is never fetched.
    */
   async function item(owner: string, name: string, rawNumber: string): Promise<Response> {
-    const number = /^[1-9]\d*$/.test(rawNumber) ? Number(rawNumber) : NaN;
     const display = `${owner}/${name}`;
-    const title = `${repoShort(display)}#${rawNumber}`;
-    const repo = parseRepo(display)?.id;
-    if (repo === undefined || !Number.isSafeInteger(number) || number < 1) return new Response("not found", { status: 404 });
+    const ref = parseItemRef(owner, name, rawNumber);
+    if (ref === null) return new Response("not found", { status: 404 });
+    const { repo, number } = ref;
+    const title = `${repoShort(display)}#${number}`;
     if (!store.trackedRepositories().includes(repo)) {
       return htmlResponse(html`${shell(title, "", untrackedItem(display, number, `${display}#${number}`))}${pageEnd(review)}`);
     }
@@ -205,10 +205,9 @@ export function createHandler(deps: AppDeps): (request: Request) => Promise<Resp
 
   /** The hover card's data, from the cached listing or the cached Item: never a GitHub call. */
   function hoverItem(owner: string, name: string, rawNumber: string): Response {
-    const number = /^[1-9]\d*$/.test(rawNumber) ? Number(rawNumber) : NaN;
-    const repo = parseRepo(`${owner}/${name}`)?.id;
-    if (repo === undefined) return new Response("not found", { status: 404 });
-    const item = store.itemSummary(repo, number);
+    const ref = parseItemRef(owner, name, rawNumber);
+    if (ref === null) return new Response("not found", { status: 404 });
+    const item = store.itemSummary(ref.repo, ref.number);
     if (!item) return new Response("not found", { status: 404 });
     const { repo: itemRepo, number: itemNumber, kind, title, state, author, body } = item;
     return Response.json({ repo: itemRepo, number: itemNumber, kind, title, state, author, body });
@@ -312,8 +311,10 @@ export function createHandler(deps: AppDeps): (request: Request) => Promise<Resp
     if (!ref || !store.trackedRepositories().includes(ref.repo)) return new Response("not found", { status: 404 });
 
     // The page's copy can be a poll old, and the write is the one moment it matters: read the
-    // Item again, then judge the Item GitHub just described.
-    await poller.refreshItem(ref.repo, "pr", ref.number, { force: true });
+    // Item again, then judge the Item GitHub just described. A read that failed leaves only the
+    // cached copy, which is no basis for a write, so this click is refused.
+    const fresh = await poller.refreshItem(ref.repo, "pr", ref.number, { force: true });
+    if (!fresh) return new Response("GitHub could not be read for this pull request", { status: 503 });
     const detail = store.getItem(ref.repo, ref.number)?.value;
     if (detail === undefined) return new Response("not found", { status: 404 });
     // A branch no command may carry is its own refusal, so the click does not read as a missing PR.
