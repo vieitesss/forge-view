@@ -14,6 +14,7 @@ import { itemPage, itemSkeleton, untrackedItem } from "./item.ts";
 import { esc, page, pageEnd, repoShort, sectionChunk } from "./layout.ts";
 import { cachedMarkdown, type RenderMarkdown } from "./markdown.ts";
 import { repoPage, repoSkeleton, untrackedRepo } from "./repo.ts";
+import { sameOrigin } from "./same-origin.ts";
 import { search, type SearchIndex, type SearchItem } from "./search.ts";
 
 export interface AppDeps {
@@ -190,8 +191,7 @@ export function createHandler(deps: AppDeps): (request: Request) => Promise<Resp
   async function requestCopilot(owner: string, name: string, rawNumber: string, request: Request): Promise<Response> {
     if (request.method !== "POST") return new Response("method not allowed", { status: 405, headers: { allow: "POST" } });
     // Every request to this server is same-origin: another page's POST spends the owner's credits.
-    const origin = request.headers.get("origin");
-    if (origin !== null && new URL(origin).host !== new URL(request.url).host) return new Response("forbidden", { status: 403 });
+    if (!sameOrigin(request)) return new Response("forbidden", { status: 403 });
 
     const repo = parseRepo(`${owner}/${name}`)?.id;
     const number = /^[1-9]\d*$/.test(rawNumber) ? Number(rawNumber) : NaN;
@@ -244,6 +244,7 @@ export function createHandler(deps: AppDeps): (request: Request) => Promise<Resp
       }
       if (review && pathname === "/api/feedback/send") {
         if (request.method !== "POST") return new Response("method not allowed", { status: 405, headers: { allow: "POST" } });
+        if (!sameOrigin(request)) return new Response("forbidden", { status: 403 });
         return await sendFeedback(request);
       }
       if (head === "assets" && a && parts.length === 2) {

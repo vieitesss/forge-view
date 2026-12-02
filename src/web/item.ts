@@ -38,17 +38,18 @@ function header(detail: ItemDetail, login: string | null): string {
     `<a class="tab" data-tab="history" href="#history">History</a>`,
     ...(item.kind === "pr" ? [`<a class="tab" data-tab="diff" href="#diff">Diff</a>`] : []),
   ];
-  // Copilot's icon sits with the PR's other state; an issue has no Copilot.
-  const copilot =
-    item.kind === "pr" && detail.copilot
-      ? copilotSlot({
-          repo: item.repo,
-          number: item.number,
-          isDraft: item.isDraft,
-          own: login !== null && item.author === login,
-          copilot: detail.copilot,
-        })
-      : "";
+  // Copilot's icon sits with the PR's other state; an issue has no Copilot. The slot is
+  // rendered for every PR: `copilotSlot` speaks for a null status as "nothing yet".
+  const copilot = item.kind === "pr"
+    ? copilotSlot({
+        repo: item.repo,
+        number: item.number,
+        isDraft: item.isDraft,
+        // GitHub logins are case-insensitive: `Owner` is the owner as surely as `owner` is.
+        own: login !== null && item.author?.toLowerCase() === login.toLowerCase(),
+        copilot: detail.copilot,
+      })
+    : "";
   return `<div class="item-sticky">
   <h1 id="item-title">${esc(item.title)}</h1>
   <div class="row" id="item-meta"><span class="badge state-${esc(state)}">${esc(state)}</span>` +
