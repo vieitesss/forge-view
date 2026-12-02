@@ -77,15 +77,16 @@ function prBodyNote(detail: ItemDetail, session: AgentSession | null): SafeHtml 
   const status = html`<span class="pr-body-status${session?.state === "failed" ? " failed" : ""}" role="status">${note ?? ""}</span>`;
   const refused = denials.length > 0 && html`<ul class="pr-body-denials">${denials.map(denialLine)}</ul>`;
   const resume = session?.sessionId
-    ? html`<code class="pr-body-resume" title="Copy to resume this session in the terminal">claude --resume ${session.sessionId}</code>`
+    ? html`<code class="pr-body-resume" title="Copy to resume this Agent Session in the terminal">claude --resume ${session.sessionId}</code>`
     : null;
   return html`<span class="pr-body">${button}${status}${refused}${resume}</span>`;
 }
 
-/** One refused action, after the fact: the tool, what it was asked to do, and never an approval. */
+/** One refused action, after the fact: the tool, why it was refused, and never an approval. */
 function denialLine(denial: DeniedAction): SafeHtml {
-  const asked = Object.values(denial.input).find((value) => typeof value === "string");
-  return html`<li><code>${denial.tool}</code>${asked ? html` ${String(asked).slice(0, 120)}` : null}</li>`;
+  // A denial the run only listed carries no message: the call it refused is then the line.
+  const said = denial.message ?? Object.values(denial.input).find((value) => typeof value === "string");
+  return html`<li><code>${denial.tool}</code>${said ? html` ${String(said).slice(0, 120)}` : null}</li>`;
 }
 
 function header(detail: ItemDetail, login: string | null, session: AgentSession | null): SafeHtml {

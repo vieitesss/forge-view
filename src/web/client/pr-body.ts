@@ -5,7 +5,6 @@
 /** What the routes answer: where the Item's session stands. */
 type Answer = { status: "running" | "done" | "failed" };
 
-const LABEL = "Update PR body";
 const RUNNING = "Updating PR body…";
 const FAILED = "Could not update the PR body";
 /** A run takes minutes, so a modest poll is enough; a reload ends it either way. */
@@ -42,9 +41,9 @@ async function follow(path: string): Promise<void> {
 }
 
 /** Puts the button back with the reason it did not start, inline where the result would go. */
-function failed(button: HTMLButtonElement, note: HTMLElement | null, message: string): void {
+function failed(button: HTMLButtonElement, note: HTMLElement | null, label: string, message: string): void {
   button.disabled = false;
-  button.textContent = LABEL;
+  button.textContent = label;
   if (!note) return;
   note.textContent = message;
   note.className = "pr-body-status failed";
@@ -54,6 +53,8 @@ async function update(button: HTMLButtonElement): Promise<void> {
   const path = pathOf(button);
   if (!path) return;
   const note = button.closest(".pr-body")?.querySelector<HTMLElement>(".pr-body-status") ?? null;
+  // The idle label is the server's render: a run that never starts puts back its own words.
+  const label = button.textContent ?? "";
   button.disabled = true;
   button.textContent = RUNNING;
   if (note) {
@@ -64,11 +65,11 @@ async function update(button: HTMLButtonElement): Promise<void> {
   try {
     const response = await fetch(path, { method: "POST" });
     if (!response.ok) {
-      failed(button, note, (await response.text()) || FAILED);
+      failed(button, note, label, (await response.text()) || FAILED);
       return;
     }
   } catch (error) {
-    failed(button, note, error instanceof Error ? error.message : String(error));
+    failed(button, note, label, error instanceof Error ? error.message : String(error));
     return;
   }
 

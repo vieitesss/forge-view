@@ -82,7 +82,8 @@ test("a button the server rendered as idle starts nothing until it is clicked", 
   expect(reloads).toEqual([]);
 });
 
-test("a run that could not start says why inline and puts the button back", async () => {
+test("a run that could not start puts the button's own words back, with the reason inline", async () => {
+  // The label is the server's render: the client repeats none of it.
   const { button, note } = page("Rephrase the body");
   const { listeners, asked } = fakePage(button);
   answering(asked, { "/api/agent/pr-body/acme/busy/7": { ok: false, text: async () => "no PR body to write" } });
@@ -91,7 +92,7 @@ test("a run that could not start says why inline and puts the button back", asyn
   listeners.get("click")?.({ target: { closest: () => button } });
   await settle();
 
-  expect(button.textContent).toBe("Update PR body");
+  expect(button.textContent).toBe("Rephrase the body");
   expect(button.disabled).toBe(false);
   expect(note.textContent).toBe("no PR body to write");
   expect(note.className).toBe("pr-body-status failed");

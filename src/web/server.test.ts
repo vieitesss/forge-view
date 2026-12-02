@@ -1717,6 +1717,10 @@ test("a finished run shows its result line, what it was refused, and the command
   const agent = fakeAgent([
     { type: "session-id", id: "abc-123" },
     { type: "denied", denial: { id: "t1", tool: "Bash", input: { command: "git push origin main" }, message: "auto mode blocked this" } },
+    // A denial the run only listed: no message, so the call itself is the line.
+    { type: "denied", denial: { id: "t2", tool: "Edit", input: { file_path: "src/web/styles.ts" }, message: null } },
+    // Neither a message nor an input: the tool alone is still worth reporting.
+    { type: "denied", denial: { id: "t3", tool: "WebFetch", input: {}, message: null } },
     { type: "result", text: "Rewrote the body: the why, then the change" },
   ]);
   const { store: s, handler } = app({ agentRunner: agent });
@@ -1728,8 +1732,10 @@ test("a finished run shows its result line, what it was refused, and the command
   const page = await (await get(handler, "/item/acme/busy/7")).text();
 
   expect(page).toContain(`<span class="pr-body-status" role="status">Rewrote the body: the why, then the change</span>`);
-  expect(page).toContain("<code>Bash</code> git push origin main");
-  expect(page).toContain(`<code class="pr-body-resume" title="Copy to resume this session in the terminal">claude --resume abc-123</code>`);
+  expect(page).toContain("<code>Bash</code> auto mode blocked this");
+  expect(page).toContain("<code>Edit</code> src/web/styles.ts");
+  expect(page).toContain("<li><code>WebFetch</code></li>");
+  expect(page).toContain(`<code class="pr-body-resume" title="Copy to resume this Agent Session in the terminal">claude --resume abc-123</code>`);
   expect(page).not.toContain("Updating PR body");
   expect(tagOf(page, `data-pr-body="acme/busy#7"`)).not.toContain("disabled");
 });
@@ -1749,7 +1755,7 @@ test("a run that failed says why, reports what it was refused, and offers no app
   const page = await (await get(handler, "/item/acme/busy/7")).text();
 
   expect(page).toContain(`<span class="pr-body-status failed" role="status">the SDK stream ended</span>`);
-  expect(page).toContain(`<ul class="pr-body-denials"><li><code>Bash</code> git push origin main</li></ul>`);
+  expect(page).toContain(`<ul class="pr-body-denials"><li><code>Bash</code> auto mode blocked this</li></ul>`);
   expect(page).toContain("claude --resume abc-456");
   expect(page).not.toContain("Approve");
 });
