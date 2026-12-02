@@ -1,4 +1,5 @@
-import { expect, setSystemTime, test } from "bun:test";
+import { expect, test } from "bun:test";
+import { fakeClock } from "../fake-clock.ts";
 import { graphql, RateLimited, viewer, type GhResponse, type GhRunner } from "./gh.ts";
 
 const respond = (response: Partial<GhResponse>): GhRunner =>
@@ -52,7 +53,7 @@ test("an ordinary HTTP failure stays an Error", async () => {
 });
 
 test("a 429 is RateLimited whatever its body says, and retry-after sets the reset", async () => {
-  setSystemTime(new Date("2026-12-01T00:00:00Z"));
+  const clock = fakeClock(Date.parse("2026-12-01T00:00:00Z"));
   const runner = respond({
     status: 429,
     body: JSON.stringify({ message: "Too Many Requests" }),
@@ -60,24 +61,22 @@ test("a 429 is RateLimited whatever its body says, and retry-after sets the rese
     headers: { "retry-after": "30" },
   });
 
-  const failure = await viewer(runner).catch((error: unknown) => error);
+  const failure = await viewer(runner, clock).catch((error: unknown) => error);
 
   expect(failure).toBeInstanceOf(RateLimited);
   expect((failure as RateLimited).resetAt).toEqual(new Date("2026-12-01T00:00:30Z"));
-  setSystemTime();
 });
 
 test("retry-after wins over x-ratelimit-reset", async () => {
-  setSystemTime(new Date("2026-12-01T00:00:00Z"));
+  const clock = fakeClock(Date.parse("2026-12-01T00:00:00Z"));
   const runner = respond({
     status: 403,
     body: JSON.stringify({ message: "You have exceeded a secondary rate limit." }),
     headers: { "x-ratelimit-reset": "1700000000", "retry-after": "60" },
   });
 
-  const failure = await viewer(runner).catch((error: unknown) => error);
+  const failure = await viewer(runner, clock).catch((error: unknown) => error);
 
   expect(failure).toBeInstanceOf(RateLimited);
   expect((failure as RateLimited).resetAt).toEqual(new Date("2026-12-01T00:01:00Z"));
-  setSystemTime();
 });
