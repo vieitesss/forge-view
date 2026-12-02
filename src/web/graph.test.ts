@@ -1,11 +1,60 @@
 import { expect, test } from "bun:test";
-import { GRAPH_MAX_HEIGHT, graphSlot, type GraphData } from "./graph.ts";
+import { fakeClock } from "../fake-clock.ts";
+import type { Link, ListedPR, RepoItems } from "../github/index.ts";
+import { openStore } from "../store/index.ts";
+import { GRAPH_MAX_HEIGHT, graphData, graphSlot, type GraphData } from "./graph.ts";
 import { STYLES } from "./styles.ts";
 
 const graphOf = (count: number): GraphData => {
   const nodes = Array.from({ length: count }, (_, index) => ({ id: `o/r#${index + 1}`, repo: "o/r", number: index + 1, kind: "pr" as const, state: "OPEN" as const, title: "t" }));
   const edges = nodes.slice(1).map((node) => ({ source: nodes[0]!.id, target: node.id, closing: false }));
   return { focus: nodes[0]!.id, nodes, edges };
+};
+
+/** A cached PR: the listing row the store reads back, with the Links its body has. */
+const linkedPr = (repo: string, number: number, links: Link[] = []): ListedPR => ({
+  repo,
+  number,
+  kind: "pr",
+  title: `PR ${number}`,
+  state: "OPEN",
+  author: "owner",
+  url: `https://github.com/${repo}/pull/${number}`,
+  updatedAt: "2026-05-01T09:00:00Z",
+  body: "",
+  isDraft: false,
+  mergedAt: null,
+  closedAt: null,
+  links,
+  checks: null,
+  reviewDecision: null,
+  copilot: { verdict: null, pending: false },
+  inFlight: false,
+});
+
+const repoListing = (repo: string, openPRs: ListedPR[]): RepoItems => ({
+  repo,
+  url: `https://github.com/${repo}`,
+  openPRs,
+  openIssues: [],
+  closedPRsLast30Days: [],
+  closedLast30Days: [],
+});
+
+/** The graph of `focus` with every Item cached, so nothing is fetched from GitHub. */
+const relationGraph = (focus: ListedPR, others: ListedPR[] = []): GraphData => {
+  const store = openStore(":memory:", fakeClock());
+  try {
+    const byRepo = new Map<string, ListedPR[]>();
+    for (const item of [focus, ...others]) byRepo.set(item.repo, [...(byRepo.get(item.repo) ?? []), item]);
+    for (const [repo, items] of byRepo) {
+      store.track(repo);
+      store.putRepo(repo, repoListing(repo, items));
+    }
+    return graphData(store, focus);
+  } finally {
+    store.close();
+  }
 };
 
 const heightOf = (count: number): number => Number(/--graph-h:(\d+)px/.exec(String(graphSlot(graphOf(count))))?.[1]);
@@ -32,6 +81,44 @@ test("each theme gives the edges its own grey, lighter than the hub's ink, so th
   }
   expect(tokensIn(light).get("edge")).not.toBe(tokensIn(dark).get("edge")); // one per theme: it must read on both backgrounds
 });
+
+const FOCUS = "acme/app#1";
+const OTHER = "acme/app#2";
+
+// The Relation Graph draws one edge per pair of Items: a close is the same relation whichever
+// Item's body states it, so it must never appear next to a mention of the same Item.
+
+for (const [name, focusLinks, otherLinks, edge] of [
+  [
+    "the focus mentions an Item that closes it: one closing edge, pointing at the focus",
+    [{ repo: "acme/app", number: 2, closing: false }],
+    [{ repo: "acme/app", number: 1, closing: true }],
+    { source: OTHER, target: FOCUS, closing: true },
+  ],
+  [
+    "the focus closes an Item that mentions it: one closing edge, leaving the focus",
+    [{ repo: "acme/app", number: 2, closing: true }],
+    [{ repo: "acme/app", number: 1, closing: false }],
+    { source: FOCUS, target: OTHER, closing: true },
+  ],
+  [
+    "two Items mention each other: one mention edge",
+    [{ repo: "acme/app", number: 2, closing: false }],
+    [{ repo: "acme/app", number: 1, closing: false }],
+    { source: FOCUS, target: OTHER, closing: false },
+  ],
+  [
+    "two Items close each other: one closing edge, the focus's own Link",
+    [{ repo: "acme/app", number: 2, closing: true }],
+    [{ repo: "acme/app", number: 1, closing: true }],
+    { source: FOCUS, target: OTHER, closing: true },
+  ],
+] as const) {
+  test(name, () => {
+    const graph = relationGraph(linkedPr("acme/app", 1, [...focusLinks]), [linkedPr("acme/app", 2, [...otherLinks])]);
+    expect(graph.edges).toEqual([edge]);
+  });
+}
 
 test("the legend's swatches and the canvas share their classes, so one stylesheet rule draws both", () => {
   for (const kind of ["closing", "mention"]) {
