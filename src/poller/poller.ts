@@ -25,7 +25,7 @@ export const PROBE_EVERY_MS = 60 * 1000;
 
 /**
  * How often each Tracked Repository is fully refetched at the latest. A probe cannot see a
- * check or Copilot status move, because neither bumps the Item's `updatedAt`.
+ * check or Copilot Verdict move, because neither bumps the Item's `updatedAt`.
  */
 export const POLL_EVERY_MS = 5 * 60 * 1000;
 
@@ -123,8 +123,22 @@ export function createPoller(deps: PollerDeps): Poller {
     backedOffUntil = reset !== undefined && Number.isFinite(reset) ? reset : clock() + BACKOFF_WITHOUT_RESET_MS;
   };
 
+  /**
+   * The Allowlist as it is now. Reading it is also when the poller learns that a repository
+   * left: everything it remembered about one is dropped, so a re-tracked repository starts
+   * fresh instead of showing a result from before it left.
+   */
+  const tracked = (): string[] => {
+    const repos = store.trackedRepositories();
+    const ids = new Set(repos);
+    for (const repo of [...lastSuccess.keys()]) if (!ids.has(repo)) lastSuccess.delete(repo);
+    for (const repo of [...lastError.keys()]) if (!ids.has(repo)) lastError.delete(repo);
+    for (const repo of [...etags.keys()]) if (!ids.has(repo)) etags.delete(repo);
+    return repos;
+  };
+
   /** Whether a repository is in the Allowlist right now. */
-  const isTracked = (repo: string): boolean => store.trackedRepositories().includes(repo);
+  const isTracked = (repo: string): boolean => tracked().includes(repo);
 
   const login = (): Promise<string> => {
     owner ??= viewer().catch((error: unknown) => {
@@ -228,6 +242,9 @@ export function createPoller(deps: PollerDeps): Poller {
     let changed = false;
     await attempt(repo, async () => {
       const probe = await fetchProbe(repo, etags.get(repo) ?? null);
+      // Untracked while the probe was out: its answer belongs to no repository, so neither its
+      // ETag nor its success is recorded, and a re-tracked repository asks unconditionally.
+      if (!isTracked(repo)) return false;
       if (probe.etag === null) etags.delete(repo);
       else etags.set(repo, probe.etag);
       changed = probe.changed;
@@ -247,7 +264,7 @@ export function createPoller(deps: PollerDeps): Poller {
     if (cycling) return;
     cycling = true;
     try {
-      for (const repo of store.trackedRepositories()) {
+      for (const repo of tracked()) {
         if (cancel === null) break;
         // Untracked while it waited its turn: nothing to probe and nothing to fetch.
         if (!isTracked(repo)) continue;
@@ -271,14 +288,10 @@ export function createPoller(deps: PollerDeps): Poller {
   };
 
   const status = (): PollerStatus => {
-    const tracked = store.trackedRepositories();
     // Status is the Allowlist's: a repository that left it keeps neither result nor error.
-    const ids = new Set(tracked);
-    for (const repo of [...lastSuccess.keys()]) if (!ids.has(repo)) lastSuccess.delete(repo);
-    for (const repo of [...lastError.keys()]) if (!ids.has(repo)) lastError.delete(repo);
-    for (const repo of [...etags.keys()]) if (!ids.has(repo)) etags.delete(repo);
+    const trackedRepos = tracked();
     return {
-      repos: tracked.map((repo) => {
+      repos: trackedRepos.map((repo) => {
         const success = lastSuccess.get(repo);
         return {
           repo,
