@@ -1,7 +1,7 @@
 // Server-side HTML shared by every page. `html` templates (html.ts), no framework.
 
 import { html, raw, type Child, type SafeHtml } from "./html.ts";
-import { HOME_ICON, SEARCH_ICON, SIDEBAR_COLLAPSE_ICON, SIDEBAR_EXPAND_ICON } from "./icons.ts";
+import { BRAND_ICON, HOME_ICON, SEARCH_ICON, SIDEBAR_COLLAPSE_ICON, SIDEBAR_EXPAND_ICON } from "./icons.ts";
 import { STYLES } from "./styles.ts";
 
 export const itemHref = (repo: string, number: number): string => `/item/${repo}/${number}`;
@@ -34,7 +34,7 @@ function sidebar(repos: string[], login: string | null, active: string): SafeHtm
   return html`<aside class="sidebar" id="sidebar">
   <div class="sidebar-top">
     <a class="brand" href="/" title="Forge View">
-      <span class="brand-name">Forge View</span>
+      ${BRAND_ICON}<span class="brand-name">Forge View</span>
     </a>
     <button id="sidebar-toggle" type="button" aria-controls="sidebar-nav" aria-label="Collapse sidebar"><span class="icon collapse">${SIDEBAR_COLLAPSE_ICON}</span><span class="icon expand">${SIDEBAR_EXPAND_ICON}</span></button>
   </div>
@@ -84,6 +84,9 @@ export function page({ title, repos, login, active, content }: PageOptions): Saf
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="/icon.svg" type="image/svg+xml">
+<link rel="icon" href="/favicon.ico" sizes="32x32">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
 <title>${title} · Forge View</title>
 <script>try{var s=localStorage.getItem("forge-sidebar");if(s==="collapsed")document.documentElement.dataset.sidebar=s;if(localStorage.getItem("forge-diff-view")==="split")document.documentElement.dataset.diffView="split"}catch(e){}
 window.__pending=[];window.__section=function(n,p){window.__pending.push([n,p])};</script>

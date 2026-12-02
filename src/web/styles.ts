@@ -43,6 +43,7 @@ main.shell { flex: 1 1 auto; min-width: 0; padding: var(--space-6) var(--space-6
   background: var(--panel); border-right: 1px solid var(--line); font-size: 14px; }
 .sidebar-top { display: flex; align-items: baseline; justify-content: space-between; gap: var(--space-3); }
 .brand { font-weight: 650; font-size: 17px; color: var(--text); display: flex; align-items: baseline; gap: var(--space-3); }
+.brand .brand-icon { width: 20px; height: 20px; flex: none; align-self: center; color: var(--ink); }
 #sidebar-toggle { display: inline-flex; align-items: center; background: none; color: var(--muted); border: 1px solid var(--line); border-radius: 5px;
   padding: var(--space-1) var(--space-2); font: inherit; line-height: 1.2; cursor: pointer; }
 /* Both toggle octicons ship in the markup; html[data-sidebar] shows the one that matches the rail. */

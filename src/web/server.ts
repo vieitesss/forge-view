@@ -42,6 +42,13 @@ export interface AppDeps {
 
 const HTML = { "content-type": "text/html; charset=utf-8" };
 const FONT_DIR = `${import.meta.dir}/fonts`;
+const ICON_DIR = `${import.meta.dir}/static`;
+/** The app icon at the paths the head links, by content type: the favicon, the SVG and the touch icon. */
+const ICONS = new Map([
+  ["favicon.ico", "image/x-icon"],
+  ["icon.svg", "image/svg+xml"],
+  ["apple-touch-icon.png", "image/png"],
+]);
 
 /** A whole page as a Response: the one place SafeHtml becomes a string. */
 const htmlResponse = (body: SafeHtml, status = 200): Response => new Response(String(body), { status, headers: HTML });
@@ -312,6 +319,14 @@ export function createHandler(deps: AppDeps): (request: Request) => Promise<Resp
     return new Response(path, { headers: { "content-type": type, "cache-control": "public, max-age=86400" } });
   }
 
+  async function icon(file: string): Promise<Response> {
+    const type = ICONS.get(file);
+    if (!type) return new Response("not found", { status: 404 });
+    const path = Bun.file(`${ICON_DIR}/${file}`);
+    if (!(await path.exists())) return new Response("not found", { status: 404 });
+    return new Response(path, { headers: { "content-type": type, "cache-control": "public, max-age=86400" } });
+  }
+
   return async (request) => {
     const { pathname } = new URL(request.url);
     const readOnly = request.method === "GET" || request.method === "HEAD";
@@ -359,6 +374,7 @@ export function createHandler(deps: AppDeps): (request: Request) => Promise<Resp
         });
       }
       if (head === "fonts" && a && parts.length === 2) return await get(() => font(a));
+      if (parts.length === 1 && head && ICONS.has(head)) return await get(() => icon(head));
       return new Response("not found", { status: 404 });
     } catch (error) {
       console.error(error);
