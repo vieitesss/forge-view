@@ -1780,6 +1780,55 @@ test("a run of an untracked repository is neither served nor listed, and keeps n
   expect(s.agentSessions()).toEqual([]);
 });
 
+test("an untrack and re-track with nothing read between them still forgets the run", async () => {
+  const agent = fakeAgent([{ type: "session-id", id: "s-1" }, { type: "result", text: "old-run-result" }]);
+  const { store: s, handler } = app({ agentRunner: agent });
+  s.track("acme/busy");
+  s.putItem("acme/busy", 7, ownPr("acme/busy", 7));
+  await post(handler, "/api/agent/pr-body/acme/busy/7");
+  await settle();
+
+  // The owner removes the repository and adds it back, with no read of the run in between.
+  s.untrack("acme/busy");
+  s.track("acme/busy");
+  s.putItem("acme/busy", 7, ownPr("acme/busy", 7));
+
+  const status = await get(handler, "/api/agent/pr-body/acme/busy/7");
+  const page = await (await get(handler, "/item/acme/busy/7")).text();
+
+  expect(status.status).toBe(404);
+  expect(page).not.toContain("old-run-result");
+  expect(s.agentSessions()).toEqual([]);
+});
+
+test("a run in flight across an untrack and re-track does not save its result back", async () => {
+  let finish!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    finish = resolve;
+  });
+  const agent: AgentRunner = {
+    run: (_prompt, options) => {
+      agentCwds.push(options.cwd);
+      return (async function* () {
+        await gate;
+        yield { type: "result", text: "old-run-result" } satisfies AgentEvent;
+      })();
+    },
+  };
+  const { store: s, handler } = app({ agentRunner: agent });
+  s.track("acme/busy");
+  s.putItem("acme/busy", 7, ownPr("acme/busy", 7));
+  await post(handler, "/api/agent/pr-body/acme/busy/7");
+
+  s.untrack("acme/busy");
+  s.track("acme/busy");
+  finish();
+  await settle();
+
+  expect(s.agentSessions()).toEqual([]);
+  expect((await get(handler, "/api/agent/pr-body/acme/busy/7")).status).toBe(404);
+});
+
 test("a finished run forces the Item's refresh, so the new body shows without waiting", async () => {
   const refreshed: string[] = [];
   const poller = fakePoller(["acme/busy"], {
