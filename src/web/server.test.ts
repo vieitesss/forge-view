@@ -1041,7 +1041,7 @@ test("GitHub's HTML for a body has its Item links pointed at local pages, with a
   expect(html).toContain(`href="https://example.com/x"`);
 });
 
-test("a body over the page's cap still renders whole, in a box capped in height so it scrolls", async () => {
+test("a long body renders whole with no box of its own, so the page scrolls it", async () => {
   const body = "x".repeat(20_001);
   const { store, handler } = app();
   store.track("acme/app");
@@ -1049,7 +1049,8 @@ test("a body over the page's cap still renders whole, in a box capped in height 
 
   const html = await (await get(handler, "/item/acme/app/5")).text();
 
-  expect(html).toContain(`<div class="md long"><p>${body}</p></div>`);
+  expect(html).toContain(`<div class="md"><p>${body}</p></div>`);
+  expect(html).not.toContain(`class="md long"`);
   expect(html).not.toContain(`<pre class="body">`);
 });
 
