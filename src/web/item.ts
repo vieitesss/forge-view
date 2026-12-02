@@ -39,6 +39,13 @@ const conflictNote = (url: string): SafeHtml =>
 const updateButton = (repo: string, number: number): SafeHtml =>
   html`<button class="branch-update" type="button" data-update-branch="${`${repo}#${number}`}" title="Update branch" aria-label="Update branch">${SYNC_ICON}Update branch</button><span class="branch-error" role="status"></span>`;
 
+/** The owner's own open PR: the gate every write to a PR shares. */
+const isOwnOpenPr = (detail: ItemDetail): boolean =>
+  detail.item.kind === "pr" && detail.item.state === "OPEN" && detail.viewerDidAuthor;
+
+/** A branch name a command may carry; null is not one. */
+const isCarriedRef = (ref: string | null): ref is string => ref !== null && isLegalBranchName(ref);
+
 /**
  * A conflict is resolved by hand and a branch behind its base is fixed in one click; else
  * nothing. Only an open PR has a branch to bring up to date, and a detail cached before the
@@ -56,11 +63,21 @@ function mergeNote(item: Item, merge: MergeState | null): SafeHtml | null {
  * a detail it accepts carries the branch the prompt needs.
  */
 export const canUpdatePrBody = (detail: ItemDetail): detail is ItemDetail & { headRefName: string } =>
-  detail.item.kind === "pr" &&
-  detail.item.state === "OPEN" &&
-  detail.viewerDidAuthor &&
-  detail.headRefName !== null &&
-  isLegalBranchName(detail.headRefName);
+  isOwnOpenPr(detail) && isCarriedRef(detail.headRefName);
+
+/**
+ * Whether this PR gets the Resolve with agent button: one of the owner's own open PRs that
+ * conflicts with its base, whose head and base branches a command may carry. The server asks
+ * the same question before it starts anything, so a detail it accepts carries both branches
+ * the prompt needs.
+ */
+export const canResolveConflicts = (
+  detail: ItemDetail,
+): detail is ItemDetail & { headRefName: string; baseRefName: string } =>
+  isOwnOpenPr(detail) &&
+  detail.merge?.mergeable === "CONFLICTING" &&
+  isCarriedRef(detail.headRefName) &&
+  isCarriedRef(detail.baseRefName);
 
 /**
  * One click runs the /visual-pr Agent Session that rewrites the body; one run per PR at a time.
