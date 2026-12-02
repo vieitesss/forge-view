@@ -11,7 +11,8 @@ import { html, raw, type Child, type SafeHtml } from "./html.ts";
 import { CONFLICT_ICON, SYNC_ICON } from "./icons.ts";
 import { localLinks } from "./markdown.ts";
 
-/** Caps keep one enormous body or comment from dominating the page. */
+/** Caps mark a body or comment long enough to cap its box's height, so one enormous body cannot
+ * dominate the page. */
 const BODY_CAP = 20_000;
 const COMMENT_CAP = 4_000;
 
@@ -171,19 +172,22 @@ function header(detail: ItemDetail, login: string | null, sessions: AgentSession
 </div>`;
 }
 
-/** One body, in the box every body shares. */
-const bodyBox = (content: Child): SafeHtml => html`<div class="md">${content}</div>`;
+/** One body, in the box every body shares. A body over its cap gets `long`, which caps the box in
+ * height so it scrolls where it sits instead of pushing the rest of the page away. */
+const bodyBox = (content: Child, long = false): SafeHtml => html`<div class="md${long ? " long" : ""}">${content}</div>`;
 
 /**
  * A body as GitHub rendered it: sanitised, so it goes out as raw HTML, with its Item links
- * pointed at local pages. A body over its cap keeps the cap: its raw text stands in instead.
+ * pointed at local pages. A body over its cap still renders whole, in a box capped in height.
+ * When GitHub rendered nothing for a non-empty body, its escaped text stands in.
  */
-const bodyHtml = (body: string, bodyHTML: string, cap: number): SafeHtml =>
-  body.trim() === ""
-    ? bodyBox(html`<p class="muted">empty</p>`)
-    : body.length > cap
-      ? bodyBox(html`<pre class="body">${body.slice(0, cap)}</pre>`)
-      : bodyBox(raw(localLinks(bodyHTML)));
+const bodyHtml = (body: string, bodyHTML: string, cap: number): SafeHtml => {
+  if (body.trim() === "") return bodyBox(html`<p class="muted">empty</p>`);
+  const long = body.length > cap;
+  return bodyHTML.trim() === ""
+    ? bodyBox(html`<pre class="body">${body}</pre>`, long)
+    : bodyBox(raw(localLinks(bodyHTML)), long);
+};
 
 
 /* ---------- checks ---------- */
