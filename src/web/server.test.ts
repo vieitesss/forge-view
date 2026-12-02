@@ -905,6 +905,18 @@ test("the sidebar opens the Search picker above Home, and every page carries the
   expect(html).toContain(`role="listbox"`);
 });
 
+test("the Home link shows the g h shortcut the way Search shows ⌘K, and names it for assistive tech", async () => {
+  const { store, handler } = app();
+  store.track("acme/app");
+
+  const html = await (await get(handler, "/")).text();
+  const link = html.slice(html.indexOf(`class="home-link`), html.indexOf(`class="nav-label`));
+
+  expect(link).toContain(`title="Home (G H)"`);
+  expect(link).toContain(`aria-keyshortcuts="g h"`);
+  expect(link).toContain(`<span class="hint">G H</span>`);
+});
+
 /* ---------- Copilot: one icon per PR, one click asks for a balanced review ---------- */
 
 /** The opening tag of whatever carries `marker`: its class, title and disabled state. */

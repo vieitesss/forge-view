@@ -63,7 +63,7 @@ main.shell { flex: 1 1 auto; min-width: 0; padding: 20px 20px 80px; }
   border: 0; border-radius: 5px; background: none; color: var(--text); font: 13px/1.45 var(--sans); text-align: left; cursor: pointer; }
 .sidebar .search-link .icon { display: none; }
 .sidebar .search-link .icon svg { width: 14px; height: 14px; fill: currentColor; }
-.sidebar .search-link .hint { margin-left: auto; color: var(--muted); font-size: 11px; letter-spacing: .04em; }
+.sidebar .search-link .hint, .sidebar .home-link .hint { margin-left: auto; color: var(--muted); font-size: 11px; letter-spacing: .04em; }
 .sidebar .search-link:hover { background: var(--hover); }
 html[data-sidebar="collapsed"] .sidebar { width: 58px; padding: var(--space-3) 6px; }
 html[data-sidebar="collapsed"] #sidebar-toggle::before { content: "»"; }
@@ -75,7 +75,8 @@ html[data-sidebar="collapsed"] .sidebar .home-link .icon { display: inline; }
 html[data-sidebar="collapsed"] .sidebar .home-link { justify-content: center; gap: 0; padding: 3px 0; }
 html[data-sidebar="collapsed"] .sidebar .search-link { justify-content: center; gap: 0; padding: 3px 0; }
 html[data-sidebar="collapsed"] .sidebar .search-link .icon { display: inline; }
-html[data-sidebar="collapsed"] .sidebar .search-link .hint { display: none; }
+html[data-sidebar="collapsed"] .sidebar .search-link .hint,
+html[data-sidebar="collapsed"] .sidebar .home-link .hint { display: none; }
 h1 { font-size: 22px; line-height: 1.3; margin: 0 0 var(--space-2); }
 h2 { font-size: 15px; }
 .muted { color: var(--muted); }
@@ -168,6 +169,8 @@ html:not([data-diff-view]) .seg button[data-diff-view="stacked"], html[data-diff
 .file:first-of-type { border-top: 0; }
 .file > summary { cursor: pointer; }
 .file .name { font: 13px var(--mono); }
+/* A File row's counts sit next to its path, so they take the path's size and mono face and the digits line up. */
+.file > summary .add-count, .file > summary .del-count { font: 13px var(--mono); }
 .diff { font: 12px/1.5 var(--mono); background: var(--code-bg); border: 1px solid var(--line); border-radius: 6px; margin-top: 6px; overflow: auto; max-height: 520px; }
 .diff-stacked { padding: var(--space-2) 0; }
 .diff-stacked .dl { display: flex; min-width: max-content; min-height: 1.5em; white-space: pre; }
