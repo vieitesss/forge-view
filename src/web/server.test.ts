@@ -119,6 +119,18 @@ test("Home lists cached In-flight PRs under their repository and hides repositor
   expect(html).not.toContain(`<h2><a href="/repo/acme/quiet">`);
 });
 
+test("the review overlay's send route refuses a POST from another page", async () => {
+  const { handler } = app({ review: true, assets: new Map([["feedback.js", "// overlay"]]) });
+  const send = (headers: Record<string, string>) =>
+    handler(new Request(`${HERE}/api/feedback/send`, { method: "POST", headers }));
+
+  const foreign = await send({ origin: "https://elsewhere.example" });
+  const own = await send({ origin: HERE });
+
+  expect(foreign.status).toBe(403);
+  expect(own.status).not.toBe(403);
+});
+
 test("review routes 404 without review mode", async () => {
   const { handler } = app();
 
@@ -901,8 +913,10 @@ const tagOf = (html: string, marker: string): string => {
   return at === -1 ? "" : html.slice(html.lastIndexOf("<", at), html.indexOf(">", at) + 1);
 };
 
+/** The app's own origin: a real browser POST reaches a loopback Host and names it in Origin. */
+const HERE = "http://127.0.0.1:4747";
 const post = (handler: ReturnType<typeof app>["handler"], path: string, headers: Record<string, string> = {}) =>
-  handler(new Request(`http://local${path}`, { method: "POST", headers }));
+  handler(new Request(`${HERE}${path}`, { method: "POST", headers: { origin: HERE, ...headers } }));
 
 test("a PR Copilot never reviewed offers a request in the icon slot beside the flags", async () => {
   const { store, handler } = app();
@@ -984,6 +998,35 @@ test("the PR page's header carries the same icon", async () => {
   expect(button).toContain(`title="Copilot: Approval recommended"`);
 });
 
+test("a PR page whose cached detail has no Copilot status still shows the icon slot", async () => {
+  const { store, handler } = app();
+  store.track("acme/app");
+  store.putItem("acme/app", 5, detail("acme/app", 5)); // a row cached before Copilot status existed
+
+  const html = await (await get(handler, "/item/acme/app/5")).text();
+  const button = tagOf(html, `data-copilot="acme/app#5"`);
+
+  expect(button).toContain(`<button class="copilot" type="button"`);
+  expect(button).toContain(`title="Request Copilot review"`);
+});
+
+test("the owner's own draft is recognised whatever the case of the login", async () => {
+  const { store, handler } = app();
+  store.track("acme/app");
+  store.putItem(
+    "acme/app",
+    5,
+    detail("acme/app", 5, {
+      item: pr("acme/app", 5, { author: "Owner", isDraft: true }),
+      copilot: { verdict: null, pending: false },
+    }),
+  );
+
+  const html = await (await get(handler, "/item/acme/app/5")).text();
+
+  expect(html).not.toContain("data-copilot");
+});
+
 test("the owner's own draft PR page shows the status, never the request button", async () => {
   const { store, handler } = app();
   store.track("acme/app");
@@ -1018,7 +1061,7 @@ test("a POST on a tracked PR asks the injected runner, then refreshes the Item a
   });
   s.track("acme/busy");
 
-  const res = await post(handler, "/api/copilot-review/acme/busy/7", { origin: "http://local" });
+  const res = await post(handler, "/api/copilot-review/acme/busy/7");
 
   expect(res.status).toBe(200);
   expect(await res.json()).toEqual({ status: "requested" });
@@ -1083,5 +1126,30 @@ test("the Copilot route takes POST from this origin only", async () => {
   expect(read.status).toBe(405);
   expect(read.headers.get("allow")).toBe("POST");
   expect(foreign.status).toBe(403);
+  expect(calls).toBe(0);
+});
+
+test("every refused POST shape is a 403 that never asks Copilot", async () => {
+  let calls = 0;
+  const { store: s, handler } = app({
+    copilotReview: async () => {
+      calls++;
+      return { status: "requested" };
+    },
+  });
+  s.track("acme/busy");
+  const path = "/api/copilot-review/acme/busy/7";
+  const raw = (url: string, headers: Record<string, string>) => handler(new Request(url, { method: "POST", headers }));
+
+  const answers = [
+    await raw(`${HERE}${path}`, {}), // no Origin at all
+    await raw(`${HERE}${path}`, { origin: "null" }), // sandboxed iframe, data: or file: page
+    await raw(`${HERE}${path}`, { origin: "http://" }), // malformed
+    await raw(`${HERE}${path}`, { origin: "https://elsewhere.example" }), // another page
+    await raw(`http://evil.test:4747${path}`, { origin: "http://evil.test:4747" }), // DNS rebinding
+    await raw(`${HERE}${path}`, { origin: HERE, "sec-fetch-site": "cross-site" }),
+  ];
+
+  expect(answers.map((res) => res.status)).toEqual([403, 403, 403, 403, 403, 403]);
   expect(calls).toBe(0);
 });
