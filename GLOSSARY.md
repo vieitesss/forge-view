@@ -43,7 +43,7 @@ _Avoid_: Copilot status, AI score
 ## Agent work
 
 **Agent Session**:
-Any agent run started and driven entirely from the website. Every Thread, Triage, Repo Mapping and PR Body Update is an Agent Session.
+Any agent run started and driven entirely from the website. Every Thread, Triage, Repo Mapping, PR Body Update and Conflict Resolution is an Agent Session.
 _Avoid_: Job, task, chat
 
 **Thread**:
@@ -65,6 +65,10 @@ _Avoid_: Repo graph, dependency scan
 **PR Body Update**:
 An Agent Session, started from one Item's page, that rewrites the body of one of the owner's own open pull requests with the owner's `/visual-pr` skill. A run that was refused something reports it afterwards; it never asks for approval.
 _Avoid_: Body rewrite job, description generator
+
+**Conflict Resolution**:
+An Agent Session, started from one Item's page, that merges the base branch of one of the owner's own open pull requests into its head branch, resolves the conflicts, runs the repository's checks, and pushes that head branch. The only Agent Session that writes to a branch; a PR that no longer conflicts offers none.
+_Avoid_: Rebase job, merge bot, auto-merge
 
 **Handoff**:
 A document an Agent Session writes, using the owner's `/handoff` skill, so a different session in the terminal can continue the work. It is the only point where work leaves the website.

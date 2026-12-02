@@ -1,6 +1,6 @@
 import { afterEach, expect, test } from "bun:test";
 
-import { installPrBody } from "./pr-body.ts";
+import { installAgentSessions } from "./agent-session.ts";
 
 const globals = globalThis as unknown as Record<string, unknown>;
 
@@ -23,11 +23,14 @@ interface FakeButton {
   closest: (selector: string) => { querySelector: (selector: string) => FakeNote | null } | null;
 }
 
+const BODY = "/api/agent/pr-body/acme/busy/7";
+const CONFLICT = "/api/agent/resolve-conflicts/acme/busy/7";
+
 /** The page's one button and the status line beside it; `running` is the server's render. */
-const page = (label: string, running = false) => {
-  const note: FakeNote = { textContent: "", className: "pr-body-status" };
+const page = (label: string, path = BODY, running = false) => {
+  const note: FakeNote = { textContent: "", className: "agent-session-status" };
   const button: FakeButton = {
-    dataset: { prBody: "acme/busy#7" },
+    dataset: { agentSession: path, agentRunning: "Updating PR body…" },
     disabled: running,
     textContent: label,
     closest: () => ({ querySelector: () => note }),
@@ -41,7 +44,7 @@ const fakePage = (button: FakeButton | null) => {
   globals["document"] = {
     addEventListener: (type: string, handler: (event: unknown) => void) => listeners.set(type, handler),
     querySelector: (selector: string) =>
-      selector === "button[data-pr-body][disabled]" && button?.disabled ? button : null,
+      selector === "button[data-agent-session][disabled]" && button?.disabled ? button : null,
   };
   const reloads: string[] = [];
   globals["location"] = { reload: () => reloads.push("reload") };
@@ -58,15 +61,28 @@ const answering = (asked: string[], answers: Record<string, unknown>) => {
 };
 
 test("a page rendered mid-run follows the session without a click, so its result still shows", async () => {
-  const { button } = page("Updating PR body…", true);
+  const { button } = page("Updating PR body…", BODY, true);
   const { listeners, reloads, asked } = fakePage(button);
-  answering(asked, { "/api/agent/pr-body/acme/busy/7": { ok: true, json: async () => ({ status: "done" }) } });
+  answering(asked, { [BODY]: { ok: true, json: async () => ({ status: "done" }) } });
 
-  installPrBody();
+  installAgentSessions();
   listeners.get("DOMContentLoaded")?.(undefined);
   await settle();
 
-  expect(asked).toEqual(["/api/agent/pr-body/acme/busy/7"]);
+  expect(asked).toEqual([BODY]);
+  expect(reloads).toEqual(["reload"]);
+});
+
+test("a page rendered mid-run of a conflict resolution follows that run too", async () => {
+  const { button } = page("Resolving conflicts…", CONFLICT, true);
+  const { listeners, reloads, asked } = fakePage(button);
+  answering(asked, { [CONFLICT]: { ok: true, json: async () => ({ status: "done" }) } });
+
+  installAgentSessions();
+  listeners.get("DOMContentLoaded")?.(undefined);
+  await settle();
+
+  expect(asked).toEqual([CONFLICT]);
   expect(reloads).toEqual(["reload"]);
 });
 
@@ -75,7 +91,7 @@ test("a button the server rendered as idle starts nothing until it is clicked", 
   const { reloads, asked } = fakePage(button);
   answering(asked, {});
 
-  installPrBody();
+  installAgentSessions();
   await settle();
 
   expect(asked).toEqual([]);
@@ -86,14 +102,14 @@ test("a run that could not start puts the button's own words back, with the reas
   // The label is the server's render: the client repeats none of it.
   const { button, note } = page("Rephrase the body");
   const { listeners, asked } = fakePage(button);
-  answering(asked, { "/api/agent/pr-body/acme/busy/7": { ok: false, text: async () => "no PR body to write" } });
+  answering(asked, { [BODY]: { ok: false, text: async () => "no PR body to write" } });
 
-  installPrBody();
+  installAgentSessions();
   listeners.get("click")?.({ target: { closest: () => button } });
   await settle();
 
   expect(button.textContent).toBe("Rephrase the body");
   expect(button.disabled).toBe(false);
   expect(note.textContent).toBe("no PR body to write");
-  expect(note.className).toBe("pr-body-status failed");
+  expect(note.className).toBe("agent-session-status failed");
 });

@@ -150,19 +150,19 @@ code { font: .85em/1.5 var(--mono); background: var(--panel-2); border-radius: 4
 .meta-small { display: inline-flex; gap: var(--space-3); align-items: baseline; flex-wrap: wrap; font-size: 12px; }
 .meta-end { margin-left: auto; }
 .gh-ref { font-size: 12px; color: var(--muted); }
-/* The writes: GitHub's "Update branch", and the Agent Session that rewrites the body. One click each. */
-.branch-update, .pr-body-update { display: inline-flex; align-items: center; gap: var(--space-2); padding: var(--space-1) var(--space-3);
+/* The writes: GitHub's "Update branch", and an Agent Session's one-click run. */
+.branch-update, .pr-body-update, .resolve-conflicts { display: inline-flex; align-items: center; gap: var(--space-2); padding: var(--space-1) var(--space-3);
   border: 1px solid var(--line); border-radius: 6px; background: none; color: var(--text); font: inherit; font-size: 12px; cursor: pointer; }
 .branch-update svg { width: 12px; height: 12px; fill: currentColor; }
-.branch-update:hover, .pr-body-update:hover { background: var(--hover); }
-.branch-update[disabled], .pr-body-update[disabled] { color: var(--muted); cursor: default; }
+.branch-update:hover, .pr-body-update:hover, .resolve-conflicts:hover { background: var(--hover); }
+.branch-update[disabled], .pr-body-update[disabled], .resolve-conflicts[disabled] { color: var(--muted); cursor: default; }
 /* A finished Agent Session: its one-line result or its error, what it was refused, and the
    command that resumes it. The denials span the row, because each is a sentence, not a word. */
-.pr-body { display: inline-flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-3); font-size: 12px; }
-.pr-body-status { color: var(--muted); }
-.pr-body-status.failed, .pr-body-denials li { color: var(--closing); }
-.pr-body-denials { flex: 1 0 100%; margin: 0; padding: 0; list-style: none; }
-.pr-body-resume { font-family: var(--mono); color: var(--muted); user-select: all; }
+.agent-session { display: inline-flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-3); font-size: 12px; }
+.agent-session-status { color: var(--muted); }
+.agent-session-status.failed, .agent-session-denials li { color: var(--closing); }
+.agent-session-denials { flex: 1 0 100%; margin: 0; padding: 0; list-style: none; }
+.agent-session-resume { font-family: var(--mono); color: var(--muted); user-select: all; }
 .branch-conflict { display: inline-flex; align-items: center; gap: var(--space-2); font-size: 12px; color: var(--closing); }
 .branch-conflict svg { width: 12px; height: 12px; fill: currentColor; }
 .branch-error { font-size: 12px; color: var(--closing); }

@@ -1,6 +1,7 @@
 // Client entry for every screen. A classic script on purpose: it runs while the page is
 // still streaming, so each section can replace its skeleton the moment it arrives.
 
+import { installAgentSessions } from "./agent-session.ts";
 import { installAvatarFallback } from "./avatar.ts";
 import { installUpdateBranch } from "./branch.ts";
 import { mountPageGraph } from "./graph.ts";
@@ -9,7 +10,6 @@ import { installCopilot } from "./copilot.ts";
 import { installDiffView } from "./diff.ts";
 import { installHomeKey } from "./home-key.ts";
 import { installHoverCards } from "./hover.ts";
-import { installPrBody } from "./pr-body.ts";
 import { installSections } from "./sections.ts";
 import { installSearch } from "./search.ts";
 import { installSidebar } from "./sidebar.ts";
@@ -26,6 +26,6 @@ installDiffView();
 installChecksPopover();
 installCopilot();
 installUpdateBranch();
-installPrBody();
+installAgentSessions();
 // The script runs before the page body: a server-rendered Item page is mounted once it is parsed.
 document.addEventListener("DOMContentLoaded", mountPageGraph);

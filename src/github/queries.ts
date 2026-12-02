@@ -26,6 +26,7 @@ const ITEM_FIELDS = `
  */
 const PR_FIELDS = `${ITEM_FIELDS}
   isDraft
+  isCrossRepository
   mergedAt
   reviewDecision
   lastCommit: commits(last: 1) { nodes { commit { statusCheckRollup { state } } } }
@@ -132,8 +133,8 @@ const COMMIT_FIELDS = `commits(last: 100) {
 
 /**
  * One PR: full body, comments, review threads, checks, commits; changed files come from REST.
- * The head branch and `viewerDidAuthor` ride along here rather than in `PR_FIELDS`: only the
- * PR page's body write needs them, and the listing is already at GitHub's resource limit.
+ * The head and base branches and `viewerDidAuthor` ride along here rather than in `PR_FIELDS`:
+ * only the PR page's writes need them, and the listing is already at GitHub's resource limit.
  */
 export const PR_QUERY = `
 query PullRequest($owner: String!, $name: String!, $number: Int!) {
@@ -141,6 +142,7 @@ query PullRequest($owner: String!, $name: String!, $number: Int!) {
     nameWithOwner
     pullRequest(number: $number) {
       headRefName
+      baseRefName
       viewerDidAuthor
       ${PR_FIELDS}${COPILOT_FIELDS}${MERGE_FIELDS}
       comments(first: 100) {
