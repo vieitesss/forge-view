@@ -3,8 +3,15 @@
 // `(Request) => Response` so tests drive it without opening a port.
 
 import { systemClock, type Clock } from "../clock.ts";
-import { buildPrBodyPrompt, createAgentSessions, isLegalBranchName, type AgentRunner } from "../agent/index.ts";
-import { RateLimited, type BranchUpdateResult, type CopilotRequestResult } from "../github/index.ts";
+import {
+  buildPrBodyPrompt,
+  buildResolveConflictsPrompt,
+  createAgentSessions,
+  isLegalBranchName,
+  type AgentRunner,
+  type AgentSessionKind,
+} from "../agent/index.ts";
+import { RateLimited, type BranchUpdateResult, type CopilotRequestResult, type ItemDetail } from "../github/index.ts";
 import { sendFeedback } from "../review/server.ts";
 import type { Poller } from "../poller/index.ts";
 import { parseRepo } from "../repo-id.ts";
@@ -12,7 +19,7 @@ import type { Store } from "../store/index.ts";
 import { emptyMessage, homeContent, repoSection, skeletonSection } from "./home.ts";
 import { graphData } from "./graph.ts";
 import { html, type Child, type SafeHtml } from "./html.ts";
-import { canUpdatePrBody, itemPage, itemSkeleton, untrackedItem } from "./item.ts";
+import { canResolveConflicts, canUpdatePrBody, itemPage, itemSkeleton, untrackedItem } from "./item.ts";
 import { page, pageEnd, repoShort, sectionChunk } from "./layout.ts";
 import { cachedMarkdown, type RenderMarkdown } from "./markdown.ts";
 import { repoPage, repoSkeleton, untrackedRepo } from "./repo.ts";
@@ -77,11 +84,43 @@ function streamedPage(shell: SafeHtml, end: SafeHtml, run: (send: SendSection) =
   return new Response(stream, { headers: HTML });
 }
 
+/**
+ * The prompt each kind of run gets, or null when the Item does not qualify: the kind's own gate,
+ * asked again here on the detail GitHub just answered with. Each kind shares its gate with the
+ * Item page, so a button and its route cannot disagree about whether a run may start.
+ */
+const AGENT_PROMPTS: Record<AgentSessionKind, (detail: ItemDetail) => string | null> = {
+  "pr-body": (detail) =>
+    canUpdatePrBody(detail)
+      ? buildPrBodyPrompt({ repo: detail.item.repo, number: detail.item.number, headBranch: detail.headRefName, url: detail.item.url })
+      : null,
+  "resolve-conflicts": (detail) =>
+    canResolveConflicts(detail)
+      ? buildResolveConflictsPrompt({
+          repo: detail.item.repo,
+          number: detail.item.number,
+          headBranch: detail.headRefName,
+          baseBranch: detail.baseRefName,
+          url: detail.item.url,
+        })
+      : null,
+};
+
+/** Whether a path segment names an Agent Session kind, without trusting a prototype's keys. */
+const isAgentKind = (value: string): value is AgentSessionKind => Object.hasOwn(AGENT_PROMPTS, value);
+
+/** The branches each kind's run carries: only these decide whether a name is legal for it. */
+const AGENT_BRANCHES: Record<AgentSessionKind, (detail: ItemDetail) => (string | null)[]> = {
+  "pr-body": (detail) => [detail.headRefName],
+  "resolve-conflicts": (detail) => [detail.headRefName, detail.baseRefName],
+};
+
 export function createHandler(deps: AppDeps): (request: Request) => Promise<Response> {
   const { store, poller, assets, review, login, clock = systemClock, copilotReview, updateBranch, agentRunner } = deps;
   const markdown = cachedMarkdown(deps.markdown);
-  // One session per Item. A run that ends makes the Item stale — the agent just wrote its body —
-  // so the poller reads it again and the page shows the new body without waiting.
+  // One session per Item. A run that ends makes the Item stale — the agent just wrote the PR
+  // body or pushed the PR's head branch — so the poller reads it again and the page shows what
+  // changed without waiting.
   const sessions = createAgentSessions({
     runner: agentRunner,
     clock,
@@ -268,47 +307,54 @@ export function createHandler(deps: AppDeps): (request: Request) => Promise<Resp
   }
 
   /**
-   * POST /api/agent/pr-body/<owner>/<name>/<n>: the Update PR body button. Same guards as the
-   * other writes — this origin, a Tracked Repository — plus GitHub's own answers that the PR
-   * is open and that the owner wrote it. The run takes minutes, so the answer is the session it
-   * started; GET on the same path says where that session stands.
+   * POST /api/agent/<kind>/<owner>/<name>/<n>: one Agent Session's button. Same guards as the
+   * other writes — this origin, a Tracked Repository — plus the kind's own gate on the PR GitHub
+   * just described. The run takes minutes, so the answer is the session it started; GET on the
+   * same path says where that session stands.
    */
-  async function requestPrBody(owner: string, name: string, rawNumber: string, request: Request): Promise<Response> {
+  async function requestAgent(
+    kind: AgentSessionKind,
+    owner: string,
+    name: string,
+    rawNumber: string,
+    request: Request,
+  ): Promise<Response> {
     if (!sameOrigin(request)) return new Response("forbidden", { status: 403 });
 
     const ref = parseItemRef(owner, name, rawNumber);
     if (!ref || !store.trackedRepositories().includes(ref.repo)) return new Response("not found", { status: 404 });
 
     // The page's copy can be a poll old, and the write is the one moment it matters: read the
-    // PR again, then judge the PR GitHub just described. A read that failed leaves only the
+    // Item again, then judge the Item GitHub just described. A read that failed leaves only the
     // cached copy, which is no basis for a write, so this click is refused.
     const fresh = await poller.refreshItem(ref.repo, "pr", ref.number, { force: true });
     if (!fresh) return new Response("GitHub could not be read for this pull request", { status: 503 });
     const detail = store.getItem(ref.repo, ref.number)?.value;
     if (detail === undefined) return new Response("not found", { status: 404 });
-    // One-shot, on the owner's own open PRs: nothing else has a body to write. A head branch no
-    // command may carry is its own refusal, so the click does not read as a missing PR.
-    if (!canUpdatePrBody(detail)) {
-      return detail.headRefName !== null && !isLegalBranchName(detail.headRefName)
-        ? new Response("the PR's head branch is not a legal branch name", { status: 422 })
-        : new Response("not found", { status: 404 });
+    // One session per Item: the other kind's click is refused with the run that holds the Item.
+    const current = sessions.get(ref.repo, ref.number);
+    if (current?.state === "running" && current.kind !== kind) {
+      return new Response(`a ${current.kind} run is already running for this pull request`, { status: 409 });
+    }
+    // A branch no command may carry is its own refusal, so the click does not read as a missing PR.
+    const legal = AGENT_BRANCHES[kind](detail).every((branch) => branch === null || isLegalBranchName(branch));
+    const prompt = AGENT_PROMPTS[kind](detail);
+    if (prompt === null) {
+      return legal
+        ? new Response("not found", { status: 404 })
+        : new Response("the PR's head or base branch is not a legal branch name", { status: 422 });
     }
 
-    const session = sessions.start({
-      repo: detail.item.repo,
-      number: ref.number,
-      kind: "pr-body",
-      prompt: buildPrBodyPrompt({ repo: detail.item.repo, number: ref.number, headBranch: detail.headRefName, url: detail.item.url }),
-    });
+    const session = sessions.start({ repo: detail.item.repo, number: ref.number, kind, prompt });
     return Response.json({ status: session.state }, { status: 202 });
   }
 
-  /** GET /api/agent/pr-body/…: where the Item's session stands; 404 when none was started. */
-  function prBodyStatus(owner: string, name: string, rawNumber: string): Response {
+  /** GET /api/agent/<kind>/…: where the Item's session of that kind stands; 404 when none was started. */
+  function agentStatus(kind: AgentSessionKind, owner: string, name: string, rawNumber: string): Response {
     const ref = parseItemRef(owner, name, rawNumber);
     if (!ref) return new Response("not found", { status: 404 });
     const session = sessions.get(ref.repo, ref.number);
-    return session ? Response.json({ status: session.state }) : new Response("not found", { status: 404 });
+    return session?.kind === kind ? Response.json({ status: session.state }) : new Response("not found", { status: 404 });
   }
 
   async function font(file: string): Promise<Response> {
@@ -356,11 +402,11 @@ export function createHandler(deps: AppDeps): (request: Request) => Promise<Resp
       if (head === "api" && a === "update-branch" && b && c && parts[4] && parts.length === 5) {
         return await requestBranchUpdate(b, c, parts[4], request);
       }
-      if (head === "api" && a === "agent" && b === "pr-body" && c && parts[4] && parts[5] && parts.length === 6) {
+      if (head === "api" && a === "agent" && b && isAgentKind(b) && c && parts[4] && parts[5] && parts.length === 6) {
         // POST starts the run; a read says where it stands. Any other method, or a bad number,
         // answers before the registry is touched.
-        if (request.method === "POST") return await requestPrBody(c, parts[4], parts[5], request);
-        return readOnly ? prBodyStatus(c, parts[4], parts[5]) : new Response("method not allowed", { status: 405, headers: { allow: "GET, HEAD, POST" } });
+        if (request.method === "POST") return await requestAgent(b, c, parts[4], parts[5], request);
+        return readOnly ? agentStatus(b, c, parts[4], parts[5]) : new Response("method not allowed", { status: 405, headers: { allow: "GET, HEAD, POST" } });
       }
       if (review && pathname === "/api/feedback/send") {
         if (request.method !== "POST") return new Response("method not allowed", { status: 405, headers: { allow: "POST" } });

@@ -1,19 +1,21 @@
-// The Update PR body button: one click starts the Agent Session, then the page follows the run
-// until it ends, and reads the page again so the server's render of the result replaces it.
+// An Agent Session's button: one click starts the run, then the page follows it until it ends,
+// and reads the page again so the server's render of the result replaces it. Every kind of run
+// reaches it the same way — the server writes the route and the running words into the button.
 // The handler is delegated, so it also covers a header that streams in later.
 
 /** What the routes answer: where the Item's session stands. */
 type Answer = { status: "running" | "done" | "failed" };
 
-const RUNNING = "Updating PR body…";
-const FAILED = "Could not update the PR body";
+/** A run's words while it runs come from the server, which owns every other word too. */
+const RUNNING_FALLBACK = "Running…";
+const FAILED = "Could not start the run";
 /** A run takes minutes, so a modest poll is enough; a reload ends it either way. */
 const EVERY_MS = 2000;
 
-/** The status route for this button's Item, or null when its dataset names no Item. */
+/** The route this button's Item runs and follows, or null when its dataset names none. */
 function pathOf(button: HTMLButtonElement): string | null {
-  const [repo, number] = (button.dataset["prBody"] ?? "").split("#");
-  return repo && number ? `/api/agent/pr-body/${repo}/${number}` : null;
+  const path = button.dataset["agentSession"];
+  return path ? path : null;
 }
 
 /** Where the run stands, or null when the server has no session to report. */
@@ -46,20 +48,20 @@ function failed(button: HTMLButtonElement, note: HTMLElement | null, label: stri
   button.textContent = label;
   if (!note) return;
   note.textContent = message;
-  note.className = "pr-body-status failed";
+  note.className = "agent-session-status failed";
 }
 
 async function update(button: HTMLButtonElement): Promise<void> {
   const path = pathOf(button);
   if (!path) return;
-  const note = button.closest(".pr-body")?.querySelector<HTMLElement>(".pr-body-status") ?? null;
+  const note = button.closest(".agent-session")?.querySelector<HTMLElement>(".agent-session-status") ?? null;
   // The idle label is the server's render: a run that never starts puts back its own words.
   const label = button.textContent ?? "";
   button.disabled = true;
-  button.textContent = RUNNING;
+  button.textContent = button.dataset["agentRunning"] ?? RUNNING_FALLBACK;
   if (note) {
     note.textContent = "";
-    note.className = "pr-body-status";
+    note.className = "agent-session-status";
   }
 
   try {
@@ -81,18 +83,18 @@ async function update(button: HTMLButtonElement): Promise<void> {
  * Follows the run the page was rendered in the middle of: a page opened or read again while a
  * session runs shows the button disabled, and nothing else would start the poll.
  */
-export function resumePrBody(): void {
-  const running = document.querySelector<HTMLButtonElement>("button[data-pr-body][disabled]");
+export function resumeAgentSessions(): void {
+  const running = document.querySelector<HTMLButtonElement>("button[data-agent-session][disabled]");
   const path = running ? pathOf(running) : null;
   if (path) void follow(path);
 }
 
-export function installPrBody(): void {
+export function installAgentSessions(): void {
   document.addEventListener("click", (event) => {
-    const button = (event.target as Element | null)?.closest<HTMLButtonElement>("button[data-pr-body]");
+    const button = (event.target as Element | null)?.closest<HTMLButtonElement>("button[data-agent-session]");
     if (!button || button.disabled) return;
     void update(button);
   });
   // The script runs before the page body is parsed: the rendered state is read once it is.
-  document.addEventListener("DOMContentLoaded", resumePrBody);
+  document.addEventListener("DOMContentLoaded", resumeAgentSessions);
 }

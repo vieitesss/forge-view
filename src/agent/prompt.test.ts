@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 
-import { buildPrBodyPrompt, type PrBodyPromptInput } from "./prompt.ts";
+import { buildPrBodyPrompt, buildResolveConflictsPrompt, isLegalBranchName, type PrBodyPromptInput, type ResolveConflictsPromptInput } from "./prompt.ts";
 
 const pr = (repo: string, number: number, headBranch: string): PrBodyPromptInput => ({
   repo,
@@ -66,6 +66,87 @@ test("a pr-body prompt carries the safety rules and asks for a one-line result",
   expect(prompt).toContain("Do not edit any files.");
   expect(prompt).toContain("The only write is the PR body, through `gh pr edit`.");
   expect(prompt).toContain("Finish with one line");
+});
+
+const conflictedPr = (repo: string, number: number, headBranch: string, baseBranch: string): ResolveConflictsPromptInput => ({
+  repo,
+  number,
+  headBranch,
+  baseBranch,
+  url: `https://github.com/${repo}/pull/${number}`,
+});
+
+test("a resolve-conflicts prompt merges the PR's base into its head, in that PR's worktree", () => {
+  const prompt = buildResolveConflictsPrompt(conflictedPr("acme/widgets", 42, "feature/gizmo", "main"));
+
+  expect(prompt).toContain("acme/widgets#42");
+  expect(prompt).toContain("https://github.com/acme/widgets/pull/42");
+  expect(prompt).toContain("head branch `feature/gizmo`");
+  expect(prompt).toContain("base branch `main`");
+  expect(prompt).toContain("`git worktree list` in `~/work/acme/widgets`");
+  expect(prompt).toContain("`~/work/acme/widgets-wt/pr-42`");
+});
+
+test("a resolve-conflicts prompt states every rule that keeps the run to that one branch", () => {
+  const prompt = buildResolveConflictsPrompt(conflictedPr("acme/widgets", 42, "feature/gizmo", "main"));
+
+  // Uncommitted work in the worktree stops the run.
+  expect(prompt).toContain("git status --porcelain");
+  expect(prompt).toContain("never stash, reset or discard");
+  // Fetch, merge the base in by its quoted ref, never rebase, never force.
+  expect(prompt).toContain("git fetch origin");
+  expect(prompt).toContain("git merge origin/'main'");
+  expect(prompt).toContain("Never rebase");
+  expect(prompt).toContain("Never force push");
+  // An unclear conflict ends the merge instead of a guess.
+  expect(prompt).toContain("git merge --abort");
+  // Failing checks stop before the push.
+  expect(prompt).toContain("bun run check");
+  expect(prompt).toContain("do not push");
+  // The one push names the head branch, quoted, and nothing else.
+  expect(prompt).toContain("git push origin HEAD:'feature/gizmo'");
+  expect(prompt).toContain("Never touch any other branch");
+  expect(prompt).toContain("Finish with one line");
+});
+
+test("a base branch or a head branch no command may carry is refused", () => {
+  expect(() => buildResolveConflictsPrompt(conflictedPr("acme/widgets", 42, "feature/gizmo", "--force"))).toThrow(
+    "not a legal branch name",
+  );
+  expect(() => buildResolveConflictsPrompt(conflictedPr("acme/widgets", 42, "feature/../main", "main"))).toThrow(
+    "not a legal branch name",
+  );
+});
+
+test("a PR whose head and base are the same branch is refused, because the push would name the base", () => {
+  expect(() => buildResolveConflictsPrompt(conflictedPr("acme/widgets", 42, "main", "main"))).toThrow(
+    "head and base are the same branch: main",
+  );
+});
+
+test("a branch name a command would read as its own is refused", () => {
+  expect(isLegalBranchName("feature/body")).toBe(true);
+  expect(isLegalBranchName("release-2.0")).toBe(true);
+  // A leading dash reads as an option to every command that carries the branch.
+  expect(isLegalBranchName("-f")).toBe(false);
+  expect(isLegalBranchName("--force")).toBe(false);
+  // `..` is git's own range separator: a ref holding one names something else in a command.
+  expect(isLegalBranchName("feature/../main")).toBe(false);
+  expect(isLegalBranchName("..")).toBe(false);
+});
+
+test("a branch name git refuses as a path is refused", () => {
+  // `git check-ref-format --branch` refuses a `.lock` component, an empty component, and an
+  // empty or leading/trailing slash: none of these can name a branch.
+  expect(isLegalBranchName("feat.lock")).toBe(false);
+  expect(isLegalBranchName("a/b.lock")).toBe(false);
+  expect(isLegalBranchName("/")).toBe(false);
+  expect(isLegalBranchName("/feat")).toBe(false);
+  expect(isLegalBranchName("feat/")).toBe(false);
+  expect(isLegalBranchName("feat//body")).toBe(false);
+  // A `.lock` or a dot only where the whole component has that name stays legal.
+  expect(isLegalBranchName("feat/lock")).toBe(true);
+  expect(isLegalBranchName("feat.locked")).toBe(true);
 });
 
 test("a repository that is not owner/name is refused", () => {

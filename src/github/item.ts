@@ -59,7 +59,9 @@ export async function fetchItem(
       {
         item: toFullItem(issue, data.repository.nameWithOwner, "issue"),
         headRefName: null,
+        baseRefName: null,
         viewerDidAuthor: false,
+        isCrossRepository: false,
         copilot: null,
         merge: null,
         comments: comments.map(toComment),
@@ -116,7 +118,9 @@ export async function fetchItem(
     {
       item: toFullItem(pullRequest, data.repository.nameWithOwner, "pr"),
       headRefName: pullRequest.headRefName,
+      baseRefName: pullRequest.baseRefName ?? null,
       viewerDidAuthor: pullRequest.viewerDidAuthor === true,
+      isCrossRepository: pullRequest.isCrossRepository === true,
       copilot: copilotOf(pullRequest),
       merge: toMergeState(pullRequest),
       comments: comments.map(toComment),

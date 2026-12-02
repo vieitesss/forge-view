@@ -215,7 +215,7 @@ test("the hover card finds an Item cached only as detail, whichever kind and rep
   const { store: s, handler } = app();
   s.track("acme/busy");
   const issue = { ...pr("Acme/Busy", 31, { title: "Only fetched in full" }), kind: "issue" as const };
-  s.putItem("acme/busy", 31, { item: issue, headRefName: null, viewerDidAuthor: false, copilot: null, merge: null, comments: [], reviewThreads: [], reviews: [], checks: [], files: [], commits: [] });
+  s.putItem("acme/busy", 31, { item: issue, headRefName: null, baseRefName: null, viewerDidAuthor: false, isCrossRepository: false, copilot: null, merge: null, comments: [], reviewThreads: [], reviews: [], checks: [], files: [], commits: [] });
 
   const res = await get(handler, "/api/item/ACME/busy/31");
 
@@ -574,7 +574,9 @@ test("a draft PR row on Home shows GitHub's draft octicon and no Draft flag", as
 const detail = (repo: string, number: number, extra: Partial<ItemDetail> = {}): ItemDetail => ({
   item: pr(repo, number, { title: "Add the widget", body: "Widget **body**", author: "alice" }),
   headRefName: "widget",
+  baseRefName: "main",
   viewerDidAuthor: true,
+  isCrossRepository: false,
   copilot: null,
   merge: null,
   comments: [],
@@ -1712,9 +1714,21 @@ test("a head branch no command may carry hides the button and is refused before 
   const page = await (await get(handler, "/item/acme/busy/7")).text();
   const res = await post(handler, "/api/agent/pr-body/acme/busy/7");
 
-  expect(page).not.toContain("data-pr-body");
+  expect(page).not.toContain("data-agent-session");
   expect(res.status).toBe(422);
   expect(await res.text()).toContain("legal branch name");
+  expect(agent.prompts).toHaveLength(0);
+});
+
+test("a pr-body PR whose base branch is odd answers as missing, because that kind never carries the base", async () => {
+  const agent = fakeAgent([]);
+  const { store: s, handler } = app({ agentRunner: agent });
+  s.track("acme/busy");
+  s.putItem("acme/busy", 7, ownPr("acme/busy", 7, { item: pr("acme/busy", 7, { state: "CLOSED" }), baseRefName: "bad..base" }));
+
+  const res = await post(handler, "/api/agent/pr-body/acme/busy/7");
+
+  expect(res.status).toBe(404);
   expect(agent.prompts).toHaveLength(0);
 });
 
@@ -1774,9 +1788,9 @@ test("the Update PR body button shows on the owner's own open PRs only", async (
 
   const pages = await Promise.all([7, 8, 9, 10].map(async (number) => (await get(handler, `/item/acme/busy/${number}`)).text()));
 
-  expect(tagOf(pages[0] as string, `data-pr-body="acme/busy#7"`)).toContain(`<button class="pr-body-update" type="button"`);
+  expect(tagOf(pages[0] as string, `data-agent-session="/api/agent/pr-body/acme/busy/7"`)).toContain(`<button class="pr-body-update" type="button"`);
   expect(pages[0]).toContain("Update PR body</button>");
-  expect(pages.slice(1).map((page) => page.includes("data-pr-body"))).toEqual([false, false, false]);
+  expect(pages.slice(1).map((page) => page.includes("data-agent-session"))).toEqual([false, false, false]);
 });
 
 test("a session still running says it is updating, with the button disabled", async () => {
@@ -1789,7 +1803,7 @@ test("a session still running says it is updating, with the button disabled", as
   const page = await (await get(handler, "/item/acme/busy/7")).text();
 
   expect(page).toContain("Updating PR body…");
-  expect(tagOf(page, `data-pr-body="acme/busy#7"`)).toContain("disabled");
+  expect(tagOf(page, `data-agent-session="/api/agent/pr-body/acme/busy/7"`)).toContain("disabled");
 });
 
 test("a finished run shows its result line, what it was refused, and the command that resumes it", async () => {
@@ -1810,13 +1824,13 @@ test("a finished run shows its result line, what it was refused, and the command
   await settle();
   const page = await (await get(handler, "/item/acme/busy/7")).text();
 
-  expect(page).toContain(`<span class="pr-body-status" role="status">Rewrote the body: the why, then the change</span>`);
+  expect(page).toContain(`<span class="agent-session-status" role="status">Rewrote the body: the why, then the change</span>`);
   expect(page).toContain("<code>Bash</code> auto mode blocked this");
   expect(page).toContain("<code>Edit</code> src/web/styles.ts");
   expect(page).toContain("<li><code>WebFetch</code></li>");
-  expect(page).toContain(`<code class="pr-body-resume" title="Copy to resume this Agent Session in the terminal">claude --resume abc-123</code>`);
-  expect(page).not.toContain("Updating PR body");
-  expect(tagOf(page, `data-pr-body="acme/busy#7"`)).not.toContain("disabled");
+  expect(page).toContain(`<code class="agent-session-resume" title="Copy to resume this Agent Session in the terminal">claude --resume abc-123</code>`);
+  expect(page).not.toContain(">Updating PR body…<");
+  expect(tagOf(page, `data-agent-session="/api/agent/pr-body/acme/busy/7"`)).not.toContain("disabled");
 });
 
 test("a run that failed says why, reports what it was refused, and offers no approval", async () => {
@@ -1833,8 +1847,8 @@ test("a run that failed says why, reports what it was refused, and offers no app
   await settle();
   const page = await (await get(handler, "/item/acme/busy/7")).text();
 
-  expect(page).toContain(`<span class="pr-body-status failed" role="status">the SDK stream ended</span>`);
-  expect(page).toContain(`<ul class="pr-body-denials"><li><code>Bash</code> auto mode blocked this</li></ul>`);
+  expect(page).toContain(`<span class="agent-session-status failed" role="status">the SDK stream ended</span>`);
+  expect(page).toContain(`<ul class="agent-session-denials"><li><code>Bash</code> auto mode blocked this</li></ul>`);
   expect(page).toContain("claude --resume abc-456");
   expect(page).not.toContain("Approve");
 });
@@ -1879,4 +1893,196 @@ test("the favicon, the SVG icon and the apple-touch-icon are served with their o
   expect(apple.headers.get("content-type")).toBe("image/png");
 
   expect((await get(handler, "/icon.png")).status).toBe(404);
+});
+
+/* ---------- Resolve conflicts: the same machinery, one kind over ---------- */
+
+/** The PR a conflict run is about: the owner's own, open, `widget` conflicting with `main`. */
+const conflictedPr = (repo: string, number: number, extra: Partial<ItemDetail> = {}): ItemDetail =>
+  ownPr(repo, number, { merge: { mergeable: "CONFLICTING", status: "DIRTY", viewerCanUpdateBranch: false }, ...extra });
+
+const RESOLVE = "/api/agent/resolve-conflicts/acme/busy";
+
+test("a POST on the owner's own conflicting PR starts one run that merges the base into its head", async () => {
+  const agent = fakeAgent([{ type: "session-id", id: "s-1" }]);
+  const { store: s, handler } = app({ agentRunner: agent });
+  s.track("acme/busy");
+  s.putItem("acme/busy", 7, conflictedPr("acme/busy", 7));
+
+  const res = await post(handler, `${RESOLVE}/7`);
+
+  expect(res.status).toBe(202);
+  expect(await res.json()).toEqual({ status: "running" });
+  expect(agent.prompts).toHaveLength(1);
+  expect(agent.prompts[0]).toContain("acme/busy#7");
+  expect(agent.prompts[0]).toContain("head branch `widget`");
+  expect(agent.prompts[0]).toContain("base branch `main`");
+  expect(agent.prompts[0]).toContain("git merge origin/'main'");
+  expect(agent.prompts[0]).toContain("git push origin HEAD:'widget'");
+});
+
+test("the resolve route refuses a forked PR, a PR whose head is its base, and a PR it may not touch, and starts nothing", async () => {
+  const agent = fakeAgent([]);
+  const { store: s, handler } = app({ agentRunner: agent });
+  s.track("acme/busy");
+  s.putItem("acme/busy", 8, conflictedPr("acme/busy", 8, { viewerDidAuthor: false }));
+  s.putItem("acme/busy", 9, conflictedPr("acme/busy", 9, { item: pr("acme/busy", 9, { state: "CLOSED" }) }));
+  // Open and the owner's, so only the merge state can refuse it.
+  s.putItem("acme/busy", 10, ownPr("acme/busy", 10, { merge: { mergeable: "MERGEABLE", status: "CLEAN", viewerCanUpdateBranch: false } }));
+  s.putItem("acme/busy", 11, conflictedPr("acme/busy", 11, { headRefName: "feat/`x`;y" }));
+  s.putItem("acme/busy", 12, conflictedPr("acme/busy", 12, { baseRefName: "--force" }));
+  // A fork's PR: `origin` is upstream, so a push of its head would land in the wrong repository.
+  s.putItem("acme/busy", 13, conflictedPr("acme/busy", 13, { isCrossRepository: true }));
+  // A fork PR whose head shares the base name would push `HEAD` onto the base branch itself.
+  s.putItem("acme/busy", 14, conflictedPr("acme/busy", 14, { headRefName: "main", isCrossRepository: true }));
+
+  const statuses = await Promise.all([8, 9, 10, 11, 12, 13, 14].map(async (number) => (await post(handler, `${RESOLVE}/${number}`)).status));
+  const untracked = await post(handler, "/api/agent/resolve-conflicts/other/thing/7");
+  const foreign = await post(handler, `${RESOLVE}/7`, { origin: "https://elsewhere.example" });
+
+  expect(statuses).toEqual([404, 404, 404, 422, 422, 404, 404]);
+  expect(untracked.status).toBe(404);
+  expect(foreign.status).toBe(403);
+  expect(agent.prompts).toHaveLength(0);
+});
+
+test("a conflict fixed since the last poll is refused, because the click reads the PR again first", async () => {
+  const agent = fakeAgent([]);
+  let asked = "";
+  const { store: s, handler } = app({
+    agentRunner: agent,
+    poller: fakePoller(["acme/busy"], {
+      // GitHub answers the forced read with a PR that stopped conflicting since the page was drawn.
+      onRefreshItem: (repo, kind, number, force) => {
+        asked = `${repo}:${kind}:${number}:force=${force}`;
+        s.putItem(repo, number, ownPr(repo, number, { merge: { mergeable: "MERGEABLE", status: "CLEAN", viewerCanUpdateBranch: false } }));
+      },
+    }),
+  });
+  s.track("acme/busy");
+  s.putItem("acme/busy", 7, conflictedPr("acme/busy", 7));
+
+  const res = await post(handler, `${RESOLVE}/7`);
+
+  expect(asked).toBe("acme/busy:pr:7:force=true");
+  expect(res.status).toBe(404);
+  expect(agent.prompts).toHaveLength(0);
+});
+
+test("a resolve-conflicts run is refused when the click's read of the PR fails, so no cache is judged", async () => {
+  const agent = fakeAgent([]);
+  const { store: s, handler } = app({ agentRunner: agent, poller: fakePoller(["acme/busy"], { itemRefreshFails: true }) });
+  s.track("acme/busy");
+  s.putItem("acme/busy", 7, conflictedPr("acme/busy", 7));
+
+  const res = await post(handler, `${RESOLVE}/7`);
+
+  expect(res.status).toBe(503);
+  expect(await res.text()).toContain("GitHub could not be read");
+  expect(agent.prompts).toHaveLength(0);
+  expect((await get(handler, `${RESOLVE}/7`)).status).toBe(404);
+});
+
+test("one Item runs one Agent Session, and the other kind's click says who is running", async () => {
+  const agent = fakeAgent("in flight");
+  const { store: s, handler } = app({ agentRunner: agent });
+  s.track("acme/busy");
+  // Own, open and conflicting: both kinds qualify for this one PR.
+  s.putItem("acme/busy", 7, conflictedPr("acme/busy", 7));
+
+  const body = await post(handler, "/api/agent/pr-body/acme/busy/7");
+  const resolve = await post(handler, `${RESOLVE}/7`);
+  const again = await post(handler, "/api/agent/pr-body/acme/busy/7");
+  const otherStatus = await get(handler, `${RESOLVE}/7`);
+  const sameStatus = await get(handler, "/api/agent/pr-body/acme/busy/7");
+
+  expect(await body.json()).toEqual({ status: "running" });
+  // The second kind is refused as a conflict, not as the same run starting again.
+  expect(resolve.status).toBe(409);
+  expect(await resolve.text()).toContain("a pr-body run is already running for this pull request");
+  expect(await again.json()).toEqual({ status: "running" });
+  // The kind that is not running has no session of its own.
+  expect(otherStatus.status).toBe(404);
+  expect(await sameStatus.json()).toEqual({ status: "running" });
+  expect(agent.prompts).toHaveLength(1);
+  expect(agent.prompts[0]).toContain("/visual-pr");
+});
+
+test("the Resolve with agent button sits beside the conflict link on the owner's own conflicting PRs only", async () => {
+  const { store, handler } = app();
+  store.track("acme/busy");
+  store.putItem("acme/busy", 7, conflictedPr("acme/busy", 7));
+  store.putItem("acme/busy", 8, conflictedPr("acme/busy", 8, { viewerDidAuthor: false }));
+  store.putItem("acme/busy", 9, conflictedPr("acme/busy", 9, { item: pr("acme/busy", 9, { state: "CLOSED" }) }));
+  store.putItem("acme/busy", 10, ownPr("acme/busy", 10, { merge: { mergeable: "MERGEABLE", status: "CLEAN", viewerCanUpdateBranch: false } }));
+  // A fork's PR: the button would push to the wrong repository.
+  store.putItem("acme/busy", 11, conflictedPr("acme/busy", 11, { isCrossRepository: true }));
+
+  const pages = await Promise.all([7, 8, 9, 10, 11].map(async (number) => (await get(handler, `/item/acme/busy/${number}`)).text()));
+  const button = tagOf(pages[0] as string, `data-agent-session="${RESOLVE}/7"`);
+
+  expect(button).toContain(`<button class="resolve-conflicts" type="button"`);
+  expect(button).toContain(`data-agent-running="Resolving conflicts…"`);
+  expect(pages[0]).toContain("Resolve with agent</button>");
+  expect(pages[0]).toContain("Conflicts with base");
+  expect(pages.slice(1).map((page) => page.includes(RESOLVE))).toEqual([false, false, false, false]);
+});
+
+test("a finished conflict run says what it did, what it was refused, and how to resume it", async () => {
+  const agent = fakeAgent([
+    { type: "session-id", id: "abc-789" },
+    { type: "denied", denial: { id: "t1", tool: "Bash", input: { command: "git push origin main" }, message: "auto mode blocked this" } },
+    { type: "result", text: "Merged origin/main: resolved src/a.ts" },
+  ]);
+  const { store: s, handler } = app({ agentRunner: agent });
+  s.track("acme/busy");
+  s.putItem("acme/busy", 7, conflictedPr("acme/busy", 7));
+
+  await post(handler, `${RESOLVE}/7`);
+  await settle();
+  const page = await (await get(handler, "/item/acme/busy/7")).text();
+
+  expect(page).toContain(`<span class="agent-session-status" role="status">Merged origin/main: resolved src/a.ts</span>`);
+  expect(page).toContain(`<ul class="agent-session-denials"><li><code>Bash</code> auto mode blocked this</li></ul>`);
+  expect(page).toContain("claude --resume abc-789");
+  expect(tagOf(page, `data-agent-session="${RESOLVE}/7"`)).not.toContain("disabled");
+});
+
+test("a run still going says it is resolving conflicts, with the button disabled", async () => {
+  const agent = fakeAgent("in flight");
+  const { store: s, handler } = app({ agentRunner: agent });
+  s.track("acme/busy");
+  s.putItem("acme/busy", 7, conflictedPr("acme/busy", 7));
+
+  await post(handler, `${RESOLVE}/7`);
+  const page = await (await get(handler, "/item/acme/busy/7")).text();
+
+  expect(page).toContain(">Resolving conflicts…</button>");
+  expect(tagOf(page, `data-agent-session="${RESOLVE}/7"`)).toContain("disabled");
+});
+
+test("a run that resolved the conflict keeps its result once GitHub says the PR merges", async () => {
+  let refreshed = 0;
+  const poller = fakePoller(["acme/busy"], {
+    onRefreshItem: (repo, kind, number, _force) => {
+      refreshed += 1;
+      // The forced read before the run sees the conflict; the one after it sees the merge.
+      if (refreshed > 1) s?.putItem(repo, number, ownPr(repo, number, { merge: { mergeable: "MERGEABLE", status: "CLEAN", viewerCanUpdateBranch: false } }));
+    },
+  });
+  const agent = fakeAgent([{ type: "session-id", id: "s-1" }, { type: "result", text: "Merged origin/main" }]);
+  const { store: s, handler } = app({ poller, agentRunner: agent });
+  s.track("acme/busy");
+  s.putItem("acme/busy", 7, conflictedPr("acme/busy", 7));
+
+  await post(handler, `${RESOLVE}/7`);
+  await settle();
+  await settle();
+  const page = await (await get(handler, "/item/acme/busy/7")).text();
+
+  expect(refreshed).toBeGreaterThan(1);
+  expect(page).not.toContain("Conflicts with base");
+  expect(page).toContain("Merged origin/main");
+  // The conflict is gone, so the button is too; the run's own lines stay readable.
+  expect(page).not.toContain(`${RESOLVE}/7`);
 });

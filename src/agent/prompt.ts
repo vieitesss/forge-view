@@ -1,6 +1,7 @@
-// The prompt for a `pr-body` Agent Session: update one PR body with the owner's /visual-pr
-// skill, from a checkout when the machine has one. Pure, so the rules it states are readable
-// here and testable without the SDK.
+// The prompts for the two kinds of Agent Session: `pr-body` updates one PR body with the
+// owner's /visual-pr skill, from a checkout when the machine has one; `resolve-conflicts`
+// merges a PR's base branch into its head. Pure, so the rules they state are readable here and
+// testable without the SDK.
 
 import { parseRepo } from "../repo-id.ts";
 
@@ -24,10 +25,21 @@ interface Workspace {
 
 /**
  * A head branch a command and a prompt may carry: git's own ref characters, and nothing that a
- * shell, a Markdown backtick or a line of the prompt could read as its own. GitHub can report a
- * legal ref that this refuses, so every caller checks before it hands one on.
+ * shell, a Markdown backtick or a line of the prompt could read as its own — a leading `-`
+ * reads as an option, `..` is a range, a `.lock` component or an empty path component is not a
+ * ref git accepts. GitHub can report a legal ref that this refuses, so every caller checks
+ * before it hands one on.
  */
-export const isLegalBranchName = (ref: string): boolean => /^[A-Za-z0-9._/-]+$/.test(ref);
+export const isLegalBranchName = (ref: string): boolean =>
+  /^[A-Za-z0-9._/-]+$/.test(ref) &&
+  !ref.startsWith("-") &&
+  !ref.includes("..") &&
+  // `git check-ref-format` refuses these path shapes: no component ends `.lock`, and no
+  // leading, trailing or doubled slash.
+  !/\.lock(\/|$)/.test(ref) &&
+  !ref.startsWith("/") &&
+  !ref.endsWith("/") &&
+  !ref.includes("//");
 
 /** The owner's three layouts: work repositories, personal ones, and the one always-at-home repo. */
 const workspaceOf = (owner: string, name: string, number: number): Workspace => {
@@ -55,6 +67,16 @@ const workspaceOf = (owner: string, name: string, number: number): Workspace => 
 };
 
 /**
+ * The layout's rules in sentences a prompt can carry: where the clone is, and which worktree of
+ * it holds the branch the run works on.
+ */
+const workspaceRules = ({ layout, clone, worktree }: Workspace, headBranch: string): string[] => [
+  layout,
+  `- run \`git worktree list\` in \`${clone}\` and work in the worktree that has \`${headBranch}\` checked out;`,
+  `- if none has it, run \`git fetch origin -- '${headBranch}'\` in \`${clone}\` and create a worktree at \`${worktree}\` from the fetched head branch, then work there.`,
+];
+
+/**
  * The text of the one prompt a `pr-body` session runs. Throws when `repo` is not `owner/name`
  * or when the head branch is not a name a command may carry.
  */
@@ -69,9 +91,7 @@ export function buildPrBodyPrompt(input: PrBodyPromptInput): string {
     "The PR exists. Update its body with `gh pr edit`; never create a PR.",
     "Use your /visual-pr skill for the body.",
     "",
-    layout,
-    `- run \`git worktree list\` in \`${clone}\` and work in the worktree that has \`${input.headBranch}\` checked out;`,
-    `- if none has it, run \`git fetch origin -- '${input.headBranch}'\` in \`${clone}\` and create a worktree at \`${worktree}\` from the fetched head branch, then work there.`,
+    ...workspaceRules({ layout, clone, worktree }, input.headBranch),
     "",
     "If there is no local clone to work in, work through `gh` only, with no checkout, and do not clone anything.",
     "",
@@ -81,5 +101,51 @@ export function buildPrBodyPrompt(input: PrBodyPromptInput): string {
     "- The only write is the PR body, through `gh pr edit`.",
     "",
     "Finish with one line saying what you changed in the PR body.",
+  ].join("\n");
+}
+
+export interface ResolveConflictsPromptInput {
+  /** `owner/name`, in GitHub casing. */
+  repo: string;
+  number: number;
+  /** The PR's head branch: the one branch the run may commit to and push. */
+  headBranch: string;
+  /** The PR's base branch: the one branch the run merges in. */
+  baseBranch: string;
+  url: string;
+}
+
+/**
+ * The text of the one prompt a `resolve-conflicts` session runs: merge the base branch into the
+ * head branch, resolve what conflicts, run the checks, push the head branch. Throws when `repo`
+ * is not `owner/name`, when either branch is not a name a command may carry, or when the two
+ * branches are one: the push of the head would then be a push onto the base.
+ */
+export function buildResolveConflictsPrompt(input: ResolveConflictsPromptInput): string {
+  const repo = parseRepo(input.repo);
+  if (!repo) throw new Error(`not an owner/name repository: ${input.repo}`);
+  if (!isLegalBranchName(input.headBranch)) throw new Error(`not a legal branch name: ${input.headBranch}`);
+  if (!isLegalBranchName(input.baseBranch)) throw new Error(`not a legal branch name: ${input.baseBranch}`);
+  if (input.headBranch === input.baseBranch) {
+    throw new Error(`head and base are the same branch: ${input.headBranch}`);
+  }
+  const workspace = workspaceOf(repo.owner, repo.name, input.number);
+  return [
+    `Resolve the conflicts on one pull request: ${repo.display}#${input.number}, head branch \`${input.headBranch}\`, base branch \`${input.baseBranch}\`.`,
+    `URL: ${input.url}`,
+    "The PR exists and GitHub cannot merge it. Merge its base branch into its head branch and resolve what conflicts, so GitHub can merge it.",
+    "",
+    ...workspaceRules(workspace, input.headBranch),
+    "",
+    "This session edits files, so it runs in that worktree: there is no gh-only path.",
+    "",
+    "Rules. In that worktree:",
+    "- Run `git status --porcelain` in it first. If it prints anything, stop and report what is uncommitted; never stash, reset or discard a change.",
+    `- Run \`git fetch origin\`, then merge the base branch in with \`git merge origin/'${input.baseBranch}'\`. Never rebase. Never force push.`,
+    "- Resolve every conflict that merge leaves. If a conflict's intent is unclear, run `git merge --abort` and report what was unclear; do not guess.",
+    "- Run the repository's own checks — the gate its documentation names, such as `bun run check` in forge-view. If they fail, do not push: report what failed.",
+    `- Commit the merge, then push only the head branch: \`git push origin HEAD:'${input.headBranch}'\`. Never touch any other branch.`,
+    "",
+    "Finish with one line saying what you merged, resolved and pushed.",
   ].join("\n");
 }
