@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 
-import { parsePatch, pairRows } from "./diff.ts";
+import { diffPane, pairRows, parsePatch } from "./diff.ts";
 
 const patch = [
   "@@ -1,3 +1,3 @@ fn a",
