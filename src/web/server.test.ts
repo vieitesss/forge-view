@@ -1,7 +1,7 @@
 import { afterEach, expect, spyOn, test } from "bun:test";
 
 import { fakeClock } from "../fake-clock.ts";
-import type { Item, ItemDetail, ListedPR, RepoItems, Review } from "../github/index.ts";
+import type { CopilotRequestResult, Item, ItemDetail, ListedPR, RepoItems, Review } from "../github/index.ts";
 import type { Poller, PollerStatus } from "../poller/index.ts";
 import { openStore, type Store } from "../store/index.ts";
 import type { RenderMarkdown } from "./markdown.ts";
@@ -78,7 +78,15 @@ const fakePoller = (
   };
 };
 
-const app = (options: { review?: boolean; poller?: FakePoller; assets?: Map<string, string>; markdown?: RenderMarkdown } = {}) => {
+const app = (
+  options: {
+    review?: boolean;
+    poller?: FakePoller;
+    assets?: Map<string, string>;
+    markdown?: RenderMarkdown;
+    copilotReview?: (repo: string, number: number) => Promise<CopilotRequestResult>;
+  } = {},
+) => {
   const clock = fakeClock();
   store = openStore(":memory:", clock);
   const handler = createHandler({
@@ -89,6 +97,7 @@ const app = (options: { review?: boolean; poller?: FakePoller; assets?: Map<stri
     review: options.review ?? false,
     login: "owner",
     markdown: options.markdown ?? (async (text) => `<p>${text}</p>`),
+    copilotReview: options.copilotReview ?? (async () => ({ status: "requested" })),
   });
   return { store, handler };
 };
@@ -108,6 +117,18 @@ test("Home lists cached In-flight PRs under their repository and hides repositor
   expect(html).not.toContain("Someone else&#39;s");
   expect(html).toContain(`<h2><a href="/repo/acme/busy">`);
   expect(html).not.toContain(`<h2><a href="/repo/acme/quiet">`);
+});
+
+test("the review overlay's send route refuses a POST from another page", async () => {
+  const { handler } = app({ review: true, assets: new Map([["feedback.js", "// overlay"]]) });
+  const send = (headers: Record<string, string>) =>
+    handler(new Request(`${HERE}/api/feedback/send`, { method: "POST", headers }));
+
+  const foreign = await send({ origin: "https://elsewhere.example" });
+  const own = await send({ origin: HERE });
+
+  expect(foreign.status).toBe(403);
+  expect(own.status).not.toBe(403);
 });
 
 test("review routes 404 without review mode", async () => {
@@ -894,4 +915,276 @@ test("the Home link shows the g h shortcut the way Search shows ⌘K, and names 
   expect(link).toContain(`title="Home (G H)"`);
   expect(link).toContain(`aria-keyshortcuts="g h"`);
   expect(link).toContain(`<span class="hint">G H</span>`);
+});
+
+/* ---------- Copilot: one icon per PR, one click asks for a balanced review ---------- */
+
+/** The opening tag of whatever carries `marker`: its class, title and disabled state. */
+const tagOf = (html: string, marker: string): string => {
+  const at = html.indexOf(marker);
+  return at === -1 ? "" : html.slice(html.lastIndexOf("<", at), html.indexOf(">", at) + 1);
+};
+
+/** The app's own origin: a real browser POST reaches a loopback Host and names it in Origin. */
+const HERE = "http://127.0.0.1:4747";
+const post = (handler: ReturnType<typeof app>["handler"], path: string, headers: Record<string, string> = {}) =>
+  handler(new Request(`${HERE}${path}`, { method: "POST", headers: { origin: HERE, ...headers } }));
+
+test("a PR Copilot never reviewed offers a request in the icon slot beside the flags", async () => {
+  const { store, handler } = app();
+  store.track("acme/busy");
+  store.putRepo("acme/busy", listing("acme/busy", [pr("acme/busy", 7)]));
+
+  const row = (await (await get(handler, "/")).text()).split(`<div class="pr-row">`)[1] ?? "";
+  const button = tagOf(row, `data-copilot="acme/busy#7"`);
+
+  expect(button).toContain(`<button class="copilot" type="button"`);
+  expect(button).toContain(`title="Request Copilot review"`);
+  expect(button).toContain(`aria-label="Request Copilot review"`);
+  expect(button).not.toContain("disabled");
+});
+
+for (const [verdict, label] of [
+  ["green", "Copilot: Approval recommended"],
+  ["blue", "Copilot: Needs a closer look"],
+  ["yellow", "Copilot: Changes recommended"],
+] as const) {
+  test(`a ${verdict} Verdict colours the icon and names it`, async () => {
+    const { store, handler } = app();
+    store.track("acme/busy");
+    store.putRepo("acme/busy", listing("acme/busy", [pr("acme/busy", 7, { copilot: { verdict, pending: false } })]));
+
+    const row = (await (await get(handler, "/")).text()).split(`<div class="pr-row">`)[1] ?? "";
+    const button = tagOf(row, `data-copilot="acme/busy#7"`);
+
+    expect(button).toContain(`class="copilot ${verdict}"`);
+    expect(button).toContain(`title="${label}"`);
+    expect(button).toContain(`aria-label="${label}"`);
+    expect(button).not.toContain("disabled");
+  });
+}
+
+test("a pending review request shows the pending look on a disabled button", async () => {
+  const { store, handler } = app();
+  store.track("acme/busy");
+  store.putRepo("acme/busy", listing("acme/busy", [pr("acme/busy", 7, { copilot: { verdict: null, pending: true } })]));
+
+  const row = (await (await get(handler, "/")).text()).split(`<div class="pr-row">`)[1] ?? "";
+  const button = tagOf(row, `data-copilot="acme/busy#7"`);
+
+  expect(button).toContain(`class="copilot pending"`);
+  expect(button).toContain(`title="Copilot: review pending"`);
+  expect(button).toContain("disabled");
+});
+
+test("the owner's own draft offers no request button and shows only a status it has", async () => {
+  const { store, handler } = app();
+  store.track("acme/busy");
+  store.putRepo(
+    "acme/busy",
+    listing("acme/busy", [
+      pr("acme/busy", 7, { isDraft: true, copilot: { verdict: "yellow", pending: false } }),
+      pr("acme/busy", 8, { isDraft: true }),
+      pr("acme/busy", 9, { isDraft: true, inFlight: false }),
+    ]),
+  );
+
+  const [own, quiet, someoneElses] = (await (await get(handler, "/repo/acme/busy")).text()).split(`<div class="pr-row">`).slice(1);
+
+  expect(own).toContain(`<span class="copilot yellow" role="img" title="Copilot: Changes recommended"`);
+  expect(own).not.toContain("data-copilot");
+  expect(quiet).toContain(`<span class="pr-copilot" aria-hidden="true"></span>`);
+  expect(quiet).not.toContain("data-copilot");
+  expect(someoneElses).toContain(`data-copilot="acme/busy#9"`);
+});
+
+test("the PR page's header carries the same icon", async () => {
+  const { store, handler } = app();
+  store.track("acme/app");
+  store.putItem("acme/app", 5, detail("acme/app", 5, { copilot: { verdict: "green", pending: false } }));
+
+  const html = await (await get(handler, "/item/acme/app/5")).text();
+  const button = tagOf(html, `data-copilot="acme/app#5"`);
+
+  expect(button).toContain(`class="copilot green"`);
+  expect(button).toContain(`title="Copilot: Approval recommended"`);
+});
+
+test("a PR page whose cached detail has no Copilot status still shows the icon slot", async () => {
+  const { store, handler } = app();
+  store.track("acme/app");
+  store.putItem("acme/app", 5, detail("acme/app", 5)); // a row cached before Copilot status existed
+
+  const html = await (await get(handler, "/item/acme/app/5")).text();
+  const button = tagOf(html, `data-copilot="acme/app#5"`);
+
+  expect(button).toContain(`<button class="copilot" type="button"`);
+  expect(button).toContain(`title="Request Copilot review"`);
+});
+
+test("the owner's own draft is recognised whatever the case of the login", async () => {
+  const { store, handler } = app();
+  store.track("acme/app");
+  store.putItem(
+    "acme/app",
+    5,
+    detail("acme/app", 5, {
+      item: pr("acme/app", 5, { author: "Owner", isDraft: true }),
+      copilot: { verdict: null, pending: false },
+    }),
+  );
+
+  const html = await (await get(handler, "/item/acme/app/5")).text();
+
+  expect(html).not.toContain("data-copilot");
+});
+
+test("the owner's own draft PR page shows the status, never the request button", async () => {
+  const { store, handler } = app();
+  store.track("acme/app");
+  store.putItem(
+    "acme/app",
+    5,
+    detail("acme/app", 5, {
+      item: pr("acme/app", 5, { author: "owner", isDraft: true }),
+      copilot: { verdict: "green", pending: false },
+    }),
+  );
+
+  const html = await (await get(handler, "/item/acme/app/5")).text();
+
+  expect(html).toContain(`<span class="copilot green" role="img" title="Copilot: Approval recommended"`);
+  expect(html).not.toContain("data-copilot");
+});
+
+test("a merged PR on the Repo page offers no request button", async () => {
+  const { store, handler } = app();
+  store.track("acme/app");
+  // A listing cached before the merge still holds the row, and Copilot has no status for a
+  // merged PR, so nothing in it can be asked for.
+  store.putRepo("acme/app", listing("acme/app", [pr("acme/app", 7), pr("acme/app", 3, { state: "MERGED", inFlight: false, copilot: null })]));
+
+  const body = await (await get(handler, "/repo/acme/app")).text();
+
+  expect(body).toContain(`data-copilot="acme/app#7"`);
+  expect(body).not.toContain(`data-copilot="acme/app#3"`);
+});
+
+test("a closed PR's page offers no request button", async () => {
+  const { store, handler } = app();
+  store.track("acme/app");
+  store.putItem("acme/app", 5, detail("acme/app", 5, { item: pr("acme/app", 5, { state: "CLOSED", copilot: null }) }));
+
+  const html = await (await get(handler, "/item/acme/app/5")).text();
+
+  expect(html).not.toContain("data-copilot");
+});
+
+test("a POST on a tracked PR asks the injected runner, then refreshes the Item and its repository", async () => {
+  const requested: Array<[string, number]> = [];
+  const refreshed: string[] = [];
+  const poller = fakePoller(["acme/busy"], {
+    onRefresh: (repo) => refreshed.push(repo),
+    onRefreshItem: (repo, kind, number) => refreshed.push(`${repo}:${kind}:${number}`),
+  });
+  const { store: s, handler } = app({
+    poller,
+    copilotReview: async (repo, number) => {
+      requested.push([repo, number]);
+      return { status: "requested" };
+    },
+  });
+  s.track("acme/busy");
+
+  const res = await post(handler, "/api/copilot-review/acme/busy/7");
+
+  expect(res.status).toBe(200);
+  expect(await res.json()).toEqual({ status: "requested" });
+  expect(requested).toEqual([["acme/busy", 7]]);
+  expect(refreshed).toEqual(["acme/busy:pr:7", "acme/busy"]);
+});
+
+test("a POST on a repository outside the Allowlist is a 404 and never reaches the runner", async () => {
+  let calls = 0;
+  const { handler } = app({
+    copilotReview: async () => {
+      calls++;
+      return { status: "requested" };
+    },
+  });
+
+  const untracked = await post(handler, "/api/copilot-review/other/thing/7");
+  const nonsense = await post(handler, "/api/copilot-review/other/thing/seven");
+
+  expect(untracked.status).toBe(404);
+  expect(nonsense.status).toBe(404);
+  expect(calls).toBe(0);
+});
+
+test("a Copilot 409 comes back as the pending status", async () => {
+  const { store: s, handler } = app({ copilotReview: async () => ({ status: "already-pending" }) });
+  s.track("acme/busy");
+
+  const res = await post(handler, "/api/copilot-review/acme/busy/7");
+
+  expect(res.status).toBe(200);
+  expect(await res.json()).toEqual({ status: "already-pending" });
+});
+
+test("a refused request keeps GitHub's message and refreshes nothing", async () => {
+  const poller = fakePoller(["acme/busy"]);
+  const { store: s, handler } = app({
+    poller,
+    copilotReview: async () => ({ status: "error", message: "HTTP 422: INVALID_REVIEW_EFFORT" }),
+  });
+  s.track("acme/busy");
+
+  const res = await post(handler, "/api/copilot-review/acme/busy/7");
+
+  expect(await res.json()).toEqual({ status: "error", message: "HTTP 422: INVALID_REVIEW_EFFORT" });
+  expect(poller.refreshed).toEqual([]);
+});
+
+test("the Copilot route takes POST from this origin only", async () => {
+  let calls = 0;
+  const { store: s, handler } = app({
+    copilotReview: async () => {
+      calls++;
+      return { status: "requested" };
+    },
+  });
+  s.track("acme/busy");
+
+  const read = await get(handler, "/api/copilot-review/acme/busy/7");
+  const foreign = await post(handler, "/api/copilot-review/acme/busy/7", { origin: "https://elsewhere.example" });
+
+  expect(read.status).toBe(405);
+  expect(read.headers.get("allow")).toBe("POST");
+  expect(foreign.status).toBe(403);
+  expect(calls).toBe(0);
+});
+
+test("every refused POST shape is a 403 that never asks Copilot", async () => {
+  let calls = 0;
+  const { store: s, handler } = app({
+    copilotReview: async () => {
+      calls++;
+      return { status: "requested" };
+    },
+  });
+  s.track("acme/busy");
+  const path = "/api/copilot-review/acme/busy/7";
+  const raw = (url: string, headers: Record<string, string>) => handler(new Request(url, { method: "POST", headers }));
+
+  const answers = [
+    await raw(`${HERE}${path}`, {}), // no Origin at all
+    await raw(`${HERE}${path}`, { origin: "null" }), // sandboxed iframe, data: or file: page
+    await raw(`${HERE}${path}`, { origin: "http://" }), // malformed
+    await raw(`${HERE}${path}`, { origin: "https://elsewhere.example" }), // another page
+    await raw(`http://evil.test:4747${path}`, { origin: "http://evil.test:4747" }), // DNS rebinding
+    await raw(`${HERE}${path}`, { origin: HERE, "sec-fetch-site": "cross-site" }),
+  ];
+
+  expect(answers.map((res) => res.status)).toEqual([403, 403, 403, 403, 403, 403]);
+  expect(calls).toBe(0);
 });

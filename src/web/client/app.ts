@@ -4,6 +4,7 @@
 import { installAvatarFallback } from "./avatar.ts";
 import { mountPageGraph } from "./graph.ts";
 import { installChecksPopover } from "./checks.ts";
+import { installCopilot } from "./copilot.ts";
 import { installDiffView } from "./diff.ts";
 import { installHomeKey } from "./home-key.ts";
 import { installHoverCards } from "./hover.ts";
@@ -21,5 +22,6 @@ installHoverCards();
 installTabs();
 installDiffView();
 installChecksPopover();
+installCopilot();
 // The script runs before the page body: a server-rendered Item page is mounted once it is parsed.
 document.addEventListener("DOMContentLoaded", mountPageGraph);
