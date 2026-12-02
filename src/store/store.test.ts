@@ -62,6 +62,7 @@ const itemDetail = (repo: string, number: number): ItemDetail => ({
   viewerDidAuthor: true,
   isCrossRepository: false,
   copilot: null,
+  reviewDecision: null,
   merge: null,
   comments: [{ author: "vieitesprefapp", body: "Comment", bodyHTML: "<p>Comment</p>", createdAt: "2026-01-02T03:04:05Z", url: "u", path: null, line: null }],
   reviewThreads: [],
@@ -345,6 +346,7 @@ test("the cached shape and CACHE_SCHEMA_VERSION change together", () => {
     viewerDidAuthor: true,
     isCrossRepository: false,
     copilot: null,
+    reviewDecision: "APPROVED",
     merge: { mergeable: "CONFLICTING", status: "BEHIND", viewerCanUpdateBranch: true },
     comments: [{ author: "a", body: "b", bodyHTML: "<p>b</p>", createdAt: "c", url: "u", path: "p", line: 1 }],
     reviewThreads: [
@@ -367,7 +369,7 @@ test("the cached shape and CACHE_SCHEMA_VERSION change together", () => {
   const hash = Bun.hash(shapeOf(repo).sort().join(" ") + "|" + shapeOf(detail).sort().join(" ")).toString(36);
 
   // Changing a cached type changes the hash: bump CACHE_SCHEMA_VERSION and update both literals here.
-  expect([CACHE_SCHEMA_VERSION, hash]).toEqual([13, "1ssqjcj8qsnmt"]);
+  expect([CACHE_SCHEMA_VERSION, hash]).toEqual([14, "24bx7b0r3wnx9"]);
 });
 
 test("incoming Links are the cached Items, in tracked repositories, that point at an Item; a detail row beats its listing", () => {

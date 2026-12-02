@@ -283,7 +283,7 @@ export const toPullRequest = (raw: RawItem, repo: string): PullRequest => ({
  * approval, and a PR no human has approved needs one. A Bot's review, Copilot's among them, is
  * no approval, and a review nobody wrote says nothing.
  */
-function reviewDecisionOf(raw: Pick<RawItem, "reviewDecision" | "latestReviews">): ReviewDecision {
+export function reviewDecisionOf(raw: Pick<RawItem, "reviewDecision" | "latestReviews">): ReviewDecision {
   const decided = REVIEW_DECISIONS.get(raw.reviewDecision ?? "");
   if (decided !== undefined) return decided;
   const human = (raw.latestReviews?.nodes ?? []).filter(({ author }) => author !== null && author.__typename !== "Bot");

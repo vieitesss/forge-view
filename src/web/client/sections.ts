@@ -1,6 +1,7 @@
 // Sections: the shell ships skeletons, the server streams one chunk per section, and this
 // is the one place that puts a section on screen.
 
+import { syncCompactBar } from "./compact.ts";
 import { mountPageGraph } from "./graph.ts";
 import { resumeAgentSessions } from "./agent-session.ts";
 import { syncSplitViews } from "./diff.ts";
@@ -31,6 +32,7 @@ function handle(section: string, payload: SectionPayload): void {
       if (page && payload.html) page.outerHTML = payload.html;
       syncTab();
       mountPageGraph();
+      syncCompactBar(); // the title the header's pinned line follows has just been replaced
       resumeAgentSessions(); // a run the streamed Item arrived in the middle of
       syncSplitViews(); // a Diff pane that arrives after split was picked
       return;

@@ -2,12 +2,13 @@
 // A repository without a cached listing gets a skeleton that the server replaces once the
 // poller has fetched it (see server.ts).
 
-import type { ChecksState, ListedPR, RepoItems, ReviewDecision } from "../github/index.ts";
+import type { ChecksState, ListedPR, RepoItems } from "../github/index.ts";
 import type { Cached } from "../store/index.ts";
 import { copilotSlot } from "./copilot.ts";
 import { html, type Child, type SafeHtml } from "./html.ts";
-import { APPROVED_ICON, CHANGES_ICON, CHECKS_ICON, PR_DRAFT_ICON, PR_ICON, REVIEW_ICON } from "./icons.ts";
+import { CHECKS_ICON, PR_DRAFT_ICON, PR_ICON } from "./icons.ts";
 import { itemHref, repoHref } from "./layout.ts";
+import { flag, reviewFlag } from "./review.ts";
 
 /** "3d ago" style age; the full timestamp stays in the title attribute. */
 export function ago(iso: string, now: number): string {
@@ -19,33 +20,17 @@ export function ago(iso: string, now: number): string {
   return days < 60 ? `${days}d ago` : `${Math.round(days / 30)}mo ago`;
 }
 
-const REVIEW_FLAG: Record<ReviewDecision, { icon: SafeHtml; tone: string; label: string }> = {
-  APPROVED: { icon: APPROVED_ICON, tone: "ok", label: "Review: approved" },
-  CHANGES_REQUESTED: { icon: CHANGES_ICON, tone: "bad", label: "Review: changes requested" },
-  REVIEW_REQUIRED: { icon: REVIEW_ICON, tone: "off", label: "Review: needed" },
-};
-
 const CHECKS_FLAG: Record<ChecksState, { tone: string; label: string }> = {
   SUCCESS: { tone: "ok", label: "Checks: passing" },
   FAILURE: { tone: "bad", label: "Checks: failing" },
   PENDING: { tone: "wait", label: "Checks: running" },
 };
 
-const flag = (tone: string, label: string, icon: SafeHtml): SafeHtml =>
-  html`<span class="pr-flag ${tone}" title="${label}" role="img" aria-label="${label}">${icon}</span>`;
-
 const EMPTY_FLAG = html`<span class="pr-flag" aria-hidden="true"></span>`;
-
-/** A PR's review flag: an undecided PR needs a review even when the repository asks for none,
- * which GitHub reports as no decision at all. A draft waits for nothing: it carries no flag. */
-function reviewFlagOf(pr: ListedPR): { icon: SafeHtml; tone: string; label: string } | null {
-  if (pr.isDraft) return null;
-  return pr.reviewDecision ? REVIEW_FLAG[pr.reviewDecision] : REVIEW_FLAG.REVIEW_REQUIRED;
-}
 
 /** Review decision, checks and Copilot in fixed slots, so the column keeps its width; an absent flag is an empty slot. */
 export function flags(pr: ListedPR): SafeHtml {
-  const review = reviewFlagOf(pr);
+  const review = reviewFlag(pr);
   const checks = pr.checks && CHECKS_FLAG[pr.checks];
   const copilot = copilotSlot({
     repo: pr.repo,

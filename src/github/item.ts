@@ -7,6 +7,7 @@ import { collect, graphql, rest, spawnRunner, type Connection, type GhRunner } f
 import { withTextLinks } from "./links.ts";
 import {
   copilotOf,
+  reviewDecisionOf,
   toChecks,
   toCommit,
   toComment,
@@ -63,6 +64,7 @@ export async function fetchItem(
         viewerDidAuthor: false,
         isCrossRepository: false,
         copilot: null,
+        reviewDecision: null,
         merge: null,
         comments: comments.map(toComment),
         reviewThreads: [],
@@ -120,6 +122,7 @@ export async function fetchItem(
       viewerDidAuthor: pullRequest.viewerDidAuthor === true,
       isCrossRepository: pullRequest.isCrossRepository === true,
       copilot: copilotOf(pullRequest),
+      reviewDecision: reviewDecisionOf(pullRequest),
       merge: toMergeState(pullRequest),
       comments: comments.map(toComment),
       reviewThreads: threads.map(toThread),

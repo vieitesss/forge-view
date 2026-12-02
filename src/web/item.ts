@@ -2,15 +2,16 @@
 // History. Pure HTML from an `ItemDetail`; the server decides when to send it (see server.ts).
 
 import { isLegalBranchName, type AgentSession, type AgentSessionKind, type DeniedAction } from "../agent/index.ts";
-import type { CheckRun, Comment, Commit, Item, ItemDetail, MergeState, Review, ReviewThread } from "../github/index.ts";
+import type { CheckRun, Comment, Commit, Item, ItemDetail, MergeState, Review, ReviewDecision, ReviewThread } from "../github/index.ts";
 import type { Implementation } from "../implement/index.ts";
 import { avatar } from "./avatar.ts";
 import { copilotSlot } from "./copilot.ts";
 import { diffPane } from "./diff.ts";
 import { graphSlot, type GraphData } from "./graph.ts";
 import { html, raw, type Child, type SafeHtml } from "./html.ts";
-import { AGENT_ICON, CONFLICT_ICON, SYNC_ICON } from "./icons.ts";
+import { AGENT_ICON, CONFLICT_ICON, ISSUE_CLOSED_ICON, ISSUE_ICON, PR_DRAFT_ICON, PR_ICON, SYNC_ICON } from "./icons.ts";
 import { localLinks } from "./markdown.ts";
+import { flag, reviewFlag } from "./review.ts";
 
 const when = (iso: string): string => iso.slice(0, 16).replace("T", " ");
 
@@ -26,11 +27,30 @@ const ghLink = (url: string, label: Child = "↗"): SafeHtml =>
  * The page's stand-in while the Item is fetched: its name and skeleton lines, plus the header
  * the store's summary already knows, so an Item never listed still shows what it is.
  */
-export const itemSkeleton = (title: string, summary: Item | null = null): SafeHtml =>
-  html`<div id="item-page"><div class="item-sticky">${summary ? summaryHeader(summary) : html`<h1 id="item-title">${title}</h1>`}</div><div class="skel"></div><div class="skel w60"></div><div class="skel"></div></div>`;
+export const itemSkeleton = (title: string, summary: Item | null = null): SafeHtml => {
+  const head = html`<div class="item-head">${summary ? summaryHeader(summary) : html`<h1 id="item-title">${title}</h1>`}</div>`;
+  const bar = summary && html`<div class="item-sticky item-bar">${compactBar(summary)}</div>`;
+  return html`<div id="item-page">${head}${bar}<div class="skel"></div><div class="skel w60"></div><div class="skel"></div></div>`;
+};
 
 /** What a summary alone can say about an Item: its title, its state and its number. */
 const summaryHeader = (item: Item): SafeHtml => html`<h1 id="item-title">${item.title}</h1><div class="row" id="item-meta"><span class="badge state-${item.state.toLowerCase()}">${item.state.toLowerCase()}</span><a class="gh-ref" href="${item.url}" target="_blank" rel="noreferrer">${item.repo}#${item.number}</a></div>`;
+
+/** The Item's own mark, in the classes Home's PR rows draw it: a draft, or the state it is in. */
+const stateIcon = (item: Item): SafeHtml => {
+  if (item.kind === "issue") return item.state === "OPEN" ? ISSUE_ICON : ISSUE_CLOSED_ICON;
+  return item.isDraft ? PR_DRAFT_ICON : PR_ICON;
+};
+
+const stateClass = (item: Item): string => (item.isDraft ? "draft" : `state-${item.state.toLowerCase()}`);
+
+/**
+ * The line that stays pinned once the title has scrolled away: the Item's state, its number and
+ * its title in one ellipsised row, shaped like a Home PR row. Hidden until the client sees the
+ * title leave the viewport, and hidden from screen readers always: the title above says all of it.
+ */
+const compactBar = (item: Item): SafeHtml =>
+  html`<div class="item-compact" aria-hidden="true"><span class="pr-icon ${stateClass(item)}">${stateIcon(item)}</span><span class="pr-num">#${item.number}</span><span class="pr-title">${item.title}</span></div>`;
 
 /** A PR GitHub cannot merge: its words, and the page where a person resolves it. */
 const conflictNote = (url: string): SafeHtml =>
@@ -190,6 +210,31 @@ function denialLine(denial: DeniedAction): SafeHtml {
   return html`<li><code>${denial.tool}</code>${said ? html` ${String(said).slice(0, 120)}` : null}</li>`;
 }
 
+/**
+ * The reviewers whose latest verdict is the decision GitHub reports on this PR, first seen
+ * first. The page already holds its reviews (History), so they cost nothing more.
+ */
+function reviewersOf(reviews: Review[], decision: ReviewDecision | null): string[] {
+  const latest = new Map<string, { at: string; state: Review["state"] }>();
+  for (const review of reviews) {
+    if (review.author === null || (review.state !== "APPROVED" && review.state !== "CHANGES_REQUESTED")) continue;
+    const seen = latest.get(review.author);
+    if (!seen || review.submittedAt > seen.at) latest.set(review.author, { at: review.submittedAt, state: review.state });
+  }
+  return [...latest.entries()].filter(([, one]) => one.state === decision).map(([author]) => author);
+}
+
+/**
+ * The PR's review decision, in the icon, tone and words Home's PR rows carry; its title also
+ * names the reviewers whose verdict it reports.
+ */
+function reviewChip(detail: ItemDetail): SafeHtml | null {
+  const marks = reviewFlag({ isDraft: detail.item.isDraft, reviewDecision: detail.reviewDecision });
+  if (marks === null) return null;
+  const named = reviewersOf(detail.reviews, detail.reviewDecision);
+  return flag(marks.tone, named.length ? `${marks.label} — ${named.join(", ")}` : marks.label, marks.icon);
+}
+
 function header(
   detail: ItemDetail,
   login: string | null,
@@ -203,7 +248,7 @@ function header(
     html`<a class="tab" data-tab="history" href="#history">History</a>`,
     item.kind === "pr" && html`<a class="tab" data-tab="diff" href="#diff">Diff</a>`,
   ];
-  // Copilot's icon sits with the PR's other state; an issue has no Copilot. The slot is
+  // Copilot's icon sits with the PR's other health; an issue has no Copilot. The slot is
   // rendered for every PR: `copilotSlot` speaks for a null status as "nothing yet".
   const copilot = item.kind === "pr"
     ? copilotSlot({
@@ -216,11 +261,16 @@ function header(
         copilot: detail.copilot,
       })
     : null;
-  return html`<div class="item-sticky">
-  <h1 id="item-title">${item.title}</h1>
-  <div class="row" id="item-meta"><span class="badge state-${state}">${state}</span>${item.kind === "pr" && checksSummary(detail.checks)}${copilot}${item.kind === "pr" && mergeNote(detail)}${agentBlock(detail, sessions, implementation)}<a class="gh-ref" href="${item.url}" target="_blank" rel="noreferrer">${item.repo}#${item.number}</a><span class="meta-small meta-end">${userLink(item.author)} <span class="muted">updated ${item.updatedAt.slice(0, 10)}</span></span></div>
-  <nav class="tabs" aria-label="Item views">${tabs}</nav>
-</div>`;
+  const agents = agentBlock(detail, sessions, implementation);
+  // The third row is a PR's health: its review decision, its checks, Copilot's icon and the
+  // merge note. An issue carries none of the four, so it has no row at all.
+  const health = item.kind === "pr" ? [reviewChip(detail), checksSummary(detail.checks), copilot, mergeNote(detail)] : [];
+  return html`<div class="item-head">
+  <h1 id="item-title"><span class="item-title-text">${item.title}</span>${agents && html`<span class="item-agents">${agents}</span>`}</h1>
+  <div class="row" id="item-meta"><span class="badge state-${state}">${state}</span><a class="gh-ref" href="${item.url}" target="_blank" rel="noreferrer">${item.repo}#${item.number}</a><span class="meta-small meta-end">${userLink(item.author)} <span class="muted">updated ${item.updatedAt.slice(0, 10)}</span></span></div>
+  ${health.some(Boolean) && html`<div class="row" id="item-health">${health}</div>`}
+</div>
+<div class="item-sticky item-bar">${compactBar(item)}<nav class="tabs" aria-label="Item views">${tabs}</nav></div>`;
 }
 
 /** One body, in the box every body shares. The box grows with its body: the page owns the
