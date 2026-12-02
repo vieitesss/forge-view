@@ -4,7 +4,7 @@
 
 import type { ChecksState, ListedPR, RepoItems, ReviewDecision } from "../github/index.ts";
 import type { Cached } from "../store/index.ts";
-import { APPROVED_ICON, CHANGES_ICON, CHECKS_ICON, DRAFT_ICON, MERGE_ICON, PR_ICON, REVIEW_ICON } from "./icons.ts";
+import { APPROVED_ICON, CHANGES_ICON, CHECKS_ICON, DRAFT_ICON, PR_ICON, REVIEW_ICON } from "./icons.ts";
 import { esc, itemHref, repoHref } from "./layout.ts";
 
 /** "3d ago" style age; the full timestamp stays in the title attribute. */
@@ -34,17 +34,14 @@ const flag = (tone: string, label: string, icon: string): string =>
 
 const EMPTY_FLAG = `<span class="pr-flag" aria-hidden="true"></span>`;
 
-/** Draft, review decision, checks and ready-to-merge in fixed slots, so the column keeps its width; an absent flag is an empty slot. */
+/** Draft, review decision and checks in fixed slots, so the column keeps its width; an absent flag is an empty slot. */
 function flags(pr: ListedPR): string {
   const review = pr.reviewDecision && REVIEW_FLAG[pr.reviewDecision];
   const checks = pr.checks && CHECKS_FLAG[pr.checks];
-  // Merge conflicts are not considered: they are not fetched.
-  const ready = !pr.isDraft && pr.reviewDecision === "APPROVED" && pr.checks === "SUCCESS";
   const slots = [
     pr.isDraft ? flag("off", "Draft", DRAFT_ICON) : EMPTY_FLAG,
     review ? flag(review.tone, review.label, review.icon) : EMPTY_FLAG,
     checks ? flag(checks.tone, checks.label, CHECKS_ICON) : EMPTY_FLAG,
-    ready ? flag("ok", "Ready to merge", MERGE_ICON) : EMPTY_FLAG,
   ];
   return `<span class="pr-flags">${slots.join("")}</span>`;
 }
