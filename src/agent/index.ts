@@ -11,4 +11,10 @@ export {
   type StartAgentSession,
 } from "./sessions.ts";
 export { sdkRunner, type AgentEvent, type AgentRunner, type AgentRunOptions, type DeniedAction } from "./runner.ts";
-export { buildPrBodyPrompt, isLegalBranchName, type PrBodyPromptInput } from "./prompt.ts";
+export {
+  buildPrBodyPrompt,
+  buildResolveConflictsPrompt,
+  isLegalBranchName,
+  type PrBodyPromptInput,
+  type ResolveConflictsPromptInput,
+} from "./prompt.ts";
