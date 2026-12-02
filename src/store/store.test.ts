@@ -1,10 +1,11 @@
-import { afterEach, expect, setSystemTime, test } from "bun:test";
+import { afterEach, expect, test } from "bun:test";
 import { Database } from "bun:sqlite";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { Worker } from "node:worker_threads";
 
+import { fakeClock } from "../fake-clock.ts";
 import { CACHE_SCHEMA_VERSION, type Item, type ItemDetail, type RepoItems } from "../github/types.ts";
 import { openStore } from "./store.ts";
 
@@ -15,7 +16,6 @@ const temporary = (): { dir: string; path: string } => {
 
 let files: string[] = [];
 afterEach(() => {
-  setSystemTime();
   for (const dir of files) rmSync(dir, { recursive: true, force: true });
   files = [];
 });
@@ -126,8 +126,7 @@ test("a repository that is not tracked gets no row, and an untrack between fetch
 });
 
 test("put then get round-trips the value and its fetched-at time", () => {
-  setSystemTime(new Date("2026-03-04T05:06:07.000Z"));
-  const store = openStore(":memory:");
+  const store = openStore(":memory:", fakeClock(Date.parse("2026-03-04T05:06:07.000Z")));
   store.track("prefapp/claims");
   const items = repoItems("prefapp/claims");
   const detail = itemDetail("prefapp/claims", 465);

@@ -5,6 +5,7 @@
 // REVIEW, and FEEDBACK_DIR / FEEDBACK_TO for the overlay's send route.
 
 import { allowlistCommand } from "./cli.ts";
+import { systemClock } from "./clock.ts";
 import { markdown, viewer } from "./github/index.ts";
 import { createPoller } from "./poller/index.ts";
 import { defaultStorePath, openStore } from "./store/index.ts";
@@ -12,7 +13,7 @@ import { buildAssets } from "./web/assets.ts";
 import { createHandler } from "./web/server.ts";
 
 const args = process.argv.slice(2);
-const store = openStore(process.env["FORGE_VIEW_DB"] || defaultStorePath());
+const store = openStore(process.env["FORGE_VIEW_DB"] || defaultStorePath(), systemClock);
 
 let lines: string[] | null;
 try {
@@ -34,14 +35,14 @@ const port = Number(process.env["PORT"] || 4747);
 const assets = await buildAssets(review);
 for (const [name, code] of assets) console.log(`bundled ${name} (${(code.length / 1024).toFixed(1)} kB)`);
 
-const poller = createPoller({ store });
+const poller = createPoller({ store, clock: systemClock });
 const login = await viewer().catch(() => null);
 const server = Bun.serve({
   hostname: "127.0.0.1",
   port,
   // Home holds the response open while the poller fetches an uncached repository.
   idleTimeout: 120,
-  fetch: createHandler({ store, poller, assets, review, login, markdown }),
+  fetch: createHandler({ store, poller, assets, review, login, markdown, clock: systemClock }),
 });
 
 poller.start();

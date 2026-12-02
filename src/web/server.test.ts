@@ -1,5 +1,6 @@
 import { afterEach, expect, spyOn, test } from "bun:test";
 
+import { fakeClock } from "../fake-clock.ts";
 import type { ItemDetail, ListedPR, RepoItems } from "../github/index.ts";
 import type { Poller, PollerStatus } from "../poller/index.ts";
 import { openStore, type Store } from "../store/index.ts";
@@ -75,9 +76,11 @@ const fakePoller = (
 };
 
 const app = (options: { review?: boolean; poller?: FakePoller; assets?: Map<string, string>; markdown?: RenderMarkdown } = {}) => {
-  store = openStore(":memory:");
+  const clock = fakeClock();
+  store = openStore(":memory:", clock);
   const handler = createHandler({
     store,
+    clock,
     poller: options.poller ?? fakePoller([]),
     assets: options.assets ?? new Map([["app.js", "// app"]]),
     review: options.review ?? false,

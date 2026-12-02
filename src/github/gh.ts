@@ -5,6 +5,8 @@
 // spawning anything. Rate limits are surfaced as a typed error and left to the caller:
 // the polling loop that backs off does not exist yet.
 
+import { systemClock, type Clock } from "../clock.ts";
+
 export interface GhResponse {
   /** HTTP status of the response; 0 when gh never reached GitHub. */
   status: number;
@@ -99,19 +101,19 @@ function isRateLimited(response: GhResponse): boolean {
   return RATE_LIMIT_TEXT.test(`${response.body}\n${response.stderr}`);
 }
 
-function resetAt(headers: Record<string, string>): Date | null {
+function resetAt(headers: Record<string, string>, clock: Clock): Date | null {
   // `retry-after` is the specific wait GitHub asks for, so it wins over the primary reset.
   const retryAfter = headers["retry-after"];
-  if (retryAfter !== undefined && /^\d+$/.test(retryAfter)) return new Date(Date.now() + Number(retryAfter) * 1000);
+  if (retryAfter !== undefined && /^\d+$/.test(retryAfter)) return new Date(clock() + Number(retryAfter) * 1000);
   const reset = headers["x-ratelimit-reset"];
   if (reset !== undefined && /^\d+$/.test(reset)) return new Date(Number(reset) * 1000);
   return null;
 }
 
-async function send(runner: GhRunner, args: string[], input?: string): Promise<GhResponse> {
+async function send(runner: GhRunner, clock: Clock, args: string[], input?: string): Promise<GhResponse> {
   const response = await runner(args, input);
   if (isRateLimited(response)) {
-    throw new RateLimited(resetAt(response.headers), `GitHub rate limit: ${(response.body || response.stderr).slice(0, 300)}`);
+    throw new RateLimited(resetAt(response.headers, clock), `GitHub rate limit: ${(response.body || response.stderr).slice(0, 300)}`);
   }
   if (response.status < 200 || response.status >= 300) {
     throw new Error(`gh ${args.join(" ")} failed (${response.status}): ${(response.body || response.stderr).slice(0, 400)}`);
@@ -124,8 +126,9 @@ export async function graphql<T>(
   runner: GhRunner,
   query: string,
   variables: Record<string, unknown> = {},
+  clock: Clock = systemClock,
 ): Promise<T> {
-  const response = await send(runner, ["api", "--include", "graphql", "--input", "-"], JSON.stringify({ query, variables }));
+  const response = await send(runner, clock, ["api", "--include", "graphql", "--input", "-"], JSON.stringify({ query, variables }));
   const payload = JSON.parse(response.body) as { data?: T; errors?: Array<{ message: string }> };
   if (payload.errors?.length) {
     throw new Error(`GraphQL: ${payload.errors.map((error) => error.message).join("; ")}`);
@@ -135,14 +138,14 @@ export async function graphql<T>(
 }
 
 /** One REST request. Paths are relative to `https://api.github.com/`. */
-export async function rest<T>(runner: GhRunner, path: string): Promise<T> {
-  const response = await send(runner, ["api", "--include", path]);
+export async function rest<T>(runner: GhRunner, path: string, clock: Clock = systemClock): Promise<T> {
+  const response = await send(runner, clock, ["api", "--include", path]);
   return JSON.parse(response.body) as T;
 }
 
 /** The owner's login. In-flight PRs are the ones they authored. */
-export async function viewer(runner: GhRunner = spawnRunner): Promise<string> {
-  const me = await rest<{ login: string }>(runner, "user");
+export async function viewer(runner: GhRunner = spawnRunner, clock: Clock = systemClock): Promise<string> {
+  const me = await rest<{ login: string }>(runner, "user", clock);
   return me.login;
 }
 
@@ -150,9 +153,10 @@ export async function viewer(runner: GhRunner = spawnRunner): Promise<string> {
  * Renders Markdown the way GitHub does (GFM), in the context of one repository so `#12`
  * resolves as it does on github.com. Returns HTML, not JSON.
  */
-export async function markdown(text: string, context: string, runner: GhRunner = spawnRunner): Promise<string> {
+export async function markdown(text: string, context: string, runner: GhRunner = spawnRunner, clock: Clock = systemClock): Promise<string> {
   const response = await send(
     runner,
+    clock,
     ["api", "--include", "--method", "POST", "markdown", "--input", "-"],
     JSON.stringify({ text, mode: "gfm", context }),
   );
