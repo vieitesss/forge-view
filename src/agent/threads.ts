@@ -213,7 +213,12 @@ export function createThreads({ runner, clock, store }: ThreadsDeps): Threads {
         // Each step is saved too, so a restart marks the Thread instead of losing it.
         save(thread);
       }
-      if (thread.state === "running") finish(thread, { error: "the run ended without a reply" });
+      // A run that ends anywhere but a finished turn — the stream stopped, or a question was left
+      // open — finishes the turn here: no Thread is left `waiting` on a resolver this process no
+      // longer has, so the owner's next post starts a turn instead of meeting a 409 forever.
+      if (thread.state !== "idle" && thread.state !== "failed") {
+        finish(thread, { error: "the run ended without a reply" });
+      }
     } catch (error) {
       finish(thread, { error: messageOf(error) });
     } finally {

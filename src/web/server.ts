@@ -94,7 +94,8 @@ const answersOf = (body: unknown): AgentAnswers | null => {
   const answers = (body as { answers?: unknown }).answers;
   if (typeof answers !== "object" || answers === null || Array.isArray(answers)) return null;
   const entries = Object.entries(answers).filter(
-    (entry): entry is [string, string] => entry[0] !== "" && typeof entry[1] === "string" && entry[1] !== "",
+    (entry): entry is [string, string] =>
+      entry[0] !== "" && typeof entry[1] === "string" && entry[1].trim() !== "",
   );
   return entries.length > 0 && entries.length === Object.keys(answers).length ? Object.fromEntries(entries) : null;
 };
