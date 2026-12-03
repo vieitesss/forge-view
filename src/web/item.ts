@@ -43,8 +43,8 @@ export const itemSkeleton = (title: string, summary: Item | null = null): SafeHt
   return html`<div id="item-page">${head}${bar}<div class="skel"></div><div class="skel w60"></div><div class="skel"></div></div>`;
 };
 
-/** What a summary alone can say about an Item: its title, its kind and state, and its number. */
-const summaryHeader = (item: Item): SafeHtml => html`<h1 id="item-title">${item.title}</h1><div class="row" id="item-meta">${itemBadge(item)}<a class="gh-ref" href="${item.url}" target="_blank" rel="noreferrer" ${GH_LINK_ATTRS}>${item.repo}#${item.number}</a></div>`;
+/** What a summary alone can say about an Item: its kind and state, its number, and its title. */
+const summaryHeader = (item: Item): SafeHtml => html`<div class="row" id="item-meta">${itemBadge(item)}<a class="gh-ref" href="${item.url}" target="_blank" rel="noreferrer" ${GH_LINK_ATTRS}>${item.repo}#${item.number}</a></div><h1 id="item-title">${item.title}</h1>`;
 
 /**
  * The line that stays pinned once the head above the tabs has scrolled away: the Item's state, its
@@ -128,8 +128,8 @@ function header(detail: ItemDetail, login: string | null, agents: SafeHtml): Saf
   // merge note. An issue carries none of the four, so it has no row at all.
   const health = item.kind === "pr" ? [reviewChip(detail), checksSummary(detail.checks), copilot, mergeNote(detail)] : [];
   return html`<div class="item-head">
-  <h1 id="item-title"><span class="item-title-text">${item.title}</span><span class="item-agents">${agents}</span></h1>
-  <div class="row" id="item-meta">${itemBadge(item)}<a class="gh-ref" href="${item.url}" target="_blank" rel="noreferrer" ${GH_LINK_ATTRS}>${item.repo}#${item.number}</a><span class="meta-small meta-end">${userLink(item.author)} <span class="muted">updated <time datetime="${item.updatedAt}">${updatedOn(item.updatedAt)}</time></span></span></div>
+  <div class="row" id="item-meta">${itemBadge(item)}<a class="gh-ref" href="${item.url}" target="_blank" rel="noreferrer" ${GH_LINK_ATTRS}>${item.repo}#${item.number}</a><span class="meta-small meta-end">${userLink(item.author)} <span class="muted">updated <time datetime="${item.updatedAt}">${updatedOn(item.updatedAt)}</time></span></span><span class="item-agents">${agents}</span></div>
+  <h1 id="item-title">${item.title}</h1>
   ${health.some(Boolean) && html`<div class="row" id="item-health">${health}</div>`}
 </div>
 <div class="item-sticky item-bar">${compactBar(item)}<nav class="tabs" aria-label="Item views">${tabs}</nav></div>`;
