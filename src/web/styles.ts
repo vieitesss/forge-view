@@ -315,7 +315,6 @@ body:has(#item-page:not([data-thread-folded])) main.shell { margin-right: var(--
 #agent-panel .thread-input { display: block; flex: 1 1 auto; min-width: 0; width: 100%; margin: 0; padding: 3.5px 0 1.5px;
   resize: none; border: 0; background: none; color: var(--text); font: 14px/1.5 var(--sans);
   min-height: 1.5em; max-height: 12em; overflow-y: auto; }
-#agent-panel .thread-input:disabled { color: var(--muted); }
 /* The box is the only frame, focus included: the ring is its own border; the line darkens without
    turning into the near-white --focus, which around a box this wide reads as a second frame. */
 #agent-panel .thread-input:focus { outline: none; }
