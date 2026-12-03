@@ -345,6 +345,24 @@ const panel = (id: string, heading: string, body: Child): SafeHtml =>
   html`<section class="panel" id="panel-${id}"><h2>${heading}</h2>${body}</section>`;
 
 /**
+ * The two pieces of a page that belong to the Agent: the title line's Agent button and the Agent
+ * Panel itself. A load renders them in the page; the panel's own route renders this same pair, so
+ * the browser swaps in exactly what a load would show.
+ */
+export function agentPanelParts(
+  detail: ItemDetail,
+  thread: Thread,
+  sessions: readonly AgentSession[],
+  implementation: Implementation | null,
+): { button: SafeHtml; panel: SafeHtml } {
+  const { repo, number } = detail.item;
+  return {
+    button: threadButton(thread, sessions),
+    panel: agentPanel({ repo, number, thread, sessions, commands: threadCommands(detail, implementation, thread) }),
+  };
+}
+
+/**
  * The whole page body for a fetched Item; `login` is the owner's, which marks their own PRs, and
  * `implementation` is where its Implement verb would open, or null when it offers none.
  */

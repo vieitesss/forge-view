@@ -28,6 +28,9 @@ export const threadStartsFolded = (thread: Thread, sessions: readonly AgentSessi
 /** Where the Thread's routes live, as the panel's data attributes carry them. */
 const threadPath = (repo: string, number: number): string => `/api/thread/${repo}/${number}`;
 
+/** Where the panel and the Agent button are read again from: the page swaps these two only. */
+export const agentPanelPath = (repo: string, number: number): string => `/api/agent-panel/${repo}/${number}`;
+
 /** Where a Handoff turn starts: a route of its own, under the Thread it continues. */
 export const handoffPath = (repo: string, number: number): string => `${threadPath(repo, number)}/handoff`;
 
@@ -266,7 +269,7 @@ export interface AgentPanelInput {
  */
 export function agentPanel({ repo, number, thread, sessions, commands }: AgentPanelInput): SafeHtml {
   const empty = threadStartsFolded(thread, sessions);
-  return html`<aside class="agent-panel" id="agent-panel" aria-label="Thread about ${repo}#${number}" data-thread="${`${repo}#${number}`}" data-thread-poll="${threadPath(repo, number)}" data-thread-state="${thread.state}" data-thread-start="${empty ? "folded" : "open"}">
+  return html`<aside class="agent-panel" id="agent-panel" aria-label="Thread about ${repo}#${number}" data-thread="${`${repo}#${number}`}" data-thread-poll="${threadPath(repo, number)}" data-thread-swap="${agentPanelPath(repo, number)}" data-thread-state="${thread.state}" data-thread-start="${empty ? "folded" : "open"}">
   <div class="thread-head">${threadButton(thread, sessions)}</div>
   <div class="thread-body">${empty ? emptyThread(repo, number, commands) : conversation(thread, sessions)}${thread.question && questionBlock(thread.question)}${report(thread)}</div>
   ${composer(thread, commands)}

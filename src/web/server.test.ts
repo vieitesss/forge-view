@@ -3082,6 +3082,35 @@ test("a Thread route refuses an untracked repository, an unknown Item, a cross-o
   expect((await postJson(handler, "/api/thread/acme/app/5/answer", { answers: { "Which fruit?": "banana" } })).status).toBe(409);
 });
 
+test("the Agent Panel route answers the button and the panel a load of the Item renders", async () => {
+  const { store: s, handler } = app();
+  s.track("acme/app");
+  s.putItem("acme/app", 5, detail("acme/app", 5));
+
+  const res = await get(handler, "/api/agent-panel/acme/app/5");
+  const parts = (await res.json()) as { button: string; panel: string };
+
+  expect(res.status).toBe(200);
+  // The title line's copy of the Agent button, and the panel with its own copy in the head.
+  expect(parts.button).toContain(`class="thread-agent-button" data-thread-toggle`);
+  expect(parts.panel).toContain(`<aside class="agent-panel" id="agent-panel"`);
+  // The panel carries the route it is read again from, so the browser never builds one.
+  expect(parts.panel).toContain(`data-thread-swap="/api/agent-panel/acme/app/5"`);
+  // What the route sends is what a load renders, so a swap cannot drift from a reload.
+  const page = await (await get(handler, "/item/acme/app/5")).text();
+  expect(page).toContain(parts.button);
+  expect(page).toContain(parts.panel);
+});
+
+test("the Agent Panel route refuses an untracked repository and an Item the store does not hold", async () => {
+  const { store: s, handler } = app();
+  s.track("acme/app");
+  s.putItem("acme/app", 5, detail("acme/app", 5));
+
+  expect((await get(handler, "/api/agent-panel/acme/other/5")).status).toBe(404);
+  expect((await get(handler, "/api/agent-panel/acme/app/9")).status).toBe(404);
+});
+
 /* ---------- The Agent Panel: the Item's Thread, on the page ---------- */
 
 /** A run the Agent was refused an action in, and then stopped: what a Thread reports after it. */
