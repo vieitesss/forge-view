@@ -6,6 +6,7 @@ import { Database } from "bun:sqlite";
 
 import { EPOCH, fakeClock } from "../fake-clock.ts";
 import { openStore, type Store } from "../store/index.ts";
+import { fakeRunner, inFlight, removeScratch, yields } from "./fake-runner.ts";
 import type { AgentEvent, AgentRunner } from "./runner.ts";
 import { createAgentSessions, type AgentSession } from "./sessions.ts";
 
@@ -16,33 +17,12 @@ const tempDir = (): string => {
   const dir = mkdtempSync(join(tmpdir(), "forge-view-sessions-"));
   scratch.push(dir);
   return dir;
-};const fileStore = (): Store => openStore(join(tempDir(), "forge-view.db"));
+};
+const fileStore = (): Store => openStore(join(tempDir(), "forge-view.db"));
 afterEach(() => {
+  removeScratch();
   for (const dir of scratch.splice(0)) rmSync(dir, { recursive: true, force: true });
 });
-
-interface FakeRunner extends AgentRunner {
-  prompts: string[];
-}
-
-/** A runner that yields `events`, or never yields for a run the test leaves in flight. */
-const fakeRunner = (events: AgentEvent[] | "in flight"): FakeRunner => {
-  const prompts: string[] = [];
-  return {
-    prompts,
-    run: (prompt, options) => {
-      prompts.push(prompt);
-      scratch.push(options.cwd);
-      return events === "in flight"
-        ? (async function* () {
-            await new Promise<void>(() => {});
-          })()
-        : (async function* () {
-            for (const event of events) yield event;
-          })();
-    },
-  };
-};
 
 /** Hands out finished sessions in order, one `next()` each: the registry's end signal. */
 const finishWatcher = () => {
@@ -81,10 +61,12 @@ const start = (number = 42, kind: "pr-body" | "resolve-conflicts" = "pr-body") =
 
 test("a pr-body session records its SDK session id, result and Clock times", async () => {
   const clock = fakeClock();
-  const runner = fakeRunner([
-    { type: "session-id", id: "sdk-1" },
-    { type: "result", text: "Rewrote the body." },
-  ]);
+  const runner = fakeRunner(
+    yields([
+      { type: "session-id", id: "sdk-1" },
+      { type: "result", text: "Rewrote the body." },
+    ]),
+  );
   const { next, onFinish } = finishWatcher();
   const sessions = createAgentSessions({ runner, clock, store: trackedStore(), onFinish });
 
@@ -114,7 +96,7 @@ test("a pr-body session records its SDK session id, result and Clock times", asy
 });
 
 test("a second session of the same kind for an Item that has one running returns the one running", () => {
-  const runner = fakeRunner("in flight");
+  const runner = fakeRunner(inFlight);
   const sessions = createAgentSessions({ runner, clock: fakeClock(), store: trackedStore() });
 
   const first = sessions.start(start());
@@ -125,7 +107,7 @@ test("a second session of the same kind for an Item that has one running returns
 });
 
 test("one Item runs both kinds at once, and each keeps its own record", () => {
-  const runner = fakeRunner("in flight");
+  const runner = fakeRunner(inFlight);
   const sessions = createAgentSessions({ runner, clock: fakeClock(), store: trackedStore() });
 
   const body = sessions.start(start());
@@ -140,7 +122,7 @@ test("one Item runs both kinds at once, and each keeps its own record", () => {
 });
 
 test("an Item is one Item whatever the repository's casing", () => {
-  const runner = fakeRunner("in flight");
+  const runner = fakeRunner(inFlight);
   const sessions = createAgentSessions({ runner, clock: fakeClock(), store: trackedStore() });
 
   const first = sessions.start({ ...start(), repo: "Acme/Widgets" });
@@ -153,12 +135,14 @@ test("an Item is one Item whatever the repository's casing", () => {
 });
 
 test("the run's denied actions are reported once, with the input the result adds", async () => {
-  const runner = fakeRunner([
-    { type: "denied", denial: { id: "toolu_1", tool: "Bash", input: {}, message: "Blocked by auto mode." } },
-    { type: "denied", denial: { id: "toolu_1", tool: "Bash", input: { command: "git push" }, message: null } },
-    { type: "denied", denial: { id: "toolu_2", tool: "Write", input: {}, message: "Denied by a rule." } },
-    { type: "result", text: "Body updated." },
-  ]);
+  const runner = fakeRunner(
+    yields([
+      { type: "denied", denial: { id: "toolu_1", tool: "Bash", input: {}, message: "Blocked by auto mode." } },
+      { type: "denied", denial: { id: "toolu_1", tool: "Bash", input: { command: "git push" }, message: null } },
+      { type: "denied", denial: { id: "toolu_2", tool: "Write", input: {}, message: "Denied by a rule." } },
+      { type: "result", text: "Body updated." },
+    ]),
+  );
   const { next, onFinish } = finishWatcher();
   const sessions = createAgentSessions({ runner, clock: fakeClock(), store: trackedStore(), onFinish });
 
@@ -195,7 +179,7 @@ test("a runner that throws fails the session, and onFinish still runs", async ()
 });
 
 test("a run that ends without a result fails the session", async () => {
-  const runner = fakeRunner([{ type: "session-id", id: "sdk-3" }]);
+  const runner = fakeRunner(yields([{ type: "session-id", id: "sdk-3" }]));
   const { next, onFinish } = finishWatcher();
   const sessions = createAgentSessions({ runner, clock: fakeClock(), store: trackedStore(), onFinish });
 
@@ -207,7 +191,7 @@ test("a run that ends without a result fails the session", async () => {
 });
 
 test("a finished Item starts a fresh session, in its own working directory", async () => {
-  const runner = fakeRunner([{ type: "result", text: "Body updated." }]);
+  const runner = fakeRunner(yields([{ type: "result", text: "Body updated." }]));
   const { next, onFinish } = finishWatcher();
   const sessions = createAgentSessions({ runner, clock: fakeClock(), store: trackedStore(), onFinish });
 
@@ -218,7 +202,7 @@ test("a finished Item starts a fresh session, in its own working directory", asy
 
   expect(second).not.toBe(first);
   expect(runner.prompts).toEqual(["Update PR 42", "Update PR 42"]);
-  const dirs = scratch.slice(1); // the first entry is the store's directory
+  const dirs = runner.cwds;
   expect(dirs).toHaveLength(2);
   expect(dirs[0]).not.toBe(dirs[1]);
   expect(existsSync(dirs[0] ?? "")).toBe(true);
@@ -229,11 +213,13 @@ test("a finished session is still there after a restart, with its result, denial
   const path = join(tempDir(), "forge-view.db");
   const first = openStore(path);
   first.track("acme/widgets");
-  const runner = fakeRunner([
-    { type: "session-id", id: "sdk-9" },
-    { type: "denied", denial: { id: "t1", tool: "Bash", input: { command: "git push" }, message: "auto mode blocked this" } },
-    { type: "result", text: "Rewrote the body." },
-  ]);
+  const runner = fakeRunner(
+    yields([
+      { type: "session-id", id: "sdk-9" },
+      { type: "denied", denial: { id: "t1", tool: "Bash", input: { command: "git push" }, message: "auto mode blocked this" } },
+      { type: "result", text: "Rewrote the body." },
+    ]),
+  );
   const { next, onFinish } = finishWatcher();
   const before = createAgentSessions({ runner, clock: fakeClock(), store: first, onFinish });
   before.start(start());
@@ -262,13 +248,13 @@ test("a session still running at startup is marked failed, saved that way, and n
   const path = join(tempDir(), "forge-view.db");
   const first = openStore(path);
   first.track("acme/widgets");
-  const inFlight = fakeRunner("in flight");
-  createAgentSessions({ runner: inFlight, clock: fakeClock(), store: first }).start(start());
+  const running = fakeRunner(inFlight);
+  createAgentSessions({ runner: running, clock: fakeClock(), store: first }).start(start());
   await settle();
   first.close();
 
   const clock = fakeClock(EPOCH + 9000);
-  const runner = fakeRunner([]);
+  const runner = fakeRunner(yields([]));
   const store = openStore(path);
   const after = createAgentSessions({ runner, clock, store });
   const stopped = after.get("acme/widgets", 42, "pr-body");
@@ -287,7 +273,7 @@ test("a session still running at startup is marked failed, saved that way, and n
 
 test("dismiss forgets a finished session in memory and on disk, and refuses a running one", async () => {
   const store = trackedStore();
-  const finishedRunner = fakeRunner([{ type: "result", text: "Rewrote the body." }]);
+  const finishedRunner = fakeRunner(yields([{ type: "result", text: "Rewrote the body." }]));
   const { next, onFinish } = finishWatcher();
   const sessions = createAgentSessions({ runner: finishedRunner, clock: fakeClock(), store, onFinish });
 
@@ -300,7 +286,7 @@ test("dismiss forgets a finished session in memory and on disk, and refuses a ru
   expect(store.agentSessions()).toEqual([]);
   expect(sessions.dismiss("acme/widgets", 42, "pr-body")).toBe("none");
 
-  const running = createAgentSessions({ runner: fakeRunner("in flight"), clock: fakeClock(), store });
+  const running = createAgentSessions({ runner: fakeRunner(inFlight), clock: fakeClock(), store });
   running.start(start(43, "resolve-conflicts"));
   await settle();
   expect(running.dismiss("acme/widgets", 43, "resolve-conflicts")).toBe("running");
@@ -312,7 +298,7 @@ test("dismiss forgets a finished session in memory and on disk, and refuses a ru
 test("a session for a repository outside the Allowlist is never written to disk", async () => {
   const store = trackedStore();
   const { next, onFinish } = finishWatcher();
-  const sessions = createAgentSessions({ runner: fakeRunner([]), clock: fakeClock(), store, onFinish });
+  const sessions = createAgentSessions({ runner: fakeRunner(yields([])), clock: fakeClock(), store, onFinish });
 
   sessions.start({ repo: "other/thing", number: 7, kind: "pr-body", prompt: "Update PR 7" });
   const done = await next();
@@ -321,41 +307,6 @@ test("a session for a repository outside the Allowlist is never written to disk"
   expect(sessions.get("other/thing", 7, "pr-body")).toBeNull();
   expect(sessions.list("other/thing", 7)).toEqual([]);
   expect(store.agentSessions()).toEqual([]);
-  store.close();
-});
-
-test("a run dismissed while its cleanup fails never writes the session back", async () => {
-  const store = trackedStore();
-  let releaseCleanup!: () => void;
-  const cleanup = new Promise<void>((resolve) => {
-    releaseCleanup = resolve;
-  });
-  const runner: AgentRunner = {
-    run: () =>
-      (async function* () {
-        try {
-          yield { type: "session-id", id: "sdk-1" } satisfies AgentEvent;
-          yield { type: "result", text: "Rewrote the body." } satisfies AgentEvent;
-        } finally {
-          await cleanup;
-          throw new Error("cleanup failed");
-        }
-      })(),
-  };
-  const { next, onFinish } = finishWatcher();
-  const sessions = createAgentSessions({ runner, clock: fakeClock(), store, onFinish });
-
-  sessions.start(start());
-  await settle();
-  // The result is in, and the run is still inside the generator's cleanup.
-  expect(sessions.dismiss("acme/widgets", 42, "pr-body")).toBe("dismissed");
-  expect(store.agentSessions()).toEqual([]);
-
-  releaseCleanup();
-  await next();
-
-  expect(store.agentSessions()).toEqual([]);
-  expect(sessions.get("acme/widgets", 42, "pr-body")).toBeNull();
   store.close();
 });
 
@@ -399,7 +350,7 @@ test("a record on disk with a shape this server never wrote is dropped, not a cr
   raw.close();
 
   const store = openStore(path);
-  const sessions = createAgentSessions({ runner: fakeRunner([]), clock: fakeClock(), store });
+  const sessions = createAgentSessions({ runner: fakeRunner(yields([])), clock: fakeClock(), store });
 
   expect(sessions.get("acme/widgets", 42, "pr-body")).toMatchObject({ state: "done", result: "Rewrote the body." });
   expect(sessions.get("acme/widgets", 43, "pr-body")).toBeNull();

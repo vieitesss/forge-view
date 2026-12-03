@@ -28,7 +28,7 @@ export interface AgentRecord {
   denials: DeniedAction[];
 }
 
-/** How a turn ended: the one line it produced, or why it failed. */
+/** How a run ended: the one line it produced, or why it failed. */
 export type RunOutcome = { result: string } | { error: string };
 
 /** What `dismiss` did, for the route: 204, 404 and 409. */
@@ -56,7 +56,7 @@ export interface RecordKind<T extends AgentRecord> {
   valid(record: unknown): record is T;
   /** The record a run starts from, before its first event; `at` is the Clock's time. */
   create(repo: string, number: number, at: number): T;
-  /** Whether the record is still going: only then does it take events, or refuse a dismissal. */
+  /** Whether the record is still going: only then does it take the run's events, be swept, or be the run `start` hands back. */
   running(record: T): boolean;
   /** Repairs a record still going at startup: the process that drove it is gone, so it never ends. */
   stopped(record: T, at: number): void;
