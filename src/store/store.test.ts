@@ -110,7 +110,7 @@ test("untrack drops that repository's cache rows and no others", () => {
 
   expect(store.getRepo("prefapp/claims")).toBeNull();
   expect(store.getItem("prefapp/claims", 1)).toBeNull();
-  expect(store.agentSessions()).toEqual([{ id: "claims-v2" }]);
+  expect(store.agentSessions()).toEqual([{ key: "prefapp/claims-v2:3:pr-body", value: { id: "claims-v2" } }]);
   expect(store.getRepo("prefapp/claims-v2")).not.toBeNull();
   expect(store.getItem("prefapp/claims-v2", 3)).not.toBeNull();
 });
@@ -139,7 +139,7 @@ test("a repository that is not tracked gets no row, and an untrack between fetch
   expect(store.putRepo("prefapp/claims", repoItems("prefapp/claims"))).toBe(true);
   expect(store.putAgentSession("prefapp/claims", "prefapp/claims:1:pr-body", { state: "done" })).toBe(true);
   expect(store.getRepo("prefapp/claims")).not.toBeNull();
-  expect(store.agentSessions()).toEqual([{ state: "done" }]);
+  expect(store.agentSessions()).toEqual([{ key: "prefapp/claims:1:pr-body", value: { state: "done" } }]);
 });
 
 test("put then get round-trips the value and its fetched-at time", () => {

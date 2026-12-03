@@ -1,18 +1,15 @@
 // Every Agent Session the website is running and has run, keyed by Item and kind: the latest run of
 // each kind, the SDK session id for `claude --resume`, the final result and the actions the run
-// refused. A run is in memory while this process drives it; its record is saved to the store, so a
-// reload or a restart keeps it until the owner dismisses it. No route and no UI: part 2 reads this
-// and forces the Item's refresh through `onFinish`.
-
-import { mkdtempSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+// refused. The lifecycle of a record — its key, its runs in memory, its sweep, its fold — is
+// `lifecycle.ts`; this module says what a run of each kind is and what its record holds. A run is in
+// memory while this process drives it; its record is saved to the store, so a reload or a restart
+// keeps it until the owner dismisses it. No route and no UI: part 2 reads this and forces the Item's
+// refresh through `onFinish`.
 
 import type { Clock } from "../clock.ts";
-import { foldRepo, parseRepo } from "../repo-id.ts";
 import type { Store } from "../store/index.ts";
+import { createRecordLifecycle, isTextOrNull, isTime, type Dismissal, type RecordKind, type RecordLifecycle } from "./lifecycle.ts";
 import type { AgentRunner, DeniedAction } from "./runner.ts";
-import { recordDenial } from "./runner.ts";
 
 /** The one prompt each kind of run gets: `pr-body` rewrites a body, `resolve-conflicts` merges. */
 export type AgentSessionKind = "pr-body" | "resolve-conflicts";
@@ -47,7 +44,7 @@ export interface StartAgentSession {
 }
 
 /** What `dismiss` did, for the route: 204, 404 and 409. */
-export type DismissAgentSession = "dismissed" | "none" | "running";
+export type DismissAgentSession = Dismissal;
 
 export interface AgentSessions {
   /** Starts the session, or returns the one already running for this Item and kind. */
@@ -69,104 +66,79 @@ export interface AgentSessionsDeps {
   onFinish?: (session: AgentSession) => void;
 }
 
-const messageOf = (error: unknown): string => (error instanceof Error ? error.message : String(error));
-
-/** The kinds and states a record can carry; anything else is a shape this server never wrote. */
+/** Both kinds, in the order an Item's sessions are listed by. */
 const KINDS: readonly AgentSessionKind[] = ["pr-body", "resolve-conflicts"];
 
-/**
- * The keys an Agent Session's own record lives under: one per Item and kind, each ending in its
- * kind. A Thread's record is kept in the same table, so a scan names its keys and leaves the ones
- * it does not own alone.
- */
-const isSessionKey = (key: string): boolean => KINDS.some((kind) => key.endsWith(`:${kind}`));
+/** The states a record can carry; anything else is a shape this server never wrote. */
 const STATES: readonly string[] = ["running", "done", "failed"];
-const isTime = (value: unknown): boolean => typeof value === "number" && Number.isFinite(value);
-const isText = (value: unknown): boolean => typeof value === "string";
-const isTextOrNull = (value: unknown): boolean => value === null || isText(value);
 
 /**
  * Whether a record read from disk is an Agent Session this server wrote. An older or foreign
  * shape has no fields to read, so it is skipped like an undecodable row instead of crashing
- * startup.
+ * startup. The fields every kind carries are the lifecycle's to judge.
  */
 const isAgentSession = (record: unknown): record is AgentSession => {
   if (typeof record !== "object" || record === null) return false;
   const session = record as Partial<AgentSession>;
   return (
-    typeof session.repo === "string" &&
-    parseRepo(session.repo) !== null &&
-    typeof session.number === "number" &&
-    Number.isSafeInteger(session.number) &&
-    session.number > 0 &&
     KINDS.some((kind) => kind === session.kind) &&
     STATES.includes(session.state as string) &&
     isTime(session.startedAt) &&
     (session.finishedAt === null || isTime(session.finishedAt)) &&
-    isTextOrNull(session.sessionId) &&
     isTextOrNull(session.result) &&
-    isTextOrNull(session.error) &&
-    Array.isArray(session.denials)
+    isTextOrNull(session.error)
   );
 };
 
 /** What a record still `running` at startup means: the process that ran it is gone, so it never finishes. */
 const STOPPED = "the server stopped while this run was going";
 
+/** What a run that stopped without saying how it ended means: it has no result to show. */
+const UNFINISHED = "the run ended without a result";
+
+/** What a run of one kind is, and what it does to its record: the two kinds differ only in their name. */
+const sessionKind = (kind: AgentSessionKind): RecordKind<AgentSession> => ({
+  name: kind,
+  // An Agent Session's own keys end in their kind, so the Threads that share the table keep theirs.
+  space: "suffix",
+  valid: isAgentSession,
+  create: (repo, number, at) => ({
+    repo,
+    number,
+    kind,
+    state: "running",
+    sessionId: null,
+    startedAt: at,
+    finishedAt: null,
+    result: null,
+    error: null,
+    denials: [],
+  }),
+  running: (session) => session.state === "running",
+  stopped: (session, at) => {
+    session.state = "failed";
+    session.error = STOPPED;
+    session.finishedAt = at;
+  },
+  end: (session, outcome, at) => {
+    session.state = outcome.type === "result" ? "done" : "failed";
+    session.result = outcome.type === "result" ? outcome.text : null;
+    session.error = outcome.type === "error" ? outcome.message : outcome.type === "unfinished" ? UNFINISHED : null;
+    session.finishedAt = at;
+  },
+});
+
 export function createAgentSessions({ runner, clock, store, onFinish }: AgentSessionsDeps): AgentSessions {
-  // Only what the store cannot hold: the runs this process is driving. A finished record is read
-  // from the store, so the one place that removes a repository's records — untrack — is also the
-  // one place that forgets its sessions, and no copy here can outlive it.
-  const inFlight = new Map<string, AgentSession>();
-  // A repository name and a kind both refuse `:`, so one key never reads as another session's.
-  const keyOf = (repo: string, number: number, kind: AgentSessionKind): string =>
-    `${foldRepo(repo)}:${number}:${kind}`;
-
-  /** Whether the Allowlist still holds the session's repository, as the store's own writes check. */
-  const tracked = (repo: string): boolean => store.trackedRepositories().includes(foldRepo(repo));
-
-  /**
-   * Writes the run's record, while it is still the Item's latest run and the record is still there.
-   * A run overtaken by a newer one writes nothing; neither does a run whose repository was untracked
-   * since it began, so a re-track starts clean.
-   */
-  const save = (session: AgentSession): void => {
-    const key = keyOf(session.repo, session.number, session.kind);
-    if (inFlight.get(key) !== session) return;
-    store.updateAgentSession(session.repo, key, session);
-  };
-
-  // Nothing is running yet, so a record still `running` belongs to a server that stopped. It says
-  // so, and it is never rerun; the id it saved is still there to resume by hand.
-  for (const saved of store.agentSessions<AgentSession>(isSessionKey, isAgentSession)) {
-    if (saved.state !== "running") continue;
-    saved.state = "failed";
-    saved.error = STOPPED;
-    saved.finishedAt = clock();
-    store.putAgentSession(saved.repo, keyOf(saved.repo, saved.number, saved.kind), saved);
-  }
-
-  const end = (session: AgentSession, state: "done" | "failed", finish: { result?: string; error?: string }): void => {
-    session.state = state;
-    session.result = finish.result ?? null;
-    session.error = finish.error ?? null;
-    session.finishedAt = clock();
-    const key = keyOf(session.repo, session.number, session.kind);
-    // The record on disk is the only copy once a run ends; an overtaken run leaves the newer one.
-    if (inFlight.get(key) !== session) return;
-    save(session);
-    inFlight.delete(key);
+  // One lifecycle per kind: each owns the keys and the runs in flight of its own kind, so a scan of
+  // one never judges another kind's record.
+  const byKind: Record<AgentSessionKind, RecordLifecycle<AgentSession>> = {
+    "pr-body": createRecordLifecycle({ kind: sessionKind("pr-body"), runner, clock, store, onFinish }),
+    "resolve-conflicts": createRecordLifecycle({ kind: sessionKind("resolve-conflicts"), runner, clock, store, onFinish }),
   };
 
   /** The Item's session of that kind: the run this process is driving, else the record on disk. */
-  const get = (repo: string, number: number, kind: AgentSessionKind): AgentSession | null => {
-    const key = keyOf(repo, number, kind);
-    const driving = inFlight.get(key);
-    // A run in flight has no other copy; one whose repository left the Allowlist is not served,
-    // as the store keeps no record of it either.
-    if (driving !== undefined) return tracked(repo) ? driving : null;
-    return store.agentSession<AgentSession>(key, isAgentSession);
-  };
+  const get = (repo: string, number: number, kind: AgentSessionKind): AgentSession | null =>
+    byKind[kind].get(repo, number);
 
   /** Both kinds run beside each other, so the time each started is what orders them. */
   const list = (repo: string, number: number): AgentSession[] =>
@@ -174,63 +146,10 @@ export function createAgentSessions({ runner, clock, store, onFinish }: AgentSes
       .filter((session): session is AgentSession => session !== null)
       .sort((a, b) => a.startedAt - b.startedAt);
 
-  const run = async (session: AgentSession, prompt: string): Promise<void> => {
-    try {
-      const cwd = mkdtempSync(join(tmpdir(), "forge-view-agent-"));
-      for await (const event of runner.run(prompt, { cwd })) {
-        if (event.type === "session-id") {
-          session.sessionId = event.id;
-        } else if (event.type === "denied") {
-          recordDenial(session.denials, event.denial);
-        } else if (event.type === "result") {
-          end(session, "done", { result: event.text });
-        } else if (event.type === "error") {
-          end(session, "failed", { error: event.message });
-        }
-        if (session.state !== "running") break;
-        // Each step is saved too, so a run cut off by a restart still resumes by its id.
-        save(session);
-      }
-      if (session.state === "running") end(session, "failed", { error: "the run ended without a result" });
-    } catch (error) {
-      end(session, "failed", { error: messageOf(error) });
-    }
-    onFinish?.(session);
-  };
-
   return {
-    start(input) {
-      const key = keyOf(input.repo, input.number, input.kind);
-      const current = inFlight.get(key);
-      if (current?.state === "running") return current;
-      const session: AgentSession = {
-        repo: input.repo,
-        number: input.number,
-        kind: input.kind,
-        state: "running",
-        sessionId: null,
-        startedAt: clock(),
-        finishedAt: null,
-        result: null,
-        error: null,
-        denials: [],
-      };
-      inFlight.set(key, session);
-      // The one write that creates the record: on disk before the first event, so a restart can
-      // mark it instead of losing it. Every write after it updates that record.
-      store.putAgentSession(input.repo, key, session);
-      void run(session, input.prompt);
-      return session;
-    },
+    start: (input) => byKind[input.kind].start(input),
     get,
     list,
-    dismiss(repo, number, kind) {
-      const key = keyOf(repo, number, kind);
-      // A run still going has an agent process behind it: dismissing it would hide a live run.
-      if (inFlight.has(key)) return "running";
-      if (store.agentSession<AgentSession>(key, isAgentSession) === null) return "none";
-      store.deleteAgentSession(key);
-      return "dismissed";
-    },
+    dismiss: (repo, number, kind) => byKind[kind].dismiss(repo, number),
   };
 }
