@@ -1495,9 +1495,16 @@ const tagOf = (html: string, marker: string): string => {
   return at === -1 ? "" : html.slice(html.lastIndexOf("<", at), html.indexOf(">", at) + 1);
 };
 
-/** Every run chip's opening tag, in page order, so a test can count runs and pick one by route. */
-const chipsOf = (page: string): string[] => [...page.matchAll(/<details class="agent-chip[^>]*>/g)].map((match) => match[0]);
-const chipOf = (page: string, path: string): string => chipsOf(page).find((tag) => tag.includes(path)) ?? "";
+/** Every Agent Session turn's opening tag, in page order, so a test can count runs and pick one by route. */
+const runsOf = (page: string): string[] =>
+  [...page.matchAll(/<li class="thread-turn thread-owner thread-run[^>]*>/g)].map((match) => match[0]);
+const runOf = (page: string, path: string): string => runsOf(page).find((tag) => tag.includes(path)) ?? "";
+
+/** The commands a page's composer carries, as the hidden data under it names them. */
+const carried = (page: string): Array<{ command: string; path: string; opens?: string }> =>
+  [...page.matchAll(/<span data-thread-command="([^"]+)" data-thread-post="([^"]+)"(?: data-thread-opens="([^"]+)")?><\/span>/g)].map(
+    (match) => ({ command: match[1] ?? "", path: match[2] ?? "", ...(match[3] === undefined ? {} : { opens: match[3] }) }),
+  );
 
 /** The app's own origin: a real browser POST reaches a loopback Host and names it in Origin. */
 const HERE = "http://127.0.0.1:4747";
@@ -2264,12 +2271,12 @@ test("a finished run survives a restart: the next server reads it back from the 
   const restarted = app({ store: first.store });
   const page = await (await get(restarted.handler, "/item/acme/busy/7")).text();
 
-  expect(page).toContain(`<span class="agent-session-status" role="status">Rewrote the body</span>`);
+  expect(page).toContain(`<span class="thread-run-status done" role="status">Rewrote the body</span>`);
   expect(page).toContain("claude --resume s-9");
   expect(await (await get(restarted.handler, "/api/agent/pr-body/acme/busy/7")).json()).toEqual({ status: "done" });
 });
 
-test("the Agent menu holds the verbs each kind's gate allows, and Copilot's icon is not one", async () => {
+test("each kind's gate decides the commands the composer carries, and Copilot's icon is not one", async () => {
   const { store, handler } = app();
   store.track("acme/busy");
   // Own and open: the body run always qualifies; the conflict run needs a conflict.
@@ -2280,20 +2287,19 @@ test("the Agent menu holds the verbs each kind's gate allows, and Copilot's icon
   const plain = pages[0] as string;
   const conflicting = pages[1] as string;
 
-  expect(plain).toContain(`<details class="agent-menu" id="agent-menu"><summary>`);
-  expect(plain).toContain("<summary>Update PR body</summary>");
-  expect(plain).toContain(`data-agent-session="/api/agent/pr-body/acme/busy/7"`);
-  expect(plain).not.toContain("Resolve conflicts");
-  expect(plain).not.toContain(`/api/agent/resolve-conflicts/acme/busy/7`);
+  // One command per kind its gate allows, each carrying the route its POST goes to.
+  expect(carried(plain)).toEqual([{ command: "/update-pr-body", path: "/api/agent/pr-body/acme/busy/7" }]);
+  expect(plain).not.toContain("/api/agent/resolve-conflicts"); // nothing conflicts, so nothing offers it
 
-  // A conflict adds the one other kind: one menu, two verbs, no second menu.
-  expect(conflicting.match(/class="agent-menu"/g)).toHaveLength(1);
-  expect(conflicting).toContain("<summary>Update PR body</summary>");
-  expect(conflicting).toContain("<summary>Resolve conflicts</summary>");
+  // A conflict adds the one other command: two, in the panel's order.
+  expect(carried(conflicting)).toEqual([
+    { command: "/update-pr-body", path: "/api/agent/pr-body/acme/busy/8" },
+    { command: "/resolve-conflicts", path: "/api/agent/resolve-conflicts/acme/busy/8" },
+  ]);
   expect(conflicting).toContain("Conflicts with base"); // the manual link stays
 });
 
-test("a PR no kind may start for has no Agent menu at all", async () => {
+test("a PR no kind may start for carries no command at all", async () => {
   const { store, handler } = app();
   store.track("acme/busy");
   store.putItem("acme/busy", 7, ownPr("acme/busy", 7, { viewerDidAuthor: false }));
@@ -2302,27 +2308,29 @@ test("a PR no kind may start for has no Agent menu at all", async () => {
 
   const pages = await Promise.all([7, 8, 9].map(async (number) => (await get(handler, `/item/acme/busy/${number}`)).text()));
 
-  expect(pages.map((page) => [page.includes('id="agent-menu"'), page.includes("data-agent-session")])).toEqual([
-    [false, false],
-    [false, false],
-    [false, false],
-  ]);
+  expect(pages.map((page) => carried(page))).toEqual([[], [], []]);
+  expect(pages.map((page) => page.includes("data-agent-session"))).toEqual([false, false, false]);
 });
 
-test("each verb opens a confirm step that says what its run will do before anything starts", async () => {
-  const { store, handler } = app();
+test("the panel starts a run from the composer: no Agent menu, no chips and no confirm step", async () => {
+  const { store, handler } = app({ implementation: () => WORK });
   store.track("acme/busy");
   store.putItem("acme/busy", 7, conflictedPr("acme/busy", 7));
+  store.putItem("acme/busy", 8, openIssue("acme/busy", 8));
 
-  const page = await (await get(handler, "/item/acme/busy/7")).text();
+  const pages = await Promise.all([7, 8].map(async (number) => (await get(handler, `/item/acme/busy/${number}`)).text()));
 
-  expect(page).toContain("Rewrites this PR's body with <code>/visual-pr</code> and publishes it to GitHub.");
-  expect(page).toContain("Merges <code>main</code> into <code>widget</code>, resolves the conflicts, runs the repo's checks and pushes <code>widget</code>.");
-  expect(page).toContain(`<button class="agent-start" type="button" data-agent-session="/api/agent/pr-body/acme/busy/7">Run</button>`);
-  expect(page).toContain(`<button class="agent-cancel" type="button">Cancel</button>`);
+  for (const page of pages) {
+    expect(page).not.toContain("agent-menu");
+    expect(page).not.toContain("agent-chip");
+    expect(page).not.toContain("agent-verb");
+    expect(page).not.toContain("agent-confirm");
+    expect(page).not.toContain("data-implement");
+    expect(page).not.toContain("Rewrites this PR's body"); // no confirm step says what will happen
+  }
 });
 
-test("a kind already running is disabled in the menu, and its chip says it is still going", async () => {
+test("a run still going shows as a running turn, and the panel's dot says so", async () => {
   const agent = fakeAgent("in flight");
   const { store: s, handler } = app({ agentRunner: agent });
   s.track("acme/busy");
@@ -2330,14 +2338,16 @@ test("a kind already running is disabled in the menu, and its chip says it is st
 
   await post(handler, "/api/agent/pr-body/acme/busy/7");
   const page = await (await get(handler, "/item/acme/busy/7")).text();
-  const chip = chipOf(page, "/api/agent/pr-body/acme/busy/7");
 
-  // The running verb offers no second run; the other kind is still there to start.
-  expect(page).toContain(`<button class="agent-verb" type="button" disabled>Update PR body</button>`);
-  expect(page).toContain("<summary>Resolve conflicts</summary>");
-  expect(chip).toContain(`class="agent-chip running"`);
-  expect(page).toContain(`<span class="agent-session-status" role="status">running…</span>`);
-  expect(page).not.toContain("data-agent-dismiss"); // nothing to dismiss mid-run
+  // The owner's command, then one line that says it is still going; nothing dismisses a live run.
+  expect(page).toContain(`<div class="thread-bubble">/update-pr-body</div>`);
+  expect(page).toContain(`<span class="thread-run-status running" role="status">running…</span>`);
+  expect(runOf(page, "/api/agent/pr-body/acme/busy/7")).toContain("thread-run running");
+  expect(page).not.toContain("data-agent-dismiss");
+  // A Thread with nothing said yet is not idle while one of its runs is: the dot says which is going.
+  expect(page).toContain(`<span class="thread-dot running" role="img" aria-label="Agent Session running"`);
+  // The other kind is still a command the panel carries.
+  expect(carried(page).map((one) => one.command)).toEqual(["/update-pr-body", "/resolve-conflicts"]);
 });
 
 test("a finished run shows its result line, what it was refused, and the command that resumes it", async () => {
@@ -2358,16 +2368,17 @@ test("a finished run shows its result line, what it was refused, and the command
   await settle();
   const page = await (await get(handler, "/item/acme/busy/7")).text();
 
-  expect(page).toContain(`<span class="agent-session-status" role="status">Rewrote the body: the why, then the change</span>`);
+  expect(page).toContain(`<span class="thread-run-status done" role="status">Rewrote the body: the why, then the change</span>`);
   expect(page).toContain("<code>Bash</code> auto mode blocked this");
   expect(page).toContain("<code>Edit</code> src/web/styles.ts");
   expect(page).toContain("<li><code>WebFetch</code></li>");
-  expect(page).toContain(`<code class="agent-session-resume" title="Copy to resume this Agent Session in the terminal">claude --resume abc-123</code>`);
-  // One chip, done, with the ✕ that dismisses it: the verb is the chip's own label.
-  expect(chipsOf(page)).toHaveLength(1);
-  expect(chipOf(page, "/api/agent/pr-body/acme/busy/7")).toContain(`class="agent-chip done"`);
-  expect(page).toContain("<summary>Update PR body</summary>");
-  expect(page).toContain(`<button class="agent-dismiss" type="button" data-agent-dismiss`);
+  expect(page).toContain(`<code>claude --resume abc-123</code>`);
+  expect(page).toContain(`data-thread-copy="claude --resume abc-123"`);
+  // One turn, done, with the ✕ that dismisses it: the command it answers to is its own bubble.
+  expect(runsOf(page)).toHaveLength(1);
+  expect(runOf(page, "/api/agent/pr-body/acme/busy/7")).toContain("thread-run done");
+  expect(page).toContain(`<div class="thread-bubble">/update-pr-body</div>`);
+  expect(page).toContain(`<button type="button" class="thread-dismiss" data-agent-dismiss`);
 });
 
 test("a run that failed says why, reports what it was refused, and offers no approval", async () => {
@@ -2384,10 +2395,12 @@ test("a run that failed says why, reports what it was refused, and offers no app
   await settle();
   const page = await (await get(handler, "/item/acme/busy/7")).text();
 
-  expect(page).toContain(`<span class="agent-session-status failed" role="status">the SDK stream ended</span>`);
-  expect(page).toContain(`<ul class="agent-session-denials"><li><code>Bash</code> auto mode blocked this</li></ul>`);
+  expect(page).toContain(`<span class="thread-run-status failed" role="status">the SDK stream ended</span>`);
+  expect(page).toContain(`<ul class="thread-denials"><li><code>Bash</code> auto mode blocked this</li></ul>`);
   expect(page).toContain("claude --resume abc-456");
-  expect(chipOf(page, "/api/agent/pr-body/acme/busy/7")).toContain(`class="agent-chip failed"`);
+  expect(runOf(page, "/api/agent/pr-body/acme/busy/7")).toContain("thread-run failed");
+  // Nothing is going and a run failed, so the dot says that rather than nothing.
+  expect(page).toContain(`aria-label="Agent Session failed"`);
   expect(page).not.toContain("Approve");
 });
 
@@ -2563,8 +2576,8 @@ test("a page shows each kind's own finished run: its result, its denials and its
   await settle();
   const page = await (await get(handler, "/item/acme/busy/7")).text();
 
-  expect(page).toContain(`<span class="agent-session-status" role="status">Rewrote the body</span>`);
-  expect(page).toContain(`<span class="agent-session-status" role="status">Merged origin/main</span>`);
+  expect(page).toContain(`<span class="thread-run-status done" role="status">Rewrote the body</span>`);
+  expect(page).toContain(`<span class="thread-run-status done" role="status">Merged origin/main</span>`);
   expect(page).toContain("claude --resume body-1");
   expect(page).toContain("claude --resume merge-1");
 });
@@ -2609,7 +2622,7 @@ test("DELETE refuses a run still going, and leaves it running", async () => {
   expect(await (await get(handler, `${RESOLVE}/7`)).json()).toEqual({ status: "running" });
 });
 
-test("a chip outlives its menu entry: a resolved PR keeps the run's record and offers no conflict run", async () => {
+test("a finished run's turn outlives its command: a resolved PR keeps the record and offers no conflict run", async () => {
   const agent = fakeAgent([{ type: "session-id", id: "abc-789" }, { type: "result", text: "Merged origin/main: resolved src/a.ts" }]);
   const { store: s, handler } = app({ agentRunner: agent });
   s.track("acme/busy");
@@ -2621,9 +2634,10 @@ test("a chip outlives its menu entry: a resolved PR keeps the run's record and o
   s.putItem("acme/busy", 7, ownPr("acme/busy", 7, { merge: { mergeable: "MERGEABLE", status: "CLEAN", viewerCanUpdateBranch: false } }));
   const page = await (await get(handler, "/item/acme/busy/7")).text();
 
-  expect(page).not.toContain("<summary>Resolve conflicts</summary>"); // no menu entry any more
-  expect(chipOf(page, `${RESOLVE}/7`)).toContain(`class="agent-chip done"`);
-  expect(page).toContain("<span class=\"agent-session-status\" role=\"status\">Merged origin/main: resolved src/a.ts</span>");
+  // The command is gone from the composer, and the run it started is still readable.
+  expect(carried(page).map((one) => one.command)).toEqual(["/update-pr-body"]);
+  expect(runOf(page, `${RESOLVE}/7`)).toContain("thread-run done");
+  expect(page).toContain(`<span class="thread-run-status done" role="status">Merged origin/main: resolved src/a.ts</span>`);
   expect(page).toContain("claude --resume abc-789");
   expect(page).toContain("data-agent-dismiss");
 });
@@ -2642,15 +2656,15 @@ test("a finished conflict run says what it did, what it was refused, and how to 
   await settle();
   const page = await (await get(handler, "/item/acme/busy/7")).text();
 
-  expect(page).toContain(`<span class="agent-session-status" role="status">Merged origin/main: resolved src/a.ts</span>`);
-  expect(page).toContain(`<ul class="agent-session-denials"><li><code>Bash</code> auto mode blocked this</li></ul>`);
+  expect(page).toContain(`<span class="thread-run-status done" role="status">Merged origin/main: resolved src/a.ts</span>`);
+  expect(page).toContain(`<ul class="thread-denials"><li><code>Bash</code> auto mode blocked this</li></ul>`);
   expect(page).toContain("claude --resume abc-789");
-  expect(chipOf(page, `${RESOLVE}/7`)).toContain(`class="agent-chip done"`);
-  // Still conflicting, so the kind is still offered: one chip, and the menu entry that can run it again.
-  expect(page).toContain("<summary>Resolve conflicts</summary>");
+  expect(runOf(page, `${RESOLVE}/7`)).toContain("thread-run done");
+  // Still conflicting, so the command is still offered: the run can be asked for again.
+  expect(carried(page).map((one) => one.command)).toEqual(["/update-pr-body", "/resolve-conflicts"]);
 });
 
-test("a run still going says it is resolving conflicts on its chip, and the verb offers no second run", async () => {
+test("a conflict run still going shows as a running turn, and the panel's dot says so", async () => {
   const agent = fakeAgent("in flight");
   const { store: s, handler } = app({ agentRunner: agent });
   s.track("acme/busy");
@@ -2659,9 +2673,9 @@ test("a run still going says it is resolving conflicts on its chip, and the verb
   await post(handler, `${RESOLVE}/7`);
   const page = await (await get(handler, "/item/acme/busy/7")).text();
 
-  expect(chipOf(page, `${RESOLVE}/7`)).toContain(`class="agent-chip running"`);
-  expect(page).toContain("Resolve conflicts"); // the chip's label
-  expect(page).toContain(`<button class="agent-verb" type="button" disabled>Resolve conflicts</button>`);
+  expect(runOf(page, `${RESOLVE}/7`)).toContain("thread-run running");
+  expect(page).toContain(`<div class="thread-bubble">/resolve-conflicts</div>`);
+  expect(page).toContain('aria-label="Agent Session running"');
 });
 
 test("a run that resolved the conflict keeps its result once GitHub says the PR merges", async () => {
@@ -2686,9 +2700,9 @@ test("a run that resolved the conflict keeps its result once GitHub says the PR 
   expect(refreshed).toBeGreaterThan(1);
   expect(page).not.toContain("Conflicts with base");
   expect(page).toContain("Merged origin/main");
-  // The conflict is gone, so the menu entry is too; the run's own chip stays readable.
-  expect(page).not.toContain("<summary>Resolve conflicts</summary>");
-  expect(chipOf(page, `${RESOLVE}/7`)).toContain(`class="agent-chip done"`);
+  // The conflict is gone, so its command is too; the run's own turn stays readable.
+  expect(carried(page).map((one) => one.command)).toEqual(["/update-pr-body"]);
+  expect(runOf(page, `${RESOLVE}/7`)).toContain("thread-run done");
 });
 
 /* ---------- Implement: the owner's manager, opened in a Rex terminal ---------- */
@@ -2708,17 +2722,17 @@ const rexWithNoWindow = () =>
     "session.new_window": { window_id: "window:1", block_ids: ["block:1"] },
   });
 
-test("an open issue offers Implement, and its confirm step says where the manager will open", async () => {
+test("an open issue carries Implement, with the route and the directory the manager opens in", async () => {
   const { store: s, handler } = app({ implementation: () => WORK });
   s.track("acme/app");
   s.putItem("acme/app", 7, openIssue("acme/app", 7));
 
   const page = await (await get(handler, "/item/acme/app/7")).text();
 
-  expect(page).toContain("<summary>Implement</summary>");
-  expect(page).toContain("Rex session <code>work_home</code>");
-  expect(page).toContain("in <code>/Users/owner/work/home</code>");
-  expect(page).toContain(`data-implement="/api/implement/acme/app/7"`);
+  // The command the owner types, the route its POST goes to, and where the page knows it opens.
+  expect(carried(page)).toEqual([{ command: "/implement", path: "/api/implement/acme/app/7", opens: "/Users/owner/work/home" }]);
+  expect(page).toContain("<li><code>/implement</code></li>");
+  expect(page).toContain("Ask anything, or type /implement.");
 });
 
 test("a POST opens the manager in Rex and answers the session it opened in", async () => {
@@ -2772,9 +2786,9 @@ test("Implement offers nothing for a pull request, a closed issue, or an issue w
   const closed = await post(handler, "/api/implement/acme/app/8");
   const noDirectory = await post(handler, "/api/implement/acme/closed/9");
 
-  expect(page).not.toContain("data-implement");
-  expect(closedPage).not.toContain("data-implement");
-  expect(noDirectoryPage).not.toContain("data-implement");
+  expect(page).not.toContain(`data-thread-command="/implement"`);
+  expect(closedPage).not.toContain(`data-thread-command="/implement"`);
+  expect(noDirectoryPage).not.toContain(`data-thread-command="/implement"`);
   expect([aPr.status, closed.status, noDirectory.status]).toEqual([404, 404, 404]);
   expect(rex.calls).toEqual([]);
 });
@@ -3036,7 +3050,7 @@ test("an Item with no message shows its Thread folded, named, and the commands i
   expect(empty).toContain("<p>Thread about acme/app#5.</p>");
   expect(empty).toContain("<p>Ask anything or use a command:</p>");
   expect(empty).toContain("<li><code>/update-pr-body</code></li>");
-  expect(empty).not.toContain("/handoff"); // there is nothing to hand off yet
+  expect(empty).not.toContain("/handoff"); // Handoff is not built yet, so no Item offers it
 });
 
 test("an open Thread shows the owner's words tinted and the agent's reply as Markdown", async () => {
@@ -3062,11 +3076,41 @@ test("an open Thread shows the owner's words tinted and the agent's reply as Mar
   expect(page).toContain("&lt;script&gt;alert(1)&lt;/script&gt; [a link](javascript:alert(1))");
   expect(page).not.toContain("<script>alert");
   expect(page).not.toContain(`href="javascript:`);
-  // With a message in it the Thread offers Handoff too, and the composer's note names both commands.
-  expect(page).toContain("Ask anything, or type /update-pr-body, /handoff.");
+  // With a message in it the Thread's note still names the command the Item offers.
+  expect(page).toContain("Ask anything, or type /update-pr-body.");
   // The run has a session, so the command that resumes it is there while the Thread is idle too.
   expect(page).toContain(`<code>claude --resume sdk-thread</code>`);
   expect(page).toContain(`data-thread-copy="claude --resume sdk-thread"`);
+});
+
+test("the conversation reads in time order: a message, then a run's turn, then the next message", async () => {
+  const { store: s, handler, clock } = app({ agentRunner: answeringAgent("It adds one widget.") });
+  s.track("acme/busy");
+  s.putItem("acme/busy", 7, ownPr("acme/busy", 7));
+
+  // The owner asks, then sends a command a minute later, then asks again after the run.
+  expect((await postJson(handler, "/api/thread/acme/busy/7/messages", { text: "First question" })).status).toBe(202);
+  await settle();
+  clock.advance(60_000);
+  await post(handler, "/api/agent/pr-body/acme/busy/7");
+  await settle();
+  clock.advance(60_000);
+  expect((await postJson(handler, "/api/thread/acme/busy/7/messages", { text: "Second question" })).status).toBe(202);
+  await settle();
+
+  const page = await (await get(handler, "/item/acme/busy/7")).text();
+  const first = page.indexOf(`<div class="thread-bubble">First question</div>`);
+  const run = page.indexOf(`data-agent-session="/api/agent/pr-body/acme/busy/7"`);
+  const second = page.indexOf(`<div class="thread-bubble">Second question</div>`);
+
+  // One list holds both kinds of turn, and each sits where its own moment puts it.
+  expect(first).toBeGreaterThan(-1);
+  expect(run).toBeGreaterThan(first);
+  expect(second).toBeGreaterThan(run);
+  // The session's own turn: the owner's command, then what the run did.
+  const turn = page.slice(run, page.indexOf("</li>", run));
+  expect(turn).toContain(`<div class="thread-bubble">/update-pr-body</div>`);
+  expect(turn).toContain(`<span class="thread-run-status done" role="status">It adds one widget.</span>`);
 });
 
 test("a waiting Thread asks its question on the page and answers it there", async () => {
@@ -3158,7 +3202,7 @@ test("the command list is the Item's own, and an Item that offers none says so",
   expect(foreign).toContain("<p>Ask anything about this Item.</p>");
 });
 
-test("the panel is a viewport-tall column whose header holds the button where the title line had it", () => {
+test("the panel is a viewport-tall column whose header heads it with the Agent button", () => {
   // The width lives on the page, because opening the panel takes it from the Item's column...
   expect(styleRule("body:has(#thread-panel)")).toContain("--thread-panel: 380px");
   expect(styleRule("body:has(#item-page:not([data-thread-folded])) main.shell")).toContain(
@@ -3178,18 +3222,21 @@ test("the panel is a viewport-tall column whose header holds the button where th
   expect(styleRule("#thread-panel .thread-body")).toContain("overflow-y: auto");
   expect(styleRule("#thread-panel .thread-body")).toContain("overflow-wrap: anywhere");
   expect(styleRule("#thread-panel .thread-composer")).toContain("flex: none");
-  // The header's right edge is the title line's: the page's gutter, then the column's centring.
-  expect(styleRule("#thread-panel .thread-head")).toContain("justify-content: flex-end");
-  expect(styleRule("#thread-panel .thread-head")).toContain("max(0rem, (100vw - var(--sidebar-w) - var(--shell)) / 2)");
+  // Open, the button heads the panel at its left end, where the conversation and the composer
+  // begin; folded, the title line's copy keeps the right end of that row.
+  expect(styleRule("#thread-panel .thread-head")).toContain("justify-content: flex-start");
+  expect(styleRule("#thread-panel .thread-head")).not.toContain("100vw");
   // A space of air between the button and the divider, below the button and not around it.
-  expect(styleRule("#thread-panel .thread-head")).toContain("padding: var(--space-4)");
-  expect(styleRule("#thread-panel .thread-head")).toContain("calc(var(--space-1) + var(--space-4)) 0");
+  expect(styleRule("#thread-panel .thread-head")).toContain("padding: var(--space-4) 0 calc(var(--space-1) + var(--space-4))");
   // The empty Thread is dim, and centred both ways in the conversation area.
   expect(styleRule("#thread-panel .thread-empty")).toContain("justify-content: center");
   expect(styleRule("#thread-panel .thread-empty")).toContain("align-items: center");
   expect(styleRule("#thread-panel .thread-empty")).toContain("color: var(--muted)");
   // The composer: one prompt box, the send button inside it, the note under it.
   expect(styleRule("#thread-panel .thread-prompt")).toContain("border-radius: 6px");
+  // The face leaves more room under a line than over its ink, so the line's padding is heavier
+  // above: a one-line placeholder or text sits on the box's middle, and a taller box still grows.
+  expect(styleRule("#thread-panel .thread-input")).toContain("padding: 3.5px 0 1.5px");
   expect(styleRule("#thread-panel .thread-input:focus")).toContain("outline: none");
   expect(styleRule("#thread-panel .thread-prompt:focus-within")).toContain("border-color: var(--muted)");
   expect(styleRule("#thread-panel .thread-send")).toContain("border-radius: 6px");

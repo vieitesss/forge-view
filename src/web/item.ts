@@ -9,10 +9,10 @@ import { copilotSlot } from "./copilot.ts";
 import { diffPane } from "./diff.ts";
 import { graphSlot, type GraphData } from "./graph.ts";
 import { html, raw, type Child, type SafeHtml } from "./html.ts";
-import { AGENT_ICON, CONFLICT_ICON, ISSUE_CLOSED_ICON, ISSUE_ICON, PR_DRAFT_ICON, PR_ICON, SYNC_ICON } from "./icons.ts";
+import { CONFLICT_ICON, ISSUE_CLOSED_ICON, ISSUE_ICON, PR_DRAFT_ICON, PR_ICON, SYNC_ICON } from "./icons.ts";
 import { localLinks } from "./markdown.ts";
 import { flag, reviewFlag } from "./review.ts";
-import { denialLine, threadButton, threadPanel, threadStartsFolded } from "./thread.ts";
+import { AGENT_COMMANDS, agentPath, threadButton, threadPanel, threadStartsFolded, type ThreadCommand } from "./thread.ts";
 
 const when = (iso: string): string => iso.slice(0, 16).replace("T", " ");
 
@@ -94,39 +94,16 @@ export const canResolveConflicts = (
   isCarriedRef(detail.baseRefName) &&
   detail.headRefName !== detail.baseRefName;
 
-/** What one kind of Agent Session offers on the page: its gate, its verb, and what its run does. */
-interface AgentButton {
-  eligible: (detail: ItemDetail) => boolean;
-  /** The plain verb, on the menu entry and on the run's chip. */
-  label: string;
-  /** The confirm step's words: what the run will do, said before anything starts. */
-  confirm: (detail: ItemDetail) => SafeHtml;
-  /** The slash command that does the same thing from the composer. */
-  command: string;
-}
-
-/** One entry per Agent Session kind an Item page may start, in the order the menu lists them. */
-const AGENT_BUTTONS: Record<AgentSessionKind, AgentButton> = {
-  "pr-body": {
-    eligible: canUpdatePrBody,
-    label: "Update PR body",
-    command: "/update-pr-body",
-    confirm: () => html`Rewrites this PR's body with <code>/visual-pr</code> and publishes it to GitHub.`,
-  },
-  "resolve-conflicts": {
-    eligible: canResolveConflicts,
-    label: "Resolve conflicts",
-    command: "/resolve-conflicts",
-    // The gate runs first, so an eligible PR carries both branches the words name.
-    confirm: (detail) =>
-      html`Merges <code>${detail.baseRefName}</code> into <code>${detail.headRefName}</code>, resolves the conflicts, runs the repo's checks and pushes <code>${detail.headRefName}</code>.`,
-  },
+/**
+ * What one kind of Agent Session offers on the page: the gate its command is offered behind. The
+ * run itself is the server's, started by the composer's POST to the kind's own route.
+ */
+const AGENT_GATES: Record<AgentSessionKind, (detail: ItemDetail) => boolean> = {
+  "pr-body": canUpdatePrBody,
+  "resolve-conflicts": canResolveConflicts,
 };
 
 const AGENT_KINDS: readonly AgentSessionKind[] = ["pr-body", "resolve-conflicts"];
-
-/** Where an Item's run of one kind is started, followed and dismissed. */
-const agentPath = (item: Item, kind: AgentSessionKind): string => `/api/agent/${kind}/${item.repo}/${item.number}`;
 
 /** Where an Item's Implementation is opened: one POST, and the terminal takes it from there. */
 const implementPath = (item: Item): string => `/api/implement/${item.repo}/${item.number}`;
@@ -139,58 +116,20 @@ const canImplement = (detail: ItemDetail, implementation: Implementation | null)
   implementation !== null && detail.item.kind === "issue" && detail.item.state === "OPEN";
 
 /**
- * The Implement verb's confirm step: where the manager will open, said before it opens there. The
- * page keeps no chip for it — the terminal is the only place the work and its questions live.
+ * Every slash command the Item offers now, in the order the panel lists them: the runs this page
+ * can start, and Implement when there is a directory to open the manager in. Each carries the
+ * route its POST goes to, so the browser never builds one.
  */
-const implementVerb = (item: Item, implementation: Implementation): SafeHtml =>
-  html`<details class="agent-verb"><summary>Implement</summary><div class="agent-confirm"><p>Opens <code>claude</code> as the manager in Rex session <code>${implementation.label}</code>, in <code>${implementation.directory}</code>, and leaves the work there.</p><button class="agent-start" type="button" data-implement="${implementPath(item)}">Run</button><button class="agent-cancel" type="button">Cancel</button><span class="agent-error" role="status"></span></div></details>`;
-
-/**
- * The Agent menu: one entry per verb this Item offers, and one confirm step behind it, so the
- * owner reads what will happen before anything starts. A kind already running offers no second
- * run; another kind is free to run beside it. Implement comes first: it opens the manager, and
- * the terminal does the rest. No menu when no verb is offered.
- */
-function agentMenu(detail: ItemDetail, sessions: AgentSession[], implementation: Implementation | null): SafeHtml | null {
-  const { item } = detail;
-  const running = new Set(sessions.filter((session) => session.state === "running").map((session) => session.kind));
-  const implement = canImplement(detail, implementation) ? implementVerb(item, implementation) : null;
-  const verbs = AGENT_KINDS.filter((kind) => AGENT_BUTTONS[kind].eligible(detail)).map((kind) => {
-    const words = AGENT_BUTTONS[kind];
-    return running.has(kind)
-      ? html`<button class="agent-verb" type="button" disabled>${words.label}</button>`
-      : html`<details class="agent-verb"><summary>${words.label}</summary><div class="agent-confirm"><p>${words.confirm(detail)}</p><button class="agent-start" type="button" data-agent-session="${agentPath(item, kind)}">Run</button><button class="agent-cancel" type="button">Cancel</button><span class="agent-error" role="status"></span></div></details>`;
-  });
-  return implement || verbs.length > 0
-    ? html`<details class="agent-menu" id="agent-menu"><summary>${AGENT_ICON}Agent</summary><div class="agent-verbs">${implement}${verbs}</div></details>`
-    : null;
-}
-
-/**
- * One kind's run, as a chip: what it says, what it was refused, how to resume it, and — once it
- * has finished — the ✕ that dismisses the record. A run can make its own PR stop qualifying (a
- * resolved conflict is no longer conflicting), so a chip outlives the menu entry that started it.
- */
-function agentChip(detail: ItemDetail, session: AgentSession): SafeHtml {
-  const { item } = detail;
-  const running = session.state === "running";
-  const note = running ? "running…" : session.state === "done" ? session.result : session.error;
-  const refused =
-    session.denials.length > 0 && html`<ul class="agent-session-denials">${session.denials.map(denialLine)}</ul>`;
-  const resume = session.sessionId
-    ? html`<code class="agent-session-resume" title="Copy to resume this Agent Session in the terminal">claude --resume ${session.sessionId}</code>`
-    : null;
-  const dismiss = running
-    ? null
-    : html`<button class="agent-dismiss" type="button" data-agent-dismiss title="Dismiss this run" aria-label="Dismiss this run">✕</button>`;
-  return html`<details class="agent-chip ${session.state}" data-agent-session="${agentPath(item, session.kind)}"><summary>${AGENT_ICON}${AGENT_BUTTONS[session.kind].label}</summary><div class="agent-chip-body"><span class="agent-session-status${session.state === "failed" ? " failed" : ""}" role="status">${note ?? ""}</span>${refused}${resume}${dismiss}</div></details>`;
-}
-
-/** The menu and the chips beside it: what this Item may start, and what it has already run. */
-function agentBlock(detail: ItemDetail, sessions: AgentSession[], implementation: Implementation | null): SafeHtml | null {
-  const menu = agentMenu(detail, sessions, implementation);
-  const chips = sessions.map((session) => agentChip(detail, session));
-  return menu === null && chips.length === 0 ? null : html`${menu}${chips}`;
+function threadCommands(detail: ItemDetail, implementation: Implementation | null): ThreadCommand[] {
+  const { repo, number } = detail.item;
+  const commands: ThreadCommand[] = AGENT_KINDS.filter((kind) => AGENT_GATES[kind](detail)).map((kind) => ({
+    command: AGENT_COMMANDS[kind],
+    path: agentPath(repo, number, kind),
+  }));
+  if (canImplement(detail, implementation)) {
+    commands.push({ command: "/implement", path: implementPath(detail.item), opens: implementation.directory });
+  }
+  return commands;
 }
 
 /**
@@ -207,17 +146,6 @@ function mergeNote(detail: ItemDetail): SafeHtml | null {
       ? updateButton(item.repo, item.number)
       : null;
   return conflict || update ? html`${conflict}${update}` : null;
-}
-
-/**
- * Every slash command the Item offers now, in the order the panel lists them: the verbs this page
- * can start, and Handoff once the Thread has something to hand off.
- */
-function threadCommands(detail: ItemDetail, thread: Thread, implementation: Implementation | null): string[] {
-  const commands = AGENT_KINDS.filter((kind) => AGENT_BUTTONS[kind].eligible(detail)).map((kind) => AGENT_BUTTONS[kind].command);
-  if (canImplement(detail, implementation)) commands.push("/implement");
-  if (thread.messages.length > 0) commands.push("/handoff");
-  return commands;
 }
 
 /**
@@ -245,7 +173,7 @@ function reviewChip(detail: ItemDetail): SafeHtml | null {
   return flag(marks.tone, named.length ? `${marks.label} — ${named.join(", ")}` : marks.label, marks.icon);
 }
 
-function header(detail: ItemDetail, login: string | null, thread: Thread): SafeHtml {
+function header(detail: ItemDetail, login: string | null, thread: Thread, sessions: readonly AgentSession[]): SafeHtml {
   const { item } = detail;
   const state = item.state.toLowerCase();
   const tabs = [
@@ -266,7 +194,7 @@ function header(detail: ItemDetail, login: string | null, thread: Thread): SafeH
         copilot: detail.copilot,
       })
     : null;
-  const agents = threadButton(thread);
+  const agents = threadButton(thread, sessions);
   // The third row is a PR's health: its review decision, its checks, Copilot's icon and the
   // merge note. An issue carries none of the four, so it has no row at all.
   const health = item.kind === "pr" ? [reviewChip(detail), checksSummary(detail.checks), copilot, mergeNote(detail)] : [];
@@ -434,11 +362,11 @@ export function itemPage(
   const body = bodyHtml(item.body, item.bodyHTML);
   const history = historyHtml(detail);
   const diff = item.kind === "pr" && html`<div class="tab-pane" data-pane="diff">${diffPane(detail.files)}</div>`;
-  return html`<div id="item-page"${threadStartsFolded(thread) && html` data-thread-folded`}>${header(detail, login, thread)}
+  return html`<div id="item-page"${threadStartsFolded(thread, sessions) && html` data-thread-folded`}>${header(detail, login, thread, sessions)}
   <div class="tab-pane" data-pane="overview"><div id="graph-slot">${graphSlot(graph)}</div>${body}</div>
   <div class="tab-pane" data-pane="history">${panel("history", "History", history)}</div>
   ${diff}
-  ${threadPanel({ repo, number, thread, actions: agentBlock(detail, sessions, implementation), commands: threadCommands(detail, thread, implementation) })}
+  ${threadPanel({ repo, number, thread, sessions, commands: threadCommands(detail, implementation) })}
 </div>`;
 }
 

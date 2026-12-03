@@ -20,8 +20,7 @@ export const STYLES = `
   --sans: "Geist", ui-sans-serif, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
   --mono: "Helix Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   --shell: 810px;
-  /* The sidebar's two widths: the rail itself, and what the Thread panel's header measures to put
-     the Agent button where the title line had it. */
+  /* The sidebar's two widths: the rail itself, and what the Item's column is centred beside. */
   --sidebar-w: 232px;
   color-scheme: light dark;
 }
@@ -157,14 +156,12 @@ code { font: .85em/1.5 var(--mono); background: var(--panel-2); border-radius: 4
    PR's health. Only the compact line and the tabs below it stay pinned. */
 .item-head { margin: calc(-1 * var(--space-6)) calc(-1 * var(--space-6)) 0; padding: var(--space-5) var(--space-6) 0; }
 .item-head .row { display: flex; gap: var(--space-3); align-items: baseline; flex-wrap: wrap; }
-/* The title's text takes whatever width the row leaves and wraps inside it; the menu keeps the
-   right end of the first line, because the row itself never wraps. */
+/* The title's text takes whatever width the row leaves and wraps inside it; the Agent button keeps
+   the right end of the first line, because the row itself never wraps. */
 #item-title { display: flex; align-items: baseline; gap: var(--space-3); }
 #item-title .item-title-text { flex: 1; min-width: 0; }
-/* The Agent menu and its chips close the title line: the menu is the last thing on that row. */
+/* The Agent button closes the title line: it is the last thing on that row. */
 .item-agents { flex: none; display: inline-flex; align-items: center; gap: var(--space-3); flex-wrap: wrap; }
-/* Being at the right end, their dropdowns open leftwards: into the page, never off its edge. */
-.item-agents .agent-verbs, .item-agents .agent-chip-body { left: auto; right: 0; }
 #item-health { align-items: center; margin-top: var(--space-1); }
 /* The compact line is a Home PR row: state icon, #number, and the title ellipsised to one line.
    The bar pins one line's height below the viewport top, so the line can arrive in space the tabs
@@ -184,47 +181,12 @@ html[data-compact] .item-compact { opacity: 1; visibility: visible; transition: 
 .meta-small { display: inline-flex; gap: var(--space-3); align-items: baseline; flex-wrap: wrap; font-size: 12px; }
 .meta-end { margin-left: auto; }
 .gh-ref { font-size: 12px; color: var(--muted); }
-/* The writes: GitHub's "Update branch", and the Agent menu's confirm steps. */
-.branch-update, .agent-start, .agent-cancel { display: inline-flex; align-items: center; gap: var(--space-2); padding: var(--space-1) var(--space-3);
+/* The writes: GitHub's "Update branch". */
+.branch-update { display: inline-flex; align-items: center; gap: var(--space-2); padding: var(--space-1) var(--space-3);
   border: 1px solid var(--line); border-radius: 6px; background: none; color: var(--text); font: inherit; font-size: 12px; cursor: pointer; }
 .branch-update svg { width: 12px; height: 12px; fill: currentColor; }
-.branch-update:hover, .agent-start:hover, .agent-cancel:hover { background: var(--hover); }
-.branch-update[disabled], .agent-start[disabled], .agent-cancel[disabled] { color: var(--muted); cursor: default; }
-/* A finished Agent Session: its one-line result or its error, what it was refused, and the
-   command that resumes it. The denials span the row, because each is a sentence, not a word. */
-.agent-session-status { color: var(--muted); }
-.agent-session-status.failed, .agent-session-denials li { color: var(--closing); }
-.agent-session-denials { flex: 1 0 100%; margin: 0; padding: 0; list-style: none; }
-.agent-session-resume { font-family: var(--mono); color: var(--muted); user-select: all; }
-/* The Agent menu: every kind this Item may start, each opening a confirm step. It shares the one
-   agent accent with the chips, so a run reads as a run wherever it sits. */
-.agent-menu { position: relative; font-size: 12px; }
-.agent-menu > summary { display: inline-flex; align-items: center; gap: var(--space-2); color: var(--agent); cursor: pointer; list-style: none; }
-.agent-menu > summary::-webkit-details-marker { display: none; }
-.agent-menu svg, .agent-chip svg { width: 16px; height: 16px; flex: none; fill: currentColor; }
-.agent-verbs { position: absolute; z-index: 30; top: calc(100% + var(--space-2)); left: 0; min-width: 220px; max-width: min(360px, 90vw);
-  background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: var(--space-2); box-shadow: 0 10px 28px var(--shadow); }
-.agent-verb > summary { display: flex; padding: var(--space-2) var(--space-3); border-radius: 5px; cursor: pointer; list-style: none; }
-.agent-verb > summary::-webkit-details-marker { display: none; }
-.agent-verb > summary:hover { background: var(--hover); }
-.agent-verb[disabled] { display: block; width: 100%; padding: var(--space-2) var(--space-3); border: 0; background: none; color: var(--muted); font: inherit; text-align: left; }
-.agent-confirm { padding: var(--space-2) var(--space-3) var(--space-3); }
-.agent-confirm p { margin: 0 0 var(--space-3); font-size: 12px; }
-.agent-error { display: block; margin-top: var(--space-2); color: var(--closing); }
-.implement-opened { color: var(--muted); }
-/* One chip per kind with a record, beside the menu. A run still going reads as in progress. */
-.agent-chip { position: relative; font-size: 12px; }
-.agent-chip > summary { display: inline-flex; align-items: center; gap: var(--space-2); padding: var(--space-1) var(--space-3);
-  border: 1px solid var(--line); border-radius: 999px; color: var(--agent); cursor: pointer; list-style: none; }
-.agent-chip > summary::-webkit-details-marker { display: none; }
-.agent-chip.failed > summary { color: var(--closing); }
-.agent-chip.running > summary { animation: copilot-pending 1.6s ease-in-out infinite; }
-@media (prefers-reduced-motion: reduce) { .agent-chip.running > summary { animation: none; } }
-.agent-chip-body { position: absolute; z-index: 30; top: calc(100% + var(--space-2)); left: 0; min-width: 220px; max-width: min(420px, 90vw);
-  background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: var(--space-3); box-shadow: 0 10px 28px var(--shadow); }
-.agent-dismiss { position: absolute; top: var(--space-2); right: var(--space-2); padding: 0 var(--space-2); border: 0; background: none;
-  color: var(--muted); font: inherit; line-height: 1.4; cursor: pointer; }
-.agent-dismiss:hover { color: var(--closing); }
+.branch-update:hover { background: var(--hover); }
+.branch-update[disabled] { color: var(--muted); cursor: default; }
 /* The Thread panel: an Item's one Thread, docked at the page's right edge and opened from the one
    control that is also its header — the ✦ Agent button. Nothing in the conversation scrolls but
    the conversation; the head stays at the panel's top and the composer at its foot. */
@@ -237,8 +199,9 @@ body:has(#thread-panel) { --thread-panel: 380px; }
 @media (min-width: 1100px) {
 body:has(#item-page:not([data-thread-folded])) main.shell { margin-right: var(--thread-panel); }
 }
-/* The Agent button: the Agent menu's gold word, now the panel's toggle. It never wears a box, and
-   its weight and line are its own rather than the title's: both copies must look alike. */
+/* The Agent button: the panel's toggle, and the same button on the title line while it is shut.
+   It never wears a box, and its weight and line are its own rather than the title's: both copies
+   must look alike. */
 .thread-agent-button { display: inline-flex; align-items: center; gap: var(--space-2); padding: var(--space-1) 0;
   border: 0; background: none; color: var(--agent); font: inherit; font-size: 12px; font-weight: 700;
   line-height: 1.3; cursor: pointer; }
@@ -252,16 +215,13 @@ body:has(#item-page:not([data-thread-folded])) main.shell { margin-right: var(--
 #thread-panel { position: fixed; top: 0; right: 0; z-index: 30; width: var(--thread-panel); height: 100dvh;
   display: flex; flex-direction: column; padding: var(--space-3) var(--space-4) var(--space-4);
   background: var(--panel); border-left: 1px solid var(--line); }
-/* Open, the Agent button holds the very place it had on the title line — the same right edge and
-   the same top — so folding the panel around it never moves it. The panel is anchored to the
-   viewport and the title row is not: the row sits the page's gutter inside the column, and the
-   column is centred once the screen is wider than the sidebar and the column together. The
-   divider sits a space lower than the button needs, so the header reads as a band of its own. */
-#thread-panel .thread-head { flex: none; display: flex; align-items: center; justify-content: flex-end;
-  padding: var(--space-4) calc(var(--space-4) + max(0rem, (100vw - var(--sidebar-w) - var(--shell)) / 2))
-    calc(var(--space-1) + var(--space-4)) 0;
+/* Open, the Agent button heads the panel at its left end; folded, the title line's copy keeps the
+   right end of that row. Its weight and line are its own rather than the title's: both copies must
+   look alike. The divider sits a space lower than the button needs, so the header reads as a band
+   of its own. */
+#thread-panel .thread-head { flex: none; display: flex; align-items: center; justify-content: flex-start;
+  padding: var(--space-4) 0 calc(var(--space-1) + var(--space-4));
   border-bottom: 1px solid var(--line); }
-#thread-panel .thread-actions { flex: none; padding: var(--space-3) 0 0; }
 #thread-panel .thread-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; overflow-wrap: anywhere; }
 /* The turns: the owner's question in its own tinted block, the agent's answer as open prose — the
    bodies' own 16px line, and no scrollbar inside a message. */
@@ -277,6 +237,16 @@ body:has(#item-page:not([data-thread-folded])) main.shell { margin-right: var(--
   justify-content: center; gap: var(--space-3); text-align: center; color: var(--muted); }
 #thread-panel .thread-empty p { margin: 0; }
 #thread-panel .thread-empty ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--space-2); }
+/* An Agent Session's turn: the owner's command in their bubble, then the run's one line of news,
+   what it was refused, how to resume it, and the ✕ that dismisses a finished one. */
+#thread-panel .thread-run-line { display: flex; align-items: baseline; gap: var(--space-2); margin-top: var(--space-2); }
+#thread-panel .thread-run-status { font-size: 12px; color: var(--muted); }
+#thread-panel .thread-run-status.failed { color: var(--closing); }
+#thread-panel .thread-run-status.running { animation: copilot-pending 1.6s ease-in-out infinite; }
+@media (prefers-reduced-motion: reduce) { #thread-panel .thread-run-status.running { animation: none; } }
+#thread-panel .thread-dismiss { padding: 0 var(--space-2); border: 0; background: none; color: var(--muted);
+  font: inherit; font-size: 12px; line-height: 1.4; cursor: pointer; }
+#thread-panel .thread-dismiss:hover { color: var(--closing); }
 /* The question the run waits on: one button per option, answered where it is shown. */
 #thread-panel .thread-question { margin: 0 0 var(--space-6); }
 #thread-panel .thread-question p { margin: 0 0 var(--space-3); }
@@ -304,9 +274,10 @@ body:has(#item-page:not([data-thread-folded])) main.shell { margin-right: var(--
   border: 1px solid var(--line); border-radius: 6px; background: var(--panel); }
 /* The textarea carries no frame of its own: the box is the frame. It starts one line tall, grows
    with its text, and stops at eight lines, where it scrolls inside instead of pushing the panel.
-   Half a line of padding above and below keeps one line and the send button the same height, so
-   both sit on the box's middle; a taller box keeps both on its last line. */
-#thread-panel .thread-input { display: block; flex: 1 1 auto; min-width: 0; width: 100%; margin: 0; padding: 2.5px 0;
+   A single line and the send button are both the box's height, so they share its middle; a taller
+   box keeps both on its last line. The face leaves more room under a line than over its ink, so
+   the padding is a pixel heavier above: a line of placeholder or text then sits on the middle. */
+#thread-panel .thread-input { display: block; flex: 1 1 auto; min-width: 0; width: 100%; margin: 0; padding: 3.5px 0 1.5px;
   resize: none; border: 0; background: none; color: var(--text); font: 14px/1.5 var(--sans);
   min-height: 1.5em; max-height: 12em; overflow-y: auto; }
 #thread-panel .thread-input:disabled { color: var(--muted); }

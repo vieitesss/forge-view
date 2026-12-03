@@ -1,9 +1,18 @@
 // The Thread panel: an Item's one Thread, docked at the page's right edge and opened from the one
 // control that is also its header — the ✦ Agent button. Pure HTML from a Thread record
-// (agent/threads.ts); the browser half in client/thread.ts folds it, sends, answers and follows a
-// run. Nothing here starts an Agent Session: only the composer's POST does.
+// (agent/threads.ts) and the Item's Agent Sessions (agent/sessions.ts); the browser half in
+// client/thread.ts folds it, sends, answers and follows a run. Nothing here starts a run: only the
+// composer's POST does, from a slash command the panel carries as data.
 
-import type { AgentQuestion, DeniedAction, Thread, ThreadMessage, ThreadState } from "../agent/index.ts";
+import type {
+  AgentQuestion,
+  AgentSession,
+  AgentSessionKind,
+  DeniedAction,
+  Thread,
+  ThreadMessage,
+  ThreadState,
+} from "../agent/index.ts";
 import { html, type SafeHtml } from "./html.ts";
 import { AGENT_ICON } from "./icons.ts";
 import { renderMarkdown } from "./markdown.ts";
@@ -11,30 +20,72 @@ import { renderMarkdown } from "./markdown.ts";
 /** The chord that folds the panel from anywhere, a text field included: ⌘⇧K, or Ctrl+Shift+K. */
 const CHORD = "⌘⇧K";
 
-/** An Item with no message yet starts folded: there is nothing to open onto. */
-export const threadStartsFolded = (thread: Thread): boolean => thread.messages.length === 0;
+/** An Item with nothing to read yet starts folded: there is nothing to open onto. */
+export const threadStartsFolded = (thread: Thread, sessions: readonly AgentSession[] = []): boolean =>
+  thread.messages.length === 0 && sessions.length === 0;
 
 /** Where the Thread's routes live, as the panel's data attributes carry them. */
 const threadPath = (repo: string, number: number): string => `/api/thread/${repo}/${number}`;
 
+/** Where an Item's run of one kind is started, followed and dismissed. */
+export const agentPath = (repo: string, number: number, kind: AgentSessionKind): string =>
+  `/api/agent/${kind}/${repo}/${number}`;
+
+/**
+ * The slash command each kind of Agent Session's run is: what the owner types into the composer,
+ * and what the conversation says they sent.
+ */
+export const AGENT_COMMANDS: Record<AgentSessionKind, string> = {
+  "pr-body": "/update-pr-body",
+  "resolve-conflicts": "/resolve-conflicts",
+};
+
+/**
+ * One slash command the composer carries: its name, the route sending it POSTs to, and where a
+ * command that leaves the page opens.
+ */
+export interface ThreadCommand {
+  /** The word the owner types, with its slash: the whole message, and nothing after it. */
+  command: string;
+  /** The route the composer POSTs to, which the panel carries as data and never builds. */
+  path: string;
+  /**
+   * Where a command that opens a terminal opens. Its route answers the session's label and the
+   * panel says both in place; a command without one runs here, and the page follows its turn.
+   */
+  opens?: string;
+}
+
 /** What the button's dot says while the Thread is not idle, and the tone it wears: idle has none. */
 const DOT: Record<ThreadState, { tone: string; words: string } | null> = {
   idle: null,
-  running: { tone: "running", words: "running" },
-  waiting: { tone: "waiting", words: "waiting for you" },
-  failed: { tone: "failed", words: "failed" },
+  running: { tone: "running", words: "Thread running" },
+  waiting: { tone: "waiting", words: "Thread waiting for you" },
+  failed: { tone: "failed", words: "Thread failed" },
 };
+
+/**
+ * The dot the Agent button wears: the Thread's own state, or else the News an Agent Session has
+ * left. A run going is the live fact, so it is what the dot says while any is; a failed one outlives
+ * its run until the owner dismisses it, so it is said only once nothing is going.
+ */
+function dotOf(thread: Thread, sessions: readonly AgentSession[]): { tone: string; words: string } | null {
+  if (thread.state !== "idle") return DOT[thread.state];
+  if (sessions.some((session) => session.state === "running")) return { tone: "running", words: "Agent Session running" };
+  if (sessions.some((session) => session.state === "failed")) return { tone: "failed", words: "Agent Session failed" };
+  return null;
+}
 
 /**
  * The Agent button: the panel's only control and the Thread's status. It is rendered in both
  * places it belongs — the title line while folded, the panel's header while open — so the fold
  * alone decides where it sits, and it never wears a box. Its tooltip names the chord.
  */
-export const threadButton = (thread: Thread): SafeHtml => {
-  const folded = threadStartsFolded(thread);
-  const dot = DOT[thread.state];
+export const threadButton = (thread: Thread, sessions: readonly AgentSession[] = []): SafeHtml => {
+  const folded = threadStartsFolded(thread, sessions);
+  const dot = dotOf(thread, sessions);
   const words = folded ? "Open" : "Collapse";
-  return html`<button type="button" class="thread-agent-button" data-thread-toggle aria-controls="thread-panel" aria-expanded="${folded ? "false" : "true"}" aria-label="${words} the Thread" aria-keyshortcuts="Meta+Shift+K Control+Shift+K" title="${words} the Thread (${CHORD})">${AGENT_ICON}Agent${dot && html`<span class="thread-dot ${dot.tone}" role="img" aria-label="Thread ${dot.words}" title="Thread ${dot.words}"></span>`}</button>`;
+  return html`<button type="button" class="thread-agent-button" data-thread-toggle aria-controls="thread-panel" aria-expanded="${folded ? "false" : "true"}" aria-label="${words} the Thread" aria-keyshortcuts="Meta+Shift+K Control+Shift+K" title="${words} the Thread (${CHORD})">${AGENT_ICON}Agent${dot && html`<span class="thread-dot ${dot.tone}" role="img" aria-label="${dot.words}" title="${dot.words}"></span>`}</button>`;
 };
 
 /** A message's time of day, as the server's clock wrote it. */
@@ -55,6 +106,45 @@ export function denialLine(denial: DeniedAction): SafeHtml {
   const said = denial.message ?? Object.values(denial.input).find((value) => typeof value === "string");
   return html`<li><code>${denial.tool}</code>${said ? html` ${String(said).slice(0, 120)}` : null}</li>`;
 }
+
+/**
+ * One Agent Session, as the conversation shows it: the owner's command as their own bubble, then
+ * the run's one line — running, or what it did, or why it stopped — with what it was refused and
+ * the command that resumes it. Only a finished run can be dismissed.
+ */
+function sessionTurn(session: AgentSession): SafeHtml {
+  const said = session.state === "running" ? "running…" : session.state === "done" ? session.result : session.error;
+  const resume = session.sessionId && `claude --resume ${session.sessionId}`;
+  const dismiss = session.state !== "running" &&
+    html`<button type="button" class="thread-dismiss" data-agent-dismiss title="Dismiss this run" aria-label="Dismiss this run">✕</button>`;
+  return html`<li class="thread-turn thread-owner thread-run ${session.state}" data-agent-session="${agentPath(session.repo, session.number, session.kind)}">${who("You", atOf(session.startedAt))}<div class="thread-bubble">${AGENT_COMMANDS[session.kind]}</div>
+  <div class="thread-run-line"><span class="thread-run-status ${session.state}" role="status">${said ?? ""}</span>${dismiss}</div>
+  ${session.denials.length > 0 && html`<ul class="thread-denials">${session.denials.map(denialLine)}</ul>`}
+  ${resume && html`<div class="thread-command"><code>${resume}</code><button type="button" class="thread-copy" data-thread-copy="${resume}">Copy</button></div>`}
+</li>`;
+}
+
+/**
+ * The conversation in time order: the Thread's own messages and each Agent Session at the moment
+ * it started, so a run reads in the place its command was sent.
+ */
+function conversation(thread: Thread, sessions: readonly AgentSession[]): SafeHtml {
+  const turns = [
+    ...thread.messages.map((message) => ({ at: message.at, turn: turn(message) })),
+    ...sessions.map((session) => ({ at: session.startedAt, turn: sessionTurn(session) })),
+  ].sort((a, b) => a.at - b.at);
+  return html`<ol class="thread-turns">${turns.map((one) => one.turn)}</ol>`;
+}
+
+/**
+ * The commands as data, hidden in the composer: each carries the word it answers to and the route
+ * sending it POSTs to, so the browser reads them off the page and builds no path of its own.
+ */
+const commandData = (commands: readonly ThreadCommand[]): SafeHtml =>
+  html`<div class="thread-commands" hidden>${commands.map(
+    (one) =>
+      html`<span data-thread-command="${one.command}" data-thread-post="${one.path}"${one.opens !== undefined && html` data-thread-opens="${one.opens}"`}></span>`,
+  )}</div>`;
 
 /** The question the run waits on: its options are answered here, and one click sends the answer. */
 const questionBlock = (questions: AgentQuestion[]): SafeHtml =>
@@ -82,16 +172,16 @@ function report(thread: Thread): SafeHtml | null {
 }
 
 /** The first question the panel asks: what it is about, and the commands the Item offers. */
-const emptyThread = (repo: string, number: number, commands: readonly string[]): SafeHtml =>
+const emptyThread = (repo: string, number: number, commands: readonly ThreadCommand[]): SafeHtml =>
   html`<div class="thread-empty">
   <p>Thread about ${repo}#${number}.</p>
   ${commands.length
-    ? html`<p>Ask anything or use a command:</p><ul>${commands.map((command) => html`<li><code>${command}</code></li>`)}</ul>`
+    ? html`<p>Ask anything or use a command:</p><ul>${commands.map((one) => html`<li><code>${one.command}</code></li>`)}</ul>`
     : html`<p>Ask anything about this Item.</p>`}
 </div>`;
 
 /** The composer's one line: what the owner can do now, or why they cannot type. */
-function composerNote(thread: Thread, commands: readonly string[]): string {
+function composerNote(thread: Thread, commands: readonly ThreadCommand[]): string {
   switch (thread.state) {
     case "running":
       return "The agent is answering. Ask again when it is done.";
@@ -99,8 +189,10 @@ function composerNote(thread: Thread, commands: readonly string[]): string {
       return "Answer the question above.";
     case "failed":
       return "The run stopped. Ask again, or resume the Agent Session in the terminal.";
-    default:
-      return commands.length ? `Ask anything, or type ${commands.join(", ")}.` : "Ask anything about this Item.";
+    default: {
+      const words = commands.map((one) => one.command);
+      return words.length ? `Ask anything, or type ${words.join(", ")}.` : "Ask anything about this Item.";
+    }
   }
 }
 
@@ -116,11 +208,12 @@ const PLACEHOLDER: Record<ThreadState, string> = {
  * what the Item offers. The box is one line tall until the text makes it grow, and the button is
  * off while there is nothing to send. While the run owns the turn, the box is closed.
  */
-const composer = (thread: Thread, commands: readonly string[]): SafeHtml => {
+const composer = (thread: Thread, commands: readonly ThreadCommand[]): SafeHtml => {
   const locked = thread.state === "running" || thread.state === "waiting";
   return html`<div class="thread-composer">
   <div class="thread-prompt"><textarea class="thread-input" data-thread-input rows="1"${locked && " disabled"} placeholder="${PLACEHOLDER[thread.state]}" aria-label="Ask the Thread about this Item"></textarea><button type="button" class="thread-send" data-thread-send aria-label="Ask (Enter)" title="Ask (Enter)" disabled><svg viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M12.5 2.5v5a2 2 0 0 1-2 2H3.5M7 6.5 3.5 9.5l3.5 3"/></svg></button></div>
   <span class="thread-note" role="status">${composerNote(thread, commands)}</span>
+  ${commandData(commands)}
 </div>`;
 };
 
@@ -128,23 +221,22 @@ export interface ThreadPanelInput {
   repo: string;
   number: number;
   thread: Thread;
-  /** The Agent menu and its chips: the Agent Sessions this Item may start, above the conversation. */
-  actions: SafeHtml | null;
+  /** The Item's Agent Sessions, one record per kind: their turns sit in the conversation by time. */
+  sessions: readonly AgentSession[];
   /** Every slash command the Item offers now, in the order the panel lists them. */
-  commands: readonly string[];
+  commands: readonly ThreadCommand[];
 }
 
 /**
- * The panel: the Agent button as its header, the Agent menu and its chips, the conversation — the
- * one thing here that scrolls — and the composer at its foot. The status words live on the
- * button's dot, so the open panel does not repeat them.
+ * The panel: the Agent button as its header, the conversation — the one thing here that scrolls —
+ * with the owner's messages, the Item's runs and the composer at its foot. The status words live
+ * on the button's dot, so the open panel does not repeat them.
  */
-export function threadPanel({ repo, number, thread, actions, commands }: ThreadPanelInput): SafeHtml {
-  const empty = thread.messages.length === 0;
-  return html`<aside class="thread-panel" id="thread-panel" aria-label="Thread about ${repo}#${number}" data-thread="${`${repo}#${number}`}" data-thread-poll="${threadPath(repo, number)}" data-thread-state="${thread.state}" data-thread-start="${threadStartsFolded(thread) ? "folded" : "open"}">
-  <div class="thread-head">${threadButton(thread)}</div>
-  ${actions && html`<div class="thread-actions">${actions}</div>`}
-  <div class="thread-body">${empty ? emptyThread(repo, number, commands) : html`<ol class="thread-turns">${thread.messages.map(turn)}</ol>`}${thread.question && questionBlock(thread.question)}${report(thread)}</div>
+export function threadPanel({ repo, number, thread, sessions, commands }: ThreadPanelInput): SafeHtml {
+  const empty = threadStartsFolded(thread, sessions);
+  return html`<aside class="thread-panel" id="thread-panel" aria-label="Thread about ${repo}#${number}" data-thread="${`${repo}#${number}`}" data-thread-poll="${threadPath(repo, number)}" data-thread-state="${thread.state}" data-thread-start="${empty ? "folded" : "open"}">
+  <div class="thread-head">${threadButton(thread, sessions)}</div>
+  <div class="thread-body">${empty ? emptyThread(repo, number, commands) : conversation(thread, sessions)}${thread.question && questionBlock(thread.question)}${report(thread)}</div>
   ${composer(thread, commands)}
 </aside>`;
 }
