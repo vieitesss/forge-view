@@ -29,6 +29,16 @@ export function parseRepo(text: string): RepoName | null {
   return { id: foldRepo(text), display: text, owner, name };
 }
 
+/**
+ * The store's `{ repo, number }` for a route's `<owner>/<name>/<n>`, or null when it names no
+ * Item: a write route refuses a bad path the same way before it asks GitHub anything.
+ */
+export function parseItemRef(owner: string, name: string, rawNumber: string): { repo: string; number: number } | null {
+  const repo = parseRepo(`${owner}/${name}`)?.id;
+  const number = /^[1-9]\d*$/.test(rawNumber) ? Number(rawNumber) : NaN;
+  return repo === undefined || !Number.isSafeInteger(number) ? null : { repo, number };
+}
+
 /** `parseRepo` for callers with no other answer to a bad name than an error. */
 export function requireRepo(text: string): RepoName {
   const parsed = parseRepo(text);
