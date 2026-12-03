@@ -140,13 +140,14 @@ function sessionTurn(session: AgentSession): SafeHtml {
 
 /**
  * A Handoff, as the conversation shows it: the owner's command in their bubble, then one status
- * line — running, the document it wrote with the command that continues the session, or why it
- * wrote none. Both things it leaves are copyable; it opens nothing.
+ * line — running, or, once it is done or failed, the document it wrote with the command that
+ * continues the session, or why it wrote none. Both things it leaves are copyable; it opens nothing.
  */
 function handoffTurn(handoff: ThreadHandoff, sessionId: string | null): SafeHtml {
   const said =
     handoff.state === "running" ? "running…" : handoff.state === "done" ? "Handoff written." : (handoff.error ?? "Handoff failed.");
-  const resume = sessionId && `claude --resume ${sessionId}`;
+  // Nothing to continue until the run is over: a Handoff still going is resumed by waiting.
+  const resume = handoff.state !== "running" && sessionId && `claude --resume ${sessionId}`;
   return html`<li class="thread-turn thread-owner thread-run ${handoff.state}" data-thread-handoff>${who("You", atOf(handoff.at))}<div class="thread-bubble">${HANDOFF_COMMAND}</div>
   <div class="thread-run-line"><span class="thread-run-status ${handoff.state}" role="status">${said}</span></div>
   ${handoff.path && html`<div class="thread-command"><code>${handoff.path}</code><button type="button" class="thread-copy" data-thread-copy="${handoff.path}">Copy</button></div>`}
