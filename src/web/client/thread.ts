@@ -1,8 +1,12 @@
 // The Thread panel, from the page: the ✦ Agent button folds it wherever it sits, the composer
 // posts a message and the run's answer arrives by reading the page again — the server renders
-// every word of a Thread. A run that is going or waiting on a question is followed, so the page
-// shows its end without a reload of the owner's own. The chord is a pure function of the key and
-// its modifiers, so its edges (a text field, a repeat, a composition) are testable.
+// every word of a Thread. A message that is one of the Item's slash commands starts that command's
+// run instead of asking the Thread anything. A run that is going or waiting on a question is
+// followed, so the page shows its end without a reload of the owner's own. The chord is a pure
+// function of the key and its modifiers, so its edges (a text field, a repeat, a composition) are
+// testable, and reading a message is one too.
+
+import type { ThreadCommand } from "../thread.ts";
 
 /** The panel's own key: ⌘⇧K — Ctrl+Shift+K off macOS, the way ⌘K answers Ctrl+K. */
 const CHORD = "⌘⇧K";
@@ -46,6 +50,26 @@ export function threadKey({ key, metaKey, ctrlKey, altKey, shiftKey, composing, 
   if (composing || repeat) return false;
   if (!altKey && shiftKey && (metaKey || ctrlKey) && key.toLowerCase() === "k") return true;
   return !metaKey && !ctrlKey && !altKey && !typing && key === "\\";
+}
+
+/**
+ * What one message from the composer is: words for the Thread, a command this Item carries, or the
+ * word of one it does not — which the panel answers itself, because it never reaches the Thread.
+ */
+export type Message =
+  | { kind: "text" }
+  | { kind: "command"; command: ThreadCommand }
+  | { kind: "unknown"; name: string };
+
+/**
+ * Reads one message: a command is exactly one of the Item's own, in full — anything else starting
+ * with `/` is a command the panel answers with the ones it does carry.
+ */
+export function readMessage(text: string, commands: readonly ThreadCommand[]): Message {
+  const said = text.trim();
+  if (!said.startsWith("/")) return { kind: "text" };
+  const command = commands.find((one) => one.command === said);
+  return command ? { kind: "command", command } : { kind: "unknown", name: said.split(/\s+/)[0] ?? said };
 }
 
 const pageOf = (): HTMLElement | null => document.getElementById("item-page");
@@ -176,24 +200,70 @@ function say(panel: HTMLElement, words: string): void {
   if (note) note.textContent = words;
 }
 
+/** The commands the composer carries, as the server rendered them: their words and their routes. */
+function commandsOf(panel: HTMLElement): ThreadCommand[] {
+  return [...panel.querySelectorAll<HTMLElement>("[data-thread-command]")].flatMap((node) => {
+    const command = node.dataset["threadCommand"];
+    const path = node.dataset["threadPost"];
+    if (!command || !path) return [];
+    const opens = node.dataset["threadOpens"];
+    return [{ command, path, ...(opens === undefined ? {} : { opens }) }];
+  });
+}
+
+/**
+ * What the panel says when the owner sends a word it does not carry: the commands that are here,
+ * so the next thing they type is one of them. It is the panel's own line, never a turn.
+ */
+const notHere = (name: string, commands: readonly ThreadCommand[]): string =>
+  commands.length
+    ? `${name} is not available here. Try ${commands.map((one) => one.command).join(", ")}.`
+    : `${name} is not available here, and this Item has no commands.`;
+
 /** A POST the server refused or the browser could not send says the same thing: nothing ran. */
-async function post(panel: HTMLElement, path: string, body: unknown): Promise<boolean> {
+async function post(panel: HTMLElement, path: string, body?: unknown): Promise<Response | null> {
   let response: Response;
   try {
     response = await fetch(path, {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify(body),
+      body: JSON.stringify(body ?? {}),
     });
   } catch (error) {
     say(panel, error instanceof Error ? error.message : String(error));
-    return false;
+    return null;
   }
   if (!response.ok) {
     say(panel, (await response.text()) || "The message did not start a turn.");
-    return false;
+    return null;
   }
-  return true;
+  return response;
+}
+
+/**
+ * A sent command: its own route is POSTed to, and sending it is the confirmation. A run that stays
+ * on the page is read back and followed there; one that opens a terminal answers where it opened,
+ * which the panel says in place, because nothing is recorded for the page to read again.
+ */
+async function start(input: HTMLTextAreaElement, command: ThreadCommand): Promise<void> {
+  const panel = input.closest<HTMLElement>(".thread-panel");
+  if (!panel) return;
+  input.disabled = true;
+  syncSend(input);
+  const response = await post(panel, command.path);
+  if (!response) {
+    input.disabled = false;
+    syncSend(input);
+    return;
+  }
+  if (command.opens === undefined) {
+    location.reload();
+    return;
+  }
+  const { label } = (await response.json()) as { label: string };
+  say(panel, `Opened in Rex: ${label}, in ${command.opens}`);
+  input.disabled = false;
+  syncSend(input);
 }
 
 /** The composer's Enter: the message is sent, and the page reads back what the run does with it. */
@@ -202,6 +272,17 @@ async function send(input: HTMLTextAreaElement): Promise<void> {
   const path = panel?.dataset["threadPoll"];
   const text = input.value.trim();
   if (!panel || !path || text === "") return;
+  const commands = commandsOf(panel);
+  const message = readMessage(text, commands);
+  if (message.kind === "unknown") {
+    // Nothing leaves the page: the box keeps the owner's words to correct, and the note answers.
+    say(panel, notHere(message.name, commands));
+    return;
+  }
+  if (message.kind === "command") {
+    await start(input, message.command);
+    return;
+  }
   input.disabled = true;
   syncSend(input);
   if (!(await post(panel, `${path}/messages`, { text }))) {

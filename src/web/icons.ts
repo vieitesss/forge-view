@@ -82,7 +82,7 @@ export const BRAND_ICON = raw(
 
 /**
  * An Agent Session: two sparks, so a run that the owner starts reads as its own mark. It sits on
- * the Agent menu and on every run's chip; Copilot keeps its octicon.
+ * the Agent button, which is the Thread's toggle; Copilot keeps its octicon.
  */
 export const AGENT_ICON = raw(
   '<svg viewBox="0 0 16 16" aria-hidden="true" fill="currentColor"><path d="M6.25 1.5a.4.4 0 0 1 .377.267L7.68 4.66l2.894 1.052a.4.4 0 0 1 0 .751L7.68 7.516l-1.052 2.894a.4.4 0 0 1-.751 0L4.825 7.516 1.93 6.463a.4.4 0 0 1 0-.751L4.825 4.66 5.877 1.767A.4.4 0 0 1 6.25 1.5Z"/><path d="M12 9a.35.35 0 0 1 .33.234l.66 1.816 1.816.66a.35.35 0 0 1 0 .657l-1.816.66-.66 1.816a.35.35 0 0 1-.657 0l-.66-1.816-1.816-.66a.35.35 0 0 1 0-.657l1.816-.66.66-1.816A.35.35 0 0 1 12 9Z"/></svg>',

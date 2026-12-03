@@ -1,9 +1,8 @@
-// The header's <details> popovers — the checks list and the Agent menu — close on a click
-// outside them or on Escape. Closing one also closes any <details> open inside it, so a
-// confirm step never outlives the menu that holds it, and closing starts nothing.
+// The header's <details> popovers — the checks list — close on a click outside them or on Escape.
+// Closing one starts nothing, and Escape belongs to the text being edited in a field of its own.
 
-/** Every popover the client dismisses: one selector, so the two cannot drift apart. */
-const POPOVERS = "details.checks-pop[open], details.agent-menu[open]";
+/** Every popover the client dismisses. */
+const POPOVERS = "details.checks-pop[open]";
 
 /** The open popovers on the page; a closed one is not the client's to close. */
 const openPopovers = (): HTMLDetailsElement[] => [...document.querySelectorAll<HTMLDetailsElement>(POPOVERS)];
@@ -18,9 +17,8 @@ const editing = (target: unknown): target is Node => {
   return field.isContentEditable === true || FIELDS.has((field.tagName ?? "").toUpperCase());
 };
 
-/** Closes a popover and every step open inside it, innermost first: no confirm stays behind. */
+/** Closes a popover: the page has one open thing at a time, and this is it. */
 function close(pop: HTMLDetailsElement): void {
-  for (const inner of pop.querySelectorAll<HTMLDetailsElement>("details[open]")) inner.open = false;
   pop.open = false;
 }
 
@@ -29,7 +27,7 @@ export function installPopovers(): void {
     if (event.key !== "Escape") return;
     const pops = openPopovers();
     if (pops.length === 0) return;
-    // A field outside the popovers owns its Escape: typing must not close a menu or take focus.
+    // A field outside the popover owns its Escape: typing must not close it or take focus.
     const target = event.target;
     if (editing(target) && !pops.some((pop) => pop.contains(target))) return;
     for (const pop of pops) close(pop);

@@ -1,6 +1,7 @@
 import { afterEach, expect, jest, test } from "bun:test";
 
-import { follow, settleBody, threadKey, type ThreadKeyContext } from "./thread.ts";
+import type { ThreadCommand } from "../thread.ts";
+import { follow, readMessage, settleBody, threadKey, type ThreadKeyContext } from "./thread.ts";
 
 const globals = globalThis as unknown as Record<string, unknown>;
 
@@ -137,4 +138,32 @@ test("a load opens at the newest turn, and a reader's place up the history survi
   body.scrollTop = 600;
   scroll();
   expect(store.has(key)).toBe(false);
+});
+
+/** The commands one Item's panel carries: its body run, and the manager for its issue. */
+const BODY_RUN: ThreadCommand = { command: "/update-pr-body", path: "/api/agent/pr-body/acme/app/5" };
+const IMPLEMENT: ThreadCommand = { command: "/implement", path: "/api/implement/acme/app/5", opens: "/Users/owner/work/home" };
+const COMMANDS: ThreadCommand[] = [BODY_RUN, IMPLEMENT];
+
+test("a message that is exactly one of the Item's commands is that command", () => {
+  expect(readMessage("/update-pr-body", COMMANDS)).toEqual({ kind: "command", command: BODY_RUN });
+  // The whole message, so only the field's own spaces around it are trimmed.
+  expect(readMessage("  /implement ", COMMANDS)).toEqual({ kind: "command", command: IMPLEMENT });
+});
+
+test("a command the Item carries, with words after it, is not that command", () => {
+  const said = readMessage("/update-pr-body and then some", COMMANDS);
+  expect(said).toEqual({ kind: "unknown", name: "/update-pr-body" });
+});
+
+test("an unknown word, or one this Item does not carry, is answered here", () => {
+  expect(readMessage("/nope", COMMANDS)).toEqual({ kind: "unknown", name: "/nope" });
+  // Handoff is not built yet, so an Item carries none: typing it starts nothing.
+  expect(readMessage("/handoff", COMMANDS)).toEqual({ kind: "unknown", name: "/handoff" });
+  expect(readMessage("/handoff", [])).toEqual({ kind: "unknown", name: "/handoff" });
+});
+
+test("anything else is words for the Thread", () => {
+  expect(readMessage("What does it add?", COMMANDS)).toEqual({ kind: "text" });
+  expect(readMessage("what about /update-pr-body", COMMANDS)).toEqual({ kind: "text" });
 });

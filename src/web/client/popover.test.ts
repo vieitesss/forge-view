@@ -11,16 +11,14 @@ afterEach(() => {
 
 class FakeNode {}
 
-/** One <details> as the client touches it: whether it is open, what it holds, its open steps. */
+/** One <details> as the client touches it: whether it is open, what it holds, and its summary. */
 interface FakeDetails {
-  kind: "checks-pop" | "agent-menu";
+  kind: "checks-pop";
   open: boolean;
   /** The nodes a click inside would hit. */
   holds: unknown[];
-  inner: FakeDetails[];
   focused: boolean;
   contains: (target: unknown) => boolean;
-  querySelectorAll: (selector: string) => FakeDetails[];
   querySelector: (selector: string) => { focus: () => void } | null;
 }
 
@@ -28,13 +26,9 @@ const details = (kind: FakeDetails["kind"], open = false): FakeDetails => ({
   kind,
   open,
   holds: [],
-  inner: [],
   focused: false,
   contains(target) {
     return this.holds.includes(target);
-  },
-  querySelectorAll(selector) {
-    return selector === "details[open]" ? this.inner.filter((one) => one.open) : [];
   },
   querySelector(selector) {
     return selector === "summary" ? { focus: () => { this.focused = true; } } : null;
@@ -60,27 +54,24 @@ const page = (pops: FakeDetails[]) => {
   };
 };
 
-test("a click outside the open Agent menu closes it and the confirm step open inside it", () => {
-  const menu = details("agent-menu", true);
-  const step = details("agent-menu", true);
-  menu.inner.push(step);
-  const { click } = page([menu]);
+test("a click outside the open checks popover closes it", () => {
+  const checks = details("checks-pop", true);
+  const { click } = page([checks]);
 
   click(new FakeNode());
 
-  expect(menu.open).toBe(false);
-  expect(step.open).toBe(false);
+  expect(checks.open).toBe(false);
 });
 
-test("a click inside the Agent menu leaves it open", () => {
-  const menu = details("agent-menu", true);
+test("a click inside the checks popover leaves it open", () => {
+  const checks = details("checks-pop", true);
   const inside = new FakeNode();
-  menu.holds.push(inside);
-  const { click } = page([menu]);
+  checks.holds.push(inside);
+  const { click } = page([checks]);
 
   click(inside);
 
-  expect(menu.open).toBe(true);
+  expect(checks.open).toBe(true);
 });
 
 test("Escape closes the open checks popover and returns focus to its summary", () => {
@@ -103,12 +94,12 @@ test("Escape typed in a field outside the open popovers neither closes them nor 
   ];
 
   for (const focused of fields) {
-    const menu = details("agent-menu", true);
-    const { escape } = page([menu]);
+    const checks = details("checks-pop", true);
+    const { escape } = page([checks]);
 
     escape(focused);
 
-    expect(menu.open).toBe(true);
-    expect(menu.focused).toBe(false);
+    expect(checks.open).toBe(true);
+    expect(checks.focused).toBe(false);
   }
 });
