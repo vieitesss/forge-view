@@ -7,7 +7,6 @@ import { Database } from "bun:sqlite";
 import { EPOCH, fakeClock } from "../fake-clock.ts";
 import { openStore, type Store } from "../store/index.ts";
 import { fakeRunner, inFlight, removeScratch, yields } from "./fake-runner.ts";
-import type { AgentEvent, AgentRunner } from "./runner.ts";
 import { createAgentSessions, type AgentSession } from "./sessions.ts";
 
 // Every session creates a real temp working directory for the agent, and the store tests use a
@@ -156,13 +155,10 @@ test("the run's denied actions are reported once, with the input the result adds
 });
 
 test("a runner that throws fails the session, and onFinish still runs", async () => {
-  const runner: AgentRunner = {
-    run: () =>
-      (async function* () {
-        yield { type: "session-id", id: "sdk-2" } satisfies AgentEvent;
-        throw new Error("claude exited with code 1");
-      })(),
-  };
+  const runner = fakeRunner(async function* () {
+    yield { type: "session-id", id: "sdk-2" };
+    throw new Error("claude exited with code 1");
+  });
   const clock = fakeClock();
   const { next, onFinish } = finishWatcher();
   const sessions = createAgentSessions({ runner, clock, store: trackedStore(), onFinish });
