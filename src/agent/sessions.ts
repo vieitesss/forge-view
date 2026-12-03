@@ -12,6 +12,7 @@ import type { Clock } from "../clock.ts";
 import { foldRepo, parseRepo } from "../repo-id.ts";
 import type { Store } from "../store/index.ts";
 import type { AgentRunner, DeniedAction } from "./runner.ts";
+import { recordDenial } from "./runner.ts";
 
 /** The one prompt each kind of run gets: `pr-body` rewrites a body, `resolve-conflicts` merges. */
 export type AgentSessionKind = "pr-body" | "resolve-conflicts";
@@ -72,6 +73,13 @@ const messageOf = (error: unknown): string => (error instanceof Error ? error.me
 
 /** The kinds and states a record can carry; anything else is a shape this server never wrote. */
 const KINDS: readonly AgentSessionKind[] = ["pr-body", "resolve-conflicts"];
+
+/**
+ * The keys an Agent Session's own record lives under: one per Item and kind, each ending in its
+ * kind. A Thread's record is kept in the same table, so a scan names its keys and leaves the ones
+ * it does not own alone.
+ */
+const isSessionKey = (key: string): boolean => KINDS.some((kind) => key.endsWith(`:${kind}`));
 const STATES: readonly string[] = ["running", "done", "failed"];
 const isTime = (value: unknown): boolean => typeof value === "number" && Number.isFinite(value);
 const isText = (value: unknown): boolean => typeof value === "string";
@@ -105,20 +113,6 @@ const isAgentSession = (record: unknown): record is AgentSession => {
 /** What a record still `running` at startup means: the process that ran it is gone, so it never finishes. */
 const STOPPED = "the server stopped while this run was going";
 
-/** Writes what a later, richer report needs into the denial already recorded for that call. */
-const recordDenial = (session: AgentSession, denial: DeniedAction): void => {
-  const recorded = session.denials.find((entry) => entry.id === denial.id);
-  if (!recorded) {
-    session.denials.push(denial);
-    return;
-  }
-  // The SDK reports one denial twice: the event carries the message, the result carries the
-  // input. Fold the second report into the first instead of listing the call twice.
-  recorded.tool = denial.tool;
-  if (Object.keys(denial.input).length > 0) recorded.input = denial.input;
-  recorded.message = denial.message ?? recorded.message;
-};
-
 export function createAgentSessions({ runner, clock, store, onFinish }: AgentSessionsDeps): AgentSessions {
   // Only what the store cannot hold: the runs this process is driving. A finished record is read
   // from the store, so the one place that removes a repository's records — untrack — is also the
@@ -144,7 +138,7 @@ export function createAgentSessions({ runner, clock, store, onFinish }: AgentSes
 
   // Nothing is running yet, so a record still `running` belongs to a server that stopped. It says
   // so, and it is never rerun; the id it saved is still there to resume by hand.
-  for (const saved of store.agentSessions<AgentSession>(isAgentSession)) {
+  for (const saved of store.agentSessions<AgentSession>(isSessionKey, isAgentSession)) {
     if (saved.state !== "running") continue;
     saved.state = "failed";
     saved.error = STOPPED;
@@ -187,7 +181,7 @@ export function createAgentSessions({ runner, clock, store, onFinish }: AgentSes
         if (event.type === "session-id") {
           session.sessionId = event.id;
         } else if (event.type === "denied") {
-          recordDenial(session, event.denial);
+          recordDenial(session.denials, event.denial);
         } else if (event.type === "result") {
           end(session, "done", { result: event.text });
         } else {
