@@ -10,9 +10,17 @@ install:
 start:
     bun run start
 
-# Start the Forge View server with the review feedback overlay.
+# Stop whatever listens on $PORT (default 4747), then start the server with the review feedback overlay.
 preview:
-    bun run start --review
+    #!/usr/bin/env bash
+    set -euo pipefail
+    port="${PORT:-4747}"
+    pids=$(lsof -ti "tcp:$port" -sTCP:LISTEN || true)
+    if [ -n "$pids" ]; then
+        kill $pids
+        while lsof -ti "tcp:$port" -sTCP:LISTEN >/dev/null; do sleep 0.1; done
+    fi
+    exec bun run start --review
 
 # Add a repository (owner/name) to the allowlist.
 track repo:
