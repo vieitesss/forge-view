@@ -13,7 +13,7 @@ mock.module("@anthropic-ai/claude-agent-sdk", () => ({
   },
 }));
 
-import { sdkRunner, writeDecision } from "./runner.ts";
+import { isReadCommand, sdkRunner, writeDecision, type AgentQuestion } from "./runner.ts";
 
 // The guard reads the real filesystem: a link out of the temp directory is only refused if the
 // check follows it, so each test below makes the directory it names.
@@ -61,20 +61,147 @@ test("a Handoff turn refuses a link that leads to a file that is not there", () 
   expect(writeDecision(true, { file_path: link })).toMatchObject({ behavior: "deny" });
 });
 
-test("a Handoff turn asks the SDK for its one write tool, and an ordinary turn asks for nothing", async () => {
+test("a read command runs freely, and anything that could change something does not", () => {
+  for (const command of [
+    "git status --porcelain",
+    "git log --oneline -5",
+    "git diff HEAD -- src",
+    "git show HEAD:README.md",
+    "git rev-parse --abbrev-ref HEAD",
+    "git ls-files",
+    "git blame src/agent/runner.ts",
+    "git grep canUseTool",
+    "gh pr view 12",
+    "gh pr list",
+    "gh pr diff 12",
+    "gh pr checks 12",
+    "gh issue view 3",
+    "gh issue list",
+    "gh repo view",
+    "gh run view 9",
+    "gh run list",
+    "ls -la",
+    "cat package.json",
+    "head -20 README.md",
+    "tail -5 .sandbox/server.log",
+    "wc -l src/agent/runner.ts",
+    "grep -n ask src/agent/runner.ts",
+    "rg canUseTool src",
+    "pwd",
+  ]) {
+    expect(isReadCommand(command)).toBe(true);
+  }
+  // The owner's PreToolUse hook rewrites the command before the callback sees it, so one wrapper is
+  // stripped: what is left is the read the model asked for.
+  expect(isReadCommand("'/Users/owner/bin/caveman' shrink -- git status --porcelain")).toBe(true);
+
+  for (const command of [
+    "git commit -m x",
+    "git branch feature",
+    "git status; rm -rf x",
+    "cat a > b",
+    "git diff --output=x",
+    "rg --pre sh x",
+    "echo $(whoami)",
+    "git status\nrm -rf x",
+    "find . -delete",
+    "gh pr merge 12",
+    "",
+  ]) {
+    expect(isReadCommand(command)).toBe(false);
+  }
+});
+
+test("a Thread turn lets a read tool through and confirms everything else", async () => {
+  const asked: AgentQuestion[][] = [];
+  const askedOnce = async (questions: AgentQuestion[]) => {
+    asked.push(questions);
+    const question = questions[0]?.question ?? "";
+    return { [question]: "Allow" };
+  };
+  const canUse = await canUseToolOf(askedOnce);
+
+  expect(await canUse("Read", { file_path: "README.md" })).toEqual({
+    behavior: "allow",
+    updatedInput: { file_path: "README.md" },
+  });
+  expect(asked).toHaveLength(0);
+
+  expect(await canUse("Bash", { command: "git push origin main" })).toEqual({
+    behavior: "allow",
+    updatedInput: { command: "git push origin main" },
+  });
+  // The confirmation the owner sees is the command itself, with two ways to answer it.
+  expect(asked[0]).toEqual([
+    {
+      header: "Allow?",
+      question: "git push origin main",
+      multiSelect: false,
+      options: [{ label: "Allow" }, { label: "Deny" }],
+    },
+  ]);
+
+  // A tool the read list does not name is confirmed by name and input, an MCP tool included.
+  expect(await canUse("mcp__caveman__caveman_compress", { text: "x" })).toMatchObject({ behavior: "allow" });
+  expect(asked[1]?.[0]?.question).toBe('mcp__caveman__caveman_compress {"text":"x"}');
+});
+
+test("the owner's deny stops the command, and a second confirmation is not left waiting", async () => {
+  const canUse = await canUseToolOf(async (questions) => ({
+    [questions[0]?.question ?? ""]: "Deny",
+  }));
+  const denied = await canUse("Bash", { command: "git push origin main" });
+  expect(denied).toMatchObject({ behavior: "deny" });
+  expect(denied).toHaveProperty("message", expect.stringContaining("owner denied"));
+
+  // threads.ts answers a question a parallel tool asked while one is open with no answer at all.
+  const busy = await canUseToolOf(async () => ({}));
+  const unanswered = await busy("Bash", { command: "git push origin main" });
+  expect(unanswered).toMatchObject({ behavior: "deny" });
+  expect(unanswered).toHaveProperty("message", expect.stringContaining("Another confirmation is open"));
+});
+
+test("a run with no one to ask keeps auto mode's decision", async () => {
+  const canUse = await canUseToolOf(undefined);
+  expect(await canUse("Bash", { command: "git push origin main" })).toMatchObject({ behavior: "allow" });
+});
+
+test("a Thread turn puts every tool to the owner and offers no edit, and an Agent Session's run asks nothing", async () => {
   sdkOptions.length = 0;
-  for await (const _ of sdkRunner.run("/handoff", { cwd: tempDir(), handoff: true })) {
+  const ask = async () => ({});
+  for await (const _ of sdkRunner.run("hello", { cwd: tempDir(), ask })) {
     // The options, not the events, are what this test reads.
   }
-  for await (const _ of sdkRunner.run("hello", { cwd: tempDir() })) {
+  for await (const _ of sdkRunner.run("/handoff", { cwd: tempDir(), ask, handoff: true })) {
+    // As above.
+  }
+  for await (const _ of sdkRunner.run("/update-pr-body", { cwd: tempDir() })) {
     // As above.
   }
 
-  const [handoff, ordinary] = sdkOptions;
-  // Auto mode's classifier decides a Write, so an ask rule is the only thing that reaches the
-  // guard; the other write tools are shut rather than left to that classifier.
-  expect(handoff?.settings).toEqual({ permissions: { ask: ["Write"] } });
+  const [thread, handoff, session] = sdkOptions;
+  // A Thread turn may read freely and change nothing without the owner: the ask rule puts every
+  // tool call to `canUseTool`, and the edits are shut so the model is never offered one.
+  expect(thread?.settings).toEqual({ permissions: { ask: ["*"] } });
+  expect(thread?.disallowedTools).toEqual(["Edit", "MultiEdit", "NotebookEdit", "Write"]);
+  // A Handoff turn writes its one document, so `Write` stays on offer for its guard to decide.
+  expect(handoff?.settings).toEqual({ permissions: { ask: ["*"] } });
   expect(handoff?.disallowedTools).toEqual(["Edit", "MultiEdit", "NotebookEdit"]);
-  expect(ordinary?.settings).toBeUndefined();
-  expect(ordinary?.disallowedTools).toBeUndefined();
+  // The Agent Session's own runs keep today's options: auto mode decides them, nothing is asked.
+  expect(session?.settings).toBeUndefined();
+  expect(session?.disallowedTools).toBeUndefined();
 });
+
+/** The callback one run hands the SDK, so its answers are the assertion, not a guess about them. */
+const canUseToolOf = async (
+  ask: ((questions: AgentQuestion[]) => Promise<Record<string, string>>) | undefined,
+): Promise<(tool: string, input: Record<string, unknown>) => Promise<Record<string, unknown>>> => {
+  sdkOptions.length = 0;
+  const options = ask === undefined ? { cwd: tempDir() } : { cwd: tempDir(), ask };
+  for await (const _ of sdkRunner.run("hello", options)) {
+    // The callback, not the events, is what these tests read.
+  }
+  const canUse = sdkOptions[0]?.["canUseTool"];
+  if (typeof canUse !== "function") throw new Error("the run handed the SDK no canUseTool");
+  return canUse as (tool: string, input: Record<string, unknown>) => Promise<Record<string, unknown>>;
+};
