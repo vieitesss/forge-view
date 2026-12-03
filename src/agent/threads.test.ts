@@ -202,6 +202,38 @@ test("an Item nobody asked about yet has an empty Thread", () => {
   });
 });
 
+test("a Thread written before Handoff existed still reads, and takes a turn like any other", async () => {
+  const runner = fakeRunner(says("sdk-2", "It still does."));
+  const store = trackedStore();
+  // The shape the store already holds: a Thread that never had a Handoff has no field for one.
+  store.putAgentSession("acme/widgets", "thread:acme/widgets:42", {
+    repo: "acme/widgets",
+    number: 42,
+    state: "idle",
+    sessionId: "sdk-1",
+    messages: [
+      { from: "owner", text: "What does it add?", at: EPOCH },
+      { from: "agent", text: "It adds a widget.", at: EPOCH },
+    ],
+    question: null,
+    denials: [],
+    error: null,
+  });
+  const threads = createThreads(deps(runner, store));
+
+  expect(threads.get("acme/widgets", 42)).toMatchObject({ state: "idle", sessionId: "sdk-1", handoff: null });
+
+  expect(threads.post({ ...item, text: "Still?" })).toBe("posted");
+  const done = await until(threads, "idle");
+  expect(runner.resumes).toEqual(["sdk-1"]);
+  expect(done.messages.map((message) => message.text)).toEqual([
+    "What does it add?",
+    "It adds a widget.",
+    "Still?",
+    "It still does.",
+  ]);
+});
+
 test("a turn the SDK fails records the error, and the session it had is still the one to resume", async () => {
   const threads = createThreads(
     deps(
