@@ -832,7 +832,7 @@ test("an issue's header has no PR health row", async () => {
   expect(html).not.toContain(`id="item-health"`);
 });
 
-test("the Agent menu closes the title line and stays out of the identity row", async () => {
+test("the Agent button closes the title line and stays out of the identity row", async () => {
   const { store, handler } = app();
   store.track("acme/busy");
   store.putItem("acme/busy", 7, ownPr("acme/busy", 7));
@@ -842,12 +842,14 @@ test("the Agent menu closes the title line and stays out of the identity row", a
   const { identity } = rowsOf(html);
 
   expect(title).toContain(`<span class="item-title-text">PR 7</span>`);
-  expect(title).toContain(`id="agent-menu"`);
+  // The button that opens the Thread closes the row; the Agent's verbs are the panel's, not its.
+  expect(title).toContain(`<button type="button" class="thread-agent-button" data-thread-toggle`);
+  expect(title).not.toContain(`id="agent-menu"`);
   expect(title).not.toContain(`id="item-meta"`);
-  expect(identity).not.toContain("agent-menu");
+  expect(identity).not.toContain("thread-agent-button");
 });
 
-test("a title that wraps keeps the Agent menu on the right of its first line", async () => {
+test("a title that wraps keeps the Agent button on the right of its first line", async () => {
   const { store, handler } = app();
   store.track("acme/busy");
   store.putItem("acme/busy", 7, ownPr("acme/busy", 7));
@@ -2817,7 +2819,13 @@ type Script = (prompt: string, options: AgentRunOptions) => AsyncIterable<AgentE
 
 /** The one question a Thread's run puts to the owner. */
 const fruits: AgentQuestion[] = [
-  { question: "Which fruit?", header: "Fruit", multiSelect: false, options: [{ label: "banana" }, { label: "cherry" }] },
+  {
+    question: "Which fruit?",
+    header: "Fruit",
+    multiSelect: false,
+    // One option the tool explains, so the panel has to show the explanation too.
+    options: [{ label: "banana" }, { label: "cherry", description: "the sour one" }],
+  },
 ];
 
 const threadAgent = (script: Script): ThreadAgent => {
@@ -2981,4 +2989,211 @@ test("a Thread route refuses an untracked repository, an unknown Item, a cross-o
   expect((await postJson(handler, "/api/thread/acme/app/5/answer", { answers: { "Which fruit?": "" } })).status).toBe(400);
   expect((await postJson(handler, "/api/thread/acme/app/5/answer", { answers: { "Which fruit?": "   " } })).status).toBe(400);
   expect((await postJson(handler, "/api/thread/acme/app/5/answer", { answers: { "Which fruit?": "banana" } })).status).toBe(409);
+});
+
+/* ---------- The Thread panel: the Item's Thread, on the page ---------- */
+
+/** A run the Agent was refused an action in, and then stopped: what a Thread reports after it. */
+const refusedAgent = (): ThreadAgent =>
+  threadAgent(async function* () {
+    yield { type: "session-id", id: "sdk-thread" };
+    yield {
+      type: "denied",
+      denial: { id: "t1", tool: "Bash", input: { command: "git push origin main" }, message: "auto mode blocked this" },
+    };
+    yield { type: "error", message: "the run stopped after a refused action" };
+  });
+
+/** Starts a Thread's turn the way the composer does, and answers what the route said. */
+const askThread = async (handler: ReturnType<typeof app>["handler"], text: string): Promise<number> =>
+  (await postJson(handler, "/api/thread/acme/app/5/messages", { text })).status;
+
+/** One rule's declarations, as the stylesheet writes them. */
+const styleRule = (selector: string): string => {
+  const start = STYLES.indexOf(`\n${selector} {`);
+  return STYLES.slice(start, STYLES.indexOf("}", start));
+};
+
+test("an Item with no message shows its Thread folded, named, and the commands it offers", async () => {
+  const { store: s, handler } = app();
+  s.track("acme/app");
+  s.putItem("acme/app", 5, ownPr("acme/app", 5));
+
+  const page = await (await get(handler, "/item/acme/app/5")).text();
+  const empty = page.slice(page.indexOf(`class="thread-empty"`), page.indexOf(`class="thread-composer"`));
+
+  // The page starts folded around a Thread with nothing in it, and says where its routes are.
+  expect(page).toContain(`<div id="item-page" data-thread-folded>`);
+  expect(page).toContain(`data-thread="acme/app#5"`);
+  expect(page).toContain(`data-thread-poll="/api/thread/acme/app/5"`);
+  expect(page).toContain(`data-thread-state="idle"`);
+  expect(page).toContain(`data-thread-start="folded"`);
+  // The button is rendered twice — the title line's copy and the panel's header — and no more.
+  expect(page.match(/data-thread-toggle/g)).toHaveLength(2);
+  // An idle Thread wears no dot.
+  expect(page).not.toContain(`class="thread-dot`);
+  // The empty state: what the Thread is about, and the commands its Item offers.
+  expect(empty).toContain("<p>Thread about acme/app#5.</p>");
+  expect(empty).toContain("<p>Ask anything or use a command:</p>");
+  expect(empty).toContain("<li><code>/update-pr-body</code></li>");
+  expect(empty).not.toContain("/handoff"); // there is nothing to hand off yet
+});
+
+test("an open Thread shows the owner's words tinted and the agent's reply as Markdown", async () => {
+  const answer = "It adds **one** widget:\n\n- the `W` class\n- a test\n\n<script>alert(1)</script> [a link](javascript:alert(1))";
+  const { store: s, handler } = app({ agentRunner: answeringAgent(answer) });
+  s.track("acme/app");
+  s.putItem("acme/app", 5, detail("acme/app", 5));
+
+  expect(await askThread(handler, "What does it add?")).toBe(202);
+  await threadState(handler, "idle");
+  const page = await (await get(handler, "/item/acme/app/5")).text();
+
+  // A Thread with a message opens: folded it would hide the conversation the owner came for.
+  expect(page).toContain(`<div id="item-page">`);
+  expect(page).not.toContain(`<div id="item-page" data-thread-folded>`);
+  expect(page).toContain(`data-thread-start="open"`);
+  expect(page).toContain(`<li class="thread-turn thread-owner"><div class="thread-who">You `);
+  expect(page).toContain(`<div class="thread-bubble">What does it add?</div>`);
+  expect(page).toContain(`<li class="thread-turn thread-agent"><div class="thread-who">Agent `);
+  expect(page).toContain(`<div class="thread-bubble md"><p>It adds <strong>one</strong> widget:</p>`);
+  expect(page).toContain("<ul><li>the <code>W</code> class</li><li>a test</li></ul>");
+  // The run's own text is text: a tag it wrote and a `javascript:` link arrive as characters.
+  expect(page).toContain("&lt;script&gt;alert(1)&lt;/script&gt; [a link](javascript:alert(1))");
+  expect(page).not.toContain("<script>alert");
+  expect(page).not.toContain(`href="javascript:`);
+  // With a message in it the Thread offers Handoff too, and the composer's note names both commands.
+  expect(page).toContain("Ask anything, or type /update-pr-body, /handoff.");
+  // The run has a session, so the command that resumes it is there while the Thread is idle too.
+  expect(page).toContain(`<code>claude --resume sdk-thread</code>`);
+  expect(page).toContain(`data-thread-copy="claude --resume sdk-thread"`);
+});
+
+test("a waiting Thread asks its question on the page and answers it there", async () => {
+  const { store: s, handler } = app({ agentRunner: askingAgent() });
+  s.track("acme/app");
+  s.putItem("acme/app", 5, detail("acme/app", 5));
+
+  expect(await askThread(handler, "Which fruit?")).toBe(202);
+  await threadState(handler, "waiting");
+  const page = await (await get(handler, "/item/acme/app/5")).text();
+
+  expect(page).toContain(`data-thread-state="waiting"`);
+  expect(page).toContain(`<span class="thread-dot waiting"`);
+  expect(page).toContain(`<div class="thread-question"><p class="thread-ask-header">Fruit</p><p>Which fruit?</p>`);
+  // One button per option, carrying the question it answers and the label it answers with.
+  expect(page).toContain(
+    `<button type="button" class="thread-option" data-thread-answer="Which fruit?" data-thread-label="banana"><span>banana</span></button>`,
+  );
+  // An option the tool explains carries the explanation under its label, in a line of its own.
+  expect(page).toContain(
+    `data-thread-label="cherry"><span>cherry</span><span class="thread-option-note">the sour one</span></button>`,
+  );
+  // The box is closed while the question owns the turn, and the note says where the answer goes.
+  expect(page).toContain(`<textarea class="thread-input" data-thread-input rows="1" disabled`);
+  expect(page).toContain("Answer the question above.");
+  // Waiting on a question, the session it is in is still one the owner can resume.
+  expect(page).toContain(`data-thread-copy="claude --resume sdk-thread"`);
+});
+
+test("a running Thread says so on the button, and its composer waits", async () => {
+  const { store: s, handler } = app({ agentRunner: busyAgent() });
+  s.track("acme/app");
+  s.putItem("acme/app", 5, detail("acme/app", 5));
+
+  expect(await askThread(handler, "What does it add?")).toBe(202);
+  const page = await (await get(handler, "/item/acme/app/5")).text();
+
+  expect(page).toContain(`data-thread-state="running"`);
+  expect(page).toContain(`<span class="thread-dot running"`);
+  expect(page).toContain(`<textarea class="thread-input" data-thread-input rows="1" disabled`);
+  expect(page).toContain("The agent is answering. Ask again when it is done.");
+});
+
+test("a failed Thread reports its error, what it was refused, and the command that resumes it", async () => {
+  const { store: s, handler } = app({ agentRunner: refusedAgent() });
+  s.track("acme/app");
+  s.putItem("acme/app", 5, detail("acme/app", 5));
+
+  expect(await askThread(handler, "Push it for me?")).toBe(202);
+  await threadState(handler, "failed");
+  const page = await (await get(handler, "/item/acme/app/5")).text();
+
+  expect(page).toContain(`data-thread-state="failed"`);
+  expect(page).toContain(`<span class="thread-dot failed"`);
+  expect(page).toContain(`<p class="thread-error">the run stopped after a refused action</p>`);
+  // A refusal is a report, never an approval: the tool and the words the Agent read.
+  expect(page).toContain("Blocked, reported after the fact");
+  expect(page).toContain(`<ul class="thread-denials"><li><code>Bash</code> auto mode blocked this</li></ul>`);
+  expect(page).toContain(`<code>claude --resume sdk-thread</code>`);
+  expect(page).toContain(`data-thread-copy="claude --resume sdk-thread"`);
+  // A stopped run leaves the box open: the owner's next message continues the Thread.
+  expect(page).not.toContain(`data-thread-input rows="1" disabled`);
+  expect(page).toContain("The run stopped. Ask again, or resume the Agent Session in the terminal.");
+});
+
+test("the command list is the Item's own, and an Item that offers none says so", async () => {
+  const { store: s, handler } = app({ implementation: () => WORK });
+  s.track("acme/app");
+  s.putItem("acme/app", 1, conflictedPr("acme/app", 1));
+  s.putItem("acme/app", 2, openIssue("acme/app", 2));
+  s.track("acme/other");
+  s.putItem("acme/other", 3, detail("acme/other", 3, { viewerDidAuthor: false }));
+
+  /** The commands one page lists, in the order it lists them. */
+  const commandsOf = (page: string): string[] =>
+    [...page.slice(page.indexOf(`class="thread-empty"`), page.indexOf(`class="thread-composer"`)).matchAll(/<li><code>(\/[\w-]+)<\/code><\/li>/g)].map(
+      (match) => match[1] ?? "",
+    );
+  const conflicting = commandsOf(await (await get(handler, "/item/acme/app/1")).text());
+  const issue = commandsOf(await (await get(handler, "/item/acme/app/2")).text());
+  const foreign = await (await get(handler, "/item/acme/other/3")).text();
+
+  // The owner's PR: its body, and the conflicts it has.
+  expect(conflicting).toEqual(["/update-pr-body", "/resolve-conflicts"]);
+  // An open issue with a directory to open: Implement, and nothing a PR alone offers.
+  expect(issue).toEqual(["/implement"]);
+  // A PR that is neither the owner's nor conflicting offers no command, and says what is left.
+  expect(commandsOf(foreign)).toEqual([]);
+  expect(foreign).toContain("<p>Ask anything about this Item.</p>");
+});
+
+test("the panel is a viewport-tall column whose header holds the button where the title line had it", () => {
+  // The width lives on the page, because opening the panel takes it from the Item's column...
+  expect(styleRule("body:has(#thread-panel)")).toContain("--thread-panel: 380px");
+  expect(styleRule("body:has(#item-page:not([data-thread-folded])) main.shell")).toContain(
+    "margin-right: var(--thread-panel)",
+  );
+  // ...and only where the column keeps a readable width: narrower than that, the panel lies over
+  // the page and takes nothing from it.
+  expect(STYLES).toContain("@media (min-width: 1100px) {\nbody:has(#item-page:not([data-thread-folded])) main.shell");
+  // A column of its own at the page's right edge, as tall as the viewport, never scrolled itself.
+  expect(styleRule("#thread-panel")).toContain("position: fixed");
+  expect(styleRule("#thread-panel")).toContain("top: 0");
+  expect(styleRule("#thread-panel")).toContain("right: 0");
+  expect(styleRule("#thread-panel")).toContain("height: 100dvh");
+  expect(styleRule("#thread-panel")).toContain("width: var(--thread-panel)");
+  // Only the conversation scrolls; the head and the composer stay where they are. An unbroken
+  // string wraps inside it, so no message gets a scrollbar of its own.
+  expect(styleRule("#thread-panel .thread-body")).toContain("overflow-y: auto");
+  expect(styleRule("#thread-panel .thread-body")).toContain("overflow-wrap: anywhere");
+  expect(styleRule("#thread-panel .thread-composer")).toContain("flex: none");
+  // The header's right edge is the title line's: the page's gutter, then the column's centring.
+  expect(styleRule("#thread-panel .thread-head")).toContain("justify-content: flex-end");
+  expect(styleRule("#thread-panel .thread-head")).toContain("max(0rem, (100vw - var(--sidebar-w) - var(--shell)) / 2)");
+  // A space of air between the button and the divider, below the button and not around it.
+  expect(styleRule("#thread-panel .thread-head")).toContain("padding: var(--space-4)");
+  expect(styleRule("#thread-panel .thread-head")).toContain("calc(var(--space-1) + var(--space-4)) 0");
+  // The empty Thread is dim, and centred both ways in the conversation area.
+  expect(styleRule("#thread-panel .thread-empty")).toContain("justify-content: center");
+  expect(styleRule("#thread-panel .thread-empty")).toContain("align-items: center");
+  expect(styleRule("#thread-panel .thread-empty")).toContain("color: var(--muted)");
+  // The composer: one prompt box, the send button inside it, the note under it.
+  expect(styleRule("#thread-panel .thread-prompt")).toContain("border-radius: 6px");
+  expect(styleRule("#thread-panel .thread-input:focus")).toContain("outline: none");
+  expect(styleRule("#thread-panel .thread-prompt:focus-within")).toContain("border-color: var(--muted)");
+  expect(styleRule("#thread-panel .thread-send")).toContain("border-radius: 6px");
+  // The dot the button wears while the Thread is not idle.
+  expect(styleRule(".thread-dot.running")).toContain("animation: copilot-pending");
+  expect(styleRule(".thread-dot.failed")).toContain("background: var(--closing)");
 });
