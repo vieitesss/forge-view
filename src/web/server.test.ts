@@ -2819,7 +2819,13 @@ type Script = (prompt: string, options: AgentRunOptions) => AsyncIterable<AgentE
 
 /** The one question a Thread's run puts to the owner. */
 const fruits: AgentQuestion[] = [
-  { question: "Which fruit?", header: "Fruit", multiSelect: false, options: [{ label: "banana" }, { label: "cherry" }] },
+  {
+    question: "Which fruit?",
+    header: "Fruit",
+    multiSelect: false,
+    // One option the tool explains, so the panel has to show the explanation too.
+    options: [{ label: "banana" }, { label: "cherry", description: "the sour one" }],
+  },
 ];
 
 const threadAgent = (script: Script): ThreadAgent => {
@@ -3074,9 +3080,12 @@ test("a waiting Thread asks its question on the page and answers it there", asyn
   expect(page).toContain(`<div class="thread-question"><p class="thread-ask-header">Fruit</p><p>Which fruit?</p>`);
   // One button per option, carrying the question it answers and the label it answers with.
   expect(page).toContain(
-    `<button type="button" class="thread-option" data-thread-answer="Which fruit?" data-thread-label="banana">banana</button>`,
+    `<button type="button" class="thread-option" data-thread-answer="Which fruit?" data-thread-label="banana"><span>banana</span></button>`,
   );
-  expect(page).toContain(`data-thread-label="cherry">cherry</button>`);
+  // An option the tool explains carries the explanation under its label, in a line of its own.
+  expect(page).toContain(
+    `data-thread-label="cherry"><span>cherry</span><span class="thread-option-note">the sour one</span></button>`,
+  );
   // The box is closed while the question owns the turn, and the note says why.
   expect(page).toContain(`<textarea class="thread-input" data-thread-input rows="1" disabled`);
   expect(page).toContain("Answer above, or ask your own question.");

@@ -60,7 +60,7 @@ export function denialLine(denial: DeniedAction): SafeHtml {
 const questionBlock = (questions: AgentQuestion[]): SafeHtml =>
   html`${questions.map(
     (one) => html`<div class="thread-question">${one.header && html`<p class="thread-ask-header">${one.header}</p>`}<p>${one.question}</p><div class="thread-options">${one.options.map(
-      (option) => html`<button type="button" class="thread-option" data-thread-answer="${one.question}" data-thread-label="${option.label}">${option.label}${option.description && html` <span class="muted">${option.description}</span>`}</button>`,
+      (option) => html`<button type="button" class="thread-option" data-thread-answer="${one.question}" data-thread-label="${option.label}"><span>${option.label}</span>${option.description && html`<span class="thread-option-note">${option.description}</span>`}</button>`,
     )}</div></div>`,
   )}`;
 

@@ -287,7 +287,9 @@ body:has(#item-page:not([data-thread-folded])) main.shell { margin-right: var(--
 #thread-panel .thread-command code { user-select: all; }
 .thread-copy, .thread-option { font: inherit; font-size: 12px; color: var(--text);
   background: none; border: 1px solid var(--line); border-radius: 6px; padding: var(--space-1) var(--space-3); cursor: pointer; }
-.thread-option { text-align: left; font-size: 13px; }
+/* An option is a sentence with the tool's own explanation under it, dimmed so the choice reads first. */
+.thread-option { display: flex; flex-direction: column; gap: var(--space-1); text-align: left; font-size: 13px; }
+.thread-option-note { color: var(--muted); font-size: 12px; }
 .thread-copy:hover, .thread-option:hover { background: var(--hover); }
 .thread-option[disabled] { color: var(--muted); cursor: default; }
 /* The composer: one prompt box with the textarea and the send button inside it, the note under it. */
