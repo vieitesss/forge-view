@@ -70,7 +70,7 @@ export interface PageOptions {
 const searchDialog = html`<dialog class="search-modal" id="search-modal" role="dialog" aria-modal="true" aria-label="Search">
 <input class="search-input" id="search-input" type="text" role="combobox" placeholder="Search Items and Tracked Repositories"
   autocomplete="off" spellcheck="false" aria-autocomplete="list" aria-expanded="false" aria-controls="search-results" aria-describedby="search-hint">
-<p class="search-hint" id="search-hint">Type a number like <code>#123</code>, a title, or <code>repo#123</code>. ⌘Enter opens a new tab.</p>
+<p class="search-hint" id="search-hint">Type a number like <code>#123</code>, a title, <code>repo#123</code>, or paste a GitHub link. ⌘Enter opens a new tab.</p>
 <div class="search-results" id="search-results" role="listbox" aria-label="Search results"></div>
 </dialog>`;
 

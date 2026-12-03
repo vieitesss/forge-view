@@ -16,8 +16,12 @@ import type { Link, LinkTarget } from "./types.ts";
 const SCAN =
   /```[\s\S]*?```|`[^`\n]*`|https?:\/\/[^\s<>()\[\]"']+|(?:^|[\s([{<*_"']|[\w.-])#(\d+)(?![\w;:])/g;
 
-/** A GitHub issue or PR URL. Any other URL is not a Link, and its `#` is never a reference. */
-const GITHUB_URL = /^https?:\/\/github\.com\/([\w.-]+)\/([\w.-]+)\/(?:issues|pull)\/(\d+)(?!\w)/;
+/**
+ * A GitHub issue or PR URL, read from its start. Only github.com, and only those two paths; any
+ * path, query or fragment after the number is left out of the match. The Search picker reads a
+ * pasted one as the reference it names, so both places share this pattern.
+ */
+export const GITHUB_URL = /^https?:\/\/github\.com\/([\w.-]+)\/([\w.-]+)\/(?:issues|pull)\/(\d+)(?!\w)/;
 
 const NAME = /[\w.-]/;
 
