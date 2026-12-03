@@ -39,12 +39,30 @@ const stacked = (rows: Row[]) => {
   return element;
 };
 
-/** A page whose `<html>` names `view` and whose expanded files each hold one stacked rendering. */
-const page = (view: string | null, files: ReturnType<typeof stacked>[]) => {
+/** One Stacked / Split button, recording the pressed state it is given. */
+const button = (view: string) => {
+  const it = {
+    view,
+    pressed: "",
+    getAttribute: (name: string) => (name === "data-diff-view" ? it.view : null),
+    setAttribute: (name: string, value: string) => {
+      if (name === "aria-pressed") it.pressed = value;
+    },
+  };
+  return it;
+};
+
+/** A page whose `<html>` names `view`, whose expanded files each hold one stacked rendering, and
+ * whose Diff panel carries the two view buttons. */
+const page = (view: string | null, files: ReturnType<typeof stacked>[], buttons = [button("stacked"), button("split")]) => {
   globals["document"] = {
     documentElement: { dataset: view ? { diffView: view } : {} },
-    querySelectorAll: (selector: string) => (selector === "details.file[open]" ? files.map((element) => ({ querySelector: () => element })) : []),
+    querySelectorAll: (selector: string) => {
+      if (selector === "[data-diff-view]") return buttons;
+      return selector === "details.file[open]" ? files.map((element) => ({ querySelector: () => element })) : [];
+    },
   };
+  return { buttons };
 };
 
 test("the rows read off the stacked lines rebuild the split table the server used to send", () => {
@@ -69,4 +87,14 @@ test("the split view builds each expanded file's table, once", () => {
   syncSplitViews();
 
   expect(file.built).toEqual([{ where: "afterend", markup: SPLIT }]);
+});
+
+test("the switch says which view is on, on the page's own state", () => {
+  const split = page("split", []);
+  syncSplitViews();
+  expect(split.buttons.map((it) => it.pressed)).toEqual(["false", "true"]);
+
+  const stacked = page(null, []);
+  syncSplitViews();
+  expect(stacked.buttons.map((it) => it.pressed)).toEqual(["true", "false"]);
 });

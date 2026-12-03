@@ -32,8 +32,19 @@ function buildSplit(file: Element): void {
   stacked.insertAdjacentHTML("afterend", String(splitHtml(pairRows(rowsFrom(stacked)))));
 }
 
+/** Says which view is on: both buttons carry `aria-pressed` from the same dataset the CSS reads. */
+function syncViewButtons(): void {
+  const split = document.documentElement.dataset["diffView"] === "split";
+  for (const button of document.querySelectorAll<Element>("[data-diff-view]")) {
+    button.setAttribute("aria-pressed", String(split === (button.getAttribute("data-diff-view") === "split")));
+  }
+}
+
 /** Builds the split table of every file split shows now, which is the expanded ones. */
 export function syncSplitViews(): void {
+  // A streamed Diff pane brings its own switch: the pressed button follows every place the view is
+  // named, so this is here and not only where the dataset is written.
+  syncViewButtons();
   if (document.documentElement.dataset["diffView"] !== "split") return;
   for (const file of document.querySelectorAll<Element>("details.file[open]")) buildSplit(file);
 }
