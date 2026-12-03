@@ -77,6 +77,9 @@ export function repoSection(repo: string, cached: Cached<RepoItems> | null, erro
     ${error && html`<p class="repo-error">could not refresh: ${error}</p>`}</section>`;
 }
 
+/** What Home is called: its `<title>` and the hidden heading that names the page for a screen reader. */
+export const HOME_TITLE = "In-flight PRs";
+
 /** What Home says when no repository has a section. */
 export function emptyMessage(tracked: number): SafeHtml {
   return tracked
@@ -85,4 +88,4 @@ export function emptyMessage(tracked: number): SafeHtml {
 }
 
 export const homeContent = (sections: Child, empty: Child): SafeHtml =>
-  html`<section id="inflight">${sections}</section>\n<p class="muted" id="home-empty">${empty}</p>`;
+  html`<h1 class="sr-only">${HOME_TITLE}</h1>\n<section id="inflight">${sections}</section>\n<p class="muted" id="home-empty">${empty}</p>`;

@@ -14,7 +14,7 @@ import { openStore, type Store } from "../store/index.ts";
 import { avatar } from "./avatar.ts";
 import { ISSUE_CLOSED_ICON, ISSUE_ICON, MERGED_ICON, PR_CLOSED_ICON, PR_DRAFT_ICON, PR_ICON } from "./icons.ts";
 import { createHandler } from "./server.ts";
-import { STYLES } from "./styles.ts";
+import { STYLES, THEME_COLOR } from "./styles.ts";
 
 let store: Store | undefined;
 /** Every run's working directory: a real temp directory the registry created. */
@@ -173,6 +173,17 @@ test("Home lists cached In-flight PRs under their repository and hides repositor
   expect(html).not.toContain("Someone else&#39;s");
   expect(html).toContain(`<h2><a href="/repo/acme/busy">`);
   expect(html).not.toContain(`<h2><a href="/repo/acme/quiet">`);
+});
+
+test("Home names itself in a hidden h1 that says what the title says", async () => {
+  const { store, handler } = app();
+  store.track("acme/busy");
+  store.putRepo("acme/busy", listing("acme/busy", [pr("acme/busy", 7)]));
+
+  const html = await (await get(handler, "/")).text();
+
+  expect(html).toContain(`<h1 class="sr-only">In-flight PRs</h1>`);
+  expect(html).toContain(`<title>In-flight PRs · Forge View</title>`);
 });
 
 test("the review overlay's send route refuses a POST from another page", async () => {
@@ -823,7 +834,7 @@ test("the Item header keeps identity on its own row and PR health on the next", 
   expect(identity).toContain(`<span class="badge state-open" role="img" title="Open pull request" aria-label="Open pull request">${PR_ICON}open</span>`);
   expect(identity).toContain(`<a class="gh-ref" href="https://github.com/acme/app/pull/5" target="_blank" rel="noreferrer" ${MARKED}>acme/app#5</a>`);
   expect(identity).toContain("alice");
-  expect(identity).toContain("updated 2026-05-01");
+  expect(identity).toContain(`updated <time datetime="2026-05-01T09:00:00Z">May 1, 2026</time>`);
   expect(identity).not.toContain("checks-pop");
   expect(identity).not.toContain("pr-copilot");
   expect(identity).not.toContain("Checks");
@@ -1200,6 +1211,19 @@ test("History interleaves comments, review threads and commits, newest first", a
   expect(order).toEqual([...order].sort((a, b) => a - b));
 });
 
+test("History stamps are Intl dates in UTC, not sliced ISO", async () => {
+  const { store, handler } = app();
+  store.track("acme/app");
+  // 23:30 UTC keeps its own day in UTC; an ambient zone east of it would roll over to May 3.
+  store.putItem("acme/app", 5, detail("acme/app", 5, {
+    comments: [{ author: "bob", body: "late", bodyHTML: "<p>late</p>", createdAt: "2026-05-02T23:30:00Z", url: "https://x/c", path: null, line: null }],
+  }));
+
+  const html = await (await get(handler, "/item/acme/app/5")).text();
+
+  expect(html).toContain(`<time datetime="2026-05-02T23:30:00Z">May 2, 2026 at 23:30</time>`);
+});
+
 test("History shows a review body with its state at submittedAt and skips empty-body reviews", async () => {
   const review = (body: string, state: "APPROVED" | "CHANGES_REQUESTED" | "COMMENTED", submittedAt: string) => ({ author: "copilot", body, bodyHTML: `<p>${body}</p>`, state, submittedAt, url: "https://x/review" });
   const { store, handler } = app();
@@ -1530,8 +1554,34 @@ test("the sidebar opens the Search picker above Home, and every page carries the
   const input = html.slice(html.indexOf(`id="search-input"`), html.indexOf(`id="search-hint"`));
   expect(input).toContain(`type="text"`);
   expect(input).not.toContain(`type="search"`);
+  // The dialog's own aria-label names the dialog; the field needs a name of its own, and a
+  // placeholder is not one. `name` so a search engine's form field is still identifiable.
+  expect(input).toContain(`aria-label="Search"`);
+  expect(input).toContain(`name="q"`);
   expect(html).toContain(`role="combobox"`);
   expect(html).toContain(`role="listbox"`);
+});
+
+test("every page opens with a skip link that targets the content column", async () => {
+  const { store, handler } = app();
+  store.track("acme/app");
+
+  const html = await (await get(handler, "/")).text();
+  const afterBody = html.slice(html.indexOf("<body>") + "<body>".length);
+
+  expect(afterBody.trimStart().startsWith(`<a class="skip-link" href="#main">Skip to content</a>`)).toBe(true);
+  expect(html).toContain(`<main class="shell" id="main" tabindex="-1">`);
+});
+
+test("the browser chrome names the stylesheet's light and dark backgrounds", async () => {
+  const { store, handler } = app();
+  store.track("acme/app");
+
+  const html = await (await get(handler, "/")).text();
+  const head = html.slice(html.indexOf("<head>"), html.indexOf("</head>"));
+
+  expect(head).toContain(`<meta name="theme-color" content="${THEME_COLOR.light}" media="(prefers-color-scheme: light)">`);
+  expect(head).toContain(`<meta name="theme-color" content="${THEME_COLOR.dark}" media="(prefers-color-scheme: dark)">`);
 });
 
 test("the Home link shows the ⌘⇧H shortcut the way Search shows ⌘K, and names it for assistive tech", async () => {

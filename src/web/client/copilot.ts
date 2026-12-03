@@ -1,6 +1,8 @@
 // Copilot's icon: one click asks for a balanced review, with no confirmation step. The
 // handler is delegated, so it also covers rows that arrive with a streamed section.
 
+import { showToast } from "./toast.ts";
+
 /** What the route answers: GitHub's 409 is `already-pending`, anything else a refusal. */
 type Answer = { status: "requested" | "already-pending" } | { status: "error"; message?: string };
 
@@ -34,12 +36,13 @@ async function request(button: HTMLButtonElement): Promise<void> {
     pending(button, PENDING_TITLE);
     return;
   }
-  // Put the button back, and let its title say what went wrong.
+  // Put the button back, say what went wrong on the page, and keep the title saying it too.
   const message = answer.message || FAILED_TITLE;
   button.className = className;
   button.disabled = false;
   button.title = message;
   button.setAttribute("aria-label", message);
+  showToast(message);
 }
 
 export function installCopilot(): void {

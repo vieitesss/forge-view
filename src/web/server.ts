@@ -19,7 +19,7 @@ import { sendFeedback } from "../review/server.ts";
 import type { Poller } from "../poller/index.ts";
 import { parseRepo } from "../repo-id.ts";
 import type { Store } from "../store/index.ts";
-import { emptyMessage, homeContent, repoSection, skeletonSection } from "./home.ts";
+import { HOME_TITLE, emptyMessage, homeContent, repoSection, skeletonSection } from "./home.ts";
 import { graphData } from "./graph.ts";
 import { html, type Child, type SafeHtml } from "./html.ts";
 import { agentPanelParts, canResolveConflicts, canUpdatePrBody, itemPage, itemSkeleton, untrackedItem } from "./item.ts";
@@ -236,7 +236,7 @@ export function createHandler(deps: AppDeps): (request: Request) => Promise<Resp
       return section;
     });
     const empty = pending.length || visible ? "" : emptyMessage(tracked.length);
-    return streamedPage(shell("In-flight PRs", "home", homeContent(sections, empty)), pageEnd(review), async (send) => {
+    return streamedPage(shell(HOME_TITLE, "home", homeContent(sections, empty)), pageEnd(review), async (send) => {
       await Promise.all(
         pending.map(async (repo) => {
           await poller.refreshRepo(repo);

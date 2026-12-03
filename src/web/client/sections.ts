@@ -47,6 +47,7 @@ function handle(section: string, payload: SectionPayload): void {
     case "error": {
       const line = document.createElement("p");
       line.className = "muted";
+      line.setAttribute("role", "status"); // the failure lands without focus: it is announced
       line.textContent = `could not load: ${payload.message ?? "unknown error"}`;
       document.querySelector("main")?.append(line);
       return;

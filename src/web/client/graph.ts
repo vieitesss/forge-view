@@ -47,6 +47,8 @@ export function mountGraph(container: HTMLElement, data: GraphData): void {
   const nodes: SimNode[] = data.nodes.map((node) => ({ ...node, x: width / 2 + (Math.random() - 0.5) * 60, y: height / 2 + (Math.random() - 0.5) * 60 }));
   const edges: SimEdge[] = data.edges.map((edge) => ({ ...edge }));
   const focused = (node: SimNode): boolean => node.id === data.focus;
+  /** The reader asked for less motion: the layout is settled to rest instead of spreading on screen. */
+  const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
 
   const simulation = forceSimulation<SimNode>(nodes)
     .force("charge", forceManyBody<SimNode>().strength(-190))
@@ -183,9 +185,22 @@ export function mountGraph(container: HTMLElement, data: GraphData): void {
     shape.style.fill = isFocus ? INK_COLOR : node.state ? STATE_COLOR[node.state] : "var(--muted)";
     shape.setAttribute("data-gh-item", node.id); // the delegated hover card (hover.ts) reads this
     shape.style.cursor = "grab";
+    // A keyboard reaches every node: it is a link, named by the Item it opens. It is not wrapped in
+    // an <a>, because d3-drag and the tick loop address these shapes by identity.
+    shape.setAttribute("tabindex", "0");
+    shape.setAttribute("role", "link");
+    shape.setAttribute("aria-label", node.title ? `${node.repo}#${node.number} ${node.title}` : `${node.repo}#${node.number}`);
+    const open = (): void => location.assign(`/item/${node.repo}/${node.number}`);
     shape.addEventListener("click", (event) => {
       // d3-drag suppresses the click that ends a drag, so a click here is a real click.
-      if (!event.defaultPrevented) location.assign(`/item/${node.repo}/${node.number}`);
+      if (!event.defaultPrevented) open();
+    });
+    shape.addEventListener("keydown", (event) => {
+      // An SVG element's events are typed as plain Event: the key is on the KeyboardEvent.
+      const key = (event as KeyboardEvent).key;
+      if (key !== "Enter" && key !== " ") return;
+      event.preventDefault(); // Space would scroll the page instead
+      open();
     });
     shape.addEventListener("dblclick", () => {
       node.fx = null;
@@ -207,7 +222,14 @@ export function mountGraph(container: HTMLElement, data: GraphData): void {
     nodeLayer.append(shape, text);
   }
 
+  if (still) {
+    // Alpha reaches alphaMin within 300 ticks by default: the layout the animation would end at,
+    // reached before the first paint, with no timer left running.
+    simulation.tick(300);
+    simulation.stop();
+  }
   draw();
+  if (still) fit(); // the nodes are already spread, so the canvas takes its height now
   const resized = new ResizeObserver(() => {
     // A replaced page detaches the graph, which reports one last 0×0 size: let it go, and stop
     // the simulation drawing into a node no one sees.
