@@ -3228,6 +3228,9 @@ test("an Item with no message shows its Thread folded, named, and the commands i
   expect(page).toContain(`data-thread-poll="/api/thread/acme/app/5"`);
   expect(page).toContain(`data-thread-state="idle"`);
   expect(page).toContain(`data-thread-start="folded"`);
+  // The prompt box takes the owner's own words, so no browser suggestion list covers it, as none
+  // covers Search.
+  expect(page).toContain(`<textarea class="thread-input" data-thread-input rows="1" autocomplete="off"`);
   // The button is rendered twice — the title line's copy and the panel's header — and no more.
   expect(page.match(/data-thread-toggle/g)).toHaveLength(2);
   // An idle Thread wears no dot.

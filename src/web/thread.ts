@@ -246,7 +246,7 @@ const PLACEHOLDER: Record<ThreadState, string> = {
 const composer = (thread: Thread, commands: readonly ThreadCommand[]): SafeHtml => {
   const locked = thread.state === "running" || thread.state === "waiting";
   return html`<div class="thread-composer">
-  <div class="thread-prompt"><textarea class="thread-input" data-thread-input rows="1"${locked && " disabled"} placeholder="${PLACEHOLDER[thread.state]}" aria-label="Ask the Thread about this Item"></textarea><button type="button" class="thread-send" data-thread-send aria-label="Ask (Enter)" title="Ask (Enter)" disabled><svg viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M12.5 2.5v5a2 2 0 0 1-2 2H3.5M7 6.5 3.5 9.5l3.5 3"/></svg></button></div>
+  <div class="thread-prompt"><textarea class="thread-input" data-thread-input rows="1"${locked && " disabled"} autocomplete="off" placeholder="${PLACEHOLDER[thread.state]}" aria-label="Ask the Thread about this Item"></textarea><button type="button" class="thread-send" data-thread-send aria-label="Ask (Enter)" title="Ask (Enter)" disabled><svg viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M12.5 2.5v5a2 2 0 0 1-2 2H3.5M7 6.5 3.5 9.5l3.5 3"/></svg></button></div>
   <span class="thread-note" role="status">${composerNote(thread, commands)}</span>
   ${commandData(commands)}
 </div>`;
