@@ -71,8 +71,9 @@ const DATA = {
   edges: [],
 };
 
-/** Mount `DATA` on a 600×360 canvas, under the reader's motion preference. */
-const mount = (options: { reduce?: boolean } = {}) => {
+/** Mount `DATA` on a 600×360 canvas, at rest: a unit test needs the settled layout, not the
+ * animation, and a stopped simulation is also one with no timer left running. */
+const mount = (options: { reduce?: boolean } = { reduce: true }) => {
   const created: FakeElement[] = [];
   const svgOf = { svg: FakeElement, g: FakeElement, circle: FakeCircle, rect: FakeRect, line: FakeElement, path: FakeElement, text: FakeElement };
   globals["SVGCircleElement"] = FakeCircle;
@@ -107,6 +108,28 @@ const mount = (options: { reduce?: boolean } = {}) => {
   const shapes = created.filter((element) => "data-gh-item" in element.attrs);
   return { container, shapes, assigned };
 };
+
+test("every node is a link a keyboard can reach, named by the Item it opens", () => {
+  const { shapes } = mount({ reduce: true });
+
+  expect(shapes.map((shape) => shape.attrs["data-gh-item"])).toEqual(["acme/app#1", "acme/app#2"]);
+  expect(shapes.map((shape) => shape.attrs["tabindex"])).toEqual(["0", "0"]);
+  expect(shapes.map((shape) => shape.attrs["role"])).toEqual(["link", "link"]);
+  expect(shapes.map((shape) => shape.attrs["aria-label"])).toEqual(["acme/app#1 Fix the thing", "acme/app#2"]);
+});
+
+test("Enter and Space open the Item a node names, the way a click does", () => {
+  const { shapes, assigned } = mount({ reduce: true });
+  const [first] = shapes;
+
+  shapes[1]?.fire("click");
+  expect(assigned).toEqual(["/item/acme/app/2"]);
+
+  expect(first?.fire("keydown", { key: "Enter" }).prevented).toBe(true);
+  expect(first?.fire("keydown", { key: " " }).prevented).toBe(true);
+  expect(first?.fire("keydown", { key: "a" }).prevented).toBe(false);
+  expect(assigned).toEqual(["/item/acme/app/2", "/item/acme/app/1", "/item/acme/app/1"]);
+});
 
 test("under reduced motion the layout is at rest before the first paint", async () => {
   const { container, shapes } = mount({ reduce: true });
