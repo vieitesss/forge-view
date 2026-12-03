@@ -43,6 +43,21 @@ body { margin: 0; background: var(--bg); color: var(--text); font: 16px/1.6 var(
 a { color: var(--text); text-decoration: none; }
 a:hover { text-decoration: underline; }
 a:focus-visible, button:focus-visible, summary:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; border-radius: 3px; }
+/* The app's one pointer cue, on every target that is not a row of its own: the tint a PR row takes.
+   These are muted or already coloured by state, so a colour change would read as state; the tint
+   reads as the pointer. */
+.seg button:hover, .file > summary:hover, .checks-pop > summary:hover, .checks-all > summary:hover,
+.graph-legend summary:hover, .search-row:hover { background: var(--hover); }
+/* Hidden from the window, not from a screen reader: for the text an accessible page needs and the
+   design does not show. A hairline box, out of reach of the flow and of the pointer. */
+.sr-only { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden;
+  clip-path: inset(50%); white-space: nowrap; border: 0; }
+/* The page's first tab stop: out of the window until it holds the focus, then over the rail's top
+   corner, drawn as the app's small buttons are. */
+.skip-link { position: fixed; top: var(--space-3); left: var(--space-3); z-index: 100; display: inline-block;
+  padding: var(--space-2) var(--space-4); border: 1px solid var(--line); border-radius: 6px; background: var(--panel);
+  color: var(--text); font-size: 13px; line-height: 1.4; transform: translateY(calc(-100% - var(--space-3))); }
+.skip-link:focus-visible { transform: none; border-radius: 6px; }
 .shell { width: 100%; max-width: var(--shell); margin: 0 auto; padding: 0 var(--space-6); }
 main.shell { flex: 1 1 auto; min-width: 0; padding: var(--space-6) var(--space-6) 80px; }
 .layout { display: flex; align-items: flex-start; }
@@ -91,8 +106,9 @@ html[data-sidebar="collapsed"] .sidebar .search-link { justify-content: center; 
 html[data-sidebar="collapsed"] .sidebar .search-link .icon { display: inline; }
 html[data-sidebar="collapsed"] .sidebar .search-link .hint,
 html[data-sidebar="collapsed"] .sidebar .home-link .hint { display: none; }
-h1 { font-size: 22px; line-height: 1.3; margin: 0 0 var(--space-2); }
-h2 { font-size: 15px; }
+/* A long title breaks into lines of even length instead of leaving a widow on the last one. */
+h1 { font-size: 22px; line-height: 1.3; margin: 0 0 var(--space-2); text-wrap: balance; }
+h2 { font-size: 15px; text-wrap: balance; }
 .muted { color: var(--muted); }
 .badge { display: inline-flex; align-items: center; gap: var(--space-1); font-size: 11px; text-transform: uppercase; letter-spacing: .06em; padding: 1px var(--space-2); border-radius: 4px;
   border: 1px solid color-mix(in srgb, currentColor 40%, transparent); color: var(--muted); }
@@ -107,7 +123,7 @@ h2 { font-size: 15px; }
 .gh { font-size: 12px; color: var(--muted); }
 /* A Tracked Repository on Home: a heading and its list, no box. */
 .repo-group { margin-bottom: var(--space-6); }
-.repo-group h2 { font-size: 22px; line-height: 1.3; margin: 0 0 var(--space-2); display: flex; gap: var(--space-3); align-items: baseline; }
+.repo-group h2 { font-size: 22px; line-height: 1.3; margin: 0 0 var(--space-2); display: flex; gap: var(--space-3); align-items: baseline; text-wrap: balance; }
 .repo-group h2 .gh { font-size: 12px; font-weight: 400; }
 .repo-error { margin: var(--space-1) var(--space-2) 0; font-size: 12px; color: var(--muted); }
 /* Dense GitHub-style rows: state icon, #n, title, status icons, updated time at the right. */
@@ -320,7 +336,7 @@ body:has(#item-page:not([data-thread-folded])) main.shell { margin-right: var(--
 .checks-pop > summary::-webkit-details-marker { display: none; }
 .checks-pop.failing > summary { color: var(--closing); } .checks-pop.pending > summary { color: var(--warn); } .checks-pop.success > summary { color: var(--ok); }
 .checks-pop > .checks { position: absolute; z-index: 30; top: calc(100% + var(--space-2)); left: 0; width: max-content; max-width: min(420px, 90vw);
-  max-height: 60vh; overflow: auto; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: var(--space-3); box-shadow: 0 10px 28px var(--shadow); }
+  max-height: 60vh; overflow: auto; overscroll-behavior: contain; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: var(--space-3); box-shadow: 0 10px 28px var(--shadow); }
 .tabs { display: flex; gap: var(--space-6); margin-top: var(--space-3); }
 .tab { padding: var(--space-3) 0; margin-bottom: -1px; font-size: 14px; color: var(--muted); text-decoration: none; border-bottom: 2px solid transparent; }
 .tab:hover { color: var(--text); text-decoration: none; }
@@ -463,14 +479,20 @@ pre.body { white-space: pre-wrap; font: 13px/1.5 var(--mono); margin: 0; }
 .graph-canvas .edge.mention, .graph-legend .edge { stroke: var(--edge); stroke-opacity: .55; }
 .graph-canvas .edge.mention, .graph-legend .edge.mention { stroke-width: 1.5; stroke-dasharray: 4 3; }
 .graph-legend .edge.closing { stroke-width: 5; }
+/* A node is a shape, not a control, so the mark that says it holds the focus is drawn on the shape
+   itself: a ring in the same --focus ink the links' outline uses. */
+.graph-canvas [data-gh-item]:focus-visible { outline: none; stroke: var(--focus); stroke-width: 2px; }
 /* The Search picker: a centered modal over a dimmed backdrop, opened from any page. */
 .search-modal { width: min(640px, calc(100vw - var(--space-7))); margin: auto; padding: 0; border: 1px solid var(--line);
   border-radius: 10px; background: var(--bg); color: var(--text); box-shadow: 0 18px 48px var(--shadow); }
 .search-modal::backdrop { background: color-mix(in srgb, #000 45%, transparent); }
 .search-input { display: block; width: 100%; padding: var(--space-4) var(--space-5); border: 0; border-bottom: 1px solid var(--line);
   background: none; color: var(--text); font: 14px/1.5 var(--sans); outline: none; }
+/* The field wears no ring of its own, so the modal's frame is the one focus it shows: the field is
+   the only thing in the dialog, and the border darkens with it as the composer's box does. */
+.search-modal:focus-within { border-color: var(--muted); }
 .search-hint { margin: 0; padding: var(--space-4) var(--space-5); font-size: 12px; color: var(--muted); }
-.search-results { max-height: 60vh; overflow-y: auto; padding: var(--space-2) 0 var(--space-3); }
+.search-results { max-height: 60vh; overflow-y: auto; overscroll-behavior: contain; padding: var(--space-2) 0 var(--space-3); }
 .search-group { padding: var(--space-3) var(--space-5) var(--space-1); font-size: 12px; letter-spacing: .1em; text-transform: uppercase; color: var(--muted); }
 .search-row { display: flex; gap: var(--space-3); align-items: baseline; padding: var(--space-2) var(--space-5); font-size: 14px; cursor: pointer; }
 .search-row[aria-selected="true"] { background: var(--hover); }
