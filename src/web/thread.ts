@@ -105,6 +105,16 @@ export const threadButton = (thread: Thread, sessions: readonly AgentSession[] =
   return html`<button type="button" class="thread-agent-button" data-thread-toggle aria-controls="agent-panel" aria-expanded="${folded ? "false" : "true"}" aria-label="${words} the Thread" aria-keyshortcuts="Meta+Shift+K Control+Shift+K" title="${words} the Thread (${CHORD})">${AGENT_ICON}Agent${dot && html`<span class="thread-dot ${dot.tone}" role="img" aria-label="${dot.words}" title="${dot.words}"></span>`}</button>`;
 };
 
+/**
+ * The Thread's resume command, at the header's right end: the one place it shows, however many
+ * turns, runs and Handoffs the conversation holds. A Thread with no session has none to resume.
+ */
+const sessionButton = (thread: Thread): SafeHtml | null => {
+  if (thread.sessionId === null) return null;
+  const command = `claude --resume ${thread.sessionId}`;
+  return html`<button type="button" class="thread-copy" data-thread-copy="${command}" title="${command}">Copy session</button>`;
+};
+
 /** A message's time of day, as the server's own clock reads it: the local zone, 24-hour. */
 const atFmt = new Intl.DateTimeFormat("en-US", { hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
 
@@ -143,18 +153,15 @@ function sessionTurn(session: AgentSession): SafeHtml {
 
 /**
  * A Handoff, as the conversation shows it: the owner's command in their bubble, then one status
- * line — running, or, once it is done or failed, the document it wrote with the command that
- * continues the session, or why it wrote none. Both things it leaves are copyable; it opens nothing.
+ * line — running, or, once it is done or failed, the document it wrote, or why it wrote none. The
+ * document is copyable; the session that wrote it is resumed from the header. It opens nothing.
  */
-function handoffTurn(handoff: ThreadHandoff, sessionId: string | null): SafeHtml {
+function handoffTurn(handoff: ThreadHandoff): SafeHtml {
   const said =
     handoff.state === "running" ? "running…" : handoff.state === "done" ? "Handoff written." : (handoff.error ?? "Handoff failed.");
-  // Nothing to continue until the run is over: a Handoff still going is resumed by waiting.
-  const resume = handoff.state !== "running" && sessionId && `claude --resume ${sessionId}`;
   return html`<li class="thread-turn thread-owner thread-run ${handoff.state}" data-thread-handoff>${who("You", handoff.at)}<div class="thread-bubble">${HANDOFF_COMMAND}</div>
   <div class="thread-run-line"><span class="thread-run-status ${handoff.state}" role="status">${said}</span></div>
   ${handoff.path && html`<div class="thread-command"><code>${handoff.path}</code><button type="button" class="thread-copy" data-thread-copy="${handoff.path}">Copy</button></div>`}
-  ${resume && html`<div class="thread-command"><code>${resume}</code><button type="button" class="thread-copy" data-thread-copy="${resume}">Copy</button></div>`}
 </li>`;
 }
 
@@ -166,7 +173,7 @@ function conversation(thread: Thread, sessions: readonly AgentSession[]): SafeHt
   const turns = [
     ...thread.messages.map((message) => ({ at: message.at, turn: turn(message) })),
     ...sessions.map((session) => ({ at: session.startedAt, turn: sessionTurn(session) })),
-    ...(thread.handoff === null ? [] : [{ at: thread.handoff.at, turn: handoffTurn(thread.handoff, thread.sessionId) }]),
+    ...(thread.handoff === null ? [] : [{ at: thread.handoff.at, turn: handoffTurn(thread.handoff) }]),
   ].sort((a, b) => a.at - b.at);
   return html`<ol class="thread-turns">${turns.map((one) => one.turn)}</ol>`;
 }
@@ -190,19 +197,17 @@ const questionBlock = (questions: AgentQuestion[]): SafeHtml =>
   )}`;
 
 /**
- * What a Thread leaves behind: the error of a run that stopped, the actions it was refused — reported
- * here after the fact, because the site cannot approve one — and the command that takes the Agent
- * Session over in the terminal, shown whenever there is a session to resume.
+ * What a Thread leaves behind: the error of a run that stopped, and the actions it was refused —
+ * reported here after the fact, because the site cannot approve one. A Thread with neither is null;
+ * the session the owner resumes is the header's, not this line's.
  */
 function report(thread: Thread): SafeHtml | null {
   const failed = thread.state === "failed";
-  const resume = thread.sessionId && `claude --resume ${thread.sessionId}`;
-  if (!failed && thread.denials.length === 0 && !resume) return null;
+  if (!failed && thread.denials.length === 0) return null;
   return html`<div class="thread-report">
   ${failed && thread.error && html`<p class="thread-error">${thread.error}</p>`}
-  ${thread.denials.length > 0 && html`<p class="muted">Blocked, reported after the fact: the site cannot approve an action. Resume the Agent Session in the terminal to take over.</p>
+  ${thread.denials.length > 0 && html`<p class="muted">Blocked, reported after the fact: the site cannot approve an action. Copy session in the header to take over in the terminal.</p>
   <ul class="thread-denials">${thread.denials.map(denialLine)}</ul>`}
-  ${resume && html`<div class="thread-command"><code>${resume}</code><button type="button" class="thread-copy" data-thread-copy="${resume}">Copy</button></div>`}
 </div>`;
 }
 
@@ -263,14 +268,15 @@ export interface AgentPanelInput {
 }
 
 /**
- * The panel: the Agent button as its header, the conversation — the one thing here that scrolls —
- * with the owner's messages, the Item's runs and the composer at its foot. The status words live
- * on the button's dot, so the open panel does not repeat them.
+ * The panel: the Agent button as its header, with the Thread's resume command at the row's other
+ * end, the conversation — the one thing here that scrolls — with the owner's messages, the Item's
+ * runs and the composer at its foot. The status words live on the button's dot, so the open panel
+ * does not repeat them.
  */
 export function agentPanel({ repo, number, thread, sessions, commands }: AgentPanelInput): SafeHtml {
   const empty = threadStartsFolded(thread, sessions);
   return html`<aside class="agent-panel" id="agent-panel" aria-label="Thread about ${repo}#${number}" data-thread="${`${repo}#${number}`}" data-thread-poll="${threadPath(repo, number)}" data-thread-swap="${agentPanelPath(repo, number)}" data-thread-state="${thread.state}" data-thread-start="${empty ? "folded" : "open"}">
-  <div class="thread-head">${threadButton(thread, sessions)}</div>
+  <div class="thread-head">${threadButton(thread, sessions)}${sessionButton(thread)}</div>
   <div class="thread-body">${empty ? emptyThread(repo, number, commands) : conversation(thread, sessions)}${thread.question && questionBlock(thread.question)}${report(thread)}</div>
   ${composer(thread, commands)}
 </aside>`;

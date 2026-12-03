@@ -248,13 +248,14 @@ body:has(#item-page:not([data-thread-folded])) main.shell { margin-right: var(--
 #agent-panel { position: fixed; top: 0; right: 0; z-index: 30; width: var(--agent-panel); height: 100dvh;
   display: flex; flex-direction: column; padding: var(--space-3) var(--space-4) var(--space-4);
   background: var(--panel); border-left: 1px solid var(--line); }
-/* Open, the Agent button heads the panel at its left end; folded, the title line's copy keeps the
-   right end of that row. Its weight and line are its own rather than the title's: both copies must
-   look alike. The divider sits a space lower than the button needs, so the header reads as a band
-   of its own. */
+/* Open, the Agent button heads the panel at its left end, and the Thread's Copy session sits at
+   the row's other end; folded, the title line's copy keeps the right end of that row. Its weight and
+   line are its own rather than the title's: both copies must look alike. The divider sits a space
+   lower than the button needs, so the header reads as a band of its own. */
 #agent-panel .thread-head { flex: none; display: flex; align-items: center; justify-content: flex-start;
   padding: var(--space-4) 0 calc(var(--space-1) + var(--space-4));
   border-bottom: 1px solid var(--line); }
+#agent-panel .thread-head .thread-copy { margin-left: auto; }
 #agent-panel .thread-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; overflow-wrap: anywhere; }
 /* The turns: the owner's question in its own tinted block, the agent's answer as open prose — the
    bodies' own 16px line, and no scrollbar inside a message. */

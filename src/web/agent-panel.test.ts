@@ -1190,9 +1190,8 @@ test("an open Thread shows the owner's words tinted and the agent's reply as Mar
   // With a message in it the Thread's note still names the commands the Item offers: its PR body,
   // and the Handoff its session now makes possible.
   expect(page).toContain("Ask anything, or type /update-pr-body, /handoff.");
-  // The run has a session, so the command that resumes it is there while the Thread is idle too.
-  expect(page).toContain(`<code>claude --resume sdk-thread</code>`);
-  expect(page).toContain(`data-thread-copy="claude --resume sdk-thread"`);
+  // The run has a session, so the header carries the one command that resumes it while idle too.
+  expect(headOf(page)).toContain(`data-thread-copy="claude --resume sdk-thread"`);
 });
 
 test("the conversation reads in time order: a message, then a run's turn, then the next message", async () => {
@@ -1250,7 +1249,7 @@ test("a waiting Thread asks its question on the page and answers it there", asyn
   expect(page).not.toContain(`data-thread-input rows="1" disabled`);
   expect(page).toContain("Answer the question above.");
   // Waiting on a question, the session it is in is still one the owner can resume.
-  expect(page).toContain(`data-thread-copy="claude --resume sdk-thread"`);
+  expect(headOf(page)).toContain(`data-thread-copy="claude --resume sdk-thread"`);
 });
 
 test("a running Thread says so on the button, and its composer takes text but waits to send", async () => {
@@ -1283,8 +1282,8 @@ test("a failed Thread reports its error, what it was refused, and the command th
   // A refusal is a report, never an approval: the tool and the words the Agent read.
   expect(page).toContain("Blocked, reported after the fact");
   expect(page).toContain(`<ul class="thread-denials"><li><code>Bash</code> auto mode blocked this</li></ul>`);
-  expect(page).toContain(`<code>claude --resume sdk-thread</code>`);
-  expect(page).toContain(`data-thread-copy="claude --resume sdk-thread"`);
+  // The session the run stopped in is the header's command, not the report's.
+  expect(headOf(page)).toContain(`data-thread-copy="claude --resume sdk-thread"`);
   // A stopped run leaves the box open: the owner's next message continues the Thread.
   expect(page).not.toContain(`data-thread-input rows="1" disabled`);
   expect(page).toContain("The run stopped. Ask again, or resume the Agent Session in the terminal.");
@@ -1310,14 +1309,13 @@ test("a Handoff turn continues the Thread's session and shows the document and t
 
   const page = render(panel, s, "acme/app", 5).panel;
   const turn = page.slice(page.indexOf("data-thread-handoff"), page.indexOf("</li>", page.indexOf("data-thread-handoff")));
-  // The owner's command is their bubble, and under it one line: the document, copyable, and the
-  // copyable command that continues the session in a terminal.
+  // The owner's command is their bubble, and under it one line: the document it wrote, copyable.
   expect(turn).toContain(`<div class="thread-bubble">/handoff</div>`);
   expect(turn).toContain(`<span class="thread-run-status done" role="status">Handoff written.</span>`);
   expect(turn).toContain(`<code>${document}</code>`);
   expect(turn).toContain(`data-thread-copy="${document}"`);
-  expect(turn).toContain(`<code>claude --resume sdk-thread</code>`);
-  expect(turn).toContain(`data-thread-copy="claude --resume sdk-thread"`);
+  // The session's command is the header's one job, so the turn itself carries none.
+  expect(turn).not.toContain("claude --resume");
 });
 
 test("a Handoff still running says so, and a Handoff that wrote no document says that", async () => {
@@ -1347,9 +1345,50 @@ test("a Handoff still running says so, and a Handoff that wrote no document says
   expect(failed).toContain(
     `<span class="thread-run-status failed" role="status">the run wrote no document</span>`,
   );
-  // A failed Handoff is over: the session it ran in is one the owner can continue in a terminal.
+  // A failed Handoff is over: the session it ran in is resumed from the header, not from the turn.
   const failedTurn = failed.slice(failed.indexOf("data-thread-handoff"), failed.indexOf("</li>", failed.indexOf("data-thread-handoff")));
-  expect(failedTurn).toContain(`<code>claude --resume sdk-thread</code>`);
+  expect(failedTurn).toContain(`<span class="thread-run-status failed" role="status">the run wrote no document</span>`);
+  expect(failedTurn).not.toContain("claude --resume");
+});
+
+/** The panel's header row: the Agent button, and the Thread's one resume command at its right end. */
+const headOf = (page: string): string => {
+  const start = page.indexOf(`<div class="thread-head">`);
+  return page.slice(start, page.indexOf("</div>", start));
+};
+
+test("a Thread with a session offers its resume command once, in the panel's header", async () => {
+  // A Handoff that wrote its document, and one that wrote none: either way the session survives.
+  const done = panelApp({ agentRunner: handoffAgent(join(tmpdir(), "handoff-forge-view.md")) });
+  const failed = panelApp({ agentRunner: handoffAgent(null) });
+  for (const { store: s, panel } of [done, failed]) {
+    s.track("acme/app");
+    s.putItem("acme/app", 5, detail("acme/app", 5));
+    expect(await askThread(panel, "What does it add?")).toBe(202);
+    await threadState(panel, "idle");
+    expect(await handoffThread(panel)).toBe(202);
+    await threadState(panel, "idle");
+  }
+  expect((await threadOf(failed.panel)).handoff?.state).toBe("failed");
+
+  for (const { store: s, panel } of [done, failed]) {
+    const page = render(panel, s, "acme/app", 5).panel;
+    expect(headOf(page)).toContain(
+      `<button type="button" class="thread-copy" data-thread-copy="claude --resume sdk-thread" title="claude --resume sdk-thread">Copy session</button>`,
+    );
+    // Once: no turn and no report repeats it, so the header is the only place it sits.
+    expect(page.match(/data-thread-copy="claude --resume/g)).toHaveLength(1);
+    expect(page).not.toContain(`<code>claude --resume`);
+  }
+});
+
+test("a Thread with no session renders no resume command", async () => {
+  const { store: s, panel } = panelApp({ agentRunner: answeringAgent("It adds a widget.") });
+  s.track("acme/app");
+  s.putItem("acme/app", 5, detail("acme/app", 5));
+
+  const page = render(panel, s, "acme/app", 5).panel;
+  expect(headOf(page)).not.toContain("data-thread-copy");
 });
 
 test("the Handoff route refuses a Thread with no session, and one that is running or waiting", async () => {
