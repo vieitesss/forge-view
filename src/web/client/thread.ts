@@ -53,23 +53,28 @@ export function threadKey({ key, metaKey, ctrlKey, altKey, shiftKey, composing, 
 }
 
 /**
- * What one message from the composer is: words for the Thread, a command this Item carries, or the
- * word of one it does not — which the panel answers itself, because it never reaches the Thread.
+ * What one message from the composer is: words for the Thread, a command this Item carries, one it
+ * carries with words after it — which it never takes, so the panel answers that here — or the word
+ * of a command it does not carry at all. Neither of the last two reaches the Thread.
  */
 export type Message =
   | { kind: "text" }
   | { kind: "command"; command: ThreadCommand }
+  | { kind: "extra"; command: ThreadCommand }
   | { kind: "unknown"; name: string };
 
 /**
  * Reads one message: a command is exactly one of the Item's own, in full — anything else starting
- * with `/` is a command the panel answers with the ones it does carry.
+ * with `/` names a command the Item carries, with words it does not take, or one it does not carry.
  */
 export function readMessage(text: string, commands: readonly ThreadCommand[]): Message {
   const said = text.trim();
   if (!said.startsWith("/")) return { kind: "text" };
   const command = commands.find((one) => one.command === said);
-  return command ? { kind: "command", command } : { kind: "unknown", name: said.split(/\s+/)[0] ?? said };
+  if (command) return { kind: "command", command };
+  const name = said.split(/\s+/)[0] ?? said;
+  const named = commands.find((one) => one.command === name);
+  return named ? { kind: "extra", command: named } : { kind: "unknown", name };
 }
 
 const pageOf = (): HTMLElement | null => document.getElementById("item-page");
@@ -262,18 +267,26 @@ async function start(input: HTMLTextAreaElement, command: ThreadCommand): Promis
   }
   const { label } = (await response.json()) as { label: string };
   say(panel, `Opened in Rex: ${label}, in ${command.opens}`);
+  // The command went: the box is empty again, one line tall, and never a second POST from the same words.
+  input.value = "";
+  grow(input);
   input.disabled = false;
   syncSend(input);
 }
 
 /** The composer's Enter: the message is sent, and the page reads back what the run does with it. */
-async function send(input: HTMLTextAreaElement): Promise<void> {
+export async function send(input: HTMLTextAreaElement): Promise<void> {
   const panel = input.closest<HTMLElement>(".thread-panel");
   const path = panel?.dataset["threadPoll"];
   const text = input.value.trim();
   if (!panel || !path || text === "") return;
   const commands = commandsOf(panel);
   const message = readMessage(text, commands);
+  if (message.kind === "extra") {
+    // A command the Item carries is the whole message: the box keeps the words, the note says so.
+    say(panel, `${message.command.command} takes no text after it.`);
+    return;
+  }
   if (message.kind === "unknown") {
     // Nothing leaves the page: the box keeps the owner's words to correct, and the note answers.
     say(panel, notHere(message.name, commands));
