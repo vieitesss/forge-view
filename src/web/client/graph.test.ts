@@ -1,11 +1,40 @@
-import { afterEach, expect, test } from "bun:test";
+import { afterAll, afterEach, expect, test } from "bun:test";
 
 import { mountGraph } from "./graph.ts";
 
 const globals = globalThis as unknown as Record<string, unknown>;
 const saved = { circle: globals["SVGCircleElement"], rect: globals["SVGRectElement"], observer: globals["ResizeObserver"] };
 
+/** d3-timer's clock belongs to its module, not to one mount, and it reaches for `setTimeout` and
+ * `setInterval` on every call: one fake owns the clock for this file, so no test sleeps on a real
+ * timer and no frame fires between assertions. */
+const clock = (() => {
+  const queued: (() => void)[] = [];
+  const timers = { setTimeout: globals["setTimeout"], setInterval: globals["setInterval"], clearTimeout: globals["clearTimeout"], clearInterval: globals["clearInterval"] };
+  let id = 0;
+  globals["setTimeout"] = globals["setInterval"] = (run: () => void) => {
+    queued.push(run);
+    return ++id;
+  };
+  globals["clearTimeout"] = globals["clearInterval"] = () => {};
+  return {
+    /** Run the frames queued so far, once each: the frame a real page would have drawn next. A
+     * frame they queue in turn belongs to a page that is gone, so it is dropped. */
+    next(): void {
+      const due = queued.splice(0);
+      for (const run of due) run();
+      queued.length = 0;
+    },
+    restore(): void {
+      Object.assign(globals, timers);
+    },
+  };
+})();
+
 afterEach(() => {
+  // A mount stops its simulation before its frame comes due, so that frame is still queued: run it
+  // here, with the page still in place, and every test starts from a clock with nothing pending.
+  clock.next();
   for (const [key, value] of [
     ["document", undefined],
     ["location", undefined],
@@ -18,6 +47,8 @@ afterEach(() => {
     else globals[key] = value;
   }
 });
+
+afterAll(() => clock.restore());
 
 /** One SVG element, as much of it as mounting the graph touches. */
 class FakeElement {
@@ -131,14 +162,16 @@ test("Enter and Space open the Item a node names, the way a click does", () => {
   expect(assigned).toEqual(["/item/acme/app/2", "/item/acme/app/1", "/item/acme/app/1"]);
 });
 
-test("under reduced motion the layout is at rest before the first paint", async () => {
+test("under reduced motion the layout is at rest before the first paint", () => {
   const { container, shapes } = mount({ reduce: true });
 
   // The canvas is already fitted: the fit normally waits for the simulation to spread the nodes.
   expect((container as unknown as { style: { props: Record<string, string> } }).style.props["--graph-h"]).toMatch(/px$/);
 
   const before = shapes.map((shape) => [shape.attrs["cx"] ?? shape.attrs["x"], shape.attrs["cy"] ?? shape.attrs["y"]]);
-  await new Promise((resolve) => setTimeout(resolve, 40));
+  // The frame the mount left queued is the one a real page would draw next: a stopped simulation
+  // draws nothing, while a running one moves its nodes.
+  clock.next();
   const after = shapes.map((shape) => [shape.attrs["cx"] ?? shape.attrs["x"], shape.attrs["cy"] ?? shape.attrs["y"]]);
   expect(after).toEqual(before);
 });
