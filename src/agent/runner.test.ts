@@ -70,7 +70,6 @@ test("a read command runs freely, and anything that could change something does 
     "git rev-parse --abbrev-ref HEAD",
     "git ls-files",
     "git blame src/agent/runner.ts",
-    "git grep canUseTool",
     "gh pr view 12",
     "gh pr list",
     "gh pr diff 12",
@@ -94,6 +93,7 @@ test("a read command runs freely, and anything that could change something does 
   // The owner's PreToolUse hook rewrites the command before the callback sees it, so one wrapper is
   // stripped: what is left is the read the model asked for.
   expect(isReadCommand("'/Users/owner/bin/caveman' shrink -- git status --porcelain")).toBe(true);
+  expect(isReadCommand("'/Users/x/.claude/caveman' shrink -- git status --porcelain")).toBe(true);
 
   for (const command of [
     "git commit -m x",
@@ -107,6 +107,33 @@ test("a read command runs freely, and anything that could change something does 
     "find . -delete",
     "gh pr merge 12",
     "",
+    // The wrapper is stripped only in its two literal forms, so metacharacters that brace it are
+    // seen by the shell-syntax check instead of being hidden with it.
+    "echo;touch;/caveman shrink -- git status",
+    "$(touch${IFS}/tmp/pwn)/caveman shrink -- git status",
+    '"$(touch /tmp/pwn)/caveman" shrink -- git status',
+    '"`touch /tmp/pwn`/caveman" shrink -- git status',
+    // The shell strips quotes, so a quoted flag reaches the program as a real one.
+    "git diff '--output=/tmp/pwn'",
+    'git diff "--output=/tmp/pwn"',
+    "rg '--pre=sh' foo",
+    'rg "--pre" sh foo',
+    // A glob can expand to a file named like a flag.
+    "git diff *",
+    "cat {a,b}",
+    // `git grep -O` opens matched files in a program it runs.
+    "git grep -O sh foo",
+    "git grep --open-files-in-pager=sh foo",
+    // A flag that blocks forever, opens a browser, or runs a program is not a read.
+    "tail -f /tmp/log",
+    "tail -F /tmp/log",
+    "tail --follow /tmp/log",
+    "gh pr view 12 --web",
+    "gh pr view 12 -w",
+    "gh repo view --web",
+    "gh pr checks 12 --watch",
+    "git diff --ext-diff",
+    "git show --textconv HEAD",
   ]) {
     expect(isReadCommand(command)).toBe(false);
   }
