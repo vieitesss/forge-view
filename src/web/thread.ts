@@ -65,14 +65,14 @@ const questionBlock = (questions: AgentQuestion[]): SafeHtml =>
   )}`;
 
 /**
- * What a Thread that did not finish leaves behind: the error, the actions it was refused — reported
+ * What a Thread leaves behind: the error of a run that stopped, the actions it was refused — reported
  * here after the fact, because the site cannot approve one — and the command that takes the Agent
- * Session over in the terminal.
+ * Session over in the terminal, shown whenever there is a session to resume.
  */
 function report(thread: Thread): SafeHtml | null {
   const failed = thread.state === "failed";
-  if (!failed && thread.denials.length === 0) return null;
   const resume = thread.sessionId && `claude --resume ${thread.sessionId}`;
+  if (!failed && thread.denials.length === 0 && !resume) return null;
   return html`<div class="thread-report">
   ${failed && thread.error && html`<p class="thread-error">${thread.error}</p>`}
   ${thread.denials.length > 0 && html`<p class="muted">Blocked, reported after the fact: the site cannot approve an action. Resume the Agent Session in the terminal to take over.</p>
@@ -96,7 +96,7 @@ function composerNote(thread: Thread, commands: readonly string[]): string {
     case "running":
       return "The agent is answering. Ask again when it is done.";
     case "waiting":
-      return "Answer above, or ask your own question.";
+      return "Answer the question above.";
     case "failed":
       return "The run stopped. Ask again, or resume the Agent Session in the terminal.";
     default:

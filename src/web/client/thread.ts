@@ -10,8 +10,14 @@ const CHORD = "⌘⇧K";
 /** Where the fold is remembered, one entry per Item. */
 const KEY = "forge-thread";
 
+/** Where the conversation's scroll is remembered for this tab, one entry per Item. */
+const SCROLL = "forge-thread-scroll";
+
 /** A run takes minutes, so a modest poll is enough; the fold or a reload ends it either way. */
 const EVERY_MS = 2000;
+
+/** How long a copy button says what it did before it is a Copy button again, as the prototype had it. */
+const COPIED_MS = 1400;
 
 /** The composer's textarea stops growing here: past it, the text scrolls inside the box. */
 const MAX_ROWS = 8;
@@ -45,9 +51,12 @@ export function threadKey({ key, metaKey, ctrlKey, altKey, shiftKey, composing, 
 const pageOf = (): HTMLElement | null => document.getElementById("item-page");
 const panelOf = (): HTMLElement | null => document.getElementById("thread-panel");
 
-/** The panel's key on this page: the Item it is about, and where its routes are. */
+/** The Item the panel is about, as its data attributes name it, or null when they name none. */
+const itemKey = (panel: HTMLElement): string | null => panel.dataset["thread"] ?? null;
+
+/** The panel's key on this page: the Item it is about, and where its fold is remembered. */
 function keyOf(panel: HTMLElement): string | null {
-  const key = panel.dataset["thread"];
+  const key = itemKey(panel);
   return key ? `${KEY}:${key}` : null;
 }
 
@@ -87,10 +96,58 @@ function paint(panel: HTMLElement, folded: boolean): void {
 
 const isFolded = (): boolean => pageOf()?.hasAttribute("data-thread-folded") ?? false;
 
-/** Folds or opens the panel. Opening puts the caret where the owner's next words go. */
+/** Folds or opens the panel. Opening puts the conversation where it was and the caret in the box. */
 function fold(panel: HTMLElement, folded: boolean): void {
   paint(panel, folded);
-  if (!folded) panel.querySelector<HTMLTextAreaElement>("[data-thread-input]")?.focus();
+  if (folded) return;
+  placeBody(panel);
+  panel.querySelector<HTMLTextAreaElement>("[data-thread-input]")?.focus();
+}
+
+/**
+ * The conversation's scroll across a load: a poll reads the page again when the Thread moves, and a
+ * freshly rendered `.thread-body` starts at its top. A chat shows its newest turn, so a load lands
+ * at the end — unless the owner was up the history, whose place this tab keeps because reading is
+ * what they were doing.
+ */
+function placeBody(panel: HTMLElement): void {
+  const body = panel.querySelector<HTMLElement>(".thread-body");
+  const key = itemKey(panel);
+  if (!body) return;
+  let saved: string | null = null;
+  try {
+    saved = key ? sessionStorage.getItem(`${SCROLL}:${key}`) : null;
+  } catch {
+    // storage closed: the newest turn is the convention anyway
+  }
+  body.scrollTop = saved === null ? body.scrollHeight : Number(saved);
+}
+
+/** Keeps the reader's place for the next load, and forgets it once they are back at the newest turn. */
+function watchBody(panel: HTMLElement): void {
+  const body = panel.querySelector<HTMLElement>(".thread-body");
+  const key = itemKey(panel);
+  if (!body || !key) return;
+  const where = `${SCROLL}:${key}`;
+  body.addEventListener(
+    "scroll",
+    () => {
+      try {
+        // At the end there is nothing to keep: the newest turn is where the next load lands anyway.
+        if (body.scrollHeight - body.scrollTop - body.clientHeight > 1) sessionStorage.setItem(where, String(body.scrollTop));
+        else sessionStorage.removeItem(where);
+      } catch {
+        // storage closed: a load lands at the newest turn
+      }
+    },
+    { passive: true },
+  );
+}
+
+/** The conversation's scroll from one page to the next: where it opens, and what it remembers. */
+export function settleBody(panel: HTMLElement): void {
+  placeBody(panel);
+  watchBody(panel);
 }
 
 /** Where the textarea's own height stops and becomes its inner scroll. */
@@ -170,16 +227,21 @@ async function answer(option: HTMLButtonElement): Promise<void> {
   location.reload();
 }
 
-/** Copy: the resume command, ready to paste in a terminal. */
+/** Copy: the resume command, ready to paste in a terminal, and the button a Copy button again. */
 async function copy(button: HTMLButtonElement): Promise<void> {
   const command = button.dataset["threadCopy"];
   if (!command) return;
+  const said = button.textContent;
   try {
     await navigator.clipboard.writeText(command);
     button.textContent = "Copied";
   } catch {
     // a page without the clipboard API leaves the command where the owner can select it
+    button.textContent = "Select it";
   }
+  setTimeout(() => {
+    button.textContent = said;
+  }, COPIED_MS);
 }
 
 /** Where the Thread stands, as the page last rendered it, or null when the server cannot say. */
@@ -191,15 +253,15 @@ async function stateOf(path: string): Promise<string | null> {
 
 /**
  * Follows a Thread that is running or waiting: the state it moves to is the page's news, so a page
- * read in the middle of a turn ends up showing the turn's end without the owner asking again.
+ * read in the middle of a turn ends up showing the turn's end without the owner asking again. A
+ * poll the server could not answer says nothing about the Thread, so it is not news: the page
+ * stays as it is and the next poll asks again at the same interval.
  */
-async function follow(panel: HTMLElement): Promise<void> {
-  const path = panel.dataset["threadPoll"];
-  const state = panel.dataset["threadState"];
-  if (!path || (state !== "running" && state !== "waiting")) return;
+export async function follow(path: string, state: string): Promise<void> {
+  if (state !== "running" && state !== "waiting") return;
   for (;;) {
     const next: string | null = await stateOf(path).catch(() => null);
-    if (next !== state) {
+    if (next !== null && next !== state) {
       location.reload();
       return;
     }
@@ -214,7 +276,10 @@ export function resumeThread(): void {
   const key = keyOf(panel);
   const mine = panel.dataset["threadStart"] === "open" && key ? remembered(key) : null;
   paint(panel, mine ?? isFolded());
-  void follow(panel);
+  settleBody(panel);
+  const path = panel.dataset["threadPoll"];
+  const state = panel.dataset["threadState"];
+  if (path && state) void follow(path, state);
   const input = panel.querySelector<HTMLTextAreaElement>("[data-thread-input]");
   if (input) {
     grow(input);

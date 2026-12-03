@@ -229,9 +229,14 @@ html[data-compact] .item-compact { opacity: 1; visibility: visible; transition: 
    control that is also its header — the ✦ Agent button. Nothing in the conversation scrolls but
    the conversation; the head stays at the panel's top and the composer at its foot. */
 /* The panel's width lives on the page, not on the panel: opening it takes that width from the
-   Item's column, which sits outside the Item page's own element. */
+   Item's column, which sits outside the Item page's own element. Narrowing the column is what the
+   panel costs the page, so it is charged only while the column keeps a readable width: the rail and
+   the panel together take 612px, and below 1100px the column would fall under 488px. Narrower than
+   that the page keeps its whole width and the panel lies over it. */
 body:has(#thread-panel) { --thread-panel: 380px; }
+@media (min-width: 1100px) {
 body:has(#item-page:not([data-thread-folded])) main.shell { margin-right: var(--thread-panel); }
+}
 /* The Agent button: the Agent menu's gold word, now the panel's toggle. It never wears a box, and
    its weight and line are its own rather than the title's: both copies must look alike. */
 .thread-agent-button { display: inline-flex; align-items: center; gap: var(--space-2); padding: var(--space-1) 0;
@@ -257,7 +262,7 @@ body:has(#item-page:not([data-thread-folded])) main.shell { margin-right: var(--
     calc(var(--space-1) + var(--space-4)) 0;
   border-bottom: 1px solid var(--line); }
 #thread-panel .thread-actions { flex: none; padding: var(--space-3) 0 0; }
-#thread-panel .thread-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; }
+#thread-panel .thread-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; overflow-wrap: anywhere; }
 /* The turns: the owner's question in its own tinted block, the agent's answer as open prose — the
    bodies' own 16px line, and no scrollbar inside a message. */
 #thread-panel .thread-turns { list-style: none; margin: 0; padding: var(--space-5) 0; display: flex; flex-direction: column; gap: var(--space-6); }
