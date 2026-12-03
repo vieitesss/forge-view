@@ -1,12 +1,13 @@
 import { afterEach, expect, test } from "bun:test";
 
 import { MARK, pairRows, parsePatch, splitHtml, type Row } from "../diff.ts";
-import { rowsFrom, syncSplitViews } from "./diff.ts";
+import { installDiffView, rowsFrom, syncSplitViews } from "./diff.ts";
 
 const globals = globalThis as unknown as Record<string, unknown>;
 
 afterEach(() => {
   delete globals["document"];
+  delete globals["localStorage"];
 });
 
 /** A patch with a hunk, context, one removal against three additions, and the trailing note. */
@@ -39,30 +40,63 @@ const stacked = (rows: Row[]) => {
   return element;
 };
 
-/** One Stacked / Split button, recording the pressed state it is given. */
-const button = (view: string) => {
-  const it = {
-    view,
-    pressed: "",
-    getAttribute: (name: string) => (name === "data-diff-view" ? it.view : null),
-    setAttribute: (name: string, value: string) => {
-      if (name === "aria-pressed") it.pressed = value;
+/** One element of the fake page: the view its `data-diff-view` names (if any) and its parent. */
+type Item = {
+  tagName: string;
+  parent: Item | null;
+  dataset: Record<string, string>;
+  getAttribute(name: string): string | null;
+  setAttribute(name: string, value: string): void;
+  closest(selector: string): Item | null;
+};
+
+/** Whether `selector` names this element: an optional tag name, then the attribute it must carry,
+ * which is the one shape of selector `diff.ts` asks a document for. */
+const named = (it: Item, selector: string): boolean => {
+  const [tag = "", attribute = ""] = selector.replace("]", "").split("[");
+  return (tag === "" || tag === it.tagName) && attribute !== "" && it.getAttribute(attribute) !== null;
+};
+
+const item = (tagName: string, view: string | null = null, parent: Item | null = null): Item => {
+  const attributes: Record<string, string> = view ? { "data-diff-view": view } : {};
+  const it: Item = {
+    tagName,
+    parent,
+    dataset: view ? { diffView: view } : {},
+    getAttribute: (name) => attributes[name] ?? null,
+    setAttribute: (name, value) => {
+      attributes[name] = value;
+    },
+    closest: (selector) => {
+      for (let node: Item | null = it; node; node = node.parent) if (named(node, selector)) return node;
+      return null;
     },
   };
   return it;
 };
 
+/** One Stacked / Split button, which records the pressed state it is given. */
+const button = (view: string) => item("button", view);
+
 /** A page whose `<html>` names `view`, whose expanded files each hold one stacked rendering, and
  * whose Diff panel carries the two view buttons. */
 const page = (view: string | null, files: ReturnType<typeof stacked>[], buttons = [button("stacked"), button("split")]) => {
+  const html = item("html", view);
+  for (const it of buttons) it.parent = html;
+  const carrying = [html, ...buttons];
+  const written: string[] = [];
+  const clicks: ((event: { target: Item }) => void)[] = [];
   globals["document"] = {
-    documentElement: { dataset: view ? { diffView: view } : {} },
-    querySelectorAll: (selector: string) => {
-      if (selector === "[data-diff-view]") return buttons;
-      return selector === "details.file[open]" ? files.map((element) => ({ querySelector: () => element })) : [];
+    documentElement: html,
+    addEventListener: (type: string, handler: (event: { target: Item }) => void) => {
+      if (type === "click") clicks.push(handler);
     },
+    querySelectorAll: (selector: string) =>
+      selector === "details.file[open]" ? files.map((element) => ({ querySelector: () => element })) : carrying.filter((it) => named(it, selector)),
   };
-  return { buttons };
+  globals["localStorage"] = { setItem: (key: string, value: string) => written.push(`${key}=${value}`) };
+  installDiffView();
+  return { buttons, html, written, click: (target: Item) => clicks.forEach((handler) => handler({ target })) };
 };
 
 test("the rows read off the stacked lines rebuild the split table the server used to send", () => {
@@ -89,12 +123,23 @@ test("the split view builds each expanded file's table, once", () => {
   expect(file.built).toEqual([{ where: "afterend", markup: SPLIT }]);
 });
 
-test("the switch says which view is on, on the page's own state", () => {
+test("the switch says which view is on, on its own buttons and not on the page's own state", () => {
   const split = page("split", []);
   syncSplitViews();
-  expect(split.buttons.map((it) => it.pressed)).toEqual(["false", "true"]);
+  expect(split.buttons.map((it) => it.getAttribute("aria-pressed"))).toEqual(["false", "true"]);
+  expect(split.html.getAttribute("aria-pressed")).toBe(null);
 
   const stacked = page(null, []);
   syncSplitViews();
-  expect(stacked.buttons.map((it) => it.pressed)).toEqual(["true", "false"]);
+  expect(stacked.buttons.map((it) => it.getAttribute("aria-pressed"))).toEqual(["true", "false"]);
+  expect(stacked.html.getAttribute("aria-pressed")).toBe(null);
+});
+
+test("a click outside the switch re-saves nothing", () => {
+  const { written, click, html } = page("split", []);
+
+  click(item("p", null, html));
+
+  expect(written).toEqual([]);
+  expect(html.getAttribute("aria-pressed")).toBe(null);
 });

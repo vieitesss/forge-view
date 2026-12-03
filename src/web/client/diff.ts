@@ -32,10 +32,11 @@ function buildSplit(file: Element): void {
   stacked.insertAdjacentHTML("afterend", String(splitHtml(pairRows(rowsFrom(stacked)))));
 }
 
-/** Says which view is on: both buttons carry `aria-pressed` from the same dataset the CSS reads. */
+/** Says which view is on: both buttons carry `aria-pressed` from the same dataset the CSS reads.
+ * `<html>` carries the dataset too, so the selector names the buttons and not the attribute. */
 function syncViewButtons(): void {
   const split = document.documentElement.dataset["diffView"] === "split";
-  for (const button of document.querySelectorAll<Element>("[data-diff-view]")) {
+  for (const button of document.querySelectorAll<Element>("button[data-diff-view]")) {
     button.setAttribute("aria-pressed", String(split === (button.getAttribute("data-diff-view") === "split")));
   }
 }
@@ -51,7 +52,7 @@ export function syncSplitViews(): void {
 
 export function installDiffView(): void {
   document.addEventListener("click", (event) => {
-    const button = (event.target as Element | null)?.closest<HTMLElement>("[data-diff-view]");
+    const button = (event.target as Element | null)?.closest<HTMLElement>("button[data-diff-view]");
     if (!button) return;
     const split = button.dataset["diffView"] === "split";
     if (split) document.documentElement.dataset["diffView"] = "split";
