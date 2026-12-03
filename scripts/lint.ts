@@ -69,7 +69,7 @@ const rules: Rule[] = [
     skip: (path) => path.endsWith(".test.ts") || path in RELOAD_ALLOWED,
     check: (line) =>
       /location\.reload\(/.test(line)
-        ? "swap the Agent Panel in place (src/web/client/thread.ts) instead of reloading the page"
+        ? "swap the Agent Panel in place (src/web/client/thread.ts, docs/adr/0004-agent-panel-updates-in-place.md) instead of reloading the page"
         : null,
   },
   {
