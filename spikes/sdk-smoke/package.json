@@ -21,7 +21,10 @@
     "q10-auto-write": "bun run q10-auto-write.ts",
     "q11-handoff-auto": "bun run q11-handoff-auto.ts",
     "q12-write-ask-rule": "bun run q12-write-ask-rule.ts",
-    "q13-bash-write": "bun run q13-bash-write.ts"
+    "q13-bash-write": "bun run q13-bash-write.ts",
+    "q14-bash-ask-rule": "bun run q14-bash-ask-rule.ts",
+    "q15-allow-vs-ask": "bun run q15-allow-vs-ask.ts",
+    "q16-subagent-bypass": "bun run q16-subagent-bypass.ts"
   },
   "dependencies": {
     "@anthropic-ai/claude-agent-sdk": "0.3.333"
