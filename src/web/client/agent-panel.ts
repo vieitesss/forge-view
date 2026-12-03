@@ -1,0 +1,345 @@
+// The Agent Panel, from the page: the server renders every word of a Thread, so a run moving is
+// read back from its routes and swapped in place, never a reload of the page the owner is on
+// (docs/adr/0004-agent-panel-updates-in-place.md). One follow watches what the panel shows as
+// busy — the Thread's own state, and each Agent Session's turn — and one mount step starts it
+// after a load, after a streamed Item and after a swap. The ✕ dismisses a finished run and its
+// record. The fold, the conversation's scroll and the composer's box are the page's own state,
+// which the server's markup cannot carry, so they are read and painted here.
+
+/** The panel's own key: ⌘⇧K — Ctrl+Shift+K off macOS, the way ⌘K answers Ctrl+K. */
+const CHORD = "⌘⇧K";
+
+/** Where the fold is remembered, one entry per Item. */
+const KEY = "forge-thread";
+
+/** Where the conversation's scroll is remembered for this tab, one entry per Item. */
+const SCROLL = "forge-thread-scroll";
+
+/** A run takes minutes, so a modest poll is enough; the fold or a reload ends it either way. */
+const EVERY_MS = 2000;
+
+/** The composer's textarea stops growing here: past it, the text scrolls inside the box. */
+const MAX_ROWS = 8;
+
+const pageOf = (): HTMLElement | null => document.getElementById("item-page");
+
+/** The panel on the page, or null when this screen has none. */
+export const panelOf = (): HTMLElement | null => document.getElementById("agent-panel");
+
+/** The Item the panel is about, as its data attributes name it, or null when they name none. */
+const itemKey = (panel: HTMLElement): string | null => panel.dataset["thread"] ?? null;
+
+/** The panel's key on this page: the Item it is about, and where its fold is remembered. */
+function keyOf(panel: HTMLElement): string | null {
+  const key = itemKey(panel);
+  return key ? `${KEY}:${key}` : null;
+}
+
+/** The fold the owner chose for this Item last, or null when they never chose one. */
+function remembered(key: string): boolean | null {
+  try {
+    const saved = localStorage.getItem(key);
+    return saved === null ? null : saved === "folded";
+  } catch {
+    return null; // a page with storage closed keeps the server's fold
+  }
+}
+
+/**
+ * The fold: the title line's button while folded, the panel's header while open. Both copies read
+ * this one attribute and never a box, so the button is the same control in the same place.
+ */
+export function paint(panel: HTMLElement, folded: boolean): void {
+  const host = pageOf();
+  if (!host) return;
+  host.toggleAttribute("data-thread-folded", folded);
+  for (const button of host.querySelectorAll<HTMLButtonElement>("[data-thread-toggle]")) {
+    const words = folded ? "Open" : "Collapse";
+    button.setAttribute("aria-expanded", folded ? "false" : "true");
+    button.setAttribute("aria-label", `${words} the Thread`);
+    button.title = `${words} the Thread (${CHORD})`;
+  }
+  const key = keyOf(panel);
+  if (!key) return;
+  try {
+    // An Item with no message yet always starts folded, so its first open is the server's.
+    if (panel.dataset["threadStart"] === "open") localStorage.setItem(key, folded ? "folded" : "open");
+  } catch {
+    // storage closed: the fold lasts this page
+  }
+}
+
+export const isFolded = (): boolean => pageOf()?.hasAttribute("data-thread-folded") ?? false;
+
+/**
+ * The conversation's scroll across a load: a poll reads the page again when the Thread moves, and a
+ * freshly rendered `.thread-body` starts at its top. A chat shows its newest turn, so a load lands
+ * at the end — unless the owner was up the history, whose place this tab keeps because reading is
+ * what they were doing.
+ */
+export function placeBody(panel: HTMLElement): void {
+  const body = panel.querySelector<HTMLElement>(".thread-body");
+  const key = itemKey(panel);
+  if (!body) return;
+  let saved: string | null = null;
+  try {
+    saved = key ? sessionStorage.getItem(`${SCROLL}:${key}`) : null;
+  } catch {
+    // storage closed: the newest turn is the convention anyway
+  }
+  body.scrollTop = saved === null ? body.scrollHeight : Number(saved);
+}
+
+/** Keeps the reader's place for the next load, and forgets it once they are back at the newest turn. */
+function watchBody(panel: HTMLElement): void {
+  const body = panel.querySelector<HTMLElement>(".thread-body");
+  const key = itemKey(panel);
+  if (!body || !key) return;
+  const where = `${SCROLL}:${key}`;
+  body.addEventListener(
+    "scroll",
+    () => {
+      try {
+        // At the end there is nothing to keep: the newest turn is where the next load lands anyway.
+        if (body.scrollHeight - body.scrollTop - body.clientHeight > 1) sessionStorage.setItem(where, String(body.scrollTop));
+        else sessionStorage.removeItem(where);
+      } catch {
+        // storage closed: a load lands at the newest turn
+      }
+    },
+    { passive: true },
+  );
+}
+
+/** The conversation's scroll from one page to the next: where it opens, and what it remembers. */
+function settleBody(panel: HTMLElement): void {
+  placeBody(panel);
+  watchBody(panel);
+}
+
+/** Where the textarea's own height stops and becomes its inner scroll. */
+function cap(input: HTMLTextAreaElement): number {
+  const style = getComputedStyle(input);
+  const line = parseFloat(style.lineHeight) || parseFloat(style.fontSize) * 1.5;
+  const box = input.offsetHeight - input.clientHeight;
+  return line * MAX_ROWS + box;
+}
+
+/** The prompt box grows with its text, one line at a time, up to its cap. */
+export function grow(input: HTMLTextAreaElement): void {
+  // A box that measures nothing — the panel folded, so `display: none` — keeps its one-line CSS
+  // height: it has no line to grow to until the panel opens and grows it again.
+  if (input.scrollHeight === 0) return;
+  input.style.height = "auto";
+  input.style.height = `${Math.min(input.scrollHeight, cap(input))}px`;
+}
+
+/**
+ * Whether the run owns the turn, so a send waits for it to end: the panel says where the Thread is,
+ * and the owner's typing is never what waits.
+ */
+export function turnOwned(input: HTMLTextAreaElement): boolean {
+  const state = input.closest<HTMLElement>(".agent-panel")?.dataset["threadState"];
+  return state === "running" || state === "waiting";
+}
+
+/** The send button is off while there is nothing to send, a POST is out, or the run owns the turn. */
+export function syncSend(input: HTMLTextAreaElement): void {
+  const send = input.parentElement?.querySelector<HTMLButtonElement>("[data-thread-send]") ?? null;
+  if (send) send.disabled = input.value.trim() === "" || input.readOnly || turnOwned(input);
+}
+
+/** The Agent Panel and the Agent button as the server renders them now, or null when it cannot say. */
+async function partsOf(path: string): Promise<{ button: string; panel: string } | null> {
+  const response = await fetch(path).catch(() => null);
+  if (!response?.ok) return null;
+  return (await response.json().catch(() => null)) as { button: string; panel: string } | null;
+}
+
+/** What the owner was doing in the composer, which the server's panel knows nothing about. */
+interface Kept {
+  text: string;
+  start: number | null;
+  end: number | null;
+  focused: boolean;
+}
+
+/**
+ * Reads the Agent Panel and the Agent button again and swaps them onto the page: the server stays
+ * the only renderer of a Thread, and the rest of the Item page does not change. The composer's text,
+ * its caret, its focus and the fold the page has are the owner's, so they survive the swap. A read
+ * that failed changes nothing: the caller's next poll asks again.
+ */
+export async function refreshAgentPanel(): Promise<boolean> {
+  const panel = panelOf();
+  const path = panel?.dataset["threadSwap"];
+  if (!panel || !path) return false;
+  const answer = await partsOf(path);
+  if (!answer) return false;
+  const input = panel.querySelector<HTMLTextAreaElement>("[data-thread-input]");
+  const kept: Kept | null = input
+    ? {
+        text: input.value,
+        start: input.selectionStart,
+        end: input.selectionEnd,
+        focused: document.activeElement === input,
+      }
+    : null;
+  const folded = isFolded();
+  // The browser parses the server's markup: the panel is the element it renders.
+  const box = document.createElement("div");
+  box.innerHTML = answer.panel;
+  const fresh = box.firstElementChild as HTMLElement | null;
+  if (!fresh) return false;
+  panel.replaceWith(fresh);
+  const agents = document.querySelector<HTMLElement>(".item-agents");
+  if (agents) agents.innerHTML = answer.button;
+  mountAgentPanel(folded);
+  const composer = fresh.querySelector<HTMLTextAreaElement>("[data-thread-input]");
+  if (composer && kept) {
+    composer.value = kept.text;
+    grow(composer);
+    syncSend(composer);
+    if (kept.focused) {
+      composer.focus();
+      composer.setSelectionRange(kept.start, kept.end);
+    }
+  }
+  return true;
+}
+
+/** Where the Thread stands, as the page last rendered it, or null when the server cannot say. */
+async function stateOf(path: string): Promise<string | null> {
+  const response = await fetch(path).catch(() => null);
+  if (!response?.ok) return null;
+  return ((await response.json()) as { state: string }).state;
+}
+
+/** What the routes answer for a run: where the Item's session stands. */
+type Answer = { status: "running" | "done" | "failed" };
+
+/** Where the run stands, or null when the server has no session to report. */
+async function statusOf(path: string): Promise<string | null> {
+  const response = await fetch(path);
+  if (!response.ok) return null;
+  return ((await response.json()) as Answer).status;
+}
+
+/** The route a run sits behind, or null when its turn's dataset names none. */
+function pathOf(node: HTMLElement): string | null {
+  const path = node.dataset["agentSession"];
+  return path ? path : null;
+}
+
+/** What the panel on the page shows as busy: a Thread that is moving, and each run going. */
+interface Busy {
+  /** The Thread's route and the state the panel shows it in, when the panel shows it moving. */
+  thread: { path: string; state: string } | null;
+  /** The route of each Agent Session whose turn shows it running. */
+  runs: string[];
+}
+
+/** Reads what the page says is busy: the Thread's state, and every turn that shows a run going. */
+function busyOf(): Busy {
+  const panel = panelOf();
+  const path = panel?.dataset["threadPoll"];
+  const state = panel?.dataset["threadState"];
+  const moving = state === "running" || state === "waiting";
+  const runs = [...document.querySelectorAll<HTMLElement>(".thread-run.running[data-agent-session]")].flatMap(
+    (turn) => pathOf(turn) ?? [],
+  );
+  return { thread: path && state && moving ? { path, state } : null, runs };
+}
+
+/** Whether any route says the busy panel has moved: a run that ended, or a Thread that left its state. */
+async function moved(busy: Busy): Promise<boolean> {
+  for (const path of busy.runs) {
+    const status = await statusOf(path).catch(() => null);
+    if (status !== null && status !== "running") return true;
+  }
+  if (!busy.thread) return false;
+  const state = await stateOf(busy.thread.path).catch(() => null);
+  return state !== null && state !== busy.thread.state;
+}
+
+/** The one follow this page runs: a swap, a send and a mount leave one poll, not one each. */
+let following = false;
+
+/**
+ * Follows whatever the panel shows as busy until it shows nothing: each run's route and the
+ * Thread's are read every beat, and any answer that differs from the page reads the panel again and
+ * swaps it in. A read the server could not answer, and a swap it refused, are not news: the page
+ * stays as it is and the next beat asks again. One follow runs at a time, so the poll a swap, a send
+ * and a mount each ask for is the one already going.
+ */
+export async function follow(): Promise<void> {
+  if (following) return;
+  following = true;
+  for (;;) {
+    const busy = busyOf();
+    if (busy.thread === null && busy.runs.length === 0) break;
+    // A swap can put a panel that is busy again on the page: the next beat reads that one.
+    if (await moved(busy)) await refreshAgentPanel();
+    await new Promise((resolve) => setTimeout(resolve, EVERY_MS));
+  }
+  following = false;
+}
+
+/**
+ * Mounts the panel the page holds: paints the fold — the owner's on a load, and the one a swap
+ * passed on — settles the conversation, grows and syncs the composer, and follows what the panel
+ * shows as busy. A load, a streamed Item and a swap all mount, so nothing else starts a poll.
+ */
+export function mountAgentPanel(folded?: boolean): void {
+  const panel = panelOf();
+  if (!panel) return;
+  const key = keyOf(panel);
+  const mine = panel.dataset["threadStart"] === "open" && key ? remembered(key) : null;
+  paint(panel, folded ?? mine ?? isFolded());
+  settleBody(panel);
+  const input = panel.querySelector<HTMLTextAreaElement>("[data-thread-input]");
+  if (input) {
+    grow(input);
+    syncSend(input);
+  }
+  void follow();
+}
+
+/**
+ * The Agent buttons' dots after a dismissal: a run's dot says what the runs below it are doing, so
+ * once the last one of its tone is gone its words go too. A Thread's own dot is the Thread's state,
+ * never a run's, so it keeps its place.
+ */
+function repaintDots(): void {
+  for (const tone of ["running", "failed"]) {
+    if (document.querySelector(`.thread-run.${tone}`)) continue;
+    for (const dot of document.querySelectorAll<HTMLElement>(`.thread-dot[aria-label="Agent Session ${tone}"]`)) dot.remove();
+  }
+}
+
+/** The question the ✕ puts before it deletes: both things it takes are the owner's to lose. */
+const DISMISS = "Dismiss this run? Its record and resume command will be deleted.";
+
+/**
+ * ✕: a finished run's turn goes, and so does its record — once the owner has said so. A run still
+ * going stays where it is.
+ */
+async function drop(button: HTMLButtonElement): Promise<void> {
+  const turn = button.closest<HTMLElement>("[data-agent-session]");
+  const path = turn ? pathOf(turn) : null;
+  if (!turn || !path) return;
+  if (!confirm(DISMISS)) return;
+  const response = await fetch(path, { method: "DELETE" }).catch(() => null);
+  if (!response?.ok) return;
+  turn.remove();
+  repaintDots();
+}
+
+export function installAgentPanel(): void {
+  document.addEventListener("click", (event) => {
+    const dismiss = (event.target as Element | null)?.closest<HTMLButtonElement>("[data-agent-dismiss]");
+    if (dismiss) void drop(dismiss);
+  });
+  // The script runs before the page body is parsed: the rendered panel is mounted once it is.
+  document.addEventListener("DOMContentLoaded", () => mountAgentPanel());
+}

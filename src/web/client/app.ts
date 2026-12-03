@@ -1,7 +1,7 @@
 // Client entry for every screen. A classic script on purpose: it runs while the page is
 // still streaming, so each section can replace its skeleton the moment it arrives.
 
-import { installAgentSessions } from "./agent-session.ts";
+import { installAgentPanel } from "./agent-panel.ts";
 import { installAvatarFallback } from "./avatar.ts";
 import { installUpdateBranch } from "./branch.ts";
 import { mountPageGraph } from "./graph.ts";
@@ -31,7 +31,7 @@ installDiffView();
 installPopovers();
 installCopilot();
 installUpdateBranch();
-installAgentSessions();
+installAgentPanel();
 installThread();
 installReload();
 // The script runs before the page body: a server-rendered Item page is mounted once it is parsed.
