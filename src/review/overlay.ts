@@ -91,6 +91,10 @@ const CSS = `
 .fv-dock { position: absolute; right: 14px; bottom: 14px; z-index: 3; display: flex; gap: 8px;
   pointer-events: auto; }
 .fv-pill { border-radius: 999px !important; padding: 6px 13px !important; box-shadow: 0 6px 20px #0009; }
+/* Open, the Thread panel docks over the page's right edge with its composer at that corner, where
+   the dock sits: the dock steps left of the panel, so it never covers a word being typed. Folded,
+   the panel is gone and the dock keeps the page's corner. */
+body:has(#item-page:not([data-thread-folded])) .fv-dock { right: calc(var(--thread-panel, 380px) + 14px); }
 .fv-pill.on { background: #2f6fdd !important; border-color: #5c9bff !important; color: #fff; }
 .fv-draw { position: fixed; inset: 0; z-index: 0; cursor: crosshair; user-select: none; touch-action: pan-y;
   pointer-events: auto; }

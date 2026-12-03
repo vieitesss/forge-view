@@ -3202,7 +3202,7 @@ test("the command list is the Item's own, and an Item that offers none says so",
   expect(foreign).toContain("<p>Ask anything about this Item.</p>");
 });
 
-test("the panel is a viewport-tall column whose header holds the button where the title line had it", () => {
+test("the panel is a viewport-tall column whose header heads it with the Agent button", () => {
   // The width lives on the page, because opening the panel takes it from the Item's column...
   expect(styleRule("body:has(#thread-panel)")).toContain("--thread-panel: 380px");
   expect(styleRule("body:has(#item-page:not([data-thread-folded])) main.shell")).toContain(
@@ -3222,18 +3222,21 @@ test("the panel is a viewport-tall column whose header holds the button where th
   expect(styleRule("#thread-panel .thread-body")).toContain("overflow-y: auto");
   expect(styleRule("#thread-panel .thread-body")).toContain("overflow-wrap: anywhere");
   expect(styleRule("#thread-panel .thread-composer")).toContain("flex: none");
-  // The header's right edge is the title line's: the page's gutter, then the column's centring.
-  expect(styleRule("#thread-panel .thread-head")).toContain("justify-content: flex-end");
-  expect(styleRule("#thread-panel .thread-head")).toContain("max(0rem, (100vw - var(--sidebar-w) - var(--shell)) / 2)");
+  // Open, the button heads the panel at its left end, where the conversation and the composer
+  // begin; folded, the title line's copy keeps the right end of that row.
+  expect(styleRule("#thread-panel .thread-head")).toContain("justify-content: flex-start");
+  expect(styleRule("#thread-panel .thread-head")).not.toContain("100vw");
   // A space of air between the button and the divider, below the button and not around it.
-  expect(styleRule("#thread-panel .thread-head")).toContain("padding: var(--space-4)");
-  expect(styleRule("#thread-panel .thread-head")).toContain("calc(var(--space-1) + var(--space-4)) 0");
+  expect(styleRule("#thread-panel .thread-head")).toContain("padding: var(--space-4) 0 calc(var(--space-1) + var(--space-4))");
   // The empty Thread is dim, and centred both ways in the conversation area.
   expect(styleRule("#thread-panel .thread-empty")).toContain("justify-content: center");
   expect(styleRule("#thread-panel .thread-empty")).toContain("align-items: center");
   expect(styleRule("#thread-panel .thread-empty")).toContain("color: var(--muted)");
   // The composer: one prompt box, the send button inside it, the note under it.
   expect(styleRule("#thread-panel .thread-prompt")).toContain("border-radius: 6px");
+  // The face leaves more room under a line than over its ink, so the line's padding is heavier
+  // above: a one-line placeholder or text sits on the box's middle, and a taller box still grows.
+  expect(styleRule("#thread-panel .thread-input")).toContain("padding: 3.5px 0 1.5px");
   expect(styleRule("#thread-panel .thread-input:focus")).toContain("outline: none");
   expect(styleRule("#thread-panel .thread-prompt:focus-within")).toContain("border-color: var(--muted)");
   expect(styleRule("#thread-panel .thread-send")).toContain("border-radius: 6px");

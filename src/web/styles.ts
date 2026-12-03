@@ -20,8 +20,7 @@ export const STYLES = `
   --sans: "Geist", ui-sans-serif, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
   --mono: "Helix Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   --shell: 810px;
-  /* The sidebar's two widths: the rail itself, and what the Thread panel's header measures to put
-     the Agent button where the title line had it. */
+  /* The sidebar's two widths: the rail itself, and what the Item's column is centred beside. */
   --sidebar-w: 232px;
   color-scheme: light dark;
 }
@@ -216,14 +215,12 @@ body:has(#item-page:not([data-thread-folded])) main.shell { margin-right: var(--
 #thread-panel { position: fixed; top: 0; right: 0; z-index: 30; width: var(--thread-panel); height: 100dvh;
   display: flex; flex-direction: column; padding: var(--space-3) var(--space-4) var(--space-4);
   background: var(--panel); border-left: 1px solid var(--line); }
-/* Open, the Agent button holds the very place it had on the title line — the same right edge and
-   the same top — so folding the panel around it never moves it. The panel is anchored to the
-   viewport and the title row is not: the row sits the page's gutter inside the column, and the
-   column is centred once the screen is wider than the sidebar and the column together. The
-   divider sits a space lower than the button needs, so the header reads as a band of its own. */
-#thread-panel .thread-head { flex: none; display: flex; align-items: center; justify-content: flex-end;
-  padding: var(--space-4) calc(var(--space-4) + max(0rem, (100vw - var(--sidebar-w) - var(--shell)) / 2))
-    calc(var(--space-1) + var(--space-4)) 0;
+/* Open, the Agent button heads the panel at its left end; folded, the title line's copy keeps the
+   right end of that row. Its weight and line are its own rather than the title's: both copies must
+   look alike. The divider sits a space lower than the button needs, so the header reads as a band
+   of its own. */
+#thread-panel .thread-head { flex: none; display: flex; align-items: center; justify-content: flex-start;
+  padding: var(--space-4) 0 calc(var(--space-1) + var(--space-4));
   border-bottom: 1px solid var(--line); }
 #thread-panel .thread-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; overflow-wrap: anywhere; }
 /* The turns: the owner's question in its own tinted block, the agent's answer as open prose — the
@@ -277,9 +274,10 @@ body:has(#item-page:not([data-thread-folded])) main.shell { margin-right: var(--
   border: 1px solid var(--line); border-radius: 6px; background: var(--panel); }
 /* The textarea carries no frame of its own: the box is the frame. It starts one line tall, grows
    with its text, and stops at eight lines, where it scrolls inside instead of pushing the panel.
-   Half a line of padding above and below keeps one line and the send button the same height, so
-   both sit on the box's middle; a taller box keeps both on its last line. */
-#thread-panel .thread-input { display: block; flex: 1 1 auto; min-width: 0; width: 100%; margin: 0; padding: 2.5px 0;
+   A single line and the send button are both the box's height, so they share its middle; a taller
+   box keeps both on its last line. The face leaves more room under a line than over its ink, so
+   the padding is a pixel heavier above: a line of placeholder or text then sits on the middle. */
+#thread-panel .thread-input { display: block; flex: 1 1 auto; min-width: 0; width: 100%; margin: 0; padding: 3.5px 0 1.5px;
   resize: none; border: 0; background: none; color: var(--text); font: 14px/1.5 var(--sans);
   min-height: 1.5em; max-height: 12em; overflow-y: auto; }
 #thread-panel .thread-input:disabled { color: var(--muted); }
