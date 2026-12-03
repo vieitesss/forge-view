@@ -24,6 +24,8 @@ review finding that produced it.
 - A new CSS rule wins over the rules it is meant to override: check the cascade against the
   existing selectors for the same elements (`.panel h2` beat `.panel-head h2`).
 - Spacing uses the `--space-*` scale. A value off the scale needs a reason in the diff.
+- Prose stays at 16px with 1.5 line height. UI text uses Geist and code uses Helix Mono, with
+  no font switch.
 
 ## Shape
 
