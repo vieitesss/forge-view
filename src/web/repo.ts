@@ -6,6 +6,7 @@ import type { Item, ListedPR, PullRequest, RepoItems } from "../github/index.ts"
 import type { Cached } from "../store/index.ts";
 import { avatar } from "./avatar.ts";
 import { ago, flags } from "./home.ts";
+import { GH_LINK_ATTRS } from "./gh-link.ts";
 import { html, type Child, type SafeHtml } from "./html.ts";
 import { ISSUE_CLOSED_ICON, ISSUE_ICON, MERGED_ICON, PR_CLOSED_ICON, PR_DRAFT_ICON, PR_ICON } from "./icons.ts";
 import { itemHref } from "./layout.ts";
@@ -72,7 +73,7 @@ export function repoPage(repo: string, cached: Cached<RepoItems> | null, error: 
   const issues = cached ? cached.value.openIssues.length : null;
   return html`<div id="repo-page" data-repo="${repo}">
   <div class="item-sticky">
-    <h1><a class="repo-name" href="${url}" target="_blank" rel="noreferrer">${name}</a></h1>
+    <h1><a class="repo-name" href="${url}" target="_blank" rel="noreferrer" ${GH_LINK_ATTRS}>${name}</a></h1>
     <nav class="tabs" aria-label="Repository views">${tab("prs", "Pull requests", prs)}${tab("issues", "Issues", issues)}</nav>
   </div>
   ${error && html`<p class="repo-error">could not refresh: ${error}</p>`}
@@ -99,4 +100,4 @@ export const repoSkeleton = (repo: string): SafeHtml =>
 
 /** A repository outside the Allowlist: its name and the way to GitHub, nothing fetched. */
 export const untrackedRepo = (repo: string): SafeHtml =>
-  html`<h1>${repo}</h1><p class="muted">Not a tracked repository</p><p><a class="gh" href="https://github.com/${repo}" target="_blank" rel="noreferrer">open on GitHub ↗</a></p>`;
+  html`<h1>${repo}</h1><p class="muted">Not a tracked repository</p><p><a class="gh" href="https://github.com/${repo}" target="_blank" rel="noreferrer" ${GH_LINK_ATTRS}>open on GitHub ↗</a></p>`;

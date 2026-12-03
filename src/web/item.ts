@@ -7,6 +7,7 @@ import type { Implementation } from "../implement/index.ts";
 import { avatar } from "./avatar.ts";
 import { copilotSlot } from "./copilot.ts";
 import { diffPane } from "./diff.ts";
+import { GH_LINK_ATTRS } from "./gh-link.ts";
 import { graphSlot, type GraphData } from "./graph.ts";
 import { html, raw, type Child, type SafeHtml } from "./html.ts";
 import { CONFLICT_ICON, ISSUE_CLOSED_ICON, ISSUE_ICON, PR_DRAFT_ICON, PR_ICON, SYNC_ICON } from "./icons.ts";
@@ -35,7 +36,7 @@ export const itemSkeleton = (title: string, summary: Item | null = null): SafeHt
 };
 
 /** What a summary alone can say about an Item: its title, its state and its number. */
-const summaryHeader = (item: Item): SafeHtml => html`<h1 id="item-title">${item.title}</h1><div class="row" id="item-meta"><span class="badge state-${item.state.toLowerCase()}">${item.state.toLowerCase()}</span><a class="gh-ref" href="${item.url}" target="_blank" rel="noreferrer">${item.repo}#${item.number}</a></div>`;
+const summaryHeader = (item: Item): SafeHtml => html`<h1 id="item-title">${item.title}</h1><div class="row" id="item-meta"><span class="badge state-${item.state.toLowerCase()}">${item.state.toLowerCase()}</span><a class="gh-ref" href="${item.url}" target="_blank" rel="noreferrer" ${GH_LINK_ATTRS}>${item.repo}#${item.number}</a></div>`;
 
 /** The Item's own mark, in the classes Home's PR rows draw it: a draft, or the state it is in. */
 const stateIcon = (item: Item): SafeHtml => {
@@ -204,7 +205,7 @@ function header(detail: ItemDetail, login: string | null, thread: Thread, sessio
   const health = item.kind === "pr" ? [reviewChip(detail), checksSummary(detail.checks), copilot, mergeNote(detail)] : [];
   return html`<div class="item-head">
   <h1 id="item-title"><span class="item-title-text">${item.title}</span><span class="item-agents">${agents}</span></h1>
-  <div class="row" id="item-meta"><span class="badge state-${state}">${state}</span><a class="gh-ref" href="${item.url}" target="_blank" rel="noreferrer">${item.repo}#${item.number}</a><span class="meta-small meta-end">${userLink(item.author)} <span class="muted">updated ${item.updatedAt.slice(0, 10)}</span></span></div>
+  <div class="row" id="item-meta"><span class="badge state-${state}">${state}</span><a class="gh-ref" href="${item.url}" target="_blank" rel="noreferrer" ${GH_LINK_ATTRS}>${item.repo}#${item.number}</a><span class="meta-small meta-end">${userLink(item.author)} <span class="muted">updated ${item.updatedAt.slice(0, 10)}</span></span></div>
   ${health.some(Boolean) && html`<div class="row" id="item-health">${health}</div>`}
 </div>
 <div class="item-sticky item-bar">${compactBar(item)}<nav class="tabs" aria-label="Item views">${tabs}</nav></div>`;
@@ -376,4 +377,4 @@ export function itemPage(
 
 /** An Item of a repository outside the Allowlist: its name and the way to GitHub, nothing fetched. */
 export const untrackedItem = (repo: string, number: number, title: string): SafeHtml =>
-  html`<h1>${title}</h1><p class="muted">Not a tracked repository</p><p>${ghLink(`https://github.com/${repo}/issues/${number}`, "open on GitHub ↗")}</p>`;
+  html`<h1>${title}</h1><p class="muted">Not a tracked repository</p><p><a class="gh" href="https://github.com/${repo}/issues/${number}" target="_blank" rel="noreferrer" ${GH_LINK_ATTRS}>open on GitHub ↗</a></p>`;
