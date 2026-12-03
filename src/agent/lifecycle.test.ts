@@ -268,6 +268,8 @@ test("dismiss forgets a finished record and refuses a run still going", async ()
   lifecycle.start(start(43));
   expect(lifecycle.dismiss("acme/widgets", 43)).toBe("running");
   expect(lifecycle.get("acme/widgets", 43)?.state).toBe("running");
+  // Refused, not forgotten: the running record is still on disk.
+  expect(rows(store)).toEqual(["acme/widgets:43:body"]);
 });
 
 test("the fold records the session id, the denials and the result, and ends the record once", async () => {
@@ -277,6 +279,8 @@ test("the fold records the session id, the denials and the result, and ends the 
       { type: "session-id", id: "sdk-1" },
       { type: "denied", denial: { id: "t1", tool: "Bash", input: {}, message: "Blocked by auto mode." } },
       { type: "denied", denial: { id: "t1", tool: "Bash", input: { command: "git push" }, message: null } },
+      // Another call, refused too, is a denial of its own, kept after the one before it.
+      { type: "denied", denial: { id: "t2", tool: "Write", input: {}, message: "Denied by a rule." } },
       { type: "result", text: "Done." },
       // Nothing after the result is folded: the run ended on it.
       { type: "session-id", id: "sdk-2" },
@@ -301,7 +305,10 @@ test("the fold records the session id, the denials and the result, and ends the 
     error: null,
     finishedAt: EPOCH + 1500,
     // One call reported twice stays one action, carrying what the second report added.
-    denials: [{ id: "t1", tool: "Bash", input: { command: "git push" }, message: "Blocked by auto mode." }],
+    denials: [
+      { id: "t1", tool: "Bash", input: { command: "git push" }, message: "Blocked by auto mode." },
+      { id: "t2", tool: "Write", input: {}, message: "Denied by a rule." },
+    ],
   });
   expect(lifecycle.get("acme/widgets", 42)).toMatchObject({ state: "done", result: "Done." });
 });

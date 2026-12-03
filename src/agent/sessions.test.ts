@@ -6,7 +6,7 @@ import { Database } from "bun:sqlite";
 
 import { EPOCH, fakeClock } from "../fake-clock.ts";
 import { openStore, type Store } from "../store/index.ts";
-import { fakeRunner, inFlight, removeScratch, settle, yields } from "./fake-runner.ts";
+import { fakeRunner, inFlight, removeScratch, yields } from "./fake-runner.ts";
 import { createAgentSessions, type AgentSession } from "./sessions.ts";
 
 // Every session creates a real temp working directory for the agent, and the store tests use a
@@ -130,27 +130,6 @@ test("an Item is one Item whatever the repository's casing", () => {
   expect(sessions.get("acme/widgets", 42, "resolve-conflicts")).toBeNull();
 });
 
-test("the run's denied actions are reported once, with the input the result adds", async () => {
-  const runner = fakeRunner(
-    yields([
-      { type: "denied", denial: { id: "toolu_1", tool: "Bash", input: {}, message: "Blocked by auto mode." } },
-      { type: "denied", denial: { id: "toolu_1", tool: "Bash", input: { command: "git push" }, message: null } },
-      { type: "denied", denial: { id: "toolu_2", tool: "Write", input: {}, message: "Denied by a rule." } },
-      { type: "result", text: "Body updated." },
-    ]),
-  );
-  const { next, onFinish } = finishWatcher();
-  const sessions = createAgentSessions({ runner, clock: fakeClock(), store: trackedStore(), onFinish });
-
-  sessions.start(start());
-  const done = await next();
-
-  expect(done.denials).toEqual([
-    { id: "toolu_1", tool: "Bash", input: { command: "git push" }, message: "Blocked by auto mode." },
-    { id: "toolu_2", tool: "Write", input: {}, message: "Denied by a rule." },
-  ]);
-});
-
 test("a runner that throws fails the session, and onFinish still runs", async () => {
   const runner = fakeRunner(async function* () {
     yield { type: "session-id", id: "sdk-2" };
@@ -169,18 +148,6 @@ test("a runner that throws fails the session, and onFinish still runs", async ()
   expect(done.error).toBe("claude exited with code 1");
   expect(done.result).toBeNull();
   expect(done.finishedAt).toBe(EPOCH + 250);
-});
-
-test("a run that ends without a result fails the session", async () => {
-  const runner = fakeRunner(yields([{ type: "session-id", id: "sdk-3" }]));
-  const { next, onFinish } = finishWatcher();
-  const sessions = createAgentSessions({ runner, clock: fakeClock(), store: trackedStore(), onFinish });
-
-  sessions.start(start());
-  const done = await next();
-
-  expect(done.state).toBe("failed");
-  expect(done.error).toBe("the run ended without a result");
 });
 
 test("a finished Item starts a fresh session, in its own working directory", async () => {
@@ -235,57 +202,6 @@ test("a finished session is still there after a restart, with its result, denial
   });
   expect(runner.prompts).toHaveLength(1); // reloading a record never reruns it
   second.close();
-});
-
-test("a session still running at startup is marked failed, saved that way, and never rerun", async () => {
-  const path = join(tempDir(), "forge-view.db");
-  const first = openStore(path);
-  first.track("acme/widgets");
-  const running = fakeRunner(inFlight);
-  createAgentSessions({ runner: running, clock: fakeClock(), store: first }).start(start());
-  await settle();
-  first.close();
-
-  const clock = fakeClock(EPOCH + 9000);
-  const runner = fakeRunner(yields([]));
-  const store = openStore(path);
-  const after = createAgentSessions({ runner, clock, store });
-  const stopped = after.get("acme/widgets", 42, "pr-body");
-
-  expect(stopped).toMatchObject({
-    state: "failed",
-    error: "the server stopped while this run was going",
-    result: null,
-    finishedAt: EPOCH + 9000,
-  });
-  expect(runner.prompts).toEqual([]);
-  // Saved as failed, so a further startup does not read it as running again.
-  expect(store.agentSessions().map((row) => row.value)).toMatchObject([{ state: "failed", finishedAt: EPOCH + 9000 }]);
-  store.close();
-});
-
-test("dismiss forgets a finished session in memory and on disk, and refuses a running one", async () => {
-  const store = trackedStore();
-  const finishedRunner = fakeRunner(yields([{ type: "result", text: "Rewrote the body." }]));
-  const { next, onFinish } = finishWatcher();
-  const sessions = createAgentSessions({ runner: finishedRunner, clock: fakeClock(), store, onFinish });
-
-  sessions.start(start());
-  await next();
-  expect(store.agentSessions()).toHaveLength(1);
-
-  expect(sessions.dismiss("Acme/Widgets", 42, "pr-body")).toBe("dismissed");
-  expect(sessions.get("acme/widgets", 42, "pr-body")).toBeNull();
-  expect(store.agentSessions()).toEqual([]);
-  expect(sessions.dismiss("acme/widgets", 42, "pr-body")).toBe("none");
-
-  const running = createAgentSessions({ runner: fakeRunner(inFlight), clock: fakeClock(), store });
-  running.start(start(43, "resolve-conflicts"));
-  await settle();
-  expect(running.dismiss("acme/widgets", 43, "resolve-conflicts")).toBe("running");
-  expect(running.get("acme/widgets", 43, "resolve-conflicts")?.state).toBe("running");
-  expect(store.agentSessions()).toHaveLength(1);
-  store.close();
 });
 
 test("a session for a repository outside the Allowlist is never written to disk", async () => {
