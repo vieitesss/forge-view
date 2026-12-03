@@ -30,6 +30,14 @@ const SPACE_ALLOWED: Record<string, string> = {
   "80": "main.shell's bottom padding",
 };
 
+// The whole-page reloads that stay. A reload throws away scroll, selection and anything half-typed,
+// so agent work updates the Agent Panel in place (docs/adr/0004-agent-panel-updates-in-place.md).
+// A file with a reason goes here, its reason on the line; any other reload is a fix, not an entry.
+const RELOAD_ALLOWED: Record<string, string> = {
+  "src/web/client/reload.ts": "the Boot Id reload: a restarted server may serve a new app.js",
+  "src/web/client/branch.ts": "Update branch: the PR's head moved",
+};
+
 const rules: Rule[] = [
   {
     // Server code reads time through the injected Clock so tests can fake it.
@@ -52,6 +60,16 @@ const rules: Rule[] = [
     check: (line) =>
       /\b(function|const|let)\s+(esc|escape|escapeHtml)\b/.test(line) || /\.replace\([^)]*&amp;/.test(line)
         ? "escape markup with the html template from src/web/html.ts, not a local escaper"
+        : null,
+  },
+  {
+    // The Agent Panel updates in place, so a page reload is the exception, not the way to show what
+    // an agent did. ADR 0004 has the reason the two allowed files are allowed.
+    files: ["src/web/client/**/*.ts"],
+    skip: (path) => path.endsWith(".test.ts") || path in RELOAD_ALLOWED,
+    check: (line) =>
+      /location\.reload\(/.test(line)
+        ? "swap the Agent Panel in place (src/web/client/thread.ts) instead of reloading the page"
         : null,
   },
   {
