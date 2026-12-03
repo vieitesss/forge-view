@@ -16,7 +16,16 @@ import { localLinks } from "./markdown.ts";
 import { flag, reviewFlag } from "./review.ts";
 import { AGENT_COMMANDS, agentPath, handoffPath, HANDOFF_COMMAND, offersHandoff, threadButton, threadPanel, threadStartsFolded, type ThreadCommand } from "./thread.ts";
 
-const when = (iso: string): string => iso.slice(0, 16).replace("T", " ");
+// GitHub sends UTC instants, and pinning the zone keeps a stamp from drifting with the reader's.
+const dayFmt = new Intl.DateTimeFormat("en-US", { dateStyle: "medium", timeZone: "UTC" });
+const stampFmt = new Intl.DateTimeFormat("en-US", { dateStyle: "medium", timeStyle: "short", hourCycle: "h23", timeZone: "UTC" });
+/** A timestamp Intl cannot read leaves its slot empty rather than failing the whole page. */
+const at = (fmt: Intl.DateTimeFormat, iso: string): string => {
+  const date = new Date(iso);
+  return Number.isNaN(date.getTime()) ? "" : fmt.format(date);
+};
+const when = (iso: string): string => at(stampFmt, iso);
+const updatedOn = (iso: string): string => at(dayFmt, iso);
 
 const userLink = (login: string | null): SafeHtml =>
   login
@@ -199,7 +208,7 @@ function header(detail: ItemDetail, login: string | null, thread: Thread, sessio
   const health = item.kind === "pr" ? [reviewChip(detail), checksSummary(detail.checks), copilot, mergeNote(detail)] : [];
   return html`<div class="item-head">
   <h1 id="item-title"><span class="item-title-text">${item.title}</span><span class="item-agents">${agents}</span></h1>
-  <div class="row" id="item-meta">${itemBadge(item)}<a class="gh-ref" href="${item.url}" target="_blank" rel="noreferrer" ${GH_LINK_ATTRS}>${item.repo}#${item.number}</a><span class="meta-small meta-end">${userLink(item.author)} <span class="muted">updated ${item.updatedAt.slice(0, 10)}</span></span></div>
+  <div class="row" id="item-meta">${itemBadge(item)}<a class="gh-ref" href="${item.url}" target="_blank" rel="noreferrer" ${GH_LINK_ATTRS}>${item.repo}#${item.number}</a><span class="meta-small meta-end">${userLink(item.author)} <span class="muted">updated <time datetime="${item.updatedAt}">${updatedOn(item.updatedAt)}</time></span></span></div>
   ${health.some(Boolean) && html`<div class="row" id="item-health">${health}</div>`}
 </div>
 <div class="item-sticky item-bar">${compactBar(item)}<nav class="tabs" aria-label="Item views">${tabs}</nav></div>`;
@@ -289,7 +298,7 @@ function checksSummary(checks: CheckRun[]): SafeHtml {
 
 function commentBlock(comment: Comment): SafeHtml {
   const where = comment.path && html`<span>${comment.path}${comment.line ? `:${comment.line}` : null}</span>`;
-  const who = html`<div class="who">${userLink(comment.author)} <span>${when(comment.createdAt)}</span>${where} ${ghLink(comment.url)}</div>`;
+  const who = html`<div class="who">${userLink(comment.author)} <time datetime="${comment.createdAt}">${when(comment.createdAt)}</time>${where} ${ghLink(comment.url)}</div>`;
   return html`<div class="comment">${who}${bodyHtml(comment.body, comment.bodyHTML)}</div>`;
 }
 
@@ -324,7 +333,7 @@ const REVIEW_STATE: Record<string, string> = {
 function reviewBlock(review: Review): SafeHtml {
   const kind = String(review.state).toLowerCase();
   const label = REVIEW_STATE[kind] ?? kind.replaceAll("_", " ");
-  const who = html`<div class="who">${userLink(review.author)} <span class="review-state ${kind}">${label}</span> <span>${when(review.submittedAt)}</span> ${ghLink(review.url)}</div>`;
+  const who = html`<div class="who">${userLink(review.author)} <span class="review-state ${kind}">${label}</span> <time datetime="${review.submittedAt}">${when(review.submittedAt)}</time> ${ghLink(review.url)}</div>`;
   return html`<div class="comment review">${who}${bodyHtml(review.body, review.bodyHTML)}</div>`;
 }
 

@@ -834,7 +834,7 @@ test("the Item header keeps identity on its own row and PR health on the next", 
   expect(identity).toContain(`<span class="badge state-open" role="img" title="Open pull request" aria-label="Open pull request">${PR_ICON}open</span>`);
   expect(identity).toContain(`<a class="gh-ref" href="https://github.com/acme/app/pull/5" target="_blank" rel="noreferrer" ${MARKED}>acme/app#5</a>`);
   expect(identity).toContain("alice");
-  expect(identity).toContain("updated 2026-05-01");
+  expect(identity).toContain(`updated <time datetime="2026-05-01T09:00:00Z">May 1, 2026</time>`);
   expect(identity).not.toContain("checks-pop");
   expect(identity).not.toContain("pr-copilot");
   expect(identity).not.toContain("Checks");
@@ -1209,6 +1209,19 @@ test("History interleaves comments, review threads and commits, newest first", a
 
   expect(order.every((at) => at > 0)).toBe(true);
   expect(order).toEqual([...order].sort((a, b) => a - b));
+});
+
+test("History stamps are Intl dates in UTC, not sliced ISO", async () => {
+  const { store, handler } = app();
+  store.track("acme/app");
+  // 23:30 UTC keeps its own day in UTC; an ambient zone east of it would roll over to May 3.
+  store.putItem("acme/app", 5, detail("acme/app", 5, {
+    comments: [{ author: "bob", body: "late", bodyHTML: "<p>late</p>", createdAt: "2026-05-02T23:30:00Z", url: "https://x/c", path: null, line: null }],
+  }));
+
+  const html = await (await get(handler, "/item/acme/app/5")).text();
+
+  expect(html).toContain(`<time datetime="2026-05-02T23:30:00Z">May 2, 2026 at 23:30</time>`);
 });
 
 test("History shows a review body with its state at submittedAt and skips empty-body reviews", async () => {
