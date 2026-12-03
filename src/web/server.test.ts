@@ -1,8 +1,10 @@
 import { afterEach, expect, spyOn, test } from "bun:test";
 import { rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
 import type { AgentEvent, AgentQuestion, AgentRunOptions, AgentRunner, Thread, ThreadState } from "../agent/index.ts";
-import { fakeClock } from "../fake-clock.ts";
+import { EPOCH, fakeClock } from "../fake-clock.ts";
 import { RateLimited, fetchItem } from "../github/index.ts";
 import type { BranchUpdateResult, Commit, CopilotRequestResult, FullItem, GhRunner, Item, ItemDetail, ListedPR, RepoItems, Review } from "../github/index.ts";
 import { fakeRex, rexPayload } from "../implement/fake-rex.ts";
@@ -2921,6 +2923,7 @@ test("a GET on a tracked Item with no Thread answers an empty one", async () => 
     state: "idle",
     sessionId: null,
     messages: [],
+    handoff: null,
     question: null,
     denials: [],
     error: null,
@@ -3018,6 +3021,36 @@ const refusedAgent = (): ThreadAgent =>
     yield { type: "error", message: "the run stopped after a refused action" };
   });
 
+/**
+ * A runner that answers the Thread's first question, then writes the Handoff document it is given
+ * as the owner's `/handoff` skill does, or nothing at all.
+ */
+const handoffAgent = (document: string | null): ThreadAgent =>
+  threadAgent(async function* (_prompt, options) {
+    yield { type: "session-id", id: "sdk-thread" };
+    if (options.resume === undefined) {
+      yield { type: "result", text: "It adds one widget." };
+      return;
+    }
+    if (document !== null) yield { type: "wrote", path: document };
+    yield { type: "result", text: "I wrote the handoff." };
+  });
+
+/** A runner whose Handoff never ends, as one still writing the document does not. */
+const busyHandoffAgent = (): ThreadAgent =>
+  threadAgent(async function* (_prompt, options) {
+    yield { type: "session-id", id: "sdk-thread" };
+    if (options.resume === undefined) {
+      yield { type: "result", text: "It adds one widget." };
+      return;
+    }
+    await new Promise<void>(() => {});
+  });
+
+/** Starts a Handoff the way the panel does, and answers what the route said. */
+const handoffThread = async (handler: ReturnType<typeof app>["handler"]): Promise<number> =>
+  (await postJson(handler, "/api/thread/acme/app/5/handoff", {})).status;
+
 /** Starts a Thread's turn the way the composer does, and answers what the route said. */
 const askThread = async (handler: ReturnType<typeof app>["handler"], text: string): Promise<number> =>
   (await postJson(handler, "/api/thread/acme/app/5/messages", { text })).status;
@@ -3050,7 +3083,7 @@ test("an Item with no message shows its Thread folded, named, and the commands i
   expect(empty).toContain("<p>Thread about acme/app#5.</p>");
   expect(empty).toContain("<p>Ask anything or use a command:</p>");
   expect(empty).toContain("<li><code>/update-pr-body</code></li>");
-  expect(empty).not.toContain("/handoff"); // Handoff is not built yet, so no Item offers it
+  expect(empty).not.toContain("/handoff"); // no message yet, so no session to hand over
 });
 
 test("an open Thread shows the owner's words tinted and the agent's reply as Markdown", async () => {
@@ -3076,8 +3109,9 @@ test("an open Thread shows the owner's words tinted and the agent's reply as Mar
   expect(page).toContain("&lt;script&gt;alert(1)&lt;/script&gt; [a link](javascript:alert(1))");
   expect(page).not.toContain("<script>alert");
   expect(page).not.toContain(`href="javascript:`);
-  // With a message in it the Thread's note still names the command the Item offers.
-  expect(page).toContain("Ask anything, or type /update-pr-body.");
+  // With a message in it the Thread's note still names the commands the Item offers: its PR body,
+  // and the Handoff its session now makes possible.
+  expect(page).toContain("Ask anything, or type /update-pr-body, /handoff.");
   // The run has a session, so the command that resumes it is there while the Thread is idle too.
   expect(page).toContain(`<code>claude --resume sdk-thread</code>`);
   expect(page).toContain(`data-thread-copy="claude --resume sdk-thread"`);
@@ -3174,6 +3208,128 @@ test("a failed Thread reports its error, what it was refused, and the command th
   // A stopped run leaves the box open: the owner's next message continues the Thread.
   expect(page).not.toContain(`data-thread-input rows="1" disabled`);
   expect(page).toContain("The run stopped. Ask again, or resume the Agent Session in the terminal.");
+});
+
+test("a Handoff turn continues the Thread's session and shows the document and the command that resumes it", async () => {
+  const document = join(tmpdir(), "handoff-forge-view.md");
+  const agent = handoffAgent(document);
+  const { store: s, handler } = app({ agentRunner: agent });
+  s.track("acme/app");
+  s.putItem("acme/app", 5, detail("acme/app", 5, { viewerDidAuthor: false }));
+
+  expect(await askThread(handler, "What does it add?")).toBe(202);
+  await threadState(handler, "idle");
+  expect(await handoffThread(handler)).toBe(202);
+  const thread = await threadState(handler, "idle");
+
+  // The owner's own skill, on the session the Thread already had, and the document it left.
+  expect(agent.prompts[1]).toBe("/handoff Continue the work on acme/app#5.");
+  expect(agent.resumes).toEqual([null, "sdk-thread"]);
+  expect(thread.handoff).toEqual({ state: "done", path: document, error: null, at: EPOCH });
+  expect(thread.messages.map((message) => message.text)).toEqual(["What does it add?", "It adds one widget."]);
+
+  const page = await (await get(handler, "/item/acme/app/5")).text();
+  const turn = page.slice(page.indexOf("data-thread-handoff"), page.indexOf("</li>", page.indexOf("data-thread-handoff")));
+  // The owner's command is their bubble, and under it one line: the document, copyable, and the
+  // copyable command that continues the session in a terminal.
+  expect(turn).toContain(`<div class="thread-bubble">/handoff</div>`);
+  expect(turn).toContain(`<span class="thread-run-status done" role="status">Handoff written.</span>`);
+  expect(turn).toContain(`<code>${document}</code>`);
+  expect(turn).toContain(`data-thread-copy="${document}"`);
+  expect(turn).toContain(`<code>claude --resume sdk-thread</code>`);
+  expect(turn).toContain(`data-thread-copy="claude --resume sdk-thread"`);
+});
+
+test("a Handoff still running says so, and a Handoff that wrote no document says that", async () => {
+  const { store: s, handler } = app({ agentRunner: busyHandoffAgent() });
+  s.track("acme/app");
+  s.putItem("acme/app", 5, detail("acme/app", 5, { viewerDidAuthor: false }));
+  expect(await askThread(handler, "What does it add?")).toBe(202);
+  await threadState(handler, "idle");
+  expect(await handoffThread(handler)).toBe(202);
+
+  const running = await (await get(handler, "/item/acme/app/5")).text();
+  expect(running).toContain(`data-thread-handoff`);
+  expect(running).toContain(`<span class="thread-run-status running" role="status">running…</span>`);
+  // A Handoff still running has nothing to resume yet, so it offers no command to continue it.
+  const runningTurn = running.slice(running.indexOf("data-thread-handoff"), running.indexOf("</li>", running.indexOf("data-thread-handoff")));
+  expect(runningTurn).not.toContain("claude --resume");
+
+  const { store: wroteNothing, handler: none } = app({ agentRunner: handoffAgent(null) });
+  wroteNothing.track("acme/app");
+  wroteNothing.putItem("acme/app", 5, detail("acme/app", 5));
+  expect(await askThread(none, "What does it add?")).toBe(202);
+  await threadState(none, "idle");
+  expect(await handoffThread(none)).toBe(202);
+  await threadState(none, "idle");
+
+  const failed = await (await get(none, "/item/acme/app/5")).text();
+  expect(failed).toContain(
+    `<span class="thread-run-status failed" role="status">the run wrote no document</span>`,
+  );
+  // A failed Handoff is over: the session it ran in is one the owner can continue in a terminal.
+  const failedTurn = failed.slice(failed.indexOf("data-thread-handoff"), failed.indexOf("</li>", failed.indexOf("data-thread-handoff")));
+  expect(failedTurn).toContain(`<code>claude --resume sdk-thread</code>`);
+});
+
+test("the Handoff route refuses a Thread with no session, and one that is running or waiting", async () => {
+  const { store: s, handler } = app({ agentRunner: busyHandoffAgent() });
+  s.track("acme/app");
+  s.putItem("acme/app", 5, detail("acme/app", 5, { viewerDidAuthor: false }));
+
+  // Nothing to hand over before the Thread's first answer.
+  const fresh = await postJson(handler, "/api/thread/acme/app/5/handoff", {});
+  expect(fresh.status).toBe(409);
+  expect(await fresh.text()).toContain("no session to hand over");
+
+  expect(await askThread(handler, "What does it add?")).toBe(202);
+  await threadState(handler, "idle");
+  expect(await handoffThread(handler)).toBe(202);
+  const again = await postJson(handler, "/api/thread/acme/app/5/handoff", {});
+  expect(again.status).toBe(409);
+  expect(await again.text()).toContain("the agent is answering");
+
+  // The route's other refusals: another origin, an untracked repository, GET. An Item nobody asked
+  // about has an empty Thread, so it has the same no session to hand over as any other.
+  expect(
+    (await postJson(handler, "/api/thread/acme/app/5/handoff", {}, { origin: "http://evil.example" })).status,
+  ).toBe(403);
+  expect((await postJson(handler, "/api/thread/acme/other/5/handoff", {})).status).toBe(404);
+  expect((await postJson(handler, "/api/thread/acme/app/9/handoff", {})).status).toBe(409);
+  expect((await get(handler, "/api/thread/acme/app/5/handoff")).status).toBe(405);
+});
+
+test("the Handoff route waits while the agent's question is open", async () => {
+  const { store: s, handler } = app({ agentRunner: askingAgent() });
+  s.track("acme/app");
+  s.putItem("acme/app", 5, detail("acme/app", 5, { viewerDidAuthor: false }));
+  expect(await askThread(handler, "Which fruit?")).toBe(202);
+  await threadState(handler, "waiting");
+
+  const refused = await postJson(handler, "/api/thread/acme/app/5/handoff", {});
+  expect(refused.status).toBe(409);
+  expect(await refused.text()).toContain("answer it before asking another");
+});
+
+test("/handoff is offered once the Thread has a session to hand over, and not before", async () => {
+  const { store: s, handler } = app({ agentRunner: busyHandoffAgent() });
+  s.track("acme/app");
+  s.putItem("acme/app", 5, detail("acme/app", 5, { viewerDidAuthor: false }));
+
+  // No session yet: the page carries the Item's own commands and names no Handoff.
+  const fresh = await (await get(handler, "/item/acme/app/5")).text();
+  expect(carried(fresh).map((one) => one.command)).toEqual([]);
+
+  expect(await askThread(handler, "What does it add?")).toBe(202);
+  await threadState(handler, "idle");
+  const offered = await (await get(handler, "/item/acme/app/5")).text();
+  expect(carried(offered)).toContainEqual({ command: "/handoff", path: "/api/thread/acme/app/5/handoff" });
+  expect(offered).toContain("Ask anything, or type /handoff.");
+
+  // A Handoff already going is not offered again while it runs.
+  expect(await handoffThread(handler)).toBe(202);
+  const running = await (await get(handler, "/item/acme/app/5")).text();
+  expect(carried(running)).toEqual([]);
 });
 
 test("the command list is the Item's own, and an Item that offers none says so", async () => {

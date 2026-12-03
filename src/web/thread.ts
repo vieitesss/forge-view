@@ -10,6 +10,7 @@ import type {
   AgentSessionKind,
   DeniedAction,
   Thread,
+  ThreadHandoff,
   ThreadMessage,
   ThreadState,
 } from "../agent/index.ts";
@@ -26,6 +27,19 @@ export const threadStartsFolded = (thread: Thread, sessions: readonly AgentSessi
 
 /** Where the Thread's routes live, as the panel's data attributes carry them. */
 const threadPath = (repo: string, number: number): string => `/api/thread/${repo}/${number}`;
+
+/** Where a Handoff turn starts: a route of its own, under the Thread it continues. */
+export const handoffPath = (repo: string, number: number): string => `${threadPath(repo, number)}/handoff`;
+
+/** The Thread's own verb: it hands the conversation over, and it is not one of the Item's runs. */
+export const HANDOFF_COMMAND = "/handoff";
+
+/**
+ * Whether this Thread offers Handoff: it has a session to continue, and no turn is using it. The
+ * route refuses those same cases with a 409, so a page rendered mid-turn is still honest.
+ */
+export const offersHandoff = (thread: Thread): boolean =>
+  thread.sessionId !== null && thread.state !== "running" && thread.state !== "waiting";
 
 /** Where an Item's run of one kind is started, followed and dismissed. */
 export const agentPath = (repo: string, number: number, kind: AgentSessionKind): string =>
@@ -125,13 +139,31 @@ function sessionTurn(session: AgentSession): SafeHtml {
 }
 
 /**
- * The conversation in time order: the Thread's own messages and each Agent Session at the moment
- * it started, so a run reads in the place its command was sent.
+ * A Handoff, as the conversation shows it: the owner's command in their bubble, then one status
+ * line — running, or, once it is done or failed, the document it wrote with the command that
+ * continues the session, or why it wrote none. Both things it leaves are copyable; it opens nothing.
+ */
+function handoffTurn(handoff: ThreadHandoff, sessionId: string | null): SafeHtml {
+  const said =
+    handoff.state === "running" ? "running…" : handoff.state === "done" ? "Handoff written." : (handoff.error ?? "Handoff failed.");
+  // Nothing to continue until the run is over: a Handoff still going is resumed by waiting.
+  const resume = handoff.state !== "running" && sessionId && `claude --resume ${sessionId}`;
+  return html`<li class="thread-turn thread-owner thread-run ${handoff.state}" data-thread-handoff>${who("You", atOf(handoff.at))}<div class="thread-bubble">${HANDOFF_COMMAND}</div>
+  <div class="thread-run-line"><span class="thread-run-status ${handoff.state}" role="status">${said}</span></div>
+  ${handoff.path && html`<div class="thread-command"><code>${handoff.path}</code><button type="button" class="thread-copy" data-thread-copy="${handoff.path}">Copy</button></div>`}
+  ${resume && html`<div class="thread-command"><code>${resume}</code><button type="button" class="thread-copy" data-thread-copy="${resume}">Copy</button></div>`}
+</li>`;
+}
+
+/**
+ * The conversation in time order: the Thread's own messages, each Agent Session at the moment it
+ * started, and the Thread's last Handoff, so a run reads in the place its command was sent.
  */
 function conversation(thread: Thread, sessions: readonly AgentSession[]): SafeHtml {
   const turns = [
     ...thread.messages.map((message) => ({ at: message.at, turn: turn(message) })),
     ...sessions.map((session) => ({ at: session.startedAt, turn: sessionTurn(session) })),
+    ...(thread.handoff === null ? [] : [{ at: thread.handoff.at, turn: handoffTurn(thread.handoff, thread.sessionId) }]),
   ].sort((a, b) => a.at - b.at);
   return html`<ol class="thread-turns">${turns.map((one) => one.turn)}</ol>`;
 }
