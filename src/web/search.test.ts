@@ -111,10 +111,101 @@ test("each group stops at ten rows", () => {
   expect(groups.pullRequests.map((hit) => hit.number)).toEqual([12, 11, 10, 9, 8, 7, 6, 5, 4, 3]);
 });
 
+test("a pasted GitHub Item link is read exactly like owner/name#number", () => {
+  const held = index(["acme/app"], [pr("acme/app", 7, "Fix the parser")]);
+
+  for (const link of [
+    "https://github.com/Acme/App/pull/7",
+    "  http://github.com/acme/app/issues/7  ",
+    "https://github.com/acme/app/pull/7/files?diff=split#issuecomment-9",
+    "https://github.com/acme/app/issues/7#issuecomment-9",
+  ]) {
+    expect(shown(search(held, link))).toEqual(shown(search(held, "acme/app#7")));
+  }
+  expect(shown(search(held, "acme/app#7"))).toEqual(["acme/app#7"]);
+  expect(repos(search(held, "acme/app#7"))).toEqual(["acme/app"]);
+});
+
+test("a reference to an Item Forge View does not hold offers to open it", () => {
+  const held = index(["acme/app"], [pr("acme/app", 7, "Fix the parser")]);
+
+  expect(search(held, "acme/app#9").open).toEqual({
+    kind: "open",
+    repo: "acme/app",
+    number: 9,
+    title: "Open acme/app#9",
+    state: null,
+    href: "/item/acme/app/9",
+  });
+  expect(search(held, "app#9").open?.title).toBe("Open acme/app#9");
+  expect(search(held, "https://github.com/acme/app/pull/9/files").open?.href).toBe("/item/acme/app/9");
+  // The canonical id the index holds, whatever case the reference was typed in.
+  expect(search(held, "ACME/App#9").open?.repo).toBe("acme/app");
+  // An extra row: today's results stay as they are.
+  expect(repos(search(held, "acme/app#9"))).toEqual(["acme/app"]);
+});
+
+test("a held Item is opened from its hit, so it gets no open row", () => {
+  const held = index(["acme/app"], [pr("acme/app", 7, "Fix the parser")]);
+
+  expect(search(held, "acme/app#7").open).toBeNull();
+  expect(search(held, "https://github.com/acme/app/issues/7").open).toBeNull();
+});
+
+test("an open row needs a positive safe number", () => {
+  const held = index(["acme/app"], []);
+
+  expect(search(held, "acme/app#0").open).toBeNull();
+  expect(search(held, "acme/app#9007199254740993").open).toBeNull();
+});
+
+test("a full name that is not a Tracked Repository says so, and shows nothing", () => {
+  const held = index(["acme/app"], [pr("acme/app", 9, "Fix the parser")]);
+
+  const groups = search(held, "other/tool#9");
+  expect(shown(groups)).toEqual([]);
+  expect(repos(groups)).toEqual([]);
+  expect(groups.open).toBeNull();
+  expect(groups.untracked).toBe("other/tool");
+
+  expect(search(held, "https://github.com/other/tool/pull/9").untracked).toBe("other/tool");
+  // The name is reported the way the index holds it: GitHub names are case-insensitive.
+  expect(search(held, "Other/Tool#9").untracked).toBe("other/tool");
+  // Even a name that another repository merely contains shows nothing.
+  expect(repos(search(index(["acme/app-extra"], []), "acme/app#9"))).toEqual([]);
+});
+
+test("a short name that is no Tracked Repository keeps today's empty result", () => {
+  const groups = search(index(["acme/app"], [pr("acme/app", 7, "Fix the parser")]), "tool#9");
+
+  expect(shown(groups)).toEqual([]);
+  expect(repos(groups)).toEqual([]);
+  expect(groups.open).toBeNull();
+  expect(groups.untracked).toBeNull();
+});
+
+test("a short name shared by two Tracked Repositories gets no open row", () => {
+  const groups = search(index(["acme/app", "other/app"], []), "app#9");
+
+  expect(groups.open).toBeNull();
+  expect(repos(groups)).toEqual(["acme/app", "other/app"]);
+});
+
+test("bare numbers and titles get neither an open row nor an untracked name", () => {
+  const held = index(["acme/app"], [pr("acme/app", 7, "Fix the parser")]);
+
+  for (const query of ["#9", "9", "parser", "acme/app"]) {
+    expect(search(held, query).open).toBeNull();
+    expect(search(held, query).untracked).toBeNull();
+  }
+  // A name on its own is a repository search, not a reference: today's repository row stands.
+  expect(repos(search(held, "acme/app"))).toEqual(["acme/app"]);
+});
+
 test("an empty query shows nothing", () => {
   const groups = search(index(["acme/app"], [pr("acme/app", 1, "Parser")]), "   ");
 
-  expect(groups).toEqual({ pullRequests: [], issues: [], repositories: [] });
+  expect(groups).toEqual({ open: null, untracked: null, pullRequests: [], issues: [], repositories: [] });
 });
 
 test("a hit links to Forge View's own page, never to GitHub", () => {

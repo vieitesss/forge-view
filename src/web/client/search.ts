@@ -5,7 +5,7 @@
 import { ISSUE_ICON, PR_ICON } from "../icons.ts";
 
 interface Hit {
-  kind: "pr" | "issue" | "repo";
+  kind: "pr" | "issue" | "repo" | "open";
   repo: string;
   number: number | null;
   title: string;
@@ -14,12 +14,16 @@ interface Hit {
 }
 
 interface Groups {
+  /** The Item a pasted reference names but Forge View does not hold: shown above the groups. */
+  open: Hit | null;
+  /** The repository a reference names that is not tracked, for the empty state. */
+  untracked: string | null;
   pullRequests: Hit[];
   issues: Hit[];
   repositories: Hit[];
 }
 
-const GROUPS: { key: keyof Groups; label: string }[] = [
+const GROUPS: { key: "pullRequests" | "issues" | "repositories"; label: string }[] = [
   { key: "pullRequests", label: "Pull requests" },
   { key: "issues", label: "Issues" },
   { key: "repositories", label: "Repositories" },
@@ -77,7 +81,10 @@ export function installSearch(): void {
     element.id = `search-hit-${index}`;
     element.setAttribute("role", "option");
     element.setAttribute("aria-selected", "false");
-    if (hit.kind !== "repo") {
+    // A Repository row's title is already its name, and an open row's already names its Item:
+    // neither carries an icon, a state badge or a repository column.
+    const plain = hit.kind === "repo" || hit.kind === "open";
+    if (!plain) {
       const icon = document.createElement("span");
       icon.className = `pr-icon state-${(hit.state ?? "open").toLowerCase()}`;
       icon.innerHTML = String(hit.kind === "issue" ? ISSUE_ICON : PR_ICON); // a constant, never data
@@ -90,8 +97,7 @@ export function installSearch(): void {
     title.className = "title";
     title.textContent = hit.title;
     element.append(title);
-    // A Repository row's title is already its name, so the repository column would repeat it.
-    if (hit.kind !== "repo") {
+    if (!plain) {
       const repo = document.createElement("span");
       repo.className = "repo";
       repo.textContent = hit.repo;
@@ -113,6 +119,11 @@ export function installSearch(): void {
   const show = (groups: Groups): void => {
     hits = [];
     const contents = document.createDocumentFragment();
+    // The Item the reference names comes first, so Enter opens it: selected below like any row.
+    if (groups.open) {
+      contents.append(row(groups.open, hits.length));
+      hits.push(groups.open);
+    }
     for (const { key, label } of GROUPS) {
       const found = groups[key];
       if (!found.length) continue;
@@ -132,7 +143,7 @@ export function installSearch(): void {
       contents.append(group);
     }
     if (!hits.length) {
-      hint.textContent = "No matches.";
+      hint.textContent = groups.untracked === null ? "No matches." : `${groups.untracked} is not a Tracked Repository`;
       hint.hidden = false;
     } else hint.hidden = true;
     list.replaceChildren(contents);

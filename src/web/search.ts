@@ -2,6 +2,7 @@
 // the index from the store; nothing here calls GitHub or renders anything.
 
 import type { ItemKind, ItemState } from "../github/types.ts";
+import { GITHUB_URL } from "../github/links.ts";
 import { itemHref, repoHref, repoShort } from "./layout.ts";
 
 /** One cached Item the picker may find. Only the fields a result row shows. */
@@ -21,8 +22,8 @@ export interface SearchIndex {
 }
 
 export interface SearchHit {
-  /** `"repo"` for a Repository row, else the Item's kind. */
-  kind: ItemKind | "repo";
+  /** `"repo"` for a Repository row, `"open"` for an Item Forge View does not hold, else the Item's kind. */
+  kind: ItemKind | "repo" | "open";
   repo: string;
   /** Null for a Repository row. */
   number: number | null;
@@ -33,8 +34,12 @@ export interface SearchHit {
   href: string;
 }
 
-/** Pull requests first, then issues, then repositories: the order the picker shows them. */
+/** The open row first, then pull requests, issues and repositories: the order the picker shows them. */
 export interface SearchGroups {
+  /** The Item a qualified reference names but Forge View does not hold: the picker's first row. */
+  open: SearchHit | null;
+  /** The repository a qualified reference names that is not tracked, for the picker's empty state. */
+  untracked: string | null;
   pullRequests: SearchHit[];
   issues: SearchHit[];
   repositories: SearchHit[];
@@ -56,12 +61,23 @@ interface Query {
   repo: string | null;
 }
 
+/** The reference `owner/name#n`, `name#n` or a link names: that number, in that repository. */
+const qualifiedQuery = (repo: string, digits: string): Query => ({
+  words: [digits],
+  names: [repo],
+  number: Number(digits),
+  repo,
+});
+
 function parse(raw: string): Query {
   const query = raw.trim().toLowerCase();
   const number = NUMBER_ONLY.exec(query);
   if (number) return { words: [number[1]!], names: [number[1]!], number: Number(number[1]), repo: null };
   const qualified = QUALIFIED.exec(query);
-  if (qualified) return { words: [qualified[2]!], names: [qualified[1]!], number: Number(qualified[2]), repo: qualified[1]! };
+  if (qualified) return qualifiedQuery(qualified[1]!, qualified[2]!);
+  // A pasted Item link is the reference it names: its number, in that repository.
+  const link = GITHUB_URL.exec(query);
+  if (link) return qualifiedQuery(`${link[1]}/${link[2]}`, link[3]!);
   const words = query.split(/\s+/).filter(Boolean);
   return { words, names: words, number: null, repo: null };
 }
@@ -92,14 +108,34 @@ const byRank = (a: Ranked, b: Ranked): number =>
 const top = (ranked: Ranked[]): SearchHit[] =>
   ranked.sort(byRank).slice(0, LIMIT).map((entry) => entry.hit);
 
-/** Groups of at most `LIMIT` hits: pull requests, issues, then repositories. */
+/** Whether a query names `repo`: by its full `owner/name`, or by its short name alone. */
+const named = (repo: string, query: Query): boolean =>
+  query.repo !== null && (repo.toLowerCase() === query.repo || repoShort(repo).toLowerCase() === query.repo);
+
+/**
+ * The row that opens the Item a qualified reference names, when Forge View does not hold it: the
+ * picker shows it first, so Enter opens it like any other row. A reference that resolves to no
+ * Tracked Repository, or to more than one, gets none.
+ */
+function openRow(index: SearchIndex, query: Query): SearchHit | null {
+  const number = query.number;
+  if (number === null || !Number.isSafeInteger(number) || number <= 0) return null;
+  const tracked = index.repos.filter((repo) => named(repo, query));
+  if (tracked.length !== 1) return null;
+  const repo = tracked[0]!;
+  if (index.items.some((item) => item.number === number && item.repo.toLowerCase() === repo)) return null;
+  return { kind: "open", repo, number, title: `Open ${repo}#${number}`, state: null, href: itemHref(repo, number) };
+}
+
+/** The picker's rows: the open row a reference names, then groups of at most `LIMIT` hits. */
 export function search(index: SearchIndex, raw: string): SearchGroups {
   const query = parse(raw);
-  const empty: SearchGroups = { pullRequests: [], issues: [], repositories: [] };
+  const empty: SearchGroups = { open: null, untracked: null, pullRequests: [], issues: [], repositories: [] };
   if (!query.words.length) return empty;
+  // A full `owner/name` that is no Tracked Repository says so, and shows nothing.
+  if (query.repo?.includes("/") && !index.repos.includes(query.repo)) return { ...empty, untracked: query.repo };
 
-  const narrowed = (repo: string): boolean =>
-    query.repo === null || repo.toLowerCase() === query.repo || repoShort(repo).toLowerCase() === query.repo;
+  const narrowed = (repo: string): boolean => query.repo === null || named(repo, query);
 
   const hits: Ranked[] = [];
   for (const item of index.items) {
@@ -123,6 +159,8 @@ export function search(index: SearchIndex, raw: string): SearchGroups {
     .map((repo) => ({ kind: "repo", repo, number: null, title: repo, state: null, href: repoHref(repo) }));
 
   return {
+    open: openRow(index, query),
+    untracked: null,
     pullRequests: top(hits.filter((entry) => entry.hit.kind === "pr")),
     issues: top(hits.filter((entry) => entry.hit.kind === "issue")),
     repositories,
