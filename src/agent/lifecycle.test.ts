@@ -3,7 +3,7 @@ import { afterEach, expect, test } from "bun:test";
 import { EPOCH, fakeClock } from "../fake-clock.ts";
 import { openStore, type Store } from "../store/index.ts";
 import { fakeRunner, inFlight, removeScratch, settle, yields } from "./fake-runner.ts";
-import { createRecordLifecycle, type AgentRecord, type KeySpace, type RecordKind } from "./lifecycle.ts";
+import { createRecordLifecycle, type AgentRecord, type KeySpace, type RecordKind, type RunOutcome } from "./lifecycle.ts";
 import type { AgentQuestion } from "./runner.ts";
 
 afterEach(removeScratch);
@@ -34,6 +34,14 @@ const isProbe = (record: unknown): record is Probe => {
   );
 };
 
+/** What a run's outcome leaves on a record: whether it ended well, its one line, and when. */
+const end = (probe: Probe, outcome: RunOutcome, at: number): void => {
+  probe.state = outcome.type === "result" ? "done" : "failed";
+  probe.result = outcome.type === "result" ? outcome.text : null;
+  probe.error = outcome.type === "error" ? outcome.message : outcome.type === "unfinished" ? "the run ended without a result" : null;
+  probe.finishedAt = at;
+};
+
 /** One kind of the tests: the module owns its key and its run; this says what a run does to a record. */
 const probeKind = (name: string, space: KeySpace): RecordKind<Probe> => ({
   name,
@@ -56,12 +64,7 @@ const probeKind = (name: string, space: KeySpace): RecordKind<Probe> => ({
     probe.error = "the server stopped while this run was going";
     probe.finishedAt = at;
   },
-  end: (probe, outcome, at) => {
-    probe.state = outcome.type === "result" ? "done" : "failed";
-    probe.result = outcome.type === "result" ? outcome.text : null;
-    probe.error = outcome.type === "error" ? outcome.message : outcome.type === "unfinished" ? "the run ended without a result" : null;
-    probe.finishedAt = at;
-  },
+  end,
 });
 
 /**
@@ -83,12 +86,10 @@ const turnKind = (): RecordKind<Probe> => ({
       probe.state = "running";
     },
   },
+  // The same ending as any kind's, and the one question it had open closes with it.
   end: (probe, outcome, at) => {
-    probe.state = outcome.type === "result" ? "done" : "failed";
-    probe.result = outcome.type === "result" ? outcome.text : null;
-    probe.error = outcome.type === "error" ? outcome.message : outcome.type === "unfinished" ? "the run ended without a result" : null;
+    end(probe, outcome, at);
     probe.question = null;
-    probe.finishedAt = at;
   },
 });
 
