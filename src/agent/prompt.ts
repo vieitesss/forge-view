@@ -1,7 +1,6 @@
-// The prompts for the two kinds of Agent Session: `pr-body` updates one PR body with the
-// owner's /visual-pr skill, from a checkout when the machine has one; `resolve-conflicts`
-// merges a PR's base branch into its head. Pure, so the rules they state are readable here and
-// testable without the SDK.
+// The prompts a run is given, each pure: the Agent Sessions' `pr-body` and `resolve-conflicts`, the
+// Thread's first turn, and the Handoff turn that continues it. Pure, so the rules they state are
+// readable here and testable without the SDK.
 
 import { parseRepo } from "../repo-id.ts";
 import type { ItemKind } from "../github/types.ts";
@@ -194,5 +193,23 @@ export function buildThreadPrompt(input: ThreadPromptInput): string {
     "- say where an answer comes from when it matters: the checkout, `gh`, or what you cannot see.",
     "",
     input.question,
+  ].join("\n");
+}
+
+/**
+ * The text of the prompt a Thread's Handoff turn runs: the owner's `/handoff` skill, on the session
+ * the Thread already has. It is the one turn that may write — a resumed session still carries the
+ * first turn's "you never write", so this prompt lifts that rule for the one document the run
+ * leaves in the OS temp directory, and for nothing else. Its first line is the skill's invocation.
+ * Throws when `repo` is not `owner/name`.
+ */
+export function buildHandoffPrompt(repo: string, number: number): string {
+  const parsed = parseRepo(repo);
+  if (!parsed) throw new Error(`not an owner/name repository: ${repo}`);
+  return [
+    `/handoff Continue the work on ${parsed.display}#${number}.`,
+    "This turn is the one exception to the Thread's rule that you never write: write the handoff document with the `Write` tool.",
+    "Write it in the OS temp directory: `$TMPDIR`, or `/tmp` when `$TMPDIR` is not set.",
+    "Write no other file, and edit nothing.",
   ].join("\n");
 }

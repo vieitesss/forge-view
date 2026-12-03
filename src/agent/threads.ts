@@ -12,7 +12,7 @@ import {
   isTime,
   type RecordKind,
 } from "./lifecycle.ts";
-import { buildThreadPrompt } from "./prompt.ts";
+import { buildHandoffPrompt, buildThreadPrompt } from "./prompt.ts";
 import type { AgentAnswers, AgentQuestion, AgentRunner, DeniedAction } from "./runner.ts";
 
 /**
@@ -273,8 +273,9 @@ export function createThreads({ runner, clock, store }: ThreadsDeps): Threads {
         error: null,
         handoff: { state: "running", path: null, error: null, at: clock() },
       };
-      // The owner's own `/handoff` skill, on the session the Thread already has, told what to hand over.
-      lifecycle.start({ repo, number, prompt: `/handoff Continue the work on ${thread.repo}#${thread.number}.`, record: thread });
+      // The owner's own `/handoff` skill, on the session the Thread already has, told what to hand
+      // over and that this turn — and no other — may write the one document it leaves behind.
+      lifecycle.start({ repo, number, prompt: buildHandoffPrompt(thread.repo, thread.number), record: thread });
       return "started";
     },
   };

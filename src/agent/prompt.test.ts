@@ -1,6 +1,13 @@
 import { expect, test } from "bun:test";
 
-import { buildPrBodyPrompt, buildResolveConflictsPrompt, isLegalBranchName, type PrBodyPromptInput, type ResolveConflictsPromptInput } from "./prompt.ts";
+import {
+  buildHandoffPrompt,
+  buildPrBodyPrompt,
+  buildResolveConflictsPrompt,
+  isLegalBranchName,
+  type PrBodyPromptInput,
+  type ResolveConflictsPromptInput,
+} from "./prompt.ts";
 
 const pr = (repo: string, number: number, headBranch: string): PrBodyPromptInput => ({
   repo,
@@ -151,4 +158,23 @@ test("a branch name git refuses as a path is refused", () => {
 
 test("a repository that is not owner/name is refused", () => {
   expect(() => buildPrBodyPrompt(pr("acme", 42, "main"))).toThrow("not an owner/name repository: acme");
+});
+
+test("a Handoff prompt invokes /handoff and lifts the read-only rule for the one document it writes", () => {
+  const prompt = buildHandoffPrompt("acme/widgets", 42);
+
+  // The owner's skill still runs first: a resume keeps the Thread's read-only rule otherwise.
+  expect(prompt.startsWith("/handoff")).toBe(true);
+  expect(prompt).toContain("acme/widgets#42");
+  // The one exception: the document, through Write, in the OS temp directory.
+  expect(prompt).toContain("`Write` tool");
+  expect(prompt).toContain("$TMPDIR");
+  expect(prompt).toContain("/tmp");
+  // And nothing else: one file, written, nothing edited.
+  expect(prompt).toContain("Write no other file");
+  expect(prompt).toContain("edit nothing");
+});
+
+test("a Handoff prompt for a repository that is not owner/name is refused", () => {
+  expect(() => buildHandoffPrompt("acme", 42)).toThrow("not an owner/name repository: acme");
 });

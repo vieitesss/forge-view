@@ -1303,7 +1303,7 @@ test("a Handoff turn continues the Thread's session and shows the document and t
   const thread = await threadState(panel, "idle");
 
   // The owner's own skill, on the session the Thread already had, and the document it left.
-  expect(agent.prompts[1]).toBe("/handoff Continue the work on acme/app#5.");
+  expect(agent.prompts[1]?.startsWith("/handoff Continue the work on acme/app#5.")).toBe(true);
   expect(agent.resumes).toEqual([null, "sdk-thread"]);
   expect(thread.handoff).toEqual({ state: "done", path: document, error: null, at: EPOCH });
   expect(thread.messages.map((message) => message.text)).toEqual(["What does it add?", "It adds one widget."]);
