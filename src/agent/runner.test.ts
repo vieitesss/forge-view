@@ -139,6 +139,38 @@ test("a read command runs freely, and anything that could change something does 
   }
 });
 
+test("a chain of reads runs freely, and a chain with any other command does not", () => {
+  // The command the owner was asked about: a `cd`, a `git fetch` and three reads, chained and piped.
+  expect(
+    isReadCommand(
+      "cd ~/work/firestartr-pro/firestartr && git fetch -q origin main 2>&1 | tail -1; git log --oneline -3; " +
+        "git diff --stat origin/main...HEAD -- packages/fs-forge-cli/src ':!*/commands/create/*' | tail -20; " +
+        "ls packages/fs-forge-cli/src packages/fs-forge-cli/src/commands/create | head -40",
+    ),
+  ).toBe(true);
+  for (const command of ["git status && git log -1", "git log | head -5", "ls a; ls b", "cd src && ls"]) {
+    expect(isReadCommand(command)).toBe(true);
+  }
+  for (const command of [
+    // One segment that changes something makes the whole chain a change.
+    "ls && rm x",
+    "git log | sh",
+    "cat a | tee b",
+    // A redirect other than the three that write nothing, and a substitution inside a chain.
+    "ls > out",
+    "cd $(pwd)",
+    "ls *",
+    // `fetch` runs a program or reads a config when it is told to.
+    "git fetch --upload-pack=x origin",
+    // A short `gh` cluster carries `--web` just as the long flag does.
+    "gh pr view -cw 3",
+    // A quoted `$` is still a substitution; only a single quote makes text literal.
+    'ls \'a\' "$HOME"',
+  ]) {
+    expect(isReadCommand(command)).toBe(false);
+  }
+});
+
 test("a Thread turn lets a read tool through and confirms everything else", async () => {
   const asked: AgentQuestion[][] = [];
   const askedOnce = async (questions: AgentQuestion[]) => {
