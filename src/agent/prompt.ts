@@ -4,6 +4,7 @@
 // testable without the SDK.
 
 import { parseRepo } from "../repo-id.ts";
+import type { ItemKind } from "../github/types.ts";
 
 export interface PrBodyPromptInput {
   /** `owner/name`, in GitHub casing. */
@@ -77,6 +78,16 @@ const workspaceRules = ({ layout, clone, worktree }: Workspace, headBranch: stri
 ];
 
 /**
+ * The rules that keep a session that only reads from touching the owner's work. A run that may
+ * write adds its one write after these lines; a Thread's first turn states them whole.
+ */
+const readOnlyRules = [
+  "Safety. In every checkout you see:",
+  "- Never commit, push, switch branches, reset, stash or discard changes.",
+  "- Do not edit any files.",
+];
+
+/**
  * The text of the one prompt a `pr-body` session runs. Throws when `repo` is not `owner/name`
  * or when the head branch is not a name a command may carry.
  */
@@ -95,9 +106,7 @@ export function buildPrBodyPrompt(input: PrBodyPromptInput): string {
     "",
     "If there is no local clone to work in, work through `gh` only, with no checkout, and do not clone anything.",
     "",
-    "Safety. In every checkout you see:",
-    "- Never commit, push, switch branches, reset, stash or discard changes.",
-    "- Do not edit any files.",
+    ...readOnlyRules,
     "- The only write is the PR body, through `gh pr edit`.",
     "",
     "Finish with one line saying what you changed in the PR body.",
@@ -147,5 +156,43 @@ export function buildResolveConflictsPrompt(input: ResolveConflictsPromptInput):
     `- Commit the merge, then push only the head branch: \`git push origin HEAD:'${input.headBranch}'\`. Never touch any other branch.`,
     "",
     "Finish with one line saying what you merged, resolved and pushed.",
+  ].join("\n");
+}
+
+export interface ThreadPromptInput {
+  /** `owner/name`, in GitHub casing. */
+  repo: string;
+  number: number;
+  /** An issue or a pull request: what the agent reads to answer. */
+  kind: ItemKind;
+  title: string;
+  /** What the owner said in the Thread's first turn. */
+  question: string;
+}
+
+/**
+ * The text of the prompt a Thread's first turn runs: the Item it is about, the rules that keep the
+ * run from writing, and the owner's first question. Every later turn sends only the owner's words,
+ * because the run resumes this session and its history already carries these rules. Throws when
+ * `repo` is not `owner/name`.
+ */
+export function buildThreadPrompt(input: ThreadPromptInput): string {
+  const repo = parseRepo(input.repo);
+  if (!repo) throw new Error(`not an owner/name repository: ${input.repo}`);
+  const { layout, clone } = workspaceOf(repo.owner, repo.name, input.number);
+  const what = input.kind === "issue" ? "an issue" : "a pull request";
+  return [
+    `A Thread about one Item: ${repo.display}#${input.number}, ${what}: ${input.title}`,
+    "The owner asks questions about it, in a conversation that continues across turns. Answer them.",
+    "Ask the owner with AskUserQuestion when only they can decide something; the answer comes back to you.",
+    "",
+    ...readOnlyRules,
+    "- You read; you never write. The Thread is for answers, so nothing you would change is applied.",
+    "",
+    layout,
+    `- read \`${clone}\` when it is there, and \`gh\` for what it is not: never clone anything;`,
+    "- say where an answer comes from when it matters: the checkout, `gh`, or what you cannot see.",
+    "",
+    input.question,
   ].join("\n");
 }

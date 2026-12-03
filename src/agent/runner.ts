@@ -14,17 +14,42 @@ export interface DeniedAction {
   message: string | null;
 }
 
+/** One option the agent offers for a question it asks the owner. */
+export interface AgentQuestionOption {
+  label: string;
+  description?: string;
+}
+
+/** A question the agent asked with `AskUserQuestion`, as the tool carries it. */
+export interface AgentQuestion {
+  question: string;
+  /** The short label the tool shows above the question. */
+  header: string;
+  multiSelect: boolean;
+  options: AgentQuestionOption[];
+}
+
+/** The owner's answers, keyed by question text, valued with the chosen option's `label`. */
+export type AgentAnswers = Record<string, string>;
+
 export type AgentEvent =
   /** The SDK session id, as soon as the run knows it: `claude --resume <id>` resumes it. */
   | { type: "session-id"; id: string }
   | { type: "denied"; denial: DeniedAction }
-  /** The run's final result: the one line the prompt asks for. */
+  /** The run's final result: the one line the prompt asks for, or the answer a Thread shows. */
   | { type: "result"; text: string }
   | { type: "error"; message: string };
 
 export interface AgentRunOptions {
   /** An empty temp directory; the agent moves itself into the repository's checkout. */
   cwd: string;
+  /** The session to continue, so a Thread keeps its history across turns. */
+  resume?: string;
+  /**
+   * Puts the run's question to the owner and resolves with their answers. Without it the run has
+   * no one to ask, so `AskUserQuestion` is refused, as a one-shot run does.
+   */
+  ask?: (questions: AgentQuestion[]) => Promise<AgentAnswers>;
 }
 
 export interface AgentRunner {
@@ -34,11 +59,50 @@ export interface AgentRunner {
 /** ADR 0001: the owner's model, at the effort they chose, on their own Claude login. */
 const MODEL = "claude-sonnet-5-5";
 
-/** This one-shot session has no UI, so a question would wait forever. */
+/** The tool whose question only a host can answer; a run with no host is refused it. */
 const ASK_USER_QUESTION = "AskUserQuestion";
 const ASK_USER_QUESTION_DENIED =
   "Nobody can answer this question: this session has no one watching. Decide the best answer " +
   "yourself, the way the prompt's rules point, and note the choice in your final one-line result.";
+
+/**
+ * Writes a refusal into the denials already recorded, so one call reported twice stays one entry.
+ * The SDK reports a denial twice: the event carries the message, the result carries the input.
+ */
+export const recordDenial = (denials: DeniedAction[], denial: DeniedAction): void => {
+  const recorded = denials.find((entry) => entry.id === denial.id);
+  if (!recorded) {
+    denials.push(denial);
+    return;
+  }
+  recorded.tool = denial.tool;
+  if (Object.keys(denial.input).length > 0) recorded.input = denial.input;
+  recorded.message = denial.message ?? recorded.message;
+};
+
+/**
+ * The questions `AskUserQuestion` carries, as far as the input can be trusted: a malformed entry is
+ * dropped rather than shown to the owner. Ids and answer keys are the question text the model sent,
+ * so an answer that comes back is keyed exactly as the tool expects it.
+ */
+const questionsOf = (input: Record<string, unknown>): AgentQuestion[] => {
+  if (!Array.isArray(input.questions)) return [];
+  const questions: AgentQuestion[] = [];
+  for (const entry of input.questions) {
+    if (typeof entry !== "object" || entry === null) continue;
+    const { question, header, multiSelect, options } = entry as Partial<AgentQuestion>;
+    if (typeof question !== "string" || typeof header !== "string") continue;
+    questions.push({
+      question,
+      header,
+      multiSelect: multiSelect === true,
+      options: Array.isArray(options)
+        ? options.filter((option) => typeof option?.label === "string").map((option) => ({ ...option }))
+        : [],
+    });
+  }
+  return questions;
+};
 
 /** What one SDK message tells the registry; a message it does not need gives nothing. */
 const eventsOf = (message: SDKMessage): AgentEvent[] => {
@@ -83,11 +147,17 @@ export const sdkRunner: AgentRunner = {
         effort: "high",
         permissionMode: "auto",
         settingSources: ["user", "project"],
+        ...(options.resume === undefined ? {} : { resume: options.resume }),
         canUseTool: async (toolName, input) => {
-          if (toolName === ASK_USER_QUESTION) {
+          if (toolName !== ASK_USER_QUESTION) return { behavior: "allow", updatedInput: input };
+          const ask = options.ask;
+          const questions = questionsOf(input);
+          if (ask === undefined || questions.length === 0) {
             return { behavior: "deny", message: ASK_USER_QUESTION_DENIED };
           }
-          return { behavior: "allow", updatedInput: input };
+          // The answers ride back on the call's input, and the run carries on with them.
+          const answers = await ask(questions);
+          return { behavior: "allow", updatedInput: { ...input, answers } };
         },
       },
     })) {

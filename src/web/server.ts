@@ -7,7 +7,9 @@ import {
   buildPrBodyPrompt,
   buildResolveConflictsPrompt,
   createAgentSessions,
+  createThreads,
   isLegalBranchName,
+  type AgentAnswers,
   type AgentRunner,
   type AgentSessionKind,
 } from "../agent/index.ts";
@@ -69,6 +71,33 @@ const BRANCH_UPDATE_SETTLE_MS = 9 * 1000;
 const BRANCH_UPDATE_READ_EVERY_MS = 2500;
 
 const defaultSleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
+
+/** A request body as JSON, or null when it is not JSON: the caller refuses that in its own words. */
+const jsonOf = async (request: Request): Promise<unknown> => {
+  try {
+    return await request.json();
+  } catch {
+    return null;
+  }
+};
+
+/** The text of a `{text}` body, or null when the body is not one. */
+const textOf = (body: unknown): string | null => {
+  if (typeof body !== "object" || body === null) return null;
+  const text = (body as { text?: unknown }).text;
+  return typeof text === "string" && text.trim() !== "" ? text.trim() : null;
+};
+
+/** The owner's answers, keyed by question text, or null when the body holds no answer at all. */
+const answersOf = (body: unknown): AgentAnswers | null => {
+  if (typeof body !== "object" || body === null) return null;
+  const answers = (body as { answers?: unknown }).answers;
+  if (typeof answers !== "object" || answers === null || Array.isArray(answers)) return null;
+  const entries = Object.entries(answers).filter(
+    (entry): entry is [string, string] => entry[0] !== "" && typeof entry[1] === "string" && entry[1] !== "",
+  );
+  return entries.length > 0 && entries.length === Object.keys(answers).length ? Object.fromEntries(entries) : null;
+};
 
 /** A whole page as a Response: the one place SafeHtml becomes a string. */
 const htmlResponse = (body: SafeHtml, status = 200): Response => new Response(String(body), { status, headers: HTML });
@@ -140,6 +169,12 @@ const AGENT_BRANCHES: Record<AgentSessionKind, (detail: ItemDetail) => (string |
   "resolve-conflicts": (detail) => [detail.headRefName, detail.baseRefName],
 };
 
+/** Why a Thread refuses a message, by the state it is in: both mean one turn at a time. */
+const THREAD_BUSY: Record<"running" | "waiting", string> = {
+  running: "the agent is answering: wait for it to finish before asking again",
+  waiting: "the agent asked a question: answer it before asking another",
+};
+
 export function createHandler(deps: AppDeps): (request: Request) => Promise<Response> {
   const {
     store,
@@ -167,6 +202,10 @@ export function createHandler(deps: AppDeps): (request: Request) => Promise<Resp
       void poller.refreshItem(session.repo, "pr", session.number, { force: true });
     },
   });
+
+  // One Thread per Item, kept in the store too: it reads the Item and never writes to GitHub, so
+  // a turn that ends leaves nothing for the poller to refresh.
+  const threads = createThreads({ runner: agentRunner, clock, store });
 
   const shell = (title: string, active: string, content: Child): SafeHtml =>
     page({ title, repos: store.trackedRepositories(), login, active, content });
@@ -450,6 +489,75 @@ export function createHandler(deps: AppDeps): (request: Request) => Promise<Resp
   }
 
   /**
+   * The ref a Thread route acts on: an `owner/name` and a number in a Tracked Repository, or null
+   * for the 404. A repository outside the Allowlist has no Thread, so no record is read for one.
+   */
+  function threadRef(owner: string, name: string, rawNumber: string): { repo: string; number: number } | null {
+    const ref = parseItemRef(owner, name, rawNumber);
+    return ref !== null && store.trackedRepositories().includes(ref.repo) ? ref : null;
+  }
+
+  /** GET /api/thread/<owner>/<name>/<n>: the Item's Thread, empty for an Item nobody asked about. */
+  function threadStatus(owner: string, name: string, rawNumber: string): Response {
+    const ref = threadRef(owner, name, rawNumber);
+    return ref === null ? new Response("not found", { status: 404 }) : Response.json(threads.get(ref.repo, ref.number));
+  }
+
+  /**
+   * POST /api/thread/<owner>/<name>/<n>/messages: the owner's next question. The turn takes a while,
+   * so the answer says it started; GET on the Thread says where it stands. A turn already going,
+   * or a question of the agent's own still open, answers 409 instead of queueing a second turn.
+   */
+  async function postThreadMessage(
+    owner: string,
+    name: string,
+    rawNumber: string,
+    request: Request,
+  ): Promise<Response> {
+    if (!sameOrigin(request)) return new Response("forbidden", { status: 403 });
+
+    const ref = threadRef(owner, name, rawNumber);
+    if (ref === null) return new Response("not found", { status: 404 });
+
+    const text = textOf(await jsonOf(request));
+    if (text === null) return new Response("a message needs the owner's text", { status: 400 });
+
+    // The first turn's prompt names the Item, so the Item has to be known before the run starts.
+    const item = store.itemSummary(ref.repo, ref.number);
+    if (item === null) return new Response("not found", { status: 404 });
+
+    const result = threads.post({ repo: item.repo, number: item.number, kind: item.kind, title: item.title, text });
+    if (result === "posted") return Response.json({ status: "running" }, { status: 202 });
+    return new Response(THREAD_BUSY[result], { status: 409 });
+  }
+
+  /**
+   * POST /api/thread/<owner>/<name>/<n>/answer: the owner answers the question the run is waiting
+   * on, and that run carries on with what they chose. With no question open, 409.
+   */
+  async function answerThreadQuestion(
+    owner: string,
+    name: string,
+    rawNumber: string,
+    request: Request,
+  ): Promise<Response> {
+    if (!sameOrigin(request)) return new Response("forbidden", { status: 403 });
+
+    const ref = threadRef(owner, name, rawNumber);
+    if (ref === null) return new Response("not found", { status: 404 });
+
+    const answers = answersOf(await jsonOf(request));
+    if (answers === null) {
+      return new Response("an answer is one choice per question, keyed by the question's text", { status: 400 });
+    }
+
+    if (threads.answer(ref.repo, ref.number, answers) === "answered") {
+      return Response.json({ status: "running" }, { status: 202 });
+    }
+    return new Response("no question is open: this Thread has nothing to answer", { status: 409 });
+  }
+
+  /**
    * POST /api/implement/<owner>/<name>/<n>: the owner's manager, opened in a Rex terminal. Same
    * guards as the other writes — this origin, a Tracked Repository, an open issue — plus a
    * directory to open it in, which must exist. Nothing is recorded: the terminal is the record.
@@ -527,6 +635,18 @@ export function createHandler(deps: AppDeps): (request: Request) => Promise<Resp
       }
       if (head === "api" && a === "implement" && b && c && parts[4] && parts.length === 5) {
         return await requestImplementation(b, c, parts[4], request);
+      }
+      if (head === "api" && a === "thread" && b && c && parts[4] && parts.length === 5) {
+        return get(() => threadStatus(b, c, parts[4]!));
+      }
+      if (head === "api" && a === "thread" && b && c && parts[4] && parts.length === 6) {
+        // The two writes of one Thread: a message, and the answer to the question it is waiting on.
+        if (request.method !== "POST") {
+          return new Response("method not allowed", { status: 405, headers: { allow: "POST" } });
+        }
+        if (parts[5] === "messages") return await postThreadMessage(b, c, parts[4]!, request);
+        if (parts[5] === "answer") return await answerThreadQuestion(b, c, parts[4]!, request);
+        return new Response("not found", { status: 404 });
       }
       if (head === "api" && a === "agent" && b && isAgentKind(b) && c && parts[4] && parts[5] && parts.length === 6) {
         // POST starts the run, a read says where it stands, DELETE dismisses a finished one. Any
