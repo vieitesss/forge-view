@@ -811,7 +811,7 @@ test("the checks popover lists the failing job before the passing one", async ()
 
 /** An Item page's header, split where its rows are: the identity row, then the PR health row. */
 const rowsOf = (html: string): { identity: string; health: string } => ({
-  identity: html.slice(html.indexOf(`id="item-meta"`), html.indexOf(`id="item-health"`)),
+  identity: html.slice(html.indexOf(`id="item-meta"`), html.indexOf(`<h1 id="item-title">`)),
   health: html.slice(html.indexOf(`id="item-health"`), html.indexOf(`class="tabs"`)),
 });
 
@@ -886,43 +886,34 @@ test("a PR closed while still a draft reads closed, not draft, in the head and t
   expect(bar).toContain(`<span class="pr-icon state-closed">${PR_CLOSED_ICON}</span>`);
 });
 
-test("the Agent button closes the title line and stays out of the identity row", async () => {
+test("the identity row opens the head with the Agent button closing it, above the title", async () => {
   const { store, handler } = app();
   store.track("acme/busy");
   store.putItem("acme/busy", 7, ownPr("acme/busy", 7));
 
   const html = await (await get(handler, "/item/acme/busy/7")).text();
-  const title = html.slice(html.indexOf(`<h1 id="item-title">`), html.indexOf("</h1>"));
-  const { identity } = rowsOf(html);
-
-  expect(title).toContain(`<span class="item-title-text">PR 7</span>`);
-  // The button that opens the Thread closes the row; the Agent's verbs are the panel's, not its.
-  expect(title).toContain(`<button type="button" class="thread-agent-button" data-thread-toggle`);
-  expect(title).not.toContain(`id="agent-menu"`);
-  expect(title).not.toContain(`id="item-meta"`);
-  expect(identity).not.toContain("thread-agent-button");
-});
-
-test("a title that wraps keeps the Agent button on the right of its first line", async () => {
-  const { store, handler } = app();
-  store.track("acme/busy");
-  store.putItem("acme/busy", 7, ownPr("acme/busy", 7));
-
-  const html = await (await get(handler, "/item/acme/busy/7")).text();
-  const title = html.slice(html.indexOf(`<h1 id="item-title">`), html.indexOf("</h1>"));
+  const row = html.slice(html.indexOf(`<div class="row" id="item-meta">`), html.indexOf(`<h1 id="item-title">`));
+  const title = html.slice(html.indexOf(`<h1 id="item-title">`), html.indexOf(`</h1>`) + `</h1>`.length);
   /** One rule's declarations, as the stylesheet writes them. */
   const rule = (selector: string): string => {
     const start = STYLES.indexOf(`${selector} {`);
     return STYLES.slice(start, STYLES.indexOf("}", start));
   };
 
-  // The text comes first and takes the remaining width, so the menu keeps the right end.
-  expect(title.indexOf(`<span class="item-title-text">`)).toBeLessThan(title.indexOf(`class="item-agents"`));
-  expect(rule("#item-title .item-title-text")).toContain("flex: 1");
-  expect(rule("#item-title .item-title-text")).toContain("min-width: 0");
-  // The menu keeps its width, and the line never wraps it onto a row of its own.
+  // Row one says what the Item is: its state, its number, who touched it and when.
+  expect(row).toContain(`<span class="badge state-open" role="img" title="Open pull request" aria-label="Open pull request">${PR_ICON}open</span>`);
+  expect(row).toContain(`class="gh-ref"`);
+  expect(row).toContain(`updated <time datetime="2026-05-01T09:00:00Z">May 1, 2026</time>`);
+  // The Agent button is that row's last child, after the author and date that `.meta-end` pushes right,
+  // and the Agent's verbs stay the panel's, not its.
+  expect(row.indexOf(`class="meta-end"`)).toBeLessThan(row.indexOf(`class="item-agents"`));
+  expect(row.slice(row.indexOf(`<span class="item-agents">`))).toMatch(/^<span class="item-agents">[\s\S]*<\/span><\/div>\s*$/);
+  expect(row).not.toContain(`id="agent-menu"`);
+  // Row two is the title and nothing else.
+  expect(title).toBe(`<h1 id="item-title">PR 7</h1>`);
+  // The button keeps its width wherever it sits, so a narrow row cannot squash it.
   expect(rule(".item-agents")).toContain("flex: none");
-  expect(rule("#item-title")).not.toContain("flex-wrap");
+  expect(STYLES).not.toContain(".item-title-text");
 });
 
 test("the pinned line keeps the PR's state icon, number and one-line title", async () => {

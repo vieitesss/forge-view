@@ -186,15 +186,13 @@ code { font: .85em/1.5 var(--mono); background: var(--panel-2); border-radius: 4
 .item-sticky { position: sticky; top: 0; z-index: 20; background: var(--bg);
   margin: calc(-1 * var(--space-6)) calc(-1 * var(--space-6)) var(--space-6);
   padding: var(--space-5) var(--space-6) 0; border-bottom: 1px solid var(--line); }
-/* The Item page's head scrolls away with the page: the title line, the identity row and the
-   PR's health. Only the compact line and the tabs below it stay pinned. */
+/* The Item page's head scrolls away with the page: the identity row, the title and the PR's
+   health. Only the compact line and the tabs below it stay pinned. */
 .item-head { margin: calc(-1 * var(--space-6)) calc(-1 * var(--space-6)) 0; padding: var(--space-5) var(--space-6) 0; }
 .item-head .row { display: flex; gap: var(--space-3); align-items: baseline; flex-wrap: wrap; }
-/* The title's text takes whatever width the row leaves and wraps inside it; the Agent button keeps
-   the right end of the first line, because the row itself never wraps. */
-#item-title { display: flex; align-items: baseline; gap: var(--space-3); }
-#item-title .item-title-text { flex: 1; min-width: 0; }
-/* The Agent button closes the title line: it is the last thing on that row. */
+/* The identity row opens the head: state, identity, author and the Agent button on one line, which
+   closes with that button. Its parts centre on each other because the button's box is the tallest. */
+#item-meta { align-items: center; margin-bottom: var(--space-3); }
 .item-agents { flex: none; display: inline-flex; align-items: center; gap: var(--space-3); flex-wrap: wrap; }
 #item-health { align-items: center; margin-top: var(--space-1); }
 /* The compact line is a Home PR row: state icon, #number, and the title ellipsised to one line.
@@ -232,23 +230,23 @@ html[data-compact] .item-compact { opacity: 1; visibility: visible; transition: 
 @media (min-width: 1100px) {
 body:has(#item-page:not([data-thread-folded])) main.shell { margin-right: var(--agent-panel); }
 }
-/* The Agent button: the panel's toggle, and the same button on the title line while it is shut.
-   It never wears a box, and its weight and line are its own rather than the title's: both copies
-   must look alike. */
+/* The Agent button: the panel's toggle, and the same button at the right end of the head's identity
+   row while it is shut. It never wears a box, and its weight and line are its own rather than the
+   row's: both copies must look alike. */
 .thread-agent-button { display: inline-flex; align-items: center; gap: var(--space-2); padding: var(--space-1) 0;
   border: 0; background: none; color: var(--agent); font: inherit; font-size: 12px; font-weight: 700;
   line-height: 1.3; cursor: pointer; }
 .thread-agent-button svg { width: 16px; height: 16px; flex: none; fill: currentColor; }
 .thread-agent-button:hover { text-decoration: underline; }
-/* Open, the button is the panel's header, and the title line's copy makes way for it. Folded, the
-   panel is gone: the button on the title line is the only trace of it. */
+/* Open, the button is the panel's header, and the identity row's copy makes way for it. Folded, the
+   panel is gone: the button on the identity row is the only trace of it. */
 #item-page:not([data-thread-folded]) .item-agents, #item-page[data-thread-folded] #agent-panel { display: none; }
 /* A column of its own at the page's right edge, exactly as tall as the viewport, so the composer
    and its button at its foot are always on screen. */
 #agent-panel { position: fixed; top: 0; right: 0; z-index: 30; width: var(--agent-panel); height: 100dvh;
   display: flex; flex-direction: column; padding: var(--space-3) var(--space-4) var(--space-4);
   background: var(--panel); border-left: 1px solid var(--line); }
-/* Open, the Agent button heads the panel at its left end; folded, the title line's copy keeps the
+/* Open, the Agent button heads the panel at its left end; folded, the identity row's copy keeps the
    right end of that row. Its weight and line are its own rather than the title's: both copies must
    look alike. The divider sits a space lower than the button needs, so the header reads as a band
    of its own. */

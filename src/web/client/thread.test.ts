@@ -109,7 +109,7 @@ const asData = (commands: readonly ThreadCommand[]) =>
 
 /**
  * A page holding the Agent Panel, with every part the swap touches: the panel and its composer, the
- * fold on the page, the title line's `.item-agents`, and the panel the server's answer parses into.
+ * fold on the page, the head's `.item-agents`, and the panel the server's answer parses into.
  */
 function panelPage(options: { text?: string; caret?: [number, number]; focused?: boolean; folded?: boolean; state?: string; thread?: string } = {}) {
   const thread = options.thread ?? THREAD;
