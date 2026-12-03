@@ -529,6 +529,33 @@ test("the same words send once the turn is over", async () => {
   expect(page.fresh.value).toBe("");
 });
 
+test("a message whose swap the server refused leaves the box open for the turn it started", async () => {
+  jest.useFakeTimers();
+  // A Thread of its own: a poll another test left running keeps its own path in the page's books.
+  const own = "/api/thread/acme/app/8";
+  const page = panelPage({ text: "what does it add?", state: "idle", thread: own });
+  const asked: string[] = [];
+  scripted(asked, {
+    [`${own}/messages`]: [{ ok: true }],
+    [SWAP]: [{ ok: false }],
+    [own]: [{ ok: true, json: async () => ({ state: "running" }) }],
+  });
+
+  await send(page.old as unknown as HTMLTextAreaElement);
+  await flush();
+
+  // The message went and the swap did not: the box the turn runs past takes the owner's typing.
+  expect(page.old.value).toBe("");
+  expect(page.old.readOnly).toBe(false);
+  expect(page.old.button.disabled).toBe(true);
+
+  // The turn the message started is still what a send waits for, so the next words stay put.
+  page.old.value = "and then?";
+  await send(page.old as unknown as HTMLTextAreaElement);
+  expect(asked.filter((one) => one === `${own}/messages`)).toHaveLength(1);
+  expect(page.old.value).toBe("and then?");
+});
+
 test("a swap that ends the turn keeps the text, caret and focus typed while it ran", async () => {
   const page = panelPage({ text: "the next question", caret: [4, 9], focused: true, from: "running", state: "idle" });
   const asked: string[] = [];

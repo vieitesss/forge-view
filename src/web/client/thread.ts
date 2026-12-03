@@ -328,8 +328,14 @@ export async function send(input: HTMLTextAreaElement): Promise<void> {
   }
   // The message went: the box is empty before the swap, so its words are never put back.
   input.value = "";
-  // A swap the server refused is not the end of the turn it started: its poll asks again.
-  if (!(await refreshAgentPanel())) void follow(path, "running");
+  // A swap the server refused is not the end of the turn it started: its poll asks again, and the
+  // box the turn runs past is the owner's to type in, with the turn still what a send waits for.
+  if (!(await refreshAgentPanel())) {
+    panel.dataset["threadState"] = "running";
+    input.readOnly = false;
+    syncSend(input);
+    void follow(path, "running");
+  }
 }
 
 /** One option of the open question: the answer is the option's label, and it is sent as it is. */
