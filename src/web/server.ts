@@ -3,26 +3,18 @@
 // `(Request) => Response` so tests drive it without opening a port.
 
 import { systemClock, type Clock } from "../clock.ts";
-import {
-  buildPrBodyPrompt,
-  buildResolveConflictsPrompt,
-  createAgentSessions,
-  createThreads,
-  isLegalBranchName,
-  type AgentAnswers,
-  type AgentRunner,
-  type AgentSessionKind,
-} from "../agent/index.ts";
+import type { AgentRunner } from "../agent/index.ts";
 import { RateLimited, type BranchUpdateResult, type CopilotRequestResult, type ItemDetail } from "../github/index.ts";
-import { openImplementation, type Implementation, type RexRunner } from "../implement/index.ts";
+import type { Implementation, RexRunner } from "../implement/index.ts";
 import { sendFeedback } from "../review/server.ts";
 import type { Poller } from "../poller/index.ts";
-import { parseRepo } from "../repo-id.ts";
+import { parseItemRef, parseRepo } from "../repo-id.ts";
 import type { Store } from "../store/index.ts";
+import { createAgentPanel } from "./agent-panel.ts";
 import { HOME_TITLE, emptyMessage, homeContent, repoSection, skeletonSection } from "./home.ts";
 import { graphData } from "./graph.ts";
 import { html, type Child, type SafeHtml } from "./html.ts";
-import { agentPanelParts, canResolveConflicts, canUpdatePrBody, itemPage, itemSkeleton, untrackedItem } from "./item.ts";
+import { itemPage, itemSkeleton, untrackedItem } from "./item.ts";
 import { page, pageEnd, repoShort, sectionChunk } from "./layout.ts";
 import { repoPage, repoSkeleton, untrackedRepo } from "./repo.ts";
 import { sameOrigin } from "./same-origin.ts";
@@ -72,34 +64,6 @@ const BRANCH_UPDATE_READ_EVERY_MS = 2500;
 
 const defaultSleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
 
-/** A request body as JSON, or null when it is not JSON: the caller refuses that in its own words. */
-const jsonOf = async (request: Request): Promise<unknown> => {
-  try {
-    return await request.json();
-  } catch {
-    return null;
-  }
-};
-
-/** The text of a `{text}` body, or null when the body is not one. */
-const textOf = (body: unknown): string | null => {
-  if (typeof body !== "object" || body === null) return null;
-  const text = (body as { text?: unknown }).text;
-  return typeof text === "string" && text.trim() !== "" ? text.trim() : null;
-};
-
-/** The owner's answers, keyed by question text, or null when the body holds no answer at all. */
-const answersOf = (body: unknown): AgentAnswers | null => {
-  if (typeof body !== "object" || body === null) return null;
-  const answers = (body as { answers?: unknown }).answers;
-  if (typeof answers !== "object" || answers === null || Array.isArray(answers)) return null;
-  const entries = Object.entries(answers).filter(
-    (entry): entry is [string, string] =>
-      entry[0] !== "" && typeof entry[1] === "string" && entry[1].trim() !== "",
-  );
-  return entries.length > 0 && entries.length === Object.keys(answers).length ? Object.fromEntries(entries) : null;
-};
-
 /** A whole page as a Response: the one place SafeHtml becomes a string. */
 const htmlResponse = (body: SafeHtml, status = 200): Response => new Response(String(body), { status, headers: HTML });
 
@@ -139,46 +103,6 @@ function streamedPage(shell: SafeHtml, end: SafeHtml, run: (send: SendSection) =
   return new Response(stream, { headers: HTML });
 }
 
-/**
- * The prompt each kind of run gets, or null when the Item does not qualify: the kind's own gate,
- * asked again here on the detail GitHub just answered with. Each kind shares its gate with the
- * Item page, so a button and its route cannot disagree about whether a run may start.
- */
-const AGENT_PROMPTS: Record<AgentSessionKind, (detail: ItemDetail) => string | null> = {
-  "pr-body": (detail) =>
-    canUpdatePrBody(detail)
-      ? buildPrBodyPrompt({ repo: detail.item.repo, number: detail.item.number, headBranch: detail.headRefName, url: detail.item.url })
-      : null,
-  "resolve-conflicts": (detail) =>
-    canResolveConflicts(detail)
-      ? buildResolveConflictsPrompt({
-          repo: detail.item.repo,
-          number: detail.item.number,
-          headBranch: detail.headRefName,
-          baseBranch: detail.baseRefName,
-          url: detail.item.url,
-        })
-      : null,
-};
-
-/** Whether a path segment names an Agent Session kind, without trusting a prototype's keys. */
-const isAgentKind = (value: string): value is AgentSessionKind => Object.hasOwn(AGENT_PROMPTS, value);
-
-/** The branches each kind's run carries: only these decide whether a name is legal for it. */
-const AGENT_BRANCHES: Record<AgentSessionKind, (detail: ItemDetail) => (string | null)[]> = {
-  "pr-body": (detail) => [detail.headRefName],
-  "resolve-conflicts": (detail) => [detail.headRefName, detail.baseRefName],
-};
-
-/** Why a Thread refuses a message, by the state it is in: both mean one turn at a time. */
-const THREAD_BUSY: Record<"running" | "waiting", string> = {
-  running: "the agent is answering: wait for it to finish before asking again",
-  waiting: "the agent asked a question: answer it before asking another",
-};
-
-/** Why a Thread refuses a Handoff it has nothing to continue. */
-const NO_SESSION = "this Thread has no session to hand over: ask it something first";
-
 export function createHandler(deps: AppDeps): (request: Request) => Promise<Response> {
   const {
     store,
@@ -195,21 +119,9 @@ export function createHandler(deps: AppDeps): (request: Request) => Promise<Resp
     rexRunner,
   } = deps;
 
-  // The latest run of each kind per Item, kept in the store. A run that ends makes the Item stale
-  // — the agent just wrote the PR body or pushed the PR's head branch — so the poller reads it
-  // again and the page shows what changed without waiting.
-  const sessions = createAgentSessions({
-    runner: agentRunner,
-    clock,
-    store,
-    onFinish: (session) => {
-      void poller.refreshItem(session.repo, "pr", session.number, { force: true });
-    },
-  });
-
-  // One Thread per Item, kept in the store too: it reads the Item and never writes to GitHub, so
-  // a turn that ends leaves nothing for the poller to refresh.
-  const threads = createThreads({ runner: agentRunner, clock, store });
+  // The Agent Panel module owns the Agent button, the Agent Panel and every agent route: it builds
+  // the Threads and the Agent Sessions, so nothing here knows they exist.
+  const panel = createAgentPanel({ store, poller, agentRunner, clock, implementation, rexRunner });
 
   // One id per running server: a tab that sees it change knows the server restarted and reloads.
   const bootId = crypto.randomUUID();
@@ -266,14 +178,7 @@ export function createHandler(deps: AppDeps): (request: Request) => Promise<Resp
 
     /** An Item's page: its structure and its bodies, in one piece. */
     const render = (detail: ItemDetail): SafeHtml =>
-      itemPage(
-        detail,
-        graphData(store, detail.item),
-        login,
-        threads.get(detail.item.repo, detail.item.number),
-        sessions.list(detail.item.repo, detail.item.number),
-        implementation(detail.item.repo),
-      );
+      itemPage(detail, graphData(store, detail.item), login, panel.parts(detail));
     const cached = store.getItem(repo, number);
     const content = cached
       ? render(cached.value)
@@ -339,16 +244,6 @@ export function createHandler(deps: AppDeps): (request: Request) => Promise<Resp
       }
     }
     return { repos, items };
-  }
-
-  /**
-   * One write route's `<owner>/<name>/<n>` as the store's keys: null when it names no Item, so
-   * every handler refuses a bad path the same way before it asks GitHub anything.
-   */
-  function parseItemRef(owner: string, name: string, rawNumber: string): { repo: string; number: number } | null {
-    const repo = parseRepo(`${owner}/${name}`)?.id;
-    const number = /^[1-9]\d*$/.test(rawNumber) ? Number(rawNumber) : NaN;
-    return repo === undefined || !Number.isSafeInteger(number) ? null : { repo, number };
   }
 
   /**
@@ -422,214 +317,6 @@ export function createHandler(deps: AppDeps): (request: Request) => Promise<Resp
     return Response.json(result, { status: { updated: 200, conflict: 409, forbidden: 403, error: 502 }[result.status] });
   }
 
-  /**
-   * POST /api/agent/<kind>/<owner>/<name>/<n>: one Agent Session's button. Same guards as the
-   * other writes — this origin, a Tracked Repository — plus the kind's own gate on the PR GitHub
-   * just described. The run takes minutes, so the answer is the session it started; GET on the
-   * same path says where that session stands, and DELETE dismisses a finished one.
-   */
-  async function requestAgent(
-    kind: AgentSessionKind,
-    owner: string,
-    name: string,
-    rawNumber: string,
-    request: Request,
-  ): Promise<Response> {
-    if (!sameOrigin(request)) return new Response("forbidden", { status: 403 });
-
-    const ref = parseItemRef(owner, name, rawNumber);
-    if (!ref || !store.trackedRepositories().includes(ref.repo)) return new Response("not found", { status: 404 });
-
-    // The page's copy can be a poll old, and the write is the one moment it matters: read the
-    // Item again, then judge the Item GitHub just described. A read that failed leaves only the
-    // cached copy, which is no basis for a write, so this click is refused.
-    const fresh = await poller.refreshItem(ref.repo, "pr", ref.number, { force: true });
-    if (!fresh) return new Response("GitHub could not be read for this pull request", { status: 503 });
-    const detail = store.getItem(ref.repo, ref.number)?.value;
-    if (detail === undefined) return new Response("not found", { status: 404 });
-    // One run of a kind at a time: the same kind's second click is refused with the run it holds.
-    // Another kind is free to run beside it, on the same Item.
-    const current = sessions.get(ref.repo, ref.number, kind);
-    if (current?.state === "running") {
-      return new Response(`a ${kind} run is already running for this pull request`, { status: 409 });
-    }
-    // A branch no command may carry is its own refusal, so the click does not read as a missing PR.
-    const legal = AGENT_BRANCHES[kind](detail).every((branch) => branch === null || isLegalBranchName(branch));
-    const prompt = AGENT_PROMPTS[kind](detail);
-    if (prompt === null) {
-      return legal
-        ? new Response("not found", { status: 404 })
-        : new Response("the PR's head or base branch is not a legal branch name", { status: 422 });
-    }
-
-    const session = sessions.start({ repo: detail.item.repo, number: ref.number, kind, prompt });
-    return Response.json({ status: session.state }, { status: 202 });
-  }
-
-  /** GET /api/agent/<kind>/…: where the Item's session of that kind stands; 404 when none was started. */
-  function agentStatus(kind: AgentSessionKind, owner: string, name: string, rawNumber: string): Response {
-    const ref = parseItemRef(owner, name, rawNumber);
-    if (!ref) return new Response("not found", { status: 404 });
-    const session = sessions.get(ref.repo, ref.number, kind);
-    return session ? Response.json({ status: session.state }) : new Response("not found", { status: 404 });
-  }
-
-  /**
-   * DELETE /api/agent/<kind>/…: the owner dismisses a finished run, so its result leaves the page
-   * and the disk. The same origin check as the POST guards it; a run still going is refused.
-   */
-  function dismissAgent(
-    kind: AgentSessionKind,
-    owner: string,
-    name: string,
-    rawNumber: string,
-    request: Request,
-  ): Response {
-    if (!sameOrigin(request)) return new Response("forbidden", { status: 403 });
-
-    const ref = parseItemRef(owner, name, rawNumber);
-    if (!ref || !store.trackedRepositories().includes(ref.repo)) return new Response("not found", { status: 404 });
-
-    const result = sessions.dismiss(ref.repo, ref.number, kind);
-    if (result === "dismissed") return new Response(null, { status: 204 });
-    if (result === "running") return new Response(`a ${kind} run is still going for this pull request`, { status: 409 });
-    return new Response("not found", { status: 404 });
-  }
-
-  /**
-   * The ref a Thread route acts on: an `owner/name` and a number in a Tracked Repository, or null
-   * for the 404. A repository outside the Allowlist has no Thread, so no record is read for one.
-   */
-  function threadRef(owner: string, name: string, rawNumber: string): { repo: string; number: number } | null {
-    const ref = parseItemRef(owner, name, rawNumber);
-    return ref !== null && store.trackedRepositories().includes(ref.repo) ? ref : null;
-  }
-
-  /** GET /api/thread/<owner>/<name>/<n>: the Item's Thread, empty for an Item nobody asked about. */
-  function threadStatus(owner: string, name: string, rawNumber: string): Response {
-    const ref = threadRef(owner, name, rawNumber);
-    return ref === null ? new Response("not found", { status: 404 }) : Response.json(threads.get(ref.repo, ref.number));
-  }
-
-  /**
-   * GET /api/agent-panel/<owner>/<name>/<n>: the Agent button and the Agent Panel as the Item page
-   * renders them, so the browser updates them in place instead of reloading the page.
-   */
-  function panelSwap(owner: string, name: string, rawNumber: string): Response {
-    const ref = threadRef(owner, name, rawNumber);
-    if (ref === null) return new Response("not found", { status: 404 });
-    const detail = store.getItem(ref.repo, ref.number)?.value;
-    if (!detail) return new Response("not found", { status: 404 });
-    const { button, panel } = agentPanelParts(
-      detail,
-      threads.get(ref.repo, ref.number),
-      sessions.list(ref.repo, ref.number),
-      implementation(ref.repo),
-    );
-    return Response.json({ button: String(button), panel: String(panel) });
-  }
-
-  /**
-   * POST /api/thread/<owner>/<name>/<n>/messages: the owner's next question. The turn takes a while,
-   * so the answer says it started; GET on the Thread says where it stands. A turn already going,
-   * or a question of the agent's own still open, answers 409 instead of queueing a second turn.
-   */
-  async function postThreadMessage(
-    owner: string,
-    name: string,
-    rawNumber: string,
-    request: Request,
-  ): Promise<Response> {
-    if (!sameOrigin(request)) return new Response("forbidden", { status: 403 });
-
-    const ref = threadRef(owner, name, rawNumber);
-    if (ref === null) return new Response("not found", { status: 404 });
-
-    const text = textOf(await jsonOf(request));
-    if (text === null) return new Response("a message needs the owner's text", { status: 400 });
-
-    // The first turn's prompt names the Item, so the Item has to be known before the run starts.
-    const item = store.itemSummary(ref.repo, ref.number);
-    if (item === null) return new Response("not found", { status: 404 });
-
-    const result = threads.post({ repo: item.repo, number: item.number, kind: item.kind, title: item.title, text });
-    if (result === "posted") return Response.json({ status: "running" }, { status: 202 });
-    return new Response(THREAD_BUSY[result], { status: 409 });
-  }
-
-  /**
-   * POST /api/thread/<owner>/<name>/<n>/answer: the owner answers the question the run is waiting
-   * on, and that run carries on with what they chose. With no question open, 409.
-   */
-  async function answerThreadQuestion(
-    owner: string,
-    name: string,
-    rawNumber: string,
-    request: Request,
-  ): Promise<Response> {
-    if (!sameOrigin(request)) return new Response("forbidden", { status: 403 });
-
-    const ref = threadRef(owner, name, rawNumber);
-    if (ref === null) return new Response("not found", { status: 404 });
-
-    const answers = answersOf(await jsonOf(request));
-    if (answers === null) {
-      return new Response("an answer is one choice per question, keyed by the question's text", { status: 400 });
-    }
-
-    if (threads.answer(ref.repo, ref.number, answers) === "answered") {
-      return Response.json({ status: "running" }, { status: 202 });
-    }
-    return new Response("no question is open: this Thread has nothing to answer", { status: 409 });
-  }
-
-  /**
-   * POST /api/thread/<owner>/<name>/<n>/handoff: the Thread's own session continues to write a
-   * Handoff with the owner's `/handoff` skill. It is a turn, so a Thread already running or
-   * waiting takes none, and one with no session has nothing to hand over.
-   */
-  function startThreadHandoff(owner: string, name: string, rawNumber: string, request: Request): Response {
-    if (!sameOrigin(request)) return new Response("forbidden", { status: 403 });
-
-    const ref = threadRef(owner, name, rawNumber);
-    if (ref === null) return new Response("not found", { status: 404 });
-
-    const result = threads.handoff(ref.repo, ref.number);
-    if (result === "started") return Response.json({ status: "running" }, { status: 202 });
-    return new Response(result === "no-session" ? NO_SESSION : THREAD_BUSY[result], { status: 409 });
-  }
-
-  /**
-   * POST /api/implement/<owner>/<name>/<n>: the owner's manager, opened in a Rex terminal. Same
-   * guards as the other writes — this origin, a Tracked Repository, an open issue — plus a
-   * directory to open it in, which must exist. Nothing is recorded: the terminal is the record.
-   */
-  async function requestImplementation(
-    owner: string,
-    name: string,
-    rawNumber: string,
-    request: Request,
-  ): Promise<Response> {
-    if (request.method !== "POST") return new Response("method not allowed", { status: 405, headers: { allow: "POST" } });
-    if (!sameOrigin(request)) return new Response("forbidden", { status: 403 });
-
-    const ref = parseItemRef(owner, name, rawNumber);
-    if (!ref || !store.trackedRepositories().includes(ref.repo)) return new Response("not found", { status: 404 });
-
-    const item = store.itemSummary(ref.repo, ref.number);
-    if (item?.kind !== "issue" || item.state !== "OPEN") return new Response("not found", { status: 404 });
-    const place = implementation(item.repo);
-    if (place === null) return new Response("nowhere to implement this issue", { status: 404 });
-
-    try {
-      await openImplementation(place, { repo: item.repo, number: item.number, url: item.url }, rexRunner);
-      return Response.json({ label: place.label });
-    } catch (error) {
-      // A rex that is not running, or a session it refused: the client shows its words inline.
-      return new Response(error instanceof Error ? error.message : String(error), { status: 502 });
-    }
-  }
-
   async function font(file: string): Promise<Response> {
     if (!/^[A-Za-z0-9._-]+\.(woff2|txt)$/.test(file)) return new Response("no such font", { status: 404 });
     const path = Bun.file(`${FONT_DIR}/${file}`);
@@ -661,6 +348,10 @@ export function createHandler(deps: AppDeps): (request: Request) => Promise<Resp
         return new Response("not found", { status: 404 }); // malformed percent-encoding names no route
       }
       const [head, a, b, c] = parts;
+      // The Agent Panel owns every agent route: it answers the four prefixes it carries and says
+      // null for anything else, which the routes below answer as usual.
+      const agent = await panel.route(request, parts);
+      if (agent) return agent;
       if (pathname === "/") return get(home);
       if (head === "api" && a === "boot" && parts.length === 2) return get(() => Response.json({ bootId }));
       if (head === "repo" && a && b && parts.length === 3) return get(() => repo(a, b));
@@ -675,33 +366,6 @@ export function createHandler(deps: AppDeps): (request: Request) => Promise<Resp
       }
       if (head === "api" && a === "update-branch" && b && c && parts[4] && parts.length === 5) {
         return await requestBranchUpdate(b, c, parts[4], request);
-      }
-      if (head === "api" && a === "implement" && b && c && parts[4] && parts.length === 5) {
-        return await requestImplementation(b, c, parts[4], request);
-      }
-      if (head === "api" && a === "thread" && b && c && parts[4] && parts.length === 5) {
-        return get(() => threadStatus(b, c, parts[4]!));
-      }
-      if (head === "api" && a === "agent-panel" && b && c && parts[4] && parts.length === 5) {
-        return get(() => panelSwap(b, c, parts[4]!));
-      }
-      if (head === "api" && a === "thread" && b && c && parts[4] && parts.length === 6) {
-        // The three writes of one Thread: a message, the answer to the question it is waiting on,
-        // and the Handoff that continues its own session.
-        if (request.method !== "POST") {
-          return new Response("method not allowed", { status: 405, headers: { allow: "POST" } });
-        }
-        if (parts[5] === "messages") return await postThreadMessage(b, c, parts[4]!, request);
-        if (parts[5] === "answer") return await answerThreadQuestion(b, c, parts[4]!, request);
-        if (parts[5] === "handoff") return startThreadHandoff(b, c, parts[4]!, request);
-        return new Response("not found", { status: 404 });
-      }
-      if (head === "api" && a === "agent" && b && isAgentKind(b) && c && parts[4] && parts[5] && parts.length === 6) {
-        // POST starts the run, a read says where it stands, DELETE dismisses a finished one. Any
-        // other method, or a bad number, answers before the registry is touched.
-        if (request.method === "POST") return await requestAgent(b, c, parts[4], parts[5], request);
-        if (request.method === "DELETE") return dismissAgent(b, c, parts[4], parts[5], request);
-        return readOnly ? agentStatus(b, c, parts[4], parts[5]) : new Response("method not allowed", { status: 405, headers: { allow: "GET, HEAD, POST, DELETE" } });
       }
       if (review && pathname === "/api/feedback/send") {
         if (request.method !== "POST") return new Response("method not allowed", { status: 405, headers: { allow: "POST" } });

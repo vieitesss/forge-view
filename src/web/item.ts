@@ -1,9 +1,8 @@
 // The Item page: a sticky header with tabs, then Overview (graph slot, body) and
 // History. Pure HTML from an `ItemDetail`; the server decides when to send it (see server.ts).
 
-import { isLegalBranchName, type AgentSession, type AgentSessionKind, type Thread } from "../agent/index.ts";
 import type { CheckRun, Comment, Commit, Item, ItemDetail, MergeState, Review, ReviewDecision, ReviewThread } from "../github/index.ts";
-import type { Implementation } from "../implement/index.ts";
+import type { AgentPanelParts } from "./agent-panel.ts";
 import { avatar } from "./avatar.ts";
 import { isDraftPr, itemBadge, itemIcon } from "./badge.ts";
 import { copilotSlot } from "./copilot.ts";
@@ -14,7 +13,6 @@ import { html, raw, type Child, type SafeHtml } from "./html.ts";
 import { CONFLICT_ICON, SYNC_ICON } from "./icons.ts";
 import { localLinks } from "./markdown.ts";
 import { flag, reviewFlag } from "./review.ts";
-import { AGENT_COMMANDS, agentPath, handoffPath, HANDOFF_COMMAND, offersHandoff, threadButton, agentPanel, threadStartsFolded, type ThreadCommand } from "./thread.ts";
 
 // GitHub sends UTC instants, and pinning the zone keeps a stamp from drifting with the reader's.
 const dayFmt = new Intl.DateTimeFormat("en-US", { dateStyle: "medium", timeZone: "UTC" });
@@ -66,80 +64,6 @@ const conflictNote = (url: string): SafeHtml =>
 /** One click merges the base branch in, as GitHub's own "Update branch" does: no menu, no confirm. */
 const updateButton = (repo: string, number: number): SafeHtml =>
   html`<button class="branch-update" type="button" data-update-branch="${`${repo}#${number}`}" title="Update branch" aria-label="Update branch">${SYNC_ICON}Update branch</button><span class="branch-error" role="status"></span>`;
-
-/** The owner's own open PR: the gate every write to a PR shares. */
-const isOwnOpenPr = (detail: ItemDetail): boolean =>
-  detail.item.kind === "pr" && detail.item.state === "OPEN" && detail.viewerDidAuthor;
-
-/** A branch name a command may carry; null is not one. */
-const isCarriedRef = (ref: string | null): ref is string => ref !== null && isLegalBranchName(ref);
-
-/**
- * Whether this PR gets the Update PR body button: one of the owner's own open PRs, whose head
- * branch a command may carry. The server asks the same question before it starts anything, so
- * a detail it accepts carries the branch the prompt needs.
- */
-export const canUpdatePrBody = (detail: ItemDetail): detail is ItemDetail & { headRefName: string } =>
-  isOwnOpenPr(detail) && isCarriedRef(detail.headRefName);
-
-/**
- * Whether this PR gets the Resolve with agent button: one of the owner's own open PRs, whose
- * branch is the repository's own and is not also its base, and that conflicts with its base.
- * The run pushes `HEAD` to the head branch, so a fork's branch has no repository to land in,
- * and a head that is the base would push onto the base. The server asks the same question
- * before it starts anything, so a detail it accepts carries both branches the prompt needs.
- */
-export const canResolveConflicts = (
-  detail: ItemDetail,
-): detail is ItemDetail & { headRefName: string; baseRefName: string } =>
-  isOwnOpenPr(detail) &&
-  !detail.isCrossRepository &&
-  detail.merge?.mergeable === "CONFLICTING" &&
-  isCarriedRef(detail.headRefName) &&
-  isCarriedRef(detail.baseRefName) &&
-  detail.headRefName !== detail.baseRefName;
-
-/**
- * What one kind of Agent Session offers on the page: the gate its command is offered behind. The
- * run itself is the server's, started by the composer's POST to the kind's own route.
- */
-const AGENT_GATES: Record<AgentSessionKind, (detail: ItemDetail) => boolean> = {
-  "pr-body": canUpdatePrBody,
-  "resolve-conflicts": canResolveConflicts,
-};
-
-const AGENT_KINDS: readonly AgentSessionKind[] = ["pr-body", "resolve-conflicts"];
-
-/** Where an Item's Implementation is opened: one POST, and the terminal takes it from there. */
-const implementPath = (item: Item): string => `/api/implement/${item.repo}/${item.number}`;
-
-/**
- * Whether this Item offers Implement: an open issue whose directory to open it in exists. Only an
- * issue is implemented — a pull request's work is already in flight.
- */
-const canImplement = (detail: ItemDetail, implementation: Implementation | null): implementation is Implementation =>
-  implementation !== null && detail.item.kind === "issue" && detail.item.state === "OPEN";
-
-/**
- * Every slash command the Item offers now, in the order the panel lists them: the runs this page
- * can start, Implement when there is a directory to open the manager in, and Handoff once the
- * Thread has a session to hand over. Each carries the route its POST goes to, so the browser never
- * builds one.
- */
-function threadCommands(detail: ItemDetail, implementation: Implementation | null, thread: Thread): ThreadCommand[] {
-  const { repo, number } = detail.item;
-  const commands: ThreadCommand[] = AGENT_KINDS.filter((kind) => AGENT_GATES[kind](detail)).map((kind) => ({
-    command: AGENT_COMMANDS[kind],
-    path: agentPath(repo, number, kind),
-  }));
-  if (canImplement(detail, implementation)) {
-    commands.push({ command: "/implement", path: implementPath(detail.item), opens: implementation.directory });
-  }
-  if (offersHandoff(thread)) {
-    commands.push({ command: HANDOFF_COMMAND, path: handoffPath(repo, number) });
-  }
-  return commands;
-}
 
 /**
  * The merge state's slot: GitHub's page for a conflict a person resolves by hand, and the
@@ -353,43 +277,16 @@ const panel = (id: string, heading: string, body: Child): SafeHtml =>
   html`<section class="panel" id="panel-${id}"><h2>${heading}</h2>${body}</section>`;
 
 /**
- * The two pieces of a page that belong to the Agent: the title line's Agent button and the Agent
- * Panel itself. A load renders them in the page; the panel's own route renders this same pair, so
- * the browser swaps in exactly what a load would show.
- */
-export function agentPanelParts(
-  detail: ItemDetail,
-  thread: Thread,
-  sessions: readonly AgentSession[],
-  implementation: Implementation | null,
-): { button: SafeHtml; panel: SafeHtml } {
-  const { repo, number } = detail.item;
-  return {
-    button: threadButton(thread, sessions),
-    panel: agentPanel({ repo, number, thread, sessions, commands: threadCommands(detail, implementation, thread) }),
-  };
-}
-
-/**
  * The whole page body for a fetched Item; `login` is the owner's, which marks their own PRs, and
- * `implementation` is where its Implement verb would open, or null when it offers none.
+ * `agent` is the Agent button, the Agent Panel and the fold the page opens with, as the Agent
+ * Panel module renders them for both a load and the panel's own swap.
  */
-export function itemPage(
-  detail: ItemDetail,
-  graph: GraphData,
-  login: string | null,
-  thread: Thread,
-  sessions: AgentSession[] = [],
-  implementation: Implementation | null = null,
-): SafeHtml {
+export function itemPage(detail: ItemDetail, graph: GraphData, login: string | null, agent: AgentPanelParts): SafeHtml {
   const { item } = detail;
   const body = bodyHtml(item.body, item.bodyHTML);
   const history = historyHtml(detail);
   const diff = item.kind === "pr" && html`<div class="tab-pane" data-pane="diff">${diffPane(detail.files)}</div>`;
-  // The button and the panel come from the one builder the swap route serves, so a load and a swap
-  // cannot drift.
-  const agent = agentPanelParts(detail, thread, sessions, implementation);
-  return html`<div id="item-page"${threadStartsFolded(thread, sessions) && html` data-thread-folded`}>${header(detail, login, agent.button)}
+  return html`<div id="item-page"${agent.folded && html` data-thread-folded`}>${header(detail, login, agent.button)}
   <div class="tab-pane" data-pane="overview"><div id="graph-slot">${graphSlot(graph)}</div>${body}</div>
   <div class="tab-pane" data-pane="history">${panel("history", "History", history)}</div>
   ${diff}
