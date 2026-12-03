@@ -12,7 +12,7 @@ import type { Implementation, RexRunner } from "../implement/index.ts";
 import type { Poller, PollerStatus } from "../poller/index.ts";
 import { openStore, type Store } from "../store/index.ts";
 import { avatar } from "./avatar.ts";
-import { ISSUE_CLOSED_ICON, MERGED_ICON, PR_CLOSED_ICON, PR_DRAFT_ICON, PR_ICON } from "./icons.ts";
+import { ISSUE_CLOSED_ICON, ISSUE_ICON, MERGED_ICON, PR_CLOSED_ICON, PR_DRAFT_ICON, PR_ICON } from "./icons.ts";
 import { createHandler } from "./server.ts";
 import { STYLES } from "./styles.ts";
 
@@ -820,7 +820,7 @@ test("the Item header keeps identity on its own row and PR health on the next", 
   const html = await (await get(handler, "/item/acme/app/5")).text();
   const { identity, health } = rowsOf(html);
 
-  expect(identity).toContain(`<span class="badge state-open">open</span>`);
+  expect(identity).toContain(`<span class="badge state-open" role="img" title="Open pull request" aria-label="Open pull request">${PR_ICON}open</span>`);
   expect(identity).toContain(`<a class="gh-ref" href="https://github.com/acme/app/pull/5" target="_blank" rel="noreferrer" ${MARKED}>acme/app#5</a>`);
   expect(identity).toContain("alice");
   expect(identity).toContain("updated 2026-05-01");
@@ -847,6 +847,36 @@ test("an issue's header has no PR health row", async () => {
 
   expect(html).toContain(`id="item-meta"`);
   expect(html).not.toContain(`id="item-health"`);
+});
+
+/** An Item page's HTML, for an Item that differs from a plain open PR as `extra` says. */
+const itemPageOf = async (extra: Partial<Item>): Promise<string> => {
+  const { store, handler } = app();
+  store.track("acme/app");
+  const page = detail("acme/app", 5);
+  store.putItem("acme/app", 5, { ...page, item: { ...page.item, ...extra } });
+  return await (await get(handler, "/item/acme/app/5")).text();
+};
+
+/** The badge of an Item that differs from a plain open PR as `extra` says. */
+const badgeOf = async (extra: Partial<Item>): Promise<string> => rowsOf(await itemPageOf(extra)).identity;
+
+test("the head's badge says whether the Item is an issue or a PR, and which state that kind is in", async () => {
+  expect(await badgeOf({ kind: "issue", state: "OPEN" })).toContain(`<span class="badge state-open" role="img" title="Open issue" aria-label="Open issue">${ISSUE_ICON}open</span>`);
+  expect(await badgeOf({ kind: "issue", state: "CLOSED" })).toContain(`<span class="badge state-closed" role="img" title="Closed issue" aria-label="Closed issue">${ISSUE_CLOSED_ICON}closed</span>`);
+  expect(await badgeOf({ state: "OPEN" })).toContain(`<span class="badge state-open" role="img" title="Open pull request" aria-label="Open pull request">${PR_ICON}open</span>`);
+  expect(await badgeOf({ state: "OPEN", isDraft: true })).toContain(`<span class="badge state-draft" role="img" title="Draft pull request" aria-label="Draft pull request">${PR_DRAFT_ICON}draft</span>`);
+  expect(await badgeOf({ state: "MERGED" })).toContain(`<span class="badge state-merged" role="img" title="Merged pull request" aria-label="Merged pull request">${MERGED_ICON}merged</span>`);
+  expect(await badgeOf({ state: "CLOSED" })).toContain(`<span class="badge state-closed" role="img" title="Closed pull request" aria-label="Closed pull request">${PR_CLOSED_ICON}closed</span>`);
+});
+
+test("a PR closed while still a draft reads closed, not draft, in the head and the pinned line", async () => {
+  const html = await itemPageOf({ state: "CLOSED", isDraft: true });
+  const { identity } = rowsOf(html);
+  const bar = html.slice(html.indexOf(`class="item-compact"`), html.indexOf(`class="tabs"`));
+
+  expect(identity).toContain(`<span class="badge state-closed" role="img" title="Closed pull request" aria-label="Closed pull request">${PR_CLOSED_ICON}closed</span>`);
+  expect(bar).toContain(`<span class="pr-icon state-closed">${PR_CLOSED_ICON}</span>`);
 });
 
 test("the Agent button closes the title line and stays out of the identity row", async () => {
@@ -901,6 +931,16 @@ test("the pinned line keeps the PR's state icon, number and one-line title", asy
   expect(bar).toContain(`<span class="pr-title">Add &lt;script&gt;alert(1)&lt;/script&gt; the widget</span>`);
   expect(bar).not.toContain("<script>");
   expect(html.indexOf(`class="item-compact"`)).toBeLessThan(html.indexOf(`class="tabs"`));
+});
+
+test("the pinned line's icon tells a merged or closed PR from an open one", async () => {
+  const barOf = async (extra: Partial<Item>): Promise<string> => {
+    const html = await itemPageOf(extra);
+    return html.slice(html.indexOf(`class="item-compact"`), html.indexOf(`class="tabs"`));
+  };
+
+  expect(await barOf({ state: "MERGED" })).toContain(`<span class="pr-icon state-merged">${MERGED_ICON}</span>`);
+  expect(await barOf({ state: "CLOSED" })).toContain(`<span class="pr-icon state-closed">${PR_CLOSED_ICON}</span>`);
 });
 
 test("the pinned line keeps its distance from the viewport top, and its arrival moves nothing", () => {
@@ -1002,7 +1042,7 @@ test("an Item never fetched shows the header its summary already knows while the
   const html = await (await get(handler, "/item/acme/app/7")).text();
 
   expect(html).toContain(`<h1 id="item-title">Fix the thing</h1>`);
-  expect(html).toContain(`<span class="badge state-open">open</span>`);
+  expect(html).toContain(`<span class="badge state-open" role="img" title="Open pull request" aria-label="Open pull request">${PR_ICON}open</span>`);
   expect(html).toContain(`href="https://github.com/acme/app/pull/7"`);
   expect(html).toContain(`acme/app#7`);
   expect(html).toContain(`<div class="skel"></div>`); // the rest of the page is still to come

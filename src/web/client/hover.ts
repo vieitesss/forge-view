@@ -2,10 +2,11 @@
 // the server's cache. One request per Item, ever, per page load.
 
 import type { Item } from "../../github/types.ts";
+import { itemBadge } from "../badge.ts";
 import { html, type SafeHtml } from "../html.ts";
 import { authorMarkup } from "./avatar.ts";
 
-type Summary = Pick<Item, "repo" | "number" | "kind" | "title" | "state" | "author" | "body">;
+type Summary = Pick<Item, "repo" | "number" | "kind" | "title" | "state" | "isDraft" | "author" | "body">;
 
 const summaries = new Map<string, Promise<Summary | null>>();
 
@@ -65,10 +66,9 @@ export async function showItemCard(id: string, x: number, y: number): Promise<vo
     element.innerHTML = String(html`<div class="meta">${id}</div><div class="muted">not in the cache</div>`);
     return;
   }
-  const state = summary.state.toLowerCase();
   const body = summary.body.split("\n").slice(0, 6).join("\n").slice(0, 420);
   element.innerHTML = String(
-    html`<div class="head"><span class="badge state-${state}">${state}</span><span>${summary.title}</span></div>${cardMeta(summary)}<pre>${body || "no body"}</pre>`,
+    html`<div class="head">${itemBadge(summary)}<span>${summary.title}</span></div>${cardMeta(summary)}<pre>${body || "no body"}</pre>`,
   );
 }
 
