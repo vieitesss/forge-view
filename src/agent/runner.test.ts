@@ -148,7 +148,13 @@ test("a chain of reads runs freely, and a chain with any other command does not"
         "ls packages/fs-forge-cli/src packages/fs-forge-cli/src/commands/create | head -40",
     ),
   ).toBe(true);
-  for (const command of ["git status && git log -1", "git log | head -5", "ls a; ls b", "cd src && ls"]) {
+  for (const command of [
+    "git status && git log -1",
+    "git log | head -5",
+    "ls a; ls b",
+    "cd src && ls",
+    "git fetch -q origin main 2>&1 | tail -1",
+  ]) {
     expect(isReadCommand(command)).toBe(true);
   }
   for (const command of [
@@ -160,8 +166,14 @@ test("a chain of reads runs freely, and a chain with any other command does not"
     "ls > out",
     "cd $(pwd)",
     "ls *",
-    // `fetch` runs a program or reads a config when it is told to.
+    // `fetch` runs a program or reads a config when it is told to. git accepts an abbreviated long
+    // option, so only the flags `fetch` may carry are allowed and every other flag is refused.
     "git fetch --upload-pack=x origin",
+    "git fetch --upload-pa=x origin",
+    "git fetch --ex=x origin",
+    // A refspec with a `:` writes a local ref, which a `fetch` that only reads must not do.
+    "git fetch origin main:refs/heads/x",
+    "git fetch origin +a:b",
     // A short `gh` cluster carries `--web` just as the long flag does.
     "gh pr view -cw 3",
     // A quoted `$` is still a substitution; only a single quote makes text literal.
