@@ -471,4 +471,10 @@ pre.body { white-space: pre-wrap; font: 13px/1.5 var(--mono); margin: 0; }
 .search-row[aria-selected="true"] { background: var(--hover); }
 .search-row .title { flex: 1 1 auto; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .search-row .num, .search-row .repo { flex: none; color: var(--muted); font-size: 12px; white-space: nowrap; }
+/* The app's one toast: what a chord just did, in a pill at the window's foot, gone in two seconds. */
+#toast { position: fixed; left: 50%; bottom: var(--space-6); transform: translateX(-50%); z-index: 60;
+  display: flex; gap: var(--space-3); align-items: baseline; max-width: min(720px, calc(100vw - var(--space-7)));
+  padding: var(--space-3) var(--space-5); border: 1px solid var(--line); border-radius: 999px;
+  background: var(--panel-2); color: var(--text); font-size: 13px; box-shadow: 0 8px 24px var(--shadow); }
+#toast code { font-family: var(--mono); color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 `;

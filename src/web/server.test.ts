@@ -137,6 +137,9 @@ const app = (
 
 const get = (handler: ReturnType<typeof app>["handler"], path: string) => handler(new Request(`http://local${path}`));
 
+/** The marker a page's own GitHub link carries: the chord's handle, the tooltip and the key hint. */
+const MARKED = `data-gh-link title="Copy GitHub link (⌘⇧Y)" aria-keyshortcuts="Meta+Shift+Y Control+Shift+Y"`;
+
 /** The streamed sections a page sent, as the browser runs them: name and payload. */
 const sections = (html: string): Array<{ name: string; payload: { id?: string; html?: string; message?: string } }> =>
   [...html.matchAll(/<script>__section\("(\w+)",([\s\S]*?)\)<\/script>/g)].map((match) => ({
@@ -316,7 +319,7 @@ test("the Repo page shows the repository as the GitHub link, both tabs with coun
   const html = await (await get(handler, "/repo/acme/app")).text();
   const rows = html.split(`<div class="pr-row">`).slice(1);
 
-  expect(html).toContain(`<a class="repo-name" href="https://github.com/acme/app" target="_blank" rel="noreferrer">acme/app</a>`);
+  expect(html).toContain(`<a class="repo-name" href="https://github.com/acme/app" target="_blank" rel="noreferrer" ${MARKED}>acme/app</a>`);
   expect(html).toMatch(/Pull requests\s*<span class="count">\(1\)<\/span>/);
   expect(html).toMatch(/Issues\s*<span class="count">\(1\)<\/span>/);
   expect(rows).toHaveLength(2);
@@ -677,7 +680,7 @@ test("a tracked, cached PR shows header, tabs and body, with the checks popover 
   expect(html).toContain(`badge state-open`);
   expect(html).toContain("acme/app#5");
   expect(html).toContain("alice");
-  expect(html).toContain(`<a class="gh-ref" href="https://github.com/acme/app/pull/5" target="_blank" rel="noreferrer">acme/app#5</a>`);
+  expect(html).toContain(`<a class="gh-ref" href="https://github.com/acme/app/pull/5" target="_blank" rel="noreferrer" ${MARKED}>acme/app#5</a>`);
   expect(html).not.toContain("open on GitHub");
   expect(html.match(/class="tab" data-tab="(\w+)"/g)).toEqual([
     `class="tab" data-tab="overview"`, `class="tab" data-tab="history"`, `class="tab" data-tab="diff"`,
@@ -806,7 +809,7 @@ test("the Item header keeps identity on its own row and PR health on the next", 
   const { identity, health } = rowsOf(html);
 
   expect(identity).toContain(`<span class="badge state-open">open</span>`);
-  expect(identity).toContain(`<a class="gh-ref" href="https://github.com/acme/app/pull/5" target="_blank" rel="noreferrer">acme/app#5</a>`);
+  expect(identity).toContain(`<a class="gh-ref" href="https://github.com/acme/app/pull/5" target="_blank" rel="noreferrer" ${MARKED}>acme/app#5</a>`);
   expect(identity).toContain("alice");
   expect(identity).toContain("updated 2026-05-01");
   expect(identity).not.toContain("checks-pop");
@@ -1107,6 +1110,26 @@ test("an untracked repository shows the notice and the GitHub link and fetches n
   expect(html).toContain("Not a tracked repository");
   expect(html).toContain(`href="https://github.com/other/thing/issues/3"`);
   expect(asked).toEqual([]);
+});
+
+test("every page marks its GitHub link for the copy chord, with the title and the keys", async () => {
+  const { store, handler } = app();
+  store.track("acme/app");
+  store.putItem("acme/app", 5, detail("acme/app", 5));
+  store.putRepo("acme/app", listing("acme/app", [pr("acme/app", 7)]));
+  const marked = MARKED;
+
+  const item = await (await get(handler, "/item/acme/app/5")).text();
+  expect(item).toContain(`<a class="gh-ref" href="https://github.com/acme/app/pull/5" target="_blank" rel="noreferrer" ${marked}>acme/app#5</a>`);
+
+  const repo = await (await get(handler, "/repo/acme/app")).text();
+  expect(repo).toContain(`<a class="repo-name" href="https://github.com/acme/app" target="_blank" rel="noreferrer" ${marked}>acme/app</a>`);
+
+  const untrackedItem = await (await get(handler, "/item/other/thing/3")).text();
+  expect(untrackedItem).toContain(`<a class="gh" href="https://github.com/other/thing/issues/3" target="_blank" rel="noreferrer" ${marked}>open on GitHub ↗</a>`);
+
+  const untrackedRepo = await (await get(handler, "/repo/other/thing")).text();
+  expect(untrackedRepo).toContain(`<a class="gh" href="https://github.com/other/thing" target="_blank" rel="noreferrer" ${marked}>open on GitHub ↗</a>`);
 });
 
 test("History interleaves comments, review threads and commits, newest first", async () => {
