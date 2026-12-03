@@ -1,7 +1,7 @@
 import { afterEach, expect, jest, test } from "bun:test";
 
 import type { ThreadCommand } from "../thread.ts";
-import { follow, readMessage, send, settleBody, threadKey, type ThreadKeyContext } from "./thread.ts";
+import { follow, readMessage, refreshAgentPanel, send, settleBody, threadKey, type ThreadKeyContext } from "./thread.ts";
 
 const globals = globalThis as unknown as Record<string, unknown>;
 
@@ -111,7 +111,8 @@ const asData = (commands: readonly ThreadCommand[]) =>
  * A page holding the Agent Panel, with every part the swap touches: the panel and its composer, the
  * fold on the page, the title line's `.item-agents`, and the panel the server's answer parses into.
  */
-function panelPage(options: { text?: string; caret?: [number, number]; focused?: boolean; folded?: boolean; state?: string } = {}) {
+function panelPage(options: { text?: string; caret?: [number, number]; focused?: boolean; folded?: boolean; state?: string; thread?: string } = {}) {
+  const thread = options.thread ?? THREAD;
   const old = textarea(options.text ?? "", options.caret);
   const fresh = textarea("", [0, 0]);
   const swapped: unknown[] = [];
@@ -123,14 +124,14 @@ function panelPage(options: { text?: string; caret?: [number, number]; focused?:
     querySelectorAll: () => [] as unknown[],
   };
   const panel = {
-    dataset: { threadSwap: SWAP, threadPoll: THREAD, threadState: "idle", threadStart: "open" },
+    dataset: { threadSwap: SWAP, threadPoll: thread, threadState: "idle", threadStart: "open" },
     querySelector: (selector: string) => (selector === "[data-thread-input]" ? old : null),
     querySelectorAll: (selector: string) => (selector === "[data-thread-command]" ? asData(COMMANDS) : []),
     replaceWith: (element: unknown) => void swapped.push(element),
   };
   old.closest = (selector: string) => (selector === ".agent-panel" ? panel : null);
   const next = {
-    dataset: { threadPoll: THREAD, threadState: options.state ?? "idle", threadStart: "open" },
+    dataset: { threadPoll: thread, threadState: options.state ?? "idle", threadStart: "open" },
     querySelector: (selector: string) => (selector === "[data-thread-input]" ? fresh : null),
   };
   const agents = { innerHTML: "" };
@@ -252,6 +253,32 @@ test("a swap starts following the state the new panel is in", async () => {
 
   // A run going is followed to its end, and the swap is what starts it.
   expect(asked).toEqual([THREAD, THREAD, SWAP, THREAD]);
+});
+
+test("swaps while the Thread runs leave one poll, not one per swap", async () => {
+  jest.useFakeTimers();
+  // A Thread of its own: a poll another test left running keeps its own path in the page's books.
+  const own = "/api/thread/acme/app/6";
+  panelPage({ state: "running", thread: own });
+  const asked: string[] = [];
+  scripted(asked, {
+    [own]: [{ ok: true, json: async () => ({ state: "running" }) }],
+    [SWAP]: [parts()],
+  });
+
+  void follow(own, "running");
+  await flush();
+  // An Agent Session ending mid-turn swaps the panel under the Thread's own poll, twice.
+  await refreshAgentPanel();
+  await refreshAgentPanel();
+  await flush();
+  asked.length = 0;
+
+  jest.advanceTimersByTime(2000);
+  await flush();
+
+  // One Thread is one poll: the swaps add no loop of their own to the one already asking.
+  expect(asked).toEqual([own]);
 });
 
 test("a load opens at the newest turn, and a reader's place up the history survives it", () => {

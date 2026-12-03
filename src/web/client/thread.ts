@@ -424,19 +424,29 @@ export async function refreshAgentPanel(): Promise<boolean> {
   return true;
 }
 
+/** The Thread paths this page follows already, so a swap or a second trigger does not poll them twice. */
+const following = new Set<string>();
+
 /**
  * Follows a Thread that is running or waiting: the state it moves to is the page's news, so a page
  * read in the middle of a turn ends up showing the turn's end without the owner asking again. A
  * poll the server could not answer says nothing about the Thread, so it is not news: the page
- * stays as it is and the next poll asks again at the same interval.
+ * stays as it is and the next poll asks again at the same interval. A swap, a send and a resume
+ * all ask for the Thread's poll, and one poll per Thread is enough: the path already followed is
+ * not followed twice.
  */
 export async function follow(path: string, state: string): Promise<void> {
   if (state !== "running" && state !== "waiting") return;
+  if (following.has(path)) return;
+  following.add(path);
   for (;;) {
     const next: string | null = await stateOf(path).catch(() => null);
     if (next !== null && next !== state) {
-      // The swap starts the new state's own poll; one that failed is not the end of this one.
+      // The swap starts the new state's own poll; one that failed is not the end of this one. The
+      // path leaves the set first, so the swap's poll is a loop of its own.
+      following.delete(path);
       if (await refreshAgentPanel()) return;
+      following.add(path);
     }
     await new Promise((resolve) => setTimeout(resolve, EVERY_MS));
   }
