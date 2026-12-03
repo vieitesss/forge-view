@@ -327,11 +327,9 @@ html[data-tab="prs"] .tab[data-tab="prs"], html[data-tab="issues"] .tab[data-tab
   border-radius: 6px; color: var(--muted); font-size: 14px; }
 .list-switch .switch .count { color: var(--muted); font-variant-numeric: tabular-nums; }
 .list-switch .switch:hover { color: var(--text); text-decoration: none; }
-/* The chosen option carries GitHub's check; CSS draws it so the markup stays two plain links. */
+/* The chosen option is highlighted; CSS marks it so the markup stays two plain links. */
 html:not([data-list]) .list-switch .switch[data-list="open"], html[data-list="open"] .list-switch .switch[data-list="open"],
 html[data-list="closed"] .list-switch .switch[data-list="closed"] { background: var(--panel-2); color: var(--text); }
-html:not([data-list]) .list-switch .switch[data-list="open"]::before, html[data-list="open"] .list-switch .switch[data-list="open"]::before,
-html[data-list="closed"] .list-switch .switch[data-list="closed"]::before { content: "✓"; }
 /* Only the chosen list is shown: Open until the hash asks for the -closed one. */
 .repo-list[data-list="closed"] { display: none; }
 html[data-list="closed"] .repo-list[data-list="open"] { display: none; }
