@@ -22,6 +22,10 @@ export const STYLES = `
   --shell: 810px;
   /* The sidebar's two widths: the rail itself, and what the Item's column is centred beside. */
   --sidebar-w: 232px;
+  /* The Thread panel's width: a page constant, not a rule that has to match the panel first. A
+     fixed box whose width resolves to auto shrink-to-fits, so a reply's one long code line would
+     size the panel to itself and push its left side off the window. */
+  --thread-panel: 380px;
   color-scheme: light dark;
 }
 @media (prefers-color-scheme: dark) {
@@ -195,7 +199,6 @@ html[data-compact] .item-compact { opacity: 1; visibility: visible; transition: 
    panel costs the page, so it is charged only while the column keeps a readable width: the rail and
    the panel together take 612px, and below 1100px the column would fall under 488px. Narrower than
    that the page keeps its whole width and the panel lies over it. */
-body:has(#thread-panel) { --thread-panel: 380px; }
 @media (min-width: 1100px) {
 body:has(#item-page:not([data-thread-folded])) main.shell { margin-right: var(--thread-panel); }
 }
