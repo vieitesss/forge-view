@@ -2,7 +2,7 @@
 // the run's events out. The registry and its tests only know these events, so the SDK's
 // message shapes stay on this side and a test runner can stand in for the real one.
 
-import { realpathSync } from "node:fs";
+import { lstatSync, realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve, sep } from "node:path";
 
@@ -58,7 +58,8 @@ export interface AgentRunOptions {
   ask?: (questions: AgentQuestion[]) => Promise<AgentAnswers>;
   /**
    * The turn is a Handoff: it may write the one document its skill leaves in the temp directory,
-   * and nothing else. A turn without this writes nothing at all.
+   * and nothing else. Every other turn leaves its writes to auto mode's classifier, which decides
+   * them without asking this runner.
    */
   handoff?: boolean;
 }
@@ -73,6 +74,17 @@ const MODEL = "claude-sonnet-5-5";
 /** The one tool a Handoff turn may use, and only for the document its skill leaves behind. */
 const WRITE = "Write";
 
+/** The write tools a Handoff turn is not offered: its one document is the only thing it writes. */
+const HANDOFF_DISALLOWED_TOOLS = ["Edit", "MultiEdit", "NotebookEdit"];
+
+/**
+ * Auto mode's classifier decides a `Write` without asking this runner, so an ask rule is the only
+ * way a Handoff turn's document reaches `canUseTool`; the rule names `Write` alone, leaving every
+ * other tool to the classifier as an ordinary turn does.
+ */
+const HANDOFF_SETTINGS = { permissions: { ask: [WRITE] } };
+
+/** What the model is told when a `Write` reaches this runner on a turn that is not a Handoff. */
 const NO_WRITE = "This turn writes no files: answer from what you read, and say what you would change.";
 const HANDOFF_WRITE = "A Handoff writes one file only: its document, inside the temp directory.";
 
@@ -82,12 +94,14 @@ export type WriteDecision = { behavior: "allow"; path: string } | { behavior: "d
 /**
  * Where a write would land, by its real path: a file that is already there is read as itself, so a
  * link out of the directory is not taken for a file inside it, and one about to be created as its
- * real directory plus its name.
+ * real directory plus its name. A path that is there but does not resolve — a link to a file that
+ * does not exist, a link that leads in a circle — has no landing place to check, so it has none.
  */
-const landing = (path: string): string => {
+const landing = (path: string): string | null => {
   try {
     return realpathSync(path);
   } catch {
+    if (lstatSync(path, { throwIfNoEntry: false }) !== undefined) return null;
     return join(realpathSync(dirname(resolve(path))), basename(path));
   }
 };
@@ -95,14 +109,15 @@ const landing = (path: string): string => {
 /**
  * What one `Write` may do. A Handoff writes exactly one thing — the document the owner's
  * `/handoff` skill leaves in the temp directory — and nothing outside it: the real path decides, so
- * `..` and a link out are refused with everything else. Any other turn writes nothing at all.
+ * `..` and a link out are refused with everything else. A `Write` that reaches this callback on any
+ * other turn is refused too; the writes auto mode's classifier decides never reach it.
  */
 export function writeDecision(handoff: boolean, input: Record<string, unknown>): WriteDecision {
   if (!handoff) return { behavior: "deny", message: NO_WRITE };
   const path = input["file_path"];
   if (typeof path !== "string") return { behavior: "deny", message: HANDOFF_WRITE };
   let root: string;
-  let full: string;
+  let full: string | null;
   try {
     root = realpathSync(tmpdir());
     full = landing(path);
@@ -111,7 +126,7 @@ export function writeDecision(handoff: boolean, input: Record<string, unknown>):
     return { behavior: "deny", message: HANDOFF_WRITE };
   }
   // The directory itself is not a document, so the document is strictly inside it.
-  if (!full.startsWith(root + sep)) return { behavior: "deny", message: HANDOFF_WRITE };
+  if (full === null || !full.startsWith(root + sep)) return { behavior: "deny", message: HANDOFF_WRITE };
   return { behavior: "allow", path };
 }
 
@@ -206,6 +221,12 @@ export const sdkRunner: AgentRunner = {
         effort: "high",
         permissionMode: "auto",
         settingSources: ["user", "project"],
+        // A Handoff turn's document is a `Write` outside `cwd`, which auto mode's classifier would
+        // decide itself: the ask rule is what puts it to `canUseTool`, and the other write tools
+        // are shut rather than left to that classifier.
+        ...(options.handoff === true
+          ? { settings: HANDOFF_SETTINGS, disallowedTools: HANDOFF_DISALLOWED_TOOLS }
+          : {}),
         ...(options.resume === undefined ? {} : { resume: options.resume }),
         canUseTool: async (toolName, input) => {
           if (toolName === WRITE) {
