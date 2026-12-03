@@ -12,7 +12,7 @@ import { html, raw, type Child, type SafeHtml } from "./html.ts";
 import { CONFLICT_ICON, ISSUE_CLOSED_ICON, ISSUE_ICON, PR_DRAFT_ICON, PR_ICON, SYNC_ICON } from "./icons.ts";
 import { localLinks } from "./markdown.ts";
 import { flag, reviewFlag } from "./review.ts";
-import { AGENT_COMMANDS, agentPath, threadButton, threadPanel, threadStartsFolded, type ThreadCommand } from "./thread.ts";
+import { AGENT_COMMANDS, agentPath, handoffPath, HANDOFF_COMMAND, offersHandoff, threadButton, threadPanel, threadStartsFolded, type ThreadCommand } from "./thread.ts";
 
 const when = (iso: string): string => iso.slice(0, 16).replace("T", " ");
 
@@ -117,10 +117,11 @@ const canImplement = (detail: ItemDetail, implementation: Implementation | null)
 
 /**
  * Every slash command the Item offers now, in the order the panel lists them: the runs this page
- * can start, and Implement when there is a directory to open the manager in. Each carries the
- * route its POST goes to, so the browser never builds one.
+ * can start, Implement when there is a directory to open the manager in, and Handoff once the
+ * Thread has a session to hand over. Each carries the route its POST goes to, so the browser never
+ * builds one.
  */
-function threadCommands(detail: ItemDetail, implementation: Implementation | null): ThreadCommand[] {
+function threadCommands(detail: ItemDetail, implementation: Implementation | null, thread: Thread): ThreadCommand[] {
   const { repo, number } = detail.item;
   const commands: ThreadCommand[] = AGENT_KINDS.filter((kind) => AGENT_GATES[kind](detail)).map((kind) => ({
     command: AGENT_COMMANDS[kind],
@@ -128,6 +129,9 @@ function threadCommands(detail: ItemDetail, implementation: Implementation | nul
   }));
   if (canImplement(detail, implementation)) {
     commands.push({ command: "/implement", path: implementPath(detail.item), opens: implementation.directory });
+  }
+  if (offersHandoff(thread)) {
+    commands.push({ command: HANDOFF_COMMAND, path: handoffPath(repo, number) });
   }
   return commands;
 }
@@ -366,7 +370,7 @@ export function itemPage(
   <div class="tab-pane" data-pane="overview"><div id="graph-slot">${graphSlot(graph)}</div>${body}</div>
   <div class="tab-pane" data-pane="history">${panel("history", "History", history)}</div>
   ${diff}
-  ${threadPanel({ repo, number, thread, sessions, commands: threadCommands(detail, implementation) })}
+  ${threadPanel({ repo, number, thread, sessions, commands: threadCommands(detail, implementation, thread) })}
 </div>`;
 }
 

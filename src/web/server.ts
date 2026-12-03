@@ -176,6 +176,9 @@ const THREAD_BUSY: Record<"running" | "waiting", string> = {
   waiting: "the agent asked a question: answer it before asking another",
 };
 
+/** Why a Thread refuses a Handoff it has nothing to continue. */
+const NO_SESSION = "this Thread has no session to hand over: ask it something first";
+
 export function createHandler(deps: AppDeps): (request: Request) => Promise<Response> {
   const {
     store,
@@ -560,6 +563,22 @@ export function createHandler(deps: AppDeps): (request: Request) => Promise<Resp
   }
 
   /**
+   * POST /api/thread/<owner>/<name>/<n>/handoff: the Thread's own session continues to write a
+   * Handoff with the owner's `/handoff` skill. It is a turn, so a Thread already running or
+   * waiting takes none, and one with no session has nothing to hand over.
+   */
+  function startThreadHandoff(owner: string, name: string, rawNumber: string, request: Request): Response {
+    if (!sameOrigin(request)) return new Response("forbidden", { status: 403 });
+
+    const ref = threadRef(owner, name, rawNumber);
+    if (ref === null) return new Response("not found", { status: 404 });
+
+    const result = threads.handoff(ref.repo, ref.number);
+    if (result === "started") return Response.json({ status: "running" }, { status: 202 });
+    return new Response(result === "no-session" ? NO_SESSION : THREAD_BUSY[result], { status: 409 });
+  }
+
+  /**
    * POST /api/implement/<owner>/<name>/<n>: the owner's manager, opened in a Rex terminal. Same
    * guards as the other writes — this origin, a Tracked Repository, an open issue — plus a
    * directory to open it in, which must exist. Nothing is recorded: the terminal is the record.
@@ -642,12 +661,14 @@ export function createHandler(deps: AppDeps): (request: Request) => Promise<Resp
         return get(() => threadStatus(b, c, parts[4]!));
       }
       if (head === "api" && a === "thread" && b && c && parts[4] && parts.length === 6) {
-        // The two writes of one Thread: a message, and the answer to the question it is waiting on.
+        // The three writes of one Thread: a message, the answer to the question it is waiting on,
+        // and the Handoff that continues its own session.
         if (request.method !== "POST") {
           return new Response("method not allowed", { status: 405, headers: { allow: "POST" } });
         }
         if (parts[5] === "messages") return await postThreadMessage(b, c, parts[4]!, request);
         if (parts[5] === "answer") return await answerThreadQuestion(b, c, parts[4]!, request);
+        if (parts[5] === "handoff") return startThreadHandoff(b, c, parts[4]!, request);
         return new Response("not found", { status: 404 });
       }
       if (head === "api" && a === "agent" && b && isAgentKind(b) && c && parts[4] && parts[5] && parts.length === 6) {

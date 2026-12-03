@@ -30,18 +30,23 @@ interface FakeRunner extends AgentRunner {
   prompts: string[];
   /** The session each of those prompts was told to continue; null for the ones that started one. */
   resumes: Array<string | null>;
+  /** Whether each run was told it is a Handoff, and may write its one document. */
+  handoffs: boolean[];
 }
 
 /** A runner that plays the SDK: each run yields what the script yields, and nothing else. */
 const fakeRunner = (script: Script): FakeRunner => {
   const prompts: string[] = [];
   const resumes: Array<string | null> = [];
+  const handoffs: boolean[] = [];
   return {
     prompts,
     resumes,
+    handoffs,
     run: (prompt, options) => {
       prompts.push(prompt);
       resumes.push(options.resume ?? null);
+      handoffs.push(options.handoff === true);
       scratch.push(options.cwd);
       return script(prompt, options);
     },
@@ -274,6 +279,7 @@ test("an Item nobody asked about yet has an empty Thread", () => {
     state: "idle",
     sessionId: null,
     messages: [],
+    handoff: null,
     question: null,
     denials: [],
     error: null,
@@ -296,6 +302,136 @@ test("a turn the SDK fails records the error, and the session it had is still th
   expect(thread.error).toBe("the model was rate limited");
   expect(thread.sessionId).toBe("sdk-1");
   expect(thread.messages.map((message) => message.text)).toEqual(["Hello?"]);
+});
+
+test("a Handoff continues the Thread's own session and records the document it wrote", async () => {
+  const store = trackedStore();
+  const first = createThreads(deps(fakeRunner(says("sdk-1", "It adds a widget.")), store));
+  first.post({ ...item, text: "What does it add?" });
+  await until(first, "idle");
+
+  const document = join(tmpdir(), "handoff-forge-view.md");
+  const runner = fakeRunner(async function* () {
+    yield { type: "session-id", id: "sdk-1" };
+    yield { type: "wrote", path: document };
+    yield { type: "result", text: "I wrote the handoff." };
+  });
+  const threads = createThreads(deps(runner, store));
+
+  expect(threads.handoff("acme/widgets", 42)).toBe("started");
+  const thread = await until(threads, "idle");
+
+  // The owner's own skill, on the session the Thread already had, told what to hand over, and
+  // told that it — and no other turn — may write the one document it leaves behind.
+  expect(runner.prompts).toEqual(["/handoff Continue the work on acme/widgets#42."]);
+  expect(runner.resumes).toEqual(["sdk-1"]);
+  expect(runner.handoffs).toEqual([true]);
+  // The document is the Handoff; the run's reply is not a message of its own.
+  expect(thread.handoff).toEqual({ state: "done", path: document, error: null, at: EPOCH });
+  expect(thread.messages.map((message) => message.text)).toEqual(["What does it add?", "It adds a widget."]);
+});
+
+test("an ordinary turn is never told it may write", async () => {
+  const runner = fakeRunner(says("sdk-1", "It adds a widget."));
+  const threads = createThreads(deps(runner));
+
+  threads.post({ ...item, text: "What does it add?" });
+  await until(threads, "idle");
+
+  expect(runner.handoffs).toEqual([false]);
+});
+
+test("a Handoff is refused with no session to continue, and while the Thread is running", async () => {
+  const runner = fakeRunner(async function* (_prompt, options) {
+    yield { type: "session-id", id: "sdk-1" };
+    if (options.resume === undefined) {
+      yield { type: "result", text: "It adds a widget." };
+      return;
+    }
+    await new Promise<void>(() => {});
+  });
+  const threads = createThreads(deps(runner));
+
+  // Nothing to hand over before the Thread's first answer.
+  expect(threads.handoff("acme/widgets", 42)).toBe("no-session");
+
+  threads.post({ ...item, text: "What does it add?" });
+  await until(threads, "idle");
+  expect(threads.handoff("acme/widgets", 42)).toBe("started");
+  // One turn at a time: a Handoff already going is not started twice.
+  expect(threads.handoff("acme/widgets", 42)).toBe("running");
+  expect(runner.prompts).toHaveLength(2);
+});
+
+test("a Handoff waits while the agent's question is open", async () => {
+  const threads = createThreads(deps(fakeRunner(asks("sdk-1", fruits))));
+  threads.post({ ...item, text: "Which fruit?" });
+
+  const waiting = await until(threads, "waiting");
+  expect(waiting.sessionId).toBe("sdk-1");
+  // The question owns the turn, so the Handoff is refused until the owner answers it.
+  expect(threads.handoff("acme/widgets", 42)).toBe("waiting");
+});
+
+test("a Handoff whose run wrote no document says so, and the Thread takes another turn", async () => {
+  const store = trackedStore();
+  const first = createThreads(deps(fakeRunner(says("sdk-1", "It adds a widget.")), store));
+  first.post({ ...item, text: "What does it add?" });
+  await until(first, "idle");
+
+  const threads = createThreads(deps(fakeRunner(says("sdk-1", "I could not write it.")), store));
+  expect(threads.handoff("acme/widgets", 42)).toBe("started");
+
+  const thread = await until(threads, "idle");
+  expect(thread.handoff).toEqual({ state: "failed", path: null, error: "the run wrote no document", at: EPOCH });
+  // The Thread itself is fine: only the Handoff wrote nothing, and the owner can ask again.
+  expect(thread.error).toBeNull();
+  expect(threads.post({ ...item, text: "Where were we?" })).toBe("posted");
+  await until(threads, "idle");
+});
+
+test("a Handoff the run fails says why, and keeps the document it had written", async () => {
+  const store = trackedStore();
+  const first = createThreads(deps(fakeRunner(says("sdk-1", "It adds a widget.")), store));
+  first.post({ ...item, text: "What does it add?" });
+  await until(first, "idle");
+
+  const document = join(tmpdir(), "handoff-forge-view.md");
+  const threads = createThreads(
+    deps(
+      fakeRunner(async function* () {
+        yield { type: "session-id", id: "sdk-1" };
+        yield { type: "wrote", path: document };
+        yield { type: "error", message: "the model was rate limited" };
+      }),
+      store,
+    ),
+  );
+  expect(threads.handoff("acme/widgets", 42)).toBe("started");
+
+  const thread = await until(threads, "idle");
+  expect(thread.handoff).toEqual({ state: "failed", path: document, error: "the model was rate limited", at: EPOCH });
+});
+
+test("a restart fails the Handoff it finds running, and leaves the Thread ready", async () => {
+  const store = trackedStore();
+  const first = createThreads(deps(fakeRunner(says("sdk-1", "It adds a widget.")), store));
+  first.post({ ...item, text: "What does it add?" });
+  await until(first, "idle");
+
+  const started = createThreads(deps(fakeRunner(inFlight), store));
+  expect(started.handoff("acme/widgets", 42)).toBe("started");
+  expect(started.get("acme/widgets", 42).handoff?.state).toBe("running");
+
+  // The server that drove that run is gone: the same store, a fresh registry.
+  const threads = createThreads(deps(fakeRunner(inFlight), store));
+  const thread = threads.get("acme/widgets", 42);
+
+  expect(thread.handoff?.state).toBe("failed");
+  expect(thread.handoff?.error).toContain("died with the server");
+  // The Handoff's line says it, so the Thread is not left failed and busy for the same death.
+  expect(thread.state).toBe("idle");
+  expect(threads.post({ ...item, text: "Still there?" })).toBe("posted");
 });
 
 test("a Thread registry leaves the Agent Session records of the other kinds alone", async () => {

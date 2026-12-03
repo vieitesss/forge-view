@@ -184,7 +184,7 @@ export function createAgentSessions({ runner, clock, store, onFinish }: AgentSes
           recordDenial(session.denials, event.denial);
         } else if (event.type === "result") {
           end(session, "done", { result: event.text });
-        } else {
+        } else if (event.type === "error") {
           end(session, "failed", { error: event.message });
         }
         if (session.state !== "running") break;
