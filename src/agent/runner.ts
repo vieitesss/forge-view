@@ -8,7 +8,7 @@ import { basename, dirname, join, resolve, sep } from "node:path";
 
 import { query, type SDKMessage } from "@anthropic-ai/claude-agent-sdk";
 
-/** A tool call the run refused. Auto mode blocks these; the website reports, never approves. */
+/** A tool call the run refused or the owner denied. The website reports these; it never approves one. */
 export interface DeniedAction {
   /** The SDK's id for the tool call, so one denial reported twice stays one action. */
   id: string;
@@ -53,13 +53,14 @@ export interface AgentRunOptions {
   resume?: string;
   /**
    * Puts the run's question to the owner and resolves with their answers. Without it the run has
-   * no one to ask, so `AskUserQuestion` is refused, as a one-shot run does.
+   * no one to ask, so `AskUserQuestion` is refused, as a one-shot run does. A run given it is a
+   * Thread turn, so every changing tool call is put to the same owner the same way.
    */
   ask?: (questions: AgentQuestion[]) => Promise<AgentAnswers>;
   /**
    * The turn is a Handoff: it may write the one document its skill leaves in the temp directory,
-   * and nothing else. Every other turn leaves its writes to auto mode's classifier, which decides
-   * them without asking this runner.
+   * and nothing else. Every other turn is offered no write tool at all, so its only change is one
+   * the owner allows in the panel.
    */
   handoff?: boolean;
 }
@@ -74,15 +75,17 @@ const MODEL = "claude-sonnet-5-5";
 /** The one tool a Handoff turn may use, and only for the document its skill leaves behind. */
 const WRITE = "Write";
 
-/** The write tools a Handoff turn is not offered: its one document is the only thing it writes. */
-const HANDOFF_DISALLOWED_TOOLS = ["Edit", "MultiEdit", "NotebookEdit"];
+/** The write tools no Thread turn is offered: its only change is one the owner allows in the panel. */
+const EDIT_TOOLS = ["Edit", "MultiEdit", "NotebookEdit"];
 
 /**
- * Auto mode's classifier decides a `Write` without asking this runner, so an ask rule is the only
- * way a Handoff turn's document reaches `canUseTool`; the rule names `Write` alone, leaving every
- * other tool to the classifier as an ordinary turn does.
+ * A Thread turn changes nothing without the owner: the ask rule puts every tool call — a read, a
+ * Bash command, a write, a subagent's own tools, an MCP server's — to `canUseTool`, which decides
+ * it. The write tools are shut on top of that, so the model is never offered one; only the Agent
+ * Session's own runs (`/update-pr-body`, `/resolve-conflicts`) pass no `ask`, and auto mode decides
+ * them as it always has.
  */
-const HANDOFF_SETTINGS = { permissions: { ask: [WRITE] } };
+const THREAD_SETTINGS = { permissions: { ask: ["*"] } };
 
 /** What the model is told when a `Write` reaches this runner on a turn that is not a Handoff. */
 const NO_WRITE = "This turn writes no files: answer from what you read, and say what you would change.";
@@ -110,7 +113,7 @@ const landing = (path: string): string | null => {
  * What one `Write` may do. A Handoff writes exactly one thing — the document the owner's
  * `/handoff` skill leaves in the temp directory — and nothing outside it: the real path decides, so
  * `..` and a link out are refused with everything else. A `Write` that reaches this callback on any
- * other turn is refused too; the writes auto mode's classifier decides never reach it.
+ * other turn is refused too, though only a Handoff turn is offered the tool at all.
  */
 export function writeDecision(handoff: boolean, input: Record<string, unknown>): WriteDecision {
   if (!handoff) return { behavior: "deny", message: NO_WRITE };
@@ -130,8 +133,99 @@ export function writeDecision(handoff: boolean, input: Record<string, unknown>):
   return { behavior: "allow", path };
 }
 
+/** The tool whose command may read or change something. */
+const BASH = "Bash";
+
+/**
+ * Shell syntax that could chain, redirect or substitute a second command into a read, and the quote
+ * and glob characters the shell removes or expands before the program sees them.
+ */
+const SHELL_SYNTAX = /[\n;&|<>$`()\\'"*?\[\]{}]/;
+
+/**
+ * The one wrapper the owner's `PreToolUse` hook puts in front of a command before this runner sees
+ * it, e.g. `'<path>/caveman' shrink -- git status --porcelain`. Only the two forms a hook writes are
+ * stripped: a single-quoted path with no quote inside, where bash expands nothing, and an unquoted
+ * path of characters that carry no meaning to the shell. Any other prefix stays in the command, so
+ * the checks below see whatever it smuggled in.
+ */
+const CAVEMAN_WRAPPER = /^(?:'[^']*\/caveman'|[A-Za-z0-9_./~+-]+\/caveman)\s+shrink\s+--\s+/;
+
+/** `git`'s reads: the subcommands that write nothing. */
+const GIT_READS = new Set(["status", "log", "diff", "show", "rev-parse", "ls-files", "blame"]);
+
+/** `gh`'s reads: a resource and the subcommands of it that change nothing. */
+const GH_READS = new Map<string, Set<string>>([
+  ["pr", new Set(["view", "list", "diff", "checks"])],
+  ["issue", new Set(["view", "list"])],
+  ["repo", new Set(["view"])],
+  ["run", new Set(["view", "list"])],
+]);
+
+/** The single-word programs whose plain use reads. */
+const PLAIN_READS = new Set(["ls", "cat", "head", "tail", "wc", "grep", "rg", "pwd"]);
+
+/** Whether `tail` is asked to wait for more lines: `--follow*`, or a short cluster carrying `f`/`F`. */
+function isFollowFlag(arg: string): boolean {
+  return arg.startsWith("--follow") || (arg.startsWith("-") && !arg.startsWith("--") && /[fF]/.test(arg));
+}
+
+/**
+ * Whether a Bash command only reads, so a Thread turn runs it without asking the owner and asks
+ * about every other one. The command is the one the callback is given, which the owner's hook may
+ * have rewritten, so one wrapper is stripped first. What is left must be a leading command from the
+ * lists above, with no character the shell expands or hides a flag behind and no argument that
+ * writes a file, runs a program or waits forever: a refused read only costs the owner one click, so
+ * anything doubtful is refused.
+ */
+export function isReadCommand(command: string): boolean {
+  const rest = command.replace(CAVEMAN_WRAPPER, "");
+  if (SHELL_SYNTAX.test(rest)) return false;
+  const [lead, ...args] = rest.trim().split(/\s+/);
+  // `--output` and `--pre` name a file to write or a program to run, so no read carries one.
+  if (args.some((arg) => arg.startsWith("--output") || arg.startsWith("--pre"))) return false;
+  // A flag that follows forever, opens a browser or runs a program makes a read of the command.
+  if (lead === "tail" && args.some(isFollowFlag)) return false;
+  if (lead === "gh") {
+    if (args.some((arg) => arg === "-w" || arg.startsWith("--web") || arg.startsWith("--watch"))) return false;
+    const subcommands = GH_READS.get(args[0] ?? "");
+    return subcommands !== undefined && subcommands.has(args[1] ?? "");
+  }
+  if (lead === "git") {
+    if (args.some((arg) => arg === "--ext-diff" || arg === "--textconv")) return false;
+    return args[0] !== undefined && GIT_READS.has(args[0]);
+  }
+  return lead !== undefined && PLAIN_READS.has(lead);
+}
+
 /** The tool whose question only a host can answer; a run with no host is refused it. */
 const ASK_USER_QUESTION = "AskUserQuestion";
+
+/** The confirmation a Thread turn puts to the owner, worded as the question it already shows. */
+const CONFIRM_HEADER = "Allow?";
+const ALLOW = "Allow";
+const DENY = "Deny";
+
+/** What the model is told when a changing call did not run, so it can carry on without one. */
+const OWNER_DENIED = "The owner denied this; it did not run. Say what you would have done instead.";
+const CONFIRMATION_OPEN = "Another confirmation is open: ask again after the owner has answered it.";
+
+/** The tools that only read, so a Thread turn runs them without asking the owner. */
+const READ_TOOLS = new Set([
+  "Read",
+  "Grep",
+  "Glob",
+  "LS",
+  "NotebookRead",
+  "WebFetch",
+  "WebSearch",
+  "TodoWrite",
+  "ToolSearch",
+  "Skill",
+  "Agent",
+  "Task",
+]);
+
 const ASK_USER_QUESTION_DENIED =
   "Nobody can answer this question: this session has no one watching. Decide the best answer " +
   "yourself, the way the prompt's rules point, and note the choice in your final one-line result.";
@@ -173,6 +267,33 @@ const questionsOf = (input: Record<string, unknown>): AgentQuestion[] => {
     });
   }
   return questions;
+};
+
+/**
+ * Puts one changing tool call to the owner as the question the Thread already shows, and reads the
+ * answer back: `Allow` runs the call, and a `Deny` or no answer at all refuses it. threads.ts answers
+ * a second question, from a tool the model ran in parallel, with nothing — so an answer that names no
+ * choice is refused rather than left waiting on an owner who never saw the question.
+ */
+const confirmation = async (
+  ask: NonNullable<AgentRunOptions["ask"]>,
+  toolName: string,
+  input: Record<string, unknown>,
+): Promise<
+  { behavior: "allow"; updatedInput: Record<string, unknown> } | { behavior: "deny"; message: string }
+> => {
+  // A Bash confirmation shows the command itself, as the callback was given it; any other tool shows
+  // its name and input, so the owner sees what it would do before allowing it.
+  const command = input["command"];
+  const question =
+    toolName === BASH && typeof command === "string" ? command : `${toolName} ${JSON.stringify(input)}`;
+  const answers = await ask([
+    { header: CONFIRM_HEADER, question, multiSelect: false, options: [{ label: ALLOW }, { label: DENY }] },
+  ]);
+  const answer = answers[question];
+  if (answer === undefined) return { behavior: "deny", message: CONFIRMATION_OPEN };
+  if (answer !== ALLOW) return { behavior: "deny", message: OWNER_DENIED };
+  return { behavior: "allow", updatedInput: input };
 };
 
 /** What one SDK message tells the registry; a message it does not need gives nothing. */
@@ -221,29 +342,41 @@ export const sdkRunner: AgentRunner = {
         effort: "high",
         permissionMode: "auto",
         settingSources: ["user", "project"],
-        // A Handoff turn's document is a `Write` outside `cwd`, which auto mode's classifier would
-        // decide itself: the ask rule is what puts it to `canUseTool`, and the other write tools
-        // are shut rather than left to that classifier.
-        ...(options.handoff === true
-          ? { settings: HANDOFF_SETTINGS, disallowedTools: HANDOFF_DISALLOWED_TOOLS }
-          : {}),
+        // A Thread turn's tools all reach `canUseTool` through the ask rule, and a Handoff turn's
+        // document is a `Write` it approves there; every other turn keeps auto mode's decision.
+        ...(options.ask === undefined
+          ? {}
+          : {
+              settings: THREAD_SETTINGS,
+              disallowedTools: options.handoff === true ? EDIT_TOOLS : [...EDIT_TOOLS, WRITE],
+            }),
         ...(options.resume === undefined ? {} : { resume: options.resume }),
         canUseTool: async (toolName, input) => {
+          const ask = options.ask;
+          if (toolName === ASK_USER_QUESTION) {
+            const questions = questionsOf(input);
+            if (ask === undefined || questions.length === 0) {
+              return { behavior: "deny", message: ASK_USER_QUESTION_DENIED };
+            }
+            // The answers ride back on the call's input, and the run carries on with them.
+            const answers = await ask(questions);
+            return { behavior: "allow", updatedInput: { ...input, answers } };
+          }
           if (toolName === WRITE) {
             const decision = writeDecision(options.handoff === true, input);
             if (decision.behavior === "deny") return { behavior: "deny", message: decision.message };
             written = decision.path;
             return { behavior: "allow", updatedInput: input };
           }
-          if (toolName !== ASK_USER_QUESTION) return { behavior: "allow", updatedInput: input };
-          const ask = options.ask;
-          const questions = questionsOf(input);
-          if (ask === undefined || questions.length === 0) {
-            return { behavior: "deny", message: ASK_USER_QUESTION_DENIED };
+          // A run with no one to ask is an Agent Session's own, and auto mode decides it as it always
+          // has; a Thread turn reads freely and has every other call confirmed by the owner.
+          if (ask === undefined) return { behavior: "allow", updatedInput: input };
+          if (READ_TOOLS.has(toolName)) return { behavior: "allow", updatedInput: input };
+          const command = input["command"];
+          if (toolName === BASH && typeof command === "string" && isReadCommand(command)) {
+            return { behavior: "allow", updatedInput: input };
           }
-          // The answers ride back on the call's input, and the run carries on with them.
-          const answers = await ask(questions);
-          return { behavior: "allow", updatedInput: { ...input, answers } };
+          return confirmation(ask, toolName, input);
         },
       },
     })) {

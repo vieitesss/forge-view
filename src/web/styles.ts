@@ -252,7 +252,9 @@ body:has(#item-page:not([data-thread-folded])) main.shell { margin-right: var(--
 #thread-panel .thread-dismiss:hover { color: var(--closing); }
 /* The question the run waits on: one button per option, answered where it is shown. */
 #thread-panel .thread-question { margin: 0 0 var(--space-6); }
-#thread-panel .thread-question p { margin: 0 0 var(--space-3); }
+/* A question can be a command the owner must allow, so its text keeps the lines and spaces it was
+   sent with; the prose line itself is unchanged, and a long token wraps instead of overflowing. */
+#thread-panel .thread-question p { margin: 0 0 var(--space-3); white-space: pre-wrap; overflow-wrap: anywhere; }
 #thread-panel .thread-ask-header { font-size: 12px; font-weight: 700; }
 #thread-panel .thread-options { display: flex; flex-direction: column; align-items: flex-start; gap: var(--space-2); }
 /* The report a Thread that did not finish leaves: its error, what it was refused, how to resume. */
