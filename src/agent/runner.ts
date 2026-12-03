@@ -148,6 +148,13 @@ const CAVEMAN_WRAPPER = /^(?:'[^']*\/caveman'|[A-Za-z0-9_./~+-]+\/caveman)\s+shr
 /** `git`'s reads: the subcommands that write nothing, and `fetch`, which only moves remote-tracking refs. */
 const GIT_READS = new Set(["status", "log", "diff", "show", "rev-parse", "ls-files", "blame", "fetch"]);
 
+/**
+ * The only flags a `fetch` may carry: they choose what to fetch and change nothing else. Git accepts
+ * an abbreviated long option, so an allow-list is the only way to refuse `--upload-pa` as
+ * `--upload-pack`.
+ */
+const FETCH_FLAGS = new Set(["-q", "--quiet", "-v", "--verbose", "-p", "--prune", "--all", "--tags", "--no-tags"]);
+
 /** `gh`'s reads: a resource and the subcommands of it that change nothing. */
 const GH_READS = new Map<string, Set<string>>([
   ["pr", new Set(["view", "list", "diff", "checks"])],
@@ -271,11 +278,10 @@ function isReadSegment([lead, ...args]: string[]): boolean {
     if (args.some((arg) => arg === "--ext-diff" || arg === "--textconv")) return false;
     const subcommand = args[0];
     if (subcommand === undefined || !GIT_READS.has(subcommand)) return false;
-    // `fetch` runs a program or reads a config that can start one, so neither is a read of it.
+    // `fetch` moves remote-tracking refs and nothing else: a flag it is given must be one of the few
+    // that change nothing more, and a refspec with a `:` writes a local ref, so neither passes.
     if (subcommand !== "fetch") return true;
-    return !args.some(
-      (arg) => arg.startsWith("-c") || arg.startsWith("--upload-pack") || arg.startsWith("--exec"),
-    );
+    return args.slice(1).every((arg) => (arg.startsWith("-") ? FETCH_FLAGS.has(arg) : !arg.includes(":")));
   }
   return lead !== undefined && PLAIN_READS.has(lead);
 }
