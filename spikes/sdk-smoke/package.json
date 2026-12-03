@@ -17,7 +17,11 @@
     "q6-resume": "bun run q6-resume-a.ts && bun run q6-resume-b.ts",
     "q7-skill-slash": "bun run q7-skill-slash.ts",
     "q8-streaming": "bun run q8-streaming.ts",
-    "q9-setting-sources": "bun run q9-setting-sources.ts"
+    "q9-setting-sources": "bun run q9-setting-sources.ts",
+    "q10-auto-write": "bun run q10-auto-write.ts",
+    "q11-handoff-auto": "bun run q11-handoff-auto.ts",
+    "q12-write-ask-rule": "bun run q12-write-ask-rule.ts",
+    "q13-bash-write": "bun run q13-bash-write.ts"
   },
   "dependencies": {
     "@anthropic-ai/claude-agent-sdk": "0.3.333"
