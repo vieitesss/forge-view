@@ -7,6 +7,7 @@
 // testable, and reading a message is one too.
 
 import type { ThreadCommand } from "../thread.ts";
+import { resumeAgentSessions } from "./agent-session.ts";
 
 /** The panel's own key: ⌘⇧K — Ctrl+Shift+K off macOS, the way ⌘K answers Ctrl+K. */
 const CHORD = "⌘⇧K";
@@ -267,7 +268,12 @@ async function start(input: HTMLTextAreaElement, command: ThreadCommand): Promis
     return;
   }
   if (command.opens === undefined) {
-    location.reload();
+    // The command went: the box is empty before the swap, so its words are never put back.
+    input.value = "";
+    if (!(await refreshAgentPanel())) {
+      input.disabled = false;
+      syncSend(input);
+    }
     return;
   }
   const { label } = (await response.json()) as { label: string };
@@ -308,7 +314,10 @@ export async function send(input: HTMLTextAreaElement): Promise<void> {
     syncSend(input);
     return;
   }
-  location.reload();
+  // The message went: the box is empty before the swap, so its words are never put back.
+  input.value = "";
+  // A swap the server refused is not the end of the turn it started: its poll asks again.
+  if (!(await refreshAgentPanel())) void follow(path, "running");
 }
 
 /** One option of the open question: the answer is the option's label, and it is sent as it is. */
@@ -323,7 +332,8 @@ async function answer(option: HTMLButtonElement): Promise<void> {
     for (const one of panel.querySelectorAll<HTMLButtonElement>(".thread-option")) one.disabled = false;
     return;
   }
-  location.reload();
+  // The turn goes on from the answer: a swap the server refused leaves its poll asking again.
+  if (!(await refreshAgentPanel())) void follow(path, "running");
 }
 
 /** Copy: the resume command, ready to paste in a terminal, and the button a Copy button again. */
@@ -350,6 +360,70 @@ async function stateOf(path: string): Promise<string | null> {
   return ((await response.json()) as { state: string }).state;
 }
 
+/** The Agent Panel and the Agent button as the server renders them now, or null when it cannot say. */
+async function partsOf(path: string): Promise<{ button: string; panel: string } | null> {
+  const response = await fetch(path).catch(() => null);
+  if (!response?.ok) return null;
+  return (await response.json().catch(() => null)) as { button: string; panel: string } | null;
+}
+
+/** What the owner was doing in the composer, which the server's panel knows nothing about. */
+interface Kept {
+  text: string;
+  start: number | null;
+  end: number | null;
+  focused: boolean;
+}
+
+/**
+ * Reads the Agent Panel and the Agent button again and swaps them onto the page: the server stays
+ * the only renderer of a Thread, and the rest of the Item page does not change. The composer's text,
+ * its caret, its focus and the fold the page has are the owner's, so they survive the swap. A read
+ * that failed changes nothing: the caller's next poll asks again.
+ */
+export async function refreshAgentPanel(): Promise<boolean> {
+  const panel = panelOf();
+  const path = panel?.dataset["threadSwap"];
+  if (!panel || !path) return false;
+  const answer = await partsOf(path);
+  if (!answer) return false;
+  const input = panel.querySelector<HTMLTextAreaElement>("[data-thread-input]");
+  const kept: Kept | null = input
+    ? {
+        text: input.value,
+        start: input.selectionStart,
+        end: input.selectionEnd,
+        focused: document.activeElement === input,
+      }
+    : null;
+  const folded = isFolded();
+  // The browser parses the server's markup: the panel is the element it renders.
+  const box = document.createElement("div");
+  box.innerHTML = answer.panel;
+  const fresh = box.firstElementChild as HTMLElement | null;
+  if (!fresh) return false;
+  panel.replaceWith(fresh);
+  const agents = document.querySelector<HTMLElement>(".item-agents");
+  if (agents) agents.innerHTML = answer.button;
+  paint(fresh, folded);
+  const composer = fresh.querySelector<HTMLTextAreaElement>("[data-thread-input]");
+  if (composer && kept) {
+    composer.value = kept.text;
+    grow(composer);
+    syncSend(composer);
+    if (kept.focused) {
+      composer.focus();
+      composer.setSelectionRange(kept.start, kept.end);
+    }
+  }
+  settleBody(fresh); // the conversation scrolls as it does after a load
+  const poll = fresh.dataset["threadPoll"];
+  const state = fresh.dataset["threadState"];
+  if (poll && state) void follow(poll, state);
+  resumeAgentSessions(); // a run the panel arrived in the middle of
+  return true;
+}
+
 /**
  * Follows a Thread that is running or waiting: the state it moves to is the page's news, so a page
  * read in the middle of a turn ends up showing the turn's end without the owner asking again. A
@@ -361,8 +435,8 @@ export async function follow(path: string, state: string): Promise<void> {
   for (;;) {
     const next: string | null = await stateOf(path).catch(() => null);
     if (next !== null && next !== state) {
-      location.reload();
-      return;
+      // The swap starts the new state's own poll; one that failed is not the end of this one.
+      if (await refreshAgentPanel()) return;
     }
     await new Promise((resolve) => setTimeout(resolve, EVERY_MS));
   }
