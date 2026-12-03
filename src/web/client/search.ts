@@ -25,7 +25,14 @@ const GROUPS: { key: keyof Groups; label: string }[] = [
   { key: "repositories", label: "Repositories" },
 ];
 
-const isSearchKey = (event: KeyboardEvent): boolean => (event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k";
+/**
+ * ⌘K and Ctrl+K open the picker. ⇧ is part of the Thread panel's chord (⌘⇧K), and Alt is nobody's,
+ * so both are excluded here rather than left to whichever listener ran first.
+ */
+export const isSearchKey = (
+  event: Pick<KeyboardEvent, "key" | "metaKey" | "ctrlKey" | "shiftKey" | "altKey">,
+): boolean =>
+  !event.altKey && !event.shiftKey && (event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k";
 
 export function installSearch(): void {
   const modal = document.getElementById("search-modal") as HTMLDialogElement | null;
