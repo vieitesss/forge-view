@@ -318,8 +318,8 @@ export function createHandler(deps: AppDeps): (request: Request) => Promise<Resp
     if (ref === null) return new Response("not found", { status: 404 });
     const item = store.itemSummary(ref.repo, ref.number);
     if (!item) return new Response("not found", { status: 404 });
-    const { repo: itemRepo, number: itemNumber, kind, title, state, author, body } = item;
-    return Response.json({ repo: itemRepo, number: itemNumber, kind, title, state, author, body });
+    const { repo: itemRepo, number: itemNumber, kind, title, state, isDraft, author, body } = item;
+    return Response.json({ repo: itemRepo, number: itemNumber, kind, title, state, isDraft, author, body });
   }
 
   /**

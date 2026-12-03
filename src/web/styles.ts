@@ -94,11 +94,13 @@ html[data-sidebar="collapsed"] .sidebar .home-link .hint { display: none; }
 h1 { font-size: 22px; line-height: 1.3; margin: 0 0 var(--space-2); }
 h2 { font-size: 15px; }
 .muted { color: var(--muted); }
-.badge { font-size: 11px; text-transform: uppercase; letter-spacing: .06em; padding: 1px var(--space-2); border-radius: 4px;
+.badge { display: inline-flex; align-items: center; gap: var(--space-1); font-size: 11px; text-transform: uppercase; letter-spacing: .06em; padding: 1px var(--space-2); border-radius: 4px;
   border: 1px solid color-mix(in srgb, currentColor 40%, transparent); color: var(--muted); }
+.badge svg { width: 12px; height: 12px; fill: currentColor; }
 .badge.state-open { color: var(--ok); }
 .badge.state-merged { color: var(--merged); }
 .badge.state-closed { color: var(--closing); }
+.badge.state-draft { color: var(--muted); }
 .gh { font-size: 12px; color: var(--muted); }
 /* A Tracked Repository on Home: a heading and its list, no box. */
 .repo-group { margin-bottom: var(--space-6); }

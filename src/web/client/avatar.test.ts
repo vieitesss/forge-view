@@ -54,7 +54,7 @@ test("an author slot is the avatar, or ghost text when there is no author", () =
 });
 
 test("the hover card's metadata line carries the author's avatar", () => {
-  const summary = { repo: "acme/app", number: 7, kind: "pr" as const, title: "Fix it", state: "OPEN" as const, author: "alice", body: "" };
+  const summary = { repo: "acme/app", number: 7, kind: "pr" as const, title: "Fix it", state: "OPEN" as const, isDraft: false, author: "alice", body: "" };
 
   expect(String(cardMeta(summary))).toContain(`<img class="avatar" src="https://github.com/alice.png?size=40" alt="alice" title="alice"`);
   expect(String(cardMeta({ ...summary, author: null }))).toContain("ghost");
