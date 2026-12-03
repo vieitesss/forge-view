@@ -247,7 +247,7 @@ body:has(#item-page:not([data-thread-folded])) main.shell { margin-right: var(--
   display: flex; flex-direction: column; padding: var(--space-3) var(--space-4) var(--space-4);
   background: var(--panel); border-left: 1px solid var(--line); }
 /* Open, the Agent button heads the panel at its left end; folded, the identity row's copy keeps the
-   right end of that row. Its weight and line are its own rather than the title's: both copies must
+   right end of that row. Its weight and line are its own rather than the row's: both copies must
    look alike. The divider sits a space lower than the button needs, so the header reads as a band
    of its own. */
 #agent-panel .thread-head { flex: none; display: flex; align-items: center; justify-content: flex-start;
