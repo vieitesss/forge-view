@@ -100,15 +100,51 @@ const canResolveConflicts = (
   detail.headRefName !== detail.baseRefName;
 
 /**
- * What one kind of Agent Session offers on the page: the gate its command is offered behind. The
- * run itself is this module's route, started by the composer's POST to the kind's own path.
+ * What one kind of Agent Session offers on the page: the gate its command is offered behind, the
+ * prompt its route hands the run, and the branches that run carries, the only ones that decide
+ * whether a branch name is legal for it. The run itself is this module's route, started by the
+ * composer's POST to the kind's own path.
+ *
+ * Each prompt asks its gate again, on the detail GitHub just answered with, so a button and its
+ * route cannot disagree about whether a run may start.
  */
-const AGENT_GATES: Record<AgentSessionKind, (detail: ItemDetail) => boolean> = {
-  "pr-body": canUpdatePrBody,
-  "resolve-conflicts": canResolveConflicts,
+const AGENT_OFFERS: Record<
+  AgentSessionKind,
+  {
+    gate: (detail: ItemDetail) => boolean;
+    prompt: (detail: ItemDetail) => string | null;
+    branches: (detail: ItemDetail) => (string | null)[];
+  }
+> = {
+  "pr-body": {
+    gate: canUpdatePrBody,
+    prompt: (detail) =>
+      canUpdatePrBody(detail)
+        ? buildPrBodyPrompt({ repo: detail.item.repo, number: detail.item.number, headBranch: detail.headRefName, url: detail.item.url })
+        : null,
+    branches: (detail) => [detail.headRefName],
+  },
+  "resolve-conflicts": {
+    gate: canResolveConflicts,
+    prompt: (detail) =>
+      canResolveConflicts(detail)
+        ? buildResolveConflictsPrompt({
+            repo: detail.item.repo,
+            number: detail.item.number,
+            headBranch: detail.headRefName,
+            baseBranch: detail.baseRefName,
+            url: detail.item.url,
+          })
+        : null,
+    branches: (detail) => [detail.headRefName, detail.baseRefName],
+  },
 };
 
-const AGENT_KINDS: readonly AgentSessionKind[] = ["pr-body", "resolve-conflicts"];
+/** Every kind the panel lists a command for, in the order it lists them: the table's own order. */
+const AGENT_KINDS: readonly AgentSessionKind[] = Object.keys(AGENT_OFFERS) as AgentSessionKind[];
+
+/** Whether a path segment names an Agent Session kind, without trusting a prototype's keys. */
+const isAgentKind = (value: string): value is AgentSessionKind => Object.hasOwn(AGENT_OFFERS, value);
 
 /** Where an Item's Implementation is opened: one POST, and the terminal takes it from there. */
 const implementPath = (item: Item): string => `/api/implement/${item.repo}/${item.number}`;
@@ -128,7 +164,7 @@ const canImplement = (detail: ItemDetail, implementation: Implementation | null)
  */
 function threadCommands(detail: ItemDetail, implementation: Implementation | null, thread: Thread): ThreadCommand[] {
   const { repo, number } = detail.item;
-  const commands: ThreadCommand[] = AGENT_KINDS.filter((kind) => AGENT_GATES[kind](detail)).map((kind) => ({
+  const commands: ThreadCommand[] = AGENT_KINDS.filter((kind) => AGENT_OFFERS[kind].gate(detail)).map((kind) => ({
     command: AGENT_COMMANDS[kind],
     path: agentPath(repo, number, kind),
   }));
@@ -140,39 +176,6 @@ function threadCommands(detail: ItemDetail, implementation: Implementation | nul
   }
   return commands;
 }
-
-/* ---------- the prompts, and the gate each route asks again ---------- */
-
-/**
- * The prompt each kind of run gets, or null when the Item does not qualify: the kind's own gate,
- * asked again here on the detail GitHub just answered with. Each kind shares its gate with the
- * command the Panel offers, so a button and its route cannot disagree about whether a run may start.
- */
-const AGENT_PROMPTS: Record<AgentSessionKind, (detail: ItemDetail) => string | null> = {
-  "pr-body": (detail) =>
-    canUpdatePrBody(detail)
-      ? buildPrBodyPrompt({ repo: detail.item.repo, number: detail.item.number, headBranch: detail.headRefName, url: detail.item.url })
-      : null,
-  "resolve-conflicts": (detail) =>
-    canResolveConflicts(detail)
-      ? buildResolveConflictsPrompt({
-          repo: detail.item.repo,
-          number: detail.item.number,
-          headBranch: detail.headRefName,
-          baseBranch: detail.baseRefName,
-          url: detail.item.url,
-        })
-      : null,
-};
-
-/** Whether a path segment names an Agent Session kind, without trusting a prototype's keys. */
-const isAgentKind = (value: string): value is AgentSessionKind => Object.hasOwn(AGENT_PROMPTS, value);
-
-/** The branches each kind's run carries: only these decide whether a name is legal for it. */
-const AGENT_BRANCHES: Record<AgentSessionKind, (detail: ItemDetail) => (string | null)[]> = {
-  "pr-body": (detail) => [detail.headRefName],
-  "resolve-conflicts": (detail) => [detail.headRefName, detail.baseRefName],
-};
 
 /* ---------- the words a Thread's routes refuse with ---------- */
 
@@ -289,8 +292,8 @@ export function createAgentPanel(deps: AgentPanelDeps): AgentPanel {
       return new Response(`a ${kind} run is already running for this pull request`, { status: 409 });
     }
     // A branch no command may carry is its own refusal, so the click does not read as a missing PR.
-    const legal = AGENT_BRANCHES[kind](detail).every((branch) => branch === null || isLegalBranchName(branch));
-    const prompt = AGENT_PROMPTS[kind](detail);
+    const legal = AGENT_OFFERS[kind].branches(detail).every((branch) => branch === null || isLegalBranchName(branch));
+    const prompt = AGENT_OFFERS[kind].prompt(detail);
     if (prompt === null) {
       return legal
         ? new Response("not found", { status: 404 })
