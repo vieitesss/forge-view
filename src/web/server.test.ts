@@ -3253,9 +3253,13 @@ test("an open Thread shows the owner's words tinted and the agent's reply as Mar
   expect(page).toContain(`<div id="item-page">`);
   expect(page).not.toContain(`<div id="item-page" data-thread-folded>`);
   expect(page).toContain(`data-thread-start="open"`);
-  expect(page).toContain(`<li class="thread-turn thread-owner"><div class="thread-who">You `);
+  expect(page).toContain(`<li class="thread-turn thread-owner"><div class="thread-who">You <span class="muted">`);
   expect(page).toContain(`<div class="thread-bubble">What does it add?</div>`);
-  expect(page).toContain(`<li class="thread-turn thread-agent"><div class="thread-who">Agent `);
+  expect(page).toContain(`<li class="thread-turn thread-agent"><div class="thread-who">Agent <span class="muted">`);
+  // A turn's time is the server clock's, 24-hour, and the instant it came from is marked up as one.
+  expect(page).toMatch(`<div class="thread-who">You <span class="muted"><time datetime="2026-12-01T00:00:00.000Z">`);
+  expect(page).toMatch(`<div class="thread-who">Agent <span class="muted"><time datetime="2026-12-01T00:00:00.000Z">`);
+  expect(page).toMatch(/<div class="thread-who">Agent <span class="muted"><time[^>]*>\d{2}:\d{2}<\/time><\/span><\/div>/);
   expect(page).toContain(`<div class="thread-bubble md"><p>It adds <strong>one</strong> widget:</p>`);
   expect(page).toContain("<ul><li>the <code>W</code> class</li><li>a test</li></ul>");
   // The run's own text is text: a tag it wrote and a `javascript:` link arrive as characters.

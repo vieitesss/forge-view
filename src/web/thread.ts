@@ -105,17 +105,17 @@ export const threadButton = (thread: Thread, sessions: readonly AgentSession[] =
   return html`<button type="button" class="thread-agent-button" data-thread-toggle aria-controls="agent-panel" aria-expanded="${folded ? "false" : "true"}" aria-label="${words} the Thread" aria-keyshortcuts="Meta+Shift+K Control+Shift+K" title="${words} the Thread (${CHORD})">${AGENT_ICON}Agent${dot && html`<span class="thread-dot ${dot.tone}" role="img" aria-label="${dot.words}" title="${dot.words}"></span>`}</button>`;
 };
 
-/** A message's time of day, as the server's clock wrote it. */
-const atOf = (at: number): string => new Date(at).toTimeString().slice(0, 5);
+/** A message's time of day, as the server's own clock reads it: the local zone, 24-hour. */
+const atFmt = new Intl.DateTimeFormat("en-US", { hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
 
-const who = (label: string, at: string): SafeHtml =>
-  html`<div class="thread-who">${label} <span class="muted">${at}</span></div>`;
+const who = (label: string, at: number): SafeHtml =>
+  html`<div class="thread-who">${label} <span class="muted"><time datetime="${new Date(at).toISOString()}">${atFmt.format(at)}</time></span></div>`;
 
 /** One thing said: the owner's own words tinted, the agent's an open Markdown reply. */
 const turn = (message: ThreadMessage): SafeHtml =>
   message.from === "owner"
-    ? html`<li class="thread-turn thread-owner">${who("You", atOf(message.at))}<div class="thread-bubble">${message.text}</div></li>`
-    : html`<li class="thread-turn thread-agent">${who("Agent", atOf(message.at))}<div class="thread-bubble md">${renderMarkdown(message.text)}</div></li>`;
+    ? html`<li class="thread-turn thread-owner">${who("You", message.at)}<div class="thread-bubble">${message.text}</div></li>`
+    : html`<li class="thread-turn thread-agent">${who("Agent", message.at)}<div class="thread-bubble md">${renderMarkdown(message.text)}</div></li>`;
 
 /** One refused action, after the fact: the tool, why it was refused, and never an approval. */
 export function denialLine(denial: DeniedAction): SafeHtml {
@@ -134,7 +134,7 @@ function sessionTurn(session: AgentSession): SafeHtml {
   const resume = session.sessionId && `claude --resume ${session.sessionId}`;
   const dismiss = session.state !== "running" &&
     html`<button type="button" class="thread-dismiss" data-agent-dismiss title="Dismiss this run" aria-label="Dismiss this run">✕</button>`;
-  return html`<li class="thread-turn thread-owner thread-run ${session.state}" data-agent-session="${agentPath(session.repo, session.number, session.kind)}">${who("You", atOf(session.startedAt))}<div class="thread-bubble">${AGENT_COMMANDS[session.kind]}</div>
+  return html`<li class="thread-turn thread-owner thread-run ${session.state}" data-agent-session="${agentPath(session.repo, session.number, session.kind)}">${who("You", session.startedAt)}<div class="thread-bubble">${AGENT_COMMANDS[session.kind]}</div>
   <div class="thread-run-line"><span class="thread-run-status ${session.state}" role="status">${said ?? ""}</span>${dismiss}</div>
   ${session.denials.length > 0 && html`<ul class="thread-denials">${session.denials.map(denialLine)}</ul>`}
   ${resume && html`<div class="thread-command"><code>${resume}</code><button type="button" class="thread-copy" data-thread-copy="${resume}">Copy</button></div>`}
@@ -151,7 +151,7 @@ function handoffTurn(handoff: ThreadHandoff, sessionId: string | null): SafeHtml
     handoff.state === "running" ? "running…" : handoff.state === "done" ? "Handoff written." : (handoff.error ?? "Handoff failed.");
   // Nothing to continue until the run is over: a Handoff still going is resumed by waiting.
   const resume = handoff.state !== "running" && sessionId && `claude --resume ${sessionId}`;
-  return html`<li class="thread-turn thread-owner thread-run ${handoff.state}" data-thread-handoff>${who("You", atOf(handoff.at))}<div class="thread-bubble">${HANDOFF_COMMAND}</div>
+  return html`<li class="thread-turn thread-owner thread-run ${handoff.state}" data-thread-handoff>${who("You", handoff.at)}<div class="thread-bubble">${HANDOFF_COMMAND}</div>
   <div class="thread-run-line"><span class="thread-run-status ${handoff.state}" role="status">${said}</span></div>
   ${handoff.path && html`<div class="thread-command"><code>${handoff.path}</code><button type="button" class="thread-copy" data-thread-copy="${handoff.path}">Copy</button></div>`}
   ${resume && html`<div class="thread-command"><code>${resume}</code><button type="button" class="thread-copy" data-thread-copy="${resume}">Copy</button></div>`}
