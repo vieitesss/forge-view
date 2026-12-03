@@ -56,11 +56,18 @@ function repaintDots(): void {
   }
 }
 
-/** ✕: a finished run's turn goes, and so does its record. A run still going stays where it is. */
+/** The question the ✕ puts before it deletes: both things it takes are the owner's to lose. */
+const DISMISS = "Dismiss this run? Its record and resume command will be deleted.";
+
+/**
+ * ✕: a finished run's turn goes, and so does its record — once the owner has said so. A run still
+ * going stays where it is.
+ */
 async function drop(button: HTMLButtonElement): Promise<void> {
   const turn = button.closest<HTMLElement>("[data-agent-session]");
   const path = turn ? pathOf(turn) : null;
   if (!turn || !path) return;
+  if (!confirm(DISMISS)) return;
   const response = await fetch(path, { method: "DELETE" }).catch(() => null);
   if (!response?.ok) return;
   turn.remove();

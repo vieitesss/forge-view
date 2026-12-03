@@ -3248,6 +3248,9 @@ test("an Item with no message shows its Thread folded, named, and the commands i
   expect(page).toContain(`data-thread-poll="/api/thread/acme/app/5"`);
   expect(page).toContain(`data-thread-state="idle"`);
   expect(page).toContain(`data-thread-start="folded"`);
+  // The prompt box takes the owner's own words, so no browser suggestion list covers it, as none
+  // covers Search.
+  expect(page).toContain(`<textarea class="thread-input" data-thread-input rows="1" autocomplete="off"`);
   // The button is rendered twice — the title line's copy and the panel's header — and no more.
   expect(page.match(/data-thread-toggle/g)).toHaveLength(2);
   // An idle Thread wears no dot.
@@ -3273,9 +3276,13 @@ test("an open Thread shows the owner's words tinted and the agent's reply as Mar
   expect(page).toContain(`<div id="item-page">`);
   expect(page).not.toContain(`<div id="item-page" data-thread-folded>`);
   expect(page).toContain(`data-thread-start="open"`);
-  expect(page).toContain(`<li class="thread-turn thread-owner"><div class="thread-who">You `);
+  expect(page).toContain(`<li class="thread-turn thread-owner"><div class="thread-who">You <span class="muted">`);
   expect(page).toContain(`<div class="thread-bubble">What does it add?</div>`);
-  expect(page).toContain(`<li class="thread-turn thread-agent"><div class="thread-who">Agent `);
+  expect(page).toContain(`<li class="thread-turn thread-agent"><div class="thread-who">Agent <span class="muted">`);
+  // A turn's time is the server clock's, 24-hour, and the instant it came from is marked up as one.
+  expect(page).toMatch(`<div class="thread-who">You <span class="muted"><time datetime="2026-12-01T00:00:00.000Z">`);
+  expect(page).toMatch(`<div class="thread-who">Agent <span class="muted"><time datetime="2026-12-01T00:00:00.000Z">`);
+  expect(page).toMatch(/<div class="thread-who">Agent <span class="muted"><time[^>]*>\d{2}:\d{2}<\/time><\/span><\/div>/);
   expect(page).toContain(`<div class="thread-bubble md"><p>It adds <strong>one</strong> widget:</p>`);
   expect(page).toContain("<ul><li>the <code>W</code> class</li><li>a test</li></ul>");
   // The run's own text is text: a tag it wrote and a `javascript:` link arrive as characters.
@@ -3531,6 +3538,11 @@ test("the command list is the Item's own, and an Item that offers none says so",
   expect(foreign).toContain("<p>Ask anything about this Item.</p>");
 });
 
+test("prose is 16px on a 1.5 line, the line height the coding standards name", () => {
+  // CODING_STANDARDS.md, "Web layer": "Prose stays at 16px with 1.5 line height."
+  expect(styleRule("body")).toContain("font: 16px/1.5 var(--sans)");
+});
+
 test("the panel is a viewport-tall column whose header heads it with the Agent button", () => {
   // The width is a page constant, defined where nothing has to match for it to exist: a fixed box
   // whose width falls back to `auto` shrink-to-fits, and the reply's one long code line then sizes
@@ -3556,6 +3568,10 @@ test("the panel is a viewport-tall column whose header heads it with the Agent b
   // Long inline code wraps; a fenced block keeps its line unwrapped, so a command stays copyable,
   // and scrolls inside the reply — the one inner scroll the conversation allows.
   expect(styleRule(".md pre")).toContain("overflow: auto");
+  // The Agent Panel is 380px wide, so a fenced line there wraps instead of scrolling sideways
+  // inside the reply: the conversation stays the one thing in the panel that scrolls.
+  expect(styleRule("#agent-panel .md pre")).toContain("white-space: pre-wrap");
+  expect(styleRule("#agent-panel .md pre")).toContain("overflow-wrap: anywhere");
   expect(styleRule("#agent-panel .thread-composer")).toContain("flex: none");
   // Open, the button heads the panel at its left end, where the conversation and the composer
   // begin; folded, the title line's copy keeps the right end of that row.

@@ -45,7 +45,7 @@ export const STYLES = `
   }
 }
 * { box-sizing: border-box; }
-body { margin: 0; background: var(--bg); color: var(--text); font: 16px/1.6 var(--sans); }
+body { margin: 0; background: var(--bg); color: var(--text); font: 16px/1.5 var(--sans); }
 /* Links read as main text; hover underlines. The one accent is neutral: --focus (near-black / near-white). */
 a { color: var(--text); text-decoration: none; }
 a:hover { text-decoration: underline; }
@@ -411,6 +411,10 @@ html:not([data-tab]) .tab-pane[data-pane="overview"], html:not([data-tab]) .tab-
 .md pre { font: 12px/1.33 var(--mono); background: var(--code-bg); border: 1px solid var(--line); border-radius: 6px;
   padding: var(--space-3) var(--space-4); overflow: auto; margin: 0 0 var(--space-5); }
 .md pre code { font: inherit; background: none; padding: 0; }
+/* The Agent Panel is 380px wide: a fenced line there wraps rather than scrolling sideways inside
+   the reply, so the conversation is the one thing in the panel that scrolls. The page's own
+   blocks keep their lines, where there is room for them. */
+#agent-panel .md pre { white-space: pre-wrap; overflow-wrap: anywhere; }
 .md table { border-collapse: collapse; }
 .md th, .md td { border: 1px solid var(--line); padding: var(--space-2) var(--space-3); }
 /* Highlighted code from the render API (GitHub's pl-* classes), on the existing tokens. */
