@@ -1,6 +1,15 @@
 import { expect, test } from "bun:test";
 
-import { debounce } from "./watch.ts";
+import { debounce, gracefulExit } from "./watch.ts";
+
+test("a server that exited 0 was stopped from outside, so the watcher stops too", () => {
+  expect(gracefulExit(0)).toBe(true);
+});
+
+test("a server that crashed keeps the watcher watching, and so does one killed by a signal", () => {
+  expect(gracefulExit(1)).toBe(false);
+  expect(gracefulExit(null)).toBe(false);
+});
 
 test("a test file changing never restarts the server", () => {
   const restarts: string[] = [];

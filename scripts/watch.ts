@@ -15,6 +15,14 @@ const DEBOUNCE_MS = 300;
 export const isWatched = (path: string): boolean => !path.endsWith(".test.ts");
 
 /**
+ * Whether a server that exited without this watcher asking is a shutdown, not a crash. `just
+ * preview` stops whatever listens on PORT — the server, not the watcher — so exit 0 means stop
+ * here too, or this watcher would later respawn a server that fights the new one for the port.
+ * A crash (1) or a signal (null) leaves the source's problem to the source: wait for a change.
+ */
+export const gracefulExit = (code: number | null): boolean => code === 0;
+
+/**
  * Collects the changes of one burst into a single restart. The burst's first path names it in the
  * log, and a merge that touches many files still restarts once.
  */
@@ -42,9 +50,11 @@ function main(): void {
     const proc = spawn(["bun", MAIN, ...process.argv.slice(2)], { stdio: ["inherit", "inherit", "inherit"] });
     child = proc;
     void proc.exited.then((code) => {
-      // A server that fell over mid-edit (a syntax error) is not the end: the next change starts it.
+      // A server this watcher stopped, or one a restart replaced, says nothing.
       if (stopping || child !== proc) return;
       child = null;
+      if (gracefulExit(code)) return stop();
+      // A server that fell over mid-edit (a syntax error) is not the end: the next change starts it.
       console.log(`[watch] the server exited on its own (${code}); waiting for a change under src/`);
     });
   };
