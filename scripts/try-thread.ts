@@ -35,7 +35,7 @@ const threads: Record<string, unknown> = {
       say("owner", "What does this change add?", 0),
       say(
         "agent",
-        "It adds a **Thread panel** to the Item page.\n\n- the Agent button folds it\n- the composer grows to `8` lines",
+        "It adds the **Agent Panel** to the Item page.\n\n- the Agent button folds it\n- the composer grows to `8` lines",
         1,
       ),
       say("owner", "Where does the record live?", 2),

@@ -13,6 +13,10 @@ const settle = (): Promise<void> => new Promise((resolve) => setTimeout(resolve,
 
 const BODY = "/api/agent/pr-body/acme/busy/7";
 const CONFLICT = "/api/agent/resolve-conflicts/acme/busy/7";
+/** Where both runs' Item reads its Agent Panel again from. */
+const SWAP = "/api/agent-panel/acme/busy/7";
+/** The selector the page's running turns are found by, as both resumes ask for them. */
+const RUNNING = ".thread-run.running[data-agent-session]";
 
 /** The smallest element the client touches: a click's target, the closest match, whether it went. */
 interface Fake {
@@ -45,16 +49,47 @@ const turn = (path: string) => {
 /** A document that remembers its listeners and hands back what each selector asks it for. */
 const fakePage = (running: Fake[] = [], found: Record<string, Fake[]> = {}) => {
   const listeners = new Map<string, (event: unknown) => void>();
+  /** The panel's markup the server's answer was put into, and the title line's button with it. */
+  const parsed: string[] = [];
+  const buttons: string[] = [];
+  let runs = running;
+  let swapped = false;
   const of = (selector: string): Fake[] =>
-    selector === ".thread-run.running[data-agent-session]" ? running : (found[selector] ?? []);
+    selector === RUNNING ? (swapped ? [] : runs) : (found[selector] ?? []); // the swapped-in panel shows the run's end
+  const panel = {
+    dataset: { threadSwap: SWAP },
+    querySelector: (_selector: string) => null,
+    replaceWith: () => {},
+  };
+  const next = { dataset: {}, querySelector: (_selector: string) => null };
+  const agents = {
+    set innerHTML(value: string) {
+      buttons.push(value);
+    },
+  };
   globals["document"] = {
     addEventListener: (type: string, handler: (event: unknown) => void) => listeners.set(type, handler),
     querySelector: (selector: string) => of(selector)[0] ?? null,
     querySelectorAll: (selector: string) => of(selector),
+    getElementById: (id: string) => (id === "agent-panel" ? panel : null),
+    createElement: () => ({
+      firstElementChild: null as unknown,
+      set innerHTML(value: string) {
+        parsed.push(value);
+        swapped = true;
+        this.firstElementChild = next;
+      },
+    }),
+    activeElement: null,
   };
   const reloads: string[] = [];
   globals["location"] = { reload: () => reloads.push("reload") };
-  return { listeners, reloads };
+  /** The page rendered again: the runs its Thread shows now. */
+  const rerender = (turns: Fake[]): void => {
+    runs = turns;
+    swapped = false;
+  };
+  return { listeners, reloads, parsed, buttons, rerender, agents };
 };
 
 /** What the routes answer, keyed by "METHOD path"; every call is recorded the same way. */
@@ -66,6 +101,9 @@ const answering = (asked: string[], answers: Record<string, unknown>) => {
   };
 };
 
+/** The panel and the button the Agent Panel's route answers with. */
+const PARTS = { ok: true, json: async () => ({ button: "<button>Agent</button>", panel: `<aside class="agent-panel" id="agent-panel"></aside>` }) };
+
 /** A click on one button: the delegated handler asks for every selector it knows. */
 const clicked = (button: { selector: string; node: Fake }) => ({
   closest: (selector: string) => (selector === button.selector ? button.node : null),
@@ -73,30 +111,51 @@ const clicked = (button: { selector: string; node: Fake }) => ({
 
 test("a page rendered mid-run of a PR body run follows its turn without a click", async () => {
   const run = turn(BODY);
-  const { listeners, reloads } = fakePage([run.node]);
+  const { listeners, reloads, parsed } = fakePage([run.node]);
   const asked: string[] = [];
-  answering(asked, { [`GET ${BODY}`]: { ok: true, json: async () => ({ status: "done" }) } });
+  answering(asked, { [`GET ${BODY}`]: { ok: true, json: async () => ({ status: "done" }) }, [`GET ${SWAP}`]: PARTS });
 
   installAgentSessions();
   listeners.get("DOMContentLoaded")?.(undefined);
   await settle();
 
-  expect(asked).toEqual([`GET ${BODY}`]);
-  expect(reloads).toEqual(["reload"]);
+  // The run ended: its panel is read again, and the page is not.
+  expect(asked).toEqual([`GET ${BODY}`, `GET ${SWAP}`]);
+  expect(parsed).toHaveLength(1);
+  expect(reloads).toEqual([]);
 });
 
 test("a page rendered mid-run of a conflict resolution follows that turn too", async () => {
   const run = turn(CONFLICT);
-  const { listeners, reloads } = fakePage([run.node]);
+  const { listeners, reloads, parsed } = fakePage([run.node]);
   const asked: string[] = [];
-  answering(asked, { [`GET ${CONFLICT}`]: { ok: true, json: async () => ({ status: "done" }) } });
+  answering(asked, { [`GET ${CONFLICT}`]: { ok: true, json: async () => ({ status: "done" }) }, [`GET ${SWAP}`]: PARTS });
 
   installAgentSessions();
   listeners.get("DOMContentLoaded")?.(undefined);
   await settle();
 
-  expect(asked).toEqual([`GET ${CONFLICT}`]);
-  expect(reloads).toEqual(["reload"]);
+  expect(asked).toEqual([`GET ${CONFLICT}`, `GET ${SWAP}`]);
+  expect(parsed).toHaveLength(1);
+  expect(reloads).toEqual([]);
+});
+
+test("a second run of the same kind is followed, because the first one ended", async () => {
+  const run = turn(BODY);
+  const { listeners, parsed, rerender } = fakePage([run.node]);
+  const asked: string[] = [];
+  answering(asked, { [`GET ${BODY}`]: { ok: true, json: async () => ({ status: "done" }) }, [`GET ${SWAP}`]: PARTS });
+
+  installAgentSessions();
+  listeners.get("DOMContentLoaded")?.(undefined);
+  await settle();
+  // The owner starts the same run again: the page comes back with its turn going.
+  rerender([run.node]);
+  listeners.get("DOMContentLoaded")?.(undefined);
+  await settle();
+
+  expect(asked).toEqual([`GET ${BODY}`, `GET ${SWAP}`, `GET ${BODY}`, `GET ${SWAP}`]);
+  expect(parsed).toHaveLength(2);
 });
 
 test("a finished turn starts nothing on its own: only a click reads a page again", async () => {

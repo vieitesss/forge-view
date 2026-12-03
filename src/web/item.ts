@@ -14,7 +14,7 @@ import { html, raw, type Child, type SafeHtml } from "./html.ts";
 import { CONFLICT_ICON, SYNC_ICON } from "./icons.ts";
 import { localLinks } from "./markdown.ts";
 import { flag, reviewFlag } from "./review.ts";
-import { AGENT_COMMANDS, agentPath, handoffPath, HANDOFF_COMMAND, offersHandoff, threadButton, threadPanel, threadStartsFolded, type ThreadCommand } from "./thread.ts";
+import { AGENT_COMMANDS, agentPath, handoffPath, HANDOFF_COMMAND, offersHandoff, threadButton, agentPanel, threadStartsFolded, type ThreadCommand } from "./thread.ts";
 
 const when = (iso: string): string => iso.slice(0, 16).replace("T", " ");
 
@@ -173,7 +173,7 @@ function reviewChip(detail: ItemDetail): SafeHtml | null {
   return flag(marks.tone, named.length ? `${marks.label} — ${named.join(", ")}` : marks.label, marks.icon);
 }
 
-function header(detail: ItemDetail, login: string | null, thread: Thread, sessions: readonly AgentSession[]): SafeHtml {
+function header(detail: ItemDetail, login: string | null, agents: SafeHtml): SafeHtml {
   const { item } = detail;
   const tabs = [
     html`<a class="tab" data-tab="overview" href="#overview">Overview</a>`,
@@ -193,7 +193,6 @@ function header(detail: ItemDetail, login: string | null, thread: Thread, sessio
         copilot: detail.copilot,
       })
     : null;
-  const agents = threadButton(thread, sessions);
   // The third row is a PR's health: its review decision, its checks, Copilot's icon and the
   // merge note. An issue carries none of the four, so it has no row at all.
   const health = item.kind === "pr" ? [reviewChip(detail), checksSummary(detail.checks), copilot, mergeNote(detail)] : [];
@@ -345,6 +344,24 @@ const panel = (id: string, heading: string, body: Child): SafeHtml =>
   html`<section class="panel" id="panel-${id}"><h2>${heading}</h2>${body}</section>`;
 
 /**
+ * The two pieces of a page that belong to the Agent: the title line's Agent button and the Agent
+ * Panel itself. A load renders them in the page; the panel's own route renders this same pair, so
+ * the browser swaps in exactly what a load would show.
+ */
+export function agentPanelParts(
+  detail: ItemDetail,
+  thread: Thread,
+  sessions: readonly AgentSession[],
+  implementation: Implementation | null,
+): { button: SafeHtml; panel: SafeHtml } {
+  const { repo, number } = detail.item;
+  return {
+    button: threadButton(thread, sessions),
+    panel: agentPanel({ repo, number, thread, sessions, commands: threadCommands(detail, implementation, thread) }),
+  };
+}
+
+/**
  * The whole page body for a fetched Item; `login` is the owner's, which marks their own PRs, and
  * `implementation` is where its Implement verb would open, or null when it offers none.
  */
@@ -357,15 +374,17 @@ export function itemPage(
   implementation: Implementation | null = null,
 ): SafeHtml {
   const { item } = detail;
-  const { repo, number } = item;
   const body = bodyHtml(item.body, item.bodyHTML);
   const history = historyHtml(detail);
   const diff = item.kind === "pr" && html`<div class="tab-pane" data-pane="diff">${diffPane(detail.files)}</div>`;
-  return html`<div id="item-page"${threadStartsFolded(thread, sessions) && html` data-thread-folded`}>${header(detail, login, thread, sessions)}
+  // The button and the panel come from the one builder the swap route serves, so a load and a swap
+  // cannot drift.
+  const agent = agentPanelParts(detail, thread, sessions, implementation);
+  return html`<div id="item-page"${threadStartsFolded(thread, sessions) && html` data-thread-folded`}>${header(detail, login, agent.button)}
   <div class="tab-pane" data-pane="overview"><div id="graph-slot">${graphSlot(graph)}</div>${body}</div>
   <div class="tab-pane" data-pane="history">${panel("history", "History", history)}</div>
   ${diff}
-  ${threadPanel({ repo, number, thread, sessions, commands: threadCommands(detail, implementation, thread) })}
+  ${agent.panel}
 </div>`;
 }
 

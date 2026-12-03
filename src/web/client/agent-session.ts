@@ -1,7 +1,9 @@
 // An Agent Session, from the page: its turn in the Thread shows the run going, so the page follows
-// it until it ends and then reads itself again to show what the run did. A finished run's turn
-// carries the ✕ that dismisses it, and its record with it. The handler is delegated, so it also
-// covers a Thread that streams in later. The server writes every word, including the route.
+// it until it ends and then reads the Agent Panel again to show what the run did. A finished run's
+// turn carries the ✕ that dismisses it, and its record with it. The handler is delegated, so it
+// also covers a Thread that streams in later. The server writes every word, including the route.
+
+import { refreshAgentPanel } from "./thread.ts";
 
 /** What the routes answer: where the Item's session stands. */
 type Answer = { status: "running" | "done" | "failed" };
@@ -25,15 +27,18 @@ async function statusOf(path: string): Promise<string | null> {
 /** The Item paths this page follows already, so a second trigger does not poll them twice. */
 const following = new Set<string>();
 
-/** Follows the run until it is not running, then reads the page again to show what it did. */
+/** Follows the run until it is not running, then swaps in the panel that shows what it did. */
 async function follow(path: string): Promise<void> {
   if (following.has(path)) return;
   following.add(path);
   for (;;) {
     const status = await statusOf(path).catch(() => null);
     if (status !== "running") {
-      location.reload();
-      return;
+      // The run may have ended, and a swap the server refused is not the end of this loop: it keeps
+      // asking at the same interval. The path leaves the set first, so a second run on it is followed.
+      following.delete(path);
+      if (await refreshAgentPanel()) return;
+      following.add(path);
     }
     await new Promise((resolve) => setTimeout(resolve, EVERY_MS));
   }
