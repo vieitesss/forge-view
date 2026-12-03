@@ -39,13 +39,27 @@ async function follow(path: string): Promise<void> {
   }
 }
 
+/**
+ * The Agent buttons' dots after a dismissal: a run's dot says what the runs below it are doing, so
+ * once the last one of its tone is gone its words go too. A Thread's own dot is the Thread's state,
+ * never a run's, so it keeps its place.
+ */
+function repaintDots(): void {
+  for (const tone of ["running", "failed"]) {
+    if (document.querySelector(`.thread-run.${tone}`)) continue;
+    for (const dot of document.querySelectorAll<HTMLElement>(`.thread-dot[aria-label="Agent Session ${tone}"]`)) dot.remove();
+  }
+}
+
 /** ✕: a finished run's turn goes, and so does its record. A run still going stays where it is. */
 async function drop(button: HTMLButtonElement): Promise<void> {
   const turn = button.closest<HTMLElement>("[data-agent-session]");
   const path = turn ? pathOf(turn) : null;
   if (!turn || !path) return;
   const response = await fetch(path, { method: "DELETE" }).catch(() => null);
-  if (response?.ok) turn.remove();
+  if (!response?.ok) return;
+  turn.remove();
+  repaintDots();
 }
 
 /**

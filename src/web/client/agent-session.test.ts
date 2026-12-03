@@ -42,12 +42,15 @@ const turn = (path: string) => {
   return { node, dismiss };
 };
 
-/** A document that remembers its listeners and hands back the running turns it was rendered with. */
-const fakePage = (running: Fake[] = []) => {
+/** A document that remembers its listeners and hands back what each selector asks it for. */
+const fakePage = (running: Fake[] = [], found: Record<string, Fake[]> = {}) => {
   const listeners = new Map<string, (event: unknown) => void>();
+  const of = (selector: string): Fake[] =>
+    selector === ".thread-run.running[data-agent-session]" ? running : (found[selector] ?? []);
   globals["document"] = {
     addEventListener: (type: string, handler: (event: unknown) => void) => listeners.set(type, handler),
-    querySelectorAll: (selector: string) => (selector === ".thread-run.running[data-agent-session]" ? running : []),
+    querySelector: (selector: string) => of(selector)[0] ?? null,
+    querySelectorAll: (selector: string) => of(selector),
   };
   const reloads: string[] = [];
   globals["location"] = { reload: () => reloads.push("reload") };
@@ -138,4 +141,34 @@ test("a run the server still calls running keeps its turn when the ✕ is refuse
 
   expect(asked).toEqual([`DELETE ${CONFLICT}`]);
   expect(run.node.gone).toBe(false);
+});
+
+/** The dot the Agent buttons wear for a run, both copies of the button at once. */
+const FAILED_DOT = '.thread-dot[aria-label="Agent Session failed"]';
+
+const dismiss = async (run: ReturnType<typeof turn>, found: Record<string, Fake[]>) => {
+  const { listeners } = fakePage([], found);
+  const asked: string[] = [];
+  answering(asked, { [`DELETE ${BODY}`]: { ok: true } });
+  installAgentSessions();
+  listeners.get("click")?.({ target: clicked({ selector: "[data-agent-dismiss]", node: run.dismiss }) });
+  await settle();
+};
+
+test("dismissing the last failed run takes the failed dot off the Agent buttons", async () => {
+  const run = turn(BODY);
+  const dots = [element(), element()];
+
+  await dismiss(run, { [FAILED_DOT]: dots });
+
+  expect(run.node.gone).toBe(true);
+  expect(dots.every((dot) => dot.gone)).toBe(true);
+});
+
+test("the failed dot stays while another failed run is still on the page", async () => {
+  const dot = element();
+
+  await dismiss(turn(BODY), { ".thread-run.failed": [turn(CONFLICT).node], [FAILED_DOT]: [dot] });
+
+  expect(dot.gone).toBe(false);
 });
