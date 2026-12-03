@@ -45,7 +45,7 @@ export const STYLES = `
   }
 }
 * { box-sizing: border-box; }
-body { margin: 0; background: var(--bg); color: var(--text); font: 16px/1.6 var(--sans); }
+body { margin: 0; background: var(--bg); color: var(--text); font: 16px/1.5 var(--sans); }
 /* Links read as main text; hover underlines. The one accent is neutral: --focus (near-black / near-white). */
 a { color: var(--text); text-decoration: none; }
 a:hover { text-decoration: underline; }

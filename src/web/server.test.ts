@@ -3518,6 +3518,11 @@ test("the command list is the Item's own, and an Item that offers none says so",
   expect(foreign).toContain("<p>Ask anything about this Item.</p>");
 });
 
+test("prose is 16px on a 1.5 line, the line height the coding standards name", () => {
+  // CODING_STANDARDS.md, "Web layer": "Prose stays at 16px with 1.5 line height."
+  expect(styleRule("body")).toContain("font: 16px/1.5 var(--sans)");
+});
+
 test("the panel is a viewport-tall column whose header heads it with the Agent button", () => {
   // The width is a page constant, defined where nothing has to match for it to exist: a fixed box
   // whose width falls back to `auto` shrink-to-fits, and the reply's one long code line then sizes
