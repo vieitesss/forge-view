@@ -40,11 +40,14 @@ export interface Store {
   /** Cached Items in Tracked Repositories whose Links point at this Item; a cached detail beats its listing row. */
   incomingLinks(repo: string, number: number): Item[];
   /**
-   * Every saved Agent Session record, as `src/agent` wrote it: GitHub cannot refetch one. A
-   * record `valid` refuses, like an undecodable one, is not a record: it is skipped, and not
-   * read again.
+   * Every saved Agent Session record whose key `under` accepts, as `src/agent` wrote it: GitHub
+   * cannot refetch one. A scan names its own key space, so it never judges another kind's record
+   * — refused records are dropped, and a scan that answered for the whole table would drop every
+   * record that is not its own. A record `valid` refuses, like an undecodable one, is not a
+   * record: it is skipped, and not read again. A scan that names no keys — a test's, that reads
+   * what the code wrote — judges every record.
    */
-  agentSessions<T>(valid?: (record: unknown) => boolean): T[];
+  agentSessions<T>(under?: (key: string) => boolean, valid?: (record: unknown) => boolean): T[];
   /** One saved Agent Session record, by the `key` it was saved under; null when there is none. */
   agentSession<T>(key: string, valid?: (record: unknown) => boolean): T | null;
   /** Saves an Agent Session record under `key`; refused (false) for a repository outside the Allowlist. */
@@ -265,9 +268,11 @@ export function openStore(path: string = defaultStorePath(), clock: Clock = syst
     putItem: (repo, number, detail) => write.immediate(repoId(repo), itemKey(repoId(repo), number), detail, [detail.item]),
     itemSummary,
     incomingLinks,
-    agentSessions: <T>(valid: (record: unknown) => boolean = () => true): T[] => {
+    agentSessions: <T>(under: (key: string) => boolean = () => true, valid: (record: unknown) => boolean = () => true): T[] => {
       const records: T[] = [];
       for (const row of selectSessionValues.all()) {
+        // A scan answers only for the keys it names: another kind's record is not its to drop.
+        if (!under(row.key)) continue;
         const record = sessionFrom<T>(row.key, row.value, valid);
         if (record !== null) records.push(record);
       }

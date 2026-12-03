@@ -1,7 +1,7 @@
 import { afterEach, expect, spyOn, test } from "bun:test";
 import { rmSync } from "node:fs";
 
-import type { AgentEvent, AgentRunner } from "../agent/index.ts";
+import type { AgentEvent, AgentQuestion, AgentRunOptions, AgentRunner, Thread, ThreadState } from "../agent/index.ts";
 import { fakeClock } from "../fake-clock.ts";
 import { RateLimited, fetchItem } from "../github/index.ts";
 import type { BranchUpdateResult, Commit, CopilotRequestResult, FullItem, GhRunner, Item, ItemDetail, ListedPR, RepoItems, Review } from "../github/index.ts";
@@ -2801,4 +2801,184 @@ test("a rex that refuses the call says so, and the click opens nothing", async (
 
   expect(res.status).toBe(502);
   expect(await res.text()).toContain("unexpected call: api call session.list");
+});
+
+/* ---------- Threads: the owner asks one Item's questions, the agent answers ---------- */
+
+/** A runner that reports a session and then its one answer: what a Thread turn stores. */
+interface ThreadAgent extends AgentRunner {
+  prompts: string[];
+  /** The session each prompt was told to continue; null for the one that started it. */
+  resumes: Array<string | null>;
+}
+
+/** What one run of a Thread runner's script yields, given the prompt and what the host handed it. */
+type Script = (prompt: string, options: AgentRunOptions) => AsyncIterable<AgentEvent>;
+
+/** The one question a Thread's run puts to the owner. */
+const fruits: AgentQuestion[] = [
+  { question: "Which fruit?", header: "Fruit", multiSelect: false, options: [{ label: "banana" }, { label: "cherry" }] },
+];
+
+const threadAgent = (script: Script): ThreadAgent => {
+  const prompts: string[] = [];
+  const resumes: Array<string | null> = [];
+  return {
+    prompts,
+    resumes,
+    run: (prompt, options) => {
+      prompts.push(prompt);
+      resumes.push(options.resume ?? null);
+      agentCwds.push(options.cwd);
+      return script(prompt, options);
+    },
+  };
+};
+
+/** A runner that answers with `text`, after the session it either starts or continues. */
+const answeringAgent = (text: string): ThreadAgent =>
+  threadAgent(async function* () {
+    yield { type: "session-id", id: "sdk-thread" };
+    yield { type: "result", text };
+  });
+
+/** A runner that asks, then answers with what came back: the question round trip through the route. */
+const askingAgent = (): ThreadAgent =>
+  threadAgent(async function* (_prompt, options) {
+    yield { type: "session-id", id: "sdk-thread" };
+    if (options.ask === undefined) throw new Error("this run was given no one to ask");
+    const answers = await options.ask(fruits);
+    yield { type: "result", text: `You chose ${Object.values(answers).join(", ")}.` };
+  });
+
+/** A runner that never ends, as one still answering does not. */
+const busyAgent = (): ThreadAgent =>
+  threadAgent(async function* () {
+    await new Promise<void>(() => {});
+  });
+
+/** Writes a body as the panel does, from the app's own origin unless the test says otherwise. */
+const postJson = (
+  handler: ReturnType<typeof app>["handler"],
+  path: string,
+  body: unknown,
+  headers: Record<string, string> = {},
+) =>
+  handler(
+    new Request(`${HERE}${path}`, {
+      method: "POST",
+      headers: { origin: HERE, "content-type": "application/json", ...headers },
+      body: JSON.stringify(body),
+    }),
+  );
+
+const threadOf = async (handler: ReturnType<typeof app>["handler"]): Promise<Thread> =>
+  (await (await get(handler, "/api/thread/acme/app/5")).json()) as Thread;
+
+/** Polls the Thread's route until it is in `state`, as the panel does; a turn is never slept on. */
+const threadState = async (handler: ReturnType<typeof app>["handler"], state: ThreadState): Promise<Thread> => {
+  for (let i = 0; i < 100; i++) {
+    const thread = await threadOf(handler);
+    if (thread.state === state) return thread;
+    await settle();
+  }
+  throw new Error(`the Thread never became ${state}: it is ${(await threadOf(handler)).state}`);
+};
+
+test("a GET on a tracked Item with no Thread answers an empty one", async () => {
+  const { store: s, handler } = app();
+  s.track("acme/app");
+  s.putItem("acme/app", 5, detail("acme/app", 5));
+
+  const res = await get(handler, "/api/thread/acme/app/5");
+
+  expect(res.status).toBe(200);
+  expect(await res.json()).toEqual({
+    repo: "acme/app",
+    number: 5,
+    state: "idle",
+    sessionId: null,
+    messages: [],
+    question: null,
+    denials: [],
+    error: null,
+  });
+});
+
+test("a posted message starts a turn whose reply the Thread keeps, under the Item's prompt", async () => {
+  const agent = answeringAgent("It adds a widget.");
+  const { store: s, handler } = app({ agentRunner: agent });
+  s.track("acme/app");
+  s.putItem("acme/app", 5, detail("acme/app", 5));
+
+  const res = await postJson(handler, "/api/thread/acme/app/5/messages", { text: "What does it add?" });
+
+  expect(res.status).toBe(202);
+  expect(await res.json()).toEqual({ status: "running" });
+  const thread = await threadState(handler, "idle");
+  expect(thread.messages.map((message) => message.text)).toEqual(["What does it add?", "It adds a widget."]);
+  expect(thread.sessionId).toBe("sdk-thread");
+  expect(agent.prompts).toHaveLength(1);
+  expect(agent.prompts[0]).toContain("acme/app#5");
+  expect(agent.prompts[0]).toContain("a pull request: Add the widget");
+});
+
+test("a message posted while the agent is answering answers 409, and the Thread says so", async () => {
+  const { store: s, handler } = app({ agentRunner: busyAgent() });
+  s.track("acme/app");
+  s.putItem("acme/app", 5, detail("acme/app", 5));
+
+  expect((await postJson(handler, "/api/thread/acme/app/5/messages", { text: "First?" })).status).toBe(202);
+  const second = await postJson(handler, "/api/thread/acme/app/5/messages", { text: "Second?" });
+
+  expect(second.status).toBe(409);
+  expect(await second.text()).toContain("the agent is answering");
+  expect((await threadOf(handler)).state).toBe("running");
+  expect((await threadOf(handler)).messages.map((message) => message.text)).toEqual(["First?"]);
+});
+
+test("the agent's question reaches the route, and the owner's answer carries the run on", async () => {
+  const { store: s, handler } = app({ agentRunner: askingAgent() });
+  s.track("acme/app");
+  s.putItem("acme/app", 5, detail("acme/app", 5));
+
+  expect((await postJson(handler, "/api/thread/acme/app/5/messages", { text: "Which fruit?" })).status).toBe(202);
+  const waiting = await threadState(handler, "waiting");
+  expect(waiting.question).toEqual(fruits);
+  expect(waiting.messages.map((message) => message.text)).toEqual(["Which fruit?"]);
+
+  // While the question is open another message would queue behind it.
+  const refused = await postJson(handler, "/api/thread/acme/app/5/messages", { text: "Another?" });
+  expect(refused.status).toBe(409);
+  expect(await refused.text()).toContain("answer it");
+
+  const answered = await postJson(handler, "/api/thread/acme/app/5/answer", { answers: { "Which fruit?": "banana" } });
+  expect(answered.status).toBe(202);
+  const done = await threadState(handler, "idle");
+  expect(done.question).toBeNull();
+  expect(done.messages.map((message) => message.text)).toEqual(["Which fruit?", "You chose banana."]);
+
+  // The question is answered once: nothing is open for a second answer.
+  const again = await postJson(handler, "/api/thread/acme/app/5/answer", { answers: { "Which fruit?": "cherry" } });
+  expect(again.status).toBe(409);
+});
+
+test("a Thread route refuses an untracked repository, an unknown Item, a cross-origin write and a bad body", async () => {
+  const { store: s, handler } = app({ agentRunner: answeringAgent("unused") });
+  s.track("acme/app");
+  s.putItem("acme/app", 5, detail("acme/app", 5));
+
+  expect((await get(handler, "/api/thread/acme/other/5")).status).toBe(404);
+  expect((await get(handler, "/api/thread/acme/app/not-a-number")).status).toBe(404);
+  expect((await postJson(handler, "/api/thread/acme/app/9/messages", { text: "hi" })).status).toBe(404);
+  expect((await get(handler, "/api/thread/acme/app/5/messages")).status).toBe(405);
+  expect(
+    (await postJson(handler, "/api/thread/acme/app/5/messages", { text: "hi" }, { origin: "http://evil.example" })).status,
+  ).toBe(403);
+  expect((await postJson(handler, "/api/thread/acme/app/5/messages", { text: "   " })).status).toBe(400);
+  expect((await postJson(handler, "/api/thread/acme/app/5/messages", {})).status).toBe(400);
+  expect((await postJson(handler, "/api/thread/acme/app/5/answer", { answers: "banana" })).status).toBe(400);
+  expect((await postJson(handler, "/api/thread/acme/app/5/answer", { answers: { "Which fruit?": "" } })).status).toBe(400);
+  expect((await postJson(handler, "/api/thread/acme/app/5/answer", { answers: { "Which fruit?": "   " } })).status).toBe(400);
+  expect((await postJson(handler, "/api/thread/acme/app/5/answer", { answers: { "Which fruit?": "banana" } })).status).toBe(409);
 });

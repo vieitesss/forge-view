@@ -381,11 +381,17 @@ test("a record on disk with a shape this server never wrote is dropped, not a cr
   const raw = new Database(path);
   const insert = raw.query("INSERT INTO agent_session (key, repo, value) VALUES (?, ?, ?)");
   const records: Array<[string, unknown]> = [
-    ["older-format", { old: true }],
-    ["json-null", null],
-    ["unknown-kind", { ...kept, kind: "pr-title" }],
-    ["unknown-state", { ...kept, state: "queued" }],
-    ["half-written", { repo: "acme/widgets", number: 43, kind: "pr-body" }],
+    // Under this kind's own keys, a shape this app never wrote is dropped.
+    ["acme/widgets:44:pr-body", { old: true }],
+    ["acme/widgets:45:pr-body", null],
+    ["acme/widgets:46:pr-body", { ...kept, kind: "pr-title" }],
+    ["acme/widgets:47:pr-body", { ...kept, state: "queued" }],
+    ["acme/widgets:43:pr-body", { repo: "acme/widgets", number: 43, kind: "pr-body" }],
+    // A Thread's record shares the table: this scan names its own keys, so it leaves it be.
+    [
+      "thread:acme/widgets:42",
+      { repo: "acme/widgets", number: 42, state: "idle", sessionId: null, messages: [], question: null, denials: [], error: null },
+    ],
   ];
   for (const [key, record] of records) {
     insert.run(key, "acme/widgets", Bun.zstdCompressSync(JSON.stringify(record)));
@@ -398,6 +404,6 @@ test("a record on disk with a shape this server never wrote is dropped, not a cr
   expect(sessions.get("acme/widgets", 42, "pr-body")).toMatchObject({ state: "done", result: "Rewrote the body." });
   expect(sessions.get("acme/widgets", 43, "pr-body")).toBeNull();
   // Dropped, so no further startup reads them again.
-  expect(store.agentSessions()).toMatchObject([{ result: "Rewrote the body." }]);
+  expect(store.agentSessions()).toMatchObject([{ result: "Rewrote the body." }, { state: "idle" }]);
   store.close();
 });

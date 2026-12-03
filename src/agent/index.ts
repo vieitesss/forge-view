@@ -13,10 +13,24 @@ export {
   type StartAgentSession,
 } from "./sessions.ts";
 export { sdkRunner, type AgentEvent, type AgentRunner, type AgentRunOptions, type DeniedAction } from "./runner.ts";
+export type { AgentAnswers, AgentQuestion, AgentQuestionOption } from "./runner.ts";
+export {
+  createThreads,
+  type AnswerThread,
+  type PostThread,
+  type PostThreadMessage,
+  type Thread,
+  type ThreadMessage,
+  type Threads,
+  type ThreadsDeps,
+  type ThreadState,
+} from "./threads.ts";
 export {
   buildPrBodyPrompt,
   buildResolveConflictsPrompt,
+  buildThreadPrompt,
   isLegalBranchName,
   type PrBodyPromptInput,
   type ResolveConflictsPromptInput,
+  type ThreadPromptInput,
 } from "./prompt.ts";
