@@ -3543,6 +3543,10 @@ test("the panel is a viewport-tall column whose header heads it with the Agent b
   // Long inline code wraps; a fenced block keeps its line unwrapped, so a command stays copyable,
   // and scrolls inside the reply — the one inner scroll the conversation allows.
   expect(styleRule(".md pre")).toContain("overflow: auto");
+  // The Agent Panel is 380px wide, so a fenced line there wraps instead of scrolling sideways
+  // inside the reply: the conversation stays the one thing in the panel that scrolls.
+  expect(styleRule("#agent-panel .md pre")).toContain("white-space: pre-wrap");
+  expect(styleRule("#agent-panel .md pre")).toContain("overflow-wrap: anywhere");
   expect(styleRule("#agent-panel .thread-composer")).toContain("flex: none");
   // Open, the button heads the panel at its left end, where the conversation and the composer
   // begin; folded, the title line's copy keeps the right end of that row.
