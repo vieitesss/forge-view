@@ -125,12 +125,14 @@ function paint(panel: HTMLElement, folded: boolean): void {
 
 const isFolded = (): boolean => pageOf()?.hasAttribute("data-thread-folded") ?? false;
 
-/** Folds or opens the panel. Opening puts the conversation where it was and the caret in the box. */
+/** Folds or opens the panel. Opening grows the box to its text and puts the caret in it. */
 function fold(panel: HTMLElement, folded: boolean): void {
   paint(panel, folded);
   if (folded) return;
+  const input = panel.querySelector<HTMLTextAreaElement>("[data-thread-input]");
+  if (input) grow(input);
   placeBody(panel);
-  panel.querySelector<HTMLTextAreaElement>("[data-thread-input]")?.focus();
+  input?.focus();
 }
 
 /**
@@ -189,6 +191,9 @@ function cap(input: HTMLTextAreaElement): number {
 
 /** The prompt box grows with its text, one line at a time, up to its cap. */
 function grow(input: HTMLTextAreaElement): void {
+  // A box that measures nothing — the panel folded, so `display: none` — keeps its one-line CSS
+  // height: it has no line to grow to until the panel opens and grows it again.
+  if (input.scrollHeight === 0) return;
   input.style.height = "auto";
   input.style.height = `${Math.min(input.scrollHeight, cap(input))}px`;
 }
