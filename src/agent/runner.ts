@@ -137,12 +137,6 @@ export function writeDecision(handoff: boolean, input: Record<string, unknown>):
 const BASH = "Bash";
 
 /**
- * Shell syntax that could chain, redirect or substitute a second command into a read, and the quote
- * and glob characters the shell removes or expands before the program sees them.
- */
-const SHELL_SYNTAX = /[\n;&|<>$`()\\'"*?\[\]{}]/;
-
-/**
  * The one wrapper the owner's `PreToolUse` hook puts in front of a command before this runner sees
  * it, e.g. `'<path>/caveman' shrink -- git status --porcelain`. Only the two forms a hook writes are
  * stripped: a single-quoted path with no quote inside, where bash expands nothing, and an unquoted
@@ -151,8 +145,8 @@ const SHELL_SYNTAX = /[\n;&|<>$`()\\'"*?\[\]{}]/;
  */
 const CAVEMAN_WRAPPER = /^(?:'[^']*\/caveman'|[A-Za-z0-9_./~+-]+\/caveman)\s+shrink\s+--\s+/;
 
-/** `git`'s reads: the subcommands that write nothing. */
-const GIT_READS = new Set(["status", "log", "diff", "show", "rev-parse", "ls-files", "blame"]);
+/** `git`'s reads: the subcommands that write nothing, and `fetch`, which only moves remote-tracking refs. */
+const GIT_READS = new Set(["status", "log", "diff", "show", "rev-parse", "ls-files", "blame", "fetch"]);
 
 /** `gh`'s reads: a resource and the subcommands of it that change nothing. */
 const GH_READS = new Map<string, Set<string>>([
@@ -165,37 +159,139 @@ const GH_READS = new Map<string, Set<string>>([
 /** The single-word programs whose plain use reads. */
 const PLAIN_READS = new Set(["ls", "cat", "head", "tail", "wc", "grep", "rg", "pwd"]);
 
+/** The redirects a read may carry: they duplicate or discard a stream and write no file. */
+const REDIRECTS = ["2>&1", "2>/dev/null", ">/dev/null"];
+
+/** The characters a command may not carry: they substitute, group, or run in the background. */
+const REFUSED = "<>&$`()\\{}";
+
+/** The characters that expand to file names wherever the shell sees them unquoted. */
+const GLOBS = "*?[";
+
 /** Whether `tail` is asked to wait for more lines: `--follow*`, or a short cluster carrying `f`/`F`. */
 function isFollowFlag(arg: string): boolean {
   return arg.startsWith("--follow") || (arg.startsWith("-") && !arg.startsWith("--") && /[fF]/.test(arg));
 }
 
+/** Whether `gh` is asked to open a browser: `--web`/`--watch`, or a short cluster carrying `w`. */
+function isWebFlag(arg: string): boolean {
+  if (arg.startsWith("--")) return arg.startsWith("--web") || arg.startsWith("--watch");
+  return arg.startsWith("-") && arg.includes("w");
+}
+
 /**
- * Whether a Bash command only reads, so a Thread turn runs it without asking the owner and asks
- * about every other one. The command is the one the callback is given, which the owner's hook may
- * have rewritten, so one wrapper is stripped first. What is left must be a leading command from the
- * lists above, with no character the shell expands or hides a flag behind and no argument that
- * writes a file, runs a program or waits forever: a refused read only costs the owner one click, so
- * anything doubtful is refused.
+ * A command's segments, each the tokens the shell would hand to a program, or null when the command
+ * carries anything this check cannot read: an operator other than `&&`, `||`, `;` and `|`, a
+ * redirect other than the ones that write nothing, a substitution, an unquoted glob, a quote that
+ * does not close where it started, or a segment with no command in it. Single-quoted text is
+ * literal, so nothing inside it is read; double quotes only save a character from the shell, so a
+ * `$`, a backtick or a `\` inside them still does what it does.
  */
-export function isReadCommand(command: string): boolean {
-  const rest = command.replace(CAVEMAN_WRAPPER, "");
-  if (SHELL_SYNTAX.test(rest)) return false;
-  const [lead, ...args] = rest.trim().split(/\s+/);
-  // `--output` and `--pre` name a file to write or a program to run, so no read carries one.
+const segmentsOf = (rest: string): string[][] | null => {
+  if (/[\n\r]/.test(rest)) return null;
+  const segments: string[][] = [];
+  let tokens: string[] = [];
+  let token = "";
+  let started = false;
+
+  const endToken = () => {
+    if (started) tokens.push(token);
+    token = "";
+    started = false;
+  };
+  const endSegment = () => {
+    endToken();
+    const segment = tokens;
+    tokens = [];
+    return segment;
+  };
+
+  for (let i = 0; i < rest.length; ) {
+    const char = rest[i] ?? "";
+    if (char === " " || char === "\t") {
+      endToken();
+      i += 1;
+      continue;
+    }
+    // A chain, a pipe or a `;` ends the segment and the next one starts a new command.
+    const pair = rest.slice(i, i + 2);
+    const separator = pair === "&&" || pair === "||" ? pair : char === "|" || char === ";" ? char : "";
+    if (separator !== "") {
+      const segment = endSegment();
+      if (segment.length === 0) return null;
+      segments.push(segment);
+      i += separator.length;
+      continue;
+    }
+    // A redirect is read where a token begins, so `2>&1` stays the one token the shell makes of it.
+    const redirect = started ? undefined : REDIRECTS.find((candidate) => rest.startsWith(candidate, i));
+    if (redirect !== undefined) {
+      tokens.push(redirect);
+      i += redirect.length;
+      continue;
+    }
+    if (char === "'" || char === '"') {
+      const close = rest.indexOf(char, i + 1);
+      if (close < 0) return null;
+      const quoted = rest.slice(i + 1, close);
+      if (char === '"' && /[$`\\]/.test(quoted)) return null;
+      token += quoted;
+      started = true;
+      i = close + 1;
+      continue;
+    }
+    if (REFUSED.includes(char) || GLOBS.includes(char)) return null;
+    token += char;
+    started = true;
+    i += 1;
+  }
+
+  const last = endSegment();
+  if (last.length === 0) return null;
+  segments.push(last);
+  return segments;
+};
+
+/**
+ * Whether one segment of a command — a program and the arguments the shell split out — only reads.
+ * `--output` and `--pre` name a file to write or a program to run, so no read carries one.
+ */
+function isReadSegment([lead, ...args]: string[]): boolean {
   if (args.some((arg) => arg.startsWith("--output") || arg.startsWith("--pre"))) return false;
+  // `cd` changes the directory the rest of the chain runs in, and reads nothing itself.
+  if (lead === "cd") return args.length <= 1;
   // A flag that follows forever, opens a browser or runs a program makes a read of the command.
   if (lead === "tail" && args.some(isFollowFlag)) return false;
   if (lead === "gh") {
-    if (args.some((arg) => arg === "-w" || arg.startsWith("--web") || arg.startsWith("--watch"))) return false;
+    if (args.some(isWebFlag)) return false;
     const subcommands = GH_READS.get(args[0] ?? "");
     return subcommands !== undefined && subcommands.has(args[1] ?? "");
   }
   if (lead === "git") {
     if (args.some((arg) => arg === "--ext-diff" || arg === "--textconv")) return false;
-    return args[0] !== undefined && GIT_READS.has(args[0]);
+    const subcommand = args[0];
+    if (subcommand === undefined || !GIT_READS.has(subcommand)) return false;
+    // `fetch` runs a program or reads a config that can start one, so neither is a read of it.
+    if (subcommand !== "fetch") return true;
+    return !args.some(
+      (arg) => arg.startsWith("-c") || arg.startsWith("--upload-pack") || arg.startsWith("--exec"),
+    );
   }
   return lead !== undefined && PLAIN_READS.has(lead);
+}
+
+/**
+ * Whether a Bash command only reads, so a Thread turn runs it without asking the owner and asks
+ * about every other one. The command is the one the callback is given, which the owner's hook may
+ * have rewritten, so one wrapper is stripped first. What is left is split into the segments the
+ * shell would run — a chain of reads is a read — and every segment must read: one from the lists
+ * above, with no character the shell expands or hides a flag behind and no argument that writes a
+ * file, runs a program or waits forever. A refused read only costs the owner one click, so anything
+ * doubtful is refused.
+ */
+export function isReadCommand(command: string): boolean {
+  const segments = segmentsOf(command.replace(CAVEMAN_WRAPPER, ""));
+  return segments !== null && segments.every(isReadSegment);
 }
 
 /** The tool whose question only a host can answer; a run with no host is refused it. */
