@@ -3203,8 +3203,11 @@ test("the command list is the Item's own, and an Item that offers none says so",
 });
 
 test("the panel is a viewport-tall column whose header heads it with the Agent button", () => {
-  // The width lives on the page, because opening the panel takes it from the Item's column...
-  expect(styleRule("body:has(#thread-panel)")).toContain("--thread-panel: 380px");
+  // The width is a page constant, defined where nothing has to match for it to exist: a fixed box
+  // whose width falls back to `auto` shrink-to-fits, and the reply's one long code line then sizes
+  // the panel to itself and pushes its left side off the window.
+  expect(styleRule(":root")).toContain("--thread-panel: 380px");
+  expect(STYLES).not.toContain("body:has(#thread-panel)");
   expect(styleRule("body:has(#item-page:not([data-thread-folded])) main.shell")).toContain(
     "margin-right: var(--thread-panel)",
   );
@@ -3221,6 +3224,9 @@ test("the panel is a viewport-tall column whose header heads it with the Agent b
   // string wraps inside it, so no message gets a scrollbar of its own.
   expect(styleRule("#thread-panel .thread-body")).toContain("overflow-y: auto");
   expect(styleRule("#thread-panel .thread-body")).toContain("overflow-wrap: anywhere");
+  // Long inline code wraps; a fenced block keeps its line unwrapped, so a command stays copyable,
+  // and scrolls inside the reply — the one inner scroll the conversation allows.
+  expect(styleRule(".md pre")).toContain("overflow: auto");
   expect(styleRule("#thread-panel .thread-composer")).toContain("flex: none");
   // Open, the button heads the panel at its left end, where the conversation and the composer
   // begin; folded, the title line's copy keeps the right end of that row.
