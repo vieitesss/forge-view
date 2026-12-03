@@ -6,7 +6,7 @@ import { Database } from "bun:sqlite";
 
 import { EPOCH, fakeClock } from "../fake-clock.ts";
 import { openStore, type Store } from "../store/index.ts";
-import { fakeRunner, inFlight, removeScratch, yields } from "./fake-runner.ts";
+import { fakeRunner, inFlight, removeScratch, settle, yields } from "./fake-runner.ts";
 import { createAgentSessions, type AgentSession } from "./sessions.ts";
 
 // Every session creates a real temp working directory for the agent, and the store tests use a
@@ -47,9 +47,6 @@ const trackedStore = (): Store => {
   store.track("acme/widgets");
   return store;
 };
-
-/** Resolves once the run in flight has had its turn, so its record is on disk. */
-const settle = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 0));
 
 const start = (number = 42, kind: "pr-body" | "resolve-conflicts" = "pr-body") => ({
   repo: "acme/widgets",

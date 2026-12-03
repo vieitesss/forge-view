@@ -2,7 +2,7 @@ import { afterEach, expect, test } from "bun:test";
 
 import { EPOCH, fakeClock } from "../fake-clock.ts";
 import { openStore, type Store } from "../store/index.ts";
-import { fakeRunner, inFlight, removeScratch, yields } from "./fake-runner.ts";
+import { fakeRunner, inFlight, removeScratch, settle, yields } from "./fake-runner.ts";
 import { createRecordLifecycle, type AgentRecord, type KeySpace, type RecordKind } from "./lifecycle.ts";
 import type { AgentQuestion } from "./runner.ts";
 
@@ -111,14 +111,11 @@ const rows = (store: Store): string[] =>
 /** A promise and the handle that settles it, for a test that lets a run go on when it says so. */
 const deferred = <T,>(): { promise: Promise<T>; resolve: (value: T) => void } => {
   let resolve!: (value: T) => void;
-  const promise = new Promise<T>((settle) => {
-    resolve = settle;
+  const promise = new Promise<T>((done) => {
+    resolve = done;
   });
   return { promise, resolve };
 };
-
-/** Resolves once the run in flight has had its turn, so its record is on disk. */
-const settle = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 0));
 
 /** Hands out the record when its run finishes, so a test waits for the end rather than sleeps. */
 const ends = (): { ended: Promise<Probe>; onFinish: (record: Probe) => void } => {

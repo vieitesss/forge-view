@@ -61,3 +61,6 @@ export const yields =
 export const inFlight: Script = async function* () {
   await new Promise<void>(() => {});
 };
+
+/** Resolves once the run in flight has had its turn, so its record is on disk. */
+export const settle = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 0));

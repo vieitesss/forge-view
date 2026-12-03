@@ -4,7 +4,7 @@ import { join } from "node:path";
 
 import { EPOCH, fakeClock } from "../fake-clock.ts";
 import { openStore, type Store } from "../store/index.ts";
-import { fakeRunner, inFlight, removeScratch, yields, type Script } from "./fake-runner.ts";
+import { fakeRunner, inFlight, removeScratch, settle, yields, type Script } from "./fake-runner.ts";
 import type { AgentQuestion, AgentRunner } from "./runner.ts";
 import { createAgentSessions } from "./sessions.ts";
 import { createThreads, type Threads, type ThreadsDeps } from "./threads.ts";
@@ -41,9 +41,6 @@ const deps = (runner: AgentRunner, store: Store = trackedStore(), clock = fakeCl
 
 /** The Item a Thread is about, as the route hands it over. */
 const item = { repo: "acme/widgets", number: 42, kind: "issue" as const, title: "Add the widget" };
-
-/** Resolves once the run in flight has had its turn, so its record is on disk. */
-const settle = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 0));
 
 /** Waits for a state rather than sleeping for it: the lifecycle writes the state the test wants. */
 const until = async (threads: Threads, state: string) => {
