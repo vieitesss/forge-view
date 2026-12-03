@@ -303,11 +303,12 @@ export function createRecordLifecycle<T extends AgentRecord>({
       return record;
     },
     get(repo, number) {
-      const driving = inFlight.get(keyOf(repo, number));
+      const key = keyOf(repo, number);
+      const driving = inFlight.get(key);
       // A run in flight has no other copy; one whose repository left the Allowlist is not served,
       // as the store keeps no record of it either.
       if (driving !== undefined) return tracked(repo) ? driving.record : null;
-      return stored(keyOf(repo, number));
+      return stored(key);
     },
     dismiss(repo, number) {
       const key = keyOf(repo, number);
