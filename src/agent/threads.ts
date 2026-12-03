@@ -5,7 +5,6 @@
 
 import type { Clock } from "../clock.ts";
 import type { ItemKind } from "../github/types.ts";
-import { parseRepo } from "../repo-id.ts";
 import type { Store } from "../store/index.ts";
 import {
   createRecordLifecycle,
@@ -121,19 +120,12 @@ const isThread = (record: unknown): record is Thread => {
   if (typeof record !== "object" || record === null) return false;
   const thread = record as Partial<Thread>;
   return (
-    typeof thread.repo === "string" &&
-    parseRepo(thread.repo) !== null &&
-    typeof thread.number === "number" &&
-    Number.isSafeInteger(thread.number) &&
-    thread.number > 0 &&
     STATES.includes(thread.state as string) &&
-    isTextOrNull(thread.sessionId) &&
     isTextOrNull(thread.error) &&
     Array.isArray(thread.messages) &&
     // A record written before Handoff existed carries no field, and has had no Handoff.
     (thread.handoff === undefined || isHandoff(thread.handoff)) &&
-    (thread.question === null || Array.isArray(thread.question)) &&
-    Array.isArray(thread.denials)
+    (thread.question === null || Array.isArray(thread.question))
   );
 };
 

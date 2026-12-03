@@ -7,7 +7,6 @@
 // refresh through `onFinish`.
 
 import type { Clock } from "../clock.ts";
-import { parseRepo } from "../repo-id.ts";
 import type { Store } from "../store/index.ts";
 import { createRecordLifecycle, isTextOrNull, isTime, type Dismissal, type RecordKind, type RecordLifecycle } from "./lifecycle.ts";
 import type { AgentRunner, DeniedAction } from "./runner.ts";
@@ -76,25 +75,18 @@ const STATES: readonly string[] = ["running", "done", "failed"];
 /**
  * Whether a record read from disk is an Agent Session this server wrote. An older or foreign
  * shape has no fields to read, so it is skipped like an undecodable row instead of crashing
- * startup.
+ * startup. The fields every kind carries are the lifecycle's to judge.
  */
 const isAgentSession = (record: unknown): record is AgentSession => {
   if (typeof record !== "object" || record === null) return false;
   const session = record as Partial<AgentSession>;
   return (
-    typeof session.repo === "string" &&
-    parseRepo(session.repo) !== null &&
-    typeof session.number === "number" &&
-    Number.isSafeInteger(session.number) &&
-    session.number > 0 &&
     KINDS.some((kind) => kind === session.kind) &&
     STATES.includes(session.state as string) &&
     isTime(session.startedAt) &&
     (session.finishedAt === null || isTime(session.finishedAt)) &&
-    isTextOrNull(session.sessionId) &&
     isTextOrNull(session.result) &&
-    isTextOrNull(session.error) &&
-    Array.isArray(session.denials)
+    isTextOrNull(session.error)
   );
 };
 

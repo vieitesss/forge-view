@@ -9,7 +9,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import type { Clock } from "../clock.ts";
-import { foldRepo } from "../repo-id.ts";
+import { foldRepo, parseRepo } from "../repo-id.ts";
 import type { Store } from "../store/index.ts";
 import type { AgentAnswers, AgentEvent, AgentQuestion, AgentRunner, DeniedAction } from "./runner.ts";
 import { recordDenial } from "./runner.ts";
@@ -65,6 +65,25 @@ const isText = (value: unknown): boolean => typeof value === "string";
 export const isTextOrNull = (value: unknown): boolean => value === null || isText(value);
 
 /**
+ * Whether a record read from disk carries the fields every kind of Agent Session keeps: the Item it
+ * is about, the SDK session a later run resumes, and the tool calls its run refused. A kind judges
+ * only what it adds to these, so no kind checks them twice.
+ */
+export const isAgentRecord = (record: unknown): record is AgentRecord => {
+  if (typeof record !== "object" || record === null) return false;
+  const agent = record as Partial<AgentRecord>;
+  return (
+    typeof agent.repo === "string" &&
+    parseRepo(agent.repo) !== null &&
+    typeof agent.number === "number" &&
+    Number.isSafeInteger(agent.number) &&
+    agent.number > 0 &&
+    isTextOrNull(agent.sessionId) &&
+    Array.isArray(agent.denials)
+  );
+};
+
+/**
  * One kind of Agent Session record. Everything two kinds would otherwise write twice — the key
  * layout, the in-flight registry, the write only the driving run may make, the startup sweep, the
  * event fold, the scratch directory and the resolver an open question waits on — is this module's;
@@ -75,7 +94,7 @@ export interface RecordKind<T extends AgentRecord> {
   name: string;
   /** Which of the module's key layouts it lives under. */
   space: KeySpace;
-  /** Whether a record read from disk is one this server wrote; a row it refuses is dropped. */
+  /** Whether a record read from disk is one this server wrote, beyond the fields every kind keeps; a row it refuses is dropped. */
   valid(record: unknown): record is T;
   /**
    * The record a run starts from, before its first event; `at` is the Clock's time. Absent for a
@@ -164,7 +183,8 @@ export function createRecordLifecycle<T extends AgentRecord>({
 
   /** The record under a key this kind owns, when it is one this server wrote; a shape it never wrote is dropped, so it never comes back. */
   const accept = (key: string, record: unknown): T | null => {
-    if (kind.valid(record)) return record;
+    // What every kind's record carries is judged here, once: a kind judges only the fields it adds.
+    if (isAgentRecord(record) && kind.valid(record)) return record;
     store.deleteAgentSession(key);
     return null;
   };
