@@ -165,7 +165,6 @@ const threadKind: RecordKind<Thread> = {
   // A Thread's keys begin with its kind, so the Agent Sessions that share the table keep theirs.
   space: "prefix",
   valid: isThread,
-  create: (repo, number) => empty(repo, number),
   // Every turn continues the one session, and only a Handoff turn — the one whose line is running —
   // may write its one document.
   turn: (thread) => ({

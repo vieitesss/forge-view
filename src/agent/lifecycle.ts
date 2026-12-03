@@ -77,8 +77,11 @@ export interface RecordKind<T extends AgentRecord> {
   space: KeySpace;
   /** Whether a record read from disk is one this server wrote; a row it refuses is dropped. */
   valid(record: unknown): record is T;
-  /** The record a run starts from, before its first event; `at` is the Clock's time. */
-  create(repo: string, number: number, at: number): T;
+  /**
+   * The record a run starts from, before its first event; `at` is the Clock's time. Absent for a
+   * kind whose caller always makes the record, as a Thread does with the one it keeps.
+   */
+  create?(repo: string, number: number, at: number): T;
   /** What this turn is, from the record it runs; absent for a kind whose every run starts afresh. */
   turn?(record: T): TurnOptions;
   /** How a run of this kind stops to put a question to the owner; absent for a kind whose runs never ask. */
@@ -265,7 +268,10 @@ export function createRecordLifecycle<T extends AgentRecord>({
       const key = keyOf(input.repo, input.number);
       const driving = inFlight.get(key);
       if (driving !== undefined && kind.running(driving.record)) return driving.record;
-      const record = input.record ?? kind.create(input.repo, input.number, clock());
+      // A kind whose caller always makes the record has no `create`: a run started with neither is
+      // a caller's bug, and there is no record to guess at.
+      const record = input.record ?? kind.create?.(input.repo, input.number, clock());
+      if (record === undefined) throw new Error(`a run of ${kind.name} was started with no record, and ${kind.name} has no create`);
       const entry: Driving<T> = { record, answer: null };
       inFlight.set(key, entry);
       // The one write that opens the turn: the record on disk before the first event, so a restart
