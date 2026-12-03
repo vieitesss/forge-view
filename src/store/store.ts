@@ -40,16 +40,14 @@ export interface Store {
   /** Cached Items in Tracked Repositories whose Links point at this Item; a cached detail beats its listing row. */
   incomingLinks(repo: string, number: number): Item[];
   /**
-   * Every saved Agent Session record whose key `under` accepts, as `src/agent` wrote it: GitHub
-   * cannot refetch one. A scan names its own key space, so it never judges another kind's record
-   * — refused records are dropped, and a scan that answered for the whole table would drop every
-   * record that is not its own. A record `valid` refuses, like an undecodable one, is not a
-   * record: it is skipped, and not read again. A scan that names no keys — a test's, that reads
-   * what the code wrote — judges every record.
+   * Every saved Agent Session record, as the `key` it was saved under and the value written there
+   * — exactly what `src/agent` wrote, since GitHub cannot refetch one. Undecodable is skipped, not
+   * an error. What a value means, and whether it is still one this server wrote, is the business of
+   * the kind that owns its key.
    */
-  agentSessions<T>(under?: (key: string) => boolean, valid?: (record: unknown) => boolean): T[];
+  agentSessions(): Array<{ key: string; value: unknown }>;
   /** One saved Agent Session record, by the `key` it was saved under; null when there is none. */
-  agentSession<T>(key: string, valid?: (record: unknown) => boolean): T | null;
+  agentSession(key: string): unknown | null;
   /** Saves an Agent Session record under `key`; refused (false) for a repository outside the Allowlist. */
   putAgentSession(repo: string, key: string, value: unknown): boolean;
   /**
@@ -192,19 +190,13 @@ export function openStore(path: string = defaultStorePath(), clock: Clock = syst
     return true;
   });
 
-  /** A record read from a row: skipped when it cannot be decoded, dropped when `valid` refuses it. */
-  const sessionFrom = <T>(key: string, value: Uint8Array, valid: (record: unknown) => boolean): T | null => {
-    let record: unknown;
+  /** A record read from a row: an undecodable one is a miss, never a crash. */
+  const decodeRow = (value: Uint8Array): unknown | null => {
     try {
-      record = decode<unknown>(value);
+      return decode<unknown>(value);
     } catch {
-      // An unreadable record has nothing to fall back on: it is skipped, never a crash.
       return null;
     }
-    if (valid(record)) return record as T;
-    // Nor has one of a shape this app never wrote: it is dropped, so it never comes back.
-    deleteSessionKey.run(key);
-    return null;
   };
 
   const untrack = db.transaction((repo: string): void => {
@@ -268,19 +260,17 @@ export function openStore(path: string = defaultStorePath(), clock: Clock = syst
     putItem: (repo, number, detail) => write.immediate(repoId(repo), itemKey(repoId(repo), number), detail, [detail.item]),
     itemSummary,
     incomingLinks,
-    agentSessions: <T>(under: (key: string) => boolean = () => true, valid: (record: unknown) => boolean = () => true): T[] => {
-      const records: T[] = [];
+    agentSessions: () => {
+      const rows: Array<{ key: string; value: unknown }> = [];
       for (const row of selectSessionValues.all()) {
-        // A scan answers only for the keys it names: another kind's record is not its to drop.
-        if (!under(row.key)) continue;
-        const record = sessionFrom<T>(row.key, row.value, valid);
-        if (record !== null) records.push(record);
+        const value = decodeRow(row.value);
+        if (value !== null) rows.push({ key: row.key, value });
       }
-      return records;
+      return rows;
     },
-    agentSession: <T>(key: string, valid: (record: unknown) => boolean = () => true): T | null => {
+    agentSession: (key) => {
       const row = selectSessionValue.get(key);
-      return row === null ? null : sessionFrom<T>(key, row.value, valid);
+      return row === null ? null : decodeRow(row.value);
     },
     putAgentSession: (repo, key, value) => writeSession.immediate(repoId(repo), key, value),
     updateAgentSession: (repo, key, value) => updateSession.immediate(repoId(repo), key, value),
