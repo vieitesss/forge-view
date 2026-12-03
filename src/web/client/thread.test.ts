@@ -198,7 +198,7 @@ const composer = (text: string, commands: readonly ThreadCommand[] = COMMANDS) =
     offsetHeight: 26,
     clientHeight: 26,
     parentElement: { querySelector: (selector: string) => (selector === "[data-thread-send]" ? button : null) },
-    closest: (selector: string) => (selector === ".thread-panel" ? panel : null),
+    closest: (selector: string) => (selector === ".agent-panel" ? panel : null),
   };
   globals["getComputedStyle"] = () => ({ lineHeight: "21px", fontSize: "14px" });
   return { input: input as unknown as HTMLTextAreaElement, note, button };

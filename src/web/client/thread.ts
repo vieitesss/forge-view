@@ -1,4 +1,4 @@
-// The Thread panel, from the page: the ✦ Agent button folds it wherever it sits, the composer
+// The Agent Panel, from the page: the ✦ Agent button folds it wherever it sits, the composer
 // posts a message and the run's answer arrives by reading the page again — the server renders
 // every word of a Thread. A message that is one of the Item's slash commands starts that command's
 // run instead of asking the Thread anything. A run that is going or waiting on a question is
@@ -78,7 +78,7 @@ export function readMessage(text: string, commands: readonly ThreadCommand[]): M
 }
 
 const pageOf = (): HTMLElement | null => document.getElementById("item-page");
-const panelOf = (): HTMLElement | null => document.getElementById("thread-panel");
+const panelOf = (): HTMLElement | null => document.getElementById("agent-panel");
 
 /** The Item the panel is about, as its data attributes name it, or null when they name none. */
 const itemKey = (panel: HTMLElement): string | null => panel.dataset["thread"] ?? null;
@@ -256,7 +256,7 @@ async function post(panel: HTMLElement, path: string, body?: unknown): Promise<R
  * which the panel says in place, because nothing is recorded for the page to read again.
  */
 async function start(input: HTMLTextAreaElement, command: ThreadCommand): Promise<void> {
-  const panel = input.closest<HTMLElement>(".thread-panel");
+  const panel = input.closest<HTMLElement>(".agent-panel");
   if (!panel) return;
   input.disabled = true;
   syncSend(input);
@@ -281,7 +281,7 @@ async function start(input: HTMLTextAreaElement, command: ThreadCommand): Promis
 
 /** The composer's Enter: the message is sent, and the page reads back what the run does with it. */
 export async function send(input: HTMLTextAreaElement): Promise<void> {
-  const panel = input.closest<HTMLElement>(".thread-panel");
+  const panel = input.closest<HTMLElement>(".agent-panel");
   const path = panel?.dataset["threadPoll"];
   const text = input.value.trim();
   if (!panel || !path || text === "") return;
@@ -313,7 +313,7 @@ export async function send(input: HTMLTextAreaElement): Promise<void> {
 
 /** One option of the open question: the answer is the option's label, and it is sent as it is. */
 async function answer(option: HTMLButtonElement): Promise<void> {
-  const panel = option.closest<HTMLElement>(".thread-panel");
+  const panel = option.closest<HTMLElement>(".agent-panel");
   const path = panel?.dataset["threadPoll"];
   const question = option.dataset["threadAnswer"];
   const label = option.dataset["threadLabel"];

@@ -1,4 +1,4 @@
-// The Thread panel: an Item's one Thread, docked at the page's right edge and opened from the one
+// The Agent Panel: an Item's one Thread, docked at the page's right edge and opened from the one
 // control that is also its header — the ✦ Agent button. Pure HTML from a Thread record
 // (agent/threads.ts) and the Item's Agent Sessions (agent/sessions.ts); the browser half in
 // client/thread.ts folds it, sends, answers and follows a run. Nothing here starts a run: only the
@@ -99,7 +99,7 @@ export const threadButton = (thread: Thread, sessions: readonly AgentSession[] =
   const folded = threadStartsFolded(thread, sessions);
   const dot = dotOf(thread, sessions);
   const words = folded ? "Open" : "Collapse";
-  return html`<button type="button" class="thread-agent-button" data-thread-toggle aria-controls="thread-panel" aria-expanded="${folded ? "false" : "true"}" aria-label="${words} the Thread" aria-keyshortcuts="Meta+Shift+K Control+Shift+K" title="${words} the Thread (${CHORD})">${AGENT_ICON}Agent${dot && html`<span class="thread-dot ${dot.tone}" role="img" aria-label="${dot.words}" title="${dot.words}"></span>`}</button>`;
+  return html`<button type="button" class="thread-agent-button" data-thread-toggle aria-controls="agent-panel" aria-expanded="${folded ? "false" : "true"}" aria-label="${words} the Thread" aria-keyshortcuts="Meta+Shift+K Control+Shift+K" title="${words} the Thread (${CHORD})">${AGENT_ICON}Agent${dot && html`<span class="thread-dot ${dot.tone}" role="img" aria-label="${dot.words}" title="${dot.words}"></span>`}</button>`;
 };
 
 /** A message's time of day, as the server's clock wrote it. */
@@ -249,7 +249,7 @@ const composer = (thread: Thread, commands: readonly ThreadCommand[]): SafeHtml 
 </div>`;
 };
 
-export interface ThreadPanelInput {
+export interface AgentPanelInput {
   repo: string;
   number: number;
   thread: Thread;
@@ -264,9 +264,9 @@ export interface ThreadPanelInput {
  * with the owner's messages, the Item's runs and the composer at its foot. The status words live
  * on the button's dot, so the open panel does not repeat them.
  */
-export function threadPanel({ repo, number, thread, sessions, commands }: ThreadPanelInput): SafeHtml {
+export function agentPanel({ repo, number, thread, sessions, commands }: AgentPanelInput): SafeHtml {
   const empty = threadStartsFolded(thread, sessions);
-  return html`<aside class="thread-panel" id="thread-panel" aria-label="Thread about ${repo}#${number}" data-thread="${`${repo}#${number}`}" data-thread-poll="${threadPath(repo, number)}" data-thread-state="${thread.state}" data-thread-start="${empty ? "folded" : "open"}">
+  return html`<aside class="agent-panel" id="agent-panel" aria-label="Thread about ${repo}#${number}" data-thread="${`${repo}#${number}`}" data-thread-poll="${threadPath(repo, number)}" data-thread-state="${thread.state}" data-thread-start="${empty ? "folded" : "open"}">
   <div class="thread-head">${threadButton(thread, sessions)}</div>
   <div class="thread-body">${empty ? emptyThread(repo, number, commands) : conversation(thread, sessions)}${thread.question && questionBlock(thread.question)}${report(thread)}</div>
   ${composer(thread, commands)}

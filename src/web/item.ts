@@ -14,7 +14,7 @@ import { html, raw, type Child, type SafeHtml } from "./html.ts";
 import { CONFLICT_ICON, SYNC_ICON } from "./icons.ts";
 import { localLinks } from "./markdown.ts";
 import { flag, reviewFlag } from "./review.ts";
-import { AGENT_COMMANDS, agentPath, handoffPath, HANDOFF_COMMAND, offersHandoff, threadButton, threadPanel, threadStartsFolded, type ThreadCommand } from "./thread.ts";
+import { AGENT_COMMANDS, agentPath, handoffPath, HANDOFF_COMMAND, offersHandoff, threadButton, agentPanel, threadStartsFolded, type ThreadCommand } from "./thread.ts";
 
 const when = (iso: string): string => iso.slice(0, 16).replace("T", " ");
 
@@ -365,7 +365,7 @@ export function itemPage(
   <div class="tab-pane" data-pane="overview"><div id="graph-slot">${graphSlot(graph)}</div>${body}</div>
   <div class="tab-pane" data-pane="history">${panel("history", "History", history)}</div>
   ${diff}
-  ${threadPanel({ repo, number, thread, sessions, commands: threadCommands(detail, implementation, thread) })}
+  ${agentPanel({ repo, number, thread, sessions, commands: threadCommands(detail, implementation, thread) })}
 </div>`;
 }
 
