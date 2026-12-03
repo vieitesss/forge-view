@@ -1,10 +1,10 @@
 // The Agent Panel, from the page: the ✦ Agent button folds it wherever it sits, the composer
-// posts a message and the run's answer arrives by reading the page again — the server renders
-// every word of a Thread. A message that is one of the Item's slash commands starts that command's
-// run instead of asking the Thread anything. A run that is going or waiting on a question is
-// followed, so the page shows its end without a reload of the owner's own. The chord is a pure
-// function of the key and its modifiers, so its edges (a text field, a repeat, a composition) are
-// testable, and reading a message is one too.
+// posts a message and the run's answer arrives by reading the Agent Panel again — the server
+// renders every word of a Thread. A message that is one of the Item's slash commands starts that
+// command's run instead of asking the Thread anything. A run that is going or waiting on a
+// question is followed, so the page shows its end without a reload of the owner's own. The chord
+// is a pure function of the key and its modifiers, so its edges (a text field, a repeat, a
+// composition) are testable, and reading a message is one too.
 
 import type { ThreadCommand } from "../thread.ts";
 import { resumeAgentSessions } from "./agent-session.ts";
