@@ -3251,6 +3251,9 @@ test("a Handoff still running says so, and a Handoff that wrote no document says
   const running = await (await get(handler, "/item/acme/app/5")).text();
   expect(running).toContain(`data-thread-handoff`);
   expect(running).toContain(`<span class="thread-run-status running" role="status">running…</span>`);
+  // A Handoff still running has nothing to resume yet, so it offers no command to continue it.
+  const runningTurn = running.slice(running.indexOf("data-thread-handoff"), running.indexOf("</li>", running.indexOf("data-thread-handoff")));
+  expect(runningTurn).not.toContain("claude --resume");
 
   const { store: wroteNothing, handler: none } = app({ agentRunner: handoffAgent(null) });
   wroteNothing.track("acme/app");
@@ -3264,6 +3267,9 @@ test("a Handoff still running says so, and a Handoff that wrote no document says
   expect(failed).toContain(
     `<span class="thread-run-status failed" role="status">the run wrote no document</span>`,
   );
+  // A failed Handoff is over: the session it ran in is one the owner can continue in a terminal.
+  const failedTurn = failed.slice(failed.indexOf("data-thread-handoff"), failed.indexOf("</li>", failed.indexOf("data-thread-handoff")));
+  expect(failedTurn).toContain(`<code>claude --resume sdk-thread</code>`);
 });
 
 test("the Handoff route refuses a Thread with no session, and one that is running or waiting", async () => {
