@@ -870,6 +870,15 @@ test("the head's badge says whether the Item is an issue or a PR, and which stat
   expect(await badgeOf({ state: "CLOSED" })).toContain(`<span class="badge state-closed" role="img" title="Closed pull request" aria-label="Closed pull request">${PR_CLOSED_ICON}closed</span>`);
 });
 
+test("a PR closed while still a draft reads closed, not draft, in the head and the pinned line", async () => {
+  const html = await itemPageOf({ state: "CLOSED", isDraft: true });
+  const { identity } = rowsOf(html);
+  const bar = html.slice(html.indexOf(`class="item-compact"`), html.indexOf(`class="tabs"`));
+
+  expect(identity).toContain(`<span class="badge state-closed" role="img" title="Closed pull request" aria-label="Closed pull request">${PR_CLOSED_ICON}closed</span>`);
+  expect(bar).toContain(`<span class="pr-icon state-closed">${PR_CLOSED_ICON}</span>`);
+});
+
 test("the Agent button closes the title line and stays out of the identity row", async () => {
   const { store, handler } = app();
   store.track("acme/busy");
