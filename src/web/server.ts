@@ -211,6 +211,9 @@ export function createHandler(deps: AppDeps): (request: Request) => Promise<Resp
   // a turn that ends leaves nothing for the poller to refresh.
   const threads = createThreads({ runner: agentRunner, clock, store });
 
+  // One id per running server: a tab that sees it change knows the server restarted and reloads.
+  const bootId = crypto.randomUUID();
+
   const shell = (title: string, active: string, content: Child): SafeHtml =>
     page({ title, repos: store.trackedRepositories(), login, active, content });
 
@@ -641,6 +644,7 @@ export function createHandler(deps: AppDeps): (request: Request) => Promise<Resp
       }
       const [head, a, b, c] = parts;
       if (pathname === "/") return get(home);
+      if (head === "api" && a === "boot" && parts.length === 2) return get(() => Response.json({ bootId }));
       if (head === "repo" && a && b && parts.length === 3) return get(() => repo(a, b));
       if (head === "item" && a && b && c && parts.length === 4) return get(() => item(a, b, c));
       if (head === "api" && a === "item" && b && c && parts.length === 5 && parts[4]) return get(() => hoverItem(b, c, parts[4]!));

@@ -12,6 +12,7 @@ import { installHomeKey } from "./home-key.ts";
 import { installHoverCards } from "./hover.ts";
 import { installThread } from "./thread.ts";
 import { installPopovers } from "./popover.ts";
+import { installReload } from "./reload.ts";
 import { installSections } from "./sections.ts";
 import { installSearch } from "./search.ts";
 import { installSidebar } from "./sidebar.ts";
@@ -30,6 +31,7 @@ installCopilot();
 installUpdateBranch();
 installAgentSessions();
 installThread();
+installReload();
 // The script runs before the page body: a server-rendered Item page is mounted once it is parsed.
 document.addEventListener("DOMContentLoaded", () => {
   mountPageGraph();

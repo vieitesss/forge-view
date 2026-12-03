@@ -197,6 +197,18 @@ test("a client bundle carries an ETag, and a matching If-None-Match gets a 304 w
   expect(await again.text()).toBe("");
 });
 
+test("the boot id is one per server, so a restarted server hands every tab a new one", async () => {
+  const before = app();
+  const after = app();
+  const bootId = async (handler: ReturnType<typeof app>["handler"]): Promise<unknown> =>
+    (await (await get(handler, "/api/boot")).json()).bootId;
+
+  const first = await bootId(before.handler);
+  expect(typeof first).toBe("string");
+  expect(await bootId(before.handler)).toBe(first);
+  expect(await bootId(after.handler)).not.toBe(first);
+});
+
 test("a page preloads the Geist faces its first screen draws text in, and each one is served", async () => {
   const { handler } = app();
 
