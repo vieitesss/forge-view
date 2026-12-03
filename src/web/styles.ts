@@ -96,7 +96,10 @@ h2 { font-size: 15px; }
 .muted { color: var(--muted); }
 .badge { display: inline-flex; align-items: center; gap: var(--space-1); font-size: 11px; text-transform: uppercase; letter-spacing: .06em; padding: 1px var(--space-2); border-radius: 4px;
   border: 1px solid color-mix(in srgb, currentColor 40%, transparent); color: var(--muted); }
-.badge svg { width: 12px; height: 12px; fill: currentColor; }
+/* The glyphs of a number or an uppercase word sit about a pixel above the centre of the line box
+   that holds them, since no glyph fills a line box's descender: an icon centred on that box reads
+   low. Raise the icon onto the text's ink instead; a relative offset moves no row. */
+.badge svg { width: 12px; height: 12px; fill: currentColor; position: relative; top: -1px; }
 .badge.state-open { color: var(--ok); }
 .badge.state-merged { color: var(--merged); }
 .badge.state-closed { color: var(--closing); }
@@ -113,6 +116,8 @@ h2 { font-size: 15px; }
 .pr-title { flex: 1 1 auto; min-width: 0; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .pr-icon, .pr-flag { display: inline-flex; flex: none; }
 .pr-icon svg { width: 16px; height: 16px; fill: currentColor; }
+/* The same optical offset as the badge's icon, and for the same reason. */
+.pr-icon { position: relative; top: -1px; }
 .pr-icon.state-open { color: var(--ok); } .pr-icon.state-merged { color: var(--merged); } .pr-icon.state-closed { color: var(--closing); }
 .pr-icon.draft { color: var(--muted); }
 .pr-flags { display: inline-flex; gap: var(--space-2); flex: none; }
