@@ -166,6 +166,11 @@ test("a chain of reads runs freely, and a chain with any other command does not"
     "cat a | tee b",
     // A redirect other than the three that write nothing, and a substitution inside a chain.
     "ls > out",
+    // A redirect is a whole token: text glued to it makes a file name, so it is no redirect.
+    "ls >/dev/null.txt",
+    "ls 2>/dev/nullfoo",
+    "ls 2>&1x",
+    "ls >/dev/null/x",
     "cd $(pwd)",
     "ls *",
     // `fetch` runs a program or reads a config when it is told to. git accepts an abbreviated long

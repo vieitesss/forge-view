@@ -172,6 +172,15 @@ const PLAIN_READS = new Set(["ls", "cat", "head", "tail", "wc", "grep", "rg", "p
 /** The redirects a read may carry: they duplicate or discard a stream and write no file. */
 const REDIRECTS = ["2>&1", "2>/dev/null", ">/dev/null"];
 
+/**
+ * Whether the token that begins at `at` ends there: what follows a redirect must be a separator, a
+ * space, or nothing at all, because anything else makes the redirect a word the shell writes to.
+ */
+const endsToken = (text: string, at: number): boolean => {
+  const next = text[at];
+  return next === undefined || next === " " || next === "\t" || next === "&" || next === "|" || next === ";";
+};
+
 /** The characters a command may not carry: they substitute, group, or run in the background. */
 const REFUSED = "<>&$`()\\{}";
 
@@ -234,7 +243,10 @@ const segmentsOf = (rest: string): string[][] | null => {
       continue;
     }
     // A redirect is read where a token begins, so `2>&1` stays the one token the shell makes of it.
-    const redirect = started ? undefined : REDIRECTS.find((candidate) => rest.startsWith(candidate, i));
+    // A word glued to it — `>/dev/null.txt`, `2>&1x` — is a file name, so it is no redirect here.
+    const redirect = started
+      ? undefined
+      : REDIRECTS.find((candidate) => rest.startsWith(candidate, i) && endsToken(rest, i + candidate.length));
     if (redirect !== undefined) {
       tokens.push(redirect);
       i += redirect.length;
