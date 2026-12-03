@@ -3064,6 +3064,9 @@ test("an open Thread shows the owner's words tinted and the agent's reply as Mar
   expect(page).not.toContain(`href="javascript:`);
   // With a message in it the Thread offers Handoff too, and the composer's note names both commands.
   expect(page).toContain("Ask anything, or type /update-pr-body, /handoff.");
+  // The run has a session, so the command that resumes it is there while the Thread is idle too.
+  expect(page).toContain(`<code>claude --resume sdk-thread</code>`);
+  expect(page).toContain(`data-thread-copy="claude --resume sdk-thread"`);
 });
 
 test("a waiting Thread asks its question on the page and answers it there", async () => {
@@ -3086,9 +3089,11 @@ test("a waiting Thread asks its question on the page and answers it there", asyn
   expect(page).toContain(
     `data-thread-label="cherry"><span>cherry</span><span class="thread-option-note">the sour one</span></button>`,
   );
-  // The box is closed while the question owns the turn, and the note says why.
+  // The box is closed while the question owns the turn, and the note says where the answer goes.
   expect(page).toContain(`<textarea class="thread-input" data-thread-input rows="1" disabled`);
-  expect(page).toContain("Answer above, or ask your own question.");
+  expect(page).toContain("Answer the question above.");
+  // Waiting on a question, the session it is in is still one the owner can resume.
+  expect(page).toContain(`data-thread-copy="claude --resume sdk-thread"`);
 });
 
 test("a running Thread says so on the button, and its composer waits", async () => {
@@ -3154,19 +3159,24 @@ test("the command list is the Item's own, and an Item that offers none says so",
 });
 
 test("the panel is a viewport-tall column whose header holds the button where the title line had it", () => {
-  // The width lives on the page, because opening the panel takes it from the Item's column.
+  // The width lives on the page, because opening the panel takes it from the Item's column...
   expect(styleRule("body:has(#thread-panel)")).toContain("--thread-panel: 380px");
   expect(styleRule("body:has(#item-page:not([data-thread-folded])) main.shell")).toContain(
     "margin-right: var(--thread-panel)",
   );
+  // ...and only where the column keeps a readable width: narrower than that, the panel lies over
+  // the page and takes nothing from it.
+  expect(STYLES).toContain("@media (min-width: 1100px) {\nbody:has(#item-page:not([data-thread-folded])) main.shell");
   // A column of its own at the page's right edge, as tall as the viewport, never scrolled itself.
   expect(styleRule("#thread-panel")).toContain("position: fixed");
   expect(styleRule("#thread-panel")).toContain("top: 0");
   expect(styleRule("#thread-panel")).toContain("right: 0");
   expect(styleRule("#thread-panel")).toContain("height: 100dvh");
   expect(styleRule("#thread-panel")).toContain("width: var(--thread-panel)");
-  // Only the conversation scrolls; the head and the composer stay where they are.
+  // Only the conversation scrolls; the head and the composer stay where they are. An unbroken
+  // string wraps inside it, so no message gets a scrollbar of its own.
   expect(styleRule("#thread-panel .thread-body")).toContain("overflow-y: auto");
+  expect(styleRule("#thread-panel .thread-body")).toContain("overflow-wrap: anywhere");
   expect(styleRule("#thread-panel .thread-composer")).toContain("flex: none");
   // The header's right edge is the title line's: the page's gutter, then the column's centring.
   expect(styleRule("#thread-panel .thread-head")).toContain("justify-content: flex-end");
