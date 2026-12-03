@@ -22,8 +22,8 @@ const userLink = (login: string | null): SafeHtml =>
     ? html`<a class="user-ref" href="https://github.com/${login}" target="_blank" rel="noreferrer">${avatar(login)}</a>`
     : html`<span class="muted">ghost</span>`;
 
-const ghLink = (url: string, label: Child = "↗", marked = false): SafeHtml =>
-  html`<a class="gh" href="${url}" target="_blank" rel="noreferrer"${marked && html` ${GH_LINK_ATTRS}`}>${label}</a>`;
+const ghLink = (url: string, label: Child = "↗"): SafeHtml =>
+  html`<a class="gh" href="${url}" target="_blank" rel="noreferrer">${label}</a>`;
 
 /**
  * The page's stand-in while the Item is fetched: its name and skeleton lines, plus the header
@@ -377,4 +377,4 @@ export function itemPage(
 
 /** An Item of a repository outside the Allowlist: its name and the way to GitHub, nothing fetched. */
 export const untrackedItem = (repo: string, number: number, title: string): SafeHtml =>
-  html`<h1>${title}</h1><p class="muted">Not a tracked repository</p><p>${ghLink(`https://github.com/${repo}/issues/${number}`, "open on GitHub ↗", true)}</p>`;
+  html`<h1>${title}</h1><p class="muted">Not a tracked repository</p><p><a class="gh" href="https://github.com/${repo}/issues/${number}" target="_blank" rel="noreferrer" ${GH_LINK_ATTRS}>open on GitHub ↗</a></p>`;

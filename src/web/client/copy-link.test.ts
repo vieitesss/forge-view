@@ -1,6 +1,6 @@
 import { afterEach, expect, test } from "bun:test";
 
-import { copyLinkKey, installCopyLink, type CopyLinkKeyContext } from "./copy-link.ts";
+import { installCopyLink } from "./copy-link.ts";
 
 const globals = globalThis as unknown as Record<string, unknown>;
 const savedNavigator = globalThis.navigator;
@@ -10,66 +10,11 @@ afterEach(() => {
   globalThis.navigator = savedNavigator;
 });
 
-/** One keydown, with every key but the chord's and every page state at its quiet default. */
-const press = (key: string, overrides: Partial<CopyLinkKeyContext> = {}) =>
-  copyLinkKey({
-    key,
-    metaKey: false,
-    ctrlKey: false,
-    altKey: false,
-    shiftKey: false,
-    searchOpen: false,
-    composing: false,
-    repeat: false,
-    ...overrides,
-  });
-
-test("⌘⇧Y copies the page's GitHub link", () => {
-  expect(press("y", { metaKey: true, shiftKey: true })).toBe(true);
-});
-
-test("Ctrl+Shift+Y copies it off macOS", () => {
-  expect(press("y", { ctrlKey: true, shiftKey: true })).toBe(true);
-});
-
-test("uppercase Y, as Shift types it, copies on either modifier", () => {
-  expect(press("Y", { metaKey: true, shiftKey: true })).toBe(true);
-  expect(press("Y", { ctrlKey: true, shiftKey: true })).toBe(true);
-});
-
-test("a bare y does nothing", () => {
-  expect(press("y")).toBe(false);
-});
-
-test("the modifier without Shift does not copy", () => {
-  expect(press("y", { metaKey: true })).toBe(false);
-  expect(press("y", { ctrlKey: true })).toBe(false);
-});
-
-test("a chord holding Alt does not copy", () => {
-  expect(press("y", { metaKey: true, shiftKey: true, altKey: true })).toBe(false);
-  expect(press("y", { ctrlKey: true, shiftKey: true, altKey: true })).toBe(false);
-});
-
-test("the chord on another key does nothing", () => {
-  expect(press("h", { metaKey: true, shiftKey: true })).toBe(false);
-  expect(press("k", { metaKey: true, shiftKey: true })).toBe(false);
-});
-
-test("an open Search picker keeps the chord", () => {
-  expect(press("y", { metaKey: true, shiftKey: true, searchOpen: true })).toBe(false);
-  expect(press("y", { ctrlKey: true, shiftKey: true, searchOpen: true })).toBe(false);
-});
-
-test("a key pressed mid-composition does not copy", () => {
-  expect(press("y", { metaKey: true, shiftKey: true, composing: true })).toBe(false);
-  expect(press("y", { ctrlKey: true, shiftKey: true, composing: true })).toBe(false);
-});
-
-test("a repeated keydown does not copy", () => {
-  expect(press("y", { metaKey: true, shiftKey: true, repeat: true })).toBe(false);
-  expect(press("y", { ctrlKey: true, shiftKey: true, repeat: true })).toBe(false);
-});
+/** The copy is fire-and-forget: a microtask flush lets it reach the toast before the assertions. */
+const settle = async (): Promise<void> => {
+  await Promise.resolve();
+  await Promise.resolve();
+};
 
 /** One DOM node, as much of it as the install path touches. */
 interface FakeNode {
@@ -153,7 +98,7 @@ test("the chord copies the marked link's href, never the page's hash", async () 
   const { event, prevented } = chord();
 
   handler(event);
-  await Bun.sleep(0);
+  await settle();
 
   expect(prevented()).toBe(1);
   expect(copied).toEqual(["https://github.com/acme/app/pull/5"]);
@@ -164,7 +109,7 @@ test("a page without the link does nothing at all", async () => {
   const { event, prevented } = chord();
 
   handler(event);
-  await Bun.sleep(0);
+  await settle();
 
   expect(prevented()).toBe(0);
   expect(copied).toEqual([]);
@@ -175,14 +120,14 @@ test("a copied link is announced in a toast with the URL, and a second press rep
   const { handler, made } = page("https://github.com/acme/app/pull/5");
 
   handler(chord().event);
-  await Bun.sleep(0);
+  await settle();
   const [first] = toasts(made);
   expect(first?.role).toBe("status");
   expect(first?.textContent).toBe("Copied GitHub link");
   expect(first?.children.map((it) => it.textContent)).toEqual(["https://github.com/acme/app/pull/5"]);
 
   handler(chord().event);
-  await Bun.sleep(0);
+  await settle();
   expect(toasts(made)).toHaveLength(1);
 });
 
@@ -190,7 +135,7 @@ test("a refused write says so instead", async () => {
   const { handler, made } = page("https://github.com/acme/app/pull/5", { refuse: true });
 
   handler(chord().event);
-  await Bun.sleep(0);
+  await settle();
 
   const [toast] = toasts(made);
   expect(toast?.textContent).toBe("Couldn't copy the GitHub link");

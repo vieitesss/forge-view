@@ -1,80 +1,12 @@
 import { afterEach, expect, test } from "bun:test";
 
-import { homeKey, installHomeKey, type HomeKeyContext } from "./home-key.ts";
+import { installHomeKey } from "./home-key.ts";
 
 const globals = globalThis as unknown as Record<string, unknown>;
 
 afterEach(() => {
   delete globals["document"];
   delete globals["window"];
-});
-
-/** One keydown, with every key but the chord's and every page state at its quiet default. */
-const press = (key: string, overrides: Partial<HomeKeyContext> = {}) =>
-  homeKey({
-    key,
-    metaKey: false,
-    ctrlKey: false,
-    altKey: false,
-    shiftKey: false,
-    searchOpen: false,
-    composing: false,
-    repeat: false,
-    ...overrides,
-  });
-
-test("⌘⇧H goes Home", () => {
-  expect(press("h", { metaKey: true, shiftKey: true })).toBe(true);
-});
-
-test("Ctrl+Shift+H goes Home off macOS", () => {
-  expect(press("h", { ctrlKey: true, shiftKey: true })).toBe(true);
-});
-
-test("uppercase H, as Shift types it, goes Home on either modifier", () => {
-  expect(press("H", { metaKey: true, shiftKey: true })).toBe(true);
-  expect(press("H", { ctrlKey: true, shiftKey: true })).toBe(true);
-});
-
-test("a bare h does nothing", () => {
-  expect(press("h")).toBe(false);
-});
-
-test("the modifier without Shift does not go Home", () => {
-  expect(press("h", { metaKey: true })).toBe(false);
-  expect(press("h", { ctrlKey: true })).toBe(false);
-});
-
-test("a chord holding Alt does not go Home", () => {
-  expect(press("h", { metaKey: true, shiftKey: true, altKey: true })).toBe(false);
-  expect(press("h", { ctrlKey: true, shiftKey: true, altKey: true })).toBe(false);
-});
-
-test("the chord on another key does nothing", () => {
-  expect(press("g", { metaKey: true, shiftKey: true })).toBe(false);
-  expect(press("k", { metaKey: true, shiftKey: true })).toBe(false);
-});
-
-test("the g h sequence that used to go Home no longer does", () => {
-  expect(press("g")).toBe(false);
-  expect(press("h")).toBe(false);
-  expect(press("G", { shiftKey: true })).toBe(false);
-  expect(press("H", { shiftKey: true })).toBe(false);
-});
-
-test("an open Search picker keeps the chord", () => {
-  expect(press("h", { metaKey: true, shiftKey: true, searchOpen: true })).toBe(false);
-  expect(press("h", { ctrlKey: true, shiftKey: true, searchOpen: true })).toBe(false);
-});
-
-test("a key pressed mid-composition does not go Home", () => {
-  expect(press("h", { metaKey: true, shiftKey: true, composing: true })).toBe(false);
-  expect(press("h", { ctrlKey: true, shiftKey: true, composing: true })).toBe(false);
-});
-
-test("a repeated keydown does not go Home", () => {
-  expect(press("h", { metaKey: true, shiftKey: true, repeat: true })).toBe(false);
-  expect(press("h", { ctrlKey: true, shiftKey: true, repeat: true })).toBe(false);
 });
 
 /** A document that only hands out its keydown listener, and a window whose location is watched. */

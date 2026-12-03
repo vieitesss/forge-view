@@ -1117,19 +1117,18 @@ test("every page marks its GitHub link for the copy chord, with the title and th
   store.track("acme/app");
   store.putItem("acme/app", 5, detail("acme/app", 5));
   store.putRepo("acme/app", listing("acme/app", [pr("acme/app", 7)]));
-  const marked = MARKED;
 
   const item = await (await get(handler, "/item/acme/app/5")).text();
-  expect(item).toContain(`<a class="gh-ref" href="https://github.com/acme/app/pull/5" target="_blank" rel="noreferrer" ${marked}>acme/app#5</a>`);
+  expect(item).toContain(`<a class="gh-ref" href="https://github.com/acme/app/pull/5" target="_blank" rel="noreferrer" ${MARKED}>acme/app#5</a>`);
 
   const repo = await (await get(handler, "/repo/acme/app")).text();
-  expect(repo).toContain(`<a class="repo-name" href="https://github.com/acme/app" target="_blank" rel="noreferrer" ${marked}>acme/app</a>`);
+  expect(repo).toContain(`<a class="repo-name" href="https://github.com/acme/app" target="_blank" rel="noreferrer" ${MARKED}>acme/app</a>`);
 
   const untrackedItem = await (await get(handler, "/item/other/thing/3")).text();
-  expect(untrackedItem).toContain(`<a class="gh" href="https://github.com/other/thing/issues/3" target="_blank" rel="noreferrer" ${marked}>open on GitHub ↗</a>`);
+  expect(untrackedItem).toContain(`<a class="gh" href="https://github.com/other/thing/issues/3" target="_blank" rel="noreferrer" ${MARKED}>open on GitHub ↗</a>`);
 
   const untrackedRepo = await (await get(handler, "/repo/other/thing")).text();
-  expect(untrackedRepo).toContain(`<a class="gh" href="https://github.com/other/thing" target="_blank" rel="noreferrer" ${marked}>open on GitHub ↗</a>`);
+  expect(untrackedRepo).toContain(`<a class="gh" href="https://github.com/other/thing" target="_blank" rel="noreferrer" ${MARKED}>open on GitHub ↗</a>`);
 });
 
 test("History interleaves comments, review threads and commits, newest first", async () => {
