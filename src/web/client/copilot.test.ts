@@ -23,6 +23,7 @@ interface FakeNode {
   textContent: string;
   setAttribute: (name: string, value: string) => void;
   append: (child: FakeNode) => void;
+  remove: () => void;
 }
 
 /** One Copilot button, as much of it as the handler touches. */
@@ -62,6 +63,9 @@ const page = (answer: unknown) => {
         if (name === "role") it.role = value;
       },
       append: (child) => it.children.push(child),
+      remove: () => {
+        // the toast hides itself on a timer; the fake has nothing to take out of the page
+      },
     };
     made.push(it);
     return it;

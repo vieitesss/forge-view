@@ -14,7 +14,7 @@ import { openStore, type Store } from "../store/index.ts";
 import { avatar } from "./avatar.ts";
 import { ISSUE_CLOSED_ICON, ISSUE_ICON, MERGED_ICON, PR_CLOSED_ICON, PR_DRAFT_ICON, PR_ICON } from "./icons.ts";
 import { createHandler } from "./server.ts";
-import { STYLES } from "./styles.ts";
+import { STYLES, THEME_COLOR } from "./styles.ts";
 
 let store: Store | undefined;
 /** Every run's working directory: a real temp directory the registry created. */
@@ -1573,16 +1573,15 @@ test("every page opens with a skip link that targets the content column", async 
   expect(html).toContain(`<main class="shell" id="main" tabindex="-1">`);
 });
 
-test("the browser chrome follows the stylesheet's light and dark backgrounds", async () => {
+test("the browser chrome names the stylesheet's light and dark backgrounds", async () => {
   const { store, handler } = app();
   store.track("acme/app");
 
   const html = await (await get(handler, "/")).text();
   const head = html.slice(html.indexOf("<head>"), html.indexOf("</head>"));
-  const [light, dark] = [...STYLES.matchAll(/--bg: (#[0-9a-f]{6})/g)].map((match) => match[1]);
 
-  expect(head).toContain(`<meta name="theme-color" content="${light}" media="(prefers-color-scheme: light)">`);
-  expect(head).toContain(`<meta name="theme-color" content="${dark}" media="(prefers-color-scheme: dark)">`);
+  expect(head).toContain(`<meta name="theme-color" content="${THEME_COLOR.light}" media="(prefers-color-scheme: light)">`);
+  expect(head).toContain(`<meta name="theme-color" content="${THEME_COLOR.dark}" media="(prefers-color-scheme: dark)">`);
 });
 
 test("the Home link shows the ⌘⇧H shortcut the way Search shows ⌘K, and names it for assistive tech", async () => {

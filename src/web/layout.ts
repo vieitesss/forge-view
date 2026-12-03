@@ -2,7 +2,7 @@
 
 import { html, raw, type Child, type SafeHtml } from "./html.ts";
 import { BRAND_ICON, HOME_ICON, SEARCH_ICON, SIDEBAR_COLLAPSE_ICON, SIDEBAR_EXPAND_ICON } from "./icons.ts";
-import { STYLES } from "./styles.ts";
+import { STYLES, THEME_COLOR } from "./styles.ts";
 
 export const itemHref = (repo: string, number: number): string => `/item/${repo}/${number}`;
 export const repoHref = (repo: string): string => `/repo/${repo}`;
@@ -84,12 +84,6 @@ const searchDialog = html`<dialog class="search-modal" id="search-modal" role="d
  * the fallback font and shifts when Geist arrives. Mono and Bold wait for their first use.
  */
 const PRELOADED_FONTS = ["Geist-Regular.woff2", "Geist-Medium.woff2", "Geist-SemiBold.woff2"];
-
-/**
- * The `--bg` pair from `styles.ts`, one per colour scheme: the browser's own chrome (the tab strip
- * on a phone) takes its colour from a `<meta>`, which cannot read a custom property.
- */
-const THEME_COLOR = { light: "#ffffff", dark: "#0e0e0f" } as const;
 
 export function page({ title, repos, login, active, content }: PageOptions): SafeHtml {
   return html`<!doctype html>

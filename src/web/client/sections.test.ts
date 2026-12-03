@@ -21,7 +21,6 @@ interface FakeNode {
 
 /** A page whose `<main>` is where a section's failure goes, and an empty `window` to take over. */
 const page = () => {
-  const made: FakeNode[] = [];
   const node = (): FakeNode => {
     const it: FakeNode = {
       className: "",
@@ -33,7 +32,6 @@ const page = () => {
       },
       append: (child) => it.children.push(child),
     };
-    made.push(it);
     return it;
   };
   const main = node();

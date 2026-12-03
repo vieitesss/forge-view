@@ -1,6 +1,13 @@
 // The one stylesheet: self-hosted fonts, a neutral palette that follows the system's light or
 // dark preference, and the sidebar, Home and shared building blocks.
 
+/**
+ * The `--bg` pair, one per colour scheme: the browser's own chrome (the tab strip on a phone) takes
+ * its colour from a `<meta>`, which cannot read a custom property, so `layout.ts` names these too.
+ * Interpolated below: one owner for the value.
+ */
+export const THEME_COLOR = { light: "#ffffff", dark: "#0e0e0f" } as const;
+
 export const STYLES = `
 @font-face { font-family: "Geist"; src: url("/fonts/Geist-Regular.woff2") format("woff2"); font-weight: 400; font-display: swap; }
 @font-face { font-family: "Geist"; src: url("/fonts/Geist-Medium.woff2") format("woff2"); font-weight: 500; font-display: swap; }
@@ -12,7 +19,7 @@ export const STYLES = `
 @font-face { font-family: "Helix Mono"; src: url("/fonts/HelixMono-Bold.woff2") format("woff2"); font-weight: 700; font-display: swap; }
 /* Light by default; the system's dark preference swaps the palette. No manual toggle. */
 :root {
-  --bg: #ffffff; --panel: #f7f7f8; --panel-2: #ececee; --line: #d4d4d8; --text: #1a1a1c;
+  --bg: ${THEME_COLOR.light}; --panel: #f7f7f8; --panel-2: #ececee; --line: #d4d4d8; --text: #1a1a1c;
   --muted: #5c5c63; --closing: #cf222e; --ok: #1a7f37; --warn: #9a6700; --merged: #8250df;
   --agent: #0b62c4;
   --code-bg: #f7f7f8; --add-bg: #dafbe1; --del-bg: #ffebe9; --hunk-bg: #ececee; --gap-bg: #f1f1f3;
@@ -30,7 +37,7 @@ export const STYLES = `
 }
 @media (prefers-color-scheme: dark) {
   :root {
-    --bg: #0e0e0f; --panel: #151516; --panel-2: #1d1d1f; --line: #2c2c2f; --text: #ececee;
+    --bg: ${THEME_COLOR.dark}; --panel: #151516; --panel-2: #1d1d1f; --line: #2c2c2f; --text: #ececee;
     --muted: #9a9aa1; --closing: #e0705a; --ok: #5fbf86; --warn: #d9a750; --merged: #b18ae0;
     --agent: #7cb3f0;
     --code-bg: #0a0a0b; --add-bg: #12281b; --del-bg: #2b1614; --hunk-bg: #121213; --gap-bg: #080809;
@@ -123,7 +130,7 @@ h2 { font-size: 15px; text-wrap: balance; }
 .gh { font-size: 12px; color: var(--muted); }
 /* A Tracked Repository on Home: a heading and its list, no box. */
 .repo-group { margin-bottom: var(--space-6); }
-.repo-group h2 { font-size: 22px; line-height: 1.3; margin: 0 0 var(--space-2); display: flex; gap: var(--space-3); align-items: baseline; text-wrap: balance; }
+.repo-group h2 { font-size: 22px; line-height: 1.3; margin: 0 0 var(--space-2); display: flex; gap: var(--space-3); align-items: baseline; }
 .repo-group h2 .gh { font-size: 12px; font-weight: 400; }
 .repo-error { margin: var(--space-1) var(--space-2) 0; font-size: 12px; color: var(--muted); }
 /* Dense GitHub-style rows: state icon, #n, title, status icons, updated time at the right. */
