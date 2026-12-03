@@ -78,9 +78,11 @@ const parts = () => ({ ok: true, json: async () => ({ button: BUTTON, panel: PAN
 
 /** A textarea as the swap reads and writes one: its text, its caret, its height and its focus. */
 const textarea = (value: string, caret: [number, number] = [0, 0]) => {
+  const button = { disabled: false };
   const box = {
     value,
-    disabled: false,
+    readOnly: false,
+    button,
     selectionStart: caret[0],
     selectionEnd: caret[1],
     caret,
@@ -89,7 +91,7 @@ const textarea = (value: string, caret: [number, number] = [0, 0]) => {
     scrollHeight: 26,
     offsetHeight: 26,
     clientHeight: 26,
-    parentElement: { querySelector: (_selector: string): unknown => null },
+    parentElement: { querySelector: (selector: string): unknown => (selector === "[data-thread-send]" ? button : null) },
     closest: (_selector: string): unknown => null,
     focus: () => {
       box.focused = true;
@@ -111,7 +113,7 @@ const asData = (commands: readonly ThreadCommand[]) =>
  * A page holding the Agent Panel, with every part the swap touches: the panel and its composer, the
  * fold on the page, the title line's `.item-agents`, and the panel the server's answer parses into.
  */
-function panelPage(options: { text?: string; caret?: [number, number]; focused?: boolean; folded?: boolean; state?: string; thread?: string } = {}) {
+function panelPage(options: { text?: string; caret?: [number, number]; focused?: boolean; folded?: boolean; state?: string; from?: string; thread?: string } = {}) {
   const thread = options.thread ?? THREAD;
   const old = textarea(options.text ?? "", options.caret);
   const fresh = textarea("", [0, 0]);
@@ -124,7 +126,7 @@ function panelPage(options: { text?: string; caret?: [number, number]; focused?:
     querySelectorAll: () => [] as unknown[],
   };
   const panel = {
-    dataset: { threadSwap: SWAP, threadPoll: thread, threadState: "idle", threadStart: "open" },
+    dataset: { threadSwap: SWAP, threadPoll: thread, threadState: options.from ?? "idle", threadStart: "open" },
     querySelector: (selector: string) => (selector === "[data-thread-input]" ? old : null),
     querySelectorAll: (selector: string) => (selector === "[data-thread-command]" ? asData(COMMANDS) : []),
     replaceWith: (element: unknown) => void swapped.push(element),
@@ -133,7 +135,10 @@ function panelPage(options: { text?: string; caret?: [number, number]; focused?:
   const next = {
     dataset: { threadPoll: thread, threadState: options.state ?? "idle", threadStart: "open" },
     querySelector: (selector: string) => (selector === "[data-thread-input]" ? fresh : null),
+    querySelectorAll: (selector: string) => (selector === "[data-thread-command]" ? asData(COMMANDS) : []),
   };
+  // The swapped-in box is the one the page holds, so its panel is the one its state comes from.
+  fresh.closest = (selector: string) => (selector === ".agent-panel" ? next : null);
   const agents = { innerHTML: "" };
   globals["getComputedStyle"] = () => ({ lineHeight: "21px", fontSize: "14px" });
   globals["document"] = {
@@ -363,7 +368,7 @@ const composer = (text: string, commands: readonly ThreadCommand[] = COMMANDS) =
   const note = { textContent: "" };
   const button = { disabled: false };
   const panel = {
-    dataset: { threadPoll: THREAD },
+    dataset: { threadPoll: THREAD, threadState: "idle" },
     querySelector: (selector: string) => (selector === ".thread-note" ? note : null),
     querySelectorAll: (selector: string) =>
       selector === "[data-thread-command]"
@@ -378,7 +383,7 @@ const composer = (text: string, commands: readonly ThreadCommand[] = COMMANDS) =
   };
   const input = {
     value: text,
-    disabled: false,
+    readOnly: false,
     style: {} as Record<string, string>,
     scrollHeight: 26,
     offsetHeight: 26,
@@ -416,7 +421,7 @@ test("a command that opened a session empties the box it was sent from", async (
   await send(input);
 
   expect(input.value).toBe("");
-  expect(input.disabled).toBe(false);
+  expect(input.readOnly).toBe(false);
 });
 
 test("/implement the server refused says why and keeps the words to try again", async () => {
@@ -429,7 +434,7 @@ test("/implement the server refused says why and keeps the words to try again", 
   expect(asked).toEqual(["POST /api/implement/acme/app/5"]);
   expect(note.textContent).toBe("rex is not running");
   expect(input.value).toBe("/implement");
-  expect(input.disabled).toBe(false);
+  expect(input.readOnly).toBe(false);
 });
 
 test("a command with words after it says it takes none, and starts nothing", async () => {
@@ -486,6 +491,85 @@ test("a message or a command the server refused keeps its words and swaps nothin
 
   expect(asked).toEqual([`${THREAD}/messages`]);
   expect(page.old.value).toBe("What does it add?");
-  expect(page.old.disabled).toBe(false);
+  expect(page.old.readOnly).toBe(false);
   expect(page.swapped).toEqual([]);
+});
+
+test("a Thread that is running takes the owner's words, and sending them waits", async () => {
+  jest.useFakeTimers();
+  // A Thread of its own: a poll another test left running keeps its own path in the page's books.
+  const own = "/api/thread/acme/app/7";
+  const page = panelPage({ text: "the next question", from: "running", state: "running", thread: own });
+  const asked: string[] = [];
+  scripted(asked, { [`${own}/messages`]: [{ ok: true }], [SWAP]: [parts()] });
+
+  // A swap in the middle of the turn, the run answering: the words stay, and the button stays off.
+  await refreshAgentPanel();
+  expect(page.fresh.value).toBe("the next question");
+  expect(page.fresh.button.disabled).toBe(true);
+
+  // Enter sends nothing, in the box that was there and in the one the swap put in its place.
+  await send(page.fresh as unknown as HTMLTextAreaElement);
+  await send(page.old as unknown as HTMLTextAreaElement);
+
+  expect(asked).not.toContain(`${own}/messages`);
+  expect(page.fresh.value).toBe("the next question");
+  expect(page.old.value).toBe("the next question");
+});
+
+test("the same words send once the turn is over", async () => {
+  const page = panelPage({ text: "the next question", state: "idle" });
+  const asked: string[] = [];
+  scripted(asked, { [`${THREAD}/messages`]: [{ ok: true }], [SWAP]: [parts()] });
+
+  await send(page.old as unknown as HTMLTextAreaElement);
+
+  expect(asked).toEqual([`${THREAD}/messages`, SWAP]);
+  // The message went, so the swap never puts the sent words back in the composer.
+  expect(page.fresh.value).toBe("");
+});
+
+test("a message whose swap the server refused leaves the box open for the turn it started", async () => {
+  jest.useFakeTimers();
+  // A Thread of its own: a poll another test left running keeps its own path in the page's books.
+  const own = "/api/thread/acme/app/8";
+  const page = panelPage({ text: "what does it add?", state: "idle", thread: own });
+  const asked: string[] = [];
+  scripted(asked, {
+    [`${own}/messages`]: [{ ok: true }],
+    [SWAP]: [{ ok: false }],
+    [own]: [{ ok: true, json: async () => ({ state: "running" }) }],
+  });
+
+  await send(page.old as unknown as HTMLTextAreaElement);
+  await flush();
+
+  // The message went and the swap did not: the box the turn runs past takes the owner's typing.
+  expect(page.old.value).toBe("");
+  expect(page.old.readOnly).toBe(false);
+  expect(page.old.button.disabled).toBe(true);
+
+  // The turn the message started is still what a send waits for, so the next words stay put.
+  page.old.value = "and then?";
+  await send(page.old as unknown as HTMLTextAreaElement);
+  expect(asked.filter((one) => one === `${own}/messages`)).toHaveLength(1);
+  expect(page.old.value).toBe("and then?");
+});
+
+test("a swap that ends the turn keeps the text, caret and focus typed while it ran", async () => {
+  const page = panelPage({ text: "the next question", caret: [4, 9], focused: true, from: "running", state: "idle" });
+  const asked: string[] = [];
+  scripted(asked, { [`${THREAD}/messages`]: [{ ok: true }], [SWAP]: [parts()] });
+
+  await refreshAgentPanel();
+
+  // The turn ended under the owner's hands: what they typed, where the caret was, and the focus stay.
+  expect(page.fresh.value).toBe("the next question");
+  expect(page.fresh.caret).toEqual([4, 9]);
+  expect(page.fresh.focused).toBe(true);
+  expect(page.fresh.button.disabled).toBe(false);
+
+  // And the turn being over, the same words send.
+  await send(page.fresh as unknown as HTMLTextAreaElement);
+  expect(asked).toEqual([SWAP, `${THREAD}/messages`, SWAP]);
 });

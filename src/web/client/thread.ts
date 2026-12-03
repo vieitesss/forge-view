@@ -199,10 +199,19 @@ function grow(input: HTMLTextAreaElement): void {
   input.style.height = `${Math.min(input.scrollHeight, cap(input))}px`;
 }
 
-/** The send button is off while there is nothing to send, or while the run owns the turn. */
+/**
+ * Whether the run owns the turn, so a send waits for it to end: the panel says where the Thread is,
+ * and the owner's typing is never what waits.
+ */
+function turnOwned(input: HTMLTextAreaElement): boolean {
+  const state = input.closest<HTMLElement>(".agent-panel")?.dataset["threadState"];
+  return state === "running" || state === "waiting";
+}
+
+/** The send button is off while there is nothing to send, a POST is out, or the run owns the turn. */
 function syncSend(input: HTMLTextAreaElement): void {
   const send = input.parentElement?.querySelector<HTMLButtonElement>("[data-thread-send]") ?? null;
-  if (send) send.disabled = input.value.trim() === "" || input.disabled;
+  if (send) send.disabled = input.value.trim() === "" || input.readOnly || turnOwned(input);
 }
 
 /** Puts what the server said in the composer's note, where the run's next words will replace it. */
@@ -259,11 +268,12 @@ async function post(panel: HTMLElement, path: string, body?: unknown): Promise<R
 async function start(input: HTMLTextAreaElement, command: ThreadCommand): Promise<void> {
   const panel = input.closest<HTMLElement>(".agent-panel");
   if (!panel) return;
-  input.disabled = true;
+  // The box keeps the focus while the POST is out: it is read-only, never closed.
+  input.readOnly = true;
   syncSend(input);
   const response = await post(panel, command.path);
   if (!response) {
-    input.disabled = false;
+    input.readOnly = false;
     syncSend(input);
     return;
   }
@@ -271,7 +281,7 @@ async function start(input: HTMLTextAreaElement, command: ThreadCommand): Promis
     // The command went: the box is empty before the swap, so its words are never put back.
     input.value = "";
     if (!(await refreshAgentPanel())) {
-      input.disabled = false;
+      input.readOnly = false;
       syncSend(input);
     }
     return;
@@ -281,7 +291,7 @@ async function start(input: HTMLTextAreaElement, command: ThreadCommand): Promis
   // The command went: the box is empty again, one line tall, and never a second POST from the same words.
   input.value = "";
   grow(input);
-  input.disabled = false;
+  input.readOnly = false;
   syncSend(input);
 }
 
@@ -291,6 +301,8 @@ export async function send(input: HTMLTextAreaElement): Promise<void> {
   const path = panel?.dataset["threadPoll"];
   const text = input.value.trim();
   if (!panel || !path || text === "") return;
+  // The run owning the turn, or a POST already out, is what waits: the words stay in the box.
+  if (input.readOnly || turnOwned(input)) return;
   const commands = commandsOf(panel);
   const message = readMessage(text, commands);
   if (message.kind === "extra") {
@@ -307,17 +319,23 @@ export async function send(input: HTMLTextAreaElement): Promise<void> {
     await start(input, message.command);
     return;
   }
-  input.disabled = true;
+  input.readOnly = true;
   syncSend(input);
   if (!(await post(panel, `${path}/messages`, { text }))) {
-    input.disabled = false;
+    input.readOnly = false;
     syncSend(input);
     return;
   }
   // The message went: the box is empty before the swap, so its words are never put back.
   input.value = "";
-  // A swap the server refused is not the end of the turn it started: its poll asks again.
-  if (!(await refreshAgentPanel())) void follow(path, "running");
+  // A swap the server refused is not the end of the turn it started: its poll asks again, and the
+  // box the turn runs past is the owner's to type in, with the turn still what a send waits for.
+  if (!(await refreshAgentPanel())) {
+    panel.dataset["threadState"] = "running";
+    input.readOnly = false;
+    syncSend(input);
+    void follow(path, "running");
+  }
 }
 
 /** One option of the open question: the answer is the option's label, and it is sent as it is. */
@@ -533,7 +551,7 @@ export function installThread(): void {
     if (!(input instanceof HTMLTextAreaElement) || !input.matches("[data-thread-input]")) return;
     if (event.key !== "Enter" || event.shiftKey || event.isComposing) return;
     event.preventDefault();
-    if (!input.disabled) void send(input);
+    void send(input);
   });
 
   // The script runs before the page body is parsed: the rendered Thread is read once it is.

@@ -1245,14 +1245,15 @@ test("a waiting Thread asks its question on the page and answers it there", asyn
   expect(page).toContain(
     `data-thread-label="cherry"><span>cherry</span><span class="thread-option-note">the sour one</span></button>`,
   );
-  // The box is closed while the question owns the turn, and the note says where the answer goes.
-  expect(page).toContain(`<textarea class="thread-input" data-thread-input rows="1" disabled`);
+  // The question owns the turn, so sending waits — the box still takes the owner's next words —
+  // and the note says where the answer goes.
+  expect(page).not.toContain(`data-thread-input rows="1" disabled`);
   expect(page).toContain("Answer the question above.");
   // Waiting on a question, the session it is in is still one the owner can resume.
   expect(page).toContain(`data-thread-copy="claude --resume sdk-thread"`);
 });
 
-test("a running Thread says so on the button, and its composer waits", async () => {
+test("a running Thread says so on the button, and its composer takes text but waits to send", async () => {
   const { store: s, panel } = panelApp({ agentRunner: busyAgent() });
   s.track("acme/app");
   s.putItem("acme/app", 5, detail("acme/app", 5));
@@ -1262,7 +1263,8 @@ test("a running Thread says so on the button, and its composer waits", async () 
 
   expect(page).toContain(`data-thread-state="running"`);
   expect(page).toContain(`<span class="thread-dot running"`);
-  expect(page).toContain(`<textarea class="thread-input" data-thread-input rows="1" disabled`);
+  // The agent answering owns the turn, and only sending waits for it: the box takes the next question.
+  expect(page).not.toContain(`data-thread-input rows="1" disabled`);
   expect(page).toContain("The agent is answering. Ask again when it is done.");
 });
 
