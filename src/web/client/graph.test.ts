@@ -1,4 +1,4 @@
-import { afterAll, afterEach, expect, test } from "bun:test";
+import { afterAll, afterEach, beforeAll, expect, test } from "bun:test";
 
 import { mountGraph } from "./graph.ts";
 
@@ -12,12 +12,16 @@ const clock = (() => {
   const queued: (() => void)[] = [];
   const timers = { setTimeout: globals["setTimeout"], setInterval: globals["setInterval"], clearTimeout: globals["clearTimeout"], clearInterval: globals["clearInterval"] };
   let id = 0;
-  globals["setTimeout"] = globals["setInterval"] = (run: () => void) => {
-    queued.push(run);
-    return ++id;
-  };
-  globals["clearTimeout"] = globals["clearInterval"] = () => {};
   return {
+    /** Take the globals over for as long as this file's tests run: a file `bun test -t` loads but
+     * runs nothing in leaves the process's timers alone. */
+    install(): void {
+      globals["setTimeout"] = globals["setInterval"] = (run: () => void) => {
+        queued.push(run);
+        return ++id;
+      };
+      globals["clearTimeout"] = globals["clearInterval"] = () => {};
+    },
     /** Run the frames queued so far, once each: the frame a real page would have drawn next. A
      * frame they queue in turn belongs to a page that is gone, so it is dropped. */
     next(): void {
@@ -48,6 +52,7 @@ afterEach(() => {
   }
 });
 
+beforeAll(() => clock.install());
 afterAll(() => clock.restore());
 
 /** One SVG element, as much of it as mounting the graph touches. */
