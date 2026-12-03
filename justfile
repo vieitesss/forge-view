@@ -10,6 +10,10 @@ install:
 start:
     bun run start
 
+# Start the Forge View server with the review feedback overlay.
+preview:
+    bun run start --review
+
 # Add a repository (owner/name) to the allowlist.
 track repo:
     bun src/main.ts track {{repo}}
