@@ -154,6 +154,8 @@ test("a chain of reads runs freely, and a chain with any other command does not"
     "ls a; ls b",
     "cd src && ls",
     "git fetch -q origin main 2>&1 | tail -1",
+    // `fetch` also writes tags, which still leaves every local branch where it was.
+    "git fetch --tags origin",
   ]) {
     expect(isReadCommand(command)).toBe(true);
   }

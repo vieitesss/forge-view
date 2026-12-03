@@ -145,7 +145,10 @@ const BASH = "Bash";
  */
 const CAVEMAN_WRAPPER = /^(?:'[^']*\/caveman'|[A-Za-z0-9_./~+-]+\/caveman)\s+shrink\s+--\s+/;
 
-/** `git`'s reads: the subcommands that write nothing, and `fetch`, which only moves remote-tracking refs. */
+/**
+ * `git`'s reads: the subcommands that write nothing, and `fetch`, which adds remote-tracking refs
+ * and tags, never moves a local branch, and trusts the repo's config as every git read does.
+ */
 const GIT_READS = new Set(["status", "log", "diff", "show", "rev-parse", "ls-files", "blame", "fetch"]);
 
 /**
@@ -278,8 +281,9 @@ function isReadSegment([lead, ...args]: string[]): boolean {
     if (args.some((arg) => arg === "--ext-diff" || arg === "--textconv")) return false;
     const subcommand = args[0];
     if (subcommand === undefined || !GIT_READS.has(subcommand)) return false;
-    // `fetch` moves remote-tracking refs and nothing else: a flag it is given must be one of the few
-    // that change nothing more, and a refspec with a `:` writes a local ref, so neither passes.
+    // `fetch` adds remote-tracking refs and tags and never a local branch, and it trusts the repo's
+    // config like every git read: a flag it is given must be one of the few that change nothing
+    // more, and a refspec with a `:` writes a local ref, so neither passes.
     if (subcommand !== "fetch") return true;
     return args.slice(1).every((arg) => (arg.startsWith("-") ? FETCH_FLAGS.has(arg) : !arg.includes(":")));
   }
