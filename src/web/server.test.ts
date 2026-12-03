@@ -175,6 +175,17 @@ test("Home lists cached In-flight PRs under their repository and hides repositor
   expect(html).not.toContain(`<h2><a href="/repo/acme/quiet">`);
 });
 
+test("Home names itself in a hidden h1 that says what the title says", async () => {
+  const { store, handler } = app();
+  store.track("acme/busy");
+  store.putRepo("acme/busy", listing("acme/busy", [pr("acme/busy", 7)]));
+
+  const html = await (await get(handler, "/")).text();
+
+  expect(html).toContain(`<h1 class="sr-only">In-flight PRs</h1>`);
+  expect(html).toContain(`<title>In-flight PRs · Forge View</title>`);
+});
+
 test("the review overlay's send route refuses a POST from another page", async () => {
   const { handler } = app({ review: true, assets: new Map([["feedback.js", "// overlay"]]) });
   const send = (headers: Record<string, string>) =>
@@ -1530,8 +1541,35 @@ test("the sidebar opens the Search picker above Home, and every page carries the
   const input = html.slice(html.indexOf(`id="search-input"`), html.indexOf(`id="search-hint"`));
   expect(input).toContain(`type="text"`);
   expect(input).not.toContain(`type="search"`);
+  // The dialog's own aria-label names the dialog; the field needs a name of its own, and a
+  // placeholder is not one. `name` so a search engine's form field is still identifiable.
+  expect(input).toContain(`aria-label="Search"`);
+  expect(input).toContain(`name="q"`);
   expect(html).toContain(`role="combobox"`);
   expect(html).toContain(`role="listbox"`);
+});
+
+test("every page opens with a skip link that targets the content column", async () => {
+  const { store, handler } = app();
+  store.track("acme/app");
+
+  const html = await (await get(handler, "/")).text();
+  const afterBody = html.slice(html.indexOf("<body>") + "<body>".length);
+
+  expect(afterBody.trimStart().startsWith(`<a class="skip-link" href="#main">Skip to content</a>`)).toBe(true);
+  expect(html).toContain(`<main class="shell" id="main" tabindex="-1">`);
+});
+
+test("the browser chrome follows the stylesheet's light and dark backgrounds", async () => {
+  const { store, handler } = app();
+  store.track("acme/app");
+
+  const html = await (await get(handler, "/")).text();
+  const head = html.slice(html.indexOf("<head>"), html.indexOf("</head>"));
+  const [light, dark] = [...STYLES.matchAll(/--bg: (#[0-9a-f]{6})/g)].map((match) => match[1]);
+
+  expect(head).toContain(`<meta name="theme-color" content="${light}" media="(prefers-color-scheme: light)">`);
+  expect(head).toContain(`<meta name="theme-color" content="${dark}" media="(prefers-color-scheme: dark)">`);
 });
 
 test("the Home link shows the ⌘⇧H shortcut the way Search shows ⌘K, and names it for assistive tech", async () => {

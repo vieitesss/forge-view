@@ -68,7 +68,7 @@ export interface PageOptions {
  * fills the listbox from `/api/search`, and a closed dialog is display: none.
  */
 const searchDialog = html`<dialog class="search-modal" id="search-modal" role="dialog" aria-modal="true" aria-label="Search">
-<input class="search-input" id="search-input" type="text" role="combobox" placeholder="Search Items and Tracked Repositories"
+<input class="search-input" id="search-input" name="q" type="text" role="combobox" aria-label="Search" placeholder="Search Items and Tracked Repositories"
   autocomplete="off" spellcheck="false" aria-autocomplete="list" aria-expanded="false" aria-controls="search-results" aria-describedby="search-hint">
 <p class="search-hint" id="search-hint">Type a number like <code>#123</code>, a title, <code>repo#123</code>, or paste a GitHub link. ⌘Enter opens a new tab.</p>
 <div class="search-results" id="search-results" role="listbox" aria-label="Search results"></div>
@@ -85,12 +85,20 @@ const searchDialog = html`<dialog class="search-modal" id="search-modal" role="d
  */
 const PRELOADED_FONTS = ["Geist-Regular.woff2", "Geist-Medium.woff2", "Geist-SemiBold.woff2"];
 
+/**
+ * The `--bg` pair from `styles.ts`, one per colour scheme: the browser's own chrome (the tab strip
+ * on a phone) takes its colour from a `<meta>`, which cannot read a custom property.
+ */
+const THEME_COLOR = { light: "#ffffff", dark: "#0e0e0f" } as const;
+
 export function page({ title, repos, login, active, content }: PageOptions): SafeHtml {
   return html`<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="${THEME_COLOR.light}" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="${THEME_COLOR.dark}" media="(prefers-color-scheme: dark)">
 <link rel="icon" href="/icon.svg" type="image/svg+xml">
 <link rel="icon" href="/favicon.ico" sizes="32x32">
 <link rel="apple-touch-icon" href="/apple-touch-icon.png">
@@ -101,11 +109,12 @@ window.__pending=[];window.__section=function(n,p){window.__pending.push([n,p])}
 <style>${raw(STYLES)}</style>
 </head>
 <body>
+<a class="skip-link" href="#main">Skip to content</a>
 ${searchDialog}
 <div class="layout">
 ${sidebar(repos, login, active)}
 <script src="/assets/app.js"></script>
-<main class="shell">${content}`;
+<main class="shell" id="main" tabindex="-1">${content}`;
 }
 
 /** The end of every page. Review mode adds the feedback overlay; without it no overlay script ships. */
