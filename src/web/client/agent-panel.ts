@@ -73,9 +73,9 @@ export const isFolded = (): boolean => pageOf()?.hasAttribute("data-thread-folde
 
 /**
  * The conversation's scroll across a load: a poll reads the page again when the Thread moves, and a
- * freshly rendered `.thread-body` starts at its top. A chat shows its newest turn, so a load lands
- * at the end — unless the owner was up the history, whose place this tab keeps because reading is
- * what they were doing.
+ * freshly rendered `.thread-body` starts at its top. A conversation shows its newest turn, so a
+ * load lands at the end — unless the owner was up the history, whose place this tab keeps because
+ * reading is what they were doing.
  */
 export function placeBody(panel: HTMLElement): void {
   const body = panel.querySelector<HTMLElement>(".thread-body");
@@ -208,21 +208,21 @@ export async function refreshAgentPanel(): Promise<boolean> {
   return true;
 }
 
-/** Where the Thread stands, as the page last rendered it, or null when the server cannot say. */
-async function stateOf(path: string): Promise<string | null> {
-  const response = await fetch(path).catch(() => null);
-  if (!response?.ok) return null;
-  return ((await response.json()) as { state: string }).state;
-}
+/** What the routes answer: the Thread's state and a run's status. */
+type Answer = { state: string; status: "running" | "done" | "failed" };
 
-/** What the routes answer for a run: where the Item's session stands. */
-type Answer = { status: "running" | "done" | "failed" };
-
-/** Where the run stands, or null when the server has no session to report. */
-async function statusOf(path: string): Promise<string | null> {
-  const response = await fetch(path);
-  if (!response.ok) return null;
-  return ((await response.json()) as Answer).status;
+/**
+ * One field a route answers, or null when the server could not give it: a failed read is not news,
+ * so the follow asks again next tick.
+ */
+async function read(path: string, field: "state" | "status"): Promise<string | null> {
+  try {
+    const response = await fetch(path);
+    if (!response.ok) return null;
+    return ((await response.json()) as Answer)[field];
+  } catch {
+    return null;
+  }
 }
 
 /** The route a run sits behind, or null when its turn's dataset names none. */
@@ -254,11 +254,11 @@ function busyOf(): Busy {
 /** Whether any route says the busy panel has moved: a run that ended, or a Thread that left its state. */
 async function moved(busy: Busy): Promise<boolean> {
   for (const path of busy.runs) {
-    const status = await statusOf(path).catch(() => null);
+    const status = await read(path, "status");
     if (status !== null && status !== "running") return true;
   }
   if (!busy.thread) return false;
-  const state = await stateOf(busy.thread.path).catch(() => null);
+  const state = await read(busy.thread.path, "state");
   return state !== null && state !== busy.thread.state;
 }
 

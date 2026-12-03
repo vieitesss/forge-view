@@ -7,7 +7,7 @@ import { afterEach, expect, jest, test } from "bun:test";
 import type { AgentEvent } from "../../agent/index.ts";
 import { fakeRunner, removeScratch, yields, type Script } from "../../agent/fake-runner.ts";
 import { fakeClock } from "../../fake-clock.ts";
-import type { FullItem, Item, ItemDetail, ListedPR } from "../../github/index.ts";
+import type { FullItem, ItemDetail, ListedPR } from "../../github/index.ts";
 import { fakeRex } from "../../implement/fake-rex.ts";
 import type { Poller } from "../../poller/index.ts";
 import { openStore, type Store } from "../../store/index.ts";
@@ -56,30 +56,6 @@ const pr = (repo: string, number: number, extra: Partial<ListedPR> = {}): Listed
   copilot: { verdict: null, pending: false },
   inFlight: true,
   ...extra,
-});
-
-/** An issue as a repository listing holds it: an Item with none of a PR's extra fields. */
-const issue = (repo: string, number: number, extra: Partial<Item> = {}): Item => ({
-  repo,
-  number,
-  kind: "issue",
-  title: `Issue ${number}`,
-  state: "OPEN",
-  author: "owner",
-  url: `https://github.com/${repo}/issues/${number}`,
-  updatedAt: "2026-05-01T09:00:00Z",
-  body: `Body of ${number}`,
-  isDraft: false,
-  mergedAt: null,
-  closedAt: null,
-  links: [],
-  ...extra,
-});
-
-/** The same issue, as its own page carries it: plus GitHub's HTML for the body. */
-const fullIssue = (repo: string, number: number, extra: Partial<Item> = {}): FullItem => ({
-  ...issue(repo, number, extra),
-  bodyHTML: `<p>Body of ${number}</p>`,
 });
 
 /** An Item as its own page carries it: a listing's fields, plus GitHub's HTML for the body. */

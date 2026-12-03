@@ -335,7 +335,7 @@ test("a message or a command the server refused keeps its words and swaps nothin
 
 test("a Thread that is running takes the owner's words, and sending them waits", async () => {
   jest.useFakeTimers();
-  // A Thread of its own: a poll another test left running keeps its own path in the page's books.
+  // A path of its own for the panel's one follow to ask each beat; no scripted answer here, so no news.
   const own = "/api/thread/acme/app/7";
   const page = panelPage({ text: "the next question", from: "running", state: "running", thread: own });
   const asked: string[] = [];
@@ -369,7 +369,7 @@ test("the same words send once the turn is over", async () => {
 
 test("a message whose swap the server refused leaves the box open for the turn it started", async () => {
   jest.useFakeTimers();
-  // A Thread of its own: a poll another test left running keeps its own path in the page's books.
+  // A path of its own for the panel's one follow to ask each beat: its one state answer stands for every call.
   const own = "/api/thread/acme/app/8";
   const page = panelPage({ text: "what does it add?", state: "idle", thread: own });
   const asked: string[] = [];
