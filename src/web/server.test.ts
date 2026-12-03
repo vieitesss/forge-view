@@ -384,7 +384,7 @@ test("a draft PR row on the Repo page shows GitHub's draft octicon in the state 
 
   const row = (await (await get(handler, "/repo/acme/app")).text()).split(`<div class="pr-row">`)[1] ?? "";
 
-  expect(row).toContain(`<span class="pr-icon draft">${PR_DRAFT_ICON}</span>`);
+  expect(row).toContain(`<span class="pr-icon state-draft">${PR_DRAFT_ICON}</span>`);
   expect(row).not.toContain(String(PR_ICON));
   expect(row).not.toContain(`aria-label="Draft"`);
 });
@@ -520,8 +520,8 @@ test("a draft closed without merging shows the closed PR octicon, while an open 
   const closed = prs.slice(prs.indexOf(`<div class="repo-list" data-list="closed">`));
 
   expect(closed).toContain(`<span class="pr-icon state-closed">${PR_CLOSED_ICON}</span>`);
-  expect(closed).not.toContain(`class="pr-icon draft"`);
-  expect(open).toContain(`<span class="pr-icon draft">${PR_DRAFT_ICON}</span>`);
+  expect(closed).not.toContain(`state-draft`);
+  expect(open).toContain(`<span class="pr-icon state-draft">${PR_DRAFT_ICON}</span>`);
 });
 
 test("an empty closed list says nothing was merged or closed in the last 30 days", async () => {
@@ -650,7 +650,7 @@ test("a draft PR row on Home shows GitHub's draft octicon and no Draft flag", as
 
   const row = (await (await get(handler, "/")).text()).split(`<div class="pr-row">`)[1] ?? "";
 
-  expect(row).toContain(`<span class="pr-icon draft">${PR_DRAFT_ICON}</span>`);
+  expect(row).toContain(`<span class="pr-icon state-draft">${PR_DRAFT_ICON}</span>`);
   expect(row).not.toContain(String(PR_ICON));
   expect(row).not.toContain(`aria-label="Draft"`);
 });
@@ -1523,6 +1523,26 @@ test("the Search picker's data comes from the cached listings, and no repository
   expect(poller.refreshed).toEqual([]);
 });
 
+test("a Search hit carries the draft flag, so a draft row marks itself", async () => {
+  const { store, handler } = app();
+  store.track("acme/app");
+  store.putRepo("acme/app", listing("acme/app", [pr("acme/app", 7, { isDraft: true })], {
+    closedPRsLast30Days: [
+      pr("acme/app", 3, { state: "MERGED" }),
+      pr("acme/app", 4, { state: "CLOSED", isDraft: true }),
+    ],
+  }));
+
+  const groups = await (await get(handler, "/api/search?q=PR")).json();
+  const marks = new Map<number, [string, boolean]>(
+    groups.pullRequests.map((hit: { number: number; state: string; isDraft: boolean }) => [hit.number, [hit.state, hit.isDraft]]),
+  );
+
+  expect(marks.get(7)).toEqual(["OPEN", true]);
+  expect(marks.get(3)).toEqual(["MERGED", false]);
+  expect(marks.get(4)).toEqual(["CLOSED", true]);
+});
+
 test("a never-fetched Tracked Repository is still found by name, without a fetch", async () => {
   const poller = fakePoller(["acme/new"]);
   const { store, handler } = app({ poller });
@@ -2216,6 +2236,11 @@ const styleRule = (selector: string): string => {
   return STYLES.slice(start, STYLES.indexOf("}", start));
 };
 
+test("prose is 16px on a 1.5 line, the line height the coding standards name", () => {
+  // CODING_STANDARDS.md, "Web layer": "Prose stays at 16px with 1.5 line height."
+  expect(styleRule("body")).toContain("font: 16px/1.5 var(--sans)");
+});
+
 test("the panel is a viewport-tall column whose header heads it with the Agent button", () => {
   // The width is a page constant, defined where nothing has to match for it to exist: a fixed box
   // whose width falls back to `auto` shrink-to-fits, and the reply's one long code line then sizes
@@ -2241,6 +2266,10 @@ test("the panel is a viewport-tall column whose header heads it with the Agent b
   // Long inline code wraps; a fenced block keeps its line unwrapped, so a command stays copyable,
   // and scrolls inside the reply — the one inner scroll the conversation allows.
   expect(styleRule(".md pre")).toContain("overflow: auto");
+  // The Agent Panel is 380px wide, so a fenced line there wraps instead of scrolling sideways
+  // inside the reply: the conversation stays the one thing in the panel that scrolls.
+  expect(styleRule("#agent-panel .md pre")).toContain("white-space: pre-wrap");
+  expect(styleRule("#agent-panel .md pre")).toContain("overflow-wrap: anywhere");
   expect(styleRule("#agent-panel .thread-composer")).toContain("flex: none");
   // Open, the button heads the panel at its left end, where the conversation and the composer
   // begin; folded, the title line's copy keeps the right end of that row.

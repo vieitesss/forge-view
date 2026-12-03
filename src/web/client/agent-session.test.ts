@@ -5,7 +5,7 @@ import { installAgentSessions } from "./agent-session.ts";
 const globals = globalThis as unknown as Record<string, unknown>;
 
 afterEach(() => {
-  for (const name of ["document", "location", "fetch"]) delete globals[name];
+  for (const name of ["document", "location", "fetch", "confirm"]) delete globals[name];
 });
 
 /** A macrotask flush: the status read's answer and the reload that follows land after it. */
@@ -104,6 +104,16 @@ const answering = (asked: string[], answers: Record<string, unknown>) => {
 /** The panel and the button the Agent Panel's route answers with. */
 const PARTS = { ok: true, json: async () => ({ button: "<button>Agent</button>", panel: `<aside class="agent-panel" id="agent-panel"></aside>` }) };
 
+/** The owner's answer to the ✕'s question, and every question it was asked. */
+const confirming = (answer: boolean): string[] => {
+  const asked: string[] = [];
+  globals["confirm"] = (question: string) => {
+    asked.push(question);
+    return answer;
+  };
+  return asked;
+};
+
 /** A click on one button: the delegated handler asks for every selector it knows. */
 const clicked = (button: { selector: string; node: Fake }) => ({
   closest: (selector: string) => (selector === button.selector ? button.node : null),
@@ -177,14 +187,34 @@ test("the ✕ dismisses a finished run and takes its turn away", async () => {
   const run = turn(BODY);
   const { listeners, reloads } = fakePage([]);
   const asked: string[] = [];
+  const questions = confirming(true);
   answering(asked, { [`DELETE ${BODY}`]: { ok: true } });
 
   installAgentSessions();
   listeners.get("click")?.({ target: clicked({ selector: "[data-agent-dismiss]", node: run.dismiss }) });
   await settle();
 
+  // The run's record and its resume command go with the turn, so the owner is asked first.
+  expect(questions).toEqual(["Dismiss this run? Its record and resume command will be deleted."]);
   expect(asked).toEqual([`DELETE ${BODY}`]);
   expect(run.node.gone).toBe(true);
+  expect(reloads).toEqual([]);
+});
+
+test("a dismissal the owner cancels deletes nothing and keeps the turn", async () => {
+  const run = turn(BODY);
+  const { listeners, reloads } = fakePage([]);
+  const asked: string[] = [];
+  const questions = confirming(false);
+  answering(asked, { [`DELETE ${BODY}`]: { ok: true } });
+
+  installAgentSessions();
+  listeners.get("click")?.({ target: clicked({ selector: "[data-agent-dismiss]", node: run.dismiss }) });
+  await settle();
+
+  expect(questions).toEqual(["Dismiss this run? Its record and resume command will be deleted."]);
+  expect(asked).toEqual([]);
+  expect(run.node.gone).toBe(false);
   expect(reloads).toEqual([]);
 });
 
@@ -192,6 +222,7 @@ test("a run the server still calls running keeps its turn when the ✕ is refuse
   const run = turn(CONFLICT);
   const { listeners } = fakePage([]);
   const asked: string[] = [];
+  confirming(true);
   answering(asked, { [`DELETE ${CONFLICT}`]: { ok: false, text: async () => "a resolve-conflicts run is still going for this pull request" } });
 
   installAgentSessions();
@@ -208,6 +239,7 @@ const FAILED_DOT = '.thread-dot[aria-label="Agent Session failed"]';
 const dismiss = async (run: ReturnType<typeof turn>, found: Record<string, Fake[]>) => {
   const { listeners } = fakePage([], found);
   const asked: string[] = [];
+  confirming(true);
   answering(asked, { [`DELETE ${BODY}`]: { ok: true } });
   installAgentSessions();
   listeners.get("click")?.({ target: clicked({ selector: "[data-agent-dismiss]", node: run.dismiss }) });

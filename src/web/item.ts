@@ -4,7 +4,7 @@
 import type { CheckRun, Comment, Commit, Item, ItemDetail, MergeState, Review, ReviewDecision, ReviewThread } from "../github/index.ts";
 import type { AgentPanelParts } from "./agent-panel.ts";
 import { avatar } from "./avatar.ts";
-import { isDraftPr, itemBadge, itemIcon } from "./badge.ts";
+import { itemBadge, itemIcon, itemStateClass } from "./badge.ts";
 import { copilotSlot } from "./copilot.ts";
 import { diffPane } from "./diff.ts";
 import { GH_LINK_ATTRS } from "./gh-link.ts";
@@ -46,8 +46,6 @@ export const itemSkeleton = (title: string, summary: Item | null = null): SafeHt
 /** What a summary alone can say about an Item: its title, its kind and state, and its number. */
 const summaryHeader = (item: Item): SafeHtml => html`<h1 id="item-title">${item.title}</h1><div class="row" id="item-meta">${itemBadge(item)}<a class="gh-ref" href="${item.url}" target="_blank" rel="noreferrer" ${GH_LINK_ATTRS}>${item.repo}#${item.number}</a></div>`;
 
-const stateClass = (item: Item): string => (isDraftPr(item) ? "draft" : `state-${item.state.toLowerCase()}`);
-
 /**
  * The line that stays pinned once the head above the tabs has scrolled away: the Item's state, its
  * number and its title in one ellipsised row, shaped like a Home PR row. Hidden until the client
@@ -55,7 +53,7 @@ const stateClass = (item: Item): string => (isDraftPr(item) ? "draft" : `state-$
  * title and the number the page already says.
  */
 const compactBar = (item: Item): SafeHtml =>
-  html`<div class="item-compact" aria-hidden="true"><span class="pr-icon ${stateClass(item)}">${itemIcon(item)}</span><span class="pr-num">#${item.number}</span><span class="pr-title">${item.title}</span></div>`;
+  html`<div class="item-compact" aria-hidden="true"><span class="pr-icon ${itemStateClass(item)}">${itemIcon(item)}</span><span class="pr-num">#${item.number}</span><span class="pr-title">${item.title}</span></div>`;
 
 /** A PR GitHub cannot merge: its words, and the page where a person resolves it. */
 const conflictNote = (url: string): SafeHtml =>

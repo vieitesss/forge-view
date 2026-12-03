@@ -1146,6 +1146,9 @@ test("an Item with no message shows its Thread folded, named, and the commands i
   expect(page).toContain(`data-thread-poll="/api/thread/acme/app/5"`);
   expect(page).toContain(`data-thread-state="idle"`);
   expect(page).toContain(`data-thread-start="folded"`);
+  // The prompt box takes the owner's own words, so no browser suggestion list covers it, as none
+  // covers Search.
+  expect(page).toContain(`<textarea class="thread-input" data-thread-input rows="1" autocomplete="off"`);
   // The button is rendered twice — the title line's copy and the panel's header — and no more.
   expect(`${rendered.button}${page}`.match(/data-thread-toggle/g)).toHaveLength(2);
   // An idle Thread wears no dot.
@@ -1171,9 +1174,13 @@ test("an open Thread shows the owner's words tinted and the agent's reply as Mar
   // A Thread with a message opens: folded it would hide the conversation the owner came for.
   expect(rendered.folded).toBe(false);
   expect(page).toContain(`data-thread-start="open"`);
-  expect(page).toContain(`<li class="thread-turn thread-owner"><div class="thread-who">You `);
+  expect(page).toContain(`<li class="thread-turn thread-owner"><div class="thread-who">You <span class="muted">`);
   expect(page).toContain(`<div class="thread-bubble">What does it add?</div>`);
-  expect(page).toContain(`<li class="thread-turn thread-agent"><div class="thread-who">Agent `);
+  expect(page).toContain(`<li class="thread-turn thread-agent"><div class="thread-who">Agent <span class="muted">`);
+  // A turn's time is the server clock's, 24-hour, and the instant it came from is marked up as one.
+  expect(page).toMatch(`<div class="thread-who">You <span class="muted"><time datetime="2026-12-01T00:00:00.000Z">`);
+  expect(page).toMatch(`<div class="thread-who">Agent <span class="muted"><time datetime="2026-12-01T00:00:00.000Z">`);
+  expect(page).toMatch(/<div class="thread-who">Agent <span class="muted"><time[^>]*>\d{2}:\d{2}<\/time><\/span><\/div>/);
   expect(page).toContain(`<div class="thread-bubble md"><p>It adds <strong>one</strong> widget:</p>`);
   expect(page).toContain("<ul><li>the <code>W</code> class</li><li>a test</li></ul>");
   // The run's own text is text: a tag it wrote and a `javascript:` link arrive as characters.
