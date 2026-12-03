@@ -26,9 +26,12 @@ export const itemIcon = (item: Badged): SafeHtml => {
 /** The word the badge says, and the class that colours it: a draft PR is "draft", everything else its state. */
 const badgeWord = (item: Badged): string => (isDraftPr(item) ? "draft" : item.state.toLowerCase());
 
+/** The class that colours an Item's mark wherever it is drawn, the badge included: one spelling of draft. */
+export const itemStateClass = (item: Badged): string => `state-${badgeWord(item)}`;
+
 /** The badge itself: a PR is a "pull request" so that a bare state never has to stand for the kind. */
 export const itemBadge = (item: Badged): SafeHtml => {
   const word = badgeWord(item);
   const label = `${word.charAt(0).toUpperCase()}${word.slice(1)} ${item.kind === "pr" ? "pull request" : "issue"}`;
-  return html`<span class="badge state-${word}" role="img" title="${label}" aria-label="${label}">${itemIcon(item)}${word}</span>`;
+  return html`<span class="badge ${itemStateClass(item)}" role="img" title="${label}" aria-label="${label}">${itemIcon(item)}${word}</span>`;
 };

@@ -12,6 +12,8 @@ export interface SearchItem {
   kind: ItemKind;
   title: string;
   state: ItemState;
+  /** A PR opened as a draft: its row's mark is the draft one. */
+  isDraft: boolean;
   updatedAt: string;
 }
 
@@ -30,6 +32,8 @@ export interface SearchHit {
   title: string;
   /** Null for a Repository row. */
   state: ItemState | null;
+  /** False for a Repository row. */
+  isDraft: boolean;
   /** Forge View's own page for the hit; never GitHub. */
   href: string;
 }
@@ -124,7 +128,7 @@ function openRow(index: SearchIndex, query: Query): SearchHit | null {
   if (tracked.length !== 1) return null;
   const repo = tracked[0]!;
   if (index.items.some((item) => item.number === number && item.repo.toLowerCase() === repo)) return null;
-  return { kind: "open", repo, number, title: `Open ${repo}#${number}`, state: null, href: itemHref(repo, number) };
+  return { kind: "open", repo, number, title: `Open ${repo}#${number}`, state: null, isDraft: false, href: itemHref(repo, number) };
 }
 
 /** The picker's rows: the open row a reference names, then groups of at most `LIMIT` hits. */
@@ -148,6 +152,7 @@ export function search(index: SearchIndex, raw: string): SearchGroups {
       number: item.number,
       title: item.title,
       state: item.state,
+      isDraft: item.isDraft,
       href: itemHref(item.repo, item.number),
     };
     hits.push({ hit, byNumber, updated: time(item.updatedAt) });
@@ -156,7 +161,7 @@ export function search(index: SearchIndex, raw: string): SearchGroups {
   const repositories: SearchHit[] = index.repos
     .filter((repo) => containsAll(repo, query.names))
     .slice(0, LIMIT)
-    .map((repo) => ({ kind: "repo", repo, number: null, title: repo, state: null, href: repoHref(repo) }));
+    .map((repo) => ({ kind: "repo", repo, number: null, title: repo, state: null, isDraft: false, href: repoHref(repo) }));
 
   return {
     open: openRow(index, query),

@@ -4,9 +4,10 @@
 
 import type { ChecksState, ListedPR, RepoItems } from "../github/index.ts";
 import type { Cached } from "../store/index.ts";
+import { itemIcon, itemStateClass } from "./badge.ts";
 import { copilotSlot } from "./copilot.ts";
 import { html, type Child, type SafeHtml } from "./html.ts";
-import { CHECKS_ICON, PR_DRAFT_ICON, PR_ICON } from "./icons.ts";
+import { CHECKS_ICON } from "./icons.ts";
 import { itemHref, repoHref } from "./layout.ts";
 import { flag, reviewFlag } from "./review.ts";
 
@@ -50,8 +51,7 @@ export function flags(pr: ListedPR): SafeHtml {
 /** One In-flight PR as one row. The title takes focus first and carries the hover card; the
  * number is its own link to GitHub, so the browser's menu can copy it. */
 function prRow(pr: ListedPR, now: number): SafeHtml {
-  const state = pr.isDraft ? "draft" : `state-${pr.state.toLowerCase()}`;
-  return html`<div class="pr-row"><span class="pr-icon ${state}">${pr.isDraft ? PR_DRAFT_ICON : PR_ICON}</span><a class="pr-num" href="${pr.url}" target="_blank" rel="noreferrer">#${pr.number}</a>
+  return html`<div class="pr-row"><span class="pr-icon ${itemStateClass(pr)}">${itemIcon(pr)}</span><a class="pr-num" href="${pr.url}" target="_blank" rel="noreferrer">#${pr.number}</a>
     <a class="pr-title item-ref" href="${itemHref(pr.repo, pr.number)}" data-gh-item="${`${pr.repo}#${pr.number}`}">${pr.title}</a>
     ${flags(pr)}<time class="pr-updated" datetime="${pr.updatedAt}" title="${pr.updatedAt}">${ago(pr.updatedAt, now)}</time></div>`;
 }

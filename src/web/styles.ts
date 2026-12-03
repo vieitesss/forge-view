@@ -142,7 +142,7 @@ h2 { font-size: 15px; text-wrap: balance; }
 /* The same optical offset as the badge's icon, and for the same reason. */
 .pr-icon { position: relative; top: -1px; }
 .pr-icon.state-open { color: var(--ok); } .pr-icon.state-merged { color: var(--merged); } .pr-icon.state-closed { color: var(--closing); }
-.pr-icon.draft { color: var(--muted); }
+.pr-icon.state-draft { color: var(--muted); }
 .pr-flags { display: inline-flex; gap: var(--space-2); flex: none; }
 .pr-flag { width: 14px; height: 14px; }
 .pr-flag svg { width: 14px; height: 14px; }

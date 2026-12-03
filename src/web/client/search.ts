@@ -2,16 +2,22 @@
 // Rows are built with textContent, so a title can never inject markup; a stale answer is
 // dropped by sequence number.
 
-import { ISSUE_ICON, PR_ICON } from "../icons.ts";
+import { itemIcon, itemStateClass } from "../badge.ts";
+import type { ItemKind, ItemState } from "../../github/types.ts";
 
 interface Hit {
-  kind: "pr" | "issue" | "repo" | "open";
+  kind: ItemKind | "repo" | "open";
   repo: string;
   number: number | null;
   title: string;
-  state: string | null;
+  state: ItemState | null;
+  isDraft: boolean;
   href: string;
 }
+
+/** An Item row: the only rows that carry a mark, a number and a repository column. */
+const isItemHit = (hit: Hit): hit is Hit & { kind: ItemKind; state: ItemState } =>
+  hit.kind === "pr" || hit.kind === "issue";
 
 interface Groups {
   /** The Item a pasted reference names but Forge View does not hold: shown above the groups. */
@@ -83,11 +89,12 @@ export function installSearch(): void {
     element.setAttribute("aria-selected", "false");
     // A Repository row's title is already its name, and an open row's already names its Item:
     // neither carries an icon, a state badge or a repository column.
-    const plain = hit.kind === "repo" || hit.kind === "open";
-    if (!plain) {
+    const item = isItemHit(hit);
+    if (item) {
+      // The hit's own state, not its kind's: a merged or closed PR is not the open glyph.
       const icon = document.createElement("span");
-      icon.className = `pr-icon state-${(hit.state ?? "open").toLowerCase()}`;
-      icon.innerHTML = String(hit.kind === "issue" ? ISSUE_ICON : PR_ICON); // a constant, never data
+      icon.className = `pr-icon ${itemStateClass(hit)}`;
+      icon.innerHTML = String(itemIcon(hit)); // a constant, never data
       const number = document.createElement("span");
       number.className = "num";
       number.textContent = `#${hit.number}`;
@@ -97,7 +104,7 @@ export function installSearch(): void {
     title.className = "title";
     title.textContent = hit.title;
     element.append(title);
-    if (!plain) {
+    if (item) {
       const repo = document.createElement("span");
       repo.className = "repo";
       repo.textContent = hit.repo;

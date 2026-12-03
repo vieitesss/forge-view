@@ -334,8 +334,8 @@ export function createHandler(deps: AppDeps): (request: Request) => Promise<Resp
       if (!cached) continue;
       const { openPRs, closedPRsLast30Days, openIssues, closedLast30Days } = cached.value;
       const lists = [...openPRs, ...closedPRsLast30Days, ...openIssues, ...closedLast30Days];
-      for (const { repo: itemRepo, number, kind, title, state, updatedAt } of lists) {
-        items.push({ repo: itemRepo, number, kind, title, state, updatedAt });
+      for (const { repo: itemRepo, number, kind, title, state, isDraft, updatedAt } of lists) {
+        items.push({ repo: itemRepo, number, kind, title, state, isDraft, updatedAt });
       }
     }
     return { repos, items };

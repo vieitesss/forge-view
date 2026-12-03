@@ -1,6 +1,8 @@
 import { expect, test } from "bun:test";
 
-import { search, type SearchIndex, type SearchItem } from "./search.ts";
+import { itemIcon, itemStateClass } from "./badge.ts";
+import { MERGED_ICON, PR_CLOSED_ICON, PR_DRAFT_ICON } from "./icons.ts";
+import { search, type SearchHit, type SearchIndex, type SearchItem } from "./search.ts";
 
 const pr = (repo: string, number: number, title: string, extra: Partial<SearchItem> = {}): SearchItem => ({
   repo,
@@ -8,6 +10,7 @@ const pr = (repo: string, number: number, title: string, extra: Partial<SearchIt
   kind: "pr",
   title,
   state: "OPEN",
+  isDraft: false,
   updatedAt: "2026-05-01T09:00:00Z",
   ...extra,
 });
@@ -135,6 +138,7 @@ test("a reference to an Item Forge View does not hold offers to open it", () => 
     number: 9,
     title: "Open acme/app#9",
     state: null,
+    isDraft: false,
     href: "/item/acme/app/9",
   });
   expect(search(held, "app#9").open?.title).toBe("Open acme/app#9");
@@ -206,6 +210,39 @@ test("an empty query shows nothing", () => {
   const groups = search(index(["acme/app"], [pr("acme/app", 1, "Parser")]), "   ");
 
   expect(groups).toEqual({ open: null, untracked: null, pullRequests: [], issues: [], repositories: [] });
+});
+
+/** The part of an Item hit its row's mark reads: exactly what the picker hands the badge. */
+const marked = (hit: SearchHit) => {
+  if (hit.kind === "repo" || hit.kind === "open") throw new Error(`not an Item hit: ${hit.kind}`);
+  if (hit.state === null) throw new Error(`an Item hit without a state: ${hit.repo}#${hit.number}`);
+  return { kind: hit.kind, state: hit.state, isDraft: hit.isDraft };
+};
+
+/** Each PR hit's state class and glyph, by number. */
+const marks = (groups: ReturnType<typeof search>): Map<number | null, [string, string]> =>
+  new Map(groups.pullRequests.map((hit) => [hit.number, [itemStateClass(marked(hit)), String(itemIcon(marked(hit)))]]));
+
+test("a hit's mark is its own state: merged, closed and draft PRs each show their glyph", () => {
+  const groups = search(
+    index(
+      ["acme/app"],
+      [
+        pr("acme/app", 1, "Parser merge", { state: "MERGED" }),
+        pr("acme/app", 2, "Parser abandon", { state: "CLOSED" }),
+        pr("acme/app", 3, "Parser draft", { isDraft: true }),
+        // A draft closed without merging is a closed PR to GitHub: it stays closed here too.
+        pr("acme/app", 4, "Parser closed draft", { state: "CLOSED", isDraft: true }),
+      ],
+    ),
+    "parser",
+  );
+  const mark = marks(groups);
+
+  expect(mark.get(1)).toEqual(["state-merged", String(MERGED_ICON)]);
+  expect(mark.get(2)).toEqual(["state-closed", String(PR_CLOSED_ICON)]);
+  expect(mark.get(3)).toEqual(["state-draft", String(PR_DRAFT_ICON)]);
+  expect(mark.get(4)).toEqual(["state-closed", String(PR_CLOSED_ICON)]);
 });
 
 test("a hit links to Forge View's own page, never to GitHub", () => {
