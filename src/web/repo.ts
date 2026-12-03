@@ -5,18 +5,16 @@
 import type { Item, ListedPR, PullRequest, RepoItems } from "../github/index.ts";
 import type { Cached } from "../store/index.ts";
 import { avatar } from "./avatar.ts";
+import { itemIcon, itemStateClass } from "./badge.ts";
 import { ago, flags } from "./home.ts";
 import { GH_LINK_ATTRS } from "./gh-link.ts";
 import { html, type Child, type SafeHtml } from "./html.ts";
-import { ISSUE_CLOSED_ICON, ISSUE_ICON, MERGED_ICON, PR_CLOSED_ICON, PR_DRAFT_ICON, PR_ICON } from "./icons.ts";
 import { itemHref } from "./layout.ts";
 
 /** One row: state icon, #n, title, author, updated. A PR row also carries Home's flags. */
-function row(item: Item, now: number, flagSlots: Child, icon: SafeHtml): SafeHtml {
-  // A draft PR can still be closed unmerged; GitHub then shows it as closed, not as a draft.
-  const state = item.state === "OPEN" && item.isDraft ? "draft" : `state-${item.state.toLowerCase()}`;
+function row(item: Item, now: number, flagSlots: Child): SafeHtml {
   return html`<div class="pr-row">
-    <span class="pr-icon ${state}">${icon}</span><a class="pr-num" href="${item.url}" target="_blank" rel="noreferrer">#${item.number}</a>
+    <span class="pr-icon ${itemStateClass(item)}">${itemIcon(item)}</span><a class="pr-num" href="${item.url}" target="_blank" rel="noreferrer">#${item.number}</a>
     <a class="pr-title item-ref" href="${itemHref(item.repo, item.number)}" data-gh-item="${`${item.repo}#${item.number}`}">${item.title}</a>
     ${flagSlots}<span class="pr-author">${item.author ? avatar(item.author) : "ghost"}</span>
     <time class="pr-updated" datetime="${item.updatedAt}" title="${item.updatedAt}">${ago(item.updatedAt, now)}</time></div>`;
@@ -28,21 +26,19 @@ const muted = (line: string): SafeHtml => html`<p class="muted">${line}</p>`;
 const WINDOW_LINE = muted("Merged or closed in the last 30 days.");
 
 const openPRs = (prs: ListedPR[], now: number): SafeHtml =>
-  prs.length
-    ? html`${prs.map((pr) => row(pr, now, flags(pr), pr.isDraft ? PR_DRAFT_ICON : PR_ICON))}`
-    : muted("No open pull requests.");
+  prs.length ? html`${prs.map((pr) => row(pr, now, flags(pr)))}` : muted("No open pull requests.");
 
 const openIssues = (issues: Item[], now: number): SafeHtml =>
-  issues.length ? html`${issues.map((issue) => row(issue, now, null, ISSUE_ICON))}` : muted("No open issues.");
+  issues.length ? html`${issues.map((issue) => row(issue, now, null))}` : muted("No open issues.");
 
 const closedPRs = (prs: PullRequest[], now: number): SafeHtml =>
   prs.length
-    ? html`${prs.map((pr) => row(pr, now, null, pr.state === "MERGED" ? MERGED_ICON : PR_CLOSED_ICON))}${WINDOW_LINE}`
+    ? html`${prs.map((pr) => row(pr, now, null))}${WINDOW_LINE}`
     : html`${muted("No pull requests merged or closed in the last 30 days.")}${WINDOW_LINE}`;
 
 const closedIssues = (issues: Item[], now: number): SafeHtml =>
   issues.length
-    ? html`${issues.map((issue) => row(issue, now, null, ISSUE_CLOSED_ICON))}${WINDOW_LINE}`
+    ? html`${issues.map((issue) => row(issue, now, null))}${WINDOW_LINE}`
     : html`${muted("No issues closed in the last 30 days.")}${WINDOW_LINE}`;
 
 /** One option of a tab's switch: its own count, and the hash that selects it. */

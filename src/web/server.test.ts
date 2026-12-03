@@ -391,7 +391,7 @@ test("a draft PR row on the Repo page shows GitHub's draft octicon in the state 
 
   const row = (await (await get(handler, "/repo/acme/app")).text()).split(`<div class="pr-row">`)[1] ?? "";
 
-  expect(row).toContain(`<span class="pr-icon draft">${PR_DRAFT_ICON}</span>`);
+  expect(row).toContain(`<span class="pr-icon state-draft">${PR_DRAFT_ICON}</span>`);
   expect(row).not.toContain(String(PR_ICON));
   expect(row).not.toContain(`aria-label="Draft"`);
 });
@@ -527,8 +527,8 @@ test("a draft closed without merging shows the closed PR octicon, while an open 
   const closed = prs.slice(prs.indexOf(`<div class="repo-list" data-list="closed">`));
 
   expect(closed).toContain(`<span class="pr-icon state-closed">${PR_CLOSED_ICON}</span>`);
-  expect(closed).not.toContain(`class="pr-icon draft"`);
-  expect(open).toContain(`<span class="pr-icon draft">${PR_DRAFT_ICON}</span>`);
+  expect(closed).not.toContain(`state-draft`);
+  expect(open).toContain(`<span class="pr-icon state-draft">${PR_DRAFT_ICON}</span>`);
 });
 
 test("an empty closed list says nothing was merged or closed in the last 30 days", async () => {
@@ -657,7 +657,7 @@ test("a draft PR row on Home shows GitHub's draft octicon and no Draft flag", as
 
   const row = (await (await get(handler, "/")).text()).split(`<div class="pr-row">`)[1] ?? "";
 
-  expect(row).toContain(`<span class="pr-icon draft">${PR_DRAFT_ICON}</span>`);
+  expect(row).toContain(`<span class="pr-icon state-draft">${PR_DRAFT_ICON}</span>`);
   expect(row).not.toContain(String(PR_ICON));
   expect(row).not.toContain(`aria-label="Draft"`);
 });
@@ -1524,6 +1524,26 @@ test("the Search picker's data comes from the cached listings, and no repository
   expect(groups.issues.map((hit: { number: number }) => hit.number)).toEqual([12]);
   expect(groups.repositories).toEqual([]);
   expect(poller.refreshed).toEqual([]);
+});
+
+test("a Search hit carries the draft flag, so a draft row marks itself", async () => {
+  const { store, handler } = app();
+  store.track("acme/app");
+  store.putRepo("acme/app", listing("acme/app", [pr("acme/app", 7, { isDraft: true })], {
+    closedPRsLast30Days: [
+      pr("acme/app", 3, { state: "MERGED" }),
+      pr("acme/app", 4, { state: "CLOSED", isDraft: true }),
+    ],
+  }));
+
+  const groups = await (await get(handler, "/api/search?q=PR")).json();
+  const marks = new Map<number, [string, boolean]>(
+    groups.pullRequests.map((hit: { number: number; state: string; isDraft: boolean }) => [hit.number, [hit.state, hit.isDraft]]),
+  );
+
+  expect(marks.get(7)).toEqual(["OPEN", true]);
+  expect(marks.get(3)).toEqual(["MERGED", false]);
+  expect(marks.get(4)).toEqual(["CLOSED", true]);
 });
 
 test("a never-fetched Tracked Repository is still found by name, without a fetch", async () => {
