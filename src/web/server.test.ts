@@ -906,8 +906,11 @@ test("the identity row opens the head with the Agent button closing it, above th
   expect(row).toContain(`updated <time datetime="2026-05-01T09:00:00Z">May 1, 2026</time>`);
   // The Agent button is that row's last child, after the author and date that `.meta-end` pushes right,
   // and the Agent's verbs stay the panel's, not its.
-  expect(row.indexOf(`class="meta-end"`)).toBeLessThan(row.indexOf(`class="item-agents"`));
-  expect(row.slice(row.indexOf(`<span class="item-agents">`))).toMatch(/^<span class="item-agents">[\s\S]*<\/span><\/div>\s*$/);
+  const end = row.indexOf("meta-end");
+  const agentsAt = row.indexOf(`<span class="item-agents">`);
+  expect(end).toBeGreaterThan(-1);
+  expect(agentsAt).toBeGreaterThan(end);
+  expect(row.slice(agentsAt)).toMatch(/^<span class="item-agents">[\s\S]*<\/span><\/div>\s*$/);
   expect(row).not.toContain(`id="agent-menu"`);
   // Row two is the title and nothing else.
   expect(title).toBe(`<h1 id="item-title">PR 7</h1>`);
