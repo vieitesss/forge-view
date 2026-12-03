@@ -3,7 +3,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "start": "bun src/main.ts",
+    "start": "bun scripts/watch.ts",
     "sandbox": "bun scripts/sandbox.ts",
     "check": "bunx tsc --noEmit && bun scripts/lint.ts && bun test",
     "test": "bun test",

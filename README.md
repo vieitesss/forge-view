@@ -61,8 +61,11 @@ Manage your allowlist from the command line. Each command updates the SQLite sto
 | Track a repository | `just track owner/name` | `bun src/main.ts track owner/name` |
 | Untrack a repository | `just untrack owner/name` | `bun src/main.ts untrack owner/name` |
 | List tracked repositories | `just list` | `bun src/main.ts list` |
-| Start the server | `just start` | `bun run start` |
+| Start the server, restarting on changes under `src/` | `just start` | `bun run start` |
 | Stop whatever listens on `PORT`, then start the server with the review overlay | `just preview` | `bun run start --review` |
+
+`just start` and `just preview` restart the server when a file under `src/` changes and reload the
+tabs already open; `bun src/main.ts` runs the server with no watcher.
 
 Configure the server with these environment variables:
 
