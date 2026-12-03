@@ -1,7 +1,7 @@
 // The Item page: a sticky header with tabs, then Overview (graph slot, body) and
 // History. Pure HTML from an `ItemDetail`; the server decides when to send it (see server.ts).
 
-import { isLegalBranchName, type AgentSession, type AgentSessionKind, type DeniedAction } from "../agent/index.ts";
+import { isLegalBranchName, type AgentSession, type AgentSessionKind, type Thread } from "../agent/index.ts";
 import type { CheckRun, Comment, Commit, Item, ItemDetail, MergeState, Review, ReviewDecision, ReviewThread } from "../github/index.ts";
 import type { Implementation } from "../implement/index.ts";
 import { avatar } from "./avatar.ts";
@@ -12,6 +12,7 @@ import { html, raw, type Child, type SafeHtml } from "./html.ts";
 import { AGENT_ICON, CONFLICT_ICON, ISSUE_CLOSED_ICON, ISSUE_ICON, PR_DRAFT_ICON, PR_ICON, SYNC_ICON } from "./icons.ts";
 import { localLinks } from "./markdown.ts";
 import { flag, reviewFlag } from "./review.ts";
+import { denialLine, threadButton, threadPanel, threadStartsFolded } from "./thread.ts";
 
 const when = (iso: string): string => iso.slice(0, 16).replace("T", " ");
 
@@ -100,6 +101,8 @@ interface AgentButton {
   label: string;
   /** The confirm step's words: what the run will do, said before anything starts. */
   confirm: (detail: ItemDetail) => SafeHtml;
+  /** The slash command that does the same thing from the composer. */
+  command: string;
 }
 
 /** One entry per Agent Session kind an Item page may start, in the order the menu lists them. */
@@ -107,11 +110,13 @@ const AGENT_BUTTONS: Record<AgentSessionKind, AgentButton> = {
   "pr-body": {
     eligible: canUpdatePrBody,
     label: "Update PR body",
+    command: "/update-pr-body",
     confirm: () => html`Rewrites this PR's body with <code>/visual-pr</code> and publishes it to GitHub.`,
   },
   "resolve-conflicts": {
     eligible: canResolveConflicts,
     label: "Resolve conflicts",
+    command: "/resolve-conflicts",
     // The gate runs first, so an eligible PR carries both branches the words name.
     confirm: (detail) =>
       html`Merges <code>${detail.baseRefName}</code> into <code>${detail.headRefName}</code>, resolves the conflicts, runs the repo's checks and pushes <code>${detail.headRefName}</code>.`,
@@ -204,11 +209,15 @@ function mergeNote(detail: ItemDetail): SafeHtml | null {
   return conflict || update ? html`${conflict}${update}` : null;
 }
 
-/** One refused action, after the fact: the tool, why it was refused, and never an approval. */
-function denialLine(denial: DeniedAction): SafeHtml {
-  // A denial the run only listed carries no message: the call it refused is then the line.
-  const said = denial.message ?? Object.values(denial.input).find((value) => typeof value === "string");
-  return html`<li><code>${denial.tool}</code>${said ? html` ${String(said).slice(0, 120)}` : null}</li>`;
+/**
+ * Every slash command the Item offers now, in the order the panel lists them: the verbs this page
+ * can start, and Handoff once the Thread has something to hand off.
+ */
+function threadCommands(detail: ItemDetail, thread: Thread, implementation: Implementation | null): string[] {
+  const commands = AGENT_KINDS.filter((kind) => AGENT_BUTTONS[kind].eligible(detail)).map((kind) => AGENT_BUTTONS[kind].command);
+  if (canImplement(detail, implementation)) commands.push("/implement");
+  if (thread.messages.length > 0) commands.push("/handoff");
+  return commands;
 }
 
 /**
@@ -236,12 +245,7 @@ function reviewChip(detail: ItemDetail): SafeHtml | null {
   return flag(marks.tone, named.length ? `${marks.label} — ${named.join(", ")}` : marks.label, marks.icon);
 }
 
-function header(
-  detail: ItemDetail,
-  login: string | null,
-  sessions: AgentSession[],
-  implementation: Implementation | null,
-): SafeHtml {
+function header(detail: ItemDetail, login: string | null, thread: Thread): SafeHtml {
   const { item } = detail;
   const state = item.state.toLowerCase();
   const tabs = [
@@ -262,12 +266,12 @@ function header(
         copilot: detail.copilot,
       })
     : null;
-  const agents = agentBlock(detail, sessions, implementation);
+  const agents = threadButton(thread);
   // The third row is a PR's health: its review decision, its checks, Copilot's icon and the
   // merge note. An issue carries none of the four, so it has no row at all.
   const health = item.kind === "pr" ? [reviewChip(detail), checksSummary(detail.checks), copilot, mergeNote(detail)] : [];
   return html`<div class="item-head">
-  <h1 id="item-title"><span class="item-title-text">${item.title}</span>${agents && html`<span class="item-agents">${agents}</span>`}</h1>
+  <h1 id="item-title"><span class="item-title-text">${item.title}</span><span class="item-agents">${agents}</span></h1>
   <div class="row" id="item-meta"><span class="badge state-${state}">${state}</span><a class="gh-ref" href="${item.url}" target="_blank" rel="noreferrer">${item.repo}#${item.number}</a><span class="meta-small meta-end">${userLink(item.author)} <span class="muted">updated ${item.updatedAt.slice(0, 10)}</span></span></div>
   ${health.some(Boolean) && html`<div class="row" id="item-health">${health}</div>`}
 </div>
@@ -421,17 +425,20 @@ export function itemPage(
   detail: ItemDetail,
   graph: GraphData,
   login: string | null,
+  thread: Thread,
   sessions: AgentSession[] = [],
   implementation: Implementation | null = null,
 ): SafeHtml {
   const { item } = detail;
+  const { repo, number } = item;
   const body = bodyHtml(item.body, item.bodyHTML);
   const history = historyHtml(detail);
   const diff = item.kind === "pr" && html`<div class="tab-pane" data-pane="diff">${diffPane(detail.files)}</div>`;
-  return html`<div id="item-page">${header(detail, login, sessions, implementation)}
+  return html`<div id="item-page"${threadStartsFolded(thread) && html` data-thread-folded`}>${header(detail, login, thread)}
   <div class="tab-pane" data-pane="overview"><div id="graph-slot">${graphSlot(graph)}</div>${body}</div>
   <div class="tab-pane" data-pane="history">${panel("history", "History", history)}</div>
   ${diff}
+  ${threadPanel({ repo, number, thread, actions: agentBlock(detail, sessions, implementation), commands: threadCommands(detail, thread, implementation) })}
 </div>`;
 }
 

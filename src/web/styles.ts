@@ -20,6 +20,9 @@ export const STYLES = `
   --sans: "Geist", ui-sans-serif, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
   --mono: "Helix Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   --shell: 810px;
+  /* The sidebar's two widths: the rail itself, and what the Thread panel's header measures to put
+     the Agent button where the title line had it. */
+  --sidebar-w: 232px;
   color-scheme: light dark;
 }
 @media (prefers-color-scheme: dark) {
@@ -41,7 +44,7 @@ a:focus-visible, button:focus-visible, summary:focus-visible { outline: 2px soli
 main.shell { flex: 1 1 auto; min-width: 0; padding: var(--space-6) var(--space-6) 80px; }
 .layout { display: flex; align-items: flex-start; }
 .sidebar { position: sticky; top: 0; flex: 0 0 auto; display: flex; flex-direction: column; gap: var(--space-3);
-  width: 232px; height: 100vh; overflow-y: auto; padding: var(--space-3) var(--space-4) var(--space-4);
+  width: var(--sidebar-w); height: 100vh; overflow-y: auto; padding: var(--space-3) var(--space-4) var(--space-4);
   background: var(--panel); border-right: 1px solid var(--line); font-size: 14px; }
 .sidebar-top { display: flex; align-items: baseline; justify-content: space-between; gap: var(--space-3); }
 .brand { font-weight: 650; font-size: 17px; color: var(--text); display: flex; align-items: baseline; gap: var(--space-3); }
@@ -73,7 +76,8 @@ html[data-sidebar="collapsed"] #sidebar-toggle .icon.expand { display: inline-fl
   display: block; width: 16px; height: 16px; fill: currentColor; }
 .sidebar .search-link .hint, .sidebar .home-link .hint { margin-left: auto; color: var(--muted); font-size: 11px; letter-spacing: .04em; }
 .sidebar .search-link:hover { background: var(--hover); }
-html[data-sidebar="collapsed"] .sidebar { width: 58px; padding: var(--space-3) var(--space-2); }
+html[data-sidebar="collapsed"] { --sidebar-w: 58px; }
+html[data-sidebar="collapsed"] .sidebar { padding: var(--space-3) var(--space-2); }
 html[data-sidebar="collapsed"] .sidebar .sidebar-top { flex-direction: column; align-items: center; }
 html[data-sidebar="collapsed"] .sidebar .brand, html[data-sidebar="collapsed"] .sidebar .label,
 html[data-sidebar="collapsed"] .sidebar .nav-label, html[data-sidebar="collapsed"] .sidebar .nav-owner,
@@ -221,6 +225,102 @@ html[data-compact] .item-compact { opacity: 1; visibility: visible; transition: 
 .agent-dismiss { position: absolute; top: var(--space-2); right: var(--space-2); padding: 0 var(--space-2); border: 0; background: none;
   color: var(--muted); font: inherit; line-height: 1.4; cursor: pointer; }
 .agent-dismiss:hover { color: var(--closing); }
+/* The Thread panel: an Item's one Thread, docked at the page's right edge and opened from the one
+   control that is also its header — the ✦ Agent button. Nothing in the conversation scrolls but
+   the conversation; the head stays at the panel's top and the composer at its foot. */
+/* The panel's width lives on the page, not on the panel: opening it takes that width from the
+   Item's column, which sits outside the Item page's own element. */
+body:has(#thread-panel) { --thread-panel: 380px; }
+body:has(#item-page:not([data-thread-folded])) main.shell { margin-right: var(--thread-panel); }
+/* The Agent button: the Agent menu's gold word, now the panel's toggle. It never wears a box, and
+   its weight and line are its own rather than the title's: both copies must look alike. */
+.thread-agent-button { display: inline-flex; align-items: center; gap: var(--space-2); padding: var(--space-1) 0;
+  border: 0; background: none; color: var(--agent); font: inherit; font-size: 12px; font-weight: 700;
+  line-height: 1.3; cursor: pointer; }
+.thread-agent-button svg { width: 16px; height: 16px; flex: none; fill: currentColor; }
+.thread-agent-button:hover { text-decoration: underline; }
+/* Open, the button is the panel's header, and the title line's copy makes way for it. Folded, the
+   panel is gone: the button on the title line is the only trace of it. */
+#item-page:not([data-thread-folded]) .item-agents, #item-page[data-thread-folded] #thread-panel { display: none; }
+/* A column of its own at the page's right edge, exactly as tall as the viewport, so the composer
+   and its button at its foot are always on screen. */
+#thread-panel { position: fixed; top: 0; right: 0; z-index: 30; width: var(--thread-panel); height: 100dvh;
+  display: flex; flex-direction: column; padding: var(--space-3) var(--space-4) var(--space-4);
+  background: var(--panel); border-left: 1px solid var(--line); }
+/* Open, the Agent button holds the very place it had on the title line — the same right edge and
+   the same top — so folding the panel around it never moves it. The panel is anchored to the
+   viewport and the title row is not: the row sits the page's gutter inside the column, and the
+   column is centred once the screen is wider than the sidebar and the column together. The
+   divider sits a space lower than the button needs, so the header reads as a band of its own. */
+#thread-panel .thread-head { flex: none; display: flex; align-items: center; justify-content: flex-end;
+  padding: var(--space-4) calc(var(--space-4) + max(0rem, (100vw - var(--sidebar-w) - var(--shell)) / 2))
+    calc(var(--space-1) + var(--space-4)) 0;
+  border-bottom: 1px solid var(--line); }
+#thread-panel .thread-actions { flex: none; padding: var(--space-3) 0 0; }
+#thread-panel .thread-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; }
+/* The turns: the owner's question in its own tinted block, the agent's answer as open prose — the
+   bodies' own 16px line, and no scrollbar inside a message. */
+#thread-panel .thread-turns { list-style: none; margin: 0; padding: var(--space-5) 0; display: flex; flex-direction: column; gap: var(--space-6); }
+#thread-panel .thread-turn { margin: 0; }
+#thread-panel .thread-who { display: flex; gap: var(--space-2); align-items: baseline; font-size: 12px; font-weight: 500; margin-bottom: var(--space-2); }
+#thread-panel .thread-owner .thread-bubble { background: color-mix(in srgb, var(--agent) 12%, var(--bg));
+  border: 1px solid color-mix(in srgb, var(--agent) 35%, var(--line)); border-radius: 10px; padding: var(--space-4); }
+#thread-panel .thread-agent .thread-bubble { padding: 0; }
+/* An Item with no message yet: what the Thread is about and what the Item offers, in the middle of
+   the conversation area, dimmed so it reads as an invitation rather than as a message. */
+#thread-panel .thread-empty { height: 100%; display: flex; flex-direction: column; align-items: center;
+  justify-content: center; gap: var(--space-3); text-align: center; color: var(--muted); }
+#thread-panel .thread-empty p { margin: 0; }
+#thread-panel .thread-empty ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--space-2); }
+/* The question the run waits on: one button per option, answered where it is shown. */
+#thread-panel .thread-question { margin: 0 0 var(--space-6); }
+#thread-panel .thread-question p { margin: 0 0 var(--space-3); }
+#thread-panel .thread-ask-header { font-size: 12px; font-weight: 700; }
+#thread-panel .thread-options { display: flex; flex-direction: column; align-items: flex-start; gap: var(--space-2); }
+/* The report a Thread that did not finish leaves: its error, what it was refused, how to resume. */
+#thread-panel .thread-report { margin: 0 0 var(--space-6); }
+#thread-panel .thread-report p { margin: 0 0 var(--space-3); }
+#thread-panel .thread-error { color: var(--closing); }
+#thread-panel .thread-denials { margin: 0 0 var(--space-5); padding-left: var(--space-6); }
+#thread-panel .thread-denials code { color: var(--closing); }
+#thread-panel .thread-command { display: flex; align-items: center; gap: var(--space-3); flex-wrap: wrap; }
+#thread-panel .thread-command code { user-select: all; }
+.thread-copy, .thread-option { font: inherit; font-size: 12px; color: var(--text);
+  background: none; border: 1px solid var(--line); border-radius: 6px; padding: var(--space-1) var(--space-3); cursor: pointer; }
+.thread-option { text-align: left; font-size: 13px; }
+.thread-copy:hover, .thread-option:hover { background: var(--hover); }
+.thread-option[disabled] { color: var(--muted); cursor: default; }
+/* The composer: one prompt box with the textarea and the send button inside it, the note under it. */
+#thread-panel .thread-composer { flex: none; border-top: 1px solid var(--line); padding-top: var(--space-3); }
+#thread-panel .thread-prompt { display: flex; align-items: flex-end; gap: var(--space-2);
+  padding: var(--space-2) var(--space-2) var(--space-2) var(--space-3);
+  border: 1px solid var(--line); border-radius: 6px; background: var(--panel); }
+/* The textarea carries no frame of its own: the box is the frame. It starts one line tall, grows
+   with its text, and stops at eight lines, where it scrolls inside instead of pushing the panel.
+   Half a line of padding above and below keeps one line and the send button the same height, so
+   both sit on the box's middle; a taller box keeps both on its last line. */
+#thread-panel .thread-input { display: block; flex: 1 1 auto; min-width: 0; width: 100%; margin: 0; padding: 2.5px 0;
+  resize: none; border: 0; background: none; color: var(--text); font: 14px/1.5 var(--sans);
+  min-height: 1.5em; max-height: 12em; overflow-y: auto; }
+#thread-panel .thread-input:disabled { color: var(--muted); }
+/* The box is the only frame, focus included: the ring is its own border; the line darkens without
+   turning into the near-white --focus, which around a box this wide reads as a second frame. */
+#thread-panel .thread-input:focus { outline: none; }
+#thread-panel .thread-prompt:focus-within { border-color: var(--muted); }
+#thread-panel .thread-send { flex: none; display: inline-flex; align-items: center; justify-content: center;
+  width: 26px; height: 26px; padding: 0; border: 0; border-radius: 6px; cursor: pointer;
+  background: color-mix(in srgb, var(--text) 10%, transparent); color: var(--text); }
+#thread-panel .thread-send svg { width: 16px; height: 16px; }
+#thread-panel .thread-send:hover { background: var(--hover); }
+#thread-panel .thread-send[disabled] { color: var(--muted); background: none; cursor: default; }
+#thread-panel .thread-note { display: block; margin-top: var(--space-2); font-size: 12px; color: var(--muted); }
+/* The status dot: only a Thread that is not idle wears one — animated while it runs, the agent's
+   accent when it waits on the owner, red when it failed. */
+.thread-dot { width: 8px; height: 8px; flex: none; border-radius: 50%; }
+.thread-dot.running { background: var(--warn); animation: copilot-pending 1.6s ease-in-out infinite; }
+.thread-dot.waiting { background: var(--agent); }
+.thread-dot.failed { background: var(--closing); }
+@media (prefers-reduced-motion: reduce) { .thread-dot.running { animation: none; } }
 .branch-conflict { display: inline-flex; align-items: center; gap: var(--space-2); font-size: 12px; color: var(--closing); }
 .branch-conflict svg { width: 12px; height: 12px; fill: currentColor; }
 .branch-error { font-size: 12px; color: var(--closing); }

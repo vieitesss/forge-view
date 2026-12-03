@@ -264,6 +264,7 @@ export function createHandler(deps: AppDeps): (request: Request) => Promise<Resp
         detail,
         graphData(store, detail.item),
         login,
+        threads.get(detail.item.repo, detail.item.number),
         sessions.list(detail.item.repo, detail.item.number),
         implementation(detail.item.repo),
       );
