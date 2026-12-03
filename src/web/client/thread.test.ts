@@ -1,7 +1,8 @@
 import { afterEach, expect, jest, test } from "bun:test";
 
 import type { ThreadCommand } from "../thread.ts";
-import { follow, readMessage, refreshAgentPanel, send, settleBody, threadKey, type ThreadKeyContext } from "./thread.ts";
+import { refreshAgentPanel } from "./agent-panel.ts";
+import { readMessage, send, threadKey, type ThreadKeyContext } from "./thread.ts";
 
 const globals = globalThis as unknown as Record<string, unknown>;
 
@@ -111,7 +112,7 @@ const asData = (commands: readonly ThreadCommand[]) =>
 
 /**
  * A page holding the Agent Panel, with every part the swap touches: the panel and its composer, the
- * fold on the page, the title line's `.item-agents`, and the panel the server's answer parses into.
+ * fold on the page, the head's `.item-agents`, and the panel the server's answer parses into.
  */
 function panelPage(options: { text?: string; caret?: [number, number]; focused?: boolean; folded?: boolean; state?: string; from?: string; thread?: string } = {}) {
   const thread = options.thread ?? THREAD;
@@ -167,169 +168,6 @@ const scripted = (asked: string[], answers: Record<string, unknown[]>) => {
     return queue.length > 1 ? queue.shift() : (queue[0] ?? { ok: false });
   };
 };
-
-test("a poll the server cannot answer asks again, and a Thread that moved is swapped in place", async () => {
-  jest.useFakeTimers();
-  const page = panelPage({ state: "idle" });
-  const asked: string[] = [];
-  scripted(asked, { [THREAD]: [{ ok: false }, { ok: true, json: async () => ({ state: "idle" }) }], [SWAP]: [parts()] });
-  const reloads: string[] = [];
-  globals["location"] = { reload: () => reloads.push("reload") };
-
-  void follow(THREAD, "waiting");
-  await flush();
-
-  // The failed poll said nothing about the Thread: the page stays as it is, and the loop waits its beat.
-  expect(asked).toEqual([THREAD]);
-  expect(page.swapped).toEqual([]);
-
-  jest.advanceTimersByTime(2000);
-  await flush();
-
-  // The Thread moved: the panel is read again, and the whole page is not.
-  expect(asked).toEqual([THREAD, THREAD, SWAP]);
-  expect(page.swapped).toHaveLength(1);
-  expect(page.parsed).toEqual([PANEL]);
-  expect(page.agents.innerHTML).toBe(BUTTON);
-  expect(reloads).toEqual([]);
-});
-
-test("a swap the server refused changes nothing, and the poll that saw the move asks again", async () => {
-  jest.useFakeTimers();
-  const page = panelPage({ state: "idle" });
-  const asked: string[] = [];
-  scripted(asked, {
-    [THREAD]: [{ ok: true, json: async () => ({ state: "waiting" }) }, { ok: true, json: async () => ({ state: "idle" }) }],
-    [SWAP]: [{ ok: false }, parts()],
-  });
-
-  void follow(THREAD, "waiting");
-  await flush();
-  jest.advanceTimersByTime(2000);
-  await flush();
-
-  // The swap was refused: nothing went in, and the loop keeps asking rather than stopping there.
-  expect(asked).toEqual([THREAD, THREAD, SWAP]);
-  expect(page.swapped).toEqual([]);
-  expect(page.parsed).toEqual([]);
-
-  jest.advanceTimersByTime(2000);
-  await flush();
-
-  expect(asked).toEqual([THREAD, THREAD, SWAP, THREAD, SWAP]);
-  expect(page.parsed).toEqual([PANEL]);
-});
-
-test("a swap the send did not cause keeps the composer's text, caret, focus and the page's fold", async () => {
-  jest.useFakeTimers();
-  const page = panelPage({ text: "half a question", caret: [4, 9], focused: true, folded: true, state: "idle" });
-  const asked: string[] = [];
-  scripted(asked, {
-    [THREAD]: [{ ok: true, json: async () => ({ state: "waiting" }) }, { ok: true, json: async () => ({ state: "idle" }) }],
-    [SWAP]: [parts()],
-  });
-
-  void follow(THREAD, "waiting");
-  await flush();
-  jest.advanceTimersByTime(2000);
-  await flush();
-
-  expect(page.swapped).toHaveLength(1);
-  // The server renders the fold a load starts at; the page keeps the fold it has.
-  expect(page.folded()).toBe(true);
-  expect(page.fresh.value).toBe("half a question");
-  expect(page.fresh.caret).toEqual([4, 9]);
-  expect(page.fresh.focused).toBe(true);
-});
-
-test("a swap starts following the state the new panel is in", async () => {
-  jest.useFakeTimers();
-  panelPage({ state: "running" });
-  const asked: string[] = [];
-  scripted(asked, {
-    [THREAD]: [{ ok: true, json: async () => ({ state: "waiting" }) }, { ok: true, json: async () => ({ state: "idle" }) }, { ok: true, json: async () => ({ state: "running" }) }],
-    [SWAP]: [parts()],
-  });
-
-  void follow(THREAD, "waiting");
-  await flush();
-  jest.advanceTimersByTime(2000);
-  await flush();
-
-  // A run going is followed to its end, and the swap is what starts it.
-  expect(asked).toEqual([THREAD, THREAD, SWAP, THREAD]);
-});
-
-test("swaps while the Thread runs leave one poll, not one per swap", async () => {
-  jest.useFakeTimers();
-  // A Thread of its own: a poll another test left running keeps its own path in the page's books.
-  const own = "/api/thread/acme/app/6";
-  panelPage({ state: "running", thread: own });
-  const asked: string[] = [];
-  scripted(asked, {
-    [own]: [{ ok: true, json: async () => ({ state: "running" }) }],
-    [SWAP]: [parts()],
-  });
-
-  void follow(own, "running");
-  await flush();
-  // An Agent Session ending mid-turn swaps the panel under the Thread's own poll, twice.
-  await refreshAgentPanel();
-  await refreshAgentPanel();
-  await flush();
-  asked.length = 0;
-
-  jest.advanceTimersByTime(2000);
-  await flush();
-
-  // One Thread is one poll: the swaps add no loop of their own to the one already asking.
-  expect(asked).toEqual([own]);
-});
-
-test("a load opens at the newest turn, and a reader's place up the history survives it", () => {
-  const store = new Map<string, string>();
-  globals["sessionStorage"] = {
-    getItem: (key: string) => store.get(key) ?? null,
-    setItem: (key: string, value: string) => void store.set(key, value),
-    removeItem: (key: string) => void store.delete(key),
-  };
-  const scrolled: Array<() => void> = [];
-  const body = {
-    scrollTop: 0,
-    scrollHeight: 900,
-    clientHeight: 300,
-    addEventListener: (type: string, handler: () => void) => {
-      if (type === "scroll") scrolled.push(handler);
-    },
-  };
-  const panel = () =>
-    ({
-      dataset: { thread: "acme/app#5" },
-      querySelector: (selector: string) => (selector === ".thread-body" ? body : null),
-    }) as unknown as HTMLElement;
-  const scroll = (): void => {
-    for (const one of scrolled) one();
-  };
-  const key = "forge-thread-scroll:acme/app#5";
-
-  settleBody(panel());
-  expect(body.scrollTop).toBe(900); // the newest turn, as a chat opens
-
-  // The owner goes up the history: the place is kept for the load the next poll causes.
-  body.scrollTop = 400;
-  scroll();
-  expect(store.get(key)).toBe("400");
-
-  // A fresh page renders the conversation at its top, and the load puts the reader back.
-  body.scrollTop = 0;
-  settleBody(panel());
-  expect(body.scrollTop).toBe(400);
-
-  // Back at the newest turn there is nothing to keep.
-  body.scrollTop = 600;
-  scroll();
-  expect(store.has(key)).toBe(false);
-});
 
 /** The commands one Item's panel carries: its body run, and the manager for its issue. */
 const BODY_RUN: ThreadCommand = { command: "/update-pr-body", path: "/api/agent/pr-body/acme/app/5" };
@@ -497,7 +335,7 @@ test("a message or a command the server refused keeps its words and swaps nothin
 
 test("a Thread that is running takes the owner's words, and sending them waits", async () => {
   jest.useFakeTimers();
-  // A Thread of its own: a poll another test left running keeps its own path in the page's books.
+  // A path of its own for the panel's one follow to ask each beat; no scripted answer here, so no news.
   const own = "/api/thread/acme/app/7";
   const page = panelPage({ text: "the next question", from: "running", state: "running", thread: own });
   const asked: string[] = [];
@@ -531,7 +369,7 @@ test("the same words send once the turn is over", async () => {
 
 test("a message whose swap the server refused leaves the box open for the turn it started", async () => {
   jest.useFakeTimers();
-  // A Thread of its own: a poll another test left running keeps its own path in the page's books.
+  // A path of its own for the panel's one follow to ask each beat: its one state answer stands for every call.
   const own = "/api/thread/acme/app/8";
   const page = panelPage({ text: "what does it add?", state: "idle", thread: own });
   const asked: string[] = [];

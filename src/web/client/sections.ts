@@ -3,8 +3,7 @@
 
 import { syncCompactBar } from "./compact.ts";
 import { mountPageGraph } from "./graph.ts";
-import { resumeAgentSessions } from "./agent-session.ts";
-import { resumeThread } from "./thread.ts";
+import { mountAgentPanel } from "./agent-panel.ts";
 import { syncSplitViews } from "./diff.ts";
 import { syncTab } from "./tabs.ts";
 
@@ -34,8 +33,7 @@ function handle(section: string, payload: SectionPayload): void {
       syncTab();
       mountPageGraph();
       syncCompactBar(); // the head the header's pinned line follows has just been replaced
-      resumeAgentSessions(); // a run the streamed Item arrived in the middle of
-      resumeThread(); // and the Agent Panel that arrived with it
+      mountAgentPanel(); // the Agent Panel that arrived with it, and a run it arrived in the middle of
       syncSplitViews(); // a Diff pane that arrives after split was picked
       return;
     }
