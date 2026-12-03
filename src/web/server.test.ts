@@ -1,7 +1,7 @@
 import { afterEach, expect, spyOn, test } from "bun:test";
 import { join } from "node:path";
 
-import { fakeRunner, removeScratch, settle, yields } from "../agent/fake-runner.ts";
+import { fakeRunner, settle, yields } from "../agent/fake-runner.ts";
 import { fakeClock } from "../fake-clock.ts";
 import { RateLimited, fetchItem } from "../github/index.ts";
 import type { BranchUpdateResult, Commit, CopilotRequestResult, FullItem, GhRunner, Item, ItemDetail, ListedPR, RepoItems, Review } from "../github/index.ts";
@@ -18,7 +18,6 @@ let store: Store | undefined;
 afterEach(() => {
   store?.close();
   store = undefined;
-  removeScratch();
 });
 
 const pr = (repo: string, number: number, extra: Partial<ListedPR> = {}): ListedPR => ({
@@ -1642,8 +1641,6 @@ const tagOf = (html: string, marker: string): string => {
 const HERE = "http://127.0.0.1:4747";
 const post = (handler: ReturnType<typeof app>["handler"], path: string, headers: Record<string, string> = {}) =>
   handler(new Request(`${HERE}${path}`, { method: "POST", headers: { origin: HERE, ...headers } }));
-const del = (handler: ReturnType<typeof app>["handler"], path: string, headers: Record<string, string> = {}) =>
-  handler(new Request(`${HERE}${path}`, { method: "DELETE", headers: { origin: HERE, ...headers } }));
 
 test("a PR Copilot never reviewed offers a request in the icon slot beside the flags", async () => {
   const { store, handler } = app();
