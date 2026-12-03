@@ -30,7 +30,7 @@ const GROUPS: { key: "pullRequests" | "issues" | "repositories"; label: string }
 ];
 
 /**
- * ⌘K and Ctrl+K open the picker. ⇧ is part of the Thread panel's chord (⌘⇧K), and Alt is nobody's,
+ * ⌘K and Ctrl+K open the picker. ⇧ is part of the Agent Panel's chord (⌘⇧K), and Alt is nobody's,
  * so both are excluded here rather than left to whichever listener ran first.
  */
 export const isSearchKey = (

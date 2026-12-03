@@ -22,7 +22,7 @@ import type { Store } from "../store/index.ts";
 import { HOME_TITLE, emptyMessage, homeContent, repoSection, skeletonSection } from "./home.ts";
 import { graphData } from "./graph.ts";
 import { html, type Child, type SafeHtml } from "./html.ts";
-import { canResolveConflicts, canUpdatePrBody, itemPage, itemSkeleton, untrackedItem } from "./item.ts";
+import { agentPanelParts, canResolveConflicts, canUpdatePrBody, itemPage, itemSkeleton, untrackedItem } from "./item.ts";
 import { page, pageEnd, repoShort, sectionChunk } from "./layout.ts";
 import { repoPage, repoSkeleton, untrackedRepo } from "./repo.ts";
 import { sameOrigin } from "./same-origin.ts";
@@ -512,6 +512,24 @@ export function createHandler(deps: AppDeps): (request: Request) => Promise<Resp
   }
 
   /**
+   * GET /api/agent-panel/<owner>/<name>/<n>: the Agent button and the Agent Panel as the Item page
+   * renders them, so the browser updates them in place instead of reloading the page.
+   */
+  function panelSwap(owner: string, name: string, rawNumber: string): Response {
+    const ref = threadRef(owner, name, rawNumber);
+    if (ref === null) return new Response("not found", { status: 404 });
+    const detail = store.getItem(ref.repo, ref.number)?.value;
+    if (!detail) return new Response("not found", { status: 404 });
+    const { button, panel } = agentPanelParts(
+      detail,
+      threads.get(ref.repo, ref.number),
+      sessions.list(ref.repo, ref.number),
+      implementation(ref.repo),
+    );
+    return Response.json({ button: String(button), panel: String(panel) });
+  }
+
+  /**
    * POST /api/thread/<owner>/<name>/<n>/messages: the owner's next question. The turn takes a while,
    * so the answer says it started; GET on the Thread says where it stands. A turn already going,
    * or a question of the agent's own still open, answers 409 instead of queueing a second turn.
@@ -663,6 +681,9 @@ export function createHandler(deps: AppDeps): (request: Request) => Promise<Resp
       }
       if (head === "api" && a === "thread" && b && c && parts[4] && parts.length === 5) {
         return get(() => threadStatus(b, c, parts[4]!));
+      }
+      if (head === "api" && a === "agent-panel" && b && c && parts[4] && parts.length === 5) {
+        return get(() => panelSwap(b, c, parts[4]!));
       }
       if (head === "api" && a === "thread" && b && c && parts[4] && parts.length === 6) {
         // The three writes of one Thread: a message, the answer to the question it is waiting on,

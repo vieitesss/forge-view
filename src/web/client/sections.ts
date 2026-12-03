@@ -35,7 +35,7 @@ function handle(section: string, payload: SectionPayload): void {
       mountPageGraph();
       syncCompactBar(); // the head the header's pinned line follows has just been replaced
       resumeAgentSessions(); // a run the streamed Item arrived in the middle of
-      resumeThread(); // and the Thread panel that arrived with it
+      resumeThread(); // and the Agent Panel that arrived with it
       syncSplitViews(); // a Diff pane that arrives after split was picked
       return;
     }

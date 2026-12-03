@@ -3132,7 +3132,36 @@ test("a Thread route refuses an untracked repository, an unknown Item, a cross-o
   expect((await postJson(handler, "/api/thread/acme/app/5/answer", { answers: { "Which fruit?": "banana" } })).status).toBe(409);
 });
 
-/* ---------- The Thread panel: the Item's Thread, on the page ---------- */
+test("the Agent Panel route answers the button and the panel a load of the Item renders", async () => {
+  const { store: s, handler } = app();
+  s.track("acme/app");
+  s.putItem("acme/app", 5, detail("acme/app", 5));
+
+  const res = await get(handler, "/api/agent-panel/acme/app/5");
+  const parts = (await res.json()) as { button: string; panel: string };
+
+  expect(res.status).toBe(200);
+  // The title line's copy of the Agent button, and the panel with its own copy in the head.
+  expect(parts.button).toContain(`class="thread-agent-button" data-thread-toggle`);
+  expect(parts.panel).toContain(`<aside class="agent-panel" id="agent-panel"`);
+  // The panel carries the route it is read again from, so the browser never builds one.
+  expect(parts.panel).toContain(`data-thread-swap="/api/agent-panel/acme/app/5"`);
+  // What the route sends is what a load renders, so a swap cannot drift from a reload.
+  const page = await (await get(handler, "/item/acme/app/5")).text();
+  expect(page).toContain(parts.button);
+  expect(page).toContain(parts.panel);
+});
+
+test("the Agent Panel route refuses an untracked repository and an Item the store does not hold", async () => {
+  const { store: s, handler } = app();
+  s.track("acme/app");
+  s.putItem("acme/app", 5, detail("acme/app", 5));
+
+  expect((await get(handler, "/api/agent-panel/acme/other/5")).status).toBe(404);
+  expect((await get(handler, "/api/agent-panel/acme/app/9")).status).toBe(404);
+});
+
+/* ---------- The Agent Panel: the Item's Thread, on the page ---------- */
 
 /** A run the Agent was refused an action in, and then stopped: what a Thread reports after it. */
 const refusedAgent = (): ThreadAgent =>
@@ -3486,46 +3515,46 @@ test("the panel is a viewport-tall column whose header heads it with the Agent b
   // The width is a page constant, defined where nothing has to match for it to exist: a fixed box
   // whose width falls back to `auto` shrink-to-fits, and the reply's one long code line then sizes
   // the panel to itself and pushes its left side off the window.
-  expect(styleRule(":root")).toContain("--thread-panel: 380px");
-  expect(STYLES).not.toContain("body:has(#thread-panel)");
+  expect(styleRule(":root")).toContain("--agent-panel: 380px");
+  expect(STYLES).not.toContain("body:has(#agent-panel)");
   expect(styleRule("body:has(#item-page:not([data-thread-folded])) main.shell")).toContain(
-    "margin-right: var(--thread-panel)",
+    "margin-right: var(--agent-panel)",
   );
   // ...and only where the column keeps a readable width: narrower than that, the panel lies over
   // the page and takes nothing from it.
   expect(STYLES).toContain("@media (min-width: 1100px) {\nbody:has(#item-page:not([data-thread-folded])) main.shell");
   // A column of its own at the page's right edge, as tall as the viewport, never scrolled itself.
-  expect(styleRule("#thread-panel")).toContain("position: fixed");
-  expect(styleRule("#thread-panel")).toContain("top: 0");
-  expect(styleRule("#thread-panel")).toContain("right: 0");
-  expect(styleRule("#thread-panel")).toContain("height: 100dvh");
-  expect(styleRule("#thread-panel")).toContain("width: var(--thread-panel)");
+  expect(styleRule("#agent-panel")).toContain("position: fixed");
+  expect(styleRule("#agent-panel")).toContain("top: 0");
+  expect(styleRule("#agent-panel")).toContain("right: 0");
+  expect(styleRule("#agent-panel")).toContain("height: 100dvh");
+  expect(styleRule("#agent-panel")).toContain("width: var(--agent-panel)");
   // Only the conversation scrolls; the head and the composer stay where they are. An unbroken
   // string wraps inside it, so no message gets a scrollbar of its own.
-  expect(styleRule("#thread-panel .thread-body")).toContain("overflow-y: auto");
-  expect(styleRule("#thread-panel .thread-body")).toContain("overflow-wrap: anywhere");
+  expect(styleRule("#agent-panel .thread-body")).toContain("overflow-y: auto");
+  expect(styleRule("#agent-panel .thread-body")).toContain("overflow-wrap: anywhere");
   // Long inline code wraps; a fenced block keeps its line unwrapped, so a command stays copyable,
   // and scrolls inside the reply — the one inner scroll the conversation allows.
   expect(styleRule(".md pre")).toContain("overflow: auto");
-  expect(styleRule("#thread-panel .thread-composer")).toContain("flex: none");
+  expect(styleRule("#agent-panel .thread-composer")).toContain("flex: none");
   // Open, the button heads the panel at its left end, where the conversation and the composer
   // begin; folded, the title line's copy keeps the right end of that row.
-  expect(styleRule("#thread-panel .thread-head")).toContain("justify-content: flex-start");
-  expect(styleRule("#thread-panel .thread-head")).not.toContain("100vw");
+  expect(styleRule("#agent-panel .thread-head")).toContain("justify-content: flex-start");
+  expect(styleRule("#agent-panel .thread-head")).not.toContain("100vw");
   // A space of air between the button and the divider, below the button and not around it.
-  expect(styleRule("#thread-panel .thread-head")).toContain("padding: var(--space-4) 0 calc(var(--space-1) + var(--space-4))");
+  expect(styleRule("#agent-panel .thread-head")).toContain("padding: var(--space-4) 0 calc(var(--space-1) + var(--space-4))");
   // The empty Thread is dim, and centred both ways in the conversation area.
-  expect(styleRule("#thread-panel .thread-empty")).toContain("justify-content: center");
-  expect(styleRule("#thread-panel .thread-empty")).toContain("align-items: center");
-  expect(styleRule("#thread-panel .thread-empty")).toContain("color: var(--muted)");
+  expect(styleRule("#agent-panel .thread-empty")).toContain("justify-content: center");
+  expect(styleRule("#agent-panel .thread-empty")).toContain("align-items: center");
+  expect(styleRule("#agent-panel .thread-empty")).toContain("color: var(--muted)");
   // The composer: one prompt box, the send button inside it, the note under it.
-  expect(styleRule("#thread-panel .thread-prompt")).toContain("border-radius: 6px");
+  expect(styleRule("#agent-panel .thread-prompt")).toContain("border-radius: 6px");
   // The face leaves more room under a line than over its ink, so the line's padding is heavier
   // above: a one-line placeholder or text sits on the box's middle, and a taller box still grows.
-  expect(styleRule("#thread-panel .thread-input")).toContain("padding: 3.5px 0 1.5px");
-  expect(styleRule("#thread-panel .thread-input:focus")).toContain("outline: none");
-  expect(styleRule("#thread-panel .thread-prompt:focus-within")).toContain("border-color: var(--muted)");
-  expect(styleRule("#thread-panel .thread-send")).toContain("border-radius: 6px");
+  expect(styleRule("#agent-panel .thread-input")).toContain("padding: 3.5px 0 1.5px");
+  expect(styleRule("#agent-panel .thread-input:focus")).toContain("outline: none");
+  expect(styleRule("#agent-panel .thread-prompt:focus-within")).toContain("border-color: var(--muted)");
+  expect(styleRule("#agent-panel .thread-send")).toContain("border-radius: 6px");
   // The dot the button wears while the Thread is not idle.
   expect(styleRule(".thread-dot.running")).toContain("animation: copilot-pending");
   expect(styleRule(".thread-dot.failed")).toContain("background: var(--closing)");

@@ -12,7 +12,7 @@ test("⌘K and Ctrl+K open the picker, from anywhere", () => {
   expect(press("K", { metaKey: true })).toBe(true);
 });
 
-test("⌘⇧K belongs to the Thread panel, not the picker", () => {
+test("⌘⇧K belongs to the Agent Panel, not the picker", () => {
   expect(press("k", { metaKey: true, shiftKey: true })).toBe(false);
   expect(press("K", { metaKey: true, shiftKey: true })).toBe(false);
   expect(press("k", { ctrlKey: true, shiftKey: true })).toBe(false);
