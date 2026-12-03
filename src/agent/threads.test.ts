@@ -222,6 +222,35 @@ test("a restart fails a Thread it finds waiting on a question, and the next post
   expect(thread.messages.map((message) => message.text)).toEqual(["Which fruit?", "Where were we?", "Banana it is."]);
 });
 
+test("a run whose stream ends with a question open fails the turn, and the next post resumes the session", async () => {
+  const runner = fakeRunner(async function* (_prompt, options) {
+    yield { type: "session-id", id: "sdk-1" };
+    // The first run ends with its question open, as a run whose stream stops does; the next turn's
+    // run answers, so the Thread is shown to carry on.
+    if (options.resume === undefined) {
+      void options.ask?.(fruits);
+      return;
+    }
+    yield { type: "result", text: "Banana it is." };
+  });
+  const threads = createThreads(deps(runner));
+  expect(threads.post({ ...item, text: "Which fruit?" })).toBe("posted");
+
+  const failed = await until(threads, "failed");
+  expect(failed.error).toBe("the run ended without a reply");
+  expect(failed.question).toBeNull();
+  expect(failed.sessionId).toBe("sdk-1");
+  // No resolver is left listening, so the stale question is refused instead of reviving a dead run.
+  expect(threads.answer("acme/widgets", 42, { "Which fruit?": "banana" })).toBe("none");
+
+  // The owner is not stuck: the next post starts a new turn, continuing the same session.
+  expect(threads.post({ ...item, text: "Where were we?" })).toBe("posted");
+  const done = await until(threads, "idle");
+  expect(done.error).toBeNull();
+  expect(runner.resumes).toEqual([null, "sdk-1"]);
+  expect(done.messages.map((message) => message.text)).toEqual(["Which fruit?", "Where were we?", "Banana it is."]);
+});
+
 test("a restart fails a Thread it finds running, with the error that says why", async () => {
   const store = trackedStore();
   const started = createThreads(deps(fakeRunner(inFlight), store));

@@ -2979,5 +2979,6 @@ test("a Thread route refuses an untracked repository, an unknown Item, a cross-o
   expect((await postJson(handler, "/api/thread/acme/app/5/messages", {})).status).toBe(400);
   expect((await postJson(handler, "/api/thread/acme/app/5/answer", { answers: "banana" })).status).toBe(400);
   expect((await postJson(handler, "/api/thread/acme/app/5/answer", { answers: { "Which fruit?": "" } })).status).toBe(400);
+  expect((await postJson(handler, "/api/thread/acme/app/5/answer", { answers: { "Which fruit?": "   " } })).status).toBe(400);
   expect((await postJson(handler, "/api/thread/acme/app/5/answer", { answers: { "Which fruit?": "banana" } })).status).toBe(409);
 });
