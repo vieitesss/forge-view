@@ -50,6 +50,10 @@ _Avoid_: Job, task, chat
 An Agent Session attached to exactly one Item, where the owner asks questions about it.
 _Avoid_: Chat, session, global chat
 
+**Agent Panel**:
+The panel beside an Item's page where the owner talks with that Item's Thread, starts its commands and follows its other Agent Sessions. The Agent button opens and folds it.
+_Avoid_: Agent pane, Thread panel, chat window, sidebar
+
 **Triage**:
 An Agent Session that takes one Tracked Repository as input and ranks the open issues of that repository and its Related Repositories. Issues with a higher worth-implementing score rank higher.
 _Avoid_: Prioritization, backlog grooming
