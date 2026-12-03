@@ -1,65 +1,20 @@
 import { afterEach, expect, test } from "bun:test";
-import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { EPOCH, fakeClock } from "../fake-clock.ts";
 import { openStore, type Store } from "../store/index.ts";
-import type { AgentEvent, AgentQuestion, AgentRunOptions, AgentRunner } from "./runner.ts";
+import { fakeRunner, inFlight, removeScratch, yields, type Script } from "./fake-runner.ts";
+import type { AgentQuestion, AgentRunner } from "./runner.ts";
 import { createAgentSessions } from "./sessions.ts";
 import { createThreads, type Threads, type ThreadsDeps } from "./threads.ts";
 
-// Each run creates a real temp working directory for the agent; the store is a real file, so
-// "on disk" means on disk and a restart is a second registry on the same one.
-const scratch: string[] = [];
-const tempDir = (): string => {
-  const dir = mkdtempSync(join(tmpdir(), "forge-view-threads-"));
-  scratch.push(dir);
-  return dir;
-};
-const fileStore = (): Store => openStore(join(tempDir(), "forge-view.db"));
-afterEach(() => {
-  for (const dir of scratch.splice(0)) rmSync(dir, { recursive: true, force: true });
-});
-
-/** What one run of the run's script yields, given the prompt and what the host handed it. */
-type Script = (prompt: string, options: AgentRunOptions) => AsyncIterable<AgentEvent>;
-
-interface FakeRunner extends AgentRunner {
-  /** Every prompt the registry sent, oldest first. */
-  prompts: string[];
-  /** The session each of those prompts was told to continue; null for the ones that started one. */
-  resumes: Array<string | null>;
-  /** Whether each run was told it is a Handoff, and may write its one document. */
-  handoffs: boolean[];
-}
-
-/** A runner that plays the SDK: each run yields what the script yields, and nothing else. */
-const fakeRunner = (script: Script): FakeRunner => {
-  const prompts: string[] = [];
-  const resumes: Array<string | null> = [];
-  const handoffs: boolean[] = [];
-  return {
-    prompts,
-    resumes,
-    handoffs,
-    run: (prompt, options) => {
-      prompts.push(prompt);
-      resumes.push(options.resume ?? null);
-      handoffs.push(options.handoff === true);
-      scratch.push(options.cwd);
-      return script(prompt, options);
-    },
-  };
-};
+// Each run creates a real temp working directory for the agent; the fake runner removes them after
+// each test. The store is in memory, so a restart is a second registry on the same one.
+afterEach(removeScratch);
 
 /** A run that reports its session id and then its one result. */
-const says =
-  (id: string, text: string): Script =>
-  async function* () {
-    yield { type: "session-id", id };
-    yield { type: "result", text };
-  };
+const says = (id: string, text: string): Script => yields([{ type: "session-id", id }, { type: "result", text }]);
 
 /** A run that asks its question once it has started, then answers with what the owner chose. */
 const asks =
@@ -71,14 +26,9 @@ const asks =
     yield { type: "result", text: `You chose ${Object.values(answers).join(", ")}.` };
   };
 
-/** A run that never ends, as one waiting on the SDK does not. */
-const inFlight: Script = async function* () {
-  await new Promise<void>(() => {});
-};
-
 /** A store that has `acme/widgets` tracked: every Thread below is about one of its Items. */
 const trackedStore = (): Store => {
-  const store = fileStore();
+  const store = openStore(":memory:");
   store.track("acme/widgets");
   return store;
 };
@@ -95,8 +45,8 @@ const item = { repo: "acme/widgets", number: 42, kind: "issue" as const, title: 
 /** Resolves once the run in flight has had its turn, so its record is on disk. */
 const settle = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 0));
 
-/** Waits for a state rather than sleeping for it: the registry writes the state the test wants. */
-const until = async (threads: Threads, state: string, store?: Store) => {
+/** Waits for a state rather than sleeping for it: the lifecycle writes the state the test wants. */
+const until = async (threads: Threads, state: string) => {
   for (let i = 0; i < 100; i++) {
     const thread = threads.get("acme/widgets", 42);
     if (thread.state === state) return thread;
@@ -184,26 +134,6 @@ test("a post is refused while the turn is going and while a question is open", a
   expect(threads.get("acme/widgets", 42).messages).toHaveLength(2);
 });
 
-test("a refused tool call is recorded, never approved, with the input its two reports carry", async () => {
-  const refusal = { id: "toolu_1", tool: "Bash", input: { command: "git commit -m x" }, message: "auto mode refused it" };
-  const threads = createThreads(
-    deps(
-      fakeRunner(async function* () {
-        yield { type: "session-id", id: "sdk-1" };
-        // The SDK reports one refusal twice: the event carries the message, the result the input.
-        yield { type: "denied", denial: { id: "toolu_1", tool: "Bash", input: {}, message: "auto mode refused it" } };
-        yield { type: "denied", denial: refusal };
-        yield { type: "result", text: "I could not commit." };
-      }),
-    ),
-  );
-
-  threads.post({ ...item, text: "Commit this for me." });
-
-  const thread = await until(threads, "idle");
-  expect(thread.denials).toEqual([refusal]);
-});
-
 test("a restart fails a Thread it finds waiting on a question, and the next post resumes its session", async () => {
   const store = trackedStore();
   const started = createThreads(deps(fakeRunner(asks("sdk-1", fruits)), store));
@@ -254,20 +184,6 @@ test("a run whose stream ends with a question open fails the turn, and the next 
   expect(done.error).toBeNull();
   expect(runner.resumes).toEqual([null, "sdk-1"]);
   expect(done.messages.map((message) => message.text)).toEqual(["Which fruit?", "Where were we?", "Banana it is."]);
-});
-
-test("a restart fails a Thread it finds running, with the error that says why", async () => {
-  const store = trackedStore();
-  const started = createThreads(deps(fakeRunner(inFlight), store));
-  started.post({ ...item, text: "Still going?" });
-  expect(started.get("acme/widgets", 42).state).toBe("running");
-
-  const threads = createThreads(deps(fakeRunner(inFlight), store));
-
-  const failed = threads.get("acme/widgets", 42);
-  expect(failed.state).toBe("failed");
-  expect(failed.error).toContain("died with the server");
-  expect(failed.messages.map((message) => message.text)).toEqual(["Still going?"]);
 });
 
 test("an Item nobody asked about yet has an empty Thread", () => {
@@ -434,35 +350,33 @@ test("a restart fails the Handoff it finds running, and leaves the Thread ready"
   expect(threads.post({ ...item, text: "Still there?" })).toBe("posted");
 });
 
-test("a Thread registry leaves the Agent Session records of the other kinds alone", async () => {
+test("a Thread and a PR Body Update on one Item never judge each other's record, sweep included", async () => {
   const store = trackedStore();
-  // One finished pr-body run's record, in the table the Threads share with it.
-  const session = {
+  // Both kinds have a turn going, as a server that stopped left them.
+  const started = createThreads(deps(fakeRunner(asks("sdk-1", fruits)), store));
+  started.post({ ...item, text: "Which fruit?" });
+  await until(started, "waiting");
+  createAgentSessions({ runner: fakeRunner(inFlight), clock: fakeClock(), store }).start({
     repo: "acme/widgets",
     number: 42,
     kind: "pr-body",
-    state: "done",
-    sessionId: "sdk-9",
-    startedAt: EPOCH,
-    finishedAt: EPOCH,
-    result: "Rewrote the body.",
-    error: null,
-    denials: [],
-  };
-  store.putAgentSession("acme/widgets", "acme/widgets:42:pr-body", session);
+    prompt: "Rewrite the body.",
+  });
+  await settle();
 
-  createThreads(deps(fakeRunner(says("unused", "unused")), store));
+  // A restart sweeps both kinds: each repairs its own record, and neither touches the other's.
+  createAgentSessions({ runner: fakeRunner(inFlight), clock: fakeClock(EPOCH + 5000), store });
+  const threads = createThreads(deps(fakeRunner(inFlight), store));
 
-  expect(store.agentSession("acme/widgets:42:pr-body")).toEqual(session);
-});
-
-test("an Agent Session registry leaves the Thread records alone", async () => {
-  const store = trackedStore();
-  const threads = createThreads(deps(fakeRunner(says("sdk-1", "It adds a widget.")), store));
-  threads.post({ ...item, text: "What does it add?" });
-  await until(threads, "idle");
-
-  createAgentSessions({ runner: fakeRunner(says("unused", "unused")), clock: fakeClock(), store });
-
-  expect(store.agentSession("thread:acme/widgets:42")).toEqual(threads.get("acme/widgets", 42));
+  expect(store.agentSessions()).toHaveLength(2);
+  const thread = threads.get("acme/widgets", 42);
+  expect(thread.state).toBe("failed");
+  expect(thread.error).toContain("died with the server");
+  expect(store.agentSession("thread:acme/widgets:42", () => true)).toEqual(thread);
+  expect(store.agentSession("acme/widgets:42:pr-body", () => true)).toMatchObject({
+    kind: "pr-body",
+    state: "failed",
+    error: "the server stopped while this run was going",
+    finishedAt: EPOCH + 5000,
+  });
 });

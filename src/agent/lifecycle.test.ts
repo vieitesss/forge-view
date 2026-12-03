@@ -4,17 +4,20 @@ import { EPOCH, fakeClock } from "../fake-clock.ts";
 import { openStore, type Store } from "../store/index.ts";
 import { fakeRunner, inFlight, removeScratch, yields } from "./fake-runner.ts";
 import { createRecordLifecycle, type AgentRecord, type KeySpace, type RecordKind } from "./lifecycle.ts";
+import type { AgentQuestion } from "./runner.ts";
 
 afterEach(removeScratch);
 
 /** A record the tests drive: what every kind of Agent Session carries, plus the fields a run writes. */
 interface Probe extends AgentRecord {
-  state: "running" | "done" | "failed";
+  state: "idle" | "running" | "waiting" | "done" | "failed";
   /** The run's final one line; null until it ends, and after a failure. */
   result: string | null;
   error: string | null;
   /** Milliseconds since the epoch, from the Clock: when the run ended. */
   finishedAt: number | null;
+  /** The question the run stopped on; null unless it asked one. */
+  question: AgentQuestion[] | null;
 }
 
 /** Whether a record is one the fixtures below wrote; a shape they never wrote is refused. */
@@ -24,9 +27,10 @@ const isProbe = (record: unknown): record is Probe => {
   return (
     typeof probe.repo === "string" &&
     typeof probe.number === "number" &&
-    (probe.state === "running" || probe.state === "done" || probe.state === "failed") &&
+    ["idle", "running", "waiting", "done", "failed"].includes(probe.state as string) &&
     (probe.sessionId === null || typeof probe.sessionId === "string") &&
-    Array.isArray(probe.denials)
+    Array.isArray(probe.denials) &&
+    (probe.question === null || Array.isArray(probe.question))
   );
 };
 
@@ -44,6 +48,7 @@ const probeKind = (name: string, space: KeySpace): RecordKind<Probe> => ({
     result: null,
     error: null,
     finishedAt: null,
+    question: null,
   }),
   running: (probe) => probe.state === "running",
   stopped: (probe, at) => {
@@ -52,12 +57,39 @@ const probeKind = (name: string, space: KeySpace): RecordKind<Probe> => ({
     probe.finishedAt = at;
   },
   end: (probe, outcome, at) => {
-    probe.state = "result" in outcome ? "done" : "failed";
-    probe.result = "result" in outcome ? outcome.result : null;
-    probe.error = "error" in outcome ? outcome.error : null;
+    probe.state = outcome.type === "result" ? "done" : "failed";
+    probe.result = outcome.type === "result" ? outcome.text : null;
+    probe.error = outcome.type === "error" ? outcome.message : outcome.type === "unfinished" ? "the run ended without a result" : null;
     probe.finishedAt = at;
   },
-  unfinished: "the run ended without a result",
+});
+
+/**
+ * A kind whose turns continue the record they are given and can stop to ask: a Thread's shape, with
+ * the one question a turn may have open.
+ */
+const turnKind = (): RecordKind<Probe> => ({
+  ...probeKind("thread", "prefix"),
+  running: (probe) => probe.state === "running" || probe.state === "waiting",
+  // The session the record names is the one its next turn continues.
+  turn: (probe) => (probe.sessionId === null ? {} : { resume: probe.sessionId }),
+  questions: {
+    asked: (probe, questions) => {
+      probe.state = "waiting";
+      probe.question = questions;
+    },
+    answered: (probe) => {
+      probe.question = null;
+      probe.state = "running";
+    },
+  },
+  end: (probe, outcome, at) => {
+    probe.state = outcome.type === "result" ? "done" : "failed";
+    probe.result = outcome.type === "result" ? outcome.text : null;
+    probe.error = outcome.type === "error" ? outcome.message : outcome.type === "unfinished" ? "the run ended without a result" : null;
+    probe.question = null;
+    probe.finishedAt = at;
+  },
 });
 
 /** A store that has `acme/widgets` tracked: every record below is about one of its Items. */
@@ -106,6 +138,7 @@ test("a scan of one kind never judges another kind's records", () => {
     result: "Done.",
     error: null,
     finishedAt: EPOCH,
+    question: null,
   });
   store.putAgentSession("acme/widgets", "thread:acme/widgets:42", {
     repo: "acme/widgets",
@@ -113,6 +146,7 @@ test("a scan of one kind never judges another kind's records", () => {
     sessionId: null,
     denials: [],
     state: "done",
+    question: null,
   });
   store.putAgentSession("acme/widgets", "acme/widgets:43:body", { old: true });
   store.putAgentSession("acme/widgets", "thread:acme/widgets:43", null);
@@ -146,6 +180,63 @@ test("a run whose repository left the Allowlist is not served, and its write lea
   // A run in flight has no other copy, so one the Allowlist no longer holds is served by neither.
   expect(lifecycle.get("acme/widgets", 42)).toBeNull();
   expect(store.agentSession("acme/widgets:42:body", () => true)).toBeNull();
+});
+
+test("a turn the caller makes is the record a run continues, and the kind says what the run is told", () => {
+  const store = trackedStore();
+  // The record a Thread keeps between turns, already on disk with the session it resumes.
+  const kept: Probe = {
+    repo: "acme/widgets",
+    number: 42,
+    sessionId: "sdk-1",
+    denials: [],
+    state: "idle",
+    result: "an earlier turn",
+    error: null,
+    finishedAt: EPOCH,
+    question: null,
+  };
+  store.putAgentSession("acme/widgets", "thread:acme/widgets:42", kept);
+
+  const runner = fakeRunner(inFlight);
+  const lifecycle = createRecordLifecycle({ kind: turnKind(), runner, clock: fakeClock(), store });
+  const record = lifecycle.start({ ...start(), record: { ...kept, state: "running", result: null } });
+
+  // The record the caller made is the one driven, and it replaces the one it continues.
+  expect(lifecycle.get("acme/widgets", 42)).toBe(record);
+  expect(store.agentSession("thread:acme/widgets:42", () => true)).toEqual(record);
+  // The turn continues the session its record names, rather than starting a new one.
+  expect(runner.resumes).toEqual(["sdk-1"]);
+});
+
+test("a run stops on its question, and the owner's answer carries it on", async () => {
+  const store = trackedStore();
+  const fruits: AgentQuestion[] = [
+    { question: "Which fruit?", header: "Fruit", multiSelect: false, options: [{ label: "banana" }, { label: "cherry" }] },
+  ];
+  const runner = fakeRunner(async function* (_prompt, options) {
+    yield { type: "session-id", id: "sdk-1" };
+    if (options.ask === undefined) throw new Error("this run was given no one to ask");
+    const answers = await options.ask(fruits);
+    yield { type: "result", text: `You chose ${Object.values(answers).join(", ")}.` };
+  });
+  const { ended, onFinish } = ends();
+  const lifecycle = createRecordLifecycle({ kind: turnKind(), runner, clock: fakeClock(), store, onFinish });
+
+  lifecycle.start(start());
+  // The question owns the turn, and is written down before the answer rather than after it.
+  for (let i = 0; i < 100 && lifecycle.get("acme/widgets", 42)?.state !== "waiting"; i++) await settle();
+  expect(store.agentSession("thread:acme/widgets:42", () => true)).toMatchObject({
+    state: "waiting",
+    question: fruits,
+    sessionId: "sdk-1",
+  });
+
+  expect(lifecycle.answer("acme/widgets", 42, { "Which fruit?": "banana" })).toBe(true);
+
+  expect(await ended).toMatchObject({ state: "done", result: "You chose banana.", question: null });
+  // The question is answered once: a second answer has nothing open to resolve.
+  expect(lifecycle.answer("acme/widgets", 42, { "Which fruit?": "cherry" })).toBe(false);
 });
 
 test("dismiss forgets a finished record and refuses a run still going", async () => {

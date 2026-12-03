@@ -11,7 +11,7 @@ import { join } from "node:path";
 import type { Clock } from "../clock.ts";
 import { foldRepo } from "../repo-id.ts";
 import type { Store } from "../store/index.ts";
-import type { AgentEvent, AgentRunner, DeniedAction } from "./runner.ts";
+import type { AgentAnswers, AgentEvent, AgentQuestion, AgentRunner, DeniedAction } from "./runner.ts";
 import { recordDenial } from "./runner.ts";
 
 /**
@@ -28,8 +28,14 @@ export interface AgentRecord {
   denials: DeniedAction[];
 }
 
-/** How a run ended: the one line it produced, or why it failed. */
-export type RunOutcome = { result: string } | { error: string };
+/**
+ * How a run ended: the one line it produced, why it failed, or nothing at all — the stream stopped
+ * without saying, and the kind says what its own record makes of that.
+ */
+export type RunOutcome =
+  | { type: "result"; text: string }
+  | { type: "error"; message: string }
+  | { type: "unfinished" };
 
 /** What `dismiss` did, for the route: 204, 404 and 409. */
 export type Dismissal = "dismissed" | "none" | "running";
@@ -41,11 +47,28 @@ export type Dismissal = "dismissed" | "none" | "running";
  */
 export type KeySpace = "suffix" | "prefix";
 
+/** What a run of a kind is told beyond its prompt: the session it continues, and whether it may write its one document. */
+export interface TurnOptions {
+  /** The SDK session to continue, so a Thread keeps its history across turns. */
+  resume?: string;
+  /** The turn may write the one document its skill leaves; every other turn is offered no write at all. */
+  handoff?: boolean;
+}
+
+/** Whether a stored value is a time this app wrote: the tests and the kinds both ask. */
+export const isTime = (value: unknown): boolean => typeof value === "number" && Number.isFinite(value);
+
+/** Whether a stored value is text this app wrote. */
+const isText = (value: unknown): boolean => typeof value === "string";
+
+/** Whether a stored value is text or the `null` this app writes where GitHub has nothing. */
+export const isTextOrNull = (value: unknown): boolean => value === null || isText(value);
+
 /**
  * One kind of Agent Session record. Everything two kinds would otherwise write twice — the key
  * layout, the in-flight registry, the write only the driving run may make, the startup sweep, the
- * event fold and the scratch directory — is this module's; a kind says what its records look like
- * and what a run of it does to one.
+ * event fold, the scratch directory and the resolver an open question waits on — is this module's;
+ * a kind says what its records look like and what a run of it does to one.
  */
 export interface RecordKind<T extends AgentRecord> {
   /** The kind's name: every key it owns carries it, and no other kind's key does. */
@@ -56,23 +79,38 @@ export interface RecordKind<T extends AgentRecord> {
   valid(record: unknown): record is T;
   /** The record a run starts from, before its first event; `at` is the Clock's time. */
   create(repo: string, number: number, at: number): T;
+  /** What this turn is, from the record it runs; absent for a kind whose every run starts afresh. */
+  turn?(record: T): TurnOptions;
+  /** How a run of this kind stops to put a question to the owner; absent for a kind whose runs never ask. */
+  questions?: {
+    /** The record now waits on the question, and the run waits with it. */
+    asked(record: T, questions: AgentQuestion[]): void;
+    /** The owner answered: the record is going again, and the run carries on with what they chose. */
+    answered(record: T): void;
+  };
+  /** The file the turn's approved write left; absent for a kind whose runs write nothing. */
+  wrote?(record: T, path: string): void;
   /** Whether the record is still going: only then does it take the run's events, be swept, or be the run `start` hands back. */
   running(record: T): boolean;
   /** Repairs a record still going at startup: the process that drove it is gone, so it never ends. */
   stopped(record: T, at: number): void;
-  /** Ends the record on the event that finished the run. */
+  /** Ends the record on how the run ended. */
   end(record: T, outcome: RunOutcome, at: number): void;
-  /** What a run that ends with no result at all reports. */
-  unfinished: string;
 }
 
 export interface RecordLifecycle<T extends AgentRecord> {
-  /** Starts a run of `prompt` for the Item, or returns the one already going for it. */
-  start(input: { repo: string; number: number; prompt: string }): T;
+  /**
+   * Starts a run of `prompt` for the Item, or returns the one already going for it. `record` is
+   * this turn's record when the kind's caller has made it — a Thread continues the record it keeps
+   * — and the record the kind makes for such a run when it has not.
+   */
+  start(input: { repo: string; number: number; prompt: string; record?: T }): T;
   /** The Item's record: the run this process is driving, else the one on disk; null when there is none. */
   get(repo: string, number: number): T | null;
   /** Forgets a finished record, in memory and on disk; a running one is refused. */
   dismiss(repo: string, number: number): Dismissal;
+  /** Puts the owner's answers to the question the run waits on, and carries the run on with them; false when no question is open. */
+  answer(repo: string, number: number, answers: AgentAnswers): boolean;
 }
 
 export interface RecordLifecycleDeps<T extends AgentRecord> {
@@ -84,6 +122,12 @@ export interface RecordLifecycleDeps<T extends AgentRecord> {
   store: Store;
   /** Runs once per run when it finishes, so the caller can refresh the Item. */
   onFinish?: (record: T) => void;
+}
+
+/** One run this process is driving, and the resolver its open question waits on. */
+interface Driving<T extends AgentRecord> {
+  record: T;
+  answer: ((answers: AgentAnswers) => void) | null;
 }
 
 /** The prefix of every scratch directory a run works in: one empty directory per run, thrown away with the process. */
@@ -106,13 +150,17 @@ export function createRecordLifecycle<T extends AgentRecord>({
   const owns = (key: string): boolean =>
     kind.space === "prefix" ? key.startsWith(`${kind.name}:`) : key.endsWith(`:${kind.name}`);
 
-  // Only what the store cannot hold: the runs this process is driving. A finished record is read
-  // from the store, so the one place that removes a repository's records — untrack — is also the
-  // one place that forgets its records, and no copy here can outlive it.
-  const inFlight = new Map<string, T>();
+  // Only what the store cannot hold: the runs this process is driving, and the resolver the open
+  // question of each one waits on. A finished record is read from the store, so the one place that
+  // removes a repository's records — untrack — is also the one place that forgets its records, so
+  // no copy here can outlive it.
+  const inFlight = new Map<string, Driving<T>>();
 
   /** Whether the Allowlist still holds the record's repository, as the store's own writes check. */
   const tracked = (repo: string): boolean => store.trackedRepositories().includes(foldRepo(repo));
+
+  /** The record on disk under `key`, or null when there is none or it is not one this server wrote. */
+  const stored = (key: string): T | null => store.agentSession<T>(key, kind.valid);
 
   /**
    * Writes the record, while this run is still the one driving it and the record is still there. A
@@ -121,12 +169,13 @@ export function createRecordLifecycle<T extends AgentRecord>({
    */
   const save = (record: T): void => {
     const key = keyOf(record.repo, record.number);
-    if (inFlight.get(key) !== record) return;
+    if (inFlight.get(key)?.record !== record) return;
     store.updateAgentSession(record.repo, key, record);
   };
 
   // Nothing is running yet, so a record still going belongs to a server that stopped. Its kind says
   // so, and it is never rerun; what it saved is still there to resume by hand.
+  // A scan names its own keys, so it never judges another kind's record.
   for (const saved of store.agentSessions<T>(owns, kind.valid)) {
     if (!kind.running(saved)) continue;
     kind.stopped(saved, clock());
@@ -139,38 +188,62 @@ export function createRecordLifecycle<T extends AgentRecord>({
     const key = keyOf(record.repo, record.number);
     // The record on disk is the only copy once a run ends; an overtaken run leaves the newer one,
     // and one dismissed while it ran leaves none.
-    if (inFlight.get(key) !== record) return;
+    if (inFlight.get(key)?.record !== record) return;
     save(record);
     inFlight.delete(key);
   };
 
-  /** What the run reported becomes the record, step by step: an id or a denial, then the end. */
+  /** What the run reported becomes the record, step by step: an id, a denial, a document, then the end. */
   const foldEvent = (record: T, event: AgentEvent): void => {
     if (event.type === "session-id") {
       record.sessionId = event.id;
     } else if (event.type === "denied") {
       recordDenial(record.denials, event.denial);
+    } else if (event.type === "wrote") {
+      kind.wrote?.(record, event.path);
     } else if (event.type === "result") {
-      finish(record, { result: event.text });
-    } else if (event.type === "error") {
-      finish(record, { error: event.message });
+      finish(record, { type: "result", text: event.text });
+    } else {
+      finish(record, { type: "error", message: event.message });
     }
   };
 
   /** The fold over the runner's events, until the record stops going. */
-  const run = async (record: T, prompt: string): Promise<void> => {
+  const run = async (entry: Driving<T>, prompt: string): Promise<void> => {
+    const record = entry.record;
+    const questions = kind.questions;
     try {
       const cwd = mkdtempSync(join(tmpdir(), SCRATCH));
-      for await (const event of runner.run(prompt, { cwd })) {
+      // A kind whose runs never ask is handed no one to ask, as a one-shot run has none. The
+      // question otherwise stops the turn where it is: the run waits on this promise until the
+      // owner answers it, and then continues with what they chose. A turn has one question open at
+      // a time; a second one, from a tool the model ran in parallel, is answered with nothing
+      // rather than left waiting on an answer the record has nowhere to show.
+      const ask =
+        questions === undefined
+          ? {}
+          : {
+              ask: (asked: AgentQuestion[]): Promise<AgentAnswers> => {
+                if (entry.answer !== null) return Promise.resolve({});
+                return new Promise<AgentAnswers>((resolve) => {
+                  entry.answer = resolve;
+                  questions.asked(record, asked);
+                  save(record);
+                });
+              },
+            };
+      const turn = kind.turn?.(record) ?? {};
+      for await (const event of runner.run(prompt, { cwd, ...turn, ...ask })) {
         foldEvent(record, event);
         if (!kind.running(record)) break;
         // Each step is saved too, so a run cut off by a restart still resumes by its id.
         save(record);
       }
-      // A run that stops without saying how it ended has no result: it failed, and says so.
-      if (kind.running(record)) finish(record, { error: kind.unfinished });
+      // A run that stops without saying how it ended has no result, and the kind says what its own
+      // record makes of that.
+      if (kind.running(record)) finish(record, { type: "unfinished" });
     } catch (error) {
-      finish(record, { error: messageOf(error) });
+      finish(record, { type: "error", message: messageOf(error) });
     }
     onFinish?.(record);
   };
@@ -178,30 +251,44 @@ export function createRecordLifecycle<T extends AgentRecord>({
   return {
     start(input) {
       const key = keyOf(input.repo, input.number);
-      const current = inFlight.get(key);
-      if (current !== undefined && kind.running(current)) return current;
-      const record = kind.create(input.repo, input.number, clock());
-      inFlight.set(key, record);
-      // The one write that creates the record: on disk before the first event, so a restart can
-      // mark it instead of losing it. Every write after it updates that record.
-      store.putAgentSession(input.repo, key, record);
-      void run(record, input.prompt);
+      const driving = inFlight.get(key);
+      if (driving !== undefined && kind.running(driving.record)) return driving.record;
+      const record = input.record ?? kind.create(input.repo, input.number, clock());
+      const entry: Driving<T> = { record, answer: null };
+      inFlight.set(key, entry);
+      // The one write that opens the turn: the record on disk before the first event, so a restart
+      // can mark it instead of losing it. A record the Item already has is replaced where it is, so
+      // a turn never resurrects a row an untrack removed.
+      if (stored(key) === null) store.putAgentSession(input.repo, key, record);
+      else store.updateAgentSession(input.repo, key, record);
+      void run(entry, input.prompt);
       return record;
     },
     get(repo, number) {
       const driving = inFlight.get(keyOf(repo, number));
       // A run in flight has no other copy; one whose repository left the Allowlist is not served,
       // as the store keeps no record of it either.
-      if (driving !== undefined) return tracked(repo) ? driving : null;
-      return store.agentSession<T>(keyOf(repo, number), kind.valid);
+      if (driving !== undefined) return tracked(repo) ? driving.record : null;
+      return stored(keyOf(repo, number));
     },
     dismiss(repo, number) {
       const key = keyOf(repo, number);
       // A run still going has an agent process behind it: dismissing it would hide a live run.
       if (inFlight.has(key)) return "running";
-      if (store.agentSession<T>(key, kind.valid) === null) return "none";
+      if (stored(key) === null) return "none";
       store.deleteAgentSession(key);
       return "dismissed";
+    },
+    answer(repo, number, answers) {
+      const entry = inFlight.get(keyOf(repo, number));
+      const resolve = entry?.answer;
+      if (entry === undefined || resolve === undefined || resolve === null) return false;
+      entry.answer = null;
+      // The record is going again before the run carries on, so an answer is never lost to a restart.
+      kind.questions?.answered(entry.record);
+      save(entry.record);
+      resolve(answers);
+      return true;
     },
   };
 }

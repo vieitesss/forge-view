@@ -1,17 +1,19 @@
 // One Thread per Item: the owner asks, the agent answers, and the conversation continues across
-// turns by resuming the same SDK session (docs/adr/0001). The record is the owner's: it lives in
-// the store, so a reload or a restart keeps the whole conversation. No route and no UI.
-
-import { mkdtempSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+// turns by resuming the same SDK session (docs/adr/0001). The lifecycle of its record — its key, its
+// turns in memory, its sweep, its fold — is `lifecycle.ts`; this module says what a turn is and what
+// it does to the record the Thread keeps. No route and no UI.
 
 import type { Clock } from "../clock.ts";
 import type { ItemKind } from "../github/types.ts";
-import { foldRepo, parseRepo } from "../repo-id.ts";
+import { parseRepo } from "../repo-id.ts";
 import type { Store } from "../store/index.ts";
+import {
+  createRecordLifecycle,
+  isTextOrNull,
+  isTime,
+  type RecordKind,
+} from "./lifecycle.ts";
 import { buildThreadPrompt } from "./prompt.ts";
-import { recordDenial } from "./runner.ts";
 import type { AgentAnswers, AgentQuestion, AgentRunner, DeniedAction } from "./runner.ts";
 
 /**
@@ -98,17 +100,11 @@ export interface ThreadsDeps {
   store: Store;
 }
 
-const messageOf = (error: unknown): string => (error instanceof Error ? error.message : String(error));
-
 /** The states a record can carry; anything else is a shape this server never wrote. */
 const STATES: readonly string[] = ["idle", "running", "waiting", "failed"];
 
 /** The states a Handoff's own line can be in. */
 const HANDOFF_STATES: readonly string[] = ["running", "done", "failed"];
-
-const isTime = (value: unknown): boolean => typeof value === "number" && Number.isFinite(value);
-const isText = (value: unknown): boolean => typeof value === "string";
-const isTextOrNull = (value: unknown): boolean => value === null || isText(value);
 
 /** Whether the Handoff a record carries is one this server wrote, or none at all. */
 const isHandoff = (record: unknown): record is ThreadHandoff | null => {
@@ -120,7 +116,7 @@ const isHandoff = (record: unknown): record is ThreadHandoff | null => {
   );
 };
 
-/** Whether a record read from disk is a Thread this server wrote, as `isAgentSession` asks. */
+/** Whether a record read from disk is a Thread this server wrote; anything else is a shape it never wrote. */
 const isThread = (record: unknown): record is Thread => {
   if (typeof record !== "object" || record === null) return false;
   const thread = record as Partial<Thread>;
@@ -141,173 +137,109 @@ const isThread = (record: unknown): record is Thread => {
   );
 };
 
-/** What a record still `running` or `waiting` at startup means: the run died with the server. */
+/** What a record still going at startup means: the run died with the server. */
 const STOPPED = "the run died with the server: the server stopped before this turn finished";
 
 /** What a Handoff says when its run ended with no document: nothing was written to continue from. */
 const NO_DOCUMENT = "the run wrote no document";
 
-/**
- * The keys a Thread's record lives under. Agent Sessions' records share the table, so a scan names
- * the keys it owns and leaves a `pr-body` or `resolve-conflicts` record to the scan that owns it.
- */
-const THREAD_KEY = "thread:";
+/** What a turn says when its run stopped without a reply: there is nothing to show the owner. */
+const UNFINISHED = "the run ended without a reply";
 
-/** One Thread this process is driving, and the resolver its open question waits on. */
-interface Driving {
-  thread: Thread;
-  answer: ((answers: AgentAnswers) => void) | null;
-}
+/** The Thread a record has not been written for: empty, so a page reads the same either way. */
+const empty = (repo: string, number: number): Thread => ({
+  repo,
+  number,
+  state: "idle",
+  sessionId: null,
+  messages: [],
+  handoff: null,
+  question: null,
+  denials: [],
+  error: null,
+});
+
+/** What a turn of a Thread is, and what it does to the record the Thread keeps. */
+const threadKind: RecordKind<Thread> = {
+  name: "thread",
+  // A Thread's keys begin with its kind, so the Agent Sessions that share the table keep theirs.
+  space: "prefix",
+  valid: isThread,
+  create: (repo, number) => empty(repo, number),
+  // Every turn continues the one session, and only a Handoff turn — the one whose line is running —
+  // may write its one document.
+  turn: (thread) => ({
+    ...(thread.sessionId === null ? {} : { resume: thread.sessionId }),
+    ...(thread.handoff?.state === "running" ? { handoff: true } : {}),
+  }),
+  questions: {
+    asked: (thread, questions) => {
+      thread.state = "waiting";
+      thread.question = questions;
+    },
+    answered: (thread) => {
+      thread.question = null;
+      thread.state = "running";
+    },
+  },
+  // Only a Handoff turn approves a write, and its document is what its line shows.
+  wrote: (thread, path) => {
+    if (thread.handoff !== null) thread.handoff.path = path;
+  },
+  // A question of its own is open, so the turn is still going: it is swept as one the server lost.
+  running: (thread) => thread.state === "running" || thread.state === "waiting",
+  stopped: (thread) => {
+    thread.question = null;
+    // A Handoff the server was writing died with it, and its own line is where that is said: the
+    // Thread itself is ready for the next turn rather than reporting the same death twice.
+    if (thread.handoff?.state === "running") {
+      thread.handoff = { ...thread.handoff, state: "failed", error: STOPPED };
+      thread.state = "idle";
+      return;
+    }
+    thread.state = "failed";
+    thread.error = STOPPED;
+  },
+  end: (thread, outcome, at) => {
+    const handoff = thread.handoff;
+    // A Handoff ends on its own line: the document its approved write left, or why it wrote none.
+    if (handoff?.state === "running") {
+      const why = outcome.type === "error" ? outcome.message : null;
+      thread.state = "idle";
+      thread.question = null;
+      if (why === null && handoff.path !== null) {
+        handoff.state = "done";
+      } else {
+        handoff.state = "failed";
+        handoff.error = why ?? NO_DOCUMENT;
+      }
+      return;
+    }
+    if (outcome.type === "result") {
+      thread.state = "idle";
+      thread.messages.push({ from: "agent", text: outcome.text, at });
+    } else {
+      thread.state = "failed";
+      thread.error = outcome.type === "error" ? outcome.message : UNFINISHED;
+    }
+    thread.question = null;
+  },
+};
 
 export function createThreads({ runner, clock, store }: ThreadsDeps): Threads {
-  // Only what the store cannot hold: the Threads this process is driving, and the resolver the
-  // open question waits on. A finished record is read from the store, so the one place that
-  // removes a repository's records — untrack — is also the one place that forgets its Threads.
-  const live = new Map<string, Driving>();
-  // A repository name refuses `:`, so one key never reads as another Item's Thread.
-  const keyOf = (repo: string, number: number): string => `${THREAD_KEY}${foldRepo(repo)}:${number}`;
+  // One record per Item, one turn at a time, each turn continuing the session the record names: the
+  // lifecycle keeps those runs, the sweep that repairs them and the fold over their events.
+  const lifecycle = createRecordLifecycle({ kind: threadKind, runner, clock, store });
 
-  const empty = (repo: string, number: number): Thread => ({
-    repo,
-    number,
-    state: "idle",
-    sessionId: null,
-    messages: [],
-    handoff: null,
-    question: null,
-    denials: [],
-    error: null,
-  });
-
-  /** The record this process drives, else the one on disk, else null for a Thread never written. */
+  /** The Item's Thread, with the field a record written before Handoff existed has no value for. */
   const read = (repo: string, number: number): Thread | null => {
-    const thread = live.get(keyOf(repo, number))?.thread ?? store.agentSession<Thread>(keyOf(repo, number), isThread);
-    // A Thread written before Handoff existed has no field yet: what it had was no Handoff.
+    const thread = lifecycle.get(repo, number);
+    // A record written before Handoff existed has no field yet: what it had was no Handoff.
     return thread === null ? null : { ...thread, handoff: thread.handoff ?? null };
   };
 
-  /**
-   * Writes the record back, while it is still the one this process drives. An update is refused
-   * when no record is there, so a Thread untracked mid-turn loses its record instead of regaining one.
-   */
-  const save = (thread: Thread): void => {
-    if (live.get(keyOf(thread.repo, thread.number))?.thread !== thread) return;
-    store.updateAgentSession(thread.repo, keyOf(thread.repo, thread.number), thread);
-  };
-
-  // Nothing is running yet, so a record still `running` or `waiting` belongs to a server that
-  // stopped. It says so, and it is never resumed by itself; the session id it saved is kept, so
-  // the owner's next post continues the same conversation.
-  for (const saved of store.agentSessions<Thread>((key) => key.startsWith(THREAD_KEY), isThread)) {
-    if (saved.state !== "running" && saved.state !== "waiting") continue;
-    saved.question = null;
-    const handoff = saved.handoff ?? null;
-    // A Handoff the server was writing died with it, and its own line is where that is said: the
-    // Thread itself is ready for the next turn rather than reporting the same death twice.
-    if (handoff !== null && handoff.state === "running") {
-      saved.handoff = { ...handoff, state: "failed", error: STOPPED };
-      saved.state = "idle";
-      store.putAgentSession(saved.repo, keyOf(saved.repo, saved.number), saved);
-      continue;
-    }
-    saved.state = "failed";
-    saved.error = STOPPED;
-    store.putAgentSession(saved.repo, keyOf(saved.repo, saved.number), saved);
-  }
-
-  /** Ends a Handoff turn: the document its approved write left, or why it wrote none. */
-  const finishHandoff = (thread: Thread, error: string | null): void => {
-    const handoff = thread.handoff;
-    if (handoff === null) return;
-    thread.state = "idle";
-    thread.question = null;
-    if (handoff.path !== null && error === null) {
-      handoff.state = "done";
-    } else {
-      handoff.state = "failed";
-      handoff.error = error ?? NO_DOCUMENT;
-    }
-    save(thread);
-  };
-
-  /** Ends the turn: the agent's reply becomes a message, or the failure becomes the error. */
-  const finish = (thread: Thread, reply: { text: string } | { error: string }): void => {
-    if (thread.handoff?.state === "running") {
-      finishHandoff(thread, "error" in reply ? reply.error : null);
-      return;
-    }
-    if ("text" in reply) {
-      thread.state = "idle";
-      thread.messages.push({ from: "agent", text: reply.text, at: clock() });
-    } else {
-      thread.state = "failed";
-      thread.error = reply.error;
-    }
-    thread.question = null;
-    save(thread);
-  };
-
-  const run = async (entry: Driving, prompt: string): Promise<void> => {
-    const thread = entry.thread;
-    live.set(keyOf(thread.repo, thread.number), entry);
-    const resume = thread.sessionId;
-    try {
-      const cwd = mkdtempSync(join(tmpdir(), "forge-view-thread-"));
-      const events = runner.run(prompt, {
-        cwd,
-        ...(resume === null ? {} : { resume }),
-        // A Handoff turn may write its one document; every other turn reads and answers.
-        ...(thread.handoff?.state === "running" ? { handoff: true } : {}),
-        // The question stops the turn where it is: the run waits on this promise until the owner
-        // answers it, and then continues with what they chose. A turn has one question open at a
-        // time; a second one, from a tool the model ran in parallel, is answered with nothing
-        // rather than left waiting on an answer the Thread has nowhere to show.
-        ask: (questions) => {
-          if (thread.question !== null) return Promise.resolve({});
-          return new Promise<AgentAnswers>((resolve) => {
-            thread.state = "waiting";
-            thread.question = questions;
-            entry.answer = resolve;
-            save(thread);
-          });
-        },
-      });
-      for await (const event of events) {
-        if (event.type === "session-id") {
-          thread.sessionId = event.id;
-        } else if (event.type === "denied") {
-          recordDenial(thread.denials, event.denial);
-        } else if (event.type === "wrote") {
-          // Only a Handoff turn approves a write, and its document is what its line shows.
-          if (thread.handoff !== null) thread.handoff.path = event.path;
-        } else if (event.type === "result") {
-          finish(thread, { text: event.text });
-        } else {
-          finish(thread, { error: event.message });
-        }
-        if (thread.state !== "running") break;
-        // Each step is saved too, so a restart marks the Thread instead of losing it.
-        save(thread);
-      }
-      // A run that ends anywhere but a finished turn — the stream stopped, or a question was left
-      // open — finishes the turn here: no Thread is left `waiting` on a resolver this process no
-      // longer has, so the owner's next post starts a turn instead of meeting a 409 forever.
-      if (thread.state !== "idle" && thread.state !== "failed") {
-        // A run that stops without an end has no reply, and a Handoff no document.
-        if (thread.handoff?.state === "running") finishHandoff(thread, null);
-        else finish(thread, { error: "the run ended without a reply" });
-      }
-    } catch (error) {
-      finish(thread, { error: messageOf(error) });
-    } finally {
-      live.delete(keyOf(thread.repo, thread.number));
-    }
-  };
-
   return {
-    get(repo, number) {
-      return read(repo, number) ?? empty(repo, number);
-    },
+    get: (repo, number) => read(repo, number) ?? empty(repo, number),
     post(input) {
       const current = read(input.repo, input.number);
       if (current?.state === "running" || current?.state === "waiting") return current.state;
@@ -318,13 +250,6 @@ export function createThreads({ runner, clock, store }: ThreadsDeps): Threads {
         error: null,
         messages: [...(current?.messages ?? []), { from: "owner", text: input.text, at: clock() }],
       };
-      const first = current === null;
-      const entry: Driving = { thread, answer: null };
-      live.set(keyOf(thread.repo, thread.number), entry);
-      // The one write that creates the record, on disk before the first event; every write after
-      // it replaces that record.
-      if (first) store.putAgentSession(thread.repo, keyOf(thread.repo, thread.number), thread);
-      else save(thread);
       // A Thread's first turn states the Item and the rules; every later turn resumes the same
       // session, whose history already carries them, so it sends only what the owner said.
       const prompt =
@@ -337,21 +262,13 @@ export function createThreads({ runner, clock, store }: ThreadsDeps): Threads {
               question: input.text,
             })
           : input.text;
-      void run(entry, prompt);
+      lifecycle.start({ repo: input.repo, number: input.number, prompt, record: thread });
       return "posted";
     },
     answer(repo, number, answers) {
-      const entry = live.get(keyOf(repo, number));
-      const resolve = entry?.answer;
-      const thread = entry?.thread;
-      if (entry === undefined || thread === undefined || resolve === null || resolve === undefined) return "none";
-      entry.answer = null;
-      thread.question = null;
-      thread.state = "running";
-      // The turn is saved before it carries on, so an answer is never lost to a restart.
-      save(thread);
-      resolve(answers);
-      return "answered";
+      // The question the run is waiting on is the lifecycle's; the Thread only says what an answer
+      // does to its record.
+      return lifecycle.answer(repo, number, answers) ? "answered" : "none";
     },
     handoff(repo, number) {
       const current = read(repo, number);
@@ -365,11 +282,8 @@ export function createThreads({ runner, clock, store }: ThreadsDeps): Threads {
         error: null,
         handoff: { state: "running", path: null, error: null, at: clock() },
       };
-      const entry: Driving = { thread, answer: null };
-      live.set(keyOf(thread.repo, thread.number), entry);
-      save(thread);
       // The owner's own `/handoff` skill, on the session the Thread already has, told what to hand over.
-      void run(entry, `/handoff Continue the work on ${thread.repo}#${thread.number}.`);
+      lifecycle.start({ repo, number, prompt: `/handoff Continue the work on ${thread.repo}#${thread.number}.`, record: thread });
       return "started";
     },
   };

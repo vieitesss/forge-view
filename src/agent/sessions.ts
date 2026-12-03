@@ -9,7 +9,7 @@
 import type { Clock } from "../clock.ts";
 import { parseRepo } from "../repo-id.ts";
 import type { Store } from "../store/index.ts";
-import { createRecordLifecycle, type Dismissal, type RecordKind, type RecordLifecycle } from "./lifecycle.ts";
+import { createRecordLifecycle, isTextOrNull, isTime, type Dismissal, type RecordKind, type RecordLifecycle } from "./lifecycle.ts";
 import type { AgentRunner, DeniedAction } from "./runner.ts";
 
 /** The one prompt each kind of run gets: `pr-body` rewrites a body, `resolve-conflicts` merges. */
@@ -72,9 +72,6 @@ const KINDS: readonly AgentSessionKind[] = ["pr-body", "resolve-conflicts"];
 
 /** The states a record can carry; anything else is a shape this server never wrote. */
 const STATES: readonly string[] = ["running", "done", "failed"];
-const isTime = (value: unknown): boolean => typeof value === "number" && Number.isFinite(value);
-const isText = (value: unknown): boolean => typeof value === "string";
-const isTextOrNull = (value: unknown): boolean => value === null || isText(value);
 
 /**
  * Whether a record read from disk is an Agent Session this server wrote. An older or foreign
@@ -104,6 +101,9 @@ const isAgentSession = (record: unknown): record is AgentSession => {
 /** What a record still `running` at startup means: the process that ran it is gone, so it never finishes. */
 const STOPPED = "the server stopped while this run was going";
 
+/** What a run that stopped without saying how it ended means: it has no result to show. */
+const UNFINISHED = "the run ended without a result";
+
 /** What a run of one kind is, and what it does to its record: the two kinds differ only in their name. */
 const sessionKind = (kind: AgentSessionKind): RecordKind<AgentSession> => ({
   name: kind,
@@ -129,12 +129,11 @@ const sessionKind = (kind: AgentSessionKind): RecordKind<AgentSession> => ({
     session.finishedAt = at;
   },
   end: (session, outcome, at) => {
-    session.state = "result" in outcome ? "done" : "failed";
-    session.result = "result" in outcome ? outcome.result : null;
-    session.error = "error" in outcome ? outcome.error : null;
+    session.state = outcome.type === "result" ? "done" : "failed";
+    session.result = outcome.type === "result" ? outcome.text : null;
+    session.error = outcome.type === "error" ? outcome.message : outcome.type === "unfinished" ? UNFINISHED : null;
     session.finishedAt = at;
   },
-  unfinished: "the run ended without a result",
 });
 
 export function createAgentSessions({ runner, clock, store, onFinish }: AgentSessionsDeps): AgentSessions {
