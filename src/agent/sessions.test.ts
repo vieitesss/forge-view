@@ -267,7 +267,7 @@ test("a session still running at startup is marked failed, saved that way, and n
   });
   expect(runner.prompts).toEqual([]);
   // Saved as failed, so a further startup does not read it as running again.
-  expect(store.agentSessions<AgentSession>()).toMatchObject([{ state: "failed", finishedAt: EPOCH + 9000 }]);
+  expect(store.agentSessions().map((row) => row.value)).toMatchObject([{ state: "failed", finishedAt: EPOCH + 9000 }]);
   store.close();
 });
 
@@ -355,6 +355,6 @@ test("a record on disk with a shape this server never wrote is dropped, not a cr
   expect(sessions.get("acme/widgets", 42, "pr-body")).toMatchObject({ state: "done", result: "Rewrote the body." });
   expect(sessions.get("acme/widgets", 43, "pr-body")).toBeNull();
   // Dropped, so no further startup reads them again.
-  expect(store.agentSessions()).toMatchObject([{ result: "Rewrote the body." }, { state: "idle" }]);
+  expect(store.agentSessions().map((row) => row.value)).toMatchObject([{ result: "Rewrote the body." }, { state: "idle" }]);
   store.close();
 });

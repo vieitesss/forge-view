@@ -159,8 +159,18 @@ export function createRecordLifecycle<T extends AgentRecord>({
   /** Whether the Allowlist still holds the record's repository, as the store's own writes check. */
   const tracked = (repo: string): boolean => store.trackedRepositories().includes(foldRepo(repo));
 
+  /** The record under a key this kind owns, when it is one this server wrote; a shape it never wrote is dropped, so it never comes back. */
+  const accept = (key: string, record: unknown): T | null => {
+    if (kind.valid(record)) return record;
+    store.deleteAgentSession(key);
+    return null;
+  };
+
   /** The record on disk under `key`, or null when there is none or it is not one this server wrote. */
-  const stored = (key: string): T | null => store.agentSession<T>(key, kind.valid);
+  const stored = (key: string): T | null => {
+    const record = store.agentSession(key);
+    return record === null ? null : accept(key, record);
+  };
 
   /**
    * Writes the record, while this run is still the one driving it and the record is still there. A
@@ -175,9 +185,11 @@ export function createRecordLifecycle<T extends AgentRecord>({
 
   // Nothing is running yet, so a record still going belongs to a server that stopped. Its kind says
   // so, and it is never rerun; what it saved is still there to resume by hand.
-  // A scan names its own keys, so it never judges another kind's record.
-  for (const saved of store.agentSessions<T>(owns, kind.valid)) {
-    if (!kind.running(saved)) continue;
+  for (const row of store.agentSessions()) {
+    // A scan answers only for the keys it names: another kind's record is not its to judge.
+    if (!owns(row.key)) continue;
+    const saved = accept(row.key, row.value);
+    if (saved === null || !kind.running(saved)) continue;
     kind.stopped(saved, clock());
     store.putAgentSession(saved.repo, keyOf(saved.repo, saved.number), saved);
   }

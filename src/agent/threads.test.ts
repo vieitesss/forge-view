@@ -372,8 +372,8 @@ test("a Thread and a PR Body Update on one Item never judge each other's record,
   const thread = threads.get("acme/widgets", 42);
   expect(thread.state).toBe("failed");
   expect(thread.error).toContain("died with the server");
-  expect(store.agentSession("thread:acme/widgets:42", () => true)).toEqual(thread);
-  expect(store.agentSession("acme/widgets:42:pr-body", () => true)).toMatchObject({
+  expect(store.agentSession("thread:acme/widgets:42")).toEqual(thread);
+  expect(store.agentSession("acme/widgets:42:pr-body")).toMatchObject({
     kind: "pr-body",
     state: "failed",
     error: "the server stopped while this run was going",

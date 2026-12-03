@@ -105,7 +105,7 @@ const start = (number = 42, repo = "acme/widgets") => ({ repo, number, prompt: `
 /** Every record the store holds, whatever its shape: what a scan of either kind left behind. */
 const rows = (store: Store): string[] =>
   ["acme/widgets:42:body", "acme/widgets:43:body", "thread:acme/widgets:42", "thread:acme/widgets:43"].filter(
-    (key) => store.agentSession(key, () => true) !== null,
+    (key) => store.agentSession(key) !== null,
   );
 
 /** A promise and the handle that settles it, for a test that lets a run go on when it says so. */
@@ -173,13 +173,13 @@ test("a run whose repository left the Allowlist is not served, and its write lea
 
   const record = lifecycle.start(start());
   expect(lifecycle.get("acme/widgets", 42)).toBe(record);
-  expect(store.agentSession("acme/widgets:42:body", () => true)).toMatchObject({ state: "running" });
+  expect(store.agentSession("acme/widgets:42:body")).toMatchObject({ state: "running" });
 
   store.untrack("acme/widgets");
 
   // A run in flight has no other copy, so one the Allowlist no longer holds is served by neither.
   expect(lifecycle.get("acme/widgets", 42)).toBeNull();
-  expect(store.agentSession("acme/widgets:42:body", () => true)).toBeNull();
+  expect(store.agentSession("acme/widgets:42:body")).toBeNull();
 });
 
 test("a turn the caller makes is the record a run continues, and the kind says what the run is told", () => {
@@ -204,7 +204,7 @@ test("a turn the caller makes is the record a run continues, and the kind says w
 
   // The record the caller made is the one driven, and it replaces the one it continues.
   expect(lifecycle.get("acme/widgets", 42)).toBe(record);
-  expect(store.agentSession("thread:acme/widgets:42", () => true)).toEqual(record);
+  expect(store.agentSession("thread:acme/widgets:42")).toEqual(record);
   // The turn continues the session its record names, rather than starting a new one.
   expect(runner.resumes).toEqual(["sdk-1"]);
 });
@@ -226,7 +226,7 @@ test("a run stops on its question, and the owner's answer carries it on", async 
   lifecycle.start(start());
   // The question owns the turn, and is written down before the answer rather than after it.
   for (let i = 0; i < 100 && lifecycle.get("acme/widgets", 42)?.state !== "waiting"; i++) await settle();
-  expect(store.agentSession("thread:acme/widgets:42", () => true)).toMatchObject({
+  expect(store.agentSession("thread:acme/widgets:42")).toMatchObject({
     state: "waiting",
     question: fruits,
     sessionId: "sdk-1",
@@ -351,14 +351,14 @@ test("a run dismissed while it is still cleaning up never writes its record back
   lifecycle.start(start());
   await settle();
   // The result is in and the record is on disk, and the run is still inside its cleanup.
-  expect(store.agentSession("acme/widgets:42:body", () => true)).toMatchObject({ state: "done" });
+  expect(store.agentSession("acme/widgets:42:body")).toMatchObject({ state: "done" });
   expect(lifecycle.dismiss("acme/widgets", 42)).toBe("dismissed");
 
   cleanup.resolve();
   await ended;
 
   // What the run did after it lost the record — here, failing — never brings the record back.
-  expect(store.agentSession("acme/widgets:42:body", () => true)).toBeNull();
+  expect(store.agentSession("acme/widgets:42:body")).toBeNull();
   expect(lifecycle.get("acme/widgets", 42)).toBeNull();
 });
 
@@ -384,5 +384,5 @@ test("a record still going at startup is repaired by its kind, saved, and never 
   });
   expect(runner.prompts).toEqual([]);
   // Saved that way, so a further startup does not read it as running again.
-  expect(store.agentSessions<Probe>()).toMatchObject([{ state: "failed", finishedAt: EPOCH + 9000 }]);
+  expect(store.agentSessions().map((row) => row.value)).toMatchObject([{ state: "failed", finishedAt: EPOCH + 9000 }]);
 });
