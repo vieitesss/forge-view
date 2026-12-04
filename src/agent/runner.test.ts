@@ -87,6 +87,9 @@ test("a read command runs freely, and anything that could change something does 
     "grep -n ask src/agent/runner.ts",
     "rg canUseTool src",
     "pwd",
+    // `echo` prints its arguments and writes nothing, so a label it prints is a read too.
+    "echo ---",
+    "cat a; echo ---; cat b",
   ]) {
     expect(isReadCommand(command)).toBe(true);
   }
@@ -103,6 +106,9 @@ test("a read command runs freely, and anything that could change something does 
     "git diff --output=x",
     "rg --pre sh x",
     "echo $(whoami)",
+    // What `echo` prints is still a substitution when the shell expands it, and a redirect writes.
+    'echo "$HOME"',
+    "echo x > f",
     "git status\nrm -rf x",
     "find . -delete",
     "gh pr merge 12",

@@ -6,7 +6,7 @@ import { EPOCH, fakeClock } from "../fake-clock.ts";
 import { openStore, type Store } from "../store/index.ts";
 import { fakeRunner, inFlight, removeScratch, settle, yields, type Script } from "./fake-runner.ts";
 import { buildHandoffPrompt } from "./prompt.ts";
-import type { AgentQuestion, AgentRunner } from "./runner.ts";
+import { handoffDirectory, type AgentQuestion, type AgentRunner } from "./runner.ts";
 import { createAgentSessions } from "./sessions.ts";
 import { createThreads, type Threads, type ThreadsDeps } from "./threads.ts";
 
@@ -269,7 +269,7 @@ test("a Handoff continues the Thread's own session and records the document it w
 
   // The owner's own skill, on the session the Thread already had, told what to hand over, and
   // told that it — and no other turn — may write the one document it leaves behind.
-  expect(runner.prompts).toEqual([buildHandoffPrompt("acme/widgets", 42)]);
+  expect(runner.prompts).toEqual([buildHandoffPrompt("acme/widgets", 42, handoffDirectory())]);
   expect(runner.resumes).toEqual(["sdk-1"]);
   expect(runner.handoffs).toEqual([true]);
   // The document is the Handoff; the run's reply is not a message of its own.

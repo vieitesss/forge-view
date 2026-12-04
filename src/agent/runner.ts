@@ -110,6 +110,15 @@ const landing = (path: string): string | null => {
 };
 
 /**
+ * The one directory a Handoff's document may land in: the OS temp directory, by its real path, so a
+ * link inside it leads nowhere else. The prompt names it and `writeDecision` allows nothing outside
+ * it, both from here, so what the run is told and what it may do cannot disagree.
+ */
+export function handoffDirectory(): string {
+  return realpathSync(tmpdir());
+}
+
+/**
  * What one `Write` may do. A Handoff writes exactly one thing — the document the owner's
  * `/handoff` skill leaves in the temp directory — and nothing outside it: the real path decides, so
  * `..` and a link out are refused with everything else. A `Write` that reaches this callback on any
@@ -122,7 +131,7 @@ export function writeDecision(handoff: boolean, input: Record<string, unknown>):
   let root: string;
   let full: string | null;
   try {
-    root = realpathSync(tmpdir());
+    root = handoffDirectory();
     full = landing(path);
   } catch {
     // The directory cannot be read: nothing can be checked, so nothing is allowed.
@@ -166,8 +175,11 @@ const GH_READS = new Map<string, Set<string>>([
   ["run", new Set(["view", "list"])],
 ]);
 
-/** The single-word programs whose plain use reads. */
-const PLAIN_READS = new Set(["ls", "cat", "head", "tail", "wc", "grep", "rg", "pwd"]);
+/**
+ * The single-word programs whose plain use reads. `echo` only prints its arguments; a redirect after
+ * it is refused as after any other read, so nothing is written.
+ */
+const PLAIN_READS = new Set(["ls", "cat", "head", "tail", "wc", "grep", "rg", "pwd", "echo"]);
 
 /** The redirects a read may carry: they duplicate or discard a stream and write no file. */
 const REDIRECTS = ["2>&1", "2>/dev/null", ">/dev/null"];

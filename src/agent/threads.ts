@@ -13,7 +13,7 @@ import {
   type RecordKind,
 } from "./lifecycle.ts";
 import { buildHandoffPrompt, buildThreadPrompt } from "./prompt.ts";
-import type { AgentAnswers, AgentQuestion, AgentRunner, DeniedAction } from "./runner.ts";
+import { handoffDirectory, type AgentAnswers, type AgentQuestion, type AgentRunner, type DeniedAction } from "./runner.ts";
 
 /**
  * Where a Thread stands: `idle` between turns, `running` while the agent answers, `waiting` while
@@ -275,7 +275,7 @@ export function createThreads({ runner, clock, store }: ThreadsDeps): Threads {
       };
       // The owner's own `/handoff` skill, on the session the Thread already has, told what to hand
       // over and that this turn — and no other — may write the one document it leaves behind.
-      lifecycle.start({ repo, number, prompt: buildHandoffPrompt(thread.repo, thread.number), record: thread });
+      lifecycle.start({ repo, number, prompt: buildHandoffPrompt(thread.repo, thread.number, handoffDirectory()), record: thread });
       return "started";
     },
   };
