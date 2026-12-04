@@ -200,16 +200,17 @@ export function buildThreadPrompt(input: ThreadPromptInput): string {
  * The text of the prompt a Thread's Handoff turn runs: the owner's `/handoff` skill, on the session
  * the Thread already has. It is the one turn that may write — a resumed session still carries the
  * first turn's "you never write", so this prompt lifts that rule for the one document the run
- * leaves in the OS temp directory, and for nothing else. Its first line is the skill's invocation.
- * Throws when `repo` is not `owner/name`.
+ * leaves in `directory`, and for nothing else. That directory is the one `writeDecision` allows, so
+ * the prompt says where the write may land and the run never has to ask the shell. Its first line is
+ * the skill's invocation. Throws when `repo` is not `owner/name`.
  */
-export function buildHandoffPrompt(repo: string, number: number): string {
+export function buildHandoffPrompt(repo: string, number: number, directory: string): string {
   const parsed = parseRepo(repo);
   if (!parsed) throw new Error(`not an owner/name repository: ${repo}`);
   return [
     `/handoff Continue the work on ${parsed.display}#${number}.`,
     "This turn is the one exception to the Thread's rule that you never write: write the handoff document with the `Write` tool.",
-    "Write it in the OS temp directory: `$TMPDIR`, or `/tmp` when `$TMPDIR` is not set.",
+    `Write it in \`${directory}\`, the one directory this turn may write in: one file there, named for what you hand over.`,
     "Write no other file, and edit nothing.",
   ].join("\n");
 }
