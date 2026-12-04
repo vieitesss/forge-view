@@ -193,6 +193,9 @@ code { font: .85em/1.5 var(--mono); background: var(--panel-2); border-radius: 4
 /* The identity row opens the head: state, identity, author and the Agent button on one line, which
    closes with that button. Its parts centre on each other because the button's box is the tallest. */
 #item-meta { align-items: center; margin-bottom: var(--space-3); }
+/* The Item title fills its first line, so it is not balanced; pretty only keeps a lone word off
+   the last line. */
+#item-title { text-wrap: pretty; }
 .item-agents { flex: none; display: inline-flex; align-items: center; gap: var(--space-3); flex-wrap: wrap; }
 #item-health { align-items: center; margin-top: var(--space-1); }
 /* The compact line is a Home PR row: state icon, #number, and the title ellipsised to one line.

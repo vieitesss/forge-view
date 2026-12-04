@@ -916,6 +916,8 @@ test("the identity row opens the head with the Agent button closing it, above th
   expect(title).toBe(`<h1 id="item-title">PR 7</h1>`);
   // The button keeps its width wherever it sits, so a narrow row cannot squash it.
   expect(rule(".item-agents")).toContain("flex: none");
+  // The title fills its first line; only a lone word is kept off the last one.
+  expect(rule("#item-title")).toContain("text-wrap: pretty");
   expect(STYLES).not.toContain(".item-title-text");
 });
 
