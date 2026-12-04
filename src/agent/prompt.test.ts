@@ -161,20 +161,29 @@ test("a repository that is not owner/name is refused", () => {
 });
 
 test("a Handoff prompt invokes /handoff and lifts the read-only rule for the one document it writes", () => {
-  const prompt = buildHandoffPrompt("acme/widgets", 42);
+  const prompt = buildHandoffPrompt("acme/widgets", 42, "/private/scratch");
 
   // The owner's skill still runs first: a resume keeps the Thread's read-only rule otherwise.
   expect(prompt.startsWith("/handoff")).toBe(true);
   expect(prompt).toContain("acme/widgets#42");
-  // The one exception: the document, through Write, in the OS temp directory.
+  // The one exception: the document, through Write, in the directory the write rule allows.
   expect(prompt).toContain("`Write` tool");
-  expect(prompt).toContain("$TMPDIR");
-  expect(prompt).toContain("/tmp");
+  expect(prompt).toContain("/private/scratch");
   // And nothing else: one file, written, nothing edited.
   expect(prompt).toContain("Write no other file");
   expect(prompt).toContain("edit nothing");
 });
 
+test("a Handoff prompt names the directory it was given, and no shell variable", () => {
+  // The run reads where to write from the prompt itself: a `$` would make it run `echo` to find
+  // out, or expand something the prompt never named.
+  const prompt = buildHandoffPrompt("acme/widgets", 42, "/private/scratch");
+
+  expect(prompt).toContain("/private/scratch");
+  expect(prompt).not.toContain("$");
+  expect(prompt).not.toContain("/tmp");
+});
+
 test("a Handoff prompt for a repository that is not owner/name is refused", () => {
-  expect(() => buildHandoffPrompt("acme", 42)).toThrow("not an owner/name repository: acme");
+  expect(() => buildHandoffPrompt("acme", 42, "/private/scratch")).toThrow("not an owner/name repository: acme");
 });
