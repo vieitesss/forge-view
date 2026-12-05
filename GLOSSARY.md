@@ -47,8 +47,12 @@ Any agent run started and driven entirely from the website. Every Thread, Triage
 _Avoid_: Job, task, chat
 
 **Thread**:
-An Agent Session attached to exactly one Item, where the owner asks questions about it.
+An Agent Session attached to exactly one Item, where the owner asks about it or has the agent work on it.
 _Avoid_: Chat, session, global chat
+
+**Activity**:
+What an Agent Session did during one turn: the tool calls it made and the text it wrote between them, as they happened.
+_Avoid_: Log, trace, transcript, steps
 
 **Agent Panel**:
 The panel beside an Item's page where the owner talks with that Item's Thread, starts its commands and follows its other Agent Sessions. The Agent button opens and folds it.
@@ -75,7 +79,7 @@ An Agent Session, started from one Item's page, that merges the base branch of o
 _Avoid_: Rebase job, merge bot, auto-merge
 
 **Handoff**:
-A document an Agent Session writes, using the owner's `/handoff` skill, so a different session in the terminal can continue the work. A Handoff is the only way an Agent Session's work leaves the website: an Implementation leaves the website as it opens, because it never enters it.
+A document an Agent Session writes, using the owner's `/handoff` skill, so a different session in the terminal can continue the work.
 _Avoid_: Export, prompt file
 
 **Implementation**:

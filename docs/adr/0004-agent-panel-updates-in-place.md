@@ -6,4 +6,4 @@ Every change in the Agent Panel used to reload the whole Item page: a sent messa
 
 - When a PR Body Update or Conflict Resolution changes the Item, the rest of the Item page stays stale on purpose until the owner reloads it: the body, the mergeable state and the checks. The run's turn in the Agent Panel says it finished. Do not add a reload to "fix" this. The owner cares about the agent while using it, not about the page refreshing under them.
 - The reload when the server's Boot Id changes stays. A restarted server may serve a new `app.js`, which only a reload loads.
-- A running turn's text still appears only when the turn ends. Streaming it was considered and left out: the final answer is enough.
+- A running turn's answer still appears only when the turn ends, but its Activity shows on each poll while it runs, as [ADR 0005](0005-agent-sessions-run-free-and-show-their-activity.md) records. No SSE or WebSocket: the existing poll carries it.
