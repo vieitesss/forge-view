@@ -23,7 +23,6 @@ export {
   type AgentEvent,
   type AgentRunner,
   type AgentRunOptions,
-  type DeniedAction,
 } from "./runner.ts";
 export type { AgentAnswers, AgentQuestion, AgentQuestionOption } from "./runner.ts";
 export {

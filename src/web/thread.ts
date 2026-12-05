@@ -11,7 +11,6 @@ import type {
   AgentQuestion,
   AgentSession,
   AgentSessionKind,
-  DeniedAction,
   Thread,
   ThreadHandoff,
   ThreadMessage,
@@ -149,8 +148,8 @@ function activityLine(entry: ActivityEntry, nested: Map<string, ActivityEntry[]>
     : callLine(entry, key)}${list}</li>`;
 }
 
-/** The lines of one side of an edit: a side the file did not have holds no line. */
-const editLines = (text: string | null): string[] => (text === null || text === "" ? [] : text.split("\n"));
+/** The lines of one side of an edit: a side the file did not have holds no line, and CRLF splits too. */
+const editLines = (text: string | null): string[] => (text === null || text === "" ? [] : text.split(/\r?\n/));
 
 /** An edit's rows: each hunk's before lines as deletions, then its after lines as additions. */
 function editRows(edit: ActivityEdit): Row[] {
@@ -176,14 +175,37 @@ function callLine(call: ActivityTool, key: string): SafeHtml {
   return html`<div class="thread-act-call"><code>${call.tool}</code>${target}${blocked}</div>${diff}`;
 }
 
-/** The turn's Activity: a subagent's work nests under the call that started it, an unknown parent stays on top. */
+/**
+ * Whether the chain of parents above one call reaches the top level. A chain that leads back into
+ * itself never does: its call cannot be nested, so it stays on top and still renders.
+ */
+const leadsTop = (parent: string, parents: Map<string, string>): boolean => {
+  const seen = new Set<string>();
+  let held: string | undefined = parent;
+  while (held !== undefined) {
+    if (seen.has(held)) return false;
+    seen.add(held);
+    held = parents.get(held);
+  }
+  return true;
+};
+
+/**
+ * The turn's Activity: a subagent's work nests under the call that started it, an unknown parent
+ * stays on top, and so does a chain that loops, so every entry renders exactly once.
+ */
 function activityLines(entries: readonly ActivityEntry[], key: string): SafeHtml {
   const calls = new Set(entries.flatMap((entry) => (entry.kind === "tool" ? [entry.id] : [])));
+  /** The call each call nests under: a parent that is no call on this list is no parent at all. */
+  const parents = new Map<string, string>();
+  for (const entry of entries) {
+    if (entry.kind === "tool" && entry.parent !== null && calls.has(entry.parent)) parents.set(entry.id, entry.parent);
+  }
   const nested = new Map<string, ActivityEntry[]>();
   const top: ActivityEntry[] = [];
   for (const entry of entries) {
     const parent = entry.parent !== null && calls.has(entry.parent) ? entry.parent : null;
-    if (parent === null) {
+    if (parent === null || !leadsTop(parent, parents)) {
       top.push(entry);
       continue;
     }
@@ -238,27 +260,21 @@ const turn = (message: ThreadMessage, activity: SafeHtml | null = null): SafeHtm
     ? html`<li class="thread-turn thread-owner">${who("You", message.at)}<div class="thread-bubble">${message.text}</div>${activity}</li>`
     : html`<li class="thread-turn thread-agent">${who("Agent", message.at)}<div class="thread-bubble md">${renderMarkdown(message.text)}</div>${activity}</li>`;
 
-/** One refused action, after the fact: the tool, why it was refused, and never an approval. */
-export function denialLine(denial: DeniedAction): SafeHtml {
-  // A denial the run only listed carries no message: the call it refused is then the line.
-  const said = denial.message ?? Object.values(denial.input).find((value) => typeof value === "string");
-  return html`<li><code>${denial.tool}</code>${said ? html` ${String(said).slice(0, 120)}` : null}</li>`;
-}
-
 /**
  * One Agent Session, as the conversation shows it: the owner's command as their own bubble, then
- * the run's one line — running, or what it did, or why it stopped — with what it was refused, the
- * Activity it did it as, and the command that resumes it. Only a finished run can be dismissed.
+ * the run's one line — running, or what it did, or why it stopped — with the Activity it did it as,
+ * and the command that resumes it. Only a finished run can be dismissed.
  */
 function sessionTurn(session: AgentSession): SafeHtml {
   const said = session.state === "running" ? "running…" : session.state === "done" ? session.result : session.error;
   const resume = session.sessionId && `claude --resume ${session.sessionId}`;
-  const dismiss = session.state !== "running" &&
-    html`<button type="button" class="thread-dismiss" data-agent-dismiss title="Dismiss this run" aria-label="Dismiss this run">✕</button>`;
+  // A run still going can be stopped where a finished one is dismissed, and never asks first.
+  const end = session.state === "running"
+    ? html`<button type="button" class="thread-dismiss" data-agent-stop="${agentPath(session.repo, session.number, session.kind)}/stop" title="Stop this run">Stop</button>`
+    : html`<button type="button" class="thread-dismiss" data-agent-dismiss title="Dismiss this run" aria-label="Dismiss this run">✕</button>`;
   return html`<li class="thread-turn thread-owner thread-run ${session.state}" data-agent-session="${agentPath(session.repo, session.number, session.kind)}">${who("You", session.startedAt)}<div class="thread-bubble">${AGENT_COMMANDS[session.kind]}</div>
-  <div class="thread-run-line"><span class="thread-run-status ${session.state}" role="status">${said ?? ""}</span>${dismiss}</div>
+  <div class="thread-run-line"><span class="thread-run-status ${session.state}" role="status">${said ?? ""}</span>${end}</div>
   ${activityBlock(session.kind, session.startedAt, session.activity, session.state === "running")}
-  ${session.denials.length > 0 && html`<ul class="thread-denials">${session.denials.map(denialLine)}</ul>`}
   ${resume && html`<div class="thread-command"><code>${resume}</code><button type="button" class="thread-copy" data-thread-copy="${resume}">Copy</button></div>`}
 </li>`;
 }
@@ -344,20 +360,15 @@ const questionBlock = (questions: AgentQuestion[]): SafeHtml =>
   )}`;
 
 /**
- * What a Thread leaves behind: the error of a run that stopped, and the actions it was refused —
- * reported here after the fact, because the site cannot approve one. A Thread with neither is null;
- * the session the owner resumes is the header's, not this line's.
+ * What a Thread leaves behind: the error of a run that stopped. A Thread that did not fail has
+ * nothing to report; the session the owner resumes is the header's, not this line's.
  */
 function report(thread: Thread): SafeHtml | null {
-  const failed = thread.state === "failed";
-  if (!failed && thread.denials.length === 0) return null;
+  if (thread.state !== "failed" || !thread.error) return null;
   return html`<div class="thread-report">
-  ${failed && thread.error && html`<p class="thread-error">${thread.error}</p>`}
-  ${thread.denials.length > 0 && html`<p class="muted">Blocked, reported after the fact: the site cannot approve an action. Copy session in the header to take over in the terminal.</p>
-  <ul class="thread-denials">${thread.denials.map(denialLine)}</ul>`}
+  <p class="thread-error">${thread.error}</p>
 </div>`;
 }
-
 /** The first question the panel asks: what it is about, and the commands the Item offers. */
 const emptyThread = (repo: string, number: number, commands: readonly ThreadCommand[]): SafeHtml =>
   html`<div class="thread-empty">
@@ -392,14 +403,17 @@ const PLACEHOLDER: Record<ThreadState, string> = {
 
 /**
  * The composer: one prompt box holding the textarea and the send button, the note under it naming
- * what the Item offers. The box is one line tall until the text makes it grow, and the button is
- * off while there is nothing to send. The box always takes text: while the run owns the turn, only
- * the send waits for it to end.
+ * what the Item offers, and — while the Thread runs or waits — the Stop that ends its turn. The box
+ * is one line tall until the text makes it grow, and the button is off while there is nothing to
+ * send. The box always takes text: while the run owns the turn, only the send waits for it to end.
  */
-const composer = (thread: Thread, commands: readonly ThreadCommand[]): SafeHtml => {
+const composer = (repo: string, number: number, thread: Thread, commands: readonly ThreadCommand[]): SafeHtml => {
+  const stop = thread.state === "running" || thread.state === "waiting"
+    ? html`<button type="button" class="thread-copy" data-thread-stop="${threadPath(repo, number)}/stop" title="Stop this run">Stop</button>`
+    : null;
   return html`<div class="thread-composer">
   <div class="thread-prompt"><textarea class="thread-input" data-thread-input rows="1" autocomplete="off" placeholder="${PLACEHOLDER[thread.state]}" aria-label="Ask the Thread about this Item"></textarea><button type="button" class="thread-send" data-thread-send aria-label="Ask (Enter)" title="Ask (Enter)" disabled><svg viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M12.5 2.5v5a2 2 0 0 1-2 2H3.5M7 6.5 3.5 9.5l3.5 3"/></svg></button></div>
-  <span class="thread-note" role="status">${composerNote(thread, commands)}</span>
+  <span class="thread-note" role="status">${composerNote(thread, commands)}</span>${stop}
   ${commandData(commands)}
 </div>`;
 };
@@ -425,6 +439,6 @@ export function agentPanel({ repo, number, thread, sessions, commands }: AgentPa
   return html`<aside class="agent-panel" id="agent-panel" aria-label="Thread about ${repo}#${number}" data-thread="${`${repo}#${number}`}" data-thread-poll="${threadPath(repo, number)}" data-thread-swap="${agentPanelPath(repo, number)}" data-thread-state="${thread.state}" data-thread-start="${empty ? "folded" : "open"}">
   <div class="thread-head">${threadButton(thread, sessions)}${sessionButton(thread)}</div>
   <div class="thread-body">${empty ? emptyThread(repo, number, commands) : conversation(thread, sessions)}${thread.question && questionBlock(thread.question)}${report(thread)}</div>
-  ${composer(thread, commands)}
+  ${composer(repo, number, thread, commands)}
 </aside>`;
 }

@@ -304,8 +304,6 @@ body:has(#item-page:not([data-thread-folded])) main.shell { margin-right: var(--
 #agent-panel .thread-report { margin: 0 0 var(--space-6); }
 #agent-panel .thread-report p { margin: 0 0 var(--space-3); }
 #agent-panel .thread-error { color: var(--closing); }
-#agent-panel .thread-denials { margin: 0 0 var(--space-5); padding-left: var(--space-6); }
-#agent-panel .thread-denials code { color: var(--closing); }
 #agent-panel .thread-command { display: flex; align-items: center; gap: var(--space-3); flex-wrap: wrap; }
 #agent-panel .thread-command code { user-select: all; }
 .thread-copy, .thread-option { font: inherit; font-size: 12px; color: var(--text);
@@ -339,6 +337,8 @@ body:has(#item-page:not([data-thread-folded])) main.shell { margin-right: var(--
 #agent-panel .thread-send:hover { background: var(--hover); }
 #agent-panel .thread-send[disabled] { color: var(--muted); background: none; cursor: default; }
 #agent-panel .thread-note { display: block; margin-top: var(--space-2); font-size: 12px; color: var(--muted); }
+/* The Stop under the note sits on a line of its own, clear of the words it follows. */
+#agent-panel .thread-composer .thread-copy { margin-top: var(--space-2); }
 /* The status dot: only a Thread that is not idle wears one — animated while it runs, the agent's
    accent when it waits on the owner, red when it failed. */
 .thread-dot { width: 8px; height: 8px; flex: none; border-radius: 50%; }

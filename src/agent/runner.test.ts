@@ -256,7 +256,7 @@ test("an assistant message with a malformed element keeps its other Activity, an
   ]);
 });
 
-test("a refused call reports why it was refused, beside the denial it already reported", async () => {
+test("a refused call reports why it was refused, wherever the stream says it", async () => {
   scripts.push([
     {
       type: "system",
@@ -268,10 +268,8 @@ test("a refused call reports why it was refused, beside the denial it already re
   ]);
   const events = await runEvents();
 
-  expect(events).toContainEqual({
-    type: "denied",
-    denial: { id: "b1", tool: "Bash", input: {}, message: "the classifier refused a push" },
-  });
+  // One refusal, said once: the run no longer keeps a second copy of it beside the call it refused.
+  expect(events.map((event) => (event as { type: string }).type)).toEqual(["blocked", "result"]);
   expect(events).toContainEqual({ type: "blocked", id: "b1", tool: "Bash", message: "the classifier refused a push" });
 
   // The result lists a refusal with its input but no reason of its own: it still says one.

@@ -210,7 +210,6 @@ test("an Item nobody asked about yet has an empty Thread", () => {
     activity: [],
     handoff: null,
     question: null,
-    denials: [],
     error: null,
   });
 });
@@ -229,7 +228,6 @@ test("a Thread written before Handoff existed still reads, and takes a turn like
       { from: "agent", text: "It adds a widget.", at: EPOCH },
     ],
     question: null,
-    denials: [],
     error: null,
   });
   const threads = createThreads(deps(runner, store));

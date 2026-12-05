@@ -9,7 +9,7 @@
 import type { Clock } from "../clock.ts";
 import type { Store } from "../store/index.ts";
 import { createRecordLifecycle, isTextOrNull, isTime, type Dismissal, type RecordKind, type RecordLifecycle, type StopRun } from "./lifecycle.ts";
-import type { ActivityEntry, AgentRunner, DeniedAction } from "./runner.ts";
+import type { ActivityEntry, AgentRunner } from "./runner.ts";
 
 /** The one prompt each kind of run gets: `pr-body` rewrites a body, `resolve-conflicts` merges. */
 export type AgentSessionKind = "pr-body" | "resolve-conflicts";
@@ -33,8 +33,6 @@ export interface AgentSession {
   error: string | null;
   /** What the run did, oldest first (docs/adr/0005). */
   activity: ActivityEntry[];
-  /** The tool calls the run refused, in the order they were refused. */
-  denials: DeniedAction[];
 }
 
 export interface StartAgentSession {
@@ -120,7 +118,6 @@ const sessionKind = (kind: AgentSessionKind): RecordKind<AgentSession> => ({
     result: null,
     error: null,
     activity: [],
-    denials: [],
   }),
   running: (session) => session.state === "running",
   stopped: (session, at) => {

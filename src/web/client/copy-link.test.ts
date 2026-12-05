@@ -64,7 +64,7 @@ const page = (href: string | null, options: { refuse?: boolean } = {}) => {
   globalThis.navigator = {
     clipboard: {
       writeText: async (text: string) => {
-        if (options.refuse) throw new Error("denied");
+        if (options.refuse) throw new Error("refused");
         copied.push(text);
       },
     },

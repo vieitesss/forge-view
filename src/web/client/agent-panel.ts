@@ -355,10 +355,23 @@ async function drop(button: HTMLButtonElement): Promise<void> {
   repaintDots();
 }
 
+/**
+ * Stop: the run ends where it stands, and the panel is read again to show what the server now says.
+ * A route that refuses — nothing was running any more — is no reason to keep a page that is behind.
+ */
+async function halt(button: HTMLButtonElement): Promise<void> {
+  const path = button.dataset["threadStop"] ?? button.dataset["agentStop"];
+  if (!path) return;
+  await fetch(path, { method: "POST" }).catch(() => null);
+  await refreshAgentPanel();
+}
+
 export function installAgentPanel(): void {
   document.addEventListener("click", (event) => {
     const dismiss = (event.target as Element | null)?.closest<HTMLButtonElement>("[data-agent-dismiss]");
     if (dismiss) void drop(dismiss);
+    const stop = (event.target as Element | null)?.closest<HTMLButtonElement>("[data-thread-stop], [data-agent-stop]");
+    if (stop) void halt(stop);
   });
   // The script runs before the page body is parsed: the rendered panel is mounted once it is.
   document.addEventListener("DOMContentLoaded", () => mountAgentPanel());

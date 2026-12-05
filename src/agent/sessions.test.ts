@@ -77,7 +77,6 @@ test("a pr-body session records its SDK session id, result and Clock times", asy
     finishedAt: null,
     result: null,
     error: null,
-    denials: [],
   });
   expect(runner.prompts).toEqual(["Update PR 42"]);
 
@@ -169,14 +168,13 @@ test("a finished Item starts a fresh session, in its own working directory", asy
   expect(existsSync(dirs[1] ?? "")).toBe(true);
 });
 
-test("a finished session is still there after a restart, with its result, denials and id", async () => {
+test("a finished session is still there after a restart, with its result and id", async () => {
   const path = join(tempDir(), "forge-view.db");
   const first = openStore(path);
   first.track("acme/widgets");
   const runner = fakeRunner(
     yields([
       { type: "session-id", id: "sdk-9" },
-      { type: "denied", denial: { id: "t1", tool: "Bash", input: { command: "git push" }, message: "auto mode blocked this" } },
       { type: "result", text: "Rewrote the body." },
     ]),
   );
@@ -198,7 +196,6 @@ test("a finished session is still there after a restart, with its result, denial
     result: "Rewrote the body.",
     error: null,
     startedAt: EPOCH,
-    denials: [{ id: "t1", tool: "Bash", input: { command: "git push" }, message: "auto mode blocked this" }],
   });
   expect(runner.prompts).toHaveLength(1); // reloading a record never reruns it
   second.close();
@@ -234,7 +231,6 @@ test("a record on disk with a shape this server never wrote is dropped, not a cr
     result: "Rewrote the body.",
     error: null,
     activity: [],
-    denials: [],
   };
   first.putAgentSession("acme/widgets", "acme/widgets:42:pr-body", kept);
   first.close();
@@ -251,7 +247,7 @@ test("a record on disk with a shape this server never wrote is dropped, not a cr
     // A Thread's record shares the table: this scan names its own keys, so it leaves it be.
     [
       "thread:acme/widgets:42",
-      { repo: "acme/widgets", number: 42, state: "idle", sessionId: null, messages: [], question: null, denials: [], error: null },
+      { repo: "acme/widgets", number: 42, state: "idle", sessionId: null, messages: [], question: null, error: null },
     ],
   ];
   for (const [key, record] of records) {

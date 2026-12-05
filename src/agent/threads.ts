@@ -21,7 +21,6 @@ import {
   type AgentAnswers,
   type AgentQuestion,
   type AgentRunner,
-  type DeniedAction,
 } from "./runner.ts";
 
 /**
@@ -67,8 +66,6 @@ export interface Thread {
   handoff: ThreadHandoff | null;
   /** The question the run is waiting on; null unless the run asked one. */
   question: AgentQuestion[] | null;
-  /** The tool calls the run refused, in the order they were refused. */
-  denials: DeniedAction[];
   /** Why the last turn failed; null unless it did. */
   error: string | null;
 }
@@ -185,7 +182,6 @@ const empty = (repo: string, number: number): Thread => ({
   activity: [],
   handoff: null,
   question: null,
-  denials: [],
   error: null,
 });
 

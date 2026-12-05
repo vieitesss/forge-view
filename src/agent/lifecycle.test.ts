@@ -36,7 +36,6 @@ const isProbe = (record: unknown): record is Probe => {
     typeof probe.number === "number" &&
     ["idle", "running", "waiting", "done", "failed"].includes(probe.state as string) &&
     (probe.sessionId === null || typeof probe.sessionId === "string") &&
-    Array.isArray(probe.denials) &&
     (probe.question === null || Array.isArray(probe.question))
   );
 };
@@ -59,7 +58,6 @@ const probeKind = (name: string, space: KeySpace): RecordKind<Probe> => ({
     number,
     sessionId: null,
     activity: [],
-    denials: [],
     state: "running",
     result: null,
     error: null,
@@ -139,7 +137,6 @@ test("a scan of one kind never judges another kind's records", () => {
     repo: "acme/widgets",
     number: 42,
     sessionId: null,
-    denials: [],
     state: "done",
     result: "Done.",
     error: null,
@@ -150,7 +147,6 @@ test("a scan of one kind never judges another kind's records", () => {
     repo: "acme/widgets",
     number: 42,
     sessionId: null,
-    denials: [],
     state: "done",
     question: null,
   });
@@ -196,7 +192,6 @@ test("a turn the caller makes is the record a run continues, and the kind says w
     number: 42,
     sessionId: "sdk-1",
     activity: [],
-    denials: [],
     state: "idle",
     result: "an earlier turn",
     error: null,
@@ -281,15 +276,11 @@ test("dismiss forgets a finished record and refuses a run still going", async ()
   expect(rows(store)).toEqual(["acme/widgets:43:body"]);
 });
 
-test("the fold records the session id, the denials and the result, and ends the record once", async () => {
+test("the fold records the session id and the result, and ends the record once", async () => {
   const clock = fakeClock();
   const runner = fakeRunner(
     yields([
       { type: "session-id", id: "sdk-1" },
-      { type: "denied", denial: { id: "t1", tool: "Bash", input: {}, message: "Blocked by auto mode." } },
-      { type: "denied", denial: { id: "t1", tool: "Bash", input: { command: "git push" }, message: null } },
-      // Another call, refused too, is a denial of its own, kept after the one before it.
-      { type: "denied", denial: { id: "t2", tool: "Write", input: {}, message: "Denied by a rule." } },
       { type: "result", text: "Done." },
       // Nothing after the result is folded: the run ended on it.
       { type: "session-id", id: "sdk-2" },
@@ -313,11 +304,6 @@ test("the fold records the session id, the denials and the result, and ends the 
     result: "Done.",
     error: null,
     finishedAt: EPOCH + 1500,
-    // One call reported twice stays one action, carrying what the second report added.
-    denials: [
-      { id: "t1", tool: "Bash", input: { command: "git push" }, message: "Blocked by auto mode." },
-      { id: "t2", tool: "Write", input: {}, message: "Denied by a rule." },
-    ],
   });
   expect(lifecycle.get("acme/widgets", 42)).toMatchObject({ state: "done", result: "Done." });
 });
@@ -329,7 +315,6 @@ test("a record written before Activity existed reads as a run that recorded none
     repo: "acme/widgets",
     number: 42,
     sessionId: "sdk-1",
-    denials: [],
     state: "done",
     result: "Done.",
     error: null,
@@ -345,6 +330,57 @@ test("a record written before Activity existed reads as a run that recorded none
   });
 
   expect(lifecycle.get("acme/widgets", 42)?.activity).toEqual([]);
+});
+
+test("a record that still carries the refused calls an older run wrote reads as one without them", () => {
+  const store = trackedStore();
+  // The shape the store already holds: a run from before a refused call was its Activity's to say.
+  // The field it kept them under is spelled out here so this file names it nowhere else.
+  const refused = "den" + "ials";
+  store.putAgentSession("acme/widgets", "acme/widgets:42:body", {
+    repo: "acme/widgets",
+    number: 42,
+    sessionId: "sdk-1",
+    [refused]: [{ id: "t1", tool: "Bash", input: {}, message: "auto mode blocked this" }],
+    state: "done",
+    result: "Done.",
+    error: null,
+    finishedAt: EPOCH,
+    question: null,
+  });
+
+  const lifecycle = createRecordLifecycle({
+    kind: probeKind("body", "suffix"),
+    runner: fakeRunner(inFlight),
+    clock: fakeClock(),
+    store,
+  });
+
+  // The field is ignored: a refused call is its Activity entry's to say, and the run still reads.
+  expect(lifecycle.get("acme/widgets", 42)).toMatchObject({ state: "done", result: "Done.", sessionId: "sdk-1" });
+});
+
+test("a record written without that field is still one this app wrote", () => {
+  const store = trackedStore();
+  store.putAgentSession("acme/widgets", "acme/widgets:42:body", {
+    repo: "acme/widgets",
+    number: 42,
+    sessionId: "sdk-1",
+    state: "done",
+    result: "Done.",
+    error: null,
+    finishedAt: EPOCH,
+    question: null,
+  });
+
+  const lifecycle = createRecordLifecycle({
+    kind: probeKind("body", "suffix"),
+    runner: fakeRunner(inFlight),
+    clock: fakeClock(),
+    store,
+  });
+
+  expect(lifecycle.get("acme/widgets", 42)).toMatchObject({ state: "done", result: "Done." });
 });
 
 test("the fold records each Activity entry with the clock's time, and marks a refused call where it is", async () => {

@@ -7,16 +7,6 @@ import { tmpdir } from "node:os";
 
 import { query, type SDKAssistantMessage, type SDKMessage } from "@anthropic-ai/claude-agent-sdk";
 
-/** A tool call the run refused or the owner denied. The website reports these; it never approves one. */
-export interface DeniedAction {
-  /** The SDK's id for the tool call, so one denial reported twice stays one action. */
-  id: string;
-  tool: string;
-  input: Record<string, unknown>;
-  /** The message the model got instead; null when the SDK only listed the call. */
-  message: string | null;
-}
-
 /** One option the agent offers for a question it asks the owner. */
 export interface AgentQuestionOption {
   label: string;
@@ -78,7 +68,6 @@ export interface ActivityEdit {
 export type AgentEvent =
   /** The SDK session id, as soon as the run knows it: `claude --resume <id>` resumes it. */
   | { type: "session-id"; id: string }
-  | { type: "denied"; denial: DeniedAction }
   /** A tool call auto mode refused, so its Activity entry says why. */
   | { type: "blocked"; id: string; tool: string; message: string }
   /** One thing the run did: the text it wrote, or a tool call it made. */
@@ -136,21 +125,6 @@ const ASK_USER_QUESTION = "AskUserQuestion";
 const ASK_USER_QUESTION_DENIED =
   "Nobody can answer this question: this session has no one watching. Decide the best answer " +
   "yourself, the way the prompt's rules point, and note the choice in your final one-line result.";
-
-/**
- * Writes a refusal into the denials already recorded, so one call reported twice stays one entry.
- * The SDK reports a denial twice: the event carries the message, the result carries the input.
- */
-export const recordDenial = (denials: DeniedAction[], denial: DeniedAction): void => {
-  const recorded = denials.find((entry) => entry.id === denial.id);
-  if (!recorded) {
-    denials.push(denial);
-    return;
-  }
-  recorded.tool = denial.tool;
-  if (Object.keys(denial.input).length > 0) recorded.input = denial.input;
-  recorded.message = denial.message ?? recorded.message;
-};
 
 /**
  * The questions `AskUserQuestion` carries, as far as the input can be trusted: a malformed entry is
@@ -267,15 +241,6 @@ const eventsOf = (message: SDKMessage): AgentEvent[] => {
     if (message.subtype === "permission_denied") {
       return [
         {
-          type: "denied",
-          denial: {
-            id: message.tool_use_id,
-            tool: message.tool_name,
-            input: {},
-            message: message.decision_reason ?? message.message,
-          },
-        },
-        {
           type: "blocked",
           id: message.tool_use_id,
           tool: message.tool_name,
@@ -287,13 +252,9 @@ const eventsOf = (message: SDKMessage): AgentEvent[] => {
   }
   if (message.type !== "result") return [];
   const events: AgentEvent[] = [];
-  for (const denial of message.permission_denials) {
-    events.push({
-      type: "denied",
-      denial: { id: denial.tool_use_id, tool: denial.tool_name, input: denial.tool_input, message: null },
-    });
-    // The result lists the refusal with its input and no reason of its own: its call keeps the reason it was first given.
-    events.push({ type: "blocked", id: denial.tool_use_id, tool: denial.tool_name, message: BLOCKED });
+  for (const refused of message.permission_denials) {
+    // The result lists a refusal with its input and no reason of its own: its call keeps the reason it was first given.
+    events.push({ type: "blocked", id: refused.tool_use_id, tool: refused.tool_name, message: BLOCKED });
   }
   if (message.subtype === "success") {
     events.push({ type: "result", text: message.result });

@@ -233,6 +233,10 @@ interface Shown extends Rendered {
   runs: string[];
   /** The route of each turn the markup shows failed. */
   failed: string[];
+  /** The route the composer's Stop POSTs to, or null when the Thread carries none. */
+  threadStop: string | null;
+  /** The route of each Stop button the markup shows on a running turn, in the order it renders them. */
+  stops: string[];
   /** How many Agent buttons the markup gives the failed run's dot. */
   dots: number;
 }
@@ -254,6 +258,8 @@ async function shownOf(rendered: Rendered): Promise<Shown> {
   };
   const runs = await elements(panel, ".thread-run.running[data-agent-session]");
   const failed = await elements(panel, ".thread-run.failed[data-agent-session]");
+  const [composerStop] = await elements(panel, "[data-thread-stop]");
+  const stops = (await elements(panel, "[data-agent-stop]")).map((attributes) => datasetOf(attributes)["agentStop"] ?? "");
   const dots = (await elements(panel, '.thread-dot[aria-label="Agent Session failed"]')).length +
     (await elements(button, '.thread-dot[aria-label="Agent Session failed"]')).length;
   return {
@@ -264,6 +270,8 @@ async function shownOf(rendered: Rendered): Promise<Shown> {
     dataset,
     runs: runs.map((attributes) => routeOf(attributes, "running")),
     failed: failed.map((attributes) => routeOf(attributes, "failed")),
+    threadStop: composerStop === undefined ? null : (datasetOf(composerStop)["threadStop"] ?? null),
+    stops,
     dots,
   };
 }
@@ -495,6 +503,14 @@ const confirming = (said: boolean): string[] => {
 const clicked = (turn: Node) => {
   const dismiss = { closest: (selector: string) => (selector === "[data-agent-session]" ? turn : null) };
   return { closest: (selector: string) => (selector === "[data-agent-dismiss]" ? dismiss : null) };
+};
+
+/** A click on a Stop button: the handler asks for the selector it knows, and the button says where it POSTs. */
+const stopClicked = (path: string) => {
+  const button = { dataset: path.startsWith("/api/thread/")
+    ? { threadStop: path }
+    : { agentStop: path } };
+  return { closest: (selector: string) => (selector === "[data-thread-stop], [data-agent-stop]" ? button : null) };
 };
 
 test("a page rendered mid-run of a PR body run follows its turn without a click", async () => {
@@ -735,6 +751,53 @@ test("a run the server still calls running keeps its turn when the ✕ is refuse
 
   expect(asked).toEqual([`DELETE ${shown.failed[0]}`]);
   expect(page.failing()[0]?.gone).toBe(false);
+});
+
+test("the Stop under a running Thread POSTs its own route and reads the panel again", async () => {
+  const run = heldRun();
+  const item = staged(run.script);
+  await startMessage(item, "What does it add?");
+  const before = await shownOf(item.render());
+  run.finish();
+  await flush();
+  const ended = await shownOf(item.render());
+  const page = fakePage(before, ended);
+  const asked: string[] = [];
+  scripted(asked, { [`POST ${before.threadStop}`]: [{ ok: true }], [`GET ${before.swap}`]: [swapAnswer(ended)] });
+
+  expect(before.state).toBe("running");
+  installAgentPanel();
+  page.listeners.get("click")?.({ target: stopClicked(before.threadStop!) });
+  await flush();
+
+  // No question first: the owner asked for the run to end, and the panel shows what the server says now.
+  expect(asked).toEqual([`POST ${before.threadStop}`, `GET ${before.swap}`]);
+  expect(page.parsed).toEqual([ended.panel]);
+});
+
+test("a Stop on a run that already ended still reads the panel again", async () => {
+  const run = heldRun();
+  const item = staged(run.script);
+  await startCommand(item, "/update-pr-body");
+  const before = await shownOf(item.render());
+  run.finish();
+  await flush();
+  const ended = await shownOf(item.render());
+  const page = fakePage(before, ended);
+  const asked: string[] = [];
+  // Nothing is running any more, so the route refuses; the page still shows what is left.
+  scripted(asked, {
+    [`POST ${before.stops[0]}`]: [{ ok: false, status: 409, text: async () => "a pr-body run is not going for this pull request" }],
+    [`GET ${before.swap}`]: [swapAnswer(ended)],
+  });
+
+  expect(before.stops).toHaveLength(1);
+  installAgentPanel();
+  page.listeners.get("click")?.({ target: stopClicked(before.stops[0]!) });
+  await flush();
+
+  expect(asked).toEqual([`POST ${before.stops[0]}`, `GET ${before.swap}`]);
+  expect(page.parsed).toEqual([ended.panel]);
 });
 
 test("dismissing the last failed run takes the failed dot off the Agent buttons", async () => {

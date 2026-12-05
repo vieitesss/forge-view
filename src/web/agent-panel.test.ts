@@ -482,20 +482,22 @@ test("a run still going shows as a running turn, and the panel's dot says so", a
   expect(page).toContain(`<span class="thread-run-status running" role="status">running…</span>`);
   expect(runOf(page, "/api/agent/pr-body/acme/busy/7")).toContain("thread-run running");
   expect(page).not.toContain("data-agent-dismiss");
+  // The live run carries the Stop that ends it, where the ✕ sits once it is done.
+  expect(page).toContain(
+    `<button type="button" class="thread-dismiss" data-agent-stop="/api/agent/pr-body/acme/busy/7/stop" title="Stop this run">Stop</button>`,
+  );
   // A Thread with nothing said yet is not idle while one of its runs is: the dot says which is going.
   expect(page).toContain(`<span class="thread-dot running" role="img" aria-label="Agent Session running"`);
   // The other kind is still a command the panel carries.
   expect(carried(page).map((one) => one.command)).toEqual(["/update-pr-body", "/resolve-conflicts"]);
 });
 
-test("a finished run shows its result line, what it was refused, and the command that resumes it", async () => {
+test("a finished run shows its result line, the call auto mode refused, and the command that resumes it", async () => {
   const agent = fakeRunner(yields([
     { type: "session-id", id: "abc-123" },
-    { type: "denied", denial: { id: "t1", tool: "Bash", input: { command: "git push origin main" }, message: "auto mode blocked this" } },
-    // A denial the run only listed: no message, so the call itself is the line.
-    { type: "denied", denial: { id: "t2", tool: "Edit", input: { file_path: "src/web/styles.ts" }, message: null } },
-    // Neither a message nor an input: the tool alone is still worth reporting.
-    { type: "denied", denial: { id: "t3", tool: "WebFetch", input: {}, message: null } },
+    { type: "activity", entry: { kind: "tool", id: "b1", tool: "Bash", target: "git push origin main", edit: null, blocked: null, parent: null } },
+    // A refused call marks its own Activity entry, where the owner sees the call it happened to.
+    { type: "blocked", id: "b1", tool: "Bash", message: "auto mode blocked this" },
     { type: "result", text: "Rewrote the body: the why, then the change" },
   ]));
   const { store: s, panel } = panelApp({ agentRunner: agent });
@@ -507,9 +509,8 @@ test("a finished run shows its result line, what it was refused, and the command
   const page = render(panel, s, "acme/busy", 7).panel;
 
   expect(page).toContain(`<span class="thread-run-status done" role="status">Rewrote the body: the why, then the change</span>`);
-  expect(page).toContain("<code>Bash</code> auto mode blocked this");
-  expect(page).toContain("<code>Edit</code> src/web/styles.ts");
-  expect(page).toContain("<li><code>WebFetch</code></li>");
+  expect(page).toContain(`<li class="thread-act blocked"><div class="thread-act-call"><code>Bash</code>`);
+  expect(page).toContain(`<span class="thread-act-blocked" title="auto mode blocked this">auto mode blocked this</span>`);
   expect(page).toContain(`<code>claude --resume abc-123</code>`);
   expect(page).toContain(`data-thread-copy="claude --resume abc-123"`);
   // One turn, done, with the ✕ that dismisses it: the command it answers to is its own bubble.
@@ -519,10 +520,11 @@ test("a finished run shows its result line, what it was refused, and the command
   expect(page).toContain(`<button type="button" class="thread-dismiss" data-agent-dismiss`);
 });
 
-test("a run that failed says why, reports what it was refused, and offers no approval", async () => {
+test("a run that failed says why, shows the refused call it made, and offers no approval", async () => {
   const agent = fakeRunner(yields([
     { type: "session-id", id: "abc-456" },
-    { type: "denied", denial: { id: "t1", tool: "Bash", input: { command: "git push origin main" }, message: "auto mode blocked this" } },
+    { type: "activity", entry: { kind: "tool", id: "b1", tool: "Bash", target: "git push origin main", edit: null, blocked: null, parent: null } },
+    { type: "blocked", id: "b1", tool: "Bash", message: "auto mode blocked this" },
     { type: "error", message: "the SDK stream ended" },
   ]));
   const { store: s, panel } = panelApp({ agentRunner: agent });
@@ -534,9 +536,11 @@ test("a run that failed says why, reports what it was refused, and offers no app
   const page = render(panel, s, "acme/busy", 7).panel;
 
   expect(page).toContain(`<span class="thread-run-status failed" role="status">the SDK stream ended</span>`);
-  expect(page).toContain(`<ul class="thread-denials"><li><code>Bash</code> auto mode blocked this</li></ul>`);
+  expect(page).toContain(`<li class="thread-act blocked">`);
   expect(page).toContain("claude --resume abc-456");
   expect(runOf(page, "/api/agent/pr-body/acme/busy/7")).toContain("thread-run failed");
+  // Nothing is going, so there is no Stop: only a run in flight has one to offer.
+  expect(page).not.toContain("data-agent-stop");
   // Nothing is going and a run failed, so the dot says that rather than nothing.
   expect(page).toContain(`aria-label="Agent Session failed"`);
   expect(page).not.toContain("Approve");
@@ -650,7 +654,7 @@ test("one Item runs both kinds at once, each with its own status", async () => {
   expect(agent.prompts[1]).toContain("git merge");
 });
 
-test("a page shows each kind's own finished run: its result, its denials and its resume command", async () => {
+test("a page shows each kind's own finished run: its result and its resume command", async () => {
   // Each kind's run answers in its own words, so the panel's two lines cannot be one run twice.
   const agent = fakeRunner(async function* (prompt) {
     const body = prompt.includes("/visual-pr");
@@ -732,10 +736,9 @@ test("a finished run's turn outlives its command: a resolved PR keeps the record
   expect(page).toContain("data-agent-dismiss");
 });
 
-test("a finished conflict run says what it did, what it was refused, and how to resume it", async () => {
+test("a finished conflict run says what it did, that it made no call, and how to resume it", async () => {
   const agent = fakeRunner(yields([
     { type: "session-id", id: "abc-789" },
-    { type: "denied", denial: { id: "t1", tool: "Bash", input: { command: "git push origin main" }, message: "auto mode blocked this" } },
     { type: "result", text: "Merged origin/main: resolved src/a.ts" },
   ]));
   const { store: s, panel } = panelApp({ agentRunner: agent });
@@ -747,7 +750,8 @@ test("a finished conflict run says what it did, what it was refused, and how to 
   const page = render(panel, s, "acme/busy", 7).panel;
 
   expect(page).toContain(`<span class="thread-run-status done" role="status">Merged origin/main: resolved src/a.ts</span>`);
-  expect(page).toContain(`<ul class="thread-denials"><li><code>Bash</code> auto mode blocked this</li></ul>`);
+  // A run that made no call has no fold to open, and nothing else to report.
+  expect(page).not.toContain("thread-activity");
   expect(page).toContain("claude --resume abc-789");
   expect(runOf(page, `${RESOLVE}/7`)).toContain("thread-run done");
   // Still conflicting, so the command is still offered: the run can be asked for again.
@@ -973,7 +977,6 @@ test("a GET on a tracked Item with no Thread answers an empty one", async () => 
     activity: [],
     handoff: null,
     question: null,
-    denials: [],
     error: null,
   });
 });
@@ -1087,14 +1090,15 @@ test("the Agent Panel route refuses an untracked repository and an Item the stor
 
 /* ---------- The Agent Panel: the Item's Thread, on the page ---------- */
 
-/** A run the Agent was refused an action in, and then stopped: what a Thread reports after it. */
+/** A run whose call auto mode refused, and which then stopped: what a Thread reports after it. */
 const refusedAgent = (): FakeRunner =>
   fakeRunner(async function* () {
     yield { type: "session-id", id: "sdk-thread" };
     yield {
-      type: "denied",
-      denial: { id: "t1", tool: "Bash", input: { command: "git push origin main" }, message: "auto mode blocked this" },
+      type: "activity",
+      entry: { kind: "tool", id: "b1", tool: "Bash", target: "git push origin main", edit: null, blocked: null, parent: null },
     };
+    yield { type: "blocked", id: "b1", tool: "Bash", message: "auto mode blocked this" };
     yield { type: "error", message: "the run stopped after a refused action" };
   });
 
@@ -1264,6 +1268,8 @@ test("a waiting Thread asks its question on the page and answers it there", asyn
   expect(page).toContain("Answer the question above.");
   // Waiting on a question, the session it is in is still one the owner can resume.
   expect(headOf(page)).toContain(`data-thread-copy="claude --resume sdk-thread"`);
+  // Waiting is still the turn's: the owner can stop it from here, on the Thread's own route.
+  expect(page).toContain(`<button type="button" class="thread-copy" data-thread-stop="/api/thread/acme/app/5/stop" title="Stop this run">Stop</button>`);
 });
 
 test("a running Thread says so on the button, and its composer takes text but waits to send", async () => {
@@ -1279,9 +1285,11 @@ test("a running Thread says so on the button, and its composer takes text but wa
   // The agent answering owns the turn, and only sending waits for it: the box takes the next question.
   expect(page).not.toContain(`data-thread-input rows="1" disabled`);
   expect(page).toContain("The agent is answering. Ask again when it is done.");
+  // The agent answering owns the turn, and the owner can end it where they watch it.
+  expect(page).toContain(`<button type="button" class="thread-copy" data-thread-stop="/api/thread/acme/app/5/stop" title="Stop this run">Stop</button>`);
 });
 
-test("a failed Thread reports its error, what it was refused, and the command that resumes it", async () => {
+test("a failed Thread reports its error, shows the refused call in its Activity, and keeps its session", async () => {
   const { store: s, panel } = panelApp({ agentRunner: refusedAgent() });
   s.track("acme/app");
   s.putItem("acme/app", 5, detail("acme/app", 5));
@@ -1293,9 +1301,9 @@ test("a failed Thread reports its error, what it was refused, and the command th
   expect(page).toContain(`data-thread-state="failed"`);
   expect(page).toContain(`<span class="thread-dot failed"`);
   expect(page).toContain(`<p class="thread-error">the run stopped after a refused action</p>`);
-  // A refusal is a report, never an approval: the tool and the words the Agent read.
-  expect(page).toContain("Blocked, reported after the fact");
-  expect(page).toContain(`<ul class="thread-denials"><li><code>Bash</code> auto mode blocked this</li></ul>`);
+  // A refused call is the run's own report, in its place in the Activity: never an approval.
+  expect(page).toContain(`<li class="thread-act blocked"><div class="thread-act-call"><code>Bash</code>`);
+  expect(page).toContain(`<span class="thread-act-blocked" title="auto mode blocked this">auto mode blocked this</span>`);
   // The session the run stopped in is the header's command, not the report's.
   expect(headOf(page)).toContain(`data-thread-copy="claude --resume sdk-thread"`);
   // A stopped run leaves the box open: the owner's next message continues the Thread.
@@ -1333,6 +1341,8 @@ test("a Handoff turn continues the Thread's session and shows the document and t
   expect(turn).toContain(`data-thread-copy="${document}"`);
   // The session's command is the header's one job, so the turn itself carries none.
   expect(turn).not.toContain("claude --resume");
+  // Nothing is running, so the composer offers no Stop.
+  expect(page).not.toContain("data-thread-stop");
 });
 
 test("a Handoff still running says so, and a Handoff that wrote no document says that", async () => {

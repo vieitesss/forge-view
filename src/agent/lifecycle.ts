@@ -11,12 +11,11 @@ import { join } from "node:path";
 import type { Clock } from "../clock.ts";
 import { foldRepo, parseRepo } from "../repo-id.ts";
 import type { Store } from "../store/index.ts";
-import type { ActivityAction, AgentAnswers, ActivityEntry, AgentEvent, AgentQuestion, AgentRunner, DeniedAction } from "./runner.ts";
-import { recordDenial } from "./runner.ts";
+import type { ActivityAction, AgentAnswers, ActivityEntry, AgentEvent, AgentQuestion, AgentRunner } from "./runner.ts";
 
 /**
  * What every kind of Agent Session's record carries, whichever module keeps it: the Item it is
- * about, the SDK session id a later run resumes, what the run did, and the tool calls it refused.
+ * about, the SDK session id a later run resumes, and what the run did.
  */
 export interface AgentRecord {
   /** `owner/name` of the Item's repository, as GitHub wrote it. */
@@ -26,8 +25,6 @@ export interface AgentRecord {
   sessionId: string | null;
   /** What the run did during its turns, oldest first (docs/adr/0005). */
   activity: ActivityEntry[];
-  /** The tool calls the run refused, in the order they were refused. */
-  denials: DeniedAction[];
 }
 
 /**
@@ -81,8 +78,8 @@ type StoredAgentRecord = Omit<AgentRecord, "activity"> & { activity?: ActivityEn
 
 /**
  * Whether a record read from disk carries the fields every kind of Agent Session keeps: the Item it
- * is about, the SDK session a later run resumes, what the run did, and the tool calls it refused. A
- * kind judges only what it adds to these, so no kind checks them twice.
+ * is about, the SDK session a later run resumes, and what the run did. A kind judges only what it
+ * adds to these, so no kind checks them twice.
  */
 export const isAgentRecord = (record: unknown): record is StoredAgentRecord => {
   if (typeof record !== "object" || record === null) return false;
@@ -94,8 +91,7 @@ export const isAgentRecord = (record: unknown): record is StoredAgentRecord => {
     Number.isSafeInteger(agent.number) &&
     agent.number > 0 &&
     isTextOrNull(agent.sessionId) &&
-    (agent.activity === undefined || Array.isArray(agent.activity)) &&
-    Array.isArray(agent.denials)
+    (agent.activity === undefined || Array.isArray(agent.activity))
   );
 };
 
@@ -294,12 +290,10 @@ export function createRecordLifecycle<T extends AgentRecord>({
     inFlight.delete(key);
   };
 
-  /** What the run reported becomes the record, step by step: an id, what it did, what was refused, then the end. */
+  /** What the run reported becomes the record, step by step: an id, what it did, then the end. */
   const foldEvent = (record: T, event: AgentEvent): void => {
     if (event.type === "session-id") {
       record.sessionId = event.id;
-    } else if (event.type === "denied") {
-      recordDenial(record.denials, event.denial);
     } else if (event.type === "activity") {
       recordActivity(record.activity, event.entry, clock());
     } else if (event.type === "blocked") {
