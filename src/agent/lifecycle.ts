@@ -51,7 +51,7 @@ export type KeySpace = "suffix" | "prefix";
 export interface TurnOptions {
   /** The SDK session to continue, so a Thread keeps its history across turns. */
   resume?: string;
-  /** The turn may write the one document its skill leaves; every other turn is offered no write at all. */
+  /** The turn is a Handoff: it writes the one document its skill leaves, and the run reports that `Write`. */
   handoff?: boolean;
 }
 
@@ -110,7 +110,7 @@ export interface RecordKind<T extends AgentRecord> {
     /** The owner answered: the record is going again, and the run carries on with what they chose. */
     answered(record: T): void;
   };
-  /** The file the turn's approved write left; absent for a kind whose runs write nothing. */
+  /** The file the run reported writing; absent for a kind whose runs write nothing. */
   wrote?(record: T, path: string): void;
   /** Whether the record is still going: only then does it take the run's events, be swept, or be the run `start` hands back. */
   running(record: T): boolean;

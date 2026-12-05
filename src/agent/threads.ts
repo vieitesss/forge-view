@@ -35,7 +35,7 @@ export interface ThreadMessage {
  */
 export interface ThreadHandoff {
   state: "running" | "done" | "failed";
-  /** The document the turn's approved write left; null while running, or when it wrote none. */
+  /** The document the turn's `Write` named; null while running, or when it wrote none. */
   path: string | null;
   /** Why a Handoff wrote no document; null unless it failed. */
   error: string | null;
@@ -157,8 +157,8 @@ const threadKind: RecordKind<Thread> = {
   // A Thread's keys begin with its kind, so the Agent Sessions that share the table keep theirs.
   space: "prefix",
   valid: isThread,
-  // Every turn continues the one session, and only a Handoff turn — the one whose line is running —
-  // may write its one document.
+  // Every turn continues the one session, and a Handoff's turn — the one whose line is running — is
+  // the one whose `Write` the run reports back.
   turn: (thread) => ({
     ...(thread.sessionId === null ? {} : { resume: thread.sessionId }),
     ...(thread.handoff?.state === "running" ? { handoff: true } : {}),
@@ -173,7 +173,7 @@ const threadKind: RecordKind<Thread> = {
       thread.state = "running";
     },
   },
-  // Only a Handoff turn approves a write, and its document is what its line shows.
+  // Only a Handoff turn reports a write, and its document is what its line shows.
   wrote: (thread, path) => {
     if (thread.handoff !== null) thread.handoff.path = path;
   },
@@ -193,7 +193,7 @@ const threadKind: RecordKind<Thread> = {
   },
   end: (thread, outcome, at) => {
     const handoff = thread.handoff;
-    // A Handoff ends on its own line: the document its approved write left, or why it wrote none.
+    // A Handoff ends on its own line: the document its write named, or why it wrote none.
     if (handoff?.state === "running") {
       const why = outcome.type === "error" ? outcome.message : null;
       thread.state = "idle";

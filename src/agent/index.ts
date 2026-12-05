@@ -12,7 +12,7 @@ export {
   type DismissAgentSession,
   type StartAgentSession,
 } from "./sessions.ts";
-export { sdkRunner, writeDecision, type AgentEvent, type AgentRunner, type AgentRunOptions, type DeniedAction, type WriteDecision } from "./runner.ts";
+export { sdkRunner, type AgentEvent, type AgentRunner, type AgentRunOptions, type DeniedAction } from "./runner.ts";
 export type { AgentAnswers, AgentQuestion, AgentQuestionOption } from "./runner.ts";
 export {
   createThreads,

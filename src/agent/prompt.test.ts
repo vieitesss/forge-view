@@ -4,6 +4,7 @@ import {
   buildHandoffPrompt,
   buildPrBodyPrompt,
   buildResolveConflictsPrompt,
+  buildThreadPrompt,
   isLegalBranchName,
   type PrBodyPromptInput,
   type ResolveConflictsPromptInput,
@@ -160,18 +161,33 @@ test("a repository that is not owner/name is refused", () => {
   expect(() => buildPrBodyPrompt(pr("acme", 42, "main"))).toThrow("not an owner/name repository: acme");
 });
 
-test("a Handoff prompt invokes /handoff and lifts the read-only rule for the one document it writes", () => {
+test("a Handoff prompt invokes /handoff and names the one document it writes", () => {
   const prompt = buildHandoffPrompt("acme/widgets", 42, "/private/scratch");
 
-  // The owner's skill still runs first: a resume keeps the Thread's read-only rule otherwise.
+  // The owner's skill still runs first: the turn continues the Thread's own session.
   expect(prompt.startsWith("/handoff")).toBe(true);
   expect(prompt).toContain("acme/widgets#42");
-  // The one exception: the document, through Write, in the directory the write rule allows.
+  // The document, through Write, in the directory the owner's skill leaves it in.
   expect(prompt).toContain("`Write` tool");
   expect(prompt).toContain("/private/scratch");
-  // And nothing else: one file, written, nothing edited.
-  expect(prompt).toContain("Write no other file");
-  expect(prompt).toContain("edit nothing");
+});
+
+test("a Thread's first turn says what the Item is, where the clone is, and the one rule the shared clone needs", () => {
+  const prompt = buildThreadPrompt({
+    repo: "acme/widgets",
+    number: 42,
+    kind: "pr",
+    title: "Add the widget",
+    question: "What does it change?",
+  });
+
+  expect(prompt).toContain("acme/widgets#42, a pull request: Add the widget");
+  expect(prompt).toContain("~/work/acme/widgets");
+  // The turn may write as the owner's own session would, and the clone it shares is the one rule.
+  expect(prompt).not.toContain("never write");
+  expect(prompt).not.toContain("never clone anything");
+  expect(prompt).toContain("Never stash, reset or discard changes you did not make.");
+  expect(prompt.endsWith("What does it change?")).toBe(true);
 });
 
 test("a Handoff prompt names the directory it was given, and no shell variable", () => {

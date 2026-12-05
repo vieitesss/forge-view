@@ -70,7 +70,7 @@ test("a post answers with the agent's reply, under the Item's first-turn prompt"
   expect(runner.prompts).toHaveLength(1);
   expect(runner.prompts[0]).toContain("acme/widgets#42");
   expect(runner.prompts[0]).toContain("an issue: Add the widget");
-  expect(runner.prompts[0]).toContain("Never commit, push, switch branches, reset, stash");
+  expect(runner.prompts[0]).toContain("Never stash, reset or discard changes you did not make.");
   expect(runner.prompts[0]!.endsWith("What does it add?")).toBe(true);
   expect(runner.resumes).toEqual([null]);
 });
@@ -277,7 +277,7 @@ test("a Handoff continues the Thread's own session and records the document it w
   expect(thread.messages.map((message) => message.text)).toEqual(["What does it add?", "It adds a widget."]);
 });
 
-test("an ordinary turn is never told it may write", async () => {
+test("an ordinary turn is not a Handoff, so the run reports no write", async () => {
   const runner = fakeRunner(says("sdk-1", "It adds a widget."));
   const threads = createThreads(deps(runner));
 

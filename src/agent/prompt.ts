@@ -77,8 +77,8 @@ const workspaceRules = ({ layout, clone, worktree }: Workspace, headBranch: stri
 ];
 
 /**
- * The rules that keep a session that only reads from touching the owner's work. A run that may
- * write adds its one write after these lines; a Thread's first turn states them whole.
+ * The rules that keep a session that only reads from touching the owner's work: the `pr-body`
+ * prompt adds its one write after these lines.
  */
 const readOnlyRules = [
   "Safety. In every checkout you see:",
@@ -170,10 +170,11 @@ export interface ThreadPromptInput {
 }
 
 /**
- * The text of the prompt a Thread's first turn runs: the Item it is about, the rules that keep the
- * run from writing, and the owner's first question. Every later turn sends only the owner's words,
- * because the run resumes this session and its history already carries these rules. Throws when
- * `repo` is not `owner/name`.
+ * The text of the prompt a Thread's first turn runs: the Item it is about and the owner's first
+ * question. The owner either asks about the Item or has the agent work on it, so the turn reads and
+ * writes as their own session would, with the one rule their shared clone needs. Every later turn
+ * sends only the owner's words, because the run resumes this session and its history already carries
+ * these rules. Throws when `repo` is not `owner/name`.
  */
 export function buildThreadPrompt(input: ThreadPromptInput): string {
   const repo = parseRepo(input.repo);
@@ -182,15 +183,13 @@ export function buildThreadPrompt(input: ThreadPromptInput): string {
   const what = input.kind === "issue" ? "an issue" : "a pull request";
   return [
     `A Thread about one Item: ${repo.display}#${input.number}, ${what}: ${input.title}`,
-    "The owner asks questions about it, in a conversation that continues across turns. Answer them.",
+    "The owner asks about it, or has you work on it, in a conversation that continues across turns.",
     "Ask the owner with AskUserQuestion when only they can decide something; the answer comes back to you.",
     "",
-    ...readOnlyRules,
-    "- You read; you never write. The Thread is for answers, so nothing you would change is applied.",
-    "",
     layout,
-    `- read \`${clone}\` when it is there, and \`gh\` for what it is not: never clone anything;`,
+    `- read \`${clone}\` when it is there, and \`gh\` for what it is not;`,
     "- say where an answer comes from when it matters: the checkout, `gh`, or what you cannot see.",
+    "- Never stash, reset or discard changes you did not make.",
     "",
     input.question,
   ].join("\n");
@@ -198,19 +197,16 @@ export function buildThreadPrompt(input: ThreadPromptInput): string {
 
 /**
  * The text of the prompt a Thread's Handoff turn runs: the owner's `/handoff` skill, on the session
- * the Thread already has. It is the one turn that may write — a resumed session still carries the
- * first turn's "you never write", so this prompt lifts that rule for the one document the run
- * leaves in `directory`, and for nothing else. That directory is the one `writeDecision` allows, so
- * the prompt says where the write may land and the run never has to ask the shell. Its first line is
- * the skill's invocation. Throws when `repo` is not `owner/name`.
+ * the Thread already has. It names the one file the turn writes and the directory the owner's skill
+ * leaves it in — the temp directory `handoffDirectory` names, so the prompt never has to ask the
+ * shell. Its first line is the skill's invocation. Throws when `repo` is not `owner/name`.
  */
 export function buildHandoffPrompt(repo: string, number: number, directory: string): string {
   const parsed = parseRepo(repo);
   if (!parsed) throw new Error(`not an owner/name repository: ${repo}`);
   return [
     `/handoff Continue the work on ${parsed.display}#${number}.`,
-    "This turn is the one exception to the Thread's rule that you never write: write the handoff document with the `Write` tool.",
-    `Write it in \`${directory}\`, the one directory this turn may write in: one file there, named for what you hand over.`,
-    "Write no other file, and edit nothing.",
+    "Write the handoff document with the `Write` tool.",
+    `Write it in \`${directory}\`: one file there, named for what you hand over.`,
   ].join("\n");
 }
