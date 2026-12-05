@@ -21,7 +21,8 @@ export interface LinkTarget {
 /**
  * How a Link relates its two Items, seen from the Item that holds it: a pull request closes the
  * target, the target is this issue's sub-issue, the target is this issue's parent, or it is any
- * other reference. A Closing Link is the only one GitHub records; the rest are read from text.
+ * other reference. GitHub records the first three: the Closing Link, the sub-issues and the parent.
+ * Only a mention is read from text.
  */
 export type LinkKind = "closing" | "sub-issue" | "parent" | "mention";
 
