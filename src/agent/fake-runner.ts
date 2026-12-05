@@ -40,10 +40,40 @@ export const fakeRunner = (script: Script): FakeRunner => {
       resumes.push(options.resume ?? null);
       cwds.push(options.cwd);
       scratch.push(options.cwd);
-      return script(prompt, options);
+      return untilStopped(script(prompt, options), options.signal);
     },
   };
 };
+
+/**
+ * The run's events, until the owner stops it: a stopped run yields nothing more, even when its
+ * script is suspended on something that would never end by itself.
+ */
+async function* untilStopped(
+  events: AsyncIterable<AgentEvent>,
+  signal: AbortSignal | undefined,
+): AsyncGenerator<AgentEvent> {
+  if (signal === undefined) {
+    yield* events;
+    return;
+  }
+  let stop!: () => void;
+  const stopped = new Promise<null>((resolve) => {
+    stop = () => resolve(null);
+    if (signal.aborted) stop();
+    else signal.addEventListener("abort", stop, { once: true });
+  });
+  try {
+    const iterator = events[Symbol.asyncIterator]();
+    while (true) {
+      const step = await Promise.race([iterator.next(), stopped]);
+      if (step === null || step.done === true) return;
+      yield step.value;
+    }
+  } finally {
+    signal.removeEventListener("abort", stop);
+  }
+}
 
 /** A run that yields `events` in order and then stops. */
 export const yields =

@@ -1202,8 +1202,8 @@ test("an open Thread shows the owner's words tinted and the agent's reply as Mar
   expect(page).not.toContain("<script>alert");
   expect(page).not.toContain(`href="javascript:`);
   // With a message in it the Thread's note still names the commands the Item offers: its PR body,
-  // and the Handoff its session now makes possible.
-  expect(page).toContain("Ask anything, or type /update-pr-body, /handoff.");
+  // the Handoff its session now makes possible, and the `/new` that drops what the Thread holds.
+  expect(page).toContain("Ask anything, or type /update-pr-body, /handoff, /new.");
   // The run has a session, so the header carries the one command that resumes it while idle too.
   expect(headOf(page)).toContain(`data-thread-copy="claude --resume sdk-thread"`);
 });
@@ -1457,7 +1457,8 @@ test("/handoff is offered once the Thread has a session to hand over, and not be
   await threadState(panel, "idle");
   const offered = render(panel, s, "acme/app", 5).panel;
   expect(carried(offered)).toContainEqual({ command: "/handoff", path: "/api/thread/acme/app/5/handoff" });
-  expect(offered).toContain("Ask anything, or type /handoff.");
+  // The Thread has something to drop too, so `/new` is offered beside it.
+  expect(offered).toContain("Ask anything, or type /handoff, /new.");
 
   // A Handoff already going is not offered again while it runs.
   expect(await handoffThread(panel)).toBe(202);
@@ -1489,4 +1490,157 @@ test("the command list is the Item's own, and an Item that offers none says so",
   // A PR that is neither the owner's nor conflicting offers no command, and says what is left.
   expect(commandsOf(foreign)).toEqual([]);
   expect(foreign).toContain("<p>Ask anything about this Item.</p>");
+});
+
+/* ---------- Stop and /new: the owner ends a run, and drops a Thread ---------- */
+
+/** A Thread's run that does one thing and then never ends, as a turn still working does not. */
+const workingAgent = (): FakeRunner =>
+  fakeRunner(async function* () {
+    yield { type: "session-id", id: "sdk-thread" };
+    yield {
+      type: "activity",
+      entry: { kind: "tool", id: "b1", tool: "Bash", target: "bun test", edit: null, blocked: null, parent: null },
+    };
+    await new Promise<void>(() => {});
+  });
+
+/** Waits for the panel's Thread to show what its run has done so far. */
+const threadActivity = async (panel: AgentPanel, entries: number): Promise<Thread> => {
+  for (let i = 0; i < 100; i++) {
+    const thread = await threadOf(panel);
+    if (thread.activity.length >= entries) return thread;
+    await settle();
+  }
+  throw new Error(`the Thread never recorded ${entries} Activity entries`);
+};
+
+/** An Agent Session's record as the store holds it, for what its own route cannot show. */
+const recorded = (s: Store, key: string): { activity: unknown[] } =>
+  (s.agentSession(key) ?? { activity: [] }) as { activity: unknown[] };
+
+test("POST stop ends a running Thread at once, keeping its Activity, and 409s one with nothing running", async () => {
+  const { store: s, panel } = panelApp({ agentRunner: workingAgent() });
+  s.track("acme/app");
+  s.putItem("acme/app", 5, detail("acme/app", 5));
+
+  expect(await askThread(panel, "What does it add?")).toBe(202);
+  await threadActivity(panel, 1);
+  const stopped = await post(panel, "/api/thread/acme/app/5/stop");
+
+  expect(stopped.status).toBe(204);
+  const thread = await threadOf(panel);
+  expect(thread.state).toBe("failed");
+  expect(thread.error).toBe("You stopped this run.");
+  expect(thread.activity).toEqual([
+    { kind: "tool", id: "b1", tool: "Bash", target: "bun test", edit: null, blocked: null, parent: null, at: EPOCH },
+  ]);
+  // Nothing is running any more, so a second stop has nothing to stop.
+  expect((await post(panel, "/api/thread/acme/app/5/stop")).status).toBe(409);
+
+  // The same guards as every other write of the panel's.
+  expect((await post(panel, "/api/thread/acme/app/5/stop", { origin: "http://evil.example" })).status).toBe(403);
+  expect((await post(panel, "/api/thread/acme/other/5/stop")).status).toBe(404);
+  expect((await get(panel, "/api/thread/acme/app/5/stop")).status).toBe(405);
+});
+
+test("POST stop on an Agent Session ends that run, and 409s one with nothing running", async () => {
+  const { store: s, panel } = panelApp({ agentRunner: workingAgent() });
+  s.track("acme/busy");
+  s.putItem("acme/busy", 7, ownPr("acme/busy", 7));
+
+  expect((await post(panel, "/api/agent/pr-body/acme/busy/7")).status).toBe(202);
+  for (let i = 0; i < 100 && recorded(s, "acme/busy:7:pr-body").activity.length !== 1; i++) await settle();
+  expect((await post(panel, "/api/agent/pr-body/acme/busy/7/stop")).status).toBe(204);
+
+  const status = (await (await get(panel, "/api/agent/pr-body/acme/busy/7")).json()) as { status: string };
+  expect(status.status).toBe("failed");
+  expect(s.agentSession("acme/busy:7:pr-body")).toMatchObject({
+    state: "failed",
+    error: "You stopped this run.",
+    activity: [
+      { kind: "tool", id: "b1", tool: "Bash", target: "bun test", edit: null, blocked: null, parent: null, at: EPOCH },
+    ],
+  });
+  // A run that is over is nothing to stop, and the route says so.
+  expect((await post(panel, "/api/agent/pr-body/acme/busy/7/stop")).status).toBe(409);
+
+  expect((await post(panel, "/api/agent/pr-body/acme/busy/7/stop", { origin: "http://evil.example" })).status).toBe(403);
+  expect((await post(panel, "/api/agent/pr-body/acme/other/7/stop")).status).toBe(404);
+  expect((await get(panel, "/api/agent/pr-body/acme/busy/7/stop")).status).toBe(405);
+});
+
+test("POST /new forgets the Thread and leaves the Item's Agent Sessions alone", async () => {
+  const { store: s, panel } = panelApp({ agentRunner: answeringAgent("It adds a widget.") });
+  s.track("acme/app");
+  s.putItem("acme/app", 5, ownPr("acme/app", 5));
+
+  expect(await askThread(panel, "What does it add?")).toBe(202);
+  await threadState(panel, "idle");
+  expect((await post(panel, "/api/agent/pr-body/acme/app/5")).status).toBe(202);
+
+  expect((await post(panel, "/api/thread/acme/app/5/new")).status).toBe(204);
+  // The Thread is gone, session and all, so the next message starts an empty one.
+  expect(await threadOf(panel)).toMatchObject({ state: "idle", sessionId: null, messages: [], handoff: null });
+  expect(s.agentSession("acme/app:5:pr-body")).not.toBeNull();
+  // An Item with no Thread has nothing to drop, which is a reset all the same.
+  expect((await post(panel, "/api/thread/acme/app/5/new")).status).toBe(204);
+
+  expect((await post(panel, "/api/thread/acme/app/5/new", { origin: "http://evil.example" })).status).toBe(403);
+  expect((await post(panel, "/api/thread/acme/other/5/new")).status).toBe(404);
+  expect((await get(panel, "/api/thread/acme/app/5/new")).status).toBe(405);
+});
+
+test("POST /new is refused while the Thread runs or waits on a question", async () => {
+  const busy = panelApp({ agentRunner: busyAgent() });
+  busy.store.track("acme/app");
+  busy.store.putItem("acme/app", 5, detail("acme/app", 5));
+  expect(await askThread(busy.panel, "What does it add?")).toBe(202);
+  const running = await post(busy.panel, "/api/thread/acme/app/5/new");
+  expect(running.status).toBe(409);
+  expect(await running.text()).toContain("the agent is answering");
+  expect((await threadOf(busy.panel)).state).toBe("running");
+
+  const asking = panelApp({ agentRunner: askingAgent() });
+  asking.store.track("acme/app");
+  asking.store.putItem("acme/app", 5, detail("acme/app", 5));
+  expect(await askThread(asking.panel, "Which fruit?")).toBe(202);
+  await threadState(asking.panel, "waiting");
+  const waiting = await post(asking.panel, "/api/thread/acme/app/5/new");
+  expect(waiting.status).toBe(409);
+  expect(await waiting.text()).toContain("answer it");
+  // Refused, not dropped: the Thread is still there to answer.
+  expect((await threadOf(asking.panel)).question).toEqual(fruits);
+});
+
+test("/new is carried once the Thread has messages, and not while it runs or waits", async () => {
+  const { store: s, panel } = panelApp({ agentRunner: answeringAgent("It adds a widget.") });
+  s.track("acme/app");
+  s.putItem("acme/app", 5, detail("acme/app", 5));
+
+  /** The commands a page carries, by their words. */
+  const words = (page: string): string[] => carried(page).map((one) => one.command);
+
+  // A Thread nobody has posted in has nothing to drop.
+  expect(words(render(panel, s, "acme/app", 5).panel)).not.toContain("/new");
+
+  expect(await askThread(panel, "What does it add?")).toBe(202);
+  await threadState(panel, "idle");
+  expect(carried(render(panel, s, "acme/app", 5).panel)).toContainEqual({
+    command: "/new",
+    path: "/api/thread/acme/app/5/new",
+  });
+
+  const busy = panelApp({ agentRunner: busyAgent() });
+  busy.store.track("acme/app");
+  busy.store.putItem("acme/app", 5, detail("acme/app", 5));
+  expect(await askThread(busy.panel, "What does it add?")).toBe(202);
+  expect(words(render(busy.panel, busy.store, "acme/app", 5).panel)).not.toContain("/new");
+
+  const asking = panelApp({ agentRunner: askingAgent() });
+  asking.store.track("acme/app");
+  asking.store.putItem("acme/app", 5, detail("acme/app", 5));
+  expect(await askThread(asking.panel, "Which fruit?")).toBe(202);
+  await threadState(asking.panel, "waiting");
+  expect(words(render(asking.panel, asking.store, "acme/app", 5).panel)).not.toContain("/new");
 });

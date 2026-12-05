@@ -557,3 +557,131 @@ test("a Thread and a PR Body Update on one Item never judge each other's record,
     finishedAt: EPOCH + 5000,
   });
 });
+
+/** Waits for the Thread to have done something, rather than sleeping for it. */
+const untilActivity = async (threads: Threads, entries: number) => {
+  for (let i = 0; i < 100 && threads.get("acme/widgets", 42).activity.length < entries; i++) await settle();
+  return threads.get("acme/widgets", 42);
+};
+
+/** A run that does one thing and then never ends, as a turn still working does not. */
+const working = (): Script =>
+  async function* () {
+    yield { type: "session-id", id: "sdk-1" };
+    yield call("b1", "Bash", "bun test");
+    await new Promise<void>(() => {});
+  };
+
+test("a stopped Thread keeps its Activity and ends failed, and its next post resumes the session", async () => {
+  const store = trackedStore();
+  const runner = fakeRunner(async function* (_prompt, options) {
+    yield { type: "session-id", id: "sdk-1" };
+    // The turn after the stop is the same session, carried on.
+    if (options.resume !== undefined) {
+      yield { type: "result", text: "Back to it." };
+      return;
+    }
+    yield call("b1", "Bash", "bun test");
+    await new Promise<void>(() => {});
+  });
+  const threads = createThreads(deps(runner, store));
+
+  expect(threads.post({ ...item, text: "What does it add?" })).toBe("posted");
+  const workingTurn = await untilActivity(threads, 1);
+  expect(workingTurn.state).toBe("running");
+
+  expect(threads.stop("acme/widgets", 42)).toBe("stopped");
+  const stopped = threads.get("acme/widgets", 42);
+  expect(stopped.state).toBe("failed");
+  expect(stopped.error).toBe("You stopped this run.");
+  // What it did before the stop is kept, and the question it never asked is no answer's to give.
+  expect(stopped.activity).toEqual([
+    { kind: "tool", id: "b1", tool: "Bash", target: "bun test", edit: null, blocked: null, parent: null, at: EPOCH },
+  ]);
+  expect(threads.answer("acme/widgets", 42, { "Which fruit?": "banana" })).toBe("none");
+  expect(store.agentSession("thread:acme/widgets:42")).toMatchObject({ state: "failed", error: "You stopped this run." });
+
+  // A stopped Thread is not a stuck one: the next post continues the same session.
+  expect(threads.post({ ...item, text: "Where were we?" })).toBe("posted");
+  const done = await until(threads, "idle");
+  expect(runner.resumes).toEqual([null, "sdk-1"]);
+  expect(done.error).toBeNull();
+  expect(done.messages.map((message) => message.text)).toEqual([
+    "What does it add?",
+    "Where were we?",
+    "Back to it.",
+  ]);
+  // Nothing is in flight between turns, so there is nothing to stop.
+  expect(threads.stop("acme/widgets", 42)).toBe("none");
+});
+
+test("a stopped Handoff ends its own line failed with the owner's words, and leaves the Thread idle", async () => {
+  const store = trackedStore();
+  const first = createThreads(deps(fakeRunner(says("sdk-1", "It adds a widget.")), store));
+  first.post({ ...item, text: "What does it add?" });
+  await until(first, "idle");
+
+  const document = join(tmpdir(), "handoff-forge-view.md");
+  const threads = createThreads(
+    deps(
+      fakeRunner(async function* () {
+        yield { type: "session-id", id: "sdk-1" };
+        yield call("w1", "Write", document);
+        await new Promise<void>(() => {});
+      }),
+      store,
+    ),
+  );
+  expect(threads.handoff("acme/widgets", 42)).toBe("started");
+  await untilActivity(threads, 1);
+
+  expect(threads.stop("acme/widgets", 42)).toBe("stopped");
+  const thread = threads.get("acme/widgets", 42);
+  // The Handoff's own line says it, so the Thread is ready for its next turn rather than failed twice.
+  expect(thread.handoff).toEqual({ state: "failed", path: document, error: "You stopped this run.", at: EPOCH });
+  expect(thread.state).toBe("idle");
+  expect(thread.error).toBeNull();
+  expect(threads.post({ ...item, text: "Still there?" })).toBe("posted");
+});
+
+test("reset forgets the Item's Thread alone, and an Item with none resets fine", async () => {
+  const store = trackedStore();
+  // The Item's PR Body Update is its own record: not the Thread's to forget.
+  createAgentSessions({ runner: fakeRunner(inFlight), clock: fakeClock(), store }).start({
+    repo: "acme/widgets",
+    number: 42,
+    kind: "pr-body",
+    prompt: "Rewrite the body.",
+  });
+  await settle();
+
+  const threads = createThreads(deps(fakeRunner(says("sdk-1", "It adds a widget.")), store));
+  threads.post({ ...item, text: "What does it add?" });
+  await until(threads, "idle");
+  expect(threads.get("acme/widgets", 42).messages).toHaveLength(2);
+
+  expect(threads.reset("acme/widgets", 42)).toBe("reset");
+  // The Thread is gone from Forge View, and the session to resume with it: the next post starts empty.
+  expect(store.agentSession("thread:acme/widgets:42")).toBeNull();
+  expect(threads.get("acme/widgets", 42)).toMatchObject({ state: "idle", sessionId: null, messages: [] });
+  expect(store.agentSession("acme/widgets:42:pr-body")).not.toBeNull();
+
+  expect(threads.reset("acme/widgets", 43)).toBe("reset");
+});
+
+test("reset is refused while a turn runs or a question waits", async () => {
+  const running = createThreads(deps(fakeRunner(inFlight)));
+  running.post({ ...item, text: "What does it add?" });
+  expect(running.reset("acme/widgets", 42)).toBe("running");
+  expect(running.get("acme/widgets", 42).state).toBe("running");
+
+  const threads = createThreads(deps(fakeRunner(asks("sdk-1", fruits))));
+  threads.post({ ...item, text: "Which fruit?" });
+  await until(threads, "waiting");
+  expect(threads.reset("acme/widgets", 42)).toBe("waiting");
+  // Refused, not forgotten: the question is still the owner's to answer.
+  expect(threads.get("acme/widgets", 42).question).toEqual(fruits);
+  expect(threads.answer("acme/widgets", 42, { "Which fruit?": "banana" })).toBe("answered");
+  await until(threads, "idle");
+  expect(threads.reset("acme/widgets", 42)).toBe("reset");
+});

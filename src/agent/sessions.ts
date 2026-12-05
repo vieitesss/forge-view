@@ -8,7 +8,7 @@
 
 import type { Clock } from "../clock.ts";
 import type { Store } from "../store/index.ts";
-import { createRecordLifecycle, isTextOrNull, isTime, type Dismissal, type RecordKind, type RecordLifecycle } from "./lifecycle.ts";
+import { createRecordLifecycle, isTextOrNull, isTime, type Dismissal, type RecordKind, type RecordLifecycle, type StopRun } from "./lifecycle.ts";
 import type { ActivityEntry, AgentRunner, DeniedAction } from "./runner.ts";
 
 /** The one prompt each kind of run gets: `pr-body` rewrites a body, `resolve-conflicts` merges. */
@@ -57,6 +57,11 @@ export interface AgentSessions {
   list(repo: string, number: number): AgentSession[];
   /** Forgets a finished session, in memory and on disk; a running one is refused. */
   dismiss(repo: string, number: number, kind: AgentSessionKind): DismissAgentSession;
+  /**
+   * Stops the session's run, keeping what it has done so far: it ends failed with the owner's words,
+   * and the next run of that kind starts afresh. `none` when this kind has no run in flight.
+   */
+  stop(repo: string, number: number, kind: AgentSessionKind): StopRun;
 }
 
 export interface AgentSessionsDeps {
@@ -154,5 +159,6 @@ export function createAgentSessions({ runner, clock, store, onFinish }: AgentSes
     get,
     list,
     dismiss: (repo, number, kind) => byKind[kind].dismiss(repo, number),
+    stop: (repo, number, kind) => byKind[kind].stop(repo, number),
   };
 }

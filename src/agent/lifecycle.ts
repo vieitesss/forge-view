@@ -42,6 +42,15 @@ export type RunOutcome =
 /** What `dismiss` did, for the route: 204, 404 and 409. */
 export type Dismissal = "dismissed" | "none" | "running";
 
+/** What `stop` did, for the route: 204, or 409 when no run is in flight. */
+export type StopRun = "stopped" | "none";
+
+/**
+ * Why a run the owner stopped ended. The record ends on it at once, and the stream that drove it
+ * says nothing more to that record (docs/adr/0005).
+ */
+export const STOPPED_BY_OWNER = "You stopped this run.";
+
 /**
  * Where a kind's name sits in the key that holds its record: an Agent Session's own keys end in
  * their kind (`acme/widgets:42:pr-body`), a Thread's begin with theirs (`thread:acme/widgets:42`).
@@ -136,6 +145,11 @@ export interface RecordLifecycle<T extends AgentRecord> {
   get(repo: string, number: number): T | null;
   /** Forgets a finished record, in memory and on disk; a running one is refused. */
   dismiss(repo: string, number: number): Dismissal;
+  /**
+   * Stops the run going for the Item: the run is aborted and its record ends at once, keeping what
+   * the run had done. `none` when no run is in flight, whatever the record on disk says.
+   */
+  stop(repo: string, number: number): StopRun;
   /** Puts the owner's answers to the question the run waits on, and carries the run on with them; false when no question is open. */
   answer(repo: string, number: number, answers: AgentAnswers): boolean;
 }
@@ -151,10 +165,12 @@ export interface RecordLifecycleDeps<T extends AgentRecord> {
   onFinish?: (record: T) => void;
 }
 
-/** One run this process is driving, and the resolver its open question waits on. */
+/** One run this process is driving, the resolver its open question waits on, and how to abort it. */
 interface Driving<T extends AgentRecord> {
   record: T;
   answer: ((answers: AgentAnswers) => void) | null;
+  /** Aborts the run where it stands, through the signal the runner was handed. */
+  controller: AbortController;
 }
 
 /** The prefix of every scratch directory a run works in: one empty directory per run, thrown away with the process. */
@@ -320,7 +336,10 @@ export function createRecordLifecycle<T extends AgentRecord>({
               },
             };
       const turn = kind.turn?.(record) ?? {};
-      for await (const event of runner.run(prompt, { cwd, ...turn, ...ask })) {
+      for await (const event of runner.run(prompt, { cwd, ...turn, ...ask, signal: entry.controller.signal })) {
+        // A run the owner stopped takes nothing more from the stream: what it still yields changes
+        // nothing and saves nothing.
+        if (!kind.running(record)) break;
         foldEvent(record, event);
         if (!kind.running(record)) break;
         // Each step is saved too, so a run cut off by a restart still resumes by its id.
@@ -330,7 +349,8 @@ export function createRecordLifecycle<T extends AgentRecord>({
       // record makes of that.
       if (kind.running(record)) finish(record, { type: "unfinished" });
     } catch (error) {
-      finish(record, { type: "error", message: messageOf(error) });
+      // A run that fails after it already ended — the abort a stop caused is one — is no second end.
+      if (kind.running(record)) finish(record, { type: "error", message: messageOf(error) });
     }
     onFinish?.(record);
   };
@@ -344,7 +364,7 @@ export function createRecordLifecycle<T extends AgentRecord>({
       // a caller's bug, and there is no record to guess at.
       const record = input.record ?? kind.create?.(input.repo, input.number, clock());
       if (record === undefined) throw new Error(`a run of ${kind.name} was started with no record, and ${kind.name} has no create`);
-      const entry: Driving<T> = { record, answer: null };
+      const entry: Driving<T> = { record, answer: null, controller: new AbortController() };
       inFlight.set(key, entry);
       // The one write that opens the turn: the record on disk before the first event, so a restart
       // can mark it instead of losing it. A record the Item already has is replaced where it is, so
@@ -369,6 +389,19 @@ export function createRecordLifecycle<T extends AgentRecord>({
       if (stored(key) === null) return "none";
       store.deleteAgentSession(key);
       return "dismissed";
+    },
+    stop(repo, number) {
+      const entry = inFlight.get(keyOf(repo, number));
+      if (entry === undefined) return "none";
+      // The record ends before the stream does: what the run had done stays, the ending is the
+      // owner's, and the question it was waiting on closes with it.
+      const resolve = entry.answer;
+      entry.answer = null;
+      finish(entry.record, { type: "error", message: STOPPED_BY_OWNER });
+      entry.controller.abort();
+      // The run carries on with nothing to answer, rather than waiting on a question no one can see.
+      resolve?.({});
+      return "stopped";
     },
     answer(repo, number, answers) {
       const entry = inFlight.get(keyOf(repo, number));

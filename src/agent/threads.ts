@@ -11,6 +11,7 @@ import {
   isTextOrNull,
   isTime,
   type RecordKind,
+  type StopRun,
 } from "./lifecycle.ts";
 import { buildHandoffPrompt, buildThreadPrompt } from "./prompt.ts";
 import {
@@ -91,6 +92,9 @@ export type AnswerThread = "answered" | "none";
 /** What `handoff` did, for the route: 202, or the state that refused it. */
 export type StartHandoff = "started" | "no-session" | "running" | "waiting";
 
+/** What `reset` did, for the route: 204, or the state that refused it. */
+export type ResetThread = "reset" | "running" | "waiting";
+
 export interface Threads {
   /** The Item's Thread; one nobody has posted in yet is empty, so a page reads the same either way. */
   get(repo: string, number: number): Thread;
@@ -100,6 +104,14 @@ export interface Threads {
   answer(repo: string, number: number, answers: AgentAnswers): AnswerThread;
   /** Continues the Thread's own session to write a Handoff, or refuses while it cannot. */
   handoff(repo: string, number: number): StartHandoff;
+  /** Stops the turn the Thread is running or waiting on, keeping what it has done; `none` when neither. */
+  stop(repo: string, number: number): StopRun;
+  /**
+   * Forgets the Item's Thread from Forge View, so the next message starts an empty conversation.
+   * Only the Thread's record goes: the Item's Agent Sessions, and Claude Code's own session files,
+   * are nothing of this route's. Refused while a turn runs or waits.
+   */
+  reset(repo: string, number: number): ResetThread;
 }
 
 export interface ThreadsDeps {
@@ -296,6 +308,15 @@ export function createThreads({ runner, clock, store }: ThreadsDeps): Threads {
       // over and that this turn — and no other — may write the one document it leaves behind.
       lifecycle.start({ repo, number, prompt: buildHandoffPrompt(thread.repo, thread.number, handoffDirectory()), record: thread });
       return "started";
+    },
+    stop: (repo, number) => lifecycle.stop(repo, number),
+    reset(repo, number) {
+      const current = read(repo, number);
+      // A turn still going is a live run: its record is not the page's to drop.
+      if (current?.state === "running" || current?.state === "waiting") return current.state;
+      // Only the Thread's own record goes: the Item's Agent Sessions keep theirs.
+      lifecycle.dismiss(repo, number);
+      return "reset";
     },
   };
 }

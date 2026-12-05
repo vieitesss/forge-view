@@ -37,6 +37,19 @@ export const handoffPath = (repo: string, number: number): string => `${threadPa
 /** The Thread's own verb: it hands the conversation over, and it is not one of the Item's runs. */
 export const HANDOFF_COMMAND = "/handoff";
 
+/** Where the Thread's record is dropped: an Item's Thread goes, and its next message starts empty. */
+export const newPath = (repo: string, number: number): string => `${threadPath(repo, number)}/new`;
+
+/** The Thread's other own verb: it drops the conversation, and Claude Code's own session stays. */
+export const NEW_COMMAND = "/new";
+
+/**
+ * Whether this Thread offers `/new`: it has something to drop, and no turn is using it. The route
+ * refuses those same cases with a 409, so a page rendered mid-turn is still honest.
+ */
+export const offersNew = (thread: Thread): boolean =>
+  thread.messages.length > 0 && thread.state !== "running" && thread.state !== "waiting";
+
 /**
  * Whether this Thread offers Handoff: it has a session to continue, and no turn is using it. The
  * route refuses those same cases with a 409, so a page rendered mid-turn is still honest.

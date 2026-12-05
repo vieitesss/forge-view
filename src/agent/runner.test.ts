@@ -95,6 +95,22 @@ test("every turn hands the SDK plain auto mode, with no ask rule and no tool wit
   }
 });
 
+test("a run's own signal drives the SDK's abort controller, so a stop reaches the stream", async () => {
+  sdkOptions.length = 0;
+  const owner = new AbortController();
+  for await (const _ of sdkRunner.run("hello", { cwd: tempDir(), signal: owner.signal })) {
+    // The options, not the events, are what this test reads.
+  }
+  const controller = sdkOptions[0]?.["abortController"];
+  if (!(controller instanceof AbortController)) throw new Error("the run handed the SDK no abort controller");
+  expect(controller.signal.aborted).toBe(false);
+
+  owner.abort();
+
+  // One stop, at the seam: the record's signal aborts the SDK's own controller.
+  expect(controller.signal.aborted).toBe(true);
+});
+
 test("a turn's Activity is the text it wrote between its calls, and what each call worked on", async () => {
   const entries = await activityOf([
     {

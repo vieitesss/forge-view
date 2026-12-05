@@ -3,8 +3,15 @@ import { afterEach, expect, test } from "bun:test";
 import { EPOCH, fakeClock } from "../fake-clock.ts";
 import { openStore, type Store } from "../store/index.ts";
 import { fakeRunner, inFlight, removeScratch, settle, yields } from "./fake-runner.ts";
-import { createRecordLifecycle, type AgentRecord, type KeySpace, type RecordKind, type RunOutcome } from "./lifecycle.ts";
-import type { AgentQuestion } from "./runner.ts";
+import {
+  createRecordLifecycle,
+  STOPPED_BY_OWNER,
+  type AgentRecord,
+  type KeySpace,
+  type RecordKind,
+  type RunOutcome,
+} from "./lifecycle.ts";
+import type { AgentQuestion, AgentRunner } from "./runner.ts";
 
 afterEach(removeScratch);
 
@@ -496,6 +503,109 @@ test("a run dismissed while it is still cleaning up never writes its record back
   // What the run did after it lost the record — here, failing — never brings the record back.
   expect(store.agentSession("acme/widgets:42:body")).toBeNull();
   expect(lifecycle.get("acme/widgets", 42)).toBeNull();
+});
+
+test("stopping a run ends its record at once, with the owner's words, and keeps its Activity", async () => {
+  const store = trackedStore();
+  const clock = fakeClock();
+  const gate = deferred<void>();
+  const runner = fakeRunner(async function* () {
+    yield { type: "session-id", id: "sdk-1" };
+    yield { type: "activity", entry: { kind: "text", text: "Looking.", parent: null } };
+    await gate.promise;
+    yield { type: "result", text: "Done." };
+  });
+  const { ended, onFinish } = ends();
+  const lifecycle = createRecordLifecycle({ kind: probeKind("body", "suffix"), runner, clock, store, onFinish });
+
+  lifecycle.start(start());
+  for (let i = 0; i < 100 && lifecycle.get("acme/widgets", 42)?.activity.length !== 1; i++) await settle();
+
+  clock.advance(500);
+  expect(lifecycle.stop("acme/widgets", 42)).toBe("stopped");
+  // Ended where it stood, without waiting for the stream: the Activity stays, and no result is invented.
+  expect(store.agentSession("acme/widgets:42:body")).toMatchObject({
+    sessionId: "sdk-1",
+    state: "failed",
+    result: null,
+    error: STOPPED_BY_OWNER,
+    finishedAt: EPOCH + 500,
+    activity: [{ kind: "text", text: "Looking.", parent: null, at: EPOCH }],
+  });
+  // Nothing is in flight any more, so there is nothing left to stop.
+  expect(lifecycle.stop("acme/widgets", 42)).toBe("none");
+
+  gate.resolve();
+  expect(await ended).toMatchObject({ state: "failed", error: STOPPED_BY_OWNER, result: null });
+  expect(store.agentSession("acme/widgets:42:body")).toMatchObject({ error: STOPPED_BY_OWNER, result: null });
+});
+
+test("stopping a run waiting on a question closes the question, and the run goes with it", async () => {
+  const fruits: AgentQuestion[] = [
+    { question: "Which fruit?", header: "Fruit", multiSelect: false, options: [{ label: "banana" }] },
+  ];
+  const runner = fakeRunner(async function* (_prompt, options) {
+    yield { type: "session-id", id: "sdk-1" };
+    if (options.ask === undefined) throw new Error("this run was given no one to ask");
+    const answers = await options.ask(fruits);
+    yield { type: "result", text: `You chose ${Object.values(answers).join(", ")}` };
+  });
+  const { ended, onFinish } = ends();
+  const lifecycle = createRecordLifecycle({ kind: turnKind(), runner, clock: fakeClock(), store: trackedStore(), onFinish });
+
+  lifecycle.start(start());
+  for (let i = 0; i < 100 && lifecycle.get("acme/widgets", 42)?.state !== "waiting"; i++) await settle();
+  expect(lifecycle.get("acme/widgets", 42)?.question).toEqual(fruits);
+
+  expect(lifecycle.stop("acme/widgets", 42)).toBe("stopped");
+  // The question is closed with the record, and the run is let go with no answer to wait for.
+  expect(lifecycle.get("acme/widgets", 42)).toMatchObject({ state: "failed", error: STOPPED_BY_OWNER, question: null });
+  expect(await ended).toMatchObject({ state: "failed", error: STOPPED_BY_OWNER, question: null, result: null });
+});
+
+test("stop answers none when no run is in flight, a finished one included", async () => {
+  const store = trackedStore();
+  const { ended, onFinish } = ends();
+  const lifecycle = createRecordLifecycle({
+    kind: probeKind("body", "suffix"),
+    runner: fakeRunner(yields([{ type: "result", text: "Done." }])),
+    clock: fakeClock(),
+    store,
+    onFinish,
+  });
+
+  expect(lifecycle.stop("acme/widgets", 42)).toBe("none");
+
+  lifecycle.start(start());
+  await ended;
+  expect(lifecycle.get("acme/widgets", 42)?.state).toBe("done");
+  expect(lifecycle.stop("acme/widgets", 42)).toBe("none");
+});
+
+test("events a stopped run still yields change nothing and save nothing", async () => {
+  const store = trackedStore();
+  const gate = deferred<void>();
+  // A stream that ignores the abort and keeps talking, as the SDK's own may while it winds down.
+  const runner: AgentRunner = {
+    async *run() {
+      yield { type: "session-id", id: "sdk-1" };
+      await gate.promise;
+      yield { type: "activity", entry: { kind: "text", text: "Late.", parent: null } };
+      yield { type: "result", text: "Late result." };
+    },
+  };
+  const { ended, onFinish } = ends();
+  const lifecycle = createRecordLifecycle({ kind: probeKind("body", "suffix"), runner, clock: fakeClock(), store, onFinish });
+
+  lifecycle.start(start());
+  for (let i = 0; i < 100 && store.agentSession("acme/widgets:42:body") === null; i++) await settle();
+  expect(lifecycle.stop("acme/widgets", 42)).toBe("stopped");
+  const stopped = store.agentSession("acme/widgets:42:body");
+
+  gate.resolve();
+  expect(await ended).toMatchObject({ state: "failed", error: STOPPED_BY_OWNER, activity: [], result: null });
+  // What it said after the stop changed nothing on disk.
+  expect(store.agentSession("acme/widgets:42:body")).toEqual(stopped);
 });
 
 test("a record still going at startup is repaired by its kind, saved, and never rerun", async () => {

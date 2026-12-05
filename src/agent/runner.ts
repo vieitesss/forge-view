@@ -93,6 +93,11 @@ export interface AgentRunOptions {
   /** The session to continue, so a Thread keeps its history across turns. */
   resume?: string;
   /**
+   * Aborts the run where it stands: the owner stopped it. The stream may still say something as it
+   * winds down, and the record it drove takes nothing more from it (docs/adr/0005).
+   */
+  signal?: AbortSignal;
+  /**
    * Puts the run's question to the owner and resolves with their answers. Without it the run has
    * no one to ask, so `AskUserQuestion` is refused, as a one-shot run does. Every other tool call is
    * left to auto mode, as the owner's own Claude Code session leaves it (docs/adr/0005).
@@ -301,12 +306,19 @@ const eventsOf = (message: SDKMessage): AgentEvent[] => {
 /** The real runner: the Claude Agent SDK with ADR 0001's options. */
 export const sdkRunner: AgentRunner = {
   async *run(prompt, options) {
+    // The record stops a run through its signal, and the SDK stops one through a controller of its
+    // own: linking them here keeps the SDK's abort surface on this side of the seam. The link lives
+    // as long as the run does, and a controller aborted after it ended stops nothing.
+    const controller = new AbortController();
+    if (options.signal?.aborted === true) controller.abort();
+    else options.signal?.addEventListener("abort", () => controller.abort(), { once: true });
     for await (const message of query({
       prompt,
       options: {
         cwd: options.cwd,
         model: MODEL,
         effort: "high",
+        abortController: controller,
         // Every run is auto mode, a Thread's turn included: the classifier is the only gate on a
         // call, so no tool is withheld and no `ask` rule is passed (docs/adr/0005).
         permissionMode: "auto",
