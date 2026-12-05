@@ -497,12 +497,12 @@ pre.body { white-space: pre-wrap; font: 13px/1.5 var(--mono); margin: 0; }
 .graph-legend i { width: 9px; height: 9px; border-radius: 50%; display: inline-block; }
 /* The edges wear a grey of their own at half strength, so the focus hub's ink is the darkest thing
    in the graph. A Link that closes is the app icon's thick flared stem; a mention is a thin dashed
-   line from one node's boundary to the other's, flaring into neither. A sub-issue is the same line,
-   thinner and solid: provisional, until a prototype picks its final look. */
+   line from one node's boundary to the other's, flaring into neither. A sub-issue is a hollow
+   tapered stem, wide at the parent and narrow at the sub-issue, so the way it points shows. */
 .graph-canvas .edge.closing { fill: var(--edge); fill-opacity: .55; }
 .graph-canvas .edge.mention, .graph-canvas .edge.sub-issue, .graph-legend .edge { stroke: var(--edge); stroke-opacity: .55; }
 .graph-canvas .edge.mention, .graph-legend .edge.mention { stroke-width: 1.5; stroke-dasharray: 4 3; }
-.graph-canvas .edge.sub-issue, .graph-legend .edge.sub-issue { stroke-width: 1; stroke-dasharray: none; }
+.graph-canvas .edge.sub-issue, .graph-legend .edge.sub-issue { fill: none; stroke-width: .9; }
 .graph-legend .edge.closing { stroke-width: 5; }
 /* A node is a shape, not a control, so the mark that says it holds the focus is drawn on the shape
    itself: a ring in the same --focus ink the links' outline uses. */

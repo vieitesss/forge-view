@@ -165,3 +165,10 @@ test("the legend's swatches and the canvas share their classes, so one styleshee
     expect(STYLES).toContain(`.graph-legend .edge.${kind}`);
   }
 });
+
+test("the legend's sub-issue swatch is the hollow taper the canvas draws", () => {
+  // Half 1.8 wide at the parent's end and 0.45 at the sub-issue's, the same geometry as the edge.
+  expect(String(graphSlot(graphOf(2)))).toContain('<path class="edge sub-issue" d="M1 9.8 L33 8.5 L33 7.6 L1 6.2 Z"/>');
+  // Hollow: the stylesheet strokes the outline and fills nothing, on either theme's --edge.
+  expect(STYLES).toContain(".graph-canvas .edge.sub-issue, .graph-legend .edge.sub-issue { fill: none; stroke-width: .9; }");
+});

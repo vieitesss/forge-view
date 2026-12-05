@@ -5,7 +5,7 @@ import { drag } from "d3-drag";
 import { forceCenter, forceCollide, forceLink, forceManyBody, forceSimulation, forceX, forceY, type SimulationLinkDatum, type SimulationNodeDatum } from "d3-force";
 import { select } from "d3-selection";
 
-import { fittedHeight, HUB_RADIUS, INK_COLOR, LABEL_GAP, NODE_RADIUS, PR_RADIUS, PR_SIDE, STATE_COLOR, type GraphData, type GraphEdge, type GraphNode } from "../graph.ts";
+import { fittedHeight, HUB_RADIUS, INK_COLOR, LABEL_GAP, NODE_RADIUS, PR_RADIUS, PR_SIDE, STATE_COLOR, SUB_ISSUE_CHILD_HALF, SUB_ISSUE_PARENT_HALF, type GraphData, type GraphEdge, type GraphNode } from "../graph.ts";
 import { stemPath } from "./geometry.ts";
 import { suppressItemCard } from "./hover.ts";
 
@@ -24,7 +24,7 @@ interface SimEdge extends SimulationLinkDatum<SimNode> {
   kind: GraphEdge["kind"];
   source: SimNode | string;
   target: SimNode | string;
-  /** A Link that closes draws as a filled flared stem; a sub-issue and a mention as plain lines. */
+  /** A Link that closes draws as a filled flared stem, a sub-issue as a hollow taper: both paths. */
   shape?: SVGPathElement | SVGLineElement;
 }
 
@@ -106,12 +106,22 @@ export function mountGraph(container: HTMLElement, data: GraphData): void {
       const fromRadius = nodeRadius(source, focused(source));
       const toRadius = nodeRadius(target, focused(target));
       if (edge.shape instanceof SVGPathElement) {
-        edge.shape.setAttribute("d", stemPath(from, to, fromRadius, toRadius, CLOSING_HALF));
+        // A Closing Link is the app icon's flared stem; a sub-issue is a hollow taper, and the graph
+        // points it from the parent, so the wide end shows which way it runs.
+        const closes = edge.kind === "closing";
+        edge.shape.setAttribute(
+          "d",
+          stemPath(
+            from,
+            to,
+            { radius: fromRadius, half: closes ? CLOSING_HALF : SUB_ISSUE_PARENT_HALF, flared: closes },
+            { radius: toRadius, half: closes ? CLOSING_HALF : SUB_ISSUE_CHILD_HALF, flared: closes },
+          ),
+        );
         continue;
       }
       if (!(edge.shape instanceof SVGLineElement)) continue;
-      // A mention or a sub-issue: a straight line from one boundary to the other, flaring into
-      // neither. Only the stylesheet tells them apart.
+      // A mention: a straight line from one boundary to the other, flaring into neither.
       const dx = to.x - from.x;
       const dy = to.y - from.y;
       const length = Math.hypot(dx, dy);
@@ -158,7 +168,7 @@ export function mountGraph(container: HTMLElement, data: GraphData): void {
     });
 
   for (const edge of edges) {
-    const shape = document.createElementNS(SVG, edge.kind === "closing" ? "path" : "line");
+    const shape = document.createElementNS(SVG, edge.kind === "mention" ? "line" : "path");
     // The classes carry the styling (styles.ts): one rule draws the canvas and the legend swatches.
     shape.setAttribute("class", `edge ${edge.kind}`);
     edge.shape = shape;

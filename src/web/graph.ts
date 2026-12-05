@@ -7,6 +7,7 @@ import { LINK_STRENGTH } from "../github/links.ts";
 import type { Item, ItemKind, ItemState, Link, LinkKind } from "../github/types.ts";
 import { foldRepo, parseRepo } from "../repo-id.ts";
 import type { Store } from "../store/index.ts";
+import { stemPath } from "./client/geometry.ts";
 import { html, raw, type Child, type SafeHtml } from "./html.ts";
 
 export interface GraphNode {
@@ -45,6 +46,9 @@ export const PR_RADIUS = 2.6;
 export const NODE_RADIUS = 6;
 /** 1.5x a PR's side: the focus Item is the hub, whatever its kind. */
 export const HUB_RADIUS = 9;
+/** Half the sub-issue stem's drawn width at each end: wide at the parent, narrow at the sub-issue. */
+export const SUB_ISSUE_PARENT_HALF = 1.8;
+export const SUB_ISSUE_CHILD_HALF = 0.45;
 
 const nodeId = (repo: string, number: number): string => `${foldRepo(repo)}#${number}`;
 
@@ -106,10 +110,23 @@ export const scriptJson = (value: unknown): string => JSON.stringify(value).repl
 const swatch = (size: number, shape: Child): SafeHtml =>
   html`<svg width="${size}" height="${size}" viewBox="${-size / 2} ${-size / 2} ${size} ${size}" aria-hidden="true">${shape}</svg>`;
 const dot = (color: string): SafeHtml => html`<i style="background:${color}"></i>`;
-/** A Link that closes is the thick flared stem; a sub-issue is a thin solid line; a mention is a
- * thin dashed line. No arrowheads. */
-const stemSwatch = (kind: GraphEdge["kind"]): SafeHtml =>
-  html`<svg width="34" height="16" viewBox="0 0 34 16" aria-hidden="true"><line x1="1" y1="8" x2="33" y2="8" class="edge ${kind}"/></svg>`;
+/**
+ * The legend's stems, 1:1 with the graph's: a Link that closes is the thick flared stem, a
+ * sub-issue the hollow taper the canvas draws, a mention a thin dashed line. No arrowheads.
+ */
+const stemSwatch = (kind: GraphEdge["kind"]): SafeHtml => {
+  // The swatch's line runs from one end to the other, so each end passes its own half width as the
+  // radius: no node there, and nothing left for a flare to draw.
+  const stem = kind === "sub-issue"
+    ? html`<path class="edge sub-issue" d="${stemPath(
+        { x: 1, y: 8 },
+        { x: 33, y: 8 },
+        { radius: SUB_ISSUE_PARENT_HALF, half: SUB_ISSUE_PARENT_HALF, flared: false },
+        { radius: SUB_ISSUE_CHILD_HALF, half: SUB_ISSUE_CHILD_HALF, flared: false },
+      )}"/>`
+    : html`<line x1="1" y1="8" x2="33" y2="8" class="edge ${kind}"/>`;
+  return html`<svg width="34" height="16" viewBox="0 0 34 16" aria-hidden="true">${stem}</svg>`;
+};
 
 /** A collapsed pill at the graph's top-right; opening it lists the shapes, colours and stems. */
 function legend(): SafeHtml {
