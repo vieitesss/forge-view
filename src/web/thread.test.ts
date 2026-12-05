@@ -85,6 +85,42 @@ test("calls whose parents form a cycle render once each, on top, instead of vani
   expect(timesShown(page, "file-self")).toBe(1);
 });
 
+/** A valid parent chain: each call nests under the one before it, and the first sits on top. */
+const chain = (depth: number): ToolEntry[] =>
+  Array.from({ length: depth }, (_, i) => ({
+    ...call(`t${i}`, 1001 + i),
+    target: `t${i}`,
+    parent: i === 0 ? null : `t${i - 1}`,
+  }));
+
+/** How many calls the page shows, counted the way each call's markup begins. */
+const callsOn = (page: string): number => page.split('class="thread-act-call"').length - 1;
+
+/** The quickest of three renders: the panel's own time, with a busy machine's noise dropped. */
+const renderMs = (activity: ActivityEntry[]): number => {
+  let quickest = Number.POSITIVE_INFINITY;
+  for (let run = 0; run < 3; run += 1) {
+    const start = performance.now();
+    rendered(activity);
+    quickest = Math.min(quickest, performance.now() - start);
+  }
+  return quickest;
+};
+
+test("a deep parent chain renders every call, and its render time grows with the chain", () => {
+  const page = rendered(chain(4000));
+
+  expect(page).toContain("4000 tool calls");
+  expect(callsOn(page)).toBe(4000);
+  expect(timesShown(page, "t3999")).toBe(1);
+
+  // Walking each call's whole ancestor chain again makes four times the depth cost sixteen times the
+  // time; a walk that keeps the answers it already found costs about four times. The bar sits between.
+  const shallow = renderMs(chain(1000));
+  const deep = renderMs(chain(4000));
+  expect(deep).toBeLessThan(8 * shallow);
+});
+
 test("a CRLF file's diff rows carry no trailing carriage return", () => {
   const page = rendered([
     {

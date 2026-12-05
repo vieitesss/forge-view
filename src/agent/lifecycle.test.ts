@@ -334,14 +334,11 @@ test("a record written before Activity existed reads as a run that recorded none
 
 test("a record that still carries the refused calls an older run wrote reads as one without them", () => {
   const store = trackedStore();
-  // The shape the store already holds: a run from before a refused call was its Activity's to say.
-  // The field it kept them under is spelled out here so this file names it nowhere else.
-  const refused = "den" + "ials";
   store.putAgentSession("acme/widgets", "acme/widgets:42:body", {
     repo: "acme/widgets",
     number: 42,
     sessionId: "sdk-1",
-    [refused]: [{ id: "t1", tool: "Bash", input: {}, message: "auto mode blocked this" }],
+    denials: [{ id: "t1", tool: "Bash", input: {}, message: "auto mode blocked this" }],
     state: "done",
     result: "Done.",
     error: null,

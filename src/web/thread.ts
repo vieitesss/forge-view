@@ -177,17 +177,30 @@ function callLine(call: ActivityTool, key: string): SafeHtml {
 
 /**
  * Whether the chain of parents above one call reaches the top level. A chain that leads back into
- * itself never does: its call cannot be nested, so it stays on top and still renders.
+ * itself never does: its call cannot be nested, so it stays on top and still renders. Every answer is
+ * kept in `reached`, and the calls on the current walk are marked, so a deep chain is walked once.
  */
-const leadsTop = (parent: string, parents: Map<string, string>): boolean => {
-  const seen = new Set<string>();
+const leadsTop = (parent: string, parents: Map<string, string>, reached: Map<string, boolean>): boolean => {
+  const walk: string[] = [];
+  const walking = new Set<string>();
+  let answer = true;
   let held: string | undefined = parent;
   while (held !== undefined) {
-    if (seen.has(held)) return false;
-    seen.add(held);
+    const known = reached.get(held);
+    if (known !== undefined) {
+      answer = known;
+      break;
+    }
+    if (walking.has(held)) {
+      answer = false;
+      break;
+    }
+    walking.add(held);
+    walk.push(held);
     held = parents.get(held);
   }
-  return true;
+  for (const id of walk) reached.set(id, answer);
+  return answer;
 };
 
 /**
@@ -202,10 +215,11 @@ function activityLines(entries: readonly ActivityEntry[], key: string): SafeHtml
     if (entry.kind === "tool" && entry.parent !== null && calls.has(entry.parent)) parents.set(entry.id, entry.parent);
   }
   const nested = new Map<string, ActivityEntry[]>();
+  const reached = new Map<string, boolean>();
   const top: ActivityEntry[] = [];
   for (const entry of entries) {
     const parent = entry.parent !== null && calls.has(entry.parent) ? entry.parent : null;
-    if (parent === null || !leadsTop(parent, parents)) {
+    if (parent === null || !leadsTop(parent, parents, reached)) {
       top.push(entry);
       continue;
     }
