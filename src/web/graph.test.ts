@@ -7,7 +7,7 @@ import { STYLES } from "./styles.ts";
 
 const graphOf = (count: number): GraphData => {
   const nodes = Array.from({ length: count }, (_, index) => ({ id: `o/r#${index + 1}`, repo: "o/r", number: index + 1, kind: "pr" as const, state: "OPEN" as const, title: "t" }));
-  const edges = nodes.slice(1).map((node) => ({ source: nodes[0]!.id, target: node.id, closing: false }));
+  const edges = nodes.slice(1).map((node) => ({ source: nodes[0]!.id, target: node.id, kind: "mention" as const }));
   return { focus: nodes[0]!.id, nodes, edges };
 };
 
@@ -100,27 +100,57 @@ const OTHER = "acme/app#2";
 for (const [name, focusLinks, otherLinks, edge] of [
   [
     "the focus mentions an Item that closes it: one closing edge, pointing at the focus",
-    [{ repo: "acme/app", number: 2, closing: false }],
-    [{ repo: "acme/app", number: 1, closing: true }],
-    { source: OTHER, target: FOCUS, closing: true },
+    [{ repo: "acme/app", number: 2, kind: "mention" }],
+    [{ repo: "acme/app", number: 1, kind: "closing" }],
+    { source: OTHER, target: FOCUS, kind: "closing" },
   ],
   [
     "the focus closes an Item that mentions it: one closing edge, leaving the focus",
-    [{ repo: "acme/app", number: 2, closing: true }],
-    [{ repo: "acme/app", number: 1, closing: false }],
-    { source: FOCUS, target: OTHER, closing: true },
+    [{ repo: "acme/app", number: 2, kind: "closing" }],
+    [{ repo: "acme/app", number: 1, kind: "mention" }],
+    { source: FOCUS, target: OTHER, kind: "closing" },
   ],
   [
     "two Items mention each other: one mention edge",
-    [{ repo: "acme/app", number: 2, closing: false }],
-    [{ repo: "acme/app", number: 1, closing: false }],
-    { source: FOCUS, target: OTHER, closing: false },
+    [{ repo: "acme/app", number: 2, kind: "mention" }],
+    [{ repo: "acme/app", number: 1, kind: "mention" }],
+    { source: FOCUS, target: OTHER, kind: "mention" },
   ],
   [
     "two Items close each other: one closing edge, the focus's own Link",
-    [{ repo: "acme/app", number: 2, closing: true }],
-    [{ repo: "acme/app", number: 1, closing: true }],
-    { source: FOCUS, target: OTHER, closing: true },
+    [{ repo: "acme/app", number: 2, kind: "closing" }],
+    [{ repo: "acme/app", number: 1, kind: "closing" }],
+    { source: FOCUS, target: OTHER, kind: "closing" },
+  ],
+  [
+    "the focus is the parent and records its sub-issue: one sub-issue edge, parent first",
+    [{ repo: "acme/app", number: 2, kind: "sub-issue" }],
+    [],
+    { source: FOCUS, target: OTHER, kind: "sub-issue" },
+  ],
+  [
+    "the focus is the sub-issue and records its parent: the same edge, the other way round",
+    [{ repo: "acme/app", number: 2, kind: "parent" }],
+    [],
+    { source: OTHER, target: FOCUS, kind: "sub-issue" },
+  ],
+  [
+    "both sides record the sub-issue relation: still one edge, parent first",
+    [{ repo: "acme/app", number: 2, kind: "sub-issue" }],
+    [{ repo: "acme/app", number: 1, kind: "parent" }],
+    { source: FOCUS, target: OTHER, kind: "sub-issue" },
+  ],
+  [
+    "the sub-issue records the relation and its parent does not: one edge pointing at the sub-issue",
+    [{ repo: "acme/app", number: 2, kind: "parent" }],
+    [{ repo: "acme/app", number: 1, kind: "mention" }],
+    { source: OTHER, target: FOCUS, kind: "sub-issue" },
+  ],
+  [
+    "a Closing Link beats the sub-issue relation the other side records",
+    [{ repo: "acme/app", number: 2, kind: "closing" }],
+    [{ repo: "acme/app", number: 1, kind: "parent" }],
+    { source: FOCUS, target: OTHER, kind: "closing" },
   ],
 ] as const) {
   test(name, () => {
@@ -130,8 +160,15 @@ for (const [name, focusLinks, otherLinks, edge] of [
 }
 
 test("the legend's swatches and the canvas share their classes, so one stylesheet rule draws both", () => {
-  for (const kind of ["closing", "mention"]) {
+  for (const kind of ["closing", "sub-issue", "mention"]) {
     expect(STYLES).toContain(`.graph-canvas .edge.${kind}`);
     expect(STYLES).toContain(`.graph-legend .edge.${kind}`);
   }
+});
+
+test("the legend's sub-issue swatch is the hollow taper the canvas draws", () => {
+  // Half 1.8 wide at the parent's end and 0.45 at the sub-issue's, the same geometry as the edge.
+  expect(String(graphSlot(graphOf(2)))).toContain('<path class="edge sub-issue" d="M1 9.8 L33 8.5 L33 7.6 L1 6.2 Z"/>');
+  // Hollow: the stylesheet strokes the outline and fills nothing, on either theme's --edge.
+  expect(STYLES).toContain(".graph-canvas .edge.sub-issue, .graph-legend .edge.sub-issue { fill: none; stroke-width: .9; }");
 });

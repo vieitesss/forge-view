@@ -2,7 +2,7 @@
 // already in hand, so a recorded fixture is all a test needs.
 
 import type { Connection } from "./gh.ts";
-import { linksOf } from "./links.ts";
+import { linksOf, type RecordedLinks } from "./links.ts";
 import type {
   ChangedFile,
   CheckRun,
@@ -13,6 +13,7 @@ import type {
   Item,
   ItemKind,
   ItemState,
+  LinkTarget,
   PullRequest,
   RepoItems,
   ReviewDecision,
@@ -31,6 +32,12 @@ export const BODY_EXCERPT = 300;
 /** How far back closed PRs and closed issues are listed. */
 export const RECENT_MS = 30 * 24 * 60 * 60 * 1000;
 
+/** A recorded Link's target, as GitHub lists it: null in a connection when the viewer cannot see it. */
+export interface RawLinkNode {
+  number: number;
+  repository: { nameWithOwner: string };
+}
+
 export interface RawItem {
   number: number;
   title: string;
@@ -41,8 +48,12 @@ export interface RawItem {
   /** Only an Item's own page asks: a listing carries an excerpt in plain text. */
   bodyHTML?: string;
   author: { login: string } | null;
-  /** Only a PR records Closing Links. */
-  closingIssuesReferences?: { nodes: Array<{ number: number; repository: { nameWithOwner: string } }> };
+  /** Only a PR records Closing Links, and only an Issue records its sub-issues and parent. */
+  closingIssuesReferences?: { nodes: Array<RawLinkNode | null> };
+  /** Only an Issue has sub-issues; 100 is GitHub's cap, so the list is never cut. */
+  subIssues?: { nodes: Array<RawLinkNode | null> };
+  /** Only an Issue that is itself a sub-issue has a parent. */
+  parent?: RawLinkNode | null;
   /** Only a PR is a draft. */
   isDraft?: boolean;
   mergedAt?: string | null;
@@ -171,15 +182,21 @@ function shape(raw: RawItem, repo: string, kind: ItemKind, body: string): Item {
     mergedAt: raw.mergedAt ?? null,
     closedAt: raw.closedAt ?? null,
     // Parsed from the whole body: an excerpt can cut a reference in half.
-    links: linksOf(fullBody, repo, raw.number, closingTargets(raw)),
+    links: linksOf(fullBody, repo, raw.number, recordedLinks(raw)),
   };
 }
 
-function closingTargets(raw: RawItem): Array<{ repo: string; number: number }> {
-  return (raw.closingIssuesReferences?.nodes ?? []).map((node) => ({
-    repo: node.repository.nameWithOwner,
-    number: node.number,
-  }));
+/** The Links GitHub recorded about an Item: a PR's Closing Links, an issue's sub-issues and parent. */
+function recordedLinks(raw: RawItem): RecordedLinks {
+  const target = (node: RawLinkNode): LinkTarget => ({ repo: node.repository.nameWithOwner, number: node.number });
+  /** A connection's nodes, less the ones the viewer cannot see: GitHub answers those as null. */
+  const targets = (nodes: Array<RawLinkNode | null> | undefined): LinkTarget[] =>
+    (nodes ?? []).flatMap((node) => (node === null ? [] : [target(node)]));
+  return {
+    closing: targets(raw.closingIssuesReferences?.nodes),
+    subIssues: targets(raw.subIssues?.nodes),
+    parent: raw.parent === null || raw.parent === undefined ? null : target(raw.parent),
+  };
 }
 
 /** An Item as a repository listing shows it: body excerpted to keep the payload small. */

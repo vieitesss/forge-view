@@ -6,7 +6,7 @@
  * Bumped whenever a cached type below (`RepoItems`, `ItemDetail`), the store's key layout or
  * its cache tables change. `store.test.ts` pins a hash of those shapes next to this number.
  */
-export const CACHE_SCHEMA_VERSION = 14;
+export const CACHE_SCHEMA_VERSION = 15;
 
 export type ItemKind = "pr" | "issue";
 export type ItemState = "OPEN" | "CLOSED" | "MERGED";
@@ -18,9 +18,17 @@ export interface LinkTarget {
   number: number;
 }
 
-/** A Link between Items. A Closing Link means "closes"; any other means "relates to". */
+/**
+ * How a Link relates its two Items, seen from the Item that holds it: a pull request closes the
+ * target, the target is this issue's sub-issue, the target is this issue's parent, or it is any
+ * other reference. GitHub records the first three: the Closing Link, the sub-issues and the parent.
+ * Only a mention is read from text.
+ */
+export type LinkKind = "closing" | "sub-issue" | "parent" | "mention";
+
+/** A Link between Items: `kind` says how, from the Item that holds it. */
 export interface Link extends LinkTarget {
-  closing: boolean;
+  kind: LinkKind;
 }
 
 export interface Item {

@@ -127,8 +127,8 @@ test("a PR page carries the full body, comments, threads, checks, commits and fi
   expect(detail.isCrossRepository).toBe(true);
   expect(detail.viewerDidAuthor).toBe(true);
   expect(detail.item.links).toEqual([
-    { repo: "acme/widgets", number: 3, closing: true },
-    { repo: "other/tools", number: 4, closing: false },
+    { repo: "acme/widgets", number: 3, kind: "closing" },
+    { repo: "other/tools", number: 4, kind: "mention" },
   ]);
   expect(detail.comments).toEqual([
     { author: "rev", body: "nit", bodyHTML: "", createdAt: at, url: "https://github.com/acme/widgets/pull/7#c1", path: null, line: null },
@@ -229,8 +229,8 @@ test("an issue page carries comments and nothing a PR alone has", async () => {
   expect(calls.length).toBe(1);
   expect(detail.item.kind).toBe("issue");
   expect(detail.item.links).toEqual([
-    { repo: "acme/widgets", number: 7, closing: false },
-    { repo: "acme/widgets", number: 8, closing: false },
+    { repo: "acme/widgets", number: 7, kind: "mention" },
+    { repo: "acme/widgets", number: 8, kind: "mention" },
   ]);
   expect(detail.comments.map((comment) => comment.body)).toEqual(["on it: #8, #7 and #3."]);
   expect(detail.reviewThreads).toEqual([]);
@@ -273,7 +273,7 @@ test("the body is the raw markdown, so a markdown link is a Link too", async () 
   const detail = await fetchItem("acme/widgets", "pr", 7, runner);
 
   expect(detail.item.body).toBe(markdown);
-  expect(detail.item.links).toEqual([{ repo: "other/tools", number: 12, closing: false }]);
+  expect(detail.item.links).toEqual([{ repo: "other/tools", number: 12, kind: "mention" }]);
 });
 
 test("a PR's Links also come from its comments, reviews and review-thread comments: deduplicated, no self-reference, none from code", async () => {
@@ -317,12 +317,12 @@ test("a PR's Links also come from its comments, reviews and review-thread commen
   const detail = await fetchItem("acme/widgets", "pr", 7, runner);
 
   expect(detail.item.links).toEqual([
-    { repo: "acme/widgets", number: 3, closing: true },
-    { repo: "acme/widgets", number: 4, closing: false },
-    { repo: "acme/widgets", number: 5, closing: false },
-    { repo: "other/tools", number: 8, closing: false },
-    { repo: "acme/widgets", number: 9, closing: false },
-    { repo: "acme/widgets", number: 10, closing: false },
+    { repo: "acme/widgets", number: 3, kind: "closing" },
+    { repo: "acme/widgets", number: 4, kind: "mention" },
+    { repo: "acme/widgets", number: 5, kind: "mention" },
+    { repo: "other/tools", number: 8, kind: "mention" },
+    { repo: "acme/widgets", number: 9, kind: "mention" },
+    { repo: "acme/widgets", number: 10, kind: "mention" },
   ]);
 });
 
@@ -354,8 +354,8 @@ test("a comment's Link names the Item's own repository, whatever spelling the ca
   const detail = await fetchItem("ACME/Widgets", "issue", 7, runner);
 
   expect(detail.item.links).toEqual([
-    { repo: "acme/widgets", number: 1, closing: false },
-    { repo: "acme/widgets", number: 2, closing: false },
+    { repo: "acme/widgets", number: 1, kind: "mention" },
+    { repo: "acme/widgets", number: 2, kind: "mention" },
   ]);
 });
 
