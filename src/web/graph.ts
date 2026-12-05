@@ -89,7 +89,7 @@ export function graphData(store: Store, focus: Item): GraphData {
 
   /** The edge one Link draws: a parent Link points the other way, at the sub-issue. */
   const linked = (holder: GraphNode, other: GraphNode, kind: LinkKind): void =>
-    kind === "parent" ? edge(other, holder, "sub-issue") : edge(holder, other, kind === "mention" ? "mention" : kind);
+    kind === "parent" ? edge(other, holder, "sub-issue") : edge(holder, other, kind);
 
   const center = node(focus.repo, focus.number, focus);
   for (const link of focus.links) {
