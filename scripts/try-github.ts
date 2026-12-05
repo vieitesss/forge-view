@@ -30,7 +30,7 @@ console.log(`fetchItem ${detail.item.repo}#${detail.item.number} (${itemMs} ms)`
 console.log(`  title:   ${detail.item.title}`);
 console.log(`  body:    ${detail.item.body.length} chars, ${detail.item.links.length} Links`);
 for (const link of detail.item.links) {
-  console.log(`  ${link.closing ? "closes" : "relates to"} ${link.repo}#${link.number}`);
+  console.log(`  ${link.kind} ${link.repo}#${link.number}`);
 }
 console.log(`  comments: ${detail.comments.length}, threads: ${detail.reviewThreads.length}`);
 console.log(`  checks:   ${detail.checks.length}, files: ${detail.files.length}`);

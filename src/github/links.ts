@@ -1,7 +1,7 @@
 // The one place that turns Item text into Links. Pure: no network, no state.
 
 import { foldRepo } from "../repo-id.ts";
-import type { Link, LinkTarget } from "./types.ts";
+import type { Link, LinkKind, LinkTarget } from "./types.ts";
 
 /**
  * One linear pass over a body: a fenced block, an inline code span and a URL are consumed
@@ -76,39 +76,60 @@ export function parseLinks(body: string, repo: string, selfNumber: number): Link
 }
 
 /**
- * The Links of one Item: those written in its body plus the Closing Links GitHub recorded.
- * A target that is both is one Link, and the Closing Link wins.
+ * The Links GitHub recorded about one Item, which its text cannot show: the Closing Links of a
+ * pull request, the sub-issues of an issue and its parent.
+ */
+export interface RecordedLinks {
+  closing: LinkTarget[];
+  subIssues: LinkTarget[];
+  parent: LinkTarget | null;
+}
+
+/**
+ * When one target is several things it is one Link, and the strongest relation names it: a
+ * Closing Link beats a sub-issue relation, which beats a plain mention.
+ */
+const STRENGTH: Record<LinkKind, number> = { closing: 3, "sub-issue": 2, parent: 2, mention: 0 };
+
+/** Add a Link, or strengthen the one already there: a weaker relation never downgrades it. */
+function put(links: Map<string, Link>, self: LinkTarget, target: LinkTarget, kind: LinkKind): void {
+  if (isSelf(target.repo, target.number, self.repo, self.number)) return;
+  const id = key(target.repo, target.number);
+  const existing = links.get(id);
+  if (existing !== undefined && STRENGTH[existing.kind] >= STRENGTH[kind]) return;
+  links.set(id, { ...target, kind });
+}
+
+/**
+ * The Links of one Item: those written in its body plus the ones GitHub recorded.
+ * A target that is several of them is one Link, and the strongest relation wins.
  */
 export function linksOf(
   body: string,
   repo: string,
   number: number,
-  closing: LinkTarget[],
+  recorded: RecordedLinks,
 ): Link[] {
   const links = new Map<string, Link>();
-  for (const target of parseLinks(body, repo, number)) {
-    links.set(key(target.repo, target.number), { ...target, closing: false });
-  }
-  for (const target of closing) {
-    if (isSelf(target.repo, target.number, repo, number)) continue;
-    links.set(key(target.repo, target.number), { ...target, closing: true });
-  }
+  const self = { repo, number };
+  for (const target of parseLinks(body, repo, number)) put(links, self, target, "mention");
+  for (const target of recorded.closing) put(links, self, target, "closing");
+  for (const target of recorded.subIssues) put(links, self, target, "sub-issue");
+  if (recorded.parent !== null) put(links, self, recorded.parent, "parent");
   return [...links.values()];
 }
 
 /**
  * Those Links plus every reference written in one of `texts` (an Item's comments) that is not
- * already there: a Link only a comment writes merely relates, and a comment never turns a
- * Closing Link into a plain one.
+ * already there: a Link only a comment writes merely mentions, and a comment never downgrades
+ * a stronger Link.
  */
 export function withTextLinks(links: Link[], texts: string[], repo: string, number: number): Link[] {
   const all = new Map<string, Link>();
+  const self = { repo, number };
   for (const link of links) all.set(key(link.repo, link.number), link);
   for (const text of texts) {
-    for (const target of parseLinks(text, repo, number)) {
-      const id = key(target.repo, target.number);
-      if (!all.has(id)) all.set(id, { ...target, closing: false });
-    }
+    for (const target of parseLinks(text, repo, number)) put(all, self, target, "mention");
   }
   return [...all.values()];
 }

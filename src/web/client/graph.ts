@@ -5,7 +5,7 @@ import { drag } from "d3-drag";
 import { forceCenter, forceCollide, forceLink, forceManyBody, forceSimulation, forceX, forceY, type SimulationLinkDatum, type SimulationNodeDatum } from "d3-force";
 import { select } from "d3-selection";
 
-import { fittedHeight, HUB_RADIUS, INK_COLOR, LABEL_GAP, NODE_RADIUS, PR_RADIUS, PR_SIDE, STATE_COLOR, type GraphData, type GraphNode } from "../graph.ts";
+import { fittedHeight, HUB_RADIUS, INK_COLOR, LABEL_GAP, NODE_RADIUS, PR_RADIUS, PR_SIDE, STATE_COLOR, type GraphData, type GraphEdge, type GraphNode } from "../graph.ts";
 import { stemPath } from "./geometry.ts";
 import { suppressItemCard } from "./hover.ts";
 
@@ -21,10 +21,10 @@ interface SimNode extends SimulationNodeDatum, GraphNode {
 }
 
 interface SimEdge extends SimulationLinkDatum<SimNode> {
-  closing: boolean;
+  kind: GraphEdge["kind"];
   source: SimNode | string;
   target: SimNode | string;
-  /** A Link that closes draws as a filled flared stem; a mention as a plain dashed line. */
+  /** A Link that closes draws as a filled flared stem; a sub-issue and a mention as plain lines. */
   shape?: SVGPathElement | SVGLineElement;
 }
 
@@ -110,7 +110,8 @@ export function mountGraph(container: HTMLElement, data: GraphData): void {
         continue;
       }
       if (!(edge.shape instanceof SVGLineElement)) continue;
-      // A mention: a straight line from one boundary to the other, flaring into neither.
+      // A mention or a sub-issue: a straight line from one boundary to the other, flaring into
+      // neither. Only the stylesheet tells them apart.
       const dx = to.x - from.x;
       const dy = to.y - from.y;
       const length = Math.hypot(dx, dy);
@@ -157,9 +158,9 @@ export function mountGraph(container: HTMLElement, data: GraphData): void {
     });
 
   for (const edge of edges) {
-    const shape = document.createElementNS(SVG, edge.closing ? "path" : "line");
+    const shape = document.createElementNS(SVG, edge.kind === "closing" ? "path" : "line");
     // The classes carry the styling (styles.ts): one rule draws the canvas and the legend swatches.
-    shape.setAttribute("class", `edge ${edge.closing ? "closing" : "mention"}`);
+    shape.setAttribute("class", `edge ${edge.kind}`);
     edge.shape = shape;
     edgeLayer.append(shape);
   }

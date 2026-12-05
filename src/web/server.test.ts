@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { fakeRunner, settle, yields } from "../agent/fake-runner.ts";
 import { fakeClock } from "../fake-clock.ts";
 import { RateLimited, fetchItem } from "../github/index.ts";
-import type { BranchUpdateResult, Commit, CopilotRequestResult, FullItem, GhRunner, Item, ItemDetail, ListedPR, RepoItems, Review } from "../github/index.ts";
+import type { BranchUpdateResult, Commit, CopilotRequestResult, FullItem, GhRunner, Item, ItemDetail, Link, ListedPR, RepoItems, Review } from "../github/index.ts";
 import { fakeRex } from "../implement/fake-rex.ts";
 import type { Poller, PollerStatus } from "../poller/index.ts";
 import { openStore, type Store } from "../store/index.ts";
@@ -1344,7 +1344,7 @@ const withItem = (item: ListedPR): ItemDetail => detail(item.repo, item.number, 
 /** The Relation Graph's data, read back from the page the way the client reads it. */
 const graphOf = (html: string) => {
   const match = /<script type="application\/json" id="graph-data">(.*?)<\/script>/s.exec(html);
-  return match ? (JSON.parse(match[1]!) as { focus: string; nodes: Array<{ id: string; kind: string | null; state: string | null; title: string }>; edges: Array<{ source: string; target: string; closing: boolean }> }) : null;
+  return match ? (JSON.parse(match[1]!) as { focus: string; nodes: Array<{ id: string; kind: string | null; state: string | null; title: string }>; edges: Array<{ source: string; target: string; kind: string }> }) : null;
 };
 
 test("the Relation Graph draws a Link that only a comment writes", async () => {
@@ -1382,14 +1382,14 @@ test("the Relation Graph draws a Link that only a comment writes", async () => {
 
   const graph = graphOf(await (await get(handler, "/item/acme/app/1")).text())!;
 
-  expect(graph.edges).toEqual([{ source: "acme/app#1", target: "acme/app#2", closing: false }]);
+  expect(graph.edges).toEqual([{ source: "acme/app#1", target: "acme/app#2", kind: "mention" }]);
 });
 
 test("the Relation Graph has the focus, its Link targets and the cached Items that link to it, with closing flags", async () => {
   const { store, handler } = app();
   store.track("acme/app");
-  const links = [{ repo: "acme/app", number: 2, closing: true }, { repo: "acme/app", number: 3, closing: false }];
-  store.putRepo("acme/app", listing("acme/app", [pr("acme/app", 2, { title: "Cached target", state: "MERGED" }), pr("acme/app", 5, { links: [{ repo: "ACME/app", number: 1, closing: true }] })]));
+  const links: Link[] = [{ repo: "acme/app", number: 2, kind: "closing" }, { repo: "acme/app", number: 3, kind: "mention" }];
+  store.putRepo("acme/app", listing("acme/app", [pr("acme/app", 2, { title: "Cached target", state: "MERGED" }), pr("acme/app", 5, { links: [{ repo: "ACME/app", number: 1, kind: "closing" }] })]));
   store.putItem("acme/app", 1, withItem(pr("acme/app", 1, { links })));
 
   const html = await (await get(handler, "/item/acme/app/1")).text();
@@ -1399,9 +1399,9 @@ test("the Relation Graph has the focus, its Link targets and the cached Items th
   expect(graph.nodes.map((node) => node.id).sort()).toEqual(["acme/app#1", "acme/app#2", "acme/app#3", "acme/app#5"]);
   expect(graph.nodes.find((node) => node.id === "acme/app#2")).toMatchObject({ kind: "pr", state: "MERGED", title: "Cached target" });
   expect(graph.nodes.find((node) => node.id === "acme/app#3")).toMatchObject({ kind: null, state: null }); // not cached: neutral
-  expect(graph.edges).toContainEqual({ source: "acme/app#1", target: "acme/app#2", closing: true });
-  expect(graph.edges).toContainEqual({ source: "acme/app#1", target: "acme/app#3", closing: false });
-  expect(graph.edges).toContainEqual({ source: "acme/app#5", target: "acme/app#1", closing: true });
+  expect(graph.edges).toContainEqual({ source: "acme/app#1", target: "acme/app#2", kind: "closing" });
+  expect(graph.edges).toContainEqual({ source: "acme/app#1", target: "acme/app#3", kind: "mention" });
+  expect(graph.edges).toContainEqual({ source: "acme/app#5", target: "acme/app#1", kind: "closing" });
   expect(html).not.toContain("one hop");
   expect(html).toContain(`<details class="graph-legend"><summary>Legend</summary>`); // collapsed: no `open`
 });
@@ -1409,7 +1409,7 @@ test("the Relation Graph has the focus, its Link targets and the cached Items th
 test("the graph legend speaks the app icon's language: rounded square PR, circle Issue, ink hub, thick solid closing stem, thin dashed mention", async () => {
   const { store, handler } = app();
   store.track("acme/app");
-  store.putItem("acme/app", 1, withItem(pr("acme/app", 1, { links: [{ repo: "acme/app", number: 2, closing: true }] })));
+  store.putItem("acme/app", 1, withItem(pr("acme/app", 1, { links: [{ repo: "acme/app", number: 2, kind: "closing" }] })));
 
   const html = await (await get(handler, "/item/acme/app/1")).text();
   const legend = /<details class="graph-legend">.*?<\/details>/s.exec(html)?.[0] ?? "";
@@ -1424,6 +1424,7 @@ test("the graph legend speaks the app icon's language: rounded square PR, circle
   expect(legend).toContain(`<circle r="9" style="fill:var(--ink)"`); // the focus Item is the hub
   expect(legend).toContain(`class="edge closing"`);
   expect(legend).toContain(`class="edge mention"`);
+  expect(legend).toContain("sub-issue");
   expect(legend).not.toContain("arrow"); // the edges carry no arrowhead any more
 });
 
@@ -1431,28 +1432,28 @@ for (const closings of [[true, false], [false, true]]) {
   test(`duplicate outgoing Links to one Item, mixed casing, closing ${closings.join(" then ")}: one closing edge`, async () => {
     const { store, handler } = app();
     store.track("acme/app");
-    const links = [
-      { repo: "acme/app", number: 2, closing: closings[0]! },
-      { repo: "ACME/App", number: 2, closing: closings[1]! },
+    const links: Link[] = [
+      { repo: "acme/app", number: 2, kind: closings[0] ? "closing" : "mention" },
+      { repo: "ACME/App", number: 2, kind: closings[1] ? "closing" : "mention" },
     ];
     store.putItem("acme/app", 1, withItem(pr("acme/app", 1, { links })));
 
     const graph = graphOf(await (await get(handler, "/item/acme/app/1")).text())!;
 
-    expect(graph.edges).toEqual([{ source: "acme/app#1", target: "acme/app#2", closing: true }]);
+    expect(graph.edges).toEqual([{ source: "acme/app#1", target: "acme/app#2", kind: "closing" }]);
   });
 }
 
 test("duplicate incoming Links, plain then closing, make one closing edge", async () => {
   const { store, handler } = app();
   store.track("acme/app");
-  const links = [{ repo: "acme/app", number: 1, closing: false }, { repo: "ACME/app", number: 1, closing: true }];
+  const links: Link[] = [{ repo: "acme/app", number: 1, kind: "mention" }, { repo: "ACME/app", number: 1, kind: "closing" }];
   store.putRepo("acme/app", listing("acme/app", [pr("acme/app", 5, { links })]));
-  store.putItem("acme/app", 1, withItem(pr("acme/app", 1, { links: [{ repo: "acme/app", number: 7, closing: false }] })));
+  store.putItem("acme/app", 1, withItem(pr("acme/app", 1, { links: [{ repo: "acme/app", number: 7, kind: "mention" }] })));
 
   const graph = graphOf(await (await get(handler, "/item/acme/app/1")).text())!;
 
-  expect(graph.edges).toContainEqual({ source: "acme/app#5", target: "acme/app#1", closing: true });
+  expect(graph.edges).toContainEqual({ source: "acme/app#5", target: "acme/app#1", kind: "closing" });
   expect(graph.edges.filter((edge) => edge.source === "acme/app#5")).toHaveLength(1);
 });
 
@@ -1460,7 +1461,7 @@ test("a Link into an untracked repository is a node and never a fetch", async ()
   const asked: string[] = [];
   const { store, handler } = app({ poller: fakePoller(["acme/app"], { onRefreshItem: (repo) => asked.push(repo) }) });
   store.track("acme/app");
-  store.putItem("acme/app", 1, withItem(pr("acme/app", 1, { links: [{ repo: "other/thing", number: 8, closing: false }] })));
+  store.putItem("acme/app", 1, withItem(pr("acme/app", 1, { links: [{ repo: "other/thing", number: 8, kind: "mention" }] })));
 
   const html = await (await get(handler, "/item/acme/app/1")).text();
 
@@ -1485,7 +1486,7 @@ test("a title with </script> cannot break out of the graph's JSON block", async 
   store.track("acme/app");
   const evil = `</script><img src=x onerror=alert(1)><!--`;
   store.putRepo("acme/app", listing("acme/app", [pr("acme/app", 2, { title: evil })]));
-  store.putItem("acme/app", 1, withItem(pr("acme/app", 1, { links: [{ repo: "acme/app", number: 2, closing: false }] })));
+  store.putItem("acme/app", 1, withItem(pr("acme/app", 1, { links: [{ repo: "acme/app", number: 2, kind: "mention" }] })));
 
   const html = await (await get(handler, "/item/acme/app/1")).text();
   const block = html.slice(html.indexOf(`id="graph-data">`));

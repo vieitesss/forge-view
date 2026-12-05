@@ -21,6 +21,7 @@ export type {
   ItemKind,
   ItemState,
   Link,
+  LinkKind,
   LinkTarget,
   ListedPR,
   Mergeable,

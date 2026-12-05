@@ -37,6 +37,17 @@ const PR_FIELDS = `${ITEM_FIELDS}
 `;
 
 /**
+ * An issue's own record: the sub-issues GitHub tracks under it and, when it is one, its parent.
+ * 100 is GitHub's cap of sub-issues per parent, so the list is never cut. Sub-issues cost a node
+ * each: with 100 issues per connection, a listing asks for 10,000 more, well inside the 500,000
+ * a query may ask for.
+ */
+const ISSUE_FIELDS = `${ITEM_FIELDS}
+  subIssues(first: 100) { nodes { number repository { nameWithOwner } } }
+  parent { number repository { nameWithOwner } }
+`;
+
+/**
  * Copilot's status on a PR. `copilotReviews` is filtered to Copilot by author, so it costs
  * three bodies rather than one per reviewer; `reviewRequests` says whether one is pending.
  */
@@ -66,7 +77,7 @@ query Repo($owner: String!, $name: String!) {
     }
     openIssues: issues(states: OPEN, first: 100, ${NEWEST_FIRST}) {
       ${PAGE_INFO}
-      nodes { ${ITEM_FIELDS} }
+      nodes { ${ISSUE_FIELDS} }
     }
     closedPRs: pullRequests(states: [MERGED, CLOSED], first: 100, ${NEWEST_FIRST}) {
       ${PAGE_INFO}
@@ -74,7 +85,7 @@ query Repo($owner: String!, $name: String!) {
     }
     closedIssues: issues(states: CLOSED, first: 100, ${NEWEST_FIRST}) {
       ${PAGE_INFO}
-      nodes { ${ITEM_FIELDS} }
+      nodes { ${ISSUE_FIELDS} }
     }
   }
 }`;
@@ -95,11 +106,11 @@ query ${alias}Page($owner: String!, $name: String!, $after: String!) {
 }`;
 
 export const OPEN_PRS_PAGE = repoPage("openPRs", "pullRequests", "OPEN", PR_FIELDS);
-export const OPEN_ISSUES_PAGE = repoPage("openIssues", "issues", "OPEN", ITEM_FIELDS);
+export const OPEN_ISSUES_PAGE = repoPage("openIssues", "issues", "OPEN", ISSUE_FIELDS);
 // Closed PRs — merged, or closed without merging — are a month of history, not what the owner
 // works on: no Copilot status there.
 export const CLOSED_PRS_PAGE = repoPage("closedPRs", "pullRequests", "[MERGED, CLOSED]", PR_FIELDS);
-export const CLOSED_ISSUES_PAGE = repoPage("closedIssues", "issues", "CLOSED", ITEM_FIELDS);
+export const CLOSED_ISSUES_PAGE = repoPage("closedIssues", "issues", "CLOSED", ISSUE_FIELDS);
 
 /** Copilot's status on every open PR, with nothing else, so it fits a query of its own. */
 export const COPILOT_QUERY = `
@@ -183,7 +194,7 @@ query Issue($owner: String!, $name: String!, $number: Int!) {
   repository(owner: $owner, name: $name) {
     nameWithOwner
     issue(number: $number) {
-      ${ITEM_FIELDS}${BODY_HTML_FIELDS}
+      ${ISSUE_FIELDS}${BODY_HTML_FIELDS}
       comments(first: 100) {
         ${PAGE_INFO}
         nodes { ${ISSUE_COMMENT_FIELDS} }

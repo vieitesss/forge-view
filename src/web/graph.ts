@@ -3,7 +3,7 @@
 // target the cache does not know is drawn neutral; nothing here ever fetches from GitHub.
 // The client (client/graph.ts) lays the nodes out and draws them.
 
-import type { Item, ItemKind, ItemState } from "../github/types.ts";
+import type { Item, ItemKind, ItemState, Link, LinkKind } from "../github/types.ts";
 import { foldRepo, parseRepo } from "../repo-id.ts";
 import type { Store } from "../store/index.ts";
 import { html, raw, type Child, type SafeHtml } from "./html.ts";
@@ -23,7 +23,7 @@ export interface GraphNode {
 export interface GraphEdge {
   source: string;
   target: string;
-  closing: boolean;
+  kind: "closing" | "sub-issue" | "mention";
 }
 
 export interface GraphData {
@@ -47,6 +47,19 @@ export const HUB_RADIUS = 9;
 
 const nodeId = (repo: string, number: number): string => `${foldRepo(repo)}#${number}`;
 
+/**
+ * When one pair of Items is several relations it is one edge, and the strongest draws: a Closing
+ * Link beats a sub-issue relation, which beats a plain mention.
+ */
+const STRENGTH: Record<LinkKind, number> = { closing: 3, "sub-issue": 2, parent: 2, mention: 0 };
+
+/** The strongest Link in `links` that points at `id`: the one that draws the pair's edge. */
+const strongestLinkAt = (links: Link[], id: string): Link | null =>
+  links.reduce<Link | null>((found, link) => {
+    if (nodeId(link.repo, link.number) !== id) return found;
+    return found === null || STRENGTH[link.kind] > STRENGTH[found.kind] ? link : found;
+  }, null);
+
 export function graphData(store: Store, focus: Item): GraphData {
   const nodes = new Map<string, GraphNode>();
   const edges = new Map<string, GraphEdge>();
@@ -60,29 +73,33 @@ export function graphData(store: Store, focus: Item): GraphData {
     return made;
   };
   // One edge per unordered pair of Items: a Link and its counterpart are the same relation seen
-  // from both sides, so the pair's Closing Link, if it has one, is the edge and it points away
-  // from the Item that closes. Two Closing Links (each Item closes the other) keep the first,
-  // which is the focus Item's own.
-  const edge = (from: GraphNode, to: GraphNode, closing: boolean): void => {
+  // from both sides, so the pair's strongest relation is the edge. A Closing Link points away from
+  // the Item that closes; a sub-issue relation always points from the parent to the sub-issue.
+  // Two Links of the same strength keep the first, which is the focus Item's own.
+  const edge = (from: GraphNode, to: GraphNode, kind: GraphEdge["kind"]): void => {
     if (from.id === to.id) return;
     const key = from.id < to.id ? `${from.id}<->${to.id}` : `${to.id}<->${from.id}`;
     const existing = edges.get(key);
-    if (existing === undefined) edges.set(key, { source: from.id, target: to.id, closing });
-    else if (closing && !existing.closing) {
+    if (existing === undefined) edges.set(key, { source: from.id, target: to.id, kind });
+    else if (STRENGTH[kind] > STRENGTH[existing.kind]) {
       existing.source = from.id;
       existing.target = to.id;
-      existing.closing = true;
+      existing.kind = kind;
     }
   };
+
+  /** The edge one Link draws: a parent Link points the other way, at the sub-issue. */
+  const linked = (holder: GraphNode, other: GraphNode, kind: LinkKind): void =>
+    kind === "parent" ? edge(other, holder, "sub-issue") : edge(holder, other, kind === "mention" ? "mention" : kind);
 
   const center = node(focus.repo, focus.number, focus);
   for (const link of focus.links) {
     const known = parseRepo(link.repo) ? store.itemSummary(link.repo, link.number) : null;
-    edge(center, node(link.repo, link.number, known), link.closing);
+    linked(center, node(link.repo, link.number, known), link.kind);
   }
   for (const from of store.incomingLinks(focus.repo, focus.number)) {
-    const closing = from.links.some((candidate) => candidate.closing && nodeId(candidate.repo, candidate.number) === center.id);
-    edge(node(from.repo, from.number, from), center, closing);
+    const link = strongestLinkAt(from.links, center.id);
+    if (link !== null) linked(node(from.repo, from.number, from), center, link.kind);
   }
   return { focus: center.id, nodes: [...nodes.values()], edges: [...edges.values()] };
 }
@@ -94,8 +111,9 @@ export const scriptJson = (value: unknown): string => JSON.stringify(value).repl
 const swatch = (size: number, shape: Child): SafeHtml =>
   html`<svg width="${size}" height="${size}" viewBox="${-size / 2} ${-size / 2} ${size} ${size}" aria-hidden="true">${shape}</svg>`;
 const dot = (color: string): SafeHtml => html`<i style="background:${color}"></i>`;
-/** A Link that closes is the thick flared stem; a mention is the thin dashed line. No arrowheads. */
-const stemSwatch = (kind: "closing" | "mention"): SafeHtml =>
+/** A Link that closes is the thick flared stem; a sub-issue is a thin solid line; a mention is a
+ * thin dashed line. No arrowheads. */
+const stemSwatch = (kind: GraphEdge["kind"]): SafeHtml =>
   html`<svg width="34" height="16" viewBox="0 0 34 16" aria-hidden="true"><line x1="1" y1="8" x2="33" y2="8" class="edge ${kind}"/></svg>`;
 
 /** A collapsed pill at the graph's top-right; opening it lists the shapes, colours and stems. */
@@ -105,7 +123,7 @@ function legend(): SafeHtml {
     <span>${swatch(NODE_RADIUS * 2, html`<circle r="${NODE_RADIUS}" style="fill:var(--muted)"/>`)} issue</span>
     <span>${dot(STATE_COLOR.OPEN)} open</span><span>${dot(STATE_COLOR.MERGED)} merged</span><span>${dot(STATE_COLOR.CLOSED)} closed</span>
     <span>${swatch(HUB_RADIUS * 2 + 2, html`<circle r="${HUB_RADIUS}" style="fill:${INK_COLOR}"/>`)} this Item</span>
-    <span>${stemSwatch("closing")} closes</span><span>${stemSwatch("mention")} mentions</span>
+    <span>${stemSwatch("closing")} closes</span><span>${stemSwatch("sub-issue")} sub-issue</span><span>${stemSwatch("mention")} mentions</span>
   </div></details>`;
 }
 

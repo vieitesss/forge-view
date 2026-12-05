@@ -36,10 +36,10 @@ test("each Item carries its own fields, its Links and its In-flight mark", () =>
     inFlight: true,
   });
   // A body scan sees `#464`; GitHub also recorded it as a Closing Link. One Link, closing.
-  expect(inFlight?.links).toEqual([{ repo: "prefapp/daggerverse", number: 464, closing: true }]);
+  expect(inFlight?.links).toEqual([{ repo: "prefapp/daggerverse", number: 464, kind: "closing" }]);
 
   expect(other?.inFlight).toBe(false);
-  expect(other?.links).toEqual([{ repo: "prefapp/features", number: 138, closing: false }]);
+  expect(other?.links).toEqual([{ repo: "prefapp/features", number: 138, kind: "mention" }]);
 });
 
 test("In-flight is the viewer's own login, whatever its case", () => {
@@ -51,9 +51,45 @@ test("an issue's Links are read from its body in every written form", () => {
   const issues = mapRepo({ repository: repo }, "vieitesss", NOW).openIssues;
   const links = issues.flatMap((issue) => issue.links);
 
-  expect(links).toContainEqual({ repo: "prefapp/daggerverse", number: 326, closing: false });
-  expect(links).toContainEqual({ repo: "prefapp/gitops-k8s", number: 1901, closing: false });
-  expect(links).toContainEqual({ repo: "firestartr-pre/app-firestartr", number: 311, closing: false });
+  expect(links).toContainEqual({ repo: "prefapp/daggerverse", number: 326, kind: "mention" });
+  expect(links).toContainEqual({ repo: "prefapp/gitops-k8s", number: 1901, kind: "mention" });
+  expect(links).toContainEqual({ repo: "firestartr-pre/app-firestartr", number: 311, kind: "mention" });
+});
+
+test("an issue's sub-issues and parent become Links, each read from the Item that holds it", () => {
+  const issue = (number: number, extra: Partial<RawItem>): RawItem => ({
+    ...item(number, null),
+    title: `Issue ${number}`,
+    state: "OPEN",
+    url: `https://github.com/acme/widgets/issues/${number}`,
+    ...extra,
+  });
+  const pageInfo = { hasNextPage: false, endCursor: null };
+
+  const items = mapRepo(
+    {
+      repository: {
+        ...repo,
+        openIssues: {
+          pageInfo,
+          nodes: [
+            issue(1, { subIssues: { nodes: [{ number: 2, repository: { nameWithOwner: "acme/widgets" } }] } }),
+            issue(2, { parent: { number: 1, repository: { nameWithOwner: "acme/widgets" } } }),
+            issue(3, { parent: null, subIssues: { nodes: [] } }),
+          ],
+        },
+        closedIssues: { pageInfo, nodes: [] },
+      },
+    },
+    "vieitesss",
+    NOW,
+  );
+
+  expect(items.openIssues.map((entry) => entry.links)).toEqual([
+    [{ repo: "acme/widgets", number: 2, kind: "sub-issue" }],
+    [{ repo: "acme/widgets", number: 1, kind: "parent" }],
+    [],
+  ]);
 });
 
 test("a listing shows a body excerpt, not the whole body", () => {
@@ -76,7 +112,7 @@ test("a merged PR keeps the Closing Link it recorded and when it merged", () => 
   expect(merged?.kind).toBe("pr");
   expect(merged?.mergedAt).toBe("2026-11-19T11:07:43Z");
   expect(merged?.closedAt).toBeNull();
-  expect(merged?.links).toEqual([{ repo: "prefapp/daggerverse", number: 486, closing: true }]);
+  expect(merged?.links).toEqual([{ repo: "prefapp/daggerverse", number: 486, kind: "closing" }]);
 });
 
 test("a closed issue carries when it closed and is never a draft", () => {

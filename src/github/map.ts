@@ -2,7 +2,7 @@
 // already in hand, so a recorded fixture is all a test needs.
 
 import type { Connection } from "./gh.ts";
-import { linksOf } from "./links.ts";
+import { linksOf, type RecordedLinks } from "./links.ts";
 import type {
   ChangedFile,
   CheckRun,
@@ -13,6 +13,7 @@ import type {
   Item,
   ItemKind,
   ItemState,
+  LinkTarget,
   PullRequest,
   RepoItems,
   ReviewDecision,
@@ -41,8 +42,12 @@ export interface RawItem {
   /** Only an Item's own page asks: a listing carries an excerpt in plain text. */
   bodyHTML?: string;
   author: { login: string } | null;
-  /** Only a PR records Closing Links. */
+  /** Only a PR records Closing Links, and only an Issue records its sub-issues and parent. */
   closingIssuesReferences?: { nodes: Array<{ number: number; repository: { nameWithOwner: string } }> };
+  /** Only an Issue has sub-issues; 100 is GitHub's cap, so the list is never cut. */
+  subIssues?: { nodes: Array<{ number: number; repository: { nameWithOwner: string } }> };
+  /** Only an Issue that is itself a sub-issue has a parent. */
+  parent?: { number: number; repository: { nameWithOwner: string } } | null;
   /** Only a PR is a draft. */
   isDraft?: boolean;
   mergedAt?: string | null;
@@ -171,15 +176,21 @@ function shape(raw: RawItem, repo: string, kind: ItemKind, body: string): Item {
     mergedAt: raw.mergedAt ?? null,
     closedAt: raw.closedAt ?? null,
     // Parsed from the whole body: an excerpt can cut a reference in half.
-    links: linksOf(fullBody, repo, raw.number, closingTargets(raw)),
+    links: linksOf(fullBody, repo, raw.number, recordedLinks(raw)),
   };
 }
 
-function closingTargets(raw: RawItem): Array<{ repo: string; number: number }> {
-  return (raw.closingIssuesReferences?.nodes ?? []).map((node) => ({
+/** The Links GitHub recorded about an Item: a PR's Closing Links, an issue's sub-issues and parent. */
+function recordedLinks(raw: RawItem): RecordedLinks {
+  const target = (node: { number: number; repository: { nameWithOwner: string } }): LinkTarget => ({
     repo: node.repository.nameWithOwner,
     number: node.number,
-  }));
+  });
+  return {
+    closing: (raw.closingIssuesReferences?.nodes ?? []).map(target),
+    subIssues: (raw.subIssues?.nodes ?? []).map(target),
+    parent: raw.parent === null || raw.parent === undefined ? null : target(raw.parent),
+  };
 }
 
 /** An Item as a repository listing shows it: body excerpted to keep the payload small. */

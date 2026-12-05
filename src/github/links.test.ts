@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import type { LinkTarget } from "./types.ts";
 import { linksOf, parseLinks, withTextLinks } from "./links.ts";
 
 const self = { repo: "acme/widgets", number: 7 };
@@ -24,39 +25,104 @@ test("leaves the Item itself out of its own Links", () => {
   expect(parseLinks("fixes #7 and acme/widgets#7 for acme/widgets", self.repo, self.number)).toEqual([]);
 });
 
+/** What GitHub recorded about the Item, beyond what its text says. */
+const recorded = (
+  closing: LinkTarget[] = [],
+  subIssues: LinkTarget[] = [],
+  parent: LinkTarget | null = null,
+): { closing: LinkTarget[]; subIssues: LinkTarget[]; parent: LinkTarget | null } => ({ closing, subIssues, parent });
+
 test("a Closing Link wins over the plain Link to the same target", () => {
   const links = linksOf(
     "Closes #21, relates to #22 and other/tools#23.",
     self.repo,
     self.number,
-    [{ repo: "acme/widgets", number: 21 }],
+    recorded([{ repo: "acme/widgets", number: 21 }]),
   );
 
   expect(links).toEqual([
-    { repo: "acme/widgets", number: 21, closing: true },
-    { repo: "acme/widgets", number: 22, closing: false },
-    { repo: "other/tools", number: 23, closing: false },
+    { repo: "acme/widgets", number: 21, kind: "closing" },
+    { repo: "acme/widgets", number: 22, kind: "mention" },
+    { repo: "other/tools", number: 23, kind: "mention" },
   ]);
 });
 
 test("a Closing Link GitHub recorded without any body text is still a Link", () => {
-  const links = linksOf("", self.repo, self.number, [{ repo: "acme/widgets", number: 9 }]);
+  const links = linksOf("", self.repo, self.number, recorded([{ repo: "acme/widgets", number: 9 }]));
 
-  expect(links).toEqual([{ repo: "acme/widgets", number: 9, closing: true }]);
+  expect(links).toEqual([{ repo: "acme/widgets", number: 9, kind: "closing" }]);
 });
 
 test("a reference only a comment writes is a plain Link, and a comment never downgrades a Closing Link", () => {
   const links = withTextLinks(
-    linksOf("Closes #21.", self.repo, self.number, [{ repo: "acme/widgets", number: 21 }]),
+    linksOf("Closes #21.", self.repo, self.number, recorded([{ repo: "acme/widgets", number: 21 }])),
     ["It still closes #21, and #31 is next.", "Again #31."],
     self.repo,
     self.number,
   );
 
   expect(links).toEqual([
-    { repo: "acme/widgets", number: 21, closing: true },
-    { repo: "acme/widgets", number: 31, closing: false },
+    { repo: "acme/widgets", number: 21, kind: "closing" },
+    { repo: "acme/widgets", number: 31, kind: "mention" },
   ]);
+});
+
+test("a sub-issue Link points at the sub-issue, and the child's own Link at its parent", () => {
+  const links = linksOf(
+    "",
+    self.repo,
+    self.number,
+    recorded([], [{ repo: "acme/widgets", number: 8 }], { repo: "acme/widgets", number: 2 }),
+  );
+
+  expect(links).toEqual([
+    { repo: "acme/widgets", number: 8, kind: "sub-issue" },
+    { repo: "acme/widgets", number: 2, kind: "parent" },
+  ]);
+});
+
+test("a sub-issue Link beats a mention of the same target, whichever comes first", () => {
+  const subIssues = [{ repo: "acme/widgets", number: 8 }];
+
+  expect(linksOf("Relates to #8.", self.repo, self.number, recorded([], subIssues))).toEqual([
+    { repo: "acme/widgets", number: 8, kind: "sub-issue" },
+  ]);
+  expect(linksOf("Relates to #8.", self.repo, self.number, recorded([], [], { repo: "acme/widgets", number: 8 }))).toEqual([
+    { repo: "acme/widgets", number: 8, kind: "parent" },
+  ]);
+});
+
+test("a Closing Link beats a sub-issue Link to the same target", () => {
+  const links = linksOf(
+    "",
+    self.repo,
+    self.number,
+    recorded([{ repo: "acme/widgets", number: 8 }], [{ repo: "acme/widgets", number: 8 }], { repo: "acme/widgets", number: 8 }),
+  );
+
+  expect(links).toEqual([{ repo: "acme/widgets", number: 8, kind: "closing" }]);
+});
+
+test("a comment never downgrades a sub-issue Link", () => {
+  const links = withTextLinks(
+    linksOf("", self.repo, self.number, recorded([], [{ repo: "acme/widgets", number: 8 }])),
+    ["It breaks #8 down.", "Still #8."],
+    self.repo,
+    self.number,
+  );
+
+  expect(links).toEqual([{ repo: "acme/widgets", number: 8, kind: "sub-issue" }]);
+});
+
+test("a sub-issue relation never makes an Item its own Link", () => {
+  const links = linksOf(
+    "",
+    self.repo,
+    self.number,
+    recorded([], [{ repo: "acme/widgets", number: 7 }], { repo: "acme/widgets", number: 7 }),
+  );
+
+  expect(links).toEqual([]);
 });
 
 test("a 200k-character unbroken token is scanned in linear time", () => {
