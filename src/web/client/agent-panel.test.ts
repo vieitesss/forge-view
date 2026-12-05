@@ -684,29 +684,29 @@ test("a call the run makes swaps the panel while its turn still runs", async () 
   run.finish();
   await flush();
   const after = await shownOf(item.render());
-  const page = fakePage(before, [before, after]);
+  const page = fakePage(before, [before, before, after]);
   const asked: string[] = [];
   const going = (calls: number) => ({ ok: true, json: async () => ({ status: "running", activity: calls }) });
   scripted(asked, {
     [`GET ${before.runs[0]}`]: [going(1), going(1), going(2), { ok: true, json: async () => ({ status: "done", activity: 2 }) }],
-    [`GET ${before.swap}`]: [swapAnswer(before), swapAnswer(after)],
+    [`GET ${before.swap}`]: [swapAnswer(before), swapAnswer(before), swapAnswer(after)],
   });
 
   installAgentPanel();
   page.listeners.get("DOMContentLoaded")?.(undefined);
   await flush();
 
-  // The first beat is the page's own count: a call it already shows is not news.
-  expect(page.parsed).toEqual([]);
-  await beat();
-  // The count held: the same panel stays, though the run still says it is going.
-  expect(page.parsed).toEqual([]);
-  await beat();
-  // One more call, and the status still says running: the panel is read again and swapped.
+  // The first beat has no count yet, so it reads the page again: every call the run has is shown.
   expect(page.parsed).toEqual([before.panel]);
   await beat();
+  // The count held: the same panel stays, though the run still says it is going.
+  expect(page.parsed).toEqual([before.panel]);
+  await beat();
+  // One more call, and the status still says running: the panel is read again and swapped.
+  expect(page.parsed).toEqual([before.panel, before.panel]);
+  await beat();
   // The run ended, and the swap puts a panel with nothing going on the page.
-  expect(page.parsed).toEqual([before.panel, after.panel]);
+  expect(page.parsed).toEqual([before.panel, before.panel, after.panel]);
   const reads = asked.length;
   await beat();
   // Nothing on that panel is busy: the follow stops, and asks nothing more.
@@ -722,15 +722,15 @@ test("a Thread's next call swaps the panel while its turn still runs", async () 
   run.finish();
   await flush();
   const after = await shownOf(item.render());
-  const page = fakePage(before, [before, after]);
+  const page = fakePage(before, [before, before, after]);
   const asked: string[] = [];
   const going = (calls: number) => ({
     ok: true,
     json: async () => ({ state: "running", activity: Array.from({ length: calls }, () => ({})) }),
   });
   scripted(asked, {
-    [`GET ${before.poll}`]: [going(1), going(2), { ok: true, json: async () => ({ state: "done", activity: [] }) }],
-    [`GET ${before.swap}`]: [swapAnswer(before), swapAnswer(after)],
+    [`GET ${before.poll}`]: [going(1), going(1), going(2), { ok: true, json: async () => ({ state: "done", activity: [] }) }],
+    [`GET ${before.swap}`]: [swapAnswer(before), swapAnswer(before), swapAnswer(after)],
   });
 
   installAgentPanel();
@@ -738,13 +738,17 @@ test("a Thread's next call swaps the panel while its turn still runs", async () 
   await flush();
 
   expect(before.state).toBe("running");
-  expect(page.parsed).toEqual([]);
-  // A call landed under the same state: the count alone is what the swap answers.
-  await beat();
+  // The first beat has no count yet, so it reads the page again.
   expect(page.parsed).toEqual([before.panel]);
   await beat();
+  // The count held: the same panel stays, though the turn still says it is going.
+  expect(page.parsed).toEqual([before.panel]);
+  await beat();
+  // A call landed under the same state: the count alone is what the swap answers.
+  expect(page.parsed).toEqual([before.panel, before.panel]);
+  await beat();
   // The turn ended, and the swap puts a panel with nothing going on the page.
-  expect(page.parsed).toEqual([before.panel, after.panel]);
+  expect(page.parsed).toEqual([before.panel, before.panel, after.panel]);
   const reads = asked.length;
   await beat();
   // Nothing on that panel is busy: the follow stops, and asks nothing more.
@@ -980,6 +984,76 @@ test("a swap the server refused changes nothing, and the poll that saw the move 
   expect(asked).toEqual([`GET ${before.poll}`, `GET ${before.poll}`, `GET ${before.swap}`, `GET ${before.poll}`, `GET ${before.swap}`]);
   expect(page.parsed).toEqual([after.panel]);
   await beat(); // nothing is busy on the panel the swap put there: the follow stops
+});
+
+test("a follow's first beat swaps in the calls the page never showed", async () => {
+  jest.useFakeTimers();
+  const run = heldRun();
+  const item = staged(run.script);
+  await startCommand(item, "/update-pr-body");
+  const before = await shownOf(item.render());
+  run.finish();
+  await flush();
+  const after = await shownOf(item.render());
+  const page = fakePage(before, after);
+  const asked: string[] = [];
+  // Two calls landed between the page's render and this beat, so the page shows neither.
+  scripted(asked, {
+    [`GET ${before.runs[0]}`]: [{ ok: true, json: async () => ({ status: "running", activity: 2 }) }],
+    [`GET ${before.swap}`]: [swapAnswer(after)],
+  });
+
+  installAgentPanel();
+  page.listeners.get("DOMContentLoaded")?.(undefined);
+  await flush();
+
+  // The first beat has no count of its own to compare against, so it reads the page again.
+  expect(asked).toEqual([`GET ${before.runs[0]}`, `GET ${before.swap}`]);
+  expect(page.parsed).toEqual([after.panel]);
+  await beat(); // nothing is busy on the panel the swap put there: the follow stops
+});
+
+test("a swap the server refused is asked for again while the count stays grown", async () => {
+  jest.useFakeTimers();
+  const run = heldRun();
+  const item = staged(run.script);
+  await startCommand(item, "/update-pr-body");
+  const before = await shownOf(item.render());
+  run.finish();
+  await flush();
+  const after = await shownOf(item.render());
+  const page = fakePage(before, [before, after]);
+  const asked: string[] = [];
+  const going = (calls: number) => ({ ok: true, json: async () => ({ status: "running", activity: calls }) });
+  scripted(asked, {
+    [`GET ${before.runs[0]}`]: [going(1), going(2), going(2)],
+    [`GET ${before.swap}`]: [swapAnswer(before), { ok: false }, swapAnswer(after)],
+  });
+
+  void follow();
+  await flush();
+
+  // The first beat reads the page again, and its count is the one this follow remembers.
+  expect(page.parsed).toEqual([before.panel]);
+  expect(asked).toEqual([`GET ${before.runs[0]}`, `GET ${before.swap}`]);
+
+  await beat();
+
+  // One more call landed, and the swap that would show it was refused: nothing went in.
+  expect(asked).toEqual([
+    `GET ${before.runs[0]}`,
+    `GET ${before.swap}`,
+    `GET ${before.runs[0]}`,
+    `GET ${before.swap}`,
+  ]);
+  expect(page.parsed).toEqual([before.panel]);
+
+  await beat();
+
+  // The count is the one the refused swap would have shown, and the beat asks for it again.
+  expect(page.parsed).toEqual([before.panel, after.panel]);
+  await beat(); // nothing is busy on the panel the swap put there: the follow stops
+  expect(asked).toHaveLength(6);
 });
 
 test("a swap the send did not cause keeps the composer's text, caret, focus and the page's fold", async () => {

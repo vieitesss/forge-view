@@ -246,16 +246,12 @@ const activityOf = (answer: Answer): number | null => {
 };
 
 /**
- * Whether the route answered a different Activity count than it last did. The first word about a
- * path is the page's own baseline — the markup carries no count — so no beat before it is a move.
+ * Whether a count is news against the one the page last took from that route. The markup carries no
+ * count, so a route with none remembered — a follow's first beat, or one whose swap was refused —
+ * is news: reading the panel again shows every call the server already has.
  */
-function grew(path: string, counts: Map<string, number>, answer: Answer): boolean {
-  const count = activityOf(answer);
-  if (count === null) return false;
-  const last = counts.get(path);
-  counts.set(path, count);
-  return last !== undefined && last !== count;
-}
+const grew = (last: number | undefined, count: number | null): boolean =>
+  count !== null && (last === undefined || last !== count);
 
 /**
  * One route's answer, or null when the server could not give it: a failed read is not news, so the
@@ -297,26 +293,35 @@ function busyOf(): Busy {
 }
 
 /**
- * Whether any route says the busy panel has moved: a run that ended, a Thread that left its state,
- * or a route that answered more Activity than it did last beat. `counts` is what each one last said.
+ * One beat's reads: whether any route says the busy panel has moved — a run that ended, a Thread
+ * that left its state, or Activity the page has not taken yet — and what each route answered.
  */
-async function moved(busy: Busy, counts: Map<string, number>): Promise<boolean> {
+interface Beat {
+  moved: boolean;
+  /** How much Activity each route answered, for the caller to remember once a swap lands with it. */
+  counts: Map<string, number>;
+}
+
+/** Reads the busy routes and says whether the panel has moved, with the counts a swap would take. */
+async function moved(busy: Busy, counts: Map<string, number>): Promise<Beat> {
+  const answered = new Map<string, number>();
+  const added = (path: string, answer: Answer): boolean => {
+    const count = activityOf(answer);
+    if (count !== null) answered.set(path, count);
+    return grew(counts.get(path), count);
+  };
   const moves: boolean[] = [];
   for (const path of busy.runs) {
     const answer = await read(path);
     if (answer === null) continue;
     // The count is read even when the status already moved, so the swap lands on the right one.
-    const added = grew(path, counts, answer);
-    moves.push(answer.status !== "running" || added);
+    moves.push(answer.status !== "running" || added(path, answer));
   }
   if (busy.thread) {
     const answer = await read(busy.thread.path);
-    if (answer !== null) {
-      const added = grew(busy.thread.path, counts, answer);
-      moves.push(answer.state !== busy.thread.state || added);
-    }
+    if (answer !== null) moves.push(answer.state !== busy.thread.state || added(busy.thread.path, answer));
   }
-  return moves.includes(true);
+  return { moved: moves.includes(true), counts: answered };
 }
 
 /** The one follow this page runs: a swap, a send and a mount leave one poll, not one each. */
@@ -325,21 +330,24 @@ let following = false;
 /**
  * Follows whatever the panel shows as busy until it shows nothing: each run's route and the
  * Thread's are read every beat, and any answer that differs from the page — another state, another
- * status, or more Activity than it had — reads the panel again and swaps it in. A read the server
- * could not answer, and a swap it refused, are not news: the page stays as it is and the next beat
- * asks again. One follow runs at a time, so the poll a swap, a send and a mount each ask for is the
- * one already going.
+ * status, or an Activity count the page has not taken yet — reads the panel again and swaps it in.
+ * A read the server could not answer, and a swap it refused, are not news: the page stays as it is
+ * and the next beat asks again, because a route's count is remembered only once a swap lands with
+ * it. One follow runs at a time, so the poll a swap, a send and a mount each ask for is the one
+ * already going.
  */
 export async function follow(): Promise<void> {
   if (following) return;
   following = true;
-  /** How much Activity each route has answered this follow; the first beat is the page's own. */
+  /** How much Activity each route answered when the panel last took a swap from it. */
   const counts = new Map<string, number>();
   for (;;) {
     const busy = busyOf();
     if (busy.thread === null && busy.runs.length === 0) break;
-    // A swap can put a panel that is busy again on the page: the next beat reads that one.
-    if (await moved(busy, counts)) await refreshAgentPanel();
+    const beat = await moved(busy, counts);
+    // A swap can put a panel that is busy again on the page: the next beat reads that one. Only a
+    // swap that landed takes its counts, so one it refused asks again on the next beat.
+    if (beat.moved && (await refreshAgentPanel())) for (const [path, count] of beat.counts) counts.set(path, count);
     await new Promise((resolve) => setTimeout(resolve, EVERY_MS));
   }
   following = false;
