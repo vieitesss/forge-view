@@ -86,17 +86,17 @@ export interface RecordedLinks {
 }
 
 /**
- * When one target is several things it is one Link, and the strongest relation names it: a
- * Closing Link beats a sub-issue relation, which beats a plain mention.
+ * How strong a Link is, where one target is several at once: a Closing Link beats a sub-issue
+ * relation, which beats a plain mention. The strongest names the pair, here and in the graph.
  */
-const STRENGTH: Record<LinkKind, number> = { closing: 3, "sub-issue": 2, parent: 2, mention: 0 };
+export const LINK_STRENGTH: Record<LinkKind, number> = { closing: 3, "sub-issue": 2, parent: 2, mention: 0 };
 
 /** Add a Link, or strengthen the one already there: a weaker relation never downgrades it. */
 function put(links: Map<string, Link>, self: LinkTarget, target: LinkTarget, kind: LinkKind): void {
   if (isSelf(target.repo, target.number, self.repo, self.number)) return;
   const id = key(target.repo, target.number);
   const existing = links.get(id);
-  if (existing !== undefined && STRENGTH[existing.kind] >= STRENGTH[kind]) return;
+  if (existing !== undefined && LINK_STRENGTH[existing.kind] >= LINK_STRENGTH[kind]) return;
   links.set(id, { ...target, kind });
 }
 

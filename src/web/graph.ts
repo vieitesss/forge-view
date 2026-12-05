@@ -3,6 +3,7 @@
 // target the cache does not know is drawn neutral; nothing here ever fetches from GitHub.
 // The client (client/graph.ts) lays the nodes out and draws them.
 
+import { LINK_STRENGTH } from "../github/links.ts";
 import type { Item, ItemKind, ItemState, Link, LinkKind } from "../github/types.ts";
 import { foldRepo, parseRepo } from "../repo-id.ts";
 import type { Store } from "../store/index.ts";
@@ -47,17 +48,11 @@ export const HUB_RADIUS = 9;
 
 const nodeId = (repo: string, number: number): string => `${foldRepo(repo)}#${number}`;
 
-/**
- * When one pair of Items is several relations it is one edge, and the strongest draws: a Closing
- * Link beats a sub-issue relation, which beats a plain mention.
- */
-const STRENGTH: Record<LinkKind, number> = { closing: 3, "sub-issue": 2, parent: 2, mention: 0 };
-
 /** The strongest Link in `links` that points at `id`: the one that draws the pair's edge. */
 const strongestLinkAt = (links: Link[], id: string): Link | null =>
   links.reduce<Link | null>((found, link) => {
     if (nodeId(link.repo, link.number) !== id) return found;
-    return found === null || STRENGTH[link.kind] > STRENGTH[found.kind] ? link : found;
+    return found === null || LINK_STRENGTH[link.kind] > LINK_STRENGTH[found.kind] ? link : found;
   }, null);
 
 export function graphData(store: Store, focus: Item): GraphData {
@@ -81,7 +76,7 @@ export function graphData(store: Store, focus: Item): GraphData {
     const key = from.id < to.id ? `${from.id}<->${to.id}` : `${to.id}<->${from.id}`;
     const existing = edges.get(key);
     if (existing === undefined) edges.set(key, { source: from.id, target: to.id, kind });
-    else if (STRENGTH[kind] > STRENGTH[existing.kind]) {
+    else if (LINK_STRENGTH[kind] > LINK_STRENGTH[existing.kind]) {
       existing.source = from.id;
       existing.target = to.id;
       existing.kind = kind;
