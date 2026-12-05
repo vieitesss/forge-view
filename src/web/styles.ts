@@ -279,9 +279,9 @@ body:has(#item-page:not([data-thread-folded])) main.shell { margin-right: var(--
 #agent-panel .thread-run-status.failed { color: var(--closing); }
 #agent-panel .thread-run-status.running { animation: copilot-pending 1.6s ease-in-out infinite; }
 @media (prefers-reduced-motion: reduce) { #agent-panel .thread-run-status.running { animation: none; } }
-/* A turn's Activity: folded, one line per call, with a subagent's work and an edit's diff inside it. */
+/* A turn's Activity: open, one line per call, with a subagent's work and an edit's diff inside it. */
 #agent-panel .thread-activity { margin-top: var(--space-3); font-size: 12px; color: var(--muted); }
-#agent-panel .thread-activity > summary, #agent-panel .thread-act-edit > summary { cursor: pointer; }
+#agent-panel .thread-act-edit > summary { cursor: pointer; }
 #agent-panel .thread-activity-list { list-style: none; margin: var(--space-2) 0 0; padding-left: var(--space-4);
   display: flex; flex-direction: column; gap: var(--space-2); }
 #agent-panel .thread-act-call { display: flex; align-items: baseline; gap: var(--space-2); min-width: 0; }
@@ -304,6 +304,13 @@ body:has(#item-page:not([data-thread-folded])) main.shell { margin-right: var(--
 #agent-panel .thread-report { margin: 0 0 var(--space-6); }
 #agent-panel .thread-report p { margin: 0 0 var(--space-3); }
 #agent-panel .thread-error { color: var(--closing); }
+/* The spinner at the conversation's foot: one ring while a run is going, and still under reduced motion. */
+#agent-panel .thread-working { display: flex; align-items: center; margin: 0 0 var(--space-6); }
+#agent-panel .thread-spinner { width: 12px; height: 12px; flex: none; border-radius: 50%;
+  border: 2px solid color-mix(in srgb, var(--muted) 30%, transparent); border-top-color: var(--agent);
+  animation: thread-spin .8s linear infinite; }
+@keyframes thread-spin { to { transform: rotate(1turn); } }
+@media (prefers-reduced-motion: reduce) { #agent-panel .thread-spinner { animation: none; } }
 #agent-panel .thread-command { display: flex; align-items: center; gap: var(--space-3); flex-wrap: wrap; }
 #agent-panel .thread-command code { user-select: all; }
 .thread-copy, .thread-option { font: inherit; font-size: 12px; color: var(--text);

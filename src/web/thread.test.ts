@@ -78,8 +78,8 @@ test("calls whose parents form a cycle render once each, on top, instead of vani
     callUnder("s", 1003, "file-self", "s"),
   ]);
 
-  // The summary counts three calls, so all three must be on the page, each exactly once.
-  expect(page).toContain("3 tool calls");
+  // The Activity is open, so all three must be on the page, each exactly once.
+  expect(page).toContain('<div class="thread-activity" data-activity-key="thread:1000">');
   expect(timesShown(page, "cmd-a")).toBe(1);
   expect(timesShown(page, "file-b")).toBe(1);
   expect(timesShown(page, "file-self")).toBe(1);
@@ -110,7 +110,6 @@ const renderMs = (activity: ActivityEntry[]): number => {
 test("a deep parent chain renders every call, and its render time grows with the chain", () => {
   const page = rendered(chain(4000));
 
-  expect(page).toContain("4000 tool calls");
   expect(callsOn(page)).toBe(4000);
   expect(timesShown(page, "t3999")).toBe(1);
 
