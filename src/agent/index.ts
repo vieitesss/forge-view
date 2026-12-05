@@ -13,7 +13,18 @@ export {
   type StartAgentSession,
 } from "./sessions.ts";
 export { STOPPED_BY_OWNER, type StopRun } from "./lifecycle.ts";
-export { sdkRunner, type AgentEvent, type AgentRunner, type AgentRunOptions, type DeniedAction } from "./runner.ts";
+export {
+  sdkRunner,
+  type ActivityAction,
+  type ActivityEdit,
+  type ActivityEntry,
+  type ActivityText,
+  type ActivityTool,
+  type AgentEvent,
+  type AgentRunner,
+  type AgentRunOptions,
+  type DeniedAction,
+} from "./runner.ts";
 export type { AgentAnswers, AgentQuestion, AgentQuestionOption } from "./runner.ts";
 export {
   createThreads,

@@ -279,6 +279,17 @@ body:has(#item-page:not([data-thread-folded])) main.shell { margin-right: var(--
 #agent-panel .thread-run-status.failed { color: var(--closing); }
 #agent-panel .thread-run-status.running { animation: copilot-pending 1.6s ease-in-out infinite; }
 @media (prefers-reduced-motion: reduce) { #agent-panel .thread-run-status.running { animation: none; } }
+/* A turn's Activity: folded, one line per call, with a subagent's work and an edit's diff inside it. */
+#agent-panel .thread-activity { margin-top: var(--space-3); font-size: 12px; color: var(--muted); }
+#agent-panel .thread-activity > summary, #agent-panel .thread-act-edit > summary { cursor: pointer; }
+#agent-panel .thread-activity-list { list-style: none; margin: var(--space-2) 0 0; padding-left: var(--space-4);
+  display: flex; flex-direction: column; gap: var(--space-2); }
+#agent-panel .thread-act-call { display: flex; align-items: baseline; gap: var(--space-2); min-width: 0; }
+#agent-panel .thread-act-call code { flex: none; }
+#agent-panel .thread-act-target, #agent-panel .thread-act-blocked { min-width: 0; overflow: hidden;
+  white-space: nowrap; text-overflow: ellipsis; }
+#agent-panel .thread-act.blocked code, #agent-panel .thread-act-blocked { color: var(--closing); }
+#agent-panel .thread-act-edit { margin-top: var(--space-2); }
 #agent-panel .thread-dismiss { padding: 0 var(--space-2); border: 0; background: none; color: var(--muted);
   font: inherit; font-size: 12px; line-height: 1.4; cursor: pointer; }
 #agent-panel .thread-dismiss:hover { color: var(--closing); }

@@ -5,6 +5,9 @@
 // composer's POST does, from a slash command the panel carries as data.
 
 import type {
+  ActivityEdit,
+  ActivityEntry,
+  ActivityTool,
   AgentQuestion,
   AgentSession,
   AgentSessionKind,
@@ -14,6 +17,7 @@ import type {
   ThreadMessage,
   ThreadState,
 } from "../agent/index.ts";
+import { stackedHtml, type Row } from "./diff.ts";
 import { html, type SafeHtml } from "./html.ts";
 import { AGENT_ICON } from "./icons.ts";
 import { renderMarkdown } from "./markdown.ts";
@@ -134,11 +138,105 @@ const atFmt = new Intl.DateTimeFormat("en-US", { hour: "2-digit", minute: "2-dig
 const who = (label: string, at: number): SafeHtml =>
   html`<div class="thread-who">${label} <span class="muted"><time datetime="${new Date(at).toISOString()}">${atFmt.format(at)}</time></span></div>`;
 
-/** One thing said: the owner's own words tinted, the agent's an open Markdown reply. */
-const turn = (message: ThreadMessage): SafeHtml =>
+/** One Activity entry as a list item: text as Markdown, a call with what it worked on and its own diff. */
+function activityLine(entry: ActivityEntry, nested: Map<string, ActivityEntry[]>, key: string): SafeHtml {
+  const children = entry.kind === "tool" ? nested.get(entry.id) : undefined;
+  const list = children === undefined
+    ? null
+    : html`<ul class="thread-activity-list">${children.map((child) => activityLine(child, nested, key))}</ul>`;
+  return html`<li class="thread-act${entry.kind === "tool" && entry.blocked !== null ? " blocked" : ""}">${entry.kind === "text"
+    ? html`<div class="md muted">${renderMarkdown(entry.text)}</div>`
+    : callLine(entry, key)}${list}</li>`;
+}
+
+/** The lines of one side of an edit: a side the file did not have holds no line. */
+const editLines = (text: string | null): string[] => (text === null || text === "" ? [] : text.split("\n"));
+
+/** An edit's rows: each hunk's before lines as deletions, then its after lines as additions. */
+function editRows(edit: ActivityEdit): Row[] {
+  const rows: Row[] = [];
+  let old = 1;
+  let next = 1;
+  for (const hunk of edit.hunks) {
+    for (const line of editLines(hunk.before)) rows.push({ kind: "del", old: old++, new: null, text: line });
+    for (const line of editLines(hunk.after)) rows.push({ kind: "add", old: null, new: next++, text: line });
+  }
+  return rows;
+}
+
+/** One call: the tool and what it worked on on one line, its refusal in place, and its diff folded. */
+function callLine(call: ActivityTool, key: string): SafeHtml {
+  const target = call.target === null
+    ? null
+    : html`<span class="thread-act-target" title="${call.target}">${call.target}</span>`;
+  const blocked = call.blocked === null ? null : html`<span class="thread-act-blocked" title="${call.blocked}">${call.blocked}</span>`;
+  const diff = call.edit === null
+    ? null
+    : html`<details class="thread-act-edit" data-activity-key="${`${key}:${call.id}`}"><summary>Diff</summary>${stackedHtml(editRows(call.edit))}</details>`;
+  return html`<div class="thread-act-call"><code>${call.tool}</code>${target}${blocked}</div>${diff}`;
+}
+
+/** The turn's Activity: a subagent's work nests under the call that started it, an unknown parent stays on top. */
+function activityLines(entries: readonly ActivityEntry[], key: string): SafeHtml {
+  const calls = new Set(entries.flatMap((entry) => (entry.kind === "tool" ? [entry.id] : [])));
+  const nested = new Map<string, ActivityEntry[]>();
+  const top: ActivityEntry[] = [];
+  for (const entry of entries) {
+    const parent = entry.parent !== null && calls.has(entry.parent) ? entry.parent : null;
+    if (parent === null) {
+      top.push(entry);
+      continue;
+    }
+    const held = nested.get(parent);
+    if (held === undefined) nested.set(parent, [entry]);
+    else held.push(entry);
+  }
+  return html`${top.map((entry) => activityLine(entry, nested, key))}`;
+}
+
+/** How many tool calls the turn made, said the way a summary says it. */
+const callsWords = (entries: readonly ActivityEntry[]): string => {
+  const calls = entries.filter((entry) => entry.kind === "tool").length;
+  return `${calls} tool ${calls === 1 ? "call" : "calls"}`;
+};
+
+/**
+ * One turn's Activity, folded by default: the summary counts the calls it holds and says when the
+ * turn is still running. The key — the kind and the moment the turn started — keeps the owner's
+ * fold across the panel's swaps. A turn with nothing in it renders nothing.
+ */
+function activityBlock(kind: AgentSessionKind | "thread", at: number, entries: readonly ActivityEntry[], running: boolean): SafeHtml | null {
+  if (entries.length === 0) return null;
+  const key = `${kind}:${at}`;
+  return html`<details class="thread-activity" data-activity-key="${key}"><summary>${callsWords(entries)}${running && html` · running`}</summary><ul class="thread-activity-list">${activityLines(entries, key)}</ul></details>`;
+}
+
+/** One turn's Activity, and the moment the turn started: what folds under the turn's last line. */
+export interface ActivityTurn {
+  at: number;
+  entries: ActivityEntry[];
+}
+
+/**
+ * Each turn's entries: an entry belongs to the latest turn start at or before its own `at`, so a turn
+ * holds what its run did from its start to the next one's. Starts and Activity both come in time
+ * order, and an entry older than every start belongs to no turn.
+ */
+export function activityTurns(starts: readonly number[], activity: readonly ActivityEntry[]): ActivityTurn[] {
+  const turns: ActivityTurn[] = starts.map((at) => ({ at, entries: [] }));
+  let held = -1;
+  for (const entry of activity) {
+    while (held + 1 < turns.length && (turns[held + 1] as ActivityTurn).at <= entry.at) held++;
+    if (held >= 0) (turns[held] as ActivityTurn).entries.push(entry);
+  }
+  return turns;
+}
+
+/** One thing said: the owner's own words tinted, the agent's an open Markdown reply, and the turn's Activity under it. */
+const turn = (message: ThreadMessage, activity: SafeHtml | null = null): SafeHtml =>
   message.from === "owner"
-    ? html`<li class="thread-turn thread-owner">${who("You", message.at)}<div class="thread-bubble">${message.text}</div></li>`
-    : html`<li class="thread-turn thread-agent">${who("Agent", message.at)}<div class="thread-bubble md">${renderMarkdown(message.text)}</div></li>`;
+    ? html`<li class="thread-turn thread-owner">${who("You", message.at)}<div class="thread-bubble">${message.text}</div>${activity}</li>`
+    : html`<li class="thread-turn thread-agent">${who("Agent", message.at)}<div class="thread-bubble md">${renderMarkdown(message.text)}</div>${activity}</li>`;
 
 /** One refused action, after the fact: the tool, why it was refused, and never an approval. */
 export function denialLine(denial: DeniedAction): SafeHtml {
@@ -149,8 +247,8 @@ export function denialLine(denial: DeniedAction): SafeHtml {
 
 /**
  * One Agent Session, as the conversation shows it: the owner's command as their own bubble, then
- * the run's one line — running, or what it did, or why it stopped — with what it was refused and
- * the command that resumes it. Only a finished run can be dismissed.
+ * the run's one line — running, or what it did, or why it stopped — with what it was refused, the
+ * Activity it did it as, and the command that resumes it. Only a finished run can be dismissed.
  */
 function sessionTurn(session: AgentSession): SafeHtml {
   const said = session.state === "running" ? "running…" : session.state === "done" ? session.result : session.error;
@@ -159,6 +257,7 @@ function sessionTurn(session: AgentSession): SafeHtml {
     html`<button type="button" class="thread-dismiss" data-agent-dismiss title="Dismiss this run" aria-label="Dismiss this run">✕</button>`;
   return html`<li class="thread-turn thread-owner thread-run ${session.state}" data-agent-session="${agentPath(session.repo, session.number, session.kind)}">${who("You", session.startedAt)}<div class="thread-bubble">${AGENT_COMMANDS[session.kind]}</div>
   <div class="thread-run-line"><span class="thread-run-status ${session.state}" role="status">${said ?? ""}</span>${dismiss}</div>
+  ${activityBlock(session.kind, session.startedAt, session.activity, session.state === "running")}
   ${session.denials.length > 0 && html`<ul class="thread-denials">${session.denials.map(denialLine)}</ul>`}
   ${resume && html`<div class="thread-command"><code>${resume}</code><button type="button" class="thread-copy" data-thread-copy="${resume}">Copy</button></div>`}
 </li>`;
@@ -166,29 +265,64 @@ function sessionTurn(session: AgentSession): SafeHtml {
 
 /**
  * A Handoff, as the conversation shows it: the owner's command in their bubble, then one status
- * line — running, or, once it is done or failed, the document it wrote, or why it wrote none. The
- * document is copyable; the session that wrote it is resumed from the header. It opens nothing.
+ * line — running, or, once it is done or failed, the document it wrote, or why it wrote none — with
+ * the Activity the run did it as. The document is copyable; the session that wrote it is resumed
+ * from the header. It opens nothing.
  */
-function handoffTurn(handoff: ThreadHandoff): SafeHtml {
+function handoffTurn(handoff: ThreadHandoff, activity: SafeHtml | null = null): SafeHtml {
   const said =
     handoff.state === "running" ? "running…" : handoff.state === "done" ? "Handoff written." : (handoff.error ?? "Handoff failed.");
   return html`<li class="thread-turn thread-owner thread-run ${handoff.state}" data-thread-handoff>${who("You", handoff.at)}<div class="thread-bubble">${HANDOFF_COMMAND}</div>
   <div class="thread-run-line"><span class="thread-run-status ${handoff.state}" role="status">${said}</span></div>
+  ${activity}
   ${handoff.path && html`<div class="thread-command"><code>${handoff.path}</code><button type="button" class="thread-copy" data-thread-copy="${handoff.path}">Copy</button></div>`}
 </li>`;
 }
 
 /**
  * The conversation in time order: the Thread's own messages, each Agent Session at the moment it
- * started, and the Thread's last Handoff, so a run reads in the place its command was sent.
+ * started, and the Thread's last Handoff, so a run reads in the place its command was sent. Each
+ * turn's Activity folds under the turn's last line (docs/adr/0005).
  */
 function conversation(thread: Thread, sessions: readonly AgentSession[]): SafeHtml {
-  const turns = [
-    ...thread.messages.map((message) => ({ at: message.at, turn: turn(message) })),
-    ...sessions.map((session) => ({ at: session.startedAt, turn: sessionTurn(session) })),
-    ...(thread.handoff === null ? [] : [{ at: thread.handoff.at, turn: handoffTurn(thread.handoff) }]),
+  // A turn starts at an owner message or at the Handoff's line: its entries are what its run
+  // recorded from that start to the next one's.
+  const starts = [
+    ...thread.messages.flatMap((message, index) => (message.from === "owner" ? [{ at: message.at, index }] : [])),
+    ...(thread.handoff === null ? [] : [{ at: thread.handoff.at, index: null }]),
   ].sort((a, b) => a.at - b.at);
-  return html`<ol class="thread-turns">${turns.map((one) => one.turn)}</ol>`;
+  const turns = activityTurns(starts.map((one) => one.at), thread.activity);
+
+  // Where a turn's last line is: an owner message opens one and the agent's replies continue it, so
+  // the fold lands under the answer, or under the owner's bubble while the run has not answered yet.
+  const opens = new Map(starts.flatMap((start, turn) => (start.index === null ? [] : [[start.index, turn] as const])));
+  const closes = new Map<number, number>();
+  let held: number | null = null;
+  thread.messages.forEach((message, index) => {
+    held = opens.get(index) ?? held;
+    if (held !== null) closes.set(held, index);
+  });
+
+  // The Thread runs one turn at a time: its last, unless a Handoff is the run that is going now.
+  const owners = thread.messages.flatMap((message) => (message.from === "owner" ? [message.at] : []));
+  const live = thread.handoff?.state === "running" || thread.state !== "running" ? null : (owners[owners.length - 1] ?? null);
+  const folds = new Map<number, SafeHtml>();
+  let handoffFold: SafeHtml | null = null;
+  for (const [which, start] of starts.entries()) {
+    const entries = (turns[which] as ActivityTurn).entries;
+    const running = start.index === null ? thread.handoff?.state === "running" : start.at === live;
+    const block = activityBlock("thread", start.at, entries, running === true);
+    const close = closes.get(which);
+    if (start.index === null) handoffFold = block;
+    else if (block !== null && close !== undefined) folds.set(close, block);
+  }
+
+  const items = [
+    ...thread.messages.map((message, index) => ({ at: message.at, turn: turn(message, folds.get(index) ?? null) })),
+    ...sessions.map((session) => ({ at: session.startedAt, turn: sessionTurn(session) })),
+    ...(thread.handoff === null ? [] : [{ at: thread.handoff.at, turn: handoffTurn(thread.handoff, handoffFold) }]),
+  ].sort((a, b) => a.at - b.at);
+  return html`<ol class="thread-turns">${items.map((one) => one.turn)}</ol>`;
 }
 
 /**

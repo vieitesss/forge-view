@@ -72,6 +72,24 @@ export function paint(panel: HTMLElement, folded: boolean): void {
 export const isFolded = (): boolean => pageOf()?.hasAttribute("data-thread-folded") ?? false;
 
 /**
+ * The Activity folds the owner opened, by the keys the server gave them. The panel's markup carries
+ * no fold, so a swap reads this one before it replaces the panel and puts them back after.
+ */
+const openActivity = (panel: HTMLElement): string[] =>
+  [...panel.querySelectorAll<HTMLDetailsElement>("details[data-activity-key]")]
+    .filter((one) => one.open)
+    .map((one) => one.dataset["activityKey"] ?? "");
+
+/** Reopens the Activity folds the owner had open, and only the ones the swapped-in panel still holds. */
+const reopenActivity = (panel: HTMLElement, keys: readonly string[]): void => {
+  const open = new Set(keys);
+  if (open.size === 0) return;
+  for (const one of panel.querySelectorAll<HTMLDetailsElement>("details[data-activity-key]")) {
+    if (open.has(one.dataset["activityKey"] ?? "")) one.open = true;
+  }
+};
+
+/**
  * The conversation's scroll across a load: a poll reads the page again when the Thread moves, and a
  * freshly rendered `.thread-body` starts at its top. A conversation shows its newest turn, so a
  * load lands at the end — unless the owner was up the history, whose place this tab keeps because
@@ -186,12 +204,14 @@ export async function refreshAgentPanel(): Promise<boolean> {
       }
     : null;
   const folded = isFolded();
+  const open = openActivity(panel);
   // The browser parses the server's markup: the panel is the element it renders.
   const box = document.createElement("div");
   box.innerHTML = answer.panel;
   const fresh = box.firstElementChild as HTMLElement | null;
   if (!fresh) return false;
   panel.replaceWith(fresh);
+  reopenActivity(fresh, open);
   const agents = document.querySelector<HTMLElement>(".item-agents");
   if (agents) agents.innerHTML = answer.button;
   mountAgentPanel(folded);

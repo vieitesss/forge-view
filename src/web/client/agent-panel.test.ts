@@ -356,6 +356,8 @@ function fakePage(
     folded?: boolean;
     /** The conversation's scroll, for the test of where a load lands. */
     body?: { scrollTop: number; scrollHeight: number; clientHeight: number; addEventListener: (type: string, handler: () => void) => void };
+    /** The Activity folds the page holds open, and the keys the swapped-in panel's markup carries. */
+    activity?: { open: string[]; fresh: string[] };
   } = {},
 ) {
   const old = textarea(options.text ?? "", options.caret);
@@ -372,12 +374,19 @@ function fakePage(
 
   /** One panel the page can hold: its dataset, its composer, and the swap that follows it. */
   const chain: Array<{ shown: Shown; node: Record<string, unknown> }> = [];
+  /** Each panel's Activity folds, by the keys its markup carries: only the page's own are ever open. */
+  const folds: Array<Array<{ open: boolean; dataset: Record<string, string> }>> = [];
   const build = (shown: Shown, input: ReturnType<typeof textarea>) => {
+    const held = (folds.length === 0 ? (options.activity?.open ?? []) : (options.activity?.fresh ?? [])).map((key) => ({
+      open: folds.length === 0,
+      dataset: { activityKey: key },
+    }));
+    folds.push(held);
     const one: Record<string, unknown> = {
       dataset: shown.dataset,
       querySelector: (selector: string) =>
         selector === "[data-thread-input]" ? input : selector === ".thread-body" ? (options.body ?? null) : null,
-      querySelectorAll: () => [] as unknown[],
+      querySelectorAll: (selector: string) => (selector === "details[data-activity-key]" ? held : []),
       replaceWith: () => {},
     };
     one["replaceWith"] = (element: unknown) => {
@@ -451,6 +460,7 @@ function fakePage(
     failing: () => alive(failing),
     folded: () => folded,
     fresh,
+    activity: () => folds,
     /** The page the server streams in again: the turn it shows is the one it rendered. */
     rerender: () => {
       index = 0;
@@ -847,6 +857,26 @@ test("a swap the send did not cause keeps the composer's text, caret, focus and 
   expect(page.fresh.value).toBe("half a question");
   expect(page.fresh.caret).toEqual([4, 9]);
   expect(page.fresh.focused).toBe(true);
+});
+
+test("a swap puts back the Activity folds the owner opened, and only those the new panel holds", async () => {
+  const item = staged(yields([]));
+  const idle = await shownOf(item.render());
+  const page = fakePage(idle, idle, {
+    activity: { open: ["thread:100", "thread:200"], fresh: ["thread:100", "thread:200", "thread:300"] },
+  });
+  scripted([], { [`GET ${idle.swap}`]: [swapAnswer(idle)] });
+
+  await refreshAgentPanel();
+
+  const [before, after] = page.activity();
+  // The owner left two folds open; the swap reopens those, and one they never opened stays folded.
+  expect(before?.map((one) => one.open)).toEqual([true, true]);
+  expect(after?.map((one) => [one.dataset["activityKey"], one.open])).toEqual([
+    ["thread:100", true],
+    ["thread:200", true],
+    ["thread:300", false],
+  ]);
 });
 
 test("a swap starts following what the new panel shows as busy", async () => {
