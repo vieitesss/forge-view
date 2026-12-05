@@ -32,6 +32,12 @@ export const BODY_EXCERPT = 300;
 /** How far back closed PRs and closed issues are listed. */
 export const RECENT_MS = 30 * 24 * 60 * 60 * 1000;
 
+/** A recorded Link's target, as GitHub lists it: null in a connection when the viewer cannot see it. */
+export interface RawLinkNode {
+  number: number;
+  repository: { nameWithOwner: string };
+}
+
 export interface RawItem {
   number: number;
   title: string;
@@ -43,11 +49,11 @@ export interface RawItem {
   bodyHTML?: string;
   author: { login: string } | null;
   /** Only a PR records Closing Links, and only an Issue records its sub-issues and parent. */
-  closingIssuesReferences?: { nodes: Array<{ number: number; repository: { nameWithOwner: string } }> };
+  closingIssuesReferences?: { nodes: Array<RawLinkNode | null> };
   /** Only an Issue has sub-issues; 100 is GitHub's cap, so the list is never cut. */
-  subIssues?: { nodes: Array<{ number: number; repository: { nameWithOwner: string } }> };
+  subIssues?: { nodes: Array<RawLinkNode | null> };
   /** Only an Issue that is itself a sub-issue has a parent. */
-  parent?: { number: number; repository: { nameWithOwner: string } } | null;
+  parent?: RawLinkNode | null;
   /** Only a PR is a draft. */
   isDraft?: boolean;
   mergedAt?: string | null;
@@ -182,13 +188,13 @@ function shape(raw: RawItem, repo: string, kind: ItemKind, body: string): Item {
 
 /** The Links GitHub recorded about an Item: a PR's Closing Links, an issue's sub-issues and parent. */
 function recordedLinks(raw: RawItem): RecordedLinks {
-  const target = (node: { number: number; repository: { nameWithOwner: string } }): LinkTarget => ({
-    repo: node.repository.nameWithOwner,
-    number: node.number,
-  });
+  const target = (node: RawLinkNode): LinkTarget => ({ repo: node.repository.nameWithOwner, number: node.number });
+  /** A connection's nodes, less the ones the viewer cannot see: GitHub answers those as null. */
+  const targets = (nodes: Array<RawLinkNode | null> | undefined): LinkTarget[] =>
+    (nodes ?? []).flatMap((node) => (node === null ? [] : [target(node)]));
   return {
-    closing: (raw.closingIssuesReferences?.nodes ?? []).map(target),
-    subIssues: (raw.subIssues?.nodes ?? []).map(target),
+    closing: targets(raw.closingIssuesReferences?.nodes),
+    subIssues: targets(raw.subIssues?.nodes),
     parent: raw.parent === null || raw.parent === undefined ? null : target(raw.parent),
   };
 }

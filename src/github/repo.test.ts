@@ -92,6 +92,29 @@ test("an issue's sub-issues and parent become Links, each read from the Item tha
   ]);
 });
 
+test("a recorded Link target the viewer cannot see is skipped, not a crash", () => {
+  // GitHub answers a null node for an Item the viewer has no access to, in either connection.
+  const pageInfo = { hasNextPage: false, endCursor: null };
+  const parent = (number: number, extra: Partial<RawItem>): RawItem => ({ ...item(number, null), state: "OPEN", ...extra });
+  const visible = { number: 2, repository: { nameWithOwner: "acme/widgets" } };
+
+  const items = mapRepo(
+    {
+      repository: {
+        ...repo,
+        openIssues: { pageInfo, nodes: [parent(1, { subIssues: { nodes: [null, visible] } })] },
+        openPRs: { pageInfo, nodes: [parent(3, { closingIssuesReferences: { nodes: [null] } })] },
+        closedIssues: { pageInfo, nodes: [] },
+      },
+    },
+    "vieitesss",
+    NOW,
+  );
+
+  expect(items.openIssues.map((entry) => entry.links)).toEqual([[{ repo: "acme/widgets", number: 2, kind: "sub-issue" }]]);
+  expect(items.openPRs[0]?.links).toEqual([]);
+});
+
 test("a listing shows a body excerpt, not the whole body", () => {
   const [pr] = mapRepo({ repository: repo }, "vieitesss", NOW).openPRs;
 
