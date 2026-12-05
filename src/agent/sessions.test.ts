@@ -77,7 +77,6 @@ test("a pr-body session records its SDK session id, result and Clock times", asy
     finishedAt: null,
     result: null,
     error: null,
-    denials: [],
   });
   expect(runner.prompts).toEqual(["Update PR 42"]);
 
@@ -169,14 +168,13 @@ test("a finished Item starts a fresh session, in its own working directory", asy
   expect(existsSync(dirs[1] ?? "")).toBe(true);
 });
 
-test("a finished session is still there after a restart, with its result, denials and id", async () => {
+test("a finished session is still there after a restart, with its result and id", async () => {
   const path = join(tempDir(), "forge-view.db");
   const first = openStore(path);
   first.track("acme/widgets");
   const runner = fakeRunner(
     yields([
       { type: "session-id", id: "sdk-9" },
-      { type: "denied", denial: { id: "t1", tool: "Bash", input: { command: "git push" }, message: "auto mode blocked this" } },
       { type: "result", text: "Rewrote the body." },
     ]),
   );
@@ -198,7 +196,6 @@ test("a finished session is still there after a restart, with its result, denial
     result: "Rewrote the body.",
     error: null,
     startedAt: EPOCH,
-    denials: [{ id: "t1", tool: "Bash", input: { command: "git push" }, message: "auto mode blocked this" }],
   });
   expect(runner.prompts).toHaveLength(1); // reloading a record never reruns it
   second.close();
@@ -233,7 +230,7 @@ test("a record on disk with a shape this server never wrote is dropped, not a cr
     finishedAt: EPOCH + 1000,
     result: "Rewrote the body.",
     error: null,
-    denials: [],
+    activity: [],
   };
   first.putAgentSession("acme/widgets", "acme/widgets:42:pr-body", kept);
   first.close();
@@ -250,7 +247,7 @@ test("a record on disk with a shape this server never wrote is dropped, not a cr
     // A Thread's record shares the table: this scan names its own keys, so it leaves it be.
     [
       "thread:acme/widgets:42",
-      { repo: "acme/widgets", number: 42, state: "idle", sessionId: null, messages: [], question: null, denials: [], error: null },
+      { repo: "acme/widgets", number: 42, state: "idle", sessionId: null, messages: [], question: null, error: null },
     ],
   ];
   for (const [key, record] of records) {
@@ -266,4 +263,42 @@ test("a record on disk with a shape this server never wrote is dropped, not a cr
   // Dropped, so no further startup reads them again.
   expect(store.agentSessions().map((row) => row.value)).toMatchObject([{ result: "Rewrote the body." }, { state: "idle" }]);
   store.close();
+});
+
+test("stopping a run fails it with the owner's words and keeps its Activity, for both kinds", async () => {
+  const clock = fakeClock();
+  const runner = fakeRunner(async function* () {
+    yield { type: "session-id", id: "sdk-1" };
+    yield { type: "activity", entry: { kind: "text", text: "Reading the diff.", parent: null } };
+    await new Promise<void>(() => {});
+  });
+  const { next, onFinish } = finishWatcher();
+  const store = trackedStore();
+  const sessions = createAgentSessions({ runner, clock, store, onFinish });
+
+  sessions.start(start());
+  sessions.start(start(42, "resolve-conflicts"));
+  for (let i = 0; i < 100 && sessions.get("acme/widgets", 42, "pr-body")?.activity.length !== 1; i++) await new Promise((r) => setTimeout(r, 0));
+
+  clock.advance(700);
+  expect(sessions.stop("acme/widgets", 42, "pr-body")).toBe("stopped");
+  expect(sessions.stop("acme/widgets", 42, "resolve-conflicts")).toBe("stopped");
+  // Nothing is in flight any more, whatever the Item or the kind.
+  expect(sessions.stop("acme/widgets", 42, "pr-body")).toBe("none");
+  expect(sessions.stop("acme/widgets", 43, "pr-body")).toBe("none");
+
+  const stopped = [await next(), await next()];
+  for (const session of stopped) {
+    expect(session.state).toBe("failed");
+    expect(session.error).toBe("You stopped this run.");
+    expect(session.result).toBeNull();
+    expect(session.finishedAt).toBe(EPOCH + 700);
+    // What it did before the stop is kept, and nothing it said after it was recorded.
+    expect(session.activity).toEqual([{ kind: "text", text: "Reading the diff.", parent: null, at: EPOCH }]);
+  }
+  expect(store.agentSession("acme/widgets:42:pr-body")).toMatchObject({ state: "failed", error: "You stopped this run." });
+  expect(store.agentSession("acme/widgets:42:resolve-conflicts")).toMatchObject({
+    state: "failed",
+    error: "You stopped this run.",
+  });
 });

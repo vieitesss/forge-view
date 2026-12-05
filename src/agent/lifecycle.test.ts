@@ -3,8 +3,15 @@ import { afterEach, expect, test } from "bun:test";
 import { EPOCH, fakeClock } from "../fake-clock.ts";
 import { openStore, type Store } from "../store/index.ts";
 import { fakeRunner, inFlight, removeScratch, settle, yields } from "./fake-runner.ts";
-import { createRecordLifecycle, type AgentRecord, type KeySpace, type RecordKind, type RunOutcome } from "./lifecycle.ts";
-import type { AgentQuestion } from "./runner.ts";
+import {
+  createRecordLifecycle,
+  STOPPED_BY_OWNER,
+  type AgentRecord,
+  type KeySpace,
+  type RecordKind,
+  type RunOutcome,
+} from "./lifecycle.ts";
+import type { AgentQuestion, AgentRunner } from "./runner.ts";
 
 afterEach(removeScratch);
 
@@ -29,7 +36,6 @@ const isProbe = (record: unknown): record is Probe => {
     typeof probe.number === "number" &&
     ["idle", "running", "waiting", "done", "failed"].includes(probe.state as string) &&
     (probe.sessionId === null || typeof probe.sessionId === "string") &&
-    Array.isArray(probe.denials) &&
     (probe.question === null || Array.isArray(probe.question))
   );
 };
@@ -51,7 +57,7 @@ const probeKind = (name: string, space: KeySpace): RecordKind<Probe> => ({
     repo,
     number,
     sessionId: null,
-    denials: [],
+    activity: [],
     state: "running",
     result: null,
     error: null,
@@ -131,7 +137,6 @@ test("a scan of one kind never judges another kind's records", () => {
     repo: "acme/widgets",
     number: 42,
     sessionId: null,
-    denials: [],
     state: "done",
     result: "Done.",
     error: null,
@@ -142,7 +147,6 @@ test("a scan of one kind never judges another kind's records", () => {
     repo: "acme/widgets",
     number: 42,
     sessionId: null,
-    denials: [],
     state: "done",
     question: null,
   });
@@ -187,7 +191,7 @@ test("a turn the caller makes is the record a run continues, and the kind says w
     repo: "acme/widgets",
     number: 42,
     sessionId: "sdk-1",
-    denials: [],
+    activity: [],
     state: "idle",
     result: "an earlier turn",
     error: null,
@@ -272,15 +276,11 @@ test("dismiss forgets a finished record and refuses a run still going", async ()
   expect(rows(store)).toEqual(["acme/widgets:43:body"]);
 });
 
-test("the fold records the session id, the denials and the result, and ends the record once", async () => {
+test("the fold records the session id and the result, and ends the record once", async () => {
   const clock = fakeClock();
   const runner = fakeRunner(
     yields([
       { type: "session-id", id: "sdk-1" },
-      { type: "denied", denial: { id: "t1", tool: "Bash", input: {}, message: "Blocked by auto mode." } },
-      { type: "denied", denial: { id: "t1", tool: "Bash", input: { command: "git push" }, message: null } },
-      // Another call, refused too, is a denial of its own, kept after the one before it.
-      { type: "denied", denial: { id: "t2", tool: "Write", input: {}, message: "Denied by a rule." } },
       { type: "result", text: "Done." },
       // Nothing after the result is folded: the run ended on it.
       { type: "session-id", id: "sdk-2" },
@@ -304,13 +304,184 @@ test("the fold records the session id, the denials and the result, and ends the 
     result: "Done.",
     error: null,
     finishedAt: EPOCH + 1500,
-    // One call reported twice stays one action, carrying what the second report added.
-    denials: [
-      { id: "t1", tool: "Bash", input: { command: "git push" }, message: "Blocked by auto mode." },
-      { id: "t2", tool: "Write", input: {}, message: "Denied by a rule." },
-    ],
   });
   expect(lifecycle.get("acme/widgets", 42)).toMatchObject({ state: "done", result: "Done." });
+});
+
+test("a record written before Activity existed reads as a run that recorded none", () => {
+  const store = trackedStore();
+  // The shape the store already holds: a record with no `activity` field at all.
+  store.putAgentSession("acme/widgets", "acme/widgets:42:body", {
+    repo: "acme/widgets",
+    number: 42,
+    sessionId: "sdk-1",
+    state: "done",
+    result: "Done.",
+    error: null,
+    finishedAt: EPOCH,
+    question: null,
+  });
+
+  const lifecycle = createRecordLifecycle({
+    kind: probeKind("body", "suffix"),
+    runner: fakeRunner(inFlight),
+    clock: fakeClock(),
+    store,
+  });
+
+  expect(lifecycle.get("acme/widgets", 42)?.activity).toEqual([]);
+});
+
+test("a record that still carries the refused calls an older run wrote reads as one without them", () => {
+  const store = trackedStore();
+  store.putAgentSession("acme/widgets", "acme/widgets:42:body", {
+    repo: "acme/widgets",
+    number: 42,
+    sessionId: "sdk-1",
+    denials: [{ id: "t1", tool: "Bash", input: {}, message: "auto mode blocked this" }],
+    state: "done",
+    result: "Done.",
+    error: null,
+    finishedAt: EPOCH,
+    question: null,
+  });
+
+  const lifecycle = createRecordLifecycle({
+    kind: probeKind("body", "suffix"),
+    runner: fakeRunner(inFlight),
+    clock: fakeClock(),
+    store,
+  });
+
+  // The field is ignored: a refused call is its Activity entry's to say, and the run still reads.
+  expect(lifecycle.get("acme/widgets", 42)).toMatchObject({ state: "done", result: "Done.", sessionId: "sdk-1" });
+});
+
+test("a record written without that field is still one this app wrote", () => {
+  const store = trackedStore();
+  store.putAgentSession("acme/widgets", "acme/widgets:42:body", {
+    repo: "acme/widgets",
+    number: 42,
+    sessionId: "sdk-1",
+    state: "done",
+    result: "Done.",
+    error: null,
+    finishedAt: EPOCH,
+    question: null,
+  });
+
+  const lifecycle = createRecordLifecycle({
+    kind: probeKind("body", "suffix"),
+    runner: fakeRunner(inFlight),
+    clock: fakeClock(),
+    store,
+  });
+
+  expect(lifecycle.get("acme/widgets", 42)).toMatchObject({ state: "done", result: "Done." });
+});
+
+test("the fold records each Activity entry with the clock's time, and marks a refused call where it is", async () => {
+  const { ended, onFinish } = ends();
+  const lifecycle = createRecordLifecycle({
+    kind: probeKind("body", "suffix"),
+    runner: fakeRunner(
+      yields([
+        { type: "session-id", id: "sdk-1" },
+        { type: "activity", entry: { kind: "text", text: "Looking.", parent: null } },
+        {
+          type: "activity",
+          entry: { kind: "tool", id: "b1", tool: "Bash", target: "git push", edit: null, blocked: null, parent: null },
+        },
+        { type: "blocked", id: "b1", tool: "Bash", message: "the classifier refused a push" },
+        // The same refusal reported twice changes nothing, and its call is still one entry.
+        { type: "blocked", id: "b1", tool: "Bash", message: "auto mode refused this call" },
+        // A refusal whose call the stream never showed is an entry of its own, naming nothing.
+        { type: "blocked", id: "w1", tool: "Write", message: "a rule refused it" },
+        { type: "result", text: "Done." },
+      ]),
+    ),
+    clock: fakeClock(),
+    store: trackedStore(),
+    onFinish,
+  });
+
+  lifecycle.start(start());
+
+  expect(await ended).toMatchObject({
+    activity: [
+      { kind: "text", text: "Looking.", parent: null, at: EPOCH },
+      {
+        kind: "tool",
+        id: "b1",
+        tool: "Bash",
+        target: "git push",
+        edit: null,
+        blocked: "the classifier refused a push",
+        parent: null,
+        at: EPOCH,
+      },
+      { kind: "tool", id: "w1", tool: "Write", target: null, edit: null, blocked: "a rule refused it", parent: null, at: EPOCH },
+    ],
+  });
+});
+
+test("a refusal the stream names before its call fills the one entry that call gets", async () => {
+  const { ended, onFinish } = ends();
+  const lifecycle = createRecordLifecycle({
+    kind: probeKind("body", "suffix"),
+    runner: fakeRunner(
+      yields([
+        { type: "session-id", id: "sdk-1" },
+        // Auto mode refuses a subagent's call before its `tool_use` reaches the stream.
+        { type: "blocked", id: "b1", tool: "Bash", message: "the classifier refused a push" },
+        {
+          type: "activity",
+          entry: { kind: "tool", id: "b1", tool: "Bash", target: "git push", edit: null, blocked: null, parent: "t1" },
+        },
+        { type: "result", text: "Done." },
+      ]),
+    ),
+    clock: fakeClock(),
+    store: trackedStore(),
+    onFinish,
+  });
+
+  lifecycle.start(start());
+
+  expect((await ended).activity).toEqual([
+    {
+      kind: "tool",
+      id: "b1",
+      tool: "Bash",
+      target: "git push",
+      edit: null,
+      blocked: "the classifier refused a push",
+      parent: "t1",
+      at: EPOCH,
+    },
+  ]);
+});
+
+test("the Activity shows on get while its run is still going", async () => {
+  const gate = deferred<void>();
+  const runner = fakeRunner(async function* () {
+    yield { type: "session-id", id: "sdk-1" };
+    yield { type: "activity", entry: { kind: "text", text: "Looking.", parent: null } };
+    await gate.promise;
+    yield { type: "result", text: "Done." };
+  });
+  const lifecycle = createRecordLifecycle({
+    kind: probeKind("body", "suffix"),
+    runner,
+    clock: fakeClock(),
+    store: trackedStore(),
+  });
+
+  lifecycle.start(start());
+  for (let i = 0; i < 100 && lifecycle.get("acme/widgets", 42)?.activity.length !== 1; i++) await settle();
+
+  expect(lifecycle.get("acme/widgets", 42)?.activity).toEqual([{ kind: "text", text: "Looking.", parent: null, at: EPOCH }]);
+  gate.resolve();
 });
 
 test("a run that ends with no result is failed with the kind's own line", async () => {
@@ -365,6 +536,109 @@ test("a run dismissed while it is still cleaning up never writes its record back
   // What the run did after it lost the record — here, failing — never brings the record back.
   expect(store.agentSession("acme/widgets:42:body")).toBeNull();
   expect(lifecycle.get("acme/widgets", 42)).toBeNull();
+});
+
+test("stopping a run ends its record at once, with the owner's words, and keeps its Activity", async () => {
+  const store = trackedStore();
+  const clock = fakeClock();
+  const gate = deferred<void>();
+  const runner = fakeRunner(async function* () {
+    yield { type: "session-id", id: "sdk-1" };
+    yield { type: "activity", entry: { kind: "text", text: "Looking.", parent: null } };
+    await gate.promise;
+    yield { type: "result", text: "Done." };
+  });
+  const { ended, onFinish } = ends();
+  const lifecycle = createRecordLifecycle({ kind: probeKind("body", "suffix"), runner, clock, store, onFinish });
+
+  lifecycle.start(start());
+  for (let i = 0; i < 100 && lifecycle.get("acme/widgets", 42)?.activity.length !== 1; i++) await settle();
+
+  clock.advance(500);
+  expect(lifecycle.stop("acme/widgets", 42)).toBe("stopped");
+  // Ended where it stood, without waiting for the stream: the Activity stays, and no result is invented.
+  expect(store.agentSession("acme/widgets:42:body")).toMatchObject({
+    sessionId: "sdk-1",
+    state: "failed",
+    result: null,
+    error: STOPPED_BY_OWNER,
+    finishedAt: EPOCH + 500,
+    activity: [{ kind: "text", text: "Looking.", parent: null, at: EPOCH }],
+  });
+  // Nothing is in flight any more, so there is nothing left to stop.
+  expect(lifecycle.stop("acme/widgets", 42)).toBe("none");
+
+  gate.resolve();
+  expect(await ended).toMatchObject({ state: "failed", error: STOPPED_BY_OWNER, result: null });
+  expect(store.agentSession("acme/widgets:42:body")).toMatchObject({ error: STOPPED_BY_OWNER, result: null });
+});
+
+test("stopping a run waiting on a question closes the question, and the run goes with it", async () => {
+  const fruits: AgentQuestion[] = [
+    { question: "Which fruit?", header: "Fruit", multiSelect: false, options: [{ label: "banana" }] },
+  ];
+  const runner = fakeRunner(async function* (_prompt, options) {
+    yield { type: "session-id", id: "sdk-1" };
+    if (options.ask === undefined) throw new Error("this run was given no one to ask");
+    const answers = await options.ask(fruits);
+    yield { type: "result", text: `You chose ${Object.values(answers).join(", ")}` };
+  });
+  const { ended, onFinish } = ends();
+  const lifecycle = createRecordLifecycle({ kind: turnKind(), runner, clock: fakeClock(), store: trackedStore(), onFinish });
+
+  lifecycle.start(start());
+  for (let i = 0; i < 100 && lifecycle.get("acme/widgets", 42)?.state !== "waiting"; i++) await settle();
+  expect(lifecycle.get("acme/widgets", 42)?.question).toEqual(fruits);
+
+  expect(lifecycle.stop("acme/widgets", 42)).toBe("stopped");
+  // The question is closed with the record, and the run is let go with no answer to wait for.
+  expect(lifecycle.get("acme/widgets", 42)).toMatchObject({ state: "failed", error: STOPPED_BY_OWNER, question: null });
+  expect(await ended).toMatchObject({ state: "failed", error: STOPPED_BY_OWNER, question: null, result: null });
+});
+
+test("stop answers none when no run is in flight, a finished one included", async () => {
+  const store = trackedStore();
+  const { ended, onFinish } = ends();
+  const lifecycle = createRecordLifecycle({
+    kind: probeKind("body", "suffix"),
+    runner: fakeRunner(yields([{ type: "result", text: "Done." }])),
+    clock: fakeClock(),
+    store,
+    onFinish,
+  });
+
+  expect(lifecycle.stop("acme/widgets", 42)).toBe("none");
+
+  lifecycle.start(start());
+  await ended;
+  expect(lifecycle.get("acme/widgets", 42)?.state).toBe("done");
+  expect(lifecycle.stop("acme/widgets", 42)).toBe("none");
+});
+
+test("events a stopped run still yields change nothing and save nothing", async () => {
+  const store = trackedStore();
+  const gate = deferred<void>();
+  // A stream that ignores the abort and keeps talking, as the SDK's own may while it winds down.
+  const runner: AgentRunner = {
+    async *run() {
+      yield { type: "session-id", id: "sdk-1" };
+      await gate.promise;
+      yield { type: "activity", entry: { kind: "text", text: "Late.", parent: null } };
+      yield { type: "result", text: "Late result." };
+    },
+  };
+  const { ended, onFinish } = ends();
+  const lifecycle = createRecordLifecycle({ kind: probeKind("body", "suffix"), runner, clock: fakeClock(), store, onFinish });
+
+  lifecycle.start(start());
+  for (let i = 0; i < 100 && store.agentSession("acme/widgets:42:body") === null; i++) await settle();
+  expect(lifecycle.stop("acme/widgets", 42)).toBe("stopped");
+  const stopped = store.agentSession("acme/widgets:42:body");
+
+  gate.resolve();
+  expect(await ended).toMatchObject({ state: "failed", error: STOPPED_BY_OWNER, activity: [], result: null });
+  // What it said after the stop changed nothing on disk.
+  expect(store.agentSession("acme/widgets:42:body")).toEqual(stopped);
 });
 
 test("a record still going at startup is repaired by its kind, saved, and never rerun", async () => {

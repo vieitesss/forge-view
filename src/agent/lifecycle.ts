@@ -11,12 +11,11 @@ import { join } from "node:path";
 import type { Clock } from "../clock.ts";
 import { foldRepo, parseRepo } from "../repo-id.ts";
 import type { Store } from "../store/index.ts";
-import type { AgentAnswers, AgentEvent, AgentQuestion, AgentRunner, DeniedAction } from "./runner.ts";
-import { recordDenial } from "./runner.ts";
+import type { ActivityAction, AgentAnswers, ActivityEntry, AgentEvent, AgentQuestion, AgentRunner } from "./runner.ts";
 
 /**
  * What every kind of Agent Session's record carries, whichever module keeps it: the Item it is
- * about, the SDK session id a later run resumes, and the tool calls the run refused.
+ * about, the SDK session id a later run resumes, and what the run did.
  */
 export interface AgentRecord {
   /** `owner/name` of the Item's repository, as GitHub wrote it. */
@@ -24,8 +23,8 @@ export interface AgentRecord {
   number: number;
   /** For `claude --resume <id>`; null until the run reports it. */
   sessionId: string | null;
-  /** The tool calls the run refused, in the order they were refused. */
-  denials: DeniedAction[];
+  /** What the run did during its turns, oldest first (docs/adr/0005). */
+  activity: ActivityEntry[];
 }
 
 /**
@@ -40,6 +39,15 @@ export type RunOutcome =
 /** What `dismiss` did, for the route: 204, 404 and 409. */
 export type Dismissal = "dismissed" | "none" | "running";
 
+/** What `stop` did, for the route: 204, or 409 when no run is in flight. */
+export type StopRun = "stopped" | "none";
+
+/**
+ * Why a run the owner stopped ended. The record ends on it at once, and the stream that drove it
+ * says nothing more to that record (docs/adr/0005).
+ */
+export const STOPPED_BY_OWNER = "You stopped this run.";
+
 /**
  * Where a kind's name sits in the key that holds its record: an Agent Session's own keys end in
  * their kind (`acme/widgets:42:pr-body`), a Thread's begin with theirs (`thread:acme/widgets:42`).
@@ -47,12 +55,10 @@ export type Dismissal = "dismissed" | "none" | "running";
  */
 export type KeySpace = "suffix" | "prefix";
 
-/** What a run of a kind is told beyond its prompt: the session it continues, and whether it may write its one document. */
+/** What a run of a kind is told beyond its prompt: the session it continues. */
 export interface TurnOptions {
   /** The SDK session to continue, so a Thread keeps its history across turns. */
   resume?: string;
-  /** The turn may write the one document its skill leaves; every other turn is offered no write at all. */
-  handoff?: boolean;
 }
 
 /** Whether a stored value is a time this app wrote: the tests and the kinds both ask. */
@@ -65,11 +71,17 @@ const isText = (value: unknown): boolean => typeof value === "string";
 export const isTextOrNull = (value: unknown): boolean => value === null || isText(value);
 
 /**
- * Whether a record read from disk carries the fields every kind of Agent Session keeps: the Item it
- * is about, the SDK session a later run resumes, and the tool calls its run refused. A kind judges
- * only what it adds to these, so no kind checks them twice.
+ * A record as the store may hold it: one written before Activity existed carries no list for it, and
+ * reads as a run that recorded none.
  */
-export const isAgentRecord = (record: unknown): record is AgentRecord => {
+type StoredAgentRecord = Omit<AgentRecord, "activity"> & { activity?: ActivityEntry[] };
+
+/**
+ * Whether a record read from disk carries the fields every kind of Agent Session keeps: the Item it
+ * is about, the SDK session a later run resumes, and what the run did. A kind judges only what it
+ * adds to these, so no kind checks them twice.
+ */
+export const isAgentRecord = (record: unknown): record is StoredAgentRecord => {
   if (typeof record !== "object" || record === null) return false;
   const agent = record as Partial<AgentRecord>;
   return (
@@ -79,7 +91,7 @@ export const isAgentRecord = (record: unknown): record is AgentRecord => {
     Number.isSafeInteger(agent.number) &&
     agent.number > 0 &&
     isTextOrNull(agent.sessionId) &&
-    Array.isArray(agent.denials)
+    (agent.activity === undefined || Array.isArray(agent.activity))
   );
 };
 
@@ -110,8 +122,6 @@ export interface RecordKind<T extends AgentRecord> {
     /** The owner answered: the record is going again, and the run carries on with what they chose. */
     answered(record: T): void;
   };
-  /** The file the turn's approved write left; absent for a kind whose runs write nothing. */
-  wrote?(record: T, path: string): void;
   /** Whether the record is still going: only then does it take the run's events, be swept, or be the run `start` hands back. */
   running(record: T): boolean;
   /** Repairs a record still going at startup: the process that drove it is gone, so it never ends. */
@@ -131,6 +141,11 @@ export interface RecordLifecycle<T extends AgentRecord> {
   get(repo: string, number: number): T | null;
   /** Forgets a finished record, in memory and on disk; a running one is refused. */
   dismiss(repo: string, number: number): Dismissal;
+  /**
+   * Stops the run going for the Item: the run is aborted and its record ends at once, keeping what
+   * the run had done. `none` when no run is in flight, whatever the record on disk says.
+   */
+  stop(repo: string, number: number): StopRun;
   /** Puts the owner's answers to the question the run waits on, and carries the run on with them; false when no question is open. */
   answer(repo: string, number: number, answers: AgentAnswers): boolean;
 }
@@ -146,16 +161,60 @@ export interface RecordLifecycleDeps<T extends AgentRecord> {
   onFinish?: (record: T) => void;
 }
 
-/** One run this process is driving, and the resolver its open question waits on. */
+/** One run this process is driving, the resolver its open question waits on, and how to abort it. */
 interface Driving<T extends AgentRecord> {
   record: T;
   answer: ((answers: AgentAnswers) => void) | null;
+  /** Aborts the run where it stands, through the signal the runner was handed. */
+  controller: AbortController;
 }
 
 /** The prefix of every scratch directory a run works in: one empty directory per run, thrown away with the process. */
 const SCRATCH = "forge-view-agent-";
 
 const messageOf = (error: unknown): string => (error instanceof Error ? error.message : String(error));
+
+/**
+ * Marks the call auto mode refused, on the Activity entry that call already has; a refusal the
+ * stream names before its call is recorded alone, and filled when its call arrives (recordActivity).
+ * A refusal reported twice — the event carries the reason, the result only the input — keeps the
+ * reason it was first given.
+ */
+const markBlocked = (activity: ActivityEntry[], refusal: Extract<AgentEvent, { type: "blocked" }>, at: number): void => {
+  for (const entry of activity) {
+    if (entry.kind !== "tool" || entry.id !== refusal.id) continue;
+    entry.blocked ??= refusal.message;
+    return;
+  }
+  activity.push({
+    kind: "tool",
+    id: refusal.id,
+    tool: refusal.tool,
+    target: null,
+    edit: null,
+    blocked: refusal.message,
+    parent: null,
+    at,
+  });
+};
+
+/**
+ * Records one Activity entry. One call is one entry whichever the stream names first: an entry for a
+ * call already held — the placeholder a refusal appended — is filled in place and keeps its refusal.
+ */
+const recordActivity = (activity: ActivityEntry[], entry: ActivityAction, at: number): void => {
+  if (entry.kind === "tool") {
+    for (const held of activity) {
+      if (held.kind !== "tool" || held.id !== entry.id) continue;
+      held.tool = entry.tool;
+      held.target = entry.target;
+      held.edit = entry.edit;
+      held.parent = entry.parent;
+      return;
+    }
+  }
+  activity.push({ ...entry, at });
+};
 
 export function createRecordLifecycle<T extends AgentRecord>({
   kind,
@@ -183,10 +242,13 @@ export function createRecordLifecycle<T extends AgentRecord>({
 
   /** The record under a key this kind owns, when it is one this server wrote; a shape it never wrote is dropped, so it never comes back. */
   const accept = (key: string, record: unknown): T | null => {
-    // What every kind's record carries is judged here, once: a kind judges only the fields it adds.
-    if (isAgentRecord(record) && kind.valid(record)) return record;
-    store.deleteAgentSession(key);
-    return null;
+    if (!isAgentRecord(record) || !kind.valid(record)) {
+      store.deleteAgentSession(key);
+      return null;
+    }
+    // A record written before Activity existed carries no list: it recorded none, and starts one now.
+    record.activity ??= [];
+    return record;
   };
 
   /** The record on disk under `key`, or null when there is none or it is not one this server wrote. */
@@ -228,14 +290,14 @@ export function createRecordLifecycle<T extends AgentRecord>({
     inFlight.delete(key);
   };
 
-  /** What the run reported becomes the record, step by step: an id, a denial, a document, then the end. */
+  /** What the run reported becomes the record, step by step: an id, what it did, then the end. */
   const foldEvent = (record: T, event: AgentEvent): void => {
     if (event.type === "session-id") {
       record.sessionId = event.id;
-    } else if (event.type === "denied") {
-      recordDenial(record.denials, event.denial);
-    } else if (event.type === "wrote") {
-      kind.wrote?.(record, event.path);
+    } else if (event.type === "activity") {
+      recordActivity(record.activity, event.entry, clock());
+    } else if (event.type === "blocked") {
+      markBlocked(record.activity, event, clock());
     } else if (event.type === "result") {
       finish(record, { type: "result", text: event.text });
     } else {
@@ -268,7 +330,10 @@ export function createRecordLifecycle<T extends AgentRecord>({
               },
             };
       const turn = kind.turn?.(record) ?? {};
-      for await (const event of runner.run(prompt, { cwd, ...turn, ...ask })) {
+      for await (const event of runner.run(prompt, { cwd, ...turn, ...ask, signal: entry.controller.signal })) {
+        // A run the owner stopped takes nothing more from the stream: what it still yields changes
+        // nothing and saves nothing.
+        if (!kind.running(record)) break;
         foldEvent(record, event);
         if (!kind.running(record)) break;
         // Each step is saved too, so a run cut off by a restart still resumes by its id.
@@ -278,7 +343,8 @@ export function createRecordLifecycle<T extends AgentRecord>({
       // record makes of that.
       if (kind.running(record)) finish(record, { type: "unfinished" });
     } catch (error) {
-      finish(record, { type: "error", message: messageOf(error) });
+      // A run that fails after it already ended — the abort a stop caused is one — is no second end.
+      if (kind.running(record)) finish(record, { type: "error", message: messageOf(error) });
     }
     onFinish?.(record);
   };
@@ -292,7 +358,7 @@ export function createRecordLifecycle<T extends AgentRecord>({
       // a caller's bug, and there is no record to guess at.
       const record = input.record ?? kind.create?.(input.repo, input.number, clock());
       if (record === undefined) throw new Error(`a run of ${kind.name} was started with no record, and ${kind.name} has no create`);
-      const entry: Driving<T> = { record, answer: null };
+      const entry: Driving<T> = { record, answer: null, controller: new AbortController() };
       inFlight.set(key, entry);
       // The one write that opens the turn: the record on disk before the first event, so a restart
       // can mark it instead of losing it. A record the Item already has is replaced where it is, so
@@ -317,6 +383,19 @@ export function createRecordLifecycle<T extends AgentRecord>({
       if (stored(key) === null) return "none";
       store.deleteAgentSession(key);
       return "dismissed";
+    },
+    stop(repo, number) {
+      const entry = inFlight.get(keyOf(repo, number));
+      if (entry === undefined) return "none";
+      // The record ends before the stream does: what the run had done stays, the ending is the
+      // owner's, and the question it was waiting on closes with it.
+      const resolve = entry.answer;
+      entry.answer = null;
+      finish(entry.record, { type: "error", message: STOPPED_BY_OWNER });
+      entry.controller.abort();
+      // The run carries on with nothing to answer, rather than waiting on a question no one can see.
+      resolve?.({});
+      return "stopped";
     },
     answer(repo, number, answers) {
       const entry = inFlight.get(keyOf(repo, number));

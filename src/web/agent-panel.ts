@@ -28,7 +28,10 @@ import {
   agentPath,
   handoffPath,
   HANDOFF_COMMAND,
+  NEW_COMMAND,
+  newPath,
   offersHandoff,
+  offersNew,
   threadButton,
   threadStartsFolded,
   type ThreadCommand,
@@ -158,9 +161,9 @@ const canImplement = (detail: ItemDetail, implementation: Implementation | null)
 
 /**
  * Every slash command the Item offers now, in the order the panel lists them: the runs this page
- * can start, Implement when there is a directory to open the manager in, and Handoff once the
- * Thread has a session to hand over. Each carries the route its POST goes to, so the browser never
- * builds one.
+ * can start, Implement when there is a directory to open the manager in, Handoff once the Thread
+ * has a session to hand over, and `/new` once it has something to drop. Each carries the route its
+ * POST goes to, so the browser never builds one.
  */
 function threadCommands(detail: ItemDetail, implementation: Implementation | null, thread: Thread): ThreadCommand[] {
   const { repo, number } = detail.item;
@@ -173,6 +176,9 @@ function threadCommands(detail: ItemDetail, implementation: Implementation | nul
   }
   if (offersHandoff(thread)) {
     commands.push({ command: HANDOFF_COMMAND, path: handoffPath(repo, number) });
+  }
+  if (offersNew(thread)) {
+    commands.push({ command: NEW_COMMAND, path: newPath(repo, number) });
   }
   return commands;
 }
@@ -408,6 +414,58 @@ export function createAgentPanel(deps: AgentPanelDeps): AgentPanel {
   }
 
   /**
+   * POST /api/thread/<owner>/<name>/<n>/new: the owner drops the Item's Thread, so the next message
+   * starts an empty one. Only Forge View's record goes: Claude Code's own session files stay, and
+   * the Item's Agent Sessions are not the Thread's. A turn running or waiting is refused with the
+   * same words the Thread's other routes use.
+   */
+  function resetThread(owner: string, name: string, rawNumber: string, request: Request): Response {
+    if (!sameOrigin(request)) return new Response("forbidden", { status: 403 });
+
+    const ref = panelRef(owner, name, rawNumber);
+    if (ref instanceof Response) return ref;
+
+    const result = threads.reset(ref.repo, ref.number);
+    if (result === "reset") return new Response(null, { status: 204 });
+    return new Response(THREAD_BUSY[result], { status: 409 });
+  }
+
+  /**
+   * POST /api/thread/<owner>/<name>/<n>/stop: the owner stops the turn the Thread is running or
+   * waiting on. It ends at once with what it had done kept, and asks no confirmation; a Thread with
+   * nothing in flight has nothing to stop.
+   */
+  function stopThread(owner: string, name: string, rawNumber: string, request: Request): Response {
+    if (!sameOrigin(request)) return new Response("forbidden", { status: 403 });
+
+    const ref = panelRef(owner, name, rawNumber);
+    if (ref instanceof Response) return ref;
+
+    if (threads.stop(ref.repo, ref.number) === "stopped") return new Response(null, { status: 204 });
+    return new Response("nothing is running for this Thread", { status: 409 });
+  }
+
+  /**
+   * POST /api/agent/<kind>/<owner>/<name>/<n>/stop: the owner stops that kind's run. It ends failed
+   * at once, with what it had done kept, and a kind with no run in flight has nothing to stop.
+   */
+  function stopAgent(
+    kind: AgentSessionKind,
+    owner: string,
+    name: string,
+    rawNumber: string,
+    request: Request,
+  ): Response {
+    if (!sameOrigin(request)) return new Response("forbidden", { status: 403 });
+
+    const ref = panelRef(owner, name, rawNumber);
+    if (ref instanceof Response) return ref;
+
+    if (sessions.stop(ref.repo, ref.number, kind) === "stopped") return new Response(null, { status: 204 });
+    return new Response(`a ${kind} run is not going for this pull request`, { status: 409 });
+  }
+
+  /**
    * POST /api/thread/<owner>/<name>/<n>/handoff: the Thread's own session continues to write a
    * Handoff with the owner's `/handoff` skill. It is a turn, so a Thread already running or
    * waiting takes none, and one with no session has nothing to hand over.
@@ -473,15 +531,22 @@ export function createAgentPanel(deps: AgentPanelDeps): AgentPanel {
       return get(() => panelSwap(b, c, parts[4]!));
     }
     if (a === "thread" && b && c && parts[4] && parts.length === 6) {
-      // The three writes of one Thread: a message, the answer to the question it is waiting on,
-      // and the Handoff that continues its own session.
+      // The writes of one Thread: a message, the answer to the question it is waiting on, the
+      // Handoff that continues its own session, the stop that ends its turn, and the `/new` that
+      // drops it.
       if (request.method !== "POST") {
         return new Response("method not allowed", { status: 405, headers: { allow: "POST" } });
       }
       if (parts[5] === "messages") return postThreadMessage(b, c, parts[4]!, request);
       if (parts[5] === "answer") return answerThreadQuestion(b, c, parts[4]!, request);
       if (parts[5] === "handoff") return startThreadHandoff(b, c, parts[4]!, request);
+      if (parts[5] === "stop") return stopThread(b, c, parts[4]!, request);
+      if (parts[5] === "new") return resetThread(b, c, parts[4]!, request);
       return new Response("not found", { status: 404 });
+    }
+    if (a === "agent" && b && isAgentKind(b) && c && parts[4] && parts[5] && parts[6] === "stop" && parts.length === 7) {
+      if (request.method !== "POST") return new Response("method not allowed", { status: 405, headers: { allow: "POST" } });
+      return stopAgent(b, c, parts[4], parts[5], request);
     }
     if (a === "agent" && b && isAgentKind(b) && c && parts[4] && parts[5] && parts.length === 6) {
       // POST starts the run, a read says where it stands, DELETE dismisses a finished one. Any

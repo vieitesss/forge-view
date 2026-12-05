@@ -78,7 +78,8 @@ export function pairRows(rows: Row[]): SplitRow[] {
 export const MARK = { add: "+", del: "-", ctx: " ", hunk: "", note: "" } as const;
 const num = (n: number | null): SafeHtml => html`<span class="ln">${n}</span>`;
 
-function stackedHtml(rows: Row[]): SafeHtml {
+/** A patch's stacked lines: the renderer the Diff pane and the Agent Panel's Activity share. */
+export function stackedHtml(rows: Row[]): SafeHtml {
   const lines = rows.map(
     (r) => html`<div class="dl ${r.kind}">${num(r.old)}${num(r.new)}<span class="tx">${MARK[r.kind]}${r.text}</span></div>`,
   );

@@ -6,7 +6,7 @@ import { afterEach, expect, test } from "bun:test";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import type { AgentEvent, AgentQuestion, AgentRunner, Thread, ThreadState } from "../agent/index.ts";
+import type { ActivityAction, ActivityTool, AgentEvent, AgentQuestion, AgentRunner, Thread, ThreadState } from "../agent/index.ts";
 import { fakeRunner, inFlight, removeScratch, settle, yields, type FakeRunner } from "../agent/fake-runner.ts";
 import { EPOCH, fakeClock } from "../fake-clock.ts";
 import type { FullItem, Item, ItemDetail, ListedPR } from "../github/index.ts";
@@ -482,20 +482,22 @@ test("a run still going shows as a running turn, and the panel's dot says so", a
   expect(page).toContain(`<span class="thread-run-status running" role="status">running…</span>`);
   expect(runOf(page, "/api/agent/pr-body/acme/busy/7")).toContain("thread-run running");
   expect(page).not.toContain("data-agent-dismiss");
+  // The live run carries the Stop that ends it, where the ✕ sits once it is done.
+  expect(page).toContain(
+    `<button type="button" class="thread-dismiss" data-agent-stop="/api/agent/pr-body/acme/busy/7/stop" title="Stop this run">Stop</button>`,
+  );
   // A Thread with nothing said yet is not idle while one of its runs is: the dot says which is going.
   expect(page).toContain(`<span class="thread-dot running" role="img" aria-label="Agent Session running"`);
   // The other kind is still a command the panel carries.
   expect(carried(page).map((one) => one.command)).toEqual(["/update-pr-body", "/resolve-conflicts"]);
 });
 
-test("a finished run shows its result line, what it was refused, and the command that resumes it", async () => {
+test("a finished run shows its result line, the call auto mode refused, and the command that resumes it", async () => {
   const agent = fakeRunner(yields([
     { type: "session-id", id: "abc-123" },
-    { type: "denied", denial: { id: "t1", tool: "Bash", input: { command: "git push origin main" }, message: "auto mode blocked this" } },
-    // A denial the run only listed: no message, so the call itself is the line.
-    { type: "denied", denial: { id: "t2", tool: "Edit", input: { file_path: "src/web/styles.ts" }, message: null } },
-    // Neither a message nor an input: the tool alone is still worth reporting.
-    { type: "denied", denial: { id: "t3", tool: "WebFetch", input: {}, message: null } },
+    { type: "activity", entry: { kind: "tool", id: "b1", tool: "Bash", target: "git push origin main", edit: null, blocked: null, parent: null } },
+    // A refused call marks its own Activity entry, where the owner sees the call it happened to.
+    { type: "blocked", id: "b1", tool: "Bash", message: "auto mode blocked this" },
     { type: "result", text: "Rewrote the body: the why, then the change" },
   ]));
   const { store: s, panel } = panelApp({ agentRunner: agent });
@@ -507,9 +509,8 @@ test("a finished run shows its result line, what it was refused, and the command
   const page = render(panel, s, "acme/busy", 7).panel;
 
   expect(page).toContain(`<span class="thread-run-status done" role="status">Rewrote the body: the why, then the change</span>`);
-  expect(page).toContain("<code>Bash</code> auto mode blocked this");
-  expect(page).toContain("<code>Edit</code> src/web/styles.ts");
-  expect(page).toContain("<li><code>WebFetch</code></li>");
+  expect(page).toContain(`<li class="thread-act blocked"><div class="thread-act-call"><code>Bash</code>`);
+  expect(page).toContain(`<span class="thread-act-blocked" title="auto mode blocked this">auto mode blocked this</span>`);
   expect(page).toContain(`<code>claude --resume abc-123</code>`);
   expect(page).toContain(`data-thread-copy="claude --resume abc-123"`);
   // One turn, done, with the ✕ that dismisses it: the command it answers to is its own bubble.
@@ -519,10 +520,11 @@ test("a finished run shows its result line, what it was refused, and the command
   expect(page).toContain(`<button type="button" class="thread-dismiss" data-agent-dismiss`);
 });
 
-test("a run that failed says why, reports what it was refused, and offers no approval", async () => {
+test("a run that failed says why, shows the refused call it made, and offers no approval", async () => {
   const agent = fakeRunner(yields([
     { type: "session-id", id: "abc-456" },
-    { type: "denied", denial: { id: "t1", tool: "Bash", input: { command: "git push origin main" }, message: "auto mode blocked this" } },
+    { type: "activity", entry: { kind: "tool", id: "b1", tool: "Bash", target: "git push origin main", edit: null, blocked: null, parent: null } },
+    { type: "blocked", id: "b1", tool: "Bash", message: "auto mode blocked this" },
     { type: "error", message: "the SDK stream ended" },
   ]));
   const { store: s, panel } = panelApp({ agentRunner: agent });
@@ -534,9 +536,11 @@ test("a run that failed says why, reports what it was refused, and offers no app
   const page = render(panel, s, "acme/busy", 7).panel;
 
   expect(page).toContain(`<span class="thread-run-status failed" role="status">the SDK stream ended</span>`);
-  expect(page).toContain(`<ul class="thread-denials"><li><code>Bash</code> auto mode blocked this</li></ul>`);
+  expect(page).toContain(`<li class="thread-act blocked">`);
   expect(page).toContain("claude --resume abc-456");
   expect(runOf(page, "/api/agent/pr-body/acme/busy/7")).toContain("thread-run failed");
+  // Nothing is going, so there is no Stop: only a run in flight has one to offer.
+  expect(page).not.toContain("data-agent-stop");
   // Nothing is going and a run failed, so the dot says that rather than nothing.
   expect(page).toContain(`aria-label="Agent Session failed"`);
   expect(page).not.toContain("Approve");
@@ -650,7 +654,7 @@ test("one Item runs both kinds at once, each with its own status", async () => {
   expect(agent.prompts[1]).toContain("git merge");
 });
 
-test("a page shows each kind's own finished run: its result, its denials and its resume command", async () => {
+test("a page shows each kind's own finished run: its result and its resume command", async () => {
   // Each kind's run answers in its own words, so the panel's two lines cannot be one run twice.
   const agent = fakeRunner(async function* (prompt) {
     const body = prompt.includes("/visual-pr");
@@ -732,10 +736,9 @@ test("a finished run's turn outlives its command: a resolved PR keeps the record
   expect(page).toContain("data-agent-dismiss");
 });
 
-test("a finished conflict run says what it did, what it was refused, and how to resume it", async () => {
+test("a finished conflict run says what it did, that it made no call, and how to resume it", async () => {
   const agent = fakeRunner(yields([
     { type: "session-id", id: "abc-789" },
-    { type: "denied", denial: { id: "t1", tool: "Bash", input: { command: "git push origin main" }, message: "auto mode blocked this" } },
     { type: "result", text: "Merged origin/main: resolved src/a.ts" },
   ]));
   const { store: s, panel } = panelApp({ agentRunner: agent });
@@ -747,7 +750,8 @@ test("a finished conflict run says what it did, what it was refused, and how to 
   const page = render(panel, s, "acme/busy", 7).panel;
 
   expect(page).toContain(`<span class="thread-run-status done" role="status">Merged origin/main: resolved src/a.ts</span>`);
-  expect(page).toContain(`<ul class="thread-denials"><li><code>Bash</code> auto mode blocked this</li></ul>`);
+  // A run that made no call has no fold to open, and nothing else to report.
+  expect(page).not.toContain("thread-activity");
   expect(page).toContain("claude --resume abc-789");
   expect(runOf(page, `${RESOLVE}/7`)).toContain("thread-run done");
   // Still conflicting, so the command is still offered: the run can be asked for again.
@@ -970,9 +974,9 @@ test("a GET on a tracked Item with no Thread answers an empty one", async () => 
     state: "idle",
     sessionId: null,
     messages: [],
+    activity: [],
     handoff: null,
     question: null,
-    denials: [],
     error: null,
   });
 });
@@ -1086,14 +1090,15 @@ test("the Agent Panel route refuses an untracked repository and an Item the stor
 
 /* ---------- The Agent Panel: the Item's Thread, on the page ---------- */
 
-/** A run the Agent was refused an action in, and then stopped: what a Thread reports after it. */
+/** A run whose call auto mode refused, and which then stopped: what a Thread reports after it. */
 const refusedAgent = (): FakeRunner =>
   fakeRunner(async function* () {
     yield { type: "session-id", id: "sdk-thread" };
     yield {
-      type: "denied",
-      denial: { id: "t1", tool: "Bash", input: { command: "git push origin main" }, message: "auto mode blocked this" },
+      type: "activity",
+      entry: { kind: "tool", id: "b1", tool: "Bash", target: "git push origin main", edit: null, blocked: null, parent: null },
     };
+    yield { type: "blocked", id: "b1", tool: "Bash", message: "auto mode blocked this" };
     yield { type: "error", message: "the run stopped after a refused action" };
   });
 
@@ -1108,7 +1113,20 @@ const handoffAgent = (document: string | null): FakeRunner =>
       yield { type: "result", text: "It adds one widget." };
       return;
     }
-    if (document !== null) yield { type: "wrote", path: document };
+    if (document !== null) {
+      yield {
+        type: "activity",
+        entry: {
+          kind: "tool",
+          id: "w-handoff",
+          tool: "Write",
+          target: document,
+          edit: { path: document, hunks: [{ before: null, after: "# Handoff" }] },
+          blocked: null,
+          parent: null,
+        },
+      };
+    }
     yield { type: "result", text: "I wrote the handoff." };
   });
 
@@ -1188,8 +1206,8 @@ test("an open Thread shows the owner's words tinted and the agent's reply as Mar
   expect(page).not.toContain("<script>alert");
   expect(page).not.toContain(`href="javascript:`);
   // With a message in it the Thread's note still names the commands the Item offers: its PR body,
-  // and the Handoff its session now makes possible.
-  expect(page).toContain("Ask anything, or type /update-pr-body, /handoff.");
+  // the Handoff its session now makes possible, and the `/new` that drops what the Thread holds.
+  expect(page).toContain("Ask anything, or type /update-pr-body, /handoff, /new.");
   // The run has a session, so the header carries the one command that resumes it while idle too.
   expect(headOf(page)).toContain(`data-thread-copy="claude --resume sdk-thread"`);
 });
@@ -1250,6 +1268,8 @@ test("a waiting Thread asks its question on the page and answers it there", asyn
   expect(page).toContain("Answer the question above.");
   // Waiting on a question, the session it is in is still one the owner can resume.
   expect(headOf(page)).toContain(`data-thread-copy="claude --resume sdk-thread"`);
+  // Waiting is still the turn's: the owner can stop it from here, on the Thread's own route.
+  expect(page).toContain(`<button type="button" class="thread-copy" data-thread-stop="/api/thread/acme/app/5/stop" title="Stop this run">Stop</button>`);
 });
 
 test("a running Thread says so on the button, and its composer takes text but waits to send", async () => {
@@ -1265,9 +1285,11 @@ test("a running Thread says so on the button, and its composer takes text but wa
   // The agent answering owns the turn, and only sending waits for it: the box takes the next question.
   expect(page).not.toContain(`data-thread-input rows="1" disabled`);
   expect(page).toContain("The agent is answering. Ask again when it is done.");
+  // The agent answering owns the turn, and the owner can end it where they watch it.
+  expect(page).toContain(`<button type="button" class="thread-copy" data-thread-stop="/api/thread/acme/app/5/stop" title="Stop this run">Stop</button>`);
 });
 
-test("a failed Thread reports its error, what it was refused, and the command that resumes it", async () => {
+test("a failed Thread reports its error, shows the refused call in its Activity, and keeps its session", async () => {
   const { store: s, panel } = panelApp({ agentRunner: refusedAgent() });
   s.track("acme/app");
   s.putItem("acme/app", 5, detail("acme/app", 5));
@@ -1279,9 +1301,9 @@ test("a failed Thread reports its error, what it was refused, and the command th
   expect(page).toContain(`data-thread-state="failed"`);
   expect(page).toContain(`<span class="thread-dot failed"`);
   expect(page).toContain(`<p class="thread-error">the run stopped after a refused action</p>`);
-  // A refusal is a report, never an approval: the tool and the words the Agent read.
-  expect(page).toContain("Blocked, reported after the fact");
-  expect(page).toContain(`<ul class="thread-denials"><li><code>Bash</code> auto mode blocked this</li></ul>`);
+  // A refused call is the run's own report, in its place in the Activity: never an approval.
+  expect(page).toContain(`<li class="thread-act blocked"><div class="thread-act-call"><code>Bash</code>`);
+  expect(page).toContain(`<span class="thread-act-blocked" title="auto mode blocked this">auto mode blocked this</span>`);
   // The session the run stopped in is the header's command, not the report's.
   expect(headOf(page)).toContain(`data-thread-copy="claude --resume sdk-thread"`);
   // A stopped run leaves the box open: the owner's next message continues the Thread.
@@ -1308,7 +1330,10 @@ test("a Handoff turn continues the Thread's session and shows the document and t
   expect(thread.messages.map((message) => message.text)).toEqual(["What does it add?", "It adds one widget."]);
 
   const page = render(panel, s, "acme/app", 5).panel;
-  const turn = page.slice(page.indexOf("data-thread-handoff"), page.indexOf("</li>", page.indexOf("data-thread-handoff")));
+  const turn = page.slice(
+    page.indexOf("data-thread-handoff"),
+    page.indexOf("</li></ol>", page.indexOf("data-thread-handoff")),
+  );
   // The owner's command is their bubble, and under it one line: the document it wrote, copyable.
   expect(turn).toContain(`<div class="thread-bubble">/handoff</div>`);
   expect(turn).toContain(`<span class="thread-run-status done" role="status">Handoff written.</span>`);
@@ -1316,6 +1341,8 @@ test("a Handoff turn continues the Thread's session and shows the document and t
   expect(turn).toContain(`data-thread-copy="${document}"`);
   // The session's command is the header's one job, so the turn itself carries none.
   expect(turn).not.toContain("claude --resume");
+  // Nothing is running, so the composer offers no Stop.
+  expect(page).not.toContain("data-thread-stop");
 });
 
 test("a Handoff still running says so, and a Handoff that wrote no document says that", async () => {
@@ -1443,7 +1470,8 @@ test("/handoff is offered once the Thread has a session to hand over, and not be
   await threadState(panel, "idle");
   const offered = render(panel, s, "acme/app", 5).panel;
   expect(carried(offered)).toContainEqual({ command: "/handoff", path: "/api/thread/acme/app/5/handoff" });
-  expect(offered).toContain("Ask anything, or type /handoff.");
+  // The Thread has something to drop too, so `/new` is offered beside it.
+  expect(offered).toContain("Ask anything, or type /handoff, /new.");
 
   // A Handoff already going is not offered again while it runs.
   expect(await handoffThread(panel)).toBe(202);
@@ -1475,4 +1503,396 @@ test("the command list is the Item's own, and an Item that offers none says so",
   // A PR that is neither the owner's nor conflicting offers no command, and says what is left.
   expect(commandsOf(foreign)).toEqual([]);
   expect(foreign).toContain("<p>Ask anything about this Item.</p>");
+});
+
+/* ---------- Stop and /new: the owner ends a run, and drops a Thread ---------- */
+
+/** A Thread's run that does one thing and then never ends, as a turn still working does not. */
+const workingAgent = (): FakeRunner =>
+  fakeRunner(async function* () {
+    yield { type: "session-id", id: "sdk-thread" };
+    yield {
+      type: "activity",
+      entry: { kind: "tool", id: "b1", tool: "Bash", target: "bun test", edit: null, blocked: null, parent: null },
+    };
+    await new Promise<void>(() => {});
+  });
+
+/** Waits for the panel's Thread to show what its run has done so far. */
+const threadActivity = async (panel: AgentPanel, entries: number): Promise<Thread> => {
+  for (let i = 0; i < 100; i++) {
+    const thread = await threadOf(panel);
+    if (thread.activity.length >= entries) return thread;
+    await settle();
+  }
+  throw new Error(`the Thread never recorded ${entries} Activity entries`);
+};
+
+/** An Agent Session's record as the store holds it, for what its own route cannot show. */
+const recorded = (s: Store, key: string): { activity: unknown[] } =>
+  (s.agentSession(key) ?? { activity: [] }) as { activity: unknown[] };
+
+test("POST stop ends a running Thread at once, keeping its Activity, and 409s one with nothing running", async () => {
+  const { store: s, panel } = panelApp({ agentRunner: workingAgent() });
+  s.track("acme/app");
+  s.putItem("acme/app", 5, detail("acme/app", 5));
+
+  expect(await askThread(panel, "What does it add?")).toBe(202);
+  await threadActivity(panel, 1);
+  const stopped = await post(panel, "/api/thread/acme/app/5/stop");
+
+  expect(stopped.status).toBe(204);
+  const thread = await threadOf(panel);
+  expect(thread.state).toBe("failed");
+  expect(thread.error).toBe("You stopped this run.");
+  expect(thread.activity).toEqual([
+    { kind: "tool", id: "b1", tool: "Bash", target: "bun test", edit: null, blocked: null, parent: null, at: EPOCH },
+  ]);
+  // Nothing is running any more, so a second stop has nothing to stop.
+  expect((await post(panel, "/api/thread/acme/app/5/stop")).status).toBe(409);
+
+  // The same guards as every other write of the panel's.
+  expect((await post(panel, "/api/thread/acme/app/5/stop", { origin: "http://evil.example" })).status).toBe(403);
+  expect((await post(panel, "/api/thread/acme/other/5/stop")).status).toBe(404);
+  expect((await get(panel, "/api/thread/acme/app/5/stop")).status).toBe(405);
+});
+
+test("POST stop on an Agent Session ends that run, and 409s one with nothing running", async () => {
+  const { store: s, panel } = panelApp({ agentRunner: workingAgent() });
+  s.track("acme/busy");
+  s.putItem("acme/busy", 7, ownPr("acme/busy", 7));
+
+  expect((await post(panel, "/api/agent/pr-body/acme/busy/7")).status).toBe(202);
+  for (let i = 0; i < 100 && recorded(s, "acme/busy:7:pr-body").activity.length !== 1; i++) await settle();
+  expect((await post(panel, "/api/agent/pr-body/acme/busy/7/stop")).status).toBe(204);
+
+  const status = (await (await get(panel, "/api/agent/pr-body/acme/busy/7")).json()) as { status: string };
+  expect(status.status).toBe("failed");
+  expect(s.agentSession("acme/busy:7:pr-body")).toMatchObject({
+    state: "failed",
+    error: "You stopped this run.",
+    activity: [
+      { kind: "tool", id: "b1", tool: "Bash", target: "bun test", edit: null, blocked: null, parent: null, at: EPOCH },
+    ],
+  });
+  // A run that is over is nothing to stop, and the route says so.
+  expect((await post(panel, "/api/agent/pr-body/acme/busy/7/stop")).status).toBe(409);
+
+  expect((await post(panel, "/api/agent/pr-body/acme/busy/7/stop", { origin: "http://evil.example" })).status).toBe(403);
+  expect((await post(panel, "/api/agent/pr-body/acme/other/7/stop")).status).toBe(404);
+  expect((await get(panel, "/api/agent/pr-body/acme/busy/7/stop")).status).toBe(405);
+});
+
+test("POST /new forgets the Thread and leaves the Item's Agent Sessions alone", async () => {
+  const { store: s, panel } = panelApp({ agentRunner: answeringAgent("It adds a widget.") });
+  s.track("acme/app");
+  s.putItem("acme/app", 5, ownPr("acme/app", 5));
+
+  expect(await askThread(panel, "What does it add?")).toBe(202);
+  await threadState(panel, "idle");
+  expect((await post(panel, "/api/agent/pr-body/acme/app/5")).status).toBe(202);
+
+  expect((await post(panel, "/api/thread/acme/app/5/new")).status).toBe(204);
+  // The Thread is gone, session and all, so the next message starts an empty one.
+  expect(await threadOf(panel)).toMatchObject({ state: "idle", sessionId: null, messages: [], handoff: null });
+  expect(s.agentSession("acme/app:5:pr-body")).not.toBeNull();
+  // An Item with no Thread has nothing to drop, which is a reset all the same.
+  expect((await post(panel, "/api/thread/acme/app/5/new")).status).toBe(204);
+
+  expect((await post(panel, "/api/thread/acme/app/5/new", { origin: "http://evil.example" })).status).toBe(403);
+  expect((await post(panel, "/api/thread/acme/other/5/new")).status).toBe(404);
+  expect((await get(panel, "/api/thread/acme/app/5/new")).status).toBe(405);
+});
+
+test("POST /new is refused while the Thread runs or waits on a question", async () => {
+  const busy = panelApp({ agentRunner: busyAgent() });
+  busy.store.track("acme/app");
+  busy.store.putItem("acme/app", 5, detail("acme/app", 5));
+  expect(await askThread(busy.panel, "What does it add?")).toBe(202);
+  const running = await post(busy.panel, "/api/thread/acme/app/5/new");
+  expect(running.status).toBe(409);
+  expect(await running.text()).toContain("the agent is answering");
+  expect((await threadOf(busy.panel)).state).toBe("running");
+
+  const asking = panelApp({ agentRunner: askingAgent() });
+  asking.store.track("acme/app");
+  asking.store.putItem("acme/app", 5, detail("acme/app", 5));
+  expect(await askThread(asking.panel, "Which fruit?")).toBe(202);
+  await threadState(asking.panel, "waiting");
+  const waiting = await post(asking.panel, "/api/thread/acme/app/5/new");
+  expect(waiting.status).toBe(409);
+  expect(await waiting.text()).toContain("answer it");
+  // Refused, not dropped: the Thread is still there to answer.
+  expect((await threadOf(asking.panel)).question).toEqual(fruits);
+});
+
+test("/new is carried once the Thread has messages, and not while it runs or waits", async () => {
+  const { store: s, panel } = panelApp({ agentRunner: answeringAgent("It adds a widget.") });
+  s.track("acme/app");
+  s.putItem("acme/app", 5, detail("acme/app", 5));
+
+  /** The commands a page carries, by their words. */
+  const words = (page: string): string[] => carried(page).map((one) => one.command);
+
+  // A Thread nobody has posted in has nothing to drop.
+  expect(words(render(panel, s, "acme/app", 5).panel)).not.toContain("/new");
+
+  expect(await askThread(panel, "What does it add?")).toBe(202);
+  await threadState(panel, "idle");
+  expect(carried(render(panel, s, "acme/app", 5).panel)).toContainEqual({
+    command: "/new",
+    path: "/api/thread/acme/app/5/new",
+  });
+
+  const busy = panelApp({ agentRunner: busyAgent() });
+  busy.store.track("acme/app");
+  busy.store.putItem("acme/app", 5, detail("acme/app", 5));
+  expect(await askThread(busy.panel, "What does it add?")).toBe(202);
+  expect(words(render(busy.panel, busy.store, "acme/app", 5).panel)).not.toContain("/new");
+
+  const asking = panelApp({ agentRunner: askingAgent() });
+  asking.store.track("acme/app");
+  asking.store.putItem("acme/app", 5, detail("acme/app", 5));
+  expect(await askThread(asking.panel, "Which fruit?")).toBe(202);
+  await threadState(asking.panel, "waiting");
+  expect(words(render(asking.panel, asking.store, "acme/app", 5).panel)).not.toContain("/new");
+});
+
+/* ---------- Activity: what each turn did, folded under it (docs/adr/0005) ---------- */
+
+/** One tool call as the stream writes it, with nothing it did not do. */
+const callTo = (id: string, tool: string, target: string | null, extra: Partial<ActivityTool> = {}): ActivityTool => ({
+  kind: "tool",
+  id,
+  tool,
+  target,
+  edit: null,
+  blocked: null,
+  parent: null,
+  ...extra,
+});
+
+/** A runner that does one scripted turn per run, in order: each turn its own calls, then its answer. */
+const activityAgent = (turns: Array<{ entries: ActivityAction[]; text: string }>): FakeRunner => {
+  let turn = 0;
+  return fakeRunner(async function* () {
+    yield { type: "session-id", id: "sdk-thread" };
+    const scripted = turns[turn++] ?? { entries: [], text: "Nothing to do." };
+    for (const entry of scripted.entries) yield { type: "activity", entry };
+    yield { type: "result", text: scripted.text };
+  });
+};
+
+test("each turn's Activity folds under its own turn, and a Handoff's under its own line", async () => {
+  const { store: s, panel, clock } = panelApp({
+    agentRunner: activityAgent([
+      { entries: [callTo("a1", "Bash", "bun test")], text: "First answer." },
+      { entries: [callTo("b1", "Read", "src/a.ts"), callTo("b2", "Grep", "widget")], text: "Second answer." },
+      { entries: [callTo("h1", "Write", "/tmp/handoff.md")], text: "I wrote it." },
+    ]),
+  });
+  s.track("acme/app");
+  s.putItem("acme/app", 5, detail("acme/app", 5, { viewerDidAuthor: false }));
+
+  expect(await askThread(panel, "First?")).toBe(202);
+  await threadState(panel, "idle");
+  clock.advance(60_000);
+  expect(await askThread(panel, "Second?")).toBe(202);
+  await threadState(panel, "idle");
+  clock.advance(60_000);
+  expect(await handoffThread(panel)).toBe(202);
+  await threadState(panel, "idle");
+
+  const page = render(panel, s, "acme/app", 5).panel;
+  const key = (at: number): string => `data-activity-key="thread:${at}"`;
+  const first = page.indexOf(key(EPOCH));
+  const second = page.indexOf(key(EPOCH + 60_000));
+  const handoff = page.indexOf(key(EPOCH + 120_000));
+
+  // The first turn's fold sits under the agent's answer, and the second's under its own.
+  expect(first).toBeGreaterThan(page.indexOf("First answer."));
+  expect(second).toBeGreaterThan(page.indexOf("Second answer."));
+  expect(second).toBeGreaterThan(first);
+  // The Handoff continues the same list, and its entries fold under its own line.
+  expect(handoff).toBeGreaterThan(page.indexOf("data-thread-handoff"));
+  expect(handoff).toBeGreaterThan(second);
+
+  // Each block holds only its own turn's calls.
+  const one = page.slice(first, second);
+  const two = page.slice(second, handoff);
+  const three = page.slice(handoff);
+  expect(one).toContain("<summary>1 tool call</summary>");
+  expect(one).toContain("<code>Bash</code>");
+  expect(one).not.toContain("<code>Read</code>");
+  expect(two).toContain("<summary>2 tool calls</summary>");
+  expect(two).toContain("<code>Grep</code>");
+  expect(two).not.toContain("<code>Bash</code>");
+  expect(three).toContain("<summary>1 tool call</summary>");
+  expect(three).toContain("<code>Write</code>");
+});
+
+test("a subagent's calls and text nest under the call that started them, and an orphan stays on top", async () => {
+  const { store: s, panel } = panelApp({
+    agentRunner: activityAgent([
+      {
+        entries: [
+          callTo("c1", "Task", "explore the repo"),
+          { kind: "text", text: "Looking **inside**.", parent: "c1" },
+          callTo("c2", "Grep", "widget", { parent: "c1" }),
+          callTo("c3", "Read", "src/orphan.ts", { parent: "gone" }),
+        ],
+        text: "Done.",
+      },
+    ]),
+  });
+  s.track("acme/app");
+  s.putItem("acme/app", 5, detail("acme/app", 5));
+
+  expect(await askThread(panel, "What is in there?")).toBe(202);
+  await threadState(panel, "idle");
+  const page = render(panel, s, "acme/app", 5).panel;
+
+  // The subagent's text and call sit in a list of their own, inside the call that started them.
+  expect(page).toContain(
+    `<li class="thread-act"><div class="thread-act-call"><code>Task</code><span class="thread-act-target" title="explore the repo">explore the repo</span></div><ul class="thread-activity-list"><li class="thread-act"><div class="md muted"><p>Looking <strong>inside</strong>.</p></div></li><li class="thread-act"><div class="thread-act-call"><code>Grep</code>`,
+  );
+  // A parent the turn does not hold leaves the entry where it happened: at the top level.
+  expect(page).toContain(
+    `</ul></li><li class="thread-act"><div class="thread-act-call"><code>Read</code><span class="thread-act-target" title="src/orphan.ts">src/orphan.ts</span></div></li>`,
+  );
+});
+
+test("an auto-mode refusal marks the call it refused, in place, with its reason", async () => {
+  const { store: s, panel } = panelApp({
+    agentRunner: activityAgent([
+      {
+        entries: [
+          callTo("d1", "Read", "src/a.ts"),
+          callTo("d2", "Bash", "rm -rf .", { blocked: "auto mode blocked this" }),
+          callTo("d3", "Grep", "widget"),
+        ],
+        text: "Half of it.",
+      },
+    ]),
+  });
+  s.track("acme/app");
+  s.putItem("acme/app", 5, detail("acme/app", 5));
+
+  expect(await askThread(panel, "Delete it?")).toBe(202);
+  await threadState(panel, "idle");
+  const page = render(panel, s, "acme/app", 5).panel;
+
+  // The refused call is the same line, marked, with what auto mode said about it.
+  expect(page).toContain(
+    `<li class="thread-act blocked"><div class="thread-act-call"><code>Bash</code><span class="thread-act-target" title="rm -rf .">rm -rf .</span><span class="thread-act-blocked" title="auto mode blocked this">auto mode blocked this</span></div></li>`,
+  );
+  const refused = page.indexOf("thread-act blocked");
+  expect(refused).toBeGreaterThan(page.indexOf("<code>Read</code>"));
+  expect(page.indexOf("<code>Grep</code>")).toBeGreaterThan(refused);
+});
+
+test("an edit's Activity holds a folded diff of each hunk: before as deletions, after as additions", async () => {
+  const edit = {
+    path: "src/a.ts",
+    hunks: [
+      { before: "const a = 1;", after: "const a = 2;" },
+      { before: null, after: "export {}" },
+    ],
+  };
+  const { store: s, panel } = panelApp({
+    agentRunner: activityAgent([{ entries: [callTo("e1", "Edit", "src/a.ts", { edit })], text: "Changed it." }]),
+  });
+  s.track("acme/app");
+  s.putItem("acme/app", 5, detail("acme/app", 5));
+
+  expect(await askThread(panel, "Bump it?")).toBe(202);
+  await threadState(panel, "idle");
+  const page = render(panel, s, "acme/app", 5).panel;
+
+  expect(page).toContain(
+    `<details class="thread-act-edit" data-activity-key="thread:${EPOCH}:e1"><summary>Diff</summary><div class="diff diff-stacked"><div class="dl del"><span class="ln">1</span><span class="ln"></span><span class="tx">-const a = 1;</span></div><div class="dl add"><span class="ln"></span><span class="ln">1</span><span class="tx">+const a = 2;</span></div><div class="dl add"><span class="ln"></span><span class="ln">2</span><span class="tx">+export {}</span></div></div></details>`,
+  );
+});
+
+test("a hostile target and text are escaped wherever Activity shows them", async () => {
+  const { store: s, panel } = panelApp({
+    agentRunner: activityAgent([
+      {
+        entries: [callTo("x1", "Bash", `<img src=x onerror="alert(1)">`), { kind: "text", text: "# <script>alert(1)</script>", parent: null }],
+        text: "Read it.",
+      },
+    ]),
+  });
+  s.track("acme/app");
+  s.putItem("acme/app", 5, detail("acme/app", 5));
+
+  expect(await askThread(panel, "What is in it?")).toBe(202);
+  await threadState(panel, "idle");
+  const page = render(panel, s, "acme/app", 5).panel;
+
+  expect(page).toContain(
+    `<span class="thread-act-target" title="&lt;img src=x onerror=&quot;alert(1)&quot;&gt;">&lt;img src=x onerror=&quot;alert(1)&quot;&gt;</span>`,
+  );
+  expect(page).not.toContain(`<img src=x onerror="alert(1)">`);
+  expect(page).not.toContain("<script>alert(1)</script>");
+  expect(page).toContain("&lt;script&gt;alert(1)&lt;/script&gt;");
+});
+
+test("a turn that did nothing renders no Activity", async () => {
+  const { store: s, panel } = panelApp({ agentRunner: answeringAgent("It adds one widget.") });
+  s.track("acme/app");
+  s.putItem("acme/app", 5, detail("acme/app", 5));
+
+  expect(await askThread(panel, "What does it add?")).toBe(202);
+  await threadState(panel, "idle");
+  const page = render(panel, s, "acme/app", 5).panel;
+
+  expect(page).toContain("It adds one widget.");
+  expect(page).not.toContain("thread-activity");
+});
+
+test("a turn still running folds its Activity under the owner's bubble, and says it is running", async () => {
+  const agent = fakeRunner(async function* () {
+    yield { type: "session-id", id: "sdk-thread" };
+    yield { type: "activity", entry: callTo("r1", "Bash", "bun test") };
+    await new Promise<void>(() => {});
+  });
+  const { store: s, panel } = panelApp({ agentRunner: agent });
+  s.track("acme/app");
+  s.putItem("acme/app", 5, detail("acme/app", 5));
+
+  expect(await askThread(panel, "Run the tests?")).toBe(202);
+  await threadActivity(panel, 1);
+  const page = render(panel, s, "acme/app", 5).panel;
+  const key = page.indexOf(`data-activity-key="thread:${EPOCH}"`);
+
+  // There is no answer yet, so the fold sits under the owner's own bubble, and the summary says why
+  // it may still grow.
+  expect(key).toBeGreaterThan(page.indexOf(`<div class="thread-bubble">Run the tests?</div>`));
+  expect(page.slice(key, page.indexOf("</details>", key))).toContain("<summary>1 tool call · running</summary>");
+});
+
+test("an Agent Session's Activity folds under its own run line", async () => {
+  const agent = fakeRunner(
+    yields([
+      { type: "session-id", id: "sdk-pr" },
+      { type: "activity", entry: callTo("p1", "Read", "src/web/thread.ts") },
+      { type: "result", text: "Rewrote the body." },
+    ]),
+  );
+  const { store: s, panel } = panelApp({ agentRunner: agent });
+  s.track("acme/busy");
+  s.putItem("acme/busy", 7, ownPr("acme/busy", 7));
+
+  await post(panel, "/api/agent/pr-body/acme/busy/7");
+  await settle();
+  const page = render(panel, s, "acme/busy", 7).panel;
+  const start = page.indexOf(`data-agent-session="/api/agent/pr-body/acme/busy/7"`);
+  const key = page.indexOf(`data-activity-key="pr-body:${EPOCH}"`, start);
+  const block = page.slice(key, page.indexOf("</details>", key));
+
+  // The session's Activity folds under its own run's line, inside its turn.
+  expect(key).toBeGreaterThan(page.indexOf("thread-run-status", start));
+  expect(block).toContain("<summary>1 tool call</summary>");
+  expect(block).toContain("<code>Read</code>");
 });

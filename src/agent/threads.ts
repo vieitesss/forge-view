@@ -11,9 +11,17 @@ import {
   isTextOrNull,
   isTime,
   type RecordKind,
+  type StopRun,
 } from "./lifecycle.ts";
 import { buildHandoffPrompt, buildThreadPrompt } from "./prompt.ts";
-import { handoffDirectory, type AgentAnswers, type AgentQuestion, type AgentRunner, type DeniedAction } from "./runner.ts";
+import {
+  handoffDirectory,
+  WRITE,
+  type ActivityEntry,
+  type AgentAnswers,
+  type AgentQuestion,
+  type AgentRunner,
+} from "./runner.ts";
 
 /**
  * Where a Thread stands: `idle` between turns, `running` while the agent answers, `waiting` while
@@ -35,7 +43,7 @@ export interface ThreadMessage {
  */
 export interface ThreadHandoff {
   state: "running" | "done" | "failed";
-  /** The document the turn's approved write left; null while running, or when it wrote none. */
+  /** The document the turn's last top-level `Write` named; null while running, or when it wrote none. */
   path: string | null;
   /** Why a Handoff wrote no document; null unless it failed. */
   error: string | null;
@@ -52,12 +60,12 @@ export interface Thread {
   sessionId: string | null;
   /** What has been said, oldest first. */
   messages: ThreadMessage[];
+  /** What the agent did, over every turn the Thread has run, oldest first (docs/adr/0005). */
+  activity: ActivityEntry[];
   /** The last Handoff this Thread ran; null until one has. */
   handoff: ThreadHandoff | null;
   /** The question the run is waiting on; null unless the run asked one. */
   question: AgentQuestion[] | null;
-  /** The tool calls the run refused, in the order they were refused. */
-  denials: DeniedAction[];
   /** Why the last turn failed; null unless it did. */
   error: string | null;
 }
@@ -81,6 +89,9 @@ export type AnswerThread = "answered" | "none";
 /** What `handoff` did, for the route: 202, or the state that refused it. */
 export type StartHandoff = "started" | "no-session" | "running" | "waiting";
 
+/** What `reset` did, for the route: 204, or the state that refused it. */
+export type ResetThread = "reset" | "running" | "waiting";
+
 export interface Threads {
   /** The Item's Thread; one nobody has posted in yet is empty, so a page reads the same either way. */
   get(repo: string, number: number): Thread;
@@ -90,6 +101,14 @@ export interface Threads {
   answer(repo: string, number: number, answers: AgentAnswers): AnswerThread;
   /** Continues the Thread's own session to write a Handoff, or refuses while it cannot. */
   handoff(repo: string, number: number): StartHandoff;
+  /** Stops the turn the Thread is running or waiting on, keeping what it has done; `none` when neither. */
+  stop(repo: string, number: number): StopRun;
+  /**
+   * Forgets the Item's Thread from Forge View, so the next message starts an empty conversation.
+   * Only the Thread's record goes: the Item's Agent Sessions, and Claude Code's own session files,
+   * are nothing of this route's. Refused while a turn runs or waits.
+   */
+  reset(repo: string, number: number): ResetThread;
 }
 
 export interface ThreadsDeps {
@@ -135,6 +154,21 @@ const STOPPED = "the run died with the server: the server stopped before this tu
 /** What a Handoff says when its run ended with no document: nothing was written to continue from. */
 const NO_DOCUMENT = "the run wrote no document";
 
+/**
+ * The document a Handoff's run left: the last top-level `Write` it made since its line began, and one
+ * auto mode let through. A call a subagent made has a parent, and a refused call wrote nothing, so
+ * neither counts as the Handoff's own document.
+ */
+const wroteSince = (thread: Thread, since: number): string | null => {
+  for (let index = thread.activity.length - 1; index >= 0; index--) {
+    const entry = thread.activity[index];
+    if (entry?.kind !== "tool" || entry.parent !== null || entry.tool !== WRITE) continue;
+    if (entry.blocked !== null) continue;
+    if (entry.at >= since) return entry.target;
+  }
+  return null;
+};
+
 /** What a turn says when its run stopped without a reply: there is nothing to show the owner. */
 const UNFINISHED = "the run ended without a reply";
 
@@ -145,9 +179,9 @@ const empty = (repo: string, number: number): Thread => ({
   state: "idle",
   sessionId: null,
   messages: [],
+  activity: [],
   handoff: null,
   question: null,
-  denials: [],
   error: null,
 });
 
@@ -157,12 +191,8 @@ const threadKind: RecordKind<Thread> = {
   // A Thread's keys begin with its kind, so the Agent Sessions that share the table keep theirs.
   space: "prefix",
   valid: isThread,
-  // Every turn continues the one session, and only a Handoff turn — the one whose line is running —
-  // may write its one document.
-  turn: (thread) => ({
-    ...(thread.sessionId === null ? {} : { resume: thread.sessionId }),
-    ...(thread.handoff?.state === "running" ? { handoff: true } : {}),
-  }),
+  // Every turn continues the one session.
+  turn: (thread) => (thread.sessionId === null ? {} : { resume: thread.sessionId }),
   questions: {
     asked: (thread, questions) => {
       thread.state = "waiting";
@@ -172,10 +202,6 @@ const threadKind: RecordKind<Thread> = {
       thread.question = null;
       thread.state = "running";
     },
-  },
-  // Only a Handoff turn approves a write, and its document is what its line shows.
-  wrote: (thread, path) => {
-    if (thread.handoff !== null) thread.handoff.path = path;
   },
   // A question of its own is open, so the turn is still going: it is swept as one the server lost.
   running: (thread) => thread.state === "running" || thread.state === "waiting",
@@ -193,11 +219,12 @@ const threadKind: RecordKind<Thread> = {
   },
   end: (thread, outcome, at) => {
     const handoff = thread.handoff;
-    // A Handoff ends on its own line: the document its approved write left, or why it wrote none.
+    // A Handoff ends on its own line: the document its last `Write` named, or why it wrote none.
     if (handoff?.state === "running") {
       const why = outcome.type === "error" ? outcome.message : null;
       thread.state = "idle";
       thread.question = null;
+      handoff.path = wroteSince(thread, handoff.at);
       if (why === null && handoff.path !== null) {
         handoff.state = "done";
       } else {
@@ -277,6 +304,15 @@ export function createThreads({ runner, clock, store }: ThreadsDeps): Threads {
       // over and that this turn — and no other — may write the one document it leaves behind.
       lifecycle.start({ repo, number, prompt: buildHandoffPrompt(thread.repo, thread.number, handoffDirectory()), record: thread });
       return "started";
+    },
+    stop: (repo, number) => lifecycle.stop(repo, number),
+    reset(repo, number) {
+      const current = read(repo, number);
+      // A turn still going is a live run: its record is not the page's to drop.
+      if (current?.state === "running" || current?.state === "waiting") return current.state;
+      // Only the Thread's own record goes: the Item's Agent Sessions keep theirs.
+      lifecycle.dismiss(repo, number);
+      return "reset";
     },
   };
 }

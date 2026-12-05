@@ -14,8 +14,6 @@ export interface FakeRunner extends AgentRunner {
   prompts: string[];
   /** The session each of those prompts was told to continue; null for the ones that started one. */
   resumes: Array<string | null>;
-  /** Whether each run was told it is a Handoff, and may write its one document. */
-  handoffs: boolean[];
   /** The working directory each run was handed, oldest first. */
   cwds: string[];
 }
@@ -32,23 +30,50 @@ export const removeScratch = (): void => {
 export const fakeRunner = (script: Script): FakeRunner => {
   const prompts: string[] = [];
   const resumes: Array<string | null> = [];
-  const handoffs: boolean[] = [];
   const cwds: string[] = [];
   return {
     prompts,
     resumes,
-    handoffs,
     cwds,
     run: (prompt, options) => {
       prompts.push(prompt);
       resumes.push(options.resume ?? null);
-      handoffs.push(options.handoff === true);
       cwds.push(options.cwd);
       scratch.push(options.cwd);
-      return script(prompt, options);
+      return untilStopped(script(prompt, options), options.signal);
     },
   };
 };
+
+/**
+ * The run's events, until the owner stops it: a stopped run yields nothing more, even when its
+ * script is suspended on something that would never end by itself.
+ */
+async function* untilStopped(
+  events: AsyncIterable<AgentEvent>,
+  signal: AbortSignal | undefined,
+): AsyncGenerator<AgentEvent> {
+  if (signal === undefined) {
+    yield* events;
+    return;
+  }
+  let stop!: () => void;
+  const stopped = new Promise<null>((resolve) => {
+    stop = () => resolve(null);
+    if (signal.aborted) stop();
+    else signal.addEventListener("abort", stop, { once: true });
+  });
+  try {
+    const iterator = events[Symbol.asyncIterator]();
+    while (true) {
+      const step = await Promise.race([iterator.next(), stopped]);
+      if (step === null || step.done === true) return;
+      yield step.value;
+    }
+  } finally {
+    signal.removeEventListener("abort", stop);
+  }
+}
 
 /** A run that yields `events` in order and then stops. */
 export const yields =
