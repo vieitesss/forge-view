@@ -230,24 +230,28 @@ function activityLines(entries: readonly ActivityEntry[], key: string): SafeHtml
   return html`${top.map((entry) => activityLine(entry, nested, key))}`;
 }
 
-/** How many tool calls the turn made, said the way a summary says it. */
-const callsWords = (entries: readonly ActivityEntry[]): string => {
-  const calls = entries.filter((entry) => entry.kind === "tool").length;
-  return `${calls} tool ${calls === 1 ? "call" : "calls"}`;
-};
-
 /**
- * One turn's Activity, folded by default: the summary counts the calls it holds and says when the
- * turn is still running. The key — the kind and the moment the turn started — keeps the owner's
- * fold across the panel's swaps. A turn with nothing in it renders nothing.
+ * One turn's Activity, open and in order: the calls it made and what it said between them. The key —
+ * the kind and the moment the turn started — keeps each diff's fold across the panel's swaps. A turn
+ * with nothing in it renders nothing.
  */
-function activityBlock(kind: AgentSessionKind | "thread", at: number, entries: readonly ActivityEntry[], running: boolean): SafeHtml | null {
+function activityBlock(kind: AgentSessionKind | "thread", at: number, entries: readonly ActivityEntry[]): SafeHtml | null {
   if (entries.length === 0) return null;
   const key = `${kind}:${at}`;
-  return html`<details class="thread-activity" data-activity-key="${key}"><summary>${callsWords(entries)}${running && html` · running`}</summary><ul class="thread-activity-list">${activityLines(entries, key)}</ul></details>`;
+  return html`<div class="thread-activity" data-activity-key="${key}"><ul class="thread-activity-list">${activityLines(entries, key)}</ul></div>`;
 }
 
-/** One turn's Activity, and the moment the turn started: what folds under the turn's last line. */
+/**
+ * The turn's Activity without the words its reply already says: the run's result repeats the last
+ * top-level text block it wrote (src/agent/runner.ts), and rendered inline the reply would show twice.
+ * A subagent's text is not the turn's reply, so it stays where it nests.
+ */
+const withoutReply = (entries: readonly ActivityEntry[], reply: string | null): readonly ActivityEntry[] => {
+  const last = entries[entries.length - 1];
+  if (reply === null || last === undefined || last.kind !== "text" || last.parent !== null || last.text !== reply) return entries;
+  return entries.slice(0, -1);
+};
+/** One turn's Activity, and the moment the turn started: what sits under the turn's own message. */
 export interface ActivityTurn {
   at: number;
   entries: ActivityEntry[];
@@ -268,11 +272,11 @@ export function activityTurns(starts: readonly number[], activity: readonly Acti
   return turns;
 }
 
-/** One thing said: the owner's own words tinted, the agent's an open Markdown reply, and the turn's Activity under it. */
+/** One thing said: the owner's own words tinted with the turn's Activity under them, or the agent's open Markdown reply. */
 const turn = (message: ThreadMessage, activity: SafeHtml | null = null): SafeHtml =>
   message.from === "owner"
     ? html`<li class="thread-turn thread-owner">${who("You", message.at)}<div class="thread-bubble">${message.text}</div>${activity}</li>`
-    : html`<li class="thread-turn thread-agent">${who("Agent", message.at)}<div class="thread-bubble md">${renderMarkdown(message.text)}</div>${activity}</li>`;
+    : html`<li class="thread-turn thread-agent">${who("Agent", message.at)}<div class="thread-bubble md">${renderMarkdown(message.text)}</div></li>`;
 
 /**
  * One Agent Session, as the conversation shows it: the owner's command as their own bubble, then
@@ -288,7 +292,7 @@ function sessionTurn(session: AgentSession): SafeHtml {
     : html`<button type="button" class="thread-dismiss" data-agent-dismiss title="Dismiss this run" aria-label="Dismiss this run">✕</button>`;
   return html`<li class="thread-turn thread-owner thread-run ${session.state}" data-agent-session="${agentPath(session.repo, session.number, session.kind)}">${who("You", session.startedAt)}<div class="thread-bubble">${AGENT_COMMANDS[session.kind]}</div>
   <div class="thread-run-line"><span class="thread-run-status ${session.state}" role="status">${said ?? ""}</span>${end}</div>
-  ${activityBlock(session.kind, session.startedAt, session.activity, session.state === "running")}
+  ${activityBlock(session.kind, session.startedAt, withoutReply(session.activity, session.result))}
   ${resume && html`<div class="thread-command"><code>${resume}</code><button type="button" class="thread-copy" data-thread-copy="${resume}">Copy</button></div>`}
 </li>`;
 }
@@ -312,7 +316,7 @@ function handoffTurn(handoff: ThreadHandoff, activity: SafeHtml | null = null): 
 /**
  * The conversation in time order: the Thread's own messages, each Agent Session at the moment it
  * started, and the Thread's last Handoff, so a run reads in the place its command was sent. Each
- * turn's Activity folds under the turn's last line (docs/adr/0005).
+ * turn's Activity sits open under the owner's message that opened it (docs/adr/0005).
  */
 function conversation(thread: Thread, sessions: readonly AgentSession[]): SafeHtml {
   // A turn starts at an owner message or at the Handoff's line: its entries are what its run
@@ -323,34 +327,32 @@ function conversation(thread: Thread, sessions: readonly AgentSession[]): SafeHt
   ].sort((a, b) => a.at - b.at);
   const turns = activityTurns(starts.map((one) => one.at), thread.activity);
 
-  // Where a turn's last line is: an owner message opens one and the agent's replies continue it, so
-  // the fold lands under the answer, or under the owner's bubble while the run has not answered yet.
-  const opens = new Map(starts.flatMap((start, turn) => (start.index === null ? [] : [[start.index, turn] as const])));
-  const closes = new Map<number, number>();
-  let held: number | null = null;
-  thread.messages.forEach((message, index) => {
-    held = opens.get(index) ?? held;
-    if (held !== null) closes.set(held, index);
-  });
+  // The reply a turn's Activity precedes: the agent's own message before the next owner message. A
+  // Handoff opens no turn of its own, so it never ends the scan: the next owner message does.
+  const replies = new Map(
+    starts.flatMap((start, turn) => {
+      if (start.index === null) return [];
+      const next = starts.slice(turn + 1).find((one) => one.index !== null);
+      const end = next?.index ?? thread.messages.length;
+      const reply = thread.messages.slice(start.index + 1, end).find((message) => message.from === "agent");
+      return reply === undefined ? [] : [[turn, reply.text] as const];
+    }),
+  );
 
-  // The Thread runs one turn at a time: its last, unless a Handoff is the run that is going now.
-  const owners = thread.messages.flatMap((message) => (message.from === "owner" ? [message.at] : []));
-  const live = thread.handoff?.state === "running" || thread.state !== "running" ? null : (owners[owners.length - 1] ?? null);
-  const folds = new Map<number, SafeHtml>();
-  let handoffFold: SafeHtml | null = null;
+  // An Activity block sits under the message that opened its turn; a Handoff's sits under its own line.
+  const blocks = new Map<number, SafeHtml>();
+  let handoffBlock: SafeHtml | null = null;
   for (const [which, start] of starts.entries()) {
-    const entries = (turns[which] as ActivityTurn).entries;
-    const running = start.index === null ? thread.handoff?.state === "running" : start.at === live;
-    const block = activityBlock("thread", start.at, entries, running === true);
-    const close = closes.get(which);
-    if (start.index === null) handoffFold = block;
-    else if (block !== null && close !== undefined) folds.set(close, block);
+    const entries = withoutReply((turns[which] as ActivityTurn).entries, replies.get(which) ?? null);
+    const block = activityBlock("thread", start.at, entries);
+    if (start.index === null) handoffBlock = block;
+    else if (block !== null) blocks.set(start.index, block);
   }
 
   const items = [
-    ...thread.messages.map((message, index) => ({ at: message.at, turn: turn(message, folds.get(index) ?? null) })),
+    ...thread.messages.map((message, index) => ({ at: message.at, turn: turn(message, blocks.get(index) ?? null) })),
     ...sessions.map((session) => ({ at: session.startedAt, turn: sessionTurn(session) })),
-    ...(thread.handoff === null ? [] : [{ at: thread.handoff.at, turn: handoffTurn(thread.handoff, handoffFold) }]),
+    ...(thread.handoff === null ? [] : [{ at: thread.handoff.at, turn: handoffTurn(thread.handoff, handoffBlock) }]),
   ].sort((a, b) => a.at - b.at);
   return html`<ol class="thread-turns">${items.map((one) => one.turn)}</ol>`;
 }
@@ -383,6 +385,16 @@ function report(thread: Thread): SafeHtml | null {
   <p class="thread-error">${thread.error}</p>
 </div>`;
 }
+/**
+ * The spinner at the conversation's foot: while the Thread's own turn is going — a Handoff included,
+ * since its route runs one — or an Agent Session's is, and never while a question waits on the owner.
+ */
+function working(thread: Thread, sessions: readonly AgentSession[]): SafeHtml | null {
+  const going = thread.state === "running" || sessions.some((session) => session.state === "running");
+  if (!going) return null;
+  return html`<div class="thread-working" role="status" aria-label="Agent working"><span class="thread-spinner" aria-hidden="true"></span></div>`;
+}
+
 /** The first question the panel asks: what it is about, and the commands the Item offers. */
 const emptyThread = (repo: string, number: number, commands: readonly ThreadCommand[]): SafeHtml =>
   html`<div class="thread-empty">
@@ -452,7 +464,7 @@ export function agentPanel({ repo, number, thread, sessions, commands }: AgentPa
   const empty = threadStartsFolded(thread, sessions);
   return html`<aside class="agent-panel" id="agent-panel" aria-label="Thread about ${repo}#${number}" data-thread="${`${repo}#${number}`}" data-thread-poll="${threadPath(repo, number)}" data-thread-swap="${agentPanelPath(repo, number)}" data-thread-state="${thread.state}" data-thread-start="${empty ? "folded" : "open"}">
   <div class="thread-head">${threadButton(thread, sessions)}${sessionButton(thread)}</div>
-  <div class="thread-body">${empty ? emptyThread(repo, number, commands) : conversation(thread, sessions)}${thread.question && questionBlock(thread.question)}${report(thread)}</div>
+  <div class="thread-body">${empty ? emptyThread(repo, number, commands) : conversation(thread, sessions)}${thread.question && questionBlock(thread.question)}${report(thread)}${working(thread, sessions)}</div>
   ${composer(repo, number, thread, commands)}
 </aside>`;
 }
