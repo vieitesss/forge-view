@@ -233,6 +233,7 @@ test("a record on disk with a shape this server never wrote is dropped, not a cr
     finishedAt: EPOCH + 1000,
     result: "Rewrote the body.",
     error: null,
+    activity: [],
     denials: [],
   };
   first.putAgentSession("acme/widgets", "acme/widgets:42:pr-body", kept);

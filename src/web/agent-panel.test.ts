@@ -970,6 +970,7 @@ test("a GET on a tracked Item with no Thread answers an empty one", async () => 
     state: "idle",
     sessionId: null,
     messages: [],
+    activity: [],
     handoff: null,
     question: null,
     denials: [],
@@ -1108,7 +1109,20 @@ const handoffAgent = (document: string | null): FakeRunner =>
       yield { type: "result", text: "It adds one widget." };
       return;
     }
-    if (document !== null) yield { type: "wrote", path: document };
+    if (document !== null) {
+      yield {
+        type: "activity",
+        entry: {
+          kind: "tool",
+          id: "w-handoff",
+          tool: "Write",
+          target: document,
+          edit: { path: document, hunks: [{ before: null, after: "# Handoff" }] },
+          blocked: null,
+          parent: null,
+        },
+      };
+    }
     yield { type: "result", text: "I wrote the handoff." };
   });
 

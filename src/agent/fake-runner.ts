@@ -14,8 +14,6 @@ export interface FakeRunner extends AgentRunner {
   prompts: string[];
   /** The session each of those prompts was told to continue; null for the ones that started one. */
   resumes: Array<string | null>;
-  /** Whether each run was told it is a Handoff, and may write its one document. */
-  handoffs: boolean[];
   /** The working directory each run was handed, oldest first. */
   cwds: string[];
 }
@@ -32,17 +30,14 @@ export const removeScratch = (): void => {
 export const fakeRunner = (script: Script): FakeRunner => {
   const prompts: string[] = [];
   const resumes: Array<string | null> = [];
-  const handoffs: boolean[] = [];
   const cwds: string[] = [];
   return {
     prompts,
     resumes,
-    handoffs,
     cwds,
     run: (prompt, options) => {
       prompts.push(prompt);
       resumes.push(options.resume ?? null);
-      handoffs.push(options.handoff === true);
       cwds.push(options.cwd);
       scratch.push(options.cwd);
       return script(prompt, options);

@@ -6,7 +6,7 @@ import { EPOCH, fakeClock } from "../fake-clock.ts";
 import { openStore, type Store } from "../store/index.ts";
 import { fakeRunner, inFlight, removeScratch, settle, yields, type Script } from "./fake-runner.ts";
 import { buildHandoffPrompt } from "./prompt.ts";
-import { handoffDirectory, type AgentQuestion, type AgentRunner } from "./runner.ts";
+import { handoffDirectory, type AgentEvent, type AgentQuestion, type AgentRunner } from "./runner.ts";
 import { createAgentSessions } from "./sessions.ts";
 import { createThreads, type Threads, type ThreadsDeps } from "./threads.ts";
 
@@ -16,6 +16,20 @@ afterEach(removeScratch);
 
 /** A run that reports its session id and then its one result. */
 const says = (id: string, text: string): Script => yields([{ type: "session-id", id }, { type: "result", text }]);
+
+/** The Activity event for a call, as a run reports it: no `at` until the lifecycle stamps one. */
+const call = (id: string, tool: string, target: string, parent: string | null = null): AgentEvent => ({
+  type: "activity",
+  entry: {
+    kind: "tool",
+    id,
+    tool,
+    target,
+    edit: tool === "Write" ? { path: target, hunks: [{ before: null, after: "# Handoff" }] } : null,
+    blocked: null,
+    parent,
+  },
+});
 
 /** A run that asks its question once it has started, then answers with what the owner chose. */
 const asks =
@@ -193,6 +207,7 @@ test("an Item nobody asked about yet has an empty Thread", () => {
     state: "idle",
     sessionId: null,
     messages: [],
+    activity: [],
     handoff: null,
     question: null,
     denials: [],
@@ -259,7 +274,8 @@ test("a Handoff continues the Thread's own session and records the document it w
   const document = join(tmpdir(), "handoff-forge-view.md");
   const runner = fakeRunner(async function* () {
     yield { type: "session-id", id: "sdk-1" };
-    yield { type: "wrote", path: document };
+    yield { type: "activity", entry: { kind: "text", text: "Writing the handoff.", parent: null } };
+    yield call("w1", "Write", document);
     yield { type: "result", text: "I wrote the handoff." };
   });
   const threads = createThreads(deps(runner, store));
@@ -271,20 +287,114 @@ test("a Handoff continues the Thread's own session and records the document it w
   // told that it — and no other turn — may write the one document it leaves behind.
   expect(runner.prompts).toEqual([buildHandoffPrompt("acme/widgets", 42, handoffDirectory())]);
   expect(runner.resumes).toEqual(["sdk-1"]);
-  expect(runner.handoffs).toEqual([true]);
   // The document is the Handoff; the run's reply is not a message of its own.
   expect(thread.handoff).toEqual({ state: "done", path: document, error: null, at: EPOCH });
   expect(thread.messages.map((message) => message.text)).toEqual(["What does it add?", "It adds a widget."]);
+  // What the turn did is kept as its Activity, the document it wrote included.
+  expect(thread.activity).toEqual([
+    { kind: "text", text: "Writing the handoff.", parent: null, at: EPOCH },
+    {
+      kind: "tool",
+      id: "w1",
+      tool: "Write",
+      target: document,
+      edit: { path: document, hunks: [{ before: null, after: "# Handoff" }] },
+      blocked: null,
+      parent: null,
+      at: EPOCH,
+    },
+  ]);
 });
 
-test("an ordinary turn is not a Handoff, so the run reports no write", async () => {
+test("a Handoff takes the last Write its run made, and a subagent's Write is not one", async () => {
+  const store = trackedStore();
+  const first = createThreads(deps(fakeRunner(says("sdk-1", "It adds a widget.")), store));
+  first.post({ ...item, text: "What does it add?" });
+  await until(first, "idle");
+
+  const earlier = join(tmpdir(), "earlier-forge-view.md");
+  const last = join(tmpdir(), "last-forge-view.md");
+  const nested = join(tmpdir(), "subagent-forge-view.md");
+  const threads = createThreads(
+    deps(
+      fakeRunner(async function* () {
+        yield { type: "session-id", id: "sdk-1" };
+        yield call("w1", "Write", earlier);
+        yield call("w2", "Write", last);
+        // A subagent's Write nests under the call that started it, and comes after them both: it
+        // never names the document the owner is handed.
+        yield call("t1", "Task", "write the handoff");
+        yield call("w3", "Write", nested, "t1");
+        yield { type: "result", text: "I wrote the handoff." };
+      }),
+      store,
+    ),
+  );
+  expect(threads.handoff("acme/widgets", 42)).toBe("started");
+
+  const thread = await until(threads, "idle");
+  expect(thread.handoff).toEqual({ state: "done", path: last, error: null, at: EPOCH });
+});
+
+test("a Thread keeps one Activity list across its turns", async () => {
+  const store = trackedStore();
+  const first = createThreads(
+    deps(
+      fakeRunner(async function* () {
+        yield { type: "session-id", id: "sdk-1" };
+        yield { type: "activity", entry: { kind: "text", text: "Looking.", parent: null } };
+        yield { type: "result", text: "It adds a widget." };
+      }),
+      store,
+    ),
+  );
+  first.post({ ...item, text: "What does it add?" });
+  await until(first, "idle");
+
+  // The next turn is a new run on the same Thread: what the last one did stays where it was.
+  const threads = createThreads(deps(fakeRunner(yields([call("b1", "Bash", "bun test"), { type: "result", text: "It does." }])), store));
+  threads.post({ ...item, text: "Still?" });
+  const thread = await until(threads, "idle");
+
+  expect(thread.activity).toEqual([
+    { kind: "text", text: "Looking.", parent: null, at: EPOCH },
+    { kind: "tool", id: "b1", tool: "Bash", target: "bun test", edit: null, blocked: null, parent: null, at: EPOCH },
+  ]);
+});
+
+test("a Handoff whose only Write was a subagent's wrote no document of its own", async () => {
+  const store = trackedStore();
+  const first = createThreads(deps(fakeRunner(says("sdk-1", "It adds a widget.")), store));
+  first.post({ ...item, text: "What does it add?" });
+  await until(first, "idle");
+
+  const nested = join(tmpdir(), "subagent-forge-view.md");
+  const threads = createThreads(
+    deps(
+      fakeRunner(async function* () {
+        yield { type: "session-id", id: "sdk-1" };
+        yield call("t1", "Task", "read the diff");
+        // A subagent's Write is the subagent's work, not the document the owner is handed.
+        yield call("w1", "Write", nested, "t1");
+        yield { type: "result", text: "I could not write it." };
+      }),
+      store,
+    ),
+  );
+  expect(threads.handoff("acme/widgets", 42)).toBe("started");
+
+  const thread = await until(threads, "idle");
+  expect(thread.handoff).toEqual({ state: "failed", path: null, error: "the run wrote no document", at: EPOCH });
+});
+
+test("an ordinary turn is not a Handoff, so it writes no document", async () => {
   const runner = fakeRunner(says("sdk-1", "It adds a widget."));
   const threads = createThreads(deps(runner));
 
   threads.post({ ...item, text: "What does it add?" });
   await until(threads, "idle");
 
-  expect(runner.handoffs).toEqual([false]);
+  expect(runner.resumes).toEqual([null]);
 });
 
 test("a Handoff is refused with no session to continue, and while the Thread is running", async () => {
@@ -347,7 +457,7 @@ test("a Handoff the run fails says why, and keeps the document it had written", 
     deps(
       fakeRunner(async function* () {
         yield { type: "session-id", id: "sdk-1" };
-        yield { type: "wrote", path: document };
+        yield call("w1", "Write", document);
         yield { type: "error", message: "the model was rate limited" };
       }),
       store,

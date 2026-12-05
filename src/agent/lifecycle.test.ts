@@ -51,6 +51,7 @@ const probeKind = (name: string, space: KeySpace): RecordKind<Probe> => ({
     repo,
     number,
     sessionId: null,
+    activity: [],
     denials: [],
     state: "running",
     result: null,
@@ -187,6 +188,7 @@ test("a turn the caller makes is the record a run continues, and the kind says w
     repo: "acme/widgets",
     number: 42,
     sessionId: "sdk-1",
+    activity: [],
     denials: [],
     state: "idle",
     result: "an earlier turn",
@@ -311,6 +313,98 @@ test("the fold records the session id, the denials and the result, and ends the 
     ],
   });
   expect(lifecycle.get("acme/widgets", 42)).toMatchObject({ state: "done", result: "Done." });
+});
+
+test("a record written before Activity existed reads as a run that recorded none", () => {
+  const store = trackedStore();
+  // The shape the store already holds: a record with no `activity` field at all.
+  store.putAgentSession("acme/widgets", "acme/widgets:42:body", {
+    repo: "acme/widgets",
+    number: 42,
+    sessionId: "sdk-1",
+    denials: [],
+    state: "done",
+    result: "Done.",
+    error: null,
+    finishedAt: EPOCH,
+    question: null,
+  });
+
+  const lifecycle = createRecordLifecycle({
+    kind: probeKind("body", "suffix"),
+    runner: fakeRunner(inFlight),
+    clock: fakeClock(),
+    store,
+  });
+
+  expect(lifecycle.get("acme/widgets", 42)?.activity).toEqual([]);
+});
+
+test("the fold records each Activity entry with the clock's time, and marks a refused call where it is", async () => {
+  const { ended, onFinish } = ends();
+  const lifecycle = createRecordLifecycle({
+    kind: probeKind("body", "suffix"),
+    runner: fakeRunner(
+      yields([
+        { type: "session-id", id: "sdk-1" },
+        { type: "activity", entry: { kind: "text", text: "Looking.", parent: null } },
+        {
+          type: "activity",
+          entry: { kind: "tool", id: "b1", tool: "Bash", target: "git push", edit: null, blocked: null, parent: null },
+        },
+        { type: "blocked", id: "b1", tool: "Bash", message: "the classifier refused a push" },
+        // The same refusal reported twice changes nothing, and its call is still one entry.
+        { type: "blocked", id: "b1", tool: "Bash", message: "auto mode refused this call" },
+        // A refusal whose call the stream never showed is an entry of its own, naming nothing.
+        { type: "blocked", id: "w1", tool: "Write", message: "a rule refused it" },
+        { type: "result", text: "Done." },
+      ]),
+    ),
+    clock: fakeClock(),
+    store: trackedStore(),
+    onFinish,
+  });
+
+  lifecycle.start(start());
+
+  expect(await ended).toMatchObject({
+    activity: [
+      { kind: "text", text: "Looking.", parent: null, at: EPOCH },
+      {
+        kind: "tool",
+        id: "b1",
+        tool: "Bash",
+        target: "git push",
+        edit: null,
+        blocked: "the classifier refused a push",
+        parent: null,
+        at: EPOCH,
+      },
+      { kind: "tool", id: "w1", tool: "Write", target: null, edit: null, blocked: "a rule refused it", parent: null, at: EPOCH },
+    ],
+  });
+});
+
+test("the Activity shows on get while its run is still going", async () => {
+  const gate = deferred<void>();
+  const runner = fakeRunner(async function* () {
+    yield { type: "session-id", id: "sdk-1" };
+    yield { type: "activity", entry: { kind: "text", text: "Looking.", parent: null } };
+    await gate.promise;
+    yield { type: "result", text: "Done." };
+  });
+  const lifecycle = createRecordLifecycle({
+    kind: probeKind("body", "suffix"),
+    runner,
+    clock: fakeClock(),
+    store: trackedStore(),
+  });
+
+  lifecycle.start(start());
+  for (let i = 0; i < 100 && lifecycle.get("acme/widgets", 42)?.activity.length !== 1; i++) await settle();
+
+  expect(lifecycle.get("acme/widgets", 42)?.activity).toEqual([{ kind: "text", text: "Looking.", parent: null, at: EPOCH }]);
+  gate.resolve();
 });
 
 test("a run that ends with no result is failed with the kind's own line", async () => {

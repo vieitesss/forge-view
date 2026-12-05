@@ -17,7 +17,7 @@ mock.module("@anthropic-ai/claude-agent-sdk", () => ({
   },
 }));
 
-import { sdkRunner, type AgentQuestion } from "./runner.ts";
+import { sdkRunner, type ActivityAction, type AgentQuestion } from "./runner.ts";
 
 const scratch: string[] = [];
 const tempDir = (): string => {
@@ -80,7 +80,7 @@ test("every turn hands the SDK plain auto mode, with no ask rule and no tool wit
   for await (const _ of sdkRunner.run("hello", { cwd: tempDir(), ask })) {
     // The options, not the events, are what this test reads.
   }
-  for await (const _ of sdkRunner.run("/handoff", { cwd: tempDir(), ask, handoff: true })) {
+  for await (const _ of sdkRunner.run("/handoff", { cwd: tempDir(), ask })) {
     // As above.
   }
   for await (const _ of sdkRunner.run("/update-pr-body", { cwd: tempDir() })) {
@@ -95,28 +95,174 @@ test("every turn hands the SDK plain auto mode, with no ask rule and no tool wit
   }
 });
 
-test("a Handoff turn's Write names the document its line shows, and another turn's does not", async () => {
-  const document = join(tmpdir(), "handoff-forge-view.md");
-  // Auto mode no longer routes a `Write` to this runner, so the path comes from the stream instead.
-  const write = {
-    type: "assistant",
-    message: { content: [{ type: "tool_use", name: "Write", input: { file_path: document } }] },
-  };
+test("a turn's Activity is the text it wrote between its calls, and what each call worked on", async () => {
+  const entries = await activityOf([
+    {
+      type: "assistant",
+      parent_tool_use_id: null,
+      message: {
+        content: [
+          { type: "text", text: "Looking at the widget." },
+          // Empty text is not Activity.
+          { type: "text", text: "" },
+          { type: "tool_use", id: "b1", name: "Bash", input: { command: "bun test\n  --watch" } },
+          { type: "tool_use", id: "r1", name: "Read", input: { file_path: "src/widget.ts" } },
+          {
+            type: "tool_use",
+            id: "e1",
+            name: "Edit",
+            input: { file_path: "src/widget.ts", old_string: "a", new_string: "b" },
+          },
+          {
+            type: "tool_use",
+            id: "m1",
+            name: "MultiEdit",
+            input: {
+              file_path: "src/widget.ts",
+              edits: [
+                { old_string: "c", new_string: "d" },
+                { old_string: "e", new_string: "f" },
+              ],
+            },
+          },
+          { type: "tool_use", id: "w1", name: "Write", input: { file_path: "/tmp/handoff.md", content: "# Handoff" } },
+          // A call whose input names nothing is still a call, with nothing to name.
+          { type: "tool_use", id: "x1", name: "Bash", input: null },
+          // An editing call whose input is malformed has no edit to show.
+          { type: "tool_use", id: "x2", name: "Edit", input: { file_path: "src/widget.ts", old_string: 3 } },
+        ],
+      },
+    },
+  ]);
 
-  scripts.push([write]);
-  const handoffPaths: string[] = [];
-  for await (const event of sdkRunner.run("/handoff", { cwd: tempDir(), handoff: true })) {
-    if (event.type === "wrote") handoffPaths.push(event.path);
-  }
-  expect(handoffPaths).toEqual([document]);
-
-  scripts.push([write]);
-  const threadPaths: string[] = [];
-  for await (const event of sdkRunner.run("hello", { cwd: tempDir() })) {
-    if (event.type === "wrote") threadPaths.push(event.path);
-  }
-  expect(threadPaths).toEqual([]);
+  expect(entries).toEqual([
+    { kind: "text", text: "Looking at the widget.", parent: null },
+    { kind: "tool", id: "b1", tool: "Bash", target: "bun test --watch", edit: null, blocked: null, parent: null },
+    { kind: "tool", id: "r1", tool: "Read", target: "src/widget.ts", edit: null, blocked: null, parent: null },
+    {
+      kind: "tool",
+      id: "e1",
+      tool: "Edit",
+      target: "src/widget.ts",
+      edit: { path: "src/widget.ts", hunks: [{ before: "a", after: "b" }] },
+      blocked: null,
+      parent: null,
+    },
+    {
+      kind: "tool",
+      id: "m1",
+      tool: "MultiEdit",
+      target: "src/widget.ts",
+      edit: {
+        path: "src/widget.ts",
+        hunks: [
+          { before: "c", after: "d" },
+          { before: "e", after: "f" },
+        ],
+      },
+      blocked: null,
+      parent: null,
+    },
+    {
+      kind: "tool",
+      id: "w1",
+      tool: "Write",
+      target: "/tmp/handoff.md",
+      edit: { path: "/tmp/handoff.md", hunks: [{ before: null, after: "# Handoff" }] },
+      blocked: null,
+      parent: null,
+    },
+    { kind: "tool", id: "x1", tool: "Bash", target: null, edit: null, blocked: null, parent: null },
+    { kind: "tool", id: "x2", tool: "Edit", target: "src/widget.ts", edit: null, blocked: null, parent: null },
+  ]);
 });
+
+test("a subagent's text and calls nest under the call that started it", async () => {
+  const entries = await activityOf([
+    {
+      type: "assistant",
+      parent_tool_use_id: "t1",
+      message: {
+        content: [
+          { type: "text", text: "Reading the file." },
+          { type: "tool_use", id: "w1", name: "Write", input: { file_path: "/tmp/handoff.md", content: "# Handoff" } },
+        ],
+      },
+    },
+  ]);
+
+  expect(entries).toEqual([
+    { kind: "text", text: "Reading the file.", parent: "t1" },
+    {
+      kind: "tool",
+      id: "w1",
+      tool: "Write",
+      target: "/tmp/handoff.md",
+      edit: { path: "/tmp/handoff.md", hunks: [{ before: null, after: "# Handoff" }] },
+      blocked: null,
+      parent: "t1",
+    },
+  ]);
+});
+
+test("an assistant message shaped without its content is no Activity, and never fails the run", async () => {
+  const entries = await activityOf([
+    { type: "assistant", parent_tool_use_id: null, message: {} },
+    { type: "assistant", parent_tool_use_id: null, message: { content: null } },
+    { type: "assistant", parent_tool_use_id: null, message: { content: "Looking at the widget." } },
+  ]);
+
+  expect(entries).toEqual([]);
+});
+
+test("a refused call reports why it was refused, beside the denial it already reported", async () => {
+  scripts.push([
+    {
+      type: "system",
+      subtype: "permission_denied",
+      tool_use_id: "b1",
+      tool_name: "Bash",
+      decision_reason: "the classifier refused a push",
+    },
+  ]);
+  const events = await runEvents();
+
+  expect(events).toContainEqual({
+    type: "denied",
+    denial: { id: "b1", tool: "Bash", input: {}, message: "the classifier refused a push" },
+  });
+  expect(events).toContainEqual({ type: "blocked", id: "b1", tool: "Bash", message: "the classifier refused a push" });
+
+  // The result lists a refusal with its input but no reason of its own: it still says one.
+  scripts.push([
+    {
+      type: "result",
+      subtype: "success",
+      is_error: false,
+      result: "done",
+      permission_denials: [{ tool_use_id: "w1", tool_name: "Write", tool_input: { file_path: "src/widget.ts" } }],
+    },
+  ]);
+  const denied = await runEvents();
+  expect(denied).toContainEqual({ type: "blocked", id: "w1", tool: "Write", message: "auto mode refused this call" });
+});
+
+/** The Activity one run reports, in order, for the messages the test scripts. */
+const activityOf = async (messages: Array<Record<string, unknown>>): Promise<ActivityAction[]> => {
+  scripts.push(messages);
+  const entries: ActivityAction[] = [];
+  for await (const event of sdkRunner.run("hello", { cwd: tempDir() })) {
+    if (event.type === "activity") entries.push(event.entry);
+  }
+  return entries;
+};
+
+/** Every event one run reports, for the messages the test scripts. */
+const runEvents = async (): Promise<unknown[]> => {
+  const events: unknown[] = [];
+  for await (const event of sdkRunner.run("hello", { cwd: tempDir() })) events.push(event);
+  return events;
+};
 
 /** The callback one run hands the SDK, so its answers are the assertion, not a guess about them. */
 const canUseToolOf = async (
