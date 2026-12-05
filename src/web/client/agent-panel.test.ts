@@ -33,7 +33,7 @@ const flush = async (): Promise<void> => {
 
 /** One beat of the follow: the reads it makes, the swap they cause and what the swap starts. */
 const beat = async (): Promise<void> => {
-  jest.advanceTimersByTime(2000);
+  jest.advanceTimersByTime(1000);
   await flush();
 };
 
@@ -673,6 +673,82 @@ test("a session ending swaps the panel", async () => {
   // Nothing is busy on the panel the swap put there, so the follow stops.
   await beat();
   expect(asked).toHaveLength(2);
+});
+
+test("a call the run makes swaps the panel while its turn still runs", async () => {
+  jest.useFakeTimers();
+  const run = heldRun();
+  const item = staged(run.script);
+  await startCommand(item, "/update-pr-body");
+  const before = await shownOf(item.render());
+  run.finish();
+  await flush();
+  const after = await shownOf(item.render());
+  const page = fakePage(before, [before, after]);
+  const asked: string[] = [];
+  const going = (calls: number) => ({ ok: true, json: async () => ({ status: "running", activity: calls }) });
+  scripted(asked, {
+    [`GET ${before.runs[0]}`]: [going(1), going(1), going(2), { ok: true, json: async () => ({ status: "done", activity: 2 }) }],
+    [`GET ${before.swap}`]: [swapAnswer(before), swapAnswer(after)],
+  });
+
+  installAgentPanel();
+  page.listeners.get("DOMContentLoaded")?.(undefined);
+  await flush();
+
+  // The first beat is the page's own count: a call it already shows is not news.
+  expect(page.parsed).toEqual([]);
+  await beat();
+  // The count held: the same panel stays, though the run still says it is going.
+  expect(page.parsed).toEqual([]);
+  await beat();
+  // One more call, and the status still says running: the panel is read again and swapped.
+  expect(page.parsed).toEqual([before.panel]);
+  await beat();
+  // The run ended, and the swap puts a panel with nothing going on the page.
+  expect(page.parsed).toEqual([before.panel, after.panel]);
+  const reads = asked.length;
+  await beat();
+  // Nothing on that panel is busy: the follow stops, and asks nothing more.
+  expect(asked).toHaveLength(reads);
+});
+
+test("a Thread's next call swaps the panel while its turn still runs", async () => {
+  jest.useFakeTimers();
+  const run = heldRun();
+  const item = staged(run.script);
+  await startMessage(item, "What does it add?");
+  const before = await shownOf(item.render());
+  run.finish();
+  await flush();
+  const after = await shownOf(item.render());
+  const page = fakePage(before, [before, after]);
+  const asked: string[] = [];
+  const going = (calls: number) => ({
+    ok: true,
+    json: async () => ({ state: "running", activity: Array.from({ length: calls }, () => ({})) }),
+  });
+  scripted(asked, {
+    [`GET ${before.poll}`]: [going(1), going(2), { ok: true, json: async () => ({ state: "done", activity: [] }) }],
+    [`GET ${before.swap}`]: [swapAnswer(before), swapAnswer(after)],
+  });
+
+  installAgentPanel();
+  page.listeners.get("DOMContentLoaded")?.(undefined);
+  await flush();
+
+  expect(before.state).toBe("running");
+  expect(page.parsed).toEqual([]);
+  // A call landed under the same state: the count alone is what the swap answers.
+  await beat();
+  expect(page.parsed).toEqual([before.panel]);
+  await beat();
+  // The turn ended, and the swap puts a panel with nothing going on the page.
+  expect(page.parsed).toEqual([before.panel, after.panel]);
+  const reads = asked.length;
+  await beat();
+  // Nothing on that panel is busy: the follow stops, and asks nothing more.
+  expect(asked).toHaveLength(reads);
 });
 
 test("a panel that is not busy starts no poll", async () => {
