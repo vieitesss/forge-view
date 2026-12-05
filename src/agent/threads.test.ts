@@ -446,6 +446,43 @@ test("a Handoff whose run wrote no document says so, and the Thread takes anothe
   await until(threads, "idle");
 });
 
+test("a Handoff's Write that auto mode refused is no document, so the Handoff says it wrote none", async () => {
+  const store = trackedStore();
+  const first = createThreads(deps(fakeRunner(says("sdk-1", "It adds a widget.")), store));
+  first.post({ ...item, text: "What does it add?" });
+  await until(first, "idle");
+
+  const document = join(tmpdir(), "handoff-forge-view.md");
+  const threads = createThreads(
+    deps(
+      fakeRunner(
+        yields([
+          { type: "session-id", id: "sdk-1" },
+          call("w1", "Write", document),
+          { type: "blocked", id: "w1", tool: "Write", message: "auto mode refused this call" },
+          { type: "result", text: "I could not write it." },
+        ]),
+      ),
+      store,
+    ),
+  );
+  expect(threads.handoff("acme/widgets", 42)).toBe("started");
+
+  const thread = await until(threads, "idle");
+  expect(thread.handoff).toEqual({ state: "failed", path: null, error: "the run wrote no document", at: EPOCH });
+  // The refusal is the Activity's to show: the call is still there, blocked, and no document.
+  expect(thread.activity).toContainEqual({
+    kind: "tool",
+    id: "w1",
+    tool: "Write",
+    target: document,
+    edit: { path: document, hunks: [{ before: null, after: "# Handoff" }] },
+    blocked: "auto mode refused this call",
+    parent: null,
+    at: EPOCH,
+  });
+});
+
 test("a Handoff the run fails says why, and keeps the document it had written", async () => {
   const store = trackedStore();
   const first = createThreads(deps(fakeRunner(says("sdk-1", "It adds a widget.")), store));

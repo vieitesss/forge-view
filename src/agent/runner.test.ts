@@ -215,6 +215,31 @@ test("an assistant message shaped without its content is no Activity, and never 
   expect(entries).toEqual([]);
 });
 
+test("an assistant message with a malformed element keeps its other Activity, and never fails the run", async () => {
+  const entries = await activityOf([
+    {
+      type: "assistant",
+      parent_tool_use_id: null,
+      message: {
+        content: [
+          null,
+          42,
+          "Looking at the widget.",
+          // A text block the SDK shaped without its text says nothing to show.
+          { type: "text" },
+          { type: "text", text: 7 },
+          { type: "text", text: "" },
+          { type: "tool_use", id: "b1", name: "Bash", input: null },
+        ],
+      },
+    },
+  ]);
+
+  expect(entries).toEqual([
+    { kind: "tool", id: "b1", tool: "Bash", target: null, edit: null, blocked: null, parent: null },
+  ]);
+});
+
 test("a refused call reports why it was refused, beside the denial it already reported", async () => {
   scripts.push([
     {

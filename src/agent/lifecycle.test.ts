@@ -385,6 +385,43 @@ test("the fold records each Activity entry with the clock's time, and marks a re
   });
 });
 
+test("a refusal the stream names before its call fills the one entry that call gets", async () => {
+  const { ended, onFinish } = ends();
+  const lifecycle = createRecordLifecycle({
+    kind: probeKind("body", "suffix"),
+    runner: fakeRunner(
+      yields([
+        { type: "session-id", id: "sdk-1" },
+        // Auto mode refuses a subagent's call before its `tool_use` reaches the stream.
+        { type: "blocked", id: "b1", tool: "Bash", message: "the classifier refused a push" },
+        {
+          type: "activity",
+          entry: { kind: "tool", id: "b1", tool: "Bash", target: "git push", edit: null, blocked: null, parent: "t1" },
+        },
+        { type: "result", text: "Done." },
+      ]),
+    ),
+    clock: fakeClock(),
+    store: trackedStore(),
+    onFinish,
+  });
+
+  lifecycle.start(start());
+
+  expect((await ended).activity).toEqual([
+    {
+      kind: "tool",
+      id: "b1",
+      tool: "Bash",
+      target: "git push",
+      edit: null,
+      blocked: "the classifier refused a push",
+      parent: "t1",
+      at: EPOCH,
+    },
+  ]);
+});
+
 test("the Activity shows on get while its run is still going", async () => {
   const gate = deferred<void>();
   const runner = fakeRunner(async function* () {

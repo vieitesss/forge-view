@@ -11,7 +11,7 @@ import { join } from "node:path";
 import type { Clock } from "../clock.ts";
 import { foldRepo, parseRepo } from "../repo-id.ts";
 import type { Store } from "../store/index.ts";
-import type { AgentAnswers, ActivityEntry, AgentEvent, AgentQuestion, AgentRunner, DeniedAction } from "./runner.ts";
+import type { ActivityAction, AgentAnswers, ActivityEntry, AgentEvent, AgentQuestion, AgentRunner, DeniedAction } from "./runner.ts";
 import { recordDenial } from "./runner.ts";
 
 /**
@@ -164,8 +164,9 @@ const messageOf = (error: unknown): string => (error instanceof Error ? error.me
 
 /**
  * Marks the call auto mode refused, on the Activity entry that call already has; a refusal the
- * stream names before its call becomes an entry of its own. A refusal reported twice — the event
- * carries the reason, the result only the input — keeps the reason it was first given.
+ * stream names before its call is recorded alone, and filled when its call arrives (recordActivity).
+ * A refusal reported twice — the event carries the reason, the result only the input — keeps the
+ * reason it was first given.
  */
 const markBlocked = (activity: ActivityEntry[], refusal: Extract<AgentEvent, { type: "blocked" }>, at: number): void => {
   for (const entry of activity) {
@@ -183,6 +184,24 @@ const markBlocked = (activity: ActivityEntry[], refusal: Extract<AgentEvent, { t
     parent: null,
     at,
   });
+};
+
+/**
+ * Records one Activity entry. One call is one entry whichever the stream names first: an entry for a
+ * call already held — the placeholder a refusal appended — is filled in place and keeps its refusal.
+ */
+const recordActivity = (activity: ActivityEntry[], entry: ActivityAction, at: number): void => {
+  if (entry.kind === "tool") {
+    for (const held of activity) {
+      if (held.kind !== "tool" || held.id !== entry.id) continue;
+      held.tool = entry.tool;
+      held.target = entry.target;
+      held.edit = entry.edit;
+      held.parent = entry.parent;
+      return;
+    }
+  }
+  activity.push({ ...entry, at });
 };
 
 export function createRecordLifecycle<T extends AgentRecord>({
@@ -266,7 +285,7 @@ export function createRecordLifecycle<T extends AgentRecord>({
     } else if (event.type === "denied") {
       recordDenial(record.denials, event.denial);
     } else if (event.type === "activity") {
-      record.activity.push({ ...event.entry, at: clock() });
+      recordActivity(record.activity, event.entry, clock());
     } else if (event.type === "blocked") {
       markBlocked(record.activity, event, clock());
     } else if (event.type === "result") {

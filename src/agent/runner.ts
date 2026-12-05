@@ -182,8 +182,11 @@ const activityOf = (message: SDKAssistantMessage): AgentEvent[] => {
   const parent = message.parent_tool_use_id ?? null;
   const events: AgentEvent[] = [];
   for (const block of content) {
+    // An element the SDK shaped differently is no Activity: it is skipped, never a failure.
+    if (typeof block !== "object" || block === null) continue;
     if (block.type === "text") {
-      if (block.text !== "") events.push({ type: "activity", entry: { kind: "text", text: block.text, parent } });
+      if (typeof block.text !== "string" || block.text === "") continue;
+      events.push({ type: "activity", entry: { kind: "text", text: block.text, parent } });
       continue;
     }
     if (block.type !== "tool_use") continue;

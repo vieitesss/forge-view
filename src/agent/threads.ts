@@ -146,12 +146,15 @@ const STOPPED = "the run died with the server: the server stopped before this tu
 const NO_DOCUMENT = "the run wrote no document";
 
 /**
- * The document a Handoff's run left: the last top-level `Write` it made since its line began. A call
- * a subagent made has a parent, so it never counts as the Handoff's own document.
+ * The document a Handoff's run left: the last top-level `Write` it made since its line began, and one
+ * auto mode let through. A call a subagent made has a parent, and a refused call wrote nothing, so
+ * neither counts as the Handoff's own document.
  */
-const wroteSince = (thread: Thread, since: number): string | null => {  for (let index = thread.activity.length - 1; index >= 0; index--) {
+const wroteSince = (thread: Thread, since: number): string | null => {
+  for (let index = thread.activity.length - 1; index >= 0; index--) {
     const entry = thread.activity[index];
     if (entry?.kind !== "tool" || entry.parent !== null || entry.tool !== WRITE) continue;
+    if (entry.blocked !== null) continue;
     if (entry.at >= since) return entry.target;
   }
   return null;
