@@ -64,6 +64,18 @@ const threadHolding = (activity: ActivityEntry[]): Thread => ({
   error: null,
 });
 
+/** A Thread the test writes out in full: the turns, whatever ran between them, and the Activity. */
+const threadOf = (thread: Pick<Thread, "messages" | "activity"> & Partial<Thread>): Thread => ({
+  repo: "acme/widgets",
+  number: 7,
+  state: "idle",
+  sessionId: "s1",
+  handoff: null,
+  question: null,
+  error: null,
+  ...thread,
+});
+
 /** One Activity entry rendered in the panel: what the turn's fold would read. */
 const rendered = (activity: ActivityEntry[]): string =>
   String(agentPanel({ repo: "acme/widgets", number: 7, sessions: [], commands: [], thread: threadHolding(activity) }));
@@ -136,4 +148,61 @@ test("a CRLF file's diff rows carry no trailing carriage return", () => {
 
   expect(page).toContain("Diff");
   expect(page).not.toContain("\r");
+});
+
+test("a turn's reply scan stops at the next owner message, not past a Handoff after it", () => {
+  // The first turn's run failed, so it has no reply of its own; a Handoff then opens no turn, and
+  // the second turn's reply repeats only the second turn's text.
+  const page = String(
+    agentPanel({
+      repo: "acme/widgets",
+      number: 7,
+      sessions: [],
+      commands: [],
+      thread: threadOf({
+        messages: [
+          { from: "owner", text: "First", at: 3000 },
+          { from: "owner", text: "Second", at: 4000 },
+          { from: "agent", text: "Shared text", at: 4500 },
+        ],
+        handoff: { state: "done", at: 3500, path: "handoff.md", error: null },
+        activity: [
+          { kind: "text", text: "Shared text", parent: null, at: 3100 },
+          { kind: "text", text: "Shared text", parent: null, at: 4100 },
+        ],
+      }),
+    }),
+  );
+
+  // The first turn has no reply, so its Activity keeps what it said.
+  expect(page).toContain('data-activity-key="thread:3000"');
+  // Only the second turn's text repeats its reply: the page says it twice, not once and not three times.
+  expect(page.split("Shared text").length - 1).toBe(2);
+});
+
+test("a subagent's text entry stays nested when it repeats the reply", () => {
+  const page = String(
+    agentPanel({
+      repo: "acme/widgets",
+      number: 7,
+      sessions: [],
+      commands: [],
+      thread: threadOf({
+        messages: [
+          { from: "owner", text: "Check", at: 2000 },
+          { from: "agent", text: "All good.", at: 2100 },
+        ],
+        activity: [
+          { kind: "tool", id: "sub-1", tool: "Task", target: "explore", edit: null, blocked: null, parent: null, at: 2050 },
+          { kind: "text", text: "All good.", parent: "sub-1", at: 2075 },
+        ],
+      }),
+    }),
+  );
+
+  // The nested text is what the subagent said, not the top-level reply, so it stays under its Task call.
+  expect(page).toContain(
+    '<li class="thread-act"><div class="thread-act-call"><code>Task</code><span class="thread-act-target" title="explore">explore</span></div><ul class="thread-activity-list"><li class="thread-act"><div class="md muted"><p>All good.</p></div></li></ul></li>',
+  );
+  expect(page.split("All good.").length - 1).toBe(2);
 });

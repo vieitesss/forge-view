@@ -243,11 +243,12 @@ function activityBlock(kind: AgentSessionKind | "thread", at: number, entries: r
 
 /**
  * The turn's Activity without the words its reply already says: the run's result repeats the last
- * text block it wrote (src/agent/runner.ts), and rendered inline the reply would show twice.
+ * top-level text block it wrote (src/agent/runner.ts), and rendered inline the reply would show twice.
+ * A subagent's text is not the turn's reply, so it stays where it nests.
  */
 const withoutReply = (entries: readonly ActivityEntry[], reply: string | null): readonly ActivityEntry[] => {
   const last = entries[entries.length - 1];
-  if (reply === null || last === undefined || last.kind !== "text" || last.text !== reply) return entries;
+  if (reply === null || last === undefined || last.kind !== "text" || last.parent !== null || last.text !== reply) return entries;
   return entries.slice(0, -1);
 };
 /** One turn's Activity, and the moment the turn started: what sits under the turn's own message. */
@@ -326,11 +327,13 @@ function conversation(thread: Thread, sessions: readonly AgentSession[]): SafeHt
   ].sort((a, b) => a.at - b.at);
   const turns = activityTurns(starts.map((one) => one.at), thread.activity);
 
-  // The reply a turn's Activity precedes: the agent's own message before the next turn opens.
+  // The reply a turn's Activity precedes: the agent's own message before the next owner message. A
+  // Handoff opens no turn of its own, so it never ends the scan: the next owner message does.
   const replies = new Map(
     starts.flatMap((start, turn) => {
       if (start.index === null) return [];
-      const end = starts[turn + 1]?.index ?? thread.messages.length;
+      const next = starts.slice(turn + 1).find((one) => one.index !== null);
+      const end = next?.index ?? thread.messages.length;
       const reply = thread.messages.slice(start.index + 1, end).find((message) => message.from === "agent");
       return reply === undefined ? [] : [[turn, reply.text] as const];
     }),
