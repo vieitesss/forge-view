@@ -310,12 +310,17 @@ export function createAgentPanel(deps: AgentPanelDeps): AgentPanel {
     return Response.json({ status: session.state }, { status: 202 });
   }
 
-  /** GET /api/agent/<kind>/…: where the Item's session of that kind stands; 404 when none was started. */
+  /**
+   * GET /api/agent/<kind>/…: where the Item's session of that kind stands, and how many calls it has
+   * recorded, so the page can swap a run's Activity in while it runs; 404 when none was started.
+   */
   function agentStatus(kind: AgentSessionKind, owner: string, name: string, rawNumber: string): Response {
     const ref = panelRef(owner, name, rawNumber);
     if (ref instanceof Response) return ref;
     const session = sessions.get(ref.repo, ref.number, kind);
-    return session ? Response.json({ status: session.state }) : new Response("not found", { status: 404 });
+    return session
+      ? Response.json({ status: session.state, activity: session.activity.length })
+      : new Response("not found", { status: 404 });
   }
 
   /**

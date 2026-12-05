@@ -317,7 +317,34 @@ test("the status route reports the run until it ends, and nothing for a PR never
   const running = await get(panel, "/api/agent/pr-body/acme/busy/7");
 
   expect(never.status).toBe(404);
-  expect(await running.json()).toEqual({ status: "running" });
+  expect(await running.json()).toEqual({ status: "running", activity: 0 });
+});
+
+test("the status route says how much Activity the run recorded, so the page can swap on it", async () => {
+  let finish!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    finish = resolve;
+  });
+  const agent = fakeRunner(async function* () {
+    yield { type: "session-id", id: "sdk-1" };
+    yield { type: "activity", entry: callTo("t-1", "Bash", "bun test") };
+    yield { type: "activity", entry: callTo("t-2", "Read", "src/web/agent-panel.ts") };
+    await gate;
+    yield { type: "result", text: "Rewrote the body" };
+  });
+  const { store: s, panel } = panelApp({ agentRunner: agent });
+  s.track("acme/busy");
+  s.putItem("acme/busy", 7, ownPr("acme/busy", 7));
+
+  await post(panel, "/api/agent/pr-body/acme/busy/7");
+  await settle();
+  const going = await (await get(panel, "/api/agent/pr-body/acme/busy/7")).json();
+  finish();
+  await settle();
+  const ended = await (await get(panel, "/api/agent/pr-body/acme/busy/7")).json();
+
+  expect(going).toEqual({ status: "running", activity: 2 });
+  expect(ended).toEqual({ status: "done", activity: 2 });
 });
 
 test("a run of an untracked repository is neither served nor listed, and keeps no record", async () => {
@@ -393,7 +420,7 @@ test("a finished run forces the Item's refresh, so the new body shows without wa
 
   // One forced read before the run is allowed to start, one after it wrote the body.
   expect(refreshed).toEqual(["acme/busy:pr:7:force=true", "acme/busy:pr:7:force=true"]);
-  expect(await (await get(panel, "/api/agent/pr-body/acme/busy/7")).json()).toEqual({ status: "done" });
+  expect(await (await get(panel, "/api/agent/pr-body/acme/busy/7")).json()).toEqual({ status: "done", activity: 0 });
 });
 
 test("a finished run survives a restart: the next server reads it back from the store", async () => {
@@ -412,7 +439,7 @@ test("a finished run survives a restart: the next server reads it back from the 
 
   expect(page).toContain(`<span class="thread-run-status done" role="status">Rewrote the body</span>`);
   expect(page).toContain("claude --resume s-9");
-  expect(await (await get(restarted.panel, "/api/agent/pr-body/acme/busy/7")).json()).toEqual({ status: "done" });
+  expect(await (await get(restarted.panel, "/api/agent/pr-body/acme/busy/7")).json()).toEqual({ status: "done", activity: 0 });
 });
 
 test("each kind's gate decides the commands the composer carries, and Copilot's icon is not one", async () => {
@@ -647,8 +674,8 @@ test("one Item runs both kinds at once, each with its own status", async () => {
 
   expect(await body.json()).toEqual({ status: "running" });
   expect(await resolve.json()).toEqual({ status: "running" });
-  expect(await bodyStatus.json()).toEqual({ status: "running" });
-  expect(await resolveStatus.json()).toEqual({ status: "running" });
+  expect(await bodyStatus.json()).toEqual({ status: "running", activity: 0 });
+  expect(await resolveStatus.json()).toEqual({ status: "running", activity: 0 });
   expect(agent.prompts).toHaveLength(2);
   expect(agent.prompts[0]).toContain("/visual-pr");
   expect(agent.prompts[1]).toContain("git merge");
@@ -713,7 +740,7 @@ test("DELETE refuses a run still going, and leaves it running", async () => {
 
   expect(refused.status).toBe(409);
   expect(await refused.text()).toContain("a resolve-conflicts run is still going for this pull request");
-  expect(await (await get(panel, `${RESOLVE}/7`)).json()).toEqual({ status: "running" });
+  expect(await (await get(panel, `${RESOLVE}/7`)).json()).toEqual({ status: "running", activity: 0 });
 });
 
 test("a finished run's turn outlives its command: a resolved PR keeps the record and offers no conflict run", async () => {
