@@ -117,16 +117,22 @@ html[data-sidebar="collapsed"] .sidebar .home-link .hint { display: none; }
 h1 { font-size: 22px; line-height: 1.3; margin: 0 0 var(--space-2); text-wrap: balance; }
 h2 { font-size: 15px; text-wrap: balance; }
 .muted { color: var(--muted); }
-.badge { display: inline-flex; align-items: center; gap: var(--space-1); font-size: 11px; text-transform: uppercase; letter-spacing: .06em; padding: 1px var(--space-2); border-radius: 4px;
-  border: 1px solid color-mix(in srgb, currentColor 40%, transparent); color: var(--muted); }
-/* The glyphs of a number or an uppercase word sit about a pixel above the centre of the line box
-   that holds them, since no glyph fills a line box's descender: an icon centred on that box reads
-   low. Raise the icon onto the text's ink instead; a relative offset moves no row. */
-.badge svg { width: 12px; height: 12px; fill: currentColor; position: relative; top: -1px; }
-.badge.state-open { color: var(--ok); }
-.badge.state-merged { color: var(--merged); }
-.badge.state-closed { color: var(--closing); }
-.badge.state-draft { color: var(--muted); }
+/* The Item's state as a pill: the state's colour is the surface and the page's own background the
+   ink — white in the light theme, near-black in the dark one — so one colour carries the state in
+   both. Sentence case, not uppercase: the fill has already named the state, and the word only has to
+   say it. Each state names its colour once, so the fill and the word cannot disagree. */
+.badge { display: inline-flex; align-items: center; gap: var(--space-1); font-size: 12px; text-transform: capitalize; letter-spacing: .01em;
+  padding: var(--space-1) var(--space-3); border-radius: 999px; background: var(--state); color: var(--bg); }
+/* The icon needs no optical raise here: it is 12px in a line box 18px tall, and a capitalised word's
+   ink centres about four pixels above the baseline — around the box centre — so a plainly centred
+   icon lands within a third of a pixel of "Closed" and "Draft" and about two thirds of one of
+   "Merged" and "Open", whose descenders pull their ink down. One raise cannot suit both, and the
+   hairline raise that suited uppercase words put the icon high on all four. */
+.badge svg { width: 12px; height: 12px; fill: currentColor; }
+.badge.state-open { --state: var(--ok); }
+.badge.state-merged { --state: var(--merged); }
+.badge.state-closed { --state: var(--closing); }
+.badge.state-draft { --state: var(--muted); }
 .gh { font-size: 12px; color: var(--muted); }
 /* A Tracked Repository on Home: a heading and its list, no box. */
 .repo-group { margin-bottom: var(--space-6); }
@@ -139,7 +145,8 @@ h2 { font-size: 15px; text-wrap: balance; }
 .pr-title { flex: 1 1 auto; min-width: 0; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .pr-icon, .pr-flag { display: inline-flex; flex: none; }
 .pr-icon svg { width: 16px; height: 16px; fill: currentColor; }
-/* The same optical offset as the badge's icon, and for the same reason. */
+/* Raised a hair onto the row's text ink: an icon centred on the flex line's box reads low against a
+   word whose ink stops short of the box's descender room. The row's own sizes set its own value. */
 .pr-icon { position: relative; top: -1px; }
 .pr-icon.state-open { color: var(--ok); } .pr-icon.state-merged { color: var(--merged); } .pr-icon.state-closed { color: var(--closing); }
 .pr-icon.state-draft { color: var(--muted); }
