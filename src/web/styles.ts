@@ -117,16 +117,23 @@ html[data-sidebar="collapsed"] .sidebar .home-link .hint { display: none; }
 h1 { font-size: 22px; line-height: 1.3; margin: 0 0 var(--space-2); text-wrap: balance; }
 h2 { font-size: 15px; text-wrap: balance; }
 .muted { color: var(--muted); }
-.badge { display: inline-flex; align-items: center; gap: var(--space-1); font-size: 11px; text-transform: uppercase; letter-spacing: .06em; padding: 1px var(--space-2); border-radius: 4px;
-  border: 1px solid color-mix(in srgb, currentColor 40%, transparent); color: var(--muted); }
-/* The glyphs of a number or an uppercase word sit about a pixel above the centre of the line box
-   that holds them, since no glyph fills a line box's descender: an icon centred on that box reads
-   low. Raise the icon onto the text's ink instead; a relative offset moves no row. */
-.badge svg { width: 12px; height: 12px; fill: currentColor; position: relative; top: -1px; }
-.badge.state-open { color: var(--ok); }
-.badge.state-merged { color: var(--merged); }
-.badge.state-closed { color: var(--closing); }
-.badge.state-draft { color: var(--muted); }
+/* The Item's state as a pill: the state's colour is the surface and the page's own background the
+   ink — white in the light theme, near-black in the dark one — so one colour carries the state in
+   both. Lowercase, not capitalised: the fill has already named the state, and the word only has to
+   say it. Each state names its colour once, so the fill and the word cannot disagree. */
+.badge { display: inline-flex; align-items: center; gap: var(--space-1); font-size: 12px; text-transform: none; letter-spacing: .01em;
+  padding: var(--space-1) var(--space-3); border-radius: 999px; background: var(--state, var(--muted)); color: var(--bg); }
+/* Lowercase ink is not level, so the icon cannot simply sit on the pill's centre: "closed" has no
+   descender and leaves a plainly centred 12px icon 0.25px below its ink's centre, while "open"'s p
+   and "merged"'s g pull their ink down until the icon sits 1.63px and 0.63px above it. Seven tenths
+   of a pixel down splits that 1.88px spread and is the only offset that leaves every measured word
+   within a pixel — 0.94px on "closed", 0.94px on "open", 0.06px on "merged" — and "draft", with
+   no descender either, keeps "closed"'s. A relative offset moves no row. */
+.badge svg { width: 12px; height: 12px; fill: currentColor; position: relative; top: 0.7px; }
+.badge.state-open { --state: var(--ok); }
+.badge.state-merged { --state: var(--merged); }
+.badge.state-closed { --state: var(--closing); }
+.badge.state-draft { --state: var(--muted); }
 .gh { font-size: 12px; color: var(--muted); }
 /* A Tracked Repository on Home: a heading and its list, no box. */
 .repo-group { margin-bottom: var(--space-6); }
@@ -139,7 +146,8 @@ h2 { font-size: 15px; text-wrap: balance; }
 .pr-title { flex: 1 1 auto; min-width: 0; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .pr-icon, .pr-flag { display: inline-flex; flex: none; }
 .pr-icon svg { width: 16px; height: 16px; fill: currentColor; }
-/* The same optical offset as the badge's icon, and for the same reason. */
+/* Raised a hair onto the row's text ink: an icon centred on the flex line's box reads low against a
+   word whose ink stops short of the box's descender room. The row's own sizes set its own value. */
 .pr-icon { position: relative; top: -1px; }
 .pr-icon.state-open { color: var(--ok); } .pr-icon.state-merged { color: var(--merged); } .pr-icon.state-closed { color: var(--closing); }
 .pr-icon.state-draft { color: var(--muted); }
