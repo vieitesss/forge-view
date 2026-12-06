@@ -1,12 +1,8 @@
 # Forge View
 
-A local, single-user app with a website and a TUI that shows GitHub issues and pull requests the way its owner wants to navigate them, with a local agent they can question about each one.
+A local, single-user website that shows GitHub issues and pull requests the way its owner wants to navigate them, with a local agent they can question about each one.
 
 ## Language
-
-**Front end**:
-A long-running Forge View process serving one store: today the web server and the TUI. Each runs its own poller and its own Agent Sessions, so a second front end on the same store is warned about.
-_Avoid_: Instance, client
 
 **Tracked Repository**:
 A GitHub repository the owner has explicitly listed in the allowlist. Only Tracked Repositories are ever shown or fetched.
@@ -44,14 +40,10 @@ _Avoid_: Dependency graph, tree
 The outcome Copilot's latest review states on a pull request. There are three: Approval recommended (green), Needs a closer look (blue), Changes recommended (yellow).
 _Avoid_: Copilot status, AI score
 
-**TUI**:
-Forge View's interactive terminal front end, an alternative to the website for browsing Tracked Repositories and running Agent Sessions.
-_Avoid_: CLI, console, terminal app, terminal client
-
 ## Agent work
 
 **Agent Session**:
-Any agent run started and driven entirely from Forge View. Every Thread, Triage, Repo Mapping, PR Body Update and Conflict Resolution is an Agent Session.
+Any agent run started and driven entirely from the website. Every Thread, Triage, Repo Mapping, PR Body Update and Conflict Resolution is an Agent Session.
 _Avoid_: Job, task, chat
 
 **Thread**:
@@ -91,5 +83,5 @@ A document an Agent Session writes, using the owner's `/handoff` skill, so a dif
 _Avoid_: Export, prompt file
 
 **Implementation**:
-An open issue the owner hands to their own manager from the issue's page. Forge View starts the owner's manager on the issue in a Rex terminal, and does nothing else with it. It is not an Agent Session: the terminal drives it, so Forge View shows no output and keeps no record of it.
+An open issue the owner hands to their own manager from the issue's page. Forge View starts the owner's manager on the issue in a Rex terminal, and does nothing else with it. It is not an Agent Session: the terminal drives it, so the website shows no output and keeps no record of it.
 _Avoid_: Implement job, agent task, work session
