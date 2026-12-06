@@ -1,6 +1,9 @@
 // Forge View's entry point: `bun src/main.ts` serves the app; `track`, `untrack` and `list`
 // manage the Allowlist and exit. `--review` (or REVIEW=1) mounts the feedback overlay.
 //
+// Serving claims `<store path>.pid` for as long as it runs, and warns on stderr naming the other
+// live Forge View front ends on the same store; it never refuses to start.
+//
 // Environment: PORT (default 4747), FORGE_VIEW_DB (store path, default ~/.forge-view/forge-view.db),
 // REVIEW, and FEEDBACK_DIR / FEEDBACK_TO for the overlay's send route.
 
@@ -11,11 +14,13 @@ import { requestCopilotReview, spawnRunner, updatePullRequestBranch, viewer } fr
 import { implementationFor, rexRunner } from "./implement/index.ts";
 import { createPoller } from "./poller/index.ts";
 import { defaultStorePath, openStore } from "./store/index.ts";
+import { claimFrontEnd } from "./store/front-end.ts";
 import { buildAssets } from "./web/assets.ts";
 import { createHandler } from "./web/server.ts";
 
 const args = process.argv.slice(2);
-const store = openStore(process.env["FORGE_VIEW_DB"] || defaultStorePath(), systemClock);
+const storePath = process.env["FORGE_VIEW_DB"] || defaultStorePath();
+const store = openStore(storePath, systemClock);
 
 let lines: string[] | null;
 try {
@@ -33,6 +38,13 @@ if (lines) {
 
 const review = args.includes("--review") || process.env["REVIEW"] === "1";
 const port = Number(process.env["PORT"] || 4747);
+
+// Serving makes this process a Front end on the store, so it claims a pid in the pid file beside the
+// database and names every other live front end already there. It warns; it never refuses.
+const claim = claimFrontEnd(storePath);
+if (claim.otherPids.length > 0) {
+  console.error(`another Forge View front end (pid ${claim.otherPids.join(", ")}) is already using ${storePath}`);
+}
 
 const assets = await buildAssets(review);
 for (const [name, code] of assets) console.log(`bundled ${name} (${(code.length / 1024).toFixed(1)} kB)`);
@@ -68,6 +80,7 @@ if (!store.trackedRepositories().length) {
 const shutdown = (): void => {
   poller.stop();
   void server.stop();
+  claim.release();
   store.close();
   process.exit(0);
 };
