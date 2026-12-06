@@ -5,7 +5,7 @@
 import { readFileSync, rmSync, writeFileSync } from "node:fs";
 
 /** What a Front end holds on a store from starting to exiting. */
-export interface InstanceClaim {
+export interface FrontEndClaim {
   /** The pid of another live Forge View front end on this store, or null when this one is alone. */
   otherPid: number | null;
   /** Removes the pid file, but only while it still names this process. */
@@ -38,7 +38,7 @@ const namedPid = (path: string): number | null => {
  * had the store. A missing file, a dead pid or a garbage file is not a conflict: the file is
  * overwritten with this process's pid either way.
  */
-export function claimInstance(storePath: string): InstanceClaim {
+export function claimFrontEnd(storePath: string): FrontEndClaim {
   const path = `${storePath}.pid`;
   const named = namedPid(path);
   const otherPid = named !== null && named !== process.pid && live(named) ? named : null;

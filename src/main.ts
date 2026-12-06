@@ -14,7 +14,7 @@ import { requestCopilotReview, spawnRunner, updatePullRequestBranch, viewer } fr
 import { implementationFor, rexRunner } from "./implement/index.ts";
 import { createPoller } from "./poller/index.ts";
 import { defaultStorePath, openStore } from "./store/index.ts";
-import { claimInstance } from "./store/instance.ts";
+import { claimFrontEnd } from "./store/front-end.ts";
 import { buildAssets } from "./web/assets.ts";
 import { createHandler } from "./web/server.ts";
 
@@ -41,9 +41,9 @@ const port = Number(process.env["PORT"] || 4747);
 
 // Serving makes this process a Front end on the store, so it claims the pid file beside the
 // database and warns when another live front end is already there. It warns; it never refuses.
-const instance = claimInstance(storePath);
-if (instance.otherPid !== null) {
-  console.error(`another Forge View front end (pid ${instance.otherPid}) is already using ${storePath}`);
+const claim = claimFrontEnd(storePath);
+if (claim.otherPid !== null) {
+  console.error(`another Forge View front end (pid ${claim.otherPid}) is already using ${storePath}`);
 }
 
 const assets = await buildAssets(review);
@@ -80,7 +80,7 @@ if (!store.trackedRepositories().length) {
 const shutdown = (): void => {
   poller.stop();
   void server.stop();
-  instance.release();
+  claim.release();
   store.close();
   process.exit(0);
 };
