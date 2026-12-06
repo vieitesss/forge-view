@@ -4,6 +4,10 @@ A local, single-user website that shows GitHub issues and pull requests the way 
 
 ## Language
 
+**Front end**:
+A long-running Forge View process serving one store: today the web server, and the planned terminal UI. Each runs its own poller and its own Agent Sessions, so a second front end on the same store is warned about.
+_Avoid_: Instance, client
+
 **Tracked Repository**:
 A GitHub repository the owner has explicitly listed in the allowlist. Only Tracked Repositories are ever shown or fetched.
 _Avoid_: Watched repo, synced repo, project
