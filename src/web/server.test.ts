@@ -875,6 +875,9 @@ test("the head's badge says whether the Item is an issue or a PR, and which stat
   expect(await badgeOf({ state: "OPEN", isDraft: true })).toContain(`<span class="badge state-draft" role="img" title="Draft pull request" aria-label="Draft pull request">${PR_DRAFT_ICON}draft</span>`);
   expect(await badgeOf({ state: "MERGED" })).toContain(`<span class="badge state-merged" role="img" title="Merged pull request" aria-label="Merged pull request">${MERGED_ICON}merged</span>`);
   expect(await badgeOf({ state: "CLOSED" })).toContain(`<span class="badge state-closed" role="img" title="Closed pull request" aria-label="Closed pull request">${PR_CLOSED_ICON}closed</span>`);
+  // A state the stylesheet has no rule for still shows the badge: the fill falls back to the muted
+  // grey it had before the pill, instead of `--state` resolving to nothing and the pill vanishing.
+  expect(STYLES).toContain("background: var(--state, var(--muted))");
 });
 
 test("a PR closed while still a draft reads closed, not draft, in the head and the pinned line", async () => {
