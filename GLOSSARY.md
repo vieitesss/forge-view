@@ -5,7 +5,7 @@ A local, single-user app with a website and a TUI that shows GitHub issues and p
 ## Language
 
 **Front end**:
-A long-running Forge View process serving one store: today the web server, and the planned terminal UI. Each runs its own poller and its own Agent Sessions, so a second front end on the same store is warned about.
+A long-running Forge View process serving one store: today the web server and the TUI. Each runs its own poller and its own Agent Sessions, so a second front end on the same store is warned about.
 _Avoid_: Instance, client
 
 **Tracked Repository**:
