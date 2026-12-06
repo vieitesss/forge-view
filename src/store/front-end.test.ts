@@ -59,7 +59,9 @@ test("every other live front end is reported, not just the first", () => {
 
     const claim = claimFrontEnd(path);
 
-    expect(claim.otherPids.toSorted((a, b) => a - b)).toEqual([live, child.pid].toSorted((a, b) => a - b));
+    expect(claim.otherPids).toHaveLength(2);
+    expect(claim.otherPids).toContain(live);
+    expect(claim.otherPids).toContain(child.pid);
   } finally {
     child.kill();
   }
