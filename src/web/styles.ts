@@ -122,7 +122,7 @@ h2 { font-size: 15px; text-wrap: balance; }
    both. Sentence case, not uppercase: the fill has already named the state, and the word only has to
    say it. Each state names its colour once, so the fill and the word cannot disagree. */
 .badge { display: inline-flex; align-items: center; gap: var(--space-1); font-size: 12px; text-transform: capitalize; letter-spacing: .01em;
-  padding: var(--space-1) var(--space-3); border-radius: 999px; background: var(--state); color: var(--bg); }
+  padding: var(--space-1) var(--space-3); border-radius: 999px; background: var(--state, var(--muted)); color: var(--bg); }
 /* The icon needs no optical raise here: it is 12px in a line box 18px tall, and a capitalised word's
    ink centres about four pixels above the baseline — around the box centre — so a plainly centred
    icon lands within a third of a pixel of "Closed" and "Draft" and about two thirds of one of
