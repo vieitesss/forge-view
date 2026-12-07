@@ -1,6 +1,7 @@
 // The sidebar's right-click menu: one item, Untrack, at the pointer on a Tracked Repository's
 // entry. No button and no shortcut opens it, and only those entries take the browser's own menu
-// away. A repository with Agent Sessions asks first, in a dialog this module builds on demand.
+// away. A repository with Agent Sessions or Pinned Issues asks first, in a dialog this module
+// builds on demand.
 
 /** What the menu is about: the entry it would remove, and the page it would leave. */
 interface Entry {
@@ -110,8 +111,9 @@ export function installUntrack(): void {
   }
 
   /**
-   * The question a repository with Agent Sessions is asked: the sentence the server sent, and the
-   * two answers to it. Cancel holds the focus, so the destructive one is never the default.
+   * The question a repository with Agent Sessions or Pinned Issues is asked: the sentence the
+   * server sent, and the two answers to it. Cancel holds the focus, so the destructive one is never
+   * the default.
    */
   function question(entry: Entry, say: string): void {
     const dialog = document.createElement("dialog");

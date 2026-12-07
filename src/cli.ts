@@ -1,6 +1,6 @@
 // Allowlist management from the command line: `track`, `untrack` and `list`. Tracking is also
-// on the website, from Search and from a repository's "not tracked" page; untracking and
-// listing are only here, for now.
+// on the website, from Search and from a repository's "not tracked" page, and untracking from a
+// repository's sidebar entry; only listing is here, for now.
 
 import { spawnRunner, type GhRunner } from "./github/index.ts";
 import { repoId } from "./repo-id.ts";

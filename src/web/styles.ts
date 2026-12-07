@@ -566,8 +566,8 @@ pre.body { white-space: pre-wrap; font: 13px/1.5 var(--mono); margin: 0; }
 .search-row[aria-selected="true"] { background: var(--hover); }
 .search-row .title { flex: 1 1 auto; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .search-row .num, .search-row .repo { flex: none; color: var(--muted); font-size: 12px; white-space: nowrap; }
-/* The question Untrack asks when the repository has Agent Sessions: the same frame as the picker in
-   a box that fits one sentence, with the answer's two buttons under it. */
+/* The question Untrack asks when the repository has Agent Sessions or Pinned Issues: the same frame
+   as the picker in a box that fits one sentence, with the answer's two buttons under it. */
 .confirm-modal { width: min(420px, calc(100vw - var(--space-7))); }
 .confirm-title { margin: 0; padding: var(--space-4) var(--space-5) var(--space-2); font-size: 14px; font-weight: 600; }
 .confirm-say { margin: 0; padding: 0 var(--space-5) var(--space-4); font-size: 13px; color: var(--muted); }
