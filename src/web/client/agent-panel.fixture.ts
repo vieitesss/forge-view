@@ -6,11 +6,11 @@
 import type { AgentEvent } from "../../agent/index.ts";
 import { fakeRunner, removeScratch, yields, type Script } from "../../agent/fake-runner.ts";
 import { fakeClock } from "../../fake-clock.ts";
-import type { FullItem, ItemDetail, ListedPR } from "../../github/index.ts";
+import type { ItemDetail } from "../../github/index.ts";
 import { fakeRex } from "../../implement/fake-rex.ts";
 import type { Implementation } from "../../implement/index.ts";
-import type { Poller } from "../../poller/index.ts";
 import { openStore, type Store } from "../../store/index.ts";
+import { conflictedPr, detail, fakePoller, fullItem, post, postJson } from "../agent-panel.fixture.ts";
 import { createAgentPanel, type AgentPanel } from "../agent-panel.ts";
 
 const globals = globalThis as unknown as Record<string, unknown>;
@@ -29,92 +29,8 @@ export function clearAgentPanel(): void {
   removeScratch();
 }
 
-const pr = (repo: string, number: number, extra: Partial<ListedPR> = {}): ListedPR => ({
-  repo,
-  number,
-  kind: "pr",
-  title: `PR ${number}`,
-  state: "OPEN",
-  author: "owner",
-  url: `https://github.com/${repo}/pull/${number}`,
-  updatedAt: "2026-05-01T09:00:00Z",
-  body: `Body of ${number}`,
-  isDraft: false,
-  mergedAt: null,
-  closedAt: null,
-  links: [],
-  checks: null,
-  reviewDecision: null,
-  copilot: { verdict: null, pending: false },
-  inFlight: true,
-  ...extra,
-});
-
-/** An Item as its own page carries it: a listing's fields, plus GitHub's HTML for the body. */
-export const fullItem = (repo: string, number: number, extra: Partial<ListedPR> & { bodyHTML?: string } = {}): FullItem => {
-  const item = pr(repo, number, extra);
-  return { ...item, bodyHTML: `<p>${item.body}</p>`, ...extra };
-};
-
-/** An Item's detail as the store keeps it: the Item every panel decision reads. */
-export const detail = (repo: string, number: number, extra: Partial<ItemDetail> = {}): ItemDetail => ({
-  item: fullItem(repo, number, { title: "Add the widget", body: "Widget **body**", author: "alice" }),
-  headRefName: "widget",
-  baseRefName: "main",
-  viewerDidAuthor: true,
-  isCrossRepository: false,
-  copilot: null,
-  reviewDecision: null,
-  merge: null,
-  comments: [],
-  reviewThreads: [],
-  reviews: [],
-  checks: [],
-  files: [],
-  commits: [],
-  ...extra,
-});
-
-/** The PR the panel is about: the owner's own, open, `widget` conflicting with `main`. */
-const conflictedPr = (repo: string, number: number, extra: Partial<ItemDetail> = {}): ItemDetail =>
-  detail(repo, number, {
-    item: fullItem(repo, number, { author: "owner" }),
-    merge: { mergeable: "CONFLICTING", status: "DIRTY", viewerCanUpdateBranch: false },
-    ...extra,
-  });
-
-/** A poller that never reaches GitHub: the panel's routes read the Item before a write and at an end. */
-const fakePoller = (): Pick<Poller, "refreshItem"> => ({ refreshItem: async () => true });
-
 export const REPO = "acme/app";
 export const NUMBER = 5;
-
-/** The app's own origin: a real browser POST reaches a loopback Host and names it in Origin. */
-const HERE = "http://127.0.0.1:4747";
-
-/** A path as the server hands it over: its segments, decoded. */
-const segments = (path: string): string[] => path.split("/").filter(Boolean).map(decodeURIComponent);
-
-/** The panel's answer to one request; a path no route owns is a bug in the test, not a 404. */
-const answer = (panel: AgentPanel, request: Request, path: string): Promise<Response> => {
-  const sent = panel.route(request, segments(path));
-  if (sent === null) throw new Error(`the panel owns no route for ${request.method} ${path}`);
-  return sent;
-};
-
-const post = (panel: AgentPanel, path: string) =>
-  answer(panel, new Request(`${HERE}${path}`, { method: "POST", headers: { origin: HERE } }), path);
-
-const postJson = (panel: AgentPanel, path: string, body: unknown) =>
-  answer(
-    panel,
-    new Request(`${HERE}${path}`, {
-      method: "POST",
-      headers: { origin: HERE, "content-type": "application/json" },
-      body: JSON.stringify(body),
-    }),
-    path,
-  );
 
 /** The Agent button and the Agent Panel as an Item's page renders them, and how the page opens. */
 export interface Rendered {

@@ -8,13 +8,12 @@ import { afterEach, expect, jest, test } from "bun:test";
 import { yields } from "../../agent/fake-runner.ts";
 import type { ItemDetail } from "../../github/index.ts";
 import type { ThreadCommand } from "../thread.ts";
+import { detail, fullItem } from "../agent-panel.fixture.ts";
 import { refreshAgentPanel } from "./agent-panel.ts";
 import {
   clearAgentPanel,
-  detail,
   fakePage,
   flush,
-  fullItem,
   heldRun,
   NUMBER,
   REPO,
