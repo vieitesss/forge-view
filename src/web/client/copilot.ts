@@ -1,6 +1,7 @@
 // Copilot's icon: one click asks for a balanced review, with no confirmation step. The
 // handler is delegated, so it also covers rows that arrive with a streamed section.
 
+import { installItemRefClick, type ItemRef } from "./item-ref.ts";
 import { showToast } from "./toast.ts";
 
 /** What the route answers: GitHub's 409 is `already-pending`, anything else a refusal. */
@@ -18,9 +19,7 @@ function pending(button: HTMLButtonElement, title: string): void {
   button.setAttribute("aria-label", title);
 }
 
-async function request(button: HTMLButtonElement): Promise<void> {
-  const [repo, number] = (button.dataset["copilot"] ?? "").split("#");
-  if (!repo || !number) return;
+async function request(button: HTMLButtonElement, { repo, number }: ItemRef): Promise<void> {
   const className = button.className;
   pending(button, REQUESTING_TITLE);
 
@@ -46,9 +45,5 @@ async function request(button: HTMLButtonElement): Promise<void> {
 }
 
 export function installCopilot(): void {
-  document.addEventListener("click", (event) => {
-    const button = (event.target as Element | null)?.closest<HTMLButtonElement>("button[data-copilot]");
-    if (!button || button.disabled) return;
-    void request(button);
-  });
+  installItemRefClick({ copilot: request });
 }
