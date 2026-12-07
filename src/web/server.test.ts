@@ -1662,6 +1662,24 @@ test("the sidebar rail draws the toggle, Search and Home from one octicon family
   expect(html).not.toContain("⌂");
 });
 
+test("a repository's sidebar entry carries the name the Untrack menu asks with, and is the one the page marks", async () => {
+  const { store, handler } = app();
+  store.track("acme/app");
+  store.track("acme/tool");
+
+  const html = await (await get(handler, "/repo/acme/tool")).text();
+  const entry = (repo: string): string => {
+    const at = html.indexOf(`data-repo="${repo}"`);
+    return at === -1 ? "" : html.slice(html.lastIndexOf("<a ", at), html.indexOf("</a>", at));
+  };
+
+  expect(entry("acme/app")).toContain(`href="/repo/acme/app"`);
+  expect(entry("acme/app")).not.toContain(`class="active"`);
+  // The page's own repository is the entry the client would leave Home from.
+  expect(entry("acme/tool")).toContain(`class="active"`);
+  expect(html).toContain(`<div class="nav-owner"><h2>acme</h2>`);
+});
+
 /* ---------- Copilot: one icon per PR, one click asks for a balanced review ---------- */
 
 /** The opening tag of whatever carries `marker`: its class, title and disabled state. */

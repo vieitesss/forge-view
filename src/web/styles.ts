@@ -113,6 +113,16 @@ html[data-sidebar="collapsed"] .sidebar .search-link { justify-content: center; 
 html[data-sidebar="collapsed"] .sidebar .search-link .icon { display: inline; }
 html[data-sidebar="collapsed"] .sidebar .search-link .hint,
 html[data-sidebar="collapsed"] .sidebar .home-link .hint { display: none; }
+/* The sidebar's right-click menu: one item at the pointer, dismissed by Escape, a click, a scroll
+   or a blur. It is fixed, so a scroll of the rail takes it away rather than leaving it behind. */
+.repo-menu { position: fixed; z-index: 50; min-width: 160px; padding: var(--space-2); border: 1px solid var(--line);
+  border-radius: 8px; background: var(--panel); box-shadow: 0 10px 28px var(--shadow); }
+.repo-menu button { display: block; width: 100%; padding: var(--space-1) var(--space-3); border: 0; border-radius: 5px;
+  background: none; color: var(--text); font: 13px/1.45 var(--sans); text-align: left; cursor: pointer; }
+.repo-menu button:hover { background: var(--hover); }
+.repo-menu button[disabled] { color: var(--muted); cursor: default; }
+.repo-menu-error { margin: var(--space-2) 0 0; padding: 0 var(--space-3); font-size: 12px; color: var(--closing); }
+.repo-menu-error:empty { display: none; }
 /* A long title breaks into lines of even length instead of leaving a widow on the last one. */
 h1 { font-size: 22px; line-height: 1.3; margin: 0 0 var(--space-2); text-wrap: balance; }
 h2 { font-size: 15px; text-wrap: balance; }
@@ -524,10 +534,10 @@ pre.body { white-space: pre-wrap; font: 13px/1.5 var(--mono); margin: 0; }
 /* A node is a shape, not a control, so the mark that says it holds the focus is drawn on the shape
    itself: a ring in the same --focus ink the links' outline uses. */
 .graph-canvas [data-gh-item]:focus-visible { outline: none; stroke: var(--focus); stroke-width: 2px; }
-/* The Search picker: a centered modal over a dimmed backdrop, opened from any page. */
-.search-modal { width: min(640px, calc(100vw - var(--space-7))); margin: auto; padding: 0; border: 1px solid var(--line);
+/* The Search picker and the Untrack question: a centered modal over a dimmed backdrop. */
+.search-modal, .confirm-modal { width: min(640px, calc(100vw - var(--space-7))); margin: auto; padding: 0; border: 1px solid var(--line);
   border-radius: 10px; background: var(--bg); color: var(--text); box-shadow: 0 18px 48px var(--shadow); }
-.search-modal::backdrop { background: color-mix(in srgb, #000 45%, transparent); }
+.search-modal::backdrop, .confirm-modal::backdrop { background: color-mix(in srgb, #000 45%, transparent); }
 .search-input { display: block; width: 100%; padding: var(--space-4) var(--space-5); border: 0; border-bottom: 1px solid var(--line);
   background: none; color: var(--text); font: 14px/1.5 var(--sans); outline: none; }
 /* The field wears no ring of its own, so the modal's frame is the one focus it shows: the field is
@@ -540,6 +550,15 @@ pre.body { white-space: pre-wrap; font: 13px/1.5 var(--mono); margin: 0; }
 .search-row[aria-selected="true"] { background: var(--hover); }
 .search-row .title { flex: 1 1 auto; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .search-row .num, .search-row .repo { flex: none; color: var(--muted); font-size: 12px; white-space: nowrap; }
+/* The question Untrack asks when the repository has Agent Sessions: the same frame as the picker in
+   a box that fits one sentence, with the answer's two buttons under it. */
+.confirm-modal { width: min(420px, calc(100vw - var(--space-7))); }
+.confirm-title { margin: 0; padding: var(--space-4) var(--space-5) var(--space-2); font-size: 14px; font-weight: 600; }
+.confirm-say { margin: 0; padding: 0 var(--space-5) var(--space-4); font-size: 13px; color: var(--muted); }
+.confirm-say:empty { display: none; }
+.confirm-error { margin: 0; padding: 0 var(--space-5) var(--space-4); font-size: 12px; color: var(--closing); }
+.confirm-error:empty { display: none; }
+.confirm-actions { display: flex; justify-content: flex-end; gap: var(--space-3); padding: var(--space-3) var(--space-5); border-top: 1px solid var(--line); }
 /* The app's one toast: what a chord just did, in a pill at the window's foot, gone in two seconds. */
 #toast { position: fixed; left: 50%; bottom: var(--space-6); transform: translateX(-50%); z-index: 60;
   display: flex; gap: var(--space-3); align-items: baseline; max-width: min(720px, calc(100vw - var(--space-7)));

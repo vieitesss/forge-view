@@ -19,12 +19,14 @@ import { installSearch } from "./search.ts";
 import { installSidebar } from "./sidebar.ts";
 import { installTabs } from "./tabs.ts";
 import { installTrack } from "./track.ts";
+import { installUntrack } from "./untrack.ts";
 
 installAvatarFallback();
 installSections();
 installSidebar();
 installSearch();
 installTrack();
+installUntrack();
 installHomeKey();
 installCopyLink();
 installHoverCards();
