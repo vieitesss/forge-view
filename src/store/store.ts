@@ -48,7 +48,10 @@ export interface Store {
   putItem(repo: string, number: number, detail: ItemDetail): boolean;
   /** An Item's summary, from whichever of its cached detail and its cached repository listing was fetched last. */
   itemSummary(repo: string, number: number): Item | null;
-  /** Cached Items in Tracked Repositories whose Links point at this Item; a cached detail beats its listing row. */
+  /**
+   * Cached Items in Tracked Repositories whose Links point at this Item; an Item is read from
+   * whichever of its cached detail and its cached repository listing was fetched last.
+   */
   incomingLinks(repo: string, number: number): Item[];
   /**
    * Every saved Agent Session record, as the `key` it was saved under and the value written there
@@ -249,6 +252,9 @@ export function openStore(path: string = defaultStorePath(), clock: Clock = syst
     return true;
   });
 
+  /** A cached listing already decoded, so one repository's items are read once for many lookups. */
+  type DecodedListing = { fetchedAt: Date; items: Item[] };
+
   const listed = (listing: RepoItems): Item[] => [
     ...listing.openPRs,
     ...listing.openIssues,
@@ -256,21 +262,26 @@ export function openStore(path: string = defaultStorePath(), clock: Clock = syst
     ...listing.closedLast30Days,
   ];
 
+  const decodeListing = (row: Cached<RepoItems> | null): DecodedListing | null =>
+    row === null ? null : { fetchedAt: row.fetchedAt, items: listed(row.value) };
+
   // An Item has two cache rows that age apart: a listing is rewritten by every poll, a detail only
   // when its own page is read. So the fresher row wins, and a pin cannot outlive the state a poll
   // brought — an Issue the page cached open and the listing since saw close. A tie goes to the
   // listing: it is the row a poll keeps current, and the one the pin rule is judged against. A
   // listing that does not carry the Item says nothing about it (open issues stop at 100), so it
   // never takes the detail's place.
-  const itemSummary = (repo: string, number: number): Item | null => {
-    const id = repoId(repo);
-    const detail = read<ItemDetail>(itemKey(id, number));
-    const listing = read<RepoItems>(repoKey(id));
-    const listedItem = listing === null ? null : (listed(listing.value).find((item) => item.number === number) ?? null);
+  const fresherItem = (detail: Cached<ItemDetail> | null, listing: DecodedListing | null, number: number): Item | null => {
+    const listedItem = listing === null ? null : (listing.items.find((item) => item.number === number) ?? null);
     const listingFetchedLast =
       listing !== null && listedItem !== null && (detail === null || listing.fetchedAt.getTime() >= detail.fetchedAt.getTime());
     if (listingFetchedLast) return listedItem;
     return detail === null ? listedItem : detail.value.item;
+  };
+
+  const itemSummary = (repo: string, number: number): Item | null => {
+    const id = repoId(repo);
+    return fresherItem(read<ItemDetail>(itemKey(id, number)), decodeListing(read<RepoItems>(repoKey(id))), number);
   };
 
   // The Allowlist check, the Issue lookup and the write share one transaction, as putRepo's do:
@@ -288,24 +299,21 @@ export function openStore(path: string = defaultStorePath(), clock: Clock = syst
   const incomingLinks = (repo: string, number: number): Item[] => {
     const target = repoId(repo);
     // Each repository's listing is decoded once, however many of its Items link here.
-    const listings = new Map<string, Item[]>();
-    const summary = (source: string, sourceNumber: number): Item | undefined => {
-      const detail = read<ItemDetail>(itemKey(source, sourceNumber));
-      if (detail !== null) return detail.value.item;
-      let items = listings.get(source);
-      if (items === undefined) {
-        const listing = read<RepoItems>(repoKey(source))?.value;
-        items = listing ? listed(listing) : [];
-        listings.set(source, items);
+    const listings = new Map<string, DecodedListing | null>();
+    const listing = (source: string): DecodedListing | null => {
+      let decoded = listings.get(source);
+      if (decoded === undefined) {
+        decoded = decodeListing(read<RepoItems>(repoKey(source)));
+        listings.set(source, decoded);
       }
-      return items.find((item) => item.number === sourceNumber);
+      return decoded;
     };
-    // A Link row says where to look; the cached Item decides, so a newer detail that dropped
-    // the Link beats the listing row that still has it.
+    // A Link row says where to look; the cached Item decides, from whichever of its rows was
+    // fetched last, so a newer detail that dropped the Link beats the listing that still has it.
     return selectSources
       .all(target, number)
-      .map((row) => summary(row.source_repo, row.source_number))
-      .filter((item): item is Item => item !== undefined)
+      .map((row) => fresherItem(read<ItemDetail>(itemKey(row.source_repo, row.source_number)), listing(row.source_repo), row.source_number))
+      .filter((item): item is Item => item !== null)
       .filter((item) => item.links.some((link) => foldRepo(link.repo) === target && link.number === number));
   };
 
