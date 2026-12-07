@@ -104,7 +104,13 @@ function reviewChip(detail: ItemDetail): SafeHtml | null {
   return flag(marks.tone, named.length ? `${marks.label} — ${named.join(", ")}` : marks.label, marks.icon);
 }
 
-function header(detail: ItemDetail, login: string | null, agents: SafeHtml): SafeHtml {
+/** The Pin toggle: one click puts an open Issue on Home, or takes it off. Only an open Issue has one. */
+const pinToggle = (item: Item, pinned: boolean): SafeHtml | null =>
+  item.kind === "issue" && item.state === "OPEN"
+    ? html`<button class="pin-toggle" type="button" data-pin="${`${item.repo}#${item.number}`}" aria-pressed="${pinned ? "true" : "false"}" title="Pin to Home">${pinned ? "Pinned" : "Pin"}</button>`
+    : null;
+
+function header(detail: ItemDetail, login: string | null, agents: SafeHtml, pinned: boolean): SafeHtml {
   const { item } = detail;
   const tabs = [
     html`<a class="tab" data-tab="overview" href="#overview">Overview</a>`,
@@ -128,7 +134,7 @@ function header(detail: ItemDetail, login: string | null, agents: SafeHtml): Saf
   // merge note. An issue carries none of the four, so it has no row at all.
   const health = item.kind === "pr" ? [reviewChip(detail), checksSummary(detail.checks), copilot, mergeNote(detail)] : [];
   return html`<div class="item-head">
-  <div class="row" id="item-meta">${itemBadge(item)}<a class="gh-ref" href="${item.url}" target="_blank" rel="noreferrer" ${GH_LINK_ATTRS}>${item.repo}#${item.number}</a><span class="meta-small meta-end">${userLink(item.author)} <span class="muted">updated <time datetime="${item.updatedAt}">${updatedOn(item.updatedAt)}</time></span></span><span class="item-agents">${agents}</span></div>
+  <div class="row" id="item-meta">${itemBadge(item)}<a class="gh-ref" href="${item.url}" target="_blank" rel="noreferrer" ${GH_LINK_ATTRS}>${item.repo}#${item.number}</a><span class="meta-small meta-end">${userLink(item.author)} <span class="muted">updated <time datetime="${item.updatedAt}">${updatedOn(item.updatedAt)}</time></span></span>${pinToggle(item, pinned)}<span class="item-agents">${agents}</span></div>
   <h1 id="item-title">${item.title}</h1>
   ${health.some(Boolean) && html`<div class="row" id="item-health">${health}</div>`}
 </div>
@@ -275,16 +281,17 @@ const panel = (id: string, heading: string, body: Child): SafeHtml =>
   html`<section class="panel" id="panel-${id}"><h2>${heading}</h2>${body}</section>`;
 
 /**
- * The whole page body for a fetched Item; `login` is the owner's, which marks their own PRs, and
+ * The whole page body for a fetched Item; `login` is the owner's, which marks their own PRs,
  * `agent` is the Agent button, the Agent Panel and the fold the page opens with, as the Agent
- * Panel module renders them for both a load and the panel's own swap.
+ * Panel module renders them for both a load and the panel's own swap, and `pinned` is whether the
+ * owner has pinned this Issue onto Home.
  */
-export function itemPage(detail: ItemDetail, graph: GraphData, login: string | null, agent: AgentPanelParts): SafeHtml {
+export function itemPage(detail: ItemDetail, graph: GraphData, login: string | null, agent: AgentPanelParts, pinned: boolean): SafeHtml {
   const { item } = detail;
   const body = bodyHtml(item.body, item.bodyHTML);
   const history = historyHtml(detail);
   const diff = item.kind === "pr" && html`<div class="tab-pane" data-pane="diff">${diffPane(detail.files)}</div>`;
-  return html`<div id="item-page"${agent.folded && html` data-thread-folded`}>${header(detail, login, agent.button)}
+  return html`<div id="item-page"${agent.folded && html` data-thread-folded`}>${header(detail, login, agent.button, pinned)}
   <div class="tab-pane" data-pane="overview"><div id="graph-slot">${graphSlot(graph)}</div>${body}</div>
   <div class="tab-pane" data-pane="history">${panel("history", "History", history)}</div>
   ${diff}

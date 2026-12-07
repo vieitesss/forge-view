@@ -176,6 +176,15 @@ h2 { font-size: 15px; text-wrap: balance; }
 .avatar-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-size: 13px; }
 .pr-num { min-width: 5ch; }
 .pr-updated { min-width: 8ch; text-align: right; }
+/* A Pinned Issue's Unpin control: it takes no column of its own, so every row keeps the columns the
+   PRs above it set. It lies over the age, which makes way while the row is hovered or holds focus;
+   opacity keeps it in the Tab order. */
+.pr-row:has(.pr-unpin) { position: relative; }
+.pr-unpin { position: absolute; right: var(--space-2); top: 50%; transform: translateY(-50%);
+  padding: 0 var(--space-2); border: 1px solid var(--line); border-radius: 6px; background: none;
+  color: var(--text); font: inherit; font-size: 12px; cursor: pointer; opacity: 0; }
+.pr-row:hover .pr-unpin, .pr-row:focus-within .pr-unpin { opacity: 1; }
+.pr-row:has(.pr-unpin):hover .pr-updated, .pr-row:has(.pr-unpin):focus-within .pr-updated { visibility: hidden; }
 .hover-card { position: fixed; z-index: 50; max-width: 420px; background: var(--panel-2); border: 1px solid var(--line);
   border-radius: 8px; padding: var(--space-3); box-shadow: 0 10px 28px var(--shadow); pointer-events: none; display: none; font-size: 13px; }
 .hover-card.on { display: block; }
@@ -230,6 +239,12 @@ html[data-compact] .item-compact { opacity: 1; visibility: visible; transition: 
 .branch-update svg { width: 12px; height: 12px; fill: currentColor; }
 .branch-update:hover { background: var(--hover); }
 .branch-update[disabled] { color: var(--muted); cursor: default; }
+/* The Issue page's Pin toggle: one click puts the Issue on Home, or takes it off. The word says
+   which, and aria-pressed says the same to a screen reader. */
+.pin-toggle { padding: var(--space-1) var(--space-3); border: 1px solid var(--line); border-radius: 6px;
+  background: none; color: var(--text); font: inherit; font-size: 12px; cursor: pointer; }
+.pin-toggle:hover { background: var(--hover); }
+.pin-toggle[disabled] { color: var(--muted); cursor: default; }
 /* The Agent Panel: an Item's one Thread, docked at the page's right edge and opened from the one
    control that is also its header — the ✦ Agent button. Nothing in the conversation scrolls but
    the conversation; the head stays at the panel's top and the composer at its foot. */

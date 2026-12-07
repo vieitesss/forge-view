@@ -49,11 +49,12 @@ export function flags(pr: ListedPR): SafeHtml {
 }
 
 /** One Item as one row. The title takes focus first and carries the hover card; the number is its
- * own link to GitHub, so the browser's menu can copy it. */
-function itemRow(item: Item, slots: Child, now: number): SafeHtml {
+ * own link to GitHub, so the browser's menu can copy it. `action` is a control the row adds after
+ * its age: it takes no column of its own, so every row's columns line up. */
+function itemRow(item: Item, slots: Child, now: number, action: Child = null): SafeHtml {
   return html`<div class="pr-row"><span class="pr-icon ${itemStateClass(item)}">${itemIcon(item)}</span><a class="pr-num" href="${item.url}" target="_blank" rel="noreferrer">#${item.number}</a>
     <a class="pr-title item-ref" href="${itemHref(item.repo, item.number)}" data-gh-item="${`${item.repo}#${item.number}`}">${item.title}</a>
-    ${slots}<time class="pr-updated" datetime="${item.updatedAt}" title="${item.updatedAt}">${ago(item.updatedAt, now)}</time></div>`;
+    ${slots}<time class="pr-updated" datetime="${item.updatedAt}" title="${item.updatedAt}">${ago(item.updatedAt, now)}</time>${action}</div>`;
 }
 
 function prRow(pr: ListedPR, now: number): SafeHtml {
@@ -63,7 +64,11 @@ function prRow(pr: ListedPR, now: number): SafeHtml {
 /** A Pinned Issue's three flag slots, empty, so its age column lines up with the PRs above it. */
 const PIN_FLAGS = html`<span class="pr-flags">${[EMPTY_FLAG, EMPTY_FLAG, EMPTY_FLAG]}</span>`;
 
-const pinnedRow = (issue: Item, now: number): SafeHtml => itemRow(issue, PIN_FLAGS, now);
+/** Home's Unpin control: one click takes the Issue off Home, with nothing to confirm. */
+const unpinButton = (issue: Item): SafeHtml =>
+  html`<button class="pr-unpin" type="button" data-unpin="${`${issue.repo}#${issue.number}`}" aria-label="Unpin #${issue.number}" title="Unpin #${issue.number}">Unpin</button>`;
+
+const pinnedRow = (issue: Item, now: number): SafeHtml => itemRow(issue, PIN_FLAGS, now, unpinButton(issue));
 
 const sectionOpen = (repo: string): SafeHtml => html`<section class="repo-group" data-repo="${repo}">`;
 

@@ -8,7 +8,7 @@ import { RateLimited, type BranchUpdateResult, type CopilotRequestResult, type I
 import type { Implementation, RexRunner } from "../implement/index.ts";
 import { sendFeedback } from "../review/server.ts";
 import type { Poller } from "../poller/index.ts";
-import { parseItemRef, parseRepo } from "../repo-id.ts";
+import { foldRepo, parseItemRef, parseRepo } from "../repo-id.ts";
 import type { Store } from "../store/index.ts";
 import { createAgentPanel } from "./agent-panel.ts";
 import { HOME_TITLE, emptyMessage, homeContent, repoSection, skeletonSection } from "./home.ts";
@@ -131,6 +131,9 @@ export function createHandler(deps: AppDeps): (request: Request) => Promise<Resp
 
   const errorOf = (repo: string): string | null => poller.status().repos.find((status) => status.repo === repo)?.lastError ?? null;
 
+  /** Whether the owner has pinned this Item onto Home. */
+  const isPinned = (item: Item): boolean => store.pins().some((pin) => pin.repo === foldRepo(item.repo) && pin.number === item.number);
+
   /** Cache first: each repository renders from the store; the ones never fetched stream in. */
   function home(): Response {
     const tracked = store.trackedRepositories();
@@ -188,7 +191,7 @@ export function createHandler(deps: AppDeps): (request: Request) => Promise<Resp
 
     /** An Item's page: its structure and its bodies, in one piece. */
     const render = (detail: ItemDetail): SafeHtml =>
-      itemPage(detail, graphData(store, detail.item), login, panel.parts(detail));
+      itemPage(detail, graphData(store, detail.item), login, panel.parts(detail), isPinned(detail.item));
     const cached = store.getItem(repo, number);
     const content = cached
       ? render(cached.value)
