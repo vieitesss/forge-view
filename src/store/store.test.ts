@@ -577,3 +577,19 @@ test("an incoming Link reads the fresher of the source Item's cached detail and 
   ]);
   store.close();
 });
+
+test("an incoming Link a comment writes outlives a newer listing that cannot carry it", () => {
+  const clock = fakeClock();
+  const store = openStore(":memory:", clock);
+  store.track("acme/a");
+  const to = (repo: string, number: number) => ({ repo, number, kind: "mention" as const });
+  // The Link is in a comment, so only the detail fetched at t0 carries it.
+  store.putItem("acme/a", 1, issueDetail("acme/a", 1, { links: [to("acme/a", 9)] }));
+
+  // The listing polled after it carries the same Issue closed, and no Link: a listing reads bodies.
+  clock.advance(60_000);
+  store.putRepo("acme/a", { ...repoItems("acme/a"), openPRs: [], closedLast30Days: [issue("acme/a", 1, { state: "CLOSED" })] });
+
+  expect(store.incomingLinks("acme/a", 9).map((item) => `${item.repo}#${item.number}:${item.state}`)).toEqual(["acme/a#1:CLOSED"]);
+  store.close();
+});
