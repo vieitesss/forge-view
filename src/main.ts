@@ -19,7 +19,7 @@ const store = openStore(process.env["FORGE_VIEW_DB"] || defaultStorePath(), syst
 
 let lines: string[] | null;
 try {
-  lines = allowlistCommand(store, args);
+  lines = await allowlistCommand(store, args);
 } catch (error) {
   console.error(error instanceof Error ? error.message : String(error));
   store.close();
@@ -53,6 +53,7 @@ const server = Bun.serve({
     clock: systemClock,
     copilotReview: (repo, number) => requestCopilotReview(spawnRunner, repo, number),
     updateBranch: (repo, number) => updatePullRequestBranch(spawnRunner, repo, number),
+    githubRunner: spawnRunner,
     agentRunner: sdkRunner,
     implementation: (repo) => implementationFor(repo),
     rexRunner,

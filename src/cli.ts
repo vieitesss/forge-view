@@ -1,24 +1,32 @@
-// Allowlist management from the command line. There is no UI for it: the owner edits the
-// Allowlist with `track`, `untrack` and `list`.
+// Allowlist management from the command line: `track`, `untrack` and `list`. Tracking is also
+// on the website, from Search and from a repository's "not tracked" page; untracking and
+// listing are only here, for now.
 
+import { spawnRunner, type GhRunner } from "./github/index.ts";
 import { repoId } from "./repo-id.ts";
 import type { Store } from "./store/index.ts";
+import { track } from "./track.ts";
 
 /**
  * Runs `track owner/name`, `untrack owner/name` or `list` against the store and returns the
  * lines to print. Returns null when `args` is not an Allowlist command (the app starts
- * instead). Throws on a bad repository name or missing argument.
+ * instead). Throws on a bad repository name, a missing argument, or a repository GitHub does
+ * not have.
  */
-export function allowlistCommand(store: Store, args: string[]): string[] | null {
+export async function allowlistCommand(store: Store, args: string[], runner: GhRunner = spawnRunner): Promise<string[] | null> {
   const [command, name, ...extra] = args;
   switch (command) {
-    case "track":
+    case "track": {
+      if (!name || extra.length) throw new Error("usage: track owner/name");
+      const tracked = await track(store, name, runner);
+      if (tracked.status !== "tracked") throw new Error(tracked.message);
+      return [tracked.repo];
+    }
     case "untrack": {
-      if (!name || extra.length) throw new Error(`usage: ${command} owner/name`);
+      if (!name || extra.length) throw new Error("usage: untrack owner/name");
       const id = repoId(name);
-      if (command === "track") store.track(id);
-      else store.untrack(id);
-      return [`${command === "track" ? "tracking" : "untracked"} ${id}`];
+      store.untrack(id);
+      return [`untracked ${id}`];
     }
     case "list":
       return store.trackedRepositories();

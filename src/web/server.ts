@@ -1,15 +1,17 @@
 // The web server's request handler: routes, the streamed Home page, and the hover-card data.
-// It reads the store and asks the poller to refresh; it never calls GitHub itself. A plain
-// `(Request) => Response` so tests drive it without opening a port.
+// It reads the store and asks the poller to refresh; the one GitHub call it makes is the check
+// that Track needs before a repository may enter the Allowlist. A plain `(Request) => Response`
+// so tests drive it without opening a port.
 
 import { systemClock, type Clock } from "../clock.ts";
 import type { AgentRunner } from "../agent/index.ts";
-import { RateLimited, type BranchUpdateResult, type CopilotRequestResult, type ItemDetail } from "../github/index.ts";
+import { RateLimited, type BranchUpdateResult, type CopilotRequestResult, type GhRunner, type ItemDetail } from "../github/index.ts";
 import type { Implementation, RexRunner } from "../implement/index.ts";
 import { sendFeedback } from "../review/server.ts";
 import type { Poller } from "../poller/index.ts";
 import { parseItemRef, parseRepo } from "../repo-id.ts";
 import type { Store } from "../store/index.ts";
+import { track } from "../track.ts";
 import { createAgentPanel } from "./agent-panel.ts";
 import { HOME_TITLE, emptyMessage, homeContent, repoSection, skeletonSection } from "./home.ts";
 import { graphData } from "./graph.ts";
@@ -37,6 +39,8 @@ export interface AppDeps {
   copilotReview: (repo: string, number: number) => Promise<CopilotRequestResult>;
   /** Merges a PR's base branch into it; the second write, injected so tests never reach GitHub. */
   updateBranch: (repo: string, number: number) => Promise<BranchUpdateResult>;
+  /** Runs the one GitHub call Track makes; injected so tests never reach GitHub. */
+  githubRunner: GhRunner;
   /** Runs the Agent Sessions' prompts through the SDK; injected so tests never reach it. */
   agentRunner: AgentRunner;
   /** Where a repository's Implementation would open, or null when it has nowhere to open. */
@@ -114,6 +118,7 @@ export function createHandler(deps: AppDeps): (request: Request) => Promise<Resp
     sleep = defaultSleep,
     copilotReview,
     updateBranch,
+    githubRunner,
     agentRunner,
     implementation,
     rexRunner,
@@ -317,6 +322,26 @@ export function createHandler(deps: AppDeps): (request: Request) => Promise<Resp
     return Response.json(result, { status: { updated: 200, conflict: 409, forbidden: 403, error: 502 }[result.status] });
   }
 
+  /**
+   * POST /api/track/<owner>/<name>: the owner's way into the Allowlist from the web, from Search
+   * or a repository's "not tracked" page. Same guards as the writes — this origin, POST — then
+   * the one GitHub check Track makes. A repository the check finds is tracked under GitHub's
+   * spelling and starts refreshing at once, so the page it goes to has something to show.
+   */
+  async function requestTrack(owner: string, name: string, request: Request): Promise<Response> {
+    if (request.method !== "POST") return new Response("method not allowed", { status: 405, headers: { allow: "POST" } });
+    if (!sameOrigin(request)) return new Response("forbidden", { status: 403 });
+
+    const display = `${owner}/${name}`;
+    if (parseRepo(display) === null) return new Response("not found", { status: 404 });
+
+    const result = await track(store, display, githubRunner);
+    if (result.status !== "tracked") return Response.json({ error: result.message }, { status: result.status === "not-found" ? 404 : 502 });
+    // Not awaited: the page that asked goes to the repository now and its sections stream in.
+    void poller.refreshRepo(result.repo);
+    return Response.json({ repo: result.repo });
+  }
+
   async function font(file: string): Promise<Response> {
     if (!/^[A-Za-z0-9._-]+\.(woff2|txt)$/.test(file)) return new Response("no such font", { status: 404 });
     const path = Bun.file(`${FONT_DIR}/${file}`);
@@ -366,6 +391,9 @@ export function createHandler(deps: AppDeps): (request: Request) => Promise<Resp
       }
       if (head === "api" && a === "update-branch" && b && c && parts[4] && parts.length === 5) {
         return await requestBranchUpdate(b, c, parts[4], request);
+      }
+      if (head === "api" && a === "track" && b && c && parts.length === 4) {
+        return await requestTrack(b, c, request);
       }
       if (review && pathname === "/api/feedback/send") {
         if (request.method !== "POST") return new Response("method not allowed", { status: 405, headers: { allow: "POST" } });

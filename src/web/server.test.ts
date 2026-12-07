@@ -95,6 +95,21 @@ const fakePoller = (
   };
 };
 
+/** The Track check's gh: it answers with the repository it was asked about, and keeps the asks. */
+const checking = (status = 200, spelling: (repo: string) => string = (repo) => repo) => {
+  const asked: string[] = [];
+  const runner: GhRunner = async (args) => {
+    const repo = (args.at(-1) ?? "").replace(/^repos\//, "");
+    asked.push(repo);
+    const body = status === 200 ? JSON.stringify({ full_name: spelling(repo) }) : JSON.stringify({ message: "Not Found" });
+    return { status, body, stderr: "", headers: {} };
+  };
+  return { runner, asked };
+};
+
+/** No test here tracks by accident: a repository asked about is a repository GitHub knows. */
+const defaultGithub: GhRunner = checking().runner;
+
 const app = (
   options: {
     review?: boolean;
@@ -102,6 +117,8 @@ const app = (
     assets?: Map<string, string>;
     copilotReview?: (repo: string, number: number) => Promise<CopilotRequestResult>;
     updateBranch?: (repo: string, number: number) => Promise<BranchUpdateResult>;
+    /** The gh the Track check runs through; by default it knows every repository as written. */
+    githubRunner?: GhRunner;
     /** A store to share with an earlier server, as a restart does. */
     store?: Store;
   } = {},
@@ -119,6 +136,7 @@ const app = (
     login: "owner",
     copilotReview: options.copilotReview ?? (async () => ({ status: "requested" })),
     updateBranch: options.updateBranch ?? (async () => ({ status: "updated" })),
+    githubRunner: options.githubRunner ?? defaultGithub,
     // The Agent Panel's own tests drive it directly; here a run is refused, as no test here asks.
     agentRunner: fakeRunner(yields([])),
     implementation: () => null,
@@ -2141,6 +2159,73 @@ test("a PR that conflicts with its base says so, with GitHub's way to resolve it
   expect(page).toContain("Conflicts with base");
   expect(page).toContain(`<a class="branch-conflict" href="https://github.com/acme/busy/pull/7/conflicts" target="_blank" rel="noreferrer"`);
   expect(page).not.toContain("data-update-branch");
+});
+
+/* ---------- Tracking a repository from the web: one GitHub check, then the Allowlist ---------- */
+
+test("the track route adds the repository under GitHub's spelling and starts refreshing it", async () => {
+  const { runner, asked } = checking(200, () => "Acme/Busy");
+  const poller = fakePoller([]);
+  const { store: s, handler } = app({ githubRunner: runner, poller });
+
+  const res = await post(handler, "/api/track/acme/busy");
+
+  expect(res.status).toBe(200);
+  expect(await res.json()).toEqual({ repo: "Acme/Busy" });
+  expect(s.trackedRepositories()).toEqual(["acme/busy"]);
+  expect(asked).toEqual(["acme/busy"]);
+  expect(poller.refreshed).toEqual(["Acme/Busy"]);
+});
+
+test("a track GitHub does not know answers 404 with the words, and tracks nothing", async () => {
+  const { runner } = checking(404);
+  const { store: s, handler } = app({ githubRunner: runner });
+
+  const res = await post(handler, "/api/track/acme/buz");
+
+  expect(res.status).toBe(404);
+  expect(await res.json()).toEqual({ error: "acme/buz not found, or you have no access" });
+  expect(s.trackedRepositories()).toEqual([]);
+});
+
+test("a track that could not reach GitHub answers 502 with the words, and tracks nothing", async () => {
+  const { runner } = checking(403);
+  const poller = fakePoller([]);
+  const { store: s, handler } = app({ githubRunner: runner, poller });
+
+  const res = await post(handler, "/api/track/acme/busy");
+
+  expect(res.status).toBe(502);
+  expect(await res.json()).toEqual({ error: "Couldn't reach GitHub, try again" });
+  expect(s.trackedRepositories()).toEqual([]);
+  expect(poller.refreshed).toEqual([]);
+});
+
+test("the track route is a POST from this origin only, and asks GitHub nothing before it is one", async () => {
+  const { runner, asked } = checking();
+  const { handler } = app({ githubRunner: runner });
+
+  const read = await get(handler, "/api/track/acme/busy");
+  const foreign = await post(handler, "/api/track/acme/busy", { origin: "https://elsewhere.example" });
+
+  expect(read.status).toBe(405);
+  expect(read.headers.get("allow")).toBe("POST");
+  expect(foreign.status).toBe(403);
+  expect(asked).toEqual([]);
+});
+
+test("the track route of a repository already on the Allowlist answers at once, without asking GitHub", async () => {
+  const { runner, asked } = checking();
+  const poller = fakePoller([]);
+  const { store: s, handler } = app({ githubRunner: runner, poller });
+  s.track("acme/busy");
+
+  const res = await post(handler, "/api/track/ACME/Busy");
+
+  expect(res.status).toBe(200);
+  expect(await res.json()).toEqual({ repo: "acme/busy" });
+  expect(asked).toEqual([]);
+  expect(poller.refreshed).toEqual(["acme/busy"]);
 });
 
 /* ---------- The app icon: the head's links, the sidebar's logo and the routes that serve it ---------- */
