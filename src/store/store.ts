@@ -26,8 +26,17 @@ export interface Store {
   /** The Allowlist, in the order the owner added each Tracked Repository. */
   trackedRepositories(): string[];
   track(repo: string): void;
-  /** Removes a Tracked Repository together with every cached row about it. */
+  /** Removes a Tracked Repository together with every cached row about it, and its Pinned Issues. */
   untrack(repo: string): void;
+  /** The owner's Pinned Issues, as the repository and number each was pinned by. */
+  pins(): Array<{ repo: string; number: number }>;
+  /**
+   * Pins an open Issue of a Tracked Repository. `pinned` again for one already pinned; refused for
+   * a repository outside the Allowlist, a PR, or an Issue known closed.
+   */
+  pin(repo: string, number: number): PinOutcome;
+  /** Unpins, and says nothing when there was nothing to unpin: a pin is the owner's to remove. */
+  unpin(repo: string, number: number): void;
   getRepo(repo: string): Cached<RepoItems> | null;
   /** Stores the listing; refused (false) for a repository not in the Allowlist, so no row outlives untrack. */
   putRepo(repo: string, items: RepoItems): boolean;
@@ -60,6 +69,9 @@ export interface Store {
   close(): void;
 }
 
+/** What pinning an Issue did; a refusal is the route's to turn into a status. */
+export type PinOutcome = "pinned" | "untracked" | "missing" | "not-an-issue" | "closed";
+
 /** Where the app keeps its database: one file under the owner's home directory. */
 export const defaultStorePath = (): string => join(homedir(), ".forge-view", "forge-view.db");
 
@@ -91,6 +103,9 @@ export function openStore(path: string = defaultStorePath(), clock: Clock = syst
   // Agent Session records are the app's own state, not cache: GitHub cannot refetch them and the
   // owner dismisses them by hand, so they outlive a cache schema change in their own table.
   db.exec("CREATE TABLE IF NOT EXISTS agent_session (key TEXT PRIMARY KEY, repo TEXT NOT NULL, value BLOB NOT NULL)");
+  // Pinned Issues are the owner's own choice, not cache: a cache schema change drops what GitHub
+  // can refetch, and a pin is not that. They live here, next to the Allowlist and Agent Sessions.
+  db.exec("CREATE TABLE IF NOT EXISTS pin (repo TEXT NOT NULL, number INTEGER NOT NULL, PRIMARY KEY (repo, number))");
 
   const { user_version: version } = db.query<{ user_version: number }, []>("PRAGMA user_version").get() ?? {
     user_version: 0,
@@ -140,6 +155,10 @@ export function openStore(path: string = defaultStorePath(), clock: Clock = syst
   const selectSessionKey = db.query<unknown, [string]>("SELECT 1 FROM agent_session WHERE key = ?");
   const deleteSessionKey = db.query<unknown, [string]>("DELETE FROM agent_session WHERE key = ?");
   const deleteSessionRepo = db.query<unknown, [string]>("DELETE FROM agent_session WHERE repo = ?");
+  const selectPins = db.query<{ repo: string; number: number }, []>("SELECT repo, number FROM pin ORDER BY rowid");
+  const insertPin = db.query<unknown, [string, number]>("INSERT OR IGNORE INTO pin (repo, number) VALUES (?, ?)");
+  const deletePin = db.query<unknown, [string, number]>("DELETE FROM pin WHERE repo = ? AND number = ?");
+  const deletePinsRepo = db.query<unknown, [string]>("DELETE FROM pin WHERE repo = ?");
   const upsertSession = db.query<unknown, [string, string, Uint8Array]>(
     "INSERT OR REPLACE INTO agent_session (key, repo, value) VALUES (?, ?, ?)",
   );
@@ -164,12 +183,20 @@ export function openStore(path: string = defaultStorePath(), clock: Clock = syst
   // The tracked check and the write share one transaction, so an untrack between a fetch
   // and its write leaves no row behind. Run IMMEDIATE: a read that upgrades to a write fails
   // at once under another process's lock instead of waiting out `busy_timeout`.
+  //
+  // The one rule that reads an Issue's state: a cached "not open" is positive evidence that it
+  // closed, and the only thing that deletes a pin. What is not cached says nothing, so an Issue
+  // missing from a listing (they stop at 100) never costs its pin.
+  const closedIssue = (item: Item): boolean => item.kind === "issue" && item.state !== "OPEN";
+
   const write = db.transaction((repo: string, key: string, value: unknown, items: Item[]): boolean => {
     if (selectTracked.get(repo) === null) return false;
     upsertValue.run(key, clock(), encode(value));
     deleteLinks.run(key);
     for (const item of items) {
       for (const link of item.links) insertLink.run(key, repo, item.number, foldRepo(link.repo), link.number);
+      // The write that brings the closed state is where the store learns a pin's Issue closed.
+      if (closedIssue(item)) deletePin.run(repo, item.number);
     }
     return true;
   });
@@ -206,6 +233,7 @@ export function openStore(path: string = defaultStorePath(), clock: Clock = syst
     deleteKey(repoKey(id));
     deletePrefix.run(prefix, prefix);
     deleteSessionRepo.run(id);
+    deletePinsRepo.run(id);
     deleteLinksPrefix.run(prefix, prefix);
   });
 
@@ -223,6 +251,18 @@ export function openStore(path: string = defaultStorePath(), clock: Clock = syst
     const listing = read<RepoItems>(repoKey(id))?.value;
     return listing ? (listed(listing).find((item) => item.number === number) ?? null) : null;
   };
+
+  // The Allowlist check, the Issue lookup and the write share one transaction, as putRepo's do:
+  // an untrack racing a pin leaves no pin behind, and no pin outlives its Issue closing.
+  const writePin = db.transaction((repo: string, number: number): PinOutcome => {
+    if (selectTracked.get(repo) === null) return "untracked";
+    const item = itemSummary(repo, number);
+    if (item === null) return "missing";
+    if (item.kind !== "issue") return "not-an-issue";
+    if (closedIssue(item)) return "closed";
+    insertPin.run(repo, number);
+    return "pinned";
+  });
 
   const incomingLinks = (repo: string, number: number): Item[] => {
     const target = repoId(repo);
@@ -254,6 +294,11 @@ export function openStore(path: string = defaultStorePath(), clock: Clock = syst
       insertRepo.run(repoId(repo));
     },
     untrack,
+    pins: () => selectPins.all(),
+    pin: (repo, number) => writePin.immediate(repoId(repo), number),
+    unpin: (repo, number) => {
+      deletePin.run(repoId(repo), number);
+    },
     getRepo: (repo) => read<RepoItems>(repoKey(repoId(repo))),
     putRepo: (repo, items) => write.immediate(repoId(repo), repoKey(repoId(repo)), items, listed(items)),
     getItem: (repo, number) => read<ItemDetail>(itemKey(repoId(repo), number)),

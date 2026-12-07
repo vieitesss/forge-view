@@ -72,6 +72,20 @@ const itemDetail = (repo: string, number: number): ItemDetail => ({
   commits: [],
 });
 
+const issue = (repo: string, number: number, extra: Partial<Item> = {}): Item => ({
+  ...pullRequest(repo, number),
+  kind: "issue",
+  url: `https://github.com/${repo}/issues/${number}`,
+  links: [],
+  ...extra,
+});
+
+/** An Issue as its own page caches it: the listing's fields, plus GitHub's HTML for the body. */
+const issueDetail = (repo: string, number: number, extra: Partial<Item> = {}): ItemDetail => ({
+  ...itemDetail(repo, number),
+  item: { ...issue(repo, number, extra), bodyHTML: "<p>Body</p>" },
+});
+
 test("tracked repositories come back in the order they were tracked", () => {
   const store = openStore(":memory:");
   store.track("prefapp/claims");
@@ -325,6 +339,96 @@ test("an Item summary comes from the cached detail first, else the cached listin
 
   expect(store.itemSummary("prefapp/claims", 1)?.title).toBe("From the detail");
   expect(store.itemSummary("prefapp/claims", 99)?.number).toBe(99);
+});
+
+test("the owner pins an Issue and unpins it, and both are idempotent", () => {
+  const store = openStore(":memory:");
+  store.track("prefapp/claims");
+  store.putItem("prefapp/claims", 12, issueDetail("prefapp/claims", 12));
+
+  expect(store.pin("prefapp/claims", 12)).toBe("pinned");
+  expect(store.pin("PREFAPP/Claims", 12)).toBe("pinned");
+  expect(store.pins()).toEqual([{ repo: "prefapp/claims", number: 12 }]);
+
+  store.unpin("prefapp/claims", 12);
+  store.unpin("prefapp/claims", 12);
+  expect(store.pins()).toEqual([]);
+  store.close();
+});
+
+test("a pin is refused for a repository outside the Allowlist, a PR, and an Issue known closed", () => {
+  const store = openStore(":memory:");
+  store.track("prefapp/claims");
+  store.putRepo("prefapp/claims", {
+    ...repoItems("prefapp/claims"),
+    openIssues: [issue("prefapp/claims", 12)],
+    closedLast30Days: [issue("prefapp/claims", 13, { state: "CLOSED" })],
+  });
+
+  expect(store.pin("prefapp/other", 12)).toBe("untracked");
+  expect(store.pin("prefapp/claims", 1)).toBe("not-an-issue");
+  expect(store.pin("prefapp/claims", 13)).toBe("closed");
+  expect(store.pin("prefapp/claims", 99)).toBe("missing");
+  expect(store.pins()).toEqual([]);
+  store.close();
+});
+
+test("a cache schema reset keeps the owner's pins", () => {
+  const path = storePath();
+  const first = openStore(path);
+  first.track("prefapp/claims");
+  first.putItem("prefapp/claims", 12, issueDetail("prefapp/claims", 12));
+  expect(first.pin("prefapp/claims", 12)).toBe("pinned");
+  first.close();
+
+  const raw = new Database(path);
+  raw.exec("PRAGMA user_version = 999");
+  raw.close();
+
+  const second = openStore(path);
+  expect(second.pins()).toEqual([{ repo: "prefapp/claims", number: 12 }]);
+  expect(second.getItem("prefapp/claims", 12)).toBeNull();
+  second.close();
+});
+
+test("untracking a repository deletes its pins and leaves the others", () => {
+  const store = openStore(":memory:");
+  store.track("prefapp/claims");
+  store.track("prefapp/tfm");
+  store.putItem("prefapp/claims", 12, issueDetail("prefapp/claims", 12));
+  store.putItem("prefapp/tfm", 12, issueDetail("prefapp/tfm", 12));
+  store.pin("prefapp/claims", 12);
+  store.pin("prefapp/tfm", 12);
+
+  store.untrack("prefapp/claims");
+
+  expect(store.pins()).toEqual([{ repo: "prefapp/tfm", number: 12 }]);
+  store.close();
+});
+
+test("a pin goes when its Issue is cached closed, and stays when a listing only leaves it out", () => {
+  const store = openStore(":memory:");
+  store.track("prefapp/claims");
+  store.putItem("prefapp/claims", 12, issueDetail("prefapp/claims", 12));
+  store.pin("prefapp/claims", 12);
+
+  // The listing's open issues stop at 100, so a pin can be missing from it: that is no evidence.
+  store.putRepo("prefapp/claims", repoItems("prefapp/claims"));
+  expect(store.pins()).toHaveLength(1);
+
+  // A listing's closed window is positive evidence, and the pin goes.
+  store.putRepo("prefapp/claims", {
+    ...repoItems("prefapp/claims"),
+    closedLast30Days: [issue("prefapp/claims", 12, { state: "CLOSED" })],
+  });
+  expect(store.pins()).toEqual([]);
+
+  // A cached detail says the same on its own.
+  store.putItem("prefapp/claims", 13, issueDetail("prefapp/claims", 13));
+  store.pin("prefapp/claims", 13);
+  store.putItem("prefapp/claims", 13, issueDetail("prefapp/claims", 13, { state: "CLOSED" }));
+  expect(store.pins()).toEqual([]);
+  store.close();
 });
 
 /** Every key path of the cached types, built from complete values, so a field change is seen. */
