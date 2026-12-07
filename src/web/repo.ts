@@ -2,7 +2,7 @@
 // switch per tab. Pure HTML from a cached listing; the server decides when to send it (see
 // server.ts).
 
-import type { Item, ListedPR, PullRequest, RepoItems } from "../github/index.ts";
+import type { Item, ListedPR, RepoItems } from "../github/index.ts";
 import type { Cached } from "../store/index.ts";
 import { avatar } from "./avatar.ts";
 import { itemIcon, itemStateClass } from "./badge.ts";
@@ -32,7 +32,7 @@ const openPRs = (prs: ListedPR[], now: number): SafeHtml =>
 const openIssues = (issues: Item[], now: number): SafeHtml =>
   issues.length ? html`${issues.map((issue) => row(issue, now, null))}` : muted("No open issues.");
 
-const closedPRs = (prs: PullRequest[], now: number): SafeHtml =>
+const closedPRs = (prs: Item[], now: number): SafeHtml =>
   prs.length
     ? html`${prs.map((pr) => row(pr, now, null))}${WINDOW_LINE}`
     : html`${muted("No pull requests merged or closed in the last 30 days.")}${WINDOW_LINE}`;

@@ -286,7 +286,7 @@ export function toMergeState(raw: Pick<RawItem, "mergeable" | "mergeStateStatus"
   };
 }
 
-/** A PR as a listing shows it: an Item plus its checks, review decision and Copilot status. */
+/** An open PR as a listing shows it: an Item plus its checks, review decision and Copilot status. */
 export const toPullRequest = (raw: RawItem, repo: string): PullRequest => ({
   ...toItem(raw, repo, "pr"),
   checks: CHECKS.get(raw.lastCommit?.nodes[0]?.commit.statusCheckRollup?.state ?? "") ?? null,
@@ -330,7 +330,7 @@ export function mapRepo(response: { repository: RawRepo }, viewer: string, now: 
       inFlight: raw.author?.login?.toLowerCase() === viewer.toLowerCase(),
     })),
     openIssues: repository.openIssues.nodes.map((raw) => toItem(raw, repo, "issue")),
-    closedPRsLast30Days: repository.closedPRs.nodes.filter(inWindow).map((raw) => toPullRequest(raw, repo)),
+    closedPRsLast30Days: repository.closedPRs.nodes.filter(inWindow).map((raw) => toItem(raw, repo, "pr")),
     closedLast30Days: repository.closedIssues.nodes.filter(inWindow).map((raw) => toItem(raw, repo, "issue")),
   };
 }

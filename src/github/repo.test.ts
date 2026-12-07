@@ -465,7 +465,7 @@ test("a listed PR keeps its draft flag next to checks and review state", () => {
   expect(pr).toMatchObject({ isDraft: true, reviewDecision: "REVIEW_REQUIRED", checks: "PENDING" });
 });
 
-test("a merged PR carries checks and review decision too; issues carry neither", () => {
+test("a closed PR is an Item: no checks and no review decision, for the listing not to promise", () => {
   const merged = mapRepo(
     {
       repository: {
@@ -480,9 +480,59 @@ test("a merged PR carries checks and review decision too; issues carry neither",
     NOW,
   );
 
-  expect(merged.closedPRsLast30Days[0]).toMatchObject({ checks: "SUCCESS", reviewDecision: "APPROVED" });
+  expect(merged.closedPRsLast30Days[0]).not.toHaveProperty("checks");
+  expect(merged.closedPRsLast30Days[0]).not.toHaveProperty("reviewDecision");
   expect(merged.openIssues[0]).not.toHaveProperty("checks");
   expect(merged.openIssues[0]).not.toHaveProperty("reviewDecision");
+});
+
+test("the closed-PR queries ask only for what a closed row shows, and a closed PR still maps from that", () => {
+  /** A query's `closedPRs` connection: its alias up to the connection after it, or the query's end. */
+  const closedFields = (query: string): string => {
+    const start = query.indexOf("closedPRs:");
+    expect(start).toBeGreaterThan(-1);
+    const end = query.indexOf("closedIssues:", start);
+    return query.slice(start, end === -1 ? undefined : end);
+  };
+
+  for (const query of [REPO_QUERY, CLOSED_PRS_PAGE]) {
+    const fields = closedFields(query);
+    expect(fields).toContain("closingIssuesReferences(first: 20)");
+    expect(fields).toContain("mergedAt");
+    expect(fields).toContain("isDraft");
+    expect(fields).not.toContain("reviewDecision");
+    expect(fields).not.toContain("latestReviews");
+    expect(fields).not.toContain("statusCheckRollup");
+  }
+
+  // Exactly those fields are all mapRepo reads: the row keeps its Closing Link and its place in the
+  // 30-day window, and it carries no checks or review decision for the type to promise.
+  const pageInfo = { hasNextPage: false, endCursor: null };
+  const merged: RawItem = {
+    number: 500,
+    title: "Merged",
+    state: "MERGED",
+    url: "https://github.com/acme/widgets/pull/500",
+    updatedAt: "2026-11-30T20:00:00Z",
+    body: "",
+    closedAt: null,
+    author: { login: "ana" },
+    isDraft: false,
+    mergedAt: "2026-11-30T20:00:00Z",
+    closingIssuesReferences: { nodes: [{ number: 486, repository: { nameWithOwner: "acme/widgets" } }] },
+  };
+
+  const items = mapRepo({ repository: { ...repo, closedPRs: { pageInfo, nodes: [merged] } } }, "vieitesss", NOW);
+
+  expect(items.closedPRsLast30Days).toHaveLength(1);
+  expect(items.closedPRsLast30Days[0]).toMatchObject({
+    number: 500,
+    kind: "pr",
+    mergedAt: "2026-11-30T20:00:00Z",
+    links: [{ repo: "acme/widgets", number: 486, kind: "closing" }],
+  });
+  expect(items.closedPRsLast30Days[0]).not.toHaveProperty("checks");
+  expect(items.closedPRsLast30Days[0]).not.toHaveProperty("reviewDecision");
 });
 
 test("the listing queries ask for checks, review decision and the reviewers' latest reviews in one query per repository", () => {
@@ -683,8 +733,8 @@ test("fetchRepo reads Copilot's status in its own query and merges it into open 
     [7, { verdict: "yellow", pending: false }],
     [8, { verdict: null, pending: true }],
   ]);
-  // Copilot is not asked about closed PRs, so they carry no status rather than "none pending".
-  expect(items.closedPRsLast30Days.map((pr) => [pr.number, pr.copilot])).toEqual([[9, null]]);
+  // Copilot is not asked about closed PRs, so a closed row carries no Copilot status at all.
+  expect(items.closedPRsLast30Days.map((pr) => [pr.number, "copilot" in pr])).toEqual([[9, false]]);
 });
 
 /** A runner that answers the listing and fails `COPILOT_QUERY` the way `copilot` says. */

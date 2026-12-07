@@ -525,14 +525,14 @@ test("the cached shape and CACHE_SCHEMA_VERSION change together", () => {
     url: "u",
     openPRs: [{ ...pr, inFlight: true }],
     openIssues: [item],
-    closedPRsLast30Days: [pr],
+    closedPRsLast30Days: [item],
     closedLast30Days: [item],
   };
 
   const hash = Bun.hash(shapeOf(repo).sort().join(" ") + "|" + shapeOf(detail).sort().join(" ")).toString(36);
 
   // Changing a cached type changes the hash: bump CACHE_SCHEMA_VERSION and update both literals here.
-  expect([CACHE_SCHEMA_VERSION, hash]).toEqual([15, "35spm1ie7ahpf"]);
+  expect([CACHE_SCHEMA_VERSION, hash]).toEqual([16, "33lqyy22fevhg"]);
 });
 
 test("incoming Links are the cached Items, in tracked repositories, that point at an Item; a newer detail row beats the listing", () => {
