@@ -103,6 +103,10 @@ export interface Threads {
   handoff(repo: string, number: number): StartHandoff;
   /** Stops the turn the Thread is running or waiting on, keeping what it has done; `none` when neither. */
   stop(repo: string, number: number): StopRun;
+  /** How many saved Threads the store holds for the repository: what untracking it would forget. */
+  countRepo(repo: string): number;
+  /** Stops every turn this process is driving for the repository, as untracking it does. */
+  stopRepo(repo: string): void;
   /**
    * Forgets the Item's Thread from Forge View, so the next message starts an empty conversation.
    * Only the Thread's record goes: the Item's Agent Sessions, and Claude Code's own session files,
@@ -306,6 +310,8 @@ export function createThreads({ runner, clock, store }: ThreadsDeps): Threads {
       return "started";
     },
     stop: (repo, number) => lifecycle.stop(repo, number),
+    countRepo: (repo) => lifecycle.countRepo(repo),
+    stopRepo: (repo) => lifecycle.stopRepo(repo),
     reset(repo, number) {
       const current = read(repo, number);
       // A turn still going is a live run: its record is not the page's to drop.

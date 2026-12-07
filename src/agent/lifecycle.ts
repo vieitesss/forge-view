@@ -146,6 +146,16 @@ export interface RecordLifecycle<T extends AgentRecord> {
    * the run had done. `none` when no run is in flight, whatever the record on disk says.
    */
   stop(repo: string, number: number): StopRun;
+  /**
+   * Stops every run this process is driving for the repository, on every Item: what untracking it
+   * does before it forgets them, with the same ending `stop` gives one.
+   */
+  stopRepo(repo: string): void;
+  /**
+   * How many of this kind's saved records the store holds for the repository: what untracking it
+   * would forget that GitHub cannot give back.
+   */
+  countRepo(repo: string): number;
   /** Puts the owner's answers to the question the run waits on, and carries the run on with them; false when no question is open. */
   answer(repo: string, number: number, answers: AgentAnswers): boolean;
 }
@@ -290,6 +300,19 @@ export function createRecordLifecycle<T extends AgentRecord>({
     inFlight.delete(key);
   };
 
+  /**
+   * Ends one run where it stands: its record ends before the stream does, with what the run had
+   * done kept, and the question it was waiting on closes with it.
+   */
+  const stopDriving = (entry: Driving<T>): void => {
+    const resolve = entry.answer;
+    entry.answer = null;
+    finish(entry.record, { type: "error", message: STOPPED_BY_OWNER });
+    entry.controller.abort();
+    // The run carries on with nothing to answer, rather than waiting on a question no one can see.
+    resolve?.({});
+  };
+
   /** What the run reported becomes the record, step by step: an id, what it did, then the end. */
   const foldEvent = (record: T, event: AgentEvent): void => {
     if (event.type === "session-id") {
@@ -387,15 +410,26 @@ export function createRecordLifecycle<T extends AgentRecord>({
     stop(repo, number) {
       const entry = inFlight.get(keyOf(repo, number));
       if (entry === undefined) return "none";
-      // The record ends before the stream does: what the run had done stays, the ending is the
-      // owner's, and the question it was waiting on closes with it.
-      const resolve = entry.answer;
-      entry.answer = null;
-      finish(entry.record, { type: "error", message: STOPPED_BY_OWNER });
-      entry.controller.abort();
-      // The run carries on with nothing to answer, rather than waiting on a question no one can see.
-      resolve?.({});
+      stopDriving(entry);
       return "stopped";
+    },
+    stopRepo(repo) {
+      const target = foldRepo(repo);
+      // Every Item's run, of this kind, that belongs to the repository: another repository's runs
+      // are none of an untrack's business.
+      for (const entry of [...inFlight.values()]) {
+        if (foldRepo(entry.record.repo) === target) stopDriving(entry);
+      }
+    },
+    countRepo(repo) {
+      const target = foldRepo(repo);
+      let count = 0;
+      for (const row of store.agentSessions()) {
+        // A scan answers only for the keys it names, and only for records it would read.
+        if (!owns(row.key) || !isAgentRecord(row.value) || !kind.valid(row.value)) continue;
+        if (foldRepo(row.value.repo) === target) count++;
+      }
+      return count;
     },
     answer(repo, number, answers) {
       const entry = inFlight.get(keyOf(repo, number));

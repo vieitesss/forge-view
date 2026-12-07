@@ -615,6 +615,37 @@ test("stop answers none when no run is in flight, a finished one included", asyn
   expect(lifecycle.stop("acme/widgets", 42)).toBe("none");
 });
 
+test("stopping a repository's runs stops every Item's run of it, and leaves another repository's going", () => {
+  const store = openStore(":memory:");
+  store.track("acme/widgets");
+  store.track("acme/gadgets");
+  const gate = deferred<void>();
+  const runner = fakeRunner(async function* (prompt) {
+    yield { type: "session-id", id: `sdk-${prompt}` };
+    await gate.promise;
+    yield { type: "result", text: "Done." };
+  });
+  const lifecycle = createRecordLifecycle({ kind: probeKind("body", "suffix"), runner, clock: fakeClock(), store });
+
+  lifecycle.start(start(42));
+  lifecycle.start(start(43));
+  lifecycle.start(start(7, "acme/gadgets"));
+
+  // Folded, as the Allowlist folds a repository: an untrack names it however the path did.
+  lifecycle.stopRepo("ACME/Widgets");
+
+  // Both of the repository's Items ended where they stood, with the owner's words, and neither has
+  // a run in flight any more.
+  for (const number of [42, 43]) {
+    expect(store.agentSession(`acme/widgets:${number}:body`)).toMatchObject({ state: "failed", error: STOPPED_BY_OWNER });
+    expect(lifecycle.stop("acme/widgets", number)).toBe("none");
+  }
+  // The other repository's run is untouched.
+  expect(lifecycle.get("acme/gadgets", 7)).toMatchObject({ state: "running" });
+  expect(store.agentSession("acme/gadgets:7:body")).toMatchObject({ state: "running" });
+  gate.resolve();
+});
+
 test("events a stopped run still yields change nothing and save nothing", async () => {
   const store = trackedStore();
   const gate = deferred<void>();

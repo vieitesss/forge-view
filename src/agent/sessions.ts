@@ -60,6 +60,13 @@ export interface AgentSessions {
    * and the next run of that kind starts afresh. `none` when this kind has no run in flight.
    */
   stop(repo: string, number: number, kind: AgentSessionKind): StopRun;
+  /**
+   * How many of that kind's saved sessions the store holds for the repository: what untracking it
+   * would forget that GitHub cannot give back.
+   */
+  countRepo(repo: string, kind: AgentSessionKind): number;
+  /** Stops every run of every kind this process is driving for the repository, as untracking it does. */
+  stopRepo(repo: string): void;
 }
 
 export interface AgentSessionsDeps {
@@ -157,5 +164,9 @@ export function createAgentSessions({ runner, clock, store, onFinish }: AgentSes
     list,
     dismiss: (repo, number, kind) => byKind[kind].dismiss(repo, number),
     stop: (repo, number, kind) => byKind[kind].stop(repo, number),
+    countRepo: (repo, kind) => byKind[kind].countRepo(repo),
+    stopRepo: (repo) => {
+      for (const kind of KINDS) byKind[kind].stopRepo(repo);
+    },
   };
 }
