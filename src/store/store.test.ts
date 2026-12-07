@@ -593,3 +593,27 @@ test("an incoming Link a comment writes outlives a newer listing that cannot car
   expect(store.incomingLinks("acme/a", 9).map((item) => `${item.repo}#${item.number}:${item.state}`)).toEqual(["acme/a#1:CLOSED"]);
   store.close();
 });
+
+test("an incoming Item carries the Links it was judged on, so the Link a listing cannot carry stays on it", () => {
+  const clock = fakeClock();
+  const store = openStore(":memory:", clock);
+  store.track("acme/a");
+  const to = (number: number) => ({ repo: "acme/a", number, kind: "mention" as const });
+  // The detail carries the comment's Link to #9, and the body's Link to #5.
+  store.putItem("acme/a", 1, issueDetail("acme/a", 1, { links: [to(9), to(5)] }));
+
+  // The listing polled after it finds the same Issue closed, carrying only the body's Link.
+  clock.advance(60_000);
+  store.putRepo("acme/a", { ...repoItems("acme/a"), openPRs: [], closedLast30Days: [issue("acme/a", 1, { state: "CLOSED", links: [to(5)] })] });
+
+  const incoming = store.incomingLinks("acme/a", 9);
+
+  // The listing's fields win, and the Item carries the merged Links: the one a listing cannot see,
+  // and the one both rows carry only once.
+  expect(incoming.map((item) => `${item.repo}#${item.number}:${item.state}`)).toEqual(["acme/a#1:CLOSED"]);
+  expect(incoming[0]?.links.map((link) => `${link.repo}#${link.number}:${link.kind}`).sort()).toEqual([
+    "acme/a#5:mention",
+    "acme/a#9:mention",
+  ]);
+  store.close();
+});

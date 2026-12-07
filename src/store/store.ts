@@ -49,9 +49,11 @@ export interface Store {
   /** An Item's summary, from whichever of its cached detail and its cached repository listing was fetched last. */
   itemSummary(repo: string, number: number): Item | null;
   /**
-   * Cached Items in Tracked Repositories whose Links point at this Item. An Item is read from
+   * Cached Items in Tracked Repositories whose Links point at this Item. Each is read from
    * whichever of its cached detail and its cached repository listing was fetched last, and it is
-   * still here when either row carries the Link: a listing does not carry the Links comments write.
+   * returned carrying the Links it was judged on: the fresher row's, plus the detail's when the
+   * listing won, since a listing carries no Link a comment writes. A newer detail that dropped the
+   * Link wins over an older listing that still has it.
    */
   incomingLinks(repo: string, number: number): Item[];
   /**
@@ -315,15 +317,27 @@ export function openStore(path: string = defaultStorePath(), clock: Clock = syst
       return decoded;
     };
     // A Link row says where to look; the cached Item decides, from whichever of its rows was
-    // fetched last, and it still links here if either row's Links say so — the newer detail that
-    // dropped the Link wins over the listing that has it, and a listing that cannot see a comment's
-    // Link does not drop it.
+    // fetched last: the fresher row's Links, plus the detail's when the listing won, since a
+    // listing carries no Link a comment writes. A newer detail that dropped the Link wins over an
+    // older listing that still has it. Both rows carry the body's Links, so the same Link twice is
+    // one Link.
+    const judged = (links: Item["links"]): Item["links"] => {
+      const seen = new Set<string>();
+      return links.filter((link) => {
+        const key = `${foldRepo(link.repo)}#${link.number}:${link.kind}`;
+        if (seen.has(key)) return false;
+        seen.add(key);
+        return true;
+      });
+    };
     return selectSources
       .all(target, number)
       .map((row) => fresherItem(read<ItemDetail>(itemKey(row.source_repo, row.source_number)), listing(row.source_repo), row.source_number))
       .filter((chosen): chosen is FreshestItem => chosen !== null)
       .filter((chosen) => chosen.links.some((link) => foldRepo(link.repo) === target && link.number === number))
-      .map((chosen) => chosen.item);
+      // The Item goes back as judged, carrying the merged Links, so a consumer reading its `links`
+      // sees the Link a listing could not carry.
+      .map((chosen) => ({ ...chosen.item, links: judged(chosen.links) }));
   };
 
   return {
