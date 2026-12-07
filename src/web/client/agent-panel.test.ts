@@ -1,6 +1,7 @@
-// The Agent Panel module on its own: the swap, the one follow and the one mount step, driven by a
-// fake page. Every route, state and turn that page carries is read from the server's own markup —
-// `createAgentPanel(...).parts(...)` — so an attribute renamed there fails here instead of drifting.
+// The Agent Panel module on its own: the fold and its chord, the swap, the one follow and the one
+// mount step, driven by a fake page. Every route, state and turn that page carries is read from the
+// server's own markup — `createAgentPanel(...).parts(...)` — so an attribute renamed there fails
+// here instead of drifting.
 
 import { afterEach, expect, jest, test } from "bun:test";
 
@@ -12,7 +13,7 @@ import { fakeRex } from "../../implement/fake-rex.ts";
 import type { Poller } from "../../poller/index.ts";
 import { openStore, type Store } from "../../store/index.ts";
 import { createAgentPanel, type AgentPanel } from "../agent-panel.ts";
-import { follow, installAgentPanel, mountAgentPanel, refreshAgentPanel } from "./agent-panel.ts";
+import { follow, installAgentPanel, isFoldKey, mountAgentPanel, refreshAgentPanel, type FoldKeyContext } from "./agent-panel.ts";
 
 const globals = globalThis as unknown as Record<string, unknown>;
 
@@ -36,6 +37,58 @@ const beat = async (): Promise<void> => {
   jest.advanceTimersByTime(1000);
   await flush();
 };
+
+/** One keydown, with every key but the chord's and every page state at its quiet default. */
+const press = (key: string, overrides: Partial<FoldKeyContext> = {}) =>
+  isFoldKey({
+    key,
+    metaKey: false,
+    ctrlKey: false,
+    altKey: false,
+    shiftKey: false,
+    composing: false,
+    repeat: false,
+    typing: false,
+    ...overrides,
+  });
+
+test("⌘⇧K folds the panel from anywhere, a text field included", () => {
+  expect(press("k", { metaKey: true, shiftKey: true })).toBe(true);
+  expect(press("k", { metaKey: true, shiftKey: true, typing: true })).toBe(true);
+});
+
+test("Ctrl+Shift+K folds it off macOS", () => {
+  expect(press("k", { ctrlKey: true, shiftKey: true })).toBe(true);
+});
+
+test("uppercase K, as Shift types it, folds it on either modifier", () => {
+  expect(press("K", { metaKey: true, shiftKey: true })).toBe(true);
+  expect(press("K", { ctrlKey: true, shiftKey: true })).toBe(true);
+});
+
+test("a bare k types instead", () => {
+  expect(press("k")).toBe(false);
+  expect(press("k", { metaKey: true })).toBe(false);
+});
+
+test("\\ folds the panel outside a field and types inside one", () => {
+  expect(press("\\")).toBe(true);
+  expect(press("\\", { typing: true })).toBe(false);
+});
+
+test("Alt, a hold and a composition are not the panel's keys", () => {
+  expect(press("k", { metaKey: true, shiftKey: true, altKey: true })).toBe(false);
+  expect(press("k", { metaKey: true, shiftKey: true, repeat: true })).toBe(false);
+  expect(press("k", { metaKey: true, shiftKey: true, composing: true })).toBe(false);
+  expect(press("\\", { repeat: true })).toBe(false);
+  expect(press("\\", { ctrlKey: true })).toBe(false);
+  expect(press("\\", { altKey: true })).toBe(false);
+});
+
+test("another key does nothing", () => {
+  expect(press("j", { metaKey: true, shiftKey: true })).toBe(false);
+  expect(press("h", { metaKey: true, shiftKey: true })).toBe(false);
+});
 
 const pr = (repo: string, number: number, extra: Partial<ListedPR> = {}): ListedPR => ({
   repo,

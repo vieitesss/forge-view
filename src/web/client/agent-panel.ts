@@ -4,7 +4,9 @@
 // busy — the Thread's own state and Activity, and each Agent Session's turn and Activity — and one
 // mount step starts it after a load, after a streamed Item and after a swap. The ✕ dismisses a
 // finished run and its record. The fold, the conversation's scroll and the composer's box are the page's own state,
-// which the server's markup cannot carry, so they are read and painted here.
+// which the server's markup cannot carry, so they are read and painted here. The fold is this
+// module's whole: the chord's pure function, the keydown and the title line's button all fold the
+// panel, and the composer beside it is client/thread.ts's.
 
 /** The panel's own key: ⌘⇧K — Ctrl+Shift+K off macOS, the way ⌘K answers Ctrl+K. */
 const CHORD = "⌘⇧K";
@@ -24,7 +26,7 @@ const MAX_ROWS = 8;
 const pageOf = (): HTMLElement | null => document.getElementById("item-page");
 
 /** The panel on the page, or null when this screen has none. */
-export const panelOf = (): HTMLElement | null => document.getElementById("agent-panel");
+const panelOf = (): HTMLElement | null => document.getElementById("agent-panel");
 
 /** The Item the panel is about, as its data attributes name it, or null when they name none. */
 const itemKey = (panel: HTMLElement): string | null => panel.dataset["thread"] ?? null;
@@ -49,7 +51,7 @@ function remembered(key: string): boolean | null {
  * The fold: the title line's button while folded, the panel's header while open. Both copies read
  * this one attribute and never a box, so the button is the same control in the same place.
  */
-export function paint(panel: HTMLElement, folded: boolean): void {
+function paint(panel: HTMLElement, folded: boolean): void {
   const host = pageOf();
   if (!host) return;
   host.toggleAttribute("data-thread-folded", folded);
@@ -69,7 +71,43 @@ export function paint(panel: HTMLElement, folded: boolean): void {
   }
 }
 
-export const isFolded = (): boolean => pageOf()?.hasAttribute("data-thread-folded") ?? false;
+const isFolded = (): boolean => pageOf()?.hasAttribute("data-thread-folded") ?? false;
+
+/** Folds or opens the panel. Opening grows the box to its text and puts the caret in it. */
+function fold(panel: HTMLElement, folded: boolean): void {
+  paint(panel, folded);
+  if (folded) return;
+  const input = panel.querySelector<HTMLTextAreaElement>("[data-thread-input]");
+  if (input) grow(input);
+  placeBody(panel);
+  input?.focus();
+}
+
+export interface FoldKeyContext {
+  /** `event.key`. */
+  key: string;
+  /** `event.metaKey`: ⌘ is held. */
+  metaKey: boolean;
+  /** `event.ctrlKey`: the ⌘ stand-in off macOS, and the browser's own Ctrl chord. */
+  ctrlKey: boolean;
+  /** `event.altKey`: Alt is held, so this is another shortcut and not the panel's. */
+  altKey: boolean;
+  /** `event.shiftKey`. */
+  shiftKey: boolean;
+  /** The key belongs to an IME composition (`event.isComposing`, or `keyCode` 229). */
+  composing: boolean;
+  /** The key is a hold's auto-repeat, not a fresh press. */
+  repeat: boolean;
+  /** The focused element takes text: `\` types there, so only the chord folds the panel. */
+  typing: boolean;
+}
+
+/** Whether this keydown folds the panel. The chord fires in a text field too: it types nothing. */
+export function isFoldKey({ key, metaKey, ctrlKey, altKey, shiftKey, composing, repeat, typing }: FoldKeyContext): boolean {
+  if (composing || repeat) return false;
+  if (!altKey && shiftKey && (metaKey || ctrlKey) && key.toLowerCase() === "k") return true;
+  return !metaKey && !ctrlKey && !altKey && !typing && key === "\\";
+}
 
 /**
  * The Activity folds the owner opened, by the keys the server gave them. The panel's markup carries
@@ -95,7 +133,7 @@ const reopenActivity = (panel: HTMLElement, keys: readonly string[]): void => {
  * load lands at the end — unless the owner was up the history, whose place this tab keeps because
  * reading is what they were doing.
  */
-export function placeBody(panel: HTMLElement): void {
+function placeBody(panel: HTMLElement): void {
   const body = panel.querySelector<HTMLElement>(".thread-body");
   const key = itemKey(panel);
   if (!body) return;
@@ -414,12 +452,43 @@ async function halt(button: HTMLButtonElement): Promise<void> {
   await refreshAgentPanel();
 }
 
+/** Whether the focused element takes text, where `\` is a character and not a shortcut. */
+function typing(): boolean {
+  const active = document.activeElement;
+  return active instanceof HTMLElement && (active.isContentEditable || active.matches("input, textarea, select"));
+}
+
 export function installAgentPanel(): void {
   document.addEventListener("click", (event) => {
-    const dismiss = (event.target as Element | null)?.closest<HTMLButtonElement>("[data-agent-dismiss]");
+    const target = event.target as Element | null;
+    const dismiss = target?.closest<HTMLButtonElement>("[data-agent-dismiss]");
     if (dismiss) void drop(dismiss);
-    const stop = (event.target as Element | null)?.closest<HTMLButtonElement>("[data-thread-stop], [data-agent-stop]");
+    const stop = target?.closest<HTMLButtonElement>("[data-thread-stop], [data-agent-stop]");
     if (stop) void halt(stop);
+    const toggle = target?.closest<HTMLButtonElement>("[data-thread-toggle]");
+    if (toggle) {
+      const panel = panelOf();
+      if (panel) fold(panel, !isFolded());
+    }
+  });
+  document.addEventListener("keydown", (event) => {
+    if (
+      isFoldKey({
+        key: event.key,
+        metaKey: event.metaKey,
+        ctrlKey: event.ctrlKey,
+        altKey: event.altKey,
+        shiftKey: event.shiftKey,
+        composing: event.isComposing || event.keyCode === 229,
+        repeat: event.repeat,
+        typing: typing(),
+      })
+    ) {
+      const panel = panelOf();
+      if (!panel) return;
+      event.preventDefault(); // the page claims the key before the browser or the field where it can
+      fold(panel, !isFolded());
+    }
   });
   // The script runs before the page body is parsed: the rendered panel is mounted once it is.
   document.addEventListener("DOMContentLoaded", () => mountAgentPanel());
