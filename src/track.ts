@@ -1,7 +1,8 @@
-// Tracking a repository: the one GitHub call the Allowlist asks before it holds a name
-// (ADR 0002, 2026-12-07). The command line and the web route both go through here, so a typo
-// is refused with the same words in both places, and the store gains GitHub's spelling of the
-// name only once GitHub has said the repository exists and the owner can read it.
+// Tracking and untracking a repository: the one GitHub call the Allowlist asks before it holds a
+// name (ADR 0002, 2026-12-07), and the sentence for what leaving the Allowlist would delete. The
+// command line and the web route both go through here, so a typo is refused with the same words
+// in both places, and the store gains GitHub's spelling of the name only once GitHub has said the
+// repository exists and the owner can read it.
 
 import { checkRepo, spawnRunner, type GhRunner } from "./github/index.ts";
 import { requireRepo } from "./repo-id.ts";
@@ -30,4 +31,17 @@ export async function track(store: Store, text: string, runner: GhRunner = spawn
 
   store.track(check.repo);
   return { status: "tracked", repo: check.repo };
+}
+
+/**
+ * What untracking a repository would delete, said in the glossary's names: only the kinds it has
+ * records of are named, and each is counted in its own name's plural. Null when it has nothing to
+ * lose. The counts are the caller's: the store's pins and the Agent Panel's records are both
+ * things GitHub cannot give back, and neither module knows the other's.
+ */
+export function lostSentence(counts: ReadonlyArray<{ name: string; count: number }>): string | null {
+  const named = counts.filter(({ count }) => count > 0).map(({ name, count }) => `${count} ${name}${count === 1 ? "" : "s"}`);
+  if (named.length === 0) return null;
+  const list = named.length === 1 ? named[0]! : `${named.slice(0, -1).join(", ")} and ${named.at(-1)!}`;
+  return `Its ${list} will be deleted.`;
 }

@@ -11,7 +11,7 @@ import { sendFeedback } from "../review/server.ts";
 import type { Poller } from "../poller/index.ts";
 import { parseItemRef, parseRepo } from "../repo-id.ts";
 import type { Store } from "../store/index.ts";
-import { track } from "../track.ts";
+import { lostSentence, track } from "../track.ts";
 import { createAgentPanel } from "./agent-panel.ts";
 import { HOME_TITLE, emptyMessage, homeContent, repoSection, skeletonSection } from "./home.ts";
 import { graphData } from "./graph.ts";
@@ -368,10 +368,11 @@ export function createHandler(deps: AppDeps): (request: Request) => Promise<Resp
 
   /**
    * POST /api/untrack/<owner>/<name>: the owner's way out of the Allowlist from the web, from the
-   * repository's sidebar entry. Same guards as Track's. A repository with Agent Sessions has more to
-   * lose than GitHub can give back, so the click is answered with the sentence that says so and
-   * changes nothing until the client asks again with `?confirmed=1`. Then its runs are stopped and
-   * everything Forge View held about it is forgotten (GLOSSARY.md, "Tracked Repository").
+   * repository's sidebar entry. Same guards as Track's. A repository with Agent Sessions or Pinned
+   * Issues has more to lose than GitHub can give back, so the click is answered with the sentence
+   * that says so and changes nothing until the client asks again with `?confirmed=1`. Then its runs
+   * are stopped and everything Forge View held about it is forgotten (GLOSSARY.md, "Tracked
+   * Repository").
    */
   function requestUntrack(owner: string, name: string, request: Request): Response {
     if (request.method !== "POST") return new Response("method not allowed", { status: 405, headers: { allow: "POST" } });
@@ -380,7 +381,12 @@ export function createHandler(deps: AppDeps): (request: Request) => Promise<Resp
     const id = parseRepo(`${owner}/${name}`)?.id;
     if (id === undefined || !store.trackedRepositories().includes(id)) return new Response("not found", { status: 404 });
 
-    const lost = panel.losesOnUntrack(id);
+    // Both kinds of record are the app's own state, and the sentence counts them together: the
+    // store keeps the pins, the panel its Agent Sessions.
+    const lost = lostSentence([
+      { name: "Pinned Issue", count: store.pins().filter((pin) => pin.repo === id).length },
+      ...panel.losesOnUntrack(id),
+    ]);
     if (lost !== null && new URL(request.url).searchParams.get("confirmed") !== "1") {
       return Response.json({ confirm: lost }, { status: 409 });
     }

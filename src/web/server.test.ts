@@ -2561,6 +2561,55 @@ test("untracking a repository with Agent Sessions answers 409 with what it would
   expect(s.agentSessions()).toHaveLength(5);
 });
 
+test("untracking a repository whose only loss is its Pinned Issues answers 409 naming them, and changes nothing", async () => {
+  const { store: s, handler } = app();
+  s.track("acme/widgets");
+  s.track("acme/gadgets");
+  s.putItem("acme/widgets", 5, pinnedIssue("acme/widgets", 5));
+  s.putItem("acme/widgets", 6, pinnedIssue("acme/widgets", 6));
+  s.pin("acme/widgets", 5);
+  s.pin("acme/widgets", 6);
+  // Another repository's pins are none of this repository's sentence.
+  s.putItem("acme/gadgets", 7, pinnedIssue("acme/gadgets", 7));
+  s.pin("acme/gadgets", 7);
+
+  const res = await post(handler, "/api/untrack/acme/widgets");
+
+  expect(res.status).toBe(409);
+  expect(await res.json()).toEqual({ confirm: "Its 2 Pinned Issues will be deleted." });
+  expect(s.trackedRepositories()).toEqual(["acme/widgets", "acme/gadgets"]);
+  expect(s.pins()).toHaveLength(3);
+});
+
+test("untracking a repository with a Pinned Issue and a Thread names both in one sentence", async () => {
+  const { store: s, handler } = app();
+  s.track("acme/widgets");
+  s.putItem("acme/widgets", 5, pinnedIssue("acme/widgets", 5));
+  s.pin("acme/widgets", 5);
+  s.putAgentSession("acme/widgets", "thread:acme/widgets:42", threadRow("acme/widgets", 42));
+
+  const res = await post(handler, "/api/untrack/acme/widgets");
+
+  expect(res.status).toBe(409);
+  expect(await res.json()).toEqual({ confirm: "Its 1 Pinned Issue and 1 Thread will be deleted." });
+});
+
+test("untracking a repository with confirmed=1 deletes its Pinned Issues too", async () => {
+  const { store: s, handler } = app();
+  s.track("acme/widgets");
+  s.track("acme/gadgets");
+  s.putItem("acme/widgets", 5, pinnedIssue("acme/widgets", 5));
+  s.putItem("acme/gadgets", 7, pinnedIssue("acme/gadgets", 7));
+  s.pin("acme/widgets", 5);
+  s.pin("acme/gadgets", 7);
+
+  const res = await post(handler, "/api/untrack/acme/widgets?confirmed=1");
+
+  expect(res.status).toBe(200);
+  // The other repository keeps its pin.
+  expect(s.pins()).toEqual([{ repo: "acme/gadgets", number: 7 }]);
+});
+
 test("untracking a repository with confirmed=1 stops its runs and deletes its Agent Sessions", async () => {
   const signals: AbortSignal[] = [];
   // A run that never ends, as one waiting on the SDK does not: only a stop takes it away.
