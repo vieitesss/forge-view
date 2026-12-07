@@ -49,8 +49,9 @@ export interface Store {
   /** An Item's summary, from whichever of its cached detail and its cached repository listing was fetched last. */
   itemSummary(repo: string, number: number): Item | null;
   /**
-   * Cached Items in Tracked Repositories whose Links point at this Item; an Item is read from
-   * whichever of its cached detail and its cached repository listing was fetched last.
+   * Cached Items in Tracked Repositories whose Links point at this Item. An Item is read from
+   * whichever of its cached detail and its cached repository listing was fetched last, and it is
+   * still here when either row carries the Link: a listing does not carry the Links comments write.
    */
   incomingLinks(repo: string, number: number): Item[];
   /**
@@ -255,6 +256,9 @@ export function openStore(path: string = defaultStorePath(), clock: Clock = syst
   /** A cached listing already decoded, so one repository's items are read once for many lookups. */
   type DecodedListing = { fetchedAt: Date; items: Item[] };
 
+  /** The fresher of an Item's two cache rows: the Item to show, and every Link it carries. */
+  type FreshestItem = { item: Item; links: Item["links"] };
+
   const listed = (listing: RepoItems): Item[] => [
     ...listing.openPRs,
     ...listing.openIssues,
@@ -270,18 +274,20 @@ export function openStore(path: string = defaultStorePath(), clock: Clock = syst
   // brought — an Issue the page cached open and the listing since saw close. A tie goes to the
   // listing: it is the row a poll keeps current, and the one the pin rule is judged against. A
   // listing that does not carry the Item says nothing about it (open issues stop at 100), so it
-  // never takes the detail's place.
-  const fresherItem = (detail: Cached<ItemDetail> | null, listing: DecodedListing | null, number: number): Item | null => {
+  // never takes the detail's place. A listing carries only the Links its body writes, never those
+  // a comment writes — those come with the detail — so a listing that wins keeps its detail's too.
+  const fresherItem = (detail: Cached<ItemDetail> | null, listing: DecodedListing | null, number: number): FreshestItem | null => {
     const listedItem = listing === null ? null : (listing.items.find((item) => item.number === number) ?? null);
     const listingFetchedLast =
       listing !== null && listedItem !== null && (detail === null || listing.fetchedAt.getTime() >= detail.fetchedAt.getTime());
-    if (listingFetchedLast) return listedItem;
-    return detail === null ? listedItem : detail.value.item;
+    if (listingFetchedLast) return { item: listedItem, links: [...listedItem.links, ...(detail?.value.item.links ?? [])] };
+    if (detail !== null) return { item: detail.value.item, links: detail.value.item.links };
+    return listedItem === null ? null : { item: listedItem, links: listedItem.links };
   };
 
   const itemSummary = (repo: string, number: number): Item | null => {
     const id = repoId(repo);
-    return fresherItem(read<ItemDetail>(itemKey(id, number)), decodeListing(read<RepoItems>(repoKey(id))), number);
+    return fresherItem(read<ItemDetail>(itemKey(id, number)), decodeListing(read<RepoItems>(repoKey(id))), number)?.item ?? null;
   };
 
   // The Allowlist check, the Issue lookup and the write share one transaction, as putRepo's do:
@@ -309,12 +315,15 @@ export function openStore(path: string = defaultStorePath(), clock: Clock = syst
       return decoded;
     };
     // A Link row says where to look; the cached Item decides, from whichever of its rows was
-    // fetched last, so a newer detail that dropped the Link beats the listing that still has it.
+    // fetched last, and it still links here if either row's Links say so — the newer detail that
+    // dropped the Link wins over the listing that has it, and a listing that cannot see a comment's
+    // Link does not drop it.
     return selectSources
       .all(target, number)
       .map((row) => fresherItem(read<ItemDetail>(itemKey(row.source_repo, row.source_number)), listing(row.source_repo), row.source_number))
-      .filter((item): item is Item => item !== null)
-      .filter((item) => item.links.some((link) => foldRepo(link.repo) === target && link.number === number));
+      .filter((chosen): chosen is FreshestItem => chosen !== null)
+      .filter((chosen) => chosen.links.some((link) => foldRepo(link.repo) === target && link.number === number))
+      .map((chosen) => chosen.item);
   };
 
   return {
