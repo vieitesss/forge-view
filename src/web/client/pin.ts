@@ -2,6 +2,7 @@
 // are delegated on document, so a row or a header that streams in later is live the moment it lands.
 
 import { isComposing, isFreshPress, type ChordContext } from "./chord.ts";
+import { installItemRefClick, parseItemRef, type ItemRef } from "./item-ref.ts";
 import { showToast } from "./toast.ts";
 
 const PIN_FAILED = "Could not pin the Issue";
@@ -60,9 +61,7 @@ async function write(path: string, method: "POST" | "DELETE", failed: string): P
 }
 
 /** The Pin toggle: a POST to pin, a DELETE to unpin, and the button flips where it stands. */
-async function toggle(button: HTMLButtonElement): Promise<void> {
-  const [repo, number] = (button.dataset["pin"] ?? "").split("#");
-  if (!repo || !number) return;
+async function toggle(button: HTMLButtonElement, { repo, number }: ItemRef): Promise<void> {
   const pinned = button.getAttribute("aria-pressed") === "true";
   button.disabled = true;
   const refusal = await write(`/api/pin/${repo}/${number}`, pinned ? "DELETE" : "POST", pinned ? UNPIN_FAILED : PIN_FAILED);
@@ -90,9 +89,7 @@ function dropRow(row: HTMLElement): void {
 }
 
 /** Home's Unpin button: one DELETE, no confirmation, and the row leaves with it. */
-async function unpin(button: HTMLButtonElement): Promise<void> {
-  const [repo, number] = (button.dataset["unpin"] ?? "").split("#");
-  if (!repo || !number) return;
+async function unpin(button: HTMLButtonElement, { repo, number }: ItemRef): Promise<void> {
   button.disabled = true;
   const refusal = await write(`/api/pin/${repo}/${number}`, "DELETE", UNPIN_FAILED);
   button.disabled = false;
@@ -105,22 +102,14 @@ async function unpin(button: HTMLButtonElement): Promise<void> {
 }
 
 export function installPin(): void {
-  document.addEventListener("click", (event) => {
-    const target = event.target as Element | null;
-    const pinned = target?.closest<HTMLButtonElement>("button[data-pin]");
-    if (pinned) {
-      if (!pinned.disabled) void toggle(pinned);
-      return;
-    }
-    const unpinned = target?.closest<HTMLButtonElement>("button[data-unpin]");
-    if (unpinned && !unpinned.disabled) void unpin(unpinned);
-  });
+  installItemRefClick({ pin: toggle, unpin });
 
   document.addEventListener("keydown", (event) => {
     const search = document.getElementById("search-modal") as HTMLDialogElement | null;
     if (!isPinKey(pinKeyContext(event, search?.open === true))) return;
     const button = document.querySelector<HTMLButtonElement>("button[data-pin]");
     if (!button || button.disabled) return;
-    void toggle(button);
+    const ref = parseItemRef(button.dataset["pin"]);
+    if (ref) void toggle(button, ref);
   });
 }

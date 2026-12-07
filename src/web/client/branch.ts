@@ -1,6 +1,8 @@
 // The Update branch button: one click merges the base branch in, with no confirmation step.
 // The handler is delegated, so it also covers a header that streams in later.
 
+import { installItemRefClick, type ItemRef } from "./item-ref.ts";
+
 /** What the route answers: what happened, or why GitHub would not do it. */
 type Answer =
   | { status: "updated" }
@@ -11,9 +13,7 @@ type Answer =
 const FAILED_NOTE = "Could not update the branch";
 const QUEUED_NOTE = "Branch update queued on GitHub";
 
-async function update(button: HTMLButtonElement): Promise<void> {
-  const [repo, number] = (button.dataset["updateBranch"] ?? "").split("#");
-  if (!repo || !number) return;
+async function update(button: HTMLButtonElement, { repo, number }: ItemRef): Promise<void> {
   const note = button.parentElement?.querySelector<HTMLElement>(".branch-error") ?? null;
   button.disabled = true;
   if (note) note.textContent = "";
@@ -46,9 +46,5 @@ async function update(button: HTMLButtonElement): Promise<void> {
 }
 
 export function installUpdateBranch(): void {
-  document.addEventListener("click", (event) => {
-    const button = (event.target as Element | null)?.closest<HTMLButtonElement>("button[data-update-branch]");
-    if (!button || button.disabled) return;
-    void update(button);
-  });
+  installItemRefClick({ updateBranch: update });
 }

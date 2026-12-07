@@ -5,6 +5,7 @@ import type { Item } from "../../github/types.ts";
 import { itemBadge } from "../badge.ts";
 import { html, type SafeHtml } from "../html.ts";
 import { authorMarkup } from "./avatar.ts";
+import { parseItemRef } from "./item-ref.ts";
 
 type Summary = Pick<Item, "repo" | "number" | "kind" | "title" | "state" | "isDraft" | "author" | "body">;
 
@@ -13,10 +14,12 @@ const summaries = new Map<string, Promise<Summary | null>>();
 function load(id: string): Promise<Summary | null> {
   const hit = summaries.get(id);
   if (hit) return hit;
-  const [repo, number] = id.split("#");
-  const request = fetch(`/api/item/${repo}/${number}`)
-    .then((response) => (response.ok ? (response.json() as Promise<Summary>) : null))
-    .catch(() => null);
+  const ref = parseItemRef(id);
+  const request = ref
+    ? fetch(`/api/item/${ref.repo}/${ref.number}`)
+        .then((response) => (response.ok ? (response.json() as Promise<Summary>) : null))
+        .catch(() => null)
+    : Promise.resolve(null);
   summaries.set(id, request);
   return request;
 }
