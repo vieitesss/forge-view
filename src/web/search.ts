@@ -3,7 +3,8 @@
 
 import type { ItemKind, ItemState } from "../github/types.ts";
 import { GITHUB_URL } from "../github/links.ts";
-import { itemHref, repoHref, repoShort } from "./layout.ts";
+import { itemHref, repoHref } from "./hrefs.ts";
+import { repoShort } from "./layout.ts";
 
 /** One cached Item the picker may find. Only the fields a result row shows. */
 export interface SearchItem {
@@ -38,12 +39,20 @@ export interface SearchHit {
   href: string;
 }
 
+/** The repository the picker's empty state offers to track, and the Item a reference named. */
+export interface UntrackedRef {
+  /** The name the query wrote, lowercased: the Track button's path and the words it shows. */
+  repo: string;
+  /** The Item number the same reference named, when it named one an Item page can be asked for. */
+  number: number | null;
+}
+
 /** The open row first, then pull requests, issues and repositories: the order the picker shows them. */
 export interface SearchGroups {
   /** The Item a qualified reference names but Forge View does not hold: the picker's first row. */
   open: SearchHit | null;
-  /** The repository a qualified reference names that is not tracked, for the picker's empty state. */
-  untracked: string | null;
+  /** The repository a full `owner/name` names that is not tracked, for the picker's empty state. */
+  untracked: UntrackedRef | null;
   pullRequests: SearchHit[];
   issues: SearchHit[];
   repositories: SearchHit[];
@@ -53,6 +62,8 @@ const LIMIT = 10;
 
 const NUMBER_ONLY = /^#?(\d+)$/;
 const QUALIFIED = /^([A-Za-z0-9._-]+(?:\/[A-Za-z0-9._-]+)?)#(\d+)$/;
+/** A query that is nothing but a full `owner/name`. */
+const BARE_NAME = /^[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+$/;
 
 interface Query {
   /** Every one must appear in an Item title. */
@@ -117,13 +128,34 @@ const named = (repo: string, query: Query): boolean =>
   query.repo !== null && (repo.toLowerCase() === query.repo || repoShort(repo).toLowerCase() === query.repo);
 
 /**
+ * The Item number the query names, when it is one an Item page can be asked for: the store's
+ * own rule for a number (`parseItemRef`), so a reference to nothing still offers the repository.
+ */
+const itemNumber = (query: Query): number | null =>
+  query.number !== null && Number.isSafeInteger(query.number) && query.number > 0 ? query.number : null;
+
+/** The full `owner/name` a query is, when it is nothing else: no number, no other word. */
+const bareName = (query: Query): string | null =>
+  query.repo === null && query.words.length === 1 && BARE_NAME.test(query.words[0]!) ? query.words[0]! : null;
+
+/**
+ * The repository the query names that is no Tracked Repository: a full `owner/name`, on its own
+ * or in a reference to one of its Items. A short name with no owner names none.
+ */
+function untrackedRef(index: SearchIndex, query: Query): UntrackedRef | null {
+  const repo = query.repo ?? bareName(query);
+  if (repo === null || !repo.includes("/") || index.repos.includes(repo)) return null;
+  return { repo, number: itemNumber(query) };
+}
+
+/**
  * The row that opens the Item a qualified reference names, when Forge View does not hold it: the
  * picker shows it first, so Enter opens it like any other row. A reference that resolves to no
  * Tracked Repository, or to more than one, gets none.
  */
 function openRow(index: SearchIndex, query: Query): SearchHit | null {
-  const number = query.number;
-  if (number === null || !Number.isSafeInteger(number) || number <= 0) return null;
+  const number = itemNumber(query);
+  if (number === null) return null;
   const tracked = index.repos.filter((repo) => named(repo, query));
   if (tracked.length !== 1) return null;
   const repo = tracked[0]!;
@@ -136,8 +168,9 @@ export function search(index: SearchIndex, raw: string): SearchGroups {
   const query = parse(raw);
   const empty: SearchGroups = { open: null, untracked: null, pullRequests: [], issues: [], repositories: [] };
   if (!query.words.length) return empty;
-  // A full `owner/name` that is no Tracked Repository says so, and shows nothing.
-  if (query.repo?.includes("/") && !index.repos.includes(query.repo)) return { ...empty, untracked: query.repo };
+  // A full `owner/name` that is no Tracked Repository says so, offers to track it, and shows nothing.
+  const untracked = untrackedRef(index, query);
+  if (untracked) return { ...empty, untracked };
 
   const narrowed = (repo: string): boolean => query.repo === null || named(repo, query);
 

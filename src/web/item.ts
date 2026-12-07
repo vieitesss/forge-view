@@ -11,6 +11,7 @@ import { GH_LINK_ATTRS } from "./gh-link.ts";
 import { graphSlot, type GraphData } from "./graph.ts";
 import { html, raw, type Child, type SafeHtml } from "./html.ts";
 import { CONFLICT_ICON, SYNC_ICON } from "./icons.ts";
+import { trackAction } from "./layout.ts";
 import { localLinks } from "./markdown.ts";
 import { flag, reviewFlag } from "./review.ts";
 
@@ -292,6 +293,6 @@ export function itemPage(detail: ItemDetail, graph: GraphData, login: string | n
 </div>`;
 }
 
-/** An Item of a repository outside the Allowlist: its name and the way to GitHub, nothing fetched. */
+/** An Item of a repository outside the Allowlist: its name, the way to GitHub and the way to track it. */
 export const untrackedItem = (repo: string, number: number, title: string): SafeHtml =>
-  html`<h1>${title}</h1><p class="muted">Not a tracked repository</p><p><a class="gh" href="https://github.com/${repo}/issues/${number}" target="_blank" rel="noreferrer" ${GH_LINK_ATTRS}>open on GitHub ↗</a></p>`;
+  html`<h1>${title}</h1><p class="muted">Not a tracked repository</p><p>${trackAction(repo, number)}</p><p><a class="gh" href="https://github.com/${repo}/issues/${number}" target="_blank" rel="noreferrer" ${GH_LINK_ATTRS}>open on GitHub ↗</a></p>`;

@@ -18,11 +18,13 @@ import { installSections } from "./sections.ts";
 import { installSearch } from "./search.ts";
 import { installSidebar } from "./sidebar.ts";
 import { installTabs } from "./tabs.ts";
+import { installTrack } from "./track.ts";
 
 installAvatarFallback();
 installSections();
 installSidebar();
 installSearch();
+installTrack();
 installHomeKey();
 installCopyLink();
 installHoverCards();

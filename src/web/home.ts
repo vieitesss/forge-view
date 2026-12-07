@@ -6,9 +6,9 @@ import type { ChecksState, ListedPR, RepoItems } from "../github/index.ts";
 import type { Cached } from "../store/index.ts";
 import { itemIcon, itemStateClass } from "./badge.ts";
 import { copilotSlot } from "./copilot.ts";
+import { itemHref, repoHref } from "./hrefs.ts";
 import { html, type Child, type SafeHtml } from "./html.ts";
 import { CHECKS_ICON } from "./icons.ts";
-import { itemHref, repoHref } from "./layout.ts";
 import { flag, reviewFlag } from "./review.ts";
 
 /** "3d ago" style age; the full timestamp stays in the title attribute. */

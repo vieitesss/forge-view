@@ -4,6 +4,7 @@
 
 import { itemIcon, itemStateClass } from "../badge.ts";
 import type { ItemKind, ItemState } from "../../github/types.ts";
+import { trackButton, trackNote } from "./track.ts";
 
 interface Hit {
   kind: ItemKind | "repo" | "open";
@@ -23,7 +24,7 @@ interface Groups {
   /** The Item a pasted reference names but Forge View does not hold: shown above the groups. */
   open: Hit | null;
   /** The repository a reference names that is not tracked, for the empty state. */
-  untracked: string | null;
+  untracked: { repo: string; number: number | null } | null;
   pullRequests: Hit[];
   issues: Hit[];
   repositories: Hit[];
@@ -60,6 +61,8 @@ export function installSearch(): void {
   /** The sequence number of the newest query; an older answer is ignored. */
   let asked = 0;
   let pending: AbortController | null = null;
+  /** The empty state's Track button, while it is on screen: Enter presses it like a row. */
+  let offered: HTMLButtonElement | null = null;
 
   const rows = (): HTMLElement[] => [...list.querySelectorAll<HTMLElement>('[role="option"]')];
 
@@ -116,6 +119,7 @@ export function installSearch(): void {
 
   const clear = (): void => {
     hits = [];
+    offered = null;
     list.replaceChildren();
     select(-1);
     hint.replaceChildren(...hintContent);
@@ -149,10 +153,20 @@ export function installSearch(): void {
       }
       contents.append(group);
     }
-    if (!hits.length) {
-      hint.textContent = groups.untracked === null ? "No matches." : `${groups.untracked} is not a Tracked Repository`;
+    if (hits.length) {
+      hint.hidden = true;
+      offered = null;
+    } else if (groups.untracked === null) {
       hint.hidden = false;
-    } else hint.hidden = true;
+      offered = null;
+      hint.textContent = "No matches.";
+    } else {
+      const { repo, number } = groups.untracked;
+      offered = trackButton(repo, number);
+      hint.hidden = false;
+      // The empty state's one row: what the name is, then the button that tracks it.
+      hint.replaceChildren(`${repo} is not a Tracked Repository `, offered, trackNote());
+    }
     list.replaceChildren(contents);
     input.setAttribute("aria-expanded", String(hits.length > 0));
     select(hits.length ? 0 : -1);
@@ -210,7 +224,13 @@ export function installSearch(): void {
       select(selected + (event.key === "ArrowDown" ? 1 : -1));
     } else if (event.key === "Enter") {
       const hit = hits[selected];
-      if (!hit) return;
+      if (!hit) {
+        // An empty answer offers the one thing it can: guess no further, press what is there.
+        if (!offered) return;
+        event.preventDefault();
+        offered.click();
+        return;
+      }
       event.preventDefault();
       go(hit, event.metaKey || event.ctrlKey);
     }

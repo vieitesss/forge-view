@@ -9,7 +9,8 @@ import { itemIcon, itemStateClass } from "./badge.ts";
 import { ago, flags } from "./home.ts";
 import { GH_LINK_ATTRS } from "./gh-link.ts";
 import { html, type Child, type SafeHtml } from "./html.ts";
-import { itemHref } from "./layout.ts";
+import { itemHref } from "./hrefs.ts";
+import { trackAction } from "./layout.ts";
 
 /** One row: state icon, #n, title, author, updated. A PR row also carries Home's flags. */
 function row(item: Item, now: number, flagSlots: Child): SafeHtml {
@@ -94,6 +95,6 @@ export function repoPage(repo: string, cached: Cached<RepoItems> | null, error: 
 export const repoSkeleton = (repo: string): SafeHtml =>
   html`<div id="repo-page" data-repo="${repo}"><div class="item-sticky"><div class="skel head"></div></div><div class="skel"></div><div class="skel w60"></div></div>`;
 
-/** A repository outside the Allowlist: its name and the way to GitHub, nothing fetched. */
+/** A repository outside the Allowlist: its name, the way to GitHub and the way to track it. */
 export const untrackedRepo = (repo: string): SafeHtml =>
-  html`<h1>${repo}</h1><p class="muted">Not a tracked repository</p><p><a class="gh" href="https://github.com/${repo}" target="_blank" rel="noreferrer" ${GH_LINK_ATTRS}>open on GitHub ↗</a></p>`;
+  html`<h1>${repo}</h1><p class="muted">Not a tracked repository</p><p>${trackAction(repo, null)}</p><p><a class="gh" href="https://github.com/${repo}" target="_blank" rel="noreferrer" ${GH_LINK_ATTRS}>open on GitHub ↗</a></p>`;

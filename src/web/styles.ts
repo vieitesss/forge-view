@@ -363,8 +363,10 @@ body:has(#item-page:not([data-thread-folded])) main.shell { margin-right: var(--
 @media (prefers-reduced-motion: reduce) { .thread-dot.running { animation: none; } }
 .branch-conflict { display: inline-flex; align-items: center; gap: var(--space-2); font-size: 12px; color: var(--closing); }
 .branch-conflict svg { width: 12px; height: 12px; fill: currentColor; }
-.branch-error { font-size: 12px; color: var(--closing); }
+.branch-error, .track-error { font-size: 12px; color: var(--closing); }
 .branch-error.queued { color: var(--muted); }
+/* Track's note follows its button in a line of its own words, so it carries its own gap. */
+.track-error { margin-left: var(--space-3); }
 .checks-pop { position: relative; font-size: 12px; }
 .checks-pop > summary { cursor: pointer; list-style: none; display: inline-flex; gap: var(--space-2); align-items: center; }
 .checks-pop > summary::-webkit-details-marker { display: none; }

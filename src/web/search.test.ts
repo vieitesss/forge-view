@@ -170,13 +170,37 @@ test("a full name that is not a Tracked Repository says so, and shows nothing", 
   expect(shown(groups)).toEqual([]);
   expect(repos(groups)).toEqual([]);
   expect(groups.open).toBeNull();
-  expect(groups.untracked).toBe("other/tool");
+  // The number the reference named rides along, so the button can open that Item once tracked.
+  expect(groups.untracked).toEqual({ repo: "other/tool", number: 9 });
 
-  expect(search(held, "https://github.com/other/tool/pull/9").untracked).toBe("other/tool");
+  expect(search(held, "https://github.com/other/tool/pull/9").untracked).toEqual({ repo: "other/tool", number: 9 });
   // The name is reported the way the index holds it: GitHub names are case-insensitive.
-  expect(search(held, "Other/Tool#9").untracked).toBe("other/tool");
+  expect(search(held, "Other/Tool#9").untracked).toEqual({ repo: "other/tool", number: 9 });
   // Even a name that another repository merely contains shows nothing.
   expect(repos(search(index(["acme/app-extra"], []), "acme/app#9"))).toEqual([]);
+});
+
+test("a full name on its own offers the repository, with no Item to open", () => {
+  const held = index(["acme/app"], [pr("acme/app", 9, "Fix the parser")]);
+
+  expect(search(held, "other/tool").untracked).toEqual({ repo: "other/tool", number: null });
+  expect(search(held, "  Other/Tool  ").untracked).toEqual({ repo: "other/tool", number: null });
+  // A name the index holds is a Repository row, never an offer to track it.
+  expect(search(held, "acme/app").untracked).toBeNull();
+});
+
+test("a number no Item page can be asked for is not carried", () => {
+  const held = index(["acme/app"], []);
+
+  expect(search(held, "other/tool#0").untracked).toEqual({ repo: "other/tool", number: null });
+});
+
+test("a name with no owner, or one that is no full name, never offers to track", () => {
+  const held = index(["acme/app"], []);
+
+  for (const query of ["tool", "tool#9", "two words", "other/tool/extra", "#9", "9"]) {
+    expect(search(held, query).untracked).toBeNull();
+  }
 });
 
 test("a short name that is no Tracked Repository keeps today's empty result", () => {

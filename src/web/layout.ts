@@ -1,12 +1,18 @@
 // Server-side HTML shared by every page. `html` templates (html.ts), no framework.
 
+import { repoHref } from "./hrefs.ts";
 import { html, raw, type Child, type SafeHtml } from "./html.ts";
 import { BRAND_ICON, HOME_ICON, SEARCH_ICON, SIDEBAR_COLLAPSE_ICON, SIDEBAR_EXPAND_ICON } from "./icons.ts";
 import { STYLES, THEME_COLOR } from "./styles.ts";
 
-export const itemHref = (repo: string, number: number): string => `/item/${repo}/${number}`;
-export const repoHref = (repo: string): string => `/repo/${repo}`;
 export const repoShort = (repo: string): string => repo.split("/")[1] ?? repo;
+
+/**
+ * The Track button and the note beside it that says why GitHub would not: what both untracked
+ * stubs carry, and what its client module (src/web/client/track.ts) answers through.
+ */
+export const trackAction = (repo: string, number: number | null): SafeHtml =>
+  html`<button class="branch-update" type="button" data-track="${repo}"${number !== null && html` data-track-number="${number}"`}>Track</button><span class="track-error" role="status" data-track-error></span>`;
 
 /** Tracked Repositories in the order the sidebar shows them: grouped by owner, first added first. */
 function byOwner(repos: string[]): Map<string, string[]> {

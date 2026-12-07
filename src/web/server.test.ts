@@ -1191,6 +1191,18 @@ test("an untracked repository shows the notice and the GitHub link and fetches n
   expect(asked).toEqual([]);
 });
 
+test("an untracked stub offers to track the repository, and the Item it named", async () => {
+  const { handler } = app();
+
+  const item = await (await get(handler, "/item/other/thing/3")).text();
+  expect(item).toContain(`<button class="branch-update" type="button" data-track="other/thing" data-track-number="3">Track</button>`);
+  expect(item).toContain(`<span class="track-error" role="status" data-track-error></span>`);
+
+  const repo = await (await get(handler, "/repo/other/thing")).text();
+  expect(repo).toContain(`<button class="branch-update" type="button" data-track="other/thing">Track</button>`);
+  expect(repo).toContain(`<span class="track-error" role="status" data-track-error></span>`);
+});
+
 test("every page marks its GitHub link for the copy chord, with the title and the keys", async () => {
   const { store, handler } = app();
   store.track("acme/app");
