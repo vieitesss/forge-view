@@ -42,6 +42,27 @@ export async function probeRepo(
   return conditionalRest(runner, `repos/${owner}/${name}/issues?state=all&sort=updated&direction=desc&per_page=1`, etag, clock);
 }
 
+/** What the Track check learned: GitHub's spelling of the repository, or why it said nothing. */
+export type RepoCheck =
+  | { status: "found"; repo: string }
+  /** 404: no such repository, or one the owner has no access to. GitHub answers both the same. */
+  | { status: "not-found" }
+  /** Anything else: the network, the `gh` login, a spent rate limit. */
+  | { status: "unreachable" };
+
+/**
+ * Whether a repository exists and the owner can read it, and the `owner/name` GitHub spells it
+ * with. The one GitHub call tracking makes (ADR 0002, 2026-12-07): everything else is fetched
+ * only once the repository is in the Allowlist. Not `rest`, because a 404 here is an answer.
+ */
+export async function checkRepo(repo: string, runner: GhRunner = spawnRunner): Promise<RepoCheck> {
+  const { owner, name } = requireRepo(repo);
+  const response = await runner(["api", "--include", `repos/${owner}/${name}`]);
+  if (response.status === 404) return { status: "not-found" };
+  if (response.status < 200 || response.status >= 300) return { status: "unreachable" };
+  return { status: "found", repo: (JSON.parse(response.body) as { full_name: string }).full_name };
+}
+
 /**
  * Every open PR and issue of a Tracked Repository, the PRs merged or closed without merging and
  * the issues closed in the last 30 days, each with its Links. `owner` is the viewer's login: it

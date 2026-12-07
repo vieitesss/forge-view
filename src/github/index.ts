@@ -3,7 +3,7 @@
 // are later modules that call this one.
 
 export { RateLimited, spawnRunner, viewer, type GhResponse, type GhRunner } from "./gh.ts";
-export { fetchRepo, probeRepo, type RepoProbe } from "./repo.ts";
+export { fetchRepo, probeRepo, checkRepo, type RepoCheck, type RepoProbe } from "./repo.ts";
 export { fetchItem } from "./item.ts";
 export { requestCopilotReview, type CopilotRequestResult } from "./copilot.ts";
 export { updatePullRequestBranch, type BranchUpdateResult } from "./branch.ts";

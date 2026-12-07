@@ -4,7 +4,7 @@ import { fakeClock } from "../fake-clock.ts";
 import { RateLimited, type GhResponse, type GhRunner } from "./gh.ts";
 import { copilotVerdict, mapRepo, toCommit, type RawItem, type RawLatestReview, type RawRepo } from "./map.ts";
 import { OPEN_PRS_PAGE, CLOSED_PRS_PAGE, COPILOT_QUERY, PR_QUERY, REPO_QUERY } from "./queries.ts";
-import { fetchRepo, probeRepo } from "./repo.ts";
+import { checkRepo, fetchRepo, probeRepo } from "./repo.ts";
 
 const repo = (fixture as unknown as { data: { repository: RawRepo } }).data.repository;
 const NOW = Date.parse("2026-12-01T20:00:00Z");
@@ -765,4 +765,43 @@ test("a rate limit on the probe propagates, so the poller backs off", async () =
   const { runner } = probed({ status: 403, body: JSON.stringify({ message: "API rate limit exceeded" }) });
 
   await expect(probeRepo("acme/widgets", null, runner)).rejects.toBeInstanceOf(RateLimited);
+});
+
+const CHECK_PATH = "repos/acme/widgets";
+
+/** A gh that answers the Track check with `response` and keeps the arguments it was given. */
+const checked = (response: Partial<GhResponse>): { runner: GhRunner; calls: string[][] } => {
+  const calls: string[][] = [];
+  return {
+    calls,
+    runner: async (args) => {
+      calls.push(args);
+      return { status: 200, body: JSON.stringify({ full_name: "acme/widgets" }), stderr: "", headers: {}, ...response };
+    },
+  };
+};
+
+test("the Track check asks for one repository and answers with the name GitHub spells it", async () => {
+  const { runner, calls } = checked({ body: JSON.stringify({ full_name: "Acme/Widgets" }) });
+
+  expect(await checkRepo("acme/widgets", runner)).toEqual({ status: "found", repo: "Acme/Widgets" });
+  expect(calls).toEqual([["api", "--include", CHECK_PATH]]);
+});
+
+test("a 404 is not found: GitHub says it for a typo and for a repository the owner cannot read", async () => {
+  const { runner } = checked({ status: 404, body: JSON.stringify({ message: "Not Found" }), stderr: "gh: Not Found (HTTP 404)" });
+
+  expect(await checkRepo("acme/widgets", runner)).toEqual({ status: "not-found" });
+});
+
+test("every other failure is unreachable: a spent rate limit, a dead login, no network at all", async () => {
+  const failures = [
+    { status: 403, body: JSON.stringify({ message: "API rate limit exceeded" }) },
+    { status: 401, body: JSON.stringify({ message: "Bad credentials" }), stderr: "gh: Bad credentials" },
+    { status: 0, body: "", stderr: "gh: could not resolve host" },
+  ];
+
+  const answers = await Promise.all(failures.map(async (failure) => checkRepo("acme/widgets", checked(failure).runner)));
+
+  expect(answers).toEqual([{ status: "unreachable" }, { status: "unreachable" }, { status: "unreachable" }]);
 });
