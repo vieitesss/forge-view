@@ -384,6 +384,21 @@ test("the owner pins an Issue and unpins it, and both are idempotent", () => {
   store.close();
 });
 
+test("the store says whether an Item is pinned, in any repository case", () => {
+  const store = openStore(":memory:");
+  store.track("prefapp/claims");
+  store.putItem("prefapp/claims", 12, issueDetail("prefapp/claims", 12));
+
+  expect(store.isPinned("prefapp/claims", 12)).toBe(false);
+  store.pin("prefapp/claims", 12);
+  expect(store.isPinned("PREFAPP/Claims", 12)).toBe(true);
+  expect(store.isPinned("prefapp/claims", 13)).toBe(false);
+
+  store.unpin("prefapp/claims", 12);
+  expect(store.isPinned("prefapp/claims", 12)).toBe(false);
+  store.close();
+});
+
 test("a pin is refused for a repository outside the Allowlist, a PR, and an Issue known closed", () => {
   const store = openStore(":memory:");
   store.track("prefapp/claims");

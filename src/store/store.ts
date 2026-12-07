@@ -30,6 +30,8 @@ export interface Store {
   untrack(repo: string): void;
   /** The owner's Pinned Issues, as the repository and number each was pinned by. */
   pins(): Array<{ repo: string; number: number }>;
+  /** Whether this Item is one of the owner's Pinned Issues. */
+  isPinned(repo: string, number: number): boolean;
   /**
    * Pins an open Issue of a Tracked Repository. `pinned` again for one already pinned; refused for
    * a repository outside the Allowlist, a PR, or an Issue known closed.
@@ -156,6 +158,7 @@ export function openStore(path: string = defaultStorePath(), clock: Clock = syst
   const deleteSessionKey = db.query<unknown, [string]>("DELETE FROM agent_session WHERE key = ?");
   const deleteSessionRepo = db.query<unknown, [string]>("DELETE FROM agent_session WHERE repo = ?");
   const selectPins = db.query<{ repo: string; number: number }, []>("SELECT repo, number FROM pin ORDER BY rowid");
+  const selectPin = db.query<unknown, [string, number]>("SELECT 1 FROM pin WHERE repo = ? AND number = ?");
   const insertPin = db.query<unknown, [string, number]>("INSERT OR IGNORE INTO pin (repo, number) VALUES (?, ?)");
   const deletePin = db.query<unknown, [string, number]>("DELETE FROM pin WHERE repo = ? AND number = ?");
   const deletePinsRepo = db.query<unknown, [string]>("DELETE FROM pin WHERE repo = ?");
@@ -304,6 +307,7 @@ export function openStore(path: string = defaultStorePath(), clock: Clock = syst
     },
     untrack,
     pins: () => selectPins.all(),
+    isPinned: (repo, number) => selectPin.get(repoId(repo), number) !== null,
     pin: (repo, number) => writePin.immediate(repoId(repo), number),
     unpin: (repo, number) => {
       deletePin.run(repoId(repo), number);
