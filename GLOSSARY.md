@@ -5,7 +5,7 @@ A local, single-user website that shows GitHub issues and pull requests the way 
 ## Language
 
 **Tracked Repository**:
-A GitHub repository the owner has explicitly listed in the allowlist. Only Tracked Repositories are ever shown or fetched.
+A GitHub repository the owner has explicitly listed in the allowlist. Only Tracked Repositories are ever shown or fetched. The owner tracks a repository from Search or from its "not tracked" page, and untracks one from its sidebar entry. Untracking stops the repository's running Agent Sessions and forgets everything Forge View held about it, Agent Sessions included.
 _Avoid_: Watched repo, synced repo, project
 
 **Allowlist**:
@@ -29,7 +29,7 @@ A reference from one Item to another, found in an Item's body or comments, or re
 _Avoid_: Connection, edge (that word is for the drawing)
 
 **Search**:
-A picker, opened from any screen, that finds Items by number, title or GitHub link and Tracked Repositories by name, among what Forge View already holds. Pull requests come first, then issues, then repositories. Older closed Items it does not hold are not found by title or bare number. A reference that names one repository, written as `repo#123` or pasted as a GitHub link, always offers its Item when that repository is a Tracked Repository, and otherwise says the repository is not tracked.
+A picker, opened from any screen, that finds Items by number, title or GitHub link and Tracked Repositories by name, among what Forge View already holds. Pull requests come first, then issues, then repositories. Older closed Items it does not hold are not found by title or bare number. A reference that names one repository, written as `repo#123` or pasted as a GitHub link, always offers its Item when that repository is a Tracked Repository, and otherwise says the repository is not tracked and offers to track it.
 _Avoid_: Command palette (it runs no commands), quick open, finder
 
 **Relation Graph**:
