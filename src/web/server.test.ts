@@ -1901,6 +1901,60 @@ test("every refused POST shape is a 403 that never asks Copilot", async () => {
   expect(calls).toBe(0);
 });
 
+/* ---------- Pinned Issues: the owner's own list, the app's third write ---------- */
+
+const del = (handler: ReturnType<typeof app>["handler"], path: string, headers: Record<string, string> = {}) =>
+  handler(new Request(`${HERE}${path}`, { method: "DELETE", headers: { origin: HERE, ...headers } }));
+
+/** An Issue as its own page caches it, which is where the owner pins it from. */
+const pinnedIssue = (repo: string, number: number, extra: Partial<Item> = {}): ItemDetail =>
+  detail(repo, number, { item: fullIssue(repo, number, extra) });
+
+test("a POST pins an open Issue and a DELETE unpins it, both idempotent", async () => {
+  const { store: s, handler } = app();
+  s.track("acme/busy");
+  s.putItem("acme/busy", 12, pinnedIssue("acme/busy", 12));
+
+  expect((await post(handler, "/api/pin/acme/busy/12")).status).toBe(204);
+  expect((await post(handler, "/api/pin/acme/busy/12")).status).toBe(204);
+  expect(s.pins()).toEqual([{ repo: "acme/busy", number: 12 }]);
+
+  expect((await del(handler, "/api/pin/acme/busy/12")).status).toBe(204);
+  expect((await del(handler, "/api/pin/acme/busy/12")).status).toBe(204);
+  expect(s.pins()).toEqual([]);
+});
+
+test("the pin route takes POST and DELETE from this origin only", async () => {
+  const { store: s, handler } = app();
+  s.track("acme/busy");
+  s.putItem("acme/busy", 12, pinnedIssue("acme/busy", 12));
+
+  const read = await get(handler, "/api/pin/acme/busy/12");
+  const foreign = await post(handler, "/api/pin/acme/busy/12", { origin: "https://elsewhere.example" });
+  const foreignDelete = await del(handler, "/api/pin/acme/busy/12", { origin: "https://elsewhere.example" });
+
+  expect(read.status).toBe(405);
+  expect(read.headers.get("allow")).toBe("POST, DELETE");
+  expect(foreign.status).toBe(403);
+  expect(foreignDelete.status).toBe(403);
+  expect(s.pins()).toEqual([]);
+});
+
+test("pinning is refused outside the Allowlist, for a PR and for a closed Issue", async () => {
+  const { store: s, handler } = app();
+  s.track("acme/busy");
+  s.putRepo("acme/busy", listing("acme/busy", [pr("acme/busy", 7)]));
+  s.putItem("acme/busy", 13, pinnedIssue("acme/busy", 13, { state: "CLOSED" }));
+
+  expect((await post(handler, "/api/pin/other/thing/12")).status).toBe(404);
+  expect((await post(handler, "/api/pin/acme/busy/7")).status).toBe(409);
+  expect((await post(handler, "/api/pin/acme/busy/13")).status).toBe(409);
+  expect((await post(handler, "/api/pin/acme/busy/99")).status).toBe(404);
+  expect((await post(handler, "/api/pin/acme/busy/seven")).status).toBe(404);
+  expect((await del(handler, "/api/pin/other/thing/12")).status).toBe(404);
+  expect(s.pins()).toEqual([]);
+});
+
 /* ---------- Update branch: the app's second write, one click, no confirm ---------- */
 
 /** Merge data that earns the button on an open PR: behind its base, updatable by the owner. */

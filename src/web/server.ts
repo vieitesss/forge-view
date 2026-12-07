@@ -317,6 +317,33 @@ export function createHandler(deps: AppDeps): (request: Request) => Promise<Resp
     return Response.json(result, { status: { updated: 200, conflict: 409, forbidden: 403, error: 502 }[result.status] });
   }
 
+  /**
+   * POST /api/pin/<owner>/<name>/<n> pins an open Issue; DELETE on the same path unpins it. Both
+   * change the owner's own state, so both take the writes' guards: this origin, a Tracked
+   * Repository, and an Item the cache knows. Pinning an existing pin, or unpinning a missing one,
+   * is still a success.
+   */
+  function requestPin(owner: string, name: string, rawNumber: string, request: Request): Response {
+    if (request.method !== "POST" && request.method !== "DELETE") {
+      return new Response("method not allowed", { status: 405, headers: { allow: "POST, DELETE" } });
+    }
+    if (!sameOrigin(request)) return new Response("forbidden", { status: 403 });
+
+    const ref = parseItemRef(owner, name, rawNumber);
+    if (!ref) return new Response("not found", { status: 404 });
+    if (request.method === "DELETE") {
+      if (!store.trackedRepositories().includes(ref.repo)) return new Response("not found", { status: 404 });
+      store.unpin(ref.repo, ref.number);
+      return new Response(null, { status: 204 });
+    }
+
+    // The store answers what the pin was refused for: a missing repository or Item is a 404, an
+    // Item it will not pin — a PR, a closed Issue — is a 409.
+    const outcome = store.pin(ref.repo, ref.number);
+    if (outcome === "pinned") return new Response(null, { status: 204 });
+    return new Response(outcome, { status: outcome === "untracked" || outcome === "missing" ? 404 : 409 });
+  }
+
   async function font(file: string): Promise<Response> {
     if (!/^[A-Za-z0-9._-]+\.(woff2|txt)$/.test(file)) return new Response("no such font", { status: 404 });
     const path = Bun.file(`${FONT_DIR}/${file}`);
@@ -366,6 +393,9 @@ export function createHandler(deps: AppDeps): (request: Request) => Promise<Resp
       }
       if (head === "api" && a === "update-branch" && b && c && parts[4] && parts.length === 5) {
         return await requestBranchUpdate(b, c, parts[4], request);
+      }
+      if (head === "api" && a === "pin" && b && c && parts[4] && parts.length === 5) {
+        return requestPin(b, c, parts[4]!, request);
       }
       if (review && pathname === "/api/feedback/send") {
         if (request.method !== "POST") return new Response("method not allowed", { status: 405, headers: { allow: "POST" } });
