@@ -1,41 +1,14 @@
-// The Agent Panel's composer, from the page: the ✦ Agent button folds the panel wherever it sits,
-// a message the owner sends is POSTed and the run's answer arrives as a swap — the server renders
-// every word of a Thread, and client/agent-panel.ts owns the fold, the swap and the follow. A
-// message that is one of the Item's slash commands starts that command's run instead of asking the
-// Thread anything. The chord is a pure function of the key and its modifiers, so its edges (a text
-// field, a repeat, a composition) are testable, and reading a message is one too.
+// The Agent Panel's composer, from the page: a message the owner sends is POSTed and the run's
+// answer arrives as a swap — the server renders every word of a Thread, and client/agent-panel.ts
+// owns the fold, the swap, the follow and the ✕. A message that is one of the Item's slash
+// commands starts that command's run instead of asking the Thread anything. Reading a message is
+// one pure function, so its edges are testable.
 
 import type { ThreadCommand } from "../thread.ts";
-import { follow, grow, isFolded, paint, panelOf, placeBody, refreshAgentPanel, syncSend, turnOwned } from "./agent-panel.ts";
+import { follow, grow, refreshAgentPanel, syncSend, turnOwned } from "./agent-panel.ts";
 
 /** How long a copy button says what it did before it is a Copy button again, as the prototype had it. */
 const COPIED_MS = 1400;
-
-export interface ThreadKeyContext {
-  /** `event.key`. */
-  key: string;
-  /** `event.metaKey`: ⌘ is held. */
-  metaKey: boolean;
-  /** `event.ctrlKey`: the ⌘ stand-in off macOS, and the browser's own Ctrl chord. */
-  ctrlKey: boolean;
-  /** `event.altKey`: Alt is held, so this is another shortcut and not the panel's. */
-  altKey: boolean;
-  /** `event.shiftKey`. */
-  shiftKey: boolean;
-  /** The key belongs to an IME composition (`event.isComposing`, or `keyCode` 229). */
-  composing: boolean;
-  /** The key is a hold's auto-repeat, not a fresh press. */
-  repeat: boolean;
-  /** The focused element takes text: `\` types there, so only the chord folds the panel. */
-  typing: boolean;
-}
-
-/** Whether this keydown folds the panel. The chord fires in a text field too: it types nothing. */
-export function threadKey({ key, metaKey, ctrlKey, altKey, shiftKey, composing, repeat, typing }: ThreadKeyContext): boolean {
-  if (composing || repeat) return false;
-  if (!altKey && shiftKey && (metaKey || ctrlKey) && key.toLowerCase() === "k") return true;
-  return !metaKey && !ctrlKey && !altKey && !typing && key === "\\";
-}
 
 /**
  * What one message from the composer is: words for the Thread, a command this Item carries, one it
@@ -60,16 +33,6 @@ export function readMessage(text: string, commands: readonly ThreadCommand[]): M
   const name = said.split(/\s+/)[0] ?? said;
   const named = commands.find((one) => one.command === name);
   return named ? { kind: "extra", command: named } : { kind: "unknown", name };
-}
-
-/** Folds or opens the panel. Opening grows the box to its text and puts the caret in it. */
-function fold(panel: HTMLElement, folded: boolean): void {
-  paint(panel, folded);
-  if (folded) return;
-  const input = panel.querySelector<HTMLTextAreaElement>("[data-thread-input]");
-  if (input) grow(input);
-  placeBody(panel);
-  input?.focus();
 }
 
 /** Puts what the server said in the composer's note, where the run's next words will replace it. */
@@ -229,23 +192,9 @@ async function copy(button: HTMLButtonElement): Promise<void> {
   }, COPIED_MS);
 }
 
-/** Whether the focused element takes text, where `\` is a character and not a shortcut. */
-function typing(): boolean {
-  const active = document.activeElement;
-  return active instanceof HTMLElement && (active.isContentEditable || active.matches("input, textarea, select"));
-}
-
 export function installThread(): void {
   document.addEventListener("click", (event) => {
     const target = event.target as Element | null;
-    const toggle = target?.closest<HTMLButtonElement>("[data-thread-toggle]");
-    if (toggle) {
-      const panel = panelOf();
-      if (!panel) return;
-      const folded = isFolded();
-      fold(panel, !folded);
-      return;
-    }
     const button = target?.closest<HTMLButtonElement>("[data-thread-send]");
     if (button) {
       const input = button.closest(".thread-prompt")?.querySelector<HTMLTextAreaElement>("[data-thread-input]");
@@ -268,26 +217,9 @@ export function installThread(): void {
     syncSend(input);
   });
 
+  // `\` and the chord are the fold's, and client/agent-panel.ts claims them: Enter sends,
+  // Shift+Enter is a line of its own, and a composition's Enter belongs to the IME.
   document.addEventListener("keydown", (event) => {
-    if (
-      threadKey({
-        key: event.key,
-        metaKey: event.metaKey,
-        ctrlKey: event.ctrlKey,
-        altKey: event.altKey,
-        shiftKey: event.shiftKey,
-        composing: event.isComposing || event.keyCode === 229,
-        repeat: event.repeat,
-        typing: typing(),
-      })
-    ) {
-      const panel = panelOf();
-      if (!panel) return;
-      event.preventDefault(); // the page claims the key before the browser or the field where it can
-      fold(panel, !isFolded());
-      return;
-    }
-    // Enter sends, Shift+Enter is a line of its own, and a composition's Enter belongs to the IME.
     const input = event.target as HTMLElement | null;
     if (!(input instanceof HTMLTextAreaElement) || !input.matches("[data-thread-input]")) return;
     if (event.key !== "Enter" || event.shiftKey || event.isComposing) return;
