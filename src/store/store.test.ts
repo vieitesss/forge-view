@@ -318,8 +318,9 @@ test("an Item is stored by repository and number, whichever kind it is, in any r
   expect(store.getItem("prefapp/other", 12)).toBeNull();
 });
 
-test("an Item summary comes from the cached detail first, else the cached listing, else nothing", () => {
-  const store = openStore(":memory:");
+test("an Item summary comes from the cached detail, else the cached listing, else nothing", () => {
+  const clock = fakeClock();
+  const store = openStore(":memory:", clock);
   store.track("prefapp/claims");
   const listed = repoItems("Prefapp/Claims");
   const merged = { ...pullRequest("Prefapp/Claims", 5), state: "MERGED" as const, checks: null, reviewDecision: null, copilot: { verdict: null, pending: false } };
@@ -332,6 +333,8 @@ test("an Item summary comes from the cached detail first, else the cached listin
   expect(store.itemSummary("prefapp/claims", 99)).toBeNull();
   expect(store.itemSummary("prefapp/nothing-cached", 1)).toBeNull();
 
+  // The detail is read after the listing, so it is the newer row.
+  clock.advance(60_000);
   const detail = itemDetail("Prefapp/Claims", 1);
   detail.item.title = "From the detail";
   store.putItem("prefapp/claims", 1, detail);
@@ -339,6 +342,31 @@ test("an Item summary comes from the cached detail first, else the cached listin
 
   expect(store.itemSummary("prefapp/claims", 1)?.title).toBe("From the detail");
   expect(store.itemSummary("prefapp/claims", 99)?.number).toBe(99);
+});
+
+test("an Item summary is the fresher of its cached detail and its cached listing", () => {
+  const clock = fakeClock();
+  const store = openStore(":memory:", clock);
+  store.track("prefapp/claims");
+  store.putItem("prefapp/claims", 12, issueDetail("prefapp/claims", 12, { title: "Cached open" }));
+
+  // The listing is polled long after the Issue page was cached, and it brings the closing state.
+  clock.advance(60_000);
+  store.putRepo("prefapp/claims", {
+    ...repoItems("prefapp/claims"),
+    closedLast30Days: [issue("prefapp/claims", 12, { state: "CLOSED", title: "Closed since" })],
+  });
+
+  expect(store.itemSummary("prefapp/claims", 12)?.title).toBe("Closed since");
+  expect(store.pin("prefapp/claims", 12)).toBe("closed");
+  expect(store.pins()).toEqual([]);
+
+  // A detail fetched after the listing is the fresher row again, and pinning it is allowed.
+  clock.advance(60_000);
+  store.putItem("prefapp/claims", 12, issueDetail("prefapp/claims", 12, { title: "Reopened" }));
+  expect(store.itemSummary("prefapp/claims", 12)?.title).toBe("Reopened");
+  expect(store.pin("prefapp/claims", 12)).toBe("pinned");
+  store.close();
 });
 
 test("the owner pins an Issue and unpins it, and both are idempotent", () => {

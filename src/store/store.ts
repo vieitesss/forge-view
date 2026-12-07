@@ -44,7 +44,7 @@ export interface Store {
   getItem(repo: string, number: number): Cached<ItemDetail> | null;
   /** Stores the detail; refused (false) for a repository not in the Allowlist. */
   putItem(repo: string, number: number, detail: ItemDetail): boolean;
-  /** An Item's summary, from its cached detail, else from the cached repository listing. */
+  /** An Item's summary, from whichever of its cached detail and its cached repository listing was fetched last. */
   itemSummary(repo: string, number: number): Item | null;
   /** Cached Items in Tracked Repositories whose Links point at this Item; a cached detail beats its listing row. */
   incomingLinks(repo: string, number: number): Item[];
@@ -244,12 +244,21 @@ export function openStore(path: string = defaultStorePath(), clock: Clock = syst
     ...listing.closedLast30Days,
   ];
 
+  // An Item has two cache rows that age apart: a listing is rewritten by every poll, a detail only
+  // when its own page is read. So the fresher row wins, and a pin cannot outlive the state a poll
+  // brought — an Issue the page cached open and the listing since saw close. A tie goes to the
+  // listing: it is the row a poll keeps current, and the one the pin rule is judged against. A
+  // listing that does not carry the Item says nothing about it (open issues stop at 100), so it
+  // never takes the detail's place.
   const itemSummary = (repo: string, number: number): Item | null => {
     const id = repoId(repo);
     const detail = read<ItemDetail>(itemKey(id, number));
-    if (detail !== null) return detail.value.item;
-    const listing = read<RepoItems>(repoKey(id))?.value;
-    return listing ? (listed(listing).find((item) => item.number === number) ?? null) : null;
+    const listing = read<RepoItems>(repoKey(id));
+    const listedItem = listing === null ? null : (listed(listing.value).find((item) => item.number === number) ?? null);
+    const listingFetchedLast =
+      listing !== null && listedItem !== null && (detail === null || listing.fetchedAt.getTime() >= detail.fetchedAt.getTime());
+    if (listingFetchedLast) return listedItem;
+    return detail === null ? listedItem : detail.value.item;
   };
 
   // The Allowlist check, the Issue lookup and the write share one transaction, as putRepo's do:
