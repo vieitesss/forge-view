@@ -1,40 +1,59 @@
 // The owner's pins: the Issue page's Pin toggle, its `p` key, and Home's Unpin button. Handlers
 // are delegated on document, so a row or a header that streams in later is live the moment it lands.
 
+import { isComposing, isFreshPress, type ChordContext } from "./chord.ts";
 import { showToast } from "./toast.ts";
-
-/** What a refused pin says in the toast: the route answers with the store's own words. */
-const REFUSED: Record<string, string> = {
-  untracked: "This is not a Tracked Repository",
-  missing: "This Issue is not known yet",
-  "not-an-issue": "Only an Issue can be pinned",
-  closed: "A closed Issue cannot be pinned",
-};
 
 const PIN_FAILED = "Could not pin the Issue";
 const UNPIN_FAILED = "Could not unpin the Issue";
 
-/** What Home says once its last section is gone. */
-const NOTHING = "No In-flight PRs or Pinned Issues in any Tracked Repository.";
-
 /** The elements that take a key as text: there, `p` is a letter and not the shortcut. */
 const TEXT_ENTRY = "input, textarea, select, [contenteditable]:not([contenteditable='false'])";
 
-/** The button's state, on the page: the pressed attribute is the one source both reads share. */
+/** One keydown as the `p` shortcut reads it: the letter with its modifiers, and the shared guards. */
+export interface PinKeyContext extends Omit<ChordContext, "shiftKey"> {
+  /** The keydown landed in something that takes the key as text. */
+  textEntry: boolean;
+}
+
+/** Whether this keydown toggles the page's Pin toggle: a bare `p`, with nothing typing and nothing open. */
+export function isPinKey({ key, metaKey, ctrlKey, altKey, textEntry, ...guards }: PinKeyContext): boolean {
+  if (!isFreshPress(guards)) return false;
+  return !metaKey && !ctrlKey && !altKey && !textEntry && key.toLowerCase() === "p";
+}
+
+/** Whether `target` takes the key as text. */
+const takesText = (target: EventTarget | null): boolean => ((target as Element | null)?.closest?.(TEXT_ENTRY) ?? null) !== null;
+
+/** The shortcut's view of one keydown, with the Search picker's state the page knows. */
+const pinKeyContext = (event: KeyboardEvent, searchOpen: boolean): PinKeyContext => ({
+  key: event.key,
+  metaKey: event.metaKey,
+  ctrlKey: event.ctrlKey,
+  altKey: event.altKey,
+  textEntry: takesText(event.target),
+  searchOpen,
+  composing: isComposing(event),
+  repeat: event.repeat,
+});
+
+/** The toggle's state, on the page: the pressed attribute is the one source both reads share. */
 const setPinned = (button: HTMLButtonElement, pinned: boolean): void => {
   button.setAttribute("aria-pressed", pinned ? "true" : "false");
+  button.title = pinned ? "Unpin from home" : "Pin to home";
   button.textContent = pinned ? "Pinned" : "Pin";
 };
 
 /**
- * One request to the pin route. Answers the refusal's words, or null when it went through; the
- * route says nothing on success, so an empty body is only ever a failure's.
+ * One request to the pin route. Answers the sentence to show, or null when it went through: the
+ * route says nothing on success, and answers a refusal with the owner's own words.
  */
 async function write(path: string, method: "POST" | "DELETE", failed: string): Promise<string | null> {
   try {
     const response = await fetch(path, { method });
     if (response.ok) return null;
-    return REFUSED[(await response.text()).trim()] ?? failed;
+    // A refusal — a 404 or a 409 — carries its sentence; a 403 or a fault says nothing to the owner.
+    return response.status === 404 || response.status === 409 ? (await response.text()).trim() || failed : failed;
   } catch {
     return failed;
   }
@@ -58,7 +77,7 @@ async function toggle(button: HTMLButtonElement): Promise<void> {
 /**
  * After an unpin: the row goes, then a section left with no rows and no error, then Home's empty
  * line when no section is left at all. Neither the empty line nor the sections are Home's alone, so
- * each is asked for before it is touched.
+ * each is asked for before it is touched; the sentence is the server's, read off the page.
  */
 function dropRow(row: HTMLElement): void {
   const section = row.closest<HTMLElement>("[data-repo]");
@@ -66,7 +85,8 @@ function dropRow(row: HTMLElement): void {
   if (section && !section.querySelector(".pr-row") && !section.querySelector(".repo-error")) section.remove();
   if (document.querySelector("[data-repo]")) return;
   const empty = document.getElementById("home-empty");
-  if (empty) empty.textContent = NOTHING;
+  const said = empty?.dataset["empty"];
+  if (empty && said) empty.textContent = said;
 }
 
 /** Home's Unpin button: one DELETE, no confirmation, and the row leaves with it. */
@@ -97,10 +117,8 @@ export function installPin(): void {
   });
 
   document.addEventListener("keydown", (event) => {
-    if (event.key.toLowerCase() !== "p" || event.metaKey || event.ctrlKey || event.altKey) return;
-    if ((event.target as Element | null)?.closest(TEXT_ENTRY)) return;
     const search = document.getElementById("search-modal") as HTMLDialogElement | null;
-    if (search?.open) return;
+    if (!isPinKey(pinKeyContext(event, search?.open === true))) return;
     const button = document.querySelector<HTMLButtonElement>("button[data-pin]");
     if (!button || button.disabled) return;
     void toggle(button);

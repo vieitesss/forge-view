@@ -22,9 +22,20 @@ export interface ChordContext {
   repeat: boolean;
 }
 
+/**
+ * The guards every shortcut shares: a key pressed mid-composition, a hold's auto-repeat, and the
+ * open Search picker are all "not now". The rest of each shortcut's rule is its own.
+ */
+export const isFreshPress = ({ searchOpen, composing, repeat }: Pick<ChordContext, "searchOpen" | "composing" | "repeat">): boolean =>
+  !searchOpen && !composing && !repeat;
+
+/** Whether the key belongs to an IME composition, from either signal the browsers give. */
+export const isComposing = (event: KeyboardEvent): boolean => event.isComposing || event.keyCode === 229;
+
 /** Whether this keydown is the ⌘⇧ chord on `letter`. It fires in a text field too: a chord types nothing. */
-export function isChord({ key, metaKey, ctrlKey, altKey, shiftKey, searchOpen, composing, repeat }: ChordContext, letter: string): boolean {
-  if (searchOpen || composing || repeat) return false;
+export function isChord(context: ChordContext, letter: string): boolean {
+  if (!isFreshPress(context)) return false;
+  const { key, metaKey, ctrlKey, altKey, shiftKey } = context;
   return !altKey && shiftKey && (metaKey || ctrlKey) && key.toLowerCase() === letter;
 }
 
@@ -36,6 +47,6 @@ export const chordContext = (event: KeyboardEvent, searchOpen: boolean): ChordCo
   altKey: event.altKey,
   shiftKey: event.shiftKey,
   searchOpen,
-  composing: event.isComposing || event.keyCode === 229,
+  composing: isComposing(event),
   repeat: event.repeat,
 });
