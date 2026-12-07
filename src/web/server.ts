@@ -60,6 +60,18 @@ const ICONS = new Map([
  * how often it reads the Item while it waits: a few reads, ten seconds at the outside.
  */
 const BRANCH_UPDATE_SETTLE_MS = 9 * 1000;
+
+/** What `store.pin` refused a pin for, once `pinned` has gone through. */
+type PinRefusal = Exclude<ReturnType<Store["pin"]>, "pinned">;
+
+/** What a refused pin tells the owner. The route answers with the sentence itself, and the client
+ * shows the body as it stands: the words live here and nowhere else. */
+const PIN_REFUSED: Record<PinRefusal, string> = {
+  untracked: "This is not a Tracked Repository",
+  missing: "This Issue is not known yet",
+  "not-an-issue": "Only an Issue can be pinned",
+  closed: "A closed Issue cannot be pinned",
+};
 const BRANCH_UPDATE_READ_EVERY_MS = 2500;
 
 const defaultSleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
@@ -349,10 +361,10 @@ export function createHandler(deps: AppDeps): (request: Request) => Promise<Resp
     }
 
     // The store answers what the pin was refused for: a missing repository or Item is a 404, an
-    // Item it will not pin — a PR, a closed Issue — is a 409.
+    // Item it will not pin — a PR, a closed Issue — is a 409. Either says so in the owner's words.
     const outcome = store.pin(ref.repo, ref.number);
     if (outcome === "pinned") return new Response(null, { status: 204 });
-    return new Response(outcome, { status: outcome === "untracked" || outcome === "missing" ? 404 : 409 });
+    return new Response(PIN_REFUSED[outcome], { status: outcome === "untracked" || outcome === "missing" ? 404 : 409 });
   }
 
   async function font(file: string): Promise<Response> {

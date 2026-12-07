@@ -107,7 +107,7 @@ function reviewChip(detail: ItemDetail): SafeHtml | null {
 /** The Pin toggle: one click puts an open Issue on Home, or takes it off. Only an open Issue has one. */
 const pinToggle = (item: Item, pinned: boolean): SafeHtml | null =>
   item.kind === "issue" && item.state === "OPEN"
-    ? html`<button class="pin-toggle" type="button" data-pin="${`${item.repo}#${item.number}`}" aria-pressed="${pinned ? "true" : "false"}" title="Pin to Home">${pinned ? "Pinned" : "Pin"}</button>`
+    ? html`<button class="pin-toggle" type="button" data-pin="${`${item.repo}#${item.number}`}" aria-pressed="${pinned ? "true" : "false"}" title="${pinned ? "Unpin from home" : "Pin to home"}">${pinned ? "Pinned" : "Pin"}</button>`
     : null;
 
 function header(detail: ItemDetail, login: string | null, agents: SafeHtml, pinned: boolean): SafeHtml {

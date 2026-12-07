@@ -177,14 +177,15 @@ h2 { font-size: 15px; text-wrap: balance; }
 .pr-num { min-width: 5ch; }
 .pr-updated { min-width: 8ch; text-align: right; }
 /* A Pinned Issue's Unpin control: it takes no column of its own, so every row keeps the columns the
-   PRs above it set. It lies over the age, which makes way while the row is hovered or holds focus;
-   opacity keeps it in the Tab order. */
-.pr-row:has(.pr-unpin) { position: relative; }
+   PRs above it set. It lies over the age, which makes way while the row is hovered or holds focus.
+   Opacity keeps it in the Tab order; with no pointer of its own it takes no click until the row is
+   hovered or it holds focus, so the age underneath is never a button. */
+.pinned { position: relative; }
 .pr-unpin { position: absolute; right: var(--space-2); top: 50%; transform: translateY(-50%);
   padding: 0 var(--space-2); border: 1px solid var(--line); border-radius: 6px; background: none;
-  color: var(--text); font: inherit; font-size: 12px; cursor: pointer; opacity: 0; }
-.pr-row:hover .pr-unpin, .pr-row:focus-within .pr-unpin { opacity: 1; }
-.pr-row:has(.pr-unpin):hover .pr-updated, .pr-row:has(.pr-unpin):focus-within .pr-updated { visibility: hidden; }
+  color: var(--text); font: inherit; font-size: 12px; cursor: pointer; opacity: 0; pointer-events: none; }
+.pinned:hover .pr-unpin, .pinned:focus-within .pr-unpin { opacity: 1; pointer-events: auto; }
+.pinned:hover .pr-updated, .pinned:focus-within .pr-updated { visibility: hidden; }
 .hover-card { position: fixed; z-index: 50; max-width: 420px; background: var(--panel-2); border: 1px solid var(--line);
   border-radius: 8px; padding: var(--space-3); box-shadow: 0 10px 28px var(--shadow); pointer-events: none; display: none; font-size: 13px; }
 .hover-card.on { display: block; }

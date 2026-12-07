@@ -50,9 +50,10 @@ export function flags(pr: ListedPR): SafeHtml {
 
 /** One Item as one row. The title takes focus first and carries the hover card; the number is its
  * own link to GitHub, so the browser's menu can copy it. `action` is a control the row adds after
- * its age: it takes no column of its own, so every row's columns line up. */
-function itemRow(item: Item, slots: Child, now: number, action: Child = null): SafeHtml {
-  return html`<div class="pr-row"><span class="pr-icon ${itemStateClass(item)}">${itemIcon(item)}</span><a class="pr-num" href="${item.url}" target="_blank" rel="noreferrer">#${item.number}</a>
+ * its age: it takes no column of its own, so every row's columns line up. `pinned` marks a Pinned
+ * Issue's row, which is the row that carries that control. */
+function itemRow(item: Item, slots: Child, now: number, action: Child = null, pinned = false): SafeHtml {
+  return html`<div class="pr-row${pinned ? " pinned" : ""}"><span class="pr-icon ${itemStateClass(item)}">${itemIcon(item)}</span><a class="pr-num" href="${item.url}" target="_blank" rel="noreferrer">#${item.number}</a>
     <a class="pr-title item-ref" href="${itemHref(item.repo, item.number)}" data-gh-item="${`${item.repo}#${item.number}`}">${item.title}</a>
     ${slots}<time class="pr-updated" datetime="${item.updatedAt}" title="${item.updatedAt}">${ago(item.updatedAt, now)}</time>${action}</div>`;
 }
@@ -68,7 +69,7 @@ const PIN_FLAGS = html`<span class="pr-flags">${[EMPTY_FLAG, EMPTY_FLAG, EMPTY_F
 const unpinButton = (issue: Item): SafeHtml =>
   html`<button class="pr-unpin" type="button" data-unpin="${`${issue.repo}#${issue.number}`}" aria-label="Unpin #${issue.number}" title="Unpin #${issue.number}">Unpin</button>`;
 
-const pinnedRow = (issue: Item, now: number): SafeHtml => itemRow(issue, PIN_FLAGS, now, unpinButton(issue));
+const pinnedRow = (issue: Item, now: number): SafeHtml => itemRow(issue, PIN_FLAGS, now, unpinButton(issue), true);
 
 const sectionOpen = (repo: string): SafeHtml => html`<section class="repo-group" data-repo="${repo}">`;
 
@@ -103,12 +104,13 @@ export function repoSection(
 /** What Home is called: its `<title>` and the hidden heading that names the page for a screen reader. */
 export const HOME_TITLE = "home";
 
-/** What Home says when no repository has a section. */
+/** What Home says when no repository has a section: its own line, and the sentence the page hands the
+ * client in `data-empty`, so a row the owner unpins does not need a second copy of it. */
+const NOTHING = "No In-flight PRs or Pinned Issues in any Tracked Repository.";
+
 export function emptyMessage(tracked: number): SafeHtml {
-  return tracked
-    ? html`No In-flight PRs or Pinned Issues in any Tracked Repository.`
-    : html`No Tracked Repositories yet. Add one with <code>bun src/main.ts track owner/name</code>.`;
+  return tracked ? html`${NOTHING}` : html`No Tracked Repositories yet. Add one with <code>bun src/main.ts track owner/name</code>.`;
 }
 
 export const homeContent = (sections: Child, empty: Child): SafeHtml =>
-  html`<h1 class="sr-only">${HOME_TITLE}</h1>\n<section id="inflight">${sections}</section>\n<p class="muted" id="home-empty">${empty}</p>`;
+  html`<h1 class="sr-only">${HOME_TITLE}</h1>\n<section id="inflight">${sections}</section>\n<p class="muted" id="home-empty" data-empty="${NOTHING}">${empty}</p>`;

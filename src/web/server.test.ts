@@ -181,7 +181,7 @@ test("Home names itself in a hidden h1 that says what the title says", async () 
   expect(html).toContain(`<title>home · Forge View</title>`);
 });
 
-test("Home's empty line names both kinds it would show", async () => {
+test("Home's empty line names both kinds it would show, and hands the client its own words", async () => {
   const { store, handler } = app();
   store.track("acme/quiet");
   store.putRepo("acme/quiet", listing("acme/quiet", []));
@@ -189,6 +189,8 @@ test("Home's empty line names both kinds it would show", async () => {
   const html = await (await get(handler, "/")).text();
 
   expect(html).toContain("No In-flight PRs or Pinned Issues in any Tracked Repository.");
+  // The sentence the client writes there once the owner unpins Home's last row: it holds no copy.
+  expect(html).toContain(`data-empty="No In-flight PRs or Pinned Issues in any Tracked Repository."`);
 });
 
 test("Home shows a repository's Pinned Issues below its In-flight PRs, newest first, in the PR row's shape", async () => {
@@ -201,7 +203,8 @@ test("Home shows a repository's Pinned Issues below its In-flight PRs, newest fi
   store.pin("acme/busy", 12);
 
   const html = await (await get(handler, "/")).text();
-  const rows = html.split(`<div class="pr-row">`).slice(1);
+  // Every row starts at `<div class="pr-row`, whether it is a PR's or a Pinned Issue's.
+  const rows = html.split(`<div class="pr-row`).slice(1);
 
   expect(rows).toHaveLength(3);
   expect(rows[0]).toContain("Fix the thing");
@@ -219,6 +222,19 @@ test("Home shows a repository's Pinned Issues below its In-flight PRs, newest fi
   expect(pin).toContain(`<time class="pr-updated" datetime="2026-05-03T08:00:00Z"`);
   // A PR row is not a Pinned Issue, so it has nothing to unpin.
   expect(rows[0]).not.toContain("data-unpin");
+});
+
+test("a Pinned Issue's row says so in a class of its own, and the PR rows above it do not", async () => {
+  const { store, handler } = app();
+  store.track("acme/busy");
+  store.putRepo("acme/busy", listing("acme/busy", [pr("acme/busy", 7, { title: "Fix the thing" })]));
+  store.putItem("acme/busy", 12, pinnedIssue("acme/busy", 12, { title: "Newer pin" }));
+  store.pin("acme/busy", 12);
+
+  const html = await (await get(handler, "/")).text();
+
+  expect(html).toContain(`<div class="pr-row pinned">`);
+  expect(html).toContain(`<div class="pr-row">`);
 });
 
 test("a repository with Pinned Issues and no In-flight PRs still gets a section", async () => {
@@ -2077,6 +2093,18 @@ test("pinning is refused outside the Allowlist, for a PR and for a closed Issue"
   expect(s.pins()).toEqual([]);
 });
 
+test("a refused pin answers with the sentence the owner reads, not the store's word for it", async () => {
+  const { store: s, handler } = app();
+  s.track("acme/busy");
+  s.putRepo("acme/busy", listing("acme/busy", [pr("acme/busy", 7)]));
+  s.putItem("acme/busy", 13, pinnedIssue("acme/busy", 13, { state: "CLOSED" }));
+
+  expect(await (await post(handler, "/api/pin/other/thing/12")).text()).toBe("This is not a Tracked Repository");
+  expect(await (await post(handler, "/api/pin/acme/busy/7")).text()).toBe("Only an Issue can be pinned");
+  expect(await (await post(handler, "/api/pin/acme/busy/13")).text()).toBe("A closed Issue cannot be pinned");
+  expect(await (await post(handler, "/api/pin/acme/busy/99")).text()).toBe("This Issue is not known yet");
+});
+
 test("the Issue page's Pin button shows the pin the store holds, and only an open Issue gets one", async () => {
   const { store: s, handler } = app();
   s.track("acme/busy");
@@ -2089,10 +2117,12 @@ test("the Issue page's Pin button shows the pin the store holds, and only an ope
 
   const open = await (await get(handler, "/item/acme/busy/12")).text();
   expect(open).toContain(`<button class="pin-toggle" type="button" data-pin="acme/busy#12" aria-pressed="false"`);
+  expect(open).toContain(`title="Pin to home"`);
   expect(open).toContain(">Pin</button>");
 
   const pinned = await (await get(handler, "/item/acme/busy/13")).text();
   expect(pinned).toContain(`data-pin="acme/busy#13" aria-pressed="true"`);
+  expect(pinned).toContain(`title="Unpin from home"`);
   expect(pinned).toContain(">Pinned</button>");
 
   // A PR and a closed Issue are no place to pin from.
