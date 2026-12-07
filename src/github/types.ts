@@ -6,7 +6,7 @@
  * Bumped whenever a cached type below (`RepoItems`, `ItemDetail`), the store's key layout or
  * its cache tables change. `store.test.ts` pins a hash of those shapes next to this number.
  */
-export const CACHE_SCHEMA_VERSION = 15;
+export const CACHE_SCHEMA_VERSION = 16;
 
 export type ItemKind = "pr" | "issue";
 export type ItemState = "OPEN" | "CLOSED" | "MERGED";
@@ -87,14 +87,14 @@ export interface MergeState {
   viewerCanUpdateBranch: boolean;
 }
 
-/** What a PR row shows beyond an Item. An issue has neither. */
+/** What an open PR row shows beyond an Item. An issue has neither. */
 export interface PullRequest extends Item {
   checks: ChecksState | null;
   /** GitHub's decision, or — when it gives none — the one its latest reviews imply. */
   reviewDecision: ReviewDecision | null;
   /**
    * Copilot's one icon: never reviewed, a request pending, or its latest Verdict. Null when
-   * the listing did not ask — closed PRs are read without Copilot, so they carry none.
+   * the query did not ask for it.
    */
   copilot: CopilotStatus | null;
 }
@@ -109,8 +109,9 @@ export interface RepoItems {
   url: string;
   openPRs: ListedPR[];
   openIssues: Item[];
-  /** PRs merged, or closed without merging, in the last 30 days. */
-  closedPRsLast30Days: PullRequest[];
+  /** PRs merged, or closed without merging, in the last 30 days. A closed row shows no checks
+   * or review decision, so it is an Item. */
+  closedPRsLast30Days: Item[];
   /** Issues closed in the last 30 days. */
   closedLast30Days: Item[];
 }

@@ -18,11 +18,12 @@ const ITEM_FIELDS = `
 `;
 
 /**
- * A PR also records its Closing Links, which a body scan can never see, and what a PR row
+ * A PR also records its Closing Links, which a body scan can never see, and what an open PR row
  * shows: review decision and the rollup state of its latest commit's checks. The commit is
  * aliased so the PR page can also ask for its whole commit list. `latestReviews` is one node per
- * reviewer, and only matters when GitHub gives no decision; with 100 PRs per connection it takes
- * the listing from 4600 estimated nodes to 5600, well inside the 500,000 a query may ask for.
+ * reviewer, and only matters when GitHub gives no decision: with 100 open PRs per connection it
+ * costs more than anything else the listing asks for. A closed row shows neither, so
+ * `CLOSED_PR_FIELDS` is what `closedPRs` asks for.
  * Copilot's status is not in here: the listing stays close to GitHub's resource limit, so
  * `COPILOT_QUERY` reads it for open PRs and a single PR page reads it for itself.
  */
@@ -33,6 +34,17 @@ const PR_FIELDS = `${ITEM_FIELDS}
   reviewDecision
   latestReviews(first: 20) { nodes { state author { __typename login } } }
   lastCommit: commits(last: 1) { nodes { commit { statusCheckRollup { state } } } }
+  closingIssuesReferences(first: 20) { nodes { number repository { nameWithOwner } } }
+`;
+
+/**
+ * A closed PR's row: an Item, its draft flag, when it merged and its Closing Links. None of the
+ * review or check fields `PR_FIELDS` carries: the listing reads a month of closed PRs beside the
+ * open ones, they are most of what it fetches, and no closed row shows either of them.
+ */
+const CLOSED_PR_FIELDS = `${ITEM_FIELDS}
+  isDraft
+  mergedAt
   closingIssuesReferences(first: 20) { nodes { number repository { nameWithOwner } } }
 `;
 
@@ -81,7 +93,7 @@ query Repo($owner: String!, $name: String!) {
     }
     closedPRs: pullRequests(states: [MERGED, CLOSED], first: 100, ${NEWEST_FIRST}) {
       ${PAGE_INFO}
-      nodes { ${PR_FIELDS} }
+      nodes { ${CLOSED_PR_FIELDS} }
     }
     closedIssues: issues(states: CLOSED, first: 100, ${NEWEST_FIRST}) {
       ${PAGE_INFO}
@@ -108,8 +120,8 @@ query ${alias}Page($owner: String!, $name: String!, $after: String!) {
 export const OPEN_PRS_PAGE = repoPage("openPRs", "pullRequests", "OPEN", PR_FIELDS);
 export const OPEN_ISSUES_PAGE = repoPage("openIssues", "issues", "OPEN", ISSUE_FIELDS);
 // Closed PRs — merged, or closed without merging — are a month of history, not what the owner
-// works on: no Copilot status there.
-export const CLOSED_PRS_PAGE = repoPage("closedPRs", "pullRequests", "[MERGED, CLOSED]", PR_FIELDS);
+// works on: no Copilot status, review decision or check rollup there.
+export const CLOSED_PRS_PAGE = repoPage("closedPRs", "pullRequests", "[MERGED, CLOSED]", CLOSED_PR_FIELDS);
 export const CLOSED_ISSUES_PAGE = repoPage("closedIssues", "issues", "CLOSED", ISSUE_FIELDS);
 
 /** Copilot's status on every open PR, with nothing else, so it fits a query of its own. */
