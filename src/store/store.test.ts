@@ -535,14 +535,16 @@ test("the cached shape and CACHE_SCHEMA_VERSION change together", () => {
   expect([CACHE_SCHEMA_VERSION, hash]).toEqual([15, "35spm1ie7ahpf"]);
 });
 
-test("incoming Links are the cached Items, in tracked repositories, that point at an Item; a detail row beats its listing", () => {
-  const store = openStore(":memory:");
+test("incoming Links are the cached Items, in tracked repositories, that point at an Item; a newer detail row beats the listing", () => {
+  const clock = fakeClock();
+  const store = openStore(":memory:", clock);
   store.track("acme/a");
   store.track("acme/b");
   const to = (repo: string, number: number) => ({ repo, number, kind: "mention" as const });
   const listed = (number: number, links: Item["links"]) => ({ ...pullRequest("acme/a", number), links, checks: null, reviewDecision: null, copilot: { verdict: null, pending: false }, inFlight: true });
   store.putRepo("acme/a", { ...repoItems("acme/a"), openPRs: [listed(1, [to("ACME/b", 9)]), listed(2, [to("acme/b", 8)]), listed(3, [to("acme/b", 9)])] });
-  // The detail of #3 is newer: it no longer links to b#9.
+  // The detail of #3 is fetched after the listing: it no longer links to b#9.
+  clock.advance(60_000);
   store.putItem("acme/a", 3, { ...itemDetail("acme/a", 3), item: { ...pullRequest("acme/a", 3), bodyHTML: "", links: [] } });
   store.putItem("acme/b", 4, { ...itemDetail("acme/b", 4), item: { ...pullRequest("acme/b", 4), bodyHTML: "", links: [to("acme/b", 9)] } });
 
@@ -550,5 +552,28 @@ test("incoming Links are the cached Items, in tracked repositories, that point a
 
   expect(incoming).toEqual(["acme/a#1", "acme/b#4"]);
   expect(store.incomingLinks("acme/b", 77)).toEqual([]);
+  store.close();
+});
+
+test("an incoming Link reads the fresher of the source Item's cached detail and listing", () => {
+  const clock = fakeClock();
+  const store = openStore(":memory:", clock);
+  store.track("acme/a");
+  store.track("acme/b");
+  const to = (repo: string, number: number) => ({ repo, number, kind: "mention" as const });
+  // The source Issue's page is cached open, and it Links to b#9.
+  store.putItem("acme/a", 3, issueDetail("acme/a", 3, { title: "Cached open", links: [to("acme/b", 9)] }));
+
+  // The listing is polled long after that page, and it brings the closing state, Link still there.
+  clock.advance(60_000);
+  store.putRepo("acme/a", {
+    ...repoItems("acme/a"),
+    openPRs: [],
+    closedLast30Days: [issue("acme/a", 3, { state: "CLOSED", title: "Closed since", links: [to("acme/b", 9)] })],
+  });
+
+  expect(store.incomingLinks("acme/b", 9).map((item) => `${item.repo}#${item.number}:${item.state}:${item.title}`)).toEqual([
+    "acme/a#3:CLOSED:Closed since",
+  ]);
   store.close();
 });
