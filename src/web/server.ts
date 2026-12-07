@@ -342,6 +342,30 @@ export function createHandler(deps: AppDeps): (request: Request) => Promise<Resp
     return Response.json({ repo: result.repo });
   }
 
+  /**
+   * POST /api/untrack/<owner>/<name>: the owner's way out of the Allowlist from the web, from the
+   * repository's sidebar entry. Same guards as Track's. A repository with Agent Sessions has more to
+   * lose than GitHub can give back, so the click is answered with the sentence that says so and
+   * changes nothing until the client asks again with `?confirmed=1`. Then its runs are stopped and
+   * everything Forge View held about it is forgotten (GLOSSARY.md, "Tracked Repository").
+   */
+  function requestUntrack(owner: string, name: string, request: Request): Response {
+    if (request.method !== "POST") return new Response("method not allowed", { status: 405, headers: { allow: "POST" } });
+    if (!sameOrigin(request)) return new Response("forbidden", { status: 403 });
+
+    const id = parseRepo(`${owner}/${name}`)?.id;
+    if (id === undefined || !store.trackedRepositories().includes(id)) return new Response("not found", { status: 404 });
+
+    const lost = panel.losesOnUntrack(id);
+    if (lost !== null && new URL(request.url).searchParams.get("confirmed") !== "1") {
+      return Response.json({ confirm: lost }, { status: 409 });
+    }
+    // Its running Agent Sessions end before it is forgotten: untracking means the work stops with it.
+    panel.stopRepo(id);
+    store.untrack(id);
+    return Response.json({ repo: id });
+  }
+
   async function font(file: string): Promise<Response> {
     if (!/^[A-Za-z0-9._-]+\.(woff2|txt)$/.test(file)) return new Response("no such font", { status: 404 });
     const path = Bun.file(`${FONT_DIR}/${file}`);
@@ -394,6 +418,9 @@ export function createHandler(deps: AppDeps): (request: Request) => Promise<Resp
       }
       if (head === "api" && a === "track" && b && c && parts.length === 4) {
         return await requestTrack(b, c, request);
+      }
+      if (head === "api" && a === "untrack" && b && c && parts.length === 4) {
+        return requestUntrack(b, c, request);
       }
       if (review && pathname === "/api/feedback/send") {
         if (request.method !== "POST") return new Response("method not allowed", { status: 405, headers: { allow: "POST" } });

@@ -64,6 +64,13 @@ export interface AgentPanelParts {
 export interface AgentPanel {
   /** The Agent button, the Agent Panel, and whether the page opens with the panel folded. */
   parts(detail: ItemDetail): AgentPanelParts;
+  /**
+   * What untracking the repository would delete that GitHub cannot give back — its saved Agent
+   * Session records, counted per kind — or null when it has nothing to lose.
+   */
+  losesOnUntrack(repo: string): string | null;
+  /** Stops every run the repository has in flight, of every kind: what untracking it does first. */
+  stopRepo(repo: string): void;
   /** A response for any path under /api/agent, /api/thread, /api/agent-panel or /api/implement; null for any other path. */
   route(request: Request, parts: readonly string[]): Promise<Response> | null;
 }
@@ -222,6 +229,17 @@ const answersOf = (body: unknown): AgentAnswers | null => {
       entry[0] !== "" && typeof entry[1] === "string" && entry[1].trim() !== "",
   );
   return entries.length > 0 && entries.length === Object.keys(answers).length ? Object.fromEntries(entries) : null;
+};
+
+/**
+ * What untracking a repository would delete, said in the glossary's names: only the kinds it has
+ * records of are named, and each is counted in its own name's plural.
+ */
+const lostSentence = (counts: ReadonlyArray<{ name: string; count: number }>): string | null => {
+  const named = counts.filter(({ count }) => count > 0).map(({ name, count }) => `${count} ${name}${count === 1 ? "" : "s"}`);
+  if (named.length === 0) return null;
+  const list = named.length === 1 ? named[0]! : `${named.slice(0, -1).join(", ")} and ${named.at(-1)!}`;
+  return `Its ${list} will be deleted.`;
 };
 
 export function createAgentPanel(deps: AgentPanelDeps): AgentPanel {
@@ -567,6 +585,16 @@ export function createAgentPanel(deps: AgentPanelDeps): AgentPanel {
 
   return {
     parts: partsOf,
+    losesOnUntrack: (repo) =>
+      lostSentence([
+        { name: "Thread", count: threads.countRepo(repo) },
+        { name: "PR Body Update", count: sessions.countRepo(repo, "pr-body") },
+        { name: "Conflict Resolution", count: sessions.countRepo(repo, "resolve-conflicts") },
+      ]),
+    stopRepo: (repo) => {
+      threads.stopRepo(repo);
+      sessions.stopRepo(repo);
+    },
     route(request, parts) {
       const answer = dispatch(request, parts);
       return answer === null ? null : Promise.resolve(answer);

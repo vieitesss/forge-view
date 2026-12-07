@@ -2,7 +2,8 @@ import { afterEach, expect, spyOn, test } from "bun:test";
 import { join } from "node:path";
 
 import { fakeRunner, settle, yields } from "../agent/fake-runner.ts";
-import { fakeClock } from "../fake-clock.ts";
+import type { AgentRunner } from "../agent/index.ts";
+import { EPOCH, fakeClock } from "../fake-clock.ts";
 import { RateLimited, fetchItem } from "../github/index.ts";
 import type { BranchUpdateResult, Commit, CopilotRequestResult, FullItem, GhRunner, Item, ItemDetail, Link, ListedPR, RepoItems, Review } from "../github/index.ts";
 import { fakeRex } from "../implement/fake-rex.ts";
@@ -119,6 +120,8 @@ const app = (
     updateBranch?: (repo: string, number: number) => Promise<BranchUpdateResult>;
     /** The gh the Track check runs through; by default it knows every repository as written. */
     githubRunner?: GhRunner;
+    /** The Agent Runs' SDK; by default a run is refused, as no test here asks for one. */
+    agentRunner?: AgentRunner;
     /** A store to share with an earlier server, as a restart does. */
     store?: Store;
   } = {},
@@ -138,7 +141,7 @@ const app = (
     updateBranch: options.updateBranch ?? (async () => ({ status: "updated" })),
     githubRunner: options.githubRunner ?? defaultGithub,
     // The Agent Panel's own tests drive it directly; here a run is refused, as no test here asks.
-    agentRunner: fakeRunner(yields([])),
+    agentRunner: options.agentRunner ?? fakeRunner(yields([])),
     implementation: () => null,
     rexRunner: fakeRex({}).runner,
   });
@@ -1659,6 +1662,15 @@ const tagOf = (html: string, marker: string): string => {
 const HERE = "http://127.0.0.1:4747";
 const post = (handler: ReturnType<typeof app>["handler"], path: string, headers: Record<string, string> = {}) =>
   handler(new Request(`${HERE}${path}`, { method: "POST", headers: { origin: HERE, ...headers } }));
+/** A POST with a JSON body, as the client's own writes send one. */
+const postJson = (handler: ReturnType<typeof app>["handler"], path: string, body: unknown) =>
+  handler(
+    new Request(`${HERE}${path}`, {
+      method: "POST",
+      headers: { origin: HERE, "content-type": "application/json" },
+      body: JSON.stringify(body),
+    }),
+  );
 
 test("a PR Copilot never reviewed offers a request in the icon slot beside the flags", async () => {
   const { store, handler } = app();
@@ -2226,6 +2238,122 @@ test("the track route of a repository already on the Allowlist answers at once, 
   expect(await res.json()).toEqual({ repo: "acme/busy" });
   expect(asked).toEqual([]);
   expect(poller.refreshed).toEqual(["acme/busy"]);
+});
+
+/* ---------- Untracking a repository: what GitHub cannot give back ---------- */
+
+/** A Thread as the store holds one between turns. */
+const threadRow = (repo: string, number: number) => ({
+  repo,
+  number,
+  sessionId: null,
+  state: "idle",
+  messages: [],
+  activity: [],
+  handoff: null,
+  question: null,
+  error: null,
+});
+
+/** A finished Agent Session as the store holds one, in the kind the route counts it under. */
+const sessionRow = (repo: string, number: number, kind: "pr-body" | "resolve-conflicts") => ({
+  repo,
+  number,
+  kind,
+  state: "done",
+  sessionId: null,
+  startedAt: EPOCH,
+  finishedAt: EPOCH,
+  result: "Done.",
+  error: null,
+  activity: [],
+});
+
+test("untracking a repository with nothing to lose forgets it, cache and all", async () => {
+  const { store: s, handler } = app();
+  s.track("acme/busy");
+  s.putRepo("acme/busy", listing("acme/busy", [pr("acme/busy", 7)]));
+
+  const res = await post(handler, "/api/untrack/acme/busy");
+
+  expect(res.status).toBe(200);
+  expect(await res.json()).toEqual({ repo: "acme/busy" });
+  expect(s.trackedRepositories()).toEqual([]);
+  expect(s.getRepo("acme/busy")).toBeNull();
+});
+
+test("untracking a repository with Agent Sessions answers 409 with what it would delete, and changes nothing", async () => {
+  const { store: s, handler } = app();
+  s.track("acme/widgets");
+  s.track("acme/gadgets");
+  s.putAgentSession("acme/widgets", "thread:acme/widgets:42", threadRow("acme/widgets", 42));
+  s.putAgentSession("acme/widgets", "thread:acme/widgets:43", threadRow("acme/widgets", 43));
+  s.putAgentSession("acme/widgets", "acme/widgets:42:pr-body", sessionRow("acme/widgets", 42, "pr-body"));
+  s.putAgentSession("acme/widgets", "acme/widgets:43:resolve-conflicts", sessionRow("acme/widgets", 43, "resolve-conflicts"));
+  // Another repository's records are none of this repository's sentence.
+  s.putAgentSession("acme/gadgets", "acme/gadgets:7:pr-body", sessionRow("acme/gadgets", 7, "pr-body"));
+
+  const res = await post(handler, "/api/untrack/acme/widgets");
+
+  expect(res.status).toBe(409);
+  expect(await res.json()).toEqual({ confirm: "Its 2 Threads, 1 PR Body Update and 1 Conflict Resolution will be deleted." });
+  // Nothing changed: the repository and every record are still there.
+  expect(s.trackedRepositories()).toEqual(["acme/widgets", "acme/gadgets"]);
+  expect(s.agentSessions()).toHaveLength(5);
+});
+
+test("untracking a repository with confirmed=1 stops its runs and deletes its Agent Sessions", async () => {
+  const signals: AbortSignal[] = [];
+  // A run that never ends, as one waiting on the SDK does not: only a stop takes it away.
+  const agentRunner: AgentRunner = {
+    async *run(_prompt, options) {
+      signals.push(options.signal!);
+      await new Promise<void>(() => {});
+    },
+  };
+  const { store: s, handler } = app({ agentRunner });
+  s.track("acme/widgets");
+  s.track("acme/gadgets");
+  s.putItem("acme/widgets", 42, ownPr("acme/widgets", 42));
+  s.putItem("acme/gadgets", 7, ownPr("acme/gadgets", 7));
+
+  expect((await postJson(handler, "/api/thread/acme/widgets/42/messages", { text: "What changed?" })).status).toBe(202);
+  expect((await post(handler, "/api/agent/pr-body/acme/widgets/42")).status).toBe(202);
+  expect((await post(handler, "/api/agent/pr-body/acme/gadgets/7")).status).toBe(202);
+  expect(s.agentSessions()).toHaveLength(3);
+
+  const res = await post(handler, "/api/untrack/acme/widgets?confirmed=1");
+
+  expect(res.status).toBe(200);
+  expect(await res.json()).toEqual({ repo: "acme/widgets" });
+  // Both of its runs were stopped where they stood; the other repository's run was left alone.
+  expect(signals.map((signal) => signal.aborted)).toEqual([true, true, false]);
+  expect(s.trackedRepositories()).toEqual(["acme/gadgets"]);
+  expect(s.agentSessions().map((row) => row.key)).toEqual(["acme/gadgets:7:pr-body"]);
+});
+
+test("untracking a repository outside the Allowlist is a 404 that forgets nothing", async () => {
+  const { store: s, handler } = app();
+
+  const notTracked = await post(handler, "/api/untrack/acme/busy");
+  const malformed = await post(handler, "/api/untrack/acme/busy%20name");
+
+  expect(notTracked.status).toBe(404);
+  expect(malformed.status).toBe(404);
+  expect(s.trackedRepositories()).toEqual([]);
+});
+
+test("the untrack route is a POST from this origin only", async () => {
+  const { store: s, handler } = app();
+  s.track("acme/busy");
+
+  const read = await get(handler, "/api/untrack/acme/busy");
+  const foreign = await post(handler, "/api/untrack/acme/busy", { origin: "https://elsewhere.example" });
+
+  expect(read.status).toBe(405);
+  expect(read.headers.get("allow")).toBe("POST");
+  expect(foreign.status).toBe(403);
+  expect(s.trackedRepositories()).toEqual(["acme/busy"]);
 });
 
 /* ---------- The app icon: the head's links, the sidebar's logo and the routes that serve it ---------- */
