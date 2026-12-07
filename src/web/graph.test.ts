@@ -159,6 +159,25 @@ for (const [name, focusLinks, otherLinks, edge] of [
   });
 }
 
+// The pair rule holds across repositories too: the node id folds the repository name, so the same
+// number in another repository is another Item, never a second node for this one.
+
+test("a pair in two repositories: one node per Item and one closing edge between them", () => {
+  const graph = relationGraph(linkedPr("acme/app", 1, [{ repo: "acme/lib", number: 1, kind: "mention" }]), [
+    linkedPr("acme/lib", 1, [{ repo: "acme/app", number: 1, kind: "closing" }]),
+  ]);
+  expect(graph.nodes.map((node) => node.id)).toEqual([FOCUS, "acme/lib#1"]);
+  expect(graph.edges).toEqual([{ source: "acme/lib#1", target: FOCUS, kind: "closing" }]);
+});
+
+test("the same cross-repository pair written in mixed case: still one node per Item and one edge", () => {
+  const graph = relationGraph(linkedPr("acme/app", 1, [{ repo: "Acme/Lib", number: 1, kind: "mention" }]), [
+    linkedPr("acme/lib", 1, [{ repo: "ACME/App", number: 1, kind: "closing" }]),
+  ]);
+  expect(graph.nodes.map((node) => node.id)).toEqual([FOCUS, "acme/lib#1"]);
+  expect(graph.edges).toEqual([{ source: "acme/lib#1", target: FOCUS, kind: "closing" }]);
+});
+
 test("the legend's swatches and the canvas share their classes, so one stylesheet rule draws both", () => {
   for (const kind of ["closing", "sub-issue", "mention"]) {
     expect(STYLES).toContain(`.graph-canvas .edge.${kind}`);
