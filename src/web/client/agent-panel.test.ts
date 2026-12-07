@@ -13,7 +13,7 @@ import { fakeRex } from "../../implement/fake-rex.ts";
 import type { Poller } from "../../poller/index.ts";
 import { openStore, type Store } from "../../store/index.ts";
 import { createAgentPanel, type AgentPanel } from "../agent-panel.ts";
-import { follow, installAgentPanel, mountAgentPanel, refreshAgentPanel, threadKey, type ThreadKeyContext } from "./agent-panel.ts";
+import { follow, installAgentPanel, isFoldKey, mountAgentPanel, refreshAgentPanel, type FoldKeyContext } from "./agent-panel.ts";
 
 const globals = globalThis as unknown as Record<string, unknown>;
 
@@ -39,8 +39,8 @@ const beat = async (): Promise<void> => {
 };
 
 /** One keydown, with every key but the chord's and every page state at its quiet default. */
-const press = (key: string, overrides: Partial<ThreadKeyContext> = {}) =>
-  threadKey({
+const press = (key: string, overrides: Partial<FoldKeyContext> = {}) =>
+  isFoldKey({
     key,
     metaKey: false,
     ctrlKey: false,

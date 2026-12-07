@@ -83,7 +83,7 @@ function fold(panel: HTMLElement, folded: boolean): void {
   input?.focus();
 }
 
-export interface ThreadKeyContext {
+export interface FoldKeyContext {
   /** `event.key`. */
   key: string;
   /** `event.metaKey`: ⌘ is held. */
@@ -103,7 +103,7 @@ export interface ThreadKeyContext {
 }
 
 /** Whether this keydown folds the panel. The chord fires in a text field too: it types nothing. */
-export function threadKey({ key, metaKey, ctrlKey, altKey, shiftKey, composing, repeat, typing }: ThreadKeyContext): boolean {
+export function isFoldKey({ key, metaKey, ctrlKey, altKey, shiftKey, composing, repeat, typing }: FoldKeyContext): boolean {
   if (composing || repeat) return false;
   if (!altKey && shiftKey && (metaKey || ctrlKey) && key.toLowerCase() === "k") return true;
   return !metaKey && !ctrlKey && !altKey && !typing && key === "\\";
@@ -473,7 +473,7 @@ export function installAgentPanel(): void {
   });
   document.addEventListener("keydown", (event) => {
     if (
-      threadKey({
+      isFoldKey({
         key: event.key,
         metaKey: event.metaKey,
         ctrlKey: event.ctrlKey,
