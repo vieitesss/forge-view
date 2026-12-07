@@ -1,4 +1,7 @@
 import { afterEach, expect, spyOn, test } from "bun:test";
+import { Database } from "bun:sqlite";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { fakeRunner, settle, yields } from "../agent/fake-runner.ts";
@@ -174,8 +177,143 @@ test("Home names itself in a hidden h1 that says what the title says", async () 
 
   const html = await (await get(handler, "/")).text();
 
-  expect(html).toContain(`<h1 class="sr-only">In-flight PRs</h1>`);
-  expect(html).toContain(`<title>In-flight PRs · Forge View</title>`);
+  expect(html).toContain(`<h1 class="sr-only">home</h1>`);
+  expect(html).toContain(`<title>home · Forge View</title>`);
+});
+
+test("Home's empty line names both kinds it would show, and hands the client its own words", async () => {
+  const { store, handler } = app();
+  store.track("acme/quiet");
+  store.putRepo("acme/quiet", listing("acme/quiet", []));
+
+  const html = await (await get(handler, "/")).text();
+
+  expect(html).toContain("No In-flight PRs or Pinned Issues in any Tracked Repository.");
+  // The sentence the client writes there once the owner unpins Home's last row: it holds no copy.
+  expect(html).toContain(`data-empty="No In-flight PRs or Pinned Issues in any Tracked Repository."`);
+});
+
+test("Home shows a repository's Pinned Issues below its In-flight PRs, newest first, in the PR row's shape", async () => {
+  const { store, handler } = app();
+  store.track("acme/busy");
+  store.putRepo("acme/busy", listing("acme/busy", [pr("acme/busy", 7, { title: "Fix the thing" })]));
+  store.putItem("acme/busy", 11, pinnedIssue("acme/busy", 11, { title: "Older pin", updatedAt: "2026-05-01T08:00:00Z" }));
+  store.putItem("acme/busy", 12, pinnedIssue("acme/busy", 12, { title: "Newer pin", updatedAt: "2026-05-03T08:00:00Z" }));
+  store.pin("acme/busy", 11);
+  store.pin("acme/busy", 12);
+
+  const html = await (await get(handler, "/")).text();
+  // Every row starts at `<div class="pr-row`, whether it is a PR's or a Pinned Issue's.
+  const rows = html.split(`<div class="pr-row`).slice(1);
+
+  expect(rows).toHaveLength(3);
+  expect(rows[0]).toContain("Fix the thing");
+  expect(rows[1]).toContain("Newer pin");
+  expect(rows[2]).toContain("Older pin");
+
+  const pin = rows[1]!;
+  expect(pin).toContain(`<span class="pr-icon state-open">${ISSUE_ICON}</span>`);
+  expect(pin).toContain(`<a class="pr-num" href="https://github.com/acme/busy/issues/12" target="_blank" rel="noreferrer">#12</a>`);
+  expect(pin).toContain(`<a class="pr-title item-ref" href="/item/acme/busy/12" data-gh-item="acme/busy#12">Newer pin</a>`);
+  // The PR row's three flag slots, empty, so the age column stays aligned; the only control is the
+  // Unpin button, which takes no column of its own.
+  expect(pin.match(/class="pr-flag"/g)).toHaveLength(3);
+  expect(pin).toContain(`aria-label="Unpin #12"`);
+  expect(pin).toContain(`<time class="pr-updated" datetime="2026-05-03T08:00:00Z"`);
+  // A PR row is not a Pinned Issue, so it has nothing to unpin.
+  expect(rows[0]).not.toContain("data-unpin");
+});
+
+test("a Pinned Issue's row says so in a class of its own, and the PR rows above it do not", async () => {
+  const { store, handler } = app();
+  store.track("acme/busy");
+  store.putRepo("acme/busy", listing("acme/busy", [pr("acme/busy", 7, { title: "Fix the thing" })]));
+  store.putItem("acme/busy", 12, pinnedIssue("acme/busy", 12, { title: "Newer pin" }));
+  store.pin("acme/busy", 12);
+
+  const html = await (await get(handler, "/")).text();
+
+  expect(html).toContain(`<div class="pr-row pinned">`);
+  expect(html).toContain(`<div class="pr-row">`);
+});
+
+test("a repository with Pinned Issues and no In-flight PRs still gets a section", async () => {
+  const { store, handler } = app();
+  store.track("acme/pins");
+  store.putRepo("acme/pins", listing("acme/pins", [pr("acme/pins", 3, { inFlight: false })]));
+  store.putItem("acme/pins", 5, pinnedIssue("acme/pins", 5, { title: "Only a pin" }));
+  store.pin("acme/pins", 5);
+
+  const html = await (await get(handler, "/")).text();
+
+  expect(html).toContain(`<h2><a href="/repo/acme/pins">acme/pins</a>`);
+  expect(html).toContain("Only a pin");
+});
+
+test("a Pinned Issue that closes leaves Home, and its pin goes with it", async () => {
+  const { store, handler } = app();
+  store.track("acme/busy");
+  store.putRepo("acme/busy", listing("acme/busy", []));
+  store.putItem("acme/busy", 12, pinnedIssue("acme/busy", 12, { title: "Closing pin" }));
+  store.pin("acme/busy", 12);
+
+  expect(await (await get(handler, "/")).text()).toContain("Closing pin");
+
+  store.putItem("acme/busy", 12, pinnedIssue("acme/busy", 12, { title: "Closing pin", state: "CLOSED" }));
+  const html = await (await get(handler, "/")).text();
+
+  expect(html).not.toContain("Closing pin");
+  expect(store.pins()).toEqual([]);
+});
+
+test("a streamed Home section drops a Pinned Issue its own refresh found closed", async () => {
+  const poller = fakePoller(["acme/busy"], {
+    onRefresh: (repo) =>
+      store?.putRepo(repo, listing(repo, [], { closedLast30Days: [fullIssue(repo, 12, { state: "CLOSED" })] })),
+  });
+  const { store: s, handler } = app({ poller });
+  s.track("acme/busy");
+  s.putItem("acme/busy", 12, pinnedIssue("acme/busy", 12, { title: "Closing pin" }));
+  s.pin("acme/busy", 12);
+
+  const html = await (await get(handler, "/")).text();
+
+  // The refresh is what tells the store the Issue closed, and the streamed section reads the pins
+  // after it, so the row it would have drawn is gone.
+  expect(s.pins()).toEqual([]);
+  expect(settled(html)).not.toContain("Closing pin");
+  expect(sections(html).find((section) => section.name === "repo")?.payload.html).toBe("");
+});
+
+test("a repository whose Pins are all Home shows streams its section in once its refresh cached the listing", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "forge-view-home-"));
+  try {
+    const path = join(dir, "forge-view.db");
+    const first = openStore(path, fakeClock());
+    first.track("acme/pins");
+    first.putItem("acme/pins", 5, pinnedIssue("acme/pins", 5, { title: "Only a pin" }));
+    first.pin("acme/pins", 5);
+    first.close();
+    // A cache schema bump drops every cached row and keeps the owner's pins: the pin is the only
+    // thing the store knows about the Issue until the refresh brings the listing.
+    const raw = new Database(path);
+    raw.exec("PRAGMA user_version = 999");
+    raw.close();
+
+    const poller = fakePoller(["acme/pins"], {
+      onRefresh: (repo) => store?.putRepo(repo, listing(repo, [], { openIssues: [fullIssue(repo, 5, { title: "Only a pin" })] })),
+    });
+    const { store: s, handler } = app({ store: openStore(path, fakeClock()), poller });
+    expect(s.pins()).toEqual([{ repo: "acme/pins", number: 5 }]);
+
+    const html = await (await get(handler, "/")).text();
+    const streamed = sections(html).find((section) => section.name === "repo")?.payload.html;
+
+    expect(streamed).toContain("Only a pin");
+    expect(settled(html)).toContain("Only a pin");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test("the review overlay's send route refuses a POST from another page", async () => {
@@ -1899,6 +2037,97 @@ test("every refused POST shape is a 403 that never asks Copilot", async () => {
 
   expect(answers.map((res) => res.status)).toEqual([403, 403, 403, 403, 403, 403]);
   expect(calls).toBe(0);
+});
+
+/* ---------- Pinned Issues: the owner's own list, the app's third write ---------- */
+
+const del = (handler: ReturnType<typeof app>["handler"], path: string, headers: Record<string, string> = {}) =>
+  handler(new Request(`${HERE}${path}`, { method: "DELETE", headers: { origin: HERE, ...headers } }));
+
+/** An Issue as its own page caches it, which is where the owner pins it from. */
+const pinnedIssue = (repo: string, number: number, extra: Partial<Item> = {}): ItemDetail =>
+  detail(repo, number, { item: fullIssue(repo, number, extra) });
+
+test("a POST pins an open Issue and a DELETE unpins it, both idempotent", async () => {
+  const { store: s, handler } = app();
+  s.track("acme/busy");
+  s.putItem("acme/busy", 12, pinnedIssue("acme/busy", 12));
+
+  expect((await post(handler, "/api/pin/acme/busy/12")).status).toBe(204);
+  expect((await post(handler, "/api/pin/acme/busy/12")).status).toBe(204);
+  expect(s.pins()).toEqual([{ repo: "acme/busy", number: 12 }]);
+
+  expect((await del(handler, "/api/pin/acme/busy/12")).status).toBe(204);
+  expect((await del(handler, "/api/pin/acme/busy/12")).status).toBe(204);
+  expect(s.pins()).toEqual([]);
+});
+
+test("the pin route takes POST and DELETE from this origin only", async () => {
+  const { store: s, handler } = app();
+  s.track("acme/busy");
+  s.putItem("acme/busy", 12, pinnedIssue("acme/busy", 12));
+
+  const read = await get(handler, "/api/pin/acme/busy/12");
+  const foreign = await post(handler, "/api/pin/acme/busy/12", { origin: "https://elsewhere.example" });
+  const foreignDelete = await del(handler, "/api/pin/acme/busy/12", { origin: "https://elsewhere.example" });
+
+  expect(read.status).toBe(405);
+  expect(read.headers.get("allow")).toBe("POST, DELETE");
+  expect(foreign.status).toBe(403);
+  expect(foreignDelete.status).toBe(403);
+  expect(s.pins()).toEqual([]);
+});
+
+test("pinning is refused outside the Allowlist, for a PR and for a closed Issue", async () => {
+  const { store: s, handler } = app();
+  s.track("acme/busy");
+  s.putRepo("acme/busy", listing("acme/busy", [pr("acme/busy", 7)]));
+  s.putItem("acme/busy", 13, pinnedIssue("acme/busy", 13, { state: "CLOSED" }));
+
+  expect((await post(handler, "/api/pin/other/thing/12")).status).toBe(404);
+  expect((await post(handler, "/api/pin/acme/busy/7")).status).toBe(409);
+  expect((await post(handler, "/api/pin/acme/busy/13")).status).toBe(409);
+  expect((await post(handler, "/api/pin/acme/busy/99")).status).toBe(404);
+  expect((await post(handler, "/api/pin/acme/busy/seven")).status).toBe(404);
+  expect((await del(handler, "/api/pin/other/thing/12")).status).toBe(404);
+  expect(s.pins()).toEqual([]);
+});
+
+test("a refused pin answers with the sentence the owner reads, not the store's word for it", async () => {
+  const { store: s, handler } = app();
+  s.track("acme/busy");
+  s.putRepo("acme/busy", listing("acme/busy", [pr("acme/busy", 7)]));
+  s.putItem("acme/busy", 13, pinnedIssue("acme/busy", 13, { state: "CLOSED" }));
+
+  expect(await (await post(handler, "/api/pin/other/thing/12")).text()).toBe("This is not a Tracked Repository");
+  expect(await (await post(handler, "/api/pin/acme/busy/7")).text()).toBe("Only an Issue can be pinned");
+  expect(await (await post(handler, "/api/pin/acme/busy/13")).text()).toBe("A closed Issue cannot be pinned");
+  expect(await (await post(handler, "/api/pin/acme/busy/99")).text()).toBe("This Issue is not known yet");
+});
+
+test("the Issue page's Pin button shows the pin the store holds, and only an open Issue gets one", async () => {
+  const { store: s, handler } = app();
+  s.track("acme/busy");
+  s.putRepo("acme/busy", listing("acme/busy", [pr("acme/busy", 7)]));
+  s.putItem("acme/busy", 12, pinnedIssue("acme/busy", 12));
+  s.putItem("acme/busy", 13, pinnedIssue("acme/busy", 13));
+  s.putItem("acme/busy", 14, pinnedIssue("acme/busy", 14, { state: "CLOSED" }));
+  s.putItem("acme/busy", 7, detail("acme/busy", 7));
+  s.pin("acme/busy", 13);
+
+  const open = await (await get(handler, "/item/acme/busy/12")).text();
+  expect(open).toContain(`<button class="pin-toggle" type="button" data-pin="acme/busy#12" aria-pressed="false"`);
+  expect(open).toContain(`title="Pin to home"`);
+  expect(open).toContain(">Pin</button>");
+
+  const pinned = await (await get(handler, "/item/acme/busy/13")).text();
+  expect(pinned).toContain(`data-pin="acme/busy#13" aria-pressed="true"`);
+  expect(pinned).toContain(`title="Unpin from home"`);
+  expect(pinned).toContain(">Pinned</button>");
+
+  // A PR and a closed Issue are no place to pin from.
+  expect(await (await get(handler, "/item/acme/busy/7")).text()).not.toContain(`<button class="pin-toggle"`);
+  expect(await (await get(handler, "/item/acme/busy/14")).text()).not.toContain(`<button class="pin-toggle"`);
 });
 
 /* ---------- Update branch: the app's second write, one click, no confirm ---------- */

@@ -72,6 +72,20 @@ const itemDetail = (repo: string, number: number): ItemDetail => ({
   commits: [],
 });
 
+const issue = (repo: string, number: number, extra: Partial<Item> = {}): Item => ({
+  ...pullRequest(repo, number),
+  kind: "issue",
+  url: `https://github.com/${repo}/issues/${number}`,
+  links: [],
+  ...extra,
+});
+
+/** An Issue as its own page caches it: the listing's fields, plus GitHub's HTML for the body. */
+const issueDetail = (repo: string, number: number, extra: Partial<Item> = {}): ItemDetail => ({
+  ...itemDetail(repo, number),
+  item: { ...issue(repo, number, extra), bodyHTML: "<p>Body</p>" },
+});
+
 test("tracked repositories come back in the order they were tracked", () => {
   const store = openStore(":memory:");
   store.track("prefapp/claims");
@@ -304,8 +318,9 @@ test("an Item is stored by repository and number, whichever kind it is, in any r
   expect(store.getItem("prefapp/other", 12)).toBeNull();
 });
 
-test("an Item summary comes from the cached detail first, else the cached listing, else nothing", () => {
-  const store = openStore(":memory:");
+test("an Item summary comes from the cached detail, else the cached listing, else nothing", () => {
+  const clock = fakeClock();
+  const store = openStore(":memory:", clock);
   store.track("prefapp/claims");
   const listed = repoItems("Prefapp/Claims");
   const merged = { ...pullRequest("Prefapp/Claims", 5), state: "MERGED" as const, checks: null, reviewDecision: null, copilot: { verdict: null, pending: false } };
@@ -318,6 +333,8 @@ test("an Item summary comes from the cached detail first, else the cached listin
   expect(store.itemSummary("prefapp/claims", 99)).toBeNull();
   expect(store.itemSummary("prefapp/nothing-cached", 1)).toBeNull();
 
+  // The detail is read after the listing, so it is the newer row.
+  clock.advance(60_000);
   const detail = itemDetail("Prefapp/Claims", 1);
   detail.item.title = "From the detail";
   store.putItem("prefapp/claims", 1, detail);
@@ -325,6 +342,152 @@ test("an Item summary comes from the cached detail first, else the cached listin
 
   expect(store.itemSummary("prefapp/claims", 1)?.title).toBe("From the detail");
   expect(store.itemSummary("prefapp/claims", 99)?.number).toBe(99);
+});
+
+test("an Item summary is the fresher of its cached detail and its cached listing", () => {
+  const clock = fakeClock();
+  const store = openStore(":memory:", clock);
+  store.track("prefapp/claims");
+  store.putItem("prefapp/claims", 12, issueDetail("prefapp/claims", 12, { title: "Cached open" }));
+
+  // The listing is polled long after the Issue page was cached, and it brings the closing state.
+  clock.advance(60_000);
+  store.putRepo("prefapp/claims", {
+    ...repoItems("prefapp/claims"),
+    closedLast30Days: [issue("prefapp/claims", 12, { state: "CLOSED", title: "Closed since" })],
+  });
+
+  expect(store.itemSummary("prefapp/claims", 12)?.title).toBe("Closed since");
+  expect(store.pin("prefapp/claims", 12)).toBe("closed");
+  expect(store.pins()).toEqual([]);
+
+  // A detail fetched after the listing is the fresher row again, and pinning it is allowed.
+  clock.advance(60_000);
+  store.putItem("prefapp/claims", 12, issueDetail("prefapp/claims", 12, { title: "Reopened" }));
+  expect(store.itemSummary("prefapp/claims", 12)?.title).toBe("Reopened");
+  expect(store.pin("prefapp/claims", 12)).toBe("pinned");
+  store.close();
+});
+
+test("the owner pins an Issue and unpins it, and both are idempotent", () => {
+  const store = openStore(":memory:");
+  store.track("prefapp/claims");
+  store.putItem("prefapp/claims", 12, issueDetail("prefapp/claims", 12));
+
+  expect(store.pin("prefapp/claims", 12)).toBe("pinned");
+  expect(store.pin("PREFAPP/Claims", 12)).toBe("pinned");
+  expect(store.pins()).toEqual([{ repo: "prefapp/claims", number: 12 }]);
+
+  store.unpin("prefapp/claims", 12);
+  store.unpin("prefapp/claims", 12);
+  expect(store.pins()).toEqual([]);
+  store.close();
+});
+
+test("the store says whether an Item is pinned, in any repository case", () => {
+  const store = openStore(":memory:");
+  store.track("prefapp/claims");
+  store.putItem("prefapp/claims", 12, issueDetail("prefapp/claims", 12));
+
+  expect(store.isPinned("prefapp/claims", 12)).toBe(false);
+  store.pin("prefapp/claims", 12);
+  expect(store.isPinned("PREFAPP/Claims", 12)).toBe(true);
+  expect(store.isPinned("prefapp/claims", 13)).toBe(false);
+
+  store.unpin("prefapp/claims", 12);
+  expect(store.isPinned("prefapp/claims", 12)).toBe(false);
+  store.close();
+});
+
+test("a pin is refused for a repository outside the Allowlist, a PR, and an Issue known closed", () => {
+  const store = openStore(":memory:");
+  store.track("prefapp/claims");
+  store.putRepo("prefapp/claims", {
+    ...repoItems("prefapp/claims"),
+    openIssues: [issue("prefapp/claims", 12)],
+    closedLast30Days: [issue("prefapp/claims", 13, { state: "CLOSED" })],
+  });
+
+  expect(store.pin("prefapp/other", 12)).toBe("untracked");
+  expect(store.pin("prefapp/claims", 1)).toBe("not-an-issue");
+  expect(store.pin("prefapp/claims", 13)).toBe("closed");
+  expect(store.pin("prefapp/claims", 99)).toBe("missing");
+  expect(store.pins()).toEqual([]);
+  store.close();
+});
+
+test("unpinning a repository outside the Allowlist changes nothing and says so", () => {
+  const store = openStore(":memory:");
+  store.track("prefapp/claims");
+  store.putItem("prefapp/claims", 12, issueDetail("prefapp/claims", 12));
+  store.pin("prefapp/claims", 12);
+
+  expect(store.unpin("prefapp/other", 12)).toBe(false);
+  expect(store.pins()).toEqual([{ repo: "prefapp/claims", number: 12 }]);
+
+  expect(store.unpin("PREFAPP/claims", 12)).toBe(true);
+  // Nothing left to unpin is still the owner's repository: nothing to refuse.
+  expect(store.unpin("prefapp/claims", 12)).toBe(true);
+  expect(store.pins()).toEqual([]);
+  store.close();
+});
+
+test("a cache schema reset keeps the owner's pins", () => {
+  const path = storePath();
+  const first = openStore(path);
+  first.track("prefapp/claims");
+  first.putItem("prefapp/claims", 12, issueDetail("prefapp/claims", 12));
+  expect(first.pin("prefapp/claims", 12)).toBe("pinned");
+  first.close();
+
+  const raw = new Database(path);
+  raw.exec("PRAGMA user_version = 999");
+  raw.close();
+
+  const second = openStore(path);
+  expect(second.pins()).toEqual([{ repo: "prefapp/claims", number: 12 }]);
+  expect(second.getItem("prefapp/claims", 12)).toBeNull();
+  second.close();
+});
+
+test("untracking a repository deletes its pins and leaves the others", () => {
+  const store = openStore(":memory:");
+  store.track("prefapp/claims");
+  store.track("prefapp/tfm");
+  store.putItem("prefapp/claims", 12, issueDetail("prefapp/claims", 12));
+  store.putItem("prefapp/tfm", 12, issueDetail("prefapp/tfm", 12));
+  store.pin("prefapp/claims", 12);
+  store.pin("prefapp/tfm", 12);
+
+  store.untrack("prefapp/claims");
+
+  expect(store.pins()).toEqual([{ repo: "prefapp/tfm", number: 12 }]);
+  store.close();
+});
+
+test("a pin goes when its Issue is cached closed, and stays when a listing only leaves it out", () => {
+  const store = openStore(":memory:");
+  store.track("prefapp/claims");
+  store.putItem("prefapp/claims", 12, issueDetail("prefapp/claims", 12));
+  store.pin("prefapp/claims", 12);
+
+  // The listing's open issues stop at 100, so a pin can be missing from it: that is no evidence.
+  store.putRepo("prefapp/claims", repoItems("prefapp/claims"));
+  expect(store.pins()).toHaveLength(1);
+
+  // A listing's closed window is positive evidence, and the pin goes.
+  store.putRepo("prefapp/claims", {
+    ...repoItems("prefapp/claims"),
+    closedLast30Days: [issue("prefapp/claims", 12, { state: "CLOSED" })],
+  });
+  expect(store.pins()).toEqual([]);
+
+  // A cached detail says the same on its own.
+  store.putItem("prefapp/claims", 13, issueDetail("prefapp/claims", 13));
+  store.pin("prefapp/claims", 13);
+  store.putItem("prefapp/claims", 13, issueDetail("prefapp/claims", 13, { state: "CLOSED" }));
+  expect(store.pins()).toEqual([]);
+  store.close();
 });
 
 /** Every key path of the cached types, built from complete values, so a field change is seen. */
