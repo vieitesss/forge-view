@@ -5,7 +5,7 @@
 
 import { systemClock, type Clock } from "../clock.ts";
 import type { AgentRunner } from "../agent/index.ts";
-import { RateLimited, type BranchUpdateResult, type CopilotRequestResult, type GhRunner, type ItemDetail } from "../github/index.ts";
+import { RateLimited, type BranchUpdateResult, type CopilotRequestResult, type GhRunner, type Item, type ItemDetail } from "../github/index.ts";
 import type { Implementation, RexRunner } from "../implement/index.ts";
 import { sendFeedback } from "../review/server.ts";
 import type { Poller } from "../poller/index.ts";
@@ -64,6 +64,18 @@ const ICONS = new Map([
  * how often it reads the Item while it waits: a few reads, ten seconds at the outside.
  */
 const BRANCH_UPDATE_SETTLE_MS = 9 * 1000;
+
+/** What `store.pin` refused a pin for, once `pinned` has gone through. */
+type PinRefusal = Exclude<ReturnType<Store["pin"]>, "pinned">;
+
+/** What a refused pin tells the owner. The route answers with the sentence itself, and the client
+ * shows the body as it stands: the words live here and nowhere else. */
+const PIN_REFUSED: Record<PinRefusal, string> = {
+  untracked: "This is not a Tracked Repository",
+  missing: "This Issue is not known yet",
+  "not-an-issue": "Only an Issue can be pinned",
+  closed: "A closed Issue cannot be pinned",
+};
 const BRANCH_UPDATE_READ_EVERY_MS = 2500;
 
 const defaultSleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
@@ -136,6 +148,17 @@ export function createHandler(deps: AppDeps): (request: Request) => Promise<Resp
 
   const errorOf = (repo: string): string | null => poller.status().repos.find((status) => status.repo === repo)?.lastError ?? null;
 
+  /**
+   * This repository's pinned Items, read from the cache as it stands now: a pin whose Issue is not
+   * cached draws no row and stays, because only a closed Issue deletes a pin.
+   */
+  const pinnedIssues = (repo: string): Item[] =>
+    store.pins().flatMap((pin) => {
+      if (pin.repo !== repo) return [];
+      const issue = store.itemSummary(repo, pin.number);
+      return issue?.kind === "issue" ? [issue] : [];
+    });
+
   /** Cache first: each repository renders from the store; the ones never fetched stream in. */
   function home(): Response {
     const tracked = store.trackedRepositories();
@@ -148,7 +171,7 @@ export function createHandler(deps: AppDeps): (request: Request) => Promise<Resp
         pending.push(repo);
         return skeletonSection(repo);
       }
-      const section = repoSection(repo, cached, errorOf(repo), now);
+      const section = repoSection(repo, cached, pinnedIssues(repo), errorOf(repo), now);
       if (section) visible++;
       return section;
     });
@@ -157,7 +180,8 @@ export function createHandler(deps: AppDeps): (request: Request) => Promise<Resp
       await Promise.all(
         pending.map(async (repo) => {
           await poller.refreshRepo(repo);
-          const section = repoSection(repo, store.getRepo(repo), errorOf(repo), clock());
+          // The refresh is what tells the store an Issue closed, so the pins are read after it.
+          const section = repoSection(repo, store.getRepo(repo), pinnedIssues(repo), errorOf(repo), clock());
           if (section) visible++;
           send("repo", { repo, html: section ?? "" });
         }),
@@ -183,7 +207,7 @@ export function createHandler(deps: AppDeps): (request: Request) => Promise<Resp
 
     /** An Item's page: its structure and its bodies, in one piece. */
     const render = (detail: ItemDetail): SafeHtml =>
-      itemPage(detail, graphData(store, detail.item), login, panel.parts(detail));
+      itemPage(detail, graphData(store, detail.item), login, panel.parts(detail), store.isPinned(detail.item.repo, detail.item.number));
     const cached = store.getItem(repo, number);
     const content = cached
       ? render(cached.value)
@@ -366,6 +390,32 @@ export function createHandler(deps: AppDeps): (request: Request) => Promise<Resp
     return Response.json({ repo: id });
   }
 
+  /**
+   * POST /api/pin/<owner>/<name>/<n> pins an open Issue; DELETE on the same path unpins it. Both
+   * change the owner's own state, so both take the writes' guards: this origin, a Tracked
+   * Repository, and an Item the cache knows. Pinning an existing pin, or unpinning a missing one,
+   * is still a success.
+   */
+  function requestPin(owner: string, name: string, rawNumber: string, request: Request): Response {
+    if (request.method !== "POST" && request.method !== "DELETE") {
+      return new Response("method not allowed", { status: 405, headers: { allow: "POST, DELETE" } });
+    }
+    if (!sameOrigin(request)) return new Response("forbidden", { status: 403 });
+
+    const ref = parseItemRef(owner, name, rawNumber);
+    if (!ref) return new Response("not found", { status: 404 });
+    if (request.method === "DELETE") {
+      // The store makes the Allowlist check itself: false is a repository outside it, a 404 like a pin's.
+      return new Response(null, { status: store.unpin(ref.repo, ref.number) ? 204 : 404 });
+    }
+
+    // The store answers what the pin was refused for: a missing repository or Item is a 404, an
+    // Item it will not pin — a PR, a closed Issue — is a 409. Either says so in the owner's words.
+    const outcome = store.pin(ref.repo, ref.number);
+    if (outcome === "pinned") return new Response(null, { status: 204 });
+    return new Response(PIN_REFUSED[outcome], { status: outcome === "untracked" || outcome === "missing" ? 404 : 409 });
+  }
+
   async function font(file: string): Promise<Response> {
     if (!/^[A-Za-z0-9._-]+\.(woff2|txt)$/.test(file)) return new Response("no such font", { status: 404 });
     const path = Bun.file(`${FONT_DIR}/${file}`);
@@ -421,6 +471,9 @@ export function createHandler(deps: AppDeps): (request: Request) => Promise<Resp
       }
       if (head === "api" && a === "untrack" && b && c && parts.length === 4) {
         return requestUntrack(b, c, request);
+      }
+      if (head === "api" && a === "pin" && b && c && parts[4] && parts.length === 5) {
+        return requestPin(b, c, parts[4]!, request);
       }
       if (review && pathname === "/api/feedback/send") {
         if (request.method !== "POST") return new Response("method not allowed", { status: 405, headers: { allow: "POST" } });

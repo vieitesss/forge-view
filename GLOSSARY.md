@@ -21,8 +21,12 @@ A Tracked Repository that Repo Mapping records as related to another Tracked Rep
 _Avoid_: Dependency, sibling repo
 
 **In-flight PR**:
-An open pull request the owner authored in a Tracked Repository. In-flight PRs and their Links are what home shows first.
+An open pull request the owner authored in a Tracked Repository. Home shows every In-flight PR.
 _Avoid_: My PRs, active work, WIP
+
+**Pinned Issue**:
+An open issue in a **Tracked Repository** that the owner has put on home by hand, shown in its repository's section below the **In-flight PRs**. A Pinned Issue stops being one when it closes, when the owner unpins it, or when its repository leaves the **Allowlist**.
+_Avoid_: Watched issue, bookmark, starred issue, followed issue
 
 **Link**:
 A reference from one Item to another, found in an Item's body or comments, or recorded by GitHub as a closing reference or as the sub-issue relation between an issue and its parent. A **Closing Link** means the pull request closes the issue; a sub-issue Link means one issue is the other's parent; any other Link means "relates to".
