@@ -1,4 +1,7 @@
 import { afterEach, expect, spyOn, test } from "bun:test";
+import { Database } from "bun:sqlite";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { fakeRunner, settle, yields } from "../agent/fake-runner.ts";
@@ -245,6 +248,56 @@ test("a Pinned Issue that closes leaves Home, and its pin goes with it", async (
 
   expect(html).not.toContain("Closing pin");
   expect(store.pins()).toEqual([]);
+});
+
+test("a streamed Home section drops a Pinned Issue its own refresh found closed", async () => {
+  const poller = fakePoller(["acme/busy"], {
+    onRefresh: (repo) =>
+      store?.putRepo(repo, listing(repo, [], { closedLast30Days: [fullIssue(repo, 12, { state: "CLOSED" })] })),
+  });
+  const { store: s, handler } = app({ poller });
+  s.track("acme/busy");
+  s.putItem("acme/busy", 12, pinnedIssue("acme/busy", 12, { title: "Closing pin" }));
+  s.pin("acme/busy", 12);
+
+  const html = await (await get(handler, "/")).text();
+
+  // The refresh is what tells the store the Issue closed, and the streamed section reads the pins
+  // after it, so the row it would have drawn is gone.
+  expect(s.pins()).toEqual([]);
+  expect(settled(html)).not.toContain("Closing pin");
+  expect(sections(html).find((section) => section.name === "repo")?.payload.html).toBe("");
+});
+
+test("a repository whose Pins are all Home shows streams its section in once its refresh cached the listing", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "forge-view-home-"));
+  try {
+    const path = join(dir, "forge-view.db");
+    const first = openStore(path, fakeClock());
+    first.track("acme/pins");
+    first.putItem("acme/pins", 5, pinnedIssue("acme/pins", 5, { title: "Only a pin" }));
+    first.pin("acme/pins", 5);
+    first.close();
+    // A cache schema bump drops every cached row and keeps the owner's pins: the pin is the only
+    // thing the store knows about the Issue until the refresh brings the listing.
+    const raw = new Database(path);
+    raw.exec("PRAGMA user_version = 999");
+    raw.close();
+
+    const poller = fakePoller(["acme/pins"], {
+      onRefresh: (repo) => store?.putRepo(repo, listing(repo, [], { openIssues: [fullIssue(repo, 5, { title: "Only a pin" })] })),
+    });
+    const { store: s, handler } = app({ store: openStore(path, fakeClock()), poller });
+    expect(s.pins()).toEqual([{ repo: "acme/pins", number: 5 }]);
+
+    const html = await (await get(handler, "/")).text();
+    const streamed = sections(html).find((section) => section.name === "repo")?.payload.html;
+
+    expect(streamed).toContain("Only a pin");
+    expect(settled(html)).toContain("Only a pin");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test("the review overlay's send route refuses a POST from another page", async () => {
