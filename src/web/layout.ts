@@ -33,7 +33,7 @@ function sidebar(repos: string[], login: string | null, active: string): SafeHtm
   const groups = [...byOwner(repos)].map(
     ([org, group]) => html`<div class="nav-owner"><h2>${org}</h2><ul class="repos">${group.map(
       (repo) =>
-        html`<li><a href="${repoHref(repo)}" data-repo="${repo}"${active === repo && html` class="active"`} title="${repo}"><span class="label">${repoShort(repo)}</span></a></li>`,
+        html`<li><a href="${repoHref(repo)}" data-sidebar-repo="${repo}"${active === repo && html` class="active"`} title="${repo}"><span class="label">${repoShort(repo)}</span></a></li>`,
     )}</ul></div>`,
   );
   const who = login && html`<span class="who"><a href="https://github.com/${login}" target="_blank" rel="noreferrer">${login}</a></span>`;

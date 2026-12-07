@@ -1,5 +1,7 @@
 import { afterEach, expect, test } from "bun:test";
 
+import { page as shell } from "../layout.ts";
+import { installSections } from "./sections.ts";
 import { installUntrack } from "./untrack.ts";
 
 const globals = globalThis as unknown as Record<string, unknown>;
@@ -8,6 +10,7 @@ const savedFetch = globalThis.fetch;
 afterEach(() => {
   delete globals["document"];
   delete globals["window"];
+  delete globals["location"];
   globalThis.fetch = savedFetch;
 });
 
@@ -26,6 +29,8 @@ interface Node {
   disabled: boolean;
   open: boolean;
   gone: boolean;
+  /** What a streamed section left in this node's place, when it replaced it. */
+  outerHTML: string;
   dataset: Record<string, string>;
   attributes: Record<string, string>;
   style: Record<string, string>;
@@ -54,11 +59,15 @@ let focused: Node | null = null;
  */
 const matches = (node: Node, selector: string): boolean => {
   if (selector.startsWith(".")) return node.className.split(/\s+/).includes(selector.slice(1));
-  const attribute = /^([a-z]+)\[([a-z-]+)\]$/.exec(selector);
+  if (selector.startsWith("#")) return node.id === selector.slice(1);
+  const attribute = /^([a-z]*)\[([a-z-]+)\]$/.exec(selector);
   if (!attribute) return node.tag === selector;
   const key = (attribute[2] ?? "").replace(/^data-/, "").replace(/-([a-z])/g, (_, letter: string) => letter.toUpperCase());
-  return node.tag === attribute[1] && node.dataset[key] !== undefined;
+  return (attribute[1] === "" || node.tag === attribute[1]) && node.dataset[key] !== undefined;
 };
+
+/** Every node under `root`, in document order. */
+const descendants = (root: Node): Node[] => root.children.flatMap((child) => [child, ...descendants(child)]);
 
 /** A node of the fake page, parented by whoever appends it. */
 const node = (tag: string): Node => {
@@ -71,6 +80,7 @@ const node = (tag: string): Node => {
     disabled: false,
     open: false,
     gone: false,
+    outerHTML: "",
     dataset: {},
     attributes: {},
     style: {},
@@ -138,9 +148,26 @@ const reply = (status: number, body: unknown) => ({
  * A page whose sidebar holds two repositories under one owner, and the listeners the menu installs.
  * `active` is the repository the page is about; `answer` queues the route's next answer.
  */
+/** The sidebar's own markup, so the fake entry carries the attributes the shell actually writes. */
+const sidebarMarkup = (repos: readonly string[], active: string): string =>
+  shell({ title: "repo", repos: [...repos], login: null, active, content: "" }).toString();
+
+/** A sidebar entry's data attributes, read out of that markup: `data-sidebar-repo` is `sidebarRepo`. */
+const entryDataset = (markup: string, repo: string): Record<string, string> => {
+  const at = markup.indexOf(`href="/repo/${repo}"`);
+  const tag = markup.slice(markup.lastIndexOf("<a ", at), markup.indexOf(">", at));
+  return Object.fromEntries(
+    [...tag.matchAll(/ data-([a-z-]+)="([^"]*)"/g)].map(([, name, value]) => [
+      (name ?? "").replace(/-([a-z])/g, (_, letter: string) => letter.toUpperCase()),
+      value ?? "",
+    ]),
+  );
+};
+
 const page = (options: { active?: string } = {}) => {
   const listeners = new Map<string, (event: unknown) => void>();
   const windowListeners = new Map<string, (event: unknown) => void>();
+  const markup = sidebarMarkup(["acme/app", "acme/other"], options.active ?? "");
   const body = node("body");
   const group = node("div");
   group.className = "nav-owner";
@@ -151,7 +178,7 @@ const page = (options: { active?: string } = {}) => {
   const entry = (repo: string): Node => {
     const li = node("li");
     const link = node("a");
-    link.dataset["repo"] = repo;
+    link.dataset = entryDataset(markup, repo);
     if (repo === options.active) link.className = "active";
     li.append(link);
     list.append(li);
@@ -159,12 +186,25 @@ const page = (options: { active?: string } = {}) => {
   };
   const acme = entry("acme/app");
   const other = entry("acme/other");
+  // The page's own repository skeleton, in <main>, after the sidebar that precedes it.
+  const main = node("main");
+  const skeleton = node("div");
+  skeleton.id = "repo-page";
+  skeleton.dataset["repo"] = "acme/app";
+  main.append(skeleton);
+  body.append(main);
+  const all = (): Node[] => descendants(body);
 
   globals["document"] = {
     addEventListener: (type: string, listener: (event: unknown) => void) => listeners.set(type, listener),
     createElement: (tag: string) => node(tag),
     body,
+    documentElement: { dataset: {} as Record<string, string> },
+    querySelectorAll: (selector: string) => all().filter((child) => matches(child, selector)),
+    querySelector: (selector: string) => all().find((child) => matches(child, selector)) ?? null,
+    getElementById: (id: string) => all().find((child) => child.id === id) ?? null,
   };
+  globals["location"] = { hash: "" };
   const location = { href: "" };
   globals["window"] = {
     location,
@@ -209,6 +249,7 @@ const page = (options: { active?: string } = {}) => {
     other,
     group,
     body,
+    skeleton,
     asked,
     location,
     rightClick,
@@ -378,4 +419,24 @@ test("a failure says so where the menu is, and changes nothing", async () => {
     // The item is pressable again once the request is over, and nothing was taken off the page.
     expect(opened.children[0]?.disabled).toBe(false);
   }
+});
+
+test("a streamed repository page replaces its skeleton, and leaves the sidebar entry the menu asks with", async () => {
+  const { acme, skeleton, rightClick, menu, press, asked } = page({ active: "acme/app" });
+  const streamed = `<div id="repo-page" data-repo="acme/app">the lists</div>`;
+  (globals["window"] as { __pending?: Array<[string, unknown]> }).__pending = [
+    ["repo", { repo: "acme/app", html: streamed }],
+  ];
+
+  installSections();
+
+  // The section replaces the page's own skeleton in <main>, not the sidebar entry before it.
+  expect(skeleton.outerHTML).toBe(streamed);
+  expect(acme.outerHTML).toBe("");
+
+  // And the entry is still the one the menu acts on: it asks the route for its repository.
+  expect(rightClick(acme).prevented).toBe(true);
+  press(untrack(menu() as Node), "click");
+  await settle();
+  expect(asked).toEqual(["POST /api/untrack/acme/app"]);
 });

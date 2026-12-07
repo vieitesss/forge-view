@@ -1807,7 +1807,7 @@ test("a repository's sidebar entry carries the name the Untrack menu asks with, 
 
   const html = await (await get(handler, "/repo/acme/tool")).text();
   const entry = (repo: string): string => {
-    const at = html.indexOf(`data-repo="${repo}"`);
+    const at = html.indexOf(`data-sidebar-repo="${repo}"`);
     return at === -1 ? "" : html.slice(html.lastIndexOf("<a ", at), html.indexOf("</a>", at));
   };
 

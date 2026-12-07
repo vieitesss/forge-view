@@ -27,8 +27,8 @@ const FAILED = "Couldn't untrack it, try again";
 function entryOf(event: MouseEvent): Entry | null {
   // The keyboard's context menu is the browser's own, and no part of this one.
   if (event.button !== 2) return null;
-  const link = (event.target as Element | null)?.closest<HTMLAnchorElement>("a[data-repo]") ?? null;
-  const repo = link?.dataset["repo"];
+  const link = (event.target as Element | null)?.closest<HTMLAnchorElement>("a[data-sidebar-repo]") ?? null;
+  const repo = link?.dataset["sidebarRepo"];
   if (!link || !repo) return null;
   return { repo, link, group: link.closest(".nav-owner"), active: link.classList.contains("active") };
 }
