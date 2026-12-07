@@ -9,11 +9,12 @@ import { join } from "node:path";
 import type { ActivityAction, ActivityTool, AgentEvent, AgentQuestion, AgentRunner, Thread, ThreadState } from "../agent/index.ts";
 import { fakeRunner, inFlight, removeScratch, settle, yields, type FakeRunner } from "../agent/fake-runner.ts";
 import { EPOCH, fakeClock } from "../fake-clock.ts";
-import type { FullItem, Item, ItemDetail, ListedPR } from "../github/index.ts";
+import type { FullItem, Item, ItemDetail } from "../github/index.ts";
 import { fakeRex, rexPayload } from "../implement/fake-rex.ts";
 import type { Implementation, RexRunner } from "../implement/index.ts";
 import type { Poller } from "../poller/index.ts";
 import { openStore, type Store } from "../store/index.ts";
+import { conflictedPr, del, detail, fakePoller, fullItem, get, post, postJson } from "./agent-panel.fixture.ts";
 import { createAgentPanel, type AgentPanel } from "./agent-panel.ts";
 
 let store: Store | undefined;
@@ -21,27 +22,6 @@ afterEach(() => {
   store?.close();
   store = undefined;
   removeScratch();
-});
-
-const pr = (repo: string, number: number, extra: Partial<ListedPR> = {}): ListedPR => ({
-  repo,
-  number,
-  kind: "pr",
-  title: `PR ${number}`,
-  state: "OPEN",
-  author: "owner",
-  url: `https://github.com/${repo}/pull/${number}`,
-  updatedAt: "2026-05-01T09:00:00Z",
-  body: `Body of ${number}`,
-  isDraft: false,
-  mergedAt: null,
-  closedAt: null,
-  links: [],
-  checks: null,
-  reviewDecision: null,
-  copilot: { verdict: null, pending: false },
-  inFlight: true,
-  ...extra,
 });
 
 /** An issue as a repository listing holds it: an Item with none of a PR's extra fields. */
@@ -66,48 +46,6 @@ const issue = (repo: string, number: number, extra: Partial<Item> = {}): Item =>
 const fullIssue = (repo: string, number: number, extra: Partial<Item> = {}): FullItem => ({
   ...issue(repo, number, extra),
   bodyHTML: `<p>Body of ${number}</p>`,
-});
-
-/** An Item as its own page carries it: a listing's fields, plus GitHub's HTML for the body. */
-const fullItem = (repo: string, number: number, extra: Partial<ListedPR> & { bodyHTML?: string } = {}): FullItem => {
-  const item = pr(repo, number, extra);
-  return { ...item, bodyHTML: `<p>${item.body}</p>`, ...extra };
-};
-
-/** An Item's detail as the store keeps it: the Item every panel decision reads. */
-const detail = (repo: string, number: number, extra: Partial<ItemDetail> = {}): ItemDetail => ({
-  item: fullItem(repo, number, { title: "Add the widget", body: "Widget **body**", author: "alice" }),
-  headRefName: "widget",
-  baseRefName: "main",
-  viewerDidAuthor: true,
-  isCrossRepository: false,
-  copilot: null,
-  reviewDecision: null,
-  merge: null,
-  comments: [],
-  reviewThreads: [],
-  reviews: [],
-  checks: [],
-  files: [],
-  commits: [],
-  ...extra,
-});
-
-/**
- * A poller that never reaches GitHub. The panel reads one Item, forced, before a write and when a
- * run ends; that is the only poller surface its routes use.
- */
-const fakePoller = (
-  options: {
-    onRefreshItem?: (repo: string, kind: string, number: number, force: boolean) => void;
-    /** The Item read GitHub never answers: `refreshItem` answers `false`, as a failed read does. */
-    itemRefreshFails?: boolean;
-  } = {},
-): Pick<Poller, "refreshItem"> => ({
-  refreshItem: async (repo, kind, number, refresh) => {
-    options.onRefreshItem?.(repo, kind, number, refresh?.force === true);
-    return options.itemRefreshFails !== true;
-  },
 });
 
 const panelApp = (
@@ -142,37 +80,6 @@ const render = (panel: AgentPanel, s: Store, repo: string, number: number) => {
   const shown = panel.parts(item);
   return { button: String(shown.button), panel: String(shown.panel), folded: shown.folded };
 };
-
-/** The app's own origin: a real browser POST reaches a loopback Host and names it in Origin. */
-const HERE = "http://127.0.0.1:4747";
-
-/** A path as the server hands it over: its segments, decoded. */
-const segments = (path: string): string[] => path.split("/").filter(Boolean).map(decodeURIComponent);
-
-/** The panel's answer to one request; a path no route owns is a bug in the test, not a 404. */
-const answer = (panel: AgentPanel, request: Request, path: string): Promise<Response> => {
-  const sent = panel.route(request, segments(path));
-  if (sent === null) throw new Error(`the panel owns no route for ${request.method} ${path}`);
-  return sent;
-};
-
-const get = (panel: AgentPanel, path: string) => answer(panel, new Request(`${HERE}${path}`), path);
-const post = (panel: AgentPanel, path: string, headers: Record<string, string> = {}) =>
-  answer(panel, new Request(`${HERE}${path}`, { method: "POST", headers: { origin: HERE, ...headers } }), path);
-const del = (panel: AgentPanel, path: string, headers: Record<string, string> = {}) =>
-  answer(panel, new Request(`${HERE}${path}`, { method: "DELETE", headers: { origin: HERE, ...headers } }), path);
-
-/** Writes a body as the panel does, from the app's own origin unless the test says otherwise. */
-const postJson = (panel: AgentPanel, path: string, body: unknown, headers: Record<string, string> = {}) =>
-  answer(
-    panel,
-    new Request(`${HERE}${path}`, {
-      method: "POST",
-      headers: { origin: HERE, "content-type": "application/json", ...headers },
-      body: JSON.stringify(body),
-    }),
-    path,
-  );
 
 /** Every Agent Session turn's opening tag, in panel order, so a test can count runs and pick one by route. */
 const runsOf = (panel: string): string[] =>
@@ -573,10 +480,6 @@ test("a run that failed says why, shows the refused call it made, and offers no 
   expect(page).not.toContain("Approve");
 });
 /* ---------- Resolve conflicts: the same machinery, one kind over ---------- */
-
-/** The PR a conflict run is about: the owner's own, open, `widget` conflicting with `main`. */
-const conflictedPr = (repo: string, number: number, extra: Partial<ItemDetail> = {}): ItemDetail =>
-  ownPr(repo, number, { merge: { mergeable: "CONFLICTING", status: "DIRTY", viewerCanUpdateBranch: false }, ...extra });
 
 const RESOLVE = "/api/agent/resolve-conflicts/acme/busy";
 
