@@ -4,7 +4,7 @@
 
 import { systemClock, type Clock } from "../clock.ts";
 import type { AgentRunner } from "../agent/index.ts";
-import { RateLimited, type BranchUpdateResult, type CopilotRequestResult, type ItemDetail } from "../github/index.ts";
+import { RateLimited, type BranchUpdateResult, type CopilotRequestResult, type Item, type ItemDetail } from "../github/index.ts";
 import type { Implementation, RexRunner } from "../implement/index.ts";
 import { sendFeedback } from "../review/server.ts";
 import type { Poller } from "../poller/index.ts";
@@ -135,6 +135,16 @@ export function createHandler(deps: AppDeps): (request: Request) => Promise<Resp
   function home(): Response {
     const tracked = store.trackedRepositories();
     const now = clock();
+    // Pinned Issues render from the cache the same way: a pin whose Issue is not cached draws no
+    // row and stays, because only a closed Issue deletes a pin.
+    const pinned = new Map<string, Item[]>();
+    for (const { repo, number } of store.pins()) {
+      const issue = store.itemSummary(repo, number);
+      if (issue?.kind !== "issue") continue;
+      const issues = pinned.get(repo);
+      if (issues) issues.push(issue);
+      else pinned.set(repo, [issue]);
+    }
     const pending: string[] = [];
     let visible = 0;
     const sections = tracked.map((repo) => {
@@ -143,7 +153,7 @@ export function createHandler(deps: AppDeps): (request: Request) => Promise<Resp
         pending.push(repo);
         return skeletonSection(repo);
       }
-      const section = repoSection(repo, cached, errorOf(repo), now);
+      const section = repoSection(repo, cached, pinned.get(repo) ?? [], errorOf(repo), now);
       if (section) visible++;
       return section;
     });
@@ -152,7 +162,7 @@ export function createHandler(deps: AppDeps): (request: Request) => Promise<Resp
       await Promise.all(
         pending.map(async (repo) => {
           await poller.refreshRepo(repo);
-          const section = repoSection(repo, store.getRepo(repo), errorOf(repo), clock());
+          const section = repoSection(repo, store.getRepo(repo), pinned.get(repo) ?? [], errorOf(repo), clock());
           if (section) visible++;
           send("repo", { repo, html: section ?? "" });
         }),

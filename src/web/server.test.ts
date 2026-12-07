@@ -174,8 +174,74 @@ test("Home names itself in a hidden h1 that says what the title says", async () 
 
   const html = await (await get(handler, "/")).text();
 
-  expect(html).toContain(`<h1 class="sr-only">In-flight PRs</h1>`);
-  expect(html).toContain(`<title>In-flight PRs · Forge View</title>`);
+  expect(html).toContain(`<h1 class="sr-only">home</h1>`);
+  expect(html).toContain(`<title>home · Forge View</title>`);
+});
+
+test("Home's empty line names both kinds it would show", async () => {
+  const { store, handler } = app();
+  store.track("acme/quiet");
+  store.putRepo("acme/quiet", listing("acme/quiet", []));
+
+  const html = await (await get(handler, "/")).text();
+
+  expect(html).toContain("No In-flight PRs or Pinned Issues in any Tracked Repository.");
+});
+
+test("Home shows a repository's Pinned Issues below its In-flight PRs, newest first, in the PR row's shape", async () => {
+  const { store, handler } = app();
+  store.track("acme/busy");
+  store.putRepo("acme/busy", listing("acme/busy", [pr("acme/busy", 7, { title: "Fix the thing" })]));
+  store.putItem("acme/busy", 11, pinnedIssue("acme/busy", 11, { title: "Older pin", updatedAt: "2026-05-01T08:00:00Z" }));
+  store.putItem("acme/busy", 12, pinnedIssue("acme/busy", 12, { title: "Newer pin", updatedAt: "2026-05-03T08:00:00Z" }));
+  store.pin("acme/busy", 11);
+  store.pin("acme/busy", 12);
+
+  const html = await (await get(handler, "/")).text();
+  const rows = html.split(`<div class="pr-row">`).slice(1);
+
+  expect(rows).toHaveLength(3);
+  expect(rows[0]).toContain("Fix the thing");
+  expect(rows[1]).toContain("Newer pin");
+  expect(rows[2]).toContain("Older pin");
+
+  const pin = rows[1]!;
+  expect(pin).toContain(`<span class="pr-icon state-open">${ISSUE_ICON}</span>`);
+  expect(pin).toContain(`<a class="pr-num" href="https://github.com/acme/busy/issues/12" target="_blank" rel="noreferrer">#12</a>`);
+  expect(pin).toContain(`<a class="pr-title item-ref" href="/item/acme/busy/12" data-gh-item="acme/busy#12">Newer pin</a>`);
+  // The PR row's three flag slots, empty, so the age column stays aligned; nothing to click either.
+  expect(pin.match(/class="pr-flag"/g)).toHaveLength(3);
+  expect(pin).not.toContain("<button");
+  expect(pin).toContain(`<time class="pr-updated" datetime="2026-05-03T08:00:00Z"`);
+});
+
+test("a repository with Pinned Issues and no In-flight PRs still gets a section", async () => {
+  const { store, handler } = app();
+  store.track("acme/pins");
+  store.putRepo("acme/pins", listing("acme/pins", [pr("acme/pins", 3, { inFlight: false })]));
+  store.putItem("acme/pins", 5, pinnedIssue("acme/pins", 5, { title: "Only a pin" }));
+  store.pin("acme/pins", 5);
+
+  const html = await (await get(handler, "/")).text();
+
+  expect(html).toContain(`<h2><a href="/repo/acme/pins">acme/pins</a>`);
+  expect(html).toContain("Only a pin");
+});
+
+test("a Pinned Issue that closes leaves Home, and its pin goes with it", async () => {
+  const { store, handler } = app();
+  store.track("acme/busy");
+  store.putRepo("acme/busy", listing("acme/busy", []));
+  store.putItem("acme/busy", 12, pinnedIssue("acme/busy", 12, { title: "Closing pin" }));
+  store.pin("acme/busy", 12);
+
+  expect(await (await get(handler, "/")).text()).toContain("Closing pin");
+
+  store.putItem("acme/busy", 12, pinnedIssue("acme/busy", 12, { title: "Closing pin", state: "CLOSED" }));
+  const html = await (await get(handler, "/")).text();
+
+  expect(html).not.toContain("Closing pin");
+  expect(store.pins()).toEqual([]);
 });
 
 test("the review overlay's send route refuses a POST from another page", async () => {
