@@ -37,8 +37,8 @@ export interface Store {
    * a repository outside the Allowlist, a PR, or an Issue known closed.
    */
   pin(repo: string, number: number): PinOutcome;
-  /** Unpins, and says nothing when there was nothing to unpin: a pin is the owner's to remove. */
-  unpin(repo: string, number: number): void;
+  /** Unpins; refused (false) for a repository outside the Allowlist, so no pin outlives untrack either. */
+  unpin(repo: string, number: number): boolean;
   getRepo(repo: string): Cached<RepoItems> | null;
   /** Stores the listing; refused (false) for a repository not in the Allowlist, so no row outlives untrack. */
   putRepo(repo: string, items: RepoItems): boolean;
@@ -240,6 +240,15 @@ export function openStore(path: string = defaultStorePath(), clock: Clock = syst
     deleteLinksPrefix.run(prefix, prefix);
   });
 
+  // The Allowlist check and the delete share one transaction, as putRepo's do: an untrack racing an
+  // unpin leaves no pin behind either way. Nothing to unpin is still a success — a pin is the
+  // owner's to remove, and removing what is gone is what they asked for.
+  const removePin = db.transaction((repo: string, number: number): boolean => {
+    if (selectTracked.get(repo) === null) return false;
+    deletePin.run(repo, number);
+    return true;
+  });
+
   const listed = (listing: RepoItems): Item[] => [
     ...listing.openPRs,
     ...listing.openIssues,
@@ -309,9 +318,7 @@ export function openStore(path: string = defaultStorePath(), clock: Clock = syst
     pins: () => selectPins.all(),
     isPinned: (repo, number) => selectPin.get(repoId(repo), number) !== null,
     pin: (repo, number) => writePin.immediate(repoId(repo), number),
-    unpin: (repo, number) => {
-      deletePin.run(repoId(repo), number);
-    },
+    unpin: (repo, number) => removePin.immediate(repoId(repo), number),
     getRepo: (repo) => read<RepoItems>(repoKey(repoId(repo))),
     putRepo: (repo, items) => write.immediate(repoId(repo), repoKey(repoId(repo)), items, listed(items)),
     getItem: (repo, number) => read<ItemDetail>(itemKey(repoId(repo), number)),

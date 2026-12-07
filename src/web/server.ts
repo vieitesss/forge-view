@@ -344,9 +344,8 @@ export function createHandler(deps: AppDeps): (request: Request) => Promise<Resp
     const ref = parseItemRef(owner, name, rawNumber);
     if (!ref) return new Response("not found", { status: 404 });
     if (request.method === "DELETE") {
-      if (!store.trackedRepositories().includes(ref.repo)) return new Response("not found", { status: 404 });
-      store.unpin(ref.repo, ref.number);
-      return new Response(null, { status: 204 });
+      // The store makes the Allowlist check itself: false is a repository outside it, a 404 like a pin's.
+      return new Response(null, { status: store.unpin(ref.repo, ref.number) ? 204 : 404 });
     }
 
     // The store answers what the pin was refused for: a missing repository or Item is a 404, an

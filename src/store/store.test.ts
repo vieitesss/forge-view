@@ -416,6 +416,22 @@ test("a pin is refused for a repository outside the Allowlist, a PR, and an Issu
   store.close();
 });
 
+test("unpinning a repository outside the Allowlist changes nothing and says so", () => {
+  const store = openStore(":memory:");
+  store.track("prefapp/claims");
+  store.putItem("prefapp/claims", 12, issueDetail("prefapp/claims", 12));
+  store.pin("prefapp/claims", 12);
+
+  expect(store.unpin("prefapp/other", 12)).toBe(false);
+  expect(store.pins()).toEqual([{ repo: "prefapp/claims", number: 12 }]);
+
+  expect(store.unpin("PREFAPP/claims", 12)).toBe(true);
+  // Nothing left to unpin is still the owner's repository: nothing to refuse.
+  expect(store.unpin("prefapp/claims", 12)).toBe(true);
+  expect(store.pins()).toEqual([]);
+  store.close();
+});
+
 test("a cache schema reset keeps the owner's pins", () => {
   const path = storePath();
   const first = openStore(path);
