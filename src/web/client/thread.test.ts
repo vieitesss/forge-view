@@ -1,121 +1,67 @@
+// The Agent Panel's composer from the page: a message the owner sends is POSTed, and what the panel
+// does with the answer is read back. The page here is the shared fake (client/agent-panel.fixture.ts),
+// built from the server's own markup — `createAgentPanel(...).parts(...)` — so an attribute or a
+// command route renamed there fails these tests instead of drifting.
+
 import { afterEach, expect, jest, test } from "bun:test";
 
+import { yields } from "../../agent/fake-runner.ts";
+import type { ItemDetail } from "../../github/index.ts";
 import type { ThreadCommand } from "../thread.ts";
 import { refreshAgentPanel } from "./agent-panel.ts";
+import {
+  clearAgentPanel,
+  detail,
+  fakePage,
+  flush,
+  fullItem,
+  heldRun,
+  NUMBER,
+  REPO,
+  scripted,
+  shownOf,
+  staged,
+  startMessage,
+  swapAnswer,
+  type StagedPage,
+} from "./agent-panel.fixture.ts";
 import { readMessage, send } from "./thread.ts";
 
 const globals = globalThis as unknown as Record<string, unknown>;
 
 afterEach(() => {
   jest.useRealTimers();
-  for (const name of ["fetch", "location", "sessionStorage", "getComputedStyle"]) delete globals[name];
+  clearAgentPanel();
+  for (const name of ["document", "fetch", "getComputedStyle", "location", "sessionStorage"]) delete globals[name];
 });
 
-/** Enough microtask turns for a poll's answer and what follows it to land. */
-const flush = async (): Promise<void> => {
-  for (let i = 0; i < 20; i++) await Promise.resolve();
-};
-
+/** The routes the server's markup names for the Item every test here stages. */
 const THREAD = "/api/thread/acme/app/5";
 const SWAP = "/api/agent-panel/acme/app/5";
 
-/** What the panel route answers: the two pieces a load renders, as markup. */
-const BUTTON = `<button type="button" class="thread-agent-button" data-thread-toggle>Agent</button>`;
-const PANEL = `<aside class="agent-panel" id="agent-panel"></aside>`;
-
-const parts = () => ({ ok: true, json: async () => ({ button: BUTTON, panel: PANEL }) });
-
-/** A textarea as the swap reads and writes one: its text, its caret, its height and its focus. */
-const textarea = (value: string, caret: [number, number] = [0, 0]) => {
-  const button = { disabled: false };
-  const box = {
-    value,
-    readOnly: false,
-    button,
-    selectionStart: caret[0],
-    selectionEnd: caret[1],
-    caret,
-    focused: false,
-    style: {} as Record<string, string>,
-    scrollHeight: 26,
-    offsetHeight: 26,
-    clientHeight: 26,
-    parentElement: { querySelector: (selector: string): unknown => (selector === "[data-thread-send]" ? button : null) },
-    closest: (_selector: string): unknown => null,
-    focus: () => {
-      box.focused = true;
-    },
-    setSelectionRange: (start: number, end: number) => {
-      box.caret = [start, end];
-    },
-  };
-  return box;
-};
-
-/** The commands a panel carries, as the server renders them: their words and their routes. */
-const asData = (commands: readonly ThreadCommand[]) =>
-  commands.map((one) => ({
-    dataset: { threadCommand: one.command, threadPost: one.path, ...(one.opens === undefined ? {} : { threadOpens: one.opens }) },
-  }));
+/** A textarea as the page holds one, on its way through `send`. */
+const box = (page: ReturnType<typeof fakePage>) => page.old as unknown as HTMLTextAreaElement;
 
 /**
- * A page holding the Agent Panel, with every part the swap touches: the panel and its composer, the
- * fold on the page, the head's `.item-agents`, and the panel the server's answer parses into.
+ * A page holding the server's Agent Panel, with the text the owner typed in its composer, and the
+ * markup it was built from. The panel is the Item's own: an issue whose page offers Implement, or
+ * the owner's conflicting PR, exactly as the server renders it.
  */
-function panelPage(options: { text?: string; caret?: [number, number]; focused?: boolean; folded?: boolean; state?: string; from?: string; thread?: string } = {}) {
-  const thread = options.thread ?? THREAD;
-  const old = textarea(options.text ?? "", options.caret);
-  const fresh = textarea("", [0, 0]);
-  const swapped: unknown[] = [];
-  const parsed: string[] = [];
-  let folded = options.folded ?? false;
-  const host = {
-    hasAttribute: () => folded,
-    toggleAttribute: (_name: string, value: boolean) => void (folded = value),
-    querySelectorAll: () => [] as unknown[],
-  };
-  const panel = {
-    dataset: { threadSwap: SWAP, threadPoll: thread, threadState: options.from ?? "idle", threadStart: "open" },
-    querySelector: (selector: string) => (selector === "[data-thread-input]" ? old : null),
-    querySelectorAll: (selector: string) => (selector === "[data-thread-command]" ? asData(COMMANDS) : []),
-    replaceWith: (element: unknown) => void swapped.push(element),
-  };
-  old.closest = (selector: string) => (selector === ".agent-panel" ? panel : null);
-  const next = {
-    dataset: { threadPoll: thread, threadState: options.state ?? "idle", threadStart: "open" },
-    querySelector: (selector: string) => (selector === "[data-thread-input]" ? fresh : null),
-    querySelectorAll: (selector: string) => (selector === "[data-thread-command]" ? asData(COMMANDS) : []),
-  };
-  // The swapped-in box is the one the page holds, so its panel is the one its state comes from.
-  fresh.closest = (selector: string) => (selector === ".agent-panel" ? next : null);
-  const agents = { innerHTML: "" };
-  globals["getComputedStyle"] = () => ({ lineHeight: "21px", fontSize: "14px" });
-  globals["document"] = {
-    getElementById: (id: string) => (id === "item-page" ? host : id === "agent-panel" ? panel : null),
-    querySelector: (selector: string) => (selector === ".item-agents" ? agents : null),
-    querySelectorAll: () => [],
-    createElement: () => ({
-      firstElementChild: null as unknown,
-      set innerHTML(value: string) {
-        parsed.push(value);
-        this.firstElementChild = next;
-      },
-    }),
-    get activeElement() {
-      return options.focused ? old : null;
-    },
-  };
-  return { old, fresh, agents, parsed, swapped, folded: () => folded };
+async function composer(text: string, page: StagedPage = {}) {
+  const item = staged(yields([]), page);
+  const shown = await shownOf(item.render());
+  const held = fakePage(shown, shown, { text });
+  return { page: held, shown, input: box(held), note: held.note };
 }
 
-/** What the routes answer, each in turn: the last answer stands for every call after it. */
-const scripted = (asked: string[], answers: Record<string, unknown[]>) => {
-  globals["fetch"] = async (path: string) => {
-    asked.push(path);
-    const queue = answers[path] ?? [];
-    return queue.length > 1 ? queue.shift() : (queue[0] ?? { ok: false });
-  };
-};
+/** The Item whose page offers Implement: an open issue, with a directory to open the manager in. */
+const issue = (): ItemDetail =>
+  detail(REPO, NUMBER, {
+    item: fullItem(REPO, NUMBER, { kind: "issue", state: "OPEN", author: "owner" }),
+    headRefName: null,
+    baseRefName: null,
+    viewerDidAuthor: false,
+  });
 
 /** The commands one Item's panel carries: its body run, and the manager for its issue. */
 const BODY_RUN: ThreadCommand = { command: "/update-pr-body", path: "/api/agent/pr-body/acme/app/5" };
@@ -146,63 +92,26 @@ test("anything else is words for the Thread", () => {
   expect(readMessage("what about /update-pr-body", COMMANDS)).toEqual({ kind: "text" });
 });
 
-/**
- * The composer as the client touches it: the box's textarea, the note under it and the send button,
- * with the commands the panel rendered as data.
- */
-const composer = (text: string, commands: readonly ThreadCommand[] = COMMANDS) => {
-  const note = { textContent: "" };
-  const button = { disabled: false };
-  const panel = {
-    dataset: { threadPoll: THREAD, threadState: "idle" },
-    querySelector: (selector: string) => (selector === ".thread-note" ? note : null),
-    querySelectorAll: (selector: string) =>
-      selector === "[data-thread-command]"
-        ? commands.map((one) => ({
-            dataset: {
-              threadCommand: one.command,
-              threadPost: one.path,
-              ...(one.opens === undefined ? {} : { threadOpens: one.opens }),
-            },
-          }))
-        : [],
-  };
-  const input = {
-    value: text,
-    readOnly: false,
-    style: {} as Record<string, string>,
-    scrollHeight: 26,
-    offsetHeight: 26,
-    clientHeight: 26,
-    parentElement: { querySelector: (selector: string) => (selector === "[data-thread-send]" ? button : null) },
-    closest: (selector: string) => (selector === ".agent-panel" ? panel : null),
-  };
-  globals["getComputedStyle"] = () => ({ lineHeight: "21px", fontSize: "14px" });
-  return { input: input as unknown as HTMLTextAreaElement, note, button };
-};
-
-/** What the routes answer, and every call the page made, as "METHOD path". */
-const answering = (asked: string[], answer: () => unknown) => {
-  globals["fetch"] = async (path: string, init?: { method?: string }) => {
-    asked.push(`${init?.method ?? "GET"} ${path}`);
-    return answer();
-  };
-};
-
 test("/implement POSTs its route once and says where it opened", async () => {
-  const { input, note } = composer("/implement");
+  const { input, note } = await composer("/implement", {
+    item: issue(),
+    implementation: { label: "work-278", directory: "/Users/owner/work/home" },
+  });
   const asked: string[] = [];
-  answering(asked, () => ({ ok: true, json: async () => ({ label: "work-278" }) }));
+  scripted(asked, { [`POST ${IMPLEMENT.path}`]: [{ ok: true, json: async () => ({ label: "work-278" }) }] });
 
   await send(input);
 
-  expect(asked).toEqual(["POST /api/implement/acme/app/5"]);
+  expect(asked).toEqual([`POST ${IMPLEMENT.path}`]);
   expect(note.textContent).toBe("Opened in Rex: work-278, in /Users/owner/work/home");
 });
 
 test("a command that opened a session empties the box it was sent from", async () => {
-  const { input } = composer("/implement");
-  answering([], () => ({ ok: true, json: async () => ({ label: "work-278" }) }));
+  const { input } = await composer("/implement", {
+    item: issue(),
+    implementation: { label: "work-278", directory: "/Users/owner/work/home" },
+  });
+  scripted([], { [`POST ${IMPLEMENT.path}`]: [{ ok: true, json: async () => ({ label: "work-278" }) }] });
 
   await send(input);
 
@@ -211,22 +120,25 @@ test("a command that opened a session empties the box it was sent from", async (
 });
 
 test("/implement the server refused says why and keeps the words to try again", async () => {
-  const { input, note } = composer("/implement");
+  const { input, note } = await composer("/implement", {
+    item: issue(),
+    implementation: { label: "work-278", directory: "/Users/owner/work/home" },
+  });
   const asked: string[] = [];
-  answering(asked, () => ({ ok: false, text: async () => "rex is not running" }));
+  scripted(asked, { [`POST ${IMPLEMENT.path}`]: [{ ok: false, text: async () => "rex is not running" }] });
 
   await send(input);
 
-  expect(asked).toEqual(["POST /api/implement/acme/app/5"]);
+  expect(asked).toEqual([`POST ${IMPLEMENT.path}`]);
   expect(note.textContent).toBe("rex is not running");
   expect(input.value).toBe("/implement");
   expect(input.readOnly).toBe(false);
 });
 
 test("a command with words after it says it takes none, and starts nothing", async () => {
-  const { input, note } = composer("/update-pr-body please");
+  const { input, note } = await composer("/update-pr-body please");
   const asked: string[] = [];
-  answering(asked, () => ({ ok: true }));
+  scripted(asked, {});
 
   await send(input);
 
@@ -236,58 +148,58 @@ test("a command with words after it says it takes none, and starts nothing", asy
 });
 
 test("a sent message swaps the Agent Panel in place instead of reloading the page", async () => {
-  const page = panelPage({ text: "What does it add?" });
+  const { page, shown } = await composer("What does it add?");
   const asked: string[] = [];
-  scripted(asked, { [`${THREAD}/messages`]: [{ ok: true }], [SWAP]: [parts()] });
-  const reloads: string[] = [];
-  globals["location"] = { reload: () => reloads.push("reload") };
+  scripted(asked, { [`POST ${shown.poll}/messages`]: [{ ok: true }], [`GET ${shown.swap}`]: [swapAnswer(shown)] });
 
-  await send(page.old as unknown as HTMLTextAreaElement);
+  await send(box(page));
 
-  expect(asked).toEqual([`${THREAD}/messages`, SWAP]);
-  expect(page.parsed).toEqual([PANEL]);
-  expect(page.agents.innerHTML).toBe(BUTTON);
-  expect(reloads).toEqual([]);
+  expect(asked).toEqual([`POST ${THREAD}/messages`, `GET ${SWAP}`]);
+  expect(page.parsed).toEqual([shown.panel]);
+  expect(page.agents.innerHTML).toBe(shown.button);
+  expect(page.reloads).toEqual([]);
   // The message went, so the swap never puts the sent words back in the composer.
   expect(page.fresh.value).toBe("");
 });
 
 test("a command that runs on the page swaps the panel too, and never the page", async () => {
-  const page = panelPage({ text: "/update-pr-body" });
+  const { page, shown } = await composer("/update-pr-body");
   const asked: string[] = [];
-  scripted(asked, { [BODY_RUN.path]: [{ ok: true }], [SWAP]: [parts()] });
-  const reloads: string[] = [];
-  globals["location"] = { reload: () => reloads.push("reload") };
+  scripted(asked, { [`POST ${BODY_RUN.path}`]: [{ ok: true }], [`GET ${shown.swap}`]: [swapAnswer(shown)] });
 
-  await send(page.old as unknown as HTMLTextAreaElement);
+  await send(box(page));
 
-  expect(asked).toEqual([BODY_RUN.path, SWAP]);
-  expect(page.parsed).toEqual([PANEL]);
-  expect(reloads).toEqual([]);
+  expect(asked).toEqual([`POST ${BODY_RUN.path}`, `GET ${SWAP}`]);
+  expect(page.parsed).toEqual([shown.panel]);
+  expect(page.reloads).toEqual([]);
   // The command went: its words are not in the box the swap carries over.
   expect(page.fresh.value).toBe("");
 });
 
 test("a message or a command the server refused keeps its words and swaps nothing", async () => {
-  const page = panelPage({ text: "What does it add?" });
+  const { page, shown } = await composer("What does it add?");
   const asked: string[] = [];
-  scripted(asked, { [`${THREAD}/messages`]: [{ ok: false, text: async () => "a turn is going" }], [SWAP]: [parts()] });
+  scripted(asked, { [`POST ${shown.poll}/messages`]: [{ ok: false, text: async () => "a turn is going" }] });
 
-  await send(page.old as unknown as HTMLTextAreaElement);
+  await send(box(page));
 
-  expect(asked).toEqual([`${THREAD}/messages`]);
+  expect(asked).toEqual([`POST ${THREAD}/messages`]);
   expect(page.old.value).toBe("What does it add?");
   expect(page.old.readOnly).toBe(false);
   expect(page.swapped).toEqual([]);
 });
 
+/** The Item's page once a held run has started its turn: the same markup, with the Thread running. */
 test("a Thread that is running takes the owner's words, and sending them waits", async () => {
   jest.useFakeTimers();
-  // A path of its own for the panel's one follow to ask each beat; no scripted answer here, so no news.
-  const own = "/api/thread/acme/app/7";
-  const page = panelPage({ text: "the next question", from: "running", state: "running", thread: own });
+  const run = heldRun();
+  const item = staged(run.script);
+  await startMessage(item, "the next question");
+  const shown = await shownOf(item.render());
+  expect(shown.state).toBe("running");
+  const page = fakePage(shown, shown, { text: "the next question" });
   const asked: string[] = [];
-  scripted(asked, { [`${own}/messages`]: [{ ok: true }], [SWAP]: [parts()] });
+  scripted(asked, { [`GET ${shown.swap}`]: [swapAnswer(shown)] });
 
   // A swap in the middle of the turn, the run answering: the words stay, and the button stays off.
   await refreshAgentPanel();
@@ -296,38 +208,36 @@ test("a Thread that is running takes the owner's words, and sending them waits",
 
   // Enter sends nothing, in the box that was there and in the one the swap put in its place.
   await send(page.fresh as unknown as HTMLTextAreaElement);
-  await send(page.old as unknown as HTMLTextAreaElement);
+  await send(box(page));
 
-  expect(asked).not.toContain(`${own}/messages`);
+  expect(asked).not.toContain(`POST ${THREAD}/messages`);
   expect(page.fresh.value).toBe("the next question");
   expect(page.old.value).toBe("the next question");
 });
 
 test("the same words send once the turn is over", async () => {
-  const page = panelPage({ text: "the next question", state: "idle" });
+  const { page, shown } = await composer("the next question");
   const asked: string[] = [];
-  scripted(asked, { [`${THREAD}/messages`]: [{ ok: true }], [SWAP]: [parts()] });
+  scripted(asked, { [`POST ${shown.poll}/messages`]: [{ ok: true }], [`GET ${shown.swap}`]: [swapAnswer(shown)] });
 
-  await send(page.old as unknown as HTMLTextAreaElement);
+  await send(box(page));
 
-  expect(asked).toEqual([`${THREAD}/messages`, SWAP]);
+  expect(asked).toEqual([`POST ${THREAD}/messages`, `GET ${SWAP}`]);
   // The message went, so the swap never puts the sent words back in the composer.
   expect(page.fresh.value).toBe("");
 });
 
 test("a message whose swap the server refused leaves the box open for the turn it started", async () => {
   jest.useFakeTimers();
-  // A path of its own for the panel's one follow to ask each beat: its one state answer stands for every call.
-  const own = "/api/thread/acme/app/8";
-  const page = panelPage({ text: "what does it add?", state: "idle", thread: own });
+  const { page, shown } = await composer("what does it add?");
   const asked: string[] = [];
   scripted(asked, {
-    [`${own}/messages`]: [{ ok: true }],
-    [SWAP]: [{ ok: false }],
-    [own]: [{ ok: true, json: async () => ({ state: "running" }) }],
+    [`POST ${shown.poll}/messages`]: [{ ok: true }],
+    [`GET ${shown.swap}`]: [{ ok: false }],
+    [`GET ${shown.poll}`]: [{ ok: true, json: async () => ({ state: "running" }) }],
   });
 
-  await send(page.old as unknown as HTMLTextAreaElement);
+  await send(box(page));
   await flush();
 
   // The message went and the swap did not: the box the turn runs past takes the owner's typing.
@@ -337,15 +247,28 @@ test("a message whose swap the server refused leaves the box open for the turn i
 
   // The turn the message started is still what a send waits for, so the next words stay put.
   page.old.value = "and then?";
-  await send(page.old as unknown as HTMLTextAreaElement);
-  expect(asked.filter((one) => one === `${own}/messages`)).toHaveLength(1);
+  await send(box(page));
+  expect(asked.filter((one) => one === `POST ${THREAD}/messages`)).toHaveLength(1);
   expect(page.old.value).toBe("and then?");
 });
 
 test("a swap that ends the turn keeps the text, caret and focus typed while it ran", async () => {
-  const page = panelPage({ text: "the next question", caret: [4, 9], focused: true, from: "running", state: "idle" });
+  jest.useFakeTimers();
+  const run = heldRun();
+  const item = staged(run.script);
+  await startMessage(item, "the next question");
+  const running = await shownOf(item.render());
+  run.finish();
+  await flush();
+  const ended = await shownOf(item.render());
+  expect(ended.state).toBe("idle");
+  // The page the run went under: the markup mid-turn, and the markup the swap will put in its place.
+  const page = fakePage(running, [ended, ended], { text: "the next question", caret: [4, 9], focused: true });
   const asked: string[] = [];
-  scripted(asked, { [`${THREAD}/messages`]: [{ ok: true }], [SWAP]: [parts()] });
+  scripted(asked, {
+    [`POST ${running.poll}/messages`]: [{ ok: true }],
+    [`GET ${running.swap}`]: [swapAnswer(ended), swapAnswer(ended)],
+  });
 
   await refreshAgentPanel();
 
@@ -357,5 +280,5 @@ test("a swap that ends the turn keeps the text, caret and focus typed while it r
 
   // And the turn being over, the same words send.
   await send(page.fresh as unknown as HTMLTextAreaElement);
-  expect(asked).toEqual([SWAP, `${THREAD}/messages`, SWAP]);
+  expect(asked).toEqual([`GET ${SWAP}`, `POST ${THREAD}/messages`, `GET ${SWAP}`]);
 });
