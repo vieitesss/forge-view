@@ -556,6 +556,47 @@ test("a repository nothing has fetched says loading, and the poller is asked for
   expect(screen.refreshed).toEqual(["acme/new"]);
 });
 
+test("each repository nothing has fetched still says which one it is, with loading under its own header", () => {
+  const screen = show();
+  screen.store.track("acme/new");
+  screen.store.track("other/tool");
+
+  const lines = screen.screen();
+  const at = (repo: string): number => lines.findIndex((line) => line.startsWith(repo));
+
+  // Each pending repository draws its group header as a cached one does: the name, then the rule.
+  expect(lines[at("acme/new")]).toStartWith("acme/new ─");
+  expect(lines[at("other/tool")]).toStartWith("other/tool ─");
+  // Its loading row is its own: under its header, two columns in, as a cached group's rows are.
+  expect(lines[at("acme/new") + 1]).toContain("  loading…");
+  expect(lines[at("other/tool") + 1]).toContain("  loading…");
+});
+
+test("enter on a header nothing has fetched yet opens its Repository view, as on a cached one", () => {
+  const screen = show();
+  screen.store.track("acme/new");
+
+  const lines = screen.screen();
+  const header = lines.findIndex((line) => line.startsWith("acme/new"));
+
+  // With nothing to list, the header is the row the keys are on, so `enter` opens it.
+  expect(screen.app.cell(0, header).bg).toBe(FOCUS_BG);
+  screen.app.press("enter");
+  expect(screen.screen()[0]).toContain("Home › acme/new");
+});
+
+test("a repository the poller failed before anything was fetched shows the error under its header", () => {
+  const screen = show({ errors: { "acme/new": "HTTP 502" } });
+  screen.store.track("acme/new");
+
+  const lines = screen.screen();
+  const header = lines.findIndex((line) => line.startsWith("acme/new"));
+
+  // The row under the header is the failure, not a loading that would never end.
+  expect(lines[header + 1]).toContain("could not refresh: HTTP 502");
+  expect(lines[header + 1]).not.toContain("loading…");
+});
+
 test("a repository the poller failed says so under its rows", () => {
   const screen = busy(show({ errors: { "acme/busy": "HTTP 502" } }));
 

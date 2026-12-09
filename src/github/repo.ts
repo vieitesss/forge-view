@@ -66,11 +66,12 @@ export async function checkRepo(repo: string, runner: GhRunner = spawnRunner): P
 /**
  * Every open PR and issue of a Tracked Repository, the PRs merged or closed without merging and
  * the issues closed in the last 30 days, each with its Links. `owner` is the viewer's login: it
- * marks In-flight PRs.
+ * marks In-flight PRs. It may still be on its way — a pending login gates the mapping, never the
+ * reading, so the listing a cold start needs is not queued behind it.
  */
 export async function fetchRepo(
   repo: string,
-  owner: string,
+  owner: string | Promise<string>,
   runner: GhRunner = spawnRunner,
   clock: Clock = systemClock,
 ): Promise<RepoItems> {
@@ -148,7 +149,7 @@ export async function fetchRepo(
         closedIssues: withNodes(data.repository.closedIssues, closedIssues),
       },
     },
-    owner,
+    await owner,
     now,
   );
 }

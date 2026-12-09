@@ -55,7 +55,7 @@ const CONFIRM_LINE = "Update branch? y/n";
 const UPDATING_LINE = "Update already running";
 
 /** What the page says when the repository is outside the Allowlist, and when the Item is not there. */
-const NOT_TRACKED = "not tracked";
+export const NOT_TRACKED = "not tracked";
 const NOT_FOUND = "not found";
 
 /** The keys the page keeps on every tab: the Diff's own overlay lists these under the rest. */

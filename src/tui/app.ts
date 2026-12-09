@@ -4,7 +4,7 @@
 // screen answers, the stack that `enter` pushes and `esc` pops — and the only place that talks to
 // the terminal.
 
-import { runApp, split, type Frame, type Key, type Rect } from "tui";
+import { runApp, split, text, truncate, type Frame, type Key, type Rect } from "tui";
 
 import type { Clock } from "../clock.ts";
 import type { GhRunner } from "../github/index.ts";
@@ -12,6 +12,7 @@ import { spawnRunner, updatePullRequestBranch } from "../github/index.ts";
 import type { Poller } from "../poller/index.ts";
 import { COPIED_MS, drawCopied, drawFooter, drawHelp, drawRule, drawTopBar } from "./chrome.ts";
 import { homeScreen, type HomeDeps } from "./home.ts";
+import { TONE } from "./icons.ts";
 import { itemScreen } from "./item-view.ts";
 import type { HelpEntry, Intent, ItemOpener, Screen, ScreenDeps } from "./screen.ts";
 import { searchScreen } from "./search-screen.ts";
@@ -79,6 +80,19 @@ export interface ScreenStack {
 }
 
 /**
+ * What a frame says when a screen could not draw itself, in place of the body it did not finish:
+ * the error's own words, so a store that fails under the frame is read, not swallowed.
+ */
+function drawFailure(frame: Frame, body: Rect, message: string): void {
+  if (body.rows < 1 || body.columns < 1) return;
+  const words = truncate(`could not draw this frame: ${message}`, Math.max(0, body.columns - 1));
+  text(frame, body.x, body.y, words, frame.styles.style({ fg: TONE.bad }), body);
+}
+
+/** An error's own words, for a frame that has to say them. */
+const wordsOf = (error: unknown): string => (error instanceof Error ? error.message : String(error));
+
+/**
  * The frame around a stack of screens: Home at the bottom, whatever `enter` pushed on top. The
  * chrome it draws and the popup it raises belong to no screen, and so do the keys every screen
  * answers: `?`, `q`, `h`, `esc` and `ctrl-c`, the warning a second front end earned — which the
@@ -89,6 +103,8 @@ export function screenStack(home: Screen, deps: StackDeps): ScreenStack {
   let stopped = false;
   let warning = deps.warning ?? null;
   let help = false;
+  /** The last frame's failure, until a frame draws itself again: what the body says meanwhile. */
+  let failure: string | null = null;
   /** What `y` last copied, and until when the popup says so. */
   let copied: { url: string; until: number } | null = null;
   const top = (): Screen => stack[stack.length - 1]!;
@@ -131,8 +147,18 @@ export function screenStack(home: Screen, deps: StackDeps): ScreenStack {
     view: (frame) => {
       const [bar, body, rule, foot] = split(frame.rect, "rows", [1, -1, 1, 1]) as [Rect, Rect, Rect, Rect];
       const screen = top();
-      // The body says how old the data it drew is; the corner is about what is on screen.
-      const corner = screen.draw(frame, body);
+      // The body says how old the data it drew is; the corner is about what is on screen. A screen
+      // that throws while drawing — the store's file gone from under its connection is how that
+      // happens — leaves its error on the frame instead of ending the loop that draws it: the
+      // terminal, the keys and the next frame are the owner's, and a TUI that dies tells them nothing.
+      let corner: string | null = null;
+      try {
+        corner = screen.draw(frame, body);
+        failure = null;
+      } catch (error) {
+        failure = wordsOf(error);
+      }
+      if (failure !== null) drawFailure(frame, body, failure);
       // The tick that redraws for the corner's age retires `y`'s popup too: it raises no timer.
       const now = deps.clock();
       if (copied && now >= copied.until) copied = null;
@@ -159,7 +185,15 @@ export function screenStack(home: Screen, deps: StackDeps): ScreenStack {
       // must not have `q`, `h`, `?`, `esc` or `ctrl-c` answered for it. The app answers those only
       // when the screen says the key did nothing.
       const answering = top();
-      const step = answering.key(input, frame);
+      // A key that throws — a screen reading the store that just failed under it — answered
+      // nothing: the frame says what happened, and the app still answers the keys below.
+      let step: boolean | Intent | Promise<boolean | Intent> = false;
+      try {
+        step = answering.key(input, frame);
+      } catch (error) {
+        failure = wordsOf(error);
+        deps.redraw?.();
+      }
       // A screen may answer once the work the key started lands: it says which screen to open after
       // the Track it asked GitHub for, not before.
       if (step instanceof Promise) {

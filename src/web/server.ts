@@ -31,8 +31,8 @@ export interface AppDeps {
   assets: Map<string, string>;
   /** Review mode: the feedback overlay script and its send route exist only when true. */
   review: boolean;
-  /** The owner's GitHub login, for the sidebar; null when it could not be read. */
-  login: string | null;
+  /** The owner's GitHub login, for the sidebar; null until it lands, or when it never does. */
+  login: () => string | null;
   /** Reads "ago" text against the same time the store stamps rows with. */
   clock?: Clock;
   /** Waits between reads while a queued branch update lands; injected so tests never wait. */
@@ -146,7 +146,7 @@ export function createHandler(deps: AppDeps): (request: Request) => Promise<Resp
   const bootId = crypto.randomUUID();
 
   const shell = (title: string, active: string, content: Child): SafeHtml =>
-    page({ title, repos: store.trackedRepositories(), login, active, content });
+    page({ title, repos: store.trackedRepositories(), login: login(), active, content });
 
   const errorOf = (repo: string): string | null => poller.status().repos.find((status) => status.repo === repo)?.lastError ?? null;
 
@@ -206,7 +206,7 @@ export function createHandler(deps: AppDeps): (request: Request) => Promise<Resp
 
     /** An Item's page: its structure and its bodies, in one piece. */
     const render = (detail: ItemDetail): SafeHtml =>
-      itemPage(detail, graphData(store, detail.item), login, panel.parts(detail), store.isPinned(detail.item.repo, detail.item.number));
+      itemPage(detail, graphData(store, detail.item), login(), panel.parts(detail), store.isPinned(detail.item.repo, detail.item.number));
     const cached = store.getItem(repo, number);
     const content = cached
       ? render(cached.value)

@@ -113,7 +113,7 @@ interface Github {
   states: Map<string, ItemState>;
   /** The most `fetchRepo` calls that were ever in flight at once. */
   peak: () => number;
-  fetchRepo: (repo: string, owner: string) => Promise<RepoItems>;
+  fetchRepo: (repo: string, owner: string | Promise<string>) => Promise<RepoItems>;
   fetchItem: (repo: string, kind: ItemKind, number: number) => Promise<ItemDetail>;
   fetchProbe: (repo: string, etag: string | null) => Promise<RepoProbe>;
   viewer: () => Promise<string>;
@@ -213,6 +213,18 @@ test("starting polls every Tracked Repository once, POLL_CONCURRENCY at a time",
   expect(timer.cancelled()).toBe(true);
 });
 
+test("a repository with no cached listing is fetched, not probed first", async () => {
+  const { poller, github } = harness(["prefapp/daggerverse"]);
+
+  poller.start();
+  await drain();
+  poller.stop();
+
+  expect(github.repoCalls).toEqual(["prefapp/daggerverse"]);
+  // A probe would only tell the poller to fetch what it is about to fetch anyway.
+  expect(github.probes).toEqual([]);
+});
+
 test("every tick reads the Allowlist as it is now, so an untracked repository stops", async () => {
   const { poller, github, timer, store } = harness(["prefapp/daggerverse", "prefapp/claims"]);
   poller.start();
@@ -224,7 +236,7 @@ test("every tick reads the Allowlist as it is now, so an untracked repository st
   await drain();
   poller.stop();
 
-  expect(github.probes.map((probe) => probe.repo)).toEqual(["prefapp/daggerverse", "prefapp/claims", "prefapp/daggerverse"]);
+  expect(github.probes.map((probe) => probe.repo)).toEqual(["prefapp/daggerverse"]);
   expect(github.repoCalls).toEqual(["prefapp/daggerverse", "prefapp/claims", "prefapp/daggerverse"]);
 });
 
@@ -285,6 +297,8 @@ test("a rate limit on a probe silences every probe until it resets", async () =>
   const store = openStore(":memory:", clock);
   stores.push(store);
   store.track("prefapp/daggerverse");
+  // Cached and fresh, so the probe is the schedule's first call.
+  store.putRepo("prefapp/daggerverse", repoItems("prefapp/daggerverse"));
   const probes: Array<string | null> = [];
   const repoCalls: string[] = [];
   const timer = fakeTimer();
@@ -299,7 +313,7 @@ test("a rate limit on a probe silences every probe until it resets", async () =>
     fetchProbe: async (_repo, etag) => {
       probes.push(etag);
       if (limited) throw new RateLimited(resetAt, "GitHub rate limit: slow down");
-      return { changed: false, etag };
+      return { changed: true, etag };
     },
     viewer: async () => OWNER,
     clock,
@@ -328,6 +342,8 @@ test("a rate limit on a probe silences every probe until it resets", async () =>
 
 test("an untracked repository is never probed", async () => {
   const { poller, github, store, timer } = harness(["prefapp/daggerverse"]);
+  // Cached and fresh, so the probe is the one read the schedule makes.
+  store.putRepo("prefapp/daggerverse", repoItems("prefapp/daggerverse"));
   poller.start();
   await drain();
   store.untrack("prefapp/daggerverse");
@@ -337,7 +353,8 @@ test("an untracked repository is never probed", async () => {
   poller.stop();
 
   expect(github.probes.map((probe) => probe.repo)).toEqual(["prefapp/daggerverse"]);
-  expect(github.repoCalls).toEqual(["prefapp/daggerverse"]);
+  // The probe found nothing new, so the untracked repository's listing is never fetched.
+  expect(github.repoCalls).toEqual([]);
 });
 
 test("a rate limit stops every call until it resets, then polling resumes", async () => {
@@ -400,7 +417,7 @@ test("one failing repository keeps its cached value and does not block the other
   await drain();
   poller.stop();
 
-  expect(github.repoCalls).toEqual(["prefapp/a", "prefapp/b", "prefapp/c"]);
+  expect([...github.repoCalls].sort()).toEqual(["prefapp/a", "prefapp/b", "prefapp/c"]);
   const [a, b, c] = poller.status().repos;
   expect([a?.lastSuccessAt !== null, c?.lastSuccessAt !== null]).toEqual([true, true]);
   // Its probe answered, so that read succeeded; what failed is the listing fetch.
@@ -409,6 +426,74 @@ test("one failing repository keeps its cached value and does not block the other
   expect(store.getRepo("prefapp/b")?.value.repo).toBe("prefapp/b");
   expect(store.getRepo("prefapp/c")?.value.repo).toBe("prefapp/c");
   expect(timer.everyMs()).toBe(PROBE_EVERY_MS);
+});
+
+test("a refresh starts its fetch before the login resolves", async () => {
+  const clock = fakeClock();
+  const store = openStore(":memory:", clock);
+  stores.push(store);
+  store.track("prefapp/daggerverse");
+  const order: string[] = [];
+  let release: (login: string) => void = () => {};
+  const poller = createPoller({
+    store,
+    fetchRepo: async (repo, owner) => {
+      order.push("fetch");
+      await owner;
+      order.push("login");
+      return repoItems(repo);
+    },
+    fetchItem: async (repo, kind, number) => itemDetail(repo, kind, number),
+    fetchProbe: quietProbe,
+    viewer: () =>
+      new Promise<string>((answer) => {
+        release = answer;
+      }),
+    clock,
+    setTimer: () => () => {},
+  });
+
+  const refreshing = poller.refreshRepo("prefapp/daggerverse");
+  await drain();
+  expect(order).toEqual(["fetch"]);
+
+  release(OWNER);
+  await refreshing;
+  expect(order).toEqual(["fetch", "login"]);
+  expect(store.getRepo("prefapp/daggerverse")?.value.repo).toBe("prefapp/daggerverse");
+});
+
+test("a login that fails while the fetch is out is a repository error, not a dead process", async () => {
+  const clock = fakeClock();
+  const store = openStore(":memory:", clock);
+  stores.push(store);
+  store.track("prefapp/daggerverse");
+  let logins = 0;
+  const poller = createPoller({
+    store,
+    // Fails without ever reading the login, the way a listing GitHub refused does.
+    fetchRepo: async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      throw new Error("gh: request failed");
+    },
+    fetchItem: async (repo, kind, number) => itemDetail(repo, kind, number),
+    fetchProbe: quietProbe,
+    viewer: async () => {
+      logins += 1;
+      throw new Error("gh: not logged in");
+    },
+    clock,
+    setTimer: () => () => {},
+  });
+
+  // Left unhandled, the login's rejection would end the process: the fetch never reads it.
+  await poller.refreshRepo("prefapp/daggerverse");
+  expect(store.getRepo("prefapp/daggerverse")).toBeNull();
+  expect(poller.status().repos[0]?.lastError).toBe("gh: not logged in");
+
+  // A failed login is not cached as a failure: the next pass asks for it again.
+  await poller.refreshRepo("prefapp/daggerverse");
+  expect(logins).toBe(2);
 });
 
 test("concurrent manual refreshes of one repository share a single fetch", async () => {
@@ -628,6 +713,8 @@ test("a probe answered after its repository was untracked records neither ETag n
   const store = openStore(":memory:", clock);
   stores.push(store);
   store.track("a/one");
+  // Cached and fresh, so each cycle asks the probe first, as the schedule does.
+  store.putRepo("a/one", repoItems("a/one"));
   const probes: Array<{ etag: string | null; answer: (probe: RepoProbe) => void }> = [];
   const etags: Array<string | null> = [];
   const poller = createPoller({
@@ -650,6 +737,8 @@ test("a probe answered after its repository was untracked records neither ETag n
   probes.shift()?.answer({ changed: true, etag: '"stale"' });
   await drain();
   store.track("a/one");
+  // Cached and fresh, so the re-tracked repository asks the probe again instead of a cold fetch.
+  store.putRepo("a/one", repoItems("a/one"));
 
   // The re-tracked repository starts fresh: no ETag, no success, from the untracked run.
   poller.stop();

@@ -17,6 +17,8 @@ import { spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, openSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
+import { type FrontEnd, frontEndsOn, live } from "../src/store/front-end.ts";
+
 const root = join(import.meta.dir, "..");
 const dir = join(root, ".sandbox");
 const db = join(dir, "forge-view.db");
@@ -25,6 +27,8 @@ const pidFile = join(dir, "pid");
 const urlFile = join(dir, "url");
 const paneFile = join(dir, "pane.json");
 const STARTUP_MS = 60_000;
+const EXIT_MS = 5_000;
+const EXIT_POLL_MS = 50;
 
 function running(): { pid: number; url: string } | null {
   if (!existsSync(pidFile) || !existsSync(urlFile)) return null;
@@ -37,11 +41,35 @@ function running(): { pid: number; url: string } | null {
   return { pid, url: readFileSync(urlFile, "utf8").trim() };
 }
 
-function stop(): void {
+/**
+ * Deletes the store `--fresh` starts over, unless a front end that is still running has it open:
+ * removing the file under a live connection is the only thing that makes its next read a
+ * `disk I/O error`. Returns the front ends that kept it, empty when it is gone.
+ */
+export function fresh(db: string): FrontEnd[] {
+  const held = frontEndsOn(db);
+  if (held.length) return held;
+  for (const suffix of ["", "-wal", "-shm"]) rmSync(db + suffix, { force: true });
+  return [];
+}
+
+/** Waits for a process to be gone, at most `ms`: a server told to stop is not gone the moment it is. */
+export async function exitWithin(pid: number, ms: number): Promise<boolean> {
+  const deadline = Date.now() + ms;
+  while (Date.now() < deadline) {
+    if (!live(pid)) return true;
+    await Bun.sleep(EXIT_POLL_MS);
+  }
+  return !live(pid);
+}
+
+async function stop(): Promise<void> {
   const current = running();
   if (current) {
     process.kill(current.pid, "SIGTERM");
-    console.log(`stopped sandbox (pid ${current.pid})`);
+    // The server releases the store on its way out: `--fresh` deletes it only once it is gone.
+    const gone = await exitWithin(current.pid, EXIT_MS);
+    console.log(`stopped sandbox (pid ${current.pid})${gone ? "" : " — it did not exit within 5s"}`);
   } else {
     console.log("not running");
   }
@@ -55,7 +83,7 @@ async function start(args: string[]): Promise<void> {
   const flags = args.filter((arg) => arg.startsWith("--"));
   const serverFlags = flags.filter((flag) => flag !== "--fresh");
 
-  if (flags.includes("--fresh") || serverFlags.length) stop();
+  if (flags.includes("--fresh") || serverFlags.length) await stop();
   else {
     const current = running();
     if (current) {
@@ -65,7 +93,14 @@ async function start(args: string[]): Promise<void> {
     }
   }
   mkdirSync(dir, { recursive: true });
-  if (flags.includes("--fresh")) for (const suffix of ["", "-wal", "-shm"]) rmSync(db + suffix, { force: true });
+  if (flags.includes("--fresh")) {
+    const held = fresh(db);
+    if (held.length) {
+      const who = held.map((frontEnd) => `${frontEnd.kind === "web" ? "the website" : "the TUI"} (pid ${frontEnd.pid})`);
+      console.error(`refusing --fresh: ${who.join(", ")} still has this store open, so nothing was deleted — quit it first`);
+      process.exit(1);
+    }
+  }
   track(repos);
 
   const out = openSync(log, "w");
@@ -92,7 +127,7 @@ async function start(args: string[]): Promise<void> {
     await Bun.sleep(200);
   }
   console.error(`sandbox did not start within ${STARTUP_MS / 1000}s; see ${log}`);
-  stop();
+  await stop();
   process.exit(1);
 }
 
@@ -124,12 +159,15 @@ function track(repos: string[]): void {
   }
 }
 
-const [command = "start", ...rest] = process.argv.slice(2);
-if (command === "stop") stop();
-else if (command === "status") console.log(running()?.url ?? "not running");
-else if (command === "tui") await tui(rest);
-else if (command === "start") await start(rest);
-else await start([command, ...rest]);
+/** `bun run sandbox <command> ...`: the command line, which a test that imports this file never runs. */
+async function cli(): Promise<void> {
+  const [command = "start", ...rest] = process.argv.slice(2);
+  if (command === "stop") await stop();
+  else if (command === "status") console.log(running()?.url ?? "not running");
+  else if (command === "tui") await tui(rest);
+  else if (command === "start") await start(rest);
+  else await start([command, ...rest]);
+}
 
 function rex(...args: string[]): string | null {
   const result = spawnSync("rex", args, { encoding: "utf8" });
@@ -163,3 +201,5 @@ function closePane(): void {
   rmSync(paneFile, { force: true });
   spawnSync("rex", ["api", "call", "-s", anchor, "session.close_layer", JSON.stringify({ layer_id: layer })]);
 }
+
+if (import.meta.main) await cli();

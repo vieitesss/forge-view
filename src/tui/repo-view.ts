@@ -13,6 +13,7 @@ import { togglePin, untrack, untrackPrompt } from "../track.ts";
 import { cornerText } from "./chrome.ts";
 import { TONE } from "./icons.ts";
 import { clampListTop, drawItem, flagsColumn, inside, keyItemList, type ItemRow } from "./item-list.ts";
+import { NOT_TRACKED } from "./item-view.ts";
 import { pageOf } from "./page.ts";
 import { PREVIEW_MIN_COLUMNS, drawPreview, keyPreview, markdownLines, previewSubject, type PreviewView } from "./preview.ts";
 import type { HelpEntry, Intent, ItemOpener, Screen, ScreenDeps } from "./screen.ts";
@@ -122,12 +123,18 @@ export function repoScreen(deps: RepoDeps): Screen {
   };
   /** Whether the repository has already been asked for: one nothing has fetched is asked once. */
   let asked = false;
+  /** Whether the Allowlist holds this repository: one outside it is never fetched, and says so. */
+  const isTracked = (): boolean => deps.store.trackedRepositories().includes(deps.repo);
 
   /** Every row this screen draws now, from the store and the poller as they stand. */
   function modelOf(): Model {
     const cached = deps.store.getRepo(deps.repo);
     const error = deps.poller.status().repos.find((each) => each.repo === deps.repo)?.lastError ?? null;
-    if (!cached) return { rows: [], empty: null, window: false, counts: null, fetchedAt: null, error };
+    if (!cached) {
+      // Untracking forgot the listing, and a repository outside the Allowlist is never fetched
+      // again: the list says so instead of waiting for rows that will never come.
+      return { rows: [], empty: isTracked() ? null : NOT_TRACKED, window: false, counts: null, fetchedAt: null, error };
+    }
     const value = cached.value;
     const list = state.list[state.tab];
     const rows = rowsOf(value, state.tab, list);
@@ -202,7 +209,8 @@ export function repoScreen(deps: RepoDeps): Screen {
       drawPreview(frame, preview, previewSubject(deps.store, model.rows[state.focus]), now, lines, state.preview);
     }
 
-    return cornerText(deps.poller.status(), model.fetchedAt, state.reloading, now);
+    // A repository outside the Allowlist has nothing coming: the corner does not say loading.
+    return isTracked() ? cornerText(deps.poller.status(), model.fetchedAt, state.reloading, now) : null;
   }
 
   /** The tab strip: each tab's name, its list and its count, `|` apart, the active one bold. */
