@@ -1,28 +1,32 @@
 // The Item page in the terminal: a header with the state, the flags and the Links, the tabs over
 // one body, and the Links list drawn over them. src/web/item.ts is where the wording and the data
 // come from; this module draws what a terminal can hold, and owns what the keys do to what is
-// drawn. The chrome, the Item rows and the icons are every screen's.
+// drawn. The chrome, the paging, the Markdown layout and the Link rows are every screen's, and live
+// in the modules that own them.
 
-import { createMarkdown, drawLines, text, truncate, widthOf, wrap, type Frame, type Key, type Rect, type StyleInput } from "tui";
+import { drawLines, text, truncate, widthOf, wrap, type Frame, type Key, type Rect, type StyleInput } from "tui";
 
-import type { Clock } from "../clock.ts";
 import type { BranchUpdateResult, CheckRun, Item, ItemDetail, LinkKind, MergeState } from "../github/index.ts";
-import { LINK_STRENGTH } from "../github/links.ts";
+import { linkRows, type LinkRow } from "../github/links.ts";
 import { ago } from "../home.ts";
 import type { Poller } from "../poller/index.ts";
-import { foldRepo } from "../repo-id.ts";
-import type { Store } from "../store/index.ts";
 import { cornerText, overlay } from "./chrome.ts";
 import { TONE, checksMark, copilotMark, itemMark, reviewMark, type Mark, type Tone } from "./icons.ts";
-import { FOCUS_BG } from "./item-list.ts";
-import type { HelpEntry, Intent, Screen } from "./screen.ts";
+import { FOCUS_BG, clampListTop } from "./item-list.ts";
+import { pageOf } from "./page.ts";
+import { markdownLines } from "./preview.ts";
+import type { HelpEntry, Intent, Screen, ScreenDeps } from "./screen.ts";
 
 /** What the footer says the keys do; the app adds the ones every screen answers. */
 const KEYS_LINE = "1 2 3 tabs · j k scroll · L Links · U update branch · o open · y copy · R reload";
 
-/** The footer while the Links list is over the page, and while `U`'s question waits for its answer. */
+/** The footer while the Links list is over the page and while `U`'s question waits: each holds the
+ * page, so each says the whole footer and the app adds nothing to it. */
 const LINKS_KEYS = "Links: j k move · enter open · esc L close";
 const CONFIRM_LINE = "Update branch? y/n";
+
+/** The keys the app keeps, which this page's footer spells itself: the app adds them after the line. */
+const BACK = " · ? help · q back";
 
 /** What the footer says to a `U` that arrived while the branch write it asked for still runs. */
 const UPDATING_LINE = "Update already running";
@@ -81,18 +85,14 @@ const RELATION: Record<LinkKind, string> = {
   mention: "mentions",
 };
 
-/** One Link as the list holds it: the Item it points at, the kind seen from this Item, and whose it is. */
-interface LinkRow {
-  repo: string;
-  number: number;
-  kind: LinkKind;
-  /** Whether this Item's own Links name it, rather than another Item's naming this one. */
-  own: boolean;
-}
-
-/** How a Link reads from this Item, on the right of its row: a PR's own Closing Link reads the other way. */
-const relationOf = (row: LinkRow): string =>
-  row.kind === "closing" && row.own ? "closed by this PR" : RELATION[row.kind];
+/** How a Link reads from this Item, on the right of its row: each side of a Link says it its own
+ * way, so a Link both sides record never reads the other Item's words. */
+const relationOf = (row: LinkRow): string => {
+  if (row.kind === "closing") return row.own ? "closed by this PR" : RELATION.closing;
+  // A Link that names a parent points the other way: the Item recording it is a sub-issue of this one.
+  if (row.kind === "parent") return row.own ? RELATION.parent : RELATION["sub-issue"];
+  return RELATION[row.kind];
+};
 
 /** What the header says about a PR's base branch: its words, and the colour the sketch draws them in. */
 interface Note {
@@ -100,15 +100,10 @@ interface Note {
   tone: Tone;
 }
 
-export interface ItemDeps {
-  store: Store;
-  /** `refreshItem` and `refreshRepo` are what `R` forces, and what the first draw asks for. */
+/** What every screen needs, plus the branch write this page's `U` makes. */
+export interface ItemDeps extends ScreenDeps {
+  /** The poller, with the per-Item refresh this page asks for on its first draw and on `R`. */
   poller: Pick<Poller, "status" | "refreshItem" | "refreshRepo">;
-  clock: Clock;
-  /** Opens the Item on GitHub; injected so a test never opens a browser. */
-  open: (url: string) => void;
-  /** Asks for another frame once work a key started has landed. */
-  redraw: () => void;
   /** Merges the PR's base branch into it: the write the website's Update branch button makes. */
   updateBranch: (repo: string, number: number) => Promise<BranchUpdateResult>;
 }
@@ -155,28 +150,6 @@ const noteOf = (item: Item, merge: MergeState | null): Note | null => {
   if (merge.mergeable === "CONFLICTING") return { word: "conflicts with base", tone: "bad" };
   return behindBase(item, merge) ? { word: "behind base", tone: "muted" } : null;
 };
-
-/**
- * Every Link this Item has: its own, then the ones pointing at it, one row per Item and the
- * strongest kind where two Links name the same one. The Links list and its count both read this.
- */
-function linksOf(store: Store, item: Item): LinkRow[] {
-  const rows = new Map<string, LinkRow>();
-  const add = (repo: string, number: number, kind: LinkKind, own: boolean): void => {
-    // A Link that names this Item is the page's own ref: a row for it would push the same Item again.
-    if (foldRepo(repo) === foldRepo(item.repo) && number === item.number) return;
-    const key = `${foldRepo(repo)}#${number}`;
-    const existing = rows.get(key);
-    if (existing !== undefined && LINK_STRENGTH[existing.kind] >= LINK_STRENGTH[kind]) return;
-    rows.set(key, { repo, number, kind, own });
-  };
-  for (const link of item.links) add(link.repo, link.number, link.kind, true);
-  for (const from of store.incomingLinks(item.repo, item.number)) {
-    const at = from.links.find((link) => link.number === item.number && foldRepo(link.repo) === foldRepo(item.repo));
-    if (at !== undefined) add(from.repo, from.number, at.kind, false);
-  }
-  return [...rows.values()];
-}
 
 /** The Links list's rows in the order it draws them: group by group, empty groups left out. */
 const ordered = (rows: readonly LinkRow[]): LinkRow[] =>
@@ -228,7 +201,6 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
     missing: null as string | null,
     /** A `g` that a second key makes `gg` or a tab chord. */
     halfG: false,
-    markdown: null as ReturnType<typeof createMarkdown> | null,
   };
   /** Whether the first draw has already asked the poller for this Item. */
   let asked = false;
@@ -237,6 +209,9 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
   const hasDiff = (): boolean => detailNow()?.item.kind === "pr";
   /** Whether the Allowlist holds this repository: one outside it is never fetched. */
   const isTracked = (): boolean => deps.store.trackedRepositories().includes(repo);
+
+  /** Every Link this Item has, as its page lists and counts them: one row per Item the Links name. */
+  const rowsOf = (item: Item): LinkRow[] => linkRows(item, deps.store.incomingLinks(item.repo, item.number));
 
   /** Asks GitHub for this Item as the website's route does; `listing` adds the repository listing `R` reloads. */
   async function refresh(force: boolean, listing: boolean): Promise<void> {
@@ -274,10 +249,7 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
   }
 
   /** Caches the Overview's Markdown laid out for this width, once per frame's styles. */
-  const lay = (frame: Frame, source: string, columns: number): ReturnType<NonNullable<typeof state.markdown>["lines"]> => {
-    state.markdown ??= createMarkdown(frame.styles, frame.theme);
-    return state.markdown.lines(source, columns);
-  };
+  const lay = markdownLines();
 
   /** The header: the state and the ref, the title, then the flags, the base-branch note and the Links. */
   function drawHead(frame: Frame, rect: Rect, detail: ItemDetail, links: number, now: number, y: number, bottom: number): number {
@@ -371,9 +343,7 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
     state.links.focus = focus;
     const at = Math.max(0, lines.findIndex((line) => "row" in line && line.at === focus));
     // The list scrolls so the focused Link stays in the box.
-    if (at < state.links.top) state.links.top = at;
-    else if (at >= state.links.top + inner.rows) state.links.top = at - inner.rows + 1;
-    state.links.top = Math.max(0, Math.min(state.links.top, Math.max(0, lines.length - inner.rows)));
+    state.links.top = clampListTop({ top: state.links.top, rows: inner.rows, total: lines.length }, at, 1);
 
     const shown = lines.slice(state.links.top, state.links.top + inner.rows);
     for (const [offset, line] of shown.entries()) {
@@ -421,7 +391,7 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
       return corner;
     }
 
-    const links = linksOf(deps.store, detail.item);
+    const links = rowsOf(detail.item);
     const bottom = body.y + body.rows;
     const y = drawHead(frame, rect, detail, links.length, now, rect.y, bottom);
     if (y >= bottom) return corner;
@@ -430,7 +400,7 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
     // is laid out before either is drawn.
     const pane: Rect = { x: rect.x, y: y + 1, columns: rect.columns, rows: Math.max(0, bottom - y - 1) };
     const rows = state.tab === "overview" ? lay(frame, detail.item.body.trim(), pane.columns) : [];
-    state.page = Math.max(1, Math.floor(pane.rows / 2));
+    state.page = pageOf(pane.rows);
     state.max = Math.max(0, rows.length - pane.rows);
     if (state.top > state.max) state.top = state.max;
     drawTabs(frame, rect, detail, y, rows.length, pane.rows);
@@ -449,7 +419,7 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
   /** The keys the Links list answers: it holds the page until it closes. */
   function linksKey(input: Key, detail: ItemDetail): boolean | Intent {
     const plain = !input.ctrl && !input.alt;
-    const rows = ordered(linksOf(deps.store, detail.item));
+    const rows = ordered(rowsOf(detail.item));
     const last = rows.length - 1;
     // The cache can shrink under the open list: the focus follows the Links that remain.
     state.links.focus = Math.max(0, Math.min(state.links.focus, last));
@@ -537,7 +507,7 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
     }
 
     if (plain && input.text === "L" && alone && detail) {
-      const rows = ordered(linksOf(deps.store, detail.item));
+      const rows = ordered(rowsOf(detail.item));
       if (!rows.length) return false;
       state.links.open = true;
       state.links.focus = 0;
@@ -583,7 +553,10 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
     breadcrumb: () => [`#${number}`],
     draw,
     key,
-    hints: () => state.notice ?? (state.confirming ? CONFIRM_LINE : state.links.open ? LINKS_KEYS : KEYS_LINE),
+    hints: () => KEYS_LINE,
+    // The page says the whole footer: its own keys, and the app's after them — or, while the Links
+    // list or `U`'s question holds the page, that alone.
+    footer: () => state.notice ?? (state.confirming ? CONFIRM_LINE : state.links.open ? LINKS_KEYS : `${KEYS_LINE}${BACK}`),
     help: () => HELP,
   };
 }

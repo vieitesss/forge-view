@@ -5,6 +5,7 @@
 import { createMarkdown, drawBox, drawLines, text, truncate, widthOf, wrap, type Frame, type Key, type Rect } from "tui";
 
 import type { Item, ListedPR } from "../github/index.ts";
+import { linkRows } from "../github/links.ts";
 import { ago } from "../home.ts";
 import type { Store } from "../store/index.ts";
 import { TONE, flagSlots, itemMark, type Mark } from "./icons.ts";
@@ -47,8 +48,8 @@ export function markdownLines(): Lay {
 /** What the Preview shows for the Item a list has focused, or null when the list has none. */
 export function previewSubject(store: Pick<Store, "incomingLinks">, row: ItemRow | null | undefined): PreviewSubject | null {
   if (!row) return null;
-  // An Item's Links are its own and the ones pointing at it.
-  return { item: row.item, pr: row.pr, links: store.incomingLinks(row.item.repo, row.item.number).length + row.item.links.length };
+  // An Item's Links are its own and the ones pointing at it, as its page counts them: one per Item.
+  return { item: row.item, pr: row.pr, links: linkRows(row.item, store.incomingLinks(row.item.repo, row.item.number)).length };
 }
 
 /**
