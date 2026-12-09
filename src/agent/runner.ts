@@ -5,7 +5,19 @@
 import { realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
 
-import { query, type SDKAssistantMessage, type SDKMessage } from "@anthropic-ai/claude-agent-sdk";
+import type { SDKAssistantMessage, SDKMessage } from "@anthropic-ai/claude-agent-sdk";
+
+type Sdk = typeof import("@anthropic-ai/claude-agent-sdk");
+
+/**
+ * The SDK module, loaded by the first run that needs one: parsing it costs ~100 ms on an idle machine
+ * and ~1.5 s on a loaded one, and drawing Home needs no part of it (first-seconds lag research, S2).
+ * Bun caches a module once imported, so a later run reuses it and nothing is loaded twice. A load that
+ * fails rejects into the run that asked for it, which is how an Agent Session fails, so it is never a
+ * rejection nobody handled.
+ */
+let sdk: Promise<Sdk> | null = null;
+const sdkModule = (): Promise<Sdk> => (sdk ??= import("@anthropic-ai/claude-agent-sdk"));
 
 /** One option the agent offers for a question it asks the owner. */
 export interface AgentQuestionOption {
@@ -267,6 +279,9 @@ const eventsOf = (message: SDKMessage): AgentEvent[] => {
 /** The real runner: the Claude Agent SDK with ADR 0001's options. */
 export const sdkRunner: AgentRunner = {
   async *run(prompt, options) {
+    // The one place the SDK is asked for: a launch never gets here, and a second run gets it again
+    // without parsing anything.
+    const { query } = await sdkModule();
     // The record stops a run through its signal, and the SDK stops one through a controller of its
     // own: linking them here keeps the SDK's abort surface on this side of the seam. The link lives
     // as long as the run does, and a controller aborted after it ended stops nothing.

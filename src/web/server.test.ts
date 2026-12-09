@@ -153,6 +153,21 @@ const app = (
   return { store, handler, clock };
 };
 
+/**
+ * The Agent SDK modules Bun's registry holds. Parsing the SDK costs ~1.5 s, so the first run that
+ * needs it loads it and nothing a launch does does (first-seconds lag research, S2): the registry is
+ * where "loaded" is observable without starting a real run. A file's own SDK mock leaves an entry
+ * here too, so a test compares the registries around what it does rather than expecting an empty one.
+ */
+const sdkModules = (): string[] =>
+  Object.keys(require.cache).filter((file) => file.includes("@anthropic-ai/claude-agent-sdk"));
+
+test("building the website handler loads no Agent SDK module", () => {
+  const before = sdkModules();
+  app();
+  expect(sdkModules()).toEqual(before);
+});
+
 const get = (handler: ReturnType<typeof app>["handler"], path: string) => handler(new Request(`http://local${path}`));
 
 /** The marker a page's own GitHub link carries: the chord's handle, the tooltip and the key hint. */
