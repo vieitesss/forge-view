@@ -201,8 +201,11 @@ export function createPoller(deps: PollerDeps): Poller {
     if (!isTracked(repo)) return Promise.resolve();
     return share(repoFetches, repo, async () => {
       await attempt(repo, async () => {
-        // The login is handed over as it stands: a cold fetch does not wait for it.
-        const items = await fetchRepo(repo, login());
+        // The login is handed over as it stands: a cold fetch does not wait for it. Settling the
+        // two together keeps a login that fails before the fetch reads it this repository's
+        // error, rather than an unhandled rejection that ends the process.
+        const owner = login();
+        const [items] = await Promise.all([fetchRepo(repo, owner), owner]);
         return store.putRepo(repo, items);
       });
     });
