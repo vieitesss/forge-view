@@ -827,8 +827,8 @@ export const DIFF_HELP: readonly HelpEntry[] = [
   ["space", "fold/unfold the file under the cursor"],
   ["] / [", "next / previous file"],
   ["} / {", "next / previous hunk"],
-  ["t", "show/hide the tree (remembered)"],
-  ["s", "Split / Stacked (remembered)"],
-  ["w", "wrap on/off (remembered)"],
+  ["t", "show/hide the tree"],
+  ["s", "Split / Stacked"],
+  ["w", "wrap on/off"],
   ["o / y", "open / copy the file at the cursor's line on GitHub"],
 ];

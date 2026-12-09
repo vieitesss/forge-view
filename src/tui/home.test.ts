@@ -842,21 +842,21 @@ test("the help overlay draws over Home", () => {
     acme/busy ────────────────────────────────────────────────────────╭  Preview  ─────────────────────────────────────────╮
        #7 Fix the thing                                              │ open    acme/busy#7                               │
         owner · 6m ago                                              │Fix the thing                                       │
-       #12 Pin me                   ╭  keys  ────────────────────────────────────────────╮go                              │
-        owner · 2m ago               │j k, ↑ ↓             move between Items             │   checks failing              │
-    acme/quiet ──────────────────────│d u, ctrl-d ctrl-u   half a page                    │                                │
-      no In-flight PRs               │gg / G               first Item / last Item         │                                │
-                                     │enter l              open the Item or its repository│                                │
-                                     │r                    open the row's repository      │.                               │
-                                     │J K, D U             scroll the Preview             │                                │
-                                     │p                    unpin the Pinned Issue         │                                │
-                                     │o                    open on GitHub                 │                                │
-                                     │y                    copy the link                  │                                │
-                                     │/                    open Search                    │                                │
-                                     │R                    reload every repository        │                                │
-                                     │? esc                close these keys               │                                │
-                                     │q ctrl-c             quit                           │                                │
-                                     ╰────────────────────────────────────────────────────╯                                │
+       #12 Pin me                   ╭  keys  ───────────────────────────────────────────╮ago                              │
+        owner · 2m ago               │j k, ↑ ↓            move between Items             │    checks failing              │
+    acme/quiet ──────────────────────│d u, ctrl-d ctrl-u  half a page                    │                                 │
+      no In-flight PRs               │gg / G              first Item / last Item         │                                 │
+                                     │enter l             open the Item or its repository│                                 │
+                                     │r                   open the row's repository      │n.                               │
+                                     │J K, D U            scroll the Preview             │                                 │
+                                     │p                   unpin the Pinned Issue         │                                 │
+                                     │o                   open on GitHub                 │                                 │
+                                     │y                   copy the link                  │                                 │
+                                     │/                   open Search                    │                                 │
+                                     │R                   reload every repository        │                                 │
+                                     │? esc               close these keys               │                                 │
+                                     │q ctrl-c            quit                           │                                 │
+                                     ╰───────────────────────────────────────────────────╯                                 │
                                                                       │                                                    │
                                                                       │                                                    │
                                                                       ╰────────────────────────────────────────────────────╯
