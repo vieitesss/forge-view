@@ -545,6 +545,31 @@ test("Home says which empty it is: no repositories, or none with anything to sho
   expect(quiet.text()).toContain("No In-flight PRs or Pinned Issues in any Tracked Repository.");
 });
 
+test("a store whose repositories have nothing to group says how old its data is, not that it is loading", () => {
+  const screen = show();
+  screen.store.track("acme/quiet");
+  screen.store.putRepo("acme/quiet", listing("acme/quiet", []));
+
+  const lines = screen.screen();
+
+  expect(lines.join("\n")).toContain("No In-flight PRs or Pinned Issues in any Tracked Repository.");
+  // Nothing is on the list, but the store's listing is loaded: the corner ages it rather than
+  // claiming a load that would never end.
+  expect(lines[0]).toContain("updated just now");
+});
+
+test("a repository still on its way keeps the corner loading, even with an empty one beside it", () => {
+  const screen = show();
+  screen.store.track("acme/quiet");
+  screen.store.putRepo("acme/quiet", listing("acme/quiet", []));
+  screen.store.track("acme/new");
+
+  // The body says which repository is loading; the corner says the screen is still loading with it.
+  expect(screen.text()).toContain("  loading…");
+  expect(screen.screen()[0]).toContain("loading…");
+  expect(screen.screen()[0]).not.toContain("updated");
+});
+
 test("a repository nothing has fetched says loading, and the poller is asked for it once", () => {
   const screen = show();
   screen.store.track("acme/new");
