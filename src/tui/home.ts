@@ -508,9 +508,8 @@ export function homeScreen(deps: HomeDeps): HomeScreen {
     if (plain && input.text === "y" && alone) {
       if (!focused) return false;
       frame.copy(focused.item.url);
+      // The tick that redraws for the corner's age retires the popup at `until`: no timer of its own.
       state.copied = { url: focused.item.url, until: deps.clock() + COPIED_MS };
-      // Clear the popup when its time is up, not on the next clock redraw.
-      setTimeout(deps.redraw, COPIED_MS);
       return true;
     }
     if (plain && input.text === "R" && alone) {

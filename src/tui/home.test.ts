@@ -12,6 +12,11 @@ import { NF, TONE } from "./icons.ts";
 const ago = (ms: number): string => new Date(EPOCH - ms).toISOString();
 const MINUTE = 60_000;
 
+/** Lets the promises a reload leaves behind run to their end: nothing here sleeps on real time. */
+const flush = async (): Promise<void> => {
+  for (let i = 0; i < 20; i += 1) await Promise.resolve();
+};
+
 const pr = (repo: string, number: number, extra: Partial<ListedPR> = {}): ListedPR => ({
   repo,
   number,
@@ -469,7 +474,7 @@ test("R reloads every repository on screen, and the corner says reloading until 
   expect(screen.text()).toContain("reloading…");
 
   screen.release();
-  await new Promise((resolve) => setTimeout(resolve, 0));
+  await flush();
 
   expect(screen.text()).toContain("updated just now");
 });
