@@ -26,7 +26,7 @@ const HELP: readonly HelpEntry[] = [
   ["d u, ctrl-d ctrl-u", "half a page"],
   ["g g / G", "first Item / last Item"],
   ["enter l", "open the Item or its repository"],
-  ["r", "open the Item's repository"],
+  ["r", "open the row's repository"],
   ["J K, D U", "scroll the Preview"],
   ["p", "unpin the Pinned Issue"],
   ["o", "open on GitHub"],
@@ -99,6 +99,8 @@ export function homeScreen(deps: HomeDeps): Screen {
     const showing: string[] = [];
     let oldest: Date | null = null;
     let stored: Date | null = null;
+    // Whether the body says a repository is still on its way; a failed one says so instead.
+    let loading = false;
     const status = deps.poller.status();
     const tracked = deps.store.trackedRepositories();
     for (const repo of tracked) {
@@ -112,7 +114,11 @@ export function homeScreen(deps: HomeDeps): Screen {
         const pending: Model["stops"][number] = { kind: "header", repo, name: repo };
         rows.push(pending);
         stops.push(pending);
-        rows.push(error ? { kind: "error", error } : { kind: "loading" });
+        if (error) rows.push({ kind: "error", error });
+        else {
+          loading = true;
+          rows.push({ kind: "loading" });
+        }
         continue;
       }
       // The listings the store holds, on screen or not: an Allowlist whose repositories have
@@ -147,9 +153,10 @@ export function homeScreen(deps: HomeDeps): Screen {
     }
     // Every Tracked Repository draws its header, so only an empty Allowlist has nothing to say.
     if (!tracked.length) rows.push({ kind: "empty", message: NO_REPOSITORIES });
-    // A repository still on its way is what the body says is loading, so the corner says it too;
-    // otherwise the corner ages the store's listings, whether or not one had anything to group.
-    return { rows, stops, items, oldest: oldest ?? (awaiting.length ? null : stored), awaiting, shown: showing, tracked: tracked.length };
+    // A repository whose row says it is loading is what the corner says too; otherwise the corner
+    // ages the store's listings, whether or not one had anything to group. A repository the poller
+    // failed says so in the body, so it leaves the corner to age what is loaded.
+    return { rows, stops, items, oldest: oldest ?? (loading ? null : stored), awaiting, shown: showing, tracked: tracked.length };
   }
 
   /**
@@ -263,8 +270,8 @@ export function homeScreen(deps: HomeDeps): Screen {
     deps.redraw();
   }
 
-  /** The Repository view of a Tracked Repository, pushed over Home: `enter` on a group header,
-   * `r` on one of its Items. */
+  /** The Repository view of a Tracked Repository, pushed over Home: `enter` or `r` on a group
+   * header, `r` on one of its Items. */
   const repoView = (repo: string): Screen => repoScreen({ ...deps, repo });
 
   /** Applies Home's own keys: the ones every screen answers are the app's. */
@@ -324,7 +331,9 @@ export function homeScreen(deps: HomeDeps): Screen {
       if (!focused) return false;
       return { kind: "push", screen: deps.item(focused.item.repo, focused.item.number) };
     }
-    if (plain && input.text === "r" && alone && focused) return { kind: "push", screen: repoView(focused.item.repo) };
+    if (plain && input.text === "r" && alone && stop) {
+      return { kind: "push", screen: repoView(stop.kind === "header" ? stop.repo : stop.item.repo) };
+    }
     return false;
   }
 
