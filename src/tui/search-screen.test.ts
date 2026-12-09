@@ -1,0 +1,374 @@
+import { expect, test } from "bun:test";
+import { createTestApp } from "tui";
+
+import { settle } from "../agent/fake-runner.ts";
+import { EPOCH, fakeClock } from "../fake-clock.ts";
+import type { GhRunner, Item, ListedPR, RepoItems } from "../github/index.ts";
+import { openStore } from "../store/index.ts";
+import type { Store } from "../store/index.ts";
+import { tuiParts } from "./app.ts";
+
+const MINUTE = 60_000;
+
+const pr = (repo: string, number: number, extra: Partial<ListedPR> = {}): ListedPR => ({
+  repo,
+  number,
+  kind: "pr",
+  title: `PR ${number}`,
+  state: "OPEN",
+  author: "owner",
+  url: `https://github.com/${repo}/pull/${number}`,
+  updatedAt: new Date(EPOCH - 6 * MINUTE).toISOString(),
+  body: `Body of ${number}`,
+  isDraft: false,
+  mergedAt: null,
+  closedAt: null,
+  links: [],
+  checks: null,
+  reviewDecision: null,
+  copilot: { verdict: null, pending: false },
+  inFlight: true,
+  ...extra,
+});
+
+const issue = (repo: string, number: number, extra: Partial<Item> = {}): Item => ({
+  repo,
+  number,
+  kind: "issue",
+  title: `Issue ${number}`,
+  state: "OPEN",
+  author: "owner",
+  url: `https://github.com/${repo}/issues/${number}`,
+  updatedAt: new Date(EPOCH - 2 * MINUTE).toISOString(),
+  body: `Body of ${number}`,
+  isDraft: false,
+  mergedAt: null,
+  closedAt: null,
+  links: [],
+  ...extra,
+});
+
+const listing = (repo: string, openPRs: ListedPR[], extra: Partial<RepoItems> = {}): RepoItems => ({
+  repo,
+  url: `https://github.com/${repo}`,
+  openPRs,
+  openIssues: [],
+  closedPRsLast30Days: [],
+  closedLast30Days: [],
+  ...extra,
+});
+
+/** The gh Search's Track check runs through: it answers with the repository it was asked about. */
+const checking = (): GhRunner => async (args) => {
+  const repo = (args.at(-1) ?? "").replace(/^repos\//, "");
+  return { status: 200, body: JSON.stringify({ full_name: repo }), stderr: "", headers: {} };
+};
+
+/** The gh of a Track GitHub would not make: the repository is not there, as GitHub answers. */
+const refusing = (): GhRunner => async () => ({
+  status: 404,
+  body: JSON.stringify({ message: "Not Found" }),
+  stderr: "",
+  headers: {},
+});
+
+interface Tui {
+  app: ReturnType<typeof createTestApp>;
+  store: Store;
+  /** Every repository `refreshRepo` was asked for, in order. */
+  refreshed: string[];
+  /** Every URL `o` opened, in order. */
+  opened: string[];
+  /** The screen now, once the work a key started has landed. */
+  show: () => Promise<string[]>;
+  text: () => Promise<string>;
+  /** Presses one key and answers the screen after it. */
+  press: (shortcut: string) => Promise<string>;
+  /** Types into whatever has the keys, and answers the screen after it. */
+  type: (words: string) => Promise<string>;
+}
+
+/** The whole app over an in-memory store, wide enough that the box leaves the screen behind it in
+ * view: Search's box is at most 100 columns, so a wider terminal shows what it was opened on. */
+const build = (options: { columns?: number; rows?: number; githubRunner?: GhRunner } = {}): Tui => {
+  const clock = fakeClock();
+  const store = openStore(":memory:", clock);
+  const refreshed: string[] = [];
+  const opened: string[] = [];
+  const parts = tuiParts({
+    store,
+    poller: {
+      status: () => ({
+        repos: store.trackedRepositories().map((repo) => ({ repo, lastSuccessAt: null, lastError: null })),
+        backedOffUntil: null,
+      }),
+      refreshRepo: async (repo: string): Promise<void> => {
+        refreshed.push(repo);
+      },
+    },
+    clock,
+    open: (url) => opened.push(url),
+    githubRunner: options.githubRunner ?? checking(),
+    // The test drives the redraw: no repeating tick is started.
+    setTimer: () => () => {},
+  });
+  const app = createTestApp({ columns: options.columns ?? 160, rows: options.rows ?? 30, view: parts.view, keys: parts.key });
+  const show = async (): Promise<string[]> => {
+    // What a key wrote through the store or asked GitHub for lands after the key: let it, then draw.
+    await settle();
+    app.frame.redraw();
+    app.settle();
+    return app.screen();
+  };
+  return {
+    app,
+    store,
+    refreshed,
+    opened,
+    show,
+    text: async () => (await show()).join("\n"),
+    press: async (shortcut) => {
+      app.press(shortcut);
+      return (await show()).join("\n");
+    },
+    type: async (words) => {
+      app.type(words);
+      return (await show()).join("\n");
+    },
+  };
+};
+
+/** A TUI whose Allowlist holds `acme/busy`: one In-flight PR, and one open Issue. */
+const busy = (options: { githubRunner?: GhRunner } = {}): Tui => {
+  const tui = build(options);
+  tui.store.track("acme/busy");
+  tui.store.putRepo(
+    "acme/busy",
+    listing("acme/busy", [pr("acme/busy", 7, { title: "Fix the thing" })], {
+      openIssues: [issue("acme/busy", 280, { title: "Epic: provisioner reliability" })],
+    }),
+  );
+  return tui;
+};
+
+/** The Search footer, which only a screen Search is up over is without. */
+const SEARCH_FOOTER = "Search:  type to filter";
+
+test("`/` opens Search over Home, which stays drawn behind it", async () => {
+  const tui = busy();
+  await tui.text();
+
+  const text = await tui.press("/");
+
+  expect(text).toContain(SEARCH_FOOTER);
+  // The trail is still Home's, and Home's own rows show either side of Search's box.
+  expect(text.split("\n")[0]).toContain("Home");
+  expect(text).toContain("#7");
+});
+
+test("`/` opens Search over the Repository view, and `esc` goes back to it", async () => {
+  const tui = busy();
+  await tui.press("r");
+
+  const text = await tui.press("/");
+
+  expect(text).toContain(SEARCH_FOOTER);
+  // The repository's own tabs are still drawn under the box's edge.
+  expect(text).toContain("PRs");
+
+  const back = await tui.press("escape");
+  expect(back).not.toContain(SEARCH_FOOTER);
+  expect(back.split("\n")[0]).toContain("Home › acme/busy");
+});
+
+test("a letter goes to the query, not to the keys the app keeps", async () => {
+  const tui = busy();
+  await tui.press("/");
+
+  // `q` and `h` quit and go back everywhere else; in Search's query they are letters.
+  const text = await tui.type("qh");
+
+  expect(text).toContain("/ qh");
+  expect(text).toContain(SEARCH_FOOTER);
+  expect(text.split("\n")[0]).toContain("Home");
+});
+
+test("`esc` closes Search and returns to the screen it was opened from", async () => {
+  const tui = busy();
+  await tui.press("/");
+  await tui.type("q");
+
+  const text = await tui.press("escape");
+
+  expect(text).not.toContain(SEARCH_FOOTER);
+  // Home's own footer, and Home's trail.
+  expect(text).toContain("j/k move");
+  expect(text.split("\n")[0]).toContain("Home");
+});
+
+test("`enter` on a repository result takes Search's place, so `esc` there returns to the opener", async () => {
+  const tui = busy();
+  await tui.press("/");
+  await tui.type("acme/busy");
+
+  const text = await tui.press("enter");
+
+  expect(text).not.toContain(SEARCH_FOOTER);
+  expect(text.split("\n")[0]).toContain("Home › acme/busy");
+
+  const back = await tui.press("escape");
+  expect(back.split("\n")[0]).toContain("Home");
+  expect(back.split("\n")[0]).not.toContain("acme/busy");
+});
+
+test("`enter` on the offer to track tracks it, asks the poller and opens its Repository view", async () => {
+  const tui = busy();
+  await tui.press("/");
+  await tui.type("acme/new");
+
+  const text = await tui.press("enter");
+
+  expect(tui.store.trackedRepositories()).toContain("acme/new");
+  expect(tui.refreshed).toContain("acme/new");
+  // One enter tracks and opens the view, in Search's place: `esc` goes back to Search's own opener.
+  expect(text).not.toContain(SEARCH_FOOTER);
+  expect(text.split("\n")[0]).toContain("Home › acme/new");
+
+  const back = await tui.press("escape");
+  expect(back.split("\n")[0]).toContain("Home");
+});
+
+test("a Track GitHub would not make says why in the footer, until the next key", async () => {
+  const tui = busy({ githubRunner: refusing() });
+  await tui.press("/");
+  await tui.type("acme/nope");
+
+  const refused = await tui.press("enter");
+
+  expect(refused).toContain("acme/nope not found, or you have no access");
+  expect(tui.store.trackedRepositories()).not.toContain("acme/nope");
+
+  // The next key puts the words away and the sketch's footer is back.
+  const next = await tui.press("tab");
+  expect(next).not.toContain("not found, or you have no access");
+  expect(next).toContain(SEARCH_FOOTER);
+});
+
+test("a second `enter` while the offer's Track is in flight tracks it once", async () => {
+  // The Track GitHub is checking, landed by the test once both keys have been pressed.
+  const landing: Array<() => void> = [];
+  const asked: string[] = [];
+  const tui = busy({
+    githubRunner: async (args) => {
+      const repo = (args.at(-1) ?? "").replace(/^repos\//, "");
+      asked.push(repo);
+      await new Promise<void>((resolve) => landing.push(resolve));
+      return { status: 200, body: JSON.stringify({ full_name: repo }), stderr: "", headers: {} };
+    },
+  });
+  await tui.press("/");
+  await tui.type("acme/new");
+
+  // The offer is still the row under the cursor while the first Track is unanswered.
+  tui.app.press("enter");
+  tui.app.press("enter");
+  for (const land of landing) land();
+  const text = await tui.text();
+
+  // One Track write per offer: one gh check, one poller refresh, one Repository view.
+  expect(asked).toEqual(["acme/new"]);
+  expect(tui.refreshed).toContain("acme/new");
+  expect(tui.store.trackedRepositories()).toContain("acme/new");
+  expect(text.split("\n")[0]).toContain("Home › acme/new");
+});
+
+test("a Track the runner threw out of says why in the footer, until the next key", async () => {
+  const tui = busy({
+    githubRunner: async () => {
+      throw new Error("gh threw");
+    },
+  });
+  await tui.press("/");
+  await tui.type("acme/new");
+
+  const refused = await tui.press("enter");
+
+  expect(refused).toContain("Couldn't reach GitHub, try again");
+  expect(tui.store.trackedRepositories()).not.toContain("acme/new");
+
+  const next = await tui.press("tab");
+  expect(next).not.toContain("Couldn't reach GitHub");
+  expect(next).toContain(SEARCH_FOOTER);
+});
+
+test("`enter` on an Item result opens nothing until the Item page exists", async () => {
+  const tui = busy();
+  await tui.press("/");
+  await tui.type("Fix");
+
+  // TODO(tui-item): the Item page is not on main yet, so Search stays where it is.
+  const text = await tui.press("enter");
+
+  expect(text).toContain(SEARCH_FOOTER);
+  expect(text.split("\n")[0]).toContain("Home");
+});
+
+test("`p` pins the Issue under the cursor through the store", async () => {
+  const tui = busy();
+  await tui.press("/");
+  await tui.type("Epic");
+  await tui.press("tab");
+
+  await tui.press("p");
+
+  expect(tui.store.pins()).toEqual([{ repo: "acme/busy", number: 280 }]);
+});
+
+test("`x` asks for `y`, and then untracks the repository through the store", async () => {
+  const tui = busy();
+  await tui.press("/");
+  await tui.type("acme/busy");
+  await tui.press("tab");
+
+  const asking = await tui.press("x");
+  expect(asking).toContain("Untrack acme/busy? y/n");
+  expect(tui.store.trackedRepositories()).toContain("acme/busy");
+
+  const text = await tui.press("y");
+  expect(tui.store.trackedRepositories()).not.toContain("acme/busy");
+  expect(text).not.toContain("Untrack acme/busy?");
+});
+
+test("`y` copies the result's GitHub link and raises the popup", async () => {
+  const tui = busy();
+  await tui.press("/");
+  await tui.type("acme/busy");
+  await tui.press("tab");
+
+  const text = await tui.press("y");
+
+  expect(text).toContain("Copied https://github.com/acme/busy");
+});
+
+test("`o` opens the result on GitHub", async () => {
+  const tui = busy();
+  await tui.press("/");
+  await tui.type("acme/busy");
+  await tui.press("tab");
+
+  await tui.press("o");
+
+  expect(tui.opened).toEqual(["https://github.com/acme/busy"]);
+});
+
+test("`?` with the results focused shows the keys Search answers", async () => {
+  const tui = busy();
+  await tui.press("/");
+  await tui.type("acme/busy");
+  await tui.press("tab");
+
+  const text = await tui.press("?");
+
+  expect(text).toContain("type in the query");
+  expect(text).toContain("close these keys");
+});

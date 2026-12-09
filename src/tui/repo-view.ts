@@ -9,7 +9,7 @@ import { drawBox, split, text, widthOf, wrap, type Frame, type Key, type Rect } 
 
 import type { RepoItems } from "../github/index.ts";
 import { CLOSED_WINDOW, NO_CLOSED_ISSUES, NO_CLOSED_PRS, NO_OPEN_ISSUES, NO_OPEN_PRS } from "../repo.ts";
-import { untrack, untrackLoss } from "../track.ts";
+import { togglePin, untrack, untrackPrompt } from "../track.ts";
 import { cornerText } from "./chrome.ts";
 import { TONE } from "./icons.ts";
 import { clampListTop, drawItem, flagsColumn, inside, keyItemList, type ItemRow } from "./item-list.ts";
@@ -48,6 +48,7 @@ const HELP: readonly HelpEntry[] = [
   ["p", "pin or unpin the Issue"],
   ["o", "open on GitHub"],
   ["y", "copy the link"],
+  ["/", "open Search"],
   ["R", "reload this repository"],
   ["x", "untrack this repository"],
 ];
@@ -300,10 +301,7 @@ export function repoScreen(deps: RepoDeps): Screen {
     if (plain && input.text === "p" && alone) {
       const item = focused?.item;
       if (!item || item.kind !== "issue") return false;
-      const changed = deps.store.isPinned(item.repo, item.number)
-        ? deps.store.unpin(item.repo, item.number)
-        : deps.store.pin(item.repo, item.number) === "pinned";
-      if (!changed) return false;
+      if (!togglePin(deps.store, item.repo, item.number)) return false;
       deps.redraw();
       return true;
     }
@@ -314,8 +312,7 @@ export function repoScreen(deps: RepoDeps): Screen {
     if (plain && input.text === "x" && alone) {
       // What it would lose is the store's and the front end's to count; a front end with no
       // records of its own has only the Pinned Issues to lose.
-      const lost = untrackLoss(deps.store, deps.repo);
-      state.confirm = lost === null ? `Untrack ${deps.repo}? y/n` : `Untrack ${deps.repo}? ${lost} y/n`;
+      state.confirm = untrackPrompt(deps.store, deps.repo);
       return true;
     }
     return false;

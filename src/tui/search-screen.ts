@@ -1,0 +1,180 @@
+// Search as a screen: the reviewed overlay (src/tui/search-view.ts) drawn over the screen the owner
+// pressed `/` on, holding the store, the poller and the browser the overlay itself cannot. It adds
+// no breadcrumb — the trail stays the opener's — and every key it leaves alone is the app's to
+// answer, so `q`, `h` and `?` work here as they do everywhere else.
+
+import type { Frame, Key, Rect } from "tui";
+
+import type { GhRunner } from "../github/index.ts";
+import { search as find, type SearchGroups } from "../search.ts";
+import { searchIndex } from "../search-index.ts";
+import { togglePin, track, untrack, untrackPrompt } from "../track.ts";
+import { repoScreen } from "./repo-view.ts";
+import type { HelpEntry, Intent, Screen, ScreenDeps } from "./screen.ts";
+import {
+  EMPTY_SEARCH,
+  draw as drawOverlay,
+  footer as searchFooter,
+  key as searchKey,
+  type SearchIntent,
+  type SearchRef,
+  type SearchState,
+} from "./search-view.ts";
+
+/** What Search needs beyond every screen's deps: the gh its Track check runs through. */
+export interface SearchDeps extends ScreenDeps {
+  /** The gh the Track check runs through; the real one by default. */
+  githubRunner?: GhRunner;
+}
+
+/** The keys, and what each does on Search. The ones every screen answers are the app's. */
+const HELP: readonly HelpEntry[] = [
+  ["letters", "type in the query"],
+  ["tab", "switch between the query and the results"],
+  ["ctrl-n ctrl-p, ↓ ↑", "move in the results"],
+  ["j k", "move in the results"],
+  ["d u, ctrl-d ctrl-u", "half a page"],
+  ["g g / G", "first result / last result"],
+  ["enter l", "open the result under the cursor"],
+  ["p", "pin or unpin the Issue"],
+  ["x", "untrack the repository"],
+  ["o", "open on GitHub"],
+  ["y", "copy the link"],
+  ["/", "back to the query"],
+  ["ctrl-u ctrl-w", "clear the query / delete the last word"],
+];
+
+/** The box the sketch draws Search in: at most 100 columns and 17 rows, centred across the body and
+ * one row down from its top, so the screen `/` was pressed on still shows around it. */
+function boxOf(body: Rect): Rect {
+  const columns = Math.min(100, Math.max(0, body.columns - 4));
+  const rows = Math.min(17, Math.max(0, body.rows - 2));
+  return { x: body.x + Math.floor((body.columns - columns) / 2), y: body.y + 1, columns, rows };
+}
+
+/**
+ * Search over `under`, the screen `/` was pressed on: it draws that screen first and its own box on
+ * top, and performs what the overlay's keys ask of the store, the poller, the browser and the app.
+ */
+export function searchScreen(deps: SearchDeps, under: Screen): Screen {
+  let state: SearchState = { ...EMPTY_SEARCH };
+  /** The repository `x` asked about, and the question the footer asks until it is answered. */
+  let asking: { repo: string; words: string } | null = null;
+  /** What a Track GitHub would not make answered, in the footer until the next key. */
+  let notice: string | null = null;
+  /** The repositories `enter` has sent a Track for, until the answer lands: one Track write per
+   * offer, however many times the owner presses it while GitHub is still checking. */
+  const tracking = new Set<string>();
+
+  /** The groups the query finds now, over the index the store holds at this frame. */
+  const groups = (): SearchGroups => find(searchIndex(deps.store), state.query);
+
+  /** A Tracked Repository's view: `replace`, so `esc` there returns to the screen Search opened on. */
+  const repoView = (repo: string): Screen =>
+    repoScreen({ repo, store: deps.store, poller: deps.poller, clock: deps.clock, open: deps.open, redraw: deps.redraw });
+
+  /** The GitHub page a row names: the cached Item's own URL, else GitHub's Item path, which
+   * redirects a PR's number to the PR. */
+  const urlOf = ({ repo, number }: SearchRef): string =>
+    number === null
+      ? `https://github.com/${repo}`
+      : (deps.store.getItem(repo, number)?.value.item.url ?? `https://github.com/${repo}/issues/${number}`);
+
+  /** Pins or unpins the Issue under the cursor, as Home's and the Repository view's `p` do. */
+  function pin({ repo, number }: SearchRef): void {
+    if (number === null) return;
+    if (togglePin(deps.store, repo, number)) deps.redraw();
+  }
+
+  /** Tracks the name the offer names the way the website's Track route does: GitHub's check first,
+   * then the Allowlist, and the poller asked for the listing the Repository view opens on. */
+  async function trackRepo(repo: string): Promise<Intent | boolean> {
+    if (tracking.has(repo)) return true;
+    tracking.add(repo);
+    try {
+      const result = await track(deps.store, repo, deps.githubRunner);
+      if (result.status !== "tracked") {
+        // The website's own words for a Track GitHub would not make, until the owner's next key.
+        notice = result.message;
+        return true;
+      }
+      void deps.poller.refreshRepo(result.repo);
+      // One `enter` tracks and opens the view: the app applies this once the Track has landed.
+      return { kind: "replace", screen: repoView(result.repo) };
+    } finally {
+      tracking.delete(repo);
+    }
+  }
+
+  /** Does what the overlay asked for, in the app's terms: a screen, the popup, or the store. */
+  function apply(intent: SearchIntent, frame: Frame): boolean | Intent | Promise<Intent | boolean> {
+    if ("close" in intent) return { kind: "pop" };
+    // The Repository view takes Search's place, so `esc` there returns to Search's own opener.
+    if ("openRepo" in intent) return { kind: "replace", screen: repoView(intent.openRepo) };
+    if ("open" in intent) {
+      // TODO(tui-item): open the Item's page once Work Item tui-item builds one.
+      return true;
+    }
+    if ("track" in intent) return trackRepo(intent.track);
+    if ("pin" in intent) {
+      pin(intent.pin);
+      return true;
+    }
+    if ("untrack" in intent) {
+      // What it would lose is the store's to count; a front end with no records of its own has only
+      // the Pinned Issues to lose.
+      asking = { repo: intent.untrack, words: untrackPrompt(deps.store, intent.untrack) };
+      return true;
+    }
+    if ("browse" in intent) {
+      deps.open(urlOf(intent.browse));
+      return true;
+    }
+    const url = urlOf(intent.copy);
+    frame.copy(url);
+    return { kind: "copied", url };
+  }
+
+  /** Applies one key: the overlay's, and what it asks of the store, the browser or the app. */
+  function key(input: Key, frame: Frame): boolean | Intent | Promise<Intent | boolean> {
+    // A notice says what the last key's Track answered, and the next key puts it away.
+    notice = null;
+    const plain = !input.ctrl && !input.alt;
+    // The untrack prompt holds every key: `y` untracks and stays, anything else cancels.
+    if (asking !== null) {
+      const { repo } = asking;
+      asking = null;
+      if (!(plain && input.text === "y" && input.alone)) return true;
+      untrack(deps.store, repo);
+      deps.redraw();
+      return true;
+    }
+    const before = state;
+    const next = searchKey(state, input, groups());
+    state = next.state;
+    if (next.intent !== null) return apply(next.intent, frame);
+    // A key the overlay left alone is the app's to answer, as it is on every other screen.
+    return before.query !== state.query || before.cursor !== state.cursor || before.focus !== state.focus;
+  }
+
+  function draw(frame: Frame, body: Rect): string | null {
+    // The screen `/` was pressed on stays behind Search: its own draw, then the box over it, and the
+    // corner says how old what is behind the box is.
+    const corner = under.draw(frame, body);
+    drawOverlay(frame, boxOf(body), state, groups(), deps.clock());
+    return corner;
+  }
+
+  return {
+    // Search adds no segment: the trail is the opener's, and the box says the rest.
+    breadcrumb: () => [],
+    draw,
+    key,
+    // The sketch's whole footer, which the app draws as it wrote it and adds nothing to. While `x`
+    // waits for its answer the footer is the question and nothing else, and a refused Track says
+    // the website's words until the next key.
+    hints: () => searchFooter(state, groups()),
+    footer: () => asking?.words ?? notice ?? searchFooter(state, groups()),
+    help: () => HELP,
+  };
+}

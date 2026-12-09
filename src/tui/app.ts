@@ -7,9 +7,11 @@
 import { runApp, split, type Frame, type Key, type Rect } from "tui";
 
 import type { Clock } from "../clock.ts";
+import type { GhRunner } from "../github/index.ts";
 import { COPIED_MS, drawCopied, drawFooter, drawHelp, drawRule, drawTopBar } from "./chrome.ts";
 import { homeScreen, type HomeDeps } from "./home.ts";
-import type { HelpEntry, Intent, Screen } from "./screen.ts";
+import type { HelpEntry, Intent, Screen, ScreenDeps } from "./screen.ts";
+import { searchScreen } from "./search-screen.ts";
 
 /** How often the screen reads the store again: ages tick, and the poller's writes arrive. */
 export const REDRAW_MS = 2000;
@@ -32,6 +34,8 @@ export interface TuiDeps extends Omit<HomeDeps, "open" | "redraw"> {
   setTimer?: SetTimer;
   /** The sentence a second front end on this store earned, until the first key dismisses it. */
   warning?: string | null;
+  /** The gh Search's Track check runs through; defaults to the real one. */
+  githubRunner?: GhRunner;
 }
 
 /** What the TUI is made of, apart from the terminal: what it draws, what a key does, how it stops. */
@@ -50,6 +54,10 @@ export interface StackDeps {
   clock: Clock;
   /** The sentence a second front end on this store earned, until the first key dismisses it. */
   warning?: string | null;
+  /** The Search screen `/` opens over the screen on top, built by whoever wired the app. */
+  search?: (under: Screen) => Screen;
+  /** Asks for the frame after a screen's late intent lands; absent, the next tick draws it. */
+  redraw?: () => void;
 }
 
 /** The screens from Home up, and what the app draws and answers for all of them. */
@@ -72,6 +80,7 @@ export interface ScreenStack {
  */
 export function screenStack(home: Screen, deps: StackDeps): ScreenStack {
   const stack: Screen[] = [home];
+  let stopped = false;
   let warning = deps.warning ?? null;
   let help = false;
   /** What `y` last copied, and until when the popup says so. */
@@ -143,7 +152,25 @@ export function screenStack(home: Screen, deps: StackDeps): ScreenStack {
       // The screen on top sees every key first: one typing in a field, or holding a confirm open,
       // must not have `q`, `h`, `?`, `esc` or `ctrl-c` answered for it. The app answers those only
       // when the screen says the key did nothing.
-      const step = top().key(input, frame);
+      const answering = top();
+      const step = answering.key(input, frame);
+      // A screen may answer once the work the key started lands: it says which screen to open after
+      // the Track it asked GitHub for, not before.
+      if (step instanceof Promise) {
+        void step.then(
+          (answer) => {
+            // The app has stopped, or the screen that asked left the stack: what it answers belongs
+            // to nobody, and no frame is owed for it.
+            if (stopped || top() !== answering) return;
+            if (typeof answer !== "boolean") apply(answer);
+            deps.redraw?.();
+          },
+          // A screen whose key threw said nothing the app can draw: the failure is the screen's to
+          // show, and catching it here keeps a late answer from taking the process down.
+          () => {},
+        );
+        return true;
+      }
       if (typeof step !== "boolean") {
         apply(step);
         return true;
@@ -155,6 +182,11 @@ export function screenStack(home: Screen, deps: StackDeps): ScreenStack {
       }
       // A paste is text, not keys: the keys that reach past the screen need a keystroke of its own.
       const plain = !input.ctrl && !input.alt && input.alone;
+      // `/` opens Search over the screen on top, as `?` opens the keys over it: every screen has it.
+      if (plain && input.text === "/" && deps.search) {
+        apply({ kind: "push", screen: deps.search(top()) });
+        return true;
+      }
       if (plain && input.text === "q") {
         if (!back()) deps.quit();
         return true;
@@ -168,6 +200,7 @@ export function screenStack(home: Screen, deps: StackDeps): ScreenStack {
     },
     screens: () => stack,
     stop: () => {
+      stopped = true;
       for (const screen of stack) screen.stop?.();
     },
   };
@@ -193,18 +226,19 @@ export function tuiParts(deps: TuiDeps): TuiParts {
     timer();
     stack.stop();
   };
-  const stack = screenStack(
-    homeScreen({
-      store,
-      poller,
-      clock,
-      open: deps.open ?? openInBrowser,
-      redraw: () => {
-        if (!stopped) redraw();
-      },
-    }),
-    { quit: deps.quit ?? halt, warning: deps.warning ?? null, clock },
-  );
+  /** Asks for another frame, unless the app has stopped: work a key started lands after the key. */
+  const redrawNow = (): void => {
+    if (!stopped) redraw();
+  };
+  const common: ScreenDeps = { store, poller, clock, open: deps.open ?? openInBrowser, redraw: redrawNow };
+  const stack = screenStack(homeScreen(common), {
+    quit: deps.quit ?? halt,
+    warning: deps.warning ?? null,
+    clock,
+    // `/` opens Search over the screen on top, as `?` opens the keys over it.
+    search: (under) => searchScreen({ ...common, githubRunner: deps.githubRunner }, under),
+    redraw: redrawNow,
+  });
   return {
     view: (frame) => {
       redraw = frame.redraw;
