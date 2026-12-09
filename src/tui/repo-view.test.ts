@@ -334,6 +334,19 @@ test("x asks before untracking, and y untracks the repository and goes back to H
   expect(screen.text()).toContain("No Tracked Repositories yet.");
 });
 
+test("a repository untracked underneath the view says not tracked, not loading forever", () => {
+  const screen = repoView({ columns: 120, rows: 30 });
+  // Untracking from Search forgets everything held for it: the listing under this view is gone,
+  // and nothing will fetch it again because it is outside the Allowlist.
+  screen.store.untrack("acme/busy");
+
+  const text = screen.text();
+
+  // The Item page's word for an Item of an untracked repository, where the loading was.
+  expect(text).toContain("not tracked");
+  expect(text).not.toContain("loading…");
+});
+
 test("x and any other key cancels: nothing is untracked and the footer goes back to the keys", () => {
   const screen = repoView({ columns: 120, rows: 30 });
 
