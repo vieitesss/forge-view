@@ -1,25 +1,15 @@
-// Home: the owner's In-flight PRs, one section per Tracked Repository, read from the cache.
-// A repository without a cached listing gets a skeleton that the server replaces once the
-// poller has fetched it (see server.ts).
+// The website's Home: the owner's In-flight PRs, one section per Tracked Repository, drawn as
+// rows from what src/home.ts says they hold. A repository without a cached listing gets a
+// skeleton that the server replaces once the poller has fetched it (see server.ts).
 
-import type { ChecksState, Item, ListedPR, RepoItems } from "../github/index.ts";
-import type { Cached } from "../store/index.ts";
+import type { ChecksState, Item, ListedPR } from "../github/index.ts";
+import { NOTHING, TRACK_COMMAND, ago, type HomeSection } from "../home.ts";
 import { itemIcon, itemStateClass } from "./badge.ts";
 import { copilotSlot } from "./copilot.ts";
 import { itemHref, repoHref } from "./hrefs.ts";
 import { html, type Child, type SafeHtml } from "./html.ts";
 import { CHECKS_ICON } from "./icons.ts";
 import { flag, reviewFlag } from "./review.ts";
-
-/** "3d ago" style age; the full timestamp stays in the title attribute. */
-export function ago(iso: string, now: number): string {
-  const minutes = Math.max(0, Math.round((now - Date.parse(iso)) / 60_000));
-  if (Number.isNaN(minutes)) return "";
-  if (minutes < 60) return `${minutes}m ago`;
-  if (minutes < 60 * 24) return `${Math.round(minutes / 60)}h ago`;
-  const days = Math.round(minutes / (60 * 24));
-  return days < 60 ? `${days}d ago` : `${Math.round(days / 30)}mo ago`;
-}
 
 const CHECKS_FLAG: Record<ChecksState, { tone: string; label: string }> = {
   SUCCESS: { tone: "ok", label: "Checks: passing" },
@@ -78,23 +68,12 @@ export const skeletonSection = (repo: string): SafeHtml =>
   html`${sectionOpen(repo)}<div class="skel head"></div><div class="skel"></div><div class="skel w60"></div></section>`;
 
 /**
- * One Tracked Repository: its name, its way out, its In-flight PRs then its Pinned Issues, and
- * the poller's last error for it. A repository with nothing to show and no error is hidden: the
- * empty string.
+ * One Tracked Repository: its name, its way out, its In-flight PRs then its Pinned Issues, and the
+ * poller's last error for it. src/home.ts decides what it holds; nothing here does.
  */
-export function repoSection(
-  repo: string,
-  cached: Cached<RepoItems> | null,
-  pinned: Item[],
-  error: string | null,
-  now: number,
-): SafeHtml | null {
-  const inFlight = cached?.value.openPRs.filter((pr) => pr.inFlight) ?? [];
-  if (!inFlight.length && !pinned.length && !error) return null;
-  const name = cached?.value.repo ?? repo;
-  const url = cached?.value.url ?? `https://github.com/${repo}`;
-  const pins = [...pinned].sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt));
-  return html`${sectionOpen(repo)}<h2><a href="${repoHref(name)}">${name}</a>
+export function repoSection(section: HomeSection, now: number): SafeHtml {
+  const { name, url, inFlight, pins, error } = section;
+  return html`${sectionOpen(section.repo)}<h2><a href="${repoHref(name)}">${name}</a>
     <a class="gh" href="${url}" target="_blank" rel="noreferrer">↗ GitHub</a></h2>
     ${inFlight.map((pr) => prRow(pr, now))}
     ${pins.map((issue) => pinnedRow(issue, now))}
@@ -104,12 +83,8 @@ export function repoSection(
 /** What Home is called: its `<title>` and the hidden heading that names the page for a screen reader. */
 export const HOME_TITLE = "home";
 
-/** What Home says when no repository has a section: its own line, and the sentence the page hands the
- * client in `data-empty`, so a row the owner unpins does not need a second copy of it. */
-const NOTHING = "No In-flight PRs or Pinned Issues in any Tracked Repository.";
-
 export function emptyMessage(tracked: number): SafeHtml {
-  return tracked ? html`${NOTHING}` : html`No Tracked Repositories yet. Add one with <code>bun src/main.ts track owner/name</code>.`;
+  return tracked ? html`${NOTHING}` : html`No Tracked Repositories yet. Add one with <code>${TRACK_COMMAND}</code>.`;
 }
 
 export const homeContent = (sections: Child, empty: Child): SafeHtml =>

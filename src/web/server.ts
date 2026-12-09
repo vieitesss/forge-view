@@ -5,7 +5,8 @@
 
 import { systemClock, type Clock } from "../clock.ts";
 import type { AgentRunner } from "../agent/index.ts";
-import { RateLimited, type BranchUpdateResult, type CopilotRequestResult, type GhRunner, type Item, type ItemDetail } from "../github/index.ts";
+import { RateLimited, type BranchUpdateResult, type CopilotRequestResult, type GhRunner, type ItemDetail } from "../github/index.ts";
+import { homeSection, type HomeSection } from "../home.ts";
 import type { Implementation, RexRunner } from "../implement/index.ts";
 import { sendFeedback } from "../review/server.ts";
 import type { Poller } from "../poller/index.ts";
@@ -149,15 +150,13 @@ export function createHandler(deps: AppDeps): (request: Request) => Promise<Resp
   const errorOf = (repo: string): string | null => poller.status().repos.find((status) => status.repo === repo)?.lastError ?? null;
 
   /**
-   * This repository's pinned Items, read from the cache as it stands now: a pin whose Issue is not
-   * cached draws no row and stays, because only a closed Issue deletes a pin.
+   * This repository's Home section, read from the cache as it stands now; null when it has nothing
+   * to show. src/home.ts decides what Home holds.
    */
-  const pinnedIssues = (repo: string): Item[] =>
-    store.pins().flatMap((pin) => {
-      if (pin.repo !== repo) return [];
-      const issue = store.itemSummary(repo, pin.number);
-      return issue?.kind === "issue" ? [issue] : [];
-    });
+  const sectionOf = (repo: string, now: number): { section: HomeSection; html: SafeHtml } | null => {
+    const section = homeSection(store, repo, errorOf(repo));
+    return section === null ? null : { section, html: repoSection(section, now) };
+  };
 
   /** Cache first: each repository renders from the store; the ones never fetched stream in. */
   function home(): Response {
@@ -166,14 +165,13 @@ export function createHandler(deps: AppDeps): (request: Request) => Promise<Resp
     const pending: string[] = [];
     let visible = 0;
     const sections = tracked.map((repo) => {
-      const cached = store.getRepo(repo);
-      if (!cached) {
+      if (!store.getRepo(repo)) {
         pending.push(repo);
         return skeletonSection(repo);
       }
-      const section = repoSection(repo, cached, pinnedIssues(repo), errorOf(repo), now);
-      if (section) visible++;
-      return section;
+      const shown = sectionOf(repo, now);
+      if (shown) visible++;
+      return shown?.html ?? null;
     });
     const empty = pending.length || visible ? "" : emptyMessage(tracked.length);
     return streamedPage(shell(HOME_TITLE, "home", homeContent(sections, empty)), pageEnd(review), async (send) => {
@@ -181,9 +179,9 @@ export function createHandler(deps: AppDeps): (request: Request) => Promise<Resp
         pending.map(async (repo) => {
           await poller.refreshRepo(repo);
           // The refresh is what tells the store an Issue closed, so the pins are read after it.
-          const section = repoSection(repo, store.getRepo(repo), pinnedIssues(repo), errorOf(repo), clock());
-          if (section) visible++;
-          send("repo", { repo, html: section ?? "" });
+          const shown = sectionOf(repo, clock());
+          if (shown) visible++;
+          send("repo", { repo, html: shown?.html ?? "" });
         }),
       );
       if (pending.length && !visible) send("empty", { html: emptyMessage(tracked.length) });

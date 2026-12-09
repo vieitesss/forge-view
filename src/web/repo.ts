@@ -4,9 +4,10 @@
 
 import type { Item, ListedPR, RepoItems } from "../github/index.ts";
 import type { Cached } from "../store/index.ts";
+import { ago } from "../home.ts";
 import { avatar } from "./avatar.ts";
 import { itemIcon, itemStateClass } from "./badge.ts";
-import { ago, flags } from "./home.ts";
+import { flags } from "./home.ts";
 import { GH_LINK_ATTRS } from "./gh-link.ts";
 import { html, type Child, type SafeHtml } from "./html.ts";
 import { itemHref } from "./hrefs.ts";
