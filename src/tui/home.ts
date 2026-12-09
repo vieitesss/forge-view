@@ -4,20 +4,17 @@
 // the keys do to what is drawn. The chrome, the Item rows and the Preview are every screen's, and
 // live in chrome.ts, item-list.ts and preview.ts; the app keeps the keys every screen answers.
 
-import { createMarkdown, split, text, wrap, type Frame, type Key, type Rect, type StyleInput } from "tui";
+import { split, text, wrap, type Frame, type Key, type Rect, type StyleInput } from "tui";
 
-import type { Clock } from "../clock.ts";
 import type { Item, ListedPR } from "../github/index.ts";
 import { NOTHING, NO_REPOSITORIES, homeSection } from "../home.ts";
-import type { Poller } from "../poller/index.ts";
-import type { Store } from "../store/index.ts";
 import { cornerText } from "./chrome.ts";
 import { TONE } from "./icons.ts";
-import { drawItem, flagsColumn, inside, FOCUS_BG } from "./item-list.ts";
+import { FOCUS_BG, clampListTop, drawItem, flagsColumn, inside, keyItemList } from "./item-list.ts";
 import { pageOf } from "./page.ts";
-import { PREVIEW_MIN_COLUMNS, drawPreview, type Lay, type PreviewView } from "./preview.ts";
+import { PREVIEW_MIN_COLUMNS, drawPreview, keyPreview, markdownLines, previewSubject, type PreviewView } from "./preview.ts";
 import { repoScreen } from "./repo-view.ts";
-import type { HelpEntry, Intent, Screen } from "./screen.ts";
+import type { HelpEntry, Intent, Screen, ScreenDeps } from "./screen.ts";
 
 /** What the footer says the keys do; the app adds the ones every screen answers. `?` says the same
  * in full sentences. These are the sketch's words: the common keys, and nothing else. */
@@ -62,15 +59,8 @@ type HomeRow =
   | { kind: "error"; error: string }
   | { kind: "empty"; message: string };
 
-export interface HomeDeps {
-  store: Store;
-  poller: Pick<Poller, "status" | "refreshRepo">;
-  clock: Clock;
-  /** Opens an Item on GitHub; injected so a test never opens a browser. */
-  open: (url: string) => void;
-  /** Asks for another frame once work a key started has landed. */
-  redraw: () => void;
-}
+/** What Home needs to draw itself and answer keys: what every screen on the stack needs. */
+export interface HomeDeps extends ScreenDeps {}
 
 export function homeScreen(deps: HomeDeps): Screen {
   const state = {
@@ -87,7 +77,6 @@ export function homeScreen(deps: HomeDeps): Screen {
     reloading: false,
     /** A `g` that a second `g` makes `gg`. */
     halfG: false,
-    markdown: null as ReturnType<typeof createMarkdown> | null,
   };
   /** The repositories already asked for: one the store has never fetched is asked for once. */
   const asked = new Set<string>();
@@ -159,10 +148,7 @@ export function homeScreen(deps: HomeDeps): Screen {
   }
 
   /** Caches an Item's Markdown laid out for this width, once per frame's styles. */
-  const lines: Lay = (frame, source, columns) => {
-    state.markdown ??= createMarkdown(frame.styles, frame.theme);
-    return state.markdown.lines(source, columns);
-  };
+  const lines = markdownLines();
 
   /** Draws Home's body and says how old the data the corner ages is. */
   function draw(frame: Frame, body: Rect): string | null {
@@ -192,9 +178,7 @@ export function homeScreen(deps: HomeDeps): Screen {
       if ((row.kind === "item" || row.kind === "header") && ++seen === focus) focusedAt = at;
       at += heightOf(row);
     }
-    if (focusedAt < state.listTop) state.listTop = focusedAt;
-    if (focusedAt + focusHeight > state.listTop + list.rows) state.listTop = focusedAt + focusHeight - list.rows;
-    state.listTop = Math.max(0, Math.min(state.listTop, Math.max(0, total - list.rows)));
+    state.listTop = clampListTop({ top: state.listTop, rows: list.rows, total }, focusedAt, focusHeight);
 
     // One column for every PR's flags: past the widest author and age, yet inside the list.
     const flagsX = flagsColumn(list, model.items, now);
@@ -226,9 +210,7 @@ export function homeScreen(deps: HomeDeps): Screen {
 
     if (preview) {
       const focused = model.stops[focus]?.kind === "item" ? model.stops[focus] : null;
-      // An Item's Links are its own and the ones pointing at it.
-      const links = focused ? deps.store.incomingLinks(focused.item.repo, focused.item.number).length + focused.item.links.length : 0;
-      drawPreview(frame, preview, focused ? { item: focused.item, pr: focused.pr, links } : null, now, lines, state.preview);
+      drawPreview(frame, preview, previewSubject(deps.store, focused), now, lines, state.preview);
     }
 
     // A repository with nothing to group is not on the screen, so the corner has nothing to age.
@@ -284,10 +266,10 @@ export function homeScreen(deps: HomeDeps): Screen {
     // A held `g` waits for its second, and anything else forgets it.
     if (!(plain && input.text === "g")) state.halfG = false;
 
-    if (input.name === "down" || (plain && input.text === "j")) return move(focus + 1);
-    if (input.name === "up" || (plain && input.text === "k")) return move(focus - 1);
-    if ((input.ctrl && input.text === "d") || (plain && input.text === "d")) return move(focus + state.page);
-    if ((input.ctrl && input.text === "u") || (plain && input.text === "u")) return move(focus - state.page);
+    // The keys every list answers: one Item, half a page, the focused Item's link.
+    const step = keyItemList(input, frame, { focus, page: state.page, focused, open: deps.open });
+    if (typeof step === "number") return move(step);
+    if (step !== null) return step;
     if (plain && input.text === "G") return move(lastItem);
     if (plain && input.text === "g") {
       if (!state.halfG) {
@@ -296,39 +278,13 @@ export function homeScreen(deps: HomeDeps): Screen {
       }
       return move(firstItem);
     }
-    if (plain && input.text === "J") {
-      state.preview.top = Math.min(state.preview.max, state.preview.top + 1);
-      return true;
-    }
-    if (plain && input.text === "K") {
-      state.preview.top = Math.max(0, state.preview.top - 1);
-      return true;
-    }
-    if (plain && input.text === "D") {
-      state.preview.top = Math.min(state.preview.max, state.preview.top + state.preview.page);
-      return true;
-    }
-    if (plain && input.text === "U") {
-      state.preview.top = Math.max(0, state.preview.top - state.preview.page);
-      return true;
-    }
+    if (keyPreview(state.preview, input)) return true;
     if (plain && input.text === "p" && alone) {
       if (!focused?.pinned || !deps.store.unpin(focused.item.repo, focused.item.number)) return false;
       // The Item is gone, so the focus is on another one now: its Preview starts at its own top.
       move(focus);
       deps.redraw();
       return true;
-    }
-    if (plain && input.text === "o" && alone) {
-      if (!focused) return false;
-      deps.open(focused.item.url);
-      return true;
-    }
-    if (plain && input.text === "y" && alone) {
-      if (!focused) return false;
-      frame.copy(focused.item.url);
-      // The app raises the popup and retires it on its redraw tick: Home keeps no state for it.
-      return { kind: "copied", url: focused.item.url };
     }
     if (plain && input.text === "R" && alone) {
       void reload(model.shown);

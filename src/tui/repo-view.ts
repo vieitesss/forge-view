@@ -5,19 +5,17 @@
 // every screen's, and live in chrome.ts, item-list.ts and preview.ts; the app keeps the keys every
 // screen answers.
 
-import { createMarkdown, drawBox, split, text, widthOf, wrap, type Frame, type Key, type Rect } from "tui";
+import { drawBox, split, text, widthOf, wrap, type Frame, type Key, type Rect } from "tui";
 
-import type { Clock } from "../clock.ts";
 import type { RepoItems } from "../github/index.ts";
-import type { Poller } from "../poller/index.ts";
 import { CLOSED_WINDOW, NO_CLOSED_ISSUES, NO_CLOSED_PRS, NO_OPEN_ISSUES, NO_OPEN_PRS } from "../repo.ts";
-import type { Store } from "../store/index.ts";
 import { untrack, untrackLoss } from "../track.ts";
 import { cornerText } from "./chrome.ts";
 import { TONE } from "./icons.ts";
-import { drawItem, flagsColumn, inside, type ItemRow } from "./item-list.ts";
-import { PREVIEW_MIN_COLUMNS, drawPreview, type Lay, type PreviewView } from "./preview.ts";
-import type { HelpEntry, Intent, Screen } from "./screen.ts";
+import { clampListTop, drawItem, flagsColumn, inside, keyItemList, type ItemRow } from "./item-list.ts";
+import { pageOf } from "./page.ts";
+import { PREVIEW_MIN_COLUMNS, drawPreview, keyPreview, markdownLines, previewSubject, type PreviewView } from "./preview.ts";
+import type { HelpEntry, Intent, Screen, ScreenDeps } from "./screen.ts";
 
 /** The two tabs, in the order the keys number them: `1` opens PRs, `2` Issues. */
 const TABS = ["prs", "issues"] as const;
@@ -31,9 +29,6 @@ const TABS_ROWS = 3;
 
 /** What a tab is called on its label. */
 const TAB_NAME: Record<Tab, string> = { prs: "PRs", issues: "Issues" };
-
-/** How many Items `d` and `u` move through: half of the list's rows, and an Item is two rows. */
-const pageOfItems = (rows: number): number => Math.max(1, Math.floor(rows / 4));
 
 /** What the footer says the keys do: the sketch's common keys, and the app's `? help · esc back`
  * after them. An open confirm is the question and nothing else, so it says the whole footer. */
@@ -73,16 +68,10 @@ interface Model {
   error: string | null;
 }
 
-export interface RepoDeps {
+/** What the Repository view needs: what every screen needs, and the repository it shows. */
+export interface RepoDeps extends ScreenDeps {
   /** The Tracked Repository, as the Allowlist spells it. */
   repo: string;
-  store: Store;
-  poller: Pick<Poller, "status" | "refreshRepo">;
-  clock: Clock;
-  /** Opens an Item on GitHub; injected so a test never opens a browser. */
-  open: (url: string) => void;
-  /** Asks for another frame once work a key started has landed. */
-  redraw: () => void;
 }
 
 /** One tab's list as the cache holds it now. */
@@ -126,7 +115,6 @@ export function repoScreen(deps: RepoDeps): Screen {
     halfG: false,
     /** What `x` asks in the footer while it waits for `y`; null when it asks nothing. */
     confirm: null as string | null,
-    markdown: null as ReturnType<typeof createMarkdown> | null,
   };
   /** Whether the repository has already been asked for: one nothing has fetched is asked once. */
   let asked = false;
@@ -158,10 +146,7 @@ export function repoScreen(deps: RepoDeps): Screen {
   }
 
   /** Caches an Item's Markdown laid out for this width, once per frame's styles. */
-  const lines: Lay = (frame, source, columns) => {
-    state.markdown ??= createMarkdown(frame.styles, frame.theme);
-    return state.markdown.lines(source, columns);
-  };
+  const lines = markdownLines();
 
   /** Draws the repository's body and says how old the listing it drew is. */
   function draw(frame: Frame, body: Rect): string | null {
@@ -179,13 +164,11 @@ export function repoScreen(deps: RepoDeps): Screen {
     drawTabs(frame, tabs, model.counts);
 
     state.focus = Math.min(Math.max(0, state.focus), Math.max(0, model.rows.length - 1));
-    state.page = pageOfItems(list.rows);
+    state.page = pageOf(list.rows, 2);
 
     // Where the focused Item sits in the list, in lines from its top, so the list can scroll to it.
     const total = model.rows.length * 2;
-    if (state.focus * 2 < state.listTop) state.listTop = state.focus * 2;
-    if (state.focus * 2 + 2 > state.listTop + list.rows) state.listTop = state.focus * 2 + 2 - list.rows;
-    state.listTop = Math.max(0, Math.min(state.listTop, Math.max(0, total - list.rows)));
+    state.listTop = clampListTop({ top: state.listTop, rows: list.rows, total }, state.focus * 2, 2);
 
     // One column for every PR's flags: past the widest author and age, yet inside the list.
     const flagsX = flagsColumn(list, model.rows, now);
@@ -212,10 +195,7 @@ export function repoScreen(deps: RepoDeps): Screen {
     if (model.window && inside(list, y + 1)) text(frame, list.x, y + 1, CLOSED_WINDOW, muted, list);
 
     if (preview) {
-      const focused = model.rows[state.focus];
-      // An Item's Links are its own and the ones pointing at it.
-      const links = focused ? deps.store.incomingLinks(focused.item.repo, focused.item.number).length + focused.item.links.length : 0;
-      drawPreview(frame, preview, focused ? { item: focused.item, pr: focused.pr, links } : null, now, lines, state.preview);
+      drawPreview(frame, preview, previewSubject(deps.store, model.rows[state.focus]), now, lines, state.preview);
     }
 
     return cornerText(deps.poller.status(), model.fetchedAt, state.reloading, now);
@@ -309,27 +289,12 @@ export function repoScreen(deps: RepoDeps): Screen {
       state.list[state.tab] = state.list[state.tab] === "open" ? "closed" : "open";
       return move(0);
     }
-    if (input.name === "down" || (plain && input.text === "j")) return move(state.focus + 1);
-    if (input.name === "up" || (plain && input.text === "k")) return move(state.focus - 1);
-    if ((input.ctrl && input.text === "d") || (plain && input.text === "d")) return move(state.focus + state.page);
-    if ((input.ctrl && input.text === "u") || (plain && input.text === "u")) return move(state.focus - state.page);
+    // The keys every list answers: one Item, half a page, the focused Item's link.
+    const step = keyItemList(input, frame, { focus: state.focus, page: state.page, focused: focused ?? null, open: deps.open });
+    if (typeof step === "number") return move(step);
+    if (step !== null) return step;
     if (plain && input.text === "G") return move(last);
-    if (plain && input.text === "J") {
-      state.preview.top = Math.min(state.preview.max, state.preview.top + 1);
-      return true;
-    }
-    if (plain && input.text === "K") {
-      state.preview.top = Math.max(0, state.preview.top - 1);
-      return true;
-    }
-    if (plain && input.text === "D") {
-      state.preview.top = Math.min(state.preview.max, state.preview.top + state.preview.page);
-      return true;
-    }
-    if (plain && input.text === "U") {
-      state.preview.top = Math.max(0, state.preview.top - state.preview.page);
-      return true;
-    }
+    if (keyPreview(state.preview, input)) return true;
     // TODO(tui-item): open the Item's page once Work Item tui-item builds one.
     if (input.name === "enter" || (plain && input.text === "l")) return false;
     if (plain && input.text === "p" && alone) {
@@ -341,17 +306,6 @@ export function repoScreen(deps: RepoDeps): Screen {
       if (!changed) return false;
       deps.redraw();
       return true;
-    }
-    if (plain && input.text === "o" && alone) {
-      if (!focused) return false;
-      deps.open(focused.item.url);
-      return true;
-    }
-    if (plain && input.text === "y" && alone) {
-      if (!focused) return false;
-      frame.copy(focused.item.url);
-      // The app raises the popup and retires it on its redraw tick: this screen keeps no state for it.
-      return { kind: "copied", url: focused.item.url };
     }
     if (plain && input.text === "R" && alone) {
       void reload();

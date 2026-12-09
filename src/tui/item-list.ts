@@ -2,11 +2,12 @@
 // long ago, and a PR's review, checks and Copilot flags in their fixed slots. Every list screen
 // draws Items this way, and the focused one sits on a band of its own, so it lives here.
 
-import { text, truncate, widthOf, type Frame, type Rect, type StyleInput } from "tui";
+import { text, truncate, widthOf, type Frame, type Key, type Rect, type StyleInput } from "tui";
 
 import type { Item, ListedPR } from "../github/index.ts";
 import { ago } from "../home.ts";
 import { TONE, flagSlots, itemMark } from "./icons.ts";
+import type { Intent } from "./screen.ts";
 
 /** The background across the focused Item's two rows: the website's light accent tint, beside
  * the website's colours the icons are drawn in. */
@@ -23,6 +24,69 @@ export interface ItemRow {
 
 /** Whether a line drawn for a list falls inside the list's box. */
 export const inside = (rect: Rect, y: number): boolean => y >= rect.y && y < rect.y + rect.rows;
+
+/** What a list shows, and where it shows it from: the screen owns it, the keys and the draw move it. */
+export interface ListViewport {
+  /** The list's first line on screen, in lines from the top of the list. */
+  top: number;
+  /** How many rows the list has. */
+  rows: number;
+  /** How many lines the whole list takes. */
+  total: number;
+}
+
+/**
+ * Where a list's top goes so the focused row shows whole and the list stays inside its box: what
+ * every two-row Item list does when the focus moves, the list shrinks, or the screen resizes.
+ */
+export function clampListTop(view: ListViewport, focusAt: number, focusHeight: number): number {
+  let top = view.top;
+  if (focusAt < top) top = focusAt;
+  if (focusAt + focusHeight > top + view.rows) top = focusAt + focusHeight - view.rows;
+  return Math.max(0, Math.min(top, Math.max(0, view.total - view.rows)));
+}
+
+/** What the keys every list answers did: the Item the focus moves to, or what the app should do. */
+export type ListKey = number | Intent | true;
+
+/** What a list's common keys need to know to answer. */
+export interface ListKeys {
+  /** The Item the keys are on. */
+  focus: number;
+  /** How many Items `d`/`u` move through: half a page, as the last draw found it. */
+  page: number;
+  /** The Item the focus is on now, or null when the list has none. */
+  focused: ItemRow | null;
+  /** Opens a link on GitHub: `o`'s way out, injected so a test never opens a browser. */
+  open: (url: string) => void;
+}
+
+/**
+ * Applies the keys every two-row Item list answers the same way: the arrows and `j`/`k` move one
+ * Item, `d`/`u` and their ctrl twins half a page, `o` opens the focused Item on GitHub and `y`
+ * copies its link. Says what it did, or null when the key is not one of them or no Item is focused
+ * to open or copy.
+ */
+export function keyItemList(input: Key, frame: Frame, list: ListKeys): ListKey | null {
+  const plain = !input.ctrl && !input.alt;
+  if (input.name === "down" || (plain && input.text === "j")) return list.focus + 1;
+  if (input.name === "up" || (plain && input.text === "k")) return list.focus - 1;
+  if ((input.ctrl && input.text === "d") || (plain && input.text === "d")) return list.focus + list.page;
+  if ((input.ctrl && input.text === "u") || (plain && input.text === "u")) return list.focus - list.page;
+  // A paste is text, not keys: the keys that reach past the screen need a keystroke of its own.
+  if (!plain || !input.alone || !list.focused) return null;
+  const url = list.focused.item.url;
+  if (input.text === "o") {
+    list.open(url);
+    return true;
+  }
+  if (input.text === "y") {
+    // The app raises the popup and retires it on its redraw tick: the list keeps no state for it.
+    frame.copy(url);
+    return { kind: "copied", url };
+  }
+  return null;
+}
 
 /** An Item's second row before its flags: who opened it and how long since it changed. */
 export function metaOf(item: { author?: string | null; updatedAt: string }, now: number): string {
