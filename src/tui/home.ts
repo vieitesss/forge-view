@@ -42,7 +42,7 @@ interface Model {
   /** The rows the keys stop on, top to bottom: each repository's header and its Items. */
   stops: Array<Extract<HomeRow, { kind: "header" | "item" }>>;
   items: Array<Extract<HomeRow, { kind: "item" }>>;
-  /** When the oldest repository listing on screen was fetched; null when none is on screen. */
+  /** When the oldest repository listing the store holds was fetched; null when it holds none. */
   oldest: Date | null;
   /** Tracked Repositories the store has never fetched: the screen asks for them once. */
   awaiting: string[];
@@ -93,6 +93,7 @@ export function homeScreen(deps: HomeDeps): Screen {
     const awaiting: string[] = [];
     const showing: string[] = [];
     let oldest: Date | null = null;
+    let stored: Date | null = null;
     const status = deps.poller.status();
     const tracked = deps.store.trackedRepositories();
     for (const repo of tracked) {
@@ -109,10 +110,13 @@ export function homeScreen(deps: HomeDeps): Screen {
         rows.push(error ? { kind: "error", error } : { kind: "loading" });
         continue;
       }
+      // The listings the store holds, on screen or not: an Allowlist whose repositories have
+      // nothing to group is loaded too, and the corner ages it rather than claiming to load.
+      if (stored === null || cached.fetchedAt.getTime() < stored.getTime()) stored = cached.fetchedAt;
       const section = homeSection(deps.store, repo, error);
       if (!section) continue;
-      // The corner ages what the screen shows: a repository with nothing to group is not on it.
-      if (cached && (oldest === null || cached.fetchedAt.getTime() < oldest.getTime())) oldest = cached.fetchedAt;
+      // The corner ages what the screen shows, and the store's listings when it shows none.
+      if (oldest === null || cached.fetchedAt.getTime() < oldest.getTime()) oldest = cached.fetchedAt;
       showing.push(repo);
       const header: Model["stops"][number] = { kind: "header", repo, name: section.name };
       rows.push(header);
@@ -133,7 +137,9 @@ export function homeScreen(deps: HomeDeps): Screen {
     }
     if (!tracked.length) rows.push({ kind: "empty", message: NO_REPOSITORIES });
     else if (!rows.length) rows.push({ kind: "empty", message: NOTHING });
-    return { rows, stops, items, oldest, awaiting, shown: showing, tracked: tracked.length };
+    // A repository still on its way is what the body says is loading, so the corner says it too;
+    // otherwise the corner ages the store's listings, whether or not one had anything to group.
+    return { rows, stops, items, oldest: oldest ?? (awaiting.length ? null : stored), awaiting, shown: showing, tracked: tracked.length };
   }
 
   /**
@@ -221,7 +227,7 @@ export function homeScreen(deps: HomeDeps): Screen {
       drawPreview(frame, preview, previewSubject(deps.store, focused), now, lines, state.preview);
     }
 
-    // A repository with nothing to group is not on the screen, so the corner has nothing to age.
+    // Nothing on the screen still ages the store's listings; only an empty Allowlist has no age.
     return model.tracked ? cornerText(deps.poller.status(), model.oldest, state.reloading, now) : null;
   }
 
