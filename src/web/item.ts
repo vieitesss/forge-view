@@ -1,7 +1,7 @@
 // The Item page: a sticky header with tabs, then Overview (graph slot, body) and
 // History. Pure HTML from an `ItemDetail`; the server decides when to send it (see server.ts).
 
-import type { CheckRun, Comment, Commit, Item, ItemDetail, MergeState, Review, ReviewDecision, ReviewThread } from "../github/index.ts";
+import { behindBase, groupOfCheck, type CheckGroup, type CheckRun, type Comment, type Commit, type Item, type ItemDetail, type MergeState, type Review, type ReviewDecision, type ReviewThread } from "../github/index.ts";
 import type { AgentPanelParts } from "./agent-panel.ts";
 import { avatar } from "./avatar.ts";
 import { itemBadge, itemIcon, itemStateClass } from "./badge.ts";
@@ -73,10 +73,7 @@ function mergeNote(detail: ItemDetail): SafeHtml | null {
   const { item, merge } = detail;
   const open = item.state === "OPEN";
   const conflict = open && merge?.mergeable === "CONFLICTING" ? conflictNote(item.url) : null;
-  const update =
-    open && merge != null && merge.mergeable !== "CONFLICTING" && merge.viewerCanUpdateBranch && merge.status === "BEHIND"
-      ? updateButton(item.repo, item.number)
-      : null;
+  const update = behindBase(item, merge) ? updateButton(item.repo, item.number) : null;
   return conflict || update ? html`${conflict}${update}` : null;
 }
 
@@ -161,19 +158,11 @@ const bodyHtml = (body: string, bodyHTML: string): SafeHtml => {
 
 /* ---------- checks ---------- */
 
-type CheckGroup = "failing" | "pending" | "success";
 const GROUP_ORDER: CheckGroup[] = ["failing", "pending", "success"];
 
 const stateOf = (check: CheckRun): string => (check.conclusion ?? check.status).toLowerCase();
 
-function groupOf(check: CheckRun): CheckGroup {
-  const state = stateOf(check);
-  if (/fail|error|cancel|timed|action_required/.test(state)) return "failing";
-  if (/success|passed|neutral|skipped/.test(state)) return "success";
-  return "pending";
-}
-
-const rank = (check: CheckRun): number => GROUP_ORDER.indexOf(groupOf(check));
+const rank = (check: CheckRun): number => GROUP_ORDER.indexOf(groupOfCheck(check));
 
 const checkRow = (check: CheckRun): SafeHtml =>
   html`<li><span class="state">${stateOf(check)}</span> ${check.name}${check.url && html` ${ghLink(check.url)}`}</li>`;
@@ -194,7 +183,7 @@ function jobsOf(checks: CheckRun[]): Job[] {
   return [...byName.entries()]
     .map(([name, members]) => {
       const sorted = [...members].sort((a, b) => rank(a) - rank(b));
-      return { name, checks: sorted, worst: groupOf(sorted[0] as CheckRun) };
+      return { name, checks: sorted, worst: groupOfCheck(sorted[0] as CheckRun) };
     })
     .sort((a, b) => GROUP_ORDER.indexOf(a.worst) - GROUP_ORDER.indexOf(b.worst));
 }
@@ -203,7 +192,7 @@ function jobHtml(job: Job): SafeHtml {
   if (job.checks.length === 1) {
     return html`<div class="check-row ${job.worst}"><span class="dot"></span><ul>${checkRow(job.checks[0] as CheckRun)}</ul></div>`;
   }
-  const failing = job.checks.filter((check) => groupOf(check) === "failing").length;
+  const failing = job.checks.filter((check) => groupOfCheck(check) === "failing").length;
   const summary =
     job.worst === "success"
       ? `${job.checks.length} checks · passing`
@@ -215,7 +204,7 @@ function jobHtml(job: Job): SafeHtml {
 function checksSummary(checks: CheckRun[]): SafeHtml {
   if (checks.length === 0) return html`<span class="muted">no checks</span>`;
   const counts = { failing: 0, pending: 0, success: 0 };
-  for (const check of checks) counts[groupOf(check)]++;
+  for (const check of checks) counts[groupOfCheck(check)]++;
   const overall: CheckGroup = counts.failing ? "failing" : counts.pending ? "pending" : "success";
   const label = overall === "success" ? "passing" : overall;
   const n = overall === "success" ? checks.length : counts[overall];

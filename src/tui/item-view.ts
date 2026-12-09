@@ -6,13 +6,13 @@
 
 import { drawLines, text, truncate, widthOf, wrap, type Frame, type Key, type Rect, type StyleInput } from "tui";
 
-import type { BranchUpdateResult, CheckRun, Item, ItemDetail, LinkKind, ListedPR, MergeState } from "../github/index.ts";
+import { behindBase, groupOfCheck, type BranchUpdateResult, type CheckGroup, type CheckRun, type Item, type ItemDetail, type LinkKind, type ListedPR, type MergeState } from "../github/index.ts";
 import { linkRows, type LinkRow } from "../github/links.ts";
 import { ago } from "../home.ts";
 import type { Poller } from "../poller/index.ts";
 import { cornerText, overlay } from "./chrome.ts";
 import { NF, TONE, checksMark, copilotMark, flagSlots, itemMark, reviewMark, type Mark, type Tone } from "./icons.ts";
-import { FOCUS_BG, clampListTop } from "./item-list.ts";
+import { FLAGS_COLUMNS, FOCUS_BG, clampListTop } from "./item-list.ts";
 import { pageOf } from "./page.ts";
 import { markdownLines } from "./preview.ts";
 import type { HelpEntry, Intent, Screen, ScreenDeps } from "./screen.ts";
@@ -117,18 +117,6 @@ export interface ItemDeps extends ScreenDeps {
   updateBranch: (repo: string, number: number) => Promise<BranchUpdateResult>;
 }
 
-/** The checks the website counts as failing, passing, or neither yet. */
-const FAILED = /fail|error|cancel|timed|action_required/;
-const PASSED = /success|passed|neutral|skipped/;
-
-type CheckGroup = "failing" | "pending" | "success";
-
-const groupOfCheck = (check: CheckRun): CheckGroup => {
-  const state = (check.conclusion ?? check.status).toLowerCase();
-  if (FAILED.test(state)) return "failing";
-  return PASSED.test(state) ? "success" : "pending";
-};
-
 /**
  * A PR's checks as the header's one flag: the glyph and the colour from icons.ts, and the count
  * the website's summary puts in front of the words, as `1/4 checks failing`.
@@ -144,15 +132,6 @@ function checksSummary(checks: readonly CheckRun[]): { mark: Mark; word: string 
   return { mark, word: `${n}/${checks.length} ${mark.word}` };
 }
 
-/** Whether GitHub can merge the base branch into this PR's head, and says it is behind it. */
-const behindBase = (item: Item, merge: MergeState | null): boolean =>
-  item.kind === "pr" &&
-  item.state === "OPEN" &&
-  merge !== null &&
-  merge.mergeable !== "CONFLICTING" &&
-  merge.viewerCanUpdateBranch &&
-  merge.status === "BEHIND";
-
 /** What the header says about the base branch: a conflict a person resolves, or a branch to bring up to date. */
 const noteOf = (item: Item, merge: MergeState | null): Note | null => {
   if (item.kind !== "pr" || item.state !== "OPEN" || merge === null) return null;
@@ -163,9 +142,6 @@ const noteOf = (item: Item, merge: MergeState | null): Note | null => {
 /** The Links list's rows in the order it draws them: group by group, empty groups left out. */
 const ordered = (rows: readonly LinkRow[]): LinkRow[] =>
   GROUPS.flatMap((group) => rows.filter((row) => groupOf(row.kind) === group.key));
-
-/** The columns a PR's three flag slots take on a Link row: a glyph and a space each. */
-const FLAG_COLUMNS = 6;
 
 /** Where a Link row's three flag slots and its title start, the same column on every row. */
 interface RowColumns {
@@ -383,7 +359,7 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
     // A PR's flag slots sit in one column past the widest ref, so every title starts in the same
     // one, as the sketch's list draws it.
     const widest = Math.max(0, ...rows.map((row) => widthOf(`${row.repo}#${row.number}`)));
-    const rowColumns: RowColumns = { slots: inner.x + 4 + widest + 2, title: inner.x + 4 + widest + 2 + FLAG_COLUMNS + 2 };
+    const rowColumns: RowColumns = { slots: inner.x + 4 + widest + 2, title: inner.x + 4 + widest + 2 + FLAGS_COLUMNS + 2 };
 
     const shown = lines.slice(state.links.top, state.links.top + inner.rows);
     for (const [offset, line] of shown.entries()) {
