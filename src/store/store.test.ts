@@ -179,6 +179,40 @@ test("put then get round-trips the value and its fetched-at time", () => {
   expect(store.getRepo("prefapp/claims")?.value.openIssues).toHaveLength(1);
 });
 
+test("a cached listing is decoded once while the bytes it was decoded from stand", () => {
+  const store = openStore(":memory:");
+  store.track("prefapp/claims");
+  store.putRepo("prefapp/claims", repoItems("prefapp/claims"));
+
+  // One Home draw reads each repository's listing many times over. A read that finds the bytes it
+  // last decoded hands the same value back; decoding them again could only make a fresh one.
+  const first = store.getRepo("prefapp/claims")?.value;
+  expect(first?.openPRs).toHaveLength(2);
+  for (let read = 0; read < 15; read++) expect(store.getRepo("prefapp/claims")?.value).toBe(first);
+
+  // A write changed the bytes, so the next read is a new value: what was decoded last says nothing.
+  store.putRepo("prefapp/claims", { ...repoItems("prefapp/claims"), openPRs: [pullRequest("prefapp/claims", 3)] });
+  const second = store.getRepo("prefapp/claims")?.value;
+  expect(second).not.toBe(first);
+  expect(second?.openPRs).toHaveLength(1);
+});
+
+test("a listing the other front end wrote is read, not the one this one decoded last", () => {
+  const path = storePath();
+  const tui = openStore(path);
+  const web = openStore(path);
+  tui.track("prefapp/claims");
+  tui.putRepo("prefapp/claims", repoItems("prefapp/claims"));
+  expect(tui.getRepo("prefapp/claims")?.value.openPRs).toHaveLength(2);
+
+  // The other process's write changes the row's bytes: what this one reads is what is stored.
+  web.putRepo("prefapp/claims", { ...repoItems("prefapp/claims"), openPRs: [pullRequest("prefapp/claims", 3)] });
+  expect(tui.getRepo("prefapp/claims")?.value.openPRs).toHaveLength(1);
+
+  tui.close();
+  web.close();
+});
+
 test("an invalid repository name is rejected", () => {
   const store = openStore(":memory:");
   for (const bad of ["daggerverse", "prefapp", "prefapp/", "/claims", "prefapp/cla ims", "a/b/c", "prefapp/claims:1"]) {
