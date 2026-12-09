@@ -17,6 +17,9 @@ export interface RepoName {
   name: string;
 }
 
+/** The name without its owner: `forge` for `acme/forge`, and a bare name as it is. */
+export const repoShort = (repo: string): string => repo.split("/")[1] ?? repo;
+
 /** The identity fold for any repository text, valid or not (Links read it out of free text). */
 export const foldRepo = (repo: string): string => repo.toLowerCase();
 

@@ -21,7 +21,7 @@ import { itemPage, itemSkeleton, untrackedItem } from "./item.ts";
 import { page, pageEnd, repoShort, sectionChunk } from "./layout.ts";
 import { repoPage, repoSkeleton, untrackedRepo } from "./repo.ts";
 import { sameOrigin } from "./same-origin.ts";
-import { search, type SearchIndex, type SearchItem } from "./search.ts";
+import { search, type RepoCounts, type SearchIndex, type SearchItem } from "./search.ts";
 
 export interface AppDeps {
   store: Store;
@@ -261,16 +261,18 @@ export function createHandler(deps: AppDeps): (request: Request) => Promise<Resp
   function searchIndex(): SearchIndex {
     const repos = store.trackedRepositories();
     const items: SearchItem[] = [];
+    const counts: Record<string, RepoCounts> = {};
     for (const repo of repos) {
       const cached = store.getRepo(repo);
       if (!cached) continue;
       const { openPRs, closedPRsLast30Days, openIssues, closedLast30Days } = cached.value;
+      counts[repo] = { openPRs: openPRs.length, openIssues: openIssues.length };
       const lists = [...openPRs, ...closedPRsLast30Days, ...openIssues, ...closedLast30Days];
       for (const { repo: itemRepo, number, kind, title, state, isDraft, updatedAt } of lists) {
         items.push({ repo: itemRepo, number, kind, title, state, isDraft, updatedAt });
       }
     }
-    return { repos, items };
+    return { repos, items, counts };
   }
 
   /**
