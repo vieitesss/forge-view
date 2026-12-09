@@ -14,7 +14,7 @@ import type { Intent } from "./screen.ts";
 export const FOCUS_BG = "#ddf4ff";
 
 /** The columns a PR's three flag slots take: a glyph and a space each. */
-const FLAGS_COLUMNS = 6;
+export const FLAGS_COLUMNS = 6;
 
 /** One Item in a list, and the PR it is when it is one: a Pinned Issue has no `pr`. */
 export interface ItemRow {

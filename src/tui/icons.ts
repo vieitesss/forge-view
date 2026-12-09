@@ -28,6 +28,8 @@ export const NF = {
   review: "\uF441",
   dot: "\uF444",
   copilot: "\uF4B8",
+  sync: "\uF46A",
+  alert: "\uF421",
 } as const;
 
 /** The website's colours for the same states and flags, as `#rrggbb`. */

@@ -1,7 +1,7 @@
 // The one place that turns Item text into Links. Pure: no network, no state.
 
 import { foldRepo } from "../repo-id.ts";
-import type { Link, LinkKind, LinkTarget } from "./types.ts";
+import type { Item, Link, LinkKind, LinkTarget } from "./types.ts";
 
 /**
  * One linear pass over a body: a fenced block, an inline code span and a URL are consumed
@@ -132,4 +132,36 @@ export function withTextLinks(links: Link[], texts: string[], repo: string, numb
     for (const target of parseLinks(text, repo, number)) put(all, self, target, "mention");
   }
   return [...all.values()];
+}
+
+/** One Link as a reader of an Item sees it: the Item it names, how it reads from there, and whose
+ * Link it is. */
+export interface LinkRow extends Link {
+  /** Whether the Item in hand records this Link, rather than another Item naming it. */
+  own: boolean;
+}
+
+/**
+ * Every Link an Item has, seen from that Item: its own Links, then the ones another Item records
+ * pointing at it, one row per Item the Links name. Two Items that record the same Link are one
+ * row, in the stronger of the two kinds, and the Item's own Link wins a tie. A Link to the Item
+ * itself is no row: the page already is that Item.
+ */
+export function linkRows(item: Item, incoming: readonly Item[]): LinkRow[] {
+  const rows = new Map<string, LinkRow>();
+  const add = (target: LinkTarget, kind: LinkKind, own: boolean): void => {
+    if (isSelf(target.repo, target.number, item.repo, item.number)) return;
+    const id = key(target.repo, target.number);
+    const existing = rows.get(id);
+    // An Item's own Links come first, so a tie keeps the row its own side records.
+    if (existing !== undefined && LINK_STRENGTH[existing.kind] >= LINK_STRENGTH[kind]) return;
+    rows.set(id, { ...target, kind, own });
+  };
+  for (const link of item.links) add(link, link.kind, true);
+  for (const from of incoming) {
+    // The Link that points here, as the Item holding it records it.
+    const at = from.links.find((link) => isSelf(link.repo, link.number, item.repo, item.number));
+    if (at !== undefined) add(from, at.kind, false);
+  }
+  return [...rows.values()];
 }

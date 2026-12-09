@@ -92,6 +92,16 @@ export interface MergeState {
   viewerCanUpdateBranch: boolean;
 }
 
+/** Whether GitHub can merge the base branch into this PR's head, and says it is behind it: the one
+ * branch write both front ends offer. A detail cached before the merge state was fetched has none. */
+export const behindBase = (item: Pick<Item, "kind" | "state">, merge: MergeState | null): boolean =>
+  item.kind === "pr" &&
+  item.state === "OPEN" &&
+  merge != null &&
+  merge.mergeable !== "CONFLICTING" &&
+  merge.viewerCanUpdateBranch &&
+  merge.status === "BEHIND";
+
 /** What an open PR row shows beyond an Item. An issue has neither. */
 export interface PullRequest extends Item {
   checks: ChecksState | null;
@@ -157,6 +167,20 @@ export interface CheckRun {
   conclusion: string | null;
   url: string | null;
 }
+
+/** Which way a check counts: the website's three groups, and the TUI's one flag. */
+export type CheckGroup = "failing" | "pending" | "success";
+
+/** The checks GitHub counts as failing and as passing; anything else has yet to report. */
+const FAILED = /fail|error|cancel|timed|action_required/;
+const PASSED = /success|passed|neutral|skipped/;
+
+/** Which group a check falls in, from its conclusion, or its status while it has none. */
+export const groupOfCheck = (check: CheckRun): CheckGroup => {
+  const state = (check.conclusion ?? check.status).toLowerCase();
+  if (FAILED.test(state)) return "failing";
+  return PASSED.test(state) ? "success" : "pending";
+};
 
 export interface ChangedFile {
   path: string;
