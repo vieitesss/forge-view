@@ -73,6 +73,18 @@ const rules: Rule[] = [
         : null,
   },
   {
+    // Nerd Font glyphs live in one place, NF in src/tui/icons.ts, so a screen never carries its own
+    // copy of a glyph. They sit in Unicode's private-use areas, as escapes or as literal characters.
+    files: ["src/**/*.ts"],
+    skip: (path) => path === "src/tui/icons.ts" || path.endsWith(".test.ts"),
+    check: (line) =>
+      /\\u(?:[eE][0-9a-fA-F]{3}|[fF][0-8][0-9a-fA-F]{2})|\\u\{0*(?:[eE][0-9a-fA-F]{3}|[fF][0-8][0-9a-fA-F]{2}|[fF][0-9a-fA-F]{4}|10[0-9a-fA-F]{4})\}|[-\u{F0000}-\u{10FFFF}]/u.test(
+        line,
+      )
+        ? "take Nerd Font glyphs from NF in src/tui/icons.ts, not a local constant"
+        : null,
+  },
+  {
     // Spacing — margins, padding, gaps and pins — uses the scale, so the scale stays the single
     // source: an on-scale value is its token, and anything else is allowed above or a fix.
     files: ["src/web/styles.ts"],

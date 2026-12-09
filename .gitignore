@@ -3,3 +3,5 @@ node_modules/
 .claude/worktrees/
 .sandbox/
 .e2e/
+.verify/
+test/e2e/verify/

@@ -1444,3 +1444,92 @@ test("the History tab says its own keys in the footer and in ?", () => {
   expect(page.text()).not.toContain("fold or unfold the entry");
   expect(page.text()).toContain("scroll the body");
 });
+
+// The whole screen, so a layout change shows in the diff as the screen it draws (as in home.test.ts).
+test("a PR's page draws the whole screen", () => {
+  const page = show({ columns: 120, rows: 30 });
+  page.store.track("acme/busy");
+  page.store.putItem(
+    "acme/busy",
+    7,
+    detail(pr("acme/busy", 7, { title: "Fix the thing", body: "# Why\n\nBecause it is broken.", links: [link(12, "closing")] }), {
+      reviewDecision: "CHANGES_REQUESTED",
+      checks: [check("unit", "FAILURE"), check("lint", "SUCCESS")],
+      merge: { mergeable: "MERGEABLE", status: "BEHIND", viewerCanUpdateBranch: true },
+    }),
+  );
+
+  expect(page.screen().map((line) => line.trimEnd()).join("\n")).toMatchInlineSnapshot(`
+    "Home › acme/busy › #7                                                                                         reloading…
+      open  acme/busy#7                                                                             owner · updated 6m ago
+     Fix the thing
+      changes requested ·  1/2 checks failing ·  behind base · 1 Link
+      1 Overview    2 History    3 Diff                                                                      lines 1–3 of 3
+     Why
+
+     Because it is broken.
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+    ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+    1/2/3 tabs · j k scroll · L Links (1) · U update branch · o open · y copy · R reload · ? help · q back"
+  `);
+});
+
+test("a PR's Diff tab draws the whole screen", () => {
+  const page = show({ columns: 120, rows: 30 });
+  page.store.track("acme/busy");
+  page.store.putItem("acme/busy", 7, withFiles());
+
+  page.app.press("3");
+
+  expect(page.screen().map((line) => line.trimEnd()).join("\n")).toMatchInlineSnapshot(`
+    "Home › acme/busy › #7                                                                                         reloading…
+      open  acme/busy#7                                                                             owner · updated 6m ago
+     PR 7
+      review needed
+      1 Overview    2 History · 1    3 Diff · 3 files
+     ┏━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓ ┌────────────────────────────────────────────────────────────────────────────────┐
+     ┃Files                       +3 −3┃ │▽ src/app auth.ts                                                          +1 −1│
+     ┃▽ src/                           ┃ │@@ -1,3 +1,4 @@                                                                 │
+     ┃    app auth.ts             +1 −1┃ │   1   1  same line                                                             │
+     ┃    other.ts                +1 −1┃ │   2     -old line                                                              │
+     ┃  pnpm-lock.yaml            +1 −1┃ │       2 +new line                                                              │
+     ┃                                 ┃ │       3 +extra line                                                            │
+     ┃                                 ┃ │       4 +word0 word1 word2 word3 word4 word5 word6 word7 word8 word9 word10 wo»│
+     ┃                                 ┃ │▽ src/other.ts                                                             +1 −1│
+     ┃                                 ┃ │@@ -1,30 +1,30 @@                                                               │
+     ┃                                 ┃ │   1   1  line 1                                                                │
+     ┃                                 ┃ │   2   2  line 2                                                                │
+     ┃                                 ┃ │   3   3  line 3                                                                │
+     ┃                                 ┃ │   4   4  line 4                                                                │
+     ┃                                 ┃ │   5   5  line 5                                                                │
+     ┃                                 ┃ │   6   6  line 6                                                                │
+     ┃                                 ┃ │   7   7  line 7                                                                │
+     ┃                                 ┃ │   8   8  line 8                                                                │
+     ┃                                 ┃ │   9   9  line 9                                                                │
+     ┃                                 ┃ │  10  10  line 10                                                               │
+     ┃                                 ┃ │  11  11  line 11                                                               │
+     ┃                                 ┃ │  12  12  line 12                                                               │
+     ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛ └────────────────────────────────────────────────────────────────────────────────┘
+    ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+    j k move · d u page · g g G ends · tab focus · h l scroll · 0 first col · space fold · ] [ file · } { hunk · t tree · s…"
+  `);
+});

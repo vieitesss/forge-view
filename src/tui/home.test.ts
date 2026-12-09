@@ -714,3 +714,69 @@ test("r opens the repository of the Item the keys are on", () => {
   // The repository's own screen: every open PR it holds, in-flight or not.
   expect(screen.text()).toContain("PRs · open (2)");
 });
+
+// The whole screen, so a layout change shows in the diff as the screen it draws: a blank line, a
+// cut-off column or an overlay bleeding into the list is a changed line here, not a missed substring.
+test("Home draws the whole screen", () => {
+  const screen = busy(show({ columns: 120, rows: 24 }));
+
+  expect(screen.screen().map((line) => line.trimEnd()).join("\n")).toMatchInlineSnapshot(`
+    "Home                                                                                                    updated just now
+    acme/busy ────────────────────────────────────────────────────────╭  Preview  ─────────────────────────────────────────╮
+       #7 Fix the thing                                              │ open    acme/busy#7                               │
+        owner · 6m ago                                              │Fix the thing                                       │
+       #12 Pin me                                                    │owner · updated 6m ago                              │
+        owner · 2m ago                                                │ changes requested    checks failing              │
+                                                                      │                                                    │
+                                                                      │Why                                                 │
+                                                                      │                                                    │
+                                                                      │Because it is broken.                               │
+                                                                      │                                                    │
+                                                                      │                                                    │
+                                                                      │                                                    │
+                                                                      │                                                    │
+                                                                      │                                                    │
+                                                                      │                                                    │
+                                                                      │                                                    │
+                                                                      │                                                    │
+                                                                      │                                                    │
+                                                                      │                                                    │
+                                                                      │                                                    │
+                                                                      ╰────────────────────────────────────────────────────╯
+    ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+    j/k move · enter open · J/K scroll preview · p pin/unpin · r repository · / search · ? help · q quit"
+  `);
+});
+
+test("the help overlay draws over Home", () => {
+  const screen = busy(show({ columns: 120, rows: 24 }));
+
+  screen.app.press("?");
+
+  expect(screen.screen().map((line) => line.trimEnd()).join("\n")).toMatchInlineSnapshot(`
+    "Home                                                                                                    updated just now
+    acme/busy ────────────────────────────────────────────────────────╭  Preview  ─────────────────────────────────────────╮
+       #7 Fix the thing                                              │ open    acme/busy#7                               │
+        owner · 6m ago                                              │Fix the thing                                       │
+       #12 Pin me                   ╭  keys  ────────────────────────────────────────────╮go                              │
+        owner · 2m ago               │j k, ↑ ↓             move between Items             │   checks failing              │
+                                     │d u, ctrl-d ctrl-u   half a page                    │                                │
+                                     │g g / G              first Item / last Item         │                                │
+                                     │enter l              open the Item or its repository│                                │
+                                     │r                    open the Item's repository     │.                               │
+                                     │J K, D U             scroll the Preview             │                                │
+                                     │p                    unpin the Pinned Issue         │                                │
+                                     │o                    open on GitHub                 │                                │
+                                     │y                    copy the link                  │                                │
+                                     │/                    open Search                    │                                │
+                                     │R                    reload every repository        │                                │
+                                     │? esc                close these keys               │                                │
+                                     │q ctrl-c             quit                           │                                │
+                                     ╰────────────────────────────────────────────────────╯                                │
+                                                                      │                                                    │
+                                                                      │                                                    │
+                                                                      ╰────────────────────────────────────────────────────╯
+    ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+    j/k move · enter open · J/K scroll preview · p pin/unpin · r repository · / search · ? help · q quit"
+  `);
+});

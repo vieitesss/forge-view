@@ -1,0 +1,17 @@
+{
+  "path": [
+    "src",
+    "scripts"
+  ],
+  "pattern": "**/*.ts",
+  "ignore": [
+    "**/*.test.ts"
+  ],
+  "minTokens": 70,
+  "exitCode": 1,
+  "reporters": [
+    "console"
+  ],
+  "gitignore": true,
+  "noTips": true
+}
