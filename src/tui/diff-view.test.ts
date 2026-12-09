@@ -1,8 +1,8 @@
 import { expect, test } from "bun:test";
-import { createTestApp } from "tui";
+import { createTestApp, widthOf } from "tui";
 
 import type { ChangedFile } from "../github/index.ts";
-import { DIFF_HELP, DIFF_HINTS, createDiffView, diffKey, drawDiff, type DiffRemembered } from "./diff-view.ts";
+import { DIFF_HELP, DIFF_HINTS, createDiffView, diffKey, drawDiff, type DiffIntent, type DiffRemembered } from "./diff-view.ts";
 import { FOCUS_BG } from "./item-list.ts";
 import { TONE } from "./icons.ts";
 
@@ -44,6 +44,33 @@ const FILES: ChangedFile[] = [
 /** The whole Diff's counts, over the fixture above. */
 const TOTAL = "+588 −132";
 
+/** The line the sideways scroll and the wrap both work on: a URL with no space to break at. */
+const LONG_LINE = " const avatarUrl = `https://docs.example.com/en/rest/apps/apps#create-a-token`;";
+
+/** One file whose lines run past any pane, so `h`/`l` and `w` both have work to do. */
+const LONG: ChangedFile[] = [
+  {
+    path: "src/long.ts",
+    additions: 3,
+    deletions: 1,
+    patch: [
+      "@@ -1,3 +1,5 @@",
+      " const short = 1;",
+      "- const before = `https://example.com/en/rest/apps/apps#create-a-token-one`;",
+      "+ const after = `https://example.com/en/rest/apps/apps#create-a-token-two`;",
+      `+${LONG_LINE}`,
+      " export default 0;",
+    ].join("\n"),
+  },
+];
+
+/** The PR the Diff's links point into: a repository, and the commit its head is at. */
+const REPO = "acme/app";
+const HEAD = "0d3f1c2";
+
+/** Columns one `h` or `l` moves the code sideways, as the sketch's step takes them. */
+const STEP = 8;
+
 /** The first file's path: how the tests find the Diff pane's left edge and its first line. */
 const FIRST = ".github/workflows/test.yml";
 
@@ -65,6 +92,10 @@ interface Screen {
   cursor: () => string;
   /** The tree row the band is on. */
   treeCursor: () => string;
+  /** The screen row the band starts on. */
+  bandRow: () => number;
+  /** What `o` and `y` told the mount to do, in order. */
+  links: DiffIntent[];
 }
 
 const show = (
@@ -78,14 +109,29 @@ const show = (
     remember?: (key: string, value: string) => void;
     /** The Diff's own rect, when a test needs the diff area's width to be exact. */
     area?: number;
+    /** The PR the Diff links into: `o` and `y` name the cursor's line there. */
+    repo?: string;
+    commit?: string;
+    /** The first file's path on this fixture: how the tests find the diff pane's left edge. */
+    first?: string;
   } = {},
 ): Screen => {
-  const view = createDiffView(options.files ?? FILES, { remembered: options.remembered, remember: options.remember });
+  const links: DiffIntent[] = [];
+  const view = createDiffView(options.files ?? FILES, {
+    remembered: options.remembered,
+    remember: options.remember,
+    repo: options.repo,
+    commit: options.commit,
+  });
   const app = createTestApp({
     columns: options.columns ?? 120,
     rows: options.rows ?? 40,
     view: (frame) => drawDiff(frame, options.area === undefined ? frame.rect : { ...frame.rect, columns: options.area }, view, frame.theme),
-    keys: (key) => diffKey(view, key),
+    keys: (key) => {
+      const answer = diffKey(view, key);
+      if (typeof answer === "object") links.push(answer);
+      return answer !== false;
+    },
   });
   const draw = (): string[] => {
     app.settle();
@@ -97,18 +143,26 @@ const show = (
   const first = draw();
   const filesRow = first.find((line) => line.includes("Files")) ?? "";
   const treeEdge = filesRow.lastIndexOf("┃");
-  const diffX = (first.find((line) => line.includes(FIRST)) ?? "").indexOf("▽");
-  /** The row a band sits on, cut at the band's own column: the line the cursor is on. */
-  const band = (): string => {
+  const diffX = (first.find((line) => line.includes(options.first ?? FIRST)) ?? "").indexOf("▽");
+  /** The screen row the band starts on: the line the cursor's pane has under the keys. */
+  const bandRow = (): number => {
     const lines = draw();
     for (let y = 0; y < lines.length; y++)
-      for (let x = 0; x < (lines[y]?.length ?? 0); x++)
-        if (app.cell(x, y).bg === FOCUS_BG) return (lines[y] ?? "").slice(x);
+      for (let x = 0; x < (lines[y]?.length ?? 0); x++) if (app.cell(x, y).bg === FOCUS_BG) return y;
+    return 0;
+  };
+
+  /** The row a band sits on, cut at the band's own column: the line the cursor is on. */
+  const band = (): string => {
+    const y = bandRow();
+    const line = draw()[y] ?? "";
+    for (let x = 0; x < line.length; x++) if (app.cell(x, y).bg === FOCUS_BG) return line.slice(x);
     return "";
   };
   return {
     app,
     view,
+    links,
     press: (...keys: string[]) => {
       for (const key of keys) app.press(key);
       app.settle();
@@ -118,6 +172,7 @@ const show = (
     tree: () => draw().map((line) => line.slice(0, treeEdge)),
     cursor: band,
     treeCursor: band,
+    bandRow,
   };
 };
 
@@ -478,7 +533,271 @@ test("Split keeps the fold markers, the file and hunk jumps, space and the focus
   expect(screen.diff().join("\n")).not.toContain("const cached = force");
 });
 
-test("the hints and the help both list s", () => {
+test("h and l scroll the code sideways, the gutter stays put, and 0 comes back", () => {
+  // The tree hidden, so the diff pane is the whole 60 columns: 48 of code past its gutter.
+  const screen = show({ columns: 120, area: 60, files: LONG, first: "src/long.ts", remembered: { tree: "hidden", view: "stacked" } });
+  const index = at(screen.diff(), "const avatarUrl");
+  const row = (): string => screen.diff()[index] ?? "";
+  screen.draw();
+
+  // It starts at the first column, whole until the pane's edge.
+  expect(row()).toContain("const avatarUrl = `https://docs.example.com");
+  expect(row()).not.toContain("«");
+  const gutter = row().slice(0, 10);
+
+  // `l` moves the code one step, and leaves the numbers and the marker where they were.
+  screen.press("l");
+  expect(screen.view.left).toBe(STEP);
+  expect(row().slice(0, 10)).toBe(gutter);
+  expect(row()).toContain(`«${LONG_LINE.slice(STEP, STEP + 12)}`);
+  expect(row()).not.toContain("const avatarUrl");
+
+  // It stops once the longest line on screen ends in view: its last column, and no mark saying
+  // there is more.
+  for (let i = 0; i < 20; i++) screen.press("l");
+  expect(row().trimEnd()).toEndWith("token`;");
+  expect(row()).not.toContain("»");
+
+  // One step back, the end is off the pane again, and the mark says so.
+  screen.press("h");
+  expect(row()).toContain("»");
+
+  // `0` is the first column, wherever the scroll was.
+  screen.press("0");
+  expect(screen.view.left).toBe(0);
+  expect(row()).toContain("const avatarUrl = ");
+  expect(row()).not.toContain("«");
+
+  // Wrapping shows every column, so `w` comes back to the first and nothing scrolls sideways.
+  screen.press("l", "w");
+  expect(screen.view.wrap).toBe(true);
+  expect(screen.view.left).toBe(0);
+  screen.press("l");
+  expect(screen.view.left).toBe(0);
+});
+
+test("in Split, both sides scroll sideways together", () => {
+  const screen = show({ columns: 160, area: 120, files: LONG, first: "src/long.ts", remembered: { tree: "hidden", view: "split" } });
+  const index = at(screen.diff(), "const before");
+  const row = (): string => screen.diff()[index] ?? "";
+  screen.draw();
+  expect(screen.view.showsSplit).toBe(true);
+  expect(row().split(DIVIDER)[0]).toContain("const before");
+
+  screen.press("l");
+  const [left, right = ""] = row().split(DIVIDER);
+  expect(left).toContain("«efore = `https://example.com");
+  expect(right).toContain("«fter = `https://example.com");
+
+  screen.press("0");
+  expect(row().split(DIVIDER)[0]).toContain("const before");
+});
+
+test("w wraps at the last space, and at the exact column when the line has none", () => {
+  // 60 columns of pane, less a column of border each side, less the gutter and its marker: 48.
+  const screen = show({ columns: 120, area: 60, files: LONG, first: "src/long.ts", remembered: { tree: "hidden", view: "stacked" } });
+  screen.draw();
+  screen.press("w");
+  const rows = screen.diff();
+  const first = at(rows, "avatarUrl");
+
+  // The last space before the edge ends the first row, and the rest continues under the code
+  // column, its gutter blank and the sketch's arrow where the marker was.
+  expect(rows[first]?.trimEnd()).toEndWith("avatarUrl =");
+  expect(rows[first + 1]?.slice(0, 9)).toBe(" ".repeat(9));
+  expect(rows[first + 1]).toContain("↳`https://docs.example.com");
+  // The URL has no space to break at, so it breaks at the exact column: a full row of it.
+  expect(rows[first + 1]?.slice(10).trimEnd().length).toBe(48);
+  expect(rows[first + 2]?.trimEnd()).toEndWith("token`;");
+});
+
+test("a wrapped diff moves by line, and the draw keeps the cursor's line whole on screen", () => {
+  // A narrow pane and a short screen: line 11 is longer than the code's columns, and the diff is
+  // taller than the pane, so the draw has to keep it in sight.
+  const screen = show({ rows: 14, area: 60, remembered: { tree: "hidden", view: "stacked" } });
+  screen.draw();
+  screen.press("w");
+
+  for (let i = 0; i < 11; i++) screen.press("j");
+  expect(screen.view.diff.cursor).toBe(11);
+  expect(screen.cursor()).toContain("const cached = force");
+  // Its first row holds the band, and the row that continues it is drawn under it.
+  expect(screen.draw()[screen.bandRow()]).toContain("const cached = force");
+  expect(screen.draw()[screen.bandRow() + 1]).toContain("↳");
+
+  // The jumps and the file steps still count diff lines, not the rows they take.
+  screen.press("]");
+  expect(screen.cursor()).toContain("src/github/app/auth.test.ts");
+  screen.press("{");
+  expect(screen.cursor()).toContain("@@ -200,2 +210,3 @@");
+});
+
+test("w turns wrapping on and off, and the store keeps the choice", () => {
+  const written: string[] = [];
+  const screen = show({ remember: (key, value) => written.push(`${key}=${value}`) });
+  screen.draw();
+  expect(screen.view.wrap).toBe(false);
+
+  screen.press("w");
+  expect(screen.view.wrap).toBe(true);
+  screen.press("w");
+  expect(screen.view.wrap).toBe(false);
+  expect(written).toEqual(["tui.diff.wrap=on", "tui.diff.wrap=off"]);
+
+  // A remembered wrap is how the Diff opens: with every column on screen, nothing cut.
+  const kept = show({ area: 60, remembered: { tree: "hidden", wrap: "on" } });
+  kept.draw();
+  expect(kept.view.wrap).toBe(true);
+  expect(kept.diff().join("\n")).toContain("↳");
+});
+
+test("o and y name a Stacked line at the PR's head commit", () => {
+  const screen = show({ columns: 160, area: 100, files: LONG, first: "src/long.ts", repo: REPO, commit: HEAD, remembered: { tree: "hidden", view: "stacked" } });
+  screen.draw();
+
+  // The added line is the third of the new file, under the file's first hunk.
+  screen.press("G", "k");
+  expect(screen.cursor()).toContain("const avatarUrl");
+  screen.press("o");
+  expect(screen.links.at(-1)).toEqual({ kind: "open", url: `https://github.com/${REPO}/blob/${HEAD}/src/long.ts#L3` });
+  screen.press("y");
+  expect(screen.links.at(-1)).toEqual({ kind: "copied", url: `https://github.com/${REPO}/blob/${HEAD}/src/long.ts#L3` });
+});
+
+test("in Split, o and y name the side the cursor's line has on GitHub", () => {
+  const screen = show({ columns: 200, area: 180, repo: REPO, commit: HEAD, remembered: { tree: "hidden", view: "split" } });
+  screen.draw();
+  const url = (line: number): string => `https://github.com/${REPO}/blob/${HEAD}/.github/workflows/test.yml#L${line}`;
+
+  // An addition with nothing to pair with: the new side's line.
+  screen.press("j", "j", "j", "j");
+  expect(screen.cursor()).toContain("+on:");
+  screen.press("o");
+  expect(screen.links.at(-1)).toEqual({ kind: "open", url: url(3) });
+
+  // A removal with nothing to pair with: the old side's line.
+  screen.press("j", "j");
+  expect(screen.cursor()).toContain("-  - pull_request");
+  screen.press("y");
+  expect(screen.links.at(-1)).toEqual({ kind: "copied", url: url(3) });
+
+  // A pair with both sides: the file as it is at the head, which is the new side.
+  screen.press("]", "}");
+  expect(screen.cursor()).toContain("@@ -112,6 +118,11 @@");
+  screen.press("j", "j");
+  expect(screen.cursor()).toContain("const cached = force");
+  screen.press("o");
+  expect(screen.links.at(-1)).toEqual({ kind: "open", url: `https://github.com/${REPO}/blob/${HEAD}/src/github/app/auth.ts#L119` });
+});
+
+test("a wide character takes two cells, scrolled and wrapped alike", () => {
+  // 30 columns of pane, less a border each side, less the gutter and its marker: 18 of code. The
+  // line is 16 CJK characters, which take 32 cells.
+  const line = "你好世界你好世界你好世界你好世界";
+  const files: ChangedFile[] = [{ path: "cjk.txt", additions: 1, deletions: 0, patch: `@@ -1,1 +1,1 @@\n+${line}` }];
+  const screen = show({ columns: 30, rows: 8, files, first: "cjk.txt", remembered: { tree: "hidden", view: "stacked" } });
+  const rows = screen.diff();
+  const first = at(rows, "你");
+  /** The code's own columns, as the pane shows them now: past the two numbers and the marker. */
+  const code = (): string => screen.diff()[first]!.slice(10);
+
+  // Cut at the pane's edge, the row holds eight characters of the sixteen, and the mark says the
+  // rest is off it.
+  expect(code()).toContain("»");
+  expect(code()).not.toContain("你好世界你好世界你");
+  expect(widthOf(code())).toBe(18);
+
+  // `l` steps eight columns, which are four characters: the cut starts at a whole one.
+  screen.press("l");
+  expect(screen.view.left).toBe(8);
+  expect(code()).toBe(`«${line.slice(0, 8)}»`);
+
+  // Wrapping shows every column: the two rows are the line's 32 cells, nine characters then seven.
+  screen.press("0", "w");
+  expect(screen.view.left).toBe(0);
+  expect(code()).toBe("你好世界你好世界你");
+  expect(screen.diff()[first + 1]).toContain("↳好世界你好世界");
+});
+
+test("a sideways scroll cuts between characters, never inside one", () => {
+  // A one-cell character and sixteen emoji, whose pairs are two code units and two cells each.
+  const line = `a${"😀".repeat(16)}`;
+  const files: ChangedFile[] = [{ path: "emoji.txt", additions: 1, deletions: 0, patch: `@@ -1,1 +1,1 @@\n+${line}` }];
+  const screen = show({ columns: 30, rows: 8, files, first: "emoji.txt", remembered: { tree: "hidden", view: "stacked" } });
+  const rows = screen.diff();
+  const first = at(rows, "😀");
+  /** The code's own columns, as the pane shows them now: past the two numbers and the marker. */
+  const code = (): string => screen.diff()[first]!.slice(10);
+
+  // Eight columns in is four emoji on, and the cut starts at one of them: the eight that fit the
+  // seventeen columns beside the mark, whole.
+  screen.press("l");
+  expect(screen.view.left).toBe(8);
+  expect(code()).toBe(`«${"😀".repeat(8)}»`);
+});
+
+test("wrap breaks at a space sitting exactly at the column, and drops it", () => {
+  const files: ChangedFile[] = [{ path: "a.ts", additions: 1, deletions: 0, patch: "@@ -1,1 +1,1 @@\n+012345678901234567 nextword" }];
+  const screen = show({ columns: 30, rows: 8, files, first: "a.ts", remembered: { tree: "hidden", view: "stacked", wrap: "on" } });
+  const rows = screen.diff();
+  const first = at(rows, "012345678901234567");
+
+  // The row ends where the space is, and the word after it starts the next one under the code
+  // column: no space is left at its head.
+  expect(rows[first]!.slice(10)).toBe("012345678901234567");
+  expect(rows[first + 1]).toContain("↳nextword");
+  expect(rows[first + 1]!.slice(10).trimEnd()).toBe("nextword");
+});
+
+test("in Split, only the side that goes on draws the continued mark", () => {
+  const files: ChangedFile[] = [
+    { path: "s.ts", additions: 1, deletions: 1, patch: "@@ -1,1 +1,1 @@\n-alpha beta gamma delta epsilon zeta eta theta iota kappa\n+short" },
+  ];
+  const screen = show({ columns: 60, rows: 10, files, first: "s.ts", remembered: { tree: "hidden", view: "split", wrap: "on" } });
+  const rows = screen.diff();
+  const first = at(rows, "alpha beta");
+  const right = (row: string): string => row.split(DIVIDER)[1] ?? "";
+
+  // The removed line wraps over three rows; the added one is a single row, so the rows under it
+  // carry the divider and nothing else.
+  expect(rows[first]!.split(DIVIDER)[0]).toContain("alpha beta");
+  expect(right(rows[first]!)).toContain("+short");
+  expect(rows[first + 1]!.split(DIVIDER)[0]).toContain("↳epsilon zeta eta theta");
+  expect(right(rows[first + 1]!)).not.toContain("↳");
+  expect(right(rows[first + 1]!).trim()).toBe("");
+  expect(right(rows[first + 2]!).trim()).toBe("");
+});
+
+test("o and y encode the ref and the path they name, a segment at a time", () => {
+  const files: ChangedFile[] = [{ path: "src/a b#c?d.ts", additions: 1, deletions: 0, patch: "@@ -1,1 +1,1 @@\n+hello" }];
+  const screen = show({
+    columns: 100,
+    files,
+    first: "src/a b#c?d.ts",
+    repo: "org/repo",
+    commit: "feat/a#b?c",
+    remembered: { tree: "hidden", view: "stacked" },
+  });
+
+  // A `#`, a `?` or a space would end the URL where it sits, so every segment of the ref and of the
+  // path goes encoded and the `/` that separates them stays.
+  screen.press("j", "j");
+  const url = "https://github.com/org/repo/blob/feat/a%23b%3Fc/src/a%20b%23c%3Fd.ts#L1";
+  screen.press("o");
+  expect(screen.links.at(-1)).toEqual({ kind: "open", url });
+  screen.press("y");
+  expect(screen.links.at(-1)).toEqual({ kind: "copied", url });
+});
+
+test("the hints and the help both list the Diff's keys", () => {
   expect(DIFF_HINTS).toContain("s split/stacked");
+  expect(DIFF_HINTS).toContain("w wrap");
+  expect(DIFF_HINTS).toContain("h l scroll");
+  expect(DIFF_HINTS).toContain("0 first col");
+  expect(DIFF_HINTS).toContain("o y link");
   expect(DIFF_HELP.find(([keys]) => keys === "s")).toEqual(["s", "Split / Stacked (remembered)"]);
+  expect(DIFF_HELP.find(([keys]) => keys === "w")).toEqual(["w", "wrap on/off (remembered)"]);
+  expect(DIFF_HELP.find(([keys]) => keys === "diff: h l")).toEqual(["diff: h l", "scroll sideways (nothing to scroll when wrapping)"]);
+  expect(DIFF_HELP.find(([keys]) => keys === "diff: 0")).toEqual(["diff: 0", "back to the first column"]);
+  expect(DIFF_HELP.find(([keys]) => keys === "o / y")).toEqual(["o / y", "open / copy the file at the cursor's line on GitHub"]);
 });

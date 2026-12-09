@@ -1,12 +1,13 @@
 // The Diff tab's view: the changed files as a tree on the left, their patches on the right, one
 // file's rows stacked or the old and new side by side. src/diff.ts reads the patches and pairs the
-// rows; this module owns what the keys do to what is drawn. The view the owner last chose and
-// whether the tree shows are remembered, so `createDiffView` takes them and `diffKey` writes a new
-// one through the callback it was given: this module never reads the store itself. Sideways scroll
-// and wrapping are a later Work Item, so the state leaves them the room: the width comes from the
-// rect, and the sideways offset is another field beside a pane's `top`.
+// rows; this module owns what the keys do to what is drawn. The view the owner last chose, whether
+// the tree shows and whether lines wrap are remembered, so `createDiffView` takes them and
+// `diffKey` writes a new one through the callback it was given: this module never reads the store
+// itself. A code line starts cut at the pane's edge and `h`/`l` scroll it sideways, the gutter and
+// its numbers staying where they are; `w` wraps it instead, and the row it goes on in keeps the
+// code column. `o`/`y` name the cursor's line on GitHub, which the mount opens or copies.
 
-import { drawBox, paint, split, text, truncate, widthOf, type Frame, type Key, type Rect, type StyleInput, type Theme } from "tui";
+import { clusterAt, clusterEnd, clusterWidth, drawBox, paint, split, text, truncate, widthOf, wrap, type Frame, type Key, type Rect, type StyleInput, type Theme } from "tui";
 
 import { COLLAPSE_OVER, MARK, pairRows, parsePatch, type Row } from "../diff.ts";
 import type { ChangedFile } from "../github/index.ts";
@@ -32,16 +33,29 @@ const DIVIDER = "│";
 /** The width the diff area needs before Split is worth showing on its own; below it, Stacked. */
 export const SPLIT_MIN_COLUMNS = 120;
 
-// Where the store keeps the Diff's choices between runs. `tui.diff.wrap` joins them when `w` wraps.
+/** How far one `h` or `l` moves the code sideways: eight columns, as the sketch steps them. */
+const SCROLL_STEP = 8;
+
+/** What a line says when it goes on past the pane's edge, on the left and on the right. */
+const MORE_LEFT = "«";
+const MORE_RIGHT = "»";
+
+/** Where a wrapped line's next stretch starts: under its code column, in the marker's column. */
+const CONTINUED = "↳";
+
+// Where the store keeps the Diff's choices between runs.
 /** The owner's view: `split` or `stacked`. */
 export const DIFF_VIEW_SETTING = "tui.diff.view";
 /** Whether the tree shows: `shown` or `hidden`. */
 export const DIFF_TREE_SETTING = "tui.diff.tree";
+/** Whether lines wrap: `on` or `off`. */
+export const DIFF_WRAP_SETTING = "tui.diff.wrap";
 
 /** The values each key takes, and the only ones the store is asked to keep under it. */
 const CHOICES = {
   [DIFF_VIEW_SETTING]: ["split", "stacked"],
   [DIFF_TREE_SETTING]: ["shown", "hidden"],
+  [DIFF_WRAP_SETTING]: ["on", "off"],
 } as const;
 
 /** What the Diff remembers, key by key, and what the value under it may be. */
@@ -82,6 +96,16 @@ export interface DiffView {
   diff: Scroll;
   /** Whether the tree is on screen at all; `t` hides it and says so until the next time. */
   treeShown: boolean;
+  /** Whether long lines wrap under their code column instead of running off the edge; `w` flips it
+   * and says so until the next time. */
+  wrap: boolean;
+  /** The first code column on screen: `h`/`l` move it, `0` comes back, and wrapping keeps it at
+   * none, since a wrapped line shows every column it has. */
+  left: number;
+  /** The PR's repository and the commit its head is at, which `o`/`y` name a line at; null without
+   * them, and then those keys say nothing. */
+  repo: string | null;
+  commit: string | null;
   /** The owner's view once they have pressed `s`: true Split, false Stacked, null to let the
    * pane's width decide. */
   split: boolean | null;
@@ -93,20 +117,25 @@ export interface DiffView {
   halfG: boolean;
 }
 
-/** The owner's remembered choices, as the store keeps them: `DIFF_VIEW_SETTING` and
- * `DIFF_TREE_SETTING`. Anything else, or nothing at all, is the default: the width decides the
- * view, and the tree shows. */
+/** The owner's remembered choices, as the store keeps them: `DIFF_VIEW_SETTING`,
+ * `DIFF_TREE_SETTING` and `DIFF_WRAP_SETTING`. Anything else, or nothing at all, is the default:
+ * the width decides the view, the tree shows, and lines are cut at the pane's edge. */
 export interface DiffRemembered {
   view?: string | null;
   tree?: string | null;
+  wrap?: string | null;
 }
 
-/** What the Diff carries in from the run before: the choices already made, and where a new one
- * goes. */
+/** What the Diff carries in from the run before: the choices already made, where a new one goes, and
+ * the PR's place on GitHub, which the links name. */
 export interface DiffOptions {
   remembered?: DiffRemembered;
   /** Writes a choice the owner makes: the screen hands it the store's `putSetting`. */
   remember?: <K extends DiffSettingKey>(key: K, value: DiffSettings[K]) => void;
+  /** The PR's repository, `owner/name`, and the commit its head is at: what a link to the cursor's
+   * line names. Either missing, `o`/`y` say nothing. */
+  repo?: string | null;
+  commit?: string | null;
 }
 
 /** A view of a PR's changed files: the tree open at the top, the first file's patch under it. */
@@ -129,6 +158,10 @@ export function createDiffView(files: readonly ChangedFile[], options: DiffOptio
     tree: { cursor: 0, top: 0, page: 5 },
     diff: { cursor: 0, top: 0, page: 5 },
     treeShown,
+    wrap: oneOf(options.remembered?.wrap, CHOICES[DIFF_WRAP_SETTING]) === "on",
+    left: 0,
+    repo: options.repo ?? null,
+    commit: options.commit ?? null,
     split,
     showsSplit: split === true,
     remember: options.remember ?? (() => {}),
@@ -254,16 +287,28 @@ function diffLines(view: DiffView): Line[] {
 const clamp = (value: number, last: number): number => Math.max(0, Math.min(Math.max(0, last), value));
 
 /**
- * Keeps a pane's cursor on its rows, and its first row such that the cursor shows: the draw's own
- * clamp, so a key never needs to know how tall the pane is.
+ * Keeps a pane's cursor on a line and its lines in view: `heights[i]` is how many rows line `i`
+ * takes, and the cursor's line stays whole while it fits the pane. The draw's own clamp, so a key
+ * never needs to know how tall the pane is.
  */
-function settle(scroll: Scroll, last: number, height: number): void {
+function settle(scroll: Scroll, heights: readonly number[], height: number): void {
+  const last = heights.length - 1;
+  const rows = (from: number, to: number): number => {
+    let sum = 0;
+    for (let i = from; i <= to; i++) sum += heights[i] ?? 1;
+    return sum;
+  };
   scroll.cursor = clamp(scroll.cursor, last);
   if (scroll.cursor < scroll.top) scroll.top = scroll.cursor;
-  if (scroll.cursor >= scroll.top + height) scroll.top = scroll.cursor - height + 1;
-  scroll.top = clamp(scroll.top, last - height + 1);
+  while (scroll.top < scroll.cursor && rows(scroll.top, scroll.cursor) > height) scroll.top++;
+  // Filling the pane from the bottom keeps a line or two of what came before in sight, right up to
+  // the first one.
+  while (scroll.top > 0 && rows(scroll.top - 1, last) <= height) scroll.top--;
   scroll.page = pageOf(height);
 }
+
+/** The rows each of `count` lines takes when every one of them is drawn in a row of its own. */
+const oneRowEach = (count: number): number[] => new Array<number>(Math.max(0, count)).fill(1);
 
 /**
  * The counts a row carries, `+85 −12`, drawn at the pane's right edge in the added and removed
@@ -306,7 +351,7 @@ function drawTree(frame: Frame, rect: Rect, view: DiffView, theme: Theme): void 
 
   const rows = treeRows(view);
   const height = Math.max(0, inner.rows - 1);
-  settle(view.tree, rows.length - 1, height);
+  settle(view.tree, oneRowEach(rows.length), height);
 
   rows.slice(view.tree.top, view.tree.top + height).forEach((row, index) => {
     const y = inner.y + 1 + index;
@@ -340,17 +385,27 @@ function drawPatch(frame: Frame, rect: Rect, view: DiffView, theme: Theme): void
   // last draw showed, so the key never needs the width.
   view.showsSplit = view.split ?? rect.columns >= SPLIT_MIN_COLUMNS;
   const lines = diffLines(view);
-  settle(view.diff, lines.length - 1, inner.rows);
+  const codes = codesOf(inner, view.showsSplit);
+  // A wrapped line shows every column it has, so there is nothing left to scroll to.
+  if (view.wrap) view.left = 0;
+  const heights = lines.map((line) => (view.wrap ? wrappedHeight(line, codes) : 1));
+  settle(view.diff, heights, inner.rows);
+  view.left = clamp(view.left, leftLimit(lines, heights, view.diff.top, inner.rows, codes[0]?.columns ?? 0));
 
-  lines.slice(view.diff.top, view.diff.top + inner.rows).forEach((line, index) => {
-    const y = inner.y + index;
-    const on = focused && view.diff.top + index === view.diff.cursor;
-    if (on) paint(frame, { x: inner.x, y, columns: inner.columns, rows: 1 }, styles.style({ bg: FOCUS_BG }));
+  const bottom = inner.y + inner.rows;
+  let y = inner.y;
+  for (let i = view.diff.top; i < lines.length && y < bottom; i++) {
+    const line = lines[i]!;
+    const on = focused && i === view.diff.cursor;
+    const tall = heights[i] ?? 1;
+    // The band runs under every row the cursor's line takes, so a wrapped line says where it starts.
+    if (on) paint(frame, { x: inner.x, y, columns: inner.columns, rows: Math.min(tall, bottom - y) }, styles.style({ bg: FOCUS_BG }));
     const tone = (input: StyleInput): number => styles.style(on ? { ...input, bg: FOCUS_BG } : input);
     if (line.kind === "file") drawFileHeader(frame, inner, line.entry, view.folded.has(line.entry.file.path), y, tone);
-    else if (line.kind === "row") drawRow(frame, inner, line.row, y, tone, theme.muted);
-    else drawPair(frame, inner, line, y, tone, theme.muted);
-  });
+    else if (line.kind === "row" && (line.row.kind === "hunk" || line.row.kind === "note")) text(frame, inner.x, y, line.row.text, tone(theme.muted), inner);
+    else drawCode(frame, inner, codes, line, view, y, tone, theme.muted, bottom);
+    y += tall;
+  }
 }
 
 /** One file's header line: its fold marker, its path, and the counts on the right. */
@@ -365,49 +420,168 @@ function drawFileHeader(frame: Frame, inner: Rect, entry: DiffFile, folded: bool
  * removed colour, and a context line the pane's own. */
 const rowInk = (row: Row): StyleInput => (row.kind === "add" ? { fg: TONE.ok } : row.kind === "del" ? { fg: TONE.bad } : {});
 
-/** A code line's marker and its text, drawn one space after the line number that starts at
- * `numberX`, so Stacked and Split leave the gutter the same. */
-function drawCodeLine(frame: Frame, cell: Rect, row: Row, numberX: number, y: number, tone: (input: StyleInput) => number): void {
-  text(frame, numberX + NUMBER_COLUMNS + 1, y, `${MARK[row.kind]}${row.text}`, tone(rowInk(row)), cell);
+/** Where a code line's text goes on the pane, or on one side of Split: the column it starts at and
+ * how many columns it takes. Both layouts leave the row's marker in the column before it. */
+interface Code {
+  x: number;
+  columns: number;
 }
 
-/** One line of a patch: a hunk header, or a line number, its marker and its text. */
-function drawRow(frame: Frame, inner: Rect, row: Row, y: number, tone: (input: StyleInput) => number, muted: StyleInput): void {
-  // A hunk header and a note are not code, so they start at the pane's edge, with no gutter.
-  if (row.kind === "hunk" || row.kind === "note") {
-    text(frame, inner.x, y, row.text, tone(muted), inner);
-    return;
-  }
-  const old = String(row.old ?? "").padStart(NUMBER_COLUMNS);
-  const next = String(row.new ?? "").padStart(NUMBER_COLUMNS);
-  text(frame, inner.x, y, `${old}${next} `, tone(muted), inner);
-  drawCodeLine(frame, inner, row, inner.x + NUMBER_COLUMNS, y, tone);
-}
-
-/** One row of a patch in Split: the old line on the left, the new one on the right, and the
- * sketch's divider between them. A side with no partner in the pair stays blank. */
-function drawPair(frame: Frame, inner: Rect, line: { left: Row | null; right: Row | null }, y: number, tone: (input: StyleInput) => number, muted: StyleInput): void {
-  const cells = split(inner, "columns", [-50, -50], 1);
-  const left = cells[0]!;
-  const right = cells[1]!;
-  text(frame, left.x + left.columns, y, DIVIDER, tone(muted), { ...inner, y, rows: 1 });
-  drawCell(frame, left, line.left, "old", y, tone, muted);
-  drawCell(frame, right, line.right, "new", y, tone, muted);
-}
-
-/** One side of a pair: its own line number, then the marker and the text both layouts draw the
- * same way. A side with no line here stays blank. */
-function drawCell(frame: Frame, cell: Rect, row: Row | null, side: "old" | "new", y: number, tone: (input: StyleInput) => number, muted: StyleInput): void {
-  if (!row) return;
-  text(frame, cell.x, y, String(row[side] ?? "").padStart(NUMBER_COLUMNS), tone(muted), cell);
-  drawCodeLine(frame, cell, row, cell.x, y, tone);
+/** The code's columns this draw has: Stacked's one past its two numbers, or Split's two, each past
+ * its own line number. */
+function codesOf(inner: Rect, showsSplit: boolean): Code[] {
+  const cells = showsSplit ? split(inner, "columns", [-50, -50], 1) : [inner];
+  const gutter = showsSplit ? NUMBER_COLUMNS + 2 : 2 * NUMBER_COLUMNS + 2;
+  return cells.map((cell) => ({ x: cell.x + gutter, columns: Math.max(0, cell.columns - gutter) }));
 }
 
 /**
- * One key on the Diff. True when it did something. Moves keep the cursor in reach; the draw that
- * follows scrolls it into sight, so a key never needs to know the pane's height.
+ * A code line as the rows it takes when it wraps: each broken at the last space inside the columns,
+ * or at the exact column when there is none, as the owner asked, the space it broke at dropped. A
+ * line that fits is one row, and so is one with nothing on it: the diff draws a row for every line
+ * it shows. `wrap` measures the terminal's own cells, so a wide character takes two and breaks at
+ * its own edge.
  */
-export function diffKey(view: DiffView, key: Key): boolean {
+function wrapText(line: string, columns: number): string[] {
+  const rows = wrap(line, columns);
+  return rows.length ? rows : [""];
+}
+
+/** The rows a diff line takes when it wraps: one for a header or a hunk, and one per stretch of a
+ * code line's text, a pair being as tall as its taller side. */
+function wrappedHeight(line: Line, codes: readonly Code[]): number {
+  if (line.kind === "file") return 1;
+  if (line.kind === "row") return line.row.kind === "hunk" || line.row.kind === "note" ? 1 : wrapText(line.row.text, codes[0]?.columns ?? 0).length;
+  const sides = [line.left, line.right];
+  return Math.max(1, ...sides.map((row, slot) => (row ? wrapText(row.text, codes[slot]?.columns ?? 0).length : 0)));
+}
+
+/** The widest code text a diff line holds, in the terminal's cells: none for a header, a hunk or a
+ * note. */
+function codeWidth(line: Line): number {
+  if (line.kind === "file") return 0;
+  if (line.kind === "row") return line.row.kind === "hunk" || line.row.kind === "note" ? 0 : widthOf(line.row.text);
+  return Math.max(widthOf(line.left?.text ?? ""), widthOf(line.right?.text ?? ""));
+}
+
+/**
+ * The furthest the code can scroll: where the longest line on screen ends, less the columns there are
+ * to show it in. A line longer than the pane keeps one column for the mark that says it goes on.
+ */
+function leftLimit(lines: readonly Line[], heights: readonly number[], top: number, height: number, columns: number): number {
+  let widest = 0;
+  for (let i = top, seen = 0; i < lines.length && seen < height; i++) {
+    widest = Math.max(widest, codeWidth(lines[i]!));
+    seen += heights[i] ?? 1;
+  }
+  return widest <= columns ? 0 : widest - columns + 1;
+}
+
+/** A code line cut for the pane: the cells that fit, and whether any of it is left over. */
+interface Cut {
+  text: string;
+  more: boolean;
+}
+
+/**
+ * `line` from the cell at column `from` on, kept to at most `columns` cells: cut on a character's
+ * edge, never inside one, since a CJK character takes two cells and an emoji two code units.
+ * `more` says a cell is left over, which the right mark then stands for.
+ */
+function cutCells(line: string, from: number, columns: number): Cut {
+  let start = -1;
+  let skipped = 0;
+  let taken = 0;
+  let at = 0;
+  while (at < line.length) {
+    const packed = clusterAt(line, at);
+    const width = clusterWidth(packed);
+    if (skipped < from) {
+      skipped += width;
+      at = clusterEnd(packed);
+      continue;
+    }
+    if (start < 0) start = at;
+    if (taken + width > columns) break;
+    taken += width;
+    at = clusterEnd(packed);
+  }
+  return { text: start < 0 ? "" : line.slice(start, at), more: at < line.length };
+}
+
+/** A code line cut to show from column `left` on, with the sketch's marks saying more of it is off to
+ * the left and to the right. */
+function drawCut(frame: Frame, code: Code, line: string, left: number, y: number, ink: number, clip: Rect): void {
+  if (code.columns <= 0) return;
+  const head = left > 0 ? MORE_LEFT : "";
+  const room = code.columns - head.length;
+  if (room < 1) {
+    text(frame, code.x, y, head, ink, clip);
+    return;
+  }
+  const body = cutCells(line, left, room);
+  if (!body.more) {
+    text(frame, code.x, y, head + body.text, ink, clip);
+    return;
+  }
+  // The last column says the line goes on, so the text stops short of it.
+  text(frame, code.x, y, head + cutCells(line, left, room - 1).text, ink, clip);
+  text(frame, code.x + code.columns - 1, y, MORE_RIGHT, ink, clip);
+}
+
+/**
+ * One code line: Stacked's single column, or Split's pair side by side, each with its own numbers.
+ * The line is cut at the pane's edge and scrolled, or wrapped under its code column with the gutter
+ * blank and the sketch's arrow where the marker was.
+ */
+function drawCode(frame: Frame, inner: Rect, codes: readonly Code[], line: Line, view: DiffView, y: number, tone: (input: StyleInput) => number, muted: StyleInput, bottom: number): void {
+  const halves = line.kind === "pair" ? split(inner, "columns", [-50, -50], 1) : [inner];
+  const sides = line.kind === "row" ? [line.row] : line.kind === "pair" ? [line.left, line.right] : [];
+  // Each side wraps on its own width, so the line is as tall as its tallest side.
+  const pieces = sides.map((row, slot) => (row ? (view.wrap ? wrapText(row.text, codes[slot]?.columns ?? 0) : [row.text]) : []));
+  const tall = Math.max(1, ...pieces.map((stretches) => stretches.length));
+
+  for (let k = 0; k < tall; k++) {
+    const at = y + k;
+    if (at >= bottom) return;
+    // Split's divider runs the pair's whole height, a blank side and all.
+    if (line.kind === "pair") text(frame, halves[0]!.x + halves[0]!.columns, at, DIVIDER, tone(muted), { ...inner, y: at, rows: 1 });
+    sides.forEach((row, slot) => {
+      if (!row) return;
+      const stretch = pieces[slot]?.[k];
+      // A side that ended before this row has nothing to continue: only its own stretch draws the
+      // arrow, and the rows under a shorter side keep the divider alone.
+      if (stretch === undefined) return;
+      const code = codes[slot]!;
+      const clip = halves[slot]!;
+      const ink = tone(rowInk(row));
+      if (k > 0) {
+        text(frame, code.x - 1, at, CONTINUED, tone(muted), clip);
+      } else {
+        // Stacked prints both of a line's numbers; a Split cell prints only its own side's.
+        const numbers =
+          line.kind === "pair"
+            ? String((slot === 0 ? row.old : row.new) ?? "").padStart(NUMBER_COLUMNS)
+            : `${String(row.old ?? "").padStart(NUMBER_COLUMNS)}${String(row.new ?? "").padStart(NUMBER_COLUMNS)} `;
+        text(frame, clip.x, at, numbers, tone(muted), clip);
+        text(frame, code.x - 1, at, MARK[row.kind], ink, clip);
+      }
+      if (view.wrap) text(frame, code.x, at, stretch, ink, clip);
+      else drawCut(frame, code, row.text, view.left, at, ink, clip);
+    });
+  }
+}
+
+/** What a key tells the mount to do, which the view cannot draw: open a link on GitHub, or say `y`
+ * copied one. The mount opens the browser for `open` and raises the app's popup for `copied`. */
+export type DiffIntent = { kind: "open" | "copied"; url: string };
+
+/**
+ * One key on the Diff: true when it did something, or what the mount must do for it. Moves keep the
+ * cursor in reach; the draw that follows scrolls it into sight, so a key never needs to know the
+ * pane's height.
+ */
+export function diffKey(view: DiffView, key: Key): boolean | DiffIntent {
   const plain = !key.ctrl && !key.alt;
   // A held `g` waits for its second, and anything else forgets it.
   if (!(plain && key.text === "g")) view.halfG = false;
@@ -431,6 +605,21 @@ export function diffKey(view: DiffView, key: Key): boolean {
     view.showsSplit = view.split;
     view.remember(DIFF_VIEW_SETTING, view.split ? "split" : "stacked");
     return true;
+  }
+  // `w` is a choice like `s`: the lines wrap under their code column from now on, which is every
+  // column they have, so the sideways scroll it hides goes back to the first.
+  if (plain && key.text === "w") {
+    view.wrap = !view.wrap;
+    view.left = 0;
+    view.remember(DIFF_WRAP_SETTING, view.wrap ? "on" : "off");
+    return true;
+  }
+  // `o`/`y` name the line the diff's cursor is on, from either pane: the tree's `]`/`[` move that
+  // cursor too, so the file it holds is the one the owner is looking at.
+  if (plain && key.alone && (key.text === "o" || key.text === "y")) {
+    const url = linkAt(view);
+    if (!url) return false;
+    return { kind: key.text === "o" ? "open" : "copied", url };
   }
   // `]`/`[` and `}`/`{` name a place in the diff, not a pane: they move its cursor from either.
   if (jumpKey(view, key, plain)) return true;
@@ -521,6 +710,18 @@ function patchKey(view: DiffView, key: Key, plain: boolean): boolean {
   const last = lines.length - 1;
   if (moveKey(view, view.diff, key, plain, last)) return true;
 
+  // `0` is the first column; `h`/`l` step the code sideways, leaving the gutter where it is. A
+  // wrapped line shows every column it has, so there is nothing to step.
+  if (plain && key.text === "0") {
+    view.left = 0;
+    return true;
+  }
+  if (plain && (key.text === "h" || key.text === "l")) {
+    if (view.wrap) return false;
+    view.left = key.text === "l" ? view.left + SCROLL_STEP : Math.max(0, view.left - SCROLL_STEP);
+    return true;
+  }
+
   if (plain && key.text === " ") {
     // The file the cursor's line belongs to, folded or unfolded where it stands.
     const entry = fileAt(lines, view.diff.cursor);
@@ -554,8 +755,33 @@ function seek(lines: Line[], at: number, step: 1 | -1, end: number, found: (line
   return null;
 }
 
+/**
+ * A path or a ref as a URL takes it: every `/`-separated segment encoded, so a `#`, a `?` or a space
+ * in it cannot end the URL where it sits, and the separators left as they are.
+ */
+const encodeSegments = (path: string): string => path.split("/").map((segment) => encodeURIComponent(segment)).join("/");
+
+/**
+ * The cursor's line on GitHub: the file at the PR's head commit, on the number of the side the cursor
+ * has on screen — the new one where the line has it, the old one where it does not. A file's header
+ * names the file itself; a hunk, a note or a PR without a repository and a commit name nothing.
+ */
+function linkAt(view: DiffView): string | null {
+  if (!view.repo || !view.commit) return null;
+  const lines = diffLines(view);
+  const at = clamp(view.diff.cursor, lines.length - 1);
+  const line = lines[at];
+  const entry = line?.kind === "file" ? line.entry : fileAt(lines, at);
+  if (!line || !entry) return null;
+  const base = `https://github.com/${view.repo}/blob/${encodeSegments(view.commit)}/${encodeSegments(entry.file.path)}`;
+  if (line.kind === "file") return base;
+  const number = line.kind === "row" ? (line.row.new ?? line.row.old) : (line.right?.new ?? line.left?.old ?? null);
+  return number === null ? null : `${base}#L${number}`;
+}
+
 /** What the footer says the Diff's keys do; the app adds the ones every screen answers. */
-export const DIFF_HINTS = "j k move · d u page · g g G ends · tab focus · space fold · ] [ file · } { hunk · t tree · s split/stacked";
+export const DIFF_HINTS =
+  "j k move · d u page · g g G ends · tab focus · h l scroll · 0 first col · space fold · ] [ file · } { hunk · t tree · s split/stacked · w wrap · o y link";
 
 /** Every key the Diff answers, for `?`. The app adds the ones every screen answers. */
 export const DIFF_HELP: readonly HelpEntry[] = [
@@ -565,9 +791,13 @@ export const DIFF_HELP: readonly HelpEntry[] = [
   ["tab", "focus tree / diff"],
   ["tree: enter, l", "file: unfold it in the diff, jump to it, focus the diff; folder: unfold"],
   ["tree: h", "fold the folder; on a file, fold it in the diff"],
+  ["diff: h l", "scroll sideways (nothing to scroll when wrapping)"],
+  ["diff: 0", "back to the first column"],
   ["space", "fold/unfold the file under the cursor"],
   ["] / [", "next / previous file"],
   ["} / {", "next / previous hunk"],
   ["t", "show/hide the tree (remembered)"],
   ["s", "Split / Stacked (remembered)"],
+  ["w", "wrap on/off (remembered)"],
+  ["o / y", "open / copy the file at the cursor's line on GitHub"],
 ];
