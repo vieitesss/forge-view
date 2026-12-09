@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { createTestApp } from "tui";
 
 import { EPOCH, fakeClock } from "../fake-clock.ts";
-import type { BranchUpdateResult, ChangedFile, CheckRun, Commit, FullItem, Item, ItemDetail, Link, ListedPR, RepoItems } from "../github/index.ts";
+import type { BranchUpdateResult, ChangedFile, CheckRun, Comment, Commit, FullItem, Item, ItemDetail, Link, ListedPR, RepoItems, Review } from "../github/index.ts";
 import { openStore } from "../store/index.ts";
 import type { Store } from "../store/index.ts";
 import { screenStack } from "./app.ts";
@@ -273,7 +273,7 @@ test("1, 2 and 3 switch tabs, and so do go, gh and gd", () => {
   expect(page.text()).toContain("Body of 7");
 
   page.app.press("2");
-  expect(page.text()).toContain("tui-history draws this tab");
+  expect(page.text()).toContain("enter fold");
   page.app.press("1");
   expect(page.text()).toContain("Body of 7");
   page.app.press("3");
@@ -282,7 +282,7 @@ test("1, 2 and 3 switch tabs, and so do go, gh and gd", () => {
 
   page.app.press("g");
   page.app.press("h");
-  expect(page.text()).toContain("tui-history draws this tab");
+  expect(page.text()).toContain("enter fold");
   page.app.press("g");
   page.app.press("d");
   expect(page.text()).toContain("same line");
@@ -297,7 +297,7 @@ test("tab cycles the tabs, and hands the keys to the Diff on its own tab", () =>
   page.store.putItem("acme/busy", 7, withFiles());
 
   page.app.press("tab");
-  expect(page.text()).toContain("tui-history draws this tab");
+  expect(page.text()).toContain("enter fold");
   page.app.press("tab");
   expect(page.text()).toContain("same line");
   // The Diff answers `tab` itself: the Item's cycle stops there, and comes back on its number.
@@ -310,7 +310,7 @@ test("tab cycles the tabs, and hands the keys to the Diff on its own tab", () =>
   issuePage.store.track("acme/busy");
   issuePage.store.putItem("acme/busy", 12, detail(issue("acme/busy", 12)));
   issuePage.app.press("tab");
-  expect(issuePage.text()).toContain("tui-history draws this tab");
+  expect(issuePage.text()).toContain("enter fold");
   issuePage.app.press("tab");
   expect(issuePage.text()).toContain("Body of 12");
 });
@@ -1005,7 +1005,7 @@ test("a PR with no files draws the Diff's own panes and no other empty state", (
 
   expect(text).toContain("3 Diff");
   expect(text).toContain("Files");
-  expect(text).not.toContain("draws this tab");
+  expect(text).not.toContain("enter fold");
 });
 
 test("the Diff tab says the Diff's keys in the footer and in ?", () => {
@@ -1031,5 +1031,386 @@ test("the Diff tab says the Diff's keys in the footer and in ?", () => {
   page.app.press("1");
   page.app.press("?");
   expect(page.text()).not.toContain("focus tree / diff");
+  expect(page.text()).toContain("scroll the body");
+});
+
+const HOUR = 60 * MINUTE;
+const DAY = 24 * HOUR;
+
+/** One comment, on the Item or in a thread: the website's History lists both the same way. */
+const said = (url: string, at: string, body: string, extra: Partial<Comment> = {}): Comment => ({
+  author: "alambike",
+  body,
+  bodyHTML: "",
+  createdAt: at,
+  url: `https://github.com/acme/busy/pull/7#${url}`,
+  path: null,
+  line: null,
+  ...extra,
+});
+
+/** One review with a body, and the state GitHub reports for it. */
+const reviewed = (id: string, at: string, state: Review["state"], body: string, author = "alambike"): Review => ({
+  author,
+  body,
+  bodyHTML: "",
+  state,
+  submittedAt: at,
+  url: `https://github.com/acme/busy/pull/7#${id}`,
+});
+
+/** One review thread, as GitHub hands it over: its comments oldest first. */
+const comments = (at: string, body: string, path: string | null, line: number | null, author = "alambike"): Comment =>
+  said(`thread-${path}-${line}-${at}`, at, body, { author, path, line });
+
+/** The History the sketch draws: a commit, a comment, a review with a body, and two threads. */
+const withHistory = (extra: Partial<ItemDetail> = {}): ItemDetail =>
+  detail(pr("acme/busy", 7), {
+    commits: [{ ...commit(HEAD), headline: "test(github): cover two installations refreshing at once", committedDate: ago(2 * HOUR) }],
+    comments: [said("issuecomment-1", ago(2 * DAY), "Hit this twice in prod this week.", { author: "rgarcia-prefapp" })],
+    reviews: [reviewed("pullrequestreview-1", ago(5 * HOUR), "CHANGES_REQUESTED", "A second 401 must not be swallowed.")],
+    reviewThreads: [
+      {
+        resolved: false,
+        outdated: false,
+        comments: [
+          comments(ago(6 * HOUR), "Should this lock be per installation?", "src/github/app/auth.ts", 42),
+          comments(ago(6 * HOUR - MINUTE), "Yes, keyed by installation id now.", "src/github/app/auth.ts", 42, "owner"),
+        ],
+      },
+      {
+        resolved: true,
+        outdated: true,
+        comments: [comments(ago(3 * DAY), "Is this still needed?", "src/provisioner/client.ts", 88)],
+      },
+    ],
+    ...extra,
+  });
+
+test("the History tab draws its entries newest first, each with its kind and its age", () => {
+  const page = show({ rows: 40 });
+  page.store.track("acme/busy");
+  page.store.putItem("acme/busy", 7, withHistory());
+
+  page.app.press("2");
+  const lines = page.screen();
+
+  expect(lines.find((line) => line.includes("2 History · 5"))).toBeDefined();
+  const at = (text: string): number => lines.findIndex((line) => line.includes(text));
+  // The `newest first` line stands over the entries, which follow it.
+  expect(lines[at("newest first")]).toContain("newest first");
+
+  // Newest first: the commit at 2h, the review at 5h, the thread at its first comment's 6h, the
+  // comment at 2d, and the resolved thread at 3d.
+  const commit = at("test(github): cover two installations refreshing at once");
+  const review = at("alambike · changes requested");
+  const thread = at("src/github/app/auth.ts:42");
+  const comment = at("rgarcia-prefapp");
+  const resolved = at("src/provisioner/client.ts:88");
+  expect(commit).toBeGreaterThan(at("newest first"));
+  expect(commit).toBeLessThan(review);
+  expect(review).toBeLessThan(thread);
+  expect(thread).toBeLessThan(comment);
+  expect(comment).toBeLessThan(resolved);
+
+  // The kind sits in a left column, the same one on every entry, and the title after it.
+  const kindColumn = lines[thread]!.indexOf("thread");
+  expect(lines[review]!.indexOf("review")).toBe(kindColumn);
+  expect(lines[commit]!.indexOf("commit")).toBe(kindColumn);
+  expect(lines[comment]!.indexOf("comment")).toBe(kindColumn);
+  expect(lines[thread]!.indexOf("src/github/app/auth.ts:42")).toBeGreaterThan(kindColumn);
+
+  // The thread's summary, as the website writes it, and the age at the right edge.
+  expect(lines[thread]).toContain("src/github/app/auth.ts:42   alambike · 2 comments · open");
+  expect(lines[thread]!.trimEnd()).toEndWith("6h ago");
+  expect(lines[resolved]).toContain("src/provisioner/client.ts:88   alambike · 1 comment · resolved · outdated");
+  expect(lines[resolved]!.trimEnd()).toEndWith("3d ago");
+  // A commit says who made it beside its age.
+  expect(lines[commit]!.trimEnd()).toEndWith("owner · 2h ago");
+  expect(lines[review]!.trimEnd()).toEndWith("5h ago");
+  expect(lines[comment]!.trimEnd()).toEndWith("2d ago");
+
+  // A resolved thread starts folded; an open one starts unfolded.
+  expect(page.text()).toContain("Should this lock be per installation?");
+  expect(page.text()).not.toContain("Is this still needed?");
+});
+
+test("an Item with no History says nothing yet", () => {
+  const page = show();
+  page.store.track("acme/busy");
+  page.store.putItem("acme/busy", 7, detail(pr("acme/busy", 7)));
+
+  page.app.press("2");
+  expect(page.text()).toContain("nothing yet");
+  expect(page.text()).not.toContain("newest first");
+});
+
+test("a body is laid out through the Overview's Markdown, indented under its header", () => {
+  const page = show({ rows: 40 });
+  page.store.track("acme/busy");
+  page.store.putItem(
+    "acme/busy",
+    7,
+    detail(pr("acme/busy", 7), {
+      comments: [said("issuecomment-1", ago(2 * DAY), "Hit this **twice** in prod.\n\n- one\n- two", { author: "rgarcia-prefapp" })],
+      reviewThreads: [
+        {
+          resolved: false,
+          outdated: false,
+          comments: [
+            said("thread-1", ago(6 * HOUR), "Should this lock be per installation?", { path: "src/a.ts", line: 42 }),
+            said("thread-2", ago(6 * HOUR - MINUTE), "Yes, keyed by installation id now.", { author: "owner", path: "src/a.ts", line: 42 }),
+          ],
+        },
+      ],
+    }),
+  );
+
+  page.app.press("2");
+  const lines = page.screen();
+  const row = (text: string): number => lines.findIndex((line) => line.includes(text));
+
+  // The Overview's Markdown: the strong markers are gone and the list keeps a bullet a line.
+  expect(page.text()).toContain("Hit this twice in prod.");
+  expect(page.text()).not.toContain("**");
+  // The renderer draws a list with its own bullet, one a line.
+  expect(row("• two")).toBe(row("• one") + 1);
+
+  // A thread's comment puts its author first, its text four columns on, as the sketch draws it.
+  expect(lines.some((line) => line.includes("alambike    Should this lock be per installation?"))).toBe(true);
+  expect(lines.some((line) => line.includes("owner    Yes, keyed by installation id now."))).toBe(true);
+
+  // Bodies sit in the entry's own column, under its title, not under the kind label.
+  const titleColumn = lines[row("src/a.ts:42")]!.indexOf("src/a.ts:42");
+  expect(lines[row("• one")]!.indexOf("• one")).toBe(titleColumn);
+  expect(lines.find((line) => line.includes("alambike    Should"))!.indexOf("alambike    Should")).toBe(titleColumn);
+});
+
+/** The row the History tab bands: the cursor's entry header, found by the band's own colour. */
+const bandOf = (page: Page): string => {
+  const lines = page.screen();
+  for (let y = 0; y < lines.length; y += 1) {
+    for (let x = 0; x < (lines[y]?.length ?? 0); x += 1) {
+      if (page.app.cell(x, y).bg === FOCUS_BG) return lines[y]!.trimStart();
+    }
+  }
+  return "";
+};
+
+/** `count` comments, newest first, each by its own author so a test can name the cursor's entry. */
+const notes = (count: number): Comment[] =>
+  Array.from({ length: count }, (_, i) => {
+    const n = String(i + 1).padStart(2, "0");
+    return said(`issuecomment-${n}`, ago((i + 1) * HOUR), `Note ${n}`, { author: `user${n}` });
+  });
+
+test("j k, d u and g g G move the History cursor, and the cursor's entry stays on screen", () => {
+  const page = show({ rows: 20 });
+  page.store.track("acme/busy");
+  page.store.putItem("acme/busy", 7, detail(pr("acme/busy", 7), { comments: notes(30) }));
+
+  page.app.press("2");
+  const band = (): string => bandOf(page);
+  // The cursor is a band across the entry's header, as every TUI list draws it: no `>` marker.
+  expect(band()).toContain("user01");
+  expect(page.text()).not.toContain(">");
+
+  page.app.press("j");
+  expect(band()).toContain("user02");
+  page.app.press("k");
+  expect(band()).toContain("user01");
+  page.app.press("d");
+  expect(band()).not.toContain("user01");
+  page.app.press("u");
+  expect(band()).toContain("user01");
+
+  // G puts the cursor on the last entry and scrolls it into sight; gg comes back to the first.
+  page.app.press("G");
+  expect(band()).toContain("user30");
+  expect(page.screen().join("\n")).not.toContain("user01");
+
+  page.app.press("g");
+  page.app.press("g");
+  expect(band()).toContain("user01");
+  expect(page.screen().join("\n")).toContain("user01");
+});
+
+test("enter, h and l fold the entry under the cursor, and h never goes back", () => {
+  const page = show({ rows: 40 });
+  page.store.track("acme/busy");
+  page.store.putItem("acme/busy", 7, withHistory());
+
+  page.app.press("2");
+  // The cursor starts on the newest entry, the commit: one line, so there is nothing to fold.
+  expect(bandOf(page)).toContain("commit");
+  const before = page.screen();
+  page.app.press("enter");
+  expect(page.screen()).toEqual(before);
+  expect(page.text()).toContain("Home › acme/busy › #7");
+
+  // The review below it folds away and back, the cursor staying on its own entry.
+  page.app.press("j");
+  expect(bandOf(page)).toContain("review");
+  expect(page.text()).toContain("A second 401 must not be swallowed.");
+  page.app.press("h");
+  expect(page.text()).not.toContain("A second 401 must not be swallowed.");
+  expect(bandOf(page)).toContain("review");
+  expect(bandOf(page).trimStart()).toStartWith("▷");
+  page.app.press("l");
+  expect(page.text()).toContain("A second 401 must not be swallowed.");
+  expect(bandOf(page).trimStart()).toStartWith("▽");
+
+  // A resolved thread starts folded; `enter` opens it, and `h` closes it again.
+  page.app.press("G");
+  expect(bandOf(page)).toContain("resolved");
+  expect(page.text()).not.toContain("Is this still needed?");
+  page.app.press("enter");
+  expect(page.text()).toContain("Is this still needed?");
+  page.app.press("h");
+  expect(page.text()).not.toContain("Is this still needed?");
+
+  // `h` is the tab's, so the page is still on the stack; `esc` and `q` still go back.
+  expect(page.text()).toContain("Home › acme/busy › #7");
+  page.app.press("escape");
+  expect(page.text()).not.toContain("Home › acme/busy › #7");
+  page.app.press("x");
+  expect(page.text()).toContain("Home › acme/busy › #7");
+  page.app.press("q");
+  expect(page.text()).not.toContain("Home › acme/busy › #7");
+});
+
+test("o opens and y copies the cursor's entry on GitHub", () => {
+  const page = show({ rows: 40 });
+  page.store.track("acme/busy");
+  page.store.putItem("acme/busy", 7, withHistory());
+
+  page.app.press("2");
+
+  // The commit, the review, the open thread (its first comment's URL), the comment, the resolved thread.
+  const urls = [
+    `https://github.com/acme/busy/commit/${HEAD}`,
+    "https://github.com/acme/busy/pull/7#pullrequestreview-1",
+    `https://github.com/acme/busy/pull/7#thread-src/github/app/auth.ts-42-${ago(6 * HOUR)}`,
+    "https://github.com/acme/busy/pull/7#issuecomment-1",
+    `https://github.com/acme/busy/pull/7#thread-src/provisioner/client.ts-88-${ago(3 * DAY)}`,
+  ];
+  for (const [i, url] of urls.entries()) {
+    expect(bandOf(page)).toBeTruthy();
+    page.app.press("o");
+    page.app.press("y");
+    expect(page.opened.at(-1)).toBe(url);
+    expect(page.app.copied().at(-1)).toBe(url);
+    if (i < urls.length - 1) page.app.press("j");
+  }
+});
+
+test("gd takes a thread to its line in the Diff, unfolded, and any other entry to the tab", () => {
+  // New lines 40 to 43, so the thread's line 42 is the line the patch adds.
+  const patch = "@@ -40,3 +40,4 @@\n ctx one\n ctx two\n+added line\n ctx three";
+  const page = show({ rows: 40 });
+  page.store.track("acme/busy");
+  page.store.putItem("acme/busy", 7, withHistory({ files: [changed("src/github/app/auth.ts", patch)] }));
+
+  page.app.press("2");
+  for (let i = 0; i < 2; i += 1) page.app.press("j");
+  expect(bandOf(page)).toContain("src/github/app/auth.ts:42");
+
+  page.app.press("g");
+  page.app.press("d");
+  // The Diff's tab, the file unfolded, the cursor on the thread's line.
+  expect(page.text()).toContain("Files");
+  expect(page.text()).toContain("+added line");
+  expect(bandOf(page)).toContain("added line");
+
+  // Back on the History the cursor is still on the thread; a commit's `gd` only takes the tab.
+  page.app.press("2");
+  expect(bandOf(page)).toContain("src/github/app/auth.ts:42");
+  page.app.press("g");
+  page.app.press("g");
+  expect(bandOf(page)).toContain("commit");
+  page.app.press("g");
+  page.app.press("d");
+  expect(page.text()).toContain("Files");
+  expect(page.text()).not.toContain("newest first");
+});
+
+test("gd goes to the top of the Diff when the thread's file is not in it", () => {
+  const page = show({ rows: 40 });
+  page.store.track("acme/busy");
+  page.store.putItem("acme/busy", 7, withHistory({ files: [changed("src/other.ts", "@@ -1,1 +1,2 @@\n a\n+b")] }));
+
+  page.app.press("2");
+  for (let i = 0; i < 2; i += 1) page.app.press("j");
+  expect(bandOf(page)).toContain("src/github/app/auth.ts:42");
+
+  page.app.press("g");
+  page.app.press("d");
+  expect(page.text()).toContain("Files");
+  // Nothing of the thread's file to show, so the cursor stays at the Diff's first line.
+  expect(bandOf(page)).toContain("src/other.ts");
+});
+
+test("the History keeps its cursor, its folds and its scroll across tabs and refreshes", () => {
+  const page = show({ rows: 24 });
+  page.store.track("acme/busy");
+  const before = withHistory({ commits: [], reviews: [], comments: notes(12) });
+  page.store.putItem("acme/busy", 7, before);
+
+  page.app.press("2");
+  for (let i = 0; i < 3; i += 1) page.app.press("j");
+  expect(bandOf(page)).toContain("user04");
+  page.app.press("h");
+  expect(page.text()).not.toContain("Note 04");
+
+  // Down at the last entry, which the pane has to scroll to show.
+  page.app.press("G");
+  expect(bandOf(page)).toContain("resolved");
+  const kept = page.screen();
+
+  // Another tab and back: the same screen, entry for entry.
+  page.app.press("1");
+  expect(page.text()).not.toContain("newest first");
+  page.app.press("2");
+  expect(page.screen()).toEqual(kept);
+
+  // A refresh that says the same thing changes nothing.
+  page.store.putItem("acme/busy", 7, before);
+  expect(page.screen()).toEqual(kept);
+
+  // A refresh with an entry above the cursor keeps the cursor on its own entry, and the fold.
+  page.store.putItem("acme/busy", 7, withHistory({ commits: [], reviews: [], comments: [...notes(12), said("issuecomment-00", ago(30 * MINUTE), "Note 00", { author: "user00" })] }));
+  expect(bandOf(page)).toContain("resolved");
+
+  page.app.press("g");
+  page.app.press("g");
+  expect(bandOf(page)).toContain("user00");
+  for (let i = 0; i < 4; i += 1) page.app.press("j");
+  expect(bandOf(page)).toContain("user04");
+  expect(bandOf(page).trimStart()).toStartWith("▷");
+});
+
+test("the History tab says its own keys in the footer and in ?", () => {
+  const page = show({ columns: 200, rows: 40 });
+  page.store.track("acme/busy");
+  page.store.putItem("acme/busy", 7, withHistory());
+
+  page.app.press("2");
+  const footer = page.screen().find((line) => line.includes("enter fold"))!;
+  expect(footer).toContain("j k move");
+  expect(footer).toContain("o y entry");
+  expect(footer).toContain("g d thread in the Diff");
+  expect(footer).not.toContain("1/2/3 tabs");
+
+  page.app.press("?");
+  const help = page.text();
+  expect(help).toContain("fold or unfold the entry");
+  expect(help).toContain("a thread: its line in the Diff");
+  // The keys the page keeps on every tab are listed under the History's own.
+  expect(help).toContain("the Links list");
+
+  page.app.press("?");
+  page.app.press("1");
+  page.app.press("?");
+  expect(page.text()).not.toContain("fold or unfold the entry");
   expect(page.text()).toContain("scroll the body");
 });

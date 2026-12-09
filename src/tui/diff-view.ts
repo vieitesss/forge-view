@@ -12,7 +12,7 @@ import { clusterAt, clusterEnd, clusterWidth, drawBox, paint, split, text, trunc
 import { COLLAPSE_OVER, MARK, pairRows, parsePatch, type Row } from "../diff.ts";
 import type { ChangedFile } from "../github/index.ts";
 import { FOCUS_BG } from "./item-list.ts";
-import { TONE } from "./icons.ts";
+import { FOLD, TONE } from "./icons.ts";
 import { pageOf } from "./page.ts";
 import type { HelpEntry } from "./screen.ts";
 
@@ -22,10 +22,6 @@ const NO_PATCH = "No diff shown";
 /** The columns a line number takes. Both layouts leave one space after the numbers, then draw the
  * row's marker and its text. */
 const NUMBER_COLUMNS = 4;
-
-/** The sketch's fold markers: an open folder or file, and a folded one. */
-const OPEN = "▽";
-const FOLDED = "▷";
 
 /** Split's divider between the old line on the left and the new one on the right. */
 const DIVIDER = "│";
@@ -167,6 +163,38 @@ export function createDiffView(files: readonly ChangedFile[], options: DiffOptio
     remember: options.remember ?? (() => {}),
     halfG: false,
   };
+}
+
+/**
+ * Puts the Diff where a review thread points: the file's patch unfolded, with the cursor on the line
+ * the thread names. A line the patch no longer shows — an outdated thread, or one GitHub resolved
+ * outside the shown hunks — takes the cursor to the file's header instead, and a file the PR no
+ * longer changes leaves it at the top.
+ */
+export function revealLine(view: DiffView, path: string, line: number): void {
+  view.focus = "diff";
+  const at = view.files.findIndex((entry) => entry.file.path === path);
+  if (at < 0) {
+    view.diff.cursor = 0;
+    view.diff.top = 0;
+    return;
+  }
+  view.folded.delete(path);
+  const lines = diffLines(view);
+  const header = lines.findIndex((each) => each.kind === "file" && each.entry.file.path === path);
+  let cursor = Math.max(0, header);
+  // The row the thread's line is on, when the patch still shows it: an add's new number, or a
+  // context line's. A line the hunks skip, or one only removed, falls back to the file's header.
+  for (let i = header + 1; i < lines.length; i += 1) {
+    const each = lines[i]!;
+    if (each.kind === "file") break;
+    const rows = each.kind === "row" ? [each.row] : [each.left, each.right];
+    if (!rows.some((row) => row !== null && row.new === line)) continue;
+    cursor = i;
+    break;
+  }
+  view.diff.cursor = cursor;
+  view.diff.top = cursor;
 }
 
 /** A folder in the tree, with the folders that hold nothing but another folder folded into it. */
@@ -363,7 +391,7 @@ function drawTree(frame: Frame, rect: Rect, view: DiffView, theme: Theme): void 
     const node = row.node;
     // A folder leads with its fold marker; a file keeps that column blank, so both indent alike.
     if (node.kind === "folder") {
-      const mark = view.closed.has(node.path) ? FOLDED : OPEN;
+      const mark = view.closed.has(node.path) ? FOLD.closed : FOLD.open;
       text(frame, x, y, truncate(`${mark} ${node.label}/`, Math.max(0, inner.x + inner.columns - x)), tone({ bold: on }), inner);
       return;
     }
@@ -412,7 +440,7 @@ function drawPatch(frame: Frame, rect: Rect, view: DiffView, theme: Theme): void
 function drawFileHeader(frame: Frame, inner: Rect, entry: DiffFile, folded: boolean, y: number, tone: (input: StyleInput) => number): void {
   const file = entry.file;
   const countsX = drawCounts(frame, inner, y, file.additions, file.deletions, tone);
-  const label = `${folded ? FOLDED : OPEN} ${file.path}`;
+  const label = `${folded ? FOLD.closed : FOLD.open} ${file.path}`;
   text(frame, inner.x, y, truncate(label, Math.max(0, countsX - 1 - inner.x)), tone({ bold: true }), inner);
 }
 
