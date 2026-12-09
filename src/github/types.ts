@@ -41,7 +41,7 @@ export interface Item {
   author: string | null;
   url: string;
   updatedAt: string;
-  /** An excerpt in a repository listing; the full body once the Item is fetched. */
+  /** The whole body, as Markdown. */
   body: string;
   /** A PR opened as a draft. Always false for an issue. */
   isDraft: boolean;
@@ -174,7 +174,7 @@ export interface Commit {
 
 /**
  * An Item as its own page renders it: the whole body, and GitHub's HTML for it. A listing
- * carries an excerpt instead, so only the page's own read asks for the HTML.
+ * carries the Markdown only, so only the page's own read asks for the HTML.
  */
 export interface FullItem extends Item {
   /** GitHub renders `body` and sanitises the answer; the page inserts it as raw HTML. */

@@ -26,9 +26,6 @@ import type {
   MergeStateStatus,
 } from "./types.ts";
 
-/** A repository listing carries an excerpt; opening the Item fetches the whole body. */
-export const BODY_EXCERPT = 300;
-
 /** How far back closed PRs and closed issues are listed. */
 export const RECENT_MS = 30 * 24 * 60 * 60 * 1000;
 
@@ -45,7 +42,7 @@ export interface RawItem {
   url: string;
   updatedAt: string;
   body: string;
-  /** Only an Item's own page asks: a listing carries an excerpt in plain text. */
+  /** Only an Item's own page asks: a listing carries the body as plain Markdown only. */
   bodyHTML?: string;
   author: { login: string } | null;
   /** Only a PR records Closing Links, and only an Issue records its sub-issues and parent. */
@@ -166,8 +163,8 @@ export interface RawFile {
   patch?: string | null;
 }
 
-function shape(raw: RawItem, repo: string, kind: ItemKind, body: string): Item {
-  const fullBody = raw.body ?? "";
+function shape(raw: RawItem, repo: string, kind: ItemKind): Item {
+  const body = raw.body ?? "";
   return {
     repo,
     number: raw.number,
@@ -181,8 +178,7 @@ function shape(raw: RawItem, repo: string, kind: ItemKind, body: string): Item {
     isDraft: raw.isDraft ?? false,
     mergedAt: raw.mergedAt ?? null,
     closedAt: raw.closedAt ?? null,
-    // Parsed from the whole body: an excerpt can cut a reference in half.
-    links: linksOf(fullBody, repo, raw.number, recordedLinks(raw)),
+    links: linksOf(body, repo, raw.number, recordedLinks(raw)),
   };
 }
 
@@ -199,13 +195,12 @@ function recordedLinks(raw: RawItem): RecordedLinks {
   };
 }
 
-/** An Item as a repository listing shows it: body excerpted to keep the payload small. */
-export const toItem = (raw: RawItem, repo: string, kind: ItemKind): Item =>
-  shape(raw, repo, kind, (raw.body ?? "").slice(0, BODY_EXCERPT));
+/** An Item as a repository listing shows it: the whole body, as Markdown, so a Preview can show it all. */
+export const toItem = (raw: RawItem, repo: string, kind: ItemKind): Item => shape(raw, repo, kind);
 
 /** An Item as its own page shows it: the whole body, and GitHub's HTML for it. */
 export const toFullItem = (raw: RawItem, repo: string, kind: ItemKind): FullItem => ({
-  ...shape(raw, repo, kind, raw.body ?? ""),
+  ...shape(raw, repo, kind),
   bodyHTML: raw.bodyHTML ?? "",
 });
 

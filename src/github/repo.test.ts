@@ -115,10 +115,12 @@ test("a recorded Link target the viewer cannot see is skipped, not a crash", () 
   expect(items.openPRs[0]?.links).toEqual([]);
 });
 
-test("a listing shows a body excerpt, not the whole body", () => {
+test("a listing keeps each Item's whole body, so a Preview can show all of it", () => {
   const [pr] = mapRepo({ repository: repo }, "vieitesss", NOW).openPRs;
+  const raw = repo.openPRs.nodes.find((node) => node.number === pr?.number);
 
-  expect(pr?.body.length).toBe(300);
+  expect(raw?.body.length).toBeGreaterThan(300);
+  expect(pr?.body).toBe(raw?.body);
 });
 
 test("only PRs merged or closed and issues closed in the last 30 days are listed", () => {

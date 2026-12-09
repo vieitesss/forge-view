@@ -192,7 +192,7 @@ test("the PR query asks for the last 100 commits next to the one-commit checks r
 test("an Item's page asks GitHub for each body's HTML, and a listing does not", () => {
   expect(PR_QUERY).toContain("bodyHTML");
   expect(ISSUE_QUERY).toContain("bodyHTML");
-  // A listing shows a plain-text excerpt: 400 bodies' markup would be most of its payload.
+  // A listing carries the Markdown only: 400 bodies' markup would be most of its payload.
   expect(OPEN_PRS_PAGE).not.toContain("bodyHTML");
   expect(OPEN_ISSUES_PAGE).not.toContain("bodyHTML");
 });
