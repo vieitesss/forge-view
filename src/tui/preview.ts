@@ -7,6 +7,7 @@ import { createMarkdown, drawBox, drawLines, text, truncate, widthOf, wrap, type
 import type { Item, ListedPR } from "../github/index.ts";
 import { ago } from "../home.ts";
 import { TONE, flagSlots, itemMark, type Mark } from "./icons.ts";
+import { pageOf } from "./page.ts";
 
 /** Under this many columns the Preview hides and the list takes the screen (ADR 0006). */
 export const PREVIEW_MIN_COLUMNS = 100;
@@ -30,9 +31,6 @@ export interface PreviewView {
   /** How many rows of the body `D` or `U` move through: half of what shows, at least one. */
   page: number;
 }
-
-/** How many rows of the Preview one `D` or `U` moves through: half of what shows, at least one. */
-const pageOf = (rows: number): number => Math.max(1, Math.floor(rows / 2));
 
 /**
  * Draws the focused Item's Preview into `rect` from `view`'s scroll, and moves `view` to fit: the
