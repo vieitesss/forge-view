@@ -199,9 +199,11 @@ test("an Item is two rows: the number, the title and the PR's flags; then the au
   const lines = screen.screen();
   const first = lines.findIndex((line) => line.includes("#7"));
 
-  // The state icon beside the number, the title cut a blank column short of the flags, which close
-  // the row in their three slots.
-  expect(lines[first]).toBe(`  ${NF.pullRequest} #7 Fix the thi… ${NF.changes} ${NF.dot}`);
+  // The state icon beside the number and the title, whole and just past it; then the flags closing
+  // the row in their three slots at the list's right edge, which is ninety-nine columns wide.
+  expect(lines[first]?.slice(0, 20)).toBe(`  ${NF.pullRequest} #7 Fix the thing`);
+  expect(lines[first]?.indexOf(NF.changes)).toBe(93);
+  expect(lines[first]?.slice(93, 96)).toBe(`${NF.changes} ${NF.dot}`);
   // Four spaces under the number, then who opened it and when, and no flags.
   expect(lines[first + 1]).toBe("    owner · 6m ago");
 });
@@ -882,7 +884,7 @@ test("Home draws the whole screen", () => {
   expect(screen.screen().map((line) => line.trimEnd()).join("\n")).toMatchInlineSnapshot(`
     "Home                                                                                                    updated just now
     acme/busy ────────────────────────────────────────────────────────╭  Preview  ─────────────────────────────────────────╮
-       #7 Fix the thi…                                             │ open    acme/busy#7                               │
+       #7 Fix the thing                                            │ open    acme/busy#7                               │
         owner · 6m ago                                                │Fix the thing                                       │
        #12 Pin me                                                    │owner · updated 6m ago                              │
         owner · 2m ago                                                │ changes requested    checks failing              │
@@ -915,7 +917,7 @@ test("the help overlay draws over Home", () => {
   expect(screen.screen().map((line) => line.trimEnd()).join("\n")).toMatchInlineSnapshot(`
     "Home                                                                                                    updated just now
     acme/busy ────────────────────────────────────────────────────────╭  Preview  ─────────────────────────────────────────╮
-       #7 Fix the thi…                                             │ open    acme/busy#7                               │
+       #7 Fix the thing                                            │ open    acme/busy#7                               │
         owner · 6m ago                                                │Fix the thing                                       │
        #12 Pin me                   ╭  keys  ────────────────────────────────────────────╮go                              │
         owner · 2m ago               │j k, ↑ ↓             move between Items             │   checks failing              │

@@ -1,6 +1,7 @@
-// A list of Items, two rows each: the state icon, the number, the title and, for a PR, its review,
-// checks and Copilot flags in their fixed column; then who opened it and how long ago. Every list
-// screen draws Items this way, and the focused one sits on a band of its own, so it lives here.
+// A list of Items, two rows each: the state icon, the number and the title, with a PR's review, checks
+// and Copilot flags closing its first row at the list's right edge; then who opened it and how long
+// ago. Every list screen draws Items this way, and the focused one sits on a band of its own, so it
+// lives here.
 
 import { text, truncate, widthOf, type Frame, type Key, type Rect, type StyleInput } from "tui";
 
@@ -85,24 +86,15 @@ export function keyItemList(input: Key, frame: Frame, list: ListKeys): ListKey |
   return null;
 }
 
-/** An Item's second row before its flags: who opened it and how long since it changed. */
+/** An Item's second row: who opened it and how long since it changed. */
 export function metaOf(item: { author?: string | null; updatedAt: string }, now: number): string {
   return `${item.author ?? "ghost"} · ${ago(item.updatedAt, now)}`;
 }
 
-/**
- * The column every PR's flags start in: past the widest author and age of the `rows` drawn, yet
- * inside the list. One column for every row, so the flags line up from row to row.
- */
-export function flagsColumn(list: Rect, rows: readonly ItemRow[], now: number): number {
-  const widest = Math.max(0, ...rows.map((row) => (row.pr ? widthOf(metaOf(row.item, now)) : 0)));
-  return Math.min(list.x + 4 + widest + 2, list.x + list.columns - FLAGS_COLUMNS);
-}
-
 /** One Item's two rows, on the focus background when focused: its state icon, its number and its title
- * and, for a PR, its review, checks and Copilot flags in their fixed slots from `flagsX`; then its
- * author and its age. */
-export function drawItem(frame: Frame, list: Rect, row: ItemRow, y: number, focused: boolean, now: number, flagsX: number): void {
+ * and, for a PR, its review, checks and Copilot flags closing the first row at the list's right
+ * edge; then its author and its age. */
+export function drawItem(frame: Frame, list: Rect, row: ItemRow, y: number, focused: boolean, now: number): void {
   const { styles, theme } = frame;
   const { tone, focusBg } = palette();
   const { item, pr } = row;
@@ -119,8 +111,9 @@ export function drawItem(frame: Frame, list: Rect, row: ItemRow, y: number, focu
     const number = `#${item.number}`;
     text(frame, list.x + 4, y, number, muted, list);
     const titleX = list.x + 4 + widthOf(number) + 1;
-    // A PR's flags close the row, so its title stops a blank column before them; an Issue's runs on
-    // to the list's edge.
+    // A PR's flags close the row at the list's right edge, so its title stops a blank column before
+    // them; an Issue's runs on to that edge.
+    const flagsX = list.x + list.columns - FLAGS_COLUMNS;
     const titleColumns = (pr ? flagsX - 1 : list.x + list.columns) - titleX;
     text(frame, titleX, y, truncate(item.title, Math.max(0, titleColumns)), paint({ bold: focused }), list);
     if (pr) {

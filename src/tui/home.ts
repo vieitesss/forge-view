@@ -9,7 +9,7 @@ import { split, text, wrap, type Frame, type Key, type Rect, type StyleInput } f
 import type { Item, ListedPR } from "../github/index.ts";
 import { NO_REPOSITORIES, homeSection } from "../home.ts";
 import { cornerText } from "./chrome.ts";
-import { clampListTop, drawItem, flagsColumn, inside, keyItemList } from "./item-list.ts";
+import { clampListTop, drawItem, inside, keyItemList } from "./item-list.ts";
 import { pageOf } from "./page.ts";
 import { palette } from "./palette.ts";
 import { PREVIEW_MIN_COLUMNS, drawPreview, keyPreview, markdownLines, previewSubject, type PreviewView } from "./preview.ts";
@@ -211,9 +211,6 @@ export function homeScreen(deps: HomeDeps): Screen {
     }
     state.listTop = clampListTop({ top: state.listTop, rows: list.rows, total }, focusedAt, focusHeight);
 
-    // One column for every PR's flags: past the widest author and age, yet inside the list.
-    const flagsX = flagsColumn(list, model.items, now);
-
     at = 0;
     seen = -1;
     for (const row of model.rows) {
@@ -221,7 +218,7 @@ export function homeScreen(deps: HomeDeps): Screen {
       const y = list.y + at - state.listTop;
       if (row.kind === "item") {
         seen += 1;
-        drawItem(frame, list, row, y, seen === focus, now, flagsX);
+        drawItem(frame, list, row, y, seen === focus, now);
       } else if (row.kind === "header") {
         seen += 1;
         if (inside(list, y)) drawHeader(frame, list, row, y, seen === focus);
