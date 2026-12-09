@@ -231,6 +231,27 @@ test("1, 2 and 3 switch tabs, and so do go, gh and gd", () => {
   expect(page.text()).toContain("Body of 7");
 });
 
+test("tab cycles the tabs, and an Issue's cycle leaves the Diff out", () => {
+  const page = show();
+  page.store.track("acme/busy");
+  page.store.putItem("acme/busy", 7, detail(pr("acme/busy", 7)));
+
+  page.app.press("tab");
+  expect(page.text()).toContain("tui-history draws this tab");
+  page.app.press("tab");
+  expect(page.text()).toContain("the Diff mount draws this tab");
+  page.app.press("tab");
+  expect(page.text()).toContain("Body of 7");
+
+  const issuePage = show({ number: 12 });
+  issuePage.store.track("acme/busy");
+  issuePage.store.putItem("acme/busy", 12, detail(issue("acme/busy", 12)));
+  issuePage.app.press("tab");
+  expect(issuePage.text()).toContain("tui-history draws this tab");
+  issuePage.app.press("tab");
+  expect(issuePage.text()).toContain("Body of 12");
+});
+
 test("j and k scroll the Overview, d and u half a page, gg and G the ends", () => {
   const page = show({ rows: 30 });
   page.store.track("acme/busy");
@@ -333,6 +354,94 @@ test("h, escape and L close the Links list without leaving the page", () => {
     expect(text).not.toContain("Links of acme/busy#7");
     expect(text).toContain("Home › acme/busy › #7");
   }
+});
+
+test("h, escape, L, q and ? close the Links list without leaving the page", () => {
+  for (const key of ["h", "escape", "L", "q", "?"]) {
+    const page = linked();
+    page.app.press("L");
+    expect(page.text()).toContain("Links of acme/busy#7");
+
+    page.app.press(key);
+    const text = page.text();
+
+    expect(text).not.toContain("Links of acme/busy#7");
+    expect(text).toContain("Home › acme/busy › #7");
+  }
+});
+
+test("the Links list sits over the body pane, below the header and the tabs", () => {
+  const page = show();
+  page.store.track("acme/busy");
+  page.store.putItem(
+    "acme/busy",
+    7,
+    detail(pr("acme/busy", 7, { links: [link(12, "mention")] }), { checks: [check("unit", "FAILURE")] }),
+  );
+
+  page.app.press("L");
+  const lines = page.screen();
+  const tabsY = lines.findIndex((line) => line.includes("1 Overview"));
+  const boxY = lines.findIndex((line) => line.includes("Links of acme/busy#7"));
+
+  expect(tabsY).toBeGreaterThanOrEqual(0);
+  expect(boxY).toBeGreaterThan(tabsY);
+  // The header's flags and the whole tab strip stay readable under the box.
+  const text = lines.join("\n");
+  expect(text).toContain("1/1 checks failing");
+  expect(text).toContain("2 History");
+  expect(text).toContain("3 Diff");
+});
+
+test("the Links list scrolls to keep the focused Link in view", () => {
+  const page = show({ rows: 14 });
+  page.store.track("acme/busy");
+  const links = Array.from({ length: 12 }, (_, i) => link(100 + i, "mention"));
+  page.store.putItem("acme/busy", 7, detail(pr("acme/busy", 7, { links })));
+
+  page.app.press("L");
+  for (let i = 0; i < 10; i += 1) page.app.press("j");
+
+  expect(focused(page, "acme/busy#110")).toBe(true);
+  expect(page.text()).toContain("acme/busy#110");
+});
+
+test("at 40x10 the Links list still shows the focused Link", () => {
+  const page = show({ columns: 40, rows: 10 });
+  page.store.track("acme/busy");
+  page.store.putItem("acme/busy", 7, detail(pr("acme/busy", 7, { links: [link(12, "closing")] })));
+
+  page.app.press("L");
+
+  expect(page.text()).toContain("acme/busy#12");
+});
+
+test("the Links focus clamps when the cached Links shrink under an open list", () => {
+  const page = linked();
+  page.app.press("L");
+  page.app.press("j");
+  page.app.press("j");
+
+  page.store.putItem("acme/busy", 7, detail(pr("acme/busy", 7, { title: "Fix the thing", links: [link(12, "closing")] })));
+  page.app.press("enter");
+
+  expect(page.text()).toContain("Home › acme/busy › #7 › #12");
+});
+
+test("a Link to the Item itself is left out of the list and the count", () => {
+  const page = show();
+  page.store.track("acme/busy");
+  page.store.putItem("acme/busy", 7, detail(pr("acme/busy", 7, { links: [link(7, "mention"), link(10, "closing")] })));
+
+  page.app.press("L");
+  const text = page.text();
+
+  expect(text).toContain("Links of acme/busy#7");
+  expect(text).toContain("1 Link");
+  expect(text).not.toContain("2 Links");
+
+  page.app.press("enter");
+  expect(page.text()).toContain("Home › acme/busy › #7 › #10");
 });
 
 test("U asks in the footer, and y updates the branch", async () => {
