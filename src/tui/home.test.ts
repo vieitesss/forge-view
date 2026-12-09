@@ -1,0 +1,608 @@
+import { expect, test } from "bun:test";
+import { createTestApp } from "tui";
+
+import { EPOCH, fakeClock } from "../fake-clock.ts";
+import type { Item, ListedPR, RepoItems } from "../github/index.ts";
+import { openStore } from "../store/index.ts";
+import type { Store } from "../store/index.ts";
+import { COPIED_MS, FOCUS_BG, homeScreen, PREVIEW_MIN_COLUMNS } from "./home.ts";
+import { NF, TONE } from "./icons.ts";
+
+/** Six minutes before the fake clock's now, so rows and the Preview say how old an Item is. */
+const ago = (ms: number): string => new Date(EPOCH - ms).toISOString();
+const MINUTE = 60_000;
+
+/** Lets the promises a reload leaves behind run to their end: nothing here sleeps on real time. */
+const flush = async (): Promise<void> => {
+  for (let i = 0; i < 20; i += 1) await Promise.resolve();
+};
+
+const pr = (repo: string, number: number, extra: Partial<ListedPR> = {}): ListedPR => ({
+  repo,
+  number,
+  kind: "pr",
+  title: `PR ${number}`,
+  state: "OPEN",
+  author: "owner",
+  url: `https://github.com/${repo}/pull/${number}`,
+  updatedAt: ago(6 * MINUTE),
+  body: `Body of ${number}`,
+  isDraft: false,
+  mergedAt: null,
+  closedAt: null,
+  links: [],
+  checks: null,
+  reviewDecision: null,
+  copilot: { verdict: null, pending: false },
+  inFlight: true,
+  ...extra,
+});
+
+const issue = (repo: string, number: number, extra: Partial<Item> = {}): Item => ({
+  repo,
+  number,
+  kind: "issue",
+  title: `Issue ${number}`,
+  state: "OPEN",
+  author: "owner",
+  url: `https://github.com/${repo}/issues/${number}`,
+  updatedAt: ago(2 * MINUTE),
+  body: `Body of ${number}`,
+  isDraft: false,
+  mergedAt: null,
+  closedAt: null,
+  links: [],
+  ...extra,
+});
+
+const listing = (repo: string, openPRs: ListedPR[], extra: Partial<RepoItems> = {}): RepoItems => ({
+  repo,
+  url: `https://github.com/${repo}`,
+  openPRs,
+  openIssues: [],
+  closedPRsLast30Days: [],
+  closedLast30Days: [],
+  ...extra,
+});
+
+interface Screen {
+  app: ReturnType<typeof createTestApp>;
+  store: Store;
+  clock: ReturnType<typeof fakeClock>;
+  /** Every repository `refreshRepo` was asked for, in order. */
+  refreshed: string[];
+  /** Every URL `o` opened, in order. */
+  opened: string[];
+  /** How many times Home asked to end the app. */
+  quits: () => number;
+  /** Holds `refreshRepo` open: `release` lets the reload land. */
+  release: () => void;
+  screen: () => string[];
+  text: () => string;
+}
+
+/**
+ * Home on a test app: an in-memory store on a fake clock, a poller that never reaches GitHub, and
+ * a redraw that the test drives. `errors` is what the poller's `status()` reports per repository.
+ */
+const show = (options: { columns?: number; rows?: number; warning?: string | null; errors?: Record<string, string>; reloadHangs?: boolean } = {}): Screen => {
+  const clock = fakeClock();
+  const store = openStore(":memory:", clock);
+  const refreshed: string[] = [];
+  const opened: string[] = [];
+  let quits = 0;
+  let release = (): void => {};
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const poller = {
+    status: () => ({
+      repos: store.trackedRepositories().map((repo) => ({ repo, lastSuccessAt: null, lastError: options.errors?.[repo] ?? null })),
+      backedOffUntil: null,
+    }),
+    refreshRepo: async (repo: string): Promise<void> => {
+      refreshed.push(repo);
+      if (options.reloadHangs) await held;
+    },
+  };
+  let redraw = (): void => {};
+  const home = homeScreen({
+    store,
+    poller,
+    clock,
+    open: (url) => opened.push(url),
+    quit: () => {
+      quits += 1;
+    },
+    redraw: () => redraw(),
+    warning: options.warning ?? null,
+  });
+  const app = createTestApp({
+    columns: options.columns ?? 140,
+    rows: options.rows ?? 24,
+    view: (frame) => home.draw(frame),
+    keys: (key, frame) => home.key(key, frame),
+  });
+  redraw = () => app.frame.redraw();
+  // A repository nothing has fetched is asked for as it is drawn; let those promises settle.
+  const settle = (): string[] => {
+    app.frame.redraw();
+    app.settle();
+    return app.screen();
+  };
+  return {
+    app,
+    store,
+    clock,
+    refreshed,
+    opened,
+    quits: () => quits,
+    release,
+    screen: () => settle(),
+    text: () => settle().join("\n"),
+  };
+};
+
+/** A store with two repositories: one busy, one quiet, in Allowlist order. */
+const busy = (screen: Screen): Screen => {
+  screen.store.track("acme/busy");
+  screen.store.track("acme/quiet");
+  screen.store.putRepo(
+    "acme/busy",
+    listing(
+      "acme/busy",
+      [
+        pr("acme/busy", 7, { title: "Fix the thing", checks: "FAILURE", reviewDecision: "CHANGES_REQUESTED", body: "# Why\n\nBecause it is broken." }),
+        pr("acme/busy", 8, { title: "Someone else's", inFlight: false }),
+      ],
+      { openIssues: [issue("acme/busy", 12, { title: "Pin me" })] },
+    ),
+  );
+  screen.store.putRepo("acme/quiet", listing("acme/quiet", [pr("acme/quiet", 1, { inFlight: false })]));
+  screen.store.pin("acme/busy", 12);
+  return screen;
+};
+
+test("Home groups In-flight PRs and then Pinned Issues under each repository, in Allowlist order", () => {
+  const screen = busy(show());
+
+  const lines = screen.screen();
+  const text = screen.text();
+
+  expect(lines.find((line) => line.includes("acme/busy"))).toContain("acme/busy");
+  expect(text).not.toContain("acme/quiet");
+  expect(text).not.toContain("Someone else's");
+  // The repository's name, then its In-flight PR, then its Pinned Issue.
+  const names = lines.map((line) => [line.includes("acme/busy"), line.includes("#7"), line.includes("#12")]);
+  expect(names.findIndex(([header]) => header)).toBeLessThan(names.findIndex(([, seven]) => seven));
+  expect(names.findIndex(([, seven]) => seven)).toBeLessThan(names.findIndex(([, , twelve]) => twelve));
+});
+
+test("an Item is two rows: the number and title, then the author, the age and the PR's flags", () => {
+  // No Preview: it would sit beside the list and share the rows' lines.
+  const screen = show({ columns: PREVIEW_MIN_COLUMNS - 1 });
+  screen.store.track("acme/busy");
+  screen.store.putRepo("acme/busy", listing("acme/busy", [pr("acme/busy", 7, { title: "Fix the thing", checks: "FAILURE", reviewDecision: "CHANGES_REQUESTED" })]));
+
+  const lines = screen.screen();
+  const first = lines.findIndex((line) => line.includes("#7"));
+
+  // The state icon sits beside the number.
+  expect(lines[first]).toBe(`  ${NF.pullRequest} #7 Fix the thing`);
+  // Four spaces under the number, then who opened it and when, then the flags' three slots.
+  expect(lines[first + 1]?.trimStart()).toBe(`owner · 6m ago  ${NF.changes} ${NF.dot}`);
+  expect(lines[first + 1]?.startsWith("    owner")).toBe(true);
+});
+
+test("the focused Item's two rows sit on a background from edge to edge, and the others do not", () => {
+  const screen = show({ columns: PREVIEW_MIN_COLUMNS - 1 });
+  screen.store.track("acme/busy");
+  screen.store.putRepo("acme/busy", listing("acme/busy", [pr("acme/busy", 7, { checks: "SUCCESS" }), pr("acme/busy", 8)]));
+
+  const lines = screen.screen();
+  const y = lines.findIndex((line) => line.includes("#7"));
+  const last = PREVIEW_MIN_COLUMNS - 2;
+
+  expect(lines.join("\n")).not.toContain(">");
+  for (const row of [y, y + 1]) for (const x of [0, lines[y + 1]!.indexOf(NF.dot), last]) expect(screen.app.cell(x, row).bg).toBe(FOCUS_BG);
+  // The icons keep their colours on it.
+  expect(screen.app.cell(lines[y + 1]!.indexOf(NF.dot), y + 1).fg).toBe(TONE.ok);
+  expect(screen.app.cell(0, y + 2).bg).not.toBe(FOCUS_BG);
+
+  screen.app.press("j");
+  expect(focused(screen, 8)).toBe(true);
+  expect(focused(screen, 7)).toBe(false);
+});
+
+test("the flags of every Item sit in one column, however long each author and age are", () => {
+  const screen = show({ columns: PREVIEW_MIN_COLUMNS - 1 });
+  screen.store.track("acme/busy");
+  screen.store.putRepo(
+    "acme/busy",
+    listing("acme/busy", [
+      pr("acme/busy", 7, { author: "al", checks: "SUCCESS" }),
+      pr("acme/busy", 8, { author: "a-much-longer-login", checks: "SUCCESS" }),
+    ]),
+  );
+
+  const lines = screen.screen();
+  const meta = (number: number): string => lines[lines.findIndex((line) => line.includes(`#${number}`)) + 1] ?? "";
+
+  expect(meta(7).indexOf(NF.dot)).toBeGreaterThan(0);
+  expect(meta(7).indexOf(NF.dot)).toBe(meta(8).indexOf(NF.dot));
+});
+
+test("a title that does not fit is cut with an ellipsis, and nothing runs past the screen", () => {
+  const screen = show({ columns: 80 });
+  screen.store.track("acme/busy");
+  screen.store.putRepo("acme/busy", listing("acme/busy", [pr("acme/busy", 314, { title: "feat(home): a title long enough that eighty columns cannot hold all of it" })]));
+
+  const lines = screen.screen();
+  const row = lines.find((line) => line.includes("#314"));
+
+  expect(row).toContain("…");
+  expect(row).not.toContain("all of it");
+  for (const line of lines) expect([...line].length).toBeLessThanOrEqual(80);
+});
+
+test("the Preview hides under 100 columns and takes the right side at 100 and up", () => {
+  const narrow = busy(show({ columns: PREVIEW_MIN_COLUMNS - 1 }));
+  const wide = busy(show({ columns: PREVIEW_MIN_COLUMNS }));
+
+  expect(narrow.text()).not.toContain("Preview");
+  expect(wide.text()).toContain("Preview");
+});
+
+test("the Preview says the focused Item's state, ref, title, age, flags in words, Links and body", () => {
+  const screen = show({ columns: 120 });
+  screen.store.track("acme/busy");
+  screen.store.putRepo(
+    "acme/busy",
+    listing("acme/busy", [
+      pr("acme/busy", 7, {
+        title: "Fix the thing",
+        checks: "FAILURE",
+        reviewDecision: "CHANGES_REQUESTED",
+        body: "# Why\n\nBecause it is broken.",
+        links: [
+          { repo: "acme/busy", number: 12, kind: "mention" },
+          { repo: "acme/quiet", number: 3, kind: "mention" },
+        ],
+      }),
+    ]),
+  );
+
+  const text = screen.text();
+
+  expect(text).toContain("acme/busy#7");
+  expect(text).toContain("Fix the thing");
+  expect(text).toContain("updated 6m ago");
+  expect(text).toContain("changes requested");
+  expect(text).toContain("checks failing");
+  expect(text).toContain("2 Links");
+  expect(text).toContain("Because it is broken.");
+});
+
+test("the Preview counts one Link as one Link", () => {
+  const screen = show({ columns: 120 });
+  screen.store.track("acme/busy");
+  screen.store.putRepo("acme/busy", listing("acme/busy", [pr("acme/busy", 7, { links: [{ repo: "acme/busy", number: 12, kind: "mention" }] })]));
+
+  expect(screen.text()).toContain("1 Link");
+});
+
+test("the Preview counts incoming Links an Item has no Links of its own to", () => {
+  const screen = show({ columns: 120 });
+  screen.store.track("acme/busy");
+  // A PR that closes a Pinned Issue: the Issue's only Link is the incoming one.
+  screen.store.putRepo(
+    "acme/busy",
+    listing("acme/busy", [pr("acme/busy", 7, { links: [{ repo: "acme/busy", number: 12, kind: "closing" }] })], { openIssues: [issue("acme/busy", 12)] }),
+  );
+  screen.store.pin("acme/busy", 12);
+
+  // The Pinned Issue is the second Item: the Preview shows it, and it has no flags to show.
+  screen.app.press("j");
+  expect(screen.text()).toContain("acme/busy#12");
+  expect(screen.text()).toContain("1 Link");
+});
+
+test("j and k move between Items, and the Preview follows", () => {
+  const screen = busy(show({ columns: 120 }));
+
+  screen.app.press("j");
+  expect(screen.text()).toContain("Pin me");
+
+  screen.app.press("k");
+  expect(screen.text()).toContain("acme/busy#7");
+});
+
+/** The focus is on `#number`: its row sits on the focus background. */
+const focused = (screen: Screen, number: number): boolean => {
+  const y = screen.screen().findIndex((line) => line.includes(`${NF.pullRequest} #${number} `));
+  return y >= 0 && screen.app.cell(0, y).bg === FOCUS_BG;
+};
+
+test("d and u move half a page, gg and G go to the ends, and the arrows move one", () => {
+  const screen = show({ columns: PREVIEW_MIN_COLUMNS - 1, rows: 24 });
+  screen.store.track("acme/busy");
+  screen.store.putRepo("acme/busy", listing("acme/busy", Array.from({ length: 12 }, (_, i) => pr("acme/busy", i + 1, { title: `Item ${i + 1}` }))));
+
+  screen.app.press("G");
+  expect(focused(screen, 12)).toBe(true);
+
+  // An Item is two rows, so half of the list's 21 rows is ten rows: five Items.
+  screen.app.press("ctrl+u");
+  expect(focused(screen, 7)).toBe(true);
+
+  screen.app.press("g");
+  screen.app.press("g");
+  expect(focused(screen, 1)).toBe(true);
+
+  screen.app.press("down");
+  expect(focused(screen, 2)).toBe(true);
+
+  screen.app.press("up");
+  screen.app.press("d");
+  expect(focused(screen, 6)).toBe(true);
+
+  screen.app.press("u");
+  expect(focused(screen, 1)).toBe(true);
+});
+
+test("the Preview says how many of its body's lines are above and below what shows", () => {
+  const screen = show({ columns: 120 });
+  screen.store.track("acme/busy");
+  const body = Array.from({ length: 60 }, (_, i) => `Line ${i + 1} of the body.`).join("\n\n");
+  screen.store.putRepo("acme/busy", listing("acme/busy", [pr("acme/busy", 7, { body })]));
+
+  // At the top: nothing above, the rest below.
+  expect(screen.text()).not.toContain("↑");
+  const below = Number(/↓ (\d+) more lines/.exec(screen.text())?.[1]);
+  expect(below).toBeGreaterThan(1);
+
+  screen.app.press("J");
+  expect(screen.text()).toMatch(/↑ 1 more line(?!s)/);
+  expect(screen.text()).toContain(`↓ ${below - 1} more lines`);
+
+  // Each sits in the middle of its row: the one above between dashed rules, the one below in
+  // the border's line.
+  const sides = (mark: string, rule: string): number[] => {
+    const line = screen.screen().find((row) => row.includes(mark)) ?? "";
+    const [left = "", right = ""] = line.slice(line.lastIndexOf("│", line.indexOf(mark)) + 1).split(mark);
+    return [left, right.replace(/[│╯].*$/, "")].map((side) => [...side].filter((c) => c === rule).length);
+  };
+  for (const [mark, rule] of [["↑", "╌"], ["↓", "─"]] as const) {
+    const [left = 0, right = 0] = sides(mark, rule);
+    expect(left).toBeGreaterThan(0);
+    expect(Math.abs(left - right)).toBeLessThanOrEqual(1);
+  }
+
+  // At the bottom: the rest above, nothing below.
+  for (let i = 0; i < below; i++) screen.app.press("J");
+  expect(screen.text()).toContain(`↑ ${below} more lines`);
+  expect(screen.text()).not.toContain("↓");
+});
+
+test("J and K scroll the Preview's body, and D and U by half a page", () => {
+  const screen = show({ columns: 120 });
+  screen.store.track("acme/busy");
+  const body = Array.from({ length: 60 }, (_, i) => `Line ${i + 1} of the body.`).join("\n");
+  screen.store.putRepo("acme/busy", listing("acme/busy", [pr("acme/busy", 7, { body })]));
+
+  expect(screen.text()).toContain("Line 1 of the body.");
+
+  screen.app.press("J");
+  expect(screen.text()).not.toContain("Line 1 of the body.");
+
+  screen.app.press("K");
+  expect(screen.text()).toContain("Line 1 of the body.");
+
+  screen.app.press("D");
+  screen.app.press("U");
+  expect(screen.text()).toContain("Line 1 of the body.");
+});
+
+test("p unpins the focused Pinned Issue, and a PR has nothing to unpin", () => {
+  const screen = busy(show());
+  screen.store.track("acme/quiet");
+  screen.store.putRepo("acme/quiet", listing("acme/quiet", []));
+
+  // The Pinned Issue is the second Item; the PR above it has nothing to unpin.
+  screen.app.press("p");
+  expect(screen.store.pins()).toEqual([{ repo: "acme/busy", number: 12 }]);
+
+  screen.app.press("j");
+  screen.app.press("p");
+
+  expect(screen.store.pins()).toEqual([]);
+  expect(screen.text()).not.toContain("#12");
+});
+
+test("p starts the Item it lands on at its own top, as moving focus does", () => {
+  const screen = show({ columns: 120, rows: 16 });
+  screen.store.track("acme/busy");
+  const body = (n: number): string => Array.from({ length: 40 }, (_, i) => `Issue ${n} line ${i + 1}`).join("\n\n");
+  screen.store.putRepo(
+    "acme/busy",
+    listing("acme/busy", [], { openIssues: [issue("acme/busy", 1, { body: body(1) }), issue("acme/busy", 2, { body: body(2) })] }),
+  );
+  screen.store.pin("acme/busy", 1);
+  screen.store.pin("acme/busy", 2);
+
+  // Two half pages into the first Pinned Issue's body.
+  screen.app.press("D");
+  screen.app.press("D");
+  expect(screen.text()).toContain("↑");
+
+  // Unpinning it moves the focus to the other Issue, whose body starts at its top.
+  screen.app.press("p");
+
+  expect(screen.text()).toContain("Issue 2 line 1");
+  expect(screen.text()).not.toContain("↑");
+});
+
+test("o opens the focused Item on GitHub and y copies its link", () => {
+  const screen = busy(show());
+
+  screen.app.press("o");
+  screen.app.press("y");
+
+  expect(screen.opened).toEqual(["https://github.com/acme/busy/pull/7"]);
+  expect(screen.app.copied()).toEqual(["https://github.com/acme/busy/pull/7"]);
+});
+
+test("y says so in a popup that clears itself", () => {
+  const screen = busy(show());
+  expect(screen.text()).not.toContain("Copied");
+
+  screen.app.press("y");
+  // The popup's row holds only its own words between its borders: nothing drawn under it shows.
+  const line = screen.text().split("\n").find((row) => row.includes("Copied"));
+  expect(line?.slice(line.lastIndexOf("│", line.indexOf("Copied")))).toBe("│ Copied https://github.com/acme/busy/pull/7 │");
+
+  screen.clock.advance(COPIED_MS);
+  expect(screen.text()).not.toContain("Copied");
+});
+
+test("R reloads every repository on screen, and the corner says reloading until they land", async () => {
+  const screen = busy(show({ reloadHangs: true }));
+
+  screen.app.press("R");
+
+  expect(screen.refreshed).toEqual(["acme/busy"]);
+  expect(screen.text()).toContain("reloading…");
+
+  screen.release();
+  await flush();
+
+  expect(screen.text()).toContain("updated just now");
+});
+
+test("the corner says how old the oldest listing on screen is, reloading, or a rate limit", () => {
+  const screen = show();
+  screen.store.track("acme/busy");
+  screen.store.putRepo("acme/busy", listing("acme/busy", [pr("acme/busy", 7)]));
+
+  expect(screen.text()).toContain("updated just now");
+
+  screen.clock.advance(40_000);
+  expect(screen.text()).toContain("updated 40s ago");
+
+  screen.clock.advance(59_000);
+  expect(screen.text()).toContain("updated 1m ago");
+});
+
+test("the corner ages only the repositories on screen", () => {
+  const screen = show();
+  screen.store.track("acme/quiet");
+  screen.store.track("acme/busy");
+  // The quiet repository shows nothing at all, and is fetched before the one that does.
+  screen.store.putRepo("acme/quiet", listing("acme/quiet", []));
+  screen.clock.advance(40_000);
+  screen.store.putRepo("acme/busy", listing("acme/busy", [pr("acme/busy", 7)]));
+
+  expect(screen.text()).toContain("updated just now");
+});
+
+test("a second front end's warning takes the footer until the first key, which does nothing else", () => {
+  const screen = busy(show({ warning: "The website (pid 4821) also uses this store: both poll GitHub" }));
+
+  expect(screen.text()).toContain("The website (pid 4821) also uses this store: both poll GitHub");
+
+  screen.app.press("j");
+
+  expect(screen.text()).not.toContain("also uses this store");
+  // `j` only dismissed the warning: the Preview still shows the first Item.
+  expect(screen.text()).toContain("acme/busy#7");
+});
+
+test("the footer says the warning's key dismisses it", () => {
+  const screen = busy(show({ warning: "The website (pid 4821) also uses this store: both poll GitHub" }));
+
+  // The footer is the screen's last line, edge to edge.
+  expect(screen.screen().at(-1)?.trimEnd()).toBe("The website (pid 4821) also uses this store: both poll GitHub · any key dismisses");
+});
+
+test("Home says which empty it is: no repositories, or none with anything to show", () => {
+  const none = show();
+  expect(none.text()).toContain("No Tracked Repositories yet.");
+  expect(none.text()).toContain("bun src/main.ts track owner/name");
+
+  const quiet = show();
+  quiet.store.track("acme/quiet");
+  quiet.store.putRepo("acme/quiet", listing("acme/quiet", []));
+  expect(quiet.text()).toContain("No In-flight PRs or Pinned Issues in any Tracked Repository.");
+});
+
+test("a repository nothing has fetched says loading, and the poller is asked for it once", () => {
+  const screen = show();
+  screen.store.track("acme/new");
+
+  expect(screen.text()).toContain("loading…");
+  expect(screen.refreshed).toEqual(["acme/new"]);
+
+  screen.screen();
+  expect(screen.refreshed).toEqual(["acme/new"]);
+});
+
+test("a repository the poller failed says so under its rows", () => {
+  const screen = busy(show({ errors: { "acme/busy": "HTTP 502" } }));
+
+  expect(screen.text()).toContain("could not refresh: HTTP 502");
+});
+
+test("each state and flag is the website's octicon in the website's colour", () => {
+  const screen = show();
+  screen.store.track("acme/busy");
+  screen.store.putRepo("acme/busy", listing("acme/busy", [pr("acme/busy", 7, { checks: "FAILURE", reviewDecision: "APPROVED" })]));
+
+  const lines = screen.screen();
+  const y = lines.findIndex((line) => line.includes("#7"));
+  const x = lines[y]!.indexOf(NF.pullRequest);
+
+  expect(screen.app.cell(x, y).text).toBe(NF.pullRequest);
+  expect(screen.app.cell(x, y).fg).toBe(TONE.ok);
+});
+
+test("? opens the keys, and ? or escape closes them", () => {
+  const screen = busy(show());
+
+  screen.app.press("?");
+  expect(screen.text()).toContain("move between Items");
+  expect(screen.text()).toContain("reload every repository");
+  // Nothing drawn under the box shows inside it: past a short line, the first border is the box's
+  // own, in the same column as past the longest line.
+  const lines = screen.text().split("\n");
+  const border = (words: string): number => {
+    const line = lines.find((each) => each.includes(words)) ?? "";
+    return line.indexOf("│", line.indexOf(words));
+  };
+  expect(border("q ctrl-c")).toBe(border("reload every repository"));
+
+  screen.app.press("escape");
+  expect(screen.text()).not.toContain("move between Items");
+
+  screen.app.press("?");
+  screen.app.press("?");
+  expect(screen.text()).not.toContain("move between Items");
+});
+
+test("q and ctrl-c ask to end the app", () => {
+  const screen = busy(show());
+
+  screen.app.press("q");
+  screen.app.press("ctrl+c");
+
+  expect(screen.quits()).toBe(2);
+});
+
+test("a pasted q only dismisses the warning it finds: a paste is text, not keys", () => {
+  const screen = busy(show({ warning: "The website (pid 4821) also uses this store: both poll GitHub" }));
+
+  // Both characters arrive in one read, so neither is a keystroke of its own.
+  screen.app.input("qq");
+
+  expect(screen.quits()).toBe(0);
+  expect(screen.text()).not.toContain("also uses this store");
+});

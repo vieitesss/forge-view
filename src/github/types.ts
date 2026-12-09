@@ -41,7 +41,7 @@ export interface Item {
   author: string | null;
   url: string;
   updatedAt: string;
-  /** An excerpt in a repository listing; the full body once the Item is fetched. */
+  /** The whole body, as Markdown. */
   body: string;
   /** A PR opened as a draft. Always false for an issue. */
   isDraft: boolean;
@@ -51,6 +51,11 @@ export interface Item {
   closedAt: string | null;
   links: Link[];
 }
+
+/** A PR GitHub still calls a draft: draft applies only while the PR is open, because a draft closed
+ * without merging is a closed PR to GitHub, and its pages and rows say closed. */
+export const isDraft = (item: Pick<Item, "kind" | "state" | "isDraft">): boolean =>
+  item.kind === "pr" && item.state === "OPEN" && item.isDraft;
 
 /** The overall state of a PR's checks on its latest commit; null when it has none. */
 export type ChecksState = "SUCCESS" | "FAILURE" | "PENDING";
@@ -174,7 +179,7 @@ export interface Commit {
 
 /**
  * An Item as its own page renders it: the whole body, and GitHub's HTML for it. A listing
- * carries an excerpt instead, so only the page's own read asks for the HTML.
+ * carries the Markdown only, so only the page's own read asks for the HTML.
  */
 export interface FullItem extends Item {
   /** GitHub renders `body` and sanitises the answer; the page inserts it as raw HTML. */

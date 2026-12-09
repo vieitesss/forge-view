@@ -6,6 +6,9 @@
 //       print the URL. --fresh deletes the sandbox store first; --review mounts the overlay.
 //   bun run sandbox stop      Stop this checkout's sandbox, and only it.
 //   bun run sandbox status    Print the URL, or "not running".
+//   bun run sandbox tui [owner/name ...]
+//       The TUI in this terminal, on the sandbox store: the terminal is its surface, so it runs in
+//       the foreground until you quit it, beside the sandbox server if one is up.
 //
 // The server's output goes to .sandbox/server.log. Inside Rex, start also follows that log in a
 // minimized floating pane in the caller's tab, and stop closes the pane.
@@ -93,6 +96,21 @@ async function start(args: string[]): Promise<void> {
   process.exit(1);
 }
 
+/**
+ * The TUI in this terminal, on the sandbox store: never the owner's ~/.forge-view, and never a
+ * second store of its own. It stays in the foreground until the owner quits it, and leaves this
+ * checkout's sandbox server alone: two front ends on one store only warn.
+ */
+async function tui(args: string[]): Promise<void> {
+  track(args.filter((arg) => !arg.startsWith("--")));
+  const child = spawn("bun", ["src/main.ts", "tui"], {
+    cwd: root,
+    env: { ...process.env, FORGE_VIEW_DB: db },
+    stdio: "inherit",
+  });
+  process.exit(await new Promise<number>((resolve) => child.on("exit", (code) => resolve(code ?? 1))));
+}
+
 function track(repos: string[]): void {
   if (!repos.length) return;
   mkdirSync(dir, { recursive: true });
@@ -109,6 +127,7 @@ function track(repos: string[]): void {
 const [command = "start", ...rest] = process.argv.slice(2);
 if (command === "stop") stop();
 else if (command === "status") console.log(running()?.url ?? "not running");
+else if (command === "tui") await tui(rest);
 else if (command === "start") await start(rest);
 else await start([command, ...rest]);
 

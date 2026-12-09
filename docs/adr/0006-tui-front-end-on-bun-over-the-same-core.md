@@ -1,0 +1,44 @@
+# Forge View adds a TUI front end on Bun over the same core
+
+On 2026-12-06 the owner decided to add a second front end to Forge View, a TUI started with `bun src/main.ts tui`. It lives in this repository beside `src/web` and uses the same core modules: `src/github`, `src/store`, `src/poller`, `src/agent`, and `src/implement`. The website stays.
+
+The TUI uses the experimental `tui` npm package from `vercel-labs`, pinned to exactly `0.2.1`. Because `vercel-labs` promises API changes before `1.0`, the repository bumps the pin on purpose as `tui` releases land. The TUI runs on Bun, the same runtime as the server. It does not use `tui`'s `scriptc` native binary, because `bun:sqlite`, `Bun.spawn`, and the Claude Agent SDK do not compile with it.
+
+Only one front end runs against a given store at a time. Each front end runs its own poller and live Agent Sessions. Starting a second front end on a store that another instance already uses warns the owner and does not refuse.
+
+On 2026-12-09 the owner approved the layout from hand-drawn sketches (`ez` Scenes, round 7):
+
+- Lists show two-row Items with a Preview on the right. Home shows In-flight PRs and Pinned Issues, grouped by repository. A Tracked Repository's view has PRs and Issues tabs, each with an Open and a Closed list.
+- An Item page has Overview, History and Diff tabs, and a header with the state, flags and Link count. Its Links open in a list over the page, grouped by Link type, with empty groups hidden. Opening a Link pushes the current Item onto a navigation stack, which the breadcrumb shows from `Home`.
+- The Diff has a file tree on the left and the files stacked on the right. It shows Split when the diff area has at least 120 columns and Stacked otherwise, and remembers the owner's choice. Long lines scroll sideways; wrapping is a remembered option that breaks at the last space.
+- Search, opened from any screen, replaces the repository picker, and tracks and untracks repositories.
+- States and flags use Nerd Font octicons, the same icons and colours the website uses. List rows show the icon alone; the Item header and the Preview add the word.
+
+The TUI has no Relation Graph. The Agent Panel's TUI layout is still open.
+
+The same day the owner approved the keymap, drawn in sketch round 8:
+
+- Keys follow vim. `j`/`k` move in a list or scroll a text screen, `d`/`u` and `ctrl-d`/`ctrl-u` move half a page, and `gg`/`G` go to the first and last line. `enter` or `l` opens, and `h` or `esc` goes back one step on the navigation stack.
+- `J`/`K` scroll the Preview. Tabs answer to their number and to `g` plus their initial, such as `gd` for the Diff.
+- `o` opens the thing under the cursor on GitHub, and `y` copies a link to it.
+- Untracking a repository (`x`) and updating a branch (`U`) ask for a y/n confirm.
+- Footers show only the common keys; `?` shows every key for the current screen.
+- Search takes letters as its query. `ctrl-n`/`ctrl-p` move while typing, and `tab` moves focus to the results, where the list keys work.
+- `R` reloads what is on screen from GitHub at once. The top-right corner always shows how old the data is, such as `updated 40s ago`, and shows when GitHub's rate limit pauses polling.
+
+## Considered Options
+
+- Compile the TUI with `tui`'s `scriptc` native binary. The owner rejected this because `bun:sqlite`, `Bun.spawn`, and the Claude Agent SDK do not compile with it.
+- Refuse to start a second front end on the same store. The owner rejected this because a warning informs the owner without blocking startup with a lock.
+- Replace the website with the TUI. The owner rejected this because the website stays as the other front end over the same core.
+- Show the Preview below the list with one-row Items. The owner chose the Preview on the right because two-row Items show the flags without cutting the title.
+- Draw the Relation Graph on `tui`'s braille canvas. The owner rejected this because a list of Links, opened with one key, answers the same question in less space.
+- No reload key, relying on the poller as the website does. The owner rejected this because after acting on GitHub elsewhere, the owner wants the change on screen without waiting for the next check.
+- Plain Unicode symbols instead of Nerd Font icons. The owner rejected this because current terminal fonts include Nerd Font glyphs, and the octicons match the website.
+
+## Consequences
+
+- Pinning `tui` to an exact version avoids surprise breaks from pre-`1.0` releases and requires deliberate upgrades when `tui` ships changes.
+- Running two front ends against one store duplicates GitHub polling and splits live Agent Session state, so the startup check warns the owner instead of locking the store.
+- The TUI needs a Nerd Font in the owner's terminal. Without one, icons show as missing-glyph boxes.
+- The sketches and the full keymap live outside the repository, in `.agents/sketches/tui-r8/` and `.agents/briefs/tui-keymap.md`, and are not kept with the code.

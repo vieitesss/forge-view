@@ -159,8 +159,8 @@ const COMMIT_FIELDS = `commits(last: 100) {
 
 /**
  * The body as GitHub renders it, sanitised, so the page carries it in its first HTML instead of
- * rendering each one a call at a time. Only an Item's own page asks: a listing shows a plain-text
- * excerpt, and its 400 Items would make the markup most of the payload.
+ * rendering each one a call at a time. Only an Item's own page asks: a listing carries the Markdown
+ * only, and its 400 Items' markup would make most of the payload.
  */
 const BODY_HTML_FIELDS = `
   bodyHTML`;
