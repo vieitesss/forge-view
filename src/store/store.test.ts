@@ -617,3 +617,19 @@ test("an incoming Item carries the Links it was judged on, so the Link a listing
   ]);
   store.close();
 });
+
+test("a setting round-trips by its key, and a key never set reads null", () => {
+  const store = openStore(":memory:");
+
+  expect(store.setting("tui.diff.view")).toBeNull();
+
+  store.putSetting("tui.diff.view", "split");
+  store.putSetting("tui.diff.tree", "hidden");
+  expect(store.setting("tui.diff.view")).toBe("split");
+  expect(store.setting("tui.diff.tree")).toBe("hidden");
+
+  // The owner's last choice is the one that counts.
+  store.putSetting("tui.diff.view", "stacked");
+  expect(store.setting("tui.diff.view")).toBe("stacked");
+  store.close();
+});
