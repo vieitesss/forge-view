@@ -58,11 +58,13 @@ export const usePalette = (next: Palette): void => {
   current = next;
 };
 
-/** The three channels a terminal's OSC 11 reply names, each scaled to 0–255, or null when the
- * reply names no colour this reads: `rgb:0e0e/0e0e/0f0f`, with the query's own `11;` in front of
- * it, and one to four hex digits per channel. */
+/** The three channels the background reply names, each scaled to 0–255, or null when the reply is
+ * not the answer to the OSC 11 question (`11;rgb:0e0e/0e0e/0f0f`, or `rgba:` with the alpha
+ * channel, and one to four hex digits per channel). `tui` hands a reply over with its own query
+ * number in front, so an OSC 10 foreground answer (`10;rgb:...`) reads as none: only the
+ * background's answer may pick the palette. */
 function backgroundOf(reply: string): readonly [number, number, number] | null {
-  const match = /rgba?:([0-9a-f]{1,4})\/([0-9a-f]{1,4})\/([0-9a-f]{1,4})/i.exec(reply);
+  const match = /^11;rgba?:([0-9a-f]{1,4})\/([0-9a-f]{1,4})\/([0-9a-f]{1,4})/i.exec(reply);
   if (!match) return null;
   const channel = (at: number): number => {
     const hex = match[at] ?? "";
