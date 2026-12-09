@@ -76,12 +76,13 @@ const show = (options: { columns?: number; rows?: number; files?: ChangedFile[] 
     app.settle();
     return app.screen();
   };
-  // Where the panes' text starts, read off the first draw: the Diff's first file header, and the
-  // tree's right edge. The first draw has the whole Diff on screen, so both are there to read.
+  // Where the panes' text starts, read off the first draw: the tree's right edge, and the diff's
+  // inner left edge, which is the gap and the border after it. The first draw has the whole Diff
+  // on screen, so both are there to read.
   const first = draw();
-  const diffX = app.find(FIRST)?.x ?? 0;
   const filesRow = first.find((line) => line.includes("Files")) ?? "";
   const treeEdge = filesRow.lastIndexOf("┃");
+  const diffX = treeEdge + 3;
   /** The row a band sits on, cut at the band's own column: the line the cursor is on. */
   const band = (): string => {
     const lines = draw();
@@ -166,7 +167,7 @@ test("tab moves the band from the tree to the diff", () => {
   expect(screen.view.focus).toBe("diff");
   expect(screen.cursor()).toContain(FIRST);
   // A file's header line is what `space` folds, so the band must reach the diff's first line.
-  expect(screen.cursor().indexOf(FIRST)).toBe(0);
+  expect(screen.cursor()).toStartWith(`▽ ${FIRST}`);
 });
 
 test("t hides the tree and gives the diff the whole screen", () => {
@@ -231,6 +232,53 @@ test("] and [ step from file to file, and } and { from hunk to hunk", () => {
   expect(screen.cursor()).toContain("@@ -112,6 +118,11 @@");
 });
 
+test("] and [ step from file to file with the tree focused too, and take its cursor along", () => {
+  const screen = show();
+  expect(screen.treeCursor()).toContain(".github/workflows");
+
+  screen.press("]");
+  expect(screen.treeCursor()).toContain("auth.ts");
+  expect(screen.treeCursor()).not.toContain("auth.test.ts");
+  screen.press("]");
+  expect(screen.treeCursor()).toContain("auth.test.ts");
+  screen.press("[");
+  expect(screen.treeCursor()).toContain("auth.ts");
+  expect(screen.treeCursor()).not.toContain("auth.test.ts");
+
+  // The diff's cursor went with the tree's: the band lands on that file's header.
+  screen.press("tab");
+  expect(screen.cursor()).toContain("src/github/app/auth.ts");
+});
+
+test("} and { step from hunk to hunk with the tree focused too", () => {
+  const screen = show();
+
+  screen.press("}", "}", "tab");
+  expect(screen.cursor()).toContain("@@ -112,6 +118,11 @@");
+
+  // Back in the tree, one hunk up: the keys still move the diff's cursor.
+  screen.press("tab", "tab", "{", "tab");
+  expect(screen.cursor()).toContain("@@ -1,3 +1,5 @@");
+});
+
+test("an open folder and an open file header lead with the open marker, a folded one with the other", () => {
+  const screen = show();
+  expect(screen.tree()[at(screen.tree(), ".github/workflows/")]).toContain("▽ .github/workflows/");
+  expect(screen.diff()[at(screen.diff(), "src/provisioner/client.ts")]).toContain("▽ src/provisioner/client.ts");
+  // The lock file over 400 changed lines starts folded, so its header says so.
+  expect(screen.diff()[at(screen.diff(), "pnpm-lock.yaml")]).toContain("▷ pnpm-lock.yaml");
+
+  // `h` folds the folder in the tree, `l` opens it again.
+  screen.press("h");
+  expect(screen.tree().join("\n")).toContain("▷ .github/workflows/");
+  screen.press("l");
+  expect(screen.tree().join("\n")).toContain("▽ .github/workflows/");
+
+  // `space` folds the file's patch in the diff, and its header flips with it.
+  screen.press("tab", "G", "space");
+  expect(screen.diff()[at(screen.diff(), "pnpm-lock.yaml")]).toContain("▽ pnpm-lock.yaml");
+});
+
 test("a file GitHub sent no patch for says so in one line", () => {
   const diff = show().diff();
 
@@ -255,14 +303,14 @@ test("j, k, d, u, gg and G move the diff's cursor, and the draw keeps it on scre
   screen.press("tab");
 
   screen.press("j", "j");
-  expect(screen.view.line).toBe(2);
+  expect(screen.view.diff.cursor).toBe(2);
   screen.press("k");
-  expect(screen.view.line).toBe(1);
+  expect(screen.view.diff.cursor).toBe(1);
   screen.press("d");
-  expect(screen.view.line).toBeGreaterThan(1);
+  expect(screen.view.diff.cursor).toBeGreaterThan(1);
   // Half a page up, back where it was, and the draw kept that line on screen throughout.
   screen.press("u");
-  expect(screen.view.line).toBe(1);
+  expect(screen.view.diff.cursor).toBe(1);
   expect(screen.cursor()).toContain("@@ -1,3 +1,5 @@");
 
   screen.press("G");
