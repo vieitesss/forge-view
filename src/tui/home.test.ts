@@ -180,7 +180,9 @@ test("Home groups In-flight PRs and then Pinned Issues under each repository, in
   const text = screen.text();
 
   expect(lines.find((line) => line.includes("acme/busy"))).toContain("acme/busy");
-  expect(text).not.toContain("acme/quiet");
+  // The quiet repository draws its header too, and one dim line saying why it holds no Items.
+  expect(text).toContain("acme/quiet ─");
+  expect(text).toContain("no In-flight PRs");
   expect(text).not.toContain("Someone else's");
   // The repository's name, then its In-flight PR, then its Pinned Issue.
   const names = lines.map((line) => [line.includes("acme/busy"), line.includes("#7"), line.includes("#12")]);
@@ -480,7 +482,8 @@ test("R reloads every repository on screen, and the corner says reloading until 
 
   screen.app.press("R");
 
-  expect(screen.refreshed).toEqual(["acme/busy"]);
+  // The quiet repository is on screen too, so `R` reloads it with the rest.
+  expect(screen.refreshed).toEqual(["acme/busy", "acme/quiet"]);
   expect(screen.text()).toContain("reloading…");
 
   screen.release();
@@ -534,7 +537,7 @@ test("the footer says the warning's key dismisses it", () => {
   expect(screen.screen().at(-1)?.trimEnd()).toBe("The website (pid 4821) also uses this store: both poll GitHub · any key dismisses");
 });
 
-test("Home says which empty it is: no repositories, or none with anything to show", () => {
+test("Home says which empty it is: no repositories, or a repository with nothing in flight", () => {
   const none = show();
   expect(none.text()).toContain("No Tracked Repositories yet.");
   expect(none.text()).toContain("bun src/main.ts track owner/name");
@@ -542,7 +545,11 @@ test("Home says which empty it is: no repositories, or none with anything to sho
   const quiet = show();
   quiet.store.track("acme/quiet");
   quiet.store.putRepo("acme/quiet", listing("acme/quiet", []));
-  expect(quiet.text()).toContain("No In-flight PRs or Pinned Issues in any Tracked Repository.");
+  // A repository is tracked: its own header and hint say it, not the sentence that stood in for
+  // a Home with nothing on it.
+  expect(quiet.text()).toContain("acme/quiet ─");
+  expect(quiet.text()).toContain("no In-flight PRs");
+  expect(quiet.text()).not.toContain("No In-flight PRs or Pinned Issues in any Tracked Repository.");
 });
 
 test("a store whose repositories have nothing to group says how old its data is, not that it is loading", () => {
@@ -552,9 +559,9 @@ test("a store whose repositories have nothing to group says how old its data is,
 
   const lines = screen.screen();
 
-  expect(lines.join("\n")).toContain("No In-flight PRs or Pinned Issues in any Tracked Repository.");
-  // Nothing is on the list, but the store's listing is loaded: the corner ages it rather than
-  // claiming a load that would never end.
+  expect(lines.join("\n")).toContain("no In-flight PRs");
+  // The hint is why it holds no Items, but the store's listing is loaded: the corner ages it
+  // rather than claiming a load that would never end.
   expect(lines[0]).toContain("updated just now");
 });
 
@@ -780,8 +787,8 @@ test("Home draws the whole screen", () => {
         owner · 6m ago                                              │Fix the thing                                       │
        #12 Pin me                                                    │owner · updated 6m ago                              │
         owner · 2m ago                                                │ changes requested    checks failing              │
-                                                                      │                                                    │
-                                                                      │Why                                                 │
+    acme/quiet ───────────────────────────────────────────────────────│                                                    │
+      no In-flight PRs                                                │Why                                                 │
                                                                       │                                                    │
                                                                       │Because it is broken.                               │
                                                                       │                                                    │
@@ -813,8 +820,8 @@ test("the help overlay draws over Home", () => {
         owner · 6m ago                                              │Fix the thing                                       │
        #12 Pin me                   ╭  keys  ────────────────────────────────────────────╮go                              │
         owner · 2m ago               │j k, ↑ ↓             move between Items             │   checks failing              │
-                                     │d u, ctrl-d ctrl-u   half a page                    │                                │
-                                     │g g / G              first Item / last Item         │                                │
+    acme/quiet ──────────────────────│d u, ctrl-d ctrl-u   half a page                    │                                │
+      no In-flight PRs               │g g / G              first Item / last Item         │                                │
                                      │enter l              open the Item or its repository│                                │
                                      │r                    open the Item's repository     │.                               │
                                      │J K, D U             scroll the Preview             │                                │
