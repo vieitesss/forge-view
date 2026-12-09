@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { createTestApp, type Frame, type Key } from "tui";
+import { createTestApp, text, type Frame, type Key } from "tui";
 
 import { EPOCH } from "../fake-clock.ts";
 import { search, type SearchIndex, type SearchItem } from "../search.ts";
@@ -367,4 +367,24 @@ test("in query focus ctrl-u still clears the query, and a list letter is a lette
 
   shown.press("ctrl+u");
   expect(shown.state().query).toBe("");
+});
+
+test("the box clears what is drawn under it, so the screen beneath shows through nowhere", () => {
+  const columns = 130;
+  const app = createTestApp({
+    columns,
+    rows: 16,
+    // A screen under Search: every cell says so, and none of it may show inside the box.
+    view: (frame: Frame) => {
+      const { rect } = frame;
+      for (let y = rect.y; y < rect.y + rect.rows; y++) text(frame, rect.x, y, "~".repeat(columns), frame.styles.style({}), rect);
+      draw(frame, rect, { ...EMPTY_SEARCH, query: "provisioner" }, search(index, "provisioner"), NOW);
+    },
+    keys: () => true,
+  });
+
+  const lines = app.screen();
+  // Search's own words are what the box holds, and not one cell of the screen under it.
+  expect(lines[1]).toContain("/ provisioner");
+  expect(lines.join("\n")).not.toContain("~");
 });

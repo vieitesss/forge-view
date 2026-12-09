@@ -2,14 +2,15 @@
 // what every key does to them. src/search.ts decides what matches; this module draws that and
 // turns the row under the cursor into the intent the screen performs.
 
-import { drawBox, text, truncate, widthOf, wrap, type Frame, type Key, type Rect, type StyleInput } from "tui";
+import { text, truncate, widthOf, wrap, type Frame, type Key, type Rect, type StyleInput } from "tui";
 
 import type { ItemKind, ItemState } from "../github/types.ts";
 import { ago } from "../home.ts";
 import { repoShort } from "../repo-id.ts";
 import type { RepoCounts, SearchGroups, SearchHit, UntrackedRef } from "../search.ts";
-import { FOCUS_BG } from "./home.ts";
+import { drawRule, overlay } from "./chrome.ts";
 import { NF, TONE, flagSlots, itemMark, type Mark } from "./icons.ts";
+import { FOCUS_BG } from "./item-list.ts";
 
 /** A PR's three flags — review, checks, Copilot — in their fixed slots, each one cell wide with a
  * gap after it, between the labels and the titles. */
@@ -153,7 +154,7 @@ export function footer(state: SearchState, groups: SearchGroups): string {
 export function draw(frame: Frame, rect: Rect, state: SearchState, groups: SearchGroups, now: number): void {
   const { styles, theme } = frame;
   const muted = styles.style(theme.muted);
-  const inner = drawBox(frame.cells, rect, { style: styles.style(theme.border) });
+  const inner = overlay(frame, rect, { style: styles.style(theme.border) });
   if (inner.columns < 12 || inner.rows < 3) return;
 
   const rows = searchRows(groups);
@@ -172,7 +173,7 @@ export function draw(frame: Frame, rect: Rect, state: SearchState, groups: Searc
   if (state.focus === "query") text(frame, typed + 1, inner.y, "▉", muted, inner);
   const corner = groups.untracked ? "not tracked" : `${rows.length} results`;
   right(frame, inner, inner.y, corner, muted);
-  text(frame, inner.x, inner.y + 1, "─".repeat(inner.columns), muted, inner);
+  drawRule(frame, { x: inner.x, y: inner.y + 1, columns: inner.columns, rows: 1 });
 
   if (groups.untracked) {
     drawUntracked(frame, inner, groups.untracked);
