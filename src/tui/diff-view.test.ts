@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { createTestApp } from "tui";
 
 import type { ChangedFile } from "../github/index.ts";
-import { createDiffView, diffKey, drawDiff } from "./diff-view.ts";
+import { DIFF_HELP, DIFF_HINTS, createDiffView, diffKey, drawDiff, type DiffRemembered } from "./diff-view.ts";
 import { FOCUS_BG } from "./item-list.ts";
 import { TONE } from "./icons.ts";
 
@@ -47,6 +47,9 @@ const TOTAL = "+588 −132";
 /** The first file's path: how the tests find the Diff pane's left edge and its first line. */
 const FIRST = ".github/workflows/test.yml";
 
+/** Split's divider between the old line and the new one. */
+const DIVIDER = "│";
+
 interface Screen {
   app: ReturnType<typeof createTestApp>;
   view: ReturnType<typeof createDiffView>;
@@ -64,12 +67,24 @@ interface Screen {
   treeCursor: () => string;
 }
 
-const show = (options: { columns?: number; rows?: number; files?: ChangedFile[] } = {}): Screen => {
-  const view = createDiffView(options.files ?? FILES);
+const show = (
+  options: {
+    columns?: number;
+    rows?: number;
+    files?: ChangedFile[];
+    /** The choices the run before left in the store. */
+    remembered?: DiffRemembered;
+    /** Where a choice made now goes. */
+    remember?: (key: string, value: string) => void;
+    /** The Diff's own rect, when a test needs the diff area's width to be exact. */
+    area?: number;
+  } = {},
+): Screen => {
+  const view = createDiffView(options.files ?? FILES, { remembered: options.remembered, remember: options.remember });
   const app = createTestApp({
     columns: options.columns ?? 120,
     rows: options.rows ?? 40,
-    view: (frame) => drawDiff(frame, frame.rect, view, frame.theme),
+    view: (frame) => drawDiff(frame, options.area === undefined ? frame.rect : { ...frame.rect, columns: options.area }, view, frame.theme),
     keys: (key) => diffKey(view, key),
   });
   const draw = (): string[] => {
@@ -77,12 +92,12 @@ const show = (options: { columns?: number; rows?: number; files?: ChangedFile[] 
     return app.screen();
   };
   // Where the panes' text starts, read off the first draw: the tree's right edge, and the diff's
-  // inner left edge, which is the gap and the border after it. The first draw has the whole Diff
-  // on screen, so both are there to read.
+  // inner left edge, which is where its first file header's fold marker sits. The first draw has
+  // the whole Diff on screen, so both are there to read.
   const first = draw();
   const filesRow = first.find((line) => line.includes("Files")) ?? "";
   const treeEdge = filesRow.lastIndexOf("┃");
-  const diffX = treeEdge + 3;
+  const diffX = (first.find((line) => line.includes(FIRST)) ?? "").indexOf("▽");
   /** The row a band sits on, cut at the band's own column: the line the cursor is on. */
   const band = (): string => {
     const lines = draw();
@@ -99,7 +114,7 @@ const show = (options: { columns?: number; rows?: number; files?: ChangedFile[] 
       app.settle();
     },
     draw,
-    diff: () => draw().map((line) => line.slice(diffX)),
+    diff: () => draw().map((line) => line.slice(diffX).replace(/[│┃]$/, "")),
     tree: () => draw().map((line) => line.slice(0, treeEdge)),
     cursor: band,
     treeCursor: band,
@@ -320,4 +335,140 @@ test("j, k, d, u, gg and G move the diff's cursor, and the draw keeps it on scre
   // One `g` moves nothing: the second is what goes to the top.
   screen.press("G", "g");
   expect(screen.cursor()).toContain("pnpm-lock.yaml");
+});
+
+/** The two halves of a Split row: what sits left of the divider and what sits right of it. */
+const halves = (row: string): [string, string] => {
+  const [left = "", right = ""] = row.split(DIVIDER);
+  return [left, right];
+};
+
+test("Split draws the old line on the left and the new one on the right, divided as the sketch draws it", () => {
+  const screen = show({ columns: 200 });
+  screen.draw();
+  // A diff this wide shows Split on its own, with no choice remembered.
+  expect(screen.view.showsSplit).toBe(true);
+  const diff = screen.diff();
+
+  // A context line is on both sides, each with its own number.
+  const [ctxLeft, ctxRight] = halves(diff[at(diff, "const cached = force")]!);
+  expect(ctxLeft.trimStart()).toStartWith("113");
+  expect(ctxLeft).toContain("const cached = force");
+  expect(ctxRight.trimStart()).toStartWith("119");
+  expect(ctxRight).toContain("const cached = force");
+
+  // A removal faces the addition it pairs with, both on one row.
+  const [delLeft, delRight] = halves(diff[at(diff, "// see the installation access token docs")]!);
+  expect(delLeft).toContain("114-");
+  expect(delLeft).toContain("// see the installation access token docs");
+  expect(delRight).toContain("120+");
+  expect(delRight).toContain("let pending = this.inflight.get(id);");
+
+  // An addition with nothing left to pair with faces an empty old cell.
+  const [addLeft, addRight] = halves(diff[at(diff, "pending = this.fetchToken(id);")]!);
+  expect(addLeft.trim()).toBe("");
+  expect(addRight).toContain("122+");
+});
+
+test("Split draws the divider beside the paired rows only, and the file and hunk headers across the pane", () => {
+  const diff = show({ columns: 200 }).diff();
+
+  expect(diff[at(diff, "▽ src/github/app/auth.ts")]).not.toContain(DIVIDER);
+  expect(diff[at(diff, "@@ -112,6 +118,11 @@")]).not.toContain(DIVIDER);
+  expect(diff[at(diff, "const cached = force")]).toContain(DIVIDER);
+});
+
+test("with no remembered choice, Split shows when the diff area has 120 columns and Stacked below it", () => {
+  // The tree hidden, so the diff pane is the whole area and the threshold is the area's own.
+  const wide = show({ columns: 200, area: 122, remembered: { tree: "hidden" } });
+  wide.draw();
+  expect(wide.view.showsSplit).toBe(true);
+
+  const narrow = show({ columns: 200, area: 121, remembered: { tree: "hidden" } });
+  narrow.draw();
+  expect(narrow.view.showsSplit).toBe(false);
+});
+
+test("a pressed s wins over the width, in both directions", () => {
+  // Wide enough for Split on its own: `s` makes it Stacked.
+  const wide = show({ columns: 200, area: 200, remembered: { tree: "hidden" } });
+  wide.draw();
+  expect(wide.view.showsSplit).toBe(true);
+  wide.press("s");
+  expect(wide.view.split).toBe(false);
+  expect(wide.view.showsSplit).toBe(false);
+  expect(wide.diff()[at(wide.diff(), "const cached = force")]).not.toContain(DIVIDER);
+
+  // Too narrow for Split on its own: `s` makes it Split.
+  const narrow = show({ columns: 200, area: 80, remembered: { tree: "hidden" } });
+  narrow.draw();
+  expect(narrow.view.showsSplit).toBe(false);
+  narrow.press("s");
+  expect(narrow.view.split).toBe(true);
+  expect(narrow.view.showsSplit).toBe(true);
+  expect(narrow.diff()[at(narrow.diff(), "const cached = force")]).toContain(DIVIDER);
+});
+
+test("the remembered s and t are what the Diff opens with", () => {
+  const stacked = show({ columns: 200, remembered: { view: "stacked", tree: "hidden" } });
+  stacked.draw();
+  expect(stacked.view.split).toBe(false);
+  expect(stacked.view.showsSplit).toBe(false);
+  expect(stacked.view.treeShown).toBe(false);
+  // A hidden tree takes no keys, so the diff has them.
+  expect(stacked.view.focus).toBe("diff");
+
+  // A remembered Split wins over the width, and a remembered tree shows the tree.
+  const split = show({ columns: 120, remembered: { view: "split", tree: "shown" } });
+  split.draw();
+  expect(split.view.showsSplit).toBe(true);
+  expect(split.view.treeShown).toBe(true);
+  expect(split.view.focus).toBe("tree");
+});
+
+test("s and t write the choice through the callback, so the next run opens the same way", () => {
+  const written: string[] = [];
+  const screen = show({ columns: 200, remember: (key, value) => written.push(`${key}=${value}`) });
+  screen.draw();
+
+  screen.press("s");
+  screen.press("t");
+  expect(written).toEqual(["tui.diff.view=stacked", "tui.diff.tree=hidden"]);
+
+  screen.press("s", "t");
+  expect(written.slice(2)).toEqual(["tui.diff.view=split", "tui.diff.tree=shown"]);
+});
+
+test("Split keeps the fold markers, the file and hunk jumps, space and the focus band", () => {
+  const screen = show({ columns: 200 });
+  screen.draw();
+  expect(screen.view.showsSplit).toBe(true);
+  const diff = screen.diff();
+  expect(diff[at(diff, "▽ src/provisioner/client.ts")]).toContain("+5 −1");
+  expect(diff[at(diff, "▷ pnpm-lock.yaml")]).toContain("+431 −118");
+
+  // The band spans both sides of a pair, the divider and all.
+  screen.press("tab");
+  expect(screen.cursor()).toContain(`▽ ${FIRST}`);
+  screen.press("j", "j");
+  expect(screen.cursor()).toContain(DIVIDER);
+
+  screen.press("]");
+  expect(screen.cursor()).toContain("src/github/app/auth.ts");
+  screen.press("]");
+  expect(screen.cursor()).toContain("src/github/app/auth.test.ts");
+  screen.press("[");
+  expect(screen.cursor()).toContain("src/github/app/auth.ts");
+  screen.press("}");
+  expect(screen.cursor()).toContain("@@ -112,6 +118,11 @@");
+
+  // `space` folds the file the cursor's line belongs to, and its pairs go with it.
+  screen.press("space");
+  expect(screen.view.folded.has("src/github/app/auth.ts")).toBe(true);
+  expect(screen.diff().join("\n")).not.toContain("const cached = force");
+});
+
+test("the hints and the help both list s", () => {
+  expect(DIFF_HINTS).toContain("s split/stacked");
+  expect(DIFF_HELP.find(([keys]) => keys === "s")).toEqual(["s", "Split / Stacked (remembered)"]);
 });

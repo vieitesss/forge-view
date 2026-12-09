@@ -1,16 +1,19 @@
-// The Diff tab's view: the changed files as a tree on the left, their patches stacked on the
-// right. src/diff.ts reads the patches and pairs the rows; this module owns what the keys do to
-// what is drawn. Split view, sideways scroll and wrapping are a later Work Item, so the state
-// keeps one pane of lines and leaves them the room: the pairs come from `pairRows`, the width from
-// the rect, and the sideways offset is another field beside a pane's `top`.
+// The Diff tab's view: the changed files as a tree on the left, their patches on the right, one
+// file's rows stacked or the old and new side by side. src/diff.ts reads the patches and pairs the
+// rows; this module owns what the keys do to what is drawn. The view the owner last chose and
+// whether the tree shows are remembered, so `createDiffView` takes them and `diffKey` writes a new
+// one through the callback it was given: this module never reads the store itself. Sideways scroll
+// and wrapping are a later Work Item, so the state leaves them the room: the width comes from the
+// rect, and the sideways offset is another field beside a pane's `top`.
 
 import { drawBox, paint, split, text, truncate, widthOf, type Frame, type Key, type Rect, type StyleInput, type Theme } from "tui";
 
-import { COLLAPSE_OVER, MARK, parsePatch, type Row } from "../diff.ts";
+import { COLLAPSE_OVER, MARK, pairRows, parsePatch, type Row } from "../diff.ts";
 import type { ChangedFile } from "../github/index.ts";
 import { FOCUS_BG } from "./item-list.ts";
 import { TONE } from "./icons.ts";
 import { pageOf } from "./page.ts";
+import type { HelpEntry } from "./screen.ts";
 
 /** What a file says when GitHub sent no patch: a binary file, or a diff it will not render. */
 const NO_PATCH = "No diff shown";
@@ -21,6 +24,18 @@ const NUMBER_COLUMNS = 4;
 /** The sketch's fold markers: an open folder or file, and a folded one. */
 const OPEN = "▽";
 const FOLDED = "▷";
+
+/** Split's divider between the old line on the left and the new one on the right. */
+const DIVIDER = "│";
+
+/** The width the diff pane needs before Split is worth showing on its own; below it, Stacked. */
+export const SPLIT_MIN_COLUMNS = 120;
+
+// Where the store keeps the Diff's choices between runs. `tui.diff.wrap` joins them when `w` wraps.
+/** The owner's view: `split` or `stacked`. */
+export const DIFF_VIEW_SETTING = "tui.diff.view";
+/** Whether the tree shows: `shown` or `hidden`. */
+export const DIFF_TREE_SETTING = "tui.diff.tree";
 
 /** A changed file with its patch read once, when the view is made. */
 export interface DiffFile {
@@ -51,26 +66,56 @@ export interface DiffView {
   diff: Scroll;
   /** Whether the tree is on screen at all; `t` hides it and says so until the next time. */
   treeShown: boolean;
+  /** The owner's view once they have pressed `s`: true Split, false Stacked, null to let the
+   * pane's width decide. */
+  split: boolean | null;
+  /** What the last draw showed, so `s` flips it without knowing the pane's width. */
+  showsSplit: boolean;
+  /** Writes a choice the owner made, so the next run opens the same way; a no-op without a store. */
+  remember: (key: string, value: string) => void;
   /** A `g` that a second `g` makes `gg`. */
   halfG: boolean;
 }
 
+/** The owner's remembered choices, as the store keeps them: `DIFF_VIEW_SETTING` and
+ * `DIFF_TREE_SETTING`. Anything else, or nothing at all, is the default: the width decides the
+ * view, and the tree shows. */
+export interface DiffRemembered {
+  view?: string | null;
+  tree?: string | null;
+}
+
+/** What the Diff carries in from the run before: the choices already made, and where a new one
+ * goes. */
+export interface DiffOptions {
+  remembered?: DiffRemembered;
+  /** Writes a choice the owner makes: the screen hands it the store's `putSetting`. */
+  remember?: (key: string, value: string) => void;
+}
+
 /** A view of a PR's changed files: the tree open at the top, the first file's patch under it. */
-export function createDiffView(files: readonly ChangedFile[]): DiffView {
+export function createDiffView(files: readonly ChangedFile[], options: DiffOptions = {}): DiffView {
   const folded = new Set<string>();
   const entries = files.map((file): DiffFile => {
     // A file over 400 changed lines starts folded, as the website starts it.
     if (file.additions + file.deletions > COLLAPSE_OVER) folded.add(file.path);
     return { file, rows: file.patch ? parsePatch(file.patch) : [] };
   });
+  const chosen = options.remembered?.view;
+  const split = chosen === "split" ? true : chosen === "stacked" ? false : null;
+  const treeShown = options.remembered?.tree !== "hidden";
   return {
     files: entries,
     folded,
     closed: new Set(),
-    focus: "tree",
+    // A hidden tree takes no keys, so the diff has them from the first draw.
+    focus: treeShown ? "tree" : "diff",
     tree: { cursor: 0, top: 0, page: 5 },
     diff: { cursor: 0, top: 0, page: 5 },
-    treeShown: true,
+    treeShown,
+    split,
+    showsSplit: split === true,
+    remember: options.remember ?? (() => {}),
     halfG: false,
   };
 }
@@ -100,8 +145,12 @@ interface TreeRow {
   depth: number;
 }
 
-/** A diff line as drawn: a file's header, or one row of its patch. */
-type Line = { kind: "file"; entry: DiffFile } | { kind: "patch"; row: Row };
+/** A diff line as drawn: a file's header, one patch row across the pane, or — in Split — the two
+ * cells of a pair from `pairRows`. */
+type Line =
+  | { kind: "file"; entry: DiffFile }
+  | { kind: "row"; row: Row }
+  | { kind: "pair"; left: Row | null; right: Row | null };
 
 const nameOf = (node: TreeNode): string => (node.kind === "folder" ? node.label : node.name);
 
@@ -164,14 +213,24 @@ function treeRows(view: DiffView): TreeRow[] {
   return rows;
 }
 
-/** The diff's lines, top to bottom: every file's header, then its patch unless it is folded. */
+/** The diff's lines, top to bottom: every file's header, then its patch unless it is folded. Split
+ * draws the same patch as pairs, so the keys move over what the draw shows. */
 function diffLines(view: DiffView): Line[] {
   const lines: Line[] = [];
   for (const entry of view.files) {
     lines.push({ kind: "file", entry });
     if (view.folded.has(entry.file.path)) continue;
-    if (!entry.rows.length) lines.push({ kind: "patch", row: { kind: "note", old: null, new: null, text: NO_PATCH } });
-    else for (const row of entry.rows) lines.push({ kind: "patch", row });
+    if (!entry.rows.length) {
+      lines.push({ kind: "row", row: { kind: "note", old: null, new: null, text: NO_PATCH } });
+      continue;
+    }
+    if (!view.showsSplit) {
+      for (const row of entry.rows) lines.push({ kind: "row", row });
+      continue;
+    }
+    for (const pair of pairRows(entry.rows)) {
+      lines.push("full" in pair ? { kind: "row", row: pair.full } : { kind: "pair", left: pair.left, right: pair.right });
+    }
   }
   return lines;
 }
@@ -261,6 +320,9 @@ function drawPatch(frame: Frame, rect: Rect, view: DiffView, theme: Theme): void
   });
   if (inner.columns <= 0 || inner.rows <= 0) return;
 
+  // The owner's choice wins; with none, the pane's own width decides, and `s` then flips what the
+  // last draw showed, so the key never needs the width.
+  view.showsSplit = view.split ?? inner.columns >= SPLIT_MIN_COLUMNS;
   const lines = diffLines(view);
   settle(view.diff, lines.length - 1, inner.rows);
 
@@ -270,7 +332,8 @@ function drawPatch(frame: Frame, rect: Rect, view: DiffView, theme: Theme): void
     if (on) paint(frame, { x: inner.x, y, columns: inner.columns, rows: 1 }, styles.style({ bg: FOCUS_BG }));
     const tone = (input: StyleInput): number => styles.style(on ? { ...input, bg: FOCUS_BG } : input);
     if (line.kind === "file") drawFileHeader(frame, inner, line.entry, view.folded.has(line.entry.file.path), y, tone);
-    else drawRow(frame, inner, line.row, y, tone, theme.muted);
+    else if (line.kind === "row") drawRow(frame, inner, line.row, y, tone, theme.muted);
+    else drawPair(frame, inner, line, y, tone, theme.muted);
   });
 }
 
@@ -296,6 +359,26 @@ function drawRow(frame: Frame, inner: Rect, row: Row, y: number, tone: (input: S
   text(frame, inner.x + NUMBER_COLUMNS * 2 + 1, y, `${MARK[row.kind]}${row.text}`, tone(ink), inner);
 }
 
+/** One row of a patch in Split: the old line on the left, the new one on the right, and the
+ * sketch's divider between them. A side with no partner in the pair stays blank. */
+function drawPair(frame: Frame, inner: Rect, line: { left: Row | null; right: Row | null }, y: number, tone: (input: StyleInput) => number, muted: StyleInput): void {
+  const cells = split(inner, "columns", [-50, -50], 1);
+  const left = cells[0]!;
+  const right = cells[1]!;
+  text(frame, left.x + left.columns, y, DIVIDER, tone(muted), { ...inner, y, rows: 1 });
+  drawCell(frame, left, line.left, "old", y, tone, muted);
+  drawCell(frame, right, line.right, "new", y, tone, muted);
+}
+
+/** One side of a pair: its line number, its marker and its text, or nothing when that side has no
+ * line here. The number is muted and the marker takes the row's colour, as Stacked's do. */
+function drawCell(frame: Frame, cell: Rect, row: Row | null, side: "old" | "new", y: number, tone: (input: StyleInput) => number, muted: StyleInput): void {
+  if (!row) return;
+  const ink = row.kind === "add" ? { fg: TONE.ok } : row.kind === "del" ? { fg: TONE.bad } : {};
+  text(frame, cell.x, y, String(row[side] ?? "").padStart(NUMBER_COLUMNS), tone(muted), cell);
+  text(frame, cell.x + NUMBER_COLUMNS, y, `${MARK[row.kind]}${row.text}`, tone(ink), cell);
+}
+
 /**
  * One key on the Diff. True when it did something. Moves keep the cursor in reach; the draw that
  * follows scrolls it into sight, so a key never needs to know the pane's height.
@@ -314,6 +397,15 @@ export function diffKey(view: DiffView, key: Key): boolean {
   if (plain && key.text === "t") {
     view.treeShown = !view.treeShown;
     if (!view.treeShown) view.focus = "diff";
+    view.remember(DIFF_TREE_SETTING, view.treeShown ? "shown" : "hidden");
+    return true;
+  }
+  // `s` is a view choice like `t`, not a pane's: the last draw said which view is up, so the key
+  // flips it, and from now on the owner's choice wins at any width.
+  if (plain && key.text === "s") {
+    view.split = !view.showsSplit;
+    view.showsSplit = view.split;
+    view.remember(DIFF_VIEW_SETTING, view.split ? "split" : "stacked");
     return true;
   }
   // `]`/`[` and `}`/`{` name a place in the diff, not a pane: they move its cursor from either.
@@ -420,7 +512,7 @@ function patchKey(view: DiffView, key: Key, plain: boolean): boolean {
 
 const isFile = (line: Line): boolean => line.kind === "file";
 
-const isHunk = (line: Line): boolean => line.kind === "patch" && line.row.kind === "hunk";
+const isHunk = (line: Line): boolean => line.kind === "row" && line.row.kind === "hunk";
 
 /** The file a diff line belongs to: its own header, or the patch under one. */
 function fileAt(lines: Line[], at: number): DiffFile | null {
@@ -437,3 +529,21 @@ function seek(lines: Line[], at: number, step: 1 | -1, end: number, found: (line
   for (let i = at + step; step > 0 ? i <= end : i >= end; i += step) if (found(lines[i]!)) return i;
   return null;
 }
+
+/** What the footer says the Diff's keys do; the app adds the ones every screen answers. */
+export const DIFF_HINTS = "j k move · d u page · g g G ends · tab focus · space fold · ] [ file · } { hunk · t tree · s split/stacked";
+
+/** Every key the Diff answers, for `?`. The app adds the ones every screen answers. */
+export const DIFF_HELP: readonly HelpEntry[] = [
+  ["j k, ↑ ↓", "move in the tree, scroll the diff"],
+  ["d u, ctrl-d ctrl-u", "half a page"],
+  ["g g / G", "first / last row or line"],
+  ["tab", "focus tree / diff"],
+  ["tree: enter, l", "file: unfold it in the diff, jump to it, focus the diff; folder: unfold"],
+  ["tree: h", "fold the folder; on a file, fold it in the diff"],
+  ["space", "fold/unfold the file under the cursor"],
+  ["] / [", "next / previous file"],
+  ["} / {", "next / previous hunk"],
+  ["t", "show/hide the tree (remembered)"],
+  ["s", "Split / Stacked (remembered)"],
+];
