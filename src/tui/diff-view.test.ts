@@ -359,15 +359,25 @@ test("Split draws the old line on the left and the new one on the right, divided
 
   // A removal faces the addition it pairs with, both on one row.
   const [delLeft, delRight] = halves(diff[at(diff, "// see the installation access token docs")]!);
-  expect(delLeft).toContain("114-");
+  expect(delLeft).toContain("114 -");
   expect(delLeft).toContain("// see the installation access token docs");
-  expect(delRight).toContain("120+");
+  expect(delRight).toContain("120 +");
   expect(delRight).toContain("let pending = this.inflight.get(id);");
 
   // An addition with nothing left to pair with faces an empty old cell.
   const [addLeft, addRight] = halves(diff[at(diff, "pending = this.fetchToken(id);")]!);
   expect(addLeft.trim()).toBe("");
-  expect(addRight).toContain("122+");
+  expect(addRight).toContain("122 +");
+});
+
+test("Split leaves a space between the line number and its marker, as the sketch and Stacked do", () => {
+  const screen = show({ columns: 200 });
+  const diff = screen.diff();
+  const [left, right] = halves(diff[at(diff, "// see the installation access token docs")]!);
+
+  // The sketch's `115 -`: the number, one space, then the marker and the line.
+  expect(left.trimStart()).toStartWith("114 -    // see the installation access token docs");
+  expect(right.trimStart()).toStartWith("120 +    let pending = this.inflight.get(id);");
 });
 
 test("Split draws the divider beside the paired rows only, and the file and hunk headers across the pane", () => {
@@ -380,11 +390,11 @@ test("Split draws the divider beside the paired rows only, and the file and hunk
 
 test("with no remembered choice, Split shows when the diff area has 120 columns and Stacked below it", () => {
   // The tree hidden, so the diff pane is the whole area and the threshold is the area's own.
-  const wide = show({ columns: 200, area: 122, remembered: { tree: "hidden" } });
+  const wide = show({ columns: 200, area: 120, remembered: { tree: "hidden" } });
   wide.draw();
   expect(wide.view.showsSplit).toBe(true);
 
-  const narrow = show({ columns: 200, area: 121, remembered: { tree: "hidden" } });
+  const narrow = show({ columns: 200, area: 119, remembered: { tree: "hidden" } });
   narrow.draw();
   expect(narrow.view.showsSplit).toBe(false);
 });
