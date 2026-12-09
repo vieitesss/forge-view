@@ -577,6 +577,18 @@ test("a repository still on its way keeps the corner loading, even with an empty
   expect(screen.screen()[0]).not.toContain("updated");
 });
 
+test("a repository the poller failed does not keep the corner loading beside a cached one", () => {
+  const screen = show({ errors: { "acme/bad": "HTTP 502" } });
+  screen.store.track("acme/quiet");
+  screen.store.putRepo("acme/quiet", listing("acme/quiet", []));
+  screen.store.track("acme/bad");
+
+  // The failed repository's row says it could not refresh rather than loading, so the corner ages
+  // the listing the store holds instead of waiting on a load that is not on screen.
+  expect(screen.text()).toContain("could not refresh: HTTP 502");
+  expect(screen.screen()[0]).toContain("updated just now");
+});
+
 test("a repository nothing has fetched says loading, and the poller is asked for it once", () => {
   const screen = show();
   screen.store.track("acme/new");
@@ -643,6 +655,18 @@ test("a repository with listings but nothing in flight draws its header and a di
 
   screen.app.press("enter");
   expect(screen.screen()[0]).toContain("Home › prefapp/daggerverse");
+});
+
+test("r on a repository header opens its Repository view, as it does on an Item", () => {
+  const screen = show();
+  screen.store.track("acme/quiet");
+  screen.store.putRepo("acme/quiet", listing("acme/quiet", []));
+
+  // Nothing is in flight, so the keys start on the header: `r` opens the repository it names.
+  const header = screen.screen().findIndex((line) => line.startsWith("acme/quiet ─"));
+  expect(screen.app.cell(0, header).bg).toBe(FOCUS_BG);
+  screen.app.press("r");
+  expect(screen.screen()[0]).toContain("Home › acme/quiet");
 });
 
 test("a repository the poller failed before anything was fetched shows the error under its header", () => {
@@ -745,7 +769,7 @@ test("? lists the header's key and the repository's key with the rest of Home's"
   screen.app.press("?");
 
   expect(screen.text()).toContain("open the Item or its repository");
-  expect(screen.text()).toContain("open the Item's repository");
+  expect(screen.text()).toContain("open the row's repository");
 });
 
 test("enter on a repository's header opens its Repository view, and q comes back to Home", () => {
@@ -823,7 +847,7 @@ test("the help overlay draws over Home", () => {
     acme/quiet ──────────────────────│d u, ctrl-d ctrl-u   half a page                    │                                │
       no In-flight PRs               │g g / G              first Item / last Item         │                                │
                                      │enter l              open the Item or its repository│                                │
-                                     │r                    open the Item's repository     │.                               │
+                                     │r                    open the row's repository      │.                               │
                                      │J K, D U             scroll the Preview             │                                │
                                      │p                    unpin the Pinned Issue         │                                │
                                      │o                    open on GitHub                 │                                │
