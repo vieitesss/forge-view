@@ -345,15 +345,16 @@ test("j and k scroll the Overview, d and u half a page, gg and G the ends", () =
   page.app.press("ctrl+u");
   expect(page.text()).toContain("Line 1 of the body.");
 
-  // The tabs row says how far the body has scrolled.
-  expect(page.text()).toMatch(/lines 1–\d+ of \d+/);
+  // Back at the top the rule under the tabs says nothing above, and the rest below still.
+  expect(page.text()).not.toContain("↑");
+  expect(page.text()).toMatch(/↓ \d+ more lines/);
 });
 
 /** A body long enough to scroll: one paragraph per line at the test app's width. */
 const longBody = (): string => Array.from({ length: 60 }, (_, i) => `Line ${i + 1} of the body.`).join("\n\n");
 
-/** Where the Overview's tab bar says its body starts: `lines 11–30 of 119`, or nothing there. */
-const scrolledTo = (page: Page): string => page.text().match(/lines \d+–\d+ of \d+/)?.at(0) ?? "";
+/** Where the Overview says its body starts: `↑ 10 more lines`, or nothing there. */
+const scrolledTo = (page: Page): string => page.text().match(/↑ \d+ more lines?/)?.at(0) ?? "";
 
 /** A PR at `longBody`, with a Diff to visit: the page a tab switch is made from. */
 const scrollable = (): Page => {
@@ -364,7 +365,7 @@ const scrollable = (): Page => {
   return page;
 };
 
-/** Takes the Overview ten lines down: its tab bar says `lines 11–…`. */
+/** Takes the Overview ten lines down: the rule under its tabs says `↑ 10 more lines`. */
 const scrollOverview = (page: Page): void => {
   for (let i = 0; i < 10; i += 1) {
     page.app.press("j");
@@ -372,29 +373,87 @@ const scrollOverview = (page: Page): void => {
   }
 };
 
+test("the Overview marks how far it has scrolled the way the Preview does", () => {
+  const page = show({ rows: 30 });
+  page.store.track("acme/busy");
+  page.store.putItem("acme/busy", 7, detail(pr("acme/busy", 7, { body: longBody() })));
+
+  // At the top nothing is above, and the rest of the body lies below what the pane shows.
+  expect(page.text()).not.toContain("↑");
+  expect(page.text()).toMatch(/↓ \d+ more lines/);
+
+  // Ten of the body's 119 rows scrolled off the top.
+  for (let i = 0; i < 10; i += 1) page.app.press("j");
+  expect(page.text()).toContain("↑ 10 more lines");
+  expect(page.text()).toContain("↓ 89 more lines");
+  // The pane's twenty rows carry the body's sixth to fifteenth lines, and the marker's own row
+  // under them hides no line of the body.
+  expect(page.text()).toContain("Line 6 of the body.");
+  expect(page.text()).toContain("Line 15 of the body.");
+  expect(page.text()).not.toContain("Line 5 of the body.");
+  expect(page.text()).not.toContain("Line 16 of the body.");
+});
+
+test("the Overview counts one line in the singular, and marks nothing below its end", () => {
+  const page = show({ rows: 30 });
+  page.store.track("acme/busy");
+  page.store.putItem("acme/busy", 7, detail(pr("acme/busy", 7, { body: longBody() })));
+
+  page.text();
+  page.app.press("j");
+  expect(page.text()).toMatch(/↑ 1 more line(?!s)/);
+
+  page.app.press("G");
+  expect(page.text()).toContain("↑ 99 more lines");
+  expect(page.text()).not.toContain("↓");
+  // The body's end is the pane's last row: nothing lies below it, and no line hides under a marker.
+  const body = page.screen().filter((line) => line.includes("Line 60 of the body."));
+  expect(body).toHaveLength(1);
+});
+
+test("the Overview's tabs carry no scroll words: the marker sits on the rule under them", () => {
+  const page = show({ rows: 30 });
+  page.store.track("acme/busy");
+  page.store.putItem("acme/busy", 7, detail(pr("acme/busy", 7, { body: longBody() })));
+
+  page.text();
+  for (let i = 0; i < 10; i += 1) page.app.press("j");
+  const screen = page.screen();
+  const tabs = screen.findIndex((line) => line.includes("1 Overview"));
+  expect(screen[tabs]).not.toMatch(/lines \d+–\d+ of \d+/);
+  expect(page.text()).not.toMatch(/lines \d+–\d+ of \d+/);
+
+  // The rule the tabs put under them keeps its ends and carries the words, centred.
+  const rule = screen[tabs + 1] ?? "";
+  const [left = "", right = ""] = rule.split("↑ 10 more lines");
+  expect(left).toContain("─");
+  expect(right).toContain("─");
+  expect(Math.abs(left.length - right.length)).toBeLessThanOrEqual(1);
+});
+
 test("the Overview keeps its scroll across a visit to the History tab", () => {
   const page = scrollable();
   scrollOverview(page);
-  expect(scrolledTo(page)).toMatch(/^lines 11–/);
+  expect(scrolledTo(page)).toBe("↑ 10 more lines");
 
   page.app.press("2");
   expect(page.text()).toContain("enter fold");
   page.app.press("1");
 
-  expect(scrolledTo(page)).toMatch(/^lines 11–/);
+  expect(scrolledTo(page)).toBe("↑ 10 more lines");
   expect(page.text()).not.toContain("Line 1 of the body.");
 });
 
 test("the Overview keeps its scroll across a visit to the Diff tab", () => {
   const page = scrollable();
   scrollOverview(page);
-  expect(scrolledTo(page)).toMatch(/^lines 11–/);
+  expect(scrolledTo(page)).toBe("↑ 10 more lines");
 
   page.app.press("3");
   expect(page.text()).toContain("same line");
   page.app.press("1");
 
-  expect(scrolledTo(page)).toMatch(/^lines 11–/);
+  expect(scrolledTo(page)).toBe("↑ 10 more lines");
   expect(page.text()).not.toContain("Line 1 of the body.");
 });
 
@@ -417,7 +476,7 @@ test("the Diff keeps its scroll across a visit to the Overview", () => {
 test("a refresh that lands on the History tab leaves the Overview where it was", () => {
   const page = scrollable();
   scrollOverview(page);
-  expect(scrolledTo(page)).toMatch(/^lines 11–/);
+  expect(scrolledTo(page)).toBe("↑ 10 more lines");
 
   page.app.press("2");
   // The Item's own read lands while its History tab is the one on screen.
@@ -425,7 +484,7 @@ test("a refresh that lands on the History tab leaves the Overview where it was",
   page.text();
   page.app.press("1");
 
-  expect(scrolledTo(page)).toMatch(/^lines 11–/);
+  expect(scrolledTo(page)).toBe("↑ 10 more lines");
   expect(page.text()).not.toContain("Line 1 of the body.");
 });
 
@@ -644,11 +703,12 @@ test("at 40 columns the tab strip keeps its labels", () => {
 
   const tabs = page.screen().find((line) => line.includes("1 Overview"));
 
-  // `lines A–B of N` has no room after the last tab, so it is not drawn over them.
+  // The tabs carry their labels alone: how far the body has scrolled is on the rule under them.
   expect(tabs).toBeDefined();
   expect(tabs).toContain("2 History");
   expect(tabs).toContain("3 Diff");
-  expect(page.text()).not.toContain("lines 1–");
+  expect(tabs).not.toContain("more line");
+  expect(page.text()).not.toMatch(/lines \d+–\d+ of \d+/);
 });
 
 test("the Links focus clamps when the cached Links shrink under an open list", () => {
@@ -818,8 +878,8 @@ test("an Item the listing carries draws at once, and only the detail's regions l
   expect(page.text()).toContain("Because it is broken.");
 });
 
-/** The tabs row's own words about the body: how far it has scrolled, and how far it can. */
-const tabsLine = (text: string): string => text.match(/lines \d+–\d+ of \d+/)![0]!;
+/** The rule under the Overview's tabs: how far it has scrolled, or nothing there. */
+const tabsLine = (text: string): string => text.match(/↑ \d+ more lines?/)![0]!;
 
 test("the detail lands under the page without moving the body", () => {
   const page = show({ rows: 20 });
@@ -1639,7 +1699,7 @@ test("a PR's page draws the whole screen", () => {
      Fix the thing
       changes requested ·  1/2 checks failing ·  behind base · 1 Link
 
-      1 Overview    2 History    3 Diff                                                                      lines 1–3 of 3
+      1 Overview    2 History    3 Diff
      ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
      Why
 
