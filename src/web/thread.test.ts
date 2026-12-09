@@ -5,7 +5,7 @@
 import { expect, test } from "bun:test";
 
 import type { ActivityEntry, ActivityTool, Thread } from "../agent/index.ts";
-import { activityTurns, agentPanel } from "./thread.ts";
+import { activityLines, activityTurns, agentPanel } from "./thread.ts";
 
 /** One tool call as a record keeps it: the call the stream reported, and the moment it happened. */
 type ToolEntry = ActivityTool & { at: number };
@@ -108,28 +108,36 @@ const chain = (depth: number): ToolEntry[] =>
 /** How many calls the page shows, counted the way each call's markup begins. */
 const callsOn = (page: string): number => page.split('class="thread-act-call"').length - 1;
 
-/** The quickest of three renders: the panel's own time, with a busy machine's noise dropped. */
-const renderMs = (activity: ActivityEntry[]): number => {
-  let quickest = Number.POSITIVE_INFINITY;
-  for (let run = 0; run < 3; run += 1) {
-    const start = performance.now();
-    rendered(activity);
-    quickest = Math.min(quickest, performance.now() - start);
+/** A memo that counts the probes the ancestor walk makes: it asks once per ancestor step, so the count is the work. */
+class CountedReached extends Map<string, boolean> {
+  probes = 0;
+  override get(key: string): boolean | undefined {
+    this.probes += 1;
+    return super.get(key);
   }
-  return quickest;
+}
+
+/** The ancestor walk's work on one chain, counted rather than timed: the panel's own walk, its memo handed in. */
+const walkWork = (depth: number): number => {
+  const reached = new CountedReached();
+  activityLines(chain(depth), "thread:1000", reached);
+  return reached.probes;
 };
 
-test("a deep parent chain renders every call, and its render time grows with the chain", () => {
+test("a deep parent chain renders every call, and its ancestor walk grows with the chain, not its square", () => {
   const page = rendered(chain(4000));
 
   expect(callsOn(page)).toBe(4000);
   expect(timesShown(page, "t3999")).toBe(1);
 
   // Walking each call's whole ancestor chain again makes four times the depth cost sixteen times the
-  // time; a walk that keeps the answers it already found costs about four times. The bar sits between.
-  const shallow = renderMs(chain(1000));
-  const deep = renderMs(chain(4000));
-  expect(deep).toBeLessThan(8 * shallow);
+  // work; a walk that keeps the answers it already found costs about four times. The bar sits between.
+  const shallow = walkWork(1000);
+  const deep = walkWork(4000);
+  // Every call but the first asks the memo at least once, so a walk that stopped asking, or that asked
+  // inside a fresh memo each time, is not read as cheap.
+  expect(shallow).toBeGreaterThanOrEqual(999);
+  expect(deep).toBeLessThan(6 * shallow);
 });
 
 test("a CRLF file's diff rows carry no trailing carriage return", () => {
