@@ -1,8 +1,8 @@
 # Coding standards
 
 Read at review time. `bun run check` already enforces the mechanical rules (types,
-`scripts/lint.ts`, tests); these are the judgement calls it cannot make. Each rule names the
-review finding that produced it.
+`scripts/lint.ts`, copies of 70 tokens or more via jscpd, tests); these are the judgement calls
+it cannot make. Each rule names the review finding that produced it.
 
 ## Data from GitHub
 
@@ -27,9 +27,18 @@ review finding that produced it.
 - Prose stays at 16px with 1.5 line height. UI text uses Geist and code uses Helix Mono, with
   no font switch.
 
+## TUI
+
+- A change to a screen's layout updates that screen's whole-screen test (the inline snapshot,
+  refreshed with `bun test -u`), and a new screen gets one. Review reads the snapshot's diff as
+  the screen it draws: a blank row, a cut-off column, or an overlay bleeding into the list is a
+  finding. (Blank Preview rows, help-overlay bleed and a truncated Preview all passed substring
+  tests.)
+
 ## Shape
 
 - One implementation per behaviour: import or export the existing helper instead of writing a
-  second copy (three `esc` copies once lived side by side).
+  second copy (three `esc` copies once lived side by side). jscpd catches the large copies; a
+  copied closure or table under its threshold is this rule's.
 - Names follow `GLOSSARY.md`. A new domain concept gets a glossary entry in the same change.
 - Tests drive time through a fake Clock and never sleep to wait for state.
