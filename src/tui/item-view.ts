@@ -838,8 +838,12 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
     const pane: Rect = { x: rect.x, y: tabsY + 2, columns: rect.columns, rows: Math.max(0, bottom - tabsY - 2) };
     const rows = state.tab === "overview" ? lay(frame, item.body.trim(), pane.columns) : [];
     state.page = pageOf(pane.rows);
-    state.max = Math.max(0, rows.length - pane.rows);
-    if (state.top > state.max) state.top = state.max;
+    // The Overview's scroll is clamped against the Overview's own rows, and only while it is the tab
+    // drawn: another tab has no rows of its own to clamp it against, and its keys never move it.
+    if (state.tab === "overview") {
+      state.max = Math.max(0, rows.length - pane.rows);
+      if (state.top > state.max) state.top = state.max;
+    }
     drawTabs(frame, rect, item, detail, tabsY, rows.length, pane.rows);
     drawRule(frame, rule);
 
