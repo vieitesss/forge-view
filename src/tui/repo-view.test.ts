@@ -144,7 +144,8 @@ test("a repository view draws its breadcrumb, its two tabs with their counts, an
   // Each tab shows its own list and that list's count: PRs open, Issues open.
   expect(text).toContain("PRs · open (1)");
   expect(text).toContain("Issues · open (1)");
-  expect(text).toContain("#7 Fix the thing");
+  // The title stops short of the row's flags, a column earlier.
+  expect(text).toContain("#7 Fix the thi…");
   // The Preview beside the list is the focused Item's.
   expect(text).toContain("acme/busy#7");
 });
@@ -172,7 +173,7 @@ test("the tab strip is one row: the active tab bold, the other dim, and no box",
   expect(screen.app.cell(at("PRs · open").x, at("PRs · open").y).bold).toBe(true);
   expect(screen.app.cell(at("Issues · open").x, at("Issues · open").y).dim).toBe(true);
   // The rows the box freed are the list's: its first Item sits right under the strip.
-  expect(screen.screen()[at("PRs · open").y + 1]).toContain("#7 Fix the thing");
+  expect(screen.screen()[at("PRs · open").y + 1]).toContain("#7 Fix the thi…");
 
   screen.app.press("2");
 
@@ -449,8 +450,8 @@ test("a repository view draws the whole screen", () => {
   expect(screen.screen().map((line) => line.trimEnd()).join("\n")).toMatchInlineSnapshot(`
     "Home › acme/busy                                                                                        updated just now
       PRs · open (1) | Issues · open (1)                              ╭  Preview  ─────────────────────────────────────────╮
-       #7 Fix the thing                                              │ open    acme/busy#7                               │
-        owner · 6m ago                                               │Fix the thing                                       │
+       #7 Fix the thi…                                              │ open    acme/busy#7                               │
+        owner · 6m ago                                                │Fix the thing                                       │
                                                                       │owner · updated 6m ago                              │
                                                                       │ review needed                                     │
                                                                       │                                                    │

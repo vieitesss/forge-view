@@ -172,7 +172,7 @@ test("a dark terminal draws the focused row and a body's diff in the dark palett
   // The focused Item's two rows sit on the dark tint, from edge to edge.
   for (const row of [y, y + 1]) expect(tui.app.cell(0, row).bg).toBe(DARK.focusBg);
   // The checks dot keeps its state colour, in the dark set.
-  expect(tui.app.cell(lines[y + 1]!.indexOf(NF.dot), y + 1).fg).toBe(DARK.tone.ok);
+  expect(tui.app.cell(lines[y]!.indexOf(NF.dot), y).fg).toBe(DARK.tone.ok);
   // A diff in the Preview's body bands its lines the way the website's dark scheme does.
   const added = lines.findIndex((line) => line.includes("+const b = 3;"));
   const removed = lines.findIndex((line) => line.includes("-const b = 2;"));

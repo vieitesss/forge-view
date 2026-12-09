@@ -199,8 +199,9 @@ test("an Item is two rows: the number, the title and the PR's flags; then the au
   const lines = screen.screen();
   const first = lines.findIndex((line) => line.includes("#7"));
 
-  // The state icon beside the number, the title, then the flags' three slots to close the row.
-  expect(lines[first]).toBe(`  ${NF.pullRequest} #7 Fix the thing                ${NF.changes} ${NF.dot}`);
+  // The state icon beside the number, the title cut a blank column short of the flags, which close
+  // the row in their three slots.
+  expect(lines[first]).toBe(`  ${NF.pullRequest} #7 Fix the thi… ${NF.changes} ${NF.dot}`);
   // Four spaces under the number, then who opened it and when, and no flags.
   expect(lines[first + 1]).toBe("    owner · 6m ago");
 });
@@ -225,15 +226,14 @@ test("the focused Item's two rows sit on a background from edge to edge, and the
   expect(focused(screen, 7)).toBe(false);
 });
 
-test("the flags of every Item sit in one column, however long each title and number are", () => {
+test("the flags of every Item sit in one column, however long each author and age are", () => {
   const screen = show({ columns: PREVIEW_MIN_COLUMNS - 1 });
   screen.store.track("acme/busy");
   screen.store.putRepo(
     "acme/busy",
     listing("acme/busy", [
-      pr("acme/busy", 7, { title: "Fix the thing", checks: "SUCCESS" }),
-      pr("acme/busy", 8, { title: "a much longer title than the first row's, cut before its flags", checks: "SUCCESS" }),
-      pr("acme/busy", 1300, { title: "A four-digit number, so its title starts four columns later", checks: "SUCCESS" }),
+      pr("acme/busy", 7, { author: "al", checks: "SUCCESS" }),
+      pr("acme/busy", 8, { author: "a-much-longer-login", checks: "SUCCESS" }),
     ]),
   );
 
@@ -242,7 +242,6 @@ test("the flags of every Item sit in one column, however long each title and num
 
   expect(head(7).indexOf(NF.dot)).toBeGreaterThan(0);
   expect(head(7).indexOf(NF.dot)).toBe(head(8).indexOf(NF.dot));
-  expect(head(7).indexOf(NF.dot)).toBe(head(1300).indexOf(NF.dot));
 });
 
 test("a title that does not fit is cut with an ellipsis, and nothing runs past the screen", () => {
@@ -856,8 +855,8 @@ test("Home draws the whole screen", () => {
   expect(screen.screen().map((line) => line.trimEnd()).join("\n")).toMatchInlineSnapshot(`
     "Home                                                                                                    updated just now
     acme/busy ────────────────────────────────────────────────────────╭  Preview  ─────────────────────────────────────────╮
-       #7 Fix the thing                                              │ open    acme/busy#7                               │
-        owner · 6m ago                                              │Fix the thing                                       │
+       #7 Fix the thi…                                             │ open    acme/busy#7                               │
+        owner · 6m ago                                                │Fix the thing                                       │
        #12 Pin me                                                    │owner · updated 6m ago                              │
         owner · 2m ago                                                │ changes requested    checks failing              │
     acme/quiet ───────────────────────────────────────────────────────│                                                    │
@@ -889,8 +888,8 @@ test("the help overlay draws over Home", () => {
   expect(screen.screen().map((line) => line.trimEnd()).join("\n")).toMatchInlineSnapshot(`
     "Home                                                                                                    updated just now
     acme/busy ────────────────────────────────────────────────────────╭  Preview  ─────────────────────────────────────────╮
-       #7 Fix the thing                                              │ open    acme/busy#7                               │
-        owner · 6m ago                                              │Fix the thing                                       │
+       #7 Fix the thi…                                             │ open    acme/busy#7                               │
+        owner · 6m ago                                                │Fix the thing                                       │
        #12 Pin me                   ╭  keys  ────────────────────────────────────────────╮go                              │
         owner · 2m ago               │j k, ↑ ↓             move between Items             │   checks failing              │
     acme/quiet ──────────────────────│d u, ctrl-d ctrl-u   half a page                    │                                │

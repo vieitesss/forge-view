@@ -1,6 +1,6 @@
-// A list of Items, two rows each: the state icon, the number and the title; then who opened it, how
-// long ago, and a PR's review, checks and Copilot flags in their fixed slots. Every list screen
-// draws Items this way, and the focused one sits on a band of its own, so it lives here.
+// A list of Items, two rows each: the state icon, the number, the title and, for a PR, its review,
+// checks and Copilot flags in their fixed column; then who opened it and how long ago. Every list
+// screen draws Items this way, and the focused one sits on a band of its own, so it lives here.
 
 import { text, truncate, widthOf, type Frame, type Key, type Rect, type StyleInput } from "tui";
 
@@ -99,8 +99,9 @@ export function flagsColumn(list: Rect, rows: readonly ItemRow[], now: number): 
   return Math.min(list.x + 4 + widest + 2, list.x + list.columns - FLAGS_COLUMNS);
 }
 
-/** One Item's two rows, on the focus background when focused: its state icon, its number and title; then its author, its
- * age and, for a PR, its review, checks and Copilot flags in their fixed slots from `flagsX`. */
+/** One Item's two rows, on the focus background when focused: its state icon, its number and its title
+ * and, for a PR, its review, checks and Copilot flags in their fixed slots from `flagsX`; then its
+ * author and its age. */
 export function drawItem(frame: Frame, list: Rect, row: ItemRow, y: number, focused: boolean, now: number, flagsX: number): void {
   const { styles, theme } = frame;
   const { tone, focusBg } = palette();
@@ -118,16 +119,19 @@ export function drawItem(frame: Frame, list: Rect, row: ItemRow, y: number, focu
     const number = `#${item.number}`;
     text(frame, list.x + 4, y, number, muted, list);
     const titleX = list.x + 4 + widthOf(number) + 1;
-    text(frame, titleX, y, truncate(item.title, Math.max(0, list.x + list.columns - titleX)), paint({ bold: focused }), list);
+    // A PR's flags close the row, so its title stops a blank column before them; an Issue's runs on
+    // to the list's edge.
+    const titleColumns = (pr ? flagsX - 1 : list.x + list.columns) - titleX;
+    text(frame, titleX, y, truncate(item.title, Math.max(0, titleColumns)), paint({ bold: focused }), list);
+    if (pr) {
+      // Three slots every time, so the flags line up from row to row.
+      let slot = flagsX;
+      for (const flag of flagSlots(pr)) {
+        if (flag) text(frame, slot, y, flag.glyph, paint({ fg: tone[flag.tone] }), list);
+        slot += 2;
+      }
+    }
   }
   if (!inside(list, y + 1)) return;
-  const metaColumns = pr ? flagsX - 2 - (list.x + 4) : list.columns - 4;
-  text(frame, list.x + 4, y + 1, truncate(metaOf(item, now), Math.max(0, metaColumns)), muted, list);
-  if (!pr) return;
-  // Three slots every time, so the flags line up from row to row.
-  let slot = flagsX;
-  for (const flag of flagSlots(pr)) {
-    if (flag) text(frame, slot, y + 1, flag.glyph, paint({ fg: tone[flag.tone] }), list);
-    slot += 2;
-  }
+  text(frame, list.x + 4, y + 1, truncate(metaOf(item, now), Math.max(0, list.columns - 4)), muted, list);
 }
