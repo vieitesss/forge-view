@@ -12,6 +12,7 @@ import {
   type BranchUpdateResult,
   type CheckGroup,
   type CheckRun,
+  type ChecksState,
   type Comment,
   type Commit,
   type Item,
@@ -57,6 +58,9 @@ const UPDATING_LINE = "Update already running";
 /** What the page says when the repository is outside the Allowlist, and when the Item is not there. */
 export const NOT_TRACKED = "not tracked";
 const NOT_FOUND = "not found";
+
+/** What a region says while the Item's own read, which only it needs, is in flight. */
+const LOADING = "loading…";
 
 /** The keys the page keeps on every tab: the Diff's own overlay lists these under the rest. */
 const PAGE_KEYS: readonly HelpEntry[] = [
@@ -208,6 +212,13 @@ function checksSummary(checks: readonly CheckRun[]): { mark: Mark; word: string 
   if (!mark) return null;
   const n = overall === "success" ? checks.length : counts[overall];
   return { mark, word: `${n}/${checks.length} ${mark.word}` };
+}
+
+/** The same flag from the checks state a listing's row carries: its word alone, since only the
+ * detail counts the runs. */
+function checksFlag(checks: ChecksState | null): { mark: Mark; word: string } | null {
+  const mark = checksMark(checks);
+  return mark === null ? null : { mark, word: mark.word };
 }
 
 /** What the header says about the base branch: a conflict a person resolves, or a branch to bring up to date. */
@@ -520,7 +531,10 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
   let diffStamp = "";
 
   const detailNow = (): ItemDetail | null => deps.store.getItem(repo, number)?.value ?? null;
-  const hasDiff = (): boolean => detailNow()?.item.kind === "pr";
+  /** The Item the page draws: the detail's once it lands, else the one the repository's listing
+   * carries, which holds the header and the Overview's body. Null when the listing has it not. */
+  const itemNow = (): Item | null => detailNow()?.item ?? deps.store.itemSummary(repo, number);
+  const hasDiff = (): boolean => itemNow()?.kind === "pr";
   /** Whether the Allowlist holds this repository: one outside it is never fetched. */
   const isTracked = (): boolean => deps.store.trackedRepositories().includes(repo);
 
@@ -575,7 +589,7 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
    * keys stand in for them, since it answers more of the page's than the page does there. */
   const keysLine = (): string => {
     const detail = detailNow();
-    const item = detail?.item ?? null;
+    const item = itemNow();
     if (state.tab === "diff" && item?.kind === "pr") return DIFF_HINTS;
     if (state.tab === "history") return HISTORY_HINTS;
     const tabs = item?.kind === "pr" ? "1/2/3" : "1/2";
@@ -641,10 +655,10 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
     return view;
   }
 
-  /** The header: the state and the ref, the title, then the flags, the base-branch note and the Links. */
-  function drawHead(frame: Frame, rect: Rect, detail: ItemDetail, links: number, now: number, y: number, bottom: number): number {
+  /** The header: the state and the ref, the title, then the flags, the base-branch note and the Links.
+   * It draws from the Item alone, so a page the listing carries draws all of it before its detail. */
+  function drawHead(frame: Frame, rect: Rect, item: Item, detail: ItemDetail | null, links: number, now: number, y: number, bottom: number): number {
     const { styles, theme } = frame;
-    const { item } = detail;
     const muted = styles.style(theme.muted);
     const row = (at: number): Rect => ({ x: rect.x, y: at, columns: rect.columns, rows: 1 });
     const mark = itemMark(item);
@@ -667,17 +681,19 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
     }
 
     // The flags, in the order the sketch draws them: review, checks, Copilot; then what the base
-    // branch says; then the Links.
+    // branch says; then the Links. A listing's row carries the three flags too, so a page that opens
+    // from one draws them before the detail lands; what only the detail says, it says later.
+    const listed = detail === null ? inListing(item.repo, item.number) : null;
     const parts: Part[] = [];
     if (item.kind === "pr") {
-      const review = reviewMark({ isDraft: item.isDraft, reviewDecision: detail.reviewDecision });
+      const review = reviewMark({ isDraft: item.isDraft, reviewDecision: detail?.reviewDecision ?? listed?.reviewDecision ?? null });
       if (review) parts.push({ ...review, ink: review.tone });
-      const checks = checksSummary(detail.checks);
+      const checks = detail === null ? checksFlag(listed?.checks ?? null) : checksSummary(detail.checks);
       if (checks) parts.push({ glyph: checks.mark.glyph, ink: checks.mark.tone, word: checks.word, tone: checks.mark.tone });
-      const copilot = copilotMark(detail.copilot);
+      const copilot = copilotMark(detail?.copilot ?? listed?.copilot ?? null);
       if (copilot) parts.push({ ...copilot, ink: copilot.tone });
     }
-    const note = noteOf(item, detail.merge);
+    const note = noteOf(item, detail?.merge ?? null);
     if (note) parts.push(note);
     if (item.kind === "issue") {
       // An Issue says which Issue holds it and whether the owner pinned it, before its Links.
@@ -701,13 +717,14 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
     return y + 1;
   }
 
-  /** The tabs, the active one boxed, and how far the Overview has scrolled on the right. */
-  function drawTabs(frame: Frame, rect: Rect, detail: ItemDetail, y: number, shown: number, rows: number): void {
+  /** The tabs, the active one boxed, and how far the Overview has scrolled on the right. A tab's
+   * label counts only what the detail carries, so a page without one draws the tab's name alone. */
+  function drawTabs(frame: Frame, rect: Rect, item: Item, detail: ItemDetail | null, y: number, shown: number, rows: number): void {
     const { styles, theme } = frame;
     const row: Rect = { x: rect.x, y, columns: rect.columns, rows: 1 };
     let x = rect.x;
     for (const tab of TABS) {
-      if (tab === "diff" && detail.item.kind !== "pr") continue;
+      if (tab === "diff" && item.kind !== "pr") continue;
       const label = ` ${TABS.indexOf(tab) + 1} ${tabLabel(tab, detail)} `;
       const style = tab === state.tab ? styles.style({ inverse: true }) : styles.style(theme.muted);
       x = text(frame, x, y, truncate(label, Math.max(0, rect.x + rect.columns - x)), style, row) + 2;
@@ -756,8 +773,9 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
 
   /** The PR a Link names, as its repository's cached listing carries it: the fields its three flag
    * slots read. A Link to an Issue, or to a PR only its own page holds, has none. */
-  const listedPR = (row: LinkRow): ListedPR | null =>
-    deps.store.getRepo(row.repo)?.value.openPRs.find((pr) => pr.number === row.number) ?? null;
+  const inListing = (at: string, n: number): ListedPR | null =>
+    deps.store.getRepo(at)?.value.openPRs.find((pr) => pr.number === n) ?? null;
+  const listedPR = (row: LinkRow): ListedPR | null => inListing(row.repo, row.number);
 
   /** One Link: the state of the Item it names when the cache knows it, its ref, a PR's three flag
    * slots, its title, its relation. */
@@ -799,39 +817,47 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
     const muted = styles.style(theme.muted);
     const rect: Rect = { x: body.x + 1, y: body.y, columns: Math.max(0, body.columns - 2), rows: body.rows };
     const corner = cornerText(deps.poller.status(), cached?.fetchedAt ?? null, state.reloading, now);
-    if (!detail) {
+    const item = itemNow();
+    if (item === null) {
       // An Item the page knows will not arrive says so, instead of waiting for one that never comes.
-      const word = state.missing ?? (isTracked() ? "loading…" : NOT_TRACKED);
+      const word = state.missing ?? (isTracked() ? LOADING : NOT_TRACKED);
       if (rect.rows > 0) text(frame, rect.x, rect.y, word, muted, rect);
       return corner;
     }
 
-    const links = rowsOf(detail.item);
+    const links = rowsOf(item);
     const bottom = body.y + body.rows;
-    const y = drawHead(frame, rect, detail, links.length, now, rect.y, bottom);
+    const y = drawHead(frame, rect, item, detail, links.length, now, rect.y, bottom);
     if (y >= bottom) return corner;
 
     // The body under the tabs, laid out for its width: the tabs say how far it has scrolled, so it
     // is laid out before either is drawn.
-    const pane: Rect = { x: rect.x, y: y + 1, columns: rect.columns, rows: Math.max(0, bottom - y - 1) };
-    const rows = state.tab === "overview" ? lay(frame, detail.item.body.trim(), pane.columns) : [];
+    const tabsY = y;
+    const pane: Rect = { x: rect.x, y: tabsY + 1, columns: rect.columns, rows: Math.max(0, bottom - tabsY - 1) };
+    const rows = state.tab === "overview" ? lay(frame, item.body.trim(), pane.columns) : [];
     state.page = pageOf(pane.rows);
     state.max = Math.max(0, rows.length - pane.rows);
     if (state.top > state.max) state.top = state.max;
-    drawTabs(frame, rect, detail, y, rows.length, pane.rows);
+    drawTabs(frame, rect, item, detail, tabsY, rows.length, pane.rows);
 
+    // A tab the detail fills, and the page has not read yet, says in its own region that it waits.
+    const loading = (): void => {
+      if (pane.rows > 0) text(frame, pane.x, pane.y, LOADING, muted, pane);
+    };
     if (state.tab === "overview") {
       drawLines(frame, pane, rows, state.top);
-      if (!detail.item.body.trim() && pane.rows > 0) text(frame, pane.x, pane.y, "empty", muted, pane);
-    } else if (state.tab === "diff" && detail.item.kind === "pr") {
+      if (!item.body.trim() && pane.rows > 0) text(frame, pane.x, pane.y, "empty", muted, pane);
+    } else if (state.tab === "diff" && item.kind === "pr") {
       // The Diff draws what GitHub sent: a file with no patch says so itself, and a PR with no files
       // draws nothing at all, so the page adds no empty state of its own.
-      if (pane.rows > 0) drawDiff(frame, pane, diffFor(detail), theme);
+      if (detail === null) loading();
+      else if (pane.rows > 0) drawDiff(frame, pane, diffFor(detail), theme);
     } else if (state.tab === "history") {
-      drawHistory(frame, pane, historyFor(detail), now, lay);
+      if (detail === null) loading();
+      else drawHistory(frame, pane, historyFor(detail), now, lay);
     }
 
-    if (state.links.open) drawLinks(frame, pane, bottom, ordered(links), detail.item);
+    if (state.links.open && detail !== null) drawLinks(frame, pane, bottom, ordered(links), detail.item);
     return corner;
   }
 
@@ -1073,7 +1099,8 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
 }
 
 /** A tab's label: the number that opens it, its name, and what the detail already holds for it. */
-function tabLabel(tab: Tab, detail: ItemDetail): string {
+function tabLabel(tab: Tab, detail: ItemDetail | null): string {
+  if (detail === null) return TAB_LABEL[tab];
   if (tab === "history") {
     const n = historyCount(detail);
     return n ? `${TAB_LABEL[tab]} · ${n}` : TAB_LABEL[tab];
