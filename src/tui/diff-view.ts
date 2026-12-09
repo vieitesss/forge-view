@@ -8,8 +8,9 @@ import { drawBox, paint, split, text, truncate, widthOf, type Frame, type Key, t
 
 import { COLLAPSE_OVER, MARK, parsePatch, type Row } from "../diff.ts";
 import type { ChangedFile } from "../github/index.ts";
-import { FOCUS_BG } from "./home.ts";
+import { FOCUS_BG } from "./item-list.ts";
 import { TONE } from "./icons.ts";
+import { pageOf } from "./page.ts";
 
 /** What a file says when GitHub sent no patch: a binary file, or a diff it will not render. */
 const NO_PATCH = "No diff shown";
@@ -174,9 +175,6 @@ function diffLines(view: DiffView): Line[] {
   }
   return lines;
 }
-
-/** How many rows one `d` or `u` moves through: half of what shows, at least one. */
-const pageOf = (rows: number): number => Math.max(1, Math.floor(rows / 2));
 
 const clamp = (value: number, last: number): number => Math.max(0, Math.min(Math.max(0, last), value));
 

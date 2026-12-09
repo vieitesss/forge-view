@@ -3,7 +3,7 @@ import { createTestApp } from "tui";
 
 import type { ChangedFile } from "../github/index.ts";
 import { createDiffView, diffKey, drawDiff } from "./diff-view.ts";
-import { FOCUS_BG } from "./home.ts";
+import { FOCUS_BG } from "./item-list.ts";
 import { TONE } from "./icons.ts";
 
 /** The sketch's PR: a workflow file, a nested directory of two files, a second directory, a
