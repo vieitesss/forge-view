@@ -191,10 +191,10 @@ test("a cached listing is decoded once while the bytes it was decoded from stand
   for (let read = 0; read < 15; read++) expect(store.getRepo("prefapp/claims")?.value).toBe(first);
 
   // A write changed the bytes, so the next read is a new value: what was decoded last says nothing.
-  store.putRepo("prefapp/claims", { ...repoItems("prefapp/claims"), openPRs: [pullRequest("prefapp/claims", 3)] });
+  store.putRepo("prefapp/claims", { ...repoItems("prefapp/claims"), openPRs: [] });
   const second = store.getRepo("prefapp/claims")?.value;
   expect(second).not.toBe(first);
-  expect(second?.openPRs).toHaveLength(1);
+  expect(second?.openPRs).toHaveLength(0);
 });
 
 test("a listing the other front end wrote is read, not the one this one decoded last", () => {
@@ -206,7 +206,7 @@ test("a listing the other front end wrote is read, not the one this one decoded 
   expect(tui.getRepo("prefapp/claims")?.value.openPRs).toHaveLength(2);
 
   // The other process's write changes the row's bytes: what this one reads is what is stored.
-  web.putRepo("prefapp/claims", { ...repoItems("prefapp/claims"), openPRs: [pullRequest("prefapp/claims", 3)] });
+  web.putRepo("prefapp/claims", { ...repoItems("prefapp/claims"), openPRs: repoItems("prefapp/claims").openPRs.slice(0, 1) });
   expect(tui.getRepo("prefapp/claims")?.value.openPRs).toHaveLength(1);
 
   tui.close();

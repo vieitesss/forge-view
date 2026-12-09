@@ -184,9 +184,25 @@ export function openStore(path: string = defaultStorePath(), clock: Clock = syst
     "INSERT OR REPLACE INTO agent_session (key, repo, value) VALUES (?, ?, ?)",
   );
 
+  // What a key's bytes decoded to, by key. A drawing front end reads the same listing many times a
+  // frame, and decoding it is what that frame pays for; the bytes stored are compared with the ones
+  // last decoded, so only a write — this process's or the other front end's — costs a decode. What
+  // is decoded here is handed to callers as it stands: no caller writes to it.
+  const decoded = new Map<string, { stored: Uint8Array; value: unknown }>();
+
+  const sameBytes = (first: Uint8Array, second: Uint8Array): boolean => {
+    if (first.length !== second.length) return false;
+    for (let index = 0; index < first.length; index++) if (first[index] !== second[index]) return false;
+    return true;
+  };
+
   const read = <T>(key: string): Cached<T> | null => {
     const row = selectValue.get(key);
     if (row === null) return null;
+    const memo = decoded.get(key);
+    if (memo !== undefined && sameBytes(memo.stored, row.value)) {
+      return { value: memo.value as T, fetchedAt: new Date(row.fetched_at) };
+    }
     let value: T;
     try {
       value = decode<T>(row.value);
@@ -195,9 +211,11 @@ export function openStore(path: string = defaultStorePath(), clock: Clock = syst
       deleteKey(key);
       return null;
     }
+    decoded.set(key, { stored: row.value, value });
     return { value, fetchedAt: new Date(row.fetched_at) };
   };
   const deleteKey = (key: string): void => {
+    decoded.delete(key);
     deleteValue.run(key);
     deleteLinks.run(key);
   };
@@ -256,6 +274,8 @@ export function openStore(path: string = defaultStorePath(), clock: Clock = syst
     deleteSessionRepo.run(id);
     deletePinsRepo.run(id);
     deleteLinksPrefix.run(prefix, prefix);
+    // The rows that went by prefix are nobody's listing now, and neither is what they decoded to.
+    decoded.clear();
   });
 
   // The Allowlist check and the delete share one transaction, as putRepo's do: an untrack racing an
