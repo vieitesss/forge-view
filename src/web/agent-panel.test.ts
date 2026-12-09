@@ -2,11 +2,27 @@
 // every agent write. The tests drive `createAgentPanel` directly instead of going through the whole
 // server, so a panel behaviour is proved by the panel rather than by a page's HTML.
 
-import { afterEach, expect, test } from "bun:test";
+import { afterEach, expect, mock, test } from "bun:test";
+
+/**
+ * The SDK module built by the one place that loads it: a run through the real runner asks for it, so
+ * these counts are what "the SDK was loaded" means here. Every other test in this file injects its
+ * own runner. `mock.module` runs before any test does, so the load below is already the mock.
+ */
+let sdkBuilds = 0;
+mock.module("@anthropic-ai/claude-agent-sdk", () => {
+  sdkBuilds += 1;
+  return {
+    query: async function* () {
+      yield { type: "result", subtype: "success", is_error: false, result: "done", permission_denials: [] };
+    },
+  };
+});
+
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import type { ActivityAction, ActivityTool, AgentEvent, AgentQuestion, AgentRunner, Thread, ThreadState } from "../agent/index.ts";
+import { sdkRunner, type ActivityAction, type ActivityTool, type AgentEvent, type AgentQuestion, type AgentRunner, type Thread, type ThreadState } from "../agent/index.ts";
 import { fakeRunner, inFlight, removeScratch, settle, yields, type FakeRunner } from "../agent/fake-runner.ts";
 import { EPOCH, fakeClock } from "../fake-clock.ts";
 import type { FullItem, Item, ItemDetail } from "../github/index.ts";
@@ -111,6 +127,23 @@ test("a POST on the owner's own open PR starts one Agent Session for that PR", a
   expect(agent.prompts[0]).toContain("acme/busy#7");
   expect(agent.prompts[0]).toContain("`widget`");
   expect(agent.prompts[0]).toContain("https://github.com/acme/busy/pull/7");
+});
+
+test("the first Agent Session's request loads the SDK once, and the next one does not load it again", async () => {
+  // The real runner over the mock: no other test in this file reaches the SDK at all.
+  const { store: s, panel } = panelApp({ agentRunner: sdkRunner });
+  s.track("acme/busy");
+  s.putItem("acme/busy", 7, ownPr("acme/busy", 7));
+  s.putItem("acme/busy", 8, ownPr("acme/busy", 8));
+
+  expect(sdkBuilds).toBe(0);
+  expect((await post(panel, "/api/agent/pr-body/acme/busy/7")).status).toBe(202);
+  await settle();
+  expect(sdkBuilds).toBe(1);
+
+  expect((await post(panel, "/api/agent/pr-body/acme/busy/8")).status).toBe(202);
+  await settle();
+  expect(sdkBuilds).toBe(1);
 });
 
 test("the PR body route refuses a closed PR, someone else's PR, an issue, an untracked repository and a cross-origin POST", async () => {
