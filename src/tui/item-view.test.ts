@@ -1378,7 +1378,7 @@ const notes = (count: number): Comment[] =>
     return said(`issuecomment-${n}`, ago((i + 1) * HOUR), `Note ${n}`, { author: `user${n}` });
   });
 
-test("j k, d u and g g G move the History cursor, and the cursor's entry stays on screen", () => {
+test("j k, d u and gg G move the History cursor, and the cursor's entry stays on screen", () => {
   const page = show({ rows: 20 });
   page.store.track("acme/busy");
   page.store.putItem("acme/busy", 7, detail(pr("acme/busy", 7), { comments: notes(30) }));
