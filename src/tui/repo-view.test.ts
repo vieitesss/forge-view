@@ -438,3 +438,38 @@ test("an Item's number and state icon sit where Home puts them, and a closed PR 
   expect(lines[y]).toBe(`  ${NF.merged} #5 PR 5`);
   expect(lines[y + 1]?.trim()).toBe("owner · 6m ago");
 });
+
+// The whole screen, so a layout change shows in the diff as the screen it draws (as in home.test.ts).
+test("a repository view draws the whole screen", () => {
+  const screen = repoView(
+    { columns: 120, rows: 24 },
+    { openIssues: [issue("acme/busy", 12, { title: "Pin me" })], closedLast30Days: [issue("acme/busy", 9, { state: "CLOSED" })] },
+  );
+
+  expect(screen.screen().map((line) => line.trimEnd()).join("\n")).toMatchInlineSnapshot(`
+    "Home › acme/busy                                                                                        updated just now
+      PRs · open (1) | Issues · open (1)                              ╭  Preview  ─────────────────────────────────────────╮
+       #7 Fix the thing                                              │ open    acme/busy#7                               │
+        owner · 6m ago                                               │Fix the thing                                       │
+                                                                      │owner · updated 6m ago                              │
+                                                                      │ review needed                                     │
+                                                                      │                                                    │
+                                                                      │Body of 7                                           │
+                                                                      │                                                    │
+                                                                      │                                                    │
+                                                                      │                                                    │
+                                                                      │                                                    │
+                                                                      │                                                    │
+                                                                      │                                                    │
+                                                                      │                                                    │
+                                                                      │                                                    │
+                                                                      │                                                    │
+                                                                      │                                                    │
+                                                                      │                                                    │
+                                                                      │                                                    │
+                                                                      │                                                    │
+                                                                      ╰────────────────────────────────────────────────────╯
+    ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+    j/k move · enter open · 1/2 PRs/Issues · c open/closed · x untrack · J/K scroll preview · / search · ? help · esc back"
+  `);
+});

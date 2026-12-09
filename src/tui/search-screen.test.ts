@@ -373,3 +373,45 @@ test("`?` with the results focused shows the keys Search answers", async () => {
   expect(text).toContain("type in the query");
   expect(text).toContain("close these keys");
 });
+
+// The whole screen, so a layout change shows in the diff as the screen it draws (as in home.test.ts).
+test("Search draws the whole screen over Home", async () => {
+  const tui = busy();
+  await tui.text();
+  await tui.press("/");
+
+  const text = await tui.type("fix");
+
+  expect(text.split("\n").map((line) => line.trimEnd()).join("\n")).toMatchInlineSnapshot(`
+    "Home                                                                                                                                            updated just now
+    acme/busy ──────────────────────────────────────────────────────────────────────────────╭  Preview  ───────────────────────────────────────────────────────────╮
+       #7 Fix the thing          ╭──────────────────────────────────────────────────────────────────────────────────────────────────╮                             │
+        owner · 6m ago           │  / fix▉                                                                                 1 results│                             │
+                                  │──────────────────────────────────────────────────────────────────────────────────────────────────│                             │
+                                  │  Pull requests                                                                                  1│                             │
+                                  │   busy#7          Fix the thing                                                           6m ago│                             │
+                                  │                                                                                                  │                             │
+                                  │                                                                                                  │                             │
+                                  │                                                                                                  │                             │
+                                  │                                                                                                  │                             │
+                                  │                                                                                                  │                             │
+                                  │                                                                                                  │                             │
+                                  │                                                                                                  │                             │
+                                  │                                                                                                  │                             │
+                                  │                                                                                                  │                             │
+                                  │                                                                                                  │                             │
+                                  │                                                                                                  │                             │
+                                  ╰──────────────────────────────────────────────────────────────────────────────────────────────────╯                             │
+                                                                                            │                                                                      │
+                                                                                            │                                                                      │
+                                                                                            │                                                                      │
+                                                                                            │                                                                      │
+                                                                                            │                                                                      │
+                                                                                            │                                                                      │
+                                                                                            │                                                                      │
+                                                                                            │                                                                      │
+                                                                                            ╰──────────────────────────────────────────────────────────────────────╯
+    ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+    Search:  type to filter · enter open busy#7 · tab focus results · esc close"
+  `);
+});
