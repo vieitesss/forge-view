@@ -36,7 +36,7 @@ const HELP: readonly HelpEntry[] = [
   ["ctrl-n ctrl-p, ↓ ↑", "move in the results"],
   ["j k", "move in the results"],
   ["d u, ctrl-d ctrl-u", "half a page"],
-  ["g g / G", "first result / last result"],
+  ["gg / G", "first result / last result"],
   ["enter l", "open the result under the cursor"],
   ["p", "pin or unpin the Issue"],
   ["x", "untrack the repository"],
