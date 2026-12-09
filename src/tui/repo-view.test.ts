@@ -146,24 +146,36 @@ test("a repository view draws its breadcrumb, its two tabs with their counts, an
   expect(text).toContain("acme/busy#7");
 });
 
-test("the active tab is boxed, and the box moves with the tab", () => {
+test("the tab strip is one row: the active tab bold, the other dim, and no box", () => {
   const screen = repoView({ columns: 120, rows: 30 });
 
-  /** Whether the label at its own columns is boxed: a border on its left, top and bottom. */
-  const boxed = (label: string): boolean => {
+  /** Where the label starts: its row, and the column it begins at. */
+  const at = (label: string): { x: number; y: number } => {
     const lines = screen.screen();
     const y = lines.findIndex((line) => line.includes(label));
-    const x = (lines[y] ?? "").indexOf(label);
-    return screen.app.cell(x - 1, y).text === "│" && screen.app.cell(x - 1, y - 1).text === "╭" && screen.app.cell(x - 1, y + 1).text === "╰";
+    return { x: (lines[y] ?? "").indexOf(label), y };
+  };
+  /** Whether the label is boxed: a border on its left, and one above its top left corner. */
+  const boxed = (label: string): boolean => {
+    const { x, y } = at(label);
+    return screen.app.cell(x - 1, y).text === "│" || screen.app.cell(x - 1, y - 1).text === "╭";
   };
 
-  expect(boxed("PRs · open")).toBe(true);
+  expect(screen.screen()[at("PRs · open").y]).toStartWith("  PRs · open (1) | Issues · open (0)");
+  // The labels keep the column the box's border gave them: the Item glyphs' column, two in.
+  expect(at("PRs · open").x).toBe(2);
+  expect(boxed("PRs · open")).toBe(false);
   expect(boxed("Issues · open")).toBe(false);
+  expect(screen.app.cell(at("PRs · open").x, at("PRs · open").y).bold).toBe(true);
+  expect(screen.app.cell(at("Issues · open").x, at("Issues · open").y).dim).toBe(true);
+  // The rows the box freed are the list's: its first Item sits right under the strip.
+  expect(screen.screen()[at("PRs · open").y + 1]).toContain("#7 Fix the thing");
 
   screen.app.press("2");
 
-  expect(boxed("PRs · open")).toBe(false);
-  expect(boxed("Issues · open")).toBe(true);
+  expect(at("Issues · open").x).toBeGreaterThan(at("PRs · open").x);
+  expect(screen.app.cell(at("PRs · open").x, at("PRs · open").y).dim).toBe(true);
+  expect(screen.app.cell(at("Issues · open").x, at("Issues · open").y).bold).toBe(true);
 });
 
 test("1 and 2 and gp and gi switch tabs, and c toggles only the tab on screen", () => {
@@ -322,24 +334,31 @@ test("a `|` sits between the PRs and Issues tabs, as the sketch draws them", () 
   /** The row the tabs are on, and the one `|` the tabs are `|` apart on. */
   const strip = (): string => screen.screen().find((line) => line.includes("· open")) ?? "";
 
-  expect(strip()).toContain("│PRs · open (1)│ |");
+  expect(strip()).toContain("PRs · open (1) | Issues · open (0)");
   expect(strip().split("|")).toHaveLength(2);
 
   screen.app.press("2");
-  expect(strip()).toContain("| │Issues · open (0)│");
+  expect(strip()).toContain("PRs · open (1) | Issues · open (0)");
   expect(strip().split("|")).toHaveLength(2);
 });
 
 test("tab cycles the tabs, as the keymap says it does everywhere", () => {
   const screen = repoView({ columns: 120, rows: 30 });
+  /** Whether the tab's label is drawn bold, as the active tab is. */
+  const active = (label: string): boolean => {
+    const lines = screen.screen();
+    const y = lines.findIndex((line) => line.includes(label));
+    return screen.app.cell((lines[y] ?? "").indexOf(label), y).bold;
+  };
 
-  expect(screen.text()).toContain("│PRs · open (1)│");
+  expect(active("PRs · open (1)")).toBe(true);
 
   screen.app.press("tab");
-  expect(screen.text()).toContain("│Issues · open (0)│");
+  expect(active("Issues · open (0)")).toBe(true);
+  expect(active("PRs · open (1)")).toBe(false);
 
   screen.app.press("tab");
-  expect(screen.text()).toContain("│PRs · open (1)│");
+  expect(active("PRs · open (1)")).toBe(true);
 });
 
 test("the footer is the sketch's line, whole: the app adds no keys of its own", () => {
