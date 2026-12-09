@@ -4,19 +4,25 @@
 
 import type { Frame, Key, Rect } from "tui";
 
-/** Where a key sends the navigation stack: one screen on top of it, past it, or off it. */
+/** What a key tells the app, when it does something the screen cannot do alone. */
 export type Intent =
+  /** Puts this screen on top of the stack, over the one on top now. */
   | { kind: "push"; screen: Screen }
+  /** Puts this screen in place of the one on top now, which it retires. */
   | { kind: "replace"; screen: Screen }
-  | { kind: "pop" };
+  /** Goes back to the screen under this one: Home has nowhere to go back to. */
+  | { kind: "pop" }
+  /** Says `y` copied this URL: the app draws the popup and retires it on its redraw tick. */
+  | { kind: "copied"; url: string };
 
 /** One line of the `?` overlay: the keys, and what they do on this screen. */
 export type HelpEntry = readonly [shortcut: string, meaning: string];
 
 /**
  * A screen of the TUI. The app draws the chrome around it — the top bar, the rule, the footer and
- * the help box — and keeps the keys every screen answers: `q`, `ctrl-c`, `?`, `esc` popping the
- * stack, and the warning a second front end earned. A screen owns its body and its own keys.
+ * the help box — and keeps the keys every screen answers: `?` for the help box, `q`, `h` and `esc`
+ * popping the stack, `ctrl-c` quitting, the warning a second front end earned, and `y`'s popup. A
+ * screen owns its body and its own keys.
  */
 export interface Screen {
   /** The breadcrumb segments this screen adds, innermost last: `Home`, `owner/name`, `#314`. */
@@ -26,7 +32,12 @@ export interface Screen {
    * about what it drew: the data's age, or null for no corner at all.
    */
   draw(frame: Frame, rect: Rect): string | null;
-  /** Applies one key: whether it did something, or where the navigation stack goes next. */
+  /**
+   * Applies one key: whether it did something, or what the app should do for it. The screen on top
+   * sees every key first — one typing in a field, or holding a confirm open, must not have `q`,
+   * `h`, `?`, `esc` or `ctrl-c` answered for it — and the app answers those only when this returns
+   * `false`.
+   */
   key(key: Key, frame: Frame): boolean | Intent;
   /** What the footer says this screen's own keys do. The app adds the keys every screen answers. */
   hints(): string;

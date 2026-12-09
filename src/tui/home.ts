@@ -4,18 +4,18 @@
 // the keys do to what is drawn. The chrome, the Item rows and the Preview are every screen's, and
 // live in chrome.ts, item-list.ts and preview.ts; the app keeps the keys every screen answers.
 
-import { createMarkdown, split, text, truncate, wrap, type Frame, type Key, type Rect } from "tui";
+import { createMarkdown, split, text, wrap, type Frame, type Key, type Rect } from "tui";
 
 import type { Clock } from "../clock.ts";
 import type { Item, ListedPR } from "../github/index.ts";
 import { NOTHING, NO_REPOSITORIES, homeSection } from "../home.ts";
 import type { Poller } from "../poller/index.ts";
 import type { Store } from "../store/index.ts";
-import { COPIED_MS, cornerText, drawCopied } from "./chrome.ts";
+import { cornerText } from "./chrome.ts";
 import { TONE } from "./icons.ts";
 import { drawItem, flagsColumn, inside } from "./item-list.ts";
 import { PREVIEW_MIN_COLUMNS, drawPreview, type Lay, type PreviewView } from "./preview.ts";
-import type { HelpEntry, Screen } from "./screen.ts";
+import type { HelpEntry, Intent, Screen } from "./screen.ts";
 
 /** How many Items `d` and `u` move through: half of the list's rows, and an Item is two rows. */
 const pageOfItems = (rows: number): number => Math.max(1, Math.floor(rows / 4));
@@ -80,8 +80,6 @@ export function homeScreen(deps: HomeDeps): Screen {
     page: 5,
     /** Whether `R`'s reload is in flight: the corner says so until every repository lands. */
     reloading: false,
-    /** What `y` last copied, and until when the popup says so. */
-    copied: null as { url: string; until: number } | null,
     /** A `g` that a second `g` makes `gg`. */
     halfG: false,
     markdown: null as ReturnType<typeof createMarkdown> | null,
@@ -210,9 +208,6 @@ export function homeScreen(deps: HomeDeps): Screen {
       drawPreview(frame, preview, focused ? { item: focused.item, pr: focused.pr, links } : null, now, lines, state.preview);
     }
 
-    if (state.copied && now >= state.copied.until) state.copied = null;
-    if (state.copied) drawCopied(frame, body, state.copied.url);
-
     // A repository with nothing to group is not on the screen, so the corner has nothing to age.
     return model.tracked ? cornerText(deps.poller.status(), model.oldest, state.reloading, now) : null;
   }
@@ -236,7 +231,7 @@ export function homeScreen(deps: HomeDeps): Screen {
   }
 
   /** Applies Home's own keys: the ones every screen answers are the app's. */
-  function key(input: Key, frame: Frame): boolean {
+  function key(input: Key, frame: Frame): boolean | Intent {
     const model = modelOf();
     const last = model.items.length - 1;
     const focused = model.items[Math.min(state.focus, last)];
@@ -296,9 +291,8 @@ export function homeScreen(deps: HomeDeps): Screen {
     if (plain && input.text === "y" && alone) {
       if (!focused) return false;
       frame.copy(focused.item.url);
-      // The tick that redraws for the corner's age retires the popup at `until`: no timer of its own.
-      state.copied = { url: focused.item.url, until: deps.clock() + COPIED_MS };
-      return true;
+      // The app raises the popup and retires it on its redraw tick: Home keeps no state for it.
+      return { kind: "copied", url: focused.item.url };
     }
     if (plain && input.text === "R" && alone) {
       void reload(model.shown);

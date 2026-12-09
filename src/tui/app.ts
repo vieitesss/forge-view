@@ -6,7 +6,8 @@
 
 import { runApp, split, type Frame, type Key, type Rect } from "tui";
 
-import { drawFooter, drawHelp, drawRule, drawTopBar } from "./chrome.ts";
+import type { Clock } from "../clock.ts";
+import { COPIED_MS, drawCopied, drawFooter, drawHelp, drawRule, drawTopBar } from "./chrome.ts";
 import { homeScreen, type HomeDeps } from "./home.ts";
 import type { HelpEntry, Intent, Screen } from "./screen.ts";
 
@@ -41,17 +42,19 @@ export interface TuiParts {
   stop(): void;
 }
 
-/** What the stack needs besides its screens: how the app ends, and the warning it opens with. */
+/** What the stack needs besides its screens: how the app ends, the time, and the warning. */
 export interface StackDeps {
   /** Ends the app: `q` on Home, `ctrl-c` anywhere. */
   quit: () => void;
+  /** Reads the time: `y`'s popup lives for `COPIED_MS` of it. */
+  clock: Clock;
   /** The sentence a second front end on this store earned, until the first key dismisses it. */
   warning?: string | null;
 }
 
 /** The screens from Home up, and what the app draws and answers for all of them. */
 export interface ScreenStack {
-  /** Draws the chrome, the screen on top, and the help box when it is open. */
+  /** Draws the chrome, the screen on top, `y`'s popup, and the help box when it is open. */
   view(frame: Frame): void;
   /** Applies one key anywhere: true when it did something. */
   key(key: Key, frame: Frame): boolean;
@@ -63,13 +66,16 @@ export interface ScreenStack {
 
 /**
  * The frame around a stack of screens: Home at the bottom, whatever `enter` pushed on top. The
- * chrome it draws and the keys it answers belong to no screen: `q`, `ctrl-c`, `?`, `esc` and `h`
- * popping, and the warning a second front end earned, which the first key dismisses.
+ * chrome it draws and the popup it raises belong to no screen, and so do the keys every screen
+ * answers: `?`, `q`, `h`, `esc` and `ctrl-c`, the warning a second front end earned — which the
+ * first key dismisses — and the screen on top, which sees every key before any of them.
  */
 export function screenStack(home: Screen, deps: StackDeps): ScreenStack {
   const stack: Screen[] = [home];
   let warning = deps.warning ?? null;
   let help = false;
+  /** What `y` last copied, and until when the popup says so. */
+  let copied: { url: string; until: number } | null = null;
   const top = (): Screen => stack[stack.length - 1]!;
 
   /** Pops one screen; false on Home, which has nowhere to go back to. */
@@ -79,9 +85,14 @@ export function screenStack(home: Screen, deps: StackDeps): ScreenStack {
     return true;
   }
 
-  function go(intent: Intent): void {
+  /** Does what a screen said a key means: another screen on top, or the popup `y` raises. */
+  function apply(intent: Intent): void {
     if (intent.kind === "pop") {
       back();
+      return;
+    }
+    if (intent.kind === "copied") {
+      copied = { url: intent.url, until: deps.clock() + COPIED_MS };
       return;
     }
     if (intent.kind === "replace") stack.pop()?.stop?.();
@@ -107,6 +118,10 @@ export function screenStack(home: Screen, deps: StackDeps): ScreenStack {
       const screen = top();
       // The body says how old the data it drew is; the corner is about what is on screen.
       const corner = screen.draw(frame, body);
+      // The tick that redraws for the corner's age retires `y`'s popup too: it raises no timer.
+      const now = deps.clock();
+      if (copied && now >= copied.until) copied = null;
+      if (copied) drawCopied(frame, body, copied.url);
       drawTopBar(frame, bar, stack.flatMap((each) => each.breadcrumb()), corner);
       drawRule(frame, rule);
       drawFooter(frame, foot, `${screen.hints()} · ? keys · ${stack.length > 1 ? "q back" : "q quit"}`, warning);
@@ -122,6 +137,15 @@ export function screenStack(home: Screen, deps: StackDeps): ScreenStack {
         if (input.name === "escape" || input.text === "?") help = false;
         return true;
       }
+      // The screen on top sees every key first: one typing in a field, or holding a confirm open,
+      // must not have `q`, `h`, `?`, `esc` or `ctrl-c` answered for it. The app answers those only
+      // when the screen says the key did nothing.
+      const step = top().key(input, frame);
+      if (typeof step !== "boolean") {
+        apply(step);
+        return true;
+      }
+      if (step) return true;
       if (input.ctrl && input.text === "c") {
         deps.quit();
         return true;
@@ -137,10 +161,7 @@ export function screenStack(home: Screen, deps: StackDeps): ScreenStack {
         help = true;
         return true;
       }
-      const step = top().key(input, frame);
-      if (typeof step === "boolean") return step;
-      go(step);
-      return true;
+      return false;
     },
     screens: () => stack,
     stop: () => {
@@ -179,7 +200,7 @@ export function tuiParts(deps: TuiDeps): TuiParts {
         if (!stopped) redraw();
       },
     }),
-    { quit: deps.quit ?? halt, warning: deps.warning ?? null },
+    { quit: deps.quit ?? halt, warning: deps.warning ?? null, clock },
   );
   return {
     view: (frame) => {

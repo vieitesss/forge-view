@@ -122,6 +122,7 @@ const show = (options: { columns?: number; rows?: number; warning?: string | nul
     quit: () => {
       quits += 1;
     },
+    clock,
     warning: options.warning ?? null,
   });
   const app = createTestApp({
