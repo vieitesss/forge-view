@@ -4,7 +4,8 @@
 // set before first paint by the inline script in <head>. Handlers are delegated: the Diff pane can
 // arrive in a streamed section after this script ran.
 
-import { MARK, pairRows, splitHtml, type Row } from "../diff.ts";
+import { MARK, pairRows, type Row } from "../../diff.ts";
+import { splitHtml } from "../diff.ts";
 
 const KEY = "forge-diff-view";
 

@@ -16,7 +16,8 @@ import type {
   ThreadMessage,
   ThreadState,
 } from "../agent/index.ts";
-import { stackedHtml, type Row } from "./diff.ts";
+import type { Row } from "../diff.ts";
+import { stackedHtml } from "./diff.ts";
 import { html, type SafeHtml } from "./html.ts";
 import { AGENT_ICON } from "./icons.ts";
 import { renderMarkdown } from "./markdown.ts";
