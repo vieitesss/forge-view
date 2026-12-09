@@ -55,6 +55,75 @@ store.close();
 console.log(JSON.stringify({ started, state: ended?.state ?? null, error: ended?.error ?? null, unhandled }));
 `;
 
+/**
+ * A load that fails once the way a broken install does, then works: re-registering the mock is that
+ * install being fixed, so only a runner that asks for the SDK again reads the working module.
+ */
+const FAILED_THEN_LOADED = `
+import { mock } from "bun:test";
+
+const SDK = "@anthropic-ai/claude-agent-sdk";
+let calls = 0;
+mock.module(SDK, () => {
+  calls += 1;
+  throw new Error("transient load failure");
+});
+
+const { sdkRunner } = await import("./src/agent/runner.ts");
+
+const runOnce = async () => {
+  const events = [];
+  try {
+    for await (const event of sdkRunner.run("hi", { cwd: process.cwd() })) events.push(event);
+    return { ok: true, events: events.length };
+  } catch (error) {
+    return { ok: false, error: error instanceof Error ? error.message : String(error) };
+  }
+};
+
+const first = await runOnce();
+mock.module(SDK, () => {
+  calls += 1;
+  return {
+    query: async function* () {
+      yield { type: "result", subtype: "success", result: "ok", permission_denials: [] };
+    },
+  };
+});
+const second = await runOnce();
+console.log(JSON.stringify({ calls, first, second }));
+`;
+
+/** Two runs that ask for the SDK before either load settles: they share the one load in flight. */
+const CONCURRENT_FIRST_RUNS = `
+import { mock } from "bun:test";
+
+let calls = 0;
+mock.module("@anthropic-ai/claude-agent-sdk", () => {
+  calls += 1;
+  return {
+    query: async function* () {
+      yield { type: "result", subtype: "success", result: "ok", permission_denials: [] };
+    },
+  };
+});
+
+const { sdkRunner } = await import("./src/agent/runner.ts");
+
+const runOnce = async () => {
+  const events = [];
+  try {
+    for await (const event of sdkRunner.run("hi", { cwd: process.cwd() })) events.push(event);
+    return { ok: true, events: events.length };
+  } catch (error) {
+    return { ok: false, error: error instanceof Error ? error.message : String(error) };
+  }
+};
+
+const [a, b] = await Promise.all([runOnce(), runOnce()]);
+console.log(JSON.stringify({ calls, a, b }));
+`;
+
 /** Runs a script in a bun process of its own, from the repository root, and answers with its JSON. */
 const probe = (script: string): unknown => {
   const run = Bun.spawnSync({
@@ -81,5 +150,21 @@ test("an SDK that fails to load fails the Agent Session with that error, and lea
     state: "failed",
     error: "the Agent SDK could not be loaded",
     unhandled: [],
+  });
+});
+
+test("a run after a failed load loads the Agent SDK again instead of reusing the rejection", () => {
+  expect(probe(FAILED_THEN_LOADED)).toEqual({
+    calls: 2,
+    first: { ok: false, error: "transient load failure" },
+    second: { ok: true, events: 1 },
+  });
+});
+
+test("two runs that start before the Agent SDK is loaded share the one load", () => {
+  expect(probe(CONCURRENT_FIRST_RUNS)).toEqual({
+    calls: 1,
+    a: { ok: true, events: 1 },
+    b: { ok: true, events: 1 },
   });
 });

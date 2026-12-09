@@ -14,10 +14,17 @@ type Sdk = typeof import("@anthropic-ai/claude-agent-sdk");
  * and ~1.5 s on a loaded one, and drawing Home needs no part of it (first-seconds lag research, S2).
  * Bun caches a module once imported, so a later run reuses it and nothing is loaded twice. A load that
  * fails rejects into the run that asked for it, which is how an Agent Session fails, so it is never a
- * rejection nobody handled.
+ * rejection nobody handled; the cached promise is then dropped, so the next run asks again instead of
+ * reusing a rejection that may only have been a broken install.
  */
 let sdk: Promise<Sdk> | null = null;
-const sdkModule = (): Promise<Sdk> => (sdk ??= import("@anthropic-ai/claude-agent-sdk"));
+const sdkModule = (): Promise<Sdk> => {
+  sdk ??= import("@anthropic-ai/claude-agent-sdk").catch((error: unknown) => {
+    sdk = null;
+    throw error;
+  });
+  return sdk;
+};
 
 /** One option the agent offers for a question it asks the owner. */
 export interface AgentQuestionOption {
