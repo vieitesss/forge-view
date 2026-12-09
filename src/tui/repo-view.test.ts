@@ -1,0 +1,329 @@
+import { expect, test } from "bun:test";
+import { createTestApp } from "tui";
+
+import { EPOCH, fakeClock } from "../fake-clock.ts";
+import type { Item, ListedPR, RepoItems } from "../github/index.ts";
+import { CLOSED_WINDOW, NO_CLOSED_ISSUES, NO_CLOSED_PRS, NO_OPEN_ISSUES, NO_OPEN_PRS } from "../repo.ts";
+import { openStore } from "../store/index.ts";
+import type { Store } from "../store/index.ts";
+import { screenStack } from "./app.ts";
+import { homeScreen } from "./home.ts";
+import { NF } from "./icons.ts";
+import { FOCUS_BG } from "./item-list.ts";
+import { PREVIEW_MIN_COLUMNS } from "./preview.ts";
+
+/** Six minutes before the fake clock's now, so rows and the Preview say how old an Item is. */
+const ago = (ms: number): string => new Date(EPOCH - ms).toISOString();
+const MINUTE = 60_000;
+
+const pr = (repo: string, number: number, extra: Partial<ListedPR> = {}): ListedPR => ({
+  repo,
+  number,
+  kind: "pr",
+  title: `PR ${number}`,
+  state: "OPEN",
+  author: "owner",
+  url: `https://github.com/${repo}/pull/${number}`,
+  updatedAt: ago(6 * MINUTE),
+  body: `Body of ${number}`,
+  isDraft: false,
+  mergedAt: null,
+  closedAt: null,
+  links: [],
+  checks: null,
+  reviewDecision: null,
+  copilot: { verdict: null, pending: false },
+  inFlight: true,
+  ...extra,
+});
+
+const issue = (repo: string, number: number, extra: Partial<Item> = {}): Item => ({
+  repo,
+  number,
+  kind: "issue",
+  title: `Issue ${number}`,
+  state: "OPEN",
+  author: "owner",
+  url: `https://github.com/${repo}/issues/${number}`,
+  updatedAt: ago(2 * MINUTE),
+  body: `Body of ${number}`,
+  isDraft: false,
+  mergedAt: null,
+  closedAt: null,
+  links: [],
+  ...extra,
+});
+
+const listing = (repo: string, openPRs: ListedPR[], extra: Partial<RepoItems> = {}): RepoItems => ({
+  repo,
+  url: `https://github.com/${repo}`,
+  openPRs,
+  openIssues: [],
+  closedPRsLast30Days: [],
+  closedLast30Days: [],
+  ...extra,
+});
+
+interface Screen {
+  app: ReturnType<typeof createTestApp>;
+  store: Store;
+  clock: ReturnType<typeof fakeClock>;
+  /** Every repository `refreshRepo` was asked for, in order. */
+  refreshed: string[];
+  /** Every URL `o` opened, in order. */
+  opened: string[];
+  screen: () => string[];
+  text: () => string;
+}
+
+/** Home on a test app, as src/tui/home.test.ts builds it, for a Repository view pushed over it. */
+const show = (options: { columns?: number; rows?: number } = {}): Screen => {
+  const clock = fakeClock();
+  const store = openStore(":memory:", clock);
+  const refreshed: string[] = [];
+  const opened: string[] = [];
+  const poller = {
+    status: () => ({
+      repos: store.trackedRepositories().map((repo) => ({ repo, lastSuccessAt: null, lastError: null })),
+      backedOffUntil: null,
+    }),
+    refreshRepo: async (repo: string): Promise<void> => {
+      refreshed.push(repo);
+    },
+  };
+  let redraw = (): void => {};
+  const home = homeScreen({
+    store,
+    poller,
+    clock,
+    open: (url) => opened.push(url),
+    redraw: () => redraw(),
+  });
+  const stack = screenStack(home, { quit: () => {}, clock });
+  const app = createTestApp({
+    columns: options.columns ?? 140,
+    rows: options.rows ?? 24,
+    view: stack.view,
+    keys: stack.key,
+  });
+  redraw = () => app.frame.redraw();
+  const settle = (): string[] => {
+    app.frame.redraw();
+    app.settle();
+    return app.screen();
+  };
+  return { app, store, clock, refreshed, opened, screen: () => settle(), text: () => settle().join("\n") };
+};
+
+/**
+ * A Repository view on the test app: `acme/busy` holds one In-flight PR, so `r` on it pushes the
+ * repository — the way the owner opens one.
+ */
+const repoView = (options: { columns?: number; rows?: number } = {}, extra: Partial<RepoItems> = {}): Screen => {
+  const screen = show(options);
+  screen.store.track("acme/busy");
+  screen.store.putRepo("acme/busy", listing("acme/busy", [pr("acme/busy", 7, { title: "Fix the thing" })], extra));
+  screen.text();
+  screen.app.press("r");
+  screen.text();
+  return screen;
+};
+
+/** The row the breadcrumb is on: the top bar, where the screen says where the owner is. */
+const trail = (screen: Screen): string => screen.screen()[0] ?? "";
+
+test("a repository view draws its breadcrumb, its two tabs with their counts, and the open list's Items", () => {
+  const screen = repoView({ columns: 120, rows: 30 }, { openIssues: [issue("acme/busy", 12)], closedLast30Days: [issue("acme/busy", 9, { state: "CLOSED" })] });
+
+  const text = screen.text();
+
+  expect(trail(screen)).toContain("Home › acme/busy");
+  // Each tab shows its own list and that list's count: PRs open, Issues open.
+  expect(text).toContain("PRs · open (1)");
+  expect(text).toContain("Issues · open (1)");
+  expect(text).toContain("#7 Fix the thing");
+  // The Preview beside the list is the focused Item's.
+  expect(text).toContain("acme/busy#7");
+});
+
+test("the active tab is boxed, and the box moves with the tab", () => {
+  const screen = repoView({ columns: 120, rows: 30 });
+
+  /** Whether the label at its own columns is boxed: a border on its left, top and bottom. */
+  const boxed = (label: string): boolean => {
+    const lines = screen.screen();
+    const y = lines.findIndex((line) => line.includes(label));
+    const x = (lines[y] ?? "").indexOf(label);
+    return screen.app.cell(x - 1, y).text === "│" && screen.app.cell(x - 1, y - 1).text === "╭" && screen.app.cell(x - 1, y + 1).text === "╰";
+  };
+
+  expect(boxed("PRs · open")).toBe(true);
+  expect(boxed("Issues · open")).toBe(false);
+
+  screen.app.press("2");
+
+  expect(boxed("PRs · open")).toBe(false);
+  expect(boxed("Issues · open")).toBe(true);
+});
+
+test("1 and 2 and gp and gi switch tabs, and c toggles only the tab on screen", () => {
+  const screen = repoView({ columns: 120, rows: 30 }, { openIssues: [issue("acme/busy", 12)], closedPRsLast30Days: [pr("acme/busy", 5, { state: "MERGED" }), pr("acme/busy", 6, { state: "CLOSED" })] });
+
+  screen.app.press("2");
+  expect(screen.text()).toContain("Issues · open (1)");
+
+  screen.app.press("c");
+  expect(screen.text()).toContain("Issues · closed (0)");
+
+  // The PRs tab kept its own list: `c` changed only the tab that was on screen.
+  screen.app.press("1");
+  expect(screen.text()).toContain("PRs · open (1)");
+
+  screen.app.press("c");
+  expect(screen.text()).toContain("PRs · closed (2)");
+  expect(screen.text()).toContain("#5 PR 5");
+
+  screen.app.press("g");
+  screen.app.press("i");
+  expect(screen.text()).toContain("Issues · closed (0)");
+
+  screen.app.press("g");
+  screen.app.press("p");
+  expect(screen.text()).toContain("PRs · closed (2)");
+});
+
+test("an empty list says what the website says, and the closed ones say how far back they go", () => {
+  const screen = repoView({ columns: 120, rows: 30 });
+  // The poller lands nothing: every list is empty now.
+  screen.store.putRepo("acme/busy", listing("acme/busy", []));
+
+  expect(screen.text()).toContain(NO_OPEN_PRS);
+  expect(screen.text()).not.toContain(CLOSED_WINDOW);
+
+  screen.app.press("c");
+  expect(screen.text()).toContain(NO_CLOSED_PRS);
+  expect(screen.text()).toContain(CLOSED_WINDOW);
+
+  screen.app.press("2");
+  expect(screen.text()).toContain(NO_OPEN_ISSUES);
+
+  screen.app.press("c");
+  expect(screen.text()).toContain(NO_CLOSED_ISSUES);
+  expect(screen.text()).toContain(CLOSED_WINDOW);
+});
+
+test("j and k move between the Items and the Preview follows", () => {
+  const screen = show({ columns: 120, rows: 30 });
+  screen.store.track("acme/busy");
+  screen.store.putRepo("acme/busy", listing("acme/busy", [pr("acme/busy", 7, { title: "First Item" }), pr("acme/busy", 8, { title: "Second Item" })]));
+  screen.text();
+  screen.app.press("r");
+
+  expect(screen.text()).toContain("acme/busy#7");
+
+  screen.app.press("j");
+  expect(screen.text()).toContain("acme/busy#8");
+  expect(screen.text()).toContain("Second Item");
+
+  screen.app.press("k");
+  expect(screen.text()).toContain("acme/busy#7");
+});
+
+test("the focused Item sits on the focus band, and the corner ages this repository's listing", () => {
+  const screen = repoView({ columns: 120, rows: 30 });
+  const y = screen.screen().findIndex((line) => line.includes(`${NF.pullRequest} #7`));
+
+  expect(screen.app.cell(0, y).bg).toBe(FOCUS_BG);
+  expect(screen.text()).toContain("updated just now");
+
+  screen.clock.advance(40_000);
+  expect(screen.text()).toContain("updated 40s ago");
+});
+
+test("R reloads this repository, and the corner says so until it lands", async () => {
+  const screen = repoView({ columns: 120, rows: 30 });
+
+  screen.app.press("R");
+  expect(screen.refreshed).toEqual(["acme/busy"]);
+
+  for (let i = 0; i < 20; i += 1) await Promise.resolve();
+  expect(screen.text()).toContain("updated just now");
+});
+
+test("p pins the focused open Issue and unpins it again", () => {
+  const screen = repoView({ columns: 120, rows: 30 }, { openIssues: [issue("acme/busy", 12)] });
+  screen.app.press("2");
+
+  screen.app.press("p");
+  expect(screen.store.pins()).toEqual([{ repo: "acme/busy", number: 12 }]);
+
+  screen.app.press("p");
+  expect(screen.store.pins()).toEqual([]);
+});
+
+test("enter on an Item opens nothing yet: the Item page is another Work Item", () => {
+  const screen = repoView({ columns: 120, rows: 30 });
+  const before = screen.text();
+
+  screen.app.press("enter");
+
+  expect(trail(screen)).toContain("Home › acme/busy");
+  expect(screen.text()).toBe(before);
+});
+
+test("x asks before untracking, and y untracks the repository and goes back to Home", () => {
+  const screen = repoView({ columns: 120, rows: 30 });
+
+  screen.app.press("x");
+  expect(screen.screen().at(-1)).toContain("Untrack acme/busy? y/n");
+
+  screen.app.press("y");
+
+  expect(screen.store.trackedRepositories()).toEqual([]);
+  expect(trail(screen)).not.toContain("acme/busy");
+  expect(screen.text()).toContain("No Tracked Repositories yet.");
+});
+
+test("x and any other key cancels: nothing is untracked and the footer goes back to the keys", () => {
+  const screen = repoView({ columns: 120, rows: 30 });
+
+  screen.app.press("x");
+  screen.app.press("n");
+
+  expect(screen.store.trackedRepositories()).toEqual(["acme/busy"]);
+  expect(trail(screen)).toContain("Home › acme/busy");
+  expect(screen.text()).not.toContain("Untrack acme/busy?");
+  expect(screen.screen().at(-1)).toContain("x untrack");
+});
+
+test("the untrack prompt says what the repository would lose, in the website's words", () => {
+  const screen = repoView({ columns: 120, rows: 30 }, { openIssues: [issue("acme/busy", 12)] });
+  screen.store.pin("acme/busy", 12);
+
+  screen.app.press("x");
+
+  expect(screen.screen().at(-1)).toContain("Untrack acme/busy? Its 1 Pinned Issue will be deleted. y/n");
+});
+
+test("the repository view fits 200x40, and the Preview takes the right side at 100 columns and up", () => {
+  const wide = repoView({ columns: 200, rows: 40 }, { openIssues: [issue("acme/busy", 12)] });
+
+  for (const line of wide.screen()) expect([...line].length).toBeLessThanOrEqual(200);
+  expect(wide.text()).toContain("Preview");
+  expect(wide.text()).toContain("PRs · open (1)");
+
+  const narrow = repoView({ columns: PREVIEW_MIN_COLUMNS - 1, rows: 30 });
+  expect(narrow.text()).not.toContain("Preview");
+  expect(narrow.text()).toContain("PRs · open (1)");
+});
+
+test("an Item's number and state icon sit where Home puts them, and a closed PR carries no flags", () => {
+  const screen = repoView({ columns: PREVIEW_MIN_COLUMNS - 1, rows: 30 }, { closedPRsLast30Days: [pr("acme/busy", 5, { state: "MERGED" })] });
+  screen.app.press("c");
+
+  const lines = screen.screen();
+  const y = lines.findIndex((line) => line.includes("#5"));
+
+  expect(lines[y]).toBe(`  ${NF.merged} #5 PR 5`);
+  expect(lines[y + 1]?.trim()).toBe("owner · 6m ago");
+});

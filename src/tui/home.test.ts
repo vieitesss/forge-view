@@ -614,3 +614,44 @@ test("a pasted q only dismisses the warning it finds: a paste is text, not keys"
   expect(screen.quits()).toBe(0);
   expect(screen.text()).not.toContain("also uses this store");
 });
+
+test("a repository's group header takes the focus band, and Home looks as it did before one could", () => {
+  const screen = busy(show());
+  const header = (): number => screen.screen().findIndex((line) => line.startsWith("acme/busy"));
+
+  // The first Item holds the focus until a key moves it: the header stays plain.
+  expect(screen.app.cell(0, header()).bg).not.toBe(FOCUS_BG);
+
+  screen.app.press("k");
+  expect(screen.app.cell(0, header()).bg).toBe(FOCUS_BG);
+
+  screen.app.press("j");
+  expect(screen.app.cell(0, header()).bg).not.toBe(FOCUS_BG);
+});
+
+test("enter on a repository's header opens its Repository view, and q comes back to Home", () => {
+  const screen = busy(show());
+
+  screen.app.press("k");
+  screen.app.press("enter");
+
+  expect(screen.screen()[0]).toContain("Home › acme/busy");
+  expect(screen.text()).toContain("PRs · open");
+
+  screen.app.press("q");
+
+  expect(screen.screen()[0]).not.toContain("acme/busy › ");
+  expect(screen.text()).not.toContain("PRs · open");
+});
+
+test("r opens the repository of the Item the keys are on", () => {
+  const screen = busy(show());
+
+  // The Pinned Issue is the second Item, in the same repository as the PR above it.
+  screen.app.press("j");
+  screen.app.press("r");
+
+  expect(screen.screen()[0]).toContain("Home › acme/busy");
+  // The repository's own screen: every open PR it holds, in-flight or not.
+  expect(screen.text()).toContain("PRs · open (2)");
+});

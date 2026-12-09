@@ -4,7 +4,7 @@
 // the keys do to what is drawn. The chrome, the Item rows and the Preview are every screen's, and
 // live in chrome.ts, item-list.ts and preview.ts; the app keeps the keys every screen answers.
 
-import { createMarkdown, split, text, wrap, type Frame, type Key, type Rect } from "tui";
+import { createMarkdown, split, text, wrap, type Frame, type Key, type Rect, type StyleInput } from "tui";
 
 import type { Clock } from "../clock.ts";
 import type { Item, ListedPR } from "../github/index.ts";
@@ -13,8 +13,9 @@ import type { Poller } from "../poller/index.ts";
 import type { Store } from "../store/index.ts";
 import { cornerText } from "./chrome.ts";
 import { TONE } from "./icons.ts";
-import { drawItem, flagsColumn, inside } from "./item-list.ts";
+import { drawItem, flagsColumn, inside, FOCUS_BG } from "./item-list.ts";
 import { PREVIEW_MIN_COLUMNS, drawPreview, type Lay, type PreviewView } from "./preview.ts";
+import { repoScreen } from "./repo-view.ts";
 import type { HelpEntry, Intent, Screen } from "./screen.ts";
 
 /** How many Items `d` and `u` move through: half of the list's rows, and an Item is two rows. */
@@ -36,10 +37,12 @@ const HELP: readonly HelpEntry[] = [
   ["R", "reload every repository"],
 ];
 
-/** What Home holds for one draw: the rows top to bottom, the Items the keys move between, and
- * what the corner and the keys need to know about them. */
+/** What Home holds for one draw: the rows top to bottom, the rows the keys stop on, and what the
+ * corner and the keys need to know about them. */
 interface Model {
   rows: HomeRow[];
+  /** The rows the keys stop on, top to bottom: each repository's header and its Items. */
+  stops: Array<Extract<HomeRow, { kind: "header" | "item" }>>;
   items: Array<Extract<HomeRow, { kind: "item" }>>;
   /** When the oldest repository listing on screen was fetched; null when none is on screen. */
   oldest: Date | null;
@@ -52,7 +55,8 @@ interface Model {
 }
 
 type HomeRow =
-  | { kind: "header"; name: string }
+  /** A repository's group header: `repo` is the Allowlist's spelling, `name` GitHub's. */
+  | { kind: "header"; repo: string; name: string }
   | { kind: "item"; item: Item; pr: ListedPR | null; pinned: boolean }
   | { kind: "loading" }
   | { kind: "error"; error: string }
@@ -70,8 +74,9 @@ export interface HomeDeps {
 
 export function homeScreen(deps: HomeDeps): Screen {
   const state = {
-    /** The Item the keys are on, as an index into the screen's Items, in the list's order. */
-    focus: 0,
+    /** The row the keys are on, as an index into the screen's stops; null until the first draw
+     * puts them on the first Item, so Home looks as it did before a header was focusable. */
+    focus: null as number | null,
     /** The first line of the list on screen, in lines from the top of the list. */
     listTop: 0,
     /** Where the Preview is scrolled, and how far it can go. */
@@ -90,6 +95,7 @@ export function homeScreen(deps: HomeDeps): Screen {
   /** Every row Home draws now, from the store and the poller as they stand. */
   function modelOf(): Model {
     const rows: HomeRow[] = [];
+    const stops: Model["stops"] = [];
     const items: Model["items"] = [];
     const awaiting: string[] = [];
     const showing: string[] = [];
@@ -111,22 +117,35 @@ export function homeScreen(deps: HomeDeps): Screen {
       // The corner ages what the screen shows: a repository with nothing to group is not on it.
       if (cached && (oldest === null || cached.fetchedAt.getTime() < oldest.getTime())) oldest = cached.fetchedAt;
       showing.push(repo);
-      rows.push({ kind: "header", name: section.name });
+      const header: Model["stops"][number] = { kind: "header", repo, name: section.name };
+      rows.push(header);
+      stops.push(header);
       for (const pr of section.inFlight) {
         const row: Model["items"][number] = { kind: "item", item: pr, pr, pinned: false };
         rows.push(row);
+        stops.push(row);
         items.push(row);
       }
       for (const issue of section.pins) {
         const row: Model["items"][number] = { kind: "item", item: issue, pr: null, pinned: true };
         rows.push(row);
+        stops.push(row);
         items.push(row);
       }
       if (section.error) rows.push({ kind: "error", error: section.error });
     }
     if (!tracked.length) rows.push({ kind: "empty", message: NO_REPOSITORIES });
     else if (!rows.length) rows.push({ kind: "empty", message: NOTHING });
-    return { rows, items, oldest, awaiting, shown: showing, tracked: tracked.length };
+    return { rows, stops, items, oldest, awaiting, shown: showing, tracked: tracked.length };
+  }
+
+  /**
+   * The row the keys are on, as an index into the screen's stops. Until a key moves it, that is
+   * the first Item: Home looks as it did before a header was focusable.
+   */
+  function focusOf(model: Model): number {
+    if (state.focus === null) return Math.max(0, model.stops.findIndex((row) => row.kind === "item"));
+    return Math.min(state.focus, Math.max(0, model.stops.length - 1));
   }
 
   /** Asks the poller for every repository on screen that nothing has fetched yet. */
@@ -157,21 +176,22 @@ export function homeScreen(deps: HomeDeps): Screen {
     const list = side ? side[0] : body;
     const preview = side ? side[1] : null;
 
-    state.focus = Math.min(Math.max(0, state.focus), Math.max(0, model.items.length - 1));
+    const focus = focusOf(model);
     state.page = pageOfItems(list.rows);
 
-    // Where the focused Item sits in the list, in lines from its top, so the list can scroll to it.
+    // Where the focused row sits in the list, in lines from its top, so the list can scroll to it.
     const heightOf = (row: HomeRow): number => (row.kind === "item" ? 2 : 1);
+    const focusHeight = model.stops[focus]?.kind === "item" ? 2 : 1;
     const total = model.rows.reduce((sum, row) => sum + heightOf(row), 0);
     let focusedAt = 0;
     let at = 0;
     let seen = -1;
     for (const row of model.rows) {
-      if (row.kind === "item" && ++seen === state.focus) focusedAt = at;
+      if ((row.kind === "item" || row.kind === "header") && ++seen === focus) focusedAt = at;
       at += heightOf(row);
     }
     if (focusedAt < state.listTop) state.listTop = focusedAt;
-    if (focusedAt + 2 > state.listTop + list.rows) state.listTop = focusedAt + 2 - list.rows;
+    if (focusedAt + focusHeight > state.listTop + list.rows) state.listTop = focusedAt + focusHeight - list.rows;
     state.listTop = Math.max(0, Math.min(state.listTop, Math.max(0, total - list.rows)));
 
     // One column for every PR's flags: past the widest author and age, yet inside the list.
@@ -184,9 +204,10 @@ export function homeScreen(deps: HomeDeps): Screen {
       const y = list.y + at - state.listTop;
       if (row.kind === "item") {
         seen += 1;
-        drawItem(frame, list, row, y, seen === state.focus, now, flagsX);
+        drawItem(frame, list, row, y, seen === focus, now, flagsX);
       } else if (row.kind === "header") {
-        if (inside(list, y)) drawHeader(frame, list, row.name, y);
+        seen += 1;
+        if (inside(list, y)) drawHeader(frame, list, row, y, seen === focus);
       } else if (row.kind === "loading") {
         if (inside(list, y)) text(frame, list.x + 2, y, "loading…", muted, list);
       } else if (row.kind === "error") {
@@ -202,7 +223,7 @@ export function homeScreen(deps: HomeDeps): Screen {
     }
 
     if (preview) {
-      const focused = model.items[state.focus];
+      const focused = model.stops[focus]?.kind === "item" ? model.stops[focus] : null;
       // An Item's Links are its own and the ones pointing at it.
       const links = focused ? deps.store.incomingLinks(focused.item.repo, focused.item.number).length + focused.item.links.length : 0;
       drawPreview(frame, preview, focused ? { item: focused.item, pr: focused.pr, links } : null, now, lines, state.preview);
@@ -212,13 +233,15 @@ export function homeScreen(deps: HomeDeps): Screen {
     return model.tracked ? cornerText(deps.poller.status(), model.oldest, state.reloading, now) : null;
   }
 
-  /** A repository's name, and the rule that runs from it to the right edge. */
-  function drawHeader(frame: Frame, list: Rect, name: string, y: number): void {
+  /** A repository's name, and the rule that runs from it to the right edge: the band the keys sit
+   * on when the focus is on it, as an Item's two rows carry theirs. */
+  function drawHeader(frame: Frame, list: Rect, row: Extract<HomeRow, { kind: "header" }>, y: number, focused: boolean): void {
     const { styles, theme } = frame;
-    const muted = styles.style(theme.muted);
-    const nameWidth = text(frame, list.x, y, name, styles.style({ ...theme.heading }), list);
+    const paint = (input: StyleInput): number => styles.style(focused ? { ...input, bg: FOCUS_BG } : input);
+    if (focused) text(frame, list.x, y, " ".repeat(list.columns), paint({}), list);
+    const nameWidth = text(frame, list.x, y, row.name, paint({ ...theme.heading }), list);
     const left = list.columns - nameWidth - 1;
-    if (left > 0) text(frame, list.x + nameWidth + 1, y, "─".repeat(left), muted, list);
+    if (left > 0) text(frame, list.x + nameWidth + 1, y, "─".repeat(left), paint(theme.muted), list);
   }
 
   /** Reloads the repositories on screen now, saying so in the corner until they all land. */
@@ -230,11 +253,22 @@ export function homeScreen(deps: HomeDeps): Screen {
     deps.redraw();
   }
 
+  /** The Repository view of a Tracked Repository, pushed over Home: `enter` on a group header,
+   * `r` on one of its Items. */
+  const repoView = (repo: string): Screen =>
+    repoScreen({ repo, store: deps.store, poller: deps.poller, clock: deps.clock, open: deps.open, redraw: deps.redraw });
+
   /** Applies Home's own keys: the ones every screen answers are the app's. */
   function key(input: Key, frame: Frame): boolean | Intent {
     const model = modelOf();
-    const last = model.items.length - 1;
-    const focused = model.items[Math.min(state.focus, last)];
+    const focus = focusOf(model);
+    const last = Math.max(0, model.stops.length - 1);
+    const stop = model.stops[focus];
+    const focused = stop?.kind === "item" ? stop : null;
+    // `gg` and `G` go to the ends of the Items, as they did before a header was focusable.
+    const itemStops = model.stops.flatMap((row, index) => (row.kind === "item" ? [index] : []));
+    const firstItem = itemStops[0] ?? 0;
+    const lastItem = itemStops.at(-1) ?? 0;
     const plain = !input.ctrl && !input.alt;
     // A paste is text, not keys: the keys that reach past the screen need a keystroke of its own.
     const alone = input.alone;
@@ -248,17 +282,17 @@ export function homeScreen(deps: HomeDeps): Screen {
     // A held `g` waits for its second, and anything else forgets it.
     if (!(plain && input.text === "g")) state.halfG = false;
 
-    if (input.name === "down" || (plain && input.text === "j")) return move(state.focus + 1);
-    if (input.name === "up" || (plain && input.text === "k")) return move(state.focus - 1);
-    if ((input.ctrl && input.text === "d") || (plain && input.text === "d")) return move(state.focus + state.page);
-    if ((input.ctrl && input.text === "u") || (plain && input.text === "u")) return move(state.focus - state.page);
-    if (plain && input.text === "G") return move(last);
+    if (input.name === "down" || (plain && input.text === "j")) return move(focus + 1);
+    if (input.name === "up" || (plain && input.text === "k")) return move(focus - 1);
+    if ((input.ctrl && input.text === "d") || (plain && input.text === "d")) return move(focus + state.page);
+    if ((input.ctrl && input.text === "u") || (plain && input.text === "u")) return move(focus - state.page);
+    if (plain && input.text === "G") return move(lastItem);
     if (plain && input.text === "g") {
       if (!state.halfG) {
         state.halfG = true;
         return true;
       }
-      return move(0);
+      return move(firstItem);
     }
     if (plain && input.text === "J") {
       state.preview.top = Math.min(state.preview.max, state.preview.top + 1);
@@ -279,7 +313,7 @@ export function homeScreen(deps: HomeDeps): Screen {
     if (plain && input.text === "p" && alone) {
       if (!focused?.pinned || !deps.store.unpin(focused.item.repo, focused.item.number)) return false;
       // The Item is gone, so the focus is on another one now: its Preview starts at its own top.
-      move(state.focus);
+      move(focus);
       deps.redraw();
       return true;
     }
@@ -298,6 +332,11 @@ export function homeScreen(deps: HomeDeps): Screen {
       void reload(model.shown);
       return true;
     }
+    // A group header opens its repository, as `r` opens the focused Item's.
+    if ((input.name === "enter" || (plain && input.text === "l" && alone)) && stop?.kind === "header") {
+      return { kind: "push", screen: repoView(stop.repo) };
+    }
+    if (plain && input.text === "r" && alone && focused) return { kind: "push", screen: repoView(focused.item.repo) };
     return false;
   }
 
