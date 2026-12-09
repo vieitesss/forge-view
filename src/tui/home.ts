@@ -98,11 +98,15 @@ export function homeScreen(deps: HomeDeps): Screen {
     for (const repo of tracked) {
       const cached = deps.store.getRepo(repo);
       const error = status.repos.find((each) => each.repo === repo)?.lastError ?? null;
-      // A repository nothing has fetched yet has nothing to group: it says it is loading instead.
+      // A repository nothing has fetched yet says which one it is, as a cached group's header
+      // does, and under it the poller's failure or, until one lands, that it is loading.
       if (!cached) {
         awaiting.push(repo);
         showing.push(repo);
-        rows.push({ kind: "loading" });
+        const pending: Model["stops"][number] = { kind: "header", repo, name: repo };
+        rows.push(pending);
+        stops.push(pending);
+        rows.push(error ? { kind: "error", error } : { kind: "loading" });
         continue;
       }
       const section = homeSection(deps.store, repo, error);
