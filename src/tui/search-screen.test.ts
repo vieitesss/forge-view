@@ -254,6 +254,52 @@ test("a Track GitHub would not make says why in the footer, until the next key",
   expect(next).toContain(SEARCH_FOOTER);
 });
 
+test("a second `enter` while the offer's Track is in flight tracks it once", async () => {
+  // The Track GitHub is checking, landed by the test once both keys have been pressed.
+  const landing: Array<() => void> = [];
+  const asked: string[] = [];
+  const tui = busy({
+    githubRunner: async (args) => {
+      const repo = (args.at(-1) ?? "").replace(/^repos\//, "");
+      asked.push(repo);
+      await new Promise<void>((resolve) => landing.push(resolve));
+      return { status: 200, body: JSON.stringify({ full_name: repo }), stderr: "", headers: {} };
+    },
+  });
+  await tui.press("/");
+  await tui.type("acme/new");
+
+  // The offer is still the row under the cursor while the first Track is unanswered.
+  tui.app.press("enter");
+  tui.app.press("enter");
+  for (const land of landing) land();
+  const text = await tui.text();
+
+  // One Track write per offer: one gh check, one poller refresh, one Repository view.
+  expect(asked).toEqual(["acme/new"]);
+  expect(tui.refreshed).toEqual(["acme/new"]);
+  expect(text.split("\n")[0]).toContain("Home › acme/new");
+});
+
+test("a Track the runner threw out of says why in the footer, until the next key", async () => {
+  const tui = busy({
+    githubRunner: async () => {
+      throw new Error("gh threw");
+    },
+  });
+  await tui.press("/");
+  await tui.type("acme/new");
+
+  const refused = await tui.press("enter");
+
+  expect(refused).toContain("Couldn't reach GitHub, try again");
+  expect(tui.store.trackedRepositories()).not.toContain("acme/new");
+
+  const next = await tui.press("tab");
+  expect(next).not.toContain("Couldn't reach GitHub");
+  expect(next).toContain(SEARCH_FOOTER);
+});
+
 test("`enter` on an Item result opens nothing until the Item page exists", async () => {
   const tui = busy();
   await tui.press("/");

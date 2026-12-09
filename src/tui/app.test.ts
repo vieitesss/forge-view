@@ -356,3 +356,61 @@ test("a screen's late intent is dropped when it left the stack before the answer
   expect(stack.screens()[0]).toBe(home);
   expect(app.screen().join("\n")).toContain("the home body");
 });
+
+test("a screen's rejected late answer is caught, and applies nothing", async () => {
+  const unhandled: string[] = [];
+  const watch = (reason: unknown): void => {
+    unhandled.push(reason instanceof Error ? reason.message : String(reason));
+  };
+  process.on("unhandledRejection", watch);
+  /** What the screen's key rejects with, which the test lands by hand. */
+  let fail = (_: unknown): void => {};
+  const answered = new Promise<boolean | Intent>((_, reject) => {
+    fail = reject;
+  });
+  let redraws = 0;
+  const home: Screen = { ...repository("Home", "the home body"), key: (input) => (input.name === "enter" ? answered : false) };
+  const stack = screenStack(home, { quit: () => {}, clock: fakeClock(), redraw: () => (redraws += 1) });
+  const app = createTestApp({ columns: 80, rows: 10, view: stack.view, keys: stack.key });
+
+  app.press("enter");
+  fail(new Error("the screen's key threw"));
+  await settle();
+  process.off("unhandledRejection", watch);
+
+  // The screen said nothing the app can draw: nothing is applied, and no frame is owed.
+  expect(unhandled).toEqual([]);
+  expect(stack.screens()).toHaveLength(1);
+  expect(redraws).toBe(0);
+});
+
+test("a late intent that lands after the app stopped is dropped, and draws nothing", async () => {
+  /** What the screen's key answers later, which the test lands by hand. */
+  let land = (_: boolean | Intent): void => {};
+  const answered = new Promise<boolean | Intent>((resolve) => {
+    land = resolve;
+  });
+  let asked = false;
+  let redraws = 0;
+  const home: Screen = {
+    ...repository("Home", "the home body"),
+    key: (input) => {
+      if (input.name !== "enter" || asked) return false;
+      asked = true;
+      return answered;
+    },
+  };
+  const stack = screenStack(home, { quit: () => stack.stop(), clock: fakeClock(), redraw: () => (redraws += 1) });
+  const app = createTestApp({ columns: 80, rows: 10, view: stack.view, keys: stack.key });
+
+  app.press("enter");
+  // The owner quits while the Track the key asked for is still in flight.
+  app.press("ctrl+c");
+  land({ kind: "replace", screen: repository("acme/other", "the other repository's PRs") });
+  await settle();
+
+  // Nothing of what the stopped app was asked for is applied, and no frame is drawn for it.
+  expect(stack.screens()).toHaveLength(1);
+  expect(app.screen().join("\n")).toContain("the home body");
+  expect(redraws).toBe(0);
+});
