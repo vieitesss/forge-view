@@ -195,6 +195,22 @@ export function keyPreview(view: PreviewView, input: Key): boolean {
   return true;
 }
 
+/** A scroll marker's words: how many of the body's lines lie past the row it sits on. */
+export function moreLines(count: number): string {
+  return `${count} more ${count === 1 ? "line" : "lines"}`;
+}
+
+/** A scroll marker, centred over `row` and muted: `↑ 3 more lines`. The Preview puts the lines
+ * above its body on the row over it, and the ones below it in the box's bottom border; the Item
+ * page puts them on the rule under its tabs and on the Overview's last row. One helper, so the
+ * two cannot say it differently. */
+export function drawScrollMark(frame: Frame, row: Rect, arrow: "↑" | "↓", count: number): void {
+  if (row.columns <= 0) return;
+  const words = ` ${arrow} ${moreLines(count)} `;
+  const x = row.x + Math.max(0, Math.floor((row.columns - widthOf(words)) / 2));
+  text(frame, x, row.y, truncate(words, row.columns), frame.styles.style(frame.theme.muted), row);
+}
+
 /**
  * Draws the focused Item's Preview into `rect` from `view`'s scroll, and moves `view` to fit: the
  * clamped top, and the page and the maximum the body turned out to have.
@@ -271,17 +287,13 @@ export function drawPreview(frame: Frame, rect: Rect, subject: PreviewSubject | 
   // Where the scroll stands, centred: the body's lines above it on the blank row over the body,
   // between dashed rules so it reads apart from the header and the body; the ones below it in
   // the box's bottom border.
-  const count = (n: number): string => `${n} more ${n === 1 ? "line" : "lines"}`;
-  const centre = (x: number, columns: number, words: string): number => x + Math.max(0, Math.floor((columns - widthOf(words)) / 2));
   const above = view.top;
   const below = Math.max(0, rows.length - view.top - body.rows);
   if (above && y - 1 > inner.y) {
-    const words = ` ↑ ${count(above)} `;
     text(frame, inner.x, y - 1, "╌".repeat(inner.columns), muted, inner);
-    text(frame, centre(inner.x, inner.columns, words), y - 1, truncate(words, inner.columns), muted, inner);
+    drawScrollMark(frame, { x: inner.x, y: y - 1, columns: inner.columns, rows: 1 }, "↑", above);
   }
   if (below && body.rows) {
-    const words = ` ↓ ${count(below)} `;
-    text(frame, centre(rect.x + 1, rect.columns - 2, words), rect.y + rect.rows - 1, truncate(words, rect.columns - 2), muted, rect);
+    drawScrollMark(frame, { x: rect.x + 1, y: rect.y + rect.rows - 1, columns: rect.columns - 2, rows: 1 }, "↓", below);
   }
 }
