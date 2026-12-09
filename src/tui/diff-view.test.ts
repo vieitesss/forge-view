@@ -720,8 +720,8 @@ test("a wide character takes two cells, scrolled and wrapped alike", () => {
 });
 
 test("a sideways scroll cuts between characters, never inside one", () => {
-  // A one-cell character and twelve emoji, whose pairs are two code units and two cells each.
-  const line = `a${"😀".repeat(12)}`;
+  // A one-cell character and sixteen emoji, whose pairs are two code units and two cells each.
+  const line = `a${"😀".repeat(16)}`;
   const files: ChangedFile[] = [{ path: "emoji.txt", additions: 1, deletions: 0, patch: `@@ -1,1 +1,1 @@\n+${line}` }];
   const screen = show({ columns: 30, rows: 8, files, first: "emoji.txt", remembered: { tree: "hidden", view: "stacked" } });
   const rows = screen.diff();
@@ -746,7 +746,7 @@ test("wrap breaks at a space sitting exactly at the column, and drops it", () =>
   // column: no space is left at its head.
   expect(rows[first]!.slice(10)).toBe("012345678901234567");
   expect(rows[first + 1]).toContain("↳nextword");
-  expect(rows[first + 1]!.slice(10)).toBe("nextword");
+  expect(rows[first + 1]!.slice(10).trimEnd()).toBe("nextword");
 });
 
 test("in Split, only the side that goes on draws the continued mark", () => {

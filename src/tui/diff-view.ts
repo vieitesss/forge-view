@@ -7,7 +7,7 @@
 // its numbers staying where they are; `w` wraps it instead, and the row it goes on in keeps the
 // code column. `o`/`y` name the cursor's line on GitHub, which the mount opens or copies.
 
-import { drawBox, paint, split, text, truncate, widthOf, type Frame, type Key, type Rect, type StyleInput, type Theme } from "tui";
+import { clusterAt, clusterEnd, clusterWidth, drawBox, paint, split, text, truncate, widthOf, wrap, type Frame, type Key, type Rect, type StyleInput, type Theme } from "tui";
 
 import { COLLAPSE_OVER, MARK, pairRows, parsePatch, type Row } from "../diff.ts";
 import type { ChangedFile } from "../github/index.ts";
@@ -438,25 +438,13 @@ function codesOf(inner: Rect, showsSplit: boolean): Code[] {
 /**
  * A code line as the rows it takes when it wraps: each broken at the last space inside the columns,
  * or at the exact column when there is none, as the owner asked, the space it broke at dropped. A
- * line that fits is one row.
+ * line that fits is one row, and so is one with nothing on it: the diff draws a row for every line
+ * it shows. `wrap` measures the terminal's own cells, so a wide character takes two and breaks at
+ * its own edge.
  */
-function wrapText(text: string, columns: number): string[] {
-  if (columns < 1) return [text];
-  const rows: string[] = [];
-  let rest = text;
-  while (rest.length > columns) {
-    // Breaking at its own indentation would leave a row of nothing: that line has no space there.
-    const indent = rest.length - rest.trimStart().length;
-    const at = rest.lastIndexOf(" ", columns - 1);
-    if (at > indent) {
-      rows.push(rest.slice(0, at));
-      rest = rest.slice(at + 1);
-    } else {
-      rows.push(rest.slice(0, columns));
-      rest = rest.slice(columns);
-    }
-  }
-  return [...rows, rest];
+function wrapText(line: string, columns: number): string[] {
+  const rows = wrap(line, columns);
+  return rows.length ? rows : [""];
 }
 
 /** The rows a diff line takes when it wraps: one for a header or a hunk, and one per stretch of a
@@ -468,11 +456,12 @@ function wrappedHeight(line: Line, codes: readonly Code[]): number {
   return Math.max(1, ...sides.map((row, slot) => (row ? wrapText(row.text, codes[slot]?.columns ?? 0).length : 0)));
 }
 
-/** The widest code text a diff line holds: none for a header, a hunk or a note. */
+/** The widest code text a diff line holds, in the terminal's cells: none for a header, a hunk or a
+ * note. */
 function codeWidth(line: Line): number {
   if (line.kind === "file") return 0;
-  if (line.kind === "row") return line.row.kind === "hunk" || line.row.kind === "note" ? 0 : line.row.text.length;
-  return Math.max(line.left?.text.length ?? 0, line.right?.text.length ?? 0);
+  if (line.kind === "row") return line.row.kind === "hunk" || line.row.kind === "note" ? 0 : widthOf(line.row.text);
+  return Math.max(widthOf(line.left?.text ?? ""), widthOf(line.right?.text ?? ""));
 }
 
 /**
@@ -488,23 +477,55 @@ function leftLimit(lines: readonly Line[], heights: readonly number[], top: numb
   return widest <= columns ? 0 : widest - columns + 1;
 }
 
+/** A code line cut for the pane: the cells that fit, and whether any of it is left over. */
+interface Cut {
+  text: string;
+  more: boolean;
+}
+
+/**
+ * `line` from the cell at column `from` on, kept to at most `columns` cells: cut on a character's
+ * edge, never inside one, since a CJK character takes two cells and an emoji two code units.
+ * `more` says a cell is left over, which the right mark then stands for.
+ */
+function cutCells(line: string, from: number, columns: number): Cut {
+  let start = -1;
+  let skipped = 0;
+  let taken = 0;
+  let at = 0;
+  while (at < line.length) {
+    const packed = clusterAt(line, at);
+    const width = clusterWidth(packed);
+    if (skipped < from) {
+      skipped += width;
+      at = clusterEnd(packed);
+      continue;
+    }
+    if (start < 0) start = at;
+    if (taken + width > columns) break;
+    taken += width;
+    at = clusterEnd(packed);
+  }
+  return { text: start < 0 ? "" : line.slice(start, at), more: at < line.length };
+}
+
 /** A code line cut to show from column `left` on, with the sketch's marks saying more of it is off to
  * the left and to the right. */
 function drawCut(frame: Frame, code: Code, line: string, left: number, y: number, ink: number, clip: Rect): void {
   if (code.columns <= 0) return;
   const head = left > 0 ? MORE_LEFT : "";
-  const body = line.slice(left);
   const room = code.columns - head.length;
   if (room < 1) {
     text(frame, code.x, y, head, ink, clip);
     return;
   }
-  if (body.length <= room) {
-    text(frame, code.x, y, head + body, ink, clip);
+  const body = cutCells(line, left, room);
+  if (!body.more) {
+    text(frame, code.x, y, head + body.text, ink, clip);
     return;
   }
   // The last column says the line goes on, so the text stops short of it.
-  text(frame, code.x, y, head + body.slice(0, Math.max(0, room - 1)), ink, clip);
+  text(frame, code.x, y, head + cutCells(line, left, room - 1).text, ink, clip);
   text(frame, code.x + code.columns - 1, y, MORE_RIGHT, ink, clip);
 }
 
@@ -527,6 +548,10 @@ function drawCode(frame: Frame, inner: Rect, codes: readonly Code[], line: Line,
     if (line.kind === "pair") text(frame, halves[0]!.x + halves[0]!.columns, at, DIVIDER, tone(muted), { ...inner, y: at, rows: 1 });
     sides.forEach((row, slot) => {
       if (!row) return;
+      const stretch = pieces[slot]?.[k];
+      // A side that ended before this row has nothing to continue: only its own stretch draws the
+      // arrow, and the rows under a shorter side keep the divider alone.
+      if (stretch === undefined) return;
       const code = codes[slot]!;
       const clip = halves[slot]!;
       const ink = tone(rowInk(row));
@@ -541,7 +566,7 @@ function drawCode(frame: Frame, inner: Rect, codes: readonly Code[], line: Line,
         text(frame, clip.x, at, numbers, tone(muted), clip);
         text(frame, code.x - 1, at, MARK[row.kind], ink, clip);
       }
-      if (view.wrap) text(frame, code.x, at, pieces[slot]?.[k] ?? "", ink, clip);
+      if (view.wrap) text(frame, code.x, at, stretch, ink, clip);
       else drawCut(frame, code, row.text, view.left, at, ink, clip);
     });
   }
@@ -731,6 +756,12 @@ function seek(lines: Line[], at: number, step: 1 | -1, end: number, found: (line
 }
 
 /**
+ * A path or a ref as a URL takes it: every `/`-separated segment encoded, so a `#`, a `?` or a space
+ * in it cannot end the URL where it sits, and the separators left as they are.
+ */
+const encodeSegments = (path: string): string => path.split("/").map((segment) => encodeURIComponent(segment)).join("/");
+
+/**
  * The cursor's line on GitHub: the file at the PR's head commit, on the number of the side the cursor
  * has on screen — the new one where the line has it, the old one where it does not. A file's header
  * names the file itself; a hunk, a note or a PR without a repository and a commit name nothing.
@@ -742,7 +773,7 @@ function linkAt(view: DiffView): string | null {
   const line = lines[at];
   const entry = line?.kind === "file" ? line.entry : fileAt(lines, at);
   if (!line || !entry) return null;
-  const base = `https://github.com/${view.repo}/blob/${view.commit}/${entry.file.path}`;
+  const base = `https://github.com/${view.repo}/blob/${encodeSegments(view.commit)}/${encodeSegments(entry.file.path)}`;
   if (line.kind === "file") return base;
   const number = line.kind === "row" ? (line.row.new ?? line.row.old) : (line.right?.new ?? line.left?.old ?? null);
   return number === null ? null : `${base}#L${number}`;
