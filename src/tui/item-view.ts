@@ -22,9 +22,6 @@ import type { HelpEntry, Intent, Screen, ScreenDeps } from "./screen.ts";
 const LINKS_KEYS = "Links: j k move · enter open · esc L close";
 const CONFIRM_LINE = "Update branch? y/n";
 
-/** The keys the app keeps, which this page's footer spells itself: the app adds them after the line. */
-const BACK = " · ? help · q back";
-
 /** What the footer says to a `U` that arrived while the branch write it asked for still runs. */
 const UPDATING_LINE = "Update already running";
 
@@ -611,9 +608,9 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
     draw,
     key,
     hints: () => keysLine(),
-    // The page says the whole footer: its own keys, and the app's after them — or, while the Links
-    // list or `U`'s question holds the page, that alone.
-    footer: () => state.notice ?? (state.confirming ? CONFIRM_LINE : state.links.open ? LINKS_KEYS : `${keysLine()}${BACK}`),
+    // While the Links list or `U`'s question holds the page the footer is that line alone; otherwise
+    // the page's keys are `hints()` and the app adds the keys every screen answers.
+    footer: () => state.notice ?? (state.confirming ? CONFIRM_LINE : state.links.open ? LINKS_KEYS : null),
     help: () => HELP,
   };
 }
