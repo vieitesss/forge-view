@@ -5,10 +5,11 @@
   "scripts": {
     "start": "bun scripts/watch.ts",
     "sandbox": "bun scripts/sandbox.ts",
-    "check": "bunx tsc --noEmit && bun scripts/lint.ts && bun test",
+    "check": "bunx tsc --noEmit && bun scripts/lint.ts && jscpd && bun test",
     "test": "bun test",
     "typecheck": "bunx tsc --noEmit",
     "lint": "bun scripts/lint.ts",
+    "dupes": "jscpd",
     "try": "bun scripts/try-github.ts",
     "try-store": "bun scripts/try-store.ts",
     "try-poller": "bun scripts/try-poller.ts",
@@ -23,6 +24,7 @@
     "@types/d3-force": "^3.0.10",
     "@types/d3-selection": "^3.0.13",
     "e2e": "0.26.0",
+    "jscpd": "4",
     "typescript": "^5.9.3"
   },
   "dependencies": {
