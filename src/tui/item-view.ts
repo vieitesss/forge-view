@@ -6,19 +6,16 @@
 
 import { drawLines, text, truncate, widthOf, wrap, type Frame, type Key, type Rect, type StyleInput } from "tui";
 
-import type { BranchUpdateResult, CheckRun, Item, ItemDetail, LinkKind, MergeState } from "../github/index.ts";
+import type { BranchUpdateResult, CheckRun, Item, ItemDetail, LinkKind, ListedPR, MergeState } from "../github/index.ts";
 import { linkRows, type LinkRow } from "../github/links.ts";
 import { ago } from "../home.ts";
 import type { Poller } from "../poller/index.ts";
 import { cornerText, overlay } from "./chrome.ts";
-import { TONE, checksMark, copilotMark, itemMark, reviewMark, type Mark, type Tone } from "./icons.ts";
+import { NF, TONE, checksMark, copilotMark, flagSlots, itemMark, reviewMark, type Mark, type Tone } from "./icons.ts";
 import { FOCUS_BG, clampListTop } from "./item-list.ts";
 import { pageOf } from "./page.ts";
 import { markdownLines } from "./preview.ts";
 import type { HelpEntry, Intent, Screen, ScreenDeps } from "./screen.ts";
-
-/** What the footer says the keys do; the app adds the ones every screen answers. */
-const KEYS_LINE = "1 2 3 tabs · j k scroll · L Links · U update branch · o open · y copy · R reload";
 
 /** The footer while the Links list is over the page and while `U`'s question waits: each holds the
  * page, so each says the whole footer and the app adds nothing to it. */
@@ -87,15 +84,30 @@ const RELATION: Record<LinkKind, string> = {
 
 /** How a Link reads from this Item, on the right of its row: each side of a Link says it its own
  * way, so a Link both sides record never reads the other Item's words. */
-const relationOf = (row: LinkRow): string => {
-  if (row.kind === "closing") return row.own ? "closed by this PR" : RELATION.closing;
+const relationOf = (row: LinkRow, item: Item): string => {
+  if (row.kind === "closing") {
+    // On a PR, the other side's Closing Link names this PR, not the issue its own words suppose.
+    if (!row.own && item.kind === "pr") return `closes #${item.number}`;
+    return row.own ? "closed by this PR" : RELATION.closing;
+  }
   // A Link that names a parent points the other way: the Item recording it is a sub-issue of this one.
   if (row.kind === "parent") return row.own ? RELATION.parent : RELATION["sub-issue"];
   return RELATION[row.kind];
 };
 
-/** What the header says about a PR's base branch: its words, and the colour the sketch draws them in. */
+/** What the header says about a PR's base branch: its octicon and the colour it is drawn in — the
+ * terminal's own text colour for a branch to update, red for a conflict — and the words beside it. */
 interface Note {
+  glyph: string;
+  ink: Tone | null;
+  word: string;
+  tone: Tone;
+}
+
+/** One part of the header's flags row: the octicon a mark carries, or none for the words alone. */
+interface Part {
+  glyph: string | null;
+  ink: Tone | null;
   word: string;
   tone: Tone;
 }
@@ -147,13 +159,22 @@ const behindBase = (item: Item, merge: MergeState | null): boolean =>
 /** What the header says about the base branch: a conflict a person resolves, or a branch to bring up to date. */
 const noteOf = (item: Item, merge: MergeState | null): Note | null => {
   if (item.kind !== "pr" || item.state !== "OPEN" || merge === null) return null;
-  if (merge.mergeable === "CONFLICTING") return { word: "conflicts with base", tone: "bad" };
-  return behindBase(item, merge) ? { word: "behind base", tone: "muted" } : null;
+  if (merge.mergeable === "CONFLICTING") return { glyph: NF.alert, ink: "bad", word: "conflicts with base", tone: "bad" };
+  return behindBase(item, merge) ? { glyph: NF.sync, ink: null, word: "behind base", tone: "muted" } : null;
 };
 
 /** The Links list's rows in the order it draws them: group by group, empty groups left out. */
 const ordered = (rows: readonly LinkRow[]): LinkRow[] =>
   GROUPS.flatMap((group) => rows.filter((row) => groupOf(row.kind) === group.key));
+
+/** The columns a PR's three flag slots take on a Link row: a glyph and a space each. */
+const FLAG_COLUMNS = 6;
+
+/** Where a Link row's three flag slots and its title start, the same column on every row. */
+interface RowColumns {
+  slots: number;
+  title: number;
+}
 
 /** One drawn line of the Links list: a group's title, or a Link and its place in the focus order. */
 type ListLine = { heading: string } | { row: LinkRow; at: number };
@@ -212,6 +233,17 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
 
   /** Every Link this Item has, as its page lists and counts them: one row per Item the Links name. */
   const rowsOf = (item: Item): LinkRow[] => linkRows(item, deps.store.incomingLinks(item.repo, item.number));
+
+  /** What the footer says this page's keys do: only the tabs the Item has, `U` only where it writes
+   * a branch behind its base, and how many Links the page lists. */
+  const keysLine = (): string => {
+    const detail = detailNow();
+    const item = detail?.item ?? null;
+    const tabs = item?.kind === "pr" ? "1/2/3" : "1/2";
+    const parts = [`${tabs} tabs`, "j k scroll", `L Links (${item ? rowsOf(item).length : 0})`];
+    if (item !== null && behindBase(item, detail?.merge ?? null)) parts.push("U update branch");
+    return [...parts, "o open", "y copy", "R reload"].join(" · ");
+  };
 
   /** Asks GitHub for this Item as the website's route does; `listing` adds the repository listing `R` reloads. */
   async function refresh(force: boolean, listing: boolean): Promise<void> {
@@ -278,18 +310,24 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
 
     // The flags, in the order the sketch draws them: review, checks, Copilot; then what the base
     // branch says; then the Links.
-    const parts: Array<{ glyph: string | null; word: string; tone: Tone }> = [];
+    const parts: Part[] = [];
     if (item.kind === "pr") {
       const review = reviewMark({ isDraft: item.isDraft, reviewDecision: detail.reviewDecision });
-      if (review) parts.push(review);
+      if (review) parts.push({ ...review, ink: review.tone });
       const checks = checksSummary(detail.checks);
-      if (checks) parts.push({ glyph: checks.mark.glyph, word: checks.word, tone: checks.mark.tone });
+      if (checks) parts.push({ glyph: checks.mark.glyph, ink: checks.mark.tone, word: checks.word, tone: checks.mark.tone });
       const copilot = copilotMark(detail.copilot);
-      if (copilot) parts.push(copilot);
+      if (copilot) parts.push({ ...copilot, ink: copilot.tone });
     }
     const note = noteOf(item, detail.merge);
-    if (note) parts.push({ glyph: null, ...note });
-    if (links) parts.push({ glyph: null, word: `${links} ${links === 1 ? "Link" : "Links"}`, tone: "muted" });
+    if (note) parts.push(note);
+    if (item.kind === "issue") {
+      // An Issue says which Issue holds it and whether the owner pinned it, before its Links.
+      const parent = item.links.find((at) => at.kind === "parent");
+      if (parent) parts.push({ glyph: null, ink: null, word: `sub-issue of #${parent.number}`, tone: "muted" });
+      if (deps.store.isPinned(item.repo, item.number)) parts.push({ glyph: null, ink: null, word: "pinned on Home", tone: "muted" });
+    }
+    if (links) parts.push({ glyph: null, ink: null, word: `${links} ${links === 1 ? "Link" : "Links"}`, tone: "muted" });
     if (!parts.length) return y;
 
     let x = rect.x;
@@ -297,7 +335,7 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
       if (i) x = text(frame, x, y, " · ", muted, row(y));
       // A glyph keeps a space before its word, as the Preview's flags row draws it.
       if (part.glyph) {
-        text(frame, x, y, part.glyph, styles.style({ fg: TONE[part.tone] }), row(y));
+        text(frame, x, y, part.glyph, styles.style(part.ink ? { fg: TONE[part.ink] } : {}), row(y));
         x += 2;
       }
       x = text(frame, x, y, truncate(part.word, Math.max(0, rect.x + rect.columns - x)), styles.style({ fg: TONE[part.tone] }), row(y));
@@ -325,7 +363,7 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
   }
 
   /** The Links list, over the body pane, under the header and the tabs: one row per Link, under its group. */
-  function drawLinks(frame: Frame, pane: Rect, bottom: number, rows: readonly LinkRow[]): void {
+  function drawLinks(frame: Frame, pane: Rect, bottom: number, rows: readonly LinkRow[], item: Item): void {
     const { styles, theme } = frame;
     const muted = styles.style(theme.muted);
     const columns = Math.max(0, pane.columns - 4);
@@ -345,16 +383,27 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
     // The list scrolls so the focused Link stays in the box.
     state.links.top = clampListTop({ top: state.links.top, rows: inner.rows, total: lines.length }, at, 1);
 
+    // A PR's flag slots sit in one column past the widest ref, so every title starts in the same
+    // one, as the sketch's list draws it.
+    const widest = Math.max(0, ...rows.map((row) => widthOf(`${row.repo}#${row.number}`)));
+    const rowColumns: RowColumns = { slots: inner.x + 4 + widest + 2, title: inner.x + 4 + widest + 2 + FLAG_COLUMNS + 2 };
+
     const shown = lines.slice(state.links.top, state.links.top + inner.rows);
     for (const [offset, line] of shown.entries()) {
       const y = inner.y + offset;
       if ("heading" in line) text(frame, inner.x, y, line.heading, styles.style(theme.heading), inner);
-      else drawLink(frame, inner, line.row, y, line.at === focus);
+      else drawLink(frame, inner, line.row, y, line.at === focus, rowColumns, item);
     }
   }
 
-  /** One Link: the state of the Item it names when the cache knows it, its ref, its title, its relation. */
-  function drawLink(frame: Frame, inner: Rect, row: LinkRow, y: number, focused: boolean): void {
+  /** The PR a Link names, as its repository's cached listing carries it: the fields its three flag
+   * slots read. A Link to an Issue, or to a PR only its own page holds, has none. */
+  const listedPR = (row: LinkRow): ListedPR | null =>
+    deps.store.getRepo(row.repo)?.value.openPRs.find((pr) => pr.number === row.number) ?? null;
+
+  /** One Link: the state of the Item it names when the cache knows it, its ref, a PR's three flag
+   * slots, its title, its relation. */
+  function drawLink(frame: Frame, inner: Rect, row: LinkRow, y: number, focused: boolean, columns: RowColumns, item: Item): void {
     const { styles, theme } = frame;
     const known = deps.store.itemSummary(row.repo, row.number);
     const mark = known ? itemMark(known) : null;
@@ -363,10 +412,18 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
     if (focused) text(frame, inner.x, y, " ".repeat(inner.columns), paint({}), inner);
     text(frame, inner.x + 2, y, mark?.glyph ?? "·", paint({ fg: tone }), inner);
     const ref = `${row.repo}#${row.number}`;
-    const titleX = text(frame, inner.x + 4, y, ref, paint({ fg: tone }), inner) + 2;
-    const relation = relationOf(row);
-    const relationX = Math.max(titleX, inner.x + inner.columns - widthOf(relation));
-    if (known && relationX > titleX) text(frame, titleX, y, truncate(known.title, relationX - titleX - 1), paint({}), inner);
+    text(frame, inner.x + 4, y, ref, paint({ fg: tone }), inner);
+    // Three slots every time, so every row leaves the same column for them and an empty one keeps
+    // its width.
+    const pr = listedPR(row);
+    if (pr) {
+      for (const [i, flag] of flagSlots(pr).entries()) {
+        if (flag) text(frame, columns.slots + i * 2, y, flag.glyph, paint({ fg: TONE[flag.tone] }), inner);
+      }
+    }
+    const relation = relationOf(row, item);
+    const relationX = Math.max(columns.title, inner.x + inner.columns - widthOf(relation));
+    if (known && relationX > columns.title) text(frame, columns.title, y, truncate(known.title, relationX - columns.title - 1), paint({}), inner);
     text(frame, relationX, y, truncate(relation, Math.max(0, inner.x + inner.columns - relationX)), styles.style(theme.muted), inner);
   }
 
@@ -412,7 +469,7 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
       text(frame, pane.x, pane.y, PLACEHOLDER[state.tab], muted, pane);
     }
 
-    if (state.links.open) drawLinks(frame, pane, bottom, ordered(links));
+    if (state.links.open) drawLinks(frame, pane, bottom, ordered(links), detail.item);
     return corner;
   }
 
@@ -553,10 +610,10 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
     breadcrumb: () => [`#${number}`],
     draw,
     key,
-    hints: () => KEYS_LINE,
+    hints: () => keysLine(),
     // The page says the whole footer: its own keys, and the app's after them — or, while the Links
     // list or `U`'s question holds the page, that alone.
-    footer: () => state.notice ?? (state.confirming ? CONFIRM_LINE : state.links.open ? LINKS_KEYS : `${KEYS_LINE}${BACK}`),
+    footer: () => state.notice ?? (state.confirming ? CONFIRM_LINE : state.links.open ? LINKS_KEYS : `${keysLine()}${BACK}`),
     help: () => HELP,
   };
 }

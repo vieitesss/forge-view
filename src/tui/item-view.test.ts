@@ -596,7 +596,7 @@ test("any other key cancels U's question", async () => {
   await flush();
 
   expect(page.updates).toEqual([]);
-  expect(page.screen().at(-1)).toContain("1 2 3 tabs");
+  expect(page.screen().at(-1)).toContain("1/2/3 tabs");
 });
 
 test("a second U while the update runs is ignored, and the footer says so", async () => {
