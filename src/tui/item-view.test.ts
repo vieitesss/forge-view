@@ -342,20 +342,6 @@ test("j and k move in the Links list, and enter pushes the Link's Item onto the 
   expect(text).not.toContain("Links of acme/busy#7");
 });
 
-test("h, escape and L close the Links list without leaving the page", () => {
-  for (const key of ["h", "escape", "L"]) {
-    const page = linked();
-    page.app.press("L");
-    expect(page.text()).toContain("Links of acme/busy#7");
-
-    page.app.press(key);
-    const text = page.text();
-
-    expect(text).not.toContain("Links of acme/busy#7");
-    expect(text).toContain("Home › acme/busy › #7");
-  }
-});
-
 test("h, escape, L, q and ? close the Links list without leaving the page", () => {
   for (const key of ["h", "escape", "L", "q", "?"]) {
     const page = linked();
@@ -417,15 +403,22 @@ test("at 40x10 the Links list still shows the focused Link", () => {
 });
 
 test("the Links focus clamps when the cached Links shrink under an open list", () => {
-  const page = linked();
+  const page = show();
+  page.store.track("acme/busy");
+  const own = (...numbers: number[]): ItemDetail => detail(pr("acme/busy", 7, { links: numbers.map((number) => link(number, "mention")) }));
+  page.store.putItem("acme/busy", 7, own(10, 11, 12));
+
   page.app.press("L");
   page.app.press("j");
   page.app.press("j");
+  expect(focused(page, "acme/busy#12")).toBe(true);
 
-  page.store.putItem("acme/busy", 7, detail(pr("acme/busy", 7, { title: "Fix the thing", links: [link(12, "closing")] })));
+  // The cache now holds only the first of the three Links, under the open list.
+  page.store.putItem("acme/busy", 7, own(10));
+  expect(focused(page, "acme/busy#10")).toBe(true);
+
   page.app.press("enter");
-
-  expect(page.text()).toContain("Home › acme/busy › #7 › #12");
+  expect(page.text()).toContain("Home › acme/busy › #7 › #10");
 });
 
 test("a Link to the Item itself is left out of the list and the count", () => {

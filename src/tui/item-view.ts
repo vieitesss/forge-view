@@ -150,6 +150,8 @@ const noteOf = (item: Item, merge: MergeState | null): Note | null => {
 function linksOf(store: Store, item: Item): LinkRow[] {
   const rows = new Map<string, LinkRow>();
   const add = (repo: string, number: number, kind: LinkKind): void => {
+    // A Link that names this Item is the page's own ref: a row for it would push the same Item again.
+    if (foldRepo(repo) === foldRepo(item.repo) && number === item.number) return;
     const key = `${foldRepo(repo)}#${number}`;
     const existing = rows.get(key);
     if (existing !== undefined && LINK_STRENGTH[existing.kind] >= LINK_STRENGTH[kind]) return;
@@ -167,6 +169,22 @@ function linksOf(store: Store, item: Item): LinkRow[] {
 const ordered = (rows: readonly LinkRow[]): LinkRow[] =>
   GROUPS.flatMap((group) => rows.filter((row) => groupOf(row.kind) === group.key));
 
+/** One drawn line of the Links list: a group's title, or a Link and its place in the focus order. */
+type ListLine = { heading: string } | { row: LinkRow; at: number };
+
+/** The Links list's lines as it draws them: each group's title over its Links, empty groups left out. */
+function linesOf(rows: readonly LinkRow[]): ListLine[] {
+  const lines: ListLine[] = [];
+  let at = 0;
+  for (const group of GROUPS) {
+    const members = rows.filter((row) => groupOf(row.kind) === group.key);
+    if (!members.length) continue;
+    lines.push({ heading: group.title });
+    for (const row of members) lines.push({ row, at: at++ });
+  }
+  return lines;
+}
+
 /** How many of a PR's History tab the detail already holds: what the tab's label counts. */
 const historyCount = (detail: ItemDetail): number =>
   detail.commits.length + detail.comments.length + detail.reviews.filter((review) => review.body.trim() !== "").length + detail.reviewThreads.length;
@@ -183,8 +201,8 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
     max: 0,
     /** How many rows of the body `d` or `u` move through: half of what shows, at least one. */
     page: 5,
-    /** The Links list: whether it is over the page, and the Link its keys are on. */
-    links: { open: false, focus: 0 },
+    /** The Links list: whether it is over the page, the Link its keys are on, and its first drawn line. */
+    links: { open: false, focus: 0, top: 0 },
     /** Whether `U`'s question waits for its answer. */
     confirming: false,
     /** What the last write said: the footer says it until the next key. */
@@ -300,13 +318,13 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
     text(frame, Math.max(rect.x, rect.x + rect.columns - widthOf(words)), y, words, styles.style(theme.muted), row);
   }
 
-  /** The Links list, over the page: one row per Link, under the group its kind belongs to. */
-  function drawLinks(frame: Frame, body: Rect, rows: readonly LinkRow[]): void {
+  /** The Links list, over the body pane, under the header and the tabs: one row per Link, under its group. */
+  function drawLinks(frame: Frame, pane: Rect, bottom: number, rows: readonly LinkRow[]): void {
     const { styles, theme } = frame;
     const muted = styles.style(theme.muted);
-    const columns = Math.max(0, body.columns - 4);
-    const lines = rows.length + GROUPS.filter((group) => rows.some((row) => groupOf(row.kind) === group.key)).length;
-    const box: Rect = { x: body.x + 2, y: body.y + 2, columns, rows: Math.min(lines + 2, Math.max(0, body.rows - 4)) };
+    const columns = Math.max(0, pane.columns - 4);
+    const lines = linesOf(rows);
+    const box: Rect = { x: pane.x + 2, y: pane.y, columns, rows: Math.min(lines.length + 2, Math.max(0, bottom - pane.y)) };
     if (columns < 24 || box.rows < 3) return;
     const inner = overlay(frame, box, { style: styles.style(theme.border) });
     // The box's own title row says what it lists, and how many Links it holds.
@@ -314,20 +332,20 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
     text(frame, box.x + 2, box.y, truncate(` Links of ${repo}#${number} `, Math.max(0, box.columns - 4)), styles.style({ bold: true }), box);
     text(frame, Math.max(box.x + 2, box.x + box.columns - 2 - widthOf(count)), box.y, count, muted, box);
 
-    let y = inner.y;
-    let seen = 0;
-    for (const group of GROUPS) {
-      const members = rows.filter((row) => groupOf(row.kind) === group.key);
-      if (!members.length) continue;
-      if (y >= inner.y + inner.rows) break;
-      text(frame, inner.x, y, group.title, styles.style(theme.heading), inner);
-      y += 1;
-      for (const row of members) {
-        if (y >= inner.y + inner.rows) break;
-        drawLink(frame, inner, row, y, seen === state.links.focus);
-        y += 1;
-        seen += 1;
-      }
+    // The cache can shrink under the open list: the focus follows the Links that remain.
+    const focus = Math.max(0, Math.min(state.links.focus, rows.length - 1));
+    state.links.focus = focus;
+    const at = Math.max(0, lines.findIndex((line) => "row" in line && line.at === focus));
+    // The list scrolls so the focused Link stays in the box.
+    if (at < state.links.top) state.links.top = at;
+    else if (at >= state.links.top + inner.rows) state.links.top = at - inner.rows + 1;
+    state.links.top = Math.max(0, Math.min(state.links.top, Math.max(0, lines.length - inner.rows)));
+
+    const shown = lines.slice(state.links.top, state.links.top + inner.rows);
+    for (const [offset, line] of shown.entries()) {
+      const y = inner.y + offset;
+      if ("heading" in line) text(frame, inner.x, y, line.heading, styles.style(theme.heading), inner);
+      else drawLink(frame, inner, line.row, y, line.at === focus);
     }
   }
 
@@ -388,7 +406,7 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
       text(frame, pane.x, pane.y, PLACEHOLDER[state.tab], muted, pane);
     }
 
-    if (state.links.open) drawLinks(frame, body, ordered(links));
+    if (state.links.open) drawLinks(frame, pane, bottom, ordered(links));
     return corner;
   }
 
@@ -397,12 +415,15 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
     const plain = !input.ctrl && !input.alt;
     const rows = ordered(linksOf(deps.store, detail.item));
     const last = rows.length - 1;
-    if (input.name === "escape" || (plain && (input.text === "h" || input.text === "L"))) {
+    // The cache can shrink under the open list: the focus follows the Links that remain.
+    state.links.focus = Math.max(0, Math.min(state.links.focus, last));
+    // The list holds the page: the keys that would leave the page close the list instead.
+    if (input.name === "escape" || (plain && (input.text === "h" || input.text === "L" || input.text === "q" || input.text === "?"))) {
       state.links.open = false;
       return true;
     }
     if (input.name === "down" || (plain && input.text === "j")) {
-      state.links.focus = Math.min(last, state.links.focus + 1);
+      state.links.focus = Math.max(0, Math.min(last, state.links.focus + 1));
       return true;
     }
     if (input.name === "up" || (plain && input.text === "k")) {
@@ -411,7 +432,7 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
     }
     if (input.name === "enter" || (plain && input.text === "l")) {
       const row = rows[state.links.focus];
-      if (row === undefined) return false;
+      if (row === undefined) return true;
       state.links.open = false;
       // The Item the Link names goes on top of this one: the breadcrumb shows the stack.
       return { kind: "push", screen: itemScreen(deps, row.repo, row.number) };
@@ -457,6 +478,12 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
       if (plain && input.text === "d" && hasDiff()) return tab("diff");
     }
 
+    // `tab` cycles the tabs this Item has, so an Issue never lands on the Diff it has no tab for.
+    if (input.name === "tab") {
+      const cycle = TABS.filter((to) => to !== "diff" || detail?.item.kind === "pr");
+      return tab(cycle[(cycle.indexOf(state.tab) + 1) % cycle.length]!);
+    }
+
     if (plain && input.text === "1") return tab("overview");
     if (plain && input.text === "2") return tab("history");
     if (plain && input.text === "3" && hasDiff()) return tab("diff");
@@ -478,6 +505,7 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
       if (!rows.length) return false;
       state.links.open = true;
       state.links.focus = 0;
+      state.links.top = 0;
       return true;
     }
     if (plain && input.text === "U" && alone && detail && behindBase(detail.item, detail.merge)) {
