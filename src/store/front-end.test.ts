@@ -3,7 +3,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSyn
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { claimFrontEnd, frontEndWarning, warnFrontEnds } from "./front-end.ts";
+import { claimFrontEnd, frontEndWarning, frontEndsOn, warnFrontEnds } from "./front-end.ts";
 
 const scratch = mkdtempSync(join(tmpdir(), "forge-view-front-ends-"));
 afterEach(() => {
@@ -83,6 +83,34 @@ test("a file this app did not write names no front end, and is left alone", () =
   expect(claim.others).toEqual([]);
   expect(existsSync(join(dirOf(path), String(other.pid)))).toBe(true);
   other.kill();
+});
+
+test("the front ends on a store are the live ones, and a crashed one's file goes, not the store's", async () => {
+  const path = storePath();
+  const website = otherFrontEnd(path, "web");
+  const tui = otherFrontEnd(path, "tui");
+  const dead = await deadPid();
+  writeFileSync(join(dirOf(path), String(dead)), "web");
+
+  const found = frontEndsOn(path).sort((first, second) => first.pid - second.pid);
+
+  expect(found).toEqual([
+    { pid: website.pid, kind: "web" },
+    { pid: tui.pid, kind: "tui" },
+  ]);
+  expect(existsSync(join(dirOf(path), String(dead)))).toBe(false);
+  // Reading who is there claims nothing: the process reading leaves no file of its own.
+  expect(existsSync(join(dirOf(path), String(process.pid)))).toBe(false);
+  website.kill();
+  tui.kill();
+});
+
+test("a store nobody has claimed has no front end on it, and one never claimed says the same", () => {
+  const path = storePath();
+
+  expect(frontEndsOn(path)).toEqual([]);
+  claimFrontEnd(path, "web").release();
+  expect(frontEndsOn(":memory:")).toEqual([]);
 });
 
 test("release removes this front end's file and leaves the other one's", () => {

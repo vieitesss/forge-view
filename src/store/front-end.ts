@@ -25,7 +25,7 @@ export interface FrontEndClaim {
 const KINDS: readonly string[] = ["web", "tui"];
 
 /** Whether the process is still there. A pid nobody may signal counts as gone. */
-const live = (pid: number): boolean => {
+export const live = (pid: number): boolean => {
   try {
     process.kill(pid, 0);
     return true;
@@ -46,6 +46,39 @@ const kindOf = (path: string): FrontEndKind | null => {
 };
 
 /**
+ * The live claims in a store's front-ends directory, in the order the files are read. The file of a
+ * process that is gone is dropped on the way, so a store that outlived a crash says nothing.
+ */
+const claimsIn = (dir: string): FrontEnd[] => {
+  const frontEnds: FrontEnd[] = [];
+  for (const name of readdirSync(dir)) {
+    const path = `${dir}/${name}`;
+    const pid = Number(name);
+    if (!Number.isInteger(pid) || pid <= 0) continue;
+    if (!live(pid)) {
+      rmSync(path, { force: true });
+      continue;
+    }
+    const held = kindOf(path);
+    if (held !== null) frontEnds.push({ pid, kind: held });
+  }
+  return frontEnds;
+};
+
+/**
+ * Every front end now running against the store, read from the files they leave. Reading claims
+ * nothing: the caller leaves no file of its own. `:memory:` is one process's own database.
+ */
+export function frontEndsOn(storePath: string): FrontEnd[] {
+  if (storePath === ":memory:") return [];
+  try {
+    return claimsIn(`${storePath}.front-ends`);
+  } catch {
+    return [];
+  }
+}
+
+/**
  * Claims a store for this process as the front end `kind`, and reports the other live front ends
  * that already had it. The file of a process that is gone is dropped on the way, so a store that
  * outlived a crash says nothing. `:memory:` is one process's own database: nothing to claim.
@@ -58,18 +91,7 @@ export function claimFrontEnd(storePath: string, kind: FrontEndKind): FrontEndCl
   try {
     mkdirSync(dir, { recursive: true });
     const mine = `${dir}/${process.pid}`;
-    const others: FrontEnd[] = [];
-    for (const name of readdirSync(dir)) {
-      const path = `${dir}/${name}`;
-      const pid = Number(name);
-      if (!Number.isInteger(pid) || pid <= 0 || pid === process.pid) continue;
-      if (!live(pid)) {
-        rmSync(path, { force: true });
-        continue;
-      }
-      const held = kindOf(path);
-      if (held !== null) others.push({ pid, kind: held });
-    }
+    const others = claimsIn(dir).filter((frontEnd) => frontEnd.pid !== process.pid);
     writeFileSync(mine, kind);
     return { others, release: () => rmSync(mine, { force: true }) };
   } catch {
