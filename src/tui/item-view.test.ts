@@ -1,0 +1,414 @@
+import { expect, test } from "bun:test";
+import { createTestApp } from "tui";
+
+import { EPOCH, fakeClock } from "../fake-clock.ts";
+import type { CheckRun, FullItem, Item, ItemDetail, Link, ListedPR } from "../github/index.ts";
+import { openStore } from "../store/index.ts";
+import type { Store } from "../store/index.ts";
+import { screenStack } from "./app.ts";
+import { NF } from "./icons.ts";
+import { FOCUS_BG } from "./item-list.ts";
+import { itemScreen } from "./item-view.ts";
+import type { Screen } from "./screen.ts";
+
+/** Six minutes before the fake clock's now, so the header says how old the Item is. */
+const ago = (ms: number): string => new Date(EPOCH - ms).toISOString();
+const MINUTE = 60_000;
+
+/** Lets the promises a write or a reload leaves behind run to their end. */
+const flush = async (): Promise<void> => {
+  for (let i = 0; i < 20; i += 1) await Promise.resolve();
+};
+
+const pr = (repo: string, number: number, extra: Partial<FullItem> = {}): FullItem => ({
+  repo,
+  number,
+  kind: "pr",
+  title: `PR ${number}`,
+  state: "OPEN",
+  author: "owner",
+  url: `https://github.com/${repo}/pull/${number}`,
+  updatedAt: ago(6 * MINUTE),
+  body: `Body of ${number}`,
+  isDraft: false,
+  mergedAt: null,
+  closedAt: null,
+  links: [],
+  bodyHTML: "",
+  ...extra,
+});
+
+const issue = (repo: string, number: number, extra: Partial<FullItem> = {}): FullItem => ({
+  ...pr(repo, number),
+  ...extra,
+  repo,
+  number,
+  kind: "issue",
+  url: `https://github.com/${repo}/issues/${number}`,
+});
+
+const detail = (item: FullItem, extra: Partial<ItemDetail> = {}): ItemDetail => ({
+  item,
+  headRefName: null,
+  baseRefName: null,
+  isCrossRepository: false,
+  viewerDidAuthor: false,
+  copilot: null,
+  reviewDecision: null,
+  merge: null,
+  comments: [],
+  reviewThreads: [],
+  reviews: [],
+  checks: [],
+  files: [],
+  commits: [],
+  ...extra,
+});
+
+const check = (name: string, conclusion: string | null): CheckRun => ({
+  name,
+  status: conclusion === null ? "IN_PROGRESS" : "COMPLETED",
+  conclusion,
+  url: null,
+});
+
+const link = (number: number, kind: Link["kind"]): Link => ({ repo: "acme/busy", number, kind });
+
+/** A PR behind its base: the one state `U` writes from. */
+const behind = (repo: string, number: number): ItemDetail =>
+  detail(pr(repo, number), { merge: { mergeable: "MERGEABLE", status: "BEHIND", viewerCanUpdateBranch: true } });
+
+interface Page {
+  app: ReturnType<typeof createTestApp>;
+  store: Store;
+  /** Every Item and repository the poller was asked for, in order. */
+  refreshed: string[];
+  /** Every URL `o` opened, in order. */
+  opened: string[];
+  /** Every Item `U` wrote, in order. */
+  updates: string[];
+  screen: () => string[];
+  text: () => string;
+}
+
+/**
+ * The Item page on a test app, pushed over a stand-in for Home so the breadcrumb is the stack's:
+ * an in-memory store on a fake clock, and a poller and a branch write that never reach GitHub.
+ */
+const show = (options: { columns?: number; rows?: number; repo?: string; number?: number } = {}): Page => {
+  const repo = options.repo ?? "acme/busy";
+  const number = options.number ?? 7;
+  const clock = fakeClock();
+  const store = openStore(":memory:", clock);
+  const refreshed: string[] = [];
+  const opened: string[] = [];
+  const updates: string[] = [];
+  let redraw = (): void => {};
+  const page = itemScreen({
+    store,
+    poller: {
+      status: () => ({ repos: [], backedOffUntil: null }),
+      refreshItem: async (at: string, kind: string, n: number): Promise<boolean> => {
+        refreshed.push(`${at}#${n} (${kind})`);
+        return false;
+      },
+      refreshRepo: async (at: string): Promise<void> => {
+        refreshed.push(at);
+      },
+    },
+    clock,
+    open: (url) => opened.push(url),
+    redraw: () => redraw(),
+    updateBranch: async (at, n) => {
+      updates.push(`${at}#${n}`);
+      return { status: "updated" };
+    },
+  }, repo, number);
+  // Home under the page: `enter` puts the Item on the stack, and the breadcrumb shows both.
+  const home: Screen = {
+    breadcrumb: () => ["Home", repo],
+    draw: () => null,
+    key: () => ({ kind: "push", screen: page }),
+    hints: () => "",
+    help: () => [],
+  };
+  const stack = screenStack(home, { quit: () => {}, clock });
+  const app = createTestApp({ columns: options.columns ?? 120, rows: options.rows ?? 30, view: stack.view, keys: stack.key });
+  redraw = () => app.frame.redraw();
+  app.press("enter");
+  const settle = (): string[] => {
+    app.frame.redraw();
+    app.settle();
+    return app.screen();
+  };
+  return { app, store, refreshed, opened, updates, screen: () => settle(), text: () => settle().join("\n") };
+};
+
+test("a PR's page draws the header, its tabs and its body", () => {
+  const page = show();
+  page.store.track("acme/busy");
+  page.store.putItem(
+    "acme/busy",
+    7,
+    detail(pr("acme/busy", 7, { title: "Fix the thing", body: "# Why\n\nBecause it is broken.", links: [link(12, "closing"), link(20, "mention")] }), {
+      reviewDecision: "CHANGES_REQUESTED",
+      copilot: { verdict: "blue", pending: false },
+      checks: [check("unit", "FAILURE"), check("lint", "SUCCESS"), check("e2e", "SUCCESS"), check("docs", "SUCCESS")],
+      merge: { mergeable: "MERGEABLE", status: "BEHIND", viewerCanUpdateBranch: true },
+    }),
+  );
+
+  const text = page.text();
+
+  expect(text).toContain("Home › acme/busy › #7");
+  expect(text).toContain(`${NF.pullRequest} open`);
+  expect(text).toContain("acme/busy#7");
+  expect(text).toContain("owner · updated 6m ago");
+  expect(text).toContain("Fix the thing");
+  expect(text).toContain("changes requested");
+  expect(text).toContain("1/4 checks failing");
+  expect(text).toContain("Needs a closer look");
+  expect(text).toContain("behind base");
+  expect(text).toContain("2 Links");
+  expect(text).toContain("1 Overview");
+  expect(text).toContain("2 History");
+  expect(text).toContain("3 Diff");
+  expect(text).toContain("Because it is broken.");
+});
+
+test("at 200 columns the same page draws inside the frame", () => {
+  const page = show({ columns: 200, rows: 40 });
+  page.store.track("acme/busy");
+  page.store.putItem("acme/busy", 7, detail(pr("acme/busy", 7, { body: "# Why\n\nBecause it is broken." })));
+
+  const lines = page.screen();
+
+  for (const line of lines) expect([...line].length).toBeLessThanOrEqual(200);
+  expect(lines[0]).toContain("Home › acme/busy › #7");
+  expect(page.text()).toContain("Because it is broken.");
+});
+
+test("an Issue's page carries no PR health and no Diff tab", () => {
+  const page = show({ number: 12 });
+  page.store.track("acme/busy");
+  page.store.putItem("acme/busy", 12, detail(issue("acme/busy", 12, { title: "Pin me" })));
+
+  const text = page.text();
+
+  expect(text).toContain("Home › acme/busy › #12");
+  expect(text).toContain(`${NF.issueOpened} open`);
+  expect(text).toContain("Pin me");
+  expect(text).not.toContain("3 Diff");
+  expect(text).not.toContain("checks failing");
+
+  page.app.press("3");
+  expect(page.text()).not.toContain("the Diff mount");
+});
+
+test("1, 2 and 3 switch tabs, and so do go, gh and gd", () => {
+  const page = show();
+  page.store.track("acme/busy");
+  page.store.putItem("acme/busy", 7, behind("acme/busy", 7));
+
+  expect(page.text()).toContain("Body of 7");
+
+  page.app.press("2");
+  expect(page.text()).toContain("tui-history draws this tab");
+  page.app.press("1");
+  expect(page.text()).toContain("Body of 7");
+  page.app.press("3");
+  expect(page.text()).toContain("the Diff mount draws this tab");
+  page.app.press("1");
+
+  page.app.press("g");
+  page.app.press("h");
+  expect(page.text()).toContain("tui-history draws this tab");
+  page.app.press("g");
+  page.app.press("d");
+  expect(page.text()).toContain("the Diff mount draws this tab");
+  page.app.press("g");
+  page.app.press("o");
+  expect(page.text()).toContain("Body of 7");
+});
+
+test("j and k scroll the Overview, d and u half a page, gg and G the ends", () => {
+  const page = show({ rows: 30 });
+  page.store.track("acme/busy");
+  const body = Array.from({ length: 60 }, (_, i) => `Line ${i + 1} of the body.`).join("\n\n");
+  page.store.putItem("acme/busy", 7, detail(pr("acme/busy", 7, { body })));
+
+  expect(page.text()).toContain("Line 1 of the body.");
+
+  page.app.press("j");
+  expect(page.text()).not.toContain("Line 1 of the body.");
+  page.app.press("k");
+  expect(page.text()).toContain("Line 1 of the body.");
+
+  page.app.press("G");
+  expect(page.text()).toContain("Line 60 of the body.");
+
+  page.app.press("g");
+  page.app.press("g");
+  expect(page.text()).toContain("Line 1 of the body.");
+
+  page.app.press("d");
+  expect(page.text()).not.toContain("Line 1 of the body.");
+  page.app.press("u");
+  expect(page.text()).toContain("Line 1 of the body.");
+
+  page.app.press("ctrl+d");
+  expect(page.text()).not.toContain("Line 1 of the body.");
+  page.app.press("ctrl+u");
+  expect(page.text()).toContain("Line 1 of the body.");
+
+  // The tabs row says how far the body has scrolled.
+  expect(page.text()).toMatch(/lines 1–\d+ of \d+/);
+});
+
+/** A PR with two Links of its own and one pointing at it: three rows in two groups. */
+const linked = (): Page => {
+  const page = show();
+  page.store.track("acme/busy");
+  page.store.putItem("acme/busy", 12, detail(issue("acme/busy", 12, { title: "Pin me" })));
+  page.store.putItem("acme/busy", 20, detail(pr("acme/busy", 20, { title: "Other work" })));
+  page.store.putItem("acme/busy", 30, detail(issue("acme/busy", 30, { title: "Mentions it", links: [link(7, "mention")] })));
+  page.store.putItem("acme/busy", 7, detail(pr("acme/busy", 7, { title: "Fix the thing", links: [link(12, "closing"), link(20, "mention")] })));
+  return page;
+};
+
+/** Whether the row holding `ref` sits on the Links list's focus band. */
+const focused = (page: Page, ref: string): boolean => {
+  const lines = page.screen();
+  const y = lines.findIndex((line) => line.includes(ref));
+  if (y < 0) return false;
+  return page.app.cell(lines[y]!.indexOf(ref), y).bg === FOCUS_BG;
+};
+
+test("L opens the Links list, grouped by Link type, with the empty groups hidden", () => {
+  const page = linked();
+  expect(page.text()).not.toContain("Links of acme/busy#7");
+
+  page.app.press("L");
+  const text = page.text();
+
+  expect(text).toContain("Links of acme/busy#7");
+  expect(text).toContain("3 Links");
+  expect(text).toContain("Closing Links");
+  expect(text).toContain("Relates to");
+  expect(text).not.toContain("Parent and sub-issues");
+  expect(text).toContain("acme/busy#12");
+  expect(text).toContain("acme/busy#30");
+  expect(text).toContain("closes this issue");
+  expect(text).toContain("Links: j k move");
+});
+
+test("j and k move in the Links list, and enter pushes the Link's Item onto the stack", () => {
+  const page = linked();
+  page.app.press("L");
+
+  expect(focused(page, "acme/busy#12")).toBe(true);
+  page.app.press("j");
+  expect(focused(page, "acme/busy#20")).toBe(true);
+  expect(focused(page, "acme/busy#12")).toBe(false);
+  page.app.press("k");
+  expect(focused(page, "acme/busy#12")).toBe(true);
+
+  page.app.press("enter");
+  const text = page.text();
+
+  expect(text).toContain("Home › acme/busy › #7 › #12");
+  expect(text).toContain("Pin me");
+  expect(text).not.toContain("Links of acme/busy#7");
+});
+
+test("h, escape and L close the Links list without leaving the page", () => {
+  for (const key of ["h", "escape", "L"]) {
+    const page = linked();
+    page.app.press("L");
+    expect(page.text()).toContain("Links of acme/busy#7");
+
+    page.app.press(key);
+    const text = page.text();
+
+    expect(text).not.toContain("Links of acme/busy#7");
+    expect(text).toContain("Home › acme/busy › #7");
+  }
+});
+
+test("U asks in the footer, and y updates the branch", async () => {
+  const page = show();
+  page.store.track("acme/busy");
+  page.store.putItem("acme/busy", 7, behind("acme/busy", 7));
+
+  expect(page.text()).not.toContain("Update branch?");
+
+  page.app.press("U");
+  expect(page.screen().at(-1)).toContain("Update branch? y/n");
+
+  page.app.press("y");
+  await flush();
+
+  expect(page.updates).toEqual(["acme/busy#7"]);
+  expect(page.screen().at(-1)).toContain("Branch updated");
+});
+
+test("any other key cancels U's question", async () => {
+  const page = show();
+  page.store.track("acme/busy");
+  page.store.putItem("acme/busy", 7, behind("acme/busy", 7));
+
+  page.app.press("U");
+  page.app.press("n");
+  await flush();
+
+  expect(page.updates).toEqual([]);
+  expect(page.screen().at(-1)).toContain("1 2 3 tabs");
+});
+
+test("U does nothing when the PR is not behind its base", () => {
+  const page = show();
+  page.store.track("acme/busy");
+  page.store.putItem("acme/busy", 7, detail(pr("acme/busy", 7), { merge: { mergeable: "MERGEABLE", status: "CLEAN", viewerCanUpdateBranch: true } }));
+
+  page.app.press("U");
+
+  expect(page.screen().at(-1)).not.toContain("Update branch?");
+});
+
+test("o opens the Item on GitHub and y copies its link", () => {
+  const page = show();
+  page.store.track("acme/busy");
+  page.store.putItem("acme/busy", 7, detail(pr("acme/busy", 7)));
+
+  page.app.press("o");
+  page.app.press("y");
+
+  expect(page.opened).toEqual(["https://github.com/acme/busy/pull/7"]);
+  expect(page.app.copied()).toEqual(["https://github.com/acme/busy/pull/7"]);
+});
+
+test("p pins the Issue and unpins it again", () => {
+  const page = show({ number: 12 });
+  page.store.track("acme/busy");
+  page.store.putItem("acme/busy", 12, detail(issue("acme/busy", 12)));
+
+  page.app.press("p");
+  expect(page.store.pins()).toEqual([{ repo: "acme/busy", number: 12 }]);
+
+  page.app.press("p");
+  expect(page.store.pins()).toEqual([]);
+});
+
+test("R reloads this Item, forced, and its repository listing", async () => {
+  const page = show();
+  page.store.track("acme/busy");
+  page.store.putItem("acme/busy", 7, detail(pr("acme/busy", 7)));
+  page.screen();
+
+  expect(page.refreshed).toEqual(["acme/busy#7 (pr)"]);
+
+  page.app.press("R");
+  await flush();
+
+  expect(page.refreshed).toEqual(["acme/busy#7 (pr)", "acme/busy#7 (pr)", "acme/busy"]);
+});
