@@ -775,6 +775,14 @@ test("the footer lists the tabs the Item has, its Links count, and U only where 
   expect(upToDate.screen().find((line) => line.includes(" tabs ·"))).not.toContain("U update branch");
 });
 
+test("the default footer ends with the keys every screen answers, after the page's own", () => {
+  const page = show();
+  page.store.track("acme/busy");
+  page.store.putItem("acme/busy", 7, detail(pr("acme/busy", 7)));
+
+  expect(page.screen().at(-1)?.trimEnd()).toBe("1/2/3 tabs · j k scroll · L Links (0) · o open · y copy · R reload · ? help · q back");
+});
+
 test("a Closing Link another PR records reads from this PR's side, naming it", () => {
   const page = show();
   page.store.track("acme/busy");
