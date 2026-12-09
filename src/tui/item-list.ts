@@ -93,7 +93,8 @@ export function metaOf(item: { author?: string | null; updatedAt: string }, now:
 
 /** One Item's two rows, on the focus background when focused: its state icon, its number and its title
  * and, for a PR, its review, checks and Copilot flags closing the first row at the list's right
- * edge; then its author and its age. */
+ * edge, or not drawn at all when the list is too narrow to hold them past the number; then its
+ * author and its age. */
 export function drawItem(frame: Frame, list: Rect, row: ItemRow, y: number, focused: boolean, now: number): void {
   const { styles, theme } = frame;
   const { tone, focusBg } = palette();
@@ -110,13 +111,16 @@ export function drawItem(frame: Frame, list: Rect, row: ItemRow, y: number, focu
     text(frame, list.x + 2, y, mark.glyph, ink, list);
     const number = `#${item.number}`;
     text(frame, list.x + 4, y, number, muted, list);
-    const titleX = list.x + 4 + widthOf(number) + 1;
+    const numberEnd = list.x + 4 + widthOf(number);
+    const titleX = numberEnd + 1;
     // A PR's flags close the row at the list's right edge, so its title stops a blank column before
-    // them; an Issue's runs on to that edge.
-    const flagsX = list.x + list.columns - FLAGS_COLUMNS;
-    const titleColumns = (pr ? flagsX - 1 : list.x + list.columns) - titleX;
-    text(frame, titleX, y, truncate(item.title, Math.max(0, titleColumns)), paint({ bold: focused }), list);
-    if (pr) {
+    // them; an Issue's runs on to that edge. A list too narrow to hold the flags past the number
+    // draws none, so the number stays whole and the title takes the room they would have left.
+    const slotsX = list.x + list.columns - FLAGS_COLUMNS;
+    const flagsX = pr !== null && slotsX > numberEnd ? slotsX : null;
+    const titleEnd = flagsX === null ? list.x + list.columns : flagsX - 1;
+    text(frame, titleX, y, truncate(item.title, Math.max(0, titleEnd - titleX)), paint({ bold: focused }), list);
+    if (pr !== null && flagsX !== null) {
       // Three slots every time, so the flags line up from row to row.
       let slot = flagsX;
       for (const flag of flagSlots(pr)) {
