@@ -546,8 +546,8 @@ test("the Links list scrolls to keep the focused Link in view", () => {
   expect(page.text()).toContain("acme/busy#110");
 });
 
-test("at 40x10 the Links list still shows the focused Link", () => {
-  const page = show({ columns: 40, rows: 10 });
+test("at 40x12 the Links list still shows the focused Link", () => {
+  const page = show({ columns: 40, rows: 12 });
   page.store.track("acme/busy");
   page.store.putItem("acme/busy", 7, detail(pr("acme/busy", 7, { links: [link(12, "closing")] })));
 
@@ -683,6 +683,96 @@ test("an Item that will not arrive says so instead of loading forever", async ()
 
   expect(missing.refreshed).toEqual(["acme/busy#999 (pr)", "acme/busy#999 (issue)"]);
   expect(missing.screen()[1]).toContain("not found");
+});
+
+/** A repository listing of one open PR: the row an Item page opens from before its detail lands. */
+const listedPage = (body: string): RepoItems => ({
+  repo: "acme/busy",
+  url: "https://github.com/acme/busy",
+  openPRs: [
+    listed("acme/busy", 7, {
+      title: "Fix the thing",
+      body,
+      links: [link(12, "closing")],
+      checks: "FAILURE",
+      reviewDecision: "CHANGES_REQUESTED",
+    }),
+  ],
+  openIssues: [],
+  closedPRsLast30Days: [],
+  closedLast30Days: [],
+});
+
+/** The rows below the top bar that say they are loading: the corner's own `reloading…` is not one. */
+const waiting = (text: string): string[] => text.split("\n").slice(1).filter((line) => line.includes("loading…"));
+
+test("an Item the listing carries draws at once, and only the detail's regions load", () => {
+  const page = show();
+  page.store.track("acme/busy");
+  page.store.putRepo("acme/busy", listedPage("# Why\n\nBecause it is broken."));
+
+  // The listing Item carries the header and the Overview's body: the first frame draws both.
+  const overview = page.text();
+  expect(overview).toContain("Home › acme/busy › #7");
+  expect(overview).toContain(`${NF.pullRequest} open`);
+  expect(overview).toContain("acme/busy#7");
+  expect(overview).toContain("Fix the thing");
+  expect(overview).toContain(`${NF.changes} changes requested`);
+  expect(overview).toContain(`${NF.dot} checks failing`);
+  expect(overview).toContain("1 Link");
+  expect(overview).toContain("Because it is broken.");
+  expect(waiting(overview)).toEqual([]);
+
+  // Only the tabs the detail fills say they are loading, and each says it alone.
+  page.app.press("2");
+  const history = page.text();
+  expect(history).toContain("Fix the thing");
+  expect(waiting(history)).toHaveLength(1);
+
+  page.app.press("3");
+  const diff = page.text();
+  expect(diff).toContain("Fix the thing");
+  expect(waiting(diff)).toHaveLength(1);
+
+  page.app.press("1");
+  expect(page.text()).toContain("Because it is broken.");
+});
+
+/** The tabs row's own words about the body: how far it has scrolled, and how far it can. */
+const tabsLine = (text: string): string => text.match(/lines \d+–\d+ of \d+/)![0]!;
+
+test("the detail lands under the page without moving the body", () => {
+  const page = show({ rows: 20 });
+  page.store.track("acme/busy");
+  const body = Array.from({ length: 12 }, (_, i) => `Line ${i + 1} of the body.`).join("\n\n");
+  page.store.putRepo("acme/busy", listedPage(body));
+
+  page.app.press("j");
+  page.app.press("j");
+  const scrolled = tabsLine(page.text());
+  // The first line has scrolled off the top: the frame below is what the detail must not move.
+  expect(page.text()).not.toContain("Line 1 of the body.");
+
+  page.store.putItem("acme/busy", 7, detail(pr("acme/busy", 7, { title: "Fix the thing", body })));
+
+  expect(tabsLine(page.text())).toBe(scrolled);
+  expect(page.text()).not.toContain("Line 1 of the body.");
+});
+
+test("a tab the owner picked before the detail lands stays the tab on screen", () => {
+  const page = show();
+  page.store.track("acme/busy");
+  page.store.putRepo("acme/busy", listedPage("# Why\n\nBecause it is broken."));
+
+  page.app.press("2");
+  expect(waiting(page.text())).toHaveLength(1);
+
+  page.store.putItem("acme/busy", 7, detail(pr("acme/busy", 7, { title: "Fix the thing", body: "# Why\n\nBecause it is broken." }), { commits: [commit(HEAD)] }));
+
+  const history = page.text();
+  expect(waiting(history)).toEqual([]);
+  expect(history).toContain("2 History · 1");
+  expect(history).not.toContain("Because it is broken.");
 });
 
 test("o opens the Item on GitHub and y copies its link", () => {
@@ -1464,12 +1554,12 @@ test("a PR's page draws the whole screen", () => {
       open  acme/busy#7                                                                             owner · updated 6m ago
      Fix the thing
       changes requested ·  1/2 checks failing ·  behind base · 1 Link
+
       1 Overview    2 History    3 Diff                                                                      lines 1–3 of 3
+     ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
      Why
 
      Because it is broken.
-
-
 
 
 
@@ -1505,7 +1595,9 @@ test("a PR's Diff tab draws the whole screen", () => {
       open  acme/busy#7                                                                             owner · updated 6m ago
      PR 7
       review needed
+
       1 Overview    2 History · 1    3 Diff · 3 files
+     ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
      ┏━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓ ┌────────────────────────────────────────────────────────────────────────────────┐
      ┃Files                       +3 −3┃ │▽ src/app auth.ts                                                          +1 −1│
      ┃▽ src/                           ┃ │@@ -1,3 +1,4 @@                                                                 │
@@ -1526,8 +1618,6 @@ test("a PR's Diff tab draws the whole screen", () => {
      ┃                                 ┃ │   8   8  line 8                                                                │
      ┃                                 ┃ │   9   9  line 9                                                                │
      ┃                                 ┃ │  10  10  line 10                                                               │
-     ┃                                 ┃ │  11  11  line 11                                                               │
-     ┃                                 ┃ │  12  12  line 12                                                               │
      ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛ └────────────────────────────────────────────────────────────────────────────────┘
     ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
     j k move · d u page · g g G ends · tab focus · h l scroll · 0 first col · space fold · ] [ file · } { hunk · t tree · s…"
