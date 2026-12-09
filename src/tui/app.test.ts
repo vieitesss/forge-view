@@ -1,9 +1,12 @@
-import { expect, spyOn, test } from "bun:test";
+import { afterEach, expect, spyOn, test } from "bun:test";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { createTestApp, text, type Key } from "tui";
 
 import { EPOCH, fakeClock } from "../fake-clock.ts";
 import type { ListedPR } from "../github/index.ts";
-import { openStore } from "../store/index.ts";
+import { openStore, type Store } from "../store/index.ts";
 import { settle } from "../agent/fake-runner.ts";
 import { screenStack, tuiParts, type TuiDeps } from "./app.ts";
 import { COPIED_MS } from "./chrome.ts";
@@ -30,9 +33,9 @@ const pr = (number: number): ListedPR => ({
 });
 
 /** The parts over an in-memory store, with the repeating redraw handed to the test. */
-const parts = (options: { quit?: () => void } = {}) => {
+const parts = (options: { quit?: () => void; store?: Store } = {}) => {
   const clock = fakeClock();
-  const store = openStore(":memory:", clock);
+  const store = options.store ?? openStore(":memory:", clock);
   let tick = (): void => {};
   let cancelled = 0;
   const deps: TuiDeps = {
@@ -414,4 +417,51 @@ test("a late intent that lands after the app stopped is dropped, and draws nothi
   expect(stack.screens()).toHaveLength(1);
   expect(app.screen().join("\n")).toContain("the home body");
   expect(redraws).toBe(0);
+});
+
+/** The directories a test's store lived in, removed after it. */
+let dirs: string[] = [];
+
+afterEach(() => {
+  for (const dir of dirs) rmSync(dir, { recursive: true, force: true });
+  dirs = [];
+});
+
+test("a store that fails under a draw draws its error, and the app lives on", () => {
+  // A store on disk, as both front ends keep it, with Home drawing from it.
+  const dir = mkdtempSync(join(tmpdir(), "forge-view-tui-"));
+  dirs.push(dir);
+  const path = join(dir, "forge-view.db");
+  const store = openStore(path, fakeClock());
+  store.track("acme/busy");
+  store.putRepo("acme/busy", {
+    repo: "acme/busy",
+    url: "https://github.com/acme/busy",
+    openPRs: [pr(7)],
+    openIssues: [],
+    closedPRsLast30Days: [],
+    closedLast30Days: [],
+  });
+  let quits = 0;
+  const tui = parts({ store, quit: () => (quits += 1) });
+  tui.tick();
+  tui.app.settle();
+  expect(tui.app.screen().join("\n")).toContain("#7");
+
+  // The store's three files go out from under its open connection: what a `sandbox --fresh` does to
+  // a store another process still holds open, and the read that follows fails with SQLite's
+  // "disk I/O error".
+  for (const suffix of ["", "-wal", "-shm"]) rmSync(path + suffix, { force: true });
+
+  // The draw reads a store that is gone: the frame says so instead of the throw reaching the frame
+  // loop, which is what takes the whole process down.
+  tui.tick();
+  expect(() => tui.app.screen()).not.toThrow();
+  const lines = tui.app.screen().join("\n");
+  expect(lines).toContain("could not read the store: disk I/O error");
+  // Nothing else needs working: the keys still answer and the next frame still draws.
+  tui.app.press("ctrl+c");
+  expect(quits).toBe(1);
+  tui.tick();
+  expect(tui.app.screen().join("\n")).toContain("could not read the store");
 });
