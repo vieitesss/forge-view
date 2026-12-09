@@ -18,7 +18,8 @@ import type { HelpEntry } from "./screen.ts";
 /** What a file says when GitHub sent no patch: a binary file, or a diff it will not render. */
 const NO_PATCH = "No diff shown";
 
-/** The columns a line number takes, and the gutter of every code line: two numbers and a marker. */
+/** The columns a line number takes. Both layouts leave one space after the numbers, then draw the
+ * row's marker and its text. */
 const NUMBER_COLUMNS = 4;
 
 /** The sketch's fold markers: an open folder or file, and a folded one. */
@@ -36,6 +37,21 @@ export const SPLIT_MIN_COLUMNS = 120;
 export const DIFF_VIEW_SETTING = "tui.diff.view";
 /** Whether the tree shows: `shown` or `hidden`. */
 export const DIFF_TREE_SETTING = "tui.diff.tree";
+
+/** The values each key takes, and the only ones the store is asked to keep under it. */
+const CHOICES = {
+  [DIFF_VIEW_SETTING]: ["split", "stacked"],
+  [DIFF_TREE_SETTING]: ["shown", "hidden"],
+} as const;
+
+/** What the Diff remembers, key by key, and what the value under it may be. */
+type DiffSettings = { [K in keyof typeof CHOICES]: (typeof CHOICES)[K][number] };
+type DiffSettingKey = keyof DiffSettings;
+
+/** One remembered value, narrowed to what its key takes: anything else is as if nothing was kept. */
+function oneOf<T extends string>(value: string | null | undefined, allowed: readonly T[]): T | null {
+  return (allowed as readonly string[]).includes(value ?? "") ? (value as T) : null;
+}
 
 /** A changed file with its patch read once, when the view is made. */
 export interface DiffFile {
@@ -72,7 +88,7 @@ export interface DiffView {
   /** What the last draw showed, so `s` flips it without knowing the pane's width. */
   showsSplit: boolean;
   /** Writes a choice the owner made, so the next run opens the same way; a no-op without a store. */
-  remember: (key: string, value: string) => void;
+  remember: <K extends DiffSettingKey>(key: K, value: DiffSettings[K]) => void;
   /** A `g` that a second `g` makes `gg`. */
   halfG: boolean;
 }
@@ -90,7 +106,7 @@ export interface DiffRemembered {
 export interface DiffOptions {
   remembered?: DiffRemembered;
   /** Writes a choice the owner makes: the screen hands it the store's `putSetting`. */
-  remember?: (key: string, value: string) => void;
+  remember?: <K extends DiffSettingKey>(key: K, value: DiffSettings[K]) => void;
 }
 
 /** A view of a PR's changed files: the tree open at the top, the first file's patch under it. */
@@ -101,9 +117,9 @@ export function createDiffView(files: readonly ChangedFile[], options: DiffOptio
     if (file.additions + file.deletions > COLLAPSE_OVER) folded.add(file.path);
     return { file, rows: file.patch ? parsePatch(file.patch) : [] };
   });
-  const chosen = options.remembered?.view;
-  const split = chosen === "split" ? true : chosen === "stacked" ? false : null;
-  const treeShown = options.remembered?.tree !== "hidden";
+  const chosen = oneOf(options.remembered?.view, CHOICES[DIFF_VIEW_SETTING]);
+  const split = chosen === null ? null : chosen === "split";
+  const treeShown = oneOf(options.remembered?.tree, CHOICES[DIFF_TREE_SETTING]) !== "hidden";
   return {
     files: entries,
     folded,
@@ -345,6 +361,16 @@ function drawFileHeader(frame: Frame, inner: Rect, entry: DiffFile, folded: bool
   text(frame, inner.x, y, truncate(label, Math.max(0, countsX - 1 - inner.x)), tone({ bold: true }), inner);
 }
 
+/** What a code line's text is drawn in: an added line takes the added colour, a removed one the
+ * removed colour, and a context line the pane's own. */
+const rowInk = (row: Row): StyleInput => (row.kind === "add" ? { fg: TONE.ok } : row.kind === "del" ? { fg: TONE.bad } : {});
+
+/** A code line's marker and its text, drawn one space after the line number that starts at
+ * `numberX`, so Stacked and Split leave the gutter the same. */
+function drawCodeLine(frame: Frame, cell: Rect, row: Row, numberX: number, y: number, tone: (input: StyleInput) => number): void {
+  text(frame, numberX + NUMBER_COLUMNS + 1, y, `${MARK[row.kind]}${row.text}`, tone(rowInk(row)), cell);
+}
+
 /** One line of a patch: a hunk header, or a line number, its marker and its text. */
 function drawRow(frame: Frame, inner: Rect, row: Row, y: number, tone: (input: StyleInput) => number, muted: StyleInput): void {
   // A hunk header and a note are not code, so they start at the pane's edge, with no gutter.
@@ -355,8 +381,7 @@ function drawRow(frame: Frame, inner: Rect, row: Row, y: number, tone: (input: S
   const old = String(row.old ?? "").padStart(NUMBER_COLUMNS);
   const next = String(row.new ?? "").padStart(NUMBER_COLUMNS);
   text(frame, inner.x, y, `${old}${next} `, tone(muted), inner);
-  const ink = row.kind === "add" ? { fg: TONE.ok } : row.kind === "del" ? { fg: TONE.bad } : {};
-  text(frame, inner.x + NUMBER_COLUMNS * 2 + 1, y, `${MARK[row.kind]}${row.text}`, tone(ink), inner);
+  drawCodeLine(frame, inner, row, inner.x + NUMBER_COLUMNS, y, tone);
 }
 
 /** One row of a patch in Split: the old line on the left, the new one on the right, and the
@@ -370,13 +395,12 @@ function drawPair(frame: Frame, inner: Rect, line: { left: Row | null; right: Ro
   drawCell(frame, right, line.right, "new", y, tone, muted);
 }
 
-/** One side of a pair: its line number, its marker and its text, or nothing when that side has no
- * line here. The number is muted and the marker takes the row's colour, as Stacked's do. */
+/** One side of a pair: its own line number, then the marker and the text both layouts draw the
+ * same way. A side with no line here stays blank. */
 function drawCell(frame: Frame, cell: Rect, row: Row | null, side: "old" | "new", y: number, tone: (input: StyleInput) => number, muted: StyleInput): void {
   if (!row) return;
-  const ink = row.kind === "add" ? { fg: TONE.ok } : row.kind === "del" ? { fg: TONE.bad } : {};
   text(frame, cell.x, y, String(row[side] ?? "").padStart(NUMBER_COLUMNS), tone(muted), cell);
-  text(frame, cell.x + NUMBER_COLUMNS + 1, y, `${MARK[row.kind]}${row.text}`, tone(ink), cell);
+  drawCodeLine(frame, cell, row, cell.x, y, tone);
 }
 
 /**
