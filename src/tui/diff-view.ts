@@ -11,9 +11,9 @@ import { clusterAt, clusterEnd, clusterWidth, drawBox, paint, split, text, trunc
 
 import { COLLAPSE_OVER, MARK, pairRows, parsePatch, type Row } from "../diff.ts";
 import type { ChangedFile } from "../github/index.ts";
-import { FOCUS_BG } from "./item-list.ts";
-import { FOLD, TONE } from "./icons.ts";
+import { FOLD } from "./icons.ts";
 import { pageOf } from "./page.ts";
+import { palette } from "./palette.ts";
 import type { HelpEntry } from "./screen.ts";
 
 /** What a file says when GitHub sent no patch: a binary file, or a diff it will not render. */
@@ -348,8 +348,8 @@ function drawCounts(frame: Frame, inner: Rect, y: number, added: number, removed
   const dels = `−${removed}`;
   const x = inner.x + inner.columns - (widthOf(adds) + 1 + widthOf(dels));
   if (x < inner.x) return inner.x + inner.columns;
-  text(frame, x, y, adds, tone({ fg: TONE.ok }), inner);
-  text(frame, x + widthOf(adds) + 1, y, dels, tone({ fg: TONE.bad }), inner);
+  text(frame, x, y, adds, tone({ fg: palette().tone.ok }), inner);
+  text(frame, x + widthOf(adds) + 1, y, dels, tone({ fg: palette().tone.bad }), inner);
   return x;
 }
 
@@ -369,7 +369,8 @@ function drawTree(frame: Frame, rect: Rect, view: DiffView, theme: Theme): void 
     style: styles.style(focused ? theme.border : theme.muted),
   });
   if (inner.columns <= 0 || inner.rows <= 0) return;
-  const band = styles.style({ bg: FOCUS_BG });
+  const { focusBg } = palette();
+  const band = styles.style({ bg: focusBg });
 
   // What the tree holds: the heading, and the whole Diff's counts at the right edge.
   const added = view.files.reduce((sum, entry) => sum + entry.file.additions, 0);
@@ -386,7 +387,7 @@ function drawTree(frame: Frame, rect: Rect, view: DiffView, theme: Theme): void 
     const on = focused && view.tree.top + index === view.tree.cursor;
     if (on) paint(frame, { x: inner.x, y, columns: inner.columns, rows: 1 }, band);
     // Every style carries the band, so the cursor runs unbroken under the counts it holds.
-    const tone = (input: StyleInput): number => styles.style(on ? { ...input, bg: FOCUS_BG } : input);
+    const tone = (input: StyleInput): number => styles.style(on ? { ...input, bg: focusBg } : input);
     const x = inner.x + row.depth * 2;
     const node = row.node;
     // A folder leads with its fold marker; a file keeps that column blank, so both indent alike.
@@ -421,14 +422,15 @@ function drawPatch(frame: Frame, rect: Rect, view: DiffView, theme: Theme): void
   view.left = clamp(view.left, leftLimit(lines, heights, view.diff.top, inner.rows, codes[0]?.columns ?? 0));
 
   const bottom = inner.y + inner.rows;
+  const { focusBg } = palette();
   let y = inner.y;
   for (let i = view.diff.top; i < lines.length && y < bottom; i++) {
     const line = lines[i]!;
     const on = focused && i === view.diff.cursor;
     const tall = heights[i] ?? 1;
     // The band runs under every row the cursor's line takes, so a wrapped line says where it starts.
-    if (on) paint(frame, { x: inner.x, y, columns: inner.columns, rows: Math.min(tall, bottom - y) }, styles.style({ bg: FOCUS_BG }));
-    const tone = (input: StyleInput): number => styles.style(on ? { ...input, bg: FOCUS_BG } : input);
+    if (on) paint(frame, { x: inner.x, y, columns: inner.columns, rows: Math.min(tall, bottom - y) }, styles.style({ bg: focusBg }));
+    const tone = (input: StyleInput): number => styles.style(on ? { ...input, bg: focusBg } : input);
     if (line.kind === "file") drawFileHeader(frame, inner, line.entry, view.folded.has(line.entry.file.path), y, tone);
     else if (line.kind === "row" && (line.row.kind === "hunk" || line.row.kind === "note")) text(frame, inner.x, y, line.row.text, tone(theme.muted), inner);
     else drawCode(frame, inner, codes, line, view, y, tone, theme.muted, bottom);
@@ -446,7 +448,7 @@ function drawFileHeader(frame: Frame, inner: Rect, entry: DiffFile, folded: bool
 
 /** What a code line's text is drawn in: an added line takes the added colour, a removed one the
  * removed colour, and a context line the pane's own. */
-const rowInk = (row: Row): StyleInput => (row.kind === "add" ? { fg: TONE.ok } : row.kind === "del" ? { fg: TONE.bad } : {});
+const rowInk = (row: Row): StyleInput => (row.kind === "add" ? { fg: palette().tone.ok } : row.kind === "del" ? { fg: palette().tone.bad } : {});
 
 /** Where a code line's text goes on the pane, or on one side of Split: the column it starts at and
  * how many columns it takes. Both layouts leave the row's marker in the column before it. */

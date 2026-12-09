@@ -9,8 +9,8 @@ import { ago } from "../home.ts";
 import { repoShort } from "../repo-id.ts";
 import type { RepoCounts, SearchGroups, SearchHit, UntrackedRef } from "../search.ts";
 import { drawRule, overlay } from "./chrome.ts";
-import { NF, TONE, flagSlots, itemMark, type Mark } from "./icons.ts";
-import { FOCUS_BG } from "./item-list.ts";
+import { NF, flagSlots, itemMark, type Mark } from "./icons.ts";
+import { palette } from "./palette.ts";
 
 /** A PR's three flags — review, checks, Copilot — in their fixed slots, each one cell wide with a
  * gap after it, between the labels and the titles. */
@@ -191,6 +191,7 @@ function right(frame: Frame, box: Rect, y: number, words: string, style: number)
 /** The groups, from `state.top` down, scrolled so the cursor's row stays in the box. */
 function drawResults(frame: Frame, inner: Rect, state: SearchState, groups: SearchGroups, now: number): void {
   const { styles, theme } = frame;
+  const { tone, focusBg } = palette();
   const muted = styles.style(theme.muted);
   const lines = searchLines(groups);
   const area = inner.rows - 2;
@@ -228,21 +229,21 @@ function drawResults(frame: Frame, inner: Rect, state: SearchState, groups: Sear
     const { row, index } = line;
     const focused = index === state.cursor;
     // Every style takes the focus background, so the band runs unbroken under the row.
-    const paint = (input: StyleInput): number => styles.style(focused ? { ...input, bg: FOCUS_BG } : input);
+    const paint = (input: StyleInput): number => styles.style(focused ? { ...input, bg: focusBg } : input);
     if (focused) text(frame, inner.x, y, " ".repeat(inner.columns), paint({}), inner);
 
     if (row.kind === "untracked") continue;
     // The row's mark: an Item's own state, the open row's own, or the repository's octicon.
     const mark = row.kind === "open" ? OPEN_MARK : isItemHit(row.hit) ? itemMark(row.hit) : null;
     if (row.kind === "repo") text(frame, inner.x + 2, y, NF.repo, paint({}), inner);
-    else if (mark) text(frame, inner.x + 2, y, mark.glyph, paint({ fg: TONE[mark.tone] }), inner);
+    else if (mark) text(frame, inner.x + 2, y, mark.glyph, paint({ fg: tone[mark.tone] }), inner);
     const labelWidthHere = row.kind === "repo" ? Math.max(0, endX - labelX) : labelWidth;
     const labelEnd = text(frame, labelX, y, truncate(labelOf(row), labelWidthHere), paint(theme.muted), inner);
     // A PR's flags in their three slots, which every row keeps: blank where it has none.
     if (row.hit.kind === "pr" && row.hit.flags) {
       let slot = flagsX;
       for (const flag of flagSlots({ isDraft: row.hit.isDraft, ...row.hit.flags })) {
-        if (flag) text(frame, slot, y, flag.glyph, paint({ fg: TONE[flag.tone] }), inner);
+        if (flag) text(frame, slot, y, flag.glyph, paint({ fg: tone[flag.tone] }), inner);
         slot += SLOT_WIDTH;
       }
     }
@@ -257,8 +258,9 @@ function drawResults(frame: Frame, inner: Rect, state: SearchState, groups: Sear
 /** The `owner/name` Search would track: what it says, and the button `enter` presses. */
 function drawUntracked(frame: Frame, inner: Rect, ref: UntrackedRef): void {
   const { styles, theme } = frame;
+  const { focusBg } = palette();
   const muted = styles.style(theme.muted);
-  const band = styles.style({ bg: FOCUS_BG });
+  const band = styles.style({ bg: focusBg });
   const bottom = inner.y + inner.rows;
   let y = inner.y + 2;
 
@@ -272,8 +274,8 @@ function drawUntracked(frame: Frame, inner: Rect, ref: UntrackedRef): void {
   if (y < bottom) {
     text(frame, inner.x, y, " ".repeat(inner.columns), band, inner);
     const chipEnd = text(frame, inner.x + 2, y, " track ", styles.style({ inverse: true }), inner);
-    text(frame, chipEnd + 2, y, truncate(`Track ${ref.repo}`, Math.max(0, inner.columns - (chipEnd - inner.x) - 12)), styles.style({ bold: true, bg: FOCUS_BG }), inner);
-    right(frame, inner, y, "enter", styles.style({ ...theme.muted, bg: FOCUS_BG }));
+    text(frame, chipEnd + 2, y, truncate(`Track ${ref.repo}`, Math.max(0, inner.columns - (chipEnd - inner.x) - 12)), styles.style({ bold: true, bg: focusBg }), inner);
+    right(frame, inner, y, "enter", styles.style({ ...theme.muted, bg: focusBg }));
     y += 2;
   }
 

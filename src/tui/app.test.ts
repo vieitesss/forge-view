@@ -10,6 +10,8 @@ import { openStore, type Store } from "../store/index.ts";
 import { settle } from "../agent/fake-runner.ts";
 import { screenStack, tuiParts, type TuiDeps } from "./app.ts";
 import { COPIED_MS } from "./chrome.ts";
+import { NF } from "./icons.ts";
+import { DARK, LIGHT, usePalette } from "./palette.ts";
 import type { Intent, Screen } from "./screen.ts";
 
 const pr = (number: number): ListedPR => ({
@@ -33,7 +35,7 @@ const pr = (number: number): ListedPR => ({
 });
 
 /** The parts over an in-memory store, with the repeating redraw handed to the test. */
-const parts = (options: { quit?: () => void; store?: Store } = {}) => {
+const parts = (options: { quit?: () => void; store?: Store; rows?: number; warning?: string } = {}) => {
   const clock = fakeClock();
   const store = options.store ?? openStore(":memory:", clock);
   let tick = (): void => {};
@@ -48,6 +50,7 @@ const parts = (options: { quit?: () => void; store?: Store } = {}) => {
     clock,
     open: () => {},
     quit: options.quit ?? (() => {}),
+    warning: options.warning ?? null,
     setTimer: (each) => {
       tick = each;
       return () => {
@@ -56,9 +59,14 @@ const parts = (options: { quit?: () => void; store?: Store } = {}) => {
     },
   };
   const built = tuiParts(deps);
-  const app = createTestApp({ columns: 120, rows: 16, view: built.view, keys: built.key });
-  return { ...built, app, store, clock, tick: () => tick(), cancelled: () => cancelled };
+  const app = createTestApp({ columns: 120, rows: options.rows ?? 16, view: built.view, keys: built.key });
+  /** Answers the app's background question as the terminal does: an OSC 11 reply on stdin. */
+  const reply = (colour: string): void => app.input(`\x1b]11;${colour}\x1b\\`);
+  return { ...built, app, store, clock, reply, tick: () => tick(), cancelled: () => cancelled };
 };
+
+// A test that asks for the dark palette puts the light one back for the rest of the file.
+afterEach(() => usePalette(LIGHT));
 
 test("the timer draws what the poller wrote, without a key", () => {
   const tui = parts();
@@ -127,6 +135,92 @@ test("stopping the parts cancels the redraw, once", () => {
   tui.stop();
 
   expect(tui.cancelled()).toBe(1);
+});
+
+/** A Home with one PR that carries a diff in its body: the focused row, and the Preview's diff. */
+const homeWithDiff = (tui: ReturnType<typeof parts>): void => {
+  tui.store.track("acme/busy");
+  tui.store.putRepo("acme/busy", {
+    repo: "acme/busy",
+    url: "https://github.com/acme/busy",
+    openPRs: [{ ...pr(7), checks: "SUCCESS", body: "```diff\n@@ -1,2 +1,2 @@\n-const b = 2;\n+const b = 3;\n```" }],
+    openIssues: [],
+    closedPRsLast30Days: [],
+    closedLast30Days: [],
+  });
+};
+
+/** The row the list's Item is on: the state glyph and its number, which the Preview's ref never
+ * puts together. */
+const itemRow = (lines: readonly string[]): number => {
+  const y = lines.findIndex((line) => line.includes(`${NF.pullRequest} #7`));
+  expect(y, "#7 on screen").toBeGreaterThanOrEqual(0);
+  return y;
+};
+
+test("a dark terminal draws the focused row and a body's diff in the dark palette", () => {
+  const tui = parts({ rows: 24 });
+  homeWithDiff(tui);
+  tui.tick();
+  tui.app.settle();
+
+  // The terminal answers the app's OSC 11 question: its background is #0e0e0f, the website's page.
+  tui.reply("rgb:0e0e/0e0e/0f0f");
+
+  const lines = tui.app.screen();
+  const y = itemRow(lines);
+  // The focused Item's two rows sit on the dark tint, from edge to edge.
+  for (const row of [y, y + 1]) expect(tui.app.cell(0, row).bg).toBe(DARK.focusBg);
+  // The checks dot keeps its state colour, in the dark set.
+  expect(tui.app.cell(lines[y + 1]!.indexOf(NF.dot), y + 1).fg).toBe(DARK.tone.ok);
+  // A diff in the Preview's body bands its lines the way the website's dark scheme does.
+  const added = lines.findIndex((line) => line.includes("+const b = 3;"));
+  const removed = lines.findIndex((line) => line.includes("-const b = 2;"));
+  expect(tui.app.cell(lines[added]!.indexOf("+const b = 3;"), added).bg).toBe(DARK.addBg);
+  expect(tui.app.cell(lines[removed]!.indexOf("-const b = 2;"), removed).bg).toBe(DARK.delBg);
+});
+
+test("a light answer, or none, keeps the light palette", () => {
+  const tui = parts();
+  homeWithDiff(tui);
+  tui.tick();
+  tui.app.settle();
+
+  // No answer: the light palette the TUI has always drawn in.
+  expect(tui.app.cell(0, itemRow(tui.app.screen())).bg).toBe(LIGHT.focusBg);
+
+  tui.reply("rgb:0e0e/0e0e/0f0f");
+  expect(tui.app.cell(0, itemRow(tui.app.screen())).bg).toBe(DARK.focusBg);
+
+  tui.reply("rgb:ffff/ffff/ffff");
+  expect(tui.app.cell(0, itemRow(tui.app.screen())).bg).toBe(LIGHT.focusBg);
+});
+
+test("only the background's answer picks the palette, not another question's", () => {
+  const tui = parts();
+  homeWithDiff(tui);
+  tui.tick();
+  tui.app.settle();
+
+  tui.reply("rgb:0e0e/0e0e/0f0f");
+  expect(tui.app.cell(0, itemRow(tui.app.screen())).bg).toBe(DARK.focusBg);
+
+  // The terminal also answers an OSC 10 foreground question, which is not the background's: the
+  // reply's text is `10;rgb:ffff/ffff/ffff` with its own query number in front.
+  tui.app.input("\x1b]10;rgb:ffff/ffff/ffff\x1b\\");
+  expect(tui.app.cell(0, itemRow(tui.app.screen())).bg).toBe(DARK.focusBg);
+});
+
+test("the terminal's answer to the background question is not a key press", () => {
+  const tui = parts({ warning: "the website is running on this store" });
+  const before = tui.app.screen().join("\n");
+
+  tui.reply("rgb:0e0e/0e0e/0f0f");
+
+  // Every key dismisses the warning; the reply is not a key, so the warning and the rest of the
+  // screen's text stay as they were.
+  expect(tui.app.screen().join("\n")).toBe(before);
+  expect(before).toContain("the website is running on this store");
 });
 
 /** A repository view standing in for the ones still to come: it draws, and the app draws around it. */

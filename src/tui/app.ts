@@ -12,8 +12,8 @@ import { spawnRunner, updatePullRequestBranch } from "../github/index.ts";
 import type { Poller } from "../poller/index.ts";
 import { COPIED_MS, drawCopied, drawFooter, drawHelp, drawRule, drawTopBar } from "./chrome.ts";
 import { homeScreen, type HomeDeps } from "./home.ts";
-import { TONE } from "./icons.ts";
 import { itemScreen } from "./item-view.ts";
+import { followBackground, palette } from "./palette.ts";
 import type { HelpEntry, Intent, ItemOpener, Screen, ScreenDeps } from "./screen.ts";
 import { searchScreen } from "./search-screen.ts";
 
@@ -86,7 +86,7 @@ export interface ScreenStack {
 function drawFailure(frame: Frame, body: Rect, message: string): void {
   if (body.rows < 1 || body.columns < 1) return;
   const words = truncate(`could not draw this frame: ${message}`, Math.max(0, body.columns - 1));
-  text(frame, body.x, body.y, words, frame.styles.style({ fg: TONE.bad }), body);
+  text(frame, body.x, body.y, words, frame.styles.style({ fg: palette().tone.bad }), body);
 }
 
 /** An error's own words, for a frame that has to say them. */
@@ -289,10 +289,23 @@ export function tuiParts(deps: TuiDeps): TuiParts {
       redraw = frame.redraw;
       stack.view(frame);
     },
-    key: (key, frame) => stack.key(key, frame),
+    key: (key, frame) => {
+      // The terminal's answer to the background question is not a key press: it picks the palette
+      // and draws the frame again, before any screen, warning or popup sees it.
+      if (key.name === "reply") {
+        followBackground(key.text);
+        frame.redraw();
+        return true;
+      }
+      return stack.key(key, frame);
+    },
     stop: halt,
   };
 }
+
+/** The one question the TUI asks the terminal: its background colour, as OSC 11. The answer comes
+ * back as a `reply` key, which the parts read for the palette (src/tui/palette.ts). */
+const ASK_BACKGROUND = "\x1b]11;?\x1b\\";
 
 /** Runs the screens in the terminal until the owner quits, and reports the exit code. */
 export async function runTui(deps: TuiDeps): Promise<number> {
@@ -300,6 +313,10 @@ export async function runTui(deps: TuiDeps): Promise<number> {
   const parts = tuiParts({ ...deps, quit: () => quit() });
   const app = runApp({ view: parts.view, keys: parts.key });
   quit = () => app.stop();
+  // Asked once the terminal is taken over, so its answer is read as a key instead of sitting until
+  // a newline. `runApp` keeps `tui`'s terminal to itself, so the query is written here; a terminal
+  // that never answers, or one behind a pipe, leaves the light palette in place.
+  if (process.stdout.isTTY) process.stdout.write(ASK_BACKGROUND);
   const code = await app.done();
   parts.stop();
   return code;

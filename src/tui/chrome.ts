@@ -5,7 +5,7 @@
 import { drawBox, text, truncate, widthOf, type Frame, type Rect } from "tui";
 
 import type { PollerStatus } from "../poller/index.ts";
-import { TONE } from "./icons.ts";
+import { palette } from "./palette.ts";
 import type { HelpEntry } from "./screen.ts";
 
 /** How long the popup that `y` raises stays on screen. */
@@ -31,7 +31,7 @@ export function drawRule(frame: Frame, rule: Rect): void {
 export function drawFooter(frame: Frame, foot: Rect, hints: string, warning: string | null): void {
   const { styles, theme } = frame;
   const words = warning ? `${warning}${WARNING_DISMISSES}` : hints;
-  const tone = warning ? styles.style({ fg: TONE.wait }) : styles.style(theme.muted);
+  const tone = warning ? styles.style({ fg: palette().tone.wait }) : styles.style(theme.muted);
   text(frame, foot.x, foot.y, truncate(words, foot.columns), tone, foot);
 }
 
@@ -49,7 +49,7 @@ export function drawCopied(frame: Frame, body: Rect, url: string): void {
   if (columns < 6 || body.rows < 3) return;
   const box: Rect = { x: body.x + body.columns - columns, y: body.y + body.rows - 3, columns, rows: 3 };
   const inner = overlay(frame, box, { style: styles.style(theme.border) });
-  text(frame, inner.x + 1, inner.y, truncate(`Copied ${url}`, inner.columns - 2), styles.style({ fg: TONE.ok }), inner);
+  text(frame, inner.x + 1, inner.y, truncate(`Copied ${url}`, inner.columns - 2), styles.style({ fg: palette().tone.ok }), inner);
 }
 
 /** The keys as a box over the screen: `?` opens it, `?` or `escape` closes it. */

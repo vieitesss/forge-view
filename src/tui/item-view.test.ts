@@ -7,8 +7,8 @@ import { openStore } from "../store/index.ts";
 import type { Store } from "../store/index.ts";
 import { screenStack } from "./app.ts";
 import { homeScreen } from "./home.ts";
-import { NF, TONE } from "./icons.ts";
-import { FOCUS_BG } from "./item-list.ts";
+import { NF } from "./icons.ts";
+import { LIGHT } from "./palette.ts";
 import { itemScreen } from "./item-view.ts";
 import type { Screen } from "./screen.ts";
 
@@ -481,7 +481,7 @@ const focused = (page: Page, ref: string): boolean => {
   const lines = page.screen();
   const y = lines.findIndex((line) => line.includes(ref));
   if (y < 0) return false;
-  return page.app.cell(lines[y]!.indexOf(ref), y).bg === FOCUS_BG;
+  return page.app.cell(lines[y]!.indexOf(ref), y).bg === LIGHT.focusBg;
 };
 
 test("L opens the Links list, grouped by Link type, with the empty groups hidden", () => {
@@ -904,7 +904,7 @@ test("the base-branch note draws the sync octicon in the text colour and the ale
 
   expect(line).toContain(`${NF.sync} behind base`);
   // The sync octicon is the terminal's text colour; the words it sits beside are the muted ones.
-  expect(page.app.cell(line.indexOf(NF.sync), y).fg).not.toBe(TONE.muted);
+  expect(page.app.cell(line.indexOf(NF.sync), y).fg).not.toBe(LIGHT.tone.muted);
 
   const clashing = show();
   clashing.store.track("acme/busy");
@@ -914,7 +914,7 @@ test("the base-branch note draws the sync octicon in the text colour and the ale
   const at = clash.findIndex((row) => row.includes("conflicts with base"));
 
   expect(clash[at]).toContain(`${NF.alert} conflicts with base`);
-  expect(clashing.app.cell(clash[at]!.indexOf(NF.alert), at).fg).toBe(TONE.bad);
+  expect(clashing.app.cell(clash[at]!.indexOf(NF.alert), at).fg).toBe(LIGHT.tone.bad);
 });
 
 test("an Issue's header says the Issue it hangs under, whether it is pinned, then its Links", () => {
@@ -1361,7 +1361,7 @@ const bandOf = (page: Page): string => {
   const lines = page.screen();
   for (let y = 0; y < lines.length; y += 1) {
     for (let x = 0; x < (lines[y]?.length ?? 0); x += 1) {
-      if (page.app.cell(x, y).bg === FOCUS_BG) return lines[y]!.trimStart();
+      if (page.app.cell(x, y).bg === LIGHT.focusBg) return lines[y]!.trimStart();
     }
   }
   return "";

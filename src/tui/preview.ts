@@ -9,18 +9,13 @@ import { linkRows } from "../github/links.ts";
 import { ago } from "../home.ts";
 import type { Store } from "../store/index.ts";
 import { htmlToMarkdown } from "./body.ts";
-import { TONE, flagSlots, itemMark, type Mark } from "./icons.ts";
+import { flagSlots, itemMark, type Mark } from "./icons.ts";
 import type { ItemRow } from "./item-list.ts";
 import { pageOf } from "./page.ts";
+import { palette, type Palette } from "./palette.ts";
 
 /** Under this many columns the Preview hides and the list takes the screen (ADR 0006). */
 export const PREVIEW_MIN_COLUMNS = 100;
-
-/** What the website fills a diff's lines with (`--add-bg`, `--del-bg`, `--hunk-bg` in
- * src/web/styles.ts), so an Item's diff and the site's read alike. */
-const ADD_BG = "#dafbe1";
-const DEL_BG = "#ffebe9";
-const HUNK_BG = "#ececee";
 
 /** A fenced block's opening fence: its marker, and the language written after it. */
 const FENCE = /^ {0,3}(`{3,}|~{3,})(.*)$/;
@@ -81,11 +76,12 @@ function findRun(lines: readonly Line[], run: readonly Line[], from: number): nu
  * rows banded to the block's width as GitHub and the website band them. */
 function drawDiffBlock(rows: readonly Line[], body: readonly string[], frame: Frame, columns: number): Line[] {
   const { styles, theme } = frame;
+  const { tone, addBg, delBg, hunkBg } = palette();
   /** What a line's role is drawn in, or null for the lines that stay the block's own code text. */
   const inkOf = (kind: DiffLine): number | null => {
-    if (kind === "add") return styles.style({ fg: TONE.ok, bg: ADD_BG });
-    if (kind === "del") return styles.style({ fg: TONE.bad, bg: DEL_BG });
-    if (kind === "hunk") return styles.style(mergeStyles(theme.muted, { bg: HUNK_BG }));
+    if (kind === "add") return styles.style({ fg: tone.ok, bg: addBg });
+    if (kind === "del") return styles.style({ fg: tone.bad, bg: delBg });
+    if (kind === "hunk") return styles.style(mergeStyles(theme.muted, { bg: hunkBg }));
     if (kind === "file") return styles.style({ ...theme.code, bold: true });
     return null;
   };
@@ -161,15 +157,19 @@ export interface PreviewView {
 
 /** An Item's Markdown, laid out for a width and cached once per frame's styles: every screen with
  * a Preview lays out from one of these. Its raw HTML turns into Markdown first, once per body, and
- * a diff block in it is drawn as a diff. */
+ * a diff block in it is drawn as a diff. A laid line carries the style ids it was drawn with, so a
+ * change of palette lays the body out again. */
 export function markdownLines(): Lay {
   let markdown: ReturnType<typeof createMarkdown> | null = null;
   let body: { source: string; markdown: string } | null = null;
-  let drawn: { source: string; columns: number; lines: Line[] } | null = null;
+  let drawn: { source: string; columns: number; palette: Palette; lines: Line[] } | null = null;
   return (frame, source, columns) => {
     markdown ??= createMarkdown(frame.styles, frame.theme);
     if (body?.source !== source) body = { source, markdown: htmlToMarkdown(source) };
-    if (drawn?.source !== source || drawn.columns !== columns) drawn = { source, columns, lines: diffFences(markdown, body.markdown, frame, columns) };
+    const scheme = palette();
+    if (drawn?.source !== source || drawn.columns !== columns || drawn.palette !== scheme) {
+      drawn = { source, columns, palette: scheme, lines: diffFences(markdown, body.markdown, frame, columns) };
+    }
     return drawn.lines;
   };
 }
@@ -213,11 +213,11 @@ export function drawPreview(frame: Frame, rect: Rect, subject: PreviewSubject | 
   }
   const { item, pr } = subject;
   const mark = itemMark(item);
-  const ink = styles.style({ fg: TONE[mark.tone] });
+  const ink = styles.style({ fg: palette().tone[mark.tone] });
 
   let y = inner.y;
   text(frame, inner.x, y, mark.glyph, ink, inner);
-  text(frame, inner.x + 2, y, mark.word, styles.style({ fg: TONE[mark.tone], bold: true }), inner);
+  text(frame, inner.x + 2, y, mark.word, styles.style({ fg: palette().tone[mark.tone], bold: true }), inner);
   if (inner.columns > 12) text(frame, inner.x + 10, y, `${item.repo}#${item.number}`, muted, inner);
 
   // The title, then who opened it and when: one line after another, no gaps.
@@ -246,8 +246,8 @@ export function drawPreview(frame: Frame, rect: Rect, subject: PreviewSubject | 
     for (const flag of flags) {
       const flagWidth = 2 + widthOf(flag.word);
       if (x + flagWidth > inner.x + inner.columns) break;
-      text(frame, x, y, flag.glyph, styles.style({ fg: TONE[flag.tone] }), inner);
-      text(frame, x + 2, y, flag.word, styles.style({ fg: TONE[flag.tone] }), inner);
+      text(frame, x, y, flag.glyph, styles.style({ fg: palette().tone[flag.tone] }), inner);
+      text(frame, x + 2, y, flag.word, styles.style({ fg: palette().tone[flag.tone] }), inner);
       x += flagWidth + 3;
     }
     if (links) {

@@ -41,9 +41,10 @@ import {
   type DiffRemembered,
   type DiffView,
 } from "./diff-view.ts";
-import { FOLD, NF, TONE, checksMark, copilotMark, flagSlots, itemMark, reviewMark, type Mark, type Tone } from "./icons.ts";
-import { FLAGS_COLUMNS, FOCUS_BG, clampListTop } from "./item-list.ts";
+import { FOLD, NF, checksMark, copilotMark, flagSlots, itemMark, reviewMark, type Mark, type Tone } from "./icons.ts";
+import { FLAGS_COLUMNS, clampListTop } from "./item-list.ts";
 import { pageOf } from "./page.ts";
+import { palette } from "./palette.ts";
 import { markdownLines, type Lay } from "./preview.ts";
 import type { HelpEntry, Intent, Screen, ScreenDeps } from "./screen.ts";
 
@@ -418,7 +419,8 @@ function drawEntryHead(frame: Frame, pane: Rect, entry: HistoryEntry, folded: bo
   // A tall entry scrolled up past the pane's top edge has its header out of sight.
   if (y < pane.y || y >= pane.y + pane.rows) return;
   const { styles, theme } = frame;
-  const paint = (input: StyleInput): number => styles.style(focused ? { ...input, bg: FOCUS_BG } : input);
+  const { focusBg } = palette();
+  const paint = (input: StyleInput): number => styles.style(focused ? { ...input, bg: focusBg } : input);
   const row: Rect = { x: pane.x, y, columns: pane.columns, rows: 1 };
   if (focused) text(frame, pane.x, y, " ".repeat(pane.columns), paint({}), row);
   text(frame, pane.x, y, !foldsAtAll(entry) ? " " : folded ? FOLD.closed : FOLD.open, paint(theme.muted), row);
@@ -659,13 +661,14 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
    * It draws from the Item alone, so a page the listing carries draws all of it before its detail. */
   function drawHead(frame: Frame, rect: Rect, item: Item, detail: ItemDetail | null, links: number, now: number, y: number, bottom: number): number {
     const { styles, theme } = frame;
+    const { tone } = palette();
     const muted = styles.style(theme.muted);
     const row = (at: number): Rect => ({ x: rect.x, y: at, columns: rect.columns, rows: 1 });
     const mark = itemMark(item);
-    const ink = styles.style({ fg: TONE[mark.tone] });
+    const ink = styles.style({ fg: tone[mark.tone] });
 
     text(frame, rect.x, y, mark.glyph, ink, row(y));
-    text(frame, rect.x + 2, y, mark.word, styles.style({ fg: TONE[mark.tone], bold: true }), row(y));
+    text(frame, rect.x + 2, y, mark.word, styles.style({ fg: tone[mark.tone], bold: true }), row(y));
     const ref = `${item.repo}#${item.number}`;
     const refX = text(frame, rect.x + 2 + widthOf(mark.word) + 2, y, ref, muted, row(y));
     // Who opened it and when, at the right edge, when the ref leaves it room.
@@ -709,10 +712,10 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
       if (i) x = text(frame, x, y, " · ", muted, row(y));
       // A glyph keeps a space before its word, as the Preview's flags row draws it.
       if (part.glyph) {
-        text(frame, x, y, part.glyph, styles.style(part.ink ? { fg: TONE[part.ink] } : {}), row(y));
+        text(frame, x, y, part.glyph, styles.style(part.ink ? { fg: tone[part.ink] } : {}), row(y));
         x += 2;
       }
-      x = text(frame, x, y, truncate(part.word, Math.max(0, rect.x + rect.columns - x)), styles.style({ fg: TONE[part.tone] }), row(y));
+      x = text(frame, x, y, truncate(part.word, Math.max(0, rect.x + rect.columns - x)), styles.style({ fg: tone[part.tone] }), row(y));
     }
     return y + 1;
   }
@@ -781,10 +784,11 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
    * slots, its title, its relation. */
   function drawLink(frame: Frame, inner: Rect, row: LinkRow, y: number, focused: boolean, columns: RowColumns, item: Item): void {
     const { styles, theme } = frame;
+    const { focusBg, tone: ink } = palette();
     const known = deps.store.itemSummary(row.repo, row.number);
     const mark = known ? itemMark(known) : null;
-    const tone = TONE[mark?.tone ?? "muted"];
-    const paint = (input: StyleInput): number => styles.style(focused ? { ...input, bg: FOCUS_BG } : input);
+    const tone = ink[mark?.tone ?? "muted"];
+    const paint = (input: StyleInput): number => styles.style(focused ? { ...input, bg: focusBg } : input);
     if (focused) text(frame, inner.x, y, " ".repeat(inner.columns), paint({}), inner);
     text(frame, inner.x + 2, y, mark?.glyph ?? "·", paint({ fg: tone }), inner);
     const ref = `${row.repo}#${row.number}`;
@@ -794,7 +798,7 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
     const pr = listedPR(row);
     if (pr) {
       for (const [i, flag] of flagSlots(pr).entries()) {
-        if (flag) text(frame, columns.slots + i * 2, y, flag.glyph, paint({ fg: TONE[flag.tone] }), inner);
+        if (flag) text(frame, columns.slots + i * 2, y, flag.glyph, paint({ fg: ink[flag.tone] }), inner);
       }
     }
     const relation = relationOf(row, item);

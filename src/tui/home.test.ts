@@ -8,9 +8,9 @@ import type { Store } from "../store/index.ts";
 import { screenStack } from "./app.ts";
 import { COPIED_MS } from "./chrome.ts";
 import { homeScreen } from "./home.ts";
-import { FOCUS_BG } from "./item-list.ts";
+import { LIGHT } from "./palette.ts";
 import { PREVIEW_MIN_COLUMNS } from "./preview.ts";
-import { NF, TONE } from "./icons.ts";
+import { NF } from "./icons.ts";
 
 /** Six minutes before the fake clock's now, so rows and the Preview say how old an Item is. */
 const ago = (ms: number): string => new Date(EPOCH - ms).toISOString();
@@ -216,10 +216,10 @@ test("the focused Item's two rows sit on a background from edge to edge, and the
   const last = PREVIEW_MIN_COLUMNS - 2;
 
   expect(lines.join("\n")).not.toContain(">");
-  for (const row of [y, y + 1]) for (const x of [0, lines[y + 1]!.indexOf(NF.dot), last]) expect(screen.app.cell(x, row).bg).toBe(FOCUS_BG);
+  for (const row of [y, y + 1]) for (const x of [0, lines[y + 1]!.indexOf(NF.dot), last]) expect(screen.app.cell(x, row).bg).toBe(LIGHT.focusBg);
   // The icons keep their colours on it.
-  expect(screen.app.cell(lines[y + 1]!.indexOf(NF.dot), y + 1).fg).toBe(TONE.ok);
-  expect(screen.app.cell(0, y + 2).bg).not.toBe(FOCUS_BG);
+  expect(screen.app.cell(lines[y + 1]!.indexOf(NF.dot), y + 1).fg).toBe(LIGHT.tone.ok);
+  expect(screen.app.cell(0, y + 2).bg).not.toBe(LIGHT.focusBg);
 
   screen.app.press("j");
   expect(focused(screen, 8)).toBe(true);
@@ -332,7 +332,7 @@ test("j and k move between Items, and the Preview follows", () => {
 /** The focus is on `#number`: its row sits on the focus background. */
 const focused = (screen: Screen, number: number): boolean => {
   const y = screen.screen().findIndex((line) => line.includes(`${NF.pullRequest} #${number} `));
-  return y >= 0 && screen.app.cell(0, y).bg === FOCUS_BG;
+  return y >= 0 && screen.app.cell(0, y).bg === LIGHT.focusBg;
 };
 
 test("d and u move half a page, gg and G go to the ends, and the arrows move one", () => {
@@ -624,7 +624,7 @@ test("enter on a header nothing has fetched yet opens its Repository view, as on
   const header = lines.findIndex((line) => line.startsWith("acme/new"));
 
   // With nothing to list, the header is the row the keys are on, so `enter` opens it.
-  expect(screen.app.cell(0, header).bg).toBe(FOCUS_BG);
+  expect(screen.app.cell(0, header).bg).toBe(LIGHT.focusBg);
   screen.app.press("enter");
   expect(screen.screen()[0]).toContain("Home › acme/new");
 });
@@ -645,10 +645,10 @@ test("a repository with listings but nothing in flight draws its header and a di
 
   // Nothing is in flight, so the header is the row the keys are on: the hint is not a stop, and
   // no key past the header lands on it.
-  expect(screen.app.cell(0, header).bg).toBe(FOCUS_BG);
+  expect(screen.app.cell(0, header).bg).toBe(LIGHT.focusBg);
   screen.app.press("j");
-  expect(screen.app.cell(0, header + 1).bg).not.toBe(FOCUS_BG);
-  expect(screen.app.cell(0, header).bg).toBe(FOCUS_BG);
+  expect(screen.app.cell(0, header + 1).bg).not.toBe(LIGHT.focusBg);
+  expect(screen.app.cell(0, header).bg).toBe(LIGHT.focusBg);
 
   // A repository is tracked and on screen, so the sentence that stood in for it is gone.
   expect(screen.text()).not.toContain("No In-flight PRs or Pinned Issues in any Tracked Repository.");
@@ -664,7 +664,7 @@ test("r on a repository header opens its Repository view, as it does on an Item"
 
   // Nothing is in flight, so the keys start on the header: `r` opens the repository it names.
   const header = screen.screen().findIndex((line) => line.startsWith("acme/quiet ─"));
-  expect(screen.app.cell(0, header).bg).toBe(FOCUS_BG);
+  expect(screen.app.cell(0, header).bg).toBe(LIGHT.focusBg);
   screen.app.press("r");
   expect(screen.screen()[0]).toContain("Home › acme/quiet");
 });
@@ -697,7 +697,7 @@ test("each state and flag is the website's octicon in the website's colour", () 
   const x = lines[y]!.indexOf(NF.pullRequest);
 
   expect(screen.app.cell(x, y).text).toBe(NF.pullRequest);
-  expect(screen.app.cell(x, y).fg).toBe(TONE.ok);
+  expect(screen.app.cell(x, y).fg).toBe(LIGHT.tone.ok);
 });
 
 test("? opens the keys, and ? or escape closes them", () => {
@@ -747,13 +747,13 @@ test("a repository's group header takes the focus band, and Home looks as it did
   const header = (): number => screen.screen().findIndex((line) => line.startsWith("acme/busy"));
 
   // The first Item holds the focus until a key moves it: the header stays plain.
-  expect(screen.app.cell(0, header()).bg).not.toBe(FOCUS_BG);
+  expect(screen.app.cell(0, header()).bg).not.toBe(LIGHT.focusBg);
 
   screen.app.press("k");
-  expect(screen.app.cell(0, header()).bg).toBe(FOCUS_BG);
+  expect(screen.app.cell(0, header()).bg).toBe(LIGHT.focusBg);
 
   screen.app.press("j");
-  expect(screen.app.cell(0, header()).bg).not.toBe(FOCUS_BG);
+  expect(screen.app.cell(0, header()).bg).not.toBe(LIGHT.focusBg);
 });
 
 test("Home's footer is the sketch's line: the common keys, and the ones every screen answers", () => {
