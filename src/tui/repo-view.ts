@@ -5,7 +5,7 @@
 // every screen's, and live in chrome.ts, item-list.ts and preview.ts; the app keeps the keys every
 // screen answers.
 
-import { drawBox, split, text, widthOf, wrap, type Frame, type Key, type Rect } from "tui";
+import { split, text, widthOf, wrap, type Frame, type Key, type Rect } from "tui";
 
 import type { RepoItems } from "../github/index.ts";
 import { CLOSED_WINDOW, NO_CLOSED_ISSUES, NO_CLOSED_PRS, NO_OPEN_ISSUES, NO_OPEN_PRS } from "../repo.ts";
@@ -24,8 +24,8 @@ type Tab = (typeof TABS)[number];
 /** Which of a tab's two lists is on screen: `c` swaps the active tab's. */
 type List = "open" | "closed";
 
-/** How many rows the tab strip takes: the active tab's box, its label, and the box's bottom. */
-const TABS_ROWS = 3;
+/** How many rows the tab strip takes: one row of tab labels. */
+const TABS_ROWS = 1;
 
 /** What a tab is called on its label. */
 const TAB_NAME: Record<Tab, string> = { prs: "PRs", issues: "Issues" };
@@ -202,27 +202,23 @@ export function repoScreen(deps: RepoDeps): Screen {
     return cornerText(deps.poller.status(), model.fetchedAt, state.reloading, now);
   }
 
-  /** The tab strip: each tab's name, its list and its count, `|` apart, with the active one boxed. */
+  /** The tab strip: each tab's name, its list and its count, `|` apart, the active one bold. */
   function drawTabs(frame: Frame, strip: Rect, counts: Record<Tab, number> | null): void {
     const { styles, theme } = frame;
     const muted = styles.style(theme.muted);
-    let x = strip.x + 1;
+    // The labels sit in the Items' glyph column, as the box's border and its padding left them.
+    let x = strip.x + 2;
     for (const tab of TABS) {
       // A `|` between the tabs, as the sketch draws them: a column of air on either side.
       if (tab !== TABS[0]) {
-        text(frame, x + 1, strip.y + 1, "|", muted, strip);
+        text(frame, x + 1, strip.y, "|", muted, strip);
         x += 3;
       }
       const label = labelOf(tab, state.list[tab], counts ? counts[tab] : null);
       const columns = widthOf(label);
-      if (tab === state.tab) {
-        const box: Rect = { x, y: strip.y, columns: columns + 2, rows: TABS_ROWS };
-        const inner = drawBox(frame.cells, box, { style: styles.style(theme.border) });
-        text(frame, inner.x, inner.y, label, styles.style({ bold: true }), inner);
-      } else {
-        text(frame, x + 1, strip.y + 1, label, muted, strip);
-      }
-      x += columns + 2;
+      const style = tab === state.tab ? styles.style({ bold: true }) : muted;
+      text(frame, x, strip.y, label, style, strip);
+      x += columns;
     }
   }
 

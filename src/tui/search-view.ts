@@ -170,7 +170,7 @@ export function draw(frame: Frame, rect: Rect, state: SearchState, groups: Searc
     styles.style({}),
     inner,
   );
-  if (state.focus === "query") text(frame, typed + 1, inner.y, "▉", muted, inner);
+  if (state.focus === "query") text(frame, typed, inner.y, "▉", muted, inner);
   const corner = groups.untracked ? "not tracked" : `${rows.length} results`;
   right(frame, inner, inner.y, corner, muted);
   drawRule(frame, { x: inner.x, y: inner.y + 1, columns: inner.columns, rows: 1 });

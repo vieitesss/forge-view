@@ -111,6 +111,22 @@ test("the query's results are grouped, each group with its count", () => {
   expect(shown.at("Issues")).toBeLessThan(shown.at("Tracked Repositories"));
 });
 
+test("the cursor sits in the cell right after the last typed character", () => {
+  const typed = overlay("345");
+  const line = typed.lines()[typed.at("/ 345")] ?? "";
+
+  // `/ 345▉`: the prompt, one space, what is typed, then the cursor in the cell after it.
+  expect(line).toContain("/ 345▉");
+  expect(line.indexOf("▉")).toBe(line.indexOf("/ 345") + 5);
+
+  // With nothing typed the cursor is the cell right after the prompt's one space.
+  const blank = overlay("");
+  const empty = blank.lines()[blank.at("/")] ?? "";
+
+  expect(empty).toContain("/ ▉");
+  expect(empty.indexOf("▉")).toBe(empty.indexOf("/") + 2);
+});
+
 test("an Item row is its short repository and number, its title, and its age", () => {
   const line = overlay("provisioner").lines()[overlay("provisioner").at("firestartr#314")] ?? "";
 
