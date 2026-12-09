@@ -28,7 +28,7 @@ const FOLDED = "▷";
 /** Split's divider between the old line on the left and the new one on the right. */
 const DIVIDER = "│";
 
-/** The width the diff pane needs before Split is worth showing on its own; below it, Stacked. */
+/** The width the diff area needs before Split is worth showing on its own; below it, Stacked. */
 export const SPLIT_MIN_COLUMNS = 120;
 
 // Where the store keeps the Diff's choices between runs. `tui.diff.wrap` joins them when `w` wraps.
@@ -322,7 +322,7 @@ function drawPatch(frame: Frame, rect: Rect, view: DiffView, theme: Theme): void
 
   // The owner's choice wins; with none, the pane's own width decides, and `s` then flips what the
   // last draw showed, so the key never needs the width.
-  view.showsSplit = view.split ?? inner.columns >= SPLIT_MIN_COLUMNS;
+  view.showsSplit = view.split ?? rect.columns >= SPLIT_MIN_COLUMNS;
   const lines = diffLines(view);
   settle(view.diff, lines.length - 1, inner.rows);
 
@@ -376,7 +376,7 @@ function drawCell(frame: Frame, cell: Rect, row: Row | null, side: "old" | "new"
   if (!row) return;
   const ink = row.kind === "add" ? { fg: TONE.ok } : row.kind === "del" ? { fg: TONE.bad } : {};
   text(frame, cell.x, y, String(row[side] ?? "").padStart(NUMBER_COLUMNS), tone(muted), cell);
-  text(frame, cell.x + NUMBER_COLUMNS, y, `${MARK[row.kind]}${row.text}`, tone(ink), cell);
+  text(frame, cell.x + NUMBER_COLUMNS + 1, y, `${MARK[row.kind]}${row.text}`, tone(ink), cell);
 }
 
 /**
