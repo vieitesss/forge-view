@@ -8,6 +8,7 @@ import type { Item, ListedPR } from "../github/index.ts";
 import { linkRows } from "../github/links.ts";
 import { ago } from "../home.ts";
 import type { Store } from "../store/index.ts";
+import { htmlToMarkdown } from "./body.ts";
 import { TONE, flagSlots, itemMark, type Mark } from "./icons.ts";
 import type { ItemRow } from "./item-list.ts";
 import { pageOf } from "./page.ts";
@@ -36,12 +37,14 @@ export interface PreviewView {
 }
 
 /** An Item's Markdown, laid out for a width and cached once per frame's styles: every screen with
- * a Preview lays out from one of these. */
+ * a Preview lays out from one of these. Its raw HTML turns into Markdown first, once per body. */
 export function markdownLines(): Lay {
   let markdown: ReturnType<typeof createMarkdown> | null = null;
+  let body: { source: string; markdown: string } | null = null;
   return (frame, source, columns) => {
     markdown ??= createMarkdown(frame.styles, frame.theme);
-    return markdown.lines(source, columns);
+    if (body?.source !== source) body = { source, markdown: htmlToMarkdown(source) };
+    return markdown.lines(body.markdown, columns);
   };
 }
 

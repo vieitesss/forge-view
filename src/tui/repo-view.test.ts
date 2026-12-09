@@ -244,6 +244,32 @@ test("j and k move between the Items and the Preview follows", () => {
   expect(screen.text()).toContain("acme/busy#7");
 });
 
+test("the Preview shows a dependabot body's Markdown, its closed details, and no HTML tag", () => {
+  const screen = show({ columns: 120, rows: 30 });
+  screen.store.track("acme/busy");
+  const body = [
+    "Bumps [tar](https://github.com/isaacs/node-tar) from 7.5.23 to 7.5.24.",
+    "<details>",
+    "<summary>Commits</summary>",
+    "<ul>",
+    '<li><a href="https://github.com/isaacs/node-tar/commit/ab9186a"><code>ab9186a</code></a> 7.5.24</li>',
+    "</ul>",
+    "</details>",
+    "<br />",
+    "",
+    "Dependabot will resolve any conflicts with this PR as long as you don't alter it yourself.",
+  ].join("\n");
+  screen.store.putRepo("acme/busy", listing("acme/busy", [pr("acme/busy", 7, { title: "Bump tar from 7.5.23 to 7.5.24", body })]));
+  screen.text();
+  screen.app.press("r");
+
+  const text = screen.text();
+  expect(text).not.toMatch(/<\/?[a-z][a-z0-9-]*(\s[^<>]*)?>/i);
+  expect(text).toContain("▸ Commits");
+  expect(text).not.toContain("ab9186a");
+  expect(text).toContain("Dependabot will resolve any conflicts");
+});
+
 test("the focused Item sits on the focus band, and the corner ages this repository's listing", () => {
   const screen = repoView({ columns: 120, rows: 30 });
   const y = screen.screen().findIndex((line) => line.includes(`${NF.pullRequest} #7`));
