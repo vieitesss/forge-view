@@ -2,10 +2,11 @@ import { expect, test } from "bun:test";
 import { createTestApp } from "tui";
 
 import { EPOCH, fakeClock } from "../fake-clock.ts";
-import type { BranchUpdateResult, CheckRun, FullItem, Item, ItemDetail, Link, ListedPR } from "../github/index.ts";
+import type { BranchUpdateResult, CheckRun, FullItem, Item, ItemDetail, Link, ListedPR, RepoItems } from "../github/index.ts";
 import { openStore } from "../store/index.ts";
 import type { Store } from "../store/index.ts";
 import { screenStack } from "./app.ts";
+import { homeScreen } from "./home.ts";
 import { NF } from "./icons.ts";
 import { FOCUS_BG } from "./item-list.ts";
 import { itemScreen } from "./item-view.ts";
@@ -101,6 +102,8 @@ const show = (
     rows?: number;
     repo?: string;
     number?: number;
+    /** The store to page through: a test that reads two screens of the same cache passes one in. */
+    store?: Store;
     /** A branch write the test holds open, to see what a second `U` does while it runs. */
     updateBranch?: (repo: string, number: number) => Promise<BranchUpdateResult>;
   } = {},
@@ -108,7 +111,7 @@ const show = (
   const repo = options.repo ?? "acme/busy";
   const number = options.number ?? 7;
   const clock = fakeClock();
-  const store = openStore(":memory:", clock);
+  const store = options.store ?? openStore(":memory:", clock);
   const refreshed: string[] = [];
   const opened: string[] = [];
   const updates: string[] = [];
@@ -312,6 +315,40 @@ const linked = (): Page => {
   return page;
 };
 
+/** A repository listing of Issues alone: what Home draws Pinned Issues from. */
+const repoListing = (issues: Item[]): RepoItems => ({
+  repo: "acme/busy",
+  url: "https://github.com/acme/busy",
+  openPRs: [],
+  openIssues: issues,
+  closedPRsLast30Days: [],
+  closedLast30Days: [],
+});
+
+/** Home on an existing store, so a test can read its Preview beside what the Item page says. */
+const homeOn = (store: Store): { press: (key: string) => void; screen: () => string[]; text: () => string } => {
+  let redraw = (): void => {};
+  const home = homeScreen({
+    store,
+    poller: {
+      status: () => ({ repos: [], backedOffUntil: null }),
+      refreshRepo: async (): Promise<void> => {},
+    },
+    clock: fakeClock(),
+    open: () => {},
+    redraw: () => redraw(),
+  });
+  const stack = screenStack(home, { quit: () => {}, clock: fakeClock() });
+  const app = createTestApp({ columns: 140, rows: 24, view: stack.view, keys: stack.key });
+  redraw = () => app.frame.redraw();
+  const settle = (): string[] => {
+    app.frame.redraw();
+    app.settle();
+    return app.screen();
+  };
+  return { press: (key) => app.press(key), screen: () => settle(), text: () => settle().join("\n") };
+};
+
 /** Whether the row holding `ref` sits on the Links list's focus band. */
 const focused = (page: Page, ref: string): boolean => {
   const lines = page.screen();
@@ -354,6 +391,43 @@ test("a Closing Link reads from the viewed Item's side", () => {
   onIssue.app.press("L");
   expect(onIssue.text()).toContain("closes this issue");
   expect(onIssue.text()).not.toContain("closed by this PR");
+});
+
+test("an incoming parent Link reads as the sub-issue it is from this Item's side", () => {
+  const page = show({ number: 12 });
+  page.store.track("acme/busy");
+  page.store.putItem("acme/busy", 12, detail(issue("acme/busy", 12, { title: "The parent" })));
+  // #50 names #12 as its parent: from #12's side, #50 is one of its sub-issues.
+  page.store.putItem("acme/busy", 50, detail(issue("acme/busy", 50, { title: "A child", links: [link(12, "parent")] })));
+
+  page.app.press("L");
+  const row = page.screen().find((line) => line.includes("acme/busy#50"));
+
+  expect(row).toBeDefined();
+  expect(row).toContain("sub-issue");
+  expect(row).not.toContain("parent");
+});
+
+test("Home's Preview and the Item page count a Link recorded on both sides once", () => {
+  const store = openStore(":memory:", fakeClock());
+  const page = show({ number: 12, store });
+  store.track("acme/busy");
+  // Issue #12 mentions PR #40, and PR #40 closes #12: one Link, recorded on both sides.
+  const mentions = [link(40, "mention")];
+  store.putRepo("acme/busy", repoListing([issue("acme/busy", 12, { title: "Pin me", links: mentions })]));
+  store.putItem("acme/busy", 12, detail(issue("acme/busy", 12, { title: "Pin me", links: mentions })));
+  store.putItem("acme/busy", 40, detail(pr("acme/busy", 40, { title: "Fixes it", links: [link(12, "closing")] })));
+  store.pin("acme/busy", 12);
+
+  // Home's Preview shows the Pinned Issue, and the Item page shows the same Item.
+  const home = homeOn(store);
+  expect(home.text()).toContain("acme/busy#12");
+  expect(home.text()).toContain("1 Link");
+  expect(home.text()).not.toContain("2 Links");
+
+  expect(page.text()).toContain("acme/busy#12");
+  expect(page.text()).toContain("1 Link");
+  expect(page.text()).not.toContain("2 Links");
 });
 
 test("j and k move in the Links list, and enter pushes the Link's Item onto the stack", () => {
