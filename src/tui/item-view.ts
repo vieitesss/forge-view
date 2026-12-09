@@ -45,7 +45,7 @@ import { FOLD, NF, checksMark, copilotMark, flagSlots, itemMark, reviewMark, typ
 import { FLAGS_COLUMNS, clampListTop } from "./item-list.ts";
 import { pageOf } from "./page.ts";
 import { palette } from "./palette.ts";
-import { markdownLines, type Lay } from "./preview.ts";
+import { drawScrollMark, markdownLines, type Lay } from "./preview.ts";
 import type { HelpEntry, Intent, Screen, ScreenDeps } from "./screen.ts";
 
 /** The footer while the Links list is over the page and while `U`'s question waits: each holds the
@@ -720,9 +720,9 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
     return y + 1;
   }
 
-  /** The tabs, the active one boxed, and how far the Overview has scrolled on the right. A tab's
-   * label counts only what the detail carries, so a page without one draws the tab's name alone. */
-  function drawTabs(frame: Frame, rect: Rect, item: Item, detail: ItemDetail | null, y: number, shown: number, rows: number): void {
+  /** The tabs, the active one boxed. A tab's label counts only what the detail carries, so a page
+   * without one draws the tab's name alone. */
+  function drawTabs(frame: Frame, rect: Rect, item: Item, detail: ItemDetail | null, y: number): void {
     const { styles, theme } = frame;
     const row: Rect = { x: rect.x, y, columns: rect.columns, rows: 1 };
     let x = rect.x;
@@ -732,12 +732,6 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
       const style = tab === state.tab ? styles.style({ inverse: true }) : styles.style(theme.muted);
       x = text(frame, x, y, truncate(label, Math.max(0, rect.x + rect.columns - x)), style, row) + 2;
     }
-    if (state.tab !== "overview" || !shown) return;
-    const words = `lines ${state.top + 1}–${Math.min(shown, state.top + rows)} of ${shown}`;
-    const wordsX = rect.x + rect.columns - widthOf(words);
-    // Where the last tab ends: the words go after it, or not at all, as the header's meta line does.
-    const tabsEnd = x - 2;
-    if (wordsX > tabsEnd + 1) text(frame, wordsX, y, words, styles.style(theme.muted), row);
   }
 
   /** The Links list, over the body pane, under the header and the tabs: one row per Link, under its group. */
@@ -835,21 +829,27 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
     // A blank row under the header, then the tab bar and its rule, need three rows before the body.
     if (y + 2 >= bottom) return corner;
 
-    // The body under the tabs, laid out for its width: the tabs say how far it has scrolled, so it
-    // is laid out before either is drawn.
+    // The body under the tabs, laid out for its width. While the Overview has more lines than the
+    // pane can show, it keeps the pane's last row for the marker that says so, as the Preview keeps
+    // its box's bottom border: no body line is drawn under that row. A pane one row tall keeps its
+    // row for the body it has: there is nowhere to put the marker.
     const tabsY = y + 1;
     const rule: Rect = { x: rect.x, y: tabsY + 1, columns: rect.columns, rows: 1 };
-    const pane: Rect = { x: rect.x, y: tabsY + 2, columns: rect.columns, rows: Math.max(0, bottom - tabsY - 2) };
-    const rows = state.tab === "overview" ? lay(frame, item.body.trim(), pane.columns) : [];
+    const screenful: Rect = { x: rect.x, y: tabsY + 2, columns: rect.columns, rows: Math.max(0, bottom - tabsY - 2) };
+    const rows = state.tab === "overview" ? lay(frame, item.body.trim(), screenful.columns) : [];
+    const marked = state.tab === "overview" && rows.length > screenful.rows && screenful.rows > 1;
+    const pane: Rect = { ...screenful, rows: Math.max(0, screenful.rows - (marked ? 1 : 0)) };
     state.page = pageOf(pane.rows);
-    // The Overview's scroll is clamped against the Overview's own rows, and only while it is the tab
+    // The Overview's scroll is clamped against the rows it shows, and only while it is the tab
     // drawn: another tab has no rows of its own to clamp it against, and its keys never move it.
     if (state.tab === "overview") {
       state.max = Math.max(0, rows.length - pane.rows);
       if (state.top > state.max) state.top = state.max;
     }
-    drawTabs(frame, rect, item, detail, tabsY, rows.length, pane.rows);
+    drawTabs(frame, rect, item, detail, tabsY);
     drawRule(frame, rule);
+    // How far the Overview has scrolled, centred on the rule under its tabs, as the Preview says it.
+    if (state.tab === "overview" && state.top > 0) drawScrollMark(frame, rule, "↑", state.top);
 
     // A tab the detail fills, and the page has not read yet, says in its own region that it waits.
     const loading = (): void => {
@@ -857,6 +857,14 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
     };
     if (state.tab === "overview") {
       drawLines(frame, pane, rows, state.top);
+      // What lies below the pane says so on the row kept for it, in a dashed rule of its own: the
+      // pane has no bottom border to put the words in, as the Preview's box has.
+      const below = Math.max(0, rows.length - state.top - pane.rows);
+      if (marked && below > 0) {
+        const marker: Rect = { x: pane.x, y: pane.y + pane.rows, columns: pane.columns, rows: 1 };
+        text(frame, marker.x, marker.y, "╌".repeat(marker.columns), muted, marker);
+        drawScrollMark(frame, marker, "↓", below);
+      }
       if (!item.body.trim() && pane.rows > 0) text(frame, pane.x, pane.y, "empty", muted, pane);
     } else if (state.tab === "diff" && item.kind === "pr") {
       // The Diff draws what GitHub sent: a file with no patch says so itself, and a PR with no files
