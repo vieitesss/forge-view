@@ -11,6 +11,7 @@ import { settle } from "../agent/fake-runner.ts";
 import { screenStack, tuiParts, type TuiDeps } from "./app.ts";
 import { COPIED_MS } from "./chrome.ts";
 import { NF } from "./icons.ts";
+import { DARK, LIGHT, usePalette } from "./palette.ts";
 import type { Intent, Screen } from "./screen.ts";
 
 const pr = (number: number): ListedPR => ({
@@ -64,11 +65,8 @@ const parts = (options: { quit?: () => void; store?: Store; rows?: number; warni
   return { ...built, app, store, clock, reply, tick: () => tick(), cancelled: () => cancelled };
 };
 
-/** The website's dark palette (src/web/styles.ts:38-46) and the dark tint the focused row takes
- * where the website has no counterpart: what a terminal whose background is dark must draw in. */
-const DARK_PALETTE = { focusBg: "#14202b", ok: "#5fbf86", addBg: "#12281b", delBg: "#2b1614" } as const;
-/** The website's light palette: today's colours, until the terminal says otherwise. */
-const LIGHT_PALETTE = { focusBg: "#ddf4ff", ok: "#1a7f37" } as const;
+// A test that asks for the dark palette puts the light one back for the rest of the file.
+afterEach(() => usePalette(LIGHT));
 
 test("the timer draws what the poller wrote, without a key", () => {
   const tui = parts();
@@ -172,14 +170,14 @@ test("a dark terminal draws the focused row and a body's diff in the dark palett
   const lines = tui.app.screen();
   const y = itemRow(lines);
   // The focused Item's two rows sit on the dark tint, from edge to edge.
-  for (const row of [y, y + 1]) expect(tui.app.cell(0, row).bg).toBe(DARK_PALETTE.focusBg);
+  for (const row of [y, y + 1]) expect(tui.app.cell(0, row).bg).toBe(DARK.focusBg);
   // The checks dot keeps its state colour, in the dark set.
-  expect(tui.app.cell(lines[y + 1]!.indexOf(NF.dot), y + 1).fg).toBe(DARK_PALETTE.ok);
+  expect(tui.app.cell(lines[y + 1]!.indexOf(NF.dot), y + 1).fg).toBe(DARK.tone.ok);
   // A diff in the Preview's body bands its lines the way the website's dark scheme does.
   const added = lines.findIndex((line) => line.includes("+const b = 3;"));
   const removed = lines.findIndex((line) => line.includes("-const b = 2;"));
-  expect(tui.app.cell(3, added).bg).toBe(DARK_PALETTE.addBg);
-  expect(tui.app.cell(3, removed).bg).toBe(DARK_PALETTE.delBg);
+  expect(tui.app.cell(lines[added]!.indexOf("+const b = 3;"), added).bg).toBe(DARK.addBg);
+  expect(tui.app.cell(lines[removed]!.indexOf("-const b = 2;"), removed).bg).toBe(DARK.delBg);
 });
 
 test("a light answer, or none, keeps the light palette", () => {
@@ -189,13 +187,13 @@ test("a light answer, or none, keeps the light palette", () => {
   tui.app.settle();
 
   // No answer: the light palette the TUI has always drawn in.
-  expect(tui.app.cell(0, itemRow(tui.app.screen())).bg).toBe(LIGHT_PALETTE.focusBg);
+  expect(tui.app.cell(0, itemRow(tui.app.screen())).bg).toBe(LIGHT.focusBg);
 
   tui.reply("rgb:0e0e/0e0e/0f0f");
-  expect(tui.app.cell(0, itemRow(tui.app.screen())).bg).toBe(DARK_PALETTE.focusBg);
+  expect(tui.app.cell(0, itemRow(tui.app.screen())).bg).toBe(DARK.focusBg);
 
   tui.reply("rgb:ffff/ffff/ffff");
-  expect(tui.app.cell(0, itemRow(tui.app.screen())).bg).toBe(LIGHT_PALETTE.focusBg);
+  expect(tui.app.cell(0, itemRow(tui.app.screen())).bg).toBe(LIGHT.focusBg);
 });
 
 test("the terminal's answer to the background question is not a key press", () => {

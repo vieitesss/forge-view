@@ -11,10 +11,10 @@ import type { RepoItems } from "../github/index.ts";
 import { CLOSED_WINDOW, NO_CLOSED_ISSUES, NO_CLOSED_PRS, NO_OPEN_ISSUES, NO_OPEN_PRS } from "../repo.ts";
 import { togglePin, untrack, untrackPrompt } from "../track.ts";
 import { cornerText } from "./chrome.ts";
-import { TONE } from "./icons.ts";
 import { clampListTop, drawItem, flagsColumn, inside, keyItemList, type ItemRow } from "./item-list.ts";
 import { NOT_TRACKED } from "./item-view.ts";
 import { pageOf } from "./page.ts";
+import { palette } from "./palette.ts";
 import { PREVIEW_MIN_COLUMNS, drawPreview, keyPreview, markdownLines, previewSubject, type PreviewView } from "./preview.ts";
 import type { HelpEntry, Intent, ItemOpener, Screen, ScreenDeps } from "./screen.ts";
 
@@ -193,7 +193,7 @@ export function repoScreen(deps: RepoDeps): Screen {
     // then, under both closed lists, how far back the cache goes.
     let y = list.y + total - state.listTop;
     if (model.error) {
-      if (inside(list, y)) text(frame, list.x, y, `could not refresh: ${model.error}`, styles.style({ fg: TONE.bad }), list);
+      if (inside(list, y)) text(frame, list.x, y, `could not refresh: ${model.error}`, styles.style({ fg: palette().tone.bad }), list);
       y += 1;
     }
     if (model.empty) {

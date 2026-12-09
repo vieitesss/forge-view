@@ -10,6 +10,7 @@ import {
   type ListedPR,
   type ReviewDecision,
 } from "../github/index.ts";
+import type { Tone } from "./palette.ts";
 
 /**
  * The octicons' code points, as the Nerd Fonts project assigns them (`nf-oct-*`). Their glyphs
@@ -35,17 +36,8 @@ export const NF = {
 /** The two fold markers a list draws before a line that opens or closes, on every screen that folds. */
 export const FOLD = { open: "▽", closed: "▷" } as const;
 
-/** The website's colours for the same states and flags, as `#rrggbb`. */
-export const TONE = {
-  ok: "#1a7f37",
-  bad: "#cf222e",
-  wait: "#9a6700",
-  merged: "#8250df",
-  muted: "#5c5c63",
-} as const;
-
-/** Which colour a state or a flag is drawn in. */
-export type Tone = keyof typeof TONE;
+/** Which colour a state or a flag is drawn in: the roles the palette names (src/tui/palette.ts). */
+export type { Tone };
 
 /** An octicon with the colour it is drawn in, and the word the Preview says for it. */
 export interface Mark {

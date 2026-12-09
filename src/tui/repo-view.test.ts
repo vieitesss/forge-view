@@ -9,7 +9,7 @@ import type { Store } from "../store/index.ts";
 import { screenStack } from "./app.ts";
 import { homeScreen } from "./home.ts";
 import { NF } from "./icons.ts";
-import { FOCUS_BG } from "./item-list.ts";
+import { LIGHT } from "./palette.ts";
 import { PREVIEW_MIN_COLUMNS } from "./preview.ts";
 
 /** Six minutes before the fake clock's now, so rows and the Preview say how old an Item is. */
@@ -274,7 +274,7 @@ test("the focused Item sits on the focus band, and the corner ages this reposito
   const screen = repoView({ columns: 120, rows: 30 });
   const y = screen.screen().findIndex((line) => line.includes(`${NF.pullRequest} #7`));
 
-  expect(screen.app.cell(0, y).bg).toBe(FOCUS_BG);
+  expect(screen.app.cell(0, y).bg).toBe(LIGHT.focusBg);
   expect(screen.text()).toContain("updated just now");
 
   screen.clock.advance(40_000);

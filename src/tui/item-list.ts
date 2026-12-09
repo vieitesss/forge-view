@@ -6,12 +6,9 @@ import { text, truncate, widthOf, type Frame, type Key, type Rect, type StyleInp
 
 import type { Item, ListedPR } from "../github/index.ts";
 import { ago } from "../home.ts";
-import { TONE, flagSlots, itemMark } from "./icons.ts";
+import { flagSlots, itemMark } from "./icons.ts";
+import { palette } from "./palette.ts";
 import type { Intent } from "./screen.ts";
-
-/** The background across the focused Item's two rows: the website's light accent tint, beside
- * the website's colours the icons are drawn in. */
-export const FOCUS_BG = "#ddf4ff";
 
 /** The columns a PR's three flag slots take: a glyph and a space each. */
 export const FLAGS_COLUMNS = 6;
@@ -102,16 +99,17 @@ export function flagsColumn(list: Rect, rows: readonly ItemRow[], now: number): 
   return Math.min(list.x + 4 + widest + 2, list.x + list.columns - FLAGS_COLUMNS);
 }
 
-/** One Item's two rows, on `FOCUS_BG` when focused: its state icon, its number and title; then its author, its
+/** One Item's two rows, on the focus background when focused: its state icon, its number and title; then its author, its
  * age and, for a PR, its review, checks and Copilot flags in their fixed slots from `flagsX`. */
 export function drawItem(frame: Frame, list: Rect, row: ItemRow, y: number, focused: boolean, now: number, flagsX: number): void {
   const { styles, theme } = frame;
+  const { tone, focusBg } = palette();
   const { item, pr } = row;
   const mark = itemMark(item);
   // Every style takes the focus background, so the band runs unbroken under the text.
-  const paint = (input: StyleInput): number => styles.style(focused ? { ...input, bg: FOCUS_BG } : input);
+  const paint = (input: StyleInput): number => styles.style(focused ? { ...input, bg: focusBg } : input);
   const muted = paint(theme.muted);
-  const ink = paint({ fg: TONE[mark.tone] });
+  const ink = paint({ fg: tone[mark.tone] });
   if (focused) {
     for (const band of [y, y + 1]) if (inside(list, band)) text(frame, list.x, band, " ".repeat(list.columns), paint({}), list);
   }
@@ -129,7 +127,7 @@ export function drawItem(frame: Frame, list: Rect, row: ItemRow, y: number, focu
   // Three slots every time, so the flags line up from row to row.
   let slot = flagsX;
   for (const flag of flagSlots(pr)) {
-    if (flag) text(frame, slot, y + 1, flag.glyph, paint({ fg: TONE[flag.tone] }), list);
+    if (flag) text(frame, slot, y + 1, flag.glyph, paint({ fg: tone[flag.tone] }), list);
     slot += 2;
   }
 }

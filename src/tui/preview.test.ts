@@ -1,14 +1,8 @@
 import { expect, test } from "bun:test";
 import { createTestApp, drawLines } from "tui";
 
-import { TONE } from "./icons.ts";
+import { LIGHT } from "./palette.ts";
 import { markdownLines } from "./preview.ts";
-
-/** What the website fills a diff's lines with (src/web/styles.ts: `--add-bg`, `--del-bg` and
- * `--hunk-bg`), so a body's diff reads as the site's and GitHub's do. */
-const ADD_BG = "#dafbe1";
-const DEL_BG = "#ffebe9";
-const HUNK_BG = "#ececee";
 
 /** A body with a diff in it: a file's headers, a hunk's header, context, a removed and two added
  * lines, the second one past any narrow block. */
@@ -56,13 +50,13 @@ test("a ```diff block draws each line the way the website and GitHub do", () => 
     const { app, screen, rowOf, band } = show(DIFF, columns);
     // Added and removed lines: the line's own colour across the whole width of the block.
     expect(screen[rowOf("+const b = 3;")], `added, ${columns} wide`).toBe("  +const b = 3;");
-    expect(new Set(band(rowOf("+const b = 3;"))), `added, ${columns} wide`).toEqual(new Set([ADD_BG]));
-    expect(app.cell(3, rowOf("+const b = 3;")).fg).toBe(TONE.ok);
+    expect(new Set(band(rowOf("+const b = 3;"))), `added, ${columns} wide`).toEqual(new Set([`${LIGHT.addBg}`]));
+    expect(app.cell(3, rowOf("+const b = 3;")).fg).toBe(LIGHT.tone.ok);
     expect(screen[rowOf("-const b = 2;")], `removed, ${columns} wide`).toBe("  -const b = 2;");
-    expect(new Set(band(rowOf("-const b = 2;"))), `removed, ${columns} wide`).toEqual(new Set([DEL_BG]));
-    expect(app.cell(3, rowOf("-const b = 2;")).fg).toBe(TONE.bad);
+    expect(new Set(band(rowOf("-const b = 2;"))), `removed, ${columns} wide`).toEqual(new Set([`${LIGHT.delBg}`]));
+    expect(app.cell(3, rowOf("-const b = 2;")).fg).toBe(LIGHT.tone.bad);
     // A hunk's header is set apart: the hunk's background, in muted text.
-    expect(new Set(band(rowOf("@@ -1,4 +1,4 @@"))), `hunk, ${columns} wide`).toEqual(new Set([HUNK_BG]));
+    expect(new Set(band(rowOf("@@ -1,4 +1,4 @@"))), `hunk, ${columns} wide`).toEqual(new Set([`${LIGHT.hunkBg}`]));
     expect(app.cell(3, rowOf("@@ -1,4 +1,4 @@")).dim).toBe(true);
     // A file's headers are neither added nor removed: the block's own background, in bold.
     for (const header of ["--- a/src/x.ts", "+++ b/src/x.ts"]) {
@@ -86,7 +80,7 @@ test("a diff line too long for the block keeps its colour on the rows it wraps o
   // The block is 28 code columns wide plus its two-space indent, so the line takes two rows.
   expect(screen[first]).toBe("  +const someVariableName = ca");
   expect(screen[first + 1]).toBe("  ll(one, two, three);");
-  for (const y of [first, first + 1]) expect(new Set(band(y)), `row ${y}`).toEqual(new Set([ADD_BG]));
+  for (const y of [first, first + 1]) expect(new Set(band(y)), `row ${y}`).toEqual(new Set([`${LIGHT.addBg}`]));
 });
 
 test("a ```patch block draws as a diff, and a fence of any other language stays code", () => {
@@ -94,7 +88,7 @@ test("a ```patch block draws as a diff, and a fence of any other language stays 
     ["```patch", "--- a/y.ts", "+++ b/y.ts", "@@ -1 +1 @@", "-a", "+b", "```"].join("\n"),
     40,
   );
-  expect(new Set(patch.band(patch.rowOf("+b")))).toEqual(new Set([ADD_BG]));
+  expect(new Set(patch.band(patch.rowOf("+b")))).toEqual(new Set([`${LIGHT.addBg}`]));
   const code = show(["```ts", "-const b = 2;", "+const b = 3;", "@@ not a hunk @@", "```"].join("\n"), 40);
   expect(code.screen[code.rowOf("+const b = 3;")]).toBe("  +const b = 3;");
   for (const written of ["-const b = 2;", "+const b = 3;", "@@ not a hunk @@"]) {
@@ -105,5 +99,5 @@ test("a ```patch block draws as a diff, and a fence of any other language stays 
 test("a body with Windows line endings draws its diff the same", () => {
   const { screen, rowOf, band } = show(DIFF.replace(/\n/g, "\r\n"), 60);
   expect(screen[rowOf("+const b = 3;")]).toBe("  +const b = 3;");
-  expect(new Set(band(rowOf("+const b = 3;")))).toEqual(new Set([ADD_BG]));
+  expect(new Set(band(rowOf("+const b = 3;")))).toEqual(new Set([`${LIGHT.addBg}`]));
 });

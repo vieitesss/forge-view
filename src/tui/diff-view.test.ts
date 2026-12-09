@@ -3,8 +3,7 @@ import { createTestApp, widthOf } from "tui";
 
 import type { ChangedFile } from "../github/index.ts";
 import { DIFF_HELP, DIFF_HINTS, createDiffView, diffKey, drawDiff, revealLine, type DiffIntent, type DiffRemembered } from "./diff-view.ts";
-import { FOCUS_BG } from "./item-list.ts";
-import { TONE } from "./icons.ts";
+import { LIGHT } from "./palette.ts";
 
 /** The sketch's PR: a workflow file, a nested directory of two files, a second directory, a
  * binary file GitHub sends no patch for, and the lock file that starts folded. */
@@ -148,7 +147,7 @@ const show = (
   const bandRow = (): number => {
     const lines = draw();
     for (let y = 0; y < lines.length; y++)
-      for (let x = 0; x < (lines[y]?.length ?? 0); x++) if (app.cell(x, y).bg === FOCUS_BG) return y;
+      for (let x = 0; x < (lines[y]?.length ?? 0); x++) if (app.cell(x, y).bg === LIGHT.focusBg) return y;
     return 0;
   };
 
@@ -156,7 +155,7 @@ const show = (
   const band = (): string => {
     const y = bandRow();
     const line = draw()[y] ?? "";
-    for (let x = 0; x < line.length; x++) if (app.cell(x, y).bg === FOCUS_BG) return line.slice(x);
+    for (let x = 0; x < line.length; x++) if (app.cell(x, y).bg === LIGHT.focusBg) return line.slice(x);
     return "";
   };
   return {
@@ -224,8 +223,8 @@ test("added lines are drawn in the added colour and removed ones in the removed 
   const added = screen.app.find("+on:")!;
   const removed = screen.app.find("-  - pull_request")!;
 
-  expect(screen.app.cell(added.x, added.y).fg).toBe(TONE.ok);
-  expect(screen.app.cell(removed.x, removed.y).fg).toBe(TONE.bad);
+  expect(screen.app.cell(added.x, added.y).fg).toBe(LIGHT.tone.ok);
+  expect(screen.app.cell(removed.x, removed.y).fg).toBe(LIGHT.tone.bad);
 });
 
 test("tab moves the band from the tree to the diff", () => {

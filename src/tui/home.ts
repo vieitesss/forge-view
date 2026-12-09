@@ -9,9 +9,9 @@ import { split, text, wrap, type Frame, type Key, type Rect, type StyleInput } f
 import type { Item, ListedPR } from "../github/index.ts";
 import { NO_REPOSITORIES, homeSection } from "../home.ts";
 import { cornerText } from "./chrome.ts";
-import { TONE } from "./icons.ts";
-import { FOCUS_BG, clampListTop, drawItem, flagsColumn, inside, keyItemList } from "./item-list.ts";
+import { clampListTop, drawItem, flagsColumn, inside, keyItemList } from "./item-list.ts";
 import { pageOf } from "./page.ts";
+import { palette } from "./palette.ts";
 import { PREVIEW_MIN_COLUMNS, drawPreview, keyPreview, markdownLines, previewSubject, type PreviewView } from "./preview.ts";
 import { repoScreen } from "./repo-view.ts";
 import type { HelpEntry, Intent, ItemOpener, Screen, ScreenDeps } from "./screen.ts";
@@ -231,7 +231,7 @@ export function homeScreen(deps: HomeDeps): Screen {
         if (inside(list, y)) text(frame, list.x + 2, y, "loading…", muted, list);
       } else if (row.kind === "error") {
         if (inside(list, y)) {
-          text(frame, list.x + 4, y, `could not refresh: ${row.error}`, styles.style({ fg: TONE.bad }), list);
+          text(frame, list.x + 4, y, `could not refresh: ${row.error}`, styles.style({ fg: palette().tone.bad }), list);
         }
       } else {
         wrap(row.message, list.columns).forEach((line, i) => {
@@ -254,7 +254,8 @@ export function homeScreen(deps: HomeDeps): Screen {
    * on when the focus is on it, as an Item's two rows carry theirs. */
   function drawHeader(frame: Frame, list: Rect, row: Extract<HomeRow, { kind: "header" }>, y: number, focused: boolean): void {
     const { styles, theme } = frame;
-    const paint = (input: StyleInput): number => styles.style(focused ? { ...input, bg: FOCUS_BG } : input);
+    const { focusBg } = palette();
+    const paint = (input: StyleInput): number => styles.style(focused ? { ...input, bg: focusBg } : input);
     if (focused) text(frame, list.x, y, " ".repeat(list.columns), paint({}), list);
     const nameWidth = text(frame, list.x, y, row.name, paint({ ...theme.heading }), list);
     const left = list.columns - nameWidth - 1;
