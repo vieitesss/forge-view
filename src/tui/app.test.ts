@@ -458,10 +458,10 @@ test("a store that fails under a draw draws its error, and the app lives on", ()
   tui.tick();
   expect(() => tui.app.screen()).not.toThrow();
   const lines = tui.app.screen().join("\n");
-  expect(lines).toContain("could not read the store: disk I/O error");
+  expect(lines).toContain("could not draw this frame: disk I/O error");
   // Nothing else needs working: the keys still answer and the next frame still draws.
   tui.app.press("ctrl+c");
   expect(quits).toBe(1);
   tui.tick();
-  expect(tui.app.screen().join("\n")).toContain("could not read the store");
+  expect(tui.app.screen().join("\n")).toContain("could not draw this frame");
 });
