@@ -1,0 +1,109 @@
+import { expect, test } from "bun:test";
+import { createTestApp, drawLines } from "tui";
+
+import { TONE } from "./icons.ts";
+import { markdownLines } from "./preview.ts";
+
+/** What the website fills a diff's lines with (src/web/styles.ts: `--add-bg`, `--del-bg` and
+ * `--hunk-bg`), so a body's diff reads as the site's and GitHub's do. */
+const ADD_BG = "#dafbe1";
+const DEL_BG = "#ffebe9";
+const HUNK_BG = "#ececee";
+
+/** A body with a diff in it: a file's headers, a hunk's header, context, a removed and two added
+ * lines, the second one past any narrow block. */
+const DIFF = [
+  "Before the change.",
+  "",
+  "```diff",
+  "diff --git a/src/x.ts b/src/x.ts",
+  "index 1a2b3c4..5d6e7f8 100644",
+  "--- a/src/x.ts",
+  "+++ b/src/x.ts",
+  "@@ -1,4 +1,4 @@",
+  " const a = 1;",
+  "-const b = 2;",
+  "+const b = 3;",
+  "+const someVariableName = call(one, two, three);",
+  "```",
+  "",
+  "After the change.",
+].join("\n");
+
+/** One body, laid out the way every screen with a body does and drawn onto a screen: its rows as
+ * the owner sees them, and the cell each one has. */
+function show(source: string, columns: number) {
+  const lay = markdownLines();
+  const app = createTestApp({
+    columns,
+    rows: 24,
+    view: (frame) => drawLines(frame, frame.rect, lay(frame, source, columns), 0),
+  });
+  const screen = app.screen();
+  /** The row the text is on. */
+  const rowOf = (text: string): number => {
+    const y = screen.findIndex((line) => line.includes(text));
+    expect(y, `${text} on screen`).toBeGreaterThanOrEqual(0);
+    return y;
+  };
+  /** Every cell's background on a row, left to right: the band a whole-line background paints. */
+  const band = (y: number): string[] => Array.from({ length: columns }, (_, x) => String(app.cell(x, y).bg));
+  return { app, screen, rowOf, band };
+}
+
+test("a ```diff block draws each line the way the website and GitHub do", () => {
+  for (const columns of [60, 30]) {
+    const { app, screen, rowOf, band } = show(DIFF, columns);
+    // Added and removed lines: the line's own colour across the whole width of the block.
+    expect(screen[rowOf("+const b = 3;")], `added, ${columns} wide`).toBe("  +const b = 3;");
+    expect(new Set(band(rowOf("+const b = 3;"))), `added, ${columns} wide`).toEqual(new Set([ADD_BG]));
+    expect(app.cell(3, rowOf("+const b = 3;")).fg).toBe(TONE.ok);
+    expect(screen[rowOf("-const b = 2;")], `removed, ${columns} wide`).toBe("  -const b = 2;");
+    expect(new Set(band(rowOf("-const b = 2;"))), `removed, ${columns} wide`).toEqual(new Set([DEL_BG]));
+    expect(app.cell(3, rowOf("-const b = 2;")).fg).toBe(TONE.bad);
+    // A hunk's header is set apart: the hunk's background, in muted text.
+    expect(new Set(band(rowOf("@@ -1,4 +1,4 @@"))), `hunk, ${columns} wide`).toEqual(new Set([HUNK_BG]));
+    expect(app.cell(3, rowOf("@@ -1,4 +1,4 @@")).dim).toBe(true);
+    // A file's headers are neither added nor removed: the block's own background, in bold.
+    for (const header of ["--- a/src/x.ts", "+++ b/src/x.ts"]) {
+      expect(new Set(band(rowOf(header))), `${header}, ${columns} wide`).toEqual(new Set(["default"]));
+      expect(app.cell(3, rowOf(header)).bold).toBe(true);
+    }
+    // The rest of the block stays code text, as GitHub leaves it.
+    for (const code of ["const a = 1;", "diff --git", "index 1a2b"]) {
+      expect(new Set(band(rowOf(code))), `${code}, ${columns} wide`).toEqual(new Set(["default"]));
+    }
+    // The block stops at its own fences.
+    for (const prose of ["Before the change.", "After the change."]) {
+      expect(new Set(band(rowOf(prose))), `${prose}, ${columns} wide`).toEqual(new Set(["default"]));
+    }
+  }
+});
+
+test("a diff line too long for the block keeps its colour on the rows it wraps onto", () => {
+  const { screen, rowOf, band } = show(DIFF, 30);
+  const first = rowOf("+const someVariableName");
+  // The block is 28 code columns wide plus its two-space indent, so the line takes two rows.
+  expect(screen[first]).toBe("  +const someVariableName = ca");
+  expect(screen[first + 1]).toBe("  ll(one, two, three);");
+  for (const y of [first, first + 1]) expect(new Set(band(y)), `row ${y}`).toEqual(new Set([ADD_BG]));
+});
+
+test("a ```patch block draws as a diff, and a fence of any other language stays code", () => {
+  const patch = show(
+    ["```patch", "--- a/y.ts", "+++ b/y.ts", "@@ -1 +1 @@", "-a", "+b", "```"].join("\n"),
+    40,
+  );
+  expect(new Set(patch.band(patch.rowOf("+b")))).toEqual(new Set([ADD_BG]));
+  const code = show(["```ts", "-const b = 2;", "+const b = 3;", "@@ not a hunk @@", "```"].join("\n"), 40);
+  expect(code.screen[code.rowOf("+const b = 3;")]).toBe("  +const b = 3;");
+  for (const written of ["-const b = 2;", "+const b = 3;", "@@ not a hunk @@"]) {
+    expect(new Set(code.band(code.rowOf(written))), written).toEqual(new Set(["default"]));
+  }
+});
+
+test("a body with Windows line endings draws its diff the same", () => {
+  const { screen, rowOf, band } = show(DIFF.replace(/\n/g, "\r\n"), 60);
+  expect(screen[rowOf("+const b = 3;")]).toBe("  +const b = 3;");
+  expect(new Set(band(rowOf("+const b = 3;")))).toEqual(new Set([ADD_BG]));
+});

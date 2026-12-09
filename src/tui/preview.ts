@@ -2,7 +2,7 @@
 // its flags in words, its Link count, and its body from wherever the owner has scrolled it, with
 // the scroll markers that say how much is above and below. Every list screen shows one.
 
-import { createMarkdown, drawBox, drawLines, text, truncate, widthOf, wrap, type Frame, type Key, type Rect } from "tui";
+import { createMarkdown, drawBox, drawLines, mergeStyles, text, truncate, widthOf, wrap, type Frame, type Key, type Line, type Rect } from "tui";
 
 import type { Item, ListedPR } from "../github/index.ts";
 import { linkRows } from "../github/links.ts";
@@ -15,6 +15,129 @@ import { pageOf } from "./page.ts";
 
 /** Under this many columns the Preview hides and the list takes the screen (ADR 0006). */
 export const PREVIEW_MIN_COLUMNS = 100;
+
+/** What the website fills a diff's lines with (`--add-bg`, `--del-bg`, `--hunk-bg` in
+ * src/web/styles.ts), so an Item's diff and the site's read alike. */
+const ADD_BG = "#dafbe1";
+const DEL_BG = "#ffebe9";
+const HUNK_BG = "#ececee";
+
+/** A fenced block's opening fence: its marker, and the language written after it. */
+const FENCE = /^ {0,3}(`{3,}|~{3,})(.*)$/;
+
+/** The languages a fenced block is drawn as a diff in: the two the website colours line by line. */
+const DIFF_LANGUAGES = new Set(["diff", "patch"]);
+
+/** How a diff's line reads: an added line, a removed one, a hunk's header, a file's header, which
+ * `+++`/`---` open, or the code around them. */
+type DiffLine = "add" | "del" | "hunk" | "file" | "code";
+
+/** What a diff's line is, from the first character GitHub reads it by. `+++` and `---` name a file,
+ * so they are not an added and a removed line. */
+function diffLineOf(line: string): DiffLine {
+  if (line.startsWith("+++") || line.startsWith("---")) return "file";
+  if (line.startsWith("@@")) return "hunk";
+  if (line.startsWith("+")) return "add";
+  if (line.startsWith("-")) return "del";
+  return "code";
+}
+
+/** The lines between the fences of each diff block in `source`, in the order the source has them. */
+function diffBlocks(source: string): string[][] {
+  const lines = source.split("\n");
+  const blocks: string[][] = [];
+  for (let index = 0; index < lines.length; index++) {
+    const open = FENCE.exec(lines[index] ?? "");
+    if (!open) continue;
+    const marker = open[1] ?? "";
+    const language = (open[2] ?? "").trim().split(/\s+/)[0]?.toLowerCase() ?? "";
+    const body: string[] = [];
+    index++;
+    while (index < lines.length && !(lines[index] ?? "").trim().startsWith(marker)) {
+      body.push(lines[index] ?? "");
+      index++;
+    }
+    if (DIFF_LANGUAGES.has(language)) blocks.push(body);
+  }
+  return blocks;
+}
+
+/** The text of one laid-out row. */
+function rowText(row: Line): string {
+  return row.map((span) => span.text).join("");
+}
+
+/** Where `run` first sits in `lines` from `from` on, or -1: a block's own rows inside the body's. */
+function findRun(lines: readonly Line[], run: readonly Line[], from: number): number {
+  for (let at = from; at + run.length <= lines.length; at++) {
+    let found = true;
+    for (let row = 0; row < run.length && found; row++) found = rowText(lines[at + row]!) === rowText(run[row]!);
+    if (found) return at;
+  }
+  return -1;
+}
+
+/** A diff block's laid-out rows, each line in the colour of what it is, the added, removed and hunk
+ * rows banded to the block's width as GitHub and the website band them. */
+function drawDiffBlock(rows: readonly Line[], body: readonly string[], frame: Frame, columns: number): Line[] {
+  const { styles, theme } = frame;
+  /** What a line's role is drawn in, or null for the lines that stay the block's own code text. */
+  const inkOf = (kind: DiffLine): number | null => {
+    if (kind === "add") return styles.style({ fg: TONE.ok, bg: ADD_BG });
+    if (kind === "del") return styles.style({ fg: TONE.bad, bg: DEL_BG });
+    if (kind === "hunk") return styles.style(mergeStyles(theme.muted, { bg: HUNK_BG }));
+    if (kind === "file") return styles.style({ ...theme.code, bold: true });
+    return null;
+  };
+  // The block indents its code two columns, as the renderer lays a fence out.
+  const INDENT = 2;
+  const out: Line[] = [];
+  let at = 0;
+  for (const line of body) {
+    // The renderer expands a tab to two spaces, and breaks a line too long for the block over the
+    // rows under it: a line's rows are what it takes to hold all of its text.
+    const width = line.replace(/\t/g, "  ").length;
+    const first = at;
+    let taken = "";
+    while (at < rows.length && (at === first || taken.length < width)) {
+      taken += rowText(rows[at]!).slice(INDENT);
+      at++;
+    }
+    const ink = inkOf(diffLineOf(line));
+    for (let row = first; row < at; row++) {
+      const spans = rows[row]!;
+      // Code text is the renderer's own; a coloured line is one style the block's width long.
+      if (ink === null) {
+        out.push(spans);
+        continue;
+      }
+      const used = widthOf(rowText(spans));
+      const band = used < columns ? [{ text: " ".repeat(columns - used), style: ink }] : [];
+      out.push([...spans.map((span) => ({ text: span.text, style: ink })), ...band]);
+    }
+  }
+  return out;
+}
+
+/** `source`, a body, laid out with each diff block's rows drawn as a diff: the block is laid out
+ * on its own to find it in the whole, then takes the place of what the renderer laid out. */
+function diffFences(renderer: ReturnType<typeof createMarkdown>, source: string, frame: Frame, columns: number): Line[] {
+  const lines = renderer.lines(source, columns);
+  const blocks = diffBlocks(source);
+  if (!blocks.length) return lines;
+  let out = lines;
+  let from = 0;
+  for (const body of blocks) {
+    if (!body.length) continue;
+    const fence = `\`\`\`diff\n${body.join("\n")}\n\`\`\``;
+    const rows = renderer.lines(fence, columns);
+    const at = findRun(out, rows, from);
+    if (at < 0) continue;
+    out = [...out.slice(0, at), ...drawDiffBlock(rows, body, frame, columns), ...out.slice(at + rows.length)];
+    from = at + rows.length;
+  }
+  return out;
+}
 
 /** An Item's Markdown, laid out for a width: what the Preview draws its body from. */
 export type Lay = (frame: Frame, source: string, columns: number) => ReturnType<ReturnType<typeof createMarkdown>["lines"]>;
@@ -37,14 +160,17 @@ export interface PreviewView {
 }
 
 /** An Item's Markdown, laid out for a width and cached once per frame's styles: every screen with
- * a Preview lays out from one of these. Its raw HTML turns into Markdown first, once per body. */
+ * a Preview lays out from one of these. Its raw HTML turns into Markdown first, once per body, and
+ * a diff block in it is drawn as a diff. */
 export function markdownLines(): Lay {
   let markdown: ReturnType<typeof createMarkdown> | null = null;
   let body: { source: string; markdown: string } | null = null;
+  let drawn: { source: string; columns: number; lines: Line[] } | null = null;
   return (frame, source, columns) => {
     markdown ??= createMarkdown(frame.styles, frame.theme);
     if (body?.source !== source) body = { source, markdown: htmlToMarkdown(source) };
-    return markdown.lines(body.markdown, columns);
+    if (drawn?.source !== source || drawn.columns !== columns) drawn = { source, columns, lines: diffFences(markdown, body.markdown, frame, columns) };
+    return drawn.lines;
   };
 }
 
