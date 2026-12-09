@@ -7,7 +7,7 @@ import { openStore } from "../store/index.ts";
 import type { Store } from "../store/index.ts";
 import { screenStack } from "./app.ts";
 import { homeScreen } from "./home.ts";
-import { NF } from "./icons.ts";
+import { NF, TONE } from "./icons.ts";
 import { FOCUS_BG } from "./item-list.ts";
 import { itemScreen } from "./item-view.ts";
 import type { Screen } from "./screen.ts";
@@ -78,6 +78,16 @@ const link = (number: number, kind: Link["kind"]): Link => ({ repo: "acme/busy",
 /** A PR behind its base: the one state `U` writes from. */
 const behind = (repo: string, number: number): ItemDetail =>
   detail(pr(repo, number), { merge: { mergeable: "MERGEABLE", status: "BEHIND", viewerCanUpdateBranch: true } });
+
+/** An open PR as its repository's listing carries it: the fields a row's flag slots read. */
+const listed = (repo: string, number: number, extra: Partial<ListedPR> = {}): ListedPR => ({
+  ...pr(repo, number),
+  checks: null,
+  reviewDecision: null,
+  copilot: null,
+  inFlight: false,
+  ...extra,
+});
 
 interface Page {
   app: ReturnType<typeof createTestApp>;
@@ -674,4 +684,107 @@ test("R reloads this Item, forced, and its repository listing", async () => {
   await flush();
 
   expect(page.refreshed).toEqual(["acme/busy#7 (pr)", "acme/busy#7 (pr)", "acme/busy"]);
+});
+
+test("the base-branch note draws the sync octicon in the text colour and the alert in red", () => {
+  const page = show();
+  page.store.track("acme/busy");
+  page.store.putItem("acme/busy", 7, behind("acme/busy", 7));
+
+  const lines = page.screen();
+  const y = lines.findIndex((line) => line.includes("behind base"));
+  const line = lines[y]!;
+
+  expect(line).toContain(`${NF.sync} behind base`);
+  // The sync octicon is the terminal's text colour; the words it sits beside are the muted ones.
+  expect(page.app.cell(line.indexOf(NF.sync), y).fg).not.toBe(TONE.muted);
+
+  const clashing = show();
+  clashing.store.track("acme/busy");
+  clashing.store.putItem("acme/busy", 7, detail(pr("acme/busy", 7), { merge: { mergeable: "CONFLICTING", status: "DIRTY", viewerCanUpdateBranch: false } }));
+
+  const clash = clashing.screen();
+  const at = clash.findIndex((row) => row.includes("conflicts with base"));
+
+  expect(clash[at]).toContain(`${NF.alert} conflicts with base`);
+  expect(clashing.app.cell(clash[at]!.indexOf(NF.alert), at).fg).toBe(TONE.bad);
+});
+
+test("an Issue's header says the Issue it hangs under, whether it is pinned, then its Links", () => {
+  const page = show({ number: 12 });
+  page.store.track("acme/busy");
+  page.store.putItem(
+    "acme/busy",
+    12,
+    detail(issue("acme/busy", 12, { title: "Pin me", links: [{ repo: "acme/busy", number: 280, kind: "parent" }, link(30, "mention")] })),
+  );
+  page.store.pin("acme/busy", 12);
+
+  expect(page.text()).toContain("sub-issue of #280 · pinned on Home · 2 Links");
+
+  // An Issue under nothing and pinned nowhere says so by leaving both parts out.
+  const plain = show({ number: 12 });
+  plain.store.track("acme/busy");
+  plain.store.putItem("acme/busy", 12, detail(issue("acme/busy", 12)));
+
+  expect(plain.text()).not.toContain("sub-issue of");
+  expect(plain.text()).not.toContain("pinned on Home");
+});
+
+test("a PR Link's row carries the three flag slots, and an empty slot keeps its width", () => {
+  const page = show();
+  page.store.track("acme/busy");
+  page.store.putRepo("acme/busy", {
+    repo: "acme/busy",
+    url: "https://github.com/acme/busy",
+    openPRs: [listed("acme/busy", 30, { checks: "FAILURE", reviewDecision: "CHANGES_REQUESTED", copilot: { verdict: "blue", pending: false } })],
+    openIssues: [issue("acme/busy", 31, { title: "An issue it mentions" })],
+    closedPRsLast30Days: [],
+    closedLast30Days: [],
+  });
+  page.store.putItem("acme/busy", 7, detail(pr("acme/busy", 7, { title: "Fix it", links: [link(30, "mention"), link(31, "mention")] })));
+  page.app.press("L");
+
+  const lines = page.screen();
+  const prRow = lines.find((line) => line.includes("acme/busy#30"))!;
+  const issueRow = lines.find((line) => line.includes("acme/busy#31"))!;
+
+  expect(prRow).toContain(`${NF.changes} ${NF.dot} ${NF.copilot}`);
+  // The slots sit in one column, so both titles start in the same one.
+  expect(prRow.indexOf("PR 30")).toBe(issueRow.indexOf("An issue it mentions"));
+});
+
+test("the footer lists the tabs the Item has, its Links count, and U only where it writes", () => {
+  const issuePage = show({ number: 12 });
+  issuePage.store.track("acme/busy");
+  issuePage.store.putItem("acme/busy", 12, detail(issue("acme/busy", 12, { links: [link(30, "mention")] })));
+
+  const issueFooter = issuePage.screen().find((line) => line.includes(" tabs ·"))!;
+
+  expect(issueFooter).toContain("1/2 tabs · j k scroll · L Links (1)");
+  expect(issueFooter).not.toContain("U update branch");
+
+  const behindPage = show();
+  behindPage.store.track("acme/busy");
+  behindPage.store.putItem("acme/busy", 7, behind("acme/busy", 7));
+  expect(behindPage.screen().find((line) => line.includes(" tabs ·"))).toContain("1/2/3 tabs · j k scroll · L Links (0) · U update branch");
+
+  const upToDate = show();
+  upToDate.store.track("acme/busy");
+  upToDate.store.putItem("acme/busy", 7, detail(pr("acme/busy", 7), { merge: { mergeable: "MERGEABLE", status: "CLEAN", viewerCanUpdateBranch: true } }));
+  expect(upToDate.screen().find((line) => line.includes(" tabs ·"))).not.toContain("U update branch");
+});
+
+test("a Closing Link another PR records reads from this PR's side, naming it", () => {
+  const page = show();
+  page.store.track("acme/busy");
+  page.store.putItem("acme/busy", 7, detail(pr("acme/busy", 7, { title: "Fix it" })));
+  // #40 records the Closing Link that points at this PR.
+  page.store.putItem("acme/busy", 40, detail(pr("acme/busy", 40, { title: "Fixes it", links: [link(7, "closing")] })));
+  page.app.press("L");
+
+  const text = page.text();
+
+  expect(text).toContain("closes #7");
+  expect(text).not.toContain("closes this issue");
 });
