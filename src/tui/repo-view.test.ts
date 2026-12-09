@@ -144,6 +144,7 @@ test("a repository view draws its breadcrumb, its two tabs with their counts, an
   // Each tab shows its own list and that list's count: PRs open, Issues open.
   expect(text).toContain("PRs · open (1)");
   expect(text).toContain("Issues · open (1)");
+  // The title, whole, and its flags at the list's right edge.
   expect(text).toContain("#7 Fix the thing");
   // The Preview beside the list is the focused Item's.
   expect(text).toContain("acme/busy#7");
@@ -460,8 +461,8 @@ test("a repository view draws the whole screen", () => {
   expect(screen.screen().map((line) => line.trimEnd()).join("\n")).toMatchInlineSnapshot(`
     "Home › acme/busy                                                                                        updated just now
       PRs · open (1) | Issues · open (1)                              ╭  Preview  ─────────────────────────────────────────╮
-       #7 Fix the thing                                              │ open    acme/busy#7                               │
-        owner · 6m ago                                               │Fix the thing                                       │
+       #7 Fix the thing                                             │ open    acme/busy#7                               │
+        owner · 6m ago                                                │Fix the thing                                       │
                                                                       │owner · updated 6m ago                              │
                                                                       │ review needed                                     │
                                                                       │                                                    │
