@@ -1554,12 +1554,12 @@ test("a PR's page draws the whole screen", () => {
       open  acme/busy#7                                                                             owner · updated 6m ago
      Fix the thing
       changes requested ·  1/2 checks failing ·  behind base · 1 Link
+
       1 Overview    2 History    3 Diff                                                                      lines 1–3 of 3
+     ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
      Why
 
      Because it is broken.
-
-
 
 
 
@@ -1595,7 +1595,9 @@ test("a PR's Diff tab draws the whole screen", () => {
       open  acme/busy#7                                                                             owner · updated 6m ago
      PR 7
       review needed
+
       1 Overview    2 History · 1    3 Diff · 3 files
+     ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
      ┏━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓ ┌────────────────────────────────────────────────────────────────────────────────┐
      ┃Files                       +3 −3┃ │▽ src/app auth.ts                                                          +1 −1│
      ┃▽ src/                           ┃ │@@ -1,3 +1,4 @@                                                                 │
@@ -1616,8 +1618,6 @@ test("a PR's Diff tab draws the whole screen", () => {
      ┃                                 ┃ │   8   8  line 8                                                                │
      ┃                                 ┃ │   9   9  line 9                                                                │
      ┃                                 ┃ │  10  10  line 10                                                               │
-     ┃                                 ┃ │  11  11  line 11                                                               │
-     ┃                                 ┃ │  12  12  line 12                                                               │
      ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛ └────────────────────────────────────────────────────────────────────────────────┘
     ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
     j k move · d u page · g g G ends · tab focus · h l scroll · 0 first col · space fold · ] [ file · } { hunk · t tree · s…"

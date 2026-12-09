@@ -26,7 +26,7 @@ import {
 import { linkRows, type LinkRow } from "../github/links.ts";
 import { ago } from "../home.ts";
 import type { Poller } from "../poller/index.ts";
-import { cornerText, overlay } from "./chrome.ts";
+import { cornerText, drawRule, overlay } from "./chrome.ts";
 import {
   DIFF_HELP,
   DIFF_HINTS,
@@ -828,17 +828,20 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
     const links = rowsOf(item);
     const bottom = body.y + body.rows;
     const y = drawHead(frame, rect, item, detail, links.length, now, rect.y, bottom);
-    if (y >= bottom) return corner;
+    // A blank row under the header, then the tab bar and its rule, need three rows before the body.
+    if (y + 2 >= bottom) return corner;
 
     // The body under the tabs, laid out for its width: the tabs say how far it has scrolled, so it
     // is laid out before either is drawn.
-    const tabsY = y;
-    const pane: Rect = { x: rect.x, y: tabsY + 1, columns: rect.columns, rows: Math.max(0, bottom - tabsY - 1) };
+    const tabsY = y + 1;
+    const rule: Rect = { x: rect.x, y: tabsY + 1, columns: rect.columns, rows: 1 };
+    const pane: Rect = { x: rect.x, y: tabsY + 2, columns: rect.columns, rows: Math.max(0, bottom - tabsY - 2) };
     const rows = state.tab === "overview" ? lay(frame, item.body.trim(), pane.columns) : [];
     state.page = pageOf(pane.rows);
     state.max = Math.max(0, rows.length - pane.rows);
     if (state.top > state.max) state.top = state.max;
     drawTabs(frame, rect, item, detail, tabsY, rows.length, pane.rows);
+    drawRule(frame, rule);
 
     // A tab the detail fills, and the page has not read yet, says in its own region that it waits.
     const loading = (): void => {
