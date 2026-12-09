@@ -25,6 +25,12 @@ export const PREVIEW_MIN_COLUMNS = 100;
 /** How many rows of the Preview one `D` or `U` moves through: half of what shows, at least one. */
 const pageOf = (rows: number): number => Math.max(1, Math.floor(rows / 2));
 
+/** How many Items `d` and `u` move through: half of the list's rows, and an Item is two rows. */
+const pageOfItems = (rows: number): number => Math.max(1, Math.floor(rows / 4));
+
+/** The warning's suffix: the sentence is the footer until the first key, and this says so. */
+const WARNING_DISMISSES = " · any key dismisses";
+
 /** What the footer says the keys do; `?` says the same in full sentences. */
 const KEYS_LINE = "j k move · d u page · g g G ends · J K preview · p unpin · o open · y yank · R reload · ? keys · q quit";
 
@@ -97,7 +103,7 @@ export function homeScreen(deps: HomeDeps): HomeScreen {
     previewMax: 0,
     /** How many rows of the Preview one `D` or `U` moves through: half of what shows. */
     previewPage: 5,
-    /** How many Items `d`/`u` move through: half the list, as the last draw found it. */
+    /** How many Items `d`/`u` move through: half a page, as the last draw found it. */
     page: 5,
     help: false,
     /** The sentence a second front end earned, until the first key. */
@@ -123,7 +129,6 @@ export function homeScreen(deps: HomeDeps): HomeScreen {
     const tracked = deps.store.trackedRepositories();
     for (const repo of tracked) {
       const cached = deps.store.getRepo(repo);
-      if (cached && (oldest === null || cached.fetchedAt.getTime() < oldest.getTime())) oldest = cached.fetchedAt;
       const error = status.repos.find((each) => each.repo === repo)?.lastError ?? null;
       // A repository nothing has fetched yet has nothing to group: it says it is loading instead.
       if (!cached) {
@@ -134,6 +139,8 @@ export function homeScreen(deps: HomeDeps): HomeScreen {
       }
       const section = homeSection(deps.store, repo, error);
       if (!section) continue;
+      // The corner ages what the screen shows: a repository with nothing to group is not on it.
+      if (cached && (oldest === null || cached.fetchedAt.getTime() < oldest.getTime())) oldest = cached.fetchedAt;
       showing.push(repo);
       rows.push({ kind: "header", name: section.name });
       for (const pr of section.inFlight) {
@@ -193,7 +200,7 @@ export function homeScreen(deps: HomeDeps): HomeScreen {
     const preview = side ? side[1] : null;
 
     state.focus = Math.min(Math.max(0, state.focus), Math.max(0, model.items.length - 1));
-    state.page = pageOf(list.rows);
+    state.page = pageOfItems(list.rows);
 
     // Where the focused Item sits in the list, in lines from its top, so the list can scroll to it.
     const heightOf = (row: HomeRow): number => (row.kind === "item" ? 2 : 1);
@@ -240,7 +247,8 @@ export function homeScreen(deps: HomeDeps): HomeScreen {
     if (preview) state.previewMax = drawPreview(frame, preview, model.items[state.focus] ?? null, now, lines);
 
     text(frame, rule.x, rule.y, "─".repeat(Math.max(0, rule.columns)), muted, rule);
-    const footer = state.warning ?? KEYS_LINE;
+    // The warning owns the footer until the first key, so it says which key that is.
+    const footer = state.warning ? `${state.warning}${WARNING_DISMISSES}` : KEYS_LINE;
     const tone = state.warning ? styles.style({ fg: TONE.wait }) : muted;
     text(frame, foot.x, foot.y, truncate(footer, foot.columns), tone, foot);
 
@@ -342,7 +350,10 @@ export function homeScreen(deps: HomeDeps): HomeScreen {
     // The flags, in words: the same three the row draws as glyphs, and the same order. The Link
     // count follows them, as the glossary says a Preview carries it.
     const flags = pr ? flagSlots(pr).filter((flag): flag is Mark => flag !== null) : [];
-    if ((flags.length || item.links.length) && y < inner.y + inner.rows) {
+    // An Item's Links are its own and the ones pointing at it: a Pinned Issue a PR closes has a
+    // Link count and nothing else on this row.
+    const links = deps.store.incomingLinks(item.repo, item.number).length + item.links.length;
+    if ((flags.length || links) && y < inner.y + inner.rows) {
       let x = inner.x;
       for (const flag of flags) {
         const flagWidth = 2 + widthOf(flag.word);
@@ -351,7 +362,6 @@ export function homeScreen(deps: HomeDeps): HomeScreen {
         text(frame, x + 2, y, flag.word, styles.style({ fg: TONE[flag.tone] }), inner);
         x += flagWidth + 3;
       }
-      const links = deps.store.incomingLinks(item.repo, item.number).length + item.links.length;
       if (links) {
         const label = `${links} ${links === 1 ? "Link" : "Links"}`;
         if (x + widthOf(label) <= inner.x + inner.columns) text(frame, x, y, label, muted, inner);
@@ -485,6 +495,8 @@ export function homeScreen(deps: HomeDeps): HomeScreen {
     }
     if (plain && input.text === "p" && alone) {
       if (!focused?.pinned || !deps.store.unpin(focused.item.repo, focused.item.number)) return false;
+      // The Item is gone, so the focus is on another one now: its Preview starts at its own top.
+      move(state.focus);
       deps.redraw();
       return true;
     }
