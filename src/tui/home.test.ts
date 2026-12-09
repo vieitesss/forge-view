@@ -283,6 +283,33 @@ test("a PR's title stops with an ellipsis one blank column before its flags, whi
   expect(lines[y + 1]).toBe("    owner · 6m ago");
 });
 
+test("a long PR title on a wide list runs to the blank column before the flags at the list's edge", () => {
+  const columns = PREVIEW_MIN_COLUMNS - 1;
+  const screen = show({ columns });
+  screen.store.track("acme/busy");
+  screen.store.putRepo(
+    "acme/busy",
+    listing("acme/busy", [
+      pr("acme/busy", 7, {
+        title: "feat(home): a title long enough that no amount of width on this screen can hold all of it",
+        checks: "FAILURE",
+        reviewDecision: "CHANGES_REQUESTED",
+      }),
+    ]),
+  );
+
+  const lines = screen.screen();
+  const y = lines.findIndex((line) => line.includes("#7"));
+  // The three slots close the row: a glyph and a space each, so six columns at the list's right edge.
+  const flags = columns - 6;
+
+  expect(lines[y]?.indexOf(NF.changes)).toBe(flags);
+  // The title fills every column up to a blank one before them.
+  expect(lines[y]?.slice(flags - 2, flags)).toBe("… ");
+  expect(lines[y]?.slice(flags, flags + 3)).toBe(`${NF.changes} ${NF.dot}`);
+  expect(lines[y]?.slice(flags + 3).trimEnd()).toBe("");
+});
+
 test("a Pinned Issue has no flags, so its title runs on to the list's edge", () => {
   const screen = show({ columns: 80 });
   screen.store.track("acme/busy");
