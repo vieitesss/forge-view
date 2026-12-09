@@ -196,6 +196,21 @@ test("a light answer, or none, keeps the light palette", () => {
   expect(tui.app.cell(0, itemRow(tui.app.screen())).bg).toBe(LIGHT.focusBg);
 });
 
+test("only the background's answer picks the palette, not another question's", () => {
+  const tui = parts();
+  homeWithDiff(tui);
+  tui.tick();
+  tui.app.settle();
+
+  tui.reply("rgb:0e0e/0e0e/0f0f");
+  expect(tui.app.cell(0, itemRow(tui.app.screen())).bg).toBe(DARK.focusBg);
+
+  // The terminal also answers an OSC 10 foreground question, which is not the background's: the
+  // reply's text is `10;rgb:ffff/ffff/ffff` with its own query number in front.
+  tui.app.input("\x1b]10;rgb:ffff/ffff/ffff\x1b\\");
+  expect(tui.app.cell(0, itemRow(tui.app.screen())).bg).toBe(DARK.focusBg);
+});
+
 test("the terminal's answer to the background question is not a key press", () => {
   const tui = parts({ warning: "the website is running on this store" });
   const before = tui.app.screen().join("\n");
