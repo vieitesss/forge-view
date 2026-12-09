@@ -74,6 +74,13 @@ export interface Store {
   updateAgentSession(repo: string, key: string, value: unknown): boolean;
   /** Forgets one Agent Session record, by the `key` it was saved under. */
   deleteAgentSession(key: string): void;
+  /**
+   * One of the owner's front-end settings, by the `key` the front end names it with; null when it
+   * has never been set. A setting belongs to no repository, so untrack leaves it alone.
+   */
+  setting(key: string): string | null;
+  /** Stores a setting under `key`, replacing what was there: the owner's last choice is the one that counts. */
+  putSetting(key: string, value: string): void;
   close(): void;
 }
 
@@ -114,6 +121,9 @@ export function openStore(path: string = defaultStorePath(), clock: Clock = syst
   // Pinned Issues are the owner's own choice, not cache: a cache schema change drops what GitHub
   // can refetch, and a pin is not that. They live here, next to the Allowlist and Agent Sessions.
   db.exec("CREATE TABLE IF NOT EXISTS pin (repo TEXT NOT NULL, number INTEGER NOT NULL, PRIMARY KEY (repo, number))");
+  // A front end's settings are the owner's own choices too, and a small table holds them all: what
+  // a key means is the front end's business, not the store's.
+  db.exec("CREATE TABLE IF NOT EXISTS setting (key TEXT PRIMARY KEY, value TEXT NOT NULL)");
 
   const { user_version: version } = db.query<{ user_version: number }, []>("PRAGMA user_version").get() ?? {
     user_version: 0,
@@ -168,6 +178,8 @@ export function openStore(path: string = defaultStorePath(), clock: Clock = syst
   const insertPin = db.query<unknown, [string, number]>("INSERT OR IGNORE INTO pin (repo, number) VALUES (?, ?)");
   const deletePin = db.query<unknown, [string, number]>("DELETE FROM pin WHERE repo = ? AND number = ?");
   const deletePinsRepo = db.query<unknown, [string]>("DELETE FROM pin WHERE repo = ?");
+  const selectSetting = db.query<{ value: string }, [string]>("SELECT value FROM setting WHERE key = ?");
+  const upsertSetting = db.query<unknown, [string, string]>("INSERT OR REPLACE INTO setting (key, value) VALUES (?, ?)");
   const upsertSession = db.query<unknown, [string, string, Uint8Array]>(
     "INSERT OR REPLACE INTO agent_session (key, repo, value) VALUES (?, ?, ?)",
   );
@@ -372,6 +384,10 @@ export function openStore(path: string = defaultStorePath(), clock: Clock = syst
     updateAgentSession: (repo, key, value) => updateSession.immediate(repoId(repo), key, value),
     deleteAgentSession: (key) => {
       deleteSessionKey.run(key);
+    },
+    setting: (key) => selectSetting.get(key)?.value ?? null,
+    putSetting: (key, value) => {
+      upsertSetting.run(key, value);
     },
     close: () => db.close(),
   };
