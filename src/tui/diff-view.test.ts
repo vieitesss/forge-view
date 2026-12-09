@@ -813,8 +813,8 @@ test("the hints and the help both list the Diff's keys", () => {
   expect(DIFF_HINTS).toContain("0 first col");
   expect(DIFF_HINTS).toContain("o y link");
   expect(DIFF_HELP.find(([keys]) => keys === "gg / G")).toEqual(["gg / G", "first / last row or line"]);
-  expect(DIFF_HELP.find(([keys]) => keys === "s")).toEqual(["s", "Split / Stacked (remembered)"]);
-  expect(DIFF_HELP.find(([keys]) => keys === "w")).toEqual(["w", "wrap on/off (remembered)"]);
+  expect(DIFF_HELP.find(([keys]) => keys === "s")).toEqual(["s", "Split / Stacked"]);
+  expect(DIFF_HELP.find(([keys]) => keys === "w")).toEqual(["w", "wrap on/off"]);
   expect(DIFF_HELP.find(([keys]) => keys === "diff: h l")).toEqual(["diff: h l", "scroll sideways (nothing to scroll when wrapping)"]);
   expect(DIFF_HELP.find(([keys]) => keys === "diff: 0")).toEqual(["diff: 0", "back to the first column"]);
   expect(DIFF_HELP.find(([keys]) => keys === "o / y")).toEqual(["o / y", "open / copy the file at the cursor's line on GitHub"]);

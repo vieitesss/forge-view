@@ -1193,7 +1193,8 @@ test("the Diff tab says the Diff's keys in the footer and in ?", () => {
   page.app.press("?");
   const help = page.text();
   expect(help).toContain("focus tree / diff");
-  expect(help).toContain("Split / Stacked (remembered)");
+  expect(help).toContain("Split / Stacked");
+  expect(help).not.toContain("remembered");
   // A chord reads the way it is typed: `go`, `gh` and `gd`, not the letters apart.
   expect(help).toContain("go gh gd");
   expect(help).not.toContain("g o g h g d");
