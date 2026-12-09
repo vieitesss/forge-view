@@ -313,11 +313,6 @@ function codeSpan(text: string): string {
   return `${fence}${pad}${text}${pad}${fence}`;
 }
 
-/** `text` with the brackets Markdown would read as a link's, escaped so they show as text. */
-function escapedBrackets(text: string): string {
-  return text.replace(/[[\]]/g, "\\$&");
-}
-
 /** `source`, its code held aside, with the tags of a body turned into Markdown or dropped. */
 function markup(source: string): string {
   const out: string[] = [];
@@ -404,7 +399,9 @@ function markup(source: string): string {
       if (alt) out.push(decode(alt));
     } else if (name === "a" && close) {
       if (href !== null) {
-        const inner = escapedBrackets(out.slice(linkAt).join(""));
+        // A link's text cannot carry a bracket, escaped or not: the renderer ends the label at the
+        // first `]`, so the brackets are dropped and the words draw as any other link's.
+        const inner = out.slice(linkAt).join("").replace(/[[\]]/g, "");
         out.length = linkAt;
         out.push(inner, `](${href})`);
       }

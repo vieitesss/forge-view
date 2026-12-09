@@ -151,11 +151,19 @@ test("a code span runs to the next run of its own length, across a line", () => 
   expect(htmlToMarkdown("Use `foo\n<div>bar</div>` here")).toBe("Use `foo\n<div>bar</div>` here");
 });
 
-test("<code> fences its backticks and <a> escapes its brackets, so both still render", () => {
+test("<code> fences its backticks, so it still renders", () => {
   expect(htmlToMarkdown("<code>a ` b</code>")).toBe("``a ` b``");
   expect(htmlToMarkdown("<code>`a</code>")).toBe("`` `a ``");
-  expect(htmlToMarkdown('<a href="https://x.test">[x]</a>')).toBe("[\\[x\\]](https://x.test)");
   expect(laid("<code>a ` b</code>")).toContain("a ` b");
+});
+
+test("an <a> whose text has brackets draws as any other link draws", () => {
+  // A link's text cannot carry a bracket: the renderer ends the label at the first `]`, so the
+  // brackets are dropped and the words draw as the link any other anchor becomes.
+  const link = laid('<a href="https://x.test">x</a>');
+  expect(link).toBe("x (https://x.test)");
+  expect(laid('<a href="https://x.test">[x]</a>')).toBe(link);
+  expect(htmlToMarkdown('<a href="https://x.test">[x]</a>')).toBe("[x](https://x.test)");
 });
 
 test("a <details> inside a <details> shows the outer summary alone", () => {
