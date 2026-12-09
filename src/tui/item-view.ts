@@ -404,6 +404,8 @@ function entryHeight(entry: HistoryEntry, view: HistoryView, frame: Frame, colum
 /** One entry's header: the fold marker and the kind in their columns, what the entry is about, and
  * the age at the right edge — over a band while the cursor is on it, as every TUI list draws it. */
 function drawEntryHead(frame: Frame, pane: Rect, entry: HistoryEntry, folded: boolean, focused: boolean, y: number, now: number): void {
+  // A tall entry scrolled up past the pane's top edge has its header out of sight.
+  if (y < pane.y || y >= pane.y + pane.rows) return;
   const { styles, theme } = frame;
   const paint = (input: StyleInput): number => styles.style(focused ? { ...input, bg: FOCUS_BG } : input);
   const row: Rect = { x: pane.x, y, columns: pane.columns, rows: 1 };
@@ -425,12 +427,16 @@ function drawEntryBody(frame: Frame, pane: Rect, view: HistoryView, entry: Histo
   let at = y;
   for (const block of bodyBlocks(entry, frame, columns, lay)) {
     if (at >= bottom) return;
+    // The block's top may sit above the pane, where its entry is scrolled partly out of sight: the
+    // pane clips those rows, so the first row it draws starts the block at the offset they took.
+    const top = Math.max(at, pane.y);
+    const skip = top - at;
     let x = bodyX(pane);
     if (block.author !== null) {
-      text(frame, x, at, block.author, muted, pane);
+      if (skip === 0) text(frame, x, at, block.author, muted, pane);
       x += widthOf(block.author) + AUTHOR_GAP;
     }
-    drawLines(frame, { x, y: at, columns: block.columns, rows: bottom - at }, block.lines, 0);
+    drawLines(frame, { x, y: top, columns: block.columns, rows: bottom - top }, block.lines, skip);
     at += Math.max(1, block.lines.length);
   }
 }
