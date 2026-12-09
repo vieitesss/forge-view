@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import fixture from "../../test/fixtures/repo.json" with { type: "json" };
 import { fakeClock } from "../fake-clock.ts";
-import { RateLimited, type GhResponse, type GhRunner } from "./gh.ts";
+import { RateLimited, viewer, type GhResponse, type GhRunner } from "./gh.ts";
 import { copilotVerdict, mapRepo, toCommit, type RawItem, type RawLatestReview, type RawRepo } from "./map.ts";
 import { OPEN_PRS_PAGE, CLOSED_PRS_PAGE, COPILOT_QUERY, PR_QUERY, REPO_QUERY } from "./queries.ts";
 import { checkRepo, fetchRepo, probeRepo } from "./repo.ts";
@@ -190,6 +190,45 @@ test("a PR closed without merging maps as a CLOSED PR with when it closed", () =
   expect(items.closedPRsLast30Days.map((pr) => [pr.number, pr.kind, pr.state, pr.mergedAt, pr.closedAt])).toEqual([
     [500, "pr", "CLOSED", null, closedAt],
   ]);
+});
+
+test("fetchRepo starts the listing before the login it maps with resolves", async () => {
+  const asked: string[] = [];
+  let release: (login: string) => void = () => {};
+  const login = viewer(async (args) => {
+    asked.push(args.join(" "));
+    return new Promise<GhResponse>((answer) => {
+      release = (name) => answer(json({ login: name }));
+    });
+  });
+
+  const queries: string[] = [];
+  const page = (nodes: RawItem[]) => ({ pageInfo: { hasNextPage: false, endCursor: null }, nodes });
+  const runner: GhRunner = async (_args, input) => {
+    const { query } = JSON.parse(input ?? "{}") as { query: string };
+    queries.push(query);
+    if (query.includes("OpenPRsCopilot(")) return json({ data: { repository: { openPRs: page([]) } } });
+    const repository = {
+      ...repo,
+      openPRs: page(repo.openPRs.nodes),
+      openIssues: page(repo.openIssues.nodes),
+      closedPRs: page(repo.closedPRs.nodes),
+      closedIssues: page(repo.closedIssues.nodes),
+    };
+    return json({ data: { repository } });
+  };
+
+  const fetching = fetchRepo("acme/widgets", login, runner, fakeClock(NOW));
+
+  // The login is still pending: it is awaited where the listing is mapped, not before it is read.
+  expect(asked).toEqual(["api --include user"]);
+  expect(queries).toHaveLength(2);
+
+  release("vieitesss");
+  const items = await fetching;
+
+  // The listing is mapped with the login, however late it lands.
+  expect(items.openPRs.map((pr) => pr.inFlight)).toEqual([true, false]);
 });
 
 test("a second page of closed PRs follows the same both-states page query", async () => {

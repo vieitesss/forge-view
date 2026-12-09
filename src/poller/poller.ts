@@ -63,7 +63,7 @@ export interface PollerStatus {
 export interface PollerDeps {
   store: Store;
   /** Defaults to the read-only GitHub layer; injected in tests. */
-  fetchRepo?: (repo: string, owner: string) => Promise<RepoItems>;
+  fetchRepo?: (repo: string, owner: string | Promise<string>) => Promise<RepoItems>;
   fetchProbe?: (repo: string, etag: string | null) => Promise<RepoProbe>;
   fetchItem?: (repo: string, kind: ItemKind, number: number) => Promise<ItemDetail>;
   /** The owner's login, asked for once. */
@@ -201,8 +201,11 @@ export function createPoller(deps: PollerDeps): Poller {
     if (!isTracked(repo)) return Promise.resolve();
     return share(repoFetches, repo, async () => {
       await attempt(repo, async () => {
-        const owner = await login();
-        const items = await fetchRepo(repo, owner);
+        // The login is handed over as it stands: a cold fetch does not wait for it. Settling the
+        // two together keeps a login that fails before the fetch reads it this repository's
+        // error, rather than an unhandled rejection that ends the process.
+        const owner = login();
+        const [items] = await Promise.all([fetchRepo(repo, owner), owner]);
         return store.putRepo(repo, items);
       });
     });
@@ -282,7 +285,8 @@ export function createPoller(deps: PollerDeps): Poller {
           const repo = next.value;
           // Untracked while it waited its turn: nothing to probe and nothing to fetch.
           if (!isTracked(repo)) continue;
-          if ((await probeChanged(repo)) || dueForRefresh(repo)) await refreshRepo(repo);
+          // A listing already due is fetched without asking first: a probe could only say yes.
+          if (dueForRefresh(repo) || (await probeChanged(repo))) await refreshRepo(repo);
         }
       };
       await Promise.all(Array.from({ length: POLL_CONCURRENCY }, worker));
