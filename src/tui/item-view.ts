@@ -11,6 +11,19 @@ import { linkRows, type LinkRow } from "../github/links.ts";
 import { ago } from "../home.ts";
 import type { Poller } from "../poller/index.ts";
 import { cornerText, overlay } from "./chrome.ts";
+import {
+  DIFF_HELP,
+  DIFF_HINTS,
+  DIFF_TREE_SETTING,
+  DIFF_VIEW_SETTING,
+  DIFF_WRAP_SETTING,
+  createDiffView,
+  diffKey,
+  drawDiff,
+  type DiffIntent,
+  type DiffRemembered,
+  type DiffView,
+} from "./diff-view.ts";
 import { NF, TONE, checksMark, copilotMark, flagSlots, itemMark, reviewMark, type Mark, type Tone } from "./icons.ts";
 import { FLAGS_COLUMNS, FOCUS_BG, clampListTop } from "./item-list.ts";
 import { pageOf } from "./page.ts";
@@ -29,20 +42,60 @@ const UPDATING_LINE = "Update already running";
 const NOT_TRACKED = "not tracked";
 const NOT_FOUND = "not found";
 
-/** The keys, and what each does on the Item page. The ones every screen answers are the app's. */
-const HELP: readonly HelpEntry[] = [
+/** The keys the page keeps on every tab: the Diff's own overlay lists these under the rest. */
+const PAGE_KEYS: readonly HelpEntry[] = [
   ["1 2 3", "Overview / History / Diff"],
   ["g o g h g d", "the same tabs"],
+  ["L", "the Links list"],
+  ["U", "update the branch when it is behind its base"],
+  ["R", "reload this Item from GitHub"],
+];
+
+/** The keys, and what each does on the Item page. The ones every screen answers are the app's. */
+const HELP: readonly HelpEntry[] = [
+  ...PAGE_KEYS,
   ["j k, ↑ ↓", "scroll the body"],
   ["d u, ctrl-d ctrl-u", "half a page"],
   ["g g / G", "first line / last line"],
-  ["L", "the Links list"],
-  ["U", "update the branch when it is behind its base"],
   ["p", "pin or unpin the Issue"],
   ["o", "open on GitHub"],
   ["y", "copy the link"],
-  ["R", "reload this Item from GitHub"],
 ];
+
+/** The Diff's overlay: the keys the page keeps on its tab, then every key the Diff answers. */
+const DIFF_TAB_HELP: readonly HelpEntry[] = [...PAGE_KEYS, ...DIFF_HELP];
+
+/** The Diff's keys, as `diffKey` owns them on its tab: one that changes nothing there — `h` while
+ * wrapping, `tab` with the tree hidden — still stays out of the app's hands, so `h` never goes back
+ * and `tab` never cycles the Item's tabs. */
+const DIFF_KEYS: ReadonlySet<string> = new Set([
+  "j",
+  "k",
+  "d",
+  "u",
+  "G",
+  "g",
+  "h",
+  "l",
+  "0",
+  " ",
+  "]",
+  "[",
+  "}",
+  "{",
+  "t",
+  "s",
+  "w",
+  "o",
+  "y",
+]);
+
+const diffOwns = (key: Key): boolean => {
+  if (key.name === "tab" || key.name === "enter" || key.name === "down" || key.name === "up") return true;
+  if (key.alt) return false;
+  if (key.ctrl) return key.text === "d" || key.text === "u";
+  return DIFF_KEYS.has(key.text);
+};
 
 type Tab = "overview" | "history" | "diff";
 
@@ -50,11 +103,8 @@ type Tab = "overview" | "history" | "diff";
 const TABS: readonly Tab[] = ["overview", "history", "diff"];
 const TAB_LABEL: Record<Tab, string> = { overview: "Overview", history: "History", diff: "Diff" };
 
-/** A tab nothing draws yet says which Work Item fills it. */
-const PLACEHOLDER: Record<Exclude<Tab, "overview">, string> = {
-  history: "History: tui-history draws this tab.",
-  diff: "Diff: the Diff mount draws this tab.",
-};
+/** What the History tab says until tui-history draws it: the Diff has its own view. */
+const HISTORY_PLACEHOLDER = "History: tui-history draws this tab.";
 
 /**
  * The Links list's groups, in the order the Relation Graph weighs them: what closes this Item,
@@ -198,20 +248,72 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
   };
   /** Whether the first draw has already asked the poller for this Item. */
   let asked = false;
+  /** The Diff's view of this PR, built once: switching tabs and coming back keeps its scroll, its
+   * folds and its focus. */
+  let diffView: DiffView | null = null;
+  /** The detail the view was built from, and what that detail said, so a draw that changes nothing
+   * rebuilds nothing. */
+  let diffFrom: ItemDetail | null = null;
+  let diffStamp = "";
 
   const detailNow = (): ItemDetail | null => deps.store.getItem(repo, number)?.value ?? null;
   const hasDiff = (): boolean => detailNow()?.item.kind === "pr";
   /** Whether the Allowlist holds this repository: one outside it is never fetched. */
   const isTracked = (): boolean => deps.store.trackedRepositories().includes(repo);
 
+  /** What the Diff's view was built from: the files GitHub sent and the commit the PR's head is at.
+   * A refresh that says the same thing reuses the view, scroll and all. */
+  const stampOf = (detail: ItemDetail): string => {
+    const commit = detail.commits.at(-1)?.oid ?? "";
+    const files = detail.files.map((file) => `${file.path}\u0000${file.additions}\u0000${file.deletions}\u0000${file.patch ?? ""}`);
+    return `${commit}\u0000${files.join("\u0001")}`;
+  };
+
+  /**
+   * The Diff's view of a PR's files: the store's remembered choices the first time, and the view's
+   * own after that, so a refresh that rebuilds it keeps the choices the owner made.
+   */
+  function diffFor(detail: ItemDetail): DiffView {
+    // The same detail object says the same thing: no stamp to build for it.
+    if (diffView !== null && detail === diffFrom) return diffView;
+    const stamp = stampOf(detail);
+    if (diffView !== null && stamp === diffStamp) {
+      diffFrom = detail;
+      return diffView;
+    }
+    const remembered: DiffRemembered =
+      diffView === null
+        ? {
+            view: deps.store.setting(DIFF_VIEW_SETTING),
+            tree: deps.store.setting(DIFF_TREE_SETTING),
+            wrap: deps.store.setting(DIFF_WRAP_SETTING),
+          }
+        : {
+            view: diffView.split === null ? null : diffView.split ? "split" : "stacked",
+            tree: diffView.treeShown ? "shown" : "hidden",
+            wrap: diffView.wrap ? "on" : "off",
+          };
+    diffView = createDiffView(detail.files, {
+      remembered,
+      remember: (key, value) => deps.store.putSetting(key, value),
+      repo: detail.item.repo,
+      commit: detail.commits.at(-1)?.oid ?? null,
+    });
+    diffStamp = stamp;
+    diffFrom = detail;
+    return diffView;
+  }
+
   /** Every Link this Item has, as its page lists and counts them: one row per Item the Links name. */
   const rowsOf = (item: Item): LinkRow[] => linkRows(item, deps.store.incomingLinks(item.repo, item.number));
 
   /** What the footer says this page's keys do: only the tabs the Item has, `U` only where it writes
-   * a branch behind its base, and how many Links the page lists. */
+   * a branch behind its base, and how many Links the page lists. On the Diff tab the Diff's own
+   * keys stand in for them, since it answers more of the page's than the page does there. */
   const keysLine = (): string => {
     const detail = detailNow();
     const item = detail?.item ?? null;
+    if (state.tab === "diff" && item?.kind === "pr") return DIFF_HINTS;
     const tabs = item?.kind === "pr" ? "1/2/3" : "1/2";
     const parts = [`${tabs} tabs`, "j k scroll", `L Links (${item ? rowsOf(item).length : 0})`];
     if (item !== null && behindBase(item, detail?.merge ?? null)) parts.push("U update branch");
@@ -438,8 +540,12 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
     if (state.tab === "overview") {
       drawLines(frame, pane, rows, state.top);
       if (!detail.item.body.trim() && pane.rows > 0) text(frame, pane.x, pane.y, "empty", muted, pane);
+    } else if (state.tab === "diff" && detail.item.kind === "pr") {
+      // The Diff draws what GitHub sent: a file with no patch says so itself, and a PR with no files
+      // draws nothing at all, so the page adds no empty state of its own.
+      if (pane.rows > 0) drawDiff(frame, pane, diffFor(detail), theme);
     } else if (pane.rows > 0) {
-      text(frame, pane.x, pane.y, PLACEHOLDER[state.tab], muted, pane);
+      text(frame, pane.x, pane.y, HISTORY_PLACEHOLDER, muted, pane);
     }
 
     if (state.links.open) drawLinks(frame, pane, bottom, ordered(links), detail.item);
@@ -476,6 +582,18 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
     return false;
   }
 
+  /** The Diff's answer as the page's: `o` opens the cursor's line on GitHub, and `y` copies it the
+   * way the Overview's `y` copies the Item's link. */
+  function diffAnswer(answer: boolean | DiffIntent, frame: Frame): boolean | Intent {
+    if (typeof answer === "boolean") return answer;
+    if (answer.kind === "open") {
+      deps.open(answer.url);
+      return true;
+    }
+    frame.copy(answer.url);
+    return { kind: "copied", url: answer.url };
+  }
+
   /** Applies the page's own keys: the ones every screen answers are the app's. */
   function key(input: Key, frame: Frame): boolean | Intent {
     const plain = !input.ctrl && !input.alt;
@@ -497,14 +615,21 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
       state.halfG = false;
       return true;
     };
-    // A held `g` waits for its chord; anything else forgets it.
+    // A held `g` waits for its chord; anything else forgets it. The page keeps one `g` state: on
+    // the Diff tab its second press is the Diff's own `gg`.
     if (plain && input.text === "g") {
       if (!state.halfG) {
         state.halfG = true;
         return true;
       }
-      state.top = 0;
       state.halfG = false;
+      if (state.tab === "diff" && detail?.item.kind === "pr") {
+        const view = diffFor(detail);
+        // The page's first `g` armed the Diff's as well: this second one takes it to its top.
+        view.halfG = true;
+        return diffAnswer(diffKey(view, input), frame);
+      }
+      state.top = 0;
       return true;
     }
     if (state.halfG) {
@@ -514,15 +639,23 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
       if (plain && input.text === "d" && hasDiff()) return tab("diff");
     }
 
+    if (plain && input.text === "1") return tab("overview");
+    if (plain && input.text === "2") return tab("history");
+    if (plain && input.text === "3" && hasDiff()) return tab("diff");
+
+    // On its tab the Diff answers its own keys, and keeps the ones it does nothing with out of the
+    // app's hands. What it does not answer — `L`, `U`, `R` — falls through to the page's below.
+    if (state.tab === "diff" && detail?.item.kind === "pr") {
+      const answer = diffKey(diffFor(detail), input);
+      if (answer !== false) return diffAnswer(answer, frame);
+      if (diffOwns(input)) return true;
+    }
+
     // `tab` cycles the tabs this Item has, so an Issue never lands on the Diff it has no tab for.
     if (input.name === "tab") {
       const cycle = TABS.filter((to) => to !== "diff" || detail?.item.kind === "pr");
       return tab(cycle[(cycle.indexOf(state.tab) + 1) % cycle.length]!);
     }
-
-    if (plain && input.text === "1") return tab("overview");
-    if (plain && input.text === "2") return tab("history");
-    if (plain && input.text === "3" && hasDiff()) return tab("diff");
 
     if (state.tab === "overview") {
       const scroll = (to: number): true => {
@@ -587,7 +720,7 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
     // While the Links list or `U`'s question holds the page the footer is that line alone; otherwise
     // the page's keys are `hints()` and the app adds the keys every screen answers.
     footer: () => state.notice ?? (state.confirming ? CONFIRM_LINE : state.links.open ? LINKS_KEYS : null),
-    help: () => HELP,
+    help: () => (state.tab === "diff" && hasDiff() ? DIFF_TAB_HELP : HELP),
   };
 }
 

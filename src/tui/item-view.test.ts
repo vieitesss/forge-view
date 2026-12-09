@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { createTestApp } from "tui";
 
 import { EPOCH, fakeClock } from "../fake-clock.ts";
-import type { BranchUpdateResult, CheckRun, FullItem, Item, ItemDetail, Link, ListedPR, RepoItems } from "../github/index.ts";
+import type { BranchUpdateResult, ChangedFile, CheckRun, Commit, FullItem, Item, ItemDetail, Link, ListedPR, RepoItems } from "../github/index.ts";
 import { openStore } from "../store/index.ts";
 import type { Store } from "../store/index.ts";
 import { screenStack } from "./app.ts";
@@ -74,6 +74,38 @@ const check = (name: string, conclusion: string | null): CheckRun => ({
 });
 
 const link = (number: number, kind: Link["kind"]): Link => ({ repo: "acme/busy", number, kind });
+
+/** The PR's head commit: the last one the detail carries, as GitHub lists them oldest first. */
+const HEAD = "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678";
+
+const commit = (oid: string): Commit => ({
+  oid,
+  abbreviatedOid: oid.slice(0, 7),
+  headline: "Fix the thing",
+  author: "owner",
+  committedDate: ago(6 * MINUTE),
+  url: `https://github.com/acme/busy/commit/${oid}`,
+});
+
+const changed = (path: string, patch: string | null): ChangedFile => ({ path, additions: 1, deletions: 1, patch });
+
+/** A patch of `count` context lines: enough of them that the Diff has somewhere to scroll. */
+const context = (count: number): string =>
+  `@@ -1,${count} +1,${count} @@\n${Array.from({ length: count }, (_, i) => ` line ${i + 1}`).join("\n")}`;
+
+/** A code line long enough to go on past the Diff pane's edge, so `w` shows it wrapping. */
+const LONG = Array.from({ length: 20 }, (_, i) => `word${i}`).join(" ");
+
+/** A PR with three files: a small patch, a long one, and one GitHub sent no patch for. */
+const FILES: ChangedFile[] = [
+  changed("src/app auth.ts", `@@ -1,3 +1,4 @@\n same line\n-old line\n+new line\n+extra line\n+${LONG}`),
+  changed("src/other.ts", context(30)),
+  changed("pnpm-lock.yaml", null),
+];
+
+/** The detail of a PR with `FILES` at `HEAD`: what the Diff tab draws. */
+const withFiles = (extra: Partial<ItemDetail> = {}): ItemDetail =>
+  detail(pr("acme/busy", 7), { files: FILES, commits: [commit(HEAD)], ...extra });
 
 /** A PR behind its base: the one state `U` writes from. */
 const behind = (repo: string, number: number): ItemDetail =>
@@ -230,13 +262,13 @@ test("an Issue's page carries no PR health and no Diff tab", () => {
   expect(text).not.toContain("checks failing");
 
   page.app.press("3");
-  expect(page.text()).not.toContain("the Diff mount");
+  expect(page.text()).not.toContain("tab focus");
 });
 
 test("1, 2 and 3 switch tabs, and so do go, gh and gd", () => {
   const page = show();
   page.store.track("acme/busy");
-  page.store.putItem("acme/busy", 7, behind("acme/busy", 7));
+  page.store.putItem("acme/busy", 7, withFiles());
 
   expect(page.text()).toContain("Body of 7");
 
@@ -245,7 +277,7 @@ test("1, 2 and 3 switch tabs, and so do go, gh and gd", () => {
   page.app.press("1");
   expect(page.text()).toContain("Body of 7");
   page.app.press("3");
-  expect(page.text()).toContain("the Diff mount draws this tab");
+  expect(page.text()).toContain("same line");
   page.app.press("1");
 
   page.app.press("g");
@@ -253,22 +285,25 @@ test("1, 2 and 3 switch tabs, and so do go, gh and gd", () => {
   expect(page.text()).toContain("tui-history draws this tab");
   page.app.press("g");
   page.app.press("d");
-  expect(page.text()).toContain("the Diff mount draws this tab");
+  expect(page.text()).toContain("same line");
   page.app.press("g");
   page.app.press("o");
   expect(page.text()).toContain("Body of 7");
 });
 
-test("tab cycles the tabs, and an Issue's cycle leaves the Diff out", () => {
+test("tab cycles the tabs, and hands the keys to the Diff on its own tab", () => {
   const page = show();
   page.store.track("acme/busy");
-  page.store.putItem("acme/busy", 7, detail(pr("acme/busy", 7)));
+  page.store.putItem("acme/busy", 7, withFiles());
 
   page.app.press("tab");
   expect(page.text()).toContain("tui-history draws this tab");
   page.app.press("tab");
-  expect(page.text()).toContain("the Diff mount draws this tab");
+  expect(page.text()).toContain("same line");
+  // The Diff answers `tab` itself: the Item's cycle stops there, and comes back on its number.
   page.app.press("tab");
+  expect(page.text()).toContain("same line");
+  page.app.press("1");
   expect(page.text()).toContain("Body of 7");
 
   const issuePage = show({ number: 12 });
@@ -795,4 +830,204 @@ test("a Closing Link another PR records reads from this PR's side, naming it", (
 
   expect(text).toContain("closes #7");
   expect(text).not.toContain("closes this issue");
+});
+
+test("the Diff tab draws the PR's changed files", () => {
+  const page = show();
+  page.store.track("acme/busy");
+  page.store.putItem("acme/busy", 7, withFiles());
+
+  const overview = page.text();
+  expect(overview).not.toContain("Files");
+  expect(overview).toContain("Body of 7");
+
+  page.app.press("3");
+  const text = page.text();
+
+  // The tree, the file the cursor is on and its patch.
+  expect(text).toContain("Files");
+  expect(text).toContain("app auth.ts");
+  expect(text).toContain("same line");
+  expect(text).toContain("new line");
+  expect(text).toContain("3 files");
+  expect(text).toContain("pnpm-lock.yaml");
+});
+
+test("tab hands the keys from the tree to the diff, and switches no tab", () => {
+  const page = show();
+  page.store.track("acme/busy");
+  page.store.putItem("acme/busy", 7, withFiles());
+
+  page.app.press("3");
+  // The tree has the keys: `j` to the first file, then `h` folds that file's patch where it stands.
+  page.app.press("j");
+  page.app.press("h");
+  expect(page.text()).not.toContain("same line");
+  expect(page.text()).toContain("3 Diff");
+
+  page.app.press("tab");
+  // And the diff has them now: `space` unfolds the file the diff's cursor is on, which the tree
+  // answers with nothing at all.
+  page.app.press("space");
+  expect(page.text()).toContain("same line");
+  expect(page.text()).toContain("3 Diff");
+});
+
+test("h on the Diff tab never goes back, and esc does", () => {
+  const page = show();
+  page.store.track("acme/busy");
+  page.store.putItem("acme/busy", 7, withFiles());
+
+  page.app.press("3");
+  page.app.press("tab");
+  page.app.press("h");
+  expect(page.screen()[0]).toContain("Home › acme/busy › #7");
+
+  // Wrapping leaves `h` nothing to scroll, and it still does not go back.
+  page.app.press("w");
+  page.app.press("h");
+  expect(page.screen()[0]).toContain("Home › acme/busy › #7");
+
+  page.app.press("escape");
+  expect(page.screen()[0]).toContain("Home › acme/busy");
+  expect(page.screen()[0]).not.toContain("#7");
+});
+
+test("gg takes the Diff back to its top", () => {
+  const page = show({ rows: 18 });
+  page.store.track("acme/busy");
+  page.store.putItem("acme/busy", 7, withFiles());
+
+  page.app.press("3");
+  page.app.press("tab");
+  expect(page.text()).toContain("same line");
+
+  page.app.press("G");
+  expect(page.text()).not.toContain("same line");
+  expect(page.text()).toContain("No diff shown");
+
+  // The page's `g` and the Diff's `gg` are one state: the second press reaches the Diff.
+  page.app.press("g");
+  page.app.press("g");
+  expect(page.text()).toContain("same line");
+  expect(page.text()).not.toContain("No diff shown");
+});
+
+test("o opens and y copies the cursor's line on GitHub, at the PR's head commit", () => {
+  const page = show();
+  page.store.track("acme/busy");
+  page.store.putItem("acme/busy", 7, withFiles());
+
+  page.app.press("3");
+  page.app.press("tab");
+  // The file's header, its hunk, the context line and the removal, then the line added as new 2.
+  for (let i = 0; i < 4; i += 1) page.app.press("j");
+  page.app.press("o");
+  page.app.press("y");
+
+  const url = `https://github.com/acme/busy/blob/${HEAD}/src/app%20auth.ts#L2`;
+  expect(page.opened).toEqual([url]);
+  expect(page.app.copied()).toEqual([url]);
+});
+
+test("w is remembered, and a new Item page opens with the lines wrapped", () => {
+  const store = openStore(":memory:", fakeClock());
+  const page = show({ store });
+  store.track("acme/busy");
+  store.putItem("acme/busy", 7, withFiles());
+
+  page.app.press("3");
+  // Cut at the pane's edge, a long line shows no row of its own.
+  expect(page.text()).not.toContain("↳");
+
+  page.app.press("w");
+  expect(store.setting("tui.diff.wrap")).toBe("on");
+  expect(page.text()).toContain("↳");
+
+  const again = show({ store });
+  again.app.press("3");
+  expect(again.text()).toContain("↳");
+});
+
+test("the Diff keeps its scroll when the owner switches tabs and comes back", () => {
+  const page = show({ rows: 18 });
+  page.store.track("acme/busy");
+  page.store.putItem("acme/busy", 7, withFiles());
+
+  page.app.press("3");
+  page.app.press("tab");
+  page.app.press("G");
+  expect(page.text()).toContain("No diff shown");
+
+  page.app.press("1");
+  expect(page.text()).toContain("Body of 7");
+  page.app.press("3");
+
+  expect(page.text()).toContain("No diff shown");
+  expect(page.text()).not.toContain("same line");
+});
+
+test("a refresh with other files or another head builds the Diff again, keeping the choices", () => {
+  const page = show();
+  page.store.track("acme/busy");
+  page.store.putItem("acme/busy", 7, withFiles());
+
+  page.app.press("3");
+  page.app.press("w");
+  expect(page.text()).toContain("↳");
+
+  const files = [changed("src/new file.ts", `@@ -1,1 +1,1 @@\n+${LONG}`)];
+  page.store.putItem("acme/busy", 7, detail(pr("acme/busy", 7), { files, commits: [commit(HEAD)] }));
+
+  const text = page.text();
+  expect(text).toContain("new file.ts");
+  expect(text).not.toContain("same line");
+  // The wrap the owner chose is still on, so the rebuilt view opens wrapped.
+  expect(text).toContain("↳");
+
+  // A new head commit is a rebuild too: the links name the commit the PR is at now.
+  const next = "b2c3d4e5f60718293a4b5c6d7e8f901234567890";
+  page.store.putItem("acme/busy", 7, detail(pr("acme/busy", 7), { files, commits: [commit(HEAD), commit(next)] }));
+  page.app.press("y");
+
+  expect(page.app.copied()).toEqual([`https://github.com/acme/busy/blob/${next}/src/new%20file.ts`]);
+});
+
+test("a PR with no files draws the Diff's own panes and no other empty state", () => {
+  const page = show();
+  page.store.track("acme/busy");
+  page.store.putItem("acme/busy", 7, detail(pr("acme/busy", 7)));
+
+  page.app.press("3");
+  const text = page.text();
+
+  expect(text).toContain("3 Diff");
+  expect(text).toContain("Files");
+  expect(text).not.toContain("draws this tab");
+});
+
+test("the Diff tab says the Diff's keys in the footer and in ?", () => {
+  const page = show({ columns: 200, rows: 40 });
+  page.store.track("acme/busy");
+  page.store.putItem("acme/busy", 7, withFiles());
+
+  page.app.press("3");
+  const footer = page.screen().find((line) => line.includes("tab focus"))!;
+  expect(footer).toContain("j k move");
+  expect(footer).toContain("space fold");
+  expect(footer).toContain("w wrap");
+  expect(footer).not.toContain("1/2/3 tabs");
+
+  page.app.press("?");
+  const help = page.text();
+  expect(help).toContain("focus tree / diff");
+  expect(help).toContain("Split / Stacked (remembered)");
+  // The keys the page keeps on every tab are listed under the Diff's own.
+  expect(help).toContain("the Links list");
+
+  page.app.press("?");
+  page.app.press("1");
+  page.app.press("?");
+  expect(page.text()).not.toContain("focus tree / diff");
+  expect(page.text()).toContain("scroll the body");
 });
