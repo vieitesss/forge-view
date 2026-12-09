@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { createTestApp } from "tui";
 
 import { EPOCH, fakeClock } from "../fake-clock.ts";
-import type { CheckRun, FullItem, Item, ItemDetail, Link, ListedPR } from "../github/index.ts";
+import type { BranchUpdateResult, CheckRun, FullItem, Item, ItemDetail, Link, ListedPR } from "../github/index.ts";
 import { openStore } from "../store/index.ts";
 import type { Store } from "../store/index.ts";
 import { screenStack } from "./app.ts";
@@ -95,7 +95,16 @@ interface Page {
  * The Item page on a test app, pushed over a stand-in for Home so the breadcrumb is the stack's:
  * an in-memory store on a fake clock, and a poller and a branch write that never reach GitHub.
  */
-const show = (options: { columns?: number; rows?: number; repo?: string; number?: number } = {}): Page => {
+const show = (
+  options: {
+    columns?: number;
+    rows?: number;
+    repo?: string;
+    number?: number;
+    /** A branch write the test holds open, to see what a second `U` does while it runs. */
+    updateBranch?: (repo: string, number: number) => Promise<BranchUpdateResult>;
+  } = {},
+): Page => {
   const repo = options.repo ?? "acme/busy";
   const number = options.number ?? 7;
   const clock = fakeClock();
@@ -119,10 +128,12 @@ const show = (options: { columns?: number; rows?: number; repo?: string; number?
     clock,
     open: (url) => opened.push(url),
     redraw: () => redraw(),
-    updateBranch: async (at, n) => {
-      updates.push(`${at}#${n}`);
-      return { status: "updated" };
-    },
+    updateBranch:
+      options.updateBranch ??
+      (async (at, n) => {
+        updates.push(`${at}#${n}`);
+        return { status: "updated" };
+      }),
   }, repo, number);
   // Home under the page: `enter` puts the Item on the stack, and the breadcrumb shows both.
   const home: Screen = {
@@ -168,6 +179,10 @@ test("a PR's page draws the header, its tabs and its body", () => {
   expect(text).toContain("changes requested");
   expect(text).toContain("1/4 checks failing");
   expect(text).toContain("Needs a closer look");
+  // A space sits between each flag's glyph and its word, as the Preview draws them.
+  expect(text).toContain(`${NF.changes} changes requested`);
+  expect(text).toContain(`${NF.dot} 1/4 checks failing`);
+  expect(text).toContain(`${NF.copilot} Needs a closer look`);
   expect(text).toContain("behind base");
   expect(text).toContain("2 Links");
   expect(text).toContain("1 Overview");
@@ -319,8 +334,26 @@ test("L opens the Links list, grouped by Link type, with the empty groups hidden
   expect(text).not.toContain("Parent and sub-issues");
   expect(text).toContain("acme/busy#12");
   expect(text).toContain("acme/busy#30");
-  expect(text).toContain("closes this issue");
+  expect(text).toContain("closed by this PR");
+  expect(text).not.toContain("closes this issue");
   expect(text).toContain("Links: j k move");
+});
+
+test("a Closing Link reads from the viewed Item's side", () => {
+  // The PR's own Closing Link points at the Issue it closes.
+  const onPR = linked();
+  onPR.app.press("L");
+  expect(onPR.text()).toContain("closed by this PR");
+
+  // The Issue sees the same Link from the other side: the PR closes it.
+  const onIssue = show({ number: 12 });
+  onIssue.store.track("acme/busy");
+  onIssue.store.putItem("acme/busy", 12, detail(issue("acme/busy", 12, { title: "Pin me" })));
+  onIssue.store.putItem("acme/busy", 40, detail(pr("acme/busy", 40, { title: "Fixes it", links: [link(12, "closing")] })));
+
+  onIssue.app.press("L");
+  expect(onIssue.text()).toContain("closes this issue");
+  expect(onIssue.text()).not.toContain("closed by this PR");
 });
 
 test("j and k move in the Links list, and enter pushes the Link's Item onto the stack", () => {
@@ -402,6 +435,21 @@ test("at 40x10 the Links list still shows the focused Link", () => {
   expect(page.text()).toContain("acme/busy#12");
 });
 
+test("at 40 columns the tab strip keeps its labels", () => {
+  const page = show({ columns: 40, rows: 12 });
+  page.store.track("acme/busy");
+  const body = Array.from({ length: 20 }, (_, i) => `Line ${i + 1} of the body.`).join("\n\n");
+  page.store.putItem("acme/busy", 7, detail(pr("acme/busy", 7, { body })));
+
+  const tabs = page.screen().find((line) => line.includes("1 Overview"));
+
+  // `lines A–B of N` has no room after the last tab, so it is not drawn over them.
+  expect(tabs).toBeDefined();
+  expect(tabs).toContain("2 History");
+  expect(tabs).toContain("3 Diff");
+  expect(page.text()).not.toContain("lines 1–");
+});
+
 test("the Links focus clamps when the cached Links shrink under an open list", () => {
   const page = show();
   page.store.track("acme/busy");
@@ -467,6 +515,29 @@ test("any other key cancels U's question", async () => {
   expect(page.screen().at(-1)).toContain("1 2 3 tabs");
 });
 
+test("a second U while the update runs is ignored, and the footer says so", async () => {
+  let calls = 0;
+  const page = show({
+    updateBranch: () => {
+      calls += 1;
+      return new Promise(() => {});
+    },
+  });
+  page.store.track("acme/busy");
+  page.store.putItem("acme/busy", 7, behind("acme/busy", 7));
+
+  page.app.press("U");
+  page.app.press("y");
+  await flush();
+  expect(calls).toBe(1);
+
+  page.app.press("U");
+  await flush();
+
+  expect(calls).toBe(1);
+  expect(page.screen().at(-1)).toContain("Update already running");
+});
+
 test("U does nothing when the PR is not behind its base", () => {
   const page = show();
   page.store.track("acme/busy");
@@ -475,6 +546,22 @@ test("U does nothing when the PR is not behind its base", () => {
   page.app.press("U");
 
   expect(page.screen().at(-1)).not.toContain("Update branch?");
+});
+
+test("an Item that will not arrive says so instead of loading forever", async () => {
+  // A repository outside the Allowlist is never fetched: the page knows no Item can arrive.
+  const untracked = show({ repo: "other/untracked", number: 99 });
+  expect(untracked.screen()[1]).toContain("not tracked");
+  expect(untracked.refreshed).toEqual([]);
+
+  // A number no PR and no Issue answers to: the page knows once its fetch has come back empty.
+  const missing = show({ repo: "acme/busy", number: 999 });
+  missing.store.track("acme/busy");
+  missing.screen();
+  await flush();
+
+  expect(missing.refreshed).toEqual(["acme/busy#999 (pr)", "acme/busy#999 (issue)"]);
+  expect(missing.screen()[1]).toContain("not found");
 });
 
 test("o opens the Item on GitHub and y copies its link", () => {
