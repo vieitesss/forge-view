@@ -1459,10 +1459,10 @@ test("enter, h and l fold the entry under the cursor, and h never goes back", ()
   page.app.press("h");
   expect(page.text()).not.toContain("A second 401 must not be swallowed.");
   expect(bandOf(page)).toContain("review");
-  expect(bandOf(page).trimStart()).toStartWith("▷");
+  expect(bandOf(page).trimStart()).toStartWith("▸");
   page.app.press("l");
   expect(page.text()).toContain("A second 401 must not be swallowed.");
-  expect(bandOf(page).trimStart()).toStartWith("▽");
+  expect(bandOf(page).trimStart()).toStartWith("▾");
 
   // A resolved thread starts folded; `enter` opens it, and `h` closes it again.
   page.app.press("G");
@@ -1590,7 +1590,7 @@ test("the History keeps its cursor, its folds and its scroll across tabs and ref
   expect(bandOf(page)).toContain("user00");
   for (let i = 0; i < 4; i += 1) page.app.press("j");
   expect(bandOf(page)).toContain("user04");
-  expect(bandOf(page).trimStart()).toStartWith("▷");
+  expect(bandOf(page).trimStart()).toStartWith("▸");
 });
 
 test("the History tab says its own keys in the footer and in ?", () => {
@@ -1683,14 +1683,14 @@ test("a PR's Diff tab draws the whole screen", () => {
       1 Overview    2 History · 1    3 Diff · 3 files
      ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
      ┏━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓ ┌────────────────────────────────────────────────────────────────────────────────┐
-     ┃Files                       +3 −3┃ │▽ src/app auth.ts                                                          +1 −1│
-     ┃▽ src/                           ┃ │@@ -1,3 +1,4 @@                                                                 │
+     ┃Files                       +3 −3┃ │▾ src/app auth.ts                                                          +1 −1│
+     ┃▾ src/                           ┃ │@@ -1,3 +1,4 @@                                                                 │
      ┃    app auth.ts             +1 −1┃ │   1   1  same line                                                             │
      ┃    other.ts                +1 −1┃ │   2     -old line                                                              │
      ┃  pnpm-lock.yaml            +1 −1┃ │       2 +new line                                                              │
      ┃                                 ┃ │       3 +extra line                                                            │
      ┃                                 ┃ │       4 +word0 word1 word2 word3 word4 word5 word6 word7 word8 word9 word10 wo»│
-     ┃                                 ┃ │▽ src/other.ts                                                             +1 −1│
+     ┃                                 ┃ │▾ src/other.ts                                                             +1 −1│
      ┃                                 ┃ │@@ -1,30 +1,30 @@                                                               │
      ┃                                 ┃ │   1   1  line 1                                                                │
      ┃                                 ┃ │   2   2  line 2                                                                │

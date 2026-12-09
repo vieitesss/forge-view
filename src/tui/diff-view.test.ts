@@ -142,7 +142,7 @@ const show = (
   const first = draw();
   const filesRow = first.find((line) => line.includes("Files")) ?? "";
   const treeEdge = filesRow.lastIndexOf("┃");
-  const diffX = (first.find((line) => line.includes(options.first ?? FIRST)) ?? "").indexOf("▽");
+  const diffX = (first.find((line) => line.includes(options.first ?? FIRST)) ?? "").indexOf("▾");
   /** The screen row the band starts on: the line the cursor's pane has under the keys. */
   const bandRow = (): number => {
     const lines = draw();
@@ -236,7 +236,7 @@ test("tab moves the band from the tree to the diff", () => {
   expect(screen.view.focus).toBe("diff");
   expect(screen.cursor()).toContain(FIRST);
   // A file's header line is what `space` folds, so the band must reach the diff's first line.
-  expect(screen.cursor()).toStartWith(`▽ ${FIRST}`);
+  expect(screen.cursor()).toStartWith(`▾ ${FIRST}`);
 });
 
 test("t hides the tree and gives the diff the whole screen", () => {
@@ -276,7 +276,7 @@ test("l on a file in the tree puts its header on the diff pane's first row", () 
   expect(screen.view.focus).toBe("diff");
   expect(screen.cursor()).toContain("src/github/app/auth.ts");
   // The header leads the pane: nothing of the patch above it draws, only the pane's own border.
-  const header = screen.app.find("▽ src/github/app/auth.ts")!;
+  const header = screen.app.find("▾ src/github/app/auth.ts")!;
   expect(screen.app.cell(header.x, header.y - 1).text).toMatch(/[─━]/);
 });
 
@@ -349,20 +349,20 @@ test("} and { step from hunk to hunk with the tree focused too", () => {
 
 test("an open folder and an open file header lead with the open marker, a folded one with the other", () => {
   const screen = show();
-  expect(screen.tree()[at(screen.tree(), ".github/workflows/")]).toContain("▽ .github/workflows/");
-  expect(screen.diff()[at(screen.diff(), "src/provisioner/client.ts")]).toContain("▽ src/provisioner/client.ts");
+  expect(screen.tree()[at(screen.tree(), ".github/workflows/")]).toContain("▾ .github/workflows/");
+  expect(screen.diff()[at(screen.diff(), "src/provisioner/client.ts")]).toContain("▾ src/provisioner/client.ts");
   // The lock file over 400 changed lines starts folded, so its header says so.
-  expect(screen.diff()[at(screen.diff(), "pnpm-lock.yaml")]).toContain("▷ pnpm-lock.yaml");
+  expect(screen.diff()[at(screen.diff(), "pnpm-lock.yaml")]).toContain("▸ pnpm-lock.yaml");
 
   // `h` folds the folder in the tree, `l` opens it again.
   screen.press("h");
-  expect(screen.tree().join("\n")).toContain("▷ .github/workflows/");
+  expect(screen.tree().join("\n")).toContain("▸ .github/workflows/");
   screen.press("l");
-  expect(screen.tree().join("\n")).toContain("▽ .github/workflows/");
+  expect(screen.tree().join("\n")).toContain("▾ .github/workflows/");
 
   // `space` folds the file's patch in the diff, and its header flips with it.
   screen.press("tab", "G", "space");
-  expect(screen.diff()[at(screen.diff(), "pnpm-lock.yaml")]).toContain("▽ pnpm-lock.yaml");
+  expect(screen.diff()[at(screen.diff(), "pnpm-lock.yaml")]).toContain("▾ pnpm-lock.yaml");
 });
 
 test("a file GitHub sent no patch for says so in one line", () => {
@@ -454,7 +454,7 @@ test("Split leaves a space between the line number and its marker, as the sketch
 test("Split draws the divider beside the paired rows only, and the file and hunk headers across the pane", () => {
   const diff = show({ columns: 200 }).diff();
 
-  expect(diff[at(diff, "▽ src/github/app/auth.ts")]).not.toContain(DIVIDER);
+  expect(diff[at(diff, "▾ src/github/app/auth.ts")]).not.toContain(DIVIDER);
   expect(diff[at(diff, "@@ -112,6 +118,11 @@")]).not.toContain(DIVIDER);
   expect(diff[at(diff, "const cached = force")]).toContain(DIVIDER);
 });
@@ -525,12 +525,12 @@ test("Split keeps the fold markers, the file and hunk jumps, space and the focus
   screen.draw();
   expect(screen.view.showsSplit).toBe(true);
   const diff = screen.diff();
-  expect(diff[at(diff, "▽ src/provisioner/client.ts")]).toContain("+5 −1");
-  expect(diff[at(diff, "▷ pnpm-lock.yaml")]).toContain("+431 −118");
+  expect(diff[at(diff, "▾ src/provisioner/client.ts")]).toContain("+5 −1");
+  expect(diff[at(diff, "▸ pnpm-lock.yaml")]).toContain("+431 −118");
 
   // The band spans both sides of a pair, the divider and all.
   screen.press("tab");
-  expect(screen.cursor()).toContain(`▽ ${FIRST}`);
+  expect(screen.cursor()).toContain(`▾ ${FIRST}`);
   screen.press("j", "j");
   expect(screen.cursor()).toContain(DIVIDER);
 
