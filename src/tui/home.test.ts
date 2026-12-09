@@ -312,6 +312,24 @@ test("a long PR title on a wide list runs to the blank column before the flags a
   expect(lines[y]?.slice(flags + 3).trimEnd()).toBe("");
 });
 
+test("a list too narrow to hold the flags past its number draws none, so the number stays whole", () => {
+  const screen = show({ columns: 14, rows: 10 });
+  screen.store.track("acme/busy");
+  screen.store.putRepo(
+    "acme/busy",
+    listing("acme/busy", [pr("acme/busy", 12345, { title: "Fix bug", checks: "FAILURE", reviewDecision: "CHANGES_REQUESTED" })]),
+  );
+
+  const lines = screen.screen();
+  const row = lines.find((line) => line.includes("#12345")) ?? "";
+
+  // Fourteen columns leave the flags no room past the number, so they are skipped rather than
+  // overwriting it: the state icon, the number and the cut title.
+  expect(row).toBe(`  ${NF.pullRequest} #12345 Fi…`);
+  expect(row).not.toContain(NF.changes);
+  expect(row).not.toContain(NF.dot);
+});
+
 test("a Pinned Issue has no flags, so its title runs on to the list's edge", () => {
   const screen = show({ columns: 80 });
   screen.store.track("acme/busy");
