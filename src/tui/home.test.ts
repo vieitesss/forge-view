@@ -629,6 +629,22 @@ test("a repository's group header takes the focus band, and Home looks as it did
   expect(screen.app.cell(0, header()).bg).not.toBe(FOCUS_BG);
 });
 
+test("Home's footer is the sketch's line: the common keys, and the ones every screen answers", () => {
+  const screen = busy(show());
+
+  // Home is the whole stack, so the app closes the line with quit.
+  expect(screen.screen().at(-1)?.trimEnd()).toBe("j/k move · enter open · J/K scroll preview · p pin/unpin · r repository · / search · ? help · q quit");
+});
+
+test("? lists the header's key and the repository's key with the rest of Home's", () => {
+  const screen = busy(show());
+
+  screen.app.press("?");
+
+  expect(screen.text()).toContain("open the header's repository");
+  expect(screen.text()).toContain("open the Item's repository");
+});
+
 test("enter on a repository's header opens its Repository view, and q comes back to Home", () => {
   const screen = busy(show());
 

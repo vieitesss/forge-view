@@ -22,14 +22,16 @@ import type { HelpEntry, Intent, Screen } from "./screen.ts";
 const pageOfItems = (rows: number): number => Math.max(1, Math.floor(rows / 4));
 
 /** What the footer says the keys do; the app adds the ones every screen answers. `?` says the same
- * in full sentences. */
-const KEYS_LINE = "j k move · d u page · g g G ends · J K preview · p unpin · o open · y yank · R reload";
+ * in full sentences. These are the sketch's words: the common keys, and nothing else. */
+const KEYS_LINE = "j/k move · enter open · J/K scroll preview · p pin/unpin · r repository · / search";
 
 /** The keys, and what each does on Home. The ones every screen answers are the app's. */
 const HELP: readonly HelpEntry[] = [
   ["j k, ↑ ↓", "move between Items"],
   ["d u, ctrl-d ctrl-u", "half a page"],
   ["g g / G", "first Item / last Item"],
+  ["enter l", "open the header's repository"],
+  ["r", "open the Item's repository"],
   ["J K, D U", "scroll the Preview"],
   ["p", "unpin the Pinned Issue"],
   ["o", "open on GitHub"],
