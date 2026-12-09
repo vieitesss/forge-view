@@ -5,7 +5,11 @@ import { EPOCH, fakeClock } from "../fake-clock.ts";
 import type { Item, ListedPR, RepoItems } from "../github/index.ts";
 import { openStore } from "../store/index.ts";
 import type { Store } from "../store/index.ts";
-import { COPIED_MS, FOCUS_BG, homeScreen, PREVIEW_MIN_COLUMNS } from "./home.ts";
+import { screenStack } from "./app.ts";
+import { COPIED_MS } from "./chrome.ts";
+import { homeScreen } from "./home.ts";
+import { FOCUS_BG } from "./item-list.ts";
+import { PREVIEW_MIN_COLUMNS } from "./preview.ts";
 import { NF, TONE } from "./icons.ts";
 
 /** Six minutes before the fake clock's now, so rows and the Preview say how old an Item is. */
@@ -111,17 +115,21 @@ const show = (options: { columns?: number; rows?: number; warning?: string | nul
     poller,
     clock,
     open: (url) => opened.push(url),
+    redraw: () => redraw(),
+  });
+  // The app's frame around Home: the chrome, and the keys every screen answers.
+  const stack = screenStack(home, {
     quit: () => {
       quits += 1;
     },
-    redraw: () => redraw(),
+    clock,
     warning: options.warning ?? null,
   });
   const app = createTestApp({
     columns: options.columns ?? 140,
     rows: options.rows ?? 24,
-    view: (frame) => home.draw(frame),
-    keys: (key, frame) => home.key(key, frame),
+    view: stack.view,
+    keys: stack.key,
   });
   redraw = () => app.frame.redraw();
   // A repository nothing has fetched is asked for as it is drawn; let those promises settle.
