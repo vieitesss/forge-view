@@ -372,6 +372,21 @@ const scrollOverview = (page: Page): void => {
   }
 };
 
+test("the Overview marks how far it has scrolled the way the Preview does", () => {
+  const page = show({ rows: 30 });
+  page.store.track("acme/busy");
+  page.store.putItem("acme/busy", 7, detail(pr("acme/busy", 7, { body: longBody() })));
+
+  // At the top nothing is above, and the rest of the body lies below what the pane shows.
+  expect(page.text()).not.toContain("↑");
+  expect(page.text()).toMatch(/↓ \d+ more lines/);
+
+  // Ten of the body's 119 rows scrolled off the top.
+  for (let i = 0; i < 10; i += 1) page.app.press("j");
+  expect(page.text()).toContain("↑ 10 more lines");
+  expect(page.text()).toContain("↓ 89 more lines");
+});
+
 test("the Overview keeps its scroll across a visit to the History tab", () => {
   const page = scrollable();
   scrollOverview(page);
