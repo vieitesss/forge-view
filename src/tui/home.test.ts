@@ -610,6 +610,34 @@ test("enter on a header nothing has fetched yet opens its Repository view, as on
   expect(screen.screen()[0]).toContain("Home › acme/new");
 });
 
+test("a repository with listings but nothing in flight draws its header and a dim hint, and enter opens it", () => {
+  const screen = show({ columns: PREVIEW_MIN_COLUMNS - 1 });
+  screen.store.track("prefapp/daggerverse");
+  // Nine open PRs, none the owner's: an In-flight PR is one the owner authored.
+  screen.store.putRepo("prefapp/daggerverse", listing("prefapp/daggerverse", [pr("prefapp/daggerverse", 4, { author: "someone-else", inFlight: false })]));
+
+  const lines = screen.screen();
+  const header = lines.findIndex((line) => line.startsWith("prefapp/daggerverse"));
+
+  // The repository draws its header, and under it one dim line saying why it holds no Items.
+  expect(lines[header]).toStartWith("prefapp/daggerverse ─");
+  expect(lines[header + 1]?.trimStart()).toBe("no In-flight PRs");
+  expect(screen.app.cell(2, header + 1).dim).toBe(true);
+
+  // Nothing is in flight, so the header is the row the keys are on: the hint is not a stop, and
+  // no key past the header lands on it.
+  expect(screen.app.cell(0, header).bg).toBe(FOCUS_BG);
+  screen.app.press("j");
+  expect(screen.app.cell(0, header + 1).bg).not.toBe(FOCUS_BG);
+  expect(screen.app.cell(0, header).bg).toBe(FOCUS_BG);
+
+  // A repository is tracked and on screen, so the sentence that stood in for it is gone.
+  expect(screen.text()).not.toContain("No In-flight PRs or Pinned Issues in any Tracked Repository.");
+
+  screen.app.press("enter");
+  expect(screen.screen()[0]).toContain("Home › prefapp/daggerverse");
+});
+
 test("a repository the poller failed before anything was fetched shows the error under its header", () => {
   const screen = show({ errors: { "acme/new": "HTTP 502" } });
   screen.store.track("acme/new");
