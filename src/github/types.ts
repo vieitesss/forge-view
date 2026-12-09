@@ -52,6 +52,11 @@ export interface Item {
   links: Link[];
 }
 
+/** A PR GitHub still calls a draft: draft applies only while the PR is open, because a draft closed
+ * without merging is a closed PR to GitHub, and its pages and rows say closed. */
+export const isDraft = (item: Pick<Item, "kind" | "state" | "isDraft">): boolean =>
+  item.kind === "pr" && item.state === "OPEN" && item.isDraft;
+
 /** The overall state of a PR's checks on its latest commit; null when it has none. */
 export type ChecksState = "SUCCESS" | "FAILURE" | "PENDING";
 export type ReviewDecision = "APPROVED" | "CHANGES_REQUESTED" | "REVIEW_REQUIRED";

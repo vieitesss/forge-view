@@ -2,7 +2,14 @@
 // src/web/styles.ts): a state or a flag looks the same in either front end. Each is one Nerd Font
 // glyph, which a terminal with a Nerd Font shows in a single cell.
 
-import type { ChecksState, CopilotStatus, Item, ListedPR, ReviewDecision } from "../github/index.ts";
+import {
+  isDraft,
+  type ChecksState,
+  type CopilotStatus,
+  type Item,
+  type ListedPR,
+  type ReviewDecision,
+} from "../github/index.ts";
 
 /**
  * The octicons' code points, as the Nerd Fonts project assigns them (`nf-oct-*`). Their glyphs
@@ -42,13 +49,6 @@ export interface Mark {
   word: string;
 }
 
-/**
- * A PR GitHub still calls a draft: draft applies only while the PR is open, because a draft closed
- * without merging is a closed PR to GitHub, and its rows and Preview say closed.
- */
-const isDraft = (item: Pick<Item, "kind" | "state" | "isDraft">): boolean =>
-  item.kind === "pr" && item.state === "OPEN" && item.isDraft;
-
 /** An Item's state as the icon it is drawn with, the colour, and its word: the list's row 1 and the Preview's head. */
 export function itemMark(item: Pick<Item, "kind" | "state" | "isDraft">): Mark {
   if (item.kind === "issue") {
@@ -72,7 +72,7 @@ const REVIEW_MARK: Record<ReviewDecision, Mark> = {
  * draft waits for nothing, so it carries no flag. */
 export function reviewMark(pr: Pick<ListedPR, "isDraft" | "reviewDecision">): Mark | null {
   if (pr.isDraft) return null;
-  return REVIEW_MARK[pr.reviewDecision ?? "REVIEW_REQUIRED"];
+  return REVIEW_MARK[pr.reviewDecision ?? "REVIEW_REQUIRED"] ?? null;
 }
 
 const CHECKS_MARK: Record<ChecksState, Mark> = {
@@ -82,7 +82,7 @@ const CHECKS_MARK: Record<ChecksState, Mark> = {
 };
 
 /** A PR's checks flag; null when GitHub reported no checks at all. */
-export const checksMark = (checks: ChecksState | null): Mark | null => (checks ? CHECKS_MARK[checks] : null);
+export const checksMark = (checks: ChecksState | null): Mark | null => (checks ? (CHECKS_MARK[checks] ?? null) : null);
 
 /** A PR's Copilot Verdict, or the review it is waiting for; null when GitHub was not asked. */
 export function copilotMark(copilot: CopilotStatus | null): Mark | null {

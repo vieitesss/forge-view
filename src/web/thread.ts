@@ -16,7 +16,8 @@ import type {
   ThreadMessage,
   ThreadState,
 } from "../agent/index.ts";
-import { stackedHtml, type Row } from "./diff.ts";
+import type { Row } from "../diff.ts";
+import { stackedHtml } from "./diff.ts";
 import { html, type SafeHtml } from "./html.ts";
 import { AGENT_ICON } from "./icons.ts";
 import { renderMarkdown } from "./markdown.ts";
@@ -205,9 +206,14 @@ const leadsTop = (parent: string, parents: Map<string, string>, reached: Map<str
 
 /**
  * The turn's Activity: a subagent's work nests under the call that started it, an unknown parent
- * stays on top, and so does a chain that loops, so every entry renders exactly once.
+ * stays on top, and so does a chain that loops, so every entry renders exactly once. `reached` keeps
+ * what the ancestor walk has already answered; handed in, it is how a test counts the walk's work.
  */
-function activityLines(entries: readonly ActivityEntry[], key: string): SafeHtml {
+export function activityLines(
+  entries: readonly ActivityEntry[],
+  key: string,
+  reached = new Map<string, boolean>(),
+): SafeHtml {
   const calls = new Set(entries.flatMap((entry) => (entry.kind === "tool" ? [entry.id] : [])));
   /** The call each call nests under: a parent that is no call on this list is no parent at all. */
   const parents = new Map<string, string>();
@@ -215,7 +221,6 @@ function activityLines(entries: readonly ActivityEntry[], key: string): SafeHtml
     if (entry.kind === "tool" && entry.parent !== null && calls.has(entry.parent)) parents.set(entry.id, entry.parent);
   }
   const nested = new Map<string, ActivityEntry[]>();
-  const reached = new Map<string, boolean>();
   const top: ActivityEntry[] = [];
   for (const entry of entries) {
     const parent = entry.parent !== null && calls.has(entry.parent) ? entry.parent : null;

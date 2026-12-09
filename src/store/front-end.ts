@@ -51,24 +51,30 @@ const kindOf = (path: string): FrontEndKind | null => {
  * outlived a crash says nothing. `:memory:` is one process's own database: nothing to claim.
  */
 export function claimFrontEnd(storePath: string, kind: FrontEndKind): FrontEndClaim {
-  if (storePath === ":memory:") return { others: [], release: () => {} };
+  // Presence is advisory (ADR 0006), so a store whose directory cannot be made or written still runs.
+  const alone = (): FrontEndClaim => ({ others: [], release: () => {} });
+  if (storePath === ":memory:") return alone();
   const dir = `${storePath}.front-ends`;
-  mkdirSync(dir, { recursive: true });
-  const mine = `${dir}/${process.pid}`;
-  const others: FrontEnd[] = [];
-  for (const name of readdirSync(dir)) {
-    const path = `${dir}/${name}`;
-    const pid = Number(name);
-    if (!Number.isInteger(pid) || pid <= 0 || pid === process.pid) continue;
-    if (!live(pid)) {
-      rmSync(path, { force: true });
-      continue;
+  try {
+    mkdirSync(dir, { recursive: true });
+    const mine = `${dir}/${process.pid}`;
+    const others: FrontEnd[] = [];
+    for (const name of readdirSync(dir)) {
+      const path = `${dir}/${name}`;
+      const pid = Number(name);
+      if (!Number.isInteger(pid) || pid <= 0 || pid === process.pid) continue;
+      if (!live(pid)) {
+        rmSync(path, { force: true });
+        continue;
+      }
+      const held = kindOf(path);
+      if (held !== null) others.push({ pid, kind: held });
     }
-    const held = kindOf(path);
-    if (held !== null) others.push({ pid, kind: held });
+    writeFileSync(mine, kind);
+    return { others, release: () => rmSync(mine, { force: true }) };
+  } catch {
+    return alone();
   }
-  writeFileSync(mine, kind);
-  return { others, release: () => rmSync(mine, { force: true }) };
 }
 
 /** The words a front end says when another one already has the store. */
