@@ -812,13 +812,13 @@ function linkAt(view: DiffView): string | null {
 
 /** What the footer says the Diff's keys do; the app adds the ones every screen answers. */
 export const DIFF_HINTS =
-  "j k move · d u page · g g G ends · tab focus · h l scroll · 0 first col · space fold · ] [ file · } { hunk · t tree · s split/stacked · w wrap · o y link";
+  "j k move · d u page · gg G ends · tab focus · h l scroll · 0 first col · space fold · ] [ file · } { hunk · t tree · s split/stacked · w wrap · o y link";
 
 /** Every key the Diff answers, for `?`. The app adds the ones every screen answers. */
 export const DIFF_HELP: readonly HelpEntry[] = [
   ["j k, ↑ ↓", "move in the tree, scroll the diff"],
   ["d u, ctrl-d ctrl-u", "half a page"],
-  ["g g / G", "first / last row or line"],
+  ["gg / G", "first / last row or line"],
   ["tab", "focus tree / diff"],
   ["tree: enter, l", "file: unfold it in the diff, jump to it, focus the diff; folder: unfold"],
   ["tree: h", "fold the folder; on a file, fold it in the diff"],
