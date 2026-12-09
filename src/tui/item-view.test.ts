@@ -1193,7 +1193,11 @@ test("the Diff tab says the Diff's keys in the footer and in ?", () => {
   page.app.press("?");
   const help = page.text();
   expect(help).toContain("focus tree / diff");
-  expect(help).toContain("Split / Stacked (remembered)");
+  expect(help).toContain("Split / Stacked");
+  expect(help).not.toContain("remembered");
+  // A chord reads the way it is typed: `go`, `gh` and `gd`, not the letters apart.
+  expect(help).toContain("go gh gd");
+  expect(help).not.toContain("g o g h g d");
   // The keys the page keeps on every tab are listed under the Diff's own.
   expect(help).toContain("the Links list");
 
@@ -1374,7 +1378,7 @@ const notes = (count: number): Comment[] =>
     return said(`issuecomment-${n}`, ago((i + 1) * HOUR), `Note ${n}`, { author: `user${n}` });
   });
 
-test("j k, d u and g g G move the History cursor, and the cursor's entry stays on screen", () => {
+test("j k, d u and gg G move the History cursor, and the cursor's entry stays on screen", () => {
   const page = show({ rows: 20 });
   page.store.track("acme/busy");
   page.store.putItem("acme/busy", 7, detail(pr("acme/busy", 7), { comments: notes(30) }));
@@ -1455,10 +1459,10 @@ test("enter, h and l fold the entry under the cursor, and h never goes back", ()
   page.app.press("h");
   expect(page.text()).not.toContain("A second 401 must not be swallowed.");
   expect(bandOf(page)).toContain("review");
-  expect(bandOf(page).trimStart()).toStartWith("▷");
+  expect(bandOf(page).trimStart()).toStartWith("▸");
   page.app.press("l");
   expect(page.text()).toContain("A second 401 must not be swallowed.");
-  expect(bandOf(page).trimStart()).toStartWith("▽");
+  expect(bandOf(page).trimStart()).toStartWith("▾");
 
   // A resolved thread starts folded; `enter` opens it, and `h` closes it again.
   page.app.press("G");
@@ -1586,7 +1590,7 @@ test("the History keeps its cursor, its folds and its scroll across tabs and ref
   expect(bandOf(page)).toContain("user00");
   for (let i = 0; i < 4; i += 1) page.app.press("j");
   expect(bandOf(page)).toContain("user04");
-  expect(bandOf(page).trimStart()).toStartWith("▷");
+  expect(bandOf(page).trimStart()).toStartWith("▸");
 });
 
 test("the History tab says its own keys in the footer and in ?", () => {
@@ -1598,7 +1602,7 @@ test("the History tab says its own keys in the footer and in ?", () => {
   const footer = page.screen().find((line) => line.includes("enter fold"))!;
   expect(footer).toContain("j k move");
   expect(footer).toContain("o y entry");
-  expect(footer).toContain("g d thread in the Diff");
+  expect(footer).toContain("gd thread in the Diff");
   expect(footer).not.toContain("1/2/3 tabs");
 
   page.app.press("?");
@@ -1679,14 +1683,14 @@ test("a PR's Diff tab draws the whole screen", () => {
       1 Overview    2 History · 1    3 Diff · 3 files
      ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
      ┏━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓ ┌────────────────────────────────────────────────────────────────────────────────┐
-     ┃Files                       +3 −3┃ │▽ src/app auth.ts                                                          +1 −1│
-     ┃▽ src/                           ┃ │@@ -1,3 +1,4 @@                                                                 │
+     ┃Files                       +3 −3┃ │▾ src/app auth.ts                                                          +1 −1│
+     ┃▾ src/                           ┃ │@@ -1,3 +1,4 @@                                                                 │
      ┃    app auth.ts             +1 −1┃ │   1   1  same line                                                             │
      ┃    other.ts                +1 −1┃ │   2     -old line                                                              │
      ┃  pnpm-lock.yaml            +1 −1┃ │       2 +new line                                                              │
      ┃                                 ┃ │       3 +extra line                                                            │
      ┃                                 ┃ │       4 +word0 word1 word2 word3 word4 word5 word6 word7 word8 word9 word10 wo»│
-     ┃                                 ┃ │▽ src/other.ts                                                             +1 −1│
+     ┃                                 ┃ │▾ src/other.ts                                                             +1 −1│
      ┃                                 ┃ │@@ -1,30 +1,30 @@                                                               │
      ┃                                 ┃ │   1   1  line 1                                                                │
      ┃                                 ┃ │   2   2  line 2                                                                │
@@ -1700,6 +1704,6 @@ test("a PR's Diff tab draws the whole screen", () => {
      ┃                                 ┃ │  10  10  line 10                                                               │
      ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛ └────────────────────────────────────────────────────────────────────────────────┘
     ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
-    j k move · d u page · g g G ends · tab focus · h l scroll · 0 first col · space fold · ] [ file · } { hunk · t tree · s…"
+    j k move · d u page · gg G ends · tab focus · h l scroll · 0 first col · space fold · ] [ file · } { hunk · t tree · s …"
   `);
 });

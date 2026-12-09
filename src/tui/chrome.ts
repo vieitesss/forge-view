@@ -52,10 +52,14 @@ export function drawCopied(frame: Frame, body: Rect, url: string): void {
   text(frame, inner.x + 1, inner.y, truncate(`Copied ${url}`, inner.columns - 2), styles.style({ fg: palette().tone.ok }), inner);
 }
 
-/** The keys as a box over the screen: `?` opens it, `?` or `escape` closes it. */
+/** The keys as a box over the screen: `?` opens it, `?` or `escape` closes it. The box takes the
+ * width its entries need — a column for the longest shortcut, two columns apart, and the longest
+ * meaning after it — so a meaning ends in `…` only when the screen is narrower than that. */
 export function drawHelp(frame: Frame, entries: readonly HelpEntry[]): void {
   const { rect, styles, theme } = frame;
-  const columns = Math.min(54, rect.columns);
+  const keys = Math.max(...entries.map(([shortcut]) => widthOf(shortcut)), 0) + 2;
+  const meanings = Math.max(...entries.map(([, meaning]) => widthOf(meaning)), 0);
+  const columns = Math.min(keys + meanings + 2, rect.columns);
   const rows = Math.min(entries.length + 2, rect.rows);
   const box: Rect = {
     x: rect.x + Math.max(0, Math.floor((rect.columns - columns) / 2)),
@@ -68,7 +72,6 @@ export function drawHelp(frame: Frame, entries: readonly HelpEntry[]): void {
     title: " keys ",
     titleStyle: styles.style(theme.primary),
   });
-  const keys = 21;
   entries.slice(0, inner.rows).forEach(([shortcut, meaning], i) => {
     text(frame, inner.x, inner.y + i, truncate(shortcut, keys - 1).padEnd(keys), styles.style({ bold: true }), inner);
     text(frame, inner.x + keys, inner.y + i, truncate(meaning, Math.max(0, inner.columns - keys)), styles.style(theme.muted), inner);

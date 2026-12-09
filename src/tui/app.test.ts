@@ -303,6 +303,28 @@ test("the screen on top gets q, h, ?, esc and ctrl-c first: the app neither pops
   expect(app.screen().join("\n")).not.toContain("close these keys");
 });
 
+test("the keys box is as wide as its entries, so only a narrow screen cuts a meaning short", () => {
+  // The longest meaning the Diff's overlay writes: wider than the 54 columns the box used to keep.
+  const meaning = "file: unfold it in the diff, jump to it, focus the diff; folder: unfold";
+  const screen = (): Screen => ({ ...repository("acme/busy", "the body"), help: () => [["tree: enter, l", meaning]] });
+  const helpOver = (columns: number): string => {
+    const stack = screenStack(screen(), { quit: () => {}, clock: fakeClock() });
+    const app = createTestApp({ columns, rows: 8, view: stack.view, keys: stack.key });
+    app.press("?");
+    app.settle();
+    return app.screen().join("\n");
+  };
+
+  expect(helpOver(120)).toContain(meaning);
+
+  // A screen narrower than the box keeps the shortcut column and cuts the meaning only: its own
+  // last column says so with an ellipsis.
+  const narrow = helpOver(60);
+  expect(narrow).toContain("tree: enter, l");
+  expect(narrow).not.toContain(meaning);
+  expect(narrow).toContain("…");
+});
+
 test("a screen that declines a key leaves the app's answer to it: h and esc pop, ? opens help", () => {
   const { app, stack, quits } = pushing(repository("acme/busy", "the repository's PRs"));
 

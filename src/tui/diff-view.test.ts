@@ -142,7 +142,7 @@ const show = (
   const first = draw();
   const filesRow = first.find((line) => line.includes("Files")) ?? "";
   const treeEdge = filesRow.lastIndexOf("┃");
-  const diffX = (first.find((line) => line.includes(options.first ?? FIRST)) ?? "").indexOf("▽");
+  const diffX = (first.find((line) => line.includes(options.first ?? FIRST)) ?? "").indexOf("▾");
   /** The screen row the band starts on: the line the cursor's pane has under the keys. */
   const bandRow = (): number => {
     const lines = draw();
@@ -236,7 +236,7 @@ test("tab moves the band from the tree to the diff", () => {
   expect(screen.view.focus).toBe("diff");
   expect(screen.cursor()).toContain(FIRST);
   // A file's header line is what `space` folds, so the band must reach the diff's first line.
-  expect(screen.cursor()).toStartWith(`▽ ${FIRST}`);
+  expect(screen.cursor()).toStartWith(`▾ ${FIRST}`);
 });
 
 test("t hides the tree and gives the diff the whole screen", () => {
@@ -261,6 +261,23 @@ test("enter on a file in the tree unfolds it in the diff and puts the keys there
   screen.press("j", "enter");
   expect(screen.view.focus).toBe("diff");
   expect(screen.cursor()).toContain("src/github/app/auth.test.ts");
+});
+
+test("l on a file in the tree puts its header on the diff pane's first row", () => {
+  // A screen too short for the whole diff, so a later file's header has rows to push aside.
+  const screen = show({ rows: 12 });
+  // `.github/workflows`, `test.yml`, `assets`, `logo.png`, `src`, `github/app`, then the two
+  // files under it, `auth.test.ts` before `auth.ts`.
+  for (let i = 0; i < 7; i++) screen.press("j");
+  expect(screen.treeCursor()).toContain("auth.ts");
+  expect(screen.treeCursor()).not.toContain("auth.test.ts");
+
+  screen.press("l");
+  expect(screen.view.focus).toBe("diff");
+  expect(screen.cursor()).toContain("src/github/app/auth.ts");
+  // The header leads the pane: nothing of the patch above it draws, only the pane's own border.
+  const header = screen.app.find("▾ src/github/app/auth.ts")!;
+  expect(screen.app.cell(header.x, header.y - 1).text).toMatch(/[─━]/);
 });
 
 test("h folds a folder in the tree, and space folds the file under the cursor in the diff", () => {
@@ -332,20 +349,20 @@ test("} and { step from hunk to hunk with the tree focused too", () => {
 
 test("an open folder and an open file header lead with the open marker, a folded one with the other", () => {
   const screen = show();
-  expect(screen.tree()[at(screen.tree(), ".github/workflows/")]).toContain("▽ .github/workflows/");
-  expect(screen.diff()[at(screen.diff(), "src/provisioner/client.ts")]).toContain("▽ src/provisioner/client.ts");
+  expect(screen.tree()[at(screen.tree(), ".github/workflows/")]).toContain("▾ .github/workflows/");
+  expect(screen.diff()[at(screen.diff(), "src/provisioner/client.ts")]).toContain("▾ src/provisioner/client.ts");
   // The lock file over 400 changed lines starts folded, so its header says so.
-  expect(screen.diff()[at(screen.diff(), "pnpm-lock.yaml")]).toContain("▷ pnpm-lock.yaml");
+  expect(screen.diff()[at(screen.diff(), "pnpm-lock.yaml")]).toContain("▸ pnpm-lock.yaml");
 
   // `h` folds the folder in the tree, `l` opens it again.
   screen.press("h");
-  expect(screen.tree().join("\n")).toContain("▷ .github/workflows/");
+  expect(screen.tree().join("\n")).toContain("▸ .github/workflows/");
   screen.press("l");
-  expect(screen.tree().join("\n")).toContain("▽ .github/workflows/");
+  expect(screen.tree().join("\n")).toContain("▾ .github/workflows/");
 
   // `space` folds the file's patch in the diff, and its header flips with it.
   screen.press("tab", "G", "space");
-  expect(screen.diff()[at(screen.diff(), "pnpm-lock.yaml")]).toContain("▽ pnpm-lock.yaml");
+  expect(screen.diff()[at(screen.diff(), "pnpm-lock.yaml")]).toContain("▾ pnpm-lock.yaml");
 });
 
 test("a file GitHub sent no patch for says so in one line", () => {
@@ -437,7 +454,7 @@ test("Split leaves a space between the line number and its marker, as the sketch
 test("Split draws the divider beside the paired rows only, and the file and hunk headers across the pane", () => {
   const diff = show({ columns: 200 }).diff();
 
-  expect(diff[at(diff, "▽ src/github/app/auth.ts")]).not.toContain(DIVIDER);
+  expect(diff[at(diff, "▾ src/github/app/auth.ts")]).not.toContain(DIVIDER);
   expect(diff[at(diff, "@@ -112,6 +118,11 @@")]).not.toContain(DIVIDER);
   expect(diff[at(diff, "const cached = force")]).toContain(DIVIDER);
 });
@@ -508,12 +525,12 @@ test("Split keeps the fold markers, the file and hunk jumps, space and the focus
   screen.draw();
   expect(screen.view.showsSplit).toBe(true);
   const diff = screen.diff();
-  expect(diff[at(diff, "▽ src/provisioner/client.ts")]).toContain("+5 −1");
-  expect(diff[at(diff, "▷ pnpm-lock.yaml")]).toContain("+431 −118");
+  expect(diff[at(diff, "▾ src/provisioner/client.ts")]).toContain("+5 −1");
+  expect(diff[at(diff, "▸ pnpm-lock.yaml")]).toContain("+431 −118");
 
   // The band spans both sides of a pair, the divider and all.
   screen.press("tab");
-  expect(screen.cursor()).toContain(`▽ ${FIRST}`);
+  expect(screen.cursor()).toContain(`▾ ${FIRST}`);
   screen.press("j", "j");
   expect(screen.cursor()).toContain(DIVIDER);
 
@@ -791,11 +808,13 @@ test("o and y encode the ref and the path they name, a segment at a time", () =>
 test("the hints and the help both list the Diff's keys", () => {
   expect(DIFF_HINTS).toContain("s split/stacked");
   expect(DIFF_HINTS).toContain("w wrap");
+  expect(DIFF_HINTS).toContain("gg G ends");
   expect(DIFF_HINTS).toContain("h l scroll");
   expect(DIFF_HINTS).toContain("0 first col");
   expect(DIFF_HINTS).toContain("o y link");
-  expect(DIFF_HELP.find(([keys]) => keys === "s")).toEqual(["s", "Split / Stacked (remembered)"]);
-  expect(DIFF_HELP.find(([keys]) => keys === "w")).toEqual(["w", "wrap on/off (remembered)"]);
+  expect(DIFF_HELP.find(([keys]) => keys === "gg / G")).toEqual(["gg / G", "first / last row or line"]);
+  expect(DIFF_HELP.find(([keys]) => keys === "s")).toEqual(["s", "Split / Stacked"]);
+  expect(DIFF_HELP.find(([keys]) => keys === "w")).toEqual(["w", "wrap on/off"]);
   expect(DIFF_HELP.find(([keys]) => keys === "diff: h l")).toEqual(["diff: h l", "scroll sideways (nothing to scroll when wrapping)"]);
   expect(DIFF_HELP.find(([keys]) => keys === "diff: 0")).toEqual(["diff: 0", "back to the first column"]);
   expect(DIFF_HELP.find(([keys]) => keys === "o / y")).toEqual(["o / y", "open / copy the file at the cursor's line on GitHub"]);

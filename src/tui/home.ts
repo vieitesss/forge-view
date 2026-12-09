@@ -24,7 +24,7 @@ const KEYS_LINE = "j/k move · enter open · J/K scroll preview · p pin/unpin �
 const HELP: readonly HelpEntry[] = [
   ["j k, ↑ ↓", "move between Items"],
   ["d u, ctrl-d ctrl-u", "half a page"],
-  ["g g / G", "first Item / last Item"],
+  ["gg / G", "first Item / last Item"],
   ["enter l", "open the Item or its repository"],
   ["r", "open the row's repository"],
   ["J K, D U", "scroll the Preview"],

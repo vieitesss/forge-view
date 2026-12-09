@@ -34,7 +34,7 @@ export const NF = {
 } as const;
 
 /** The two fold markers a list draws before a line that opens or closes, on every screen that folds. */
-export const FOLD = { open: "▽", closed: "▷" } as const;
+export const FOLD = { open: "▾", closed: "▸" } as const;
 
 /** Which colour a state or a flag is drawn in: the roles the palette names (src/tui/palette.ts). */
 export type { Tone };

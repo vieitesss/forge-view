@@ -371,6 +371,7 @@ test("`?` with the results focused shows the keys Search answers", async () => {
   const text = await tui.press("?");
 
   expect(text).toContain("type in the query");
+  expect(text).toContain("gg / G");
   expect(text).toContain("close these keys");
 });
 

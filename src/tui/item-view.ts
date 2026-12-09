@@ -66,7 +66,7 @@ const LOADING = "loading…";
 /** The keys the page keeps on every tab: the Diff's own overlay lists these under the rest. */
 const PAGE_KEYS: readonly HelpEntry[] = [
   ["1 2 3", "Overview / History / Diff"],
-  ["g o g h g d", "the same tabs"],
+  ["go gh gd", "the same tabs"],
   ["L", "the Links list"],
   ["U", "update the branch when it is behind its base"],
   ["R", "reload this Item from GitHub"],
@@ -77,7 +77,7 @@ const HELP: readonly HelpEntry[] = [
   ...PAGE_KEYS,
   ["j k, ↑ ↓", "scroll the body"],
   ["d u, ctrl-d ctrl-u", "half a page"],
-  ["g g / G", "first line / last line"],
+  ["gg / G", "first line / last line"],
   ["p", "pin or unpin the Issue"],
   ["o", "open on GitHub"],
   ["y", "copy the link"],
@@ -88,17 +88,17 @@ const DIFF_TAB_HELP: readonly HelpEntry[] = [...PAGE_KEYS, ...DIFF_HELP];
 
 /** The History's keys, as its footer says them: on its tab the entry list answers more of the
  * page's keys than the page does, as the Diff does. */
-const HISTORY_HINTS = "j k move · d u page · g g G ends · enter fold · o y entry · g d thread in the Diff";
+const HISTORY_HINTS = "j k move · d u page · gg G ends · enter fold · o y entry · gd thread in the Diff";
 
 /** The History's overlay: the keys the page keeps on its tab, then every key the History answers. */
 const HISTORY_TAB_HELP: readonly HelpEntry[] = [
   ...PAGE_KEYS,
   ["j k, ↑ ↓", "move between entries"],
   ["d u, ctrl-d ctrl-u", "half a page"],
-  ["g g / G", "first / last entry"],
+  ["gg / G", "first / last entry"],
   ["enter, h l", "fold or unfold the entry (a commit is one line)"],
   ["o / y", "open / copy the entry on GitHub"],
-  ["g d", "a thread: its line in the Diff"],
+  ["gd", "a thread: its line in the Diff"],
 ];
 
 /** The Diff's keys, as `diffKey` owns them on its tab: one that changes nothing there — `h` while
