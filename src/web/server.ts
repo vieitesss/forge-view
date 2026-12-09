@@ -11,6 +11,7 @@ import type { Implementation, RexRunner } from "../implement/index.ts";
 import { sendFeedback } from "../review/server.ts";
 import type { Poller } from "../poller/index.ts";
 import { parseItemRef, parseRepo } from "../repo-id.ts";
+import { searchIndex } from "../search-index.ts";
 import type { Store } from "../store/index.ts";
 import { track, untrack, untrackLoss } from "../track.ts";
 import { createAgentPanel } from "./agent-panel.ts";
@@ -21,7 +22,7 @@ import { itemPage, itemSkeleton, untrackedItem } from "./item.ts";
 import { page, pageEnd, repoShort, sectionChunk } from "./layout.ts";
 import { repoPage, repoSkeleton, untrackedRepo } from "./repo.ts";
 import { sameOrigin } from "./same-origin.ts";
-import { search, type RepoCounts, type SearchIndex, type SearchItem } from "./search.ts";
+import { search } from "./search.ts";
 
 export interface AppDeps {
   store: Store;
@@ -255,27 +256,6 @@ export function createHandler(deps: AppDeps): (request: Request) => Promise<Resp
   }
 
   /**
-   * The Search picker's index: every Tracked Repository, plus the Items of the ones the store
-   * has a listing for. A repository never fetched contributes only its name.
-   */
-  function searchIndex(): SearchIndex {
-    const repos = store.trackedRepositories();
-    const items: SearchItem[] = [];
-    const counts: Record<string, RepoCounts> = {};
-    for (const repo of repos) {
-      const cached = store.getRepo(repo);
-      if (!cached) continue;
-      const { openPRs, closedPRsLast30Days, openIssues, closedLast30Days } = cached.value;
-      counts[repo] = { openPRs: openPRs.length, openIssues: openIssues.length };
-      const lists = [...openPRs, ...closedPRsLast30Days, ...openIssues, ...closedLast30Days];
-      for (const { repo: itemRepo, number, kind, title, state, isDraft, updatedAt } of lists) {
-        items.push({ repo: itemRepo, number, kind, title, state, isDraft, updatedAt });
-      }
-    }
-    return { repos, items, counts };
-  }
-
-  /**
    * POST /api/copilot-review/<owner>/<name>/<n>: the one write in the app. A repository
    * outside the Allowlist is refused before anything is asked of GitHub, and a request that
    * went through refreshes what the click changed, so the pending state survives a reload.
@@ -460,7 +440,7 @@ export function createHandler(deps: AppDeps): (request: Request) => Promise<Resp
       if (head === "api" && a === "item" && b && c && parts.length === 5 && parts[4]) return get(() => hoverItem(b, c, parts[4]!));
       if (head === "api" && a === "search" && parts.length === 2) {
         const query = new URL(request.url).searchParams.get("q") ?? "";
-        return get(() => Response.json(search(searchIndex(), query)));
+        return get(() => Response.json(search(searchIndex(store), query)));
       }
       if (head === "api" && a === "copilot-review" && b && c && parts[4] && parts.length === 5) {
         return await requestCopilot(b, c, parts[4], request);

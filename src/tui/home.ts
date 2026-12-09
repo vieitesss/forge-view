@@ -31,6 +31,7 @@ const HELP: readonly HelpEntry[] = [
   ["p", "unpin the Pinned Issue"],
   ["o", "open on GitHub"],
   ["y", "copy the link"],
+  ["/", "open Search"],
   ["R", "reload every repository"],
 ];
 
