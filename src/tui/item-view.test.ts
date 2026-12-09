@@ -1235,6 +1235,36 @@ test("j k, d u and g g G move the History cursor, and the cursor's entry stays o
   expect(page.screen().join("\n")).toContain("user01");
 });
 
+test("a partly scrolled entry draws only inside the History pane, never over the header or the tabs", () => {
+  const page = show({ columns: 80, rows: 20 });
+  page.store.track("acme/busy");
+  const tall = Array.from({ length: 15 }, (_, i) => `TOP_LINE_${i + 1}`).join("\n\n");
+  page.store.putItem(
+    "acme/busy",
+    7,
+    detail(pr("acme/busy", 7), {
+      comments: [said("issuecomment-tall", ago(HOUR), tall, { author: "alambike" }), said("issuecomment-bottom", ago(2 * HOUR), "BOTTOM_COMMENT", { author: "owner" })],
+    }),
+  );
+
+  page.app.press("2");
+  // What the page draws above the pane's first row: the header, the tabs and `newest first`.
+  const before = page.screen();
+  const pane = before.findIndex((line) => line.includes("newest first")) + 1;
+  const above = (): string[] => page.screen().slice(0, pane);
+
+  expect(above()).toEqual(before.slice(0, pane));
+  // The second comment's cursor scrolls the pane into the middle of the first, tall one, whose
+  // lines above the pane must not be drawn at all.
+  page.app.press("j");
+  expect(above()).toEqual(before.slice(0, pane));
+  expect(above().join("\n")).not.toContain("TOP_LINE_");
+  // Scrolling back up into the tall entry clips it at the pane's top edge the same way.
+  page.app.press("k");
+  expect(above()).toEqual(before.slice(0, pane));
+  expect(above().join("\n")).not.toContain("TOP_LINE_");
+});
+
 test("enter, h and l fold the entry under the cursor, and h never goes back", () => {
   const page = show({ rows: 40 });
   page.store.track("acme/busy");
