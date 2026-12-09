@@ -463,6 +463,39 @@ test("a refresh starts its fetch before the login resolves", async () => {
   expect(store.getRepo("prefapp/daggerverse")?.value.repo).toBe("prefapp/daggerverse");
 });
 
+test("a login that fails while the fetch is out is a repository error, not a dead process", async () => {
+  const clock = fakeClock();
+  const store = openStore(":memory:", clock);
+  stores.push(store);
+  store.track("prefapp/daggerverse");
+  let logins = 0;
+  const poller = createPoller({
+    store,
+    // Fails without ever reading the login, the way a listing GitHub refused does.
+    fetchRepo: async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      throw new Error("gh: request failed");
+    },
+    fetchItem: async (repo, kind, number) => itemDetail(repo, kind, number),
+    fetchProbe: quietProbe,
+    viewer: async () => {
+      logins += 1;
+      throw new Error("gh: not logged in");
+    },
+    clock,
+    setTimer: () => () => {},
+  });
+
+  // Left unhandled, the login's rejection would end the process: the fetch never reads it.
+  await poller.refreshRepo("prefapp/daggerverse");
+  expect(store.getRepo("prefapp/daggerverse")).toBeNull();
+  expect(poller.status().repos[0]?.lastError).toBe("gh: not logged in");
+
+  // A failed login is not cached as a failure: the next pass asks for it again.
+  await poller.refreshRepo("prefapp/daggerverse");
+  expect(logins).toBe(2);
+});
+
 test("concurrent manual refreshes of one repository share a single fetch", async () => {
   const { poller, github } = harness(["prefapp/daggerverse"]);
 
