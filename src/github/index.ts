@@ -7,6 +7,7 @@ export { fetchRepo, probeRepo, checkRepo, type RepoCheck, type RepoProbe } from 
 export { fetchItem } from "./item.ts";
 export { requestCopilotReview, type CopilotRequestResult } from "./copilot.ts";
 export { updatePullRequestBranch, type BranchUpdateResult } from "./branch.ts";
+export { isDraft } from "./types.ts";
 export type {
   ChangedFile,
   CheckRun,
