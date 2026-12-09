@@ -4,9 +4,10 @@ import { createTestApp, text, type Key } from "tui";
 import { EPOCH, fakeClock } from "../fake-clock.ts";
 import type { ListedPR } from "../github/index.ts";
 import { openStore } from "../store/index.ts";
+import { settle } from "../agent/fake-runner.ts";
 import { screenStack, tuiParts, type TuiDeps } from "./app.ts";
 import { COPIED_MS } from "./chrome.ts";
-import type { Screen } from "./screen.ts";
+import type { Intent, Screen } from "./screen.ts";
 
 const pr = (number: number): ListedPR => ({
   repo: "acme/busy",
@@ -327,4 +328,31 @@ test("a pasted q is text, not keys: the app does not quit on one", () => {
 
   expect(quits()).toBe(0);
   expect(app.screen().join("\n")).toContain("focused Item 0");
+});
+
+test("a screen's late intent is dropped when it left the stack before the answer landed", async () => {
+  const third = repository("acme/other", "the other repository's PRs");
+  /** What the second screen answers later, which the test lands by hand. */
+  let land = (_: boolean | Intent): void => {};
+  const answered = new Promise<boolean | Intent>((resolve) => {
+    land = resolve;
+  });
+  const second: Screen = { ...repository("acme/busy", "the waiting screen"), key: (input) => (input.text === "z" ? answered : false) };
+  const home: Screen = { ...repository("Home", "the home body"), key: (input) => (input.name === "enter" ? { kind: "push", screen: second } : false) };
+  const stack = screenStack(home, { quit: () => {}, clock: fakeClock() });
+  const app = createTestApp({ columns: 80, rows: 10, view: stack.view, keys: stack.key });
+
+  app.press("enter");
+  app.press("z");
+  // The screen that asked leaves the stack before GitHub answers it: `esc` goes back to Home.
+  app.press("escape");
+  app.settle();
+  expect(stack.screens()).toHaveLength(1);
+
+  land({ kind: "replace", screen: third });
+  await settle();
+
+  // Nothing of what the screen that is gone asked for is applied: Home is still the only screen.
+  expect(stack.screens()[0]).toBe(home);
+  expect(app.screen().join("\n")).toContain("the home body");
 });

@@ -64,6 +64,14 @@ const checking = (): GhRunner => async (args) => {
   return { status: 200, body: JSON.stringify({ full_name: repo }), stderr: "", headers: {} };
 };
 
+/** The gh of a Track GitHub would not make: the repository is not there, as GitHub answers. */
+const refusing = (): GhRunner => async () => ({
+  status: 404,
+  body: JSON.stringify({ message: "Not Found" }),
+  stderr: "",
+  headers: {},
+});
+
 interface Tui {
   app: ReturnType<typeof createTestApp>;
   store: Store;
@@ -82,7 +90,7 @@ interface Tui {
 
 /** The whole app over an in-memory store, wide enough that the box leaves the screen behind it in
  * view: Search's box is at most 100 columns, so a wider terminal shows what it was opened on. */
-const build = (columns = 160, rows = 30): Tui => {
+const build = (options: { columns?: number; rows?: number; githubRunner?: GhRunner } = {}): Tui => {
   const clock = fakeClock();
   const store = openStore(":memory:", clock);
   const refreshed: string[] = [];
@@ -100,11 +108,11 @@ const build = (columns = 160, rows = 30): Tui => {
     },
     clock,
     open: (url) => opened.push(url),
-    githubRunner: checking(),
+    githubRunner: options.githubRunner ?? checking(),
     // The test drives the redraw: no repeating tick is started.
     setTimer: () => () => {},
   });
-  const app = createTestApp({ columns, rows, view: parts.view, keys: parts.key });
+  const app = createTestApp({ columns: options.columns ?? 160, rows: options.rows ?? 30, view: parts.view, keys: parts.key });
   const show = async (): Promise<string[]> => {
     // What a key wrote through the store or asked GitHub for lands after the key: let it, then draw.
     await settle();
@@ -131,8 +139,8 @@ const build = (columns = 160, rows = 30): Tui => {
 };
 
 /** A TUI whose Allowlist holds `acme/busy`: one In-flight PR, and one open Issue. */
-const busy = (): Tui => {
-  const tui = build();
+const busy = (options: { githubRunner?: GhRunner } = {}): Tui => {
+  const tui = build(options);
   tui.store.track("acme/busy");
   tui.store.putRepo(
     "acme/busy",
@@ -213,7 +221,7 @@ test("`enter` on a repository result takes Search's place, so `esc` there return
   expect(back.split("\n")[0]).not.toContain("acme/busy");
 });
 
-test("`enter` on the offer to track reaches the store and asks the poller for it", async () => {
+test("`enter` on the offer to track tracks it, asks the poller and opens its Repository view", async () => {
   const tui = busy();
   await tui.press("/");
   await tui.type("acme/new");
@@ -222,8 +230,28 @@ test("`enter` on the offer to track reaches the store and asks the poller for it
 
   expect(tui.store.trackedRepositories()).toContain("acme/new");
   expect(tui.refreshed).toContain("acme/new");
-  // The offer is gone: the name Search asked GitHub about is a Tracked Repository now.
-  expect(text).not.toContain("not tracked");
+  // One enter tracks and opens the view, in Search's place: `esc` goes back to Search's own opener.
+  expect(text).not.toContain(SEARCH_FOOTER);
+  expect(text.split("\n")[0]).toContain("Home › acme/new");
+
+  const back = await tui.press("escape");
+  expect(back.split("\n")[0]).toContain("Home");
+});
+
+test("a Track GitHub would not make says why in the footer, until the next key", async () => {
+  const tui = busy({ githubRunner: refusing() });
+  await tui.press("/");
+  await tui.type("acme/nope");
+
+  const refused = await tui.press("enter");
+
+  expect(refused).toContain("acme/nope not found, or you have no access");
+  expect(tui.store.trackedRepositories()).not.toContain("acme/nope");
+
+  // The next key puts the words away and the sketch's footer is back.
+  const next = await tui.press("tab");
+  expect(next).not.toContain("not found, or you have no access");
+  expect(next).toContain(SEARCH_FOOTER);
 });
 
 test("`enter` on an Item result opens nothing until the Item page exists", async () => {

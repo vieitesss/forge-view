@@ -60,6 +60,8 @@ export function searchScreen(deps: SearchDeps, under: Screen): Screen {
   let state: SearchState = { ...EMPTY_SEARCH };
   /** The repository `x` asked about, and the question the footer asks until it is answered. */
   let asking: { repo: string; words: string } | null = null;
+  /** What a Track GitHub would not make answered, in the footer until the next key. */
+  let notice: string | null = null;
 
   /** The groups the query finds now, over the index the store holds at this frame. */
   const groups = (): SearchGroups => find(searchIndex(deps.store), state.query);
@@ -85,17 +87,21 @@ export function searchScreen(deps: SearchDeps, under: Screen): Screen {
   }
 
   /** Tracks the name the offer names the way the website's Track route does: GitHub's check first,
-   * then the Allowlist, and the poller asked for the listing the row it leaves behind shows. */
-  async function trackRepo(repo: string): Promise<void> {
+   * then the Allowlist, and the poller asked for the listing the Repository view opens on. */
+  async function trackRepo(repo: string): Promise<Intent | boolean> {
     const result = await track(deps.store, repo, deps.githubRunner);
-    // A name GitHub would not track has nowhere to go: the offer stays, and `enter` asks again.
-    if (result.status !== "tracked") return;
+    if (result.status !== "tracked") {
+      // The website's own words for a Track GitHub would not make, until the owner's next key.
+      notice = result.message;
+      return true;
+    }
     void deps.poller.refreshRepo(result.repo);
-    deps.redraw();
+    // One `enter` tracks and opens the view: the app applies this once the Track has landed.
+    return { kind: "replace", screen: repoView(result.repo) };
   }
 
   /** Does what the overlay asked for, in the app's terms: a screen, the popup, or the store. */
-  function apply(intent: SearchIntent, frame: Frame): boolean | Intent {
+  function apply(intent: SearchIntent, frame: Frame): boolean | Intent | Promise<Intent | boolean> {
     if ("close" in intent) return { kind: "pop" };
     // The Repository view takes Search's place, so `esc` there returns to Search's own opener.
     if ("openRepo" in intent) return { kind: "replace", screen: repoView(intent.openRepo) };
@@ -103,10 +109,7 @@ export function searchScreen(deps: SearchDeps, under: Screen): Screen {
       // TODO(tui-item): open the Item's page once Work Item tui-item builds one.
       return true;
     }
-    if ("track" in intent) {
-      void trackRepo(intent.track);
-      return true;
-    }
+    if ("track" in intent) return trackRepo(intent.track);
     if ("pin" in intent) {
       pin(intent.pin);
       return true;
@@ -131,7 +134,9 @@ export function searchScreen(deps: SearchDeps, under: Screen): Screen {
   }
 
   /** Applies one key: the overlay's, and what it asks of the store, the browser or the app. */
-  function key(input: Key, frame: Frame): boolean | Intent {
+  function key(input: Key, frame: Frame): boolean | Intent | Promise<Intent | boolean> {
+    // A notice says what the last key's Track answered, and the next key puts it away.
+    notice = null;
     const plain = !input.ctrl && !input.alt;
     // The untrack prompt holds every key: `y` untracks and stays, anything else cancels.
     if (asking !== null) {
@@ -164,9 +169,10 @@ export function searchScreen(deps: SearchDeps, under: Screen): Screen {
     draw,
     key,
     // The sketch's whole footer, which the app draws as it wrote it and adds nothing to. While `x`
-    // waits for its answer the footer is the question and nothing else.
+    // waits for its answer the footer is the question and nothing else, and a refused Track says
+    // the website's words until the next key.
     hints: () => searchFooter(state, groups()),
-    footer: () => asking?.words ?? searchFooter(state, groups()),
+    footer: () => asking?.words ?? notice ?? searchFooter(state, groups()),
     help: () => HELP,
   };
 }

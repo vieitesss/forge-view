@@ -51,12 +51,14 @@ export interface Screen {
    */
   draw(frame: Frame, rect: Rect): string | null;
   /**
-   * Applies one key: whether it did something, or what the app should do for it. The screen on top
-   * sees every key first — one typing in a field, or holding a confirm open, must not have `q`,
-   * `h`, `?`, `esc` or `ctrl-c` answered for it — and the app answers those only when this returns
-   * `false`.
+   * Applies one key: whether it did something, what the app should do for it, or a promise of
+   * either when the key's work lands later — a Track that awaits GitHub before it can say which
+   * screen to open. The app applies a late intent only when this screen is still on top when it
+   * lands, and redraws afterwards. The screen on top sees every key first — one typing in a field,
+   * or holding a confirm open, must not have `q`, `h`, `?`, `esc` or `ctrl-c` answered for it —
+   * and the app answers those only when this returns `false`.
    */
-  key(key: Key, frame: Frame): boolean | Intent;
+  key(key: Key, frame: Frame): boolean | Intent | Promise<boolean | Intent>;
   /** What the footer says this screen's own keys do. The app adds the keys every screen answers. */
   hints(): string;
   /**

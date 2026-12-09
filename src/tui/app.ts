@@ -56,6 +56,8 @@ export interface StackDeps {
   warning?: string | null;
   /** The Search screen `/` opens over the screen on top, built by whoever wired the app. */
   search?: (under: Screen) => Screen;
+  /** Asks for the frame after a screen's late intent lands; absent, the next tick draws it. */
+  redraw?: () => void;
 }
 
 /** The screens from Home up, and what the app draws and answers for all of them. */
@@ -149,7 +151,19 @@ export function screenStack(home: Screen, deps: StackDeps): ScreenStack {
       // The screen on top sees every key first: one typing in a field, or holding a confirm open,
       // must not have `q`, `h`, `?`, `esc` or `ctrl-c` answered for it. The app answers those only
       // when the screen says the key did nothing.
-      const step = top().key(input, frame);
+      const answering = top();
+      const step = answering.key(input, frame);
+      // A screen may answer once the work the key started lands: it says which screen to open after
+      // the Track it asked GitHub for, not before.
+      if (step instanceof Promise) {
+        void step.then((answer) => {
+          // The screen left the stack while it worked: what it answers belongs to a screen gone.
+          if (top() !== answering) return;
+          if (typeof answer !== "boolean") apply(answer);
+          deps.redraw?.();
+        });
+        return true;
+      }
       if (typeof step !== "boolean") {
         apply(step);
         return true;
@@ -215,6 +229,7 @@ export function tuiParts(deps: TuiDeps): TuiParts {
     clock,
     // `/` opens Search over the screen on top, as `?` opens the keys over it.
     search: (under) => searchScreen({ ...common, githubRunner: deps.githubRunner }, under),
+    redraw: redrawNow,
   });
   return {
     view: (frame) => {
