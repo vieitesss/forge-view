@@ -3,7 +3,7 @@
 // holds — which Items, in which order, and how old they are; this module draws that and owns what
 // the keys do to what is drawn.
 
-import { createMarkdown, drawBox, drawLines, split, text, truncate, widthOf, wrap, type Frame, type Key, type Rect } from "tui";
+import { createMarkdown, drawBox, drawLines, split, text, truncate, widthOf, wrap, type Frame, type Key, type Rect, type StyleInput } from "tui";
 
 import type { Clock } from "../clock.ts";
 import type { Item, ListedPR } from "../github/index.ts";
@@ -11,6 +11,13 @@ import { NOTHING, NO_REPOSITORIES, ago, homeSection } from "../home.ts";
 import type { Poller, PollerStatus } from "../poller/index.ts";
 import type { Store } from "../store/index.ts";
 import { TONE, flagSlots, itemMark, type Mark } from "./icons.ts";
+
+/** How long the popup that `y` raises stays on screen. */
+export const COPIED_MS = 2000;
+
+/** The background across the focused Item's two rows: the website's light accent tint, beside
+ * the website's colours the icons are drawn in. */
+export const FOCUS_BG = "#ddf4ff";
 
 /** Under this many columns the Preview hides and the list takes the screen (ADR 0006). */
 export const PREVIEW_MIN_COLUMNS = 100;
@@ -96,6 +103,8 @@ export function homeScreen(deps: HomeDeps): HomeScreen {
     /** The sentence a second front end earned, until the first key. */
     warning: deps.warning ?? null,
     reloading: false,
+    /** What `y` last copied, and until when the popup says so. */
+    copied: null as { url: string; until: number } | null,
     /** A `g` that a second `g` makes `gg`. */
     halfG: false,
     markdown: null as ReturnType<typeof createMarkdown> | null,
@@ -200,6 +209,10 @@ export function homeScreen(deps: HomeDeps): HomeScreen {
     if (focusedAt + 2 > state.listTop + list.rows) state.listTop = focusedAt + 2 - list.rows;
     state.listTop = Math.max(0, Math.min(state.listTop, Math.max(0, total - list.rows)));
 
+    // One column for every PR's flags: past the widest author and age, yet inside the list.
+    const widest = Math.max(0, ...model.rows.map((row) => (row.kind === "item" && row.pr ? widthOf(metaOf(row.item, now)) : 0)));
+    const flagsX = Math.min(list.x + 4 + widest + 2, list.x + list.columns - FLAGS_COLUMNS);
+
     at = 0;
     seen = -1;
     for (const row of model.rows) {
@@ -207,7 +220,7 @@ export function homeScreen(deps: HomeDeps): HomeScreen {
       const y = list.y + at - state.listTop;
       if (row.kind === "item") {
         seen += 1;
-        drawItem(frame, list, row, y, seen === state.focus, now);
+        drawItem(frame, list, row, y, seen === state.focus, now, flagsX);
       } else if (row.kind === "header") {
         if (inside(list, y)) drawHeader(frame, list, row.name, y);
       } else if (row.kind === "loading") {
@@ -231,33 +244,56 @@ export function homeScreen(deps: HomeDeps): HomeScreen {
     const tone = state.warning ? styles.style({ fg: TONE.wait }) : muted;
     text(frame, foot.x, foot.y, truncate(footer, foot.columns), tone, foot);
 
+    if (state.copied && now >= state.copied.until) state.copied = null;
+    if (state.copied) drawCopied(frame, body, state.copied.url);
     if (state.help) drawHelp(frame);
   }
 
-  /** One Item's two rows: its cursor, its state icon, its number and title; then its author, its
-   * age and, for a PR, its review, checks and Copilot flags in their fixed slots. */
-  function drawItem(frame: Frame, list: Rect, row: Extract<HomeRow, { kind: "item" }>, y: number, focused: boolean, now: number): void {
+  /** A box over what is already drawn: its border, and nothing of what was under it inside. */
+  function overlay(frame: Frame, box: Rect, options: Parameters<typeof drawBox>[2]): Rect {
+    const inner = drawBox(frame.cells, box, options);
+    for (let y = inner.y; y < inner.y + inner.rows; y++) text(frame, inner.x, y, " ".repeat(inner.columns), 0, inner);
+    return inner;
+  }
+
+  /** The popup `y` raises: a small box at the bottom right of the screen's body. */
+  function drawCopied(frame: Frame, body: Rect, url: string): void {
+    const { styles, theme } = frame;
+    const columns = Math.min(widthOf(`Copied ${url}`) + 4, body.columns);
+    if (columns < 6 || body.rows < 3) return;
+    const box: Rect = { x: body.x + body.columns - columns, y: body.y + body.rows - 3, columns, rows: 3 };
+    const inner = overlay(frame, box, { style: styles.style(theme.border) });
+    text(frame, inner.x + 1, inner.y, truncate(`Copied ${url}`, inner.columns - 2), styles.style({ fg: TONE.ok }), inner);
+  }
+
+  /** One Item's two rows, on `FOCUS_BG` when focused: its state icon, its number and title; then its author, its
+   * age and, for a PR, its review, checks and Copilot flags in their fixed slots from `flagsX`. */
+  function drawItem(frame: Frame, list: Rect, row: Extract<HomeRow, { kind: "item" }>, y: number, focused: boolean, now: number, flagsX: number): void {
     const { styles, theme } = frame;
     const { item, pr } = row;
     const mark = itemMark(item);
-    const muted = styles.style(theme.muted);
-    const ink = styles.style({ fg: TONE[mark.tone] });
+    // Every style takes the focus background, so the band runs unbroken under the text.
+    const paint = (input: StyleInput): number => styles.style(focused ? { ...input, bg: FOCUS_BG } : input);
+    const muted = paint(theme.muted);
+    const ink = paint({ fg: TONE[mark.tone] });
+    if (focused) {
+      for (const band of [y, y + 1]) if (inside(list, band)) text(frame, list.x, band, " ".repeat(list.columns), paint({}), list);
+    }
     if (inside(list, y)) {
-      if (focused) text(frame, list.x, y, ">", styles.style(theme.highlight), list);
       text(frame, list.x + 2, y, mark.glyph, ink, list);
       const number = `#${item.number}`;
       text(frame, list.x + 4, y, number, muted, list);
       const titleX = list.x + 4 + widthOf(number) + 1;
-      text(frame, titleX, y, truncate(item.title, Math.max(0, list.x + list.columns - titleX)), styles.style({ bold: focused }), list);
+      text(frame, titleX, y, truncate(item.title, Math.max(0, list.x + list.columns - titleX)), paint({ bold: focused }), list);
     }
     if (!inside(list, y + 1)) return;
-    const meta = `${item.author ?? "ghost"} · ${ago(item.updatedAt, now)}`;
-    text(frame, list.x + 4, y + 1, meta, muted, list);
+    const metaColumns = pr ? flagsX - 2 - (list.x + 4) : list.columns - 4;
+    text(frame, list.x + 4, y + 1, truncate(metaOf(item, now), Math.max(0, metaColumns)), muted, list);
     if (!pr) return;
-    // Three slots every time, so the age column and the flags line up from row to row.
-    let slot = list.x + 4 + widthOf(meta) + 2;
+    // Three slots every time, so the flags line up from row to row.
+    let slot = flagsX;
     for (const flag of flagSlots(pr)) {
-      if (flag) text(frame, slot, y + 1, flag.glyph, styles.style({ fg: TONE[flag.tone] }), list);
+      if (flag) text(frame, slot, y + 1, flag.glyph, paint({ fg: TONE[flag.tone] }), list);
       slot += 2;
     }
   }
@@ -291,17 +327,16 @@ export function homeScreen(deps: HomeDeps): HomeScreen {
     text(frame, inner.x + 2, y, mark.word, styles.style({ fg: TONE[mark.tone], bold: true }), inner);
     if (inner.columns > 12) text(frame, inner.x + 10, y, `${item.repo}#${item.number}`, muted, inner);
 
-    // The title, then who opened it and when.
-    y += 2;
+    // The title, then who opened it and when: one line after another, no gaps.
+    y += 1;
     for (const line of wrap(item.title, inner.columns)) {
       if (y >= inner.y + inner.rows) return 0;
       text(frame, inner.x, y, line, styles.style({ bold: true }), inner);
       y += 1;
     }
-    y += 1;
     if (y < inner.y + inner.rows) {
       text(frame, inner.x, y, truncate(`${item.author ?? "ghost"} · updated ${ago(item.updatedAt, now)}`, inner.columns), muted, inner);
-      y += 2;
+      y += 1;
     }
 
     // The flags, in words: the same three the row draws as glyphs, and the same order. The Link
@@ -321,8 +356,10 @@ export function homeScreen(deps: HomeDeps): HomeScreen {
         const label = `${links} ${links === 1 ? "Link" : "Links"}`;
         if (x + widthOf(label) <= inner.x + inner.columns) text(frame, x, y, label, muted, inner);
       }
-      y += 2;
+      y += 1;
     }
+    // One blank line between the header and the body.
+    y += 1;
 
     const body: Rect = { x: inner.x, y, columns: inner.columns, rows: Math.max(0, inner.y + inner.rows - y) };
     state.previewPage = pageOf(body.rows);
@@ -331,6 +368,23 @@ export function homeScreen(deps: HomeDeps): HomeScreen {
     const max = Math.max(0, rows.length - body.rows);
     if (state.previewTop > max) state.previewTop = max;
     drawLines(frame, body, rows, state.previewTop);
+
+    // Where the scroll stands, centred: the body's lines above it on the blank row over the body,
+    // between dashed rules so it reads apart from the header and the body; the ones below it in
+    // the box's bottom border.
+    const count = (n: number): string => `${n} more ${n === 1 ? "line" : "lines"}`;
+    const centre = (x: number, columns: number, words: string): number => x + Math.max(0, Math.floor((columns - widthOf(words)) / 2));
+    const above = state.previewTop;
+    const below = Math.max(0, rows.length - state.previewTop - body.rows);
+    if (above && y - 1 > inner.y) {
+      const words = ` ↑ ${count(above)} `;
+      text(frame, inner.x, y - 1, "╌".repeat(inner.columns), muted, inner);
+      text(frame, centre(inner.x, inner.columns, words), y - 1, truncate(words, inner.columns), muted, inner);
+    }
+    if (below && body.rows) {
+      const words = ` ↓ ${count(below)} `;
+      text(frame, centre(rect.x + 1, rect.columns - 2, words), rect.y + rect.rows - 1, truncate(words, rect.columns - 2), muted, rect);
+    }
     return max;
   }
 
@@ -345,7 +399,7 @@ export function homeScreen(deps: HomeDeps): HomeScreen {
       columns,
       rows,
     };
-    const inner = drawBox(frame.cells, box, {
+    const inner = overlay(frame, box, {
       style: styles.style(theme.border),
       title: " keys ",
       titleStyle: styles.style(theme.primary),
@@ -442,6 +496,9 @@ export function homeScreen(deps: HomeDeps): HomeScreen {
     if (plain && input.text === "y" && alone) {
       if (!focused) return false;
       frame.copy(focused.item.url);
+      state.copied = { url: focused.item.url, until: deps.clock() + COPIED_MS };
+      // Clear the popup when its time is up, not on the next clock redraw.
+      setTimeout(deps.redraw, COPIED_MS);
       return true;
     }
     if (plain && input.text === "R" && alone) {
@@ -481,4 +538,12 @@ export function ageText(ms: number): string {
   if (minutes < 60) return `${minutes}m ago`;
   const hours = Math.floor(minutes / 60);
   return hours < 24 ? `${hours}h ago` : `${Math.floor(hours / 24)}d ago`;
+}
+
+/** The columns a PR's three flag slots take: a glyph and a space each. */
+const FLAGS_COLUMNS = 6;
+
+/** An Item's second row before its flags: who opened it and how long since it changed. */
+function metaOf(item: { author?: string | null; updatedAt: string }, now: number): string {
+  return `${item.author ?? "ghost"} · ${ago(item.updatedAt, now)}`;
 }

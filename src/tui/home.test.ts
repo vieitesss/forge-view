@@ -5,7 +5,7 @@ import { EPOCH, fakeClock } from "../fake-clock.ts";
 import type { Item, ListedPR, RepoItems } from "../github/index.ts";
 import { openStore } from "../store/index.ts";
 import type { Store } from "../store/index.ts";
-import { homeScreen, PREVIEW_MIN_COLUMNS } from "./home.ts";
+import { COPIED_MS, FOCUS_BG, homeScreen, PREVIEW_MIN_COLUMNS } from "./home.ts";
 import { NF, TONE } from "./icons.ts";
 
 /** Six minutes before the fake clock's now, so rows and the Preview say how old an Item is. */
@@ -182,11 +182,49 @@ test("an Item is two rows: the number and title, then the author, the age and th
   const lines = screen.screen();
   const first = lines.findIndex((line) => line.includes("#7"));
 
-  // The cursor is on the only Item, and its state icon sits beside the number.
-  expect(lines[first]).toBe(`> ${NF.pullRequest} #7 Fix the thing`);
+  // The state icon sits beside the number.
+  expect(lines[first]).toBe(`  ${NF.pullRequest} #7 Fix the thing`);
   // Four spaces under the number, then who opened it and when, then the flags' three slots.
   expect(lines[first + 1]?.trimStart()).toBe(`owner · 6m ago  ${NF.changes} ${NF.dot}`);
   expect(lines[first + 1]?.startsWith("    owner")).toBe(true);
+});
+
+test("the focused Item's two rows sit on a background from edge to edge, and the others do not", () => {
+  const screen = show({ columns: PREVIEW_MIN_COLUMNS - 1 });
+  screen.store.track("acme/busy");
+  screen.store.putRepo("acme/busy", listing("acme/busy", [pr("acme/busy", 7, { checks: "SUCCESS" }), pr("acme/busy", 8)]));
+
+  const lines = screen.screen();
+  const y = lines.findIndex((line) => line.includes("#7"));
+  const last = PREVIEW_MIN_COLUMNS - 2;
+
+  expect(lines.join("\n")).not.toContain(">");
+  for (const row of [y, y + 1]) for (const x of [0, lines[y + 1]!.indexOf(NF.dot), last]) expect(screen.app.cell(x, row).bg).toBe(FOCUS_BG);
+  // The icons keep their colours on it.
+  expect(screen.app.cell(lines[y + 1]!.indexOf(NF.dot), y + 1).fg).toBe(TONE.ok);
+  expect(screen.app.cell(0, y + 2).bg).not.toBe(FOCUS_BG);
+
+  screen.app.press("j");
+  expect(focused(screen, 8)).toBe(true);
+  expect(focused(screen, 7)).toBe(false);
+});
+
+test("the flags of every Item sit in one column, however long each author and age are", () => {
+  const screen = show({ columns: PREVIEW_MIN_COLUMNS - 1 });
+  screen.store.track("acme/busy");
+  screen.store.putRepo(
+    "acme/busy",
+    listing("acme/busy", [
+      pr("acme/busy", 7, { author: "al", checks: "SUCCESS" }),
+      pr("acme/busy", 8, { author: "a-much-longer-login", checks: "SUCCESS" }),
+    ]),
+  );
+
+  const lines = screen.screen();
+  const meta = (number: number): string => lines[lines.findIndex((line) => line.includes(`#${number}`)) + 1] ?? "";
+
+  expect(meta(7).indexOf(NF.dot)).toBeGreaterThan(0);
+  expect(meta(7).indexOf(NF.dot)).toBe(meta(8).indexOf(NF.dot));
 });
 
 test("a title that does not fit is cut with an ellipsis, and nothing runs past the screen", () => {
@@ -258,8 +296,11 @@ test("j and k move between Items, and the Preview follows", () => {
   expect(screen.text()).toContain("acme/busy#7");
 });
 
-/** The list's cursor is on `#number`: the row that starts with it. */
-const focused = (screen: Screen, number: number): boolean => screen.text().includes(`> ${NF.pullRequest} #${number} `);
+/** The focus is on `#number`: its row sits on the focus background. */
+const focused = (screen: Screen, number: number): boolean => {
+  const y = screen.screen().findIndex((line) => line.includes(`${NF.pullRequest} #${number} `));
+  return y >= 0 && screen.app.cell(0, y).bg === FOCUS_BG;
+};
 
 test("d and u move half a page, gg and G go to the ends, and the arrows move one", () => {
   const screen = show({ columns: PREVIEW_MIN_COLUMNS - 1, rows: 24 });
@@ -286,6 +327,40 @@ test("d and u move half a page, gg and G go to the ends, and the arrows move one
 
   screen.app.press("u");
   expect(focused(screen, 1)).toBe(true);
+});
+
+test("the Preview says how many of its body's lines are above and below what shows", () => {
+  const screen = show({ columns: 120 });
+  screen.store.track("acme/busy");
+  const body = Array.from({ length: 60 }, (_, i) => `Line ${i + 1} of the body.`).join("\n\n");
+  screen.store.putRepo("acme/busy", listing("acme/busy", [pr("acme/busy", 7, { body })]));
+
+  // At the top: nothing above, the rest below.
+  expect(screen.text()).not.toContain("↑");
+  const below = Number(/↓ (\d+) more lines/.exec(screen.text())?.[1]);
+  expect(below).toBeGreaterThan(1);
+
+  screen.app.press("J");
+  expect(screen.text()).toMatch(/↑ 1 more line(?!s)/);
+  expect(screen.text()).toContain(`↓ ${below - 1} more lines`);
+
+  // Each sits in the middle of its row: the one above between dashed rules, the one below in
+  // the border's line.
+  const sides = (mark: string, rule: string): number[] => {
+    const line = screen.screen().find((row) => row.includes(mark)) ?? "";
+    const [left = "", right = ""] = line.slice(line.lastIndexOf("│", line.indexOf(mark)) + 1).split(mark);
+    return [left, right.replace(/[│╯].*$/, "")].map((side) => [...side].filter((c) => c === rule).length);
+  };
+  for (const [mark, rule] of [["↑", "╌"], ["↓", "─"]] as const) {
+    const [left = 0, right = 0] = sides(mark, rule);
+    expect(left).toBeGreaterThan(0);
+    expect(Math.abs(left - right)).toBeLessThanOrEqual(1);
+  }
+
+  // At the bottom: the rest above, nothing below.
+  for (let i = 0; i < below; i++) screen.app.press("J");
+  expect(screen.text()).toContain(`↑ ${below} more lines`);
+  expect(screen.text()).not.toContain("↓");
 });
 
 test("J and K scroll the Preview's body, and D and U by half a page", () => {
@@ -331,6 +406,19 @@ test("o opens the focused Item on GitHub and y copies its link", () => {
 
   expect(screen.opened).toEqual(["https://github.com/acme/busy/pull/7"]);
   expect(screen.app.copied()).toEqual(["https://github.com/acme/busy/pull/7"]);
+});
+
+test("y says so in a popup that clears itself", () => {
+  const screen = busy(show());
+  expect(screen.text()).not.toContain("Copied");
+
+  screen.app.press("y");
+  // The popup's row holds only its own words between its borders: nothing drawn under it shows.
+  const line = screen.text().split("\n").find((row) => row.includes("Copied"));
+  expect(line?.slice(line.lastIndexOf("│", line.indexOf("Copied")))).toBe("│ Copied https://github.com/acme/busy/pull/7 │");
+
+  screen.clock.advance(COPIED_MS);
+  expect(screen.text()).not.toContain("Copied");
 });
 
 test("R reloads every repository on screen, and the corner says reloading until they land", async () => {
@@ -420,6 +508,14 @@ test("? opens the keys, and ? or escape closes them", () => {
   screen.app.press("?");
   expect(screen.text()).toContain("move between Items");
   expect(screen.text()).toContain("reload every repository");
+  // Nothing drawn under the box shows inside it: past a short line, the first border is the box's
+  // own, in the same column as past the longest line.
+  const lines = screen.text().split("\n");
+  const border = (words: string): number => {
+    const line = lines.find((each) => each.includes(words)) ?? "";
+    return line.indexOf("│", line.indexOf(words));
+  };
+  expect(border("q ctrl-c")).toBe(border("reload every repository"));
 
   screen.app.press("escape");
   expect(screen.text()).not.toContain("move between Items");
