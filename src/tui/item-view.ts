@@ -24,6 +24,13 @@ const KEYS_LINE = "1 2 3 tabs · j k scroll · L Links · U update branch · o o
 const LINKS_KEYS = "Links: j k move · enter open · esc L close";
 const CONFIRM_LINE = "Update branch? y/n";
 
+/** What the footer says to a `U` that arrived while the branch write it asked for still runs. */
+const UPDATING_LINE = "Update already running";
+
+/** What the page says when the repository is outside the Allowlist, and when the Item is not there. */
+const NOT_TRACKED = "not tracked";
+const NOT_FOUND = "not found";
+
 /** The keys, and what each does on the Item page. The ones every screen answers are the app's. */
 const HELP: readonly HelpEntry[] = [
   ["1 2 3", "Overview / History / Diff"],
@@ -74,12 +81,18 @@ const RELATION: Record<LinkKind, string> = {
   mention: "mentions",
 };
 
-/** One Link as the list holds it: the Item it points at, and the kind seen from this Item. */
+/** One Link as the list holds it: the Item it points at, the kind seen from this Item, and whose it is. */
 interface LinkRow {
   repo: string;
   number: number;
   kind: LinkKind;
+  /** Whether this Item's own Links name it, rather than another Item's naming this one. */
+  own: boolean;
 }
+
+/** How a Link reads from this Item, on the right of its row: a PR's own Closing Link reads the other way. */
+const relationOf = (row: LinkRow): string =>
+  row.kind === "closing" && row.own ? "closed by this PR" : RELATION[row.kind];
 
 /** What the header says about a PR's base branch: its words, and the colour the sketch draws them in. */
 interface Note {
@@ -149,18 +162,18 @@ const noteOf = (item: Item, merge: MergeState | null): Note | null => {
  */
 function linksOf(store: Store, item: Item): LinkRow[] {
   const rows = new Map<string, LinkRow>();
-  const add = (repo: string, number: number, kind: LinkKind): void => {
+  const add = (repo: string, number: number, kind: LinkKind, own: boolean): void => {
     // A Link that names this Item is the page's own ref: a row for it would push the same Item again.
     if (foldRepo(repo) === foldRepo(item.repo) && number === item.number) return;
     const key = `${foldRepo(repo)}#${number}`;
     const existing = rows.get(key);
     if (existing !== undefined && LINK_STRENGTH[existing.kind] >= LINK_STRENGTH[kind]) return;
-    rows.set(key, { repo, number, kind });
+    rows.set(key, { repo, number, kind, own });
   };
-  for (const link of item.links) add(link.repo, link.number, link.kind);
+  for (const link of item.links) add(link.repo, link.number, link.kind, true);
   for (const from of store.incomingLinks(item.repo, item.number)) {
     const at = from.links.find((link) => link.number === item.number && foldRepo(link.repo) === foldRepo(item.repo));
-    if (at !== undefined) add(from.repo, from.number, at.kind);
+    if (at !== undefined) add(from.repo, from.number, at.kind, false);
   }
   return [...rows.values()];
 }
@@ -209,6 +222,10 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
     notice: null as string | null,
     /** Whether a reload is in flight: the corner says so until it lands. */
     reloading: false,
+    /** Whether `U`'s branch write is in flight: a second one would write the same branch twice. */
+    updating: false,
+    /** What the page knows about an Item that will not arrive: the word it draws, or null while one may. */
+    missing: null as string | null,
     /** A `g` that a second key makes `gg` or a tab chord. */
     halfG: false,
     markdown: null as ReturnType<typeof createMarkdown> | null,
@@ -218,10 +235,14 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
 
   const detailNow = (): ItemDetail | null => deps.store.getItem(repo, number)?.value ?? null;
   const hasDiff = (): boolean => detailNow()?.item.kind === "pr";
+  /** Whether the Allowlist holds this repository: one outside it is never fetched. */
+  const isTracked = (): boolean => deps.store.trackedRepositories().includes(repo);
 
   /** Asks GitHub for this Item as the website's route does; `listing` adds the repository listing `R` reloads. */
   async function refresh(force: boolean, listing: boolean): Promise<void> {
     state.reloading = true;
+    // A retry of an Item that did not arrive: the body says loading until the answer lands.
+    state.missing = null;
     deps.redraw();
     const known = detailNow()?.item.kind ?? deps.store.itemSummary(repo, number)?.kind;
     // The kind is unknown for an Item never listed: try a PR, then an issue.
@@ -230,18 +251,24 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
       if (deps.store.getItem(repo, number)) break;
     }
     if (listing) await deps.poller.refreshRepo(repo);
+    // A tracked repository whose fetch came back with nothing, and no rate limit to blame, has
+    // no such Item: the page says so instead of waiting for one that will never arrive.
+    const waiting = deps.poller.status().backedOffUntil !== null;
+    state.missing = isTracked() && !waiting && deps.store.getItem(repo, number) === null ? NOT_FOUND : null;
     state.reloading = false;
     deps.redraw();
   }
 
   /** `U`'s answer: the same write the website's button makes, and its result in the footer. */
   async function update(item: Item): Promise<void> {
+    state.updating = true;
     let result: BranchUpdateResult;
     try {
       result = await deps.updateBranch(item.repo, item.number);
     } catch (error) {
       result = { status: "error", message: error instanceof Error ? error.message : String(error) };
     }
+    state.updating = false;
     state.notice = result.status === "updated" ? "Branch updated" : result.message;
     deps.redraw();
   }
@@ -296,7 +323,11 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
     let x = rect.x;
     for (const [i, part] of parts.entries()) {
       if (i) x = text(frame, x, y, " · ", muted, row(y));
-      if (part.glyph) x = text(frame, x, y, part.glyph, styles.style({ fg: TONE[part.tone] }), row(y));
+      // A glyph keeps a space before its word, as the Preview's flags row draws it.
+      if (part.glyph) {
+        text(frame, x, y, part.glyph, styles.style({ fg: TONE[part.tone] }), row(y));
+        x += 2;
+      }
       x = text(frame, x, y, truncate(part.word, Math.max(0, rect.x + rect.columns - x)), styles.style({ fg: TONE[part.tone] }), row(y));
     }
     return y + 1;
@@ -315,7 +346,10 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
     }
     if (state.tab !== "overview" || !shown) return;
     const words = `lines ${state.top + 1}–${Math.min(shown, state.top + rows)} of ${shown}`;
-    text(frame, Math.max(rect.x, rect.x + rect.columns - widthOf(words)), y, words, styles.style(theme.muted), row);
+    const wordsX = rect.x + rect.columns - widthOf(words);
+    // Where the last tab ends: the words go after it, or not at all, as the header's meta line does.
+    const tabsEnd = x - 2;
+    if (wordsX > tabsEnd + 1) text(frame, wordsX, y, words, styles.style(theme.muted), row);
   }
 
   /** The Links list, over the body pane, under the header and the tabs: one row per Link, under its group. */
@@ -360,7 +394,7 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
     text(frame, inner.x + 2, y, mark?.glyph ?? "·", paint({ fg: tone }), inner);
     const ref = `${row.repo}#${row.number}`;
     const titleX = text(frame, inner.x + 4, y, ref, paint({ fg: tone }), inner) + 2;
-    const relation = RELATION[row.kind];
+    const relation = relationOf(row);
     const relationX = Math.max(titleX, inner.x + inner.columns - widthOf(relation));
     if (known && relationX > titleX) text(frame, titleX, y, truncate(known.title, relationX - titleX - 1), paint({}), inner);
     text(frame, relationX, y, truncate(relation, Math.max(0, inner.x + inner.columns - relationX)), styles.style(theme.muted), inner);
@@ -371,7 +405,7 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
     const { styles, theme } = frame;
     const now = deps.clock();
     // A repository outside the Allowlist is never fetched: the poller refuses it, so it is not asked.
-    if (!asked && deps.store.trackedRepositories().includes(repo)) {
+    if (!asked && isTracked()) {
       asked = true;
       void refresh(false, false);
     }
@@ -381,7 +415,9 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
     const rect: Rect = { x: body.x + 1, y: body.y, columns: Math.max(0, body.columns - 2), rows: body.rows };
     const corner = cornerText(deps.poller.status(), cached?.fetchedAt ?? null, state.reloading, now);
     if (!detail) {
-      if (rect.rows > 0) text(frame, rect.x, rect.y, "loading…", muted, rect);
+      // An Item the page knows will not arrive says so, instead of waiting for one that never comes.
+      const word = state.missing ?? (isTracked() ? "loading…" : NOT_TRACKED);
+      if (rect.rows > 0) text(frame, rect.x, rect.y, word, muted, rect);
       return corner;
     }
 
@@ -509,6 +545,11 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
       return true;
     }
     if (plain && input.text === "U" && alone && detail && behindBase(detail.item, detail.merge)) {
+      // A second `U` while the write runs would write the same branch twice: the footer says so.
+      if (state.updating) {
+        state.notice = UPDATING_LINE;
+        return true;
+      }
       state.confirming = true;
       return true;
     }
