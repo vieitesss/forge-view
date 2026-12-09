@@ -113,7 +113,7 @@ interface Github {
   states: Map<string, ItemState>;
   /** The most `fetchRepo` calls that were ever in flight at once. */
   peak: () => number;
-  fetchRepo: (repo: string, owner: string) => Promise<RepoItems>;
+  fetchRepo: (repo: string, owner: string | Promise<string>) => Promise<RepoItems>;
   fetchItem: (repo: string, kind: ItemKind, number: number) => Promise<ItemDetail>;
   fetchProbe: (repo: string, etag: string | null) => Promise<RepoProbe>;
   viewer: () => Promise<string>;
@@ -418,13 +418,49 @@ test("one failing repository keeps its cached value and does not block the other
   poller.stop();
 
   expect([...github.repoCalls].sort()).toEqual(["prefapp/a", "prefapp/b", "prefapp/c"]);
-  const [a, b, c] = poller.status().repos;  expect([a?.lastSuccessAt !== null, c?.lastSuccessAt !== null]).toEqual([true, true]);
+  const [a, b, c] = poller.status().repos;
+  expect([a?.lastSuccessAt !== null, c?.lastSuccessAt !== null]).toEqual([true, true]);
   // Its probe answered, so that read succeeded; what failed is the listing fetch.
   expect(b?.lastSuccessAt).not.toBeNull();
   expect(b?.lastError).toContain("502");
   expect(store.getRepo("prefapp/b")?.value.repo).toBe("prefapp/b");
   expect(store.getRepo("prefapp/c")?.value.repo).toBe("prefapp/c");
   expect(timer.everyMs()).toBe(PROBE_EVERY_MS);
+});
+
+test("a refresh starts its fetch before the login resolves", async () => {
+  const clock = fakeClock();
+  const store = openStore(":memory:", clock);
+  stores.push(store);
+  store.track("prefapp/daggerverse");
+  const order: string[] = [];
+  let release: (login: string) => void = () => {};
+  const poller = createPoller({
+    store,
+    fetchRepo: async (repo, owner) => {
+      order.push("fetch");
+      await owner;
+      order.push("login");
+      return repoItems(repo);
+    },
+    fetchItem: async (repo, kind, number) => itemDetail(repo, kind, number),
+    fetchProbe: quietProbe,
+    viewer: () =>
+      new Promise<string>((answer) => {
+        release = answer;
+      }),
+    clock,
+    setTimer: () => () => {},
+  });
+
+  const refreshing = poller.refreshRepo("prefapp/daggerverse");
+  await drain();
+  expect(order).toEqual(["fetch"]);
+
+  release(OWNER);
+  await refreshing;
+  expect(order).toEqual(["fetch", "login"]);
+  expect(store.getRepo("prefapp/daggerverse")?.value.repo).toBe("prefapp/daggerverse");
 });
 
 test("concurrent manual refreshes of one repository share a single fetch", async () => {

@@ -63,7 +63,7 @@ export interface PollerStatus {
 export interface PollerDeps {
   store: Store;
   /** Defaults to the read-only GitHub layer; injected in tests. */
-  fetchRepo?: (repo: string, owner: string) => Promise<RepoItems>;
+  fetchRepo?: (repo: string, owner: string | Promise<string>) => Promise<RepoItems>;
   fetchProbe?: (repo: string, etag: string | null) => Promise<RepoProbe>;
   fetchItem?: (repo: string, kind: ItemKind, number: number) => Promise<ItemDetail>;
   /** The owner's login, asked for once. */
@@ -201,8 +201,8 @@ export function createPoller(deps: PollerDeps): Poller {
     if (!isTracked(repo)) return Promise.resolve();
     return share(repoFetches, repo, async () => {
       await attempt(repo, async () => {
-        const owner = await login();
-        const items = await fetchRepo(repo, owner);
+        // The login is handed over as it stands: a cold fetch does not wait for it.
+        const items = await fetchRepo(repo, login());
         return store.putRepo(repo, items);
       });
     });
