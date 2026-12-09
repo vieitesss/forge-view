@@ -8,8 +8,9 @@
 import { allowlistCommand } from "./cli.ts";
 import { sdkRunner } from "./agent/index.ts";
 import { systemClock } from "./clock.ts";
-import { requestCopilotReview, spawnRunner, updatePullRequestBranch, viewer } from "./github/index.ts";
+import { requestCopilotReview, spawnRunner, updatePullRequestBranch } from "./github/index.ts";
 import { implementationFor, rexRunner } from "./implement/index.ts";
+import { createLogin } from "./login.ts";
 import { createPoller } from "./poller/index.ts";
 import { claimFrontEnd, frontEndWarning, warnFrontEnds } from "./store/front-end.ts";
 import { defaultStorePath, openStore } from "./store/index.ts";
@@ -22,25 +23,18 @@ const storePath = process.env["FORGE_VIEW_DB"] || defaultStorePath();
 const store = openStore(storePath, systemClock);
 
 /**
- * The owner's GitHub login, asked for once and shared: the poller marks In-flight PRs with it and
- * the website names them in the sidebar. It gates neither front end — nothing waits on it, and a
- * failed login is asked for again, rather than cached as a failure.
+ * The owner's GitHub login, shared by both front ends: the poller marks In-flight PRs with it and
+ * the website names them in the sidebar. It gates neither front end, and a failed login is asked
+ * for again rather than cached as a failure.
  */
-let loginAsked: Promise<string> | null = null;
-const loginOnce = (): Promise<string> => {
-  const asked = (loginAsked ??= viewer());
-  asked.catch(() => {
-    if (loginAsked === asked) loginAsked = null;
-  });
-  return asked;
-};
+const login = createLogin();
 
 // The terminal front end: the same store and poller as the website, one Home screen, and the
 // terminal until the owner quits. Its own module owns the screen; this one owns the process.
 if (args[0] === "tui") {
   const claim = claimFrontEnd(storePath, "tui");
   const warning = claim.others[0];
-  const poller = createPoller({ store, clock: systemClock, viewer: loginOnce });
+  const poller = createPoller({ store, clock: systemClock, viewer: login.ask });
   poller.start();
   const code = await runTui({ store, poller, clock: systemClock, warning: warning ? frontEndWarning(warning) : null });
   poller.stop();
@@ -74,16 +68,10 @@ warnFrontEnds(claim);
 const assets = await buildAssets(review);
 for (const [name, code] of assets) console.log(`bundled ${name} (${(code.length / 1024).toFixed(1)} kB)`);
 
-const poller = createPoller({ store, clock: systemClock, viewer: loginOnce });
+const poller = createPoller({ store, clock: systemClock, viewer: login.ask });
 // The sidebar's login never holds the port up (D1): a page served before it lands has no user
 // line, and the next render after it lands shows one.
-let login: string | null = null;
-void loginOnce().then(
-  (value) => {
-    login = value;
-  },
-  () => {},
-);
+void login.ask();
 const server = Bun.serve({
   hostname: "127.0.0.1",
   port,
@@ -94,7 +82,7 @@ const server = Bun.serve({
     poller,
     assets,
     review,
-    login: () => login,
+    login: login.current,
     clock: systemClock,
     copilotReview: (repo, number) => requestCopilotReview(spawnRunner, repo, number),
     updateBranch: (repo, number) => updatePullRequestBranch(spawnRunner, repo, number),
