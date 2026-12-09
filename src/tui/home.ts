@@ -14,7 +14,7 @@ import { FOCUS_BG, clampListTop, drawItem, flagsColumn, inside, keyItemList } fr
 import { pageOf } from "./page.ts";
 import { PREVIEW_MIN_COLUMNS, drawPreview, keyPreview, markdownLines, previewSubject, type PreviewView } from "./preview.ts";
 import { repoScreen } from "./repo-view.ts";
-import type { HelpEntry, Intent, Screen, ScreenDeps } from "./screen.ts";
+import type { HelpEntry, Intent, ItemOpener, Screen, ScreenDeps } from "./screen.ts";
 
 /** What the footer says the keys do; the app adds the ones every screen answers. `?` says the same
  * in full sentences. These are the sketch's words: the common keys, and nothing else. */
@@ -25,7 +25,7 @@ const HELP: readonly HelpEntry[] = [
   ["j k, ↑ ↓", "move between Items"],
   ["d u, ctrl-d ctrl-u", "half a page"],
   ["g g / G", "first Item / last Item"],
-  ["enter l", "open the header's repository"],
+  ["enter l", "open the Item or its repository"],
   ["r", "open the Item's repository"],
   ["J K, D U", "scroll the Preview"],
   ["p", "unpin the Pinned Issue"],
@@ -60,8 +60,11 @@ type HomeRow =
   | { kind: "error"; error: string }
   | { kind: "empty"; message: string };
 
-/** What Home needs to draw itself and answer keys: what every screen on the stack needs. */
-export interface HomeDeps extends ScreenDeps {}
+/** What Home needs to draw itself and answer keys: what every screen on the stack needs, and the
+ * Item page `enter` and `l` push on a focused row. */
+export interface HomeDeps extends ScreenDeps {
+  item: ItemOpener;
+}
 
 export function homeScreen(deps: HomeDeps): Screen {
   const state = {
@@ -240,8 +243,7 @@ export function homeScreen(deps: HomeDeps): Screen {
 
   /** The Repository view of a Tracked Repository, pushed over Home: `enter` on a group header,
    * `r` on one of its Items. */
-  const repoView = (repo: string): Screen =>
-    repoScreen({ repo, store: deps.store, poller: deps.poller, clock: deps.clock, open: deps.open, redraw: deps.redraw });
+  const repoView = (repo: string): Screen => repoScreen({ ...deps, repo });
 
   /** Applies Home's own keys: the ones every screen answers are the app's. */
   function key(input: Key, frame: Frame): boolean | Intent {
@@ -294,6 +296,11 @@ export function homeScreen(deps: HomeDeps): Screen {
     // A group header opens its repository, as `r` opens the focused Item's.
     if ((input.name === "enter" || (plain && input.text === "l" && alone)) && stop?.kind === "header") {
       return { kind: "push", screen: repoView(stop.repo) };
+    }
+    // The focused Item opens its page, as `r` opens its repository.
+    if (input.name === "enter" || (plain && input.text === "l" && alone)) {
+      if (!focused) return false;
+      return { kind: "push", screen: deps.item(focused.item.repo, focused.item.number) };
     }
     if (plain && input.text === "r" && alone && focused) return { kind: "push", screen: repoView(focused.item.repo) };
     return false;

@@ -22,6 +22,13 @@ export type Intent =
 /** One line of the `?` overlay: the keys, and what they do on this screen. */
 export type HelpEntry = readonly [shortcut: string, meaning: string];
 
+/**
+ * Opens an Item's page, `repo#number`, over the screen that lists it: the app builds that page once
+ * — it holds the branch write and the Item fetch no list needs — and hands it to every screen whose
+ * keys open an Item.
+ */
+export type ItemOpener = (repo: string, number: number) => Screen;
+
 /** What every screen on the stack needs to draw itself and answer keys: the store the front ends
  * share, the poller that keeps it fresh, the clock, how to open a browser, and how to ask for
  * another frame. Home and the Repository view take these and nothing more; a screen that holds a

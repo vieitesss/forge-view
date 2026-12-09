@@ -105,6 +105,7 @@ const build = (options: { columns?: number; rows?: number; githubRunner?: GhRunn
       refreshRepo: async (repo: string): Promise<void> => {
         refreshed.push(repo);
       },
+      refreshItem: async () => false,
     },
     clock,
     open: (url) => opened.push(url),
@@ -301,16 +302,16 @@ test("a Track the runner threw out of says why in the footer, until the next key
   expect(next).toContain(SEARCH_FOOTER);
 });
 
-test("`enter` on an Item result opens nothing until the Item page exists", async () => {
+test("`enter` on an Item result opens its page in Search's place", async () => {
   const tui = busy();
   await tui.press("/");
   await tui.type("Fix");
 
-  // TODO(tui-item): the Item page is not on main yet, so Search stays where it is.
   const text = await tui.press("enter");
 
-  expect(text).toContain(SEARCH_FOOTER);
-  expect(text.split("\n")[0]).toContain("Home");
+  // The Item page took Search's place: Search's footer and box are gone, and the trail is Home's.
+  expect(text).not.toContain(SEARCH_FOOTER);
+  expect(text.split("\n")[0]).toContain("Home › #7");
 });
 
 test("`p` pins the Issue under the cursor through the store", async () => {

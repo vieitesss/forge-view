@@ -8,9 +8,12 @@ import { runApp, split, type Frame, type Key, type Rect } from "tui";
 
 import type { Clock } from "../clock.ts";
 import type { GhRunner } from "../github/index.ts";
+import { spawnRunner, updatePullRequestBranch } from "../github/index.ts";
+import type { Poller } from "../poller/index.ts";
 import { COPIED_MS, drawCopied, drawFooter, drawHelp, drawRule, drawTopBar } from "./chrome.ts";
 import { homeScreen, type HomeDeps } from "./home.ts";
-import type { HelpEntry, Intent, Screen, ScreenDeps } from "./screen.ts";
+import { itemScreen } from "./item-view.ts";
+import type { HelpEntry, Intent, ItemOpener, Screen, ScreenDeps } from "./screen.ts";
 import { searchScreen } from "./search-screen.ts";
 
 /** How often the screen reads the store again: ages tick, and the poller's writes arrive. */
@@ -24,7 +27,9 @@ const setIntervalTimer: SetTimer = (tick, everyMs) => {
   return () => clearInterval(timer);
 };
 
-export interface TuiDeps extends Omit<HomeDeps, "open" | "redraw"> {
+export interface TuiDeps extends Omit<HomeDeps, "open" | "redraw" | "item" | "poller"> {
+  /** The poller, asked for the per-Item refreshes the Item page starts on its own. */
+  poller: Pick<Poller, "status" | "refreshItem" | "refreshRepo">;
   /** Opens an Item on GitHub; defaults to the owner's browser. */
   open?: (url: string) => void;
   /** Ends the app. Defaults to stopping the redraw, which is what a test wants. */
@@ -34,7 +39,8 @@ export interface TuiDeps extends Omit<HomeDeps, "open" | "redraw"> {
   setTimer?: SetTimer;
   /** The sentence a second front end on this store earned, until the first key dismisses it. */
   warning?: string | null;
-  /** The gh Search's Track check runs through; defaults to the real one. */
+  /** The gh the Search's Track check and the Item page's branch write run through; defaults to the
+   * real one. */
   githubRunner?: GhRunner;
 }
 
@@ -231,12 +237,17 @@ export function tuiParts(deps: TuiDeps): TuiParts {
     if (!stopped) redraw();
   };
   const common: ScreenDeps = { store, poller, clock, open: deps.open ?? openInBrowser, redraw: redrawNow };
-  const stack = screenStack(homeScreen(common), {
+  // The Item page every list pushes, built once: it reads the poller's per-Item refresh and writes
+  // the branch through the same core function the website's Update branch route calls.
+  const runner = deps.githubRunner ?? spawnRunner;
+  const itemDeps = { ...common, poller, updateBranch: (repo: string, number: number) => updatePullRequestBranch(runner, repo, number) };
+  const item: ItemOpener = (repo, number) => itemScreen(itemDeps, repo, number);
+  const stack = screenStack(homeScreen({ ...common, item }), {
     quit: deps.quit ?? halt,
     warning: deps.warning ?? null,
     clock,
     // `/` opens Search over the screen on top, as `?` opens the keys over it.
-    search: (under) => searchScreen({ ...common, githubRunner: deps.githubRunner }, under),
+    search: (under) => searchScreen({ ...common, item, githubRunner: deps.githubRunner }, under),
     redraw: redrawNow,
   });
   return {

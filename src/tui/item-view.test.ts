@@ -347,6 +347,8 @@ const homeOn = (store: Store): { press: (key: string) => void; screen: () => str
     clock: fakeClock(),
     open: () => {},
     redraw: () => redraw(),
+    // The Item page the app builds once, from what only it holds: Home just pushes it.
+    item: () => ({ breadcrumb: () => [], draw: () => null, key: () => false, hints: () => "", help: () => [] }),
   });
   const stack = screenStack(home, { quit: () => {}, clock: fakeClock() });
   const app = createTestApp({ columns: 140, rows: 24, view: stack.view, keys: stack.key });

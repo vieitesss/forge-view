@@ -10,7 +10,7 @@ import { search as find, type SearchGroups } from "../search.ts";
 import { searchIndex } from "../search-index.ts";
 import { togglePin, track, untrack, untrackPrompt } from "../track.ts";
 import { repoScreen } from "./repo-view.ts";
-import type { HelpEntry, Intent, Screen, ScreenDeps } from "./screen.ts";
+import type { HelpEntry, Intent, ItemOpener, Screen, ScreenDeps } from "./screen.ts";
 import {
   EMPTY_SEARCH,
   draw as drawOverlay,
@@ -21,10 +21,12 @@ import {
   type SearchState,
 } from "./search-view.ts";
 
-/** What Search needs beyond every screen's deps: the gh its Track check runs through. */
+/** What Search needs beyond every screen's deps: the gh its Track check runs through, and the Item
+ * page `enter` opens in its place. */
 export interface SearchDeps extends ScreenDeps {
   /** The gh the Track check runs through; the real one by default. */
   githubRunner?: GhRunner;
+  item: ItemOpener;
 }
 
 /** The keys, and what each does on Search. The ones every screen answers are the app's. */
@@ -70,8 +72,7 @@ export function searchScreen(deps: SearchDeps, under: Screen): Screen {
   const groups = (): SearchGroups => find(searchIndex(deps.store), state.query);
 
   /** A Tracked Repository's view: `replace`, so `esc` there returns to the screen Search opened on. */
-  const repoView = (repo: string): Screen =>
-    repoScreen({ repo, store: deps.store, poller: deps.poller, clock: deps.clock, open: deps.open, redraw: deps.redraw });
+  const repoView = (repo: string): Screen => repoScreen({ ...deps, repo });
 
   /** The GitHub page a row names: the cached Item's own URL, else GitHub's Item path, which
    * redirects a PR's number to the PR. */
@@ -112,8 +113,8 @@ export function searchScreen(deps: SearchDeps, under: Screen): Screen {
     // The Repository view takes Search's place, so `esc` there returns to Search's own opener.
     if ("openRepo" in intent) return { kind: "replace", screen: repoView(intent.openRepo) };
     if ("open" in intent) {
-      // TODO(tui-item): open the Item's page once Work Item tui-item builds one.
-      return true;
+      // The Item page takes Search's place too, so `esc` there returns to Search's own opener.
+      return { kind: "replace", screen: deps.item(intent.open.repo, intent.open.number) };
     }
     if ("track" in intent) return trackRepo(intent.track);
     if ("pin" in intent) {

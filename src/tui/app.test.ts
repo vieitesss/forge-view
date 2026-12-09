@@ -40,6 +40,7 @@ const parts = (options: { quit?: () => void } = {}) => {
     poller: {
       status: () => ({ repos: [], backedOffUntil: null }),
       refreshRepo: async () => {},
+      refreshItem: async () => false,
     },
     clock,
     open: () => {},

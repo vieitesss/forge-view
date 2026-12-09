@@ -116,6 +116,8 @@ const show = (options: { columns?: number; rows?: number; warning?: string | nul
     clock,
     open: (url) => opened.push(url),
     redraw: () => redraw(),
+    // The Item page the app builds once, from what only it holds: Home just pushes it.
+    item: () => ({ breadcrumb: () => [], draw: () => null, key: () => false, hints: () => "", help: () => [] }),
   });
   // The app's frame around Home: the chrome, and the keys every screen answers.
   const stack = screenStack(home, {
@@ -641,7 +643,7 @@ test("? lists the header's key and the repository's key with the rest of Home's"
 
   screen.app.press("?");
 
-  expect(screen.text()).toContain("open the header's repository");
+  expect(screen.text()).toContain("open the Item or its repository");
   expect(screen.text()).toContain("open the Item's repository");
 });
 
