@@ -4,9 +4,24 @@
 // drawn. The chrome, the paging, the Markdown layout and the Link rows are every screen's, and live
 // in the modules that own them.
 
-import { drawLines, text, truncate, widthOf, wrap, type Frame, type Key, type Rect, type StyleInput } from "tui";
+import { drawLines, text, truncate, widthOf, wrap, type Frame, type Key, type Line, type Rect, type StyleInput } from "tui";
 
-import { behindBase, groupOfCheck, type BranchUpdateResult, type CheckGroup, type CheckRun, type Item, type ItemDetail, type LinkKind, type ListedPR, type MergeState } from "../github/index.ts";
+import {
+  behindBase,
+  groupOfCheck,
+  type BranchUpdateResult,
+  type CheckGroup,
+  type CheckRun,
+  type Comment,
+  type Commit,
+  type Item,
+  type ItemDetail,
+  type LinkKind,
+  type ListedPR,
+  type MergeState,
+  type Review,
+  type ReviewThread,
+} from "../github/index.ts";
 import { linkRows, type LinkRow } from "../github/links.ts";
 import { ago } from "../home.ts";
 import type { Poller } from "../poller/index.ts";
@@ -20,14 +35,15 @@ import {
   createDiffView,
   diffKey,
   drawDiff,
+  revealLine,
   type DiffIntent,
   type DiffRemembered,
   type DiffView,
 } from "./diff-view.ts";
-import { NF, TONE, checksMark, copilotMark, flagSlots, itemMark, reviewMark, type Mark, type Tone } from "./icons.ts";
+import { FOLD, NF, TONE, checksMark, copilotMark, flagSlots, itemMark, reviewMark, type Mark, type Tone } from "./icons.ts";
 import { FLAGS_COLUMNS, FOCUS_BG, clampListTop } from "./item-list.ts";
 import { pageOf } from "./page.ts";
-import { markdownLines } from "./preview.ts";
+import { markdownLines, type Lay } from "./preview.ts";
 import type { HelpEntry, Intent, Screen, ScreenDeps } from "./screen.ts";
 
 /** The footer while the Links list is over the page and while `U`'s question waits: each holds the
@@ -64,6 +80,21 @@ const HELP: readonly HelpEntry[] = [
 
 /** The Diff's overlay: the keys the page keeps on its tab, then every key the Diff answers. */
 const DIFF_TAB_HELP: readonly HelpEntry[] = [...PAGE_KEYS, ...DIFF_HELP];
+
+/** The History's keys, as its footer says them: on its tab the entry list answers more of the
+ * page's keys than the page does, as the Diff does. */
+const HISTORY_HINTS = "j k move · d u page · g g G ends · enter fold · o y entry · g d thread in the Diff";
+
+/** The History's overlay: the keys the page keeps on its tab, then every key the History answers. */
+const HISTORY_TAB_HELP: readonly HelpEntry[] = [
+  ...PAGE_KEYS,
+  ["j k, ↑ ↓", "move between entries"],
+  ["d u, ctrl-d ctrl-u", "half a page"],
+  ["g g / G", "first / last entry"],
+  ["enter, h l", "fold or unfold the entry (a commit is one line)"],
+  ["o / y", "open / copy the entry on GitHub"],
+  ["g d", "a thread: its line in the Diff"],
+];
 
 /** The Diff's keys, as `diffKey` owns them on its tab: one that changes nothing there — `h` while
  * wrapping, `tab` with the tree hidden — still stays out of the app's hands, so `h` never goes back
@@ -102,9 +133,6 @@ type Tab = "overview" | "history" | "diff";
 /** The tabs in their order: a PR has all three, an Issue no Diff. */
 const TABS: readonly Tab[] = ["overview", "history", "diff"];
 const TAB_LABEL: Record<Tab, string> = { overview: "Overview", history: "History", diff: "Diff" };
-
-/** What the History tab says until tui-history draws it: the Diff has its own view. */
-const HISTORY_PLACEHOLDER = "History: tui-history draws this tab.";
 
 /**
  * The Links list's groups, in the order the Relation Graph weighs them: what closes this Item,
@@ -219,6 +247,241 @@ function linesOf(rows: readonly LinkRow[]): ListLine[] {
 const historyCount = (detail: ItemDetail): number =>
   detail.commits.length + detail.comments.length + detail.reviews.filter((review) => review.body.trim() !== "").length + detail.reviewThreads.length;
 
+/** A review's state in the website's words: `REVIEW_STATE` in src/web/item.ts. A state GitHub adds
+ * later falls back to its own words, so an unknown one never prints an empty line. */
+const REVIEW_STATE: Record<string, string> = {
+  approved: "approved",
+  changes_requested: "changes requested",
+  commented: "commented",
+  dismissed: "dismissed",
+  pending: "pending",
+};
+
+const reviewWords = (state: string): string => {
+  const kind = state.toLowerCase();
+  return REVIEW_STATE[kind] ?? kind.replaceAll("_", " ");
+};
+
+/** One event of the History tab: a commit, a comment, a review with a body, or a review thread. */
+type HistoryEntry =
+  | { kind: "commit"; at: string; key: string; commit: Commit }
+  | { kind: "comment"; at: string; key: string; comment: Comment }
+  | { kind: "review"; at: string; key: string; review: Review }
+  | { kind: "thread"; at: string; key: string; thread: ReviewThread };
+
+/**
+ * The History tab's entries, newest first: commits, comments, reviews with a body, and review
+ * threads at their first comment's time — what the website's `historyHtml` lists, in its order. Each
+ * carries the key a refresh finds it by, so the cursor and the folds follow an entry, not a place.
+ */
+function historyEntries(detail: ItemDetail): HistoryEntry[] {
+  const entries: HistoryEntry[] = [
+    ...detail.commits.map((commit): HistoryEntry => ({ kind: "commit", at: commit.committedDate, key: `commit:${commit.oid}`, commit })),
+    ...detail.comments.map((comment): HistoryEntry => ({ kind: "comment", at: comment.createdAt, key: `comment:${comment.url}`, comment })),
+    ...detail.reviews
+      .filter((review) => review.body.trim() !== "")
+      .map((review): HistoryEntry => ({ kind: "review", at: review.submittedAt, key: `review:${review.url}`, review })),
+    ...detail.reviewThreads.map((thread): HistoryEntry => {
+      const first = thread.comments[0];
+      const place = `${first?.path ?? ""}:${first?.line ?? ""}`;
+      return { kind: "thread", at: first?.createdAt ?? "", key: `thread:${first?.url ?? `${place}:${first?.createdAt ?? ""}`}`, thread };
+    }),
+  ];
+  // Newest first; a tie keeps the order the detail came in, as a stable sort does.
+  return entries.sort((a, b) => b.at.localeCompare(a.at));
+}
+
+/** A thread's summary line, as the website writes it: where it hangs, who spoke, how much, and its state. */
+function threadSummary(thread: ReviewThread): string {
+  const first = thread.comments[0];
+  const where = first?.path ? `${first.path}${first.line ? `:${first.line}` : ""}` : "review thread";
+  const count = thread.comments.length;
+  const state = `${thread.resolved ? "resolved" : "open"}${thread.outdated ? " · outdated" : ""}`;
+  return `${where}   ${first?.author ?? "ghost"} · ${count} ${count === 1 ? "comment" : "comments"} · ${state}`;
+}
+
+/** The words after the entry's kind column: what the entry is about. */
+function historyHeadline(entry: HistoryEntry): string {
+  switch (entry.kind) {
+    case "commit":
+      return `${entry.commit.abbreviatedOid}  ${entry.commit.headline}`;
+    case "comment":
+      return entry.comment.author ?? "ghost";
+    case "review":
+      return `${entry.review.author ?? "ghost"} · ${reviewWords(entry.review.state)}`;
+    case "thread":
+      return threadSummary(entry.thread);
+  }
+}
+
+/** What the entry's right edge says: a commit says who made it, then every entry says how old it is. */
+function historyAge(entry: HistoryEntry, now: number): string {
+  const age = ago(entry.at, now);
+  return entry.kind === "commit" ? `${entry.commit.author ?? "ghost"} · ${age}` : age;
+}
+
+/** The entry's place on GitHub; a thread's is its first comment's, and a thread with no comments has none. */
+const historyUrl = (entry: HistoryEntry): string | null =>
+  entry.kind === "commit"
+    ? entry.commit.url
+    : entry.kind === "comment"
+      ? entry.comment.url
+      : entry.kind === "review"
+        ? entry.review.url
+        : (entry.thread.comments[0]?.url ?? null);
+
+/** Whether an entry folds at all: a commit is one line, so it does not. */
+const foldsAtAll = (entry: HistoryEntry): boolean => entry.kind !== "commit";
+
+/** Whether an entry starts folded: a resolved thread does, as the website starts it. */
+const startsFolded = (entry: HistoryEntry): boolean => entry.kind === "thread" && entry.thread.resolved;
+
+/** The columns the kind label takes: the longest kind, `comment`, and a space after it. */
+const KIND_COLUMNS = 8;
+
+/** How far a thread comment's text sits past its author, as the sketch's `author    text` draws it. */
+const AUTHOR_GAP = 4;
+
+/** One block of an entry's body: a thread's comment beside its author, or a comment or review body. */
+interface BodyBlock {
+  author: string | null;
+  /** The columns the Markdown was laid out for, which the draw gives it back. */
+  columns: number;
+  lines: Line[];
+}
+
+/** The columns an entry's body starts at, its title's own: past the fold marker and the kind label. */
+const bodyX = (pane: Rect): number => pane.x + 2 + KIND_COLUMNS;
+
+/**
+ * The body of an unfolded entry, laid out through the same Markdown the Overview draws: a comment
+ * or a review body as it is, and a thread as one block per comment, each under its author.
+ */
+function bodyBlocks(entry: HistoryEntry, frame: Frame, columns: number, lay: Lay): BodyBlock[] {
+  const block = (author: string | null, body: string, width: number): BodyBlock => ({
+    author,
+    columns: Math.max(4, width),
+    lines: lay(frame, body.trim(), Math.max(4, width)),
+  });
+  if (entry.kind === "comment") return [block(null, entry.comment.body, columns)];
+  if (entry.kind === "review") return [block(null, entry.review.body, columns)];
+  if (entry.kind !== "thread") return [];
+  return entry.thread.comments.map((comment) => {
+    const author = comment.author ?? "ghost";
+    return block(author, comment.body, columns - widthOf(author) - AUTHOR_GAP);
+  });
+}
+
+/** Where the History tab's keys and folds stand: the entries, the folds the owner made, and the cursor. */
+interface HistoryView {
+  entries: HistoryEntry[];
+  /** The folds the owner chose, by entry key: a thread they never folded keeps the fold it starts with. */
+  folds: Map<string, boolean>;
+  /** The entry the keys are on, and its key, so a refresh keeps the cursor while the entry is there. */
+  cursor: number;
+  cursorKey: string | null;
+  /** The first entry line on screen. */
+  top: number;
+  /** How many entries `d` or `u` move through: half of what shows, at least one. */
+  page: number;
+}
+
+/** Whether an entry is folded now: the owner's choice, or the fold the entry starts with. */
+const foldedIn = (view: HistoryView, entry: HistoryEntry): boolean => view.folds.get(entry.key) ?? startsFolded(entry);
+
+/** Puts the History tab's cursor on an entry, and keeps its key: a refresh finds the entry by it. */
+function cursorTo(view: HistoryView, at: number): void {
+  view.cursor = Math.max(0, Math.min(Math.max(0, view.entries.length - 1), at));
+  view.cursorKey = view.entries[view.cursor]?.key ?? null;
+}
+
+/** How many lines an entry takes drawn: its header, its body when it is unfolded, and the blank line after it. */
+function entryHeight(entry: HistoryEntry, view: HistoryView, frame: Frame, columns: number, lay: Lay): number {
+  if (!foldsAtAll(entry) || foldedIn(view, entry)) return 2;
+  return 2 + bodyBlocks(entry, frame, columns, lay).reduce((sum, block) => sum + Math.max(1, block.lines.length), 0);
+}
+
+/** One entry's header: the fold marker and the kind in their columns, what the entry is about, and
+ * the age at the right edge — over a band while the cursor is on it, as every TUI list draws it. */
+function drawEntryHead(frame: Frame, pane: Rect, entry: HistoryEntry, folded: boolean, focused: boolean, y: number, now: number): void {
+  // A tall entry scrolled up past the pane's top edge has its header out of sight.
+  if (y < pane.y || y >= pane.y + pane.rows) return;
+  const { styles, theme } = frame;
+  const paint = (input: StyleInput): number => styles.style(focused ? { ...input, bg: FOCUS_BG } : input);
+  const row: Rect = { x: pane.x, y, columns: pane.columns, rows: 1 };
+  if (focused) text(frame, pane.x, y, " ".repeat(pane.columns), paint({}), row);
+  text(frame, pane.x, y, !foldsAtAll(entry) ? " " : folded ? FOLD.closed : FOLD.open, paint(theme.muted), row);
+  text(frame, pane.x + 2, y, entry.kind, paint(theme.muted), row);
+  const titleX = bodyX(pane);
+  const age = historyAge(entry, now);
+  const ageX = pane.x + pane.columns - widthOf(age);
+  if (ageX > titleX + 1) text(frame, titleX, y, truncate(historyHeadline(entry), ageX - titleX - 1), paint({}), row);
+  text(frame, Math.max(titleX, ageX), y, age, paint(theme.muted), row);
+}
+
+/** One entry's body, indented under its header, from the top of the row below it; the pane clips it. */
+function drawEntryBody(frame: Frame, pane: Rect, view: HistoryView, entry: HistoryEntry, y: number, columns: number, lay: Lay): void {
+  if (!foldsAtAll(entry) || foldedIn(view, entry)) return;
+  const muted = frame.styles.style(frame.theme.muted);
+  const bottom = pane.y + pane.rows;
+  let at = y;
+  for (const block of bodyBlocks(entry, frame, columns, lay)) {
+    if (at >= bottom) return;
+    // The block's top may sit above the pane, where its entry is scrolled partly out of sight: the
+    // pane clips those rows, so the first row it draws starts the block at the offset they took.
+    const top = Math.max(at, pane.y);
+    const skip = top - at;
+    let x = bodyX(pane);
+    if (block.author !== null) {
+      if (skip === 0) text(frame, x, at, block.author, muted, pane);
+      x += widthOf(block.author) + AUTHOR_GAP;
+    }
+    drawLines(frame, { x, y: top, columns: block.columns, rows: bottom - top }, block.lines, skip);
+    at += Math.max(1, block.lines.length);
+  }
+}
+
+/**
+ * Draws the History tab: the `newest first` line, then the entries top to bottom, the cursor's entry
+ * banded and every body under its own header. The pane is scrolled so the cursor's whole entry shows
+ * while it fits, as the other lists scroll to their focus.
+ */
+function drawHistory(frame: Frame, pane: Rect, view: HistoryView, now: number, lay: Lay): void {
+  const muted = frame.styles.style(frame.theme.muted);
+  if (pane.rows < 1) return;
+  if (!view.entries.length) {
+    text(frame, pane.x, pane.y, "nothing yet", muted, pane);
+    return;
+  }
+  const words = "newest first";
+  text(frame, pane.x + Math.max(0, pane.columns - widthOf(words)), pane.y, words, muted, pane);
+  const content: Rect = { x: pane.x, y: pane.y + 1, columns: pane.columns, rows: pane.rows - 1 };
+  if (content.rows < 1) return;
+
+  const columns = Math.max(0, content.columns - 2 - KIND_COLUMNS);
+  const heights = view.entries.map((entry) => entryHeight(entry, view, frame, columns, lay));
+  const offsets: number[] = [];
+  let lines = 0;
+  for (const height of heights) {
+    offsets.push(lines);
+    lines += height;
+  }
+
+  cursorTo(view, view.cursor);
+  view.page = pageOf(content.rows);
+  const height = Math.min(heights[view.cursor] ?? 1, content.rows);
+  view.top = clampListTop({ top: view.top, rows: content.rows, total: lines }, offsets[view.cursor] ?? 0, height);
+
+  for (const [i, entry] of view.entries.entries()) {
+    const start = offsets[i]!;
+    const y = content.y + start - view.top;
+    if (y + heights[i]! <= content.y) continue;
+    if (y >= content.y + content.rows) break;
+    drawEntryHead(frame, content, entry, foldedIn(view, entry), i === view.cursor, y, now);
+    drawEntryBody(frame, content, view, entry, y + 1, columns, lay);
+  }
+}
+
 /**
  * The Item page: `repo#number` as one screen of the stack. It shows the cached detail at once and
  * asks GitHub for a fresher one as the website's route does, so a cold Item fills in on its own.
@@ -314,6 +577,7 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
     const detail = detailNow();
     const item = detail?.item ?? null;
     if (state.tab === "diff" && item?.kind === "pr") return DIFF_HINTS;
+    if (state.tab === "history") return HISTORY_HINTS;
     const tabs = item?.kind === "pr" ? "1/2/3" : "1/2";
     const parts = [`${tabs} tabs`, "j k scroll", `L Links (${item ? rowsOf(item).length : 0})`];
     if (item !== null && behindBase(item, detail?.merge ?? null)) parts.push("U update branch");
@@ -357,6 +621,25 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
 
   /** Caches the Overview's Markdown laid out for this width, once per frame's styles. */
   const lay = markdownLines();
+
+  /** The History tab's view: what the tab keeps between draws and between refreshes. */
+  let historyView: HistoryView | null = null;
+
+  /**
+   * The History tab's entries for this detail. The layouts are the Markdown cache's, so the entries
+   * are built again from what GitHub sent every time, and only what outlives them is kept here: the
+   * folds the owner made, the cursor's entry by its key, and the scroll.
+   */
+  function historyFor(detail: ItemDetail): HistoryView {
+    const entries = historyEntries(detail);
+    const view = historyView ?? (historyView = { entries, folds: new Map(), cursor: 0, cursorKey: null, top: 0, page: 5 });
+    view.entries = entries;
+    // A refresh that kept the cursor's entry keeps the cursor on it; one that dropped it leaves the
+    // cursor where it stood, on whatever entry took that place.
+    const at = view.cursorKey === null ? 0 : entries.findIndex((entry) => entry.key === view.cursorKey);
+    cursorTo(view, at >= 0 ? at : view.cursor);
+    return view;
+  }
 
   /** The header: the state and the ref, the title, then the flags, the base-branch note and the Links. */
   function drawHead(frame: Frame, rect: Rect, detail: ItemDetail, links: number, now: number, y: number, bottom: number): number {
@@ -544,8 +827,8 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
       // The Diff draws what GitHub sent: a file with no patch says so itself, and a PR with no files
       // draws nothing at all, so the page adds no empty state of its own.
       if (pane.rows > 0) drawDiff(frame, pane, diffFor(detail), theme);
-    } else if (pane.rows > 0) {
-      text(frame, pane.x, pane.y, HISTORY_PLACEHOLDER, muted, pane);
+    } else if (state.tab === "history") {
+      drawHistory(frame, pane, historyFor(detail), now, lay);
     }
 
     if (state.links.open) drawLinks(frame, pane, bottom, ordered(links), detail.item);
@@ -594,6 +877,55 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
     return { kind: "copied", url: answer.url };
   }
 
+  /** Takes the Diff to the file and the line the thread under the History's cursor hangs on. */
+  function revealThread(detail: ItemDetail): void {
+    const view = historyFor(detail);
+    const entry = view.entries[view.cursor];
+    const first = entry?.kind === "thread" ? entry.thread.comments[0] : null;
+    if (first?.path) revealLine(diffFor(detail), first.path, first.line ?? 0);
+  }
+
+  /**
+   * The keys the History tab answers. The entry list holds them on its tab, as the Diff holds its
+   * own, so `h` folds there instead of going back and `l` folds instead of opening an Item. A commit
+   * is one line, so `enter`, `h` and `l` leave it as it is; so does a tab with nothing on it yet.
+   */
+  function historyKey(input: Key, frame: Frame, detail: ItemDetail | null): boolean | Intent {
+    const view = detail ? historyFor(detail) : null;
+    const entries = view?.entries ?? [];
+    const plain = !input.ctrl && !input.alt;
+    const entry = entries[view?.cursor ?? 0];
+    const to = (at: number): true => {
+      if (view !== null) cursorTo(view, at);
+      return true;
+    };
+
+    if (input.name === "down" || (plain && input.text === "j")) return to((view?.cursor ?? 0) + 1);
+    if (input.name === "up" || (plain && input.text === "k")) return to((view?.cursor ?? 0) - 1);
+    if ((input.ctrl && input.text === "d") || (plain && input.text === "d")) return to((view?.cursor ?? 0) + (view?.page ?? 1));
+    if ((input.ctrl && input.text === "u") || (plain && input.text === "u")) return to((view?.cursor ?? 0) - (view?.page ?? 1));
+    if (plain && input.text === "G") return to(entries.length - 1);
+
+    // `enter`, `h` and `l` fold the entry under the cursor; on a commit, and on an empty tab, they
+    // are the tab's keys all the same, so none of them reaches the app.
+    if (input.name === "enter" || (plain && (input.text === "h" || input.text === "l"))) {
+      if (view !== null && entry !== undefined && foldsAtAll(entry)) view.folds.set(entry.key, !foldedIn(view, entry));
+      return true;
+    }
+
+    if (plain && input.alone && (input.text === "o" || input.text === "y")) {
+      const url = entry ? historyUrl(entry) : null;
+      if (!url) return false;
+      if (input.text === "o") {
+        deps.open(url);
+        return true;
+      }
+      frame.copy(url);
+      return { kind: "copied", url };
+    }
+    return false;
+  }
+
   /** Applies the page's own keys: the ones every screen answers are the app's. */
   function key(input: Key, frame: Frame): boolean | Intent {
     const plain = !input.ctrl && !input.alt;
@@ -629,6 +961,11 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
         view.halfG = true;
         return diffAnswer(diffKey(view, input), frame);
       }
+      // `gg` on the History tab is the entry list's first entry, as it is the Diff's first line.
+      if (state.tab === "history" && detail) {
+        cursorTo(historyFor(detail), 0);
+        return true;
+      }
       state.top = 0;
       return true;
     }
@@ -636,7 +973,11 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
       state.halfG = false;
       if (plain && input.text === "o") return tab("overview");
       if (plain && input.text === "h") return tab("history");
-      if (plain && input.text === "d" && hasDiff()) return tab("diff");
+      if (plain && input.text === "d" && hasDiff()) {
+        // A thread's `gd` goes further than the tab: the file unfolded, at the line it hangs on.
+        if (state.tab === "history" && detail) revealThread(detail);
+        return tab("diff");
+      }
     }
 
     if (plain && input.text === "1") return tab("overview");
@@ -649,6 +990,13 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
       const answer = diffKey(diffFor(detail), input);
       if (answer !== false) return diffAnswer(answer, frame);
       if (diffOwns(input)) return true;
+    }
+
+    // On its tab the History list answers its own keys, and keeps the ones it does nothing with —
+    // `h`, `l` and `enter` — out of the app's hands, as the Diff does.
+    if (state.tab === "history") {
+      const answer = historyKey(input, frame, detail);
+      if (answer !== false) return answer;
     }
 
     // `tab` cycles the tabs this Item has, so an Issue never lands on the Diff it has no tab for.
@@ -720,7 +1068,7 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
     // While the Links list or `U`'s question holds the page the footer is that line alone; otherwise
     // the page's keys are `hints()` and the app adds the keys every screen answers.
     footer: () => state.notice ?? (state.confirming ? CONFIRM_LINE : state.links.open ? LINKS_KEYS : null),
-    help: () => (state.tab === "diff" && hasDiff() ? DIFF_TAB_HELP : HELP),
+    help: () => (state.tab === "diff" && hasDiff() ? DIFF_TAB_HELP : state.tab === "history" ? HISTORY_TAB_HELP : HELP),
   };
 }
 

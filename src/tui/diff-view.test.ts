@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { createTestApp, widthOf } from "tui";
 
 import type { ChangedFile } from "../github/index.ts";
-import { DIFF_HELP, DIFF_HINTS, createDiffView, diffKey, drawDiff, type DiffIntent, type DiffRemembered } from "./diff-view.ts";
+import { DIFF_HELP, DIFF_HINTS, createDiffView, diffKey, drawDiff, revealLine, type DiffIntent, type DiffRemembered } from "./diff-view.ts";
 import { FOCUS_BG } from "./item-list.ts";
 import { TONE } from "./icons.ts";
 
@@ -800,4 +800,31 @@ test("the hints and the help both list the Diff's keys", () => {
   expect(DIFF_HELP.find(([keys]) => keys === "diff: h l")).toEqual(["diff: h l", "scroll sideways (nothing to scroll when wrapping)"]);
   expect(DIFF_HELP.find(([keys]) => keys === "diff: 0")).toEqual(["diff: 0", "back to the first column"]);
   expect(DIFF_HELP.find(([keys]) => keys === "o / y")).toEqual(["o / y", "open / copy the file at the cursor's line on GitHub"]);
+});
+
+test("revealLine unfolds the file and puts the cursor on the line a thread names", () => {
+  const page = show();
+  page.view.folded.add("src/github/app/auth.ts");
+  page.view.focus = "tree";
+
+  // The thread names new line 121, inside the file's first hunk: the cursor lands on that line.
+  revealLine(page.view, "src/github/app/auth.ts", 121);
+  // A key the Diff owns makes the app draw the state the test set by hand.
+  page.press("0");
+  expect<string>(page.view.focus).toBe("diff");
+  expect(page.view.folded.has("src/github/app/auth.ts")).toBe(false);
+  expect(page.cursor()).toContain("if (!pending) {");
+});
+
+test("revealLine falls back to the file's header when the patch no longer has the line", () => {
+  const page = show();
+  // Line 42 is not in the file's shown hunks, as a thread GitHub calls outdated names.
+  revealLine(page.view, "src/github/app/auth.ts", 42);
+  page.press("0");
+  expect(page.cursor()).toContain("src/github/app/auth.ts");
+
+  // A file the PR no longer changes leaves the cursor at the top, with nothing to unfold.
+  revealLine(page.view, "src/gone.ts", 7);
+  expect(page.view.diff.cursor).toBe(0);
+  expect(page.view.diff.top).toBe(0);
 });

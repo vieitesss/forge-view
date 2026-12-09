@@ -32,6 +32,9 @@ export const NF = {
   alert: "\uF421",
 } as const;
 
+/** The two fold markers a list draws before a line that opens or closes, on every screen that folds. */
+export const FOLD = { open: "▽", closed: "▷" } as const;
+
 /** The website's colours for the same states and flags, as `#rrggbb`. */
 export const TONE = {
   ok: "#1a7f37",
