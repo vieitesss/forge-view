@@ -724,6 +724,7 @@ function treeKey(view: DiffView, key: Key, plain: boolean): boolean {
     view.focus = "diff";
     const header = diffLines(view).findIndex((line) => line.kind === "file" && line.entry === entry);
     view.diff.cursor = Math.max(0, header);
+    view.diff.top = view.diff.cursor;
     return true;
   }
   // `h` folds: the folder it is on, or the file's patch in the diff.
