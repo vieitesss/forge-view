@@ -213,6 +213,18 @@ test("starting polls every Tracked Repository once, POLL_CONCURRENCY at a time",
   expect(timer.cancelled()).toBe(true);
 });
 
+test("a repository with no cached listing is fetched, not probed first", async () => {
+  const { poller, github } = harness(["prefapp/daggerverse"]);
+
+  poller.start();
+  await drain();
+  poller.stop();
+
+  expect(github.repoCalls).toEqual(["prefapp/daggerverse"]);
+  // A probe would only tell the poller to fetch what it is about to fetch anyway.
+  expect(github.probes).toEqual([]);
+});
+
 test("every tick reads the Allowlist as it is now, so an untracked repository stops", async () => {
   const { poller, github, timer, store } = harness(["prefapp/daggerverse", "prefapp/claims"]);
   poller.start();
@@ -224,7 +236,7 @@ test("every tick reads the Allowlist as it is now, so an untracked repository st
   await drain();
   poller.stop();
 
-  expect(github.probes.map((probe) => probe.repo)).toEqual(["prefapp/daggerverse", "prefapp/claims", "prefapp/daggerverse"]);
+  expect(github.probes.map((probe) => probe.repo)).toEqual(["prefapp/daggerverse"]);
   expect(github.repoCalls).toEqual(["prefapp/daggerverse", "prefapp/claims", "prefapp/daggerverse"]);
 });
 
@@ -285,6 +297,8 @@ test("a rate limit on a probe silences every probe until it resets", async () =>
   const store = openStore(":memory:", clock);
   stores.push(store);
   store.track("prefapp/daggerverse");
+  // Cached and fresh, so the probe is the schedule's first call.
+  store.putRepo("prefapp/daggerverse", repoItems("prefapp/daggerverse"));
   const probes: Array<string | null> = [];
   const repoCalls: string[] = [];
   const timer = fakeTimer();
@@ -299,7 +313,7 @@ test("a rate limit on a probe silences every probe until it resets", async () =>
     fetchProbe: async (_repo, etag) => {
       probes.push(etag);
       if (limited) throw new RateLimited(resetAt, "GitHub rate limit: slow down");
-      return { changed: false, etag };
+      return { changed: true, etag };
     },
     viewer: async () => OWNER,
     clock,
@@ -328,6 +342,8 @@ test("a rate limit on a probe silences every probe until it resets", async () =>
 
 test("an untracked repository is never probed", async () => {
   const { poller, github, store, timer } = harness(["prefapp/daggerverse"]);
+  // Cached and fresh, so the probe is the one read the schedule makes.
+  store.putRepo("prefapp/daggerverse", repoItems("prefapp/daggerverse"));
   poller.start();
   await drain();
   store.untrack("prefapp/daggerverse");
@@ -337,7 +353,8 @@ test("an untracked repository is never probed", async () => {
   poller.stop();
 
   expect(github.probes.map((probe) => probe.repo)).toEqual(["prefapp/daggerverse"]);
-  expect(github.repoCalls).toEqual(["prefapp/daggerverse"]);
+  // The probe found nothing new, so the untracked repository's listing is never fetched.
+  expect(github.repoCalls).toEqual([]);
 });
 
 test("a rate limit stops every call until it resets, then polling resumes", async () => {
@@ -400,9 +417,8 @@ test("one failing repository keeps its cached value and does not block the other
   await drain();
   poller.stop();
 
-  expect(github.repoCalls).toEqual(["prefapp/a", "prefapp/b", "prefapp/c"]);
-  const [a, b, c] = poller.status().repos;
-  expect([a?.lastSuccessAt !== null, c?.lastSuccessAt !== null]).toEqual([true, true]);
+  expect([...github.repoCalls].sort()).toEqual(["prefapp/a", "prefapp/b", "prefapp/c"]);
+  const [a, b, c] = poller.status().repos;  expect([a?.lastSuccessAt !== null, c?.lastSuccessAt !== null]).toEqual([true, true]);
   // Its probe answered, so that read succeeded; what failed is the listing fetch.
   expect(b?.lastSuccessAt).not.toBeNull();
   expect(b?.lastError).toContain("502");
@@ -628,6 +644,8 @@ test("a probe answered after its repository was untracked records neither ETag n
   const store = openStore(":memory:", clock);
   stores.push(store);
   store.track("a/one");
+  // Cached and fresh, so each cycle asks the probe first, as the schedule does.
+  store.putRepo("a/one", repoItems("a/one"));
   const probes: Array<{ etag: string | null; answer: (probe: RepoProbe) => void }> = [];
   const etags: Array<string | null> = [];
   const poller = createPoller({
@@ -650,6 +668,8 @@ test("a probe answered after its repository was untracked records neither ETag n
   probes.shift()?.answer({ changed: true, etag: '"stale"' });
   await drain();
   store.track("a/one");
+  // Cached and fresh, so the re-tracked repository asks the probe again instead of a cold fetch.
+  store.putRepo("a/one", repoItems("a/one"));
 
   // The re-tracked repository starts fresh: no ETag, no success, from the untracked run.
   poller.stop();

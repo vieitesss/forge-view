@@ -282,7 +282,8 @@ export function createPoller(deps: PollerDeps): Poller {
           const repo = next.value;
           // Untracked while it waited its turn: nothing to probe and nothing to fetch.
           if (!isTracked(repo)) continue;
-          if ((await probeChanged(repo)) || dueForRefresh(repo)) await refreshRepo(repo);
+          // A listing already due is fetched without asking first: a probe could only say yes.
+          if (dueForRefresh(repo) || (await probeChanged(repo))) await refreshRepo(repo);
         }
       };
       await Promise.all(Array.from({ length: POLL_CONCURRENCY }, worker));
