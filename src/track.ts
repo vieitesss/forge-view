@@ -1,10 +1,11 @@
-// Tracking and untracking a repository: the one GitHub call the Allowlist asks before it holds a
-// name (ADR 0002, 2026-12-07), and the sentence for what leaving the Allowlist would delete. The
-// command line and the web route both go through here, so a typo is refused with the same words
-// in both places, and the store gains GitHub's spelling of the name only once GitHub has said the
-// repository exists and the owner can read it.
+// Tracking, untracking and pinning a repository: the one GitHub call the Allowlist asks before it
+// holds a name (ADR 0002, 2026-12-07), the sentence for what leaving the Allowlist would delete,
+// and the pin toggle both terminal screens offer. The command line, the web route and the TUI all go
+// through here, so a typo is refused with the same words in both places, and the store gains
+// GitHub's spelling of the name only once GitHub has said the repository exists and the owner can
+// read it.
 
-import { checkRepo, spawnRunner, type GhRunner } from "./github/index.ts";
+import { checkRepo, spawnRunner, type GhRunner, type RepoCheck } from "./github/index.ts";
 import { requireRepo } from "./repo-id.ts";
 import type { Store } from "./store/index.ts";
 
@@ -17,6 +18,9 @@ export type TrackResult =
   | { status: "not-found"; message: string }
   | { status: "unreachable"; message: string };
 
+/** What a Track says when GitHub could not be asked: the website's words, and the terminal's. */
+const UNREACHABLE = "Couldn't reach GitHub, try again";
+
 /**
  * Tracks `text` (any casing of `owner/name`). Throws when it is not an `owner/name` pair at
  * all: that names no repository to ask GitHub about.
@@ -25,9 +29,11 @@ export async function track(store: Store, text: string, runner: GhRunner = spawn
   const { id, display } = requireRepo(text);
   if (store.trackedRepositories().includes(id)) return { status: "tracked", repo: id };
 
-  const check = await checkRepo(display, runner);
+  // A runner that threw instead of answering is as unreachable as one that answered nothing: every
+  // front end says the same words, and a key's Track never leaves an unhandled rejection behind.
+  const check = await checkRepo(display, runner).catch((): RepoCheck => ({ status: "unreachable" }));
   if (check.status === "not-found") return { status: "not-found", message: `${display} not found, or you have no access` };
-  if (check.status === "unreachable") return { status: "unreachable", message: "Couldn't reach GitHub, try again" };
+  if (check.status === "unreachable") return { status: "unreachable", message: UNREACHABLE };
 
   store.track(check.repo);
   return { status: "tracked", repo: check.repo };
@@ -67,4 +73,17 @@ export function untrackLoss(
 export function untrack(store: Store, repo: string, stop?: (repo: string) => void): void {
   stop?.(repo);
   store.untrack(repo);
+}
+
+/** The question untracking `repo` asks the owner: what it would lose, and the keys that answer it.
+ * Both terminal screens that offer `x` ask it in these words. */
+export function untrackPrompt(store: Store, repo: string): string {
+  const lost = untrackLoss(store, repo);
+  return lost === null ? `Untrack ${repo}? y/n` : `Untrack ${repo}? ${lost} y/n`;
+}
+
+/** Pins or unpins an Issue, and says whether the store changed anything: a pin the cache has no
+ * copy of is refused, which is no change. Both screens that offer `p` toggle the same way. */
+export function togglePin(store: Store, repo: string, number: number): boolean {
+  return store.isPinned(repo, number) ? store.unpin(repo, number) : store.pin(repo, number) === "pinned";
 }

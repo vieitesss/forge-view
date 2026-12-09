@@ -8,7 +8,7 @@ import type { Frame, Key, Rect } from "tui";
 import type { GhRunner } from "../github/index.ts";
 import { search as find, type SearchGroups } from "../search.ts";
 import { searchIndex } from "../search-index.ts";
-import { track, untrack, untrackLoss } from "../track.ts";
+import { togglePin, track, untrack, untrackPrompt } from "../track.ts";
 import { repoScreen } from "./repo-view.ts";
 import type { HelpEntry, Intent, Screen, ScreenDeps } from "./screen.ts";
 import {
@@ -62,6 +62,9 @@ export function searchScreen(deps: SearchDeps, under: Screen): Screen {
   let asking: { repo: string; words: string } | null = null;
   /** What a Track GitHub would not make answered, in the footer until the next key. */
   let notice: string | null = null;
+  /** The repositories `enter` has sent a Track for, until the answer lands: one Track write per
+   * offer, however many times the owner presses it while GitHub is still checking. */
+  const tracking = new Set<string>();
 
   /** The groups the query finds now, over the index the store holds at this frame. */
   const groups = (): SearchGroups => find(searchIndex(deps.store), state.query);
@@ -80,24 +83,27 @@ export function searchScreen(deps: SearchDeps, under: Screen): Screen {
   /** Pins or unpins the Issue under the cursor, as Home's and the Repository view's `p` do. */
   function pin({ repo, number }: SearchRef): void {
     if (number === null) return;
-    const changed = deps.store.isPinned(repo, number)
-      ? deps.store.unpin(repo, number)
-      : deps.store.pin(repo, number) === "pinned";
-    if (changed) deps.redraw();
+    if (togglePin(deps.store, repo, number)) deps.redraw();
   }
 
   /** Tracks the name the offer names the way the website's Track route does: GitHub's check first,
    * then the Allowlist, and the poller asked for the listing the Repository view opens on. */
   async function trackRepo(repo: string): Promise<Intent | boolean> {
-    const result = await track(deps.store, repo, deps.githubRunner);
-    if (result.status !== "tracked") {
-      // The website's own words for a Track GitHub would not make, until the owner's next key.
-      notice = result.message;
-      return true;
+    if (tracking.has(repo)) return true;
+    tracking.add(repo);
+    try {
+      const result = await track(deps.store, repo, deps.githubRunner);
+      if (result.status !== "tracked") {
+        // The website's own words for a Track GitHub would not make, until the owner's next key.
+        notice = result.message;
+        return true;
+      }
+      void deps.poller.refreshRepo(result.repo);
+      // One `enter` tracks and opens the view: the app applies this once the Track has landed.
+      return { kind: "replace", screen: repoView(result.repo) };
+    } finally {
+      tracking.delete(repo);
     }
-    void deps.poller.refreshRepo(result.repo);
-    // One `enter` tracks and opens the view: the app applies this once the Track has landed.
-    return { kind: "replace", screen: repoView(result.repo) };
   }
 
   /** Does what the overlay asked for, in the app's terms: a screen, the popup, or the store. */
@@ -117,11 +123,7 @@ export function searchScreen(deps: SearchDeps, under: Screen): Screen {
     if ("untrack" in intent) {
       // What it would lose is the store's to count; a front end with no records of its own has only
       // the Pinned Issues to lose.
-      const lost = untrackLoss(deps.store, intent.untrack);
-      asking = {
-        repo: intent.untrack,
-        words: lost === null ? `Untrack ${intent.untrack}? y/n` : `Untrack ${intent.untrack}? ${lost} y/n`,
-      };
+      asking = { repo: intent.untrack, words: untrackPrompt(deps.store, intent.untrack) };
       return true;
     }
     if ("browse" in intent) {

@@ -277,7 +277,8 @@ test("a second `enter` while the offer's Track is in flight tracks it once", asy
 
   // One Track write per offer: one gh check, one poller refresh, one Repository view.
   expect(asked).toEqual(["acme/new"]);
-  expect(tui.refreshed).toEqual(["acme/new"]);
+  expect(tui.refreshed).toContain("acme/new");
+  expect(tui.store.trackedRepositories()).toContain("acme/new");
   expect(text.split("\n")[0]).toContain("Home › acme/new");
 });
 

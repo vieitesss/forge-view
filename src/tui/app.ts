@@ -80,6 +80,7 @@ export interface ScreenStack {
  */
 export function screenStack(home: Screen, deps: StackDeps): ScreenStack {
   const stack: Screen[] = [home];
+  let stopped = false;
   let warning = deps.warning ?? null;
   let help = false;
   /** What `y` last copied, and until when the popup says so. */
@@ -156,12 +157,18 @@ export function screenStack(home: Screen, deps: StackDeps): ScreenStack {
       // A screen may answer once the work the key started lands: it says which screen to open after
       // the Track it asked GitHub for, not before.
       if (step instanceof Promise) {
-        void step.then((answer) => {
-          // The screen left the stack while it worked: what it answers belongs to a screen gone.
-          if (top() !== answering) return;
-          if (typeof answer !== "boolean") apply(answer);
-          deps.redraw?.();
-        });
+        void step.then(
+          (answer) => {
+            // The app has stopped, or the screen that asked left the stack: what it answers belongs
+            // to nobody, and no frame is owed for it.
+            if (stopped || top() !== answering) return;
+            if (typeof answer !== "boolean") apply(answer);
+            deps.redraw?.();
+          },
+          // A screen whose key threw said nothing the app can draw: the failure is the screen's to
+          // show, and catching it here keeps a late answer from taking the process down.
+          () => {},
+        );
         return true;
       }
       if (typeof step !== "boolean") {
@@ -193,6 +200,7 @@ export function screenStack(home: Screen, deps: StackDeps): ScreenStack {
     },
     screens: () => stack,
     stop: () => {
+      stopped = true;
       for (const screen of stack) screen.stop?.();
     },
   };
