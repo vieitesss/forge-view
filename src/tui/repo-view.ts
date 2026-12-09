@@ -35,15 +35,19 @@ const TAB_NAME: Record<Tab, string> = { prs: "PRs", issues: "Issues" };
 /** How many Items `d` and `u` move through: half of the list's rows, and an Item is two rows. */
 const pageOfItems = (rows: number): number => Math.max(1, Math.floor(rows / 4));
 
-/** What the footer says the keys do; the app adds the ones every screen answers. */
-const KEYS_LINE = "j k move · d u page · 1 2 tabs · c open closed · J K preview · p pin · o open · R reload · x untrack";
+/** What the footer says the keys do: the sketch's common keys, and the app's `? help · esc back`
+ * after them. An open confirm is the question and nothing else, so it says the whole footer. */
+const KEYS_LINE = "j/k move · enter open · 1/2 PRs/Issues · c open/closed · x untrack · J/K scroll preview · / search";
+
+/** The keys the app keeps that this screen's footer spells its own way: the sketch says `esc`. */
+const BACK = " · ? help · esc back";
 
 /** The keys, and what each does here. The ones every screen answers are the app's. */
 const HELP: readonly HelpEntry[] = [
   ["j k, ↑ ↓", "move between Items"],
   ["d u, ctrl-d ctrl-u", "half a page"],
   ["g g / G", "first Item / last Item"],
-  ["1 2, g p g i", "PRs / Issues"],
+  ["1 2, tab, g p g i", "PRs / Issues"],
   ["c", "open or closed, this tab only"],
   ["J K, D U", "scroll the Preview"],
   ["p", "pin or unpin the Issue"],
@@ -217,12 +221,17 @@ export function repoScreen(deps: RepoDeps): Screen {
     return cornerText(deps.poller.status(), model.fetchedAt, state.reloading, now);
   }
 
-  /** The tab strip: each tab's name, its list and its count, with the active one boxed. */
+  /** The tab strip: each tab's name, its list and its count, `|` apart, with the active one boxed. */
   function drawTabs(frame: Frame, strip: Rect, counts: Record<Tab, number> | null): void {
     const { styles, theme } = frame;
     const muted = styles.style(theme.muted);
     let x = strip.x + 1;
     for (const tab of TABS) {
+      // A `|` between the tabs, as the sketch draws them: a column of air on either side.
+      if (tab !== TABS[0]) {
+        text(frame, x + 1, strip.y + 1, "|", muted, strip);
+        x += 3;
+      }
       const label = labelOf(tab, state.list[tab], counts ? counts[tab] : null);
       const columns = widthOf(label);
       if (tab === state.tab) {
@@ -232,7 +241,7 @@ export function repoScreen(deps: RepoDeps): Screen {
       } else {
         text(frame, x + 1, strip.y + 1, label, muted, strip);
       }
-      x += columns + 3;
+      x += columns + 2;
     }
   }
 
@@ -294,6 +303,8 @@ export function repoScreen(deps: RepoDeps): Screen {
 
     if (plain && input.text === "1") return showTab("prs");
     if (plain && input.text === "2") return showTab("issues");
+    // `tab` cycles the tabs the way `1` and `2` pick them, as the keymap says everywhere.
+    if (input.name === "tab") return showTab(state.tab === "prs" ? "issues" : "prs");
     if (plain && input.text === "c") {
       state.list[state.tab] = state.list[state.tab] === "open" ? "closed" : "open";
       return move(0);
@@ -361,8 +372,10 @@ export function repoScreen(deps: RepoDeps): Screen {
     breadcrumb: () => [deps.repo],
     draw,
     key,
-    // While `x` waits for its answer the footer is the question, as the sketch draws it.
-    hints: () => state.confirm ?? KEYS_LINE,
+    // While `x` waits for its answer the footer is the question, as the sketch draws it: this
+    // screen says the whole footer, so the app appends none of its keys to it.
+    hints: () => KEYS_LINE,
+    footer: () => state.confirm ?? `${KEYS_LINE}${BACK}`,
     help: () => HELP,
   };
 }

@@ -317,6 +317,47 @@ test("the repository view fits 200x40, and the Preview takes the right side at 1
   expect(narrow.text()).toContain("PRs · open (1)");
 });
 
+test("a `|` sits between the PRs and Issues tabs, as the sketch draws them", () => {
+  const screen = repoView({ columns: 120, rows: 30 });
+  /** The row the tabs are on, and the one `|` the tabs are `|` apart on. */
+  const strip = (): string => screen.screen().find((line) => line.includes("· open")) ?? "";
+
+  expect(strip()).toContain("│PRs · open (1)│ |");
+  expect(strip().split("|")).toHaveLength(2);
+
+  screen.app.press("2");
+  expect(strip()).toContain("| │Issues · open (0)│");
+  expect(strip().split("|")).toHaveLength(2);
+});
+
+test("tab cycles the tabs, as the keymap says it does everywhere", () => {
+  const screen = repoView({ columns: 120, rows: 30 });
+
+  expect(screen.text()).toContain("│PRs · open (1)│");
+
+  screen.app.press("tab");
+  expect(screen.text()).toContain("│Issues · open (0)│");
+
+  screen.app.press("tab");
+  expect(screen.text()).toContain("│PRs · open (1)│");
+});
+
+test("the footer is the sketch's line, whole: the app adds no keys of its own", () => {
+  const screen = repoView({ columns: 130, rows: 30 });
+
+  expect(screen.screen().at(-1)).toBe(
+    "j/k move · enter open · 1/2 PRs/Issues · c open/closed · x untrack · J/K scroll preview · / search · ? help · esc back",
+  );
+});
+
+test("while x waits for its answer the footer is only the question", () => {
+  const screen = repoView({ columns: 130, rows: 30 });
+
+  screen.app.press("x");
+
+  expect(screen.screen().at(-1)?.trimEnd()).toBe("Untrack acme/busy? y/n");
+});
+
 test("an Item's number and state icon sit where Home puts them, and a closed PR carries no flags", () => {
   const screen = repoView({ columns: PREVIEW_MIN_COLUMNS - 1, rows: 30 }, { closedPRsLast30Days: [pr("acme/busy", 5, { state: "MERGED" })] });
   screen.app.press("c");

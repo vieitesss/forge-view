@@ -41,6 +41,12 @@ export interface Screen {
   key(key: Key, frame: Frame): boolean | Intent;
   /** What the footer says this screen's own keys do. The app adds the keys every screen answers. */
   hints(): string;
+  /**
+   * The whole footer, when this screen says all of it: the app draws these words as they are and
+   * appends nothing, not even the keys every screen answers. An open confirm asks its question and
+   * nothing else. Absent or null, the app draws `hints()` and the keys it keeps.
+   */
+  footer?(): string | null;
   /** Every key this screen answers, for `?`. */
   help(): readonly HelpEntry[];
   /** Stops what the screen holds, if anything. */
