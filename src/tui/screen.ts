@@ -4,6 +4,10 @@
 
 import type { Frame, Key, Rect } from "tui";
 
+import type { Clock } from "../clock.ts";
+import type { Poller } from "../poller/index.ts";
+import type { Store } from "../store/index.ts";
+
 /** What a key tells the app, when it does something the screen cannot do alone. */
 export type Intent =
   /** Puts this screen on top of the stack, over the one on top now. */
@@ -17,6 +21,20 @@ export type Intent =
 
 /** One line of the `?` overlay: the keys, and what they do on this screen. */
 export type HelpEntry = readonly [shortcut: string, meaning: string];
+
+/** What every screen on the stack needs to draw itself and answer keys: the store the front ends
+ * share, the poller that keeps it fresh, the clock, how to open a browser, and how to ask for
+ * another frame. Home and the Repository view take these and nothing more; a screen that holds a
+ * repository, an Item or a Diff adds what it shows. */
+export interface ScreenDeps {
+  store: Store;
+  poller: Pick<Poller, "status" | "refreshRepo">;
+  clock: Clock;
+  /** Opens an Item on GitHub; injected so a test never opens a browser. */
+  open: (url: string) => void;
+  /** Asks for another frame once work a key started has landed. */
+  redraw: () => void;
+}
 
 /**
  * A screen of the TUI. The app draws the chrome around it — the top bar, the rule, the footer and
@@ -41,6 +59,12 @@ export interface Screen {
   key(key: Key, frame: Frame): boolean | Intent;
   /** What the footer says this screen's own keys do. The app adds the keys every screen answers. */
   hints(): string;
+  /**
+   * The whole footer, when this screen says all of it: the app draws these words as they are and
+   * appends nothing, not even the keys every screen answers. An open confirm asks its question and
+   * nothing else. Absent or null, the app draws `hints()` and the keys it keeps.
+   */
+  footer?(): string | null;
   /** Every key this screen answers, for `?`. */
   help(): readonly HelpEntry[];
   /** Stops what the screen holds, if anything. */

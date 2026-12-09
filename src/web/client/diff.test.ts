@@ -1,6 +1,7 @@
 import { afterEach, expect, test } from "bun:test";
 
-import { MARK, pairRows, parsePatch, splitHtml, type Row } from "../diff.ts";
+import { MARK, pairRows, parsePatch, type Row } from "../../diff.ts";
+import { splitHtml } from "../diff.ts";
 import { installDiffView, rowsFrom, syncSplitViews } from "./diff.ts";
 
 const globals = globalThis as unknown as Record<string, unknown>;

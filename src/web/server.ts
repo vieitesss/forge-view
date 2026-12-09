@@ -12,7 +12,7 @@ import { sendFeedback } from "../review/server.ts";
 import type { Poller } from "../poller/index.ts";
 import { parseItemRef, parseRepo } from "../repo-id.ts";
 import type { Store } from "../store/index.ts";
-import { lostSentence, track } from "../track.ts";
+import { track, untrack, untrackLoss } from "../track.ts";
 import { createAgentPanel } from "./agent-panel.ts";
 import { HOME_TITLE, emptyMessage, homeContent, repoSection, skeletonSection } from "./home.ts";
 import { graphData } from "./graph.ts";
@@ -21,7 +21,7 @@ import { itemPage, itemSkeleton, untrackedItem } from "./item.ts";
 import { page, pageEnd, repoShort, sectionChunk } from "./layout.ts";
 import { repoPage, repoSkeleton, untrackedRepo } from "./repo.ts";
 import { sameOrigin } from "./same-origin.ts";
-import { search, type SearchIndex, type SearchItem } from "./search.ts";
+import { search, type RepoCounts, type SearchIndex, type SearchItem } from "./search.ts";
 
 export interface AppDeps {
   store: Store;
@@ -261,16 +261,18 @@ export function createHandler(deps: AppDeps): (request: Request) => Promise<Resp
   function searchIndex(): SearchIndex {
     const repos = store.trackedRepositories();
     const items: SearchItem[] = [];
+    const counts: Record<string, RepoCounts> = {};
     for (const repo of repos) {
       const cached = store.getRepo(repo);
       if (!cached) continue;
       const { openPRs, closedPRsLast30Days, openIssues, closedLast30Days } = cached.value;
+      counts[repo] = { openPRs: openPRs.length, openIssues: openIssues.length };
       const lists = [...openPRs, ...closedPRsLast30Days, ...openIssues, ...closedLast30Days];
       for (const { repo: itemRepo, number, kind, title, state, isDraft, updatedAt } of lists) {
         items.push({ repo: itemRepo, number, kind, title, state, isDraft, updatedAt });
       }
     }
-    return { repos, items };
+    return { repos, items, counts };
   }
 
   /**
@@ -381,16 +383,12 @@ export function createHandler(deps: AppDeps): (request: Request) => Promise<Resp
 
     // Both kinds of record are the app's own state, and the sentence counts them together: the
     // store keeps the pins, the panel its Agent Sessions.
-    const lost = lostSentence([
-      { name: "Pinned Issue", count: store.pins().filter((pin) => pin.repo === id).length },
-      ...panel.losesOnUntrack(id),
-    ]);
+    const lost = untrackLoss(store, id, panel.losesOnUntrack(id));
     if (lost !== null && new URL(request.url).searchParams.get("confirmed") !== "1") {
       return Response.json({ confirm: lost }, { status: 409 });
     }
     // Its running Agent Sessions end before it is forgotten: untracking means the work stops with it.
-    panel.stopRepo(id);
-    store.untrack(id);
+    untrack(store, id, (repo) => panel.stopRepo(repo));
     return Response.json({ repo: id });
   }
 

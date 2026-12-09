@@ -2,11 +2,14 @@
 // its flags in words, its Link count, and its body from wherever the owner has scrolled it, with
 // the scroll markers that say how much is above and below. Every list screen shows one.
 
-import { createMarkdown, drawBox, drawLines, text, truncate, widthOf, wrap, type Frame, type Rect } from "tui";
+import { createMarkdown, drawBox, drawLines, text, truncate, widthOf, wrap, type Frame, type Key, type Rect } from "tui";
 
 import type { Item, ListedPR } from "../github/index.ts";
 import { ago } from "../home.ts";
+import type { Store } from "../store/index.ts";
 import { TONE, flagSlots, itemMark, type Mark } from "./icons.ts";
+import type { ItemRow } from "./item-list.ts";
+import { pageOf } from "./page.ts";
 
 /** Under this many columns the Preview hides and the list takes the screen (ADR 0006). */
 export const PREVIEW_MIN_COLUMNS = 100;
@@ -31,8 +34,36 @@ export interface PreviewView {
   page: number;
 }
 
-/** How many rows of the Preview one `D` or `U` moves through: half of what shows, at least one. */
-const pageOf = (rows: number): number => Math.max(1, Math.floor(rows / 2));
+/** An Item's Markdown, laid out for a width and cached once per frame's styles: every screen with
+ * a Preview lays out from one of these. */
+export function markdownLines(): Lay {
+  let markdown: ReturnType<typeof createMarkdown> | null = null;
+  return (frame, source, columns) => {
+    markdown ??= createMarkdown(frame.styles, frame.theme);
+    return markdown.lines(source, columns);
+  };
+}
+
+/** What the Preview shows for the Item a list has focused, or null when the list has none. */
+export function previewSubject(store: Pick<Store, "incomingLinks">, row: ItemRow | null | undefined): PreviewSubject | null {
+  if (!row) return null;
+  // An Item's Links are its own and the ones pointing at it.
+  return { item: row.item, pr: row.pr, links: store.incomingLinks(row.item.repo, row.item.number).length + row.item.links.length };
+}
+
+/**
+ * Applies the keys the Preview answers wherever it is drawn — `J`/`K` one line, `D`/`U` half a
+ * page — and says whether the key was one of them.
+ */
+export function keyPreview(view: PreviewView, input: Key): boolean {
+  if (input.ctrl || input.alt) return false;
+  if (input.text === "J") view.top = Math.min(view.max, view.top + 1);
+  else if (input.text === "K") view.top = Math.max(0, view.top - 1);
+  else if (input.text === "D") view.top = Math.min(view.max, view.top + view.page);
+  else if (input.text === "U") view.top = Math.max(0, view.top - view.page);
+  else return false;
+  return true;
+}
 
 /**
  * Draws the focused Item's Preview into `rect` from `view`'s scroll, and moves `view` to fit: the

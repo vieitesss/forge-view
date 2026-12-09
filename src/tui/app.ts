@@ -124,7 +124,10 @@ export function screenStack(home: Screen, deps: StackDeps): ScreenStack {
       if (copied) drawCopied(frame, body, copied.url);
       drawTopBar(frame, bar, stack.flatMap((each) => each.breadcrumb()), corner);
       drawRule(frame, rule);
-      drawFooter(frame, foot, `${screen.hints()} · ? keys · ${stack.length > 1 ? "q back" : "q quit"}`, warning);
+      // A screen that says its whole footer is drawn as it wrote it: the app adds nothing to it.
+      const own = screen.footer?.() ?? null;
+      const hints = own ?? `${screen.hints()} · ? help · ${stack.length > 1 ? "q back" : "q quit"}`;
+      drawFooter(frame, foot, hints, warning);
       if (help) drawHelp(frame, [...screen.help(), ...globalHelp()]);
     },
     key: (input, frame) => {
