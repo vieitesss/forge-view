@@ -845,7 +845,7 @@ test("the help overlay draws over Home", () => {
        #12 Pin me                   ╭  keys  ────────────────────────────────────────────╮go                              │
         owner · 2m ago               │j k, ↑ ↓             move between Items             │   checks failing              │
     acme/quiet ──────────────────────│d u, ctrl-d ctrl-u   half a page                    │                                │
-      no In-flight PRs               │g g / G              first Item / last Item         │                                │
+      no In-flight PRs               │gg / G               first Item / last Item         │                                │
                                      │enter l              open the Item or its repository│                                │
                                      │r                    open the row's repository      │.                               │
                                      │J K, D U             scroll the Preview             │                                │

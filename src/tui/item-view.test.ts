@@ -1194,6 +1194,9 @@ test("the Diff tab says the Diff's keys in the footer and in ?", () => {
   const help = page.text();
   expect(help).toContain("focus tree / diff");
   expect(help).toContain("Split / Stacked (remembered)");
+  // A chord reads the way it is typed: `go`, `gh` and `gd`, not the letters apart.
+  expect(help).toContain("go gh gd");
+  expect(help).not.toContain("g o g h g d");
   // The keys the page keeps on every tab are listed under the Diff's own.
   expect(help).toContain("the Links list");
 
@@ -1598,7 +1601,7 @@ test("the History tab says its own keys in the footer and in ?", () => {
   const footer = page.screen().find((line) => line.includes("enter fold"))!;
   expect(footer).toContain("j k move");
   expect(footer).toContain("o y entry");
-  expect(footer).toContain("g d thread in the Diff");
+  expect(footer).toContain("gd thread in the Diff");
   expect(footer).not.toContain("1/2/3 tabs");
 
   page.app.press("?");
@@ -1700,6 +1703,6 @@ test("a PR's Diff tab draws the whole screen", () => {
      ┃                                 ┃ │  10  10  line 10                                                               │
      ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛ └────────────────────────────────────────────────────────────────────────────────┘
     ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
-    j k move · d u page · g g G ends · tab focus · h l scroll · 0 first col · space fold · ] [ file · } { hunk · t tree · s…"
+    j k move · d u page · gg G ends · tab focus · h l scroll · 0 first col · space fold · ] [ file · } { hunk · t tree · s…"
   `);
 });

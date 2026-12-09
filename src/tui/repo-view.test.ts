@@ -420,6 +420,17 @@ test("the footer is the sketch's line, whole: the app adds no keys of its own", 
   );
 });
 
+test("`?` shows the keys the repository answers, its chords written as they are typed", () => {
+  const screen = repoView();
+
+  screen.app.press("?");
+  const text = screen.text();
+
+  expect(text).toContain("gp gi");
+  expect(text).not.toContain("g p g i");
+  expect(text).toContain("gg / G");
+});
+
 test("while x waits for its answer the footer is only the question", () => {
   const screen = repoView({ columns: 130, rows: 30 });
 
