@@ -7,7 +7,7 @@
 import { split, text, wrap, type Frame, type Key, type Rect, type StyleInput } from "tui";
 
 import type { Item, ListedPR } from "../github/index.ts";
-import { NOTHING, NO_REPOSITORIES, homeSection } from "../home.ts";
+import { NO_REPOSITORIES, homeSection } from "../home.ts";
 import { cornerText } from "./chrome.ts";
 import { TONE } from "./icons.ts";
 import { FOCUS_BG, clampListTop, drawItem, flagsColumn, inside, keyItemList } from "./item-list.ts";
@@ -26,7 +26,7 @@ const HELP: readonly HelpEntry[] = [
   ["d u, ctrl-d ctrl-u", "half a page"],
   ["g g / G", "first Item / last Item"],
   ["enter l", "open the Item or its repository"],
-  ["r", "open the Item's repository"],
+  ["r", "open the row's repository"],
   ["J K, D U", "scroll the Preview"],
   ["p", "unpin the Pinned Issue"],
   ["o", "open on GitHub"],
@@ -42,7 +42,7 @@ interface Model {
   /** The rows the keys stop on, top to bottom: each repository's header and its Items. */
   stops: Array<Extract<HomeRow, { kind: "header" | "item" }>>;
   items: Array<Extract<HomeRow, { kind: "item" }>>;
-  /** When the oldest repository listing on screen was fetched; null when none is on screen. */
+  /** When the oldest repository listing the store holds was fetched; null when it holds none. */
   oldest: Date | null;
   /** Tracked Repositories the store has never fetched: the screen asks for them once. */
   awaiting: string[];
@@ -56,9 +56,14 @@ type HomeRow =
   /** A repository's group header: `repo` is the Allowlist's spelling, `name` GitHub's. */
   | { kind: "header"; repo: string; name: string }
   | { kind: "item"; item: Item; pr: ListedPR | null; pinned: boolean }
+  /** A repository with nothing to group says so, in one dim line under its header. */
+  | { kind: "hint"; message: string }
   | { kind: "loading" }
   | { kind: "error"; error: string }
   | { kind: "empty"; message: string };
+
+/** What a Tracked Repository with no In-flight PR and no Pinned Issue says under its header. */
+const NO_IN_FLIGHT = "no In-flight PRs";
 
 /** What Home needs to draw itself and answer keys: what every screen on the stack needs, and the
  * Item page `enter` and `l` push on a focused row. */
@@ -93,6 +98,9 @@ export function homeScreen(deps: HomeDeps): Screen {
     const awaiting: string[] = [];
     const showing: string[] = [];
     let oldest: Date | null = null;
+    let stored: Date | null = null;
+    // Whether the body says a repository is still on its way; a failed one says so instead.
+    let loading = false;
     const status = deps.poller.status();
     const tracked = deps.store.trackedRepositories();
     for (const repo of tracked) {
@@ -106,17 +114,29 @@ export function homeScreen(deps: HomeDeps): Screen {
         const pending: Model["stops"][number] = { kind: "header", repo, name: repo };
         rows.push(pending);
         stops.push(pending);
-        rows.push(error ? { kind: "error", error } : { kind: "loading" });
+        if (error) rows.push({ kind: "error", error });
+        else {
+          loading = true;
+          rows.push({ kind: "loading" });
+        }
         continue;
       }
+      // The listings the store holds, on screen or not: an Allowlist whose repositories have
+      // nothing to group is loaded too, and the corner ages it rather than claiming to load.
+      if (stored === null || cached.fetchedAt.getTime() < stored.getTime()) stored = cached.fetchedAt;
       const section = homeSection(deps.store, repo, error);
-      if (!section) continue;
-      // The corner ages what the screen shows: a repository with nothing to group is not on it.
-      if (cached && (oldest === null || cached.fetchedAt.getTime() < oldest.getTime())) oldest = cached.fetchedAt;
+      // The corner ages what the screen shows, and the store's listings when it shows none.
+      if (section && (oldest === null || cached.fetchedAt.getTime() < oldest.getTime())) oldest = cached.fetchedAt;
       showing.push(repo);
-      const header: Model["stops"][number] = { kind: "header", repo, name: section.name };
+      const header: Model["stops"][number] = { kind: "header", repo, name: section?.name ?? cached.value.repo };
       rows.push(header);
       stops.push(header);
+      // A repository with nothing to group still draws its header, so its Repository view is
+      // reachable from Home; the dim line under it is not a row the keys stop on.
+      if (!section) {
+        rows.push({ kind: "hint", message: NO_IN_FLIGHT });
+        continue;
+      }
       for (const pr of section.inFlight) {
         const row: Model["items"][number] = { kind: "item", item: pr, pr, pinned: false };
         rows.push(row);
@@ -131,9 +151,12 @@ export function homeScreen(deps: HomeDeps): Screen {
       }
       if (section.error) rows.push({ kind: "error", error: section.error });
     }
+    // Every Tracked Repository draws its header, so only an empty Allowlist has nothing to say.
     if (!tracked.length) rows.push({ kind: "empty", message: NO_REPOSITORIES });
-    else if (!rows.length) rows.push({ kind: "empty", message: NOTHING });
-    return { rows, stops, items, oldest, awaiting, shown: showing, tracked: tracked.length };
+    // A repository whose row says it is loading is what the corner says too; otherwise the corner
+    // ages the store's listings, whether or not one had anything to group. A repository the poller
+    // failed says so in the body, so it leaves the corner to age what is loaded.
+    return { rows, stops, items, oldest: oldest ?? (loading ? null : stored), awaiting, shown: showing, tracked: tracked.length };
   }
 
   /**
@@ -202,6 +225,8 @@ export function homeScreen(deps: HomeDeps): Screen {
       } else if (row.kind === "header") {
         seen += 1;
         if (inside(list, y)) drawHeader(frame, list, row, y, seen === focus);
+      } else if (row.kind === "hint") {
+        if (inside(list, y)) text(frame, list.x + 2, y, row.message, muted, list);
       } else if (row.kind === "loading") {
         if (inside(list, y)) text(frame, list.x + 2, y, "loading…", muted, list);
       } else if (row.kind === "error") {
@@ -221,7 +246,7 @@ export function homeScreen(deps: HomeDeps): Screen {
       drawPreview(frame, preview, previewSubject(deps.store, focused), now, lines, state.preview);
     }
 
-    // A repository with nothing to group is not on the screen, so the corner has nothing to age.
+    // Nothing on the screen still ages the store's listings; only an empty Allowlist has no age.
     return model.tracked ? cornerText(deps.poller.status(), model.oldest, state.reloading, now) : null;
   }
 
@@ -245,8 +270,8 @@ export function homeScreen(deps: HomeDeps): Screen {
     deps.redraw();
   }
 
-  /** The Repository view of a Tracked Repository, pushed over Home: `enter` on a group header,
-   * `r` on one of its Items. */
+  /** The Repository view of a Tracked Repository, pushed over Home: `enter` or `r` on a group
+   * header, `r` on one of its Items. */
   const repoView = (repo: string): Screen => repoScreen({ ...deps, repo });
 
   /** Applies Home's own keys: the ones every screen answers are the app's. */
@@ -306,7 +331,9 @@ export function homeScreen(deps: HomeDeps): Screen {
       if (!focused) return false;
       return { kind: "push", screen: deps.item(focused.item.repo, focused.item.number) };
     }
-    if (plain && input.text === "r" && alone && focused) return { kind: "push", screen: repoView(focused.item.repo) };
+    if (plain && input.text === "r" && alone && stop) {
+      return { kind: "push", screen: repoView(stop.kind === "header" ? stop.repo : stop.item.repo) };
+    }
     return false;
   }
 
