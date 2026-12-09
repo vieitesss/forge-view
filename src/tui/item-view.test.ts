@@ -349,6 +349,86 @@ test("j and k scroll the Overview, d and u half a page, gg and G the ends", () =
   expect(page.text()).toMatch(/lines 1–\d+ of \d+/);
 });
 
+/** A body long enough to scroll: one paragraph per line at the test app's width. */
+const longBody = (): string => Array.from({ length: 60 }, (_, i) => `Line ${i + 1} of the body.`).join("\n\n");
+
+/** Where the Overview's tab bar says its body starts: `lines 11–30 of 119`, or nothing there. */
+const scrolledTo = (page: Page): string => page.text().match(/lines \d+–\d+ of \d+/)?.at(0) ?? "";
+
+/** A PR at `longBody`, with a Diff to visit: the page a tab switch is made from. */
+const scrollable = (): Page => {
+  const page = show({ rows: 30 });
+  page.store.track("acme/busy");
+  page.store.putItem("acme/busy", 7, detail(pr("acme/busy", 7, { body: longBody() }), { files: FILES, commits: [commit(HEAD)] }));
+  page.text();
+  return page;
+};
+
+/** Takes the Overview ten lines down: its tab bar says `lines 11–…`. */
+const scrollOverview = (page: Page): void => {
+  for (let i = 0; i < 10; i += 1) {
+    page.app.press("j");
+    page.text();
+  }
+};
+
+test("the Overview keeps its scroll across a visit to the History tab", () => {
+  const page = scrollable();
+  scrollOverview(page);
+  expect(scrolledTo(page)).toMatch(/^lines 11–/);
+
+  page.app.press("2");
+  expect(page.text()).toContain("enter fold");
+  page.app.press("1");
+
+  expect(scrolledTo(page)).toMatch(/^lines 11–/);
+  expect(page.text()).not.toContain("Line 1 of the body.");
+});
+
+test("the Overview keeps its scroll across a visit to the Diff tab", () => {
+  const page = scrollable();
+  scrollOverview(page);
+  expect(scrolledTo(page)).toMatch(/^lines 11–/);
+
+  page.app.press("3");
+  expect(page.text()).toContain("same line");
+  page.app.press("1");
+
+  expect(scrolledTo(page)).toMatch(/^lines 11–/);
+  expect(page.text()).not.toContain("Line 1 of the body.");
+});
+
+test("the Diff keeps its scroll across a visit to the Overview", () => {
+  const page = scrollable();
+  page.app.press("3");
+  page.app.press("tab");
+  page.app.press("G");
+  const before = page.text();
+  expect(before).toContain("line 30");
+  expect(before).not.toContain("same line");
+
+  page.app.press("1");
+  expect(page.text()).toContain("Line 1 of the body.");
+  page.app.press("3");
+
+  expect(page.text()).toEqual(before);
+});
+
+test("a refresh that lands on the History tab leaves the Overview where it was", () => {
+  const page = scrollable();
+  scrollOverview(page);
+  expect(scrolledTo(page)).toMatch(/^lines 11–/);
+
+  page.app.press("2");
+  // The Item's own read lands while its History tab is the one on screen.
+  page.store.putItem("acme/busy", 7, detail(pr("acme/busy", 7, { body: longBody() }), { files: FILES, commits: [commit(HEAD)] }));
+  page.text();
+  page.app.press("1");
+
+  expect(scrolledTo(page)).toMatch(/^lines 11–/);
+  expect(page.text()).not.toContain("Line 1 of the body.");
+});
+
 /** A PR with two Links of its own and one pointing at it: three rows in two groups. */
 const linked = (): Page => {
   const page = show();
