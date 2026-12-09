@@ -15,7 +15,7 @@ import { TONE } from "./icons.ts";
 import { clampListTop, drawItem, flagsColumn, inside, keyItemList, type ItemRow } from "./item-list.ts";
 import { pageOf } from "./page.ts";
 import { PREVIEW_MIN_COLUMNS, drawPreview, keyPreview, markdownLines, previewSubject, type PreviewView } from "./preview.ts";
-import type { HelpEntry, Intent, Screen, ScreenDeps } from "./screen.ts";
+import type { HelpEntry, Intent, ItemOpener, Screen, ScreenDeps } from "./screen.ts";
 
 /** The two tabs, in the order the keys number them: `1` opens PRs, `2` Issues. */
 const TABS = ["prs", "issues"] as const;
@@ -40,6 +40,7 @@ const BACK = " · ? help · esc back";
 /** The keys, and what each does here. The ones every screen answers are the app's. */
 const HELP: readonly HelpEntry[] = [
   ["j k, ↑ ↓", "move between Items"],
+  ["enter l", "open the Item"],
   ["d u, ctrl-d ctrl-u", "half a page"],
   ["g g / G", "first Item / last Item"],
   ["1 2, tab, g p g i", "PRs / Issues"],
@@ -69,10 +70,12 @@ interface Model {
   error: string | null;
 }
 
-/** What the Repository view needs: what every screen needs, and the repository it shows. */
+/** What the Repository view needs: what every screen needs, the repository it shows, and the Item
+ * page `enter` and `l` push on a focused row. */
 export interface RepoDeps extends ScreenDeps {
   /** The Tracked Repository, as the Allowlist spells it. */
   repo: string;
+  item: ItemOpener;
 }
 
 /** One tab's list as the cache holds it now. */
@@ -296,8 +299,11 @@ export function repoScreen(deps: RepoDeps): Screen {
     if (step !== null) return step;
     if (plain && input.text === "G") return move(last);
     if (keyPreview(state.preview, input)) return true;
-    // TODO(tui-item): open the Item's page once Work Item tui-item builds one.
-    if (input.name === "enter" || (plain && input.text === "l")) return false;
+    // `enter` and `l` open the focused Item, whichever tab and list it is on screen from.
+    if (input.name === "enter" || (plain && input.text === "l" && alone)) {
+      if (!focused) return false;
+      return { kind: "push", screen: deps.item(focused.item.repo, focused.item.number) };
+    }
     if (plain && input.text === "p" && alone) {
       const item = focused?.item;
       if (!item || item.kind !== "issue") return false;

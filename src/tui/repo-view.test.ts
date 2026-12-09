@@ -98,6 +98,9 @@ const show = (options: { columns?: number; rows?: number } = {}): Screen => {
     clock,
     open: (url) => opened.push(url),
     redraw: () => redraw(),
+    // The Item page the app builds once, from what only it holds: Home just pushes it, and the
+    // trail is the stub's own ref.
+    item: (_repo, number) => ({ breadcrumb: () => [`#${number}`], draw: () => null, key: () => false, hints: () => "", help: () => [] }),
   });
   const stack = screenStack(home, { quit: () => {}, clock });
   const app = createTestApp({
@@ -261,14 +264,23 @@ test("p pins the focused open Issue and unpins it again", () => {
   expect(screen.store.pins()).toEqual([]);
 });
 
-test("enter on an Item opens nothing yet: the Item page is another Work Item", () => {
+test("enter on an Item opens its page: the trail says which Item, and `esc` is the Repository view again", () => {
   const screen = repoView({ columns: 120, rows: 30 });
-  const before = screen.text();
 
   screen.app.press("enter");
 
+  // The page the app builds from the focused row's ref: the stub's trail is that ref.
+  expect(trail(screen)).toContain("Home › acme/busy › #7");
+
+  screen.app.press("escape");
+
   expect(trail(screen)).toContain("Home › acme/busy");
-  expect(screen.text()).toBe(before);
+  expect(trail(screen)).not.toContain("#7");
+  expect(screen.text()).toContain("PRs · open (1)");
+
+  // `l` opens the same Item the focused row names.
+  screen.app.press("l");
+  expect(trail(screen)).toContain("Home › acme/busy › #7");
 });
 
 test("x asks before untracking, and y untracks the repository and goes back to Home", () => {
