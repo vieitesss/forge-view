@@ -263,6 +263,23 @@ test("enter on a file in the tree unfolds it in the diff and puts the keys there
   expect(screen.cursor()).toContain("src/github/app/auth.test.ts");
 });
 
+test("l on a file in the tree puts its header on the diff pane's first row", () => {
+  // A screen too short for the whole diff, so a later file's header has rows to push aside.
+  const screen = show({ rows: 12 });
+  // `.github/workflows`, `test.yml`, `assets`, `logo.png`, `src`, `github/app`, then the two
+  // files under it, `auth.test.ts` before `auth.ts`.
+  for (let i = 0; i < 7; i++) screen.press("j");
+  expect(screen.treeCursor()).toContain("auth.ts");
+  expect(screen.treeCursor()).not.toContain("auth.test.ts");
+
+  screen.press("l");
+  expect(screen.view.focus).toBe("diff");
+  expect(screen.cursor()).toContain("src/github/app/auth.ts");
+  // The header leads the pane: nothing of the patch above it draws, only the pane's own border.
+  const header = screen.app.find("▽ src/github/app/auth.ts")!;
+  expect(screen.app.cell(header.x, header.y - 1).text).toMatch(/[─━]/);
+});
+
 test("h folds a folder in the tree, and space folds the file under the cursor in the diff", () => {
   const screen = show();
   expect(screen.tree().join("\n")).toContain("test.yml");
