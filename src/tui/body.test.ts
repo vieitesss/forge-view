@@ -125,6 +125,39 @@ test("an <img> shows its alt text, or nothing without one, and any other tag is 
   expect(htmlToMarkdown("see <https://example.com/x> and <owner@example.com>")).toBe("see <https://example.com/x> and <owner@example.com>");
 });
 
+test("an unclosed tag costs one pass, not one per tag", () => {
+  const source = "<a ".repeat(20_000);
+  const start = performance.now();
+  const markdown = htmlToMarkdown(source);
+  const took = performance.now() - start;
+  expect(markdown).toBe(source);
+  expect(took).toBeLessThan(50);
+});
+
+test("prose with < and > stays as it was written", () => {
+  expect(htmlToMarkdown("if (a<b && c>d)")).toBe("if (a<b && c>d)");
+  expect(htmlToMarkdown("x<y and z>w")).toBe("x<y and z>w");
+  expect(htmlToMarkdown("a < b and I <3 bun")).toBe("a < b and I <3 bun");
+});
+
+test("HTML in a four-space indented code block stays as it was written", () => {
+  const body = 'Intro:\n\n    <div class="x">keep me</div>\n';
+  expect(htmlToMarkdown(body)).toBe(body);
+  expect(htmlToMarkdown("\t<b>tabbed</b>")).toBe("\t<b>tabbed</b>");
+});
+
+test("a code span runs to the next run of its own length, across a line", () => {
+  expect(htmlToMarkdown("Use `` `<div>` `` in HTML")).toBe("Use `` `<div>` `` in HTML");
+  expect(htmlToMarkdown("Use `foo\n<div>bar</div>` here")).toBe("Use `foo\n<div>bar</div>` here");
+});
+
+test("<code> fences its backticks and <a> escapes its brackets, so both still render", () => {
+  expect(htmlToMarkdown("<code>a ` b</code>")).toBe("``a ` b``");
+  expect(htmlToMarkdown("<code>`a</code>")).toBe("`` `a ``");
+  expect(htmlToMarkdown('<a href="https://x.test">[x]</a>')).toBe("[\\[x\\]](https://x.test)");
+  expect(laid("<code>a ` b</code>")).toContain("a ` b");
+});
+
 test("a <details> inside a <details> shows the outer summary alone", () => {
   expect(htmlToMarkdown("<details><summary>Outer</summary><details><summary>Inner</summary>hidden</details></details>")).toBe(
     "\n\n▸ Outer\n\n",
