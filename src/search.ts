@@ -2,9 +2,16 @@
 // the store and adds its own way out of a row (the website's hrefs); nothing here calls GitHub or
 // renders anything.
 
-import type { ItemKind, ItemState } from "./github/types.ts";
+import type { ChecksState, CopilotStatus, ItemKind, ItemState, ReviewDecision } from "./github/types.ts";
 import { GITHUB_URL } from "./github/links.ts";
 import { repoShort } from "./repo-id.ts";
+
+/** A PR's review, checks and Copilot flags, when the front end holds them: its row's three slots. */
+export interface SearchFlags {
+  reviewDecision: ReviewDecision | null;
+  checks: ChecksState | null;
+  copilot: CopilotStatus | null;
+}
 
 /** One cached Item Search may find. Only the fields a result row shows. */
 export interface SearchItem {
@@ -16,8 +23,10 @@ export interface SearchItem {
   /** A PR opened as a draft: its row's mark is the draft one. */
   isDraft: boolean;
   updatedAt: string;
+  /** A PR's flags, where the front end has them: a row without them draws no flags. */
+  flags?: SearchFlags;
 }
-/** What a Tracked Repository holds as open work: its row's right-hand summary. */
+/** What a Tracked Repository holds as open work, for its row's right-hand words. */
 export interface RepoCounts {
   openPRs: number;
   openIssues: number;
@@ -42,8 +51,10 @@ export interface SearchHit {
   state: ItemState | null;
   /** False for a Repository row. */
   isDraft: boolean;
-  /** A Repository row's open work, where the index knows it: `3 open PRs · 7 open issues`. */
-  summary?: string;
+  /** A PR's flags, in the same order as its Item's: a row without them draws no flags. */
+  flags?: SearchFlags;
+  /** A Repository row's open work, where the index knows it: the front end words it. */
+  counts?: RepoCounts;
   /** When the Item last changed, for a row's age: absent on a Repository row and on an open one. */
   updatedAt?: string;
 }
@@ -147,10 +158,6 @@ const itemNumber = (query: Query): number | null =>
 const bareName = (query: Query): string | null =>
   query.repo === null && query.words.length === 1 && BARE_NAME.test(query.words[0]!) ? query.words[0]! : null;
 
-/** What a Tracked Repository row says on its right: its open work, counted. */
-const summaryOf = ({ openPRs, openIssues }: RepoCounts): string =>
-  `${openPRs} open ${openPRs === 1 ? "PR" : "PRs"} · ${openIssues} open ${openIssues === 1 ? "issue" : "issues"}`;
-
 /**
  * The repository the query names that is no Tracked Repository: a full `owner/name`, on its own
  * or in a reference to one of its Items. A short name with no owner names none.
@@ -200,6 +207,7 @@ export function search(index: SearchIndex, raw: string): SearchGroups {
       state: item.state,
       isDraft: item.isDraft,
       updatedAt: item.updatedAt,
+      ...(item.flags ? { flags: item.flags } : {}),
     };
     hits.push({ hit, byNumber, updated: time(item.updatedAt) });
   }
@@ -210,7 +218,7 @@ export function search(index: SearchIndex, raw: string): SearchGroups {
     .map((repo) => {
       const hit: SearchHit = { kind: "repo", repo, number: null, title: repo, state: null, isDraft: false };
       const counts = index.counts?.[repo];
-      return counts ? { ...hit, summary: summaryOf(counts) } : hit;
+      return counts ? { ...hit, counts } : hit;
     });
 
   return {

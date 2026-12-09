@@ -3,6 +3,7 @@ import { createTestApp, type Frame, type Key } from "tui";
 
 import { EPOCH } from "../fake-clock.ts";
 import { search, type SearchIndex, type SearchItem } from "../search.ts";
+import { NF } from "./icons.ts";
 import { EMPTY_SEARCH, draw, footer, key, type SearchIntent, type SearchState } from "./search-view.ts";
 
 const MINUTE = 60_000;
@@ -35,6 +36,16 @@ const index: SearchIndex = {
   ],
 };
 
+/** The same search, where the front end holds the first PR's three flags and nothing else's. */
+const flagged: SearchIndex = {
+  ...index,
+  items: index.items.map((each) =>
+    each.number === 314
+      ? { ...each, flags: { reviewDecision: "APPROVED", checks: "FAILURE", copilot: { verdict: "yellow", pending: false } } }
+      : each,
+  ),
+};
+
 interface Overlay {
   app: ReturnType<typeof createTestApp>;
   state: () => SearchState;
@@ -50,13 +61,13 @@ interface Overlay {
  * Search over the sketch's index on a test app: the screen's own loop, where a key and the frame
  * after it both read the groups of the query as it stands.
  */
-const overlay = (query = "", of: SearchIndex = index): Overlay => {
+const overlay = (query = "", of: SearchIndex = index, rows = 16): Overlay => {
   let state: SearchState = { ...EMPTY_SEARCH, query };
   let intent: SearchIntent | null = null;
   const groups = () => search(of, state.query);
   const app = createTestApp({
-    columns: 110,
-    rows: 14,
+    columns: 130,
+    rows,
     view: (frame: Frame) => draw(frame, frame.rect, state, groups(), NOW),
     keys: (pressed: Key) => {
       const next = key(state, pressed, groups());
@@ -272,4 +283,88 @@ test("a query that finds nothing shows the count and the empty box", () => {
   expect(footer(shown.state(), search(index, shown.state().query))).toBe(
     "Search:  type to filter · tab focus results · esc close",
   );
+});
+
+test("a Tracked Repository row draws the shared octicon, and the shared index carries counts only", () => {
+  const hit = search(index, "provisioner").repositories[0];
+
+  expect(hit?.counts).toEqual({ openPRs: 3, openIssues: 7 });
+  expect(hit).not.toHaveProperty("summary");
+  expect(NF.repo).toBe("\uF401");
+
+  const shown = overlay("provisioner");
+  expect(shown.lines()[shown.at("firestartr-pro/provisioner-charts")] ?? "").toContain(NF.repo);
+});
+
+test("the open row carries its own mark, not an Item's", () => {
+  const shown = overlay("firestartr-pro/firestartr#999");
+  const line = shown.lines()[shown.at("Open firestartr-pro/firestartr#999")] ?? "";
+
+  expect(line).toContain(NF.dot);
+  expect(line).not.toContain(NF.pullRequest);
+});
+
+test("a PR row draws its review, checks and Copilot flags in their three slots", () => {
+  const lines = overlay("provisioner", flagged).lines();
+  const row = (label: string): string => lines.find((line) => line.includes(label)) ?? "";
+  const flaggedRow = row("firestartr#314");
+
+  // The sketch's order: review, checks, Copilot — in slots of their own after the label.
+  expect(flaggedRow.indexOf(NF.approved)).toBeGreaterThan(flaggedRow.indexOf("firestartr#314"));
+  expect(flaggedRow.indexOf(NF.dot)).toBeGreaterThan(flaggedRow.indexOf(NF.approved));
+  expect(flaggedRow.indexOf(NF.copilot)).toBeGreaterThan(flaggedRow.indexOf(NF.dot));
+
+  // A row with no flags draws none, and every title starts at the same column either way.
+  expect(row("firestartr#316")).not.toContain(NF.approved);
+  expect(row("firestartr#316")).not.toContain(NF.copilot);
+  expect(flaggedRow.indexOf("feat(provisioner)")).toBe(row("firestartr#298").indexOf("Provisioner fails"));
+});
+
+test("a blank line holds each group apart from the next", () => {
+  const lines = overlay("provisioner").lines();
+  const at = (words: string): number => lines.findIndex((line) => line.includes(words));
+  const blank = (index: number): boolean => (lines[index] ?? "").slice(1, -1).trim() === "";
+
+  expect(blank(at("Issues") - 1)).toBe(true);
+  expect(blank(at("Tracked Repositories") - 1)).toBe(true);
+  // The first group sits straight under the query's rule.
+  expect(lines[at("Pull requests") - 1]).toContain("─");
+});
+
+test("with the results focused, l opens, gg and G go to the ends, and d u ctrl-d ctrl-u page", () => {
+  const shown = overlay("provisioner", index, 9);
+  // The box sets the page: half of the five result lines it shows.
+  expect(shown.lines()).toHaveLength(9);
+  shown.press("tab");
+
+  shown.press("G");
+  expect(shown.state().cursor).toBe(5);
+  shown.press("g");
+  shown.press("g");
+  expect(shown.state().cursor).toBe(0);
+
+  // Rows top to bottom: 314, 316, 311, 298, 280, then the repository.
+  shown.press("d");
+  expect(shown.state().cursor).toBe(2);
+  shown.press("d");
+  expect(shown.state().cursor).toBe(4);
+  shown.press("ctrl+d");
+  expect(shown.state().cursor).toBe(5);
+  shown.press("ctrl+u");
+  expect(shown.state().cursor).toBe(3);
+  shown.press("u");
+  expect(shown.state().cursor).toBe(1);
+
+  shown.press("l");
+  expect(shown.intent()).toEqual({ open: { repo: "firestartr-pro/firestartr", number: 316 } });
+});
+
+test("in query focus ctrl-u still clears the query, and a list letter is a letter", () => {
+  const shown = overlay("provisioner");
+  shown.app.type("d");
+  expect(shown.state().query).toBe("provisionerd");
+  expect(shown.state().cursor).toBe(0);
+
+  shown.press("ctrl+u");
+  expect(shown.state().query).toBe("");
 });

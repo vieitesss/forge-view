@@ -4,15 +4,20 @@
 
 import { drawBox, text, truncate, widthOf, wrap, type Frame, type Key, type Rect, type StyleInput } from "tui";
 
-import type { Item } from "../github/types.ts";
+import type { ItemKind, ItemState } from "../github/types.ts";
 import { ago } from "../home.ts";
 import { repoShort } from "../repo-id.ts";
-import type { SearchGroups, SearchHit, UntrackedRef } from "../search.ts";
+import type { RepoCounts, SearchGroups, SearchHit, UntrackedRef } from "../search.ts";
 import { FOCUS_BG } from "./home.ts";
-import { TONE, itemMark, type Mark } from "./icons.ts";
+import { NF, TONE, flagSlots, itemMark, type Mark } from "./icons.ts";
 
-/** `nf-oct-repo`: a Tracked Repository row's mark. The shared icons list carries no repository one. */
-const REPO_GLYPH = "\uF401";
+/** A PR's three flags — review, checks, Copilot — in their fixed slots, each one cell wide with a
+ * gap after it, between the labels and the titles. */
+const FLAG_SLOTS = 3;
+const SLOT_WIDTH = 2;
+
+/** The open row's mark: an Item Forge View does not hold, so its state is unknown. */
+const OPEN_MARK: Mark = { glyph: NF.dot, tone: "muted", word: "not held" };
 
 /** The groups' headings, in the order the picker shows them, with the rows each one holds. */
 const GROUP_LABELS: ReadonlyArray<readonly [string, (groups: SearchGroups) => SearchHit[]]> = [
@@ -32,10 +37,14 @@ export interface SearchState {
   focus: SearchFocus;
   /** The first result line on screen, which `draw` moves to keep the cursor's row in the box. */
   top: number;
+  /** A held `g` waiting for its second, which `key` forgets on any other keystroke. */
+  halfG: boolean;
+  /** How many rows `d` and `u` move through: half of the results, which `draw` counts. */
+  page: number;
 }
 
 /** Search with nothing typed and nothing focused: the state Search opens on. */
-export const EMPTY_SEARCH: SearchState = { query: "", cursor: 0, focus: "query", top: 0 };
+export const EMPTY_SEARCH: SearchState = { query: "", cursor: 0, focus: "query", top: 0, halfG: false, page: 1 };
 
 /** One result row: an Item Forge View does not hold, an Item, a Tracked Repository, or the offer to track one. */
 export type SearchRow =
@@ -61,8 +70,9 @@ export type SearchIntent =
   | { copy: SearchRef }
   | { close: true };
 
-/** A heading, or a row with the cursor's index into the rows. */
+/** A blank line between groups, a heading, or a row with the cursor's index into the rows. */
 type SearchLine =
+  | { kind: "blank" }
   | { kind: "heading"; label: string; count: number }
   | { kind: "row"; row: SearchRow; index: number };
 
@@ -76,6 +86,8 @@ function searchLines(groups: SearchGroups): SearchLine[] {
   for (const [label, hitsOf] of GROUP_LABELS) {
     const hits = hitsOf(groups);
     if (!hits.length) continue;
+    // A blank line between groups, so every heading opens its own block.
+    if (lines.length) lines.push({ kind: "blank" });
     lines.push({ kind: "heading", label, count: hits.length });
     for (const hit of hits) {
       const row: SearchRow = { kind: hit.kind === "repo" ? "repo" : "item", hit };
@@ -94,8 +106,11 @@ export function searchRows(groups: SearchGroups): SearchRow[] {
 const refOf = (row: SearchRow): SearchRef =>
   row.kind === "untracked" ? { repo: row.ref.repo, number: row.ref.number } : { repo: row.hit.repo, number: row.hit.number };
 
-/** A row's mark: `itemMark` reads an Item's kind, state and draft flag, and a Search row has no more. */
-const markOf = (hit: SearchHit): Mark => itemMark(hit as unknown as Item);
+/** An Item row's hit: the kind and state an Item has and a Repository row has not. */
+type ItemHit = SearchHit & { kind: ItemKind; state: ItemState };
+
+/** Whether a row's hit is an Item's, the way the website tells its rows apart (`isItemHit`). */
+const isItemHit = (hit: SearchHit): hit is ItemHit => hit.kind === "pr" || hit.kind === "issue";
 
 /** The row's label: an Item's short repository and number, or a repository's name. */
 const labelOf = (row: SearchRow): string => {
@@ -104,9 +119,14 @@ const labelOf = (row: SearchRow): string => {
   return `${repoShort(row.hit.repo)}#${row.hit.number ?? ""}`;
 };
 
+/** What a Tracked Repository row says on its right: its open work, counted. */
+const summaryOf = ({ openPRs, openIssues }: RepoCounts): string =>
+  `${openPRs} open ${openPRs === 1 ? "PR" : "PRs"} · ${openIssues} open ${openIssues === 1 ? "issue" : "issues"}`;
+
 /** What a row says on its right: an Item's age, or a repository's open work. */
 const rightOf = (row: SearchRow, now: number): string => {
-  if (row.kind !== "item" && row.kind !== "open") return row.kind === "repo" ? (row.hit.summary ?? "") : "";
+  if (row.kind === "repo") return row.hit.counts ? summaryOf(row.hit.counts) : "";
+  if (row.kind !== "item" && row.kind !== "open") return "";
   return row.hit.updatedAt ? ago(row.hit.updatedAt, now) : "";
 };
 
@@ -173,6 +193,8 @@ function drawResults(frame: Frame, inner: Rect, state: SearchState, groups: Sear
   const muted = styles.style(theme.muted);
   const lines = searchLines(groups);
   const area = inner.rows - 2;
+  // Half of what shows is one `d` or `u`, at least one row.
+  state.page = Math.max(1, Math.floor(area / 2));
 
   const at = lines.findIndex((line) => line.kind === "row" && line.index === state.cursor);
   if (at >= 0) {
@@ -188,11 +210,15 @@ function drawResults(frame: Frame, inner: Rect, state: SearchState, groups: Sear
   const rightWidth = Math.max(0, ...shown.map((line) => widthOf(rightOf(line.row, now))));
   const labelX = inner.x + 4;
   const endX = inner.x + inner.columns - rightWidth - 2;
-  const titleX = labelX + labelWidth + 2;
+  const flagsX = labelX + labelWidth + 2;
+  // The three slots under the flags, and a gap, sit between the labels and the titles.
+  const titleX = flagsX + FLAG_SLOTS * SLOT_WIDTH + 2;
 
   for (let i = state.top; i < Math.min(lines.length, state.top + area); i++) {
     const y = inner.y + 2 + i - state.top;
     const line = lines[i]!;
+    // A blank line between groups: it holds the row under it apart, and draws nothing.
+    if (line.kind === "blank") continue;
     if (line.kind === "heading") {
       text(frame, inner.x + 2, y, truncate(line.label, inner.columns - 2), styles.style({ ...theme.heading }), inner);
       right(frame, inner, y, String(line.count), muted);
@@ -205,10 +231,20 @@ function drawResults(frame: Frame, inner: Rect, state: SearchState, groups: Sear
     if (focused) text(frame, inner.x, y, " ".repeat(inner.columns), paint({}), inner);
 
     if (row.kind === "untracked") continue;
-    const mark = row.kind === "repo" ? null : markOf(row.hit);
-    text(frame, inner.x + 2, y, mark ? mark.glyph : REPO_GLYPH, mark ? paint({ fg: TONE[mark.tone] }) : paint({}), inner);
+    // The row's mark: an Item's own state, the open row's own, or the repository's octicon.
+    const mark = row.kind === "open" ? OPEN_MARK : isItemHit(row.hit) ? itemMark(row.hit) : null;
+    if (row.kind === "repo") text(frame, inner.x + 2, y, NF.repo, paint({}), inner);
+    else if (mark) text(frame, inner.x + 2, y, mark.glyph, paint({ fg: TONE[mark.tone] }), inner);
     const labelWidthHere = row.kind === "repo" ? Math.max(0, endX - labelX) : labelWidth;
     const labelEnd = text(frame, labelX, y, truncate(labelOf(row), labelWidthHere), paint(theme.muted), inner);
+    // A PR's flags in their three slots, which every row keeps: blank where it has none.
+    if (row.hit.kind === "pr" && row.hit.flags) {
+      let slot = flagsX;
+      for (const flag of flagSlots({ isDraft: row.hit.isDraft, ...row.hit.flags })) {
+        if (flag) text(frame, slot, y, flag.glyph, paint({ fg: TONE[flag.tone] }), inner);
+        slot += SLOT_WIDTH;
+      }
+    }
     if (row.kind !== "repo" && row.hit.title) {
       const titleAt = Math.max(titleX, labelEnd + 2);
       text(frame, titleAt, y, truncate(row.hit.title, Math.max(0, endX - titleAt)), paint({ bold: focused }), inner);
@@ -289,30 +325,42 @@ export function key(state: SearchState, input: Key, groups: SearchGroups): { sta
   const last = Math.max(0, rows.length - 1);
   const cursor = Math.max(0, Math.min(state.cursor, last));
   const row = rows[cursor];
-  const stay = { state, intent: null };
-
-  const typed = (query: string): SearchState => ({ ...state, query, cursor: 0, top: 0 });
-  const move = (to: number): SearchState => ({ ...state, cursor: Math.max(0, Math.min(last, to)) });
-  const act = (intent: SearchIntent): { state: SearchState; intent: SearchIntent } => ({ state, intent });
   const plain = !input.ctrl && !input.alt;
+  // A held `g` waits for its second, and any other keystroke forgets it.
+  const held = plain && input.text === "g";
+  const base: SearchState = held ? state : { ...state, halfG: false };
+  const stay = { state: base, intent: null };
+
+  const typed = (query: string): SearchState => ({ ...base, query, cursor: 0, top: 0 });
+  const move = (to: number): SearchState => ({ ...base, cursor: Math.max(0, Math.min(last, to)) });
+  const act = (intent: SearchIntent): { state: SearchState; intent: SearchIntent } => ({ state: base, intent });
 
   if (input.name === "escape" || (input.ctrl && input.text === "c")) return act({ close: true });
-  if (input.name === "tab") return { state: { ...state, focus: state.focus === "query" ? "results" : "query" }, intent: null };
+  if (input.name === "tab") return { state: { ...base, focus: base.focus === "query" ? "results" : "query" }, intent: null };
   if (input.name === "down" || (input.ctrl && input.text === "n")) return { state: move(cursor + 1), intent: null };
   if (input.name === "up" || (input.ctrl && input.text === "p")) return { state: move(cursor - 1), intent: null };
-  if (input.ctrl && input.text === "u") return { state: typed(""), intent: null };
-  if (input.ctrl && input.text === "w") return { state: typed(dropWord(state.query)), intent: null };
+  if (input.ctrl && input.text === "w") return { state: typed(dropWord(base.query)), intent: null };
 
-  if (state.focus === "query") {
-    if (input.name === "backspace") return { state: typed(state.query.slice(0, -1)), intent: null };
-    if (plain && input.name === "char" && input.text) return { state: typed(state.query + input.text), intent: null };
+  if (base.focus === "query") {
+    // The query has the keys: ctrl-u clears it, and a letter is a letter.
+    if (input.ctrl && input.text === "u") return { state: typed(""), intent: null };
+    if (input.name === "backspace") return { state: typed(base.query.slice(0, -1)), intent: null };
+    if (plain && input.name === "char" && input.text) return { state: typed(base.query + input.text), intent: null };
   } else {
-    if (plain && input.text === "/") return { state: { ...state, focus: "query" }, intent: null };
+    // The results have them: every list key the keymap gives a list, and `/` back to the query.
+    if (plain && input.text === "/") return { state: { ...base, focus: "query" }, intent: null };
     if (plain && input.text === "j") return { state: move(cursor + 1), intent: null };
     if (plain && input.text === "k") return { state: move(cursor - 1), intent: null };
+    if (plain && input.text === "d") return { state: move(cursor + base.page), intent: null };
+    if (plain && input.text === "u") return { state: move(cursor - base.page), intent: null };
+    if (input.ctrl && input.text === "d") return { state: move(cursor + base.page), intent: null };
+    if (input.ctrl && input.text === "u") return { state: move(cursor - base.page), intent: null };
+    if (plain && input.text === "G") return { state: move(last), intent: null };
+    if (held) return { state: base.halfG ? move(0) : { ...base, halfG: true }, intent: null };
+    if (plain && input.text === "l") return { state: base, intent: row ? enterIntent(row) : null };
   }
 
-  if (input.name === "enter") return { state, intent: row ? enterIntent(row) : null };
-  if (state.focus === "results" && plainAlone(input) && row) return { state, intent: rowIntent(row, input.text) };
+  if (input.name === "enter") return { state: base, intent: row ? enterIntent(row) : null };
+  if (base.focus === "results" && plainAlone(input) && row) return { state: base, intent: rowIntent(row, input.text) };
   return stay;
 }

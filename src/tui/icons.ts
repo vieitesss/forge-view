@@ -15,6 +15,7 @@ export const NF = {
   merged: "\uF419",
   issueOpened: "\uF41B",
   issueClosed: "\uF41D",
+  repo: "\uF401",
   approved: "\uF49E",
   changes: "\uF4D2",
   review: "\uF441",
@@ -49,7 +50,7 @@ const isDraft = (item: Pick<Item, "kind" | "state" | "isDraft">): boolean =>
   item.kind === "pr" && item.state === "OPEN" && item.isDraft;
 
 /** An Item's state as the icon it is drawn with, the colour, and its word: the list's row 1 and the Preview's head. */
-export function itemMark(item: Item): Mark {
+export function itemMark(item: Pick<Item, "kind" | "state" | "isDraft">): Mark {
   if (item.kind === "issue") {
     return item.state === "OPEN"
       ? { glyph: NF.issueOpened, tone: "ok", word: "open" }
@@ -103,4 +104,6 @@ export function copilotMark(copilot: CopilotStatus | null): Mark | null {
  * A row's three flag slots, in their fixed order — review, checks, Copilot — with null where a PR
  * has no flag. Three slots every time, so every row draws the same shape.
  */
-export const flagSlots = (pr: ListedPR): Array<Mark | null> => [reviewMark(pr), checksMark(pr.checks), copilotMark(pr.copilot)];
+export const flagSlots = (
+  pr: Pick<ListedPR, "isDraft" | "reviewDecision" | "checks" | "copilot">,
+): Array<Mark | null> => [reviewMark(pr), checksMark(pr.checks), copilotMark(pr.copilot)];
