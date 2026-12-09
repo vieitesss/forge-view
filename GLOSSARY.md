@@ -1,6 +1,6 @@
 # Forge View
 
-A local, single-user website that shows GitHub issues and pull requests the way its owner wants to navigate them, with a local agent they can question about each one.
+A local, single-user app with a website and a TUI that shows GitHub issues and pull requests the way its owner wants to navigate them, with a local agent they can question about each one.
 
 ## Language
 
@@ -36,6 +36,10 @@ _Avoid_: Connection, edge (that word is for the drawing)
 A picker, opened from any screen, that finds Items by number, title or GitHub link and Tracked Repositories by name, among what Forge View already holds. Pull requests come first, then issues, then repositories. Older closed Items it does not hold are not found by title or bare number. A reference that names one repository, written as `repo#123` or pasted as a GitHub link, always offers its Item when that repository is a Tracked Repository, and otherwise says the repository is not tracked and offers to track it.
 _Avoid_: Command palette (it runs no commands), quick open, finder
 
+**Preview**:
+A summary of the Item focused in a list, shown beside that list: its state, title, flags, Link count and the start of its body. Moving the focus changes the Preview; opening the Item leaves the list.
+_Avoid_: Detail pane, peek, inspector, quick look
+
 **Relation Graph**:
 A drawing of Items as nodes and Links as edges.
 _Avoid_: Dependency graph, tree
@@ -44,10 +48,14 @@ _Avoid_: Dependency graph, tree
 The outcome Copilot's latest review states on a pull request. There are three: Approval recommended (green), Needs a closer look (blue), Changes recommended (yellow).
 _Avoid_: Copilot status, AI score
 
+**TUI**:
+Forge View's interactive terminal front end, an alternative to the website for browsing Tracked Repositories and their Items.
+_Avoid_: CLI, console, terminal app, terminal client
+
 ## Agent work
 
 **Agent Session**:
-Any agent run started and driven entirely from the website. Every Thread, Triage, Repo Mapping, PR Body Update and Conflict Resolution is an Agent Session.
+Any agent run started and driven entirely from Forge View. Every Thread, Triage, Repo Mapping, PR Body Update and Conflict Resolution is an Agent Session.
 _Avoid_: Job, task, chat
 
 **Thread**:
@@ -87,5 +95,5 @@ A document an Agent Session writes, using the owner's `/handoff` skill, so a dif
 _Avoid_: Export, prompt file
 
 **Implementation**:
-An open issue the owner hands to their own manager from the issue's page. Forge View starts the owner's manager on the issue in a Rex terminal, and does nothing else with it. It is not an Agent Session: the terminal drives it, so the website shows no output and keeps no record of it.
+An open issue the owner hands to their own manager from the issue's page. Forge View starts the owner's manager on the issue in a Rex terminal, and does nothing else with it. It is not an Agent Session: the terminal drives it, so Forge View shows no output and keeps no record of it.
 _Avoid_: Implement job, agent task, work session
