@@ -26,7 +26,7 @@ const CONFIRM_LINE = "Update branch? y/n";
 const UPDATING_LINE = "Update already running";
 
 /** What the page says when the repository is outside the Allowlist, and when the Item is not there. */
-const NOT_TRACKED = "not tracked";
+export const NOT_TRACKED = "not tracked";
 const NOT_FOUND = "not found";
 
 /** The keys, and what each does on the Item page. The ones every screen answers are the app's. */
