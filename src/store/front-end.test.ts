@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -124,6 +124,36 @@ test("the website says a second front end's warning on the console, one line eac
   );
   first.kill();
   second.kill();
+});
+
+test("a presence directory that cannot be made says nothing and holds nothing", () => {
+  const parent = join(scratch, "read-only");
+  mkdirSync(parent);
+  chmodSync(parent, 0o555);
+  try {
+    const claim = claimFrontEnd(join(parent, "store.db"), "tui");
+
+    expect(claim.others).toEqual([]);
+    claim.release();
+    expect(readdirSync(parent)).toEqual([]);
+  } finally {
+    chmodSync(parent, 0o755);
+  }
+});
+
+test("a presence directory that cannot be written says nothing and holds nothing", () => {
+  const path = storePath();
+  mkdirSync(dirOf(path), { recursive: true });
+  chmodSync(dirOf(path), 0o555);
+  try {
+    const claim = claimFrontEnd(path, "tui");
+
+    expect(claim.others).toEqual([]);
+    claim.release();
+    expect(readdirSync(dirOf(path))).toEqual([]);
+  } finally {
+    chmodSync(dirOf(path), 0o755);
+  }
 });
 
 test("the directory is made beside the store, and a second claim on a store with one file works", () => {

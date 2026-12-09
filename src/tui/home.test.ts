@@ -5,12 +5,21 @@ import { EPOCH, fakeClock } from "../fake-clock.ts";
 import type { Item, ListedPR, RepoItems } from "../github/index.ts";
 import { openStore } from "../store/index.ts";
 import type { Store } from "../store/index.ts";
-import { COPIED_MS, FOCUS_BG, homeScreen, PREVIEW_MIN_COLUMNS } from "./home.ts";
+import { screenStack } from "./app.ts";
+import { COPIED_MS } from "./chrome.ts";
+import { homeScreen } from "./home.ts";
+import { FOCUS_BG } from "./item-list.ts";
+import { PREVIEW_MIN_COLUMNS } from "./preview.ts";
 import { NF, TONE } from "./icons.ts";
 
 /** Six minutes before the fake clock's now, so rows and the Preview say how old an Item is. */
 const ago = (ms: number): string => new Date(EPOCH - ms).toISOString();
 const MINUTE = 60_000;
+
+/** Lets the promises a reload leaves behind run to their end: nothing here sleeps on real time. */
+const flush = async (): Promise<void> => {
+  for (let i = 0; i < 20; i += 1) await Promise.resolve();
+};
 
 const pr = (repo: string, number: number, extra: Partial<ListedPR> = {}): ListedPR => ({
   repo,
@@ -106,17 +115,21 @@ const show = (options: { columns?: number; rows?: number; warning?: string | nul
     poller,
     clock,
     open: (url) => opened.push(url),
+    redraw: () => redraw(),
+  });
+  // The app's frame around Home: the chrome, and the keys every screen answers.
+  const stack = screenStack(home, {
     quit: () => {
       quits += 1;
     },
-    redraw: () => redraw(),
+    clock,
     warning: options.warning ?? null,
   });
   const app = createTestApp({
     columns: options.columns ?? 140,
     rows: options.rows ?? 24,
-    view: (frame) => home.draw(frame),
-    keys: (key, frame) => home.key(key, frame),
+    view: stack.view,
+    keys: stack.key,
   });
   redraw = () => app.frame.redraw();
   // A repository nothing has fetched is asked for as it is drawn; let those promises settle.
@@ -286,6 +299,22 @@ test("the Preview counts one Link as one Link", () => {
   expect(screen.text()).toContain("1 Link");
 });
 
+test("the Preview counts incoming Links an Item has no Links of its own to", () => {
+  const screen = show({ columns: 120 });
+  screen.store.track("acme/busy");
+  // A PR that closes a Pinned Issue: the Issue's only Link is the incoming one.
+  screen.store.putRepo(
+    "acme/busy",
+    listing("acme/busy", [pr("acme/busy", 7, { links: [{ repo: "acme/busy", number: 12, kind: "closing" }] })], { openIssues: [issue("acme/busy", 12)] }),
+  );
+  screen.store.pin("acme/busy", 12);
+
+  // The Pinned Issue is the second Item: the Preview shows it, and it has no flags to show.
+  screen.app.press("j");
+  expect(screen.text()).toContain("acme/busy#12");
+  expect(screen.text()).toContain("1 Link");
+});
+
 test("j and k move between Items, and the Preview follows", () => {
   const screen = busy(show({ columns: 120 }));
 
@@ -310,9 +339,9 @@ test("d and u move half a page, gg and G go to the ends, and the arrows move one
   screen.app.press("G");
   expect(focused(screen, 12)).toBe(true);
 
-  // Half of the list's 21 rows is ten Items.
+  // An Item is two rows, so half of the list's 21 rows is ten rows: five Items.
   screen.app.press("ctrl+u");
-  expect(focused(screen, 2)).toBe(true);
+  expect(focused(screen, 7)).toBe(true);
 
   screen.app.press("g");
   screen.app.press("g");
@@ -323,7 +352,7 @@ test("d and u move half a page, gg and G go to the ends, and the arrows move one
 
   screen.app.press("up");
   screen.app.press("d");
-  expect(focused(screen, 11)).toBe(true);
+  expect(focused(screen, 6)).toBe(true);
 
   screen.app.press("u");
   expect(focused(screen, 1)).toBe(true);
@@ -398,6 +427,29 @@ test("p unpins the focused Pinned Issue, and a PR has nothing to unpin", () => {
   expect(screen.text()).not.toContain("#12");
 });
 
+test("p starts the Item it lands on at its own top, as moving focus does", () => {
+  const screen = show({ columns: 120, rows: 16 });
+  screen.store.track("acme/busy");
+  const body = (n: number): string => Array.from({ length: 40 }, (_, i) => `Issue ${n} line ${i + 1}`).join("\n\n");
+  screen.store.putRepo(
+    "acme/busy",
+    listing("acme/busy", [], { openIssues: [issue("acme/busy", 1, { body: body(1) }), issue("acme/busy", 2, { body: body(2) })] }),
+  );
+  screen.store.pin("acme/busy", 1);
+  screen.store.pin("acme/busy", 2);
+
+  // Two half pages into the first Pinned Issue's body.
+  screen.app.press("D");
+  screen.app.press("D");
+  expect(screen.text()).toContain("↑");
+
+  // Unpinning it moves the focus to the other Issue, whose body starts at its top.
+  screen.app.press("p");
+
+  expect(screen.text()).toContain("Issue 2 line 1");
+  expect(screen.text()).not.toContain("↑");
+});
+
 test("o opens the focused Item on GitHub and y copies its link", () => {
   const screen = busy(show());
 
@@ -430,7 +482,7 @@ test("R reloads every repository on screen, and the corner says reloading until 
   expect(screen.text()).toContain("reloading…");
 
   screen.release();
-  await new Promise((resolve) => setTimeout(resolve, 0));
+  await flush();
 
   expect(screen.text()).toContain("updated just now");
 });
@@ -449,6 +501,18 @@ test("the corner says how old the oldest listing on screen is, reloading, or a r
   expect(screen.text()).toContain("updated 1m ago");
 });
 
+test("the corner ages only the repositories on screen", () => {
+  const screen = show();
+  screen.store.track("acme/quiet");
+  screen.store.track("acme/busy");
+  // The quiet repository shows nothing at all, and is fetched before the one that does.
+  screen.store.putRepo("acme/quiet", listing("acme/quiet", []));
+  screen.clock.advance(40_000);
+  screen.store.putRepo("acme/busy", listing("acme/busy", [pr("acme/busy", 7)]));
+
+  expect(screen.text()).toContain("updated just now");
+});
+
 test("a second front end's warning takes the footer until the first key, which does nothing else", () => {
   const screen = busy(show({ warning: "The website (pid 4821) also uses this store: both poll GitHub" }));
 
@@ -459,6 +523,13 @@ test("a second front end's warning takes the footer until the first key, which d
   expect(screen.text()).not.toContain("also uses this store");
   // `j` only dismissed the warning: the Preview still shows the first Item.
   expect(screen.text()).toContain("acme/busy#7");
+});
+
+test("the footer says the warning's key dismisses it", () => {
+  const screen = busy(show({ warning: "The website (pid 4821) also uses this store: both poll GitHub" }));
+
+  // The footer is the screen's last line, edge to edge.
+  expect(screen.screen().at(-1)?.trimEnd()).toBe("The website (pid 4821) also uses this store: both poll GitHub · any key dismisses");
 });
 
 test("Home says which empty it is: no repositories, or none with anything to show", () => {
