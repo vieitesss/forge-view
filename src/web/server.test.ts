@@ -125,6 +125,8 @@ const app = (
     githubRunner?: GhRunner;
     /** The Agent Runs' SDK; by default a run is refused, as no test here asks for one. */
     agentRunner?: AgentRunner;
+    /** The owner's GitHub login for the sidebar; by default it is already known. */
+    login?: () => string | null;
     /** A store to share with an earlier server, as a restart does. */
     store?: Store;
   } = {},
@@ -139,7 +141,7 @@ const app = (
     poller: options.poller ?? fakePoller([]),
     assets: options.assets ?? new Map([["app.js", "// app"]]),
     review: options.review ?? false,
-    login: "owner",
+    login: options.login ?? (() => "owner"),
     copilotReview: options.copilotReview ?? (async () => ({ status: "requested" })),
     updateBranch: options.updateBranch ?? (async () => ({ status: "updated" })),
     githubRunner: options.githubRunner ?? defaultGithub,
@@ -1781,6 +1783,22 @@ test("the Home link shows the ⌘⇧H shortcut the way Search shows ⌘K, and na
   expect(link).toContain(`title="Home (⌘⇧H)"`);
   expect(link).toContain(`aria-keyshortcuts="Meta+Shift+H Control+Shift+H"`);
   expect(link).toContain(`<span class="hint">⌘⇧H</span>`);
+});
+
+test("the sidebar's login may land after the first page, and the next page names it", async () => {
+  let known: string | null = null;
+  const { store, handler } = app({ login: () => known });
+  store.track("acme/app");
+  store.putRepo("acme/app", listing("acme/app", [pr("acme/app", 7)]));
+
+  // The site serves before the login is known (D1): the page is whole, the user line is not there.
+  const early = await (await get(handler, "/")).text();
+  expect(early).toContain(`#7`);
+  expect(early).not.toContain(`class="who"`);
+
+  known = "vieitesss";
+  const late = await (await get(handler, "/")).text();
+  expect(late).toContain(`<span class="who"><a href="https://github.com/vieitesss"`);
 });
 
 test("the sidebar rail draws the toggle, Search and Home from one octicon family", async () => {
