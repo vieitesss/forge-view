@@ -1,11 +1,12 @@
 // Server-side HTML shared by every page. `html` templates (html.ts), no framework.
 
+import { repoShort } from "../repo-id.ts";
 import { repoHref } from "./hrefs.ts";
 import { html, raw, type Child, type SafeHtml } from "./html.ts";
 import { BRAND_ICON, HOME_ICON, SEARCH_ICON, SIDEBAR_COLLAPSE_ICON, SIDEBAR_EXPAND_ICON } from "./icons.ts";
 import { STYLES, THEME_COLOR } from "./styles.ts";
 
-export const repoShort = (repo: string): string => repo.split("/")[1] ?? repo;
+export { repoShort };
 
 /**
  * The Track button and the note beside it that says why GitHub would not: what both untracked

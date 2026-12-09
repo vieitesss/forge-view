@@ -14,12 +14,10 @@ import type { Store } from "../store/index.ts";
 import { cornerText } from "./chrome.ts";
 import { TONE } from "./icons.ts";
 import { drawItem, flagsColumn, inside, FOCUS_BG } from "./item-list.ts";
+import { pageOf } from "./page.ts";
 import { PREVIEW_MIN_COLUMNS, drawPreview, type Lay, type PreviewView } from "./preview.ts";
 import { repoScreen } from "./repo-view.ts";
 import type { HelpEntry, Intent, Screen } from "./screen.ts";
-
-/** How many Items `d` and `u` move through: half of the list's rows, and an Item is two rows. */
-const pageOfItems = (rows: number): number => Math.max(1, Math.floor(rows / 4));
 
 /** What the footer says the keys do; the app adds the ones every screen answers. `?` says the same
  * in full sentences. These are the sketch's words: the common keys, and nothing else. */
@@ -178,8 +176,10 @@ export function homeScreen(deps: HomeDeps): Screen {
     const list = side ? side[0] : body;
     const preview = side ? side[1] : null;
 
+    // The focus stays inside the stops on screen; a key past the end clamps on the way in.
+    if (state.focus !== null) state.focus = Math.min(Math.max(0, state.focus), Math.max(0, model.stops.length - 1));
     const focus = focusOf(model);
-    state.page = pageOfItems(list.rows);
+    state.page = pageOf(list.rows, 2);
 
     // Where the focused row sits in the list, in lines from its top, so the list can scroll to it.
     const heightOf = (row: HomeRow): number => (row.kind === "item" ? 2 : 1);
