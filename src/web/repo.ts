@@ -5,6 +5,7 @@
 import type { Item, ListedPR, RepoItems } from "../github/index.ts";
 import type { Cached } from "../store/index.ts";
 import { ago } from "../home.ts";
+import { CLOSED_WINDOW, NO_CLOSED_ISSUES, NO_CLOSED_PRS, NO_OPEN_ISSUES, NO_OPEN_PRS } from "../repo.ts";
 import { avatar } from "./avatar.ts";
 import { itemIcon, itemStateClass } from "./badge.ts";
 import { flags } from "./home.ts";
@@ -25,23 +26,23 @@ function row(item: Item, now: number, flagSlots: Child): SafeHtml {
 const muted = (line: string): SafeHtml => html`<p class="muted">${line}</p>`;
 
 /** What the closed lists hold, said once under each: the cache keeps no further back. */
-const WINDOW_LINE = muted("Merged or closed in the last 30 days.");
+const WINDOW_LINE = muted(CLOSED_WINDOW);
 
 const openPRs = (prs: ListedPR[], now: number): SafeHtml =>
-  prs.length ? html`${prs.map((pr) => row(pr, now, flags(pr)))}` : muted("No open pull requests.");
+  prs.length ? html`${prs.map((pr) => row(pr, now, flags(pr)))}` : muted(NO_OPEN_PRS);
 
 const openIssues = (issues: Item[], now: number): SafeHtml =>
-  issues.length ? html`${issues.map((issue) => row(issue, now, null))}` : muted("No open issues.");
+  issues.length ? html`${issues.map((issue) => row(issue, now, null))}` : muted(NO_OPEN_ISSUES);
 
 const closedPRs = (prs: Item[], now: number): SafeHtml =>
   prs.length
     ? html`${prs.map((pr) => row(pr, now, null))}${WINDOW_LINE}`
-    : html`${muted("No pull requests merged or closed in the last 30 days.")}${WINDOW_LINE}`;
+    : html`${muted(NO_CLOSED_PRS)}${WINDOW_LINE}`;
 
 const closedIssues = (issues: Item[], now: number): SafeHtml =>
   issues.length
     ? html`${issues.map((issue) => row(issue, now, null))}${WINDOW_LINE}`
-    : html`${muted("No issues closed in the last 30 days.")}${WINDOW_LINE}`;
+    : html`${muted(NO_CLOSED_ISSUES)}${WINDOW_LINE}`;
 
 /** One option of a tab's switch: its own count, and the hash that selects it. */
 const option = (tab: string, list: "open" | "closed", count: number): SafeHtml =>

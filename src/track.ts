@@ -45,3 +45,26 @@ export function lostSentence(counts: ReadonlyArray<{ name: string; count: number
   const list = named.length === 1 ? named[0]! : `${named.slice(0, -1).join(", ")} and ${named.at(-1)!}`;
   return `Its ${list} will be deleted.`;
 }
+
+/**
+ * What untracking a repository would delete, in the glossary's names: the store's Pinned Issues,
+ * and whatever records the caller keeps for it — the website's Agent Sessions, nothing for a
+ * front end that keeps none. Null when it has nothing to lose. The caller asks before untracking,
+ * since only it knows how to ask.
+ */
+export function untrackLoss(
+  store: Store,
+  repo: string,
+  records: ReadonlyArray<{ name: string; count: number }> = [],
+): string | null {
+  return lostSentence([{ name: "Pinned Issue", count: store.pins().filter((pin) => pin.repo === repo).length }, ...records]);
+}
+
+/**
+ * Untracks a repository: `stop` ends what the caller holds for it, then everything Forge View held
+ * about it is forgotten (GLOSSARY.md, "Tracked Repository"). What it would lose is `untrackLoss`'s.
+ */
+export function untrack(store: Store, repo: string, stop?: (repo: string) => void): void {
+  stop?.(repo);
+  store.untrack(repo);
+}
