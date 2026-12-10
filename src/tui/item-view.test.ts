@@ -1426,7 +1426,10 @@ const reviewed = (id: string, at: string, state: Review["state"], body: string, 
 const comments = (at: string, body: string, path: string | null, line: number | null, extra: Partial<Comment> = {}): Comment =>
   said(`thread-${path}-${line}-${at}`, at, body, { path, line, ...extra });
 
-/** The History the sketch draws: a commit, a comment, a review with a body, and two threads. */
+/**
+ * The History the sketch draws: a commit, a comment, a review with a body and a thread it started, and
+ * a second, resolved thread that no review in the list claims.
+ */
 const withHistory = (extra: Partial<ItemDetail> = {}): ItemDetail =>
   detail(pr("acme/busy", 7), {
     commits: [{ ...commit(HEAD), headline: "test(github): cover two installations refreshing at once", committedDate: ago(2 * HOUR) }],
@@ -1437,8 +1440,8 @@ const withHistory = (extra: Partial<ItemDetail> = {}): ItemDetail =>
         resolved: false,
         outdated: false,
         comments: [
-          comments(ago(6 * HOUR), "Should this lock be per installation?", "src/github/app/auth.ts", 42),
-          comments(ago(6 * HOUR - MINUTE), "Yes, keyed by installation id now.", "src/github/app/auth.ts", 42, { author: "owner" }),
+          comments(ago(6 * HOUR), "Should this lock be per installation?", "src/github/app/auth.ts", 42, { reviewId: "pullrequestreview-1" }),
+          comments(ago(6 * HOUR - MINUTE), "Yes, keyed by installation id now.", "src/github/app/auth.ts", 42, { author: "owner", reviewId: "pullrequestreview-1" }),
         ],
       },
       {
@@ -1463,8 +1466,8 @@ test("the History tab draws its entries newest first, each with its kind and its
   // The `newest first` line stands over the entries, which follow it.
   expect(lines[at("newest first")]).toContain("newest first");
 
-  // Newest first: the commit at 2h, the review at 5h, the thread at its first comment's 6h, the
-  // comment at 2d, and the resolved thread at 3d.
+  // Newest first: the commit at 2h, the review at 5h, the thread under that review at its first
+  // comment's 6h, the comment at 2d, and the resolved thread at 3d.
   const commit = at("test(github): cover two installations refreshing at once");
   const review = at("alambike · changes requested");
   const thread = at("src/github/app/auth.ts:42");
@@ -1476,17 +1479,20 @@ test("the History tab draws its entries newest first, each with its kind and its
   expect(thread).toBeLessThan(comment);
   expect(comment).toBeLessThan(resolved);
 
-  // The kind's icon sits in a left column, the same one on every entry, two columns before the title.
-  const titleColumn = lines[thread]!.indexOf("src/github/app/auth.ts:42");
-  expect(lines[thread]![titleColumn - 2]).toBe(NF.thread);
+  // The kind's icon sits in a left column, the same one on every entry, two columns before the title
+  // — save a thread, which sits two columns in under the review that started it.
+  const titleColumn = lines[commit]!.indexOf(NF.commit) + 2;
   expect(lines[review]!.indexOf(NF.changes)).toBe(titleColumn - 2);
-  expect(lines[commit]!.indexOf(NF.commit)).toBe(titleColumn - 2);
   expect(lines[comment]!.indexOf(NF.comment)).toBe(titleColumn - 2);
+  expect(lines[resolved]!.indexOf(NF.thread)).toBe(titleColumn - 2);
+  const nestedTitle = lines[thread]!.indexOf("src/github/app/auth.ts:42");
+  expect(nestedTitle).toBe(titleColumn + 2);
+  expect(lines[thread]!.indexOf(NF.thread)).toBe(nestedTitle - 2);
 
-  // The thread's summary, as the website writes it, and the age at the right edge.
-  expect(lines[thread]).toContain("src/github/app/auth.ts:42   alambike · 2 comments · open");
+  // The thread's header says where it hangs, then its state, and the age at the right edge.
+  expect(lines[thread]).toContain("src/github/app/auth.ts:42   open");
   expect(lines[thread]!.trimEnd()).toEndWith("6h ago");
-  expect(lines[resolved]).toContain("src/provisioner/client.ts:88   alambike · 1 comment · resolved · outdated");
+  expect(lines[resolved]).toContain("src/provisioner/client.ts:88   resolved · outdated");
   expect(lines[resolved]!.trimEnd()).toEndWith("3d ago");
   // A commit says who made it beside its age.
   expect(lines[commit]!.trimEnd()).toEndWith("owner · 2h ago");
@@ -1506,18 +1512,18 @@ test("each History kind leads with its icon and no kind word", () => {
   page.app.press("2");
   const lines = page.screen();
   const row = (text: string): number => lines.findIndex((line) => line.includes(text));
-  const thread = row("src/github/app/auth.ts:42");
-  const kindColumn = lines[thread]!.indexOf(NF.thread);
+  // A thread nested under its review carries its icon two columns past the left column's.
+  const kindColumn = lines[row("test(github): cover two installations refreshing at once")]!.indexOf(NF.commit);
   // Each kind's own icon stands in the one kind column: the commit's, the comment's, the thread's,
   // and the review's state's.
-  const heads: Array<readonly [number, string]> = [
-    [row("test(github): cover two installations refreshing at once"), NF.commit],
-    [row("alambike · changes requested"), NF.changes],
-    [thread, NF.thread],
-    [row("rgarcia-prefapp"), NF.comment],
-    [row("src/provisioner/client.ts:88"), NF.thread],
+  const heads: Array<readonly [number, string, number]> = [
+    [row("test(github): cover two installations refreshing at once"), NF.commit, kindColumn],
+    [row("alambike · changes requested"), NF.changes, kindColumn],
+    [row("src/github/app/auth.ts:42"), NF.thread, kindColumn + 2],
+    [row("rgarcia-prefapp"), NF.comment, kindColumn],
+    [row("src/provisioner/client.ts:88"), NF.thread, kindColumn],
   ];
-  for (const [at, glyph] of heads) expect(lines[at]![kindColumn]).toBe(glyph);
+  for (const [at, glyph, column] of heads) expect(lines[at]![column]).toBe(glyph);
 
   // The kind word is gone: left of the headline's own column sit the fold marker and the icon.
   for (const [at] of heads) expect(lines[at]!.slice(0, kindColumn + 2)).not.toMatch(/\b(commit|comment|review|thread)/);
@@ -1535,7 +1541,7 @@ test("the timeline runs down the icons' column, from the first entry to the last
   page.app.press("2");
   const lines = page.screen();
   const row = (text: string): number => lines.findIndex((line) => line.includes(text));
-  const iconColumn = lines[row("src/github/app/auth.ts:42")]!.indexOf(NF.thread);
+  const iconColumn = lines[row("test(github): cover two installations refreshing at once")]!.indexOf(NF.commit);
   const glyph = (at: number): string => lines[at]![iconColumn] ?? " ";
 
   // The line runs through a body and through the blank row after an entry, so the icons sit on it.
@@ -1543,6 +1549,11 @@ test("the timeline runs down the icons' column, from the first entry to the last
   expect(glyph(row("test(github): cover two installations refreshing at once") + 1)).toBe("│");
   // The cursor's band runs unbroken across its head row, the icon's column included.
   expect(page.app.cell(iconColumn, row("test(github): cover two installations refreshing at once")).bg).toBe(LIGHT.focusBg);
+  // A thread nested under its review is off the line: the header, its comments and the blank row
+  // after them carry none of it.
+  const nested = row("src/github/app/auth.ts:42");
+  const afterNest = row("rgarcia-prefapp");
+  for (let at = nested; at < afterNest; at += 1) expect(glyph(at)).not.toBe("│");
   // It stops at the last entry: nothing below the last icon carries it.
   const last = row("src/provisioner/client.ts:88");
   expect(glyph(last)).toBe(NF.thread);
@@ -1622,14 +1633,177 @@ test("a body is laid out through the Overview's Markdown, indented under its hea
   // The renderer draws a list with its own bullet, one a line.
   expect(row("• two")).toBe(row("• one") + 1);
 
-  // A thread's comment puts its author first, its text four columns on, as the sketch draws it.
-  expect(lines.some((line) => line.includes("alambike    Should this lock be per installation?"))).toBe(true);
-  expect(lines.some((line) => line.includes("owner    Yes, keyed by installation id now."))).toBe(true);
+  // A thread's comment leads with its author and age on a line of its own, its body under it at the
+  // entry's own column: the author no longer pushes the text to the right.
+  const titleColumn = lines[row("src/a.ts:42")]!.indexOf("src/a.ts:42");
+  const first = row("Should this lock be per installation?");
+  expect(lines[first - 1]).toContain("alambike ·");
+  expect(lines[first - 1]!.indexOf("alambike ·")).toBe(titleColumn);
+  expect(lines[first]!.indexOf("Should this lock be per installation?")).toBe(titleColumn);
+  const second = row("Yes, keyed by installation id now.");
+  expect(lines[second - 1]).toContain("owner ·");
+  expect(lines[second]!.indexOf("Yes, keyed by installation id now.")).toBe(titleColumn);
 
   // Bodies sit in the entry's own column, under its title, not under the kind label.
-  const titleColumn = lines[row("src/a.ts:42")]!.indexOf("src/a.ts:42");
   expect(lines[row("• one")]!.indexOf("• one")).toBe(titleColumn);
-  expect(lines.find((line) => line.includes("alambike    Should"))!.indexOf("alambike    Should")).toBe(titleColumn);
+});
+
+test("a thread nests under the review that started it, indented, and is a stop of its own", () => {
+  const page = show({ columns: 120, rows: 40 });
+  page.store.track("acme/busy");
+  page.store.putItem("acme/busy", 7, withHistory());
+
+  page.app.press("2");
+  const lines = page.screen();
+  const row = (text: string): number => lines.findIndex((line) => line.includes(text));
+
+  // GitHub's card: the review, its body, the thread it started, and the comments inside the thread,
+  // all before the entry that follows.
+  const review = row("alambike · changes requested");
+  const body = row("A second 401 must not be swallowed.");
+  const thread = row("src/github/app/auth.ts:42");
+  const first = row("Should this lock be per installation?");
+  expect(review).toBeLessThan(body);
+  expect(body).toBeLessThan(thread);
+  expect(thread).toBeLessThan(first);
+  expect(first).toBeLessThan(row("rgarcia-prefapp"));
+
+  // Two columns in from the entries that stand on their own: the review's body column plus the nest.
+  const reviewBody = lines[body]!.indexOf("A second 401");
+  expect(lines[thread]!.indexOf("src/github/app/auth.ts:42")).toBe(reviewBody + 2);
+  expect(lines[first]!.indexOf("Should this lock")).toBe(reviewBody + 2);
+
+  // The cursor stops on the review, then on its thread, then on the next entry: the thread is one
+  // stop of its own, not part of the review's body.
+  expect(bandOf(page)).toContain(NF.commit);
+  page.app.press("j");
+  expect(bandOf(page)).toContain(NF.changes);
+  page.app.press("j");
+  expect(bandOf(page)).toContain("src/github/app/auth.ts:42");
+  expect(bandOf(page).trimStart()).toStartWith("▾");
+  page.app.press("j");
+  expect(bandOf(page)).toContain("rgarcia-prefapp");
+});
+
+test("a thread nests by its first comment's review, whatever review the replies name", () => {
+  const page = show({ columns: 120, rows: 40 });
+  page.store.track("acme/busy");
+  // A reply lands in a review of its own, usually an empty one: the thread stays where it started.
+  page.store.putItem(
+    "acme/busy",
+    7,
+    detail(pr("acme/busy", 7), {
+      reviews: [
+        reviewed("pullrequestreview-1", ago(5 * HOUR), "COMMENTED", "", "copilot-pull-request-reviewer"),
+        reviewed("pullrequestreview-2", ago(4 * HOUR), "COMMENTED", ""),
+      ],
+      reviewThreads: [
+        {
+          resolved: false,
+          outdated: false,
+          comments: [
+            comments(ago(6 * HOUR), "Thread first", "src/a.ts", 4, { reviewId: "pullrequestreview-1" }),
+            comments(ago(5 * HOUR), "Thread reply", "src/a.ts", 4, { reviewId: "pullrequestreview-2", author: "owner" }),
+          ],
+        },
+      ],
+    }),
+  );
+
+  page.app.press("2");
+  const lines = page.screen();
+  const row = (text: string): number => lines.findIndex((line) => line.includes(text));
+  // The review that started the thread, then the thread; the reply's empty review says nothing.
+  expect(row("copilot-pull-request-reviewer · commented")).toBeLessThan(row("src/a.ts:4"));
+  expect(row("src/a.ts:4")).toBeLessThan(row("Thread first"));
+  expect(row("Thread first")).toBeLessThan(row("Thread reply"));
+  expect(lines.some((line) => /ghost · commented/.test(line))).toBe(false);
+});
+
+test("a thread whose review is not in the list stays an entry of its own", () => {
+  const page = show({ columns: 120, rows: 40 });
+  page.store.track("acme/busy");
+  page.store.putItem(
+    "acme/busy",
+    7,
+    detail(pr("acme/busy", 7), {
+      reviews: [reviewed("pullrequestreview-1", ago(5 * HOUR), "COMMENTED", "A review with no threads.")],
+      reviewThreads: [
+        { resolved: false, outdated: false, comments: [comments(ago(6 * HOUR), "Loose thread", "src/a.ts", 4, { reviewId: "pullrequestreview-9" })] },
+        { resolved: false, outdated: false, comments: [comments(ago(7 * HOUR), "Older loose thread", "src/b.ts", 9)] },
+      ],
+    }),
+  );
+
+  page.app.press("2");
+  const lines = page.screen();
+  const row = (text: string): number => lines.findIndex((line) => line.includes(text));
+  const review = row("alambike · commented");
+  // Both threads stand on their own, in the left column and newest first, under the review at 5h.
+  const column = lines[row("src/a.ts:4")]!.indexOf(NF.thread);
+  expect(lines[row("src/b.ts:9")]!.indexOf(NF.thread)).toBe(column);
+  expect(review).toBeLessThan(row("src/a.ts:4"));
+  expect(row("src/a.ts:4")).toBeLessThan(row("src/b.ts:9"));
+  expect(lines[row("Loose thread")]!.indexOf("Loose thread")).toBe(column + 2);
+});
+
+test("a review that only left threads shows, and its resolved thread starts folded", () => {
+  const page = show({ columns: 120, rows: 40 });
+  page.store.track("acme/busy");
+  page.store.putItem(
+    "acme/busy",
+    7,
+    detail(pr("acme/busy", 7), {
+      reviews: [reviewed("pullrequestreview-1", ago(5 * HOUR), "COMMENTED", "", "copilot-pull-request-reviewer")],
+      reviewThreads: [
+        { resolved: true, outdated: true, comments: [comments(ago(6 * HOUR), "Settled question", "src/a.ts", 4, { reviewId: "pullrequestreview-1" })] },
+        { resolved: false, outdated: false, comments: [comments(ago(5 * HOUR), "Still open", "src/b.ts", 9, { reviewId: "pullrequestreview-1" })] },
+      ],
+    }),
+  );
+
+  page.app.press("2");
+  const lines = page.screen();
+  const row = (text: string): number => lines.findIndex((line) => line.includes(text));
+  // An empty body is no reason to drop the review: the threads are what it said.
+  expect(row("copilot-pull-request-reviewer · commented")).toBeGreaterThan(-1);
+  // GitHub heads a thread with its place and its state, both muted after the place.
+  const header = row("src/a.ts:4");
+  expect(lines[header]).toContain("src/a.ts:4   resolved · outdated");
+  const at = lines[header]!.indexOf("resolved");
+  expect(page.app.cell(at, header).dim).toBe(true);
+
+  // The resolved one starts folded to its header line; the open one starts unfolded.
+  expect(page.text()).not.toContain("Settled question");
+  expect(page.text()).toContain("Still open");
+  // Its own fold still opens it.
+  page.app.press("j");
+  expect(bandOf(page)).toContain("src/a.ts:4");
+  page.app.press("enter");
+  expect(page.text()).toContain("Settled question");
+});
+
+test("folding a review folds its threads away, and the cursor leaves them", () => {
+  const page = show({ rows: 40 });
+  page.store.track("acme/busy");
+  page.store.putItem("acme/busy", 7, withHistory());
+
+  page.app.press("2");
+  page.app.press("j");
+  expect(bandOf(page)).toContain(NF.changes);
+  page.app.press("h");
+  expect(page.text()).not.toContain("src/github/app/auth.ts:42");
+  expect(page.text()).not.toContain("Should this lock be per installation?");
+  expect(bandOf(page)).toContain(NF.changes);
+
+  // The folded review's threads are off the screen, so the cursor's next stop is the entry under it.
+  page.app.press("j");
+  expect(bandOf(page)).toContain("rgarcia-prefapp");
+  // Unfolding the review brings the thread back, and the keys reach it again.
+  page.app.press("k");
+  page.app.press("l");
+  page.app.press("j");
+  expect(bandOf(page)).toContain("src/github/app/auth.ts:42");
 });
 
 /** The work a frame asks for on prose: how many bodies it turned from HTML into Markdown, and how

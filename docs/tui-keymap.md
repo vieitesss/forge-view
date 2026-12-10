@@ -62,9 +62,13 @@ The top-right corner always shows the data age, such as `updated 40s ago`. After
 
 ### History
 
+Commits, comments, reviews and review threads, newest first. A thread nests under the review its
+first comment came from, as GitHub shows it, and indented; a review that only left inline comments
+shows too. Each thread keeps its own fold and its own place under the cursor.
+
 | Key | Action |
 |---|---|
-| `enter`, `h`, `l` | fold or unfold the entry (a commit is one line) |
+| `enter`, `h`, `l` | fold or unfold the entry (a commit is one line; a review's fold hides the threads it started) |
 | `o`/`y` | open or copy the focused entry (commit, review, comment, or thread) on GitHub |
 | `gd` on a thread | jump to the thread's file and line in the Diff |
 
