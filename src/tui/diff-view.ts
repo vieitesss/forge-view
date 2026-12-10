@@ -149,8 +149,6 @@ export interface DiffView {
   showsSplit: boolean;
   /** Writes a choice the owner made, so the next run opens the same way; a no-op without a store. */
   remember: <K extends DiffSettingKey>(key: K, value: DiffSettings[K]) => void;
-  /** A `g` that a second `g` makes `gg`. */
-  halfG: boolean;
   /** A `z` that `z`, `space` or `enter` makes a chord: where the cursor's line then goes. */
   halfZ: boolean;
 }
@@ -207,7 +205,6 @@ export function createDiffView(files: readonly ChangedFile[], options: DiffOptio
     split,
     showsSplit: split === true,
     remember: options.remember ?? (() => {}),
-    halfG: false,
     halfZ: false,
   };
 }
@@ -1002,10 +999,8 @@ function tokensOf(ink: Ink | null, line: Line, row: Row, slot: number): readonly
  */
 export function diffKey(view: DiffView, key: Key): boolean | PaneIntent {
   const plain = !key.ctrl && !key.alt;
-  // A held `g` waits for its second, and anything else forgets it.
-  if (!(plain && key.text === "g")) view.halfG = false;
-  // So does a held `z`, whose second may be `z`, `space` or `enter`: those three are the chord's
-  // here, never the pane's, so `z space` does not fold and `z enter` does not open.
+  // A held `z`, whose second may be `z`, `space` or `enter`: those three are the chord's here, never
+  // the pane's, so `z space` does not fold and `z enter` does not open.
   if (view.halfZ) {
     view.halfZ = false;
     const anchor = plain ? (key.name === "enter" ? "top" : Z_CHORD[key.text]) : undefined;
@@ -1054,7 +1049,7 @@ export function diffKey(view: DiffView, key: Key): boolean | PaneIntent {
   }
   // `]`/`[` and `}`/`{` name a place in the diff, not a pane: they move its cursor from either.
   if (jumpKey(view, key, plain)) return true;
-  // `z` waits for the second key of a chord, as `g` does for `gg`.
+  // `z` waits for the second key of a chord, as the page's `g` waits for its second.
   if (plain && key.text === "z") {
     view.halfZ = true;
     return true;
@@ -1149,12 +1144,11 @@ function follow(view: DiffView, line: { entry: DiffFile }): void {
 
 /**
  * The vertical motions, the same in both panes: `j`/`k`, `d`/`u` and their `ctrl` forms, a page of
- * half, and `gg`/`G` for the ends. True when the key moved the cursor, which the draw then shows.
+ * half, and `G` for the last. True when the key moved the cursor, which the draw then shows.
  */
 function moveKey(view: DiffView, scroll: Scroll, key: Key, plain: boolean, last: number): boolean {
   const move = (to: number): true => {
     scroll.cursor = clamp(to, last);
-    view.halfG = false;
     return true;
   };
 
@@ -1162,15 +1156,15 @@ function moveKey(view: DiffView, scroll: Scroll, key: Key, plain: boolean, last:
   if (key.name === "up" || (plain && key.text === "k")) return move(scroll.cursor - 1);
   if ((key.ctrl && key.text === "d") || (plain && key.text === "d")) return move(scroll.cursor + scroll.page);
   if ((key.ctrl && key.text === "u") || (plain && key.text === "u")) return move(scroll.cursor - scroll.page);
-  if (!plain) return false;
-  if (key.text === "G") return move(last);
-  if (key.text !== "g") return false;
-  // A lone `g` waits for its second; this draw has already forgotten the one before it.
-  if (!view.halfG) {
-    view.halfG = true;
-    return true;
-  }
-  return move(0);
+  if (plain && key.text === "G") return move(last);
+  return false;
+}
+
+/** `gg`: the cursor to the top of the pane the keys are on: the line above the patch's first, or the
+ * tree's first row. The page feeds the chord and calls this, so the Diff owns one key of it here. */
+export function diffTop(view: DiffView): true {
+  (view.focus === "tree" ? view.tree : view.diff).cursor = 0;
+  return true;
 }
 
 function treeKey(view: DiffView, key: Key, plain: boolean): boolean {

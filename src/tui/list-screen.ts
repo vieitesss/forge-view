@@ -6,6 +6,7 @@
 
 import { split, type Frame, type Key, type Rect } from "tui";
 
+import { gChord } from "./chord.ts";
 import { clampListTop, type ItemRow } from "./item-list.ts";
 import { pageOf } from "./page.ts";
 import { PREVIEW_MIN_COLUMNS, keyPreview, type PreviewView } from "./preview.ts";
@@ -102,7 +103,7 @@ export function createListScreen<T>(spec: ListSpec<T>, deps: ListDeps): ListScre
   /** The last stop's index, as the rows on hand left it: what moving the keys clamps against. */
   let last = 0;
   /** A `g` that a second `g` makes `gg`. */
-  let chord = false;
+  const chord = gChord();
   /** Whether the last draw put a Preview beside the list. */
   let besideDrawn = false;
 
@@ -158,26 +159,21 @@ export function createListScreen<T>(spec: ListSpec<T>, deps: ListDeps): ListScre
     const plain = !input.ctrl && !input.alt;
     // A paste is text, not keys: the keys that reach past the screen need a keystroke of its own.
     const alone = input.alone;
-    // A held `g` waits for its second, and anything else forgets it.
-    if (!(plain && input.text === "g")) chord = false;
 
     // The keys every list answers: one Item, half a page, and the ends.
     const moved = (to: number): true => {
       move(to);
       return true;
     };
+    // A held `g` waits for its second, and anything else forgets it: the second is the list's start.
+    const answer = chord.feed(input);
+    if (answer === "held") return true;
+    if (answer === "gg") return moved(spec.start(stops));
     if (input.name === "down" || (plain && input.text === "j")) return moved(here + 1);
     if (input.name === "up" || (plain && input.text === "k")) return moved(here - 1);
     if ((input.ctrl && input.text === "d") || (plain && input.text === "d")) return moved(here + page);
     if ((input.ctrl && input.text === "u") || (plain && input.text === "u")) return moved(here - page);
     if (plain && input.text === "G") return moved(spec.end(stops));
-    if (plain && input.text === "g") {
-      if (!chord) {
-        chord = true;
-        return true;
-      }
-      return moved(spec.start(stops));
-    }
     if (keyPreview(view, input)) return true;
     // `o` opens the focused Item on GitHub and `y` copies its link: a keystroke of its own, on an Item.
     if (plain && alone && focused) {
@@ -208,7 +204,7 @@ export function createListScreen<T>(spec: ListSpec<T>, deps: ListDeps): ListScre
 
   function move(to: number): void {
     focus = Math.max(0, Math.min(last, to));
-    chord = false;
+    chord.forget();
     // Another Item's Preview starts at its own top.
     view.top = 0;
   }
@@ -216,7 +212,7 @@ export function createListScreen<T>(spec: ListSpec<T>, deps: ListDeps): ListScre
   function reset(): void {
     focus = 0;
     top = 0;
-    chord = false;
+    chord.forget();
     view.top = 0;
   }
 
@@ -226,7 +222,7 @@ export function createListScreen<T>(spec: ListSpec<T>, deps: ListDeps): ListScre
     focusedStop,
     move,
     reset,
-    awaitingG: () => chord,
+    awaitingG: () => chord.waiting(),
     previewDrawn: () => besideDrawn,
   };
 }

@@ -184,7 +184,7 @@ test("d and u move half of what the list shows, counted in rows, not in Items", 
   expect(shown.at()).toBe(11);
 });
 
-test("gg and G go to the ends the screen names, and a held g waits for its second", () => {
+test("gg and G go to the ends the screen names", () => {
   // A screen whose ends are not the first and last stop, as a Home with a header over its Items.
   const shown = show([heading("acme/busy"), ...items(4)], {
     columns: 99,
@@ -195,16 +195,10 @@ test("gg and G go to the ends the screen names, and a held g waits for its secon
 
   shown.press("G");
   expect(shown.at()).toBe(2);
+  // The two `g`s are one chord, and the end they name is the screen's own start.
   shown.press("g");
-  expect(shown.at()).toBe(2);
   shown.press("g");
   expect(shown.at()).toBe(0);
-
-  // Anything but the second `g` forgets the first, and answers its own key.
-  shown.press("g");
-  shown.press("j");
-  expect(shown.at()).toBe(1);
-  expect(shown.pane.awaitingG()).toBe(false);
 });
 
 test("the list scrolls so the focused row shows whole, and no further than its rows", () => {

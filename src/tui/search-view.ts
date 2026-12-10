@@ -10,6 +10,7 @@ import { itemMark } from "../marks.ts";
 import { repoShort } from "../repo-id.ts";
 import type { RepoCounts, SearchGroups, SearchHit, UntrackedRef } from "../search.ts";
 import { drawRule, drawScrollMark, overlay } from "./chrome.ts";
+import { feedChord } from "./chord.ts";
 import { NF, drawn, flagSlots, type Drawn } from "./icons.ts";
 import { palette } from "./palette.ts";
 
@@ -39,7 +40,8 @@ export interface SearchState {
   focus: SearchFocus;
   /** The first result line on screen, which `draw` moves to keep the cursor's row in the box. */
   top: number;
-  /** A held `g` waiting for its second, which `key` forgets on any other keystroke. */
+  /** A held `g` waiting for its second, which `key` forgets on any other keystroke: the chord's
+   * half-typed `g`, kept here because this state is immutable (chord.ts holds the rule). */
   halfG: boolean;
   /** How many rows `d` and `u` move through: half of the results, which `draw` counts. */
   page: number;
@@ -353,9 +355,9 @@ export function key(state: SearchState, input: Key, groups: SearchGroups): { sta
   const cursor = Math.max(0, Math.min(state.cursor, last));
   const row = rows[cursor];
   const plain = !input.ctrl && !input.alt;
-  // A held `g` waits for its second, and any other keystroke forgets it.
-  const held = plain && input.text === "g";
-  const base: SearchState = held ? state : { ...state, halfG: false };
+  // A key that is not the chord's second forgets a half `g`; what a `g` itself is, the results ask
+  // the chord's rule, since this state is immutable and holds the `g` rather than a chord object.
+  const base: SearchState = { ...state, halfG: false };
   const stay = { state: base, intent: null };
 
   const typed = (query: string): SearchState => ({ ...base, query, cursor: 0, top: 0 });
@@ -374,7 +376,12 @@ export function key(state: SearchState, input: Key, groups: SearchGroups): { sta
     if (input.name === "backspace") return { state: typed(base.query.slice(0, -1)), intent: null };
     if (plain && input.name === "char" && input.text) return { state: typed(base.query + input.text), intent: null };
   } else {
-    // The results have them: every list key the keymap gives a list, and `/` back to the query.
+    // The chord first: `gg` goes to the first row, a lone `g` waits there for its second, and a `g`
+    // before any other key is forgotten. The results have the list keys the keymap gives a list, and
+    // `/` back to the query.
+    const chord = feedChord(state.halfG, input);
+    if (chord.answer === "held") return { state: { ...base, halfG: true }, intent: null };
+    if (chord.answer === "gg") return { state: move(0), intent: null };
     if (plain && input.text === "/") return { state: { ...base, focus: "query" }, intent: null };
     if (plain && input.text === "j") return { state: move(cursor + 1), intent: null };
     if (plain && input.text === "k") return { state: move(cursor - 1), intent: null };
@@ -383,7 +390,6 @@ export function key(state: SearchState, input: Key, groups: SearchGroups): { sta
     if (input.ctrl && input.text === "d") return { state: move(cursor + base.page), intent: null };
     if (input.ctrl && input.text === "u") return { state: move(cursor - base.page), intent: null };
     if (plain && input.text === "G") return { state: move(last), intent: null };
-    if (held) return { state: base.halfG ? move(0) : { ...base, halfG: true }, intent: null };
     if (plain && input.text === "l") return { state: base, intent: row ? enterIntent(row) : null };
   }
 
