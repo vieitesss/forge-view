@@ -281,10 +281,16 @@ export function createHandler(deps: AppDeps): (request: Request) => Promise<Resp
 
   /**
    * This repository's Home section, read from the cache as it stands now; null when it has nothing
-   * to show. src/home.ts decides what Home holds.
+   * to show. src/home.ts decides what Home holds. `failure` is the read's own error when the fetch
+   * threw instead of recording one, so the section says why it is empty all the same.
    */
-  const sectionOf = (repo: string, listing: Cached<RepoItems> | null, now: number): { section: HomeSection; html: SafeHtml } | null => {
-    const section = homeSection(store, repo, errorOf(repo), listing);
+  const sectionOf = (
+    repo: string,
+    listing: Cached<RepoItems> | null,
+    now: number,
+    failure: string | null = errorOf(repo),
+  ): { section: HomeSection; html: SafeHtml } | null => {
+    const section = homeSection(store, repo, failure, listing);
     return section === null ? null : { section, html: repoSection(section, now) };
   };
 
@@ -308,9 +314,16 @@ export function createHandler(deps: AppDeps): (request: Request) => Promise<Resp
     return streamedPage(request, shell(HOME_TITLE, "home", homeContent(sections, empty), true), pageEnd(review), async (send) => {
       await Promise.all(
         pending.map(async (repo) => {
-          await poller.refreshRepo(repo);
+          let thrown: string | null = null;
+          try {
+            await poller.refreshRepo(repo);
+          } catch (error) {
+            // One repository's read throwing is that repository's failure, not the page's: its own
+            // line says why, and the repositories after it still stream in.
+            thrown = error instanceof Error ? error.message : String(error);
+          }
           // The refresh is what tells the store an Issue closed, so the pins are read after it.
-          const shown = sectionOf(repo, store.getRepo(repo), clock());
+          const shown = sectionOf(repo, store.getRepo(repo), clock(), thrown ?? errorOf(repo));
           if (shown) visible++;
           send("repo", { repo, html: shown?.html ?? "" });
         }),

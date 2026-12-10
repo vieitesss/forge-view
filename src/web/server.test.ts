@@ -423,6 +423,30 @@ test("a repository whose Pins are all Home shows streams its section in once its
   }
 });
 
+test("a repository whose refresh throws says why under that repository, and Home's other sections still stream", async () => {
+  const poller = fakePoller(["acme/broken", "acme/fresh"], {
+    onRefresh: async (repo) => {
+      if (repo === "acme/broken") throw new Error("the store refused the write");
+      await store?.putRepo(repo, listing(repo, [pr(repo, 3, { title: "Brand new" })]));
+    },
+  });
+  const { store: s, handler } = app({ poller });
+  s.track("acme/broken");
+  s.track("acme/fresh");
+
+  const html = await (await get(handler, "/")).text();
+  const streamed = (repo: string): string =>
+    sections(html).find((section) => section.name === "repo" && section.payload.repo === repo)?.payload.html ?? "";
+
+  // One failure, one message: the repository's own line, where its section stands. The document's
+  // own error line would say the same thing a second time.
+  expect(streamed("acme/broken")).toContain("could not refresh: the store refused the write");
+  expect(settled(html)).toContain("could not refresh: the store refused the write");
+  // One repository's read failing is not the page's: the repositories after it still stream in.
+  expect(streamed("acme/fresh")).toContain("Brand new");
+  expect(sections(html).map((section) => section.name)).not.toContain("error");
+});
+
 test("the review overlay's send route refuses a POST from another page", async () => {
   const { handler } = app({ review: true, assets: new Map([["feedback.js", "// overlay"]]) });
   const send = (headers: Record<string, string>) =>

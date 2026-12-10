@@ -18,51 +18,6 @@ afterEach(() => {
   delete globals["window"];
 });
 
-/** One DOM node, as much of it as a streamed section's failure line touches. */
-interface FakeNode {
-  className: string;
-  textContent: string;
-  role: string;
-  children: FakeNode[];
-  setAttribute: (name: string, value: string) => void;
-  append: (child: FakeNode) => void;
-}
-
-/** A page whose `<main>` is where a section's failure goes, and an empty `window` to take over. */
-const page = () => {
-  const node = (): FakeNode => {
-    const it: FakeNode = {
-      className: "",
-      textContent: "",
-      role: "",
-      children: [],
-      setAttribute: (name, value) => {
-        if (name === "role") it.role = value;
-      },
-      append: (child) => it.children.push(child),
-    };
-    return it;
-  };
-  const main = node();
-  globals["document"] = {
-    createElement: () => node(),
-    querySelector: (selector: string) => (selector === "main" ? main : null),
-  };
-  globals["window"] = { __pending: [] };
-  return { main };
-};
-
-test("a section that failed says so in a line the page announces", () => {
-  const { main } = page();
-  (globals["window"] as { __pending: Array<[string, unknown]> }).__pending = [["error", { message: "boom" }]];
-
-  installSections();
-
-  const [line] = main.children;
-  expect(line?.role).toBe("status");
-  expect(line?.textContent).toBe("could not load: boom");
-});
-
 /** One element of a rendered page: its tag, its class and data attributes, and what it holds. */
 interface FakeElement {
   tag: string;
@@ -93,6 +48,8 @@ interface FakeElement {
   addEventListener: () => void;
   removeAttribute: (name: string) => void;
   remove: () => void;
+  /** Markup appended after this element's contents, as a section's failure line lands in `<main>`. */
+  insertAdjacentHTML: (where: string, markup: string) => void;
 }
 
 /** Tags markup leaves open: nothing nests inside them. */
@@ -185,6 +142,12 @@ const elementOf = (tag: string, raw: string): FakeElement => {
       if (name.startsWith("data-")) delete node.dataset[dataKey(name.slice("data-".length))];
     },
     remove: () => void unlink(node),
+    insertAdjacentHTML: (_where, markup) => {
+      for (const child of treeOf(markup).children) {
+        if (typeof child !== "string") child.parent = node;
+        node.children.push(child);
+      }
+    },
   };
   // A section replaces an element by its markup, not by what it reads back: the fake parses the
   // markup and splices the elements in where the old one was, as the browser does.
@@ -455,6 +418,49 @@ const homePageNodes = () => {
 /** The line a skeleton leaves, wherever the document ends up putting it. */
 const abandonedLines = (root: FakeElement): FakeElement[] =>
   root.querySelectorAll(".muted").filter((node) => textOf(node).includes("did not load"));
+
+test("a section that failed says so in a line the page announces", () => {
+  // Nothing was waiting for this section, so the page itself is on screen and the failure lands under it.
+  const main = elementOf("main", "");
+  globals["document"] = {
+    querySelector: (selector: string) => (selector === "main" ? main : undefined),
+    querySelectorAll: () => [],
+  };
+  globals["window"] = { __pending: [["error", { message: "boom" }]] };
+
+  installSections();
+
+  const [line] = main.querySelectorAll("p");
+  expect(line?.attributes.has("role")).toBe(true);
+  expect(textOf(line as FakeElement)).toBe("could not load: boom Reload");
+});
+
+test("an Item whose fetch failed says it once: the reason and the way back in the panes it left waiting", () => {
+  // A cold Item whose read failed: the document is a skeleton with every pane waiting, and the
+  // server sends the failure instead of the parts.
+  const root = treeOf(String(itemSkeleton("acme/app#5")));
+  const main = elementOf("main", "");
+  globals["document"] = {
+    querySelector: (selector: string) => (selector === "main" ? main : undefined),
+    querySelectorAll: (selector: string) => root.querySelectorAll(selector),
+  };
+  globals["window"] = { __pending: [["error", { message: "HTTP 502" }]] };
+
+  installSections();
+  fillAbandonedSections();
+
+  // The reason and the way back, in the slots the stream never filled, and no pane's own line
+  // about what did not load beside it.
+  const panes = root.querySelectorAll(".tab-pane");
+  expect(panes.map((node) => node.dataset["pane"])).toEqual(["overview", "history", "diff"]);
+  for (const pane of panes) {
+    expect(textOf(pane)).toBe("could not load: HTTP 502 Reload");
+    expect(pane.querySelectorAll("a")[0]?.attributes.has("href")).toBe(true);
+    expect(pane.hasAttribute("data-waiting")).toBe(false);
+  }
+  expect(abandonedLines(root)).toEqual([]);
+  expect(main.children).toEqual([]);
+});
 
 test("a section the stream never sent says it did not load, and offers the way back", () => {
   const { root } = homePageNodes();

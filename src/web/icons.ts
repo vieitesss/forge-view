@@ -60,14 +60,14 @@ export const ISSUE_CLOSED_ICON = spriteIcon("issue-closed");
 export const PR_DRAFT_ICON = spriteIcon("pr-draft");
 
 /** Review approved: GitHub's check-circle octicon. */
-export const APPROVED_ICON = spriteIcon("approved");
+const APPROVED_ICON = spriteIcon("approved");
 /** Changes requested: GitHub's file-diff octicon. */
-export const CHANGES_ICON = spriteIcon("changes");
+const CHANGES_ICON = spriteIcon("changes");
 /** Review needed: GitHub's eye octicon. */
-export const REVIEW_ICON = spriteIcon("review");
+const REVIEW_ICON = spriteIcon("review");
 
 /** Checks: a filled dot. */
-export const CHECKS_ICON = spriteIcon("checks");
+const CHECKS_ICON = spriteIcon("checks");
 
 /** Copilot's own octicon: the one mark a PR row carries for Copilot's review. */
 export const COPILOT_ICON = spriteIcon("copilot");
