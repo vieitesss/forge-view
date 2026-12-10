@@ -14,6 +14,8 @@ export interface SectionPayload {
   /** A Repo page's list: the pane it belongs to, and which of its two sides. */
   tab?: string;
   list?: string;
+  /** An Item page's part: the one slot of the page this section's markup belongs in. */
+  part?: string;
 }
 
 /** The page's element for a repository: Home's section waiting to become it, or the Repo page itself. */
@@ -50,16 +52,9 @@ function handle(section: string, payload: SectionPayload): void {
     case "list":
       if (payload.repo && payload.tab && payload.list) fillList(payload.repo, payload.tab, payload.list, payload.html ?? "");
       return;
-    case "item": {
-      const page = document.getElementById("item-page");
-      if (page && payload.html) page.outerHTML = payload.html;
-      syncTab();
-      mountPageGraph();
-      syncCompactBar(); // the head the header's pinned line follows has just been replaced
-      mountAgentPanel(); // the Agent Panel that arrived with it, and a run it arrived in the middle of
-      syncSplitViews(); // a Diff pane that arrives after split was picked
+    case "item":
+      if (payload.part && fillItemPart(payload.part, payload.html ?? "")) mountItemPart(payload.part);
       return;
-    }
     case "empty": {
       const empty = document.getElementById("home-empty");
       if (empty) empty.innerHTML = payload.html ?? "";
@@ -73,6 +68,43 @@ function handle(section: string, payload: SectionPayload): void {
       document.querySelector("main")?.append(line);
       return;
     }
+  }
+}
+
+/**
+ * Puts one part of an Item page on screen: its markup replaces the slot that names it, or, when
+ * the Item has no such part, takes the slot away. Returns whether anything changed.
+ */
+function fillItemPart(part: string, html: string): boolean {
+  const page = document.getElementById("item-page");
+  const slot = page && withData(page, "[data-part]", "part", part);
+  if (!slot) return false;
+  if (html === "") slot.remove();
+  else slot.outerHTML = html;
+  return true;
+}
+
+/**
+ * What a part needs once its markup is on the page: the same mounts a load runs for it, and none
+ * for the parts that did not change — a Diff keeps its open files, a graph its placed nodes.
+ */
+function mountItemPart(part: string): void {
+  switch (part) {
+    case "head":
+      syncCompactBar(); // the head the bar's pinned line follows has just been replaced
+      return;
+    case "bar":
+      syncTab(); // the tabs arrive with it
+      return;
+    case "overview":
+      mountPageGraph();
+      return;
+    case "diff":
+      syncSplitViews(); // a Diff pane that arrives after split was picked
+      return;
+    case "panel":
+      mountAgentPanel(); // the Agent Panel, and a run it arrived in the middle of
+      return;
   }
 }
 
