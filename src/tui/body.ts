@@ -21,6 +21,16 @@ const COMMENT = /<!--[\s\S]*?-->/g;
 /** One entity: named, `&#39;` decimal, or `&#x27;` hex. */
 const ENTITY = /&(#[0-9]+|#[xX][0-9a-fA-F]+|[a-zA-Z]+);/g;
 
+/** A link whose text says nothing, and the address it points at: an empty anchor, a badge's image with
+ * no alt, a label of a space. An image's `!` keeps its own alt out of this. */
+const SILENT_LINK = /(?<!!)\[\s*\]\(\s*([^\s)]+)\s*\)/g;
+
+/** `found` said nothing of its own, so its label becomes its address: a link's text is all the renderer
+ * draws, and the address is not lost with it. */
+function addressLabel(_found: string, href: string): string {
+  return `[${href}](${href})`;
+}
+
 /** The entities GitHub writes in a body, and the text each stands for. */
 const NAMED: Record<string, string> = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", nbsp: " " };
 
@@ -418,9 +428,10 @@ function markup(source: string): string {
         // first `]`, so the brackets are dropped and the words draw as any other link's.
         const inner = out.slice(linkAt).join("").replace(/[[\]]/g, "");
         out.length = linkAt;
-        // A link with no text of its own, such as a badge or an empty anchor, draws its address
-        // instead: the renderer draws a link's text and nothing else, so empty text is no cells.
-        out.push(inner || href, `](${href})`);
+        // A link with no text of its own — a badge or an empty anchor — keeps its empty text here: the
+        // pass over the Markdown the body became draws its address for it, whether the body wrote the
+        // link as an anchor or already as Markdown.
+        out.push(inner, `](${href})`);
       }
       href = null;
       linkAt = -1;
@@ -441,5 +452,5 @@ function markup(source: string): string {
 /** An Item's body as Markdown, with the raw HTML in it turned into Markdown or dropped. */
 export function htmlToMarkdown(source: string): string {
   const held: string[] = [];
-  return restore(markup(hold(source, held).replace(COMMENT, "")), held);
+  return restore(markup(hold(source, held).replace(COMMENT, "")).replace(SILENT_LINK, addressLabel), held);
 }
