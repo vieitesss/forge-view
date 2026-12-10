@@ -258,7 +258,7 @@ test("Home shows a repository's Pinned Issues below its In-flight PRs, newest fi
   const pin = rows[1]!;
   expect(pin).toContain(`<span class="pr-icon state-open">${ISSUE_ICON}</span>`);
   expect(pin).toContain(`<a class="pr-num" href="https://github.com/acme/busy/issues/12" target="_blank" rel="noreferrer">#12</a>`);
-  expect(pin).toContain(`<a class="pr-title item-ref" href="/item/acme/busy/12" data-gh-item="acme/busy#12">Newer pin</a>`);
+  expect(pin).toContain(`<a class="pr-title item-ref" href="/item/acme/busy/12" data-gh-item="acme/busy#12" title="Newer pin">Newer pin</a>`);
   // The PR row's three flag slots, empty, so the age column stays aligned; the only control is the
   // Unpin button, which takes no column of its own.
   expect(pin.match(/class="pr-flag"/g)).toHaveLength(3);
@@ -266,6 +266,19 @@ test("Home shows a repository's Pinned Issues below its In-flight PRs, newest fi
   expect(pin).toContain(`<time class="pr-updated" datetime="2026-05-03T08:00:00Z"`);
   // A PR row is not a Pinned Issue, so it has nothing to unpin.
   expect(rows[0]).not.toContain("data-unpin");
+});
+
+test("a row's title is its tooltip too, escaped like the text, so a clipped one still reads whole", async () => {
+  const { store, handler } = app();
+  const title = `feat(state_repo_apps): add "reactive" label hydration & more`;
+  store.track("acme/busy");
+  store.putRepo("acme/busy", listing("acme/busy", [pr("acme/busy", 7, { title })]));
+
+  const escaped = `feat(state_repo_apps): add &quot;reactive&quot; label hydration &amp; more`;
+  // Home's rows and a repository's rows clip their titles the same way, so both say the whole one.
+  for (const page of ["/", "/repo/acme/busy"]) {
+    expect(await (await get(handler, page)).text()).toContain(`title="${escaped}">${escaped}</a>`);
+  }
 });
 
 test("a Pinned Issue's row says so in a class of its own, and the PR rows above it do not", async () => {

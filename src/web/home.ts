@@ -38,13 +38,20 @@ export function flags(pr: ListedPR): SafeHtml {
   ]}</span>`;
 }
 
+/**
+ * A row's title, whole in its tooltip as well as in its text: the column clips the title, and the
+ * tooltip is what the owner reads the rest in. Home's rows and a repository's share this one anchor.
+ */
+export const titleAnchor = (item: Item): SafeHtml =>
+  html`<a class="pr-title item-ref" href="${itemHref(item.repo, item.number)}" data-gh-item="${`${item.repo}#${item.number}`}" title="${item.title}">${item.title}</a>`;
+
 /** One Item as one row. The title takes focus first and carries the hover card; the number is its
  * own link to GitHub, so the browser's menu can copy it. `action` is a control the row adds after
  * its age: it takes no column of its own, so every row's columns line up. `pinned` marks a Pinned
  * Issue's row, which is the row that carries that control. */
 function itemRow(item: Item, slots: Child, now: number, action: Child = null, pinned = false): SafeHtml {
   return html`<div class="pr-row${pinned ? " pinned" : ""}"><span class="pr-icon ${itemStateClass(item)}">${itemIcon(item)}</span><a class="pr-num" href="${item.url}" target="_blank" rel="noreferrer">#${item.number}</a>
-    <a class="pr-title item-ref" href="${itemHref(item.repo, item.number)}" data-gh-item="${`${item.repo}#${item.number}`}">${item.title}</a>
+    ${titleAnchor(item)}
     ${slots}<time class="pr-updated" datetime="${item.updatedAt}" title="${item.updatedAt}">${ago(item.updatedAt, now)}</time>${action}</div>`;
 }
 
