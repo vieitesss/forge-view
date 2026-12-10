@@ -16,7 +16,8 @@ import { NOT_TRACKED } from "./item-view.ts";
 import { pageOf } from "./page.ts";
 import { palette } from "./palette.ts";
 import { PREVIEW_MIN_COLUMNS, drawPreview, keyPreview, markdownLines, previewSubject, type PreviewView } from "./preview.ts";
-import type { HelpEntry, Intent, ItemOpener, Screen, ScreenDeps } from "./screen.ts";
+import type { HelpEntry, HelpSection, Intent, ItemOpener, Screen, ScreenDeps } from "./screen.ts";
+import { EVERYWHERE } from "./screen.ts";
 
 /** The two tabs, in the order the keys number them: `1` opens PRs, `2` Issues. */
 const TABS = ["prs", "issues"] as const;
@@ -43,23 +44,6 @@ const keysLine = (preview: boolean): string =>
     "x untrack",
     ...(preview ? ["J/K scroll preview"] : []),
   ].join(" · ");
-
-/** The keys, and what each does here. The ones every screen answers are the app's. */
-const HELP: readonly HelpEntry[] = [
-  ["j k, ↑ ↓", "move between Items"],
-  ["enter l", "open the Item"],
-  ["d u, ctrl-d ctrl-u", "half a page"],
-  ["gg / G", "first Item / last Item"],
-  ["1 2, tab, gp gi", "PRs / Issues"],
-  ["c", "open or closed, this tab only"],
-  ["J K, D U", "scroll the Preview"],
-  ["p", "pin or unpin the Issue"],
-  ["o", "open on GitHub"],
-  ["y", "copy the link"],
-  ["/", "open Search"],
-  ["R", "reload this repository"],
-  ["x", "untrack this repository"],
-];
 
 /** What the screen draws for one frame: the active list, what says it is empty, and the tab counts. */
 interface Model {
@@ -334,6 +318,37 @@ export function repoScreen(deps: RepoDeps): Screen {
     return false;
   }
 
+  /** This screen's keys, grouped as the keymap groups them: the ones every screen answers, then the
+   * Repository view's own. */
+  const help = (): readonly HelpSection[] => [
+    {
+      name: EVERYWHERE,
+      entries: [
+        ["j k, ↑ ↓", "move between Items"],
+        ["d u, ctrl-d ctrl-u", "half a page"],
+        ["gg / G", "first Item / last Item"],
+        ["/", "open Search"],
+        ["R", "reload this repository"],
+        ["?", "this help (? or esc closes it)"],
+        ["q h esc", "back"],
+        ["ctrl-c", "quit"],
+      ],
+    },
+    {
+      name: "Repository view",
+      entries: [
+        ["enter l", "open the Item"],
+        ["1 2, tab, gp gi", "PRs / Issues"],
+        ["c", "open or closed, this tab only"],
+        ...(state.previewDrawn ? [["J K, D U", "scroll the Preview"] as HelpEntry] : []),
+        ["p", "pin or unpin the Issue"],
+        ["x", "untrack this repository"],
+        ["o", "open on GitHub"],
+        ["y", "copy the link"],
+      ],
+    },
+  ];
+
   return {
     // The segments this screen adds: the app already has Home's on the trail.
     breadcrumb: () => [deps.repo],
@@ -343,6 +358,7 @@ export function repoScreen(deps: RepoDeps): Screen {
     // the whole footer, so the app appends none of its keys to it.
     hints: () => keysLine(state.previewDrawn),
     footer: () => state.confirm,
-    help: () => HELP,
+    helpTitle: () => "Keys on the Repository view",
+    help,
   };
 }

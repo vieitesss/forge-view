@@ -23,6 +23,20 @@ export type Intent =
 export type HelpEntry = readonly [shortcut: string, meaning: string];
 
 /**
+ * One named group of the `?` overlay: the heading the box draws over it (`Everywhere`, `Diff, tree
+ * focused`) and the keys under it. A screen's help is a list of these, in the keymap's order, so the
+ * box can stack the sections in a column or run them into two.
+ */
+export interface HelpSection {
+  name: string;
+  entries: readonly HelpEntry[];
+}
+
+/** The section every screen's help opens with: the keys that reach past the screen, worded as the
+ * screen's own keys are. */
+export const EVERYWHERE = "Everywhere";
+
+/**
  * Opens an Item's page, `repo#number`, over the screen that lists it: the app builds that page once
  * — it holds the branch write and the Item fetch no list needs — and hands it to every screen whose
  * keys open an Item.
@@ -74,8 +88,14 @@ export interface Screen {
    * nothing else. Absent or null, the app draws `hints()` and the keys it keeps.
    */
   footer?(): string | null;
-  /** Every key this screen answers, for `?`. */
-  help(): readonly HelpEntry[];
+  /**
+   * What the `?` box calls this screen in its title, as the tab row names it: `Keys on the Diff`.
+   * A screen whose keys change with the tab it shows names the tab, not the screen.
+   */
+  helpTitle(): string;
+  /** Every key this screen answers, for `?`, in named sections: the keys every screen answers come
+   * first, under `Everywhere`, then the screen's own. */
+  help(): readonly HelpSection[];
   /**
    * Whether this screen wants the terminal's mouse reports. The app asks the screen on top after
    * every frame it draws, and asks the terminal for the mouse only while the answer is yes: the

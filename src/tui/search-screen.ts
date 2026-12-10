@@ -10,7 +10,8 @@ import { search as find, type SearchGroups, type SearchIndex } from "../search.t
 import { searchIndex } from "../search-index.ts";
 import { togglePin, track, untrack, untrackPrompt } from "../track.ts";
 import { repoScreen } from "./repo-view.ts";
-import type { HelpEntry, Intent, ItemOpener, Screen, ScreenDeps } from "./screen.ts";
+import type { HelpSection, Intent, ItemOpener, Screen, ScreenDeps } from "./screen.ts";
+import { EVERYWHERE } from "./screen.ts";
 import {
   EMPTY_SEARCH,
   draw as drawOverlay,
@@ -29,21 +30,36 @@ export interface SearchDeps extends ScreenDeps {
   item: ItemOpener;
 }
 
-/** The keys, and what each does on Search. The ones every screen answers are the app's. */
-const HELP: readonly HelpEntry[] = [
-  ["letters", "type in the query"],
-  ["tab", "switch between the query and the results"],
-  ["ctrl-n ctrl-p, ↓ ↑", "move in the results"],
-  ["j k", "move in the results"],
-  ["d u, ctrl-d ctrl-u", "half a page"],
-  ["gg / G", "first result / last result"],
-  ["enter l", "open the result under the cursor"],
-  ["p", "pin or unpin the Issue"],
-  ["x", "untrack the repository"],
-  ["o", "open on GitHub"],
-  ["y", "copy the link"],
-  ["/", "back to the query"],
-  ["ctrl-u ctrl-w", "clear the query / delete the last word"],
+/** The keys, and what each does on Search, in the sections the keymap names. The ones every screen
+ * answers are here too: with the results focused `/` goes back to the query, `?` opens this box and
+ * `q` goes back to the screen Search was opened on. */
+const HELP: readonly HelpSection[] = [
+  {
+    name: EVERYWHERE,
+    entries: [
+      ["/", "back to the query"],
+      ["?", "this help (? or esc closes it)"],
+      ["q", "back"],
+      ["esc ctrl-c", "close Search"],
+    ],
+  },
+  {
+    name: "Search",
+    entries: [
+      ["letters", "type in the query"],
+      ["tab", "switch between the query and the results"],
+      ["ctrl-n ctrl-p, ↓ ↑", "move in the results"],
+      ["j k", "move in the results"],
+      ["d u, ctrl-d ctrl-u", "half a page"],
+      ["gg / G", "first result / last result"],
+      ["enter l", "open the result under the cursor"],
+      ["p", "pin or unpin the Issue"],
+      ["x", "untrack the repository"],
+      ["o", "open on GitHub"],
+      ["y", "copy the link"],
+      ["ctrl-u ctrl-w", "clear the query / delete the last word"],
+    ],
+  },
 ];
 
 /** The box the sketch draws Search in: at most 100 columns and 17 rows, centred across the body and
@@ -185,6 +201,7 @@ export function searchScreen(deps: SearchDeps, under: Screen): Screen {
     // the website's words until the next key.
     hints: () => searchFooter(state, groups()),
     footer: () => asking?.words ?? notice ?? searchFooter(state, groups()),
+    helpTitle: () => "Keys on Search",
     help: () => HELP,
   };
 }

@@ -9,7 +9,7 @@ import { linkRows } from "../github/links.ts";
 import { ago } from "../home.ts";
 import type { Store } from "../store/index.ts";
 import { htmlToMarkdown } from "./body.ts";
-import { ageText } from "./chrome.ts";
+import { ageText, drawScrollMark } from "./chrome.ts";
 import { flagSlots, itemMark, type Mark } from "./icons.ts";
 import type { ItemRow } from "./item-list.ts";
 import { pageOf } from "./page.ts";
@@ -254,22 +254,6 @@ export function keyPreview(view: PreviewView, input: Key): boolean {
   else if (input.text === "U") view.top = Math.max(0, view.top - view.page);
   else return false;
   return true;
-}
-
-/** A scroll marker's words: how many of the body's lines lie past the row it sits on. */
-export function moreLines(count: number): string {
-  return `${count} more ${count === 1 ? "line" : "lines"}`;
-}
-
-/** A scroll marker, centred over `row` and muted: `↑ 3 more lines`. The Preview puts the lines
- * above its body on the row over it, and the ones below it in the box's bottom border; the Item
- * page puts them on the rule under its tabs and on the Overview's last row. One helper, so the
- * two cannot say it differently. */
-export function drawScrollMark(frame: Frame, row: Rect, arrow: "↑" | "↓", count: number): void {
-  if (row.columns <= 0) return;
-  const words = ` ${arrow} ${moreLines(count)} `;
-  const x = row.x + Math.max(0, Math.floor((row.columns - widthOf(words)) / 2));
-  text(frame, x, row.y, truncate(words, row.columns), frame.styles.style(frame.theme.muted), row);
 }
 
 /**

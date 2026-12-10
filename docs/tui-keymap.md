@@ -1,8 +1,14 @@
 # TUI keymap
 
-Key bindings for the TUI front end, matching the `help()` entries in `src/tui/`.
+Key bindings for the TUI front end, matching the `help()` entries in `src/tui/`. `?` draws them as
+the named sections this file's headings name — `Everywhere`, `Home`, `Repository view`, `Item page`,
+`History`, `Diff`, `Diff, tree focused`, `Diff, diff focused`, `Search` — under a title that names
+the screen (`Keys on the Diff`).
 
-## Everywhere outside a text field
+## Everywhere
+
+Everywhere outside a text field. The overlay keeps the keys that reach past the screen — `?`, `esc`,
+`q`, `ctrl-c` — in each screen's `Everywhere` section, and words the rest for the screen it is on.
 
 | Key | Action |
 |---|---|
@@ -53,9 +59,14 @@ The top-right corner always shows the data age, such as `updated 40s ago`. After
 | `L` | open the Links list (every Item tab, Diff included) |
 | `U` | update the branch when behind its base, after `Update branch? y/n` |
 | `a` | reserved for the Agent Panel (layout pending; not yet active) |
-| History `enter`, `h`, `l` | fold or unfold the entry (a commit is one line) |
-| History `o`/`y` | open or copy the focused entry (commit, review, comment, or thread) on GitHub |
-| History `gd` on a thread | jump to the thread's file and line in the Diff |
+
+### History
+
+| Key | Action |
+|---|---|
+| `enter`, `h`, `l` | fold or unfold the entry (a commit is one line) |
+| `o`/`y` | open or copy the focused entry (commit, review, comment, or thread) on GitHub |
+| `gd` on a thread | jump to the thread's file and line in the Diff |
 
 ### Links list
 
@@ -67,13 +78,11 @@ The top-right corner always shows the data age, such as `updated 40s ago`. After
 
 ### Diff
 
+The keys that work whichever pane has the focus.
+
 | Key | Action |
 |---|---|
 | `tab` | switch focus between the file tree and the diff |
-| tree `enter`, `l` | on a file, unfold it in the diff, jump to it, and focus the diff; on a folder, unfold it |
-| tree `h` | fold the folder; on a file, fold it in the diff |
-| diff `h`/`l` | scroll sideways (nothing to scroll when wrapping) |
-| diff `0` | return to the first column |
 | `space` | fold or unfold the file under the cursor |
 | `]`/`[` | next or previous file |
 | `}`/`{` | next or previous hunk |
@@ -84,6 +93,20 @@ The top-right corner always shows the data age, such as `updated 40s ago`. After
 | `w` | turn line wrapping on or off (remembered) |
 | `o`/`y` | open or copy a link to the file at the cursor's line on GitHub |
 | `esc` | go back |
+
+#### Diff, tree focused
+
+| Key | Action |
+|---|---|
+| `enter`, `l` | on a file, unfold it in the diff, jump to it, and focus the diff; on a folder, unfold it |
+| `h` | fold the folder; on a file, fold it in the diff |
+
+#### Diff, diff focused
+
+| Key | Action |
+|---|---|
+| `h`/`l` | scroll sideways (nothing to scroll when wrapping) |
+| `0` | return to the first column |
 
 ## Search
 

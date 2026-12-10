@@ -143,7 +143,7 @@ const build = (options: { columns?: number; rows?: number; githubRunner?: GhRunn
 };
 
 /** A TUI whose Allowlist holds `acme/busy`: one In-flight PR, and one open Issue. */
-const busy = (options: { githubRunner?: GhRunner } = {}): Tui => {
+const busy = (options: { githubRunner?: GhRunner; columns?: number; rows?: number } = {}): Tui => {
   const tui = build(options);
   tui.store.track("acme/busy");
   tui.store.putRepo(
@@ -374,9 +374,12 @@ test("`?` with the results focused shows the keys Search answers", async () => {
 
   const text = await tui.press("?");
 
+  expect(text).toContain("Keys on Search");
   expect(text).toContain("type in the query");
   expect(text).toContain("gg / G");
-  expect(text).toContain("close these keys");
+  // The keys that reach past Search, under the section every screen's help opens with.
+  expect(text).toContain("Everywhere");
+  expect(text).toContain("/                   back to the query");
 });
 
 /** A screen under Search that draws nothing and reads nothing: a pass over Search alone then reads
@@ -386,6 +389,7 @@ const bareScreen = (): Screen => ({
   draw: () => null,
   key: () => false,
   hints: () => "",
+  helpTitle: () => "",
   help: () => [],
 });
 
@@ -493,4 +497,42 @@ test("Search draws the whole screen over Home", async () => {
     ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
     Search: type to filter · enter open busy#7 · tab focus results · esc close"
   `);
+});
+
+test("`?` names the screen and groups its keys, and lists every key Search answers, at 80 and at 160 columns", async () => {
+  for (const columns of [80, 160]) {
+    const tui = busy({ columns, rows: 40 });
+    await tui.text();
+    await tui.press("/");
+    await tui.type("acme/busy");
+    await tui.press("tab");
+
+    const box = await tui.press("?");
+
+    expect(box).toContain("Keys on Search");
+    expect(box).toContain("? or esc close");
+    expect(box).toContain("Help: ? or esc close");
+    for (const name of ["Everywhere", "Search"]) expect(box).toContain(name);
+    // Every key Search answers, once: the ones that reach past it, then its own.
+    for (const key of [
+      "/",
+      "?",
+      "q",
+      "esc ctrl-c",
+      "letters",
+      "tab",
+      "ctrl-n ctrl-p, ↓ ↑",
+      "j k",
+      "d u, ctrl-d ctrl-u",
+      "gg / G",
+      "enter l",
+      "p",
+      "x",
+      "o",
+      "y",
+      "ctrl-u ctrl-w",
+    ]) {
+      expect(box).toContain(key);
+    }
+  }
 });

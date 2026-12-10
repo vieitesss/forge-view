@@ -2,11 +2,11 @@
 // under the body, the footer, the box `y` raises, and the help box `?` opens. Every screen shares
 // these, so they live here rather than in each one.
 
-import { drawBox, text, truncate, widthOf, type Frame, type Rect } from "tui";
+import { drawBox, text, truncate, widthOf, type Frame, type Key, type Rect } from "tui";
 
 import type { PollerStatus } from "../poller/index.ts";
 import { palette } from "./palette.ts";
-import type { HelpEntry } from "./screen.ts";
+import type { HelpEntry, HelpSection } from "./screen.ts";
 
 /** How long the popup that `y` raises stays on screen. */
 export const COPIED_MS = 2000;
@@ -46,10 +46,20 @@ export function commonHints(exit: "q back" | "q quit"): string {
 }
 
 /** The footer's words: the screen's own keys while they fit, then the keys the app keeps on every
- * screen. A screen's entry gives way whole, first to last, so the tail is never cut: the help and
- * the way out of the screen survive every width. */
+ * screen. A screen's entry gives way whole, first to last, and the tail gives way from its front,
+ * so nothing is ever cut mid-word: the help and the way out of the screen survive every width. */
 export function footerHints(own: string, tail: string, columns: number): string {
-  const room = columns - widthOf(tail) - widthOf(SEPARATOR);
+  const keptTail: string[] = [];
+  let tailWidth = 0;
+  const tailParts = tail.split(SEPARATOR);
+  for (let i = tailParts.length - 1; i >= 0; i--) {
+    const part = tailParts[i]!;
+    const size = widthOf(part) + (keptTail.length === 0 ? 0 : widthOf(SEPARATOR));
+    if (tailWidth + size > columns) break;
+    keptTail.unshift(part);
+    tailWidth += size;
+  }
+  const room = columns - tailWidth - (keptTail.length === 0 ? 0 : widthOf(SEPARATOR));
   const kept: string[] = [];
   let used = 0;
   for (const part of own === "" ? [] : own.split(SEPARATOR)) {
@@ -58,7 +68,7 @@ export function footerHints(own: string, tail: string, columns: number): string 
     kept.push(part);
     used += size;
   }
-  return kept.length === 0 ? tail : `${kept.join(SEPARATOR)}${SEPARATOR}${tail}`;
+  return [...kept, ...keptTail].join(SEPARATOR);
 }
 
 /** A box over what is already drawn: its border, and nothing of what was under it inside. */
@@ -78,30 +88,166 @@ export function drawCopied(frame: Frame, body: Rect, url: string): void {
   text(frame, inner.x + 1, inner.y, truncate(`Copied ${url}`, inner.columns - 2), styles.style({ fg: palette().tone.ok }), inner);
 }
 
-/** The keys as a box over the screen: `?` opens it, `?` or `escape` closes it. The box takes the
- * width its entries need — a column for the longest shortcut, two columns apart, and the longest
- * meaning after it — so a meaning ends in `…` only when the screen is narrower than that. */
-export function drawHelp(frame: Frame, entries: readonly HelpEntry[]): void {
-  const { rect, styles, theme } = frame;
-  const keys = Math.max(...entries.map(([shortcut]) => widthOf(shortcut)), 0) + 2;
-  const meanings = Math.max(...entries.map(([, meaning]) => widthOf(meaning)), 0);
-  const columns = Math.min(keys + meanings + 2, rect.columns);
-  const rows = Math.min(entries.length + 2, rect.rows);
+/** A scroll marker's words: how many of the body's lines lie past the row it sits on. */
+export function moreLines(count: number): string {
+  return `${count} more ${count === 1 ? "line" : "lines"}`;
+}
+
+/** A scroll marker, centred over `row` and muted: `↑ 3 more lines`. The Preview puts the lines
+ * above its body on the row over it, and the ones below it in the box's bottom border; the `?` box
+ * puts both in its bottom border. One helper, so the two cannot say it differently. */
+export function drawScrollMark(frame: Frame, row: Rect, arrow: "↑" | "↓", count: number): void {
+  if (row.columns <= 0) return;
+  const words = ` ${arrow} ${moreLines(count)} `;
+  const x = row.x + Math.max(0, Math.floor((row.columns - widthOf(words)) / 2));
+  text(frame, x, row.y, truncate(words, row.columns), frame.styles.style(frame.theme.muted), row);
+}
+
+/** How the `?` box is scrolled: its top line, the most it has to scroll, and how many lines a key
+ * moves. The box sets the last two as it draws, so the keys that follow act on what is on screen. */
+export interface HelpView {
+  top: number;
+  max: number;
+  page: number;
+}
+
+/** The footer while the `?` box is open: the box's own keys, and nothing of the screen's. */
+export const HELP_FOOTER = "Help: ? or esc close";
+
+/** The box's words at its top right: how it closes. */
+const HELP_CLOSE = "? or esc close";
+
+/** The gap between a shortcut and its meaning inside a column, and between the two columns. */
+const HELP_GAP = 2;
+const HELP_GUTTER = 3;
+
+/** The narrowest meaning the box draws beside a shortcut. Below it a second column would say less
+ * than the same width in one column, so the sections stack instead. */
+const HELP_MEANING_MIN = 24;
+
+/** One line of the box: a section's heading, one of its keys, or the blank line that sets a group
+ * apart from the one before it. */
+type HelpLine = { kind: "heading"; name: string } | { kind: "entry"; shortcut: string; meaning: string } | { kind: "blank" };
+
+/** Each section as the lines it draws: the blank line that sets it apart, its heading, its keys. */
+function helpBlocks(sections: readonly HelpSection[]): HelpLine[][] {
+  return sections.map((section, index) => [
+    ...(index === 0 ? [] : [{ kind: "blank" } as const]),
+    { kind: "heading", name: section.name } as const,
+    ...section.entries.map(([shortcut, meaning]) => ({ kind: "entry", shortcut, meaning }) as const),
+  ]);
+}
+
+/** The sections in one column, or in two filled top to bottom: a section stays whole in a column,
+ * and the split falls where it leaves the two columns closest to the same height. One section is
+ * one column: a second would hold nothing. */
+function helpColumns(blocks: readonly HelpLine[][], two: boolean): HelpLine[][] {
+  if (!two || blocks.length < 2) return [blocks.flat()];
+  const half = Math.ceil(blocks.reduce((sum, block) => sum + block.length, 0) / 2);
+  const first: HelpLine[] = [];
+  let next = 0;
+  for (; next < blocks.length; next++) {
+    const block = blocks[next]!;
+    if (first.length > 0 && first.length + block.length > half) break;
+    first.push(...block);
+  }
+  // The first column starts at the first section, which no blank sets apart; the second starts at a
+  // section whose blank would drop its heading a row below the first column's, so it goes.
+  const second = blocks.slice(next).flat();
+  return [first, second[0]?.kind === "blank" ? second.slice(1) : second];
+}
+
+/**
+ * The keys as a box over the screen's body: `?` opens it, `?` or `escape` closes it. The box says
+ * whose keys it holds (`Keys on the Diff`), groups them under the keymap's headings, and flows the
+ * groups into two columns when the screen has room for a meaning beside each shortcut in both, one
+ * when it does not. A box taller than the body scrolls — `view` says where it stands — so the
+ * narrowest terminal still reaches every key.
+ */
+export function drawHelp(frame: Frame, body: Rect, title: string, sections: readonly HelpSection[], view: HelpView): void {
+  const { styles, theme } = frame;
+  const entries = sections.flatMap((section) => section.entries);
+  const shortcuts = Math.max(1, ...entries.map(([shortcut]) => widthOf(shortcut)));
+  const meanings = Math.max(0, ...entries.map(([, meaning]) => widthOf(meaning)));
+  const column = shortcuts + HELP_GAP + meanings;
+  // Two columns only when each can keep a meaning of its own, and only when there are two sections
+  // to put in them.
+  const laid = helpColumns(
+    helpBlocks(sections),
+    body.columns >= 2 * (shortcuts + HELP_GAP + HELP_MEANING_MIN) + HELP_GUTTER + 2,
+  );
+  const split = laid.length === 2;
+  // The box is as wide as its columns, and never narrower than the title and the way out it carries
+  // on its top border; a screen narrower than that cuts the title, not the way out.
+  const wanted = Math.max(
+    split ? 2 * column + HELP_GUTTER + 2 : column + 2,
+    widthOf(title) + widthOf(HELP_CLOSE) + 8,
+  );
+  const columns = Math.min(wanted, body.columns);
+  if (body.rows < 3 || columns < 8) return;
+  const content = Math.max(...laid.map((each) => each.length), 0);
+  const rows = Math.min(content + 2, body.rows);
+  const heading = truncate(title, Math.max(0, columns - widthOf(HELP_CLOSE) - 8));
   const box: Rect = {
-    x: rect.x + Math.max(0, Math.floor((rect.columns - columns) / 2)),
-    y: rect.y + Math.max(0, Math.floor((rect.rows - rows) / 2)),
+    x: body.x + Math.max(0, Math.floor((body.columns - columns) / 2)),
+    y: body.y + Math.max(0, Math.floor((body.rows - rows) / 2)),
     columns,
     rows,
   };
   const inner = overlay(frame, box, {
     style: styles.style(theme.border),
-    title: " keys ",
+    // The border holds the title on its left and the way out on its right: a box too narrow for both
+    // keeps the way out whole and cuts the title, which the footer names in full.
+    title: heading ? ` ${heading} ` : "",
     titleStyle: styles.style(theme.primary),
   });
-  entries.slice(0, inner.rows).forEach(([shortcut, meaning], i) => {
-    text(frame, inner.x, inner.y + i, truncate(shortcut, keys - 1).padEnd(keys), styles.style({ bold: true }), inner);
-    text(frame, inner.x + keys, inner.y + i, truncate(meaning, Math.max(0, inner.columns - keys)), styles.style(theme.muted), inner);
+  // The box's own key at its top right, on the border as the title is, with a space either side of
+  // it, and one cell left for the corner.
+  const close = ` ${truncate(HELP_CLOSE, Math.max(0, box.columns - 6))} `;
+  text(frame, box.x + Math.max(1, box.columns - 1 - widthOf(close)), box.y, close, styles.style(theme.muted), box);
+  view.page = Math.max(1, inner.rows);
+  view.max = Math.max(0, content - inner.rows);
+  if (view.top > view.max) view.top = view.max;
+  if (inner.columns < 4 || inner.rows < 1) return;
+
+  const columnWidth = split ? Math.max(0, Math.floor((inner.columns - HELP_GUTTER) / 2)) : inner.columns;
+  laid.forEach((lines, index) => {
+    const x = inner.x + index * (columnWidth + HELP_GUTTER);
+    for (let row = 0; row < inner.rows; row++) {
+      const line = lines[view.top + row];
+      if (!line) break;
+      const at: Rect = { x, y: inner.y + row, columns: columnWidth, rows: 1 };
+      if (line.kind === "heading") text(frame, x, at.y, truncate(line.name, columnWidth), styles.style(theme.primary), at);
+      else if (line.kind === "entry") {
+        text(frame, x, at.y, truncate(line.shortcut, shortcuts), styles.style({ bold: true }), at);
+        text(frame, x + shortcuts + HELP_GAP, at.y, truncate(line.meaning, Math.max(0, columnWidth - shortcuts - HELP_GAP)), styles.style(theme.muted), at);
+      }
+    }
   });
+
+  // Where the box stands, the lines above it on the bottom border's left and the ones below it on
+  // its right: a box that fits says nothing.
+  const above = view.top;
+  const below = Math.max(0, content - view.top - inner.rows);
+  const left: Rect = { x: box.x + 1, y: box.y + box.rows - 1, columns: Math.floor((box.columns - 2) / 2), rows: 1 };
+  const right: Rect = { ...left, x: left.x + left.columns, columns: box.columns - 2 - left.columns };
+  if (above) drawScrollMark(frame, left, "↑", above);
+  if (below) drawScrollMark(frame, right, "↓", below);
+}
+
+/** Applies the keys the `?` box answers when it is taller than the body: `j`/`k` a line, `d`/`u`
+ * half a page, `G` the last line. True when it scrolled, false for a key that is not one. */
+export function keyHelp(view: HelpView, input: Key): boolean {
+  const plain = !input.ctrl && !input.alt;
+  if (input.ctrl && input.text === "d") view.top = Math.min(view.max, view.top + view.page);
+  else if (input.ctrl && input.text === "u") view.top = Math.max(0, view.top - view.page);
+  else if (input.name === "down" || (plain && input.text === "j")) view.top = Math.min(view.max, view.top + 1);
+  else if (input.name === "up" || (plain && input.text === "k")) view.top = Math.max(0, view.top - 1);
+  else if (plain && input.text === "d") view.top = Math.min(view.max, view.top + view.page);
+  else if (plain && input.text === "u") view.top = Math.max(0, view.top - view.page);
+  else if (plain && input.text === "G") view.top = view.max;
+  else return false;
+  return true;
 }
 
 /**
