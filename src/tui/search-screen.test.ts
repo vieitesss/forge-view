@@ -156,7 +156,7 @@ const busy = (options: { githubRunner?: GhRunner } = {}): Tui => {
 };
 
 /** The Search footer, which only a screen Search is up over is without. */
-const SEARCH_FOOTER = "Search:  type to filter";
+const SEARCH_FOOTER = "Search: type to filter";
 
 test("`/` opens Search over Home, which stays drawn behind it", async () => {
   const tui = busy();
@@ -491,6 +491,6 @@ test("Search draws the whole screen over Home", async () => {
                                                                                             │                                                                      │
                                                                                             ╰──────────────────────────────────────────────────────────────────────╯
     ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
-    Search:  type to filter · enter open busy#7 · tab focus results · esc close"
+    Search: type to filter · enter open busy#7 · tab focus results · esc close"
   `);
 });
