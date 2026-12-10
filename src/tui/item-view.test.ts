@@ -1592,6 +1592,40 @@ test("a comment's body sits on the panel, in either palette", () => {
   onPanel(DARK);
 });
 
+test("a review with no body draws no body row, its first thread follows its header", () => {
+  const page = show({ columns: 120, rows: 30 });
+  page.store.track("acme/busy");
+  page.store.putItem(
+    "acme/busy",
+    7,
+    // A review GitHub lists for the inline threads it started, its body left blank.
+    detail(pr("acme/busy", 7), {
+      reviews: [reviewed("pullrequestreview-2", ago(2 * MINUTE), "COMMENTED", "")],
+      reviewThreads: [
+        {
+          resolved: false,
+          outdated: false,
+          comments: [comments(ago(2 * MINUTE), "Should this lock be per installation?", "src/a.ts", 10, { reviewId: "pullrequestreview-2" })],
+        },
+      ],
+    }),
+  );
+
+  page.app.press("2");
+  const lines = page.screen();
+  const row = (text: string): number => lines.findIndex((line) => line.includes(text));
+  const header = row("alambike · commented");
+  const thread = row("src/a.ts:10");
+  expect(header).toBeGreaterThan(-1);
+  // The thread's header is the row after the review's, past the one blank row every entry leaves
+  // behind it: a review with nothing to say has no body row between the two.
+  expect(thread).toBe(header + 2);
+  // Nothing in that gap is filled with the panel: an entry with no body draws no card row.
+  for (let at = header + 1; at < thread; at += 1) {
+    for (let x = 0; x < 120; x += 1) expect(page.app.cell(x, at).bg).not.toBe(LIGHT.panelBg);
+  }
+});
+
 test("an Item with no History says nothing yet", () => {
   const page = show();
   page.store.track("acme/busy");
