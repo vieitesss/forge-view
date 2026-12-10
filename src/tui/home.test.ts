@@ -190,7 +190,7 @@ test("Home groups In-flight PRs and then Pinned Issues under each repository, in
   expect(names.findIndex(([, seven]) => seven)).toBeLessThan(names.findIndex(([, , twelve]) => twelve));
 });
 
-test("an Item is two rows: the number and title, then the author, the age and the PR's flags", () => {
+test("an Item is two rows: the number, the title and the PR's flags; then the author and the age", () => {
   // No Preview: it would sit beside the list and share the rows' lines.
   const screen = show({ columns: PREVIEW_MIN_COLUMNS - 1 });
   screen.store.track("acme/busy");
@@ -199,11 +199,13 @@ test("an Item is two rows: the number and title, then the author, the age and th
   const lines = screen.screen();
   const first = lines.findIndex((line) => line.includes("#7"));
 
-  // The state icon sits beside the number.
-  expect(lines[first]).toBe(`  ${NF.pullRequest} #7 Fix the thing`);
-  // Four spaces under the number, then who opened it and when, then the flags' three slots.
-  expect(lines[first + 1]?.trimStart()).toBe(`owner · 6m ago  ${NF.changes} ${NF.dot}`);
-  expect(lines[first + 1]?.startsWith("    owner")).toBe(true);
+  // The state icon beside the number and the title, whole and just past it; then the flags closing
+  // the row in their three slots at the list's right edge, which is ninety-nine columns wide.
+  expect(lines[first]?.slice(0, 20)).toBe(`  ${NF.pullRequest} #7 Fix the thing`);
+  expect(lines[first]?.indexOf(NF.changes)).toBe(93);
+  expect(lines[first]?.slice(93, 96)).toBe(`${NF.changes} ${NF.dot}`);
+  // Four spaces under the number, then who opened it and when, and no flags.
+  expect(lines[first + 1]).toBe("    owner · 6m ago");
 });
 
 test("the focused Item's two rows sit on a background from edge to edge, and the others do not", () => {
@@ -216,9 +218,9 @@ test("the focused Item's two rows sit on a background from edge to edge, and the
   const last = PREVIEW_MIN_COLUMNS - 2;
 
   expect(lines.join("\n")).not.toContain(">");
-  for (const row of [y, y + 1]) for (const x of [0, lines[y + 1]!.indexOf(NF.dot), last]) expect(screen.app.cell(x, row).bg).toBe(LIGHT.focusBg);
+  for (const row of [y, y + 1]) for (const x of [0, lines[y]!.indexOf(NF.dot), last]) expect(screen.app.cell(x, row).bg).toBe(LIGHT.focusBg);
   // The icons keep their colours on it.
-  expect(screen.app.cell(lines[y + 1]!.indexOf(NF.dot), y + 1).fg).toBe(LIGHT.tone.ok);
+  expect(screen.app.cell(lines[y]!.indexOf(NF.dot), y).fg).toBe(LIGHT.tone.ok);
   expect(screen.app.cell(0, y + 2).bg).not.toBe(LIGHT.focusBg);
 
   screen.app.press("j");
@@ -238,10 +240,10 @@ test("the flags of every Item sit in one column, however long each author and ag
   );
 
   const lines = screen.screen();
-  const meta = (number: number): string => lines[lines.findIndex((line) => line.includes(`#${number}`)) + 1] ?? "";
+  const head = (number: number): string => lines[lines.findIndex((line) => line.includes(`#${number}`))] ?? "";
 
-  expect(meta(7).indexOf(NF.dot)).toBeGreaterThan(0);
-  expect(meta(7).indexOf(NF.dot)).toBe(meta(8).indexOf(NF.dot));
+  expect(head(7).indexOf(NF.dot)).toBeGreaterThan(0);
+  expect(head(7).indexOf(NF.dot)).toBe(head(8).indexOf(NF.dot));
 });
 
 test("a title that does not fit is cut with an ellipsis, and nothing runs past the screen", () => {
@@ -255,6 +257,99 @@ test("a title that does not fit is cut with an ellipsis, and nothing runs past t
   expect(row).toContain("…");
   expect(row).not.toContain("all of it");
   for (const line of lines) expect([...line].length).toBeLessThanOrEqual(80);
+});
+
+test("a PR's title stops with an ellipsis one blank column before its flags, which close its first row", () => {
+  const screen = show({ columns: 80 });
+  screen.store.track("acme/busy");
+  screen.store.putRepo(
+    "acme/busy",
+    listing("acme/busy", [
+      pr("acme/busy", 7, {
+        title: "feat(home): a title long enough that eighty columns cannot hold all of it",
+        checks: "FAILURE",
+        reviewDecision: "CHANGES_REQUESTED",
+      }),
+    ]),
+  );
+
+  const lines = screen.screen();
+  const y = lines.findIndex((line) => line.includes("#7"));
+  const flags = lines[y]?.indexOf(NF.changes) ?? -1;
+
+  expect(flags).toBeGreaterThan(0);
+  // The cut title, then a blank column, then the review and checks slots to the list's edge.
+  expect(lines[y]?.slice(flags - 2, flags)).toBe("… ");
+  expect(lines[y]?.slice(flags)).toBe(`${NF.changes} ${NF.dot}`);
+  // The second row is who opened it and when, with no flag on it.
+  expect(lines[y + 1]).toBe("    owner · 6m ago");
+});
+
+test("a long PR title on a wide list runs to the blank column before the flags at the list's edge", () => {
+  const columns = PREVIEW_MIN_COLUMNS - 1;
+  const screen = show({ columns });
+  screen.store.track("acme/busy");
+  screen.store.putRepo(
+    "acme/busy",
+    listing("acme/busy", [
+      pr("acme/busy", 7, {
+        title: "feat(home): a title long enough that no amount of width on this screen can hold all of it",
+        checks: "FAILURE",
+        reviewDecision: "CHANGES_REQUESTED",
+      }),
+    ]),
+  );
+
+  const lines = screen.screen();
+  const y = lines.findIndex((line) => line.includes("#7"));
+  // The three slots close the row: a glyph and a space each, so six columns at the list's right edge.
+  const flags = columns - 6;
+
+  expect(lines[y]?.indexOf(NF.changes)).toBe(flags);
+  // The title fills every column up to a blank one before them.
+  expect(lines[y]?.slice(flags - 2, flags)).toBe("… ");
+  expect(lines[y]?.slice(flags, flags + 3)).toBe(`${NF.changes} ${NF.dot}`);
+  expect(lines[y]?.slice(flags + 3).trimEnd()).toBe("");
+});
+
+test("a list too narrow to hold the flags past its number draws none, so the number stays whole", () => {
+  const screen = show({ columns: 14, rows: 10 });
+  screen.store.track("acme/busy");
+  screen.store.putRepo(
+    "acme/busy",
+    listing("acme/busy", [pr("acme/busy", 12345, { title: "Fix bug", checks: "FAILURE", reviewDecision: "CHANGES_REQUESTED" })]),
+  );
+
+  const lines = screen.screen();
+  const row = lines.find((line) => line.includes("#12345")) ?? "";
+
+  // Fourteen columns leave the flags no room past the number, so they are skipped rather than
+  // overwriting it: the state icon, the number and the cut title.
+  expect(row).toBe(`  ${NF.pullRequest} #12345 Fi…`);
+  expect(row).not.toContain(NF.changes);
+  expect(row).not.toContain(NF.dot);
+});
+
+test("a Pinned Issue has no flags, so its title runs on to the list's edge", () => {
+  const screen = show({ columns: 80 });
+  screen.store.track("acme/busy");
+  screen.store.putRepo(
+    "acme/busy",
+    listing("acme/busy", [pr("acme/busy", 7, { title: "a PR's title, cut where its flags begin", checks: "SUCCESS" })], {
+      openIssues: [issue("acme/busy", 12, { title: "an Issue's title, long enough that it runs through the column a PR's flags take and on to the edge" })],
+    }),
+  );
+  screen.store.pin("acme/busy", 12);
+
+  const lines = screen.screen();
+  const flags = lines[lines.findIndex((line) => line.includes("#7"))]?.indexOf(NF.dot) ?? -1;
+  const row = lines[lines.findIndex((line) => line.includes("#12"))] ?? "";
+
+  // Every column to the list's edge is the title's, cut there and carrying no flags.
+  expect(flags).toBeGreaterThan(0);
+  expect(row.length).toBe(80);
+  expect(row.endsWith("…")).toBe(true);
+  expect(row).not.toContain(NF.dot);
 });
 
 test("the Preview hides under 100 columns and takes the right side at 100 and up", () => {
@@ -807,8 +902,8 @@ test("Home draws the whole screen", () => {
   expect(screen.screen().map((line) => line.trimEnd()).join("\n")).toMatchInlineSnapshot(`
     "Home                                                                                                    updated just now
     acme/busy ────────────────────────────────────────────────────────╭  Preview  ─────────────────────────────────────────╮
-       #7 Fix the thing                                              │ open    acme/busy#7                               │
-        owner · 6m ago                                              │Fix the thing                                       │
+       #7 Fix the thing                                            │ open    acme/busy#7                               │
+        owner · 6m ago                                                │Fix the thing                                       │
        #12 Pin me                                                    │owner · updated 6m ago                              │
         owner · 2m ago                                                │ changes requested    checks failing              │
     acme/quiet ───────────────────────────────────────────────────────│                                                    │
@@ -840,8 +935,8 @@ test("the help overlay draws over Home", () => {
   expect(screen.screen().map((line) => line.trimEnd()).join("\n")).toMatchInlineSnapshot(`
     "Home                                                                                                    updated just now
     acme/busy ────────────────────────────────────────────────────────╭  Preview  ─────────────────────────────────────────╮
-       #7 Fix the thing                                              │ open    acme/busy#7                               │
-        owner · 6m ago                                              │Fix the thing                                       │
+       #7 Fix the thing                                            │ open    acme/busy#7                               │
+        owner · 6m ago                                                │Fix the thing                                       │
        #12 Pin me                   ╭  keys  ───────────────────────────────────────────╮ago                              │
         owner · 2m ago               │j k, ↑ ↓            move between Items             │    checks failing              │
     acme/quiet ──────────────────────│d u, ctrl-d ctrl-u  half a page                    │                                 │

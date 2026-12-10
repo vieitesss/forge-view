@@ -11,7 +11,7 @@ import type { RepoItems } from "../github/index.ts";
 import { CLOSED_WINDOW, NO_CLOSED_ISSUES, NO_CLOSED_PRS, NO_OPEN_ISSUES, NO_OPEN_PRS } from "../repo.ts";
 import { togglePin, untrack, untrackPrompt } from "../track.ts";
 import { cornerText } from "./chrome.ts";
-import { clampListTop, drawItem, flagsColumn, inside, keyItemList, type ItemRow } from "./item-list.ts";
+import { clampListTop, drawItem, inside, keyItemList, type ItemRow } from "./item-list.ts";
 import { NOT_TRACKED } from "./item-view.ts";
 import { pageOf } from "./page.ts";
 import { palette } from "./palette.ts";
@@ -181,12 +181,9 @@ export function repoScreen(deps: RepoDeps): Screen {
     const total = model.rows.length * 2;
     state.listTop = clampListTop({ top: state.listTop, rows: list.rows, total }, state.focus * 2, 2);
 
-    // One column for every PR's flags: past the widest author and age, yet inside the list.
-    const flagsX = flagsColumn(list, model.rows, now);
-
     model.rows.forEach((row, index) => {
       const y = list.y + index * 2 - state.listTop;
-      drawItem(frame, list, row, y, index === state.focus, now, flagsX);
+      drawItem(frame, list, row, y, index === state.focus, now);
     });
 
     // Below the rows: the poller's failure, then what an empty list says — the website's words —
