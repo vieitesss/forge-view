@@ -8,11 +8,7 @@ import { drawLines, text, truncate, widthOf, wrap, type Frame, type Key, type Li
 
 import {
   behindBase,
-  groupOfCheck,
   type BranchUpdateResult,
-  type CheckGroup,
-  type CheckRun,
-  type ChecksState,
   type Comment,
   type Commit,
   type Item,
@@ -42,7 +38,7 @@ import {
   type DiffRemembered,
   type DiffView,
 } from "./diff-view.ts";
-import { FOLD, NF, checksMark, copilotMark, flagSlots, itemMark, reviewMark, reviewStateMark, type Mark, type Tone } from "./icons.ts";
+import { FOLD, NF, flagSlots, flagWords, itemMark, reviewStateMark, type Mark, type Tone } from "./icons.ts";
 import { FLAGS_COLUMNS, clampListTop } from "./item-list.ts";
 import { pageOf } from "./page.ts";
 import { palette, type Palette } from "./palette.ts";
@@ -283,28 +279,6 @@ export interface ItemDeps extends ScreenDeps {
   poller: Pick<Poller, "status" | "refreshItem" | "refreshRepo">;
   /** Merges the PR's base branch into it: the write the website's Update branch button makes. */
   updateBranch: (repo: string, number: number) => Promise<BranchUpdateResult>;
-}
-
-/**
- * A PR's checks as the header's one flag: the glyph and the colour from icons.ts, and the count
- * the website's summary puts in front of the words, as `1/4 checks failing`.
- */
-function checksSummary(checks: readonly CheckRun[]): { mark: Mark; word: string } | null {
-  if (!checks.length) return null;
-  const counts: Record<CheckGroup, number> = { failing: 0, pending: 0, success: 0 };
-  for (const check of checks) counts[groupOfCheck(check)]++;
-  const overall: CheckGroup = counts.failing ? "failing" : counts.pending ? "pending" : "success";
-  const mark = checksMark(overall === "failing" ? "FAILURE" : overall === "pending" ? "PENDING" : "SUCCESS");
-  if (!mark) return null;
-  const n = overall === "success" ? checks.length : counts[overall];
-  return { mark, word: `${n}/${checks.length} ${mark.word}` };
-}
-
-/** The same flag from the checks state a listing's row carries: its word alone, since only the
- * detail counts the runs. */
-function checksFlag(checks: ChecksState | null): { mark: Mark; word: string } | null {
-  const mark = checksMark(checks);
-  return mark === null ? null : { mark, word: mark.word };
 }
 
 /** What the header says about the base branch: a conflict a person resolves, or a branch to bring up to date. */
@@ -895,12 +869,18 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
     const listed = detail === null ? inListing(item.repo, item.number) : null;
     const parts: Part[] = [];
     if (item.kind === "pr") {
-      const review = reviewMark({ isDraft: item.isDraft, reviewDecision: detail?.reviewDecision ?? listed?.reviewDecision ?? null });
-      if (review) parts.push({ ...review, ink: review.tone });
-      const checks = detail === null ? checksFlag(listed?.checks ?? null) : checksSummary(detail.checks);
-      if (checks) parts.push({ glyph: checks.mark.glyph, ink: checks.mark.tone, word: checks.word, tone: checks.mark.tone });
-      const copilot = copilotMark(detail?.copilot ?? listed?.copilot ?? null);
-      if (copilot) parts.push({ ...copilot, ink: copilot.tone });
+      // The flags' words are every screen's: the review, the checks and Copilot's Verdict, with the
+      // checks counted when the detail's runs are here to count.
+      const words = flagWords(
+        {
+          isDraft: item.isDraft,
+          reviewDecision: detail?.reviewDecision ?? listed?.reviewDecision ?? null,
+          checks: listed?.checks ?? null,
+          copilot: detail?.copilot ?? listed?.copilot ?? null,
+        },
+        detail?.checks ?? null,
+      );
+      for (const word of words) parts.push({ ...word, ink: word.tone });
     }
     const note = noteOf(item, detail?.merge ?? null);
     if (note) parts.push(note);

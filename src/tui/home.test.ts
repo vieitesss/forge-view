@@ -3,7 +3,7 @@ import { createTestApp } from "tui";
 
 import { EPOCH, fakeClock } from "../fake-clock.ts";
 import { countingStore, type CountingStore } from "../counting-store.ts";
-import type { Item, ListedPR, RepoItems } from "../github/index.ts";
+import type { CheckRun, Item, ItemDetail, ListedPR, RepoItems } from "../github/index.ts";
 import { NOTHING } from "../home.ts";
 import { openStore } from "../store/index.ts";
 import type { Store } from "../store/index.ts";
@@ -70,6 +70,29 @@ const listing = (repo: string, openPRs: ListedPR[], extra: Partial<RepoItems> = 
   closedLast30Days: [],
   ...extra,
 });
+
+/** A PR as its own page caches it: the whole body and GitHub's HTML for it, its checks and
+ * Copilot's status. */
+const detail = (pr: ListedPR, checks: CheckRun[] = [], extra: Partial<ItemDetail> = {}): ItemDetail => ({
+  item: { ...pr, bodyHTML: "" },
+  headRefName: null,
+  baseRefName: null,
+  isCrossRepository: false,
+  viewerDidAuthor: false,
+  copilot: pr.copilot,
+  reviewDecision: pr.reviewDecision,
+  merge: null,
+  comments: [],
+  reviewThreads: [],
+  reviews: [],
+  checks,
+  files: [],
+  commits: [],
+  ...extra,
+});
+
+/** A check run GitHub completed, in the conclusion it ended with. */
+const check = (name: string, conclusion: string): CheckRun => ({ name, status: "COMPLETED", conclusion, url: null });
 
 interface Screen {
   app: ReturnType<typeof createTestApp>;
@@ -495,6 +518,38 @@ test("the Preview says the focused Item's state, ref, title, age, flags in words
   expect(text).toContain("checks failing");
   expect(text).toContain("2 Links");
   expect(text).toContain("Because it is broken.");
+});
+
+test("the Preview says the header's flag words, the checks counted, and ends a tail it cannot fit with an ellipsis", () => {
+  const show120 = (columns: number) => {
+    const screen = show({ columns, rows: 24 });
+    screen.store.track("acme/busy");
+    const flagged = pr("acme/busy", 7, {
+      title: "Fix the thing",
+      checks: "SUCCESS",
+      reviewDecision: "REVIEW_REQUIRED",
+      copilot: { verdict: "blue", pending: false },
+      links: [{ repo: "acme/busy", number: 12, kind: "mention" }],
+    });
+    screen.store.putRepo("acme/busy", listing("acme/busy", [flagged]));
+    // The Item's own page cached its detail, where the runs are: the Preview counts them as it does.
+    screen.store.putItem("acme/busy", 7, detail(flagged, [check("build", "SUCCESS")]));
+    return screen;
+  };
+
+  const narrow = show120(120).screen();
+  const narrowRow = narrow.find((line) => line.includes("review needed")) ?? "";
+
+  // The count is the header's, and the tail that does not fit ends in `…`: no flag disappears
+  // without a mark, and the Link label never takes the column a flag left.
+  expect(narrowRow).toContain("1/1 checks passing");
+  expect(narrowRow).toContain("…");
+  expect(narrowRow).not.toContain("1 Link");
+
+  // Wide enough for all of them, the Verdict is there whole, with the Link count after it.
+  const wide = show120(200).text();
+  expect(wide).toContain("Needs a closer look");
+  expect(wide).toContain("1 Link");
 });
 
 test("the Preview counts one Link as one Link", () => {

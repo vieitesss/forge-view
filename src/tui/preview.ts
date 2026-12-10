@@ -10,10 +10,10 @@ import { ago } from "../home.ts";
 import type { Store } from "../store/index.ts";
 import { htmlToMarkdown } from "./body.ts";
 import { ageText, drawScrollMark } from "./chrome.ts";
-import { flagSlots, itemMark, type Mark } from "./icons.ts";
+import { flagWords, itemMark, type Mark } from "./icons.ts";
 import type { ItemRow } from "./item-list.ts";
 import { pageOf } from "./page.ts";
-import { palette, type Palette } from "./palette.ts";
+import { palette, type Palette, type Tone } from "./palette.ts";
 
 /** Under this many columns the Preview hides and the list takes the screen (ADR 0006). */
 export const PREVIEW_MIN_COLUMNS = 100;
@@ -142,7 +142,9 @@ export type Lay = (frame: Frame, source: string, columns: number) => ReturnType<
 /** The Item the Preview shows, and how many Links it has: its own and the ones pointing at it. */
 export interface PreviewSubject {
   item: Item;
-  pr: ListedPR | null;
+  /** The PR's flags in the words the Item's header says them in, count included when its detail is
+   * cached; empty for an Issue, which carries none. */
+  flags: Mark[];
   links: number;
 }
 
@@ -218,10 +220,25 @@ export function markdownLines(): Lay {
 }
 
 /** What the Preview shows for the Item a list has focused, or null when the list has none. */
-export function previewSubject(store: Pick<Store, "incomingLinks">, row: ItemRow | null | undefined): PreviewSubject | null {
+export function previewSubject(store: Pick<Store, "incomingLinks" | "getItem">, row: ItemRow | null | undefined): PreviewSubject | null {
   if (!row) return null;
+  const { item, pr } = row;
+  // A PR's flags are the Item header's words, from the same function: the cached detail's runs
+  // count the checks, and the listing's state says them when nothing has fetched the detail.
+  const detail = store.getItem(item.repo, item.number)?.value ?? null;
+  const flags = pr
+    ? flagWords(
+        {
+          isDraft: item.isDraft,
+          reviewDecision: detail?.reviewDecision ?? pr.reviewDecision,
+          checks: pr.checks,
+          copilot: detail?.copilot ?? pr.copilot,
+        },
+        detail?.checks ?? null,
+      )
+    : [];
   // An Item's Links are its own and the ones pointing at it, as its page counts them: one per Item.
-  return { item: row.item, pr: row.pr, links: linkRows(row.item, store.incomingLinks(row.item.repo, row.item.number)).length };
+  return { item, flags, links: linkRows(item, store.incomingLinks(item.repo, item.number)).length };
 }
 
 /**
@@ -308,7 +325,7 @@ export function drawPreview(frame: Frame, rect: Rect, subject: PreviewSubject | 
     view.max = 0;
     return;
   }
-  const { item, pr } = subject;
+  const { item } = subject;
   const mark = itemMark(item);
   const ink = styles.style({ fg: palette().tone[mark.tone] });
 
@@ -332,24 +349,31 @@ export function drawPreview(frame: Frame, rect: Rect, subject: PreviewSubject | 
     y += 1;
   }
 
-  // The flags, in words: the same three the row draws as glyphs, and the same order. The Link
-  // count follows them, as the glossary says a Preview carries it.
-  const flags = pr ? flagSlots(pr).filter((flag): flag is Mark => flag !== null) : [];
-  // An Item's Links are its own and the ones pointing at it: a Pinned Issue a PR closes has a
-  // Link count and nothing else on this row.
+  // The flags, in words: the same words, in the same order, as the Item's header, and the Link
+  // count after them, as the glossary says a Preview carries it. A tail too long for the box ends
+  // in `…`, in the colour of what it cut: a flag is never dropped for the column the Link label
+  // would sit in.
   const links = subject.links;
-  if ((flags.length || links) && y < inner.y + inner.rows) {
+  const tail: Array<{ glyph: string | null; tone: Tone; word: string }> = [
+    ...subject.flags,
+    ...(links ? [{ glyph: null, tone: "muted" as const, word: `${links} ${links === 1 ? "Link" : "Links"}` }] : []),
+  ];
+  if (tail.length && y < inner.y + inner.rows) {
+    const end = inner.x + inner.columns;
     let x = inner.x;
-    for (const flag of flags) {
-      const flagWidth = 2 + widthOf(flag.word);
-      if (x + flagWidth > inner.x + inner.columns) break;
-      text(frame, x, y, flag.glyph, styles.style({ fg: palette().tone[flag.tone] }), inner);
-      text(frame, x + 2, y, flag.word, styles.style({ fg: palette().tone[flag.tone] }), inner);
-      x += flagWidth + 3;
-    }
-    if (links) {
-      const label = `${links} ${links === 1 ? "Link" : "Links"}`;
-      if (x + widthOf(label) <= inner.x + inner.columns) text(frame, x, y, label, muted, inner);
+    for (const part of tail) {
+      const ink = styles.style({ fg: palette().tone[part.tone] });
+      const lead = part.glyph ? 2 : 0;
+      const room = end - x - lead;
+      if (room <= 0) break;
+      if (part.glyph) {
+        text(frame, x, y, part.glyph, ink, inner);
+        x += lead;
+      }
+      const whole = widthOf(part.word) <= room;
+      text(frame, x, y, whole ? part.word : truncate(part.word, room), ink, inner);
+      if (!whole) break;
+      x += widthOf(part.word) + 3;
     }
     y += 1;
   }

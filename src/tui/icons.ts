@@ -3,7 +3,10 @@
 // glyph, which a terminal with a Nerd Font shows in a single cell.
 
 import {
+  groupOfCheck,
   isDraft,
+  type CheckGroup,
+  type CheckRun,
   type ChecksState,
   type CopilotStatus,
   type Item,
@@ -116,3 +119,30 @@ export function copilotMark(copilot: CopilotStatus | null): Mark | null {
 export const flagSlots = (
   pr: Pick<ListedPR, "isDraft" | "reviewDecision" | "checks" | "copilot">,
 ): Array<Mark | null> => [reviewMark(pr), checksMark(pr.checks), copilotMark(pr.copilot)];
+
+/**
+ * A PR's checks flag as words: its counts when the caller holds the runs, as `1/4 checks failing`,
+ * and the state's word alone when it does not, since only a read of the PR counts its checks.
+ */
+const checksWord = (state: ChecksState | null, runs: readonly CheckRun[] | null): Mark | null => {
+  if (runs === null) return checksMark(state);
+  if (!runs.length) return null;
+  const counts: Record<CheckGroup, number> = { failing: 0, pending: 0, success: 0 };
+  for (const check of runs) counts[groupOfCheck(check)]++;
+  const overall: CheckGroup = counts.failing ? "failing" : counts.pending ? "pending" : "success";
+  const mark = checksMark(overall === "failing" ? "FAILURE" : overall === "pending" ? "PENDING" : "SUCCESS");
+  if (!mark) return null;
+  const counted = overall === "success" ? runs.length : counts[overall];
+  return { ...mark, word: `${counted}/${runs.length} ${mark.word}` };
+};
+
+/**
+ * A PR's flags in the words every screen says them in — the review, the checks, Copilot's Verdict —
+ * in the order a row draws them. `runs` is the PR's checks when the caller holds them, as the Item's
+ * page does and a Preview does once the store has cached its detail; null when it holds none.
+ */
+export const flagWords = (
+  pr: Pick<ListedPR, "isDraft" | "reviewDecision" | "checks" | "copilot">,
+  runs: readonly CheckRun[] | null = null,
+): Mark[] =>
+  [reviewMark(pr), checksWord(pr.checks, runs), copilotMark(pr.copilot)].filter((mark): mark is Mark => mark !== null);
