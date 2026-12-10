@@ -1,0 +1,207 @@
+// The skeleton every list screen is: the row the keys are on, the first line of the list on screen,
+// the keys every list answers the same way, and the Preview that stands beside the list. Home and the
+// Repository view keep what their rows are — sections one, tabs the other — and hand them here as a
+// spec, so the bookkeeping and the keys are written once. How one Item row draws is item-list.ts's,
+// how far a `d` goes is page.ts's, and what stands beside the list is the screen's.
+
+import { split, type Frame, type Key, type Rect } from "tui";
+
+import { clampListTop, keyItemList, type ItemRow } from "./item-list.ts";
+import { pageOf } from "./page.ts";
+import { PREVIEW_MIN_COLUMNS, keyPreview, type PreviewView } from "./preview.ts";
+import type { Intent, ItemOpener } from "./screen.ts";
+
+/** How many rows an Item takes in every list: its number and title, then its author and age. */
+const ITEM_ROWS = 2;
+
+/**
+ * What a screen tells the skeleton about its rows: everything the skeleton cannot know. What the rows
+ * are, and how each one draws, is the screen's; where they sit, what the keys do to them and the
+ * Preview beside them is the skeleton's.
+ */
+export interface ListSpec<T> {
+  /** How many lines a row takes in a list `columns` wide: two for an Item, more when it wraps. */
+  height(row: T, columns: number): number;
+  /** Whether the keys stop on a row: one drawn and scrolled past, never focused. */
+  stop(row: T): boolean;
+  /** The stop the keys open on, and the one `gg` goes to, as an index into the stops. */
+  start(stops: readonly T[]): number;
+  /** The stop `G` goes to, as an index into the stops. */
+  end(stops: readonly T[]): number;
+  /** Draws one row at `y`, `focused` when the keys are on it. */
+  draw(row: T, frame: Frame, box: Rect, y: number, focused: boolean, now: number): void;
+  /** Draws what stands beside the list in `box`: the Preview of the stop the keys are on, scrolled
+   * where the skeleton's keys left it. */
+  beside(frame: Frame, box: Rect, focused: T | null, now: number, view: PreviewView): void;
+}
+
+/** The body's two columns: the list, and the Preview beside it, or null when the body is too narrow
+ * to hold one. */
+export interface ListColumns {
+  list: Rect;
+  preview: Rect | null;
+}
+
+/** Splits a screen's body into the list and the Preview beside it, one blank column apart, so the
+ * list's rules end short of the Preview's box. */
+export function listColumns(body: Rect): ListColumns {
+  if (body.columns < PREVIEW_MIN_COLUMNS) return { list: body, preview: null };
+  const [list, preview] = split(body, "columns", [-55, -45], 1) as [Rect, Rect];
+  return { list, preview };
+}
+
+/** What the list's own keys reach past it: the browser `o` opens and the Item page `enter` pushes. */
+export interface ListDeps {
+  open: (url: string) => void;
+  item: ItemOpener;
+}
+
+/** A list screen: where its rows sit, what the keys do to them, and where the Preview beside them is
+ * scrolled. The screen passes its rows in, because a keystroke acts on what the store holds now. */
+export interface ListScreen<T> {
+  /** Draws the rows, and the Preview of the stop the keys are on, inside the body's columns. */
+  draw(frame: Frame, columns: ListColumns, rows: readonly T[], now: number): void;
+  /**
+   * Applies the keys every list answers the same way: the arrows and `j`/`k` one stop, `d`/`u` and
+   * their ctrl twins half a page, `gg`/`G` the ends, the Preview's own keys, `o` and `y` on the focused
+   * Item, and `enter`/`l` opening its page. Says what it did, or false when the key is not one of
+   * them, or no Item is focused to open.
+   */
+  key(input: Key, frame: Frame, rows: readonly T[], focused: ItemRow | null): Intent | true | false;
+  /** The stop the keys are on now, as an index into the rows' stops. */
+  index(rows: readonly T[]): number;
+  /** Puts the keys on a stop, leaving the list where it is scrolled, and a Preview at its own top. */
+  move(to: number): void;
+  /** Puts the keys on the stop the list opens on, and the list back to its top: another list's rows
+   * have another first Item. */
+  reset(): void;
+  /** Whether a `g` waits for the key that finishes its chord: a screen with more than `gg` asks. */
+  chord(): boolean;
+  /** Whether the last draw put a Preview beside the list: the footer says its keys only then. */
+  previewDrawn(): boolean;
+}
+
+export function createListScreen<T>(spec: ListSpec<T>, deps: ListDeps): ListScreen<T> {
+  /** Where the Preview is scrolled, and how far it can go. */
+  const view: PreviewView = { top: 0, max: 0, page: 5 };
+  /** The stop the keys are on, as an index into the stops; null until a key moves them, so the screen
+   * opens on the stop its spec names. */
+  let focus: number | null = null;
+  /** The first line of the list on screen, in lines from the top of the list. */
+  let top = 0;
+  /** How many stops `d`/`u` move through: half a page, as the last draw found it. */
+  let page = 5;
+  /** The last stop's index, as the rows on hand left it: what moving the keys clamps against. */
+  let last = 0;
+  /** A `g` that a second `g` makes `gg`. */
+  let chord = false;
+  /** Whether the last draw put a Preview beside the list. */
+  let besideDrawn = false;
+
+  /** The rows the keys stop on, top to bottom, in the order they are drawn. */
+  const stopsOf = (rows: readonly T[]): T[] => rows.filter((row) => spec.stop(row));
+
+  /** The stop the keys are on, kept inside the stops on hand: the one a key last moved them to, or
+   * the one the screen opens on until then. */
+  function indexOf(stops: readonly T[]): number {
+    last = Math.max(0, stops.length - 1);
+    if (focus === null) return Math.max(0, Math.min(last, spec.start(stops)));
+    focus = Math.min(Math.max(0, focus), last);
+    return focus;
+  }
+
+  function draw(frame: Frame, columns: ListColumns, rows: readonly T[], now: number): void {
+    const { list } = columns;
+    const stops = stopsOf(rows);
+    const focus = indexOf(stops);
+    page = pageOf(list.rows, ITEM_ROWS);
+
+    // Where the focused row sits in the list, in lines from its top, so the list can scroll to it,
+    // and how many lines it takes, so it shows whole.
+    const heights = rows.map((row) => spec.height(row, list.columns));
+    let at = 0;
+    let seen = -1;
+    let focusedAt = 0;
+    let focusHeight = 1;
+    rows.forEach((row, index) => {
+      if (spec.stop(row) && ++seen === focus) {
+        focusedAt = at;
+        focusHeight = heights[index]!;
+      }
+      at += heights[index]!;
+    });
+    top = clampListTop({ top, rows: list.rows, total: at }, focusedAt, focusHeight);
+
+    at = 0;
+    seen = -1;
+    rows.forEach((row, index) => {
+      const focused = spec.stop(row) && ++seen === focus;
+      spec.draw(row, frame, list, list.y + at - top, focused, now);
+      at += heights[index]!;
+    });
+
+    besideDrawn = columns.preview !== null;
+    if (columns.preview) spec.beside(frame, columns.preview, stops[focus] ?? null, now, view);
+  }
+
+  function key(input: Key, frame: Frame, rows: readonly T[], focused: ItemRow | null): Intent | true | false {
+    const stops = stopsOf(rows);
+    const here = indexOf(stops);
+    const plain = !input.ctrl && !input.alt;
+    // A paste is text, not keys: the keys that reach past the screen need a keystroke of its own.
+    const alone = input.alone;
+    // A held `g` waits for its second, and anything else forgets it.
+    if (!(plain && input.text === "g")) chord = false;
+
+    // The keys every list answers: one Item, half a page, the focused Item's link.
+    const step = keyItemList(input, frame, { focus: here, page, focused, open: deps.open });
+    if (typeof step === "number") {
+      move(step);
+      return true;
+    }
+    if (step !== null) return step;
+    if (plain && input.text === "G") {
+      move(spec.end(stops));
+      return true;
+    }
+    if (plain && input.text === "g") {
+      if (!chord) {
+        chord = true;
+        return true;
+      }
+      move(spec.start(stops));
+      return true;
+    }
+    if (keyPreview(view, input)) return true;
+    // `enter` and `l` open the focused Item's page: a screen with more to open checks that first.
+    if (input.name === "enter" || (plain && input.text === "l" && alone)) {
+      if (!focused) return false;
+      return { kind: "push", screen: deps.item(focused.item.repo, focused.item.number) };
+    }
+    return false;
+  }
+
+  function move(to: number): void {
+    focus = Math.max(0, Math.min(last, to));
+    chord = false;
+    // Another Item's Preview starts at its own top.
+    view.top = 0;
+  }
+
+  function reset(): void {
+    focus = 0;
+    top = 0;
+    chord = false;
+    view.top = 0;
+  }
+
+  return {
+    draw,
+    key,
+    index: (rows) => indexOf(stopsOf(rows)),
+    move,
+    reset,
+    chord: () => chord,
+    previewDrawn: () => besideDrawn,
+  };
+}

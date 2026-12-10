@@ -1,9 +1,9 @@
 // One Tracked Repository in the terminal: its PRs and its Issues, each with an Open and a Closed
 // list, two-row Items with the focused one's Preview beside them. src/repo.ts holds the lists'
 // empty messages and the closed window both front ends say; this module draws the repository's
-// tabs and owns what the keys do to what is drawn. The chrome, the Item rows and the Preview are
-// every screen's, and live in chrome.ts, item-list.ts and preview.ts; the app keeps the keys every
-// screen answers.
+// tabs and owns what the keys do to what is drawn. What every list screen does with its rows
+// lives in list-screen.ts; the chrome, the Item rows and the Preview live in chrome.ts,
+// item-list.ts and preview.ts; the app keeps the keys every screen answers.
 
 import { split, text, widthOf, wrap, type Frame, type Key, type Rect } from "tui";
 
@@ -11,11 +11,11 @@ import type { RepoItems } from "../github/index.ts";
 import { CLOSED_WINDOW, NO_CLOSED_ISSUES, NO_CLOSED_PRS, NO_OPEN_ISSUES, NO_OPEN_PRS } from "../repo.ts";
 import { togglePin, untrack, untrackPrompt } from "../track.ts";
 import { cornerText } from "./chrome.ts";
-import { clampListTop, drawItem, inside, keyItemList, type ItemRow } from "./item-list.ts";
+import { drawItem, inside, type ItemRow } from "./item-list.ts";
 import { NOT_TRACKED } from "./item-view.ts";
-import { pageOf } from "./page.ts";
+import { createListScreen, listColumns, type ListSpec } from "./list-screen.ts";
 import { palette } from "./palette.ts";
-import { PREVIEW_MIN_COLUMNS, drawPreview, keyPreview, markdownLines, previewSubject, type PreviewView } from "./preview.ts";
+import { drawPreview, markdownLines, previewSubject } from "./preview.ts";
 import type { HelpEntry, HelpSection, Intent, ItemOpener, RefreshPoller, Screen, ScreenDeps } from "./screen.ts";
 import { EVERYWHERE } from "./screen.ts";
 
@@ -45,20 +45,25 @@ const keysLine = (preview: boolean): string =>
     ...(preview ? ["J/K scroll preview"] : []),
   ].join(" · ");
 
-/** What the screen draws for one frame: the active list, what says it is empty, and the tab counts. */
+/** What a tab's list draws, top to bottom: its Items, then the lines that stand under them. */
+type RepoRow =
+  | { kind: "item"; row: ItemRow }
+  /** The poller's last failure for this repository. */
+  | { kind: "error"; error: string }
+  /** What the list says when it has no rows: the website's words, or that nothing tracks it. */
+  | { kind: "empty"; message: string }
+  /** How far back the cache goes: both closed lists say it, one blank row under the Items. */
+  | { kind: "window" };
+
+/** What the screen draws for one frame: the active list, and the tab counts. */
 interface Model {
-  /** The active tab's list, top to bottom. */
-  rows: ItemRow[];
-  /** What the list says when it has no rows; null when it has some. */
-  empty: string | null;
-  /** Whether the closed window line runs under the rows: both closed lists say it. */
-  window: boolean;
+  /** The active tab's list, top to bottom, and the rows the keys stop on among them. */
+  rows: RepoRow[];
+  items: ItemRow[];
   /** Each tab's count of the list it shows, or null while nothing is cached to count. */
   counts: Record<Tab, number> | null;
   /** When the listing was fetched; null when nothing has. */
   fetchedAt: Date | null;
-  /** The poller's last failure for this repository. */
-  error: string | null;
 }
 
 /** What the Repository view needs: what every screen needs, the repository it shows, and the Item
@@ -94,32 +99,65 @@ function labelOf(tab: Tab, list: List, count: number | null): string {
   return `${TAB_NAME[tab]} · ${list}${count === null ? "" : ` (${count})`}`;
 }
 
+/** The lines that stand under a tab's Items: the poller's failure, then what an empty list says —
+ * the website's words — then, one blank row below both, how far back the closed window goes. */
+function drawUnder(row: Exclude<RepoRow, { kind: "item" }>, frame: Frame, list: Rect, y: number): void {
+  const { styles, theme } = frame;
+  const muted = styles.style(theme.muted);
+  if (row.kind === "error") {
+    if (inside(list, y)) text(frame, list.x, y, `could not refresh: ${row.error}`, styles.style({ fg: palette().tone.bad }), list);
+  } else if (row.kind === "empty") {
+    wrap(row.message, list.columns).forEach((line, i) => {
+      if (inside(list, y + i)) text(frame, list.x, y + i, line, muted, list);
+    });
+  } else if (inside(list, y + 1)) {
+    text(frame, list.x, y + 1, CLOSED_WINDOW, muted, list);
+  }
+}
+
+/** What the Repository view tells the list skeleton: every Item of a tab's list is a stop, and the
+ * lines under them are drawn and scrolled past, never focused. A tab's list opens on its first Item,
+ * and `gg` and `G` go to the ends of the Items. */
+const SPEC: Omit<ListSpec<RepoRow>, "beside"> = {
+  // An Item is two rows, a wrapped empty message as many as it takes, and the closed window's line
+  // carries a blank row over it.
+  height: (row, columns) =>
+    row.kind === "item" ? 2 : row.kind === "empty" ? wrap(row.message, columns).length : row.kind === "window" ? 2 : 1,
+  stop: (row) => row.kind === "item",
+  start: () => 0,
+  end: (stops) => Math.max(0, stops.length - 1),
+  draw: (row, frame, list, y, focused, now) => {
+    if (row.kind === "item") drawItem(frame, list, row.row, y, focused, now);
+    else drawUnder(row, frame, list, y);
+  },
+};
+
 export function repoScreen(deps: RepoDeps): Screen {
   const state = {
     /** The tab on screen. Each tab keeps its own open or closed list. */
     tab: "prs" as Tab,
     list: { prs: "open", issues: "open" } as Record<Tab, List>,
-    /** The Item the keys are on, as an index into the active list. */
-    focus: 0,
-    /** The first line of the list on screen, in lines from the top of the list. */
-    listTop: 0,
-    /** Where the Preview is scrolled, and how far it can go. */
-    preview: { top: 0, max: 0, page: 5 } as PreviewView,
-    /** How many Items `d`/`u` move through: half a page, as the last draw found it. */
-    page: 5,
     /** Whether `R`'s reload is in flight: the corner says so until it lands. */
     reloading: false,
-    /** A `g` that a second key makes `gg`, `gp` or `gi`. */
-    halfG: false,
     /** What `x` asks in the footer while it waits for `y`; null when it asks nothing. */
     confirm: null as string | null,
-    /** Whether the last draw put a Preview beside the list: the footer says its keys only then. */
-    previewDrawn: false,
   };
   /** Whether the repository has already been asked for: one nothing has fetched is asked once. */
   let asked = false;
   /** Whether the Allowlist holds this repository: one outside it is never fetched, and says so. */
   const isTracked = (): boolean => deps.store.trackedRepositories().includes(deps.repo);
+
+  /** Caches an Item's Markdown laid out for this width, once per frame's styles. */
+  const lines = markdownLines();
+
+  const pane = createListScreen<RepoRow>(
+    {
+      ...SPEC,
+      beside: (frame, box, stop, now, view) =>
+        drawPreview(frame, box, previewSubject(deps.store, stop?.kind === "item" ? stop.row : null), now, lines, view),
+    },
+    deps,
+  );
 
   /** Every row this screen draws now, from the store and the poller as they stand. */
   function modelOf(): Model {
@@ -128,18 +166,21 @@ export function repoScreen(deps: RepoDeps): Screen {
     if (!cached) {
       // Untracking forgot the listing, and a repository outside the Allowlist is never fetched
       // again: the list says so instead of waiting for rows that will never come.
-      return { rows: [], empty: isTracked() ? null : NOT_TRACKED, window: false, counts: null, fetchedAt: null, error };
+      const rows: RepoRow[] = isTracked() ? [] : [{ kind: "empty", message: NOT_TRACKED }];
+      return { rows, items: [], counts: null, fetchedAt: null };
     }
     const value = cached.value;
-    const list = state.list[state.tab];
-    const rows = rowsOf(value, state.tab, list);
+    const shown = state.list[state.tab];
+    const items = rowsOf(value, state.tab, shown);
+    const rows: RepoRow[] = items.map((row) => ({ kind: "item", row }) as const);
+    if (error) rows.push({ kind: "error", error });
+    if (!items.length) rows.push({ kind: "empty", message: emptyOf(state.tab, shown) });
+    if (shown === "closed") rows.push({ kind: "window" });
     return {
       rows,
-      empty: rows.length ? null : emptyOf(state.tab, list),
-      window: list === "closed",
+      items,
       counts: { prs: countOf(value, "prs", state.list.prs), issues: countOf(value, "issues", state.list.issues) },
       fetchedAt: cached.fetchedAt,
-      error,
     };
   }
 
@@ -151,56 +192,18 @@ export function repoScreen(deps: RepoDeps): Screen {
     deps.poller.refreshMissing([deps.repo], () => deps.redraw());
   }
 
-  /** Caches an Item's Markdown laid out for this width, once per frame's styles. */
-  const lines = markdownLines();
-
   /** Draws the repository's body and says how old the listing it drew is. */
   function draw(frame: Frame, body: Rect): string | null {
-    const { styles, theme } = frame;
     const now = deps.clock();
     const model = modelOf();
     fetchMissing(model.fetchedAt);
 
-    const muted = styles.style(theme.muted);
     // The Preview takes the body's whole height, as the sketch draws it: the tabs sit over the
     // list alone, and one blank column holds the list's rows off the Preview's box.
-    const side = body.columns >= PREVIEW_MIN_COLUMNS ? (split(body, "columns", [-55, -45], 1) as [Rect, Rect]) : null;
-    const [tabs, list] = split(side ? side[0] : body, "rows", [TABS_ROWS, -1]) as [Rect, Rect];
-    const preview = side ? side[1] : null;
-    state.previewDrawn = preview !== null;
+    const columns = listColumns(body);
+    const [tabs, list] = split(columns.list, "rows", [TABS_ROWS, -1]) as [Rect, Rect];
     drawTabs(frame, tabs, model.counts);
-
-    state.focus = Math.min(Math.max(0, state.focus), Math.max(0, model.rows.length - 1));
-    state.page = pageOf(list.rows, 2);
-
-    // Where the focused Item sits in the list, in lines from its top, so the list can scroll to it.
-    const total = model.rows.length * 2;
-    state.listTop = clampListTop({ top: state.listTop, rows: list.rows, total }, state.focus * 2, 2);
-
-    model.rows.forEach((row, index) => {
-      const y = list.y + index * 2 - state.listTop;
-      drawItem(frame, list, row, y, index === state.focus, now);
-    });
-
-    // Below the rows: the poller's failure, then what an empty list says — the website's words —
-    // then, under both closed lists, how far back the cache goes.
-    let y = list.y + total - state.listTop;
-    if (model.error) {
-      if (inside(list, y)) text(frame, list.x, y, `could not refresh: ${model.error}`, styles.style({ fg: palette().tone.bad }), list);
-      y += 1;
-    }
-    if (model.empty) {
-      const said = wrap(model.empty, list.columns);
-      said.forEach((line, i) => {
-        if (inside(list, y + i)) text(frame, list.x, y + i, line, muted, list);
-      });
-      y += said.length;
-    }
-    if (model.window && inside(list, y + 1)) text(frame, list.x, y + 1, CLOSED_WINDOW, muted, list);
-
-    if (preview) {
-      drawPreview(frame, preview, previewSubject(deps.store, model.rows[state.focus]), now, lines, state.preview);
-    }
+    pane.draw(frame, { list, preview: columns.preview }, model.rows, now);
 
     // A repository outside the Allowlist has nothing coming: the corner does not say loading.
     return isTracked() ? cornerText(deps.poller.status(), model.fetchedAt, state.reloading, now) : null;
@@ -238,18 +241,15 @@ export function repoScreen(deps: RepoDeps): Screen {
   /** Shows one of the two tabs, from its top: another list has another first Item. */
   function showTab(tab: Tab): true {
     state.tab = tab;
-    state.focus = 0;
-    state.listTop = 0;
-    state.preview.top = 0;
-    state.halfG = false;
+    pane.reset();
     return true;
   }
 
   /** Applies the screen's own keys: the ones every screen answers are the app's. */
   function key(input: Key, frame: Frame): boolean | Intent {
     const model = modelOf();
-    const focused = model.rows[Math.min(state.focus, Math.max(0, model.rows.length - 1))];
-    const last = Math.max(0, model.rows.length - 1);
+    const focus = pane.index(model.rows);
+    const focused = model.items[focus];
     const plain = !input.ctrl && !input.alt;
     // A paste is text, not keys: the keys that reach past the screen need a keystroke of its own.
     const alone = input.alone;
@@ -262,23 +262,8 @@ export function repoScreen(deps: RepoDeps): Screen {
       return { kind: "pop" };
     }
 
-    const move = (to: number): true => {
-      state.focus = Math.max(0, Math.min(last, to));
-      state.halfG = false;
-      // Another Item's Preview starts at its own top.
-      state.preview.top = 0;
-      return true;
-    };
     // A held `g` waits for the key that finishes `gg`, `gp` or `gi`; anything else forgets it.
-    const half = state.halfG;
-    state.halfG = false;
-    if (plain && input.text === "g") {
-      if (!half) {
-        state.halfG = true;
-        return true;
-      }
-      return move(0);
-    }
+    const half = pane.chord();
     if (half && plain && input.text === "p") return showTab("prs");
     if (half && plain && input.text === "i") return showTab("issues");
 
@@ -288,19 +273,12 @@ export function repoScreen(deps: RepoDeps): Screen {
     if (input.name === "tab") return showTab(state.tab === "prs" ? "issues" : "prs");
     if (plain && input.text === "c") {
       state.list[state.tab] = state.list[state.tab] === "open" ? "closed" : "open";
-      return move(0);
+      pane.move(0);
+      return true;
     }
-    // The keys every list answers: one Item, half a page, the focused Item's link.
-    const step = keyItemList(input, frame, { focus: state.focus, page: state.page, focused: focused ?? null, open: deps.open });
-    if (typeof step === "number") return move(step);
-    if (step !== null) return step;
-    if (plain && input.text === "G") return move(last);
-    if (keyPreview(state.preview, input)) return true;
-    // `enter` and `l` open the focused Item, whichever tab and list it is on screen from.
-    if (input.name === "enter" || (plain && input.text === "l" && alone)) {
-      if (!focused) return false;
-      return { kind: "push", screen: deps.item(focused.item.repo, focused.item.number) };
-    }
+    // The keys every list answers: one Item, half a page, the focused Item's page or link.
+    const step = pane.key(input, frame, model.rows, focused ?? null);
+    if (step !== false) return step;
     if (plain && input.text === "p" && alone) {
       const item = focused?.item;
       if (!item || item.kind !== "issue") return false;
@@ -343,7 +321,7 @@ export function repoScreen(deps: RepoDeps): Screen {
         ["enter l", "open the Item"],
         ["1 2, tab, gp gi", "PRs / Issues"],
         ["c", "open or closed, this tab only"],
-        ...(state.previewDrawn ? [["J K, D U", "scroll the Preview"] as HelpEntry] : []),
+        ...(pane.previewDrawn() ? [["J K, D U", "scroll the Preview"] as HelpEntry] : []),
         ["p", "pin or unpin the Issue"],
         ["x", "untrack this repository"],
         ["o", "open on GitHub"],
@@ -359,7 +337,7 @@ export function repoScreen(deps: RepoDeps): Screen {
     key,
     // While `x` waits for its answer the footer is the question and nothing else: this screen says
     // the whole footer, so the app appends none of its keys to it.
-    hints: () => keysLine(state.previewDrawn),
+    hints: () => keysLine(pane.previewDrawn()),
     footer: () => state.confirm,
     helpTitle: () => "Keys on the Repository view",
     help,
