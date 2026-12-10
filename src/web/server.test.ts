@@ -757,6 +757,35 @@ test("a PR row on the Repo page carries the same review and checks flags as Home
   expect(row).toContain(`aria-label="Checks: running"`);
 });
 
+test("a Repo page's rows draw their icons from the page's one sprite instead of repeating the path data", async () => {
+  const { store, handler } = app();
+  store.track("acme/app");
+  const busy = { reviewDecision: "APPROVED" as const, checks: "SUCCESS" as const, copilot: { verdict: "green" as const, pending: false } };
+  store.putRepo("acme/app", listing("acme/app", [pr("acme/app", 7, busy), pr("acme/app", 8, busy)]));
+
+  const html = await (await get(handler, "/repo/acme/app")).text();
+  const rows = html.split(`<div class="pr-row">`).slice(1);
+
+  // Each row's four icons are references: its state, its review flag, its checks dot and Copilot's mark.
+  for (const row of rows) {
+    expect(row.match(/<use href="#[\w-]+"\/>/g)).toHaveLength(4);
+    expect(row).not.toContain("<path d=");
+  }
+  expect(rows[0]).toContain(`<use href="#i-pr"/>`);
+  expect(rows[0]).toContain(`<use href="#i-approved"/>`);
+  expect(rows[0]).toContain(`<use href="#i-checks"/>`);
+  expect(rows[0]).toContain(`<use href="#i-copilot"/>`);
+  // The words stay the row's: a referenced shape is still out of the accessibility tree.
+  expect(rows[0]).toContain(`role="img" aria-label="Review: approved"`);
+
+  // Every reference resolves, and the page defines each shape it draws exactly once.
+  const referenced = [...html.matchAll(/<use href="#([\w-]+)"\/>/g)].map((match) => match[1]!);
+  const defined = [...html.matchAll(/<symbol id="([\w-]+)"/g)].map((match) => match[1]!);
+  expect(referenced.length).toBeGreaterThan(0);
+  expect(referenced.filter((id) => !defined.includes(id))).toEqual([]);
+  expect(defined.length).toBe(new Set(defined).size);
+});
+
 test("a repository with no cached listing streams its tabs and lists in once the poller has fetched it", async () => {
   const poller = fakePoller(["acme/app"], {
     onRefresh: () => store?.putRepo("acme/app", listing("acme/app", [pr("acme/app", 3, { title: "Brand new" })])),
