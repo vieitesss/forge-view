@@ -1671,7 +1671,11 @@ test("a width change lays the History's bodies out again", () => {
     page.app.press("2");
     page.text();
     const before = work.layouts();
+    // A width the prose's 80-column measure holds lays nothing again; one that narrows the measure does.
     page.app.resize(100, 30);
+    page.text();
+    expect(work.layouts()).toBe(before);
+    page.app.resize(70, 30);
     page.text();
     expect(work.layouts()).toBeGreaterThan(before);
   } finally {
@@ -2087,6 +2091,36 @@ test("at 160 columns the Overview and the History stand side by side, under a mu
   page.app.press("3");
   expect(page.text()).not.toContain("newest first");
   expect(panesOf(page).divider).toBe(-1);
+});
+
+test("at 200 columns the History's ages reach the pane's edge while its prose keeps to its measure", () => {
+  const page = show({ columns: 200, rows: 30 });
+  page.store.track("acme/busy");
+  const long = Array.from({ length: 40 }, (_, i) => `word${i}`).join(" ");
+  page.store.putItem("acme/busy", 7, detail(pr("acme/busy", 7), { comments: [said("issuecomment-1", ago(2 * DAY), long, { author: "rgarcia-prefapp" })] }));
+  page.app.press("2");
+
+  const lines = page.screen();
+  const { titles, divider } = panesOf(page);
+  const head = lines.findIndex((line) => line.includes("rgarcia-prefapp"));
+
+  // The entry's age right-aligns to the pane's last column, where the History's own rule ends:
+  // the page's right margin, one column in from 200.
+  expect(head).toBeGreaterThan(0);
+  const ruleEnd = lines[titles + 1]!.trimEnd().length;
+  expect(ruleEnd).toBe(199);
+  expect(lines[head]!.trimEnd().length).toBe(ruleEnd);
+  expect(lines[head]!.trimEnd()).toEndWith("2d ago");
+
+  // The prose wraps at the 80-column measure the page keeps for it, not in the pane's 118: its
+  // rows break over several lines and none of them runs past the measure.
+  const body = lines.filter((line) => line.slice(divider + 1).startsWith("    word"));
+  expect(body.length).toBeGreaterThan(1);
+  for (const line of body) expect(line.trimEnd().length).toBeLessThanOrEqual(divider + 1 + 80);
+
+  // The panel under the body reaches the pane's edge all the same, as the cursor's band does.
+  const bodyRow = lines.indexOf(body[0]!);
+  expect(page.app.cell(ruleEnd - 1, bodyRow).bg).toBe(LIGHT.panelBg);
 });
 
 test("at 149 columns the page draws one pane, as it always has", () => {

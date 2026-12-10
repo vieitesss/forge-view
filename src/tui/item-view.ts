@@ -194,8 +194,8 @@ const TABS: readonly Tab[] = ["overview", "history", "diff"];
 const TAB_LABEL: Record<Tab, string> = { overview: "Overview", history: "History", diff: "Diff" };
 
 /** The terminal columns from which the Item page sets the panes side by side, and the Overview's
- * own width there: the History takes what the divider leaves, and its prose wraps in `PROSE_COLUMNS`
- * however much wider than that the pane runs. */
+ * own width there: the History takes what the divider leaves, and wraps its prose in a
+ * `PROSE_COLUMNS` measure however much wider than that its pane runs. */
 const WIDE_COLUMNS = 150;
 const OVERVIEW_COLUMNS = 80;
 const PROSE_COLUMNS = 80;
@@ -534,6 +534,9 @@ function drawEntryBody(frame: Frame, pane: Rect, view: HistoryView, entry: Histo
   const { panelBg } = palette();
   const muted = frame.styles.style({ ...frame.theme.muted, bg: panelBg });
   const band = frame.styles.style({ bg: panelBg });
+  // The panel runs out to the pane's edge, past the prose's measure: its band says the entry, not
+  // the line, as the row's own band says the cursor.
+  const banded = Math.max(0, pane.x + pane.columns - bodyX(pane));
   const bottom = pane.y + pane.rows;
   let at = y;
   for (const block of bodyBlocks(entry, panelFrame(frame), columns, panel)) {
@@ -545,7 +548,7 @@ function drawEntryBody(frame: Frame, pane: Rect, view: HistoryView, entry: Histo
     // The panel's band: the entry's whole text column, on every row the block takes — the blank
     // and the wrapped ones included — so it runs from the title out to the pane's edge.
     const rows = Math.min(at + Math.max(1, block.lines.length), bottom);
-    for (let row = top; row < rows; row += 1) text(frame, bodyX(pane), row, " ".repeat(columns), band, pane);
+    for (let row = top; row < rows; row += 1) text(frame, bodyX(pane), row, " ".repeat(banded), band, pane);
     let x = bodyX(pane);
     if (block.author !== null) {
       if (skip === 0) text(frame, x, at, block.author, muted, pane);
@@ -573,7 +576,7 @@ function drawHistory(frame: Frame, pane: Rect, view: HistoryView, now: number, p
   const content: Rect = { x: pane.x, y: pane.y + 1, columns: pane.columns, rows: pane.rows - 1 };
   if (content.rows < 1) return;
 
-  const columns = Math.max(0, content.columns - 2 - KIND_COLUMNS);
+  const columns = Math.max(0, Math.min(content.columns, PROSE_COLUMNS) - 2 - KIND_COLUMNS);
   // The heights are the bodies' own, laid out on the panel frame the bodies draw with: measured and
   // drawn from one cache, so a frame drawn again lays and converts nothing.
   const heights = view.entries.map((entry) => entryHeight(entry, view, panelFrame(frame), columns, panel));
@@ -1104,10 +1107,10 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
       const between = styles.style(theme.muted);
       for (let at = divider.y; at < bottom; at += 1) text(frame, divider.x, at, "│", between, divider);
       drawOverview(frame, rule, overview, item, Math.min(OVERVIEW_COLUMNS, columns));
-      // The History's prose wraps in `PROSE_COLUMNS` however much wider than that its pane runs.
-      const prose: Rect = { ...history, columns: Math.min(history.columns, PROSE_COLUMNS) };
-      if (detail === null) loading(prose);
-      else drawHistory(frame, prose, historyFor(detail), now, panelLay());
+      // The History draws in the whole pane: its ages and its bands reach the page's edge, and its
+      // prose keeps the readable measure `drawHistory` caps it to.
+      if (detail === null) loading(history);
+      else drawHistory(frame, history, historyFor(detail), now, panelLay());
     }
 
     if (state.links.open && detail !== null) drawLinks(frame, content, bottom, ordered(links), detail.item);
