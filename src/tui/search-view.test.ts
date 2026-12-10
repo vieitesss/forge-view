@@ -307,6 +307,21 @@ test("a query that finds nothing says so where the rows would be, in the query a
   );
 });
 
+test("an empty query asks for one, and counts nothing, instead of saying nothing matches it", () => {
+  const empty = overlay("");
+  const lines = empty.lines();
+
+  // Nothing has been typed, so nothing failed to match: the box asks for a query where the rows go.
+  expect(lines.join("\n")).not.toContain("nothing matches");
+  expect(lines[empty.at("type to search")]).toContain("type to search");
+  // The corner counts results only once there are some to count.
+  expect(lines[1]).not.toContain("results");
+
+  // Typing finds rows again, and the corner counts them.
+  empty.press("p");
+  expect(empty.lines()[1]).toContain("results");
+});
+
 test("a Tracked Repository row draws the shared octicon, and the shared index carries counts only", () => {
   const hit = search(index, "provisioner").repositories[0];
 

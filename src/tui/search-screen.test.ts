@@ -160,6 +160,47 @@ const busy = async (options: { githubRunner?: GhRunner; columns?: number; rows?:
 /** The Search footer, which only a screen Search is up over is without. */
 const SEARCH_FOOTER = "Search: type to filter";
 
+/** A TUI whose `release` query finds the fourteen rows the picker draws in two groups: the ten PRs
+ * one group holds, and the four Issues under them (the oldest last, so the list has a known end). */
+const releasing = async (options: { rows: number }): Promise<Tui> => {
+  const tui = build(options);
+  tui.store.track("acme/busy");
+  const prs = Array.from({ length: 10 }, (_, at) => pr("acme/busy", 101 + at, { title: `release pr ${101 + at}` }));
+  const issues = Array.from({ length: 4 }, (_, at) =>
+    issue("acme/busy", 201 + at, {
+      title: `release issue ${201 + at}`,
+      updatedAt: new Date(EPOCH - (2 + at) * MINUTE).toISOString(),
+    }),
+  );
+  await tui.store.putRepo("acme/busy", listing("acme/busy", prs, { openIssues: issues }));
+  return tui;
+};
+
+test("a tall terminal grows the box until every row a query finds shows, and a short one counts those past it", async () => {
+  const tall = await releasing({ rows: 60 });
+  await tall.text();
+  await tall.press("/");
+  const all = await tall.type("release");
+
+  // The box grows with the terminal: the last group and its last row are drawn, and nothing is cut.
+  expect(all).toContain("Issues");
+  expect(all).toContain("release issue 204");
+  expect(all).not.toContain("more lines");
+
+  const short = await releasing({ rows: 24 });
+  await short.text();
+  await short.press("/");
+  const cut = await short.type("release");
+
+  // The rows the box has no room for are counted in its bottom border, as the Preview counts its own.
+  expect(cut).not.toContain("release issue 204");
+  expect(cut).toMatch(/↓ \d+ more lines/);
+
+  // A row the keys move to comes into view, whole: `G` reaches the last one the box marked.
+  await short.press("tab");
+  expect(await short.press("G")).toContain("release issue 204");
+});
+
 test("`/` opens Search over Home, which stays drawn above and below the box", async () => {
   const tui = await busy();
   await tui.text();
