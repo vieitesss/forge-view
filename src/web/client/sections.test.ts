@@ -283,7 +283,7 @@ const item = (): ItemDetail => {
     copilot: null,
     reviewDecision: null,
     merge: null,
-    comments: [{ author: "bob", body: "the comment", bodyHTML: "<p>the comment</p>", createdAt: "2026-05-02T10:00:00Z", url: "https://x/c", path: null, line: null }],
+    comments: [{ author: "bob", body: "the comment", bodyHTML: "<p>the comment</p>", createdAt: "2026-05-02T10:00:00Z", url: "https://x/c", path: null, line: null, reviewId: null }],
     reviewThreads: [],
     reviews: [],
     checks: [],

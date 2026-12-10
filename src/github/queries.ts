@@ -136,8 +136,8 @@ query OpenPRsCopilot($owner: String!, $name: String!, $after: String) {
 }`;
 
 const ISSUE_COMMENT_FIELDS = `author { login } body bodyHTML createdAt url`;
-/** A review comment hangs on a file and a line. */
-const REVIEW_COMMENT_FIELDS = `${ISSUE_COMMENT_FIELDS} path line`;
+/** A review comment hangs on a file and a line, and came from the review the History nests its thread under. */
+const REVIEW_COMMENT_FIELDS = `${ISSUE_COMMENT_FIELDS} path line pullRequestReview { id }`;
 
 const ROLLUP_FIELDS = `statusCheckRollup {
   contexts(first: 100) {
@@ -149,8 +149,9 @@ const ROLLUP_FIELDS = `statusCheckRollup {
   }
 }`;
 
-/** A review's body is where Copilot's overview lives; its inline comments come as threads. */
-const REVIEW_FIELDS = `author { login } body bodyHTML state submittedAt url`;
+/** A review's body is where Copilot's overview lives; its inline comments come as threads. Its `id`
+ * is what a thread's first comment names when it belongs to this review. */
+const REVIEW_FIELDS = `id author { login } body bodyHTML state submittedAt url`;
 
 /** The last 100 commits, oldest first; a longer PR loses its earliest. */
 const COMMIT_FIELDS = `commits(last: 100) {
