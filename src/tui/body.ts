@@ -132,6 +132,20 @@ function valueChar(char: string | undefined): boolean {
   return char !== undefined && !space(char) && char !== '"' && char !== "'" && char !== "<" && char !== ">" && char !== "=" && char !== "\n";
 }
 
+/** How many characters the tag scan has read, which `body.test.ts` counts: a scan that reads the rest
+ * of the body again for each `<` reads it once per tag, and a clock would only say how fast this
+ * machine is. */
+let scanned = 0;
+
+/** The characters the tag scan has read so far, so a test counts the work instead of timing it. */
+export const tagScanReads = (): number => scanned;
+
+/** `source[index]`, counted as one character the tag scan read. */
+const read = (source: string, index: number): string | undefined => {
+  scanned += 1;
+  return source[index];
+};
+
 /**
  * The tag that starts at `at`, or null when the `<` there is prose: a tag is a name a body carries
  * and a well-formed attribute list, and never runs across a `<`. One pass over the text reaches
@@ -139,10 +153,10 @@ function valueChar(char: string | undefined): boolean {
  */
 function tagAt(source: string, at: number): Tag | null {
   let i = at + 1;
-  const closing = source[i] === "/";
+  const closing = read(source, i) === "/";
   if (closing) i++;
   const nameAt = i;
-  while (tagChar(source[i])) i++;
+  while (tagChar(read(source, i))) i++;
   const name = source.slice(nameAt, i).toLowerCase();
   if (!KNOWN.has(name)) return null;
   const attrsAt = i;
@@ -152,32 +166,33 @@ function tagAt(source: string, at: number): Tag | null {
     closing,
     attrs: source.slice(attrsAt, source[end - 2] === "/" ? end - 2 : end - 1),
   });
-  if (source[i] === ">") return done(i + 1);
-  if (source[i] === "/" && source[i + 1] === ">") return done(i + 2);
+  if (read(source, i) === ">") return done(i + 1);
+  if (read(source, i) === "/" && read(source, i + 1) === ">") return done(i + 2);
   // A name is followed by whitespace and its attributes, or by nothing: `a<b` is prose.
-  if (!space(source[i])) return null;
+  if (!space(read(source, i))) return null;
   for (;;) {
-    while (space(source[i])) i++;
-    if (source[i] === ">") return done(i + 1);
-    if (source[i] === "/" && source[i + 1] === ">") return done(i + 2);
-    if (!attrStart(source[i])) return null;
+    while (space(read(source, i))) i++;
+    if (read(source, i) === ">") return done(i + 1);
+    if (read(source, i) === "/" && read(source, i + 1) === ">") return done(i + 2);
+    if (!attrStart(read(source, i))) return null;
     i++;
-    while (attrChar(source[i])) i++;
+    while (attrChar(read(source, i))) i++;
     let at = i;
-    while (space(source[at])) at++;
-    if (source[at] !== "=") continue;
+    while (space(read(source, at))) at++;
+    if (read(source, at) !== "=") continue;
     at++;
-    while (space(source[at])) at++;
-    const quote = source[at];
+    while (space(read(source, at))) at++;
+    const quote = read(source, at);
     if (quote === '"' || quote === "'") {
       const closes = source.indexOf(quote, at + 1);
+      scanned += (closes < 0 ? source.length : closes) - at;
       if (closes < 0) return null;
       const value = source.slice(at + 1, closes);
       if (value.includes("<") || value.includes("\n")) return null;
       i = closes + 1;
     } else {
       const valueAt = at;
-      while (valueChar(source[at])) at++;
+      while (valueChar(read(source, at))) at++;
       if (at === valueAt) return null;
       i = at;
     }
