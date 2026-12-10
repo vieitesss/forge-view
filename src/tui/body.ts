@@ -21,14 +21,26 @@ const COMMENT = /<!--[\s\S]*?-->/g;
 /** One entity: named, `&#39;` decimal, or `&#x27;` hex. */
 const ENTITY = /&(#[0-9]+|#[xX][0-9a-fA-F]+|[a-zA-Z]+);/g;
 
-/** A link whose text says nothing, and the address it points at: an empty anchor, a badge's image with
- * no alt, a label of a space. An image's `!` keeps its own alt out of this. */
-const SILENT_LINK = /(?<!!)\[\s*\]\(\s*([^\s)]+)\s*\)/g;
+/** A label that says nothing — an image with no alt, a link whose text is a space or the `&nbsp;`
+ * GitHub writes — its `!` when it is an image, and the address it carries, a title included. A `\`
+ * before the bracket unsays it, so that one is text the body wrote, and text stays as it was written. */
+const SILENT = /(?<!\\)(!?)\[\s*\]\(\s*([^\s)]+)(?:\s+(?:"[^"]*"|'[^']*'|\([^()]*\)))?\s*\)/g;
 
-/** `found` said nothing of its own, so its label becomes its address: a link's text is all the renderer
- * draws, and the address is not lost with it. */
-function addressLabel(_found: string, href: string): string {
-  return `[${href}](${href})`;
+/** `found` said nothing of its own: a link's label becomes its address, the only text the renderer
+ * draws, and an image's label stays empty, as an `<img>` with no alt shows nothing either. */
+function labelOfNothing(_found: string, image: string, href: string): string {
+  return image === "" ? `[${href}](${href})` : "";
+}
+
+/** `text` with every label that said nothing drawn as its address. The pass runs again until nothing
+ * changes, so a badge's image goes before the link that held it: that link had no text of its own. Each
+ * pass drops an image or fills a blank label, and neither comes back, so the passes run out. */
+function silentLinks(text: string): string {
+  for (let before = ""; before !== text; ) {
+    before = text;
+    text = text.replace(SILENT, labelOfNothing);
+  }
+  return text;
 }
 
 /** The entities GitHub writes in a body, and the text each stands for. */
@@ -452,5 +464,5 @@ function markup(source: string): string {
 /** An Item's body as Markdown, with the raw HTML in it turned into Markdown or dropped. */
 export function htmlToMarkdown(source: string): string {
   const held: string[] = [];
-  return restore(markup(hold(source, held).replace(COMMENT, "")).replace(SILENT_LINK, addressLabel), held);
+  return restore(silentLinks(markup(hold(source, held).replace(COMMENT, ""))), held);
 }
