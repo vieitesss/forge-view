@@ -1692,7 +1692,44 @@ test("a failed fetch is an error line inside the page, not a 500", async () => {
   expect(html).toContain(`class="sidebar"`);
 });
 
-test("an Item GitHub does not resolve is a 404 that says what it looked for, drawn in the layout", async () => {
+test("a cold Item paints its skeleton before GitHub answers", async () => {
+  const poller = fakePoller(["acme/app"], {
+    onRefreshItem: (repo, kind, number) => {
+      if (kind === "issue") store?.putItem(repo, number, detail(repo, number));
+    },
+  });
+  const read = poller.refreshItem;
+  /** The GitHub read the test holds open until the page's first bytes have arrived. */
+  let release = (): void => {};
+  let held = false;
+  poller.refreshItem = async (repo, kind, number, refresh) => {
+    if (!held) {
+      held = true;
+      await new Promise<void>((resolve) => (release = resolve));
+    }
+    return read(repo, kind, number, refresh);
+  };
+  const { store: s, handler } = app({ poller });
+  s.track("acme/app");
+
+  const reader = (await handler(asking("/item/acme/app/9"))).body!.pipeThrough(new DecompressionStream("gzip")).getReader();
+  const decoder = new TextDecoder();
+  let first = "";
+  while (!first.includes(`id="item-page"`)) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    first += decoder.decode(value);
+  }
+  // The shell and its skeleton leave before GitHub answers: a cold page does not wait for the read.
+  expect(first).toContain(`<div class="skel">`);
+
+  release();
+  let rest = "";
+  for (let chunk = await reader.read(); !chunk.done; chunk = await reader.read()) rest += decoder.decode(chunk.value);
+  expect(rest).toContain(`__section("item"`);
+});
+
+test("an Item GitHub does not resolve swaps the not-found section into the skeleton it streamed", async () => {
   const poller = fakePoller(["acme/app"], {
     errors: { "acme/app": "GraphQL: Could not resolve to an Issue with the number of 999999." },
     itemRefreshFails: true,
@@ -1703,12 +1740,17 @@ test("an Item GitHub does not resolve is a 404 that says what it looked for, dra
   const res = await get(handler, "/item/acme/app/999999");
   const html = await res.text();
 
-  expect(res.status).toBe(404);
-  expect(html).toContain("No Issue or PR #999999 in acme/app");
+  // The page painted before gh was asked, so the answer cannot take its status back: a 200 with the
+  // not-found section in place of the skeleton.
+  expect(res.status).toBe(200);
+  expect(documentOf(html)).toContain(`<div class="skel">`);
+  const swap = sections(html).find((section) => section.name === "notfound")?.payload.html ?? "";
+  expect(swap).toContain(`<h1>Not found</h1>`);
+  expect(swap).toContain("No Issue or PR #999999 in acme/app");
+  expect(swap).toContain(`<a href="/">back home</a>`); // the same way home the 404 draws
   // gh's words for a node it does not have are the server's to read, not the owner's.
   expect(html).not.toContain("could not load");
   expect(html).toContain(`class="sidebar"`); // the page keeps the site around it
-  expect(html).toContain(`<a href="/">back home</a>`); // and a way back
 });
 
 test("an unknown path is a 404 in the layout with a way Home, and a route a program reads stays bare", async () => {
@@ -1729,14 +1771,19 @@ test("an unknown path is a 404 in the layout with a way Home, and a route a prog
 });
 
 test("an Item numbered with anything but digits is a 404 in the layout, never a skeleton", async () => {
-  const { handler } = app();
+  const asked: string[] = [];
+  const { store: s, handler } = app({ poller: fakePoller(["acme/app"], { onRefreshItem: (repo) => asked.push(repo) }) });
+  s.track("acme/app");
 
   const res = await get(handler, "/item/acme/app/abc");
   const html = await res.text();
 
+  // The answer is known without asking gh, so the status is the real one and nothing streams.
   expect(res.status).toBe(404);
   expect(html).toContain("No Issue or PR #abc in acme/app");
   expect(html).toContain(`class="sidebar"`);
+  expect(asked).toEqual([]);
+  expect(html).not.toContain(`__section("notfound"`);
 });
 
 test("an Item whose refresh throws sends its cached page first, then the error line", async () => {
