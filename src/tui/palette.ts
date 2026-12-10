@@ -12,6 +12,9 @@ export type Tone = "ok" | "bad" | "wait" | "merged" | "muted";
 
 /** Every colour the TUI takes from the website, as `#rrggbb`. */
 export interface Palette {
+  /** Which of the two sets this one is: what tells a code token which of its two colours the terminal
+   * takes, since the highlighter hands back one per scheme. */
+  readonly scheme: "light" | "dark";
   /** A state or a flag's colour, by role. */
   readonly tone: Readonly<Record<Tone, Color>>;
   /** Across the focused Item's two rows, and the focused line of a list or a diff: the accent tint
@@ -32,6 +35,7 @@ export interface Palette {
  * step darker than the website's `--ok`, `--warn` and `--merged`, the same hue shortened: on the
  * focused row's tint the website's own three come out at 4.46, 4.28 and 4.43:1, under AA's 4.5. */
 export const LIGHT: Palette = {
+  scheme: "light",
   tone: { ok: "#197a35", bad: "#cf222e", wait: "#916100", merged: "#7d4dd6", muted: "#5c5c63" },
   focusBg: "#ddf4ff",
   addBg: "#dafbe1",
@@ -47,6 +51,7 @@ export const LIGHT: Palette = {
  * light tones keep on theirs. A terminal whose page is not this one gets the bands `onPage` derives.
  */
 export const DARK: Palette = {
+  scheme: "dark",
   tone: { ok: "#5fbf86", bad: "#e0705a", wait: "#d9a750", merged: "#b18ae0", muted: "#9a9aa1" },
   focusBg: "#14202b",
   addBg: "#12281b",
@@ -208,6 +213,7 @@ function onSide(set: Palette, pickedOn: Color, page: Rgb, side: 1 | -1, pageNeed
     Object.entries(set.tone).map(([role, colour]) => [role, readableOn(colour, grounds, needs)]),
   ) as Record<Tone, Color>;
   return {
+    scheme: set.scheme,
     tone,
     focusBg,
     addBg: bandOn(set.addBg, pickedOn, page, side),

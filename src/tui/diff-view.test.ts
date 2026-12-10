@@ -2,8 +2,9 @@ import { expect, test } from "bun:test";
 import { createTestApp, widthOf } from "tui";
 
 import type { ChangedFile } from "../github/index.ts";
+import { whenHighlighted } from "../highlight.ts";
 import { DIFF_HINTS, DIFF_SECTIONS, builtLineLists, createDiffView, diffKey, drawDiff, measuredBreaks, measuredHeights, revealLine, type DiffIntent, type DiffRemembered } from "./diff-view.ts";
-import { LIGHT } from "./palette.ts";
+import { DARK, LIGHT, usePalette } from "./palette.ts";
 
 /** The sketch's PR: a workflow file, a nested directory of two files, a second directory, a
  * binary file GitHub sends no patch for, and the lock file that starts folded. */
@@ -1113,4 +1114,131 @@ test("a drag with no fresh press on the edge moves nothing", () => {
   expect(widthOfTree(screen)).toBe(35);
   screen.app.input("\x1b[<0;60;10m");
   expect(written.length).toBe(kept);
+});
+
+/**
+ * One file whose added line holds a keyword: the theme colours `const` apart from the rest of the
+ * line, so a cell says which of the two the diff drew.
+ */
+const SYNTAX: ChangedFile[] = [
+  {
+    path: "src/count.ts",
+    additions: 1,
+    deletions: 1,
+    patch: ["@@ -1,2 +1,2 @@", "-const count = 1;", "+const count = 2;", " export default count;"].join("\n"),
+  },
+];
+
+/** A promise that settles once the highlighter has landed, whether it already had or not. */
+const highlighted = (): Promise<void> =>
+  new Promise((resolve) => {
+    if (!whenHighlighted(resolve)) resolve();
+  });
+
+/** github-light's colour for a keyword, which `const` is and the rest of the line is not. */
+const KEYWORD = "#d73a49";
+
+test("a code line's tokens are drawn in their theme colour once the highlighter lands", async () => {
+  const screen = show({ files: SYNTAX });
+  // The first frame asked for the file's tokens; this is the frame it asked for, once they landed.
+  await highlighted();
+  screen.draw();
+
+  const added = screen.app.find("+const count = 2;")!;
+  expect(screen.app.cell(added.x + 1, added.y).fg).toBe(KEYWORD);
+  // Nothing is painted under a code line that is not the cursor's, as before the tokens.
+  expect(screen.app.cell(added.x + 1, added.y).bg).toBe("default");
+
+  // The removed line is the old file's, and the line's last punctuation keeps the theme's plain ink.
+  const gone = screen.app.find("-const count = 1;")!;
+  expect(screen.app.cell(gone.x + 1, gone.y).fg).toBe(KEYWORD);
+  expect(screen.app.cell(gone.x + 16, gone.y).fg).toBe("#24292e");
+});
+
+test("a focused code line keeps the band under its tokens", async () => {
+  const screen = show({ files: SYNTAX });
+  await highlighted();
+  screen.press("tab", "j", "j", "j");
+
+  const y = screen.bandRow();
+  const line = screen.draw()[y] ?? "";
+  expect(line).toContain("+const count = 2;");
+  const x = line.indexOf("+const count = 2;") + 1;
+  expect(screen.app.cell(x, y).fg).toBe(KEYWORD);
+  expect(screen.app.cell(x, y).bg).toBe(LIGHT.focusBg);
+});
+
+test("a token is drawn in the colour of the scheme the terminal is on", async () => {
+  usePalette(DARK);
+  try {
+    const screen = show({ files: SYNTAX });
+    await highlighted();
+    screen.draw();
+    const added = screen.app.find("+const count = 2;")!;
+    // github-dark's keyword, where the light page draws the same cell in github-light's.
+    expect(screen.app.cell(added.x + 1, added.y).fg).toBe("#f97583");
+  } finally {
+    usePalette(LIGHT);
+  }
+});
+
+test("a code line whose path nothing highlights keeps the ink its side of the patch gives it", () => {
+  const screen = show({
+    files: [{ path: "notes/todo.unknownext", additions: 1, deletions: 0, patch: "@@ -0,0 +1,1 @@\n+const count = 2;" }],
+  });
+  const added = screen.app.find("+const count = 2;")!;
+  expect(screen.app.cell(added.x + 1, added.y).fg).toBe(LIGHT.tone.ok);
+});
+
+/** One file whose only line is longer than the pane, so `w` puts its rest on the row below. */
+const WRAPPED: ChangedFile[] = [
+  {
+    path: "src/label.ts",
+    additions: 1,
+    deletions: 0,
+    patch: ["@@ -0,0 +1,1 @@", `+const label = "${"word ".repeat(20).trim()}";`].join("\n"),
+  },
+];
+
+test("a wrapped line's tokens are on the row the characters they cover are on", async () => {
+  const screen = show({ files: WRAPPED });
+  await highlighted();
+  screen.press("w");
+  screen.draw();
+
+  const start = screen.app.find("+const label")!;
+  // The first row opens the line, so it starts with the keyword; the row under it starts inside the
+  // string the wrap cut, and takes the string's colour, not the colour of a word.
+  expect(screen.app.cell(start.x + 1, start.y).fg).toBe(KEYWORD);
+  expect(screen.app.cell(start.x + 1, start.y + 1).fg).toBe("#032f62");
+});
+
+test("in Split, each half is drawn with the tokens of the side of the patch it shows", async () => {
+  const screen = show({ columns: 200, files: SYNTAX });
+  await highlighted();
+  screen.draw();
+  expect(screen.view.showsSplit).toBe(true);
+
+  // The removal is the left half of the row and the addition the right one, each in the tokens of
+  // its own file: the same code, so the same colours.
+  const gone = screen.app.find("-const count = 1;")!;
+  const added = screen.app.find("+const count = 2;")!;
+  expect(added.y).toBe(gone.y);
+  expect(added.x).toBeGreaterThan(gone.x);
+  expect(screen.app.cell(gone.x + 1, gone.y).fg).toBe(KEYWORD);
+  expect(screen.app.cell(added.x + 1, added.y).fg).toBe(KEYWORD);
+});
+
+test("a sideways-scrolled line takes its tokens from where it now starts", async () => {
+  const screen = show({ files: WRAPPED });
+  await highlighted();
+  screen.press("tab", "l", "l");
+
+  // The line is cut 16 columns in, inside the string: the mark says so, and the cells after it are
+  // the string's colour, which only a cut that moved the tokens with it gets right.
+  const lines = screen.draw();
+  const y = lines.findIndex((line) => line.includes("«"));
+  const line = lines[y] ?? "";
+  expect(line).not.toContain("const label");
+  expect(screen.app.cell(line.indexOf("«") + 1, y).fg).toBe("#032f62");
 });

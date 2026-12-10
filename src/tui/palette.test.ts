@@ -179,3 +179,12 @@ test("a background the set was picked on keeps today's colours", () => {
   expect(paletteOn("#ffffff")).toEqual(LIGHT);
   expect(paletteOn("#0e0e0f")).toEqual(DARK);
 });
+
+test("a followed background keeps the scheme the set was picked for", () => {
+  // What a code token reads to pick its colour: the two sets are one per scheme, and the pages a
+  // terminal reports are blended onto the set of the scheme they belong to.
+  followBackground("11;rgb:0e0e/0e0e/0f0f");
+  expect(palette().scheme).toBe("dark");
+  followBackground("11;rgb:ffff/ffff/ffff");
+  expect(palette().scheme).toBe("light");
+});
