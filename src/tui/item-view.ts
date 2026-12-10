@@ -41,7 +41,7 @@ import {
   type DiffRemembered,
   type DiffView,
 } from "./diff-view.ts";
-import { FOLD, NF, checksMark, copilotMark, flagSlots, itemMark, reviewMark, type Mark, type Tone } from "./icons.ts";
+import { FOLD, NF, checksMark, copilotMark, flagSlots, itemMark, reviewMark, reviewStateMark, type Mark, type Tone } from "./icons.ts";
 import { FLAGS_COLUMNS, clampListTop } from "./item-list.ts";
 import { pageOf } from "./page.ts";
 import { palette } from "./palette.ts";
@@ -348,8 +348,8 @@ const foldsAtAll = (entry: HistoryEntry): boolean => entry.kind !== "commit";
 /** Whether an entry starts folded: a resolved thread does, as the website starts it. */
 const startsFolded = (entry: HistoryEntry): boolean => entry.kind === "thread" && entry.thread.resolved;
 
-/** The columns the kind label takes: the longest kind, `comment`, and a space after it. */
-const KIND_COLUMNS = 8;
+/** The columns the kind takes: its icon, and the space after it. */
+const KIND_COLUMNS = 2;
 
 /** How far a thread comment's text sits past its author, as the sketch's `author    text` draws it. */
 const AUTHOR_GAP = 4;
@@ -362,7 +362,7 @@ interface BodyBlock {
   lines: Line[];
 }
 
-/** The columns an entry's body starts at, its title's own: past the fold marker and the kind label. */
+/** The columns an entry's body starts at, its title's own: past the fold marker and the kind's icon. */
 const bodyX = (pane: Rect): number => pane.x + 2 + KIND_COLUMNS;
 
 /**
@@ -413,18 +413,36 @@ function entryHeight(entry: HistoryEntry, view: HistoryView, frame: Frame, colum
   return 2 + bodyBlocks(entry, frame, columns, lay).reduce((sum, block) => sum + Math.max(1, block.lines.length), 0);
 }
 
+/** The icon an entry leads with in its kind column, and the tone its state asks for; the kinds with
+ * no state of their own are drawn muted, as the kind word they stand in for was. */
+function historyMark(entry: HistoryEntry): { glyph: string; tone: Tone | null } {
+  switch (entry.kind) {
+    case "commit":
+      return { glyph: NF.commit, tone: null };
+    case "comment":
+      return { glyph: NF.comment, tone: null };
+    case "thread":
+      return { glyph: NF.thread, tone: null };
+    case "review": {
+      const mark = reviewStateMark(entry.review.state);
+      return { glyph: mark.glyph, tone: mark.tone };
+    }
+  }
+}
+
 /** One entry's header: the fold marker and the kind in their columns, what the entry is about, and
  * the age at the right edge — over a band while the cursor is on it, as every TUI list draws it. */
 function drawEntryHead(frame: Frame, pane: Rect, entry: HistoryEntry, folded: boolean, focused: boolean, y: number, now: number): void {
   // A tall entry scrolled up past the pane's top edge has its header out of sight.
   if (y < pane.y || y >= pane.y + pane.rows) return;
   const { styles, theme } = frame;
-  const { focusBg } = palette();
+  const { focusBg, tone } = palette();
   const paint = (input: StyleInput): number => styles.style(focused ? { ...input, bg: focusBg } : input);
   const row: Rect = { x: pane.x, y, columns: pane.columns, rows: 1 };
   if (focused) text(frame, pane.x, y, " ".repeat(pane.columns), paint({}), row);
   text(frame, pane.x, y, !foldsAtAll(entry) ? " " : folded ? FOLD.closed : FOLD.open, paint(theme.muted), row);
-  text(frame, pane.x + 2, y, entry.kind, paint(theme.muted), row);
+  const mark = historyMark(entry);
+  text(frame, pane.x + 2, y, mark.glyph, paint(mark.tone === null ? theme.muted : { fg: tone[mark.tone] }), row);
   const titleX = bodyX(pane);
   const age = historyAge(entry, now);
   const ageX = pane.x + pane.columns - widthOf(age);

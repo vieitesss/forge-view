@@ -1475,7 +1475,7 @@ test("enter, h and l fold the entry under the cursor, and h never goes back", ()
 
   page.app.press("2");
   // The cursor starts on the newest entry, the commit: one line, so there is nothing to fold.
-  expect(bandOf(page)).toContain("commit");
+  expect(bandOf(page)).toContain(NF.commit);
   const before = page.screen();
   page.app.press("enter");
   expect(page.screen()).toEqual(before);
@@ -1483,11 +1483,11 @@ test("enter, h and l fold the entry under the cursor, and h never goes back", ()
 
   // The review below it folds away and back, the cursor staying on its own entry.
   page.app.press("j");
-  expect(bandOf(page)).toContain("review");
+  expect(bandOf(page)).toContain(NF.changes);
   expect(page.text()).toContain("A second 401 must not be swallowed.");
   page.app.press("h");
   expect(page.text()).not.toContain("A second 401 must not be swallowed.");
-  expect(bandOf(page)).toContain("review");
+  expect(bandOf(page)).toContain(NF.changes);
   expect(bandOf(page).trimStart()).toStartWith("▸");
   page.app.press("l");
   expect(page.text()).toContain("A second 401 must not be swallowed.");
@@ -1560,7 +1560,7 @@ test("gd takes a thread to its line in the Diff, unfolded, and any other entry t
   expect(bandOf(page)).toContain("src/github/app/auth.ts:42");
   page.app.press("g");
   page.app.press("g");
-  expect(bandOf(page)).toContain("commit");
+  expect(bandOf(page)).toContain(NF.commit);
   page.app.press("g");
   page.app.press("d");
   expect(page.text()).toContain("Files");
