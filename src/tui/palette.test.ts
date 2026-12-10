@@ -1,0 +1,181 @@
+import { afterEach, expect, test } from "bun:test";
+import type { Color } from "tui";
+
+import { DARK, followBackground, LIGHT, palette, usePalette, type Palette } from "./palette.ts";
+
+// A test that asks for another palette puts the light one back for the rest of the file.
+afterEach(() => usePalette(LIGHT));
+
+/** WCAG's linear channel: the gamma the eye sees a 0–255 channel through. */
+const linear = (channel: number): number => {
+  const value = channel / 255;
+  return value <= 0.03928 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4;
+};
+
+/** WCAG's relative luminance of a `#rrggbb` colour: 0 for black, 1 for white. */
+const luminance = (colour: Color): number => {
+  const hex = String(colour);
+  const channels = [1, 3, 5].map((at) => parseInt(hex.slice(at, at + 2), 16));
+  return 0.2126 * linear(channels[0]!) + 0.7152 * linear(channels[1]!) + 0.0722 * linear(channels[2]!);
+};
+
+/** WCAG's contrast ratio of two `#rrggbb` colours: 1 at the same colour, 21 black on white. */
+const contrast = (one: Color, other: Color): number => {
+  const [lighter, darker] = [luminance(one), luminance(other)].sort((left, right) => right - left) as [number, number];
+  return (lighter + 0.05) / (darker + 0.05);
+};
+
+/** How far apart two tones have to be, in plain RGB channels, to read as two colours: a couple of
+ * channels' difference is one colour on a terminal cell, however unequal the two hex codes are. */
+const APART = 9;
+
+/** The contrast the page behind the row keeps when neither side of it lets every tone hold AA on
+ * both grounds: the focused row keeps AA, and the page gives way to this. */
+const PAGE_FLOOR = 3.8;
+
+test("every light tone reads on the focused row and on the page", () => {
+  const under = Object.entries(LIGHT.tone)
+    .flatMap(([role, tone]) => [
+      [`${role} on focusBg`, contrast(tone, LIGHT.focusBg)],
+      [`${role} on the page`, contrast(tone, "#ffffff" as Color)],
+    ] as const)
+    .filter(([, ratio]) => ratio < 4.5)
+    .map(([where, ratio]) => `${where}: ${ratio.toFixed(2)}:1`);
+  expect(under).toEqual([]);
+});
+
+/** The palette an OSC 11 reply for `page` picks, as the app hands the terminal's answer over. */
+const paletteOn = (page: Color): Palette => {
+  // Each channel answers in four hex digits, the widest of the forms the reply may take.
+  const hex = String(page);
+  const four = (at: number): string => hex.slice(at, at + 2).repeat(2);
+  followBackground(`11;rgb:${four(1)}/${four(3)}/${four(5)}`);
+  return palette();
+};
+
+/** The palette's bands, by name. */
+const bands = (set: Palette): Record<string, Color> => ({
+  focusBg: set.focusBg,
+  addBg: set.addBg,
+  delBg: set.delBg,
+  hunkBg: set.hunkBg,
+  panelBg: set.panelBg,
+});
+
+/** The set's tones under `need` on `ground`, named for the report. */
+const tonesUnder = (set: Palette, ground: Color, need: number, where: string): string[] =>
+  Object.entries(set.tone)
+    .filter(([, tone]) => contrast(tone, ground) < need)
+    .map(([role, tone]) => `${role} ${tone}: ${contrast(tone, ground).toFixed(2)}:1 on ${where} ${ground}`);
+
+/** Every tone too faint to read: AA on the focused row it is drawn on, and `pageNeed` on the page
+ * behind that row. */
+const unreadable = (set: Palette, page: Color, pageNeed = 4.5): string[] => [
+  ...tonesUnder(set, set.focusBg, 4.5, "the focused row"),
+  ...tonesUnder(set, page, pageNeed, "the page"),
+];
+
+/** How far apart the two nearest of the set's five tones are, in plain RGB channels. */
+const closestTones = (set: Palette): number => {
+  const rgb = (colour: Color): number[] => [1, 3, 5].map((at) => parseInt(String(colour).slice(at, at + 2), 16));
+  const tones = Object.values(set.tone).map(rgb);
+  let nearest = Infinity;
+  for (let at = 0; at < tones.length; at++)
+    for (let other = at + 1; other < tones.length; other++) {
+      const one = tones[at]!;
+      const two = tones[other]!;
+      nearest = Math.min(nearest, Math.hypot(one[0]! - two[0]!, one[1]! - two[1]!, one[2]! - two[2]!));
+    }
+  return nearest;
+};
+
+/** The five tones told apart by whether their two nearest are far enough apart, named for the
+ * report. */
+const crowded = (set: Palette): string[] => {
+  const nearest = closestTones(set);
+  return nearest < APART ? [`the two nearest tones are ${nearest.toFixed(1)} apart`] : [];
+};
+
+test("the bands sit above a dark background the terminal reports", () => {
+  const pages: Color[] = ["#1e1e1e", "#282c34", "#2e3440"];
+  for (const page of pages) {
+    const set = paletteOn(page);
+    const darker = Object.entries(bands(set))
+      .filter(([, band]) => luminance(band) <= luminance(page))
+      .map(([role, band]) => `${role} ${band} is not above ${page}`);
+    expect(darker).toEqual([]);
+    expect(unreadable(set, page)).toEqual([]);
+  }
+});
+
+test("the bands sit below a light background that is not white", () => {
+  const page: Color = "#f2efe9";
+  const set = paletteOn(page);
+  const lighter = Object.entries(bands(set))
+    .filter(([, band]) => luminance(band) >= luminance(page))
+    .map(([role, band]) => `${role} ${band} is not below ${page}`);
+  expect(lighter).toEqual([]);
+  expect(unreadable(set, page)).toEqual([]);
+});
+
+/** The pages the TUI is drawn on: white, the website's own light and dark pages, the terminal themes
+ * the owner uses, and the mid-grey a terminal is most likely to answer with. */
+const NAMED_PAGES: Color[] = [
+  "#ffffff",
+  "#fdf6e3",
+  "#f2efe9",
+  "#0e0e0f",
+  "#1e1e1e",
+  "#282c34",
+  "#2e3440",
+  "#7f7f7f",
+];
+
+/** Every grey from black to white in steps of eight, and the named pages: a terminal reports any of
+ * them, and a mid-grey one is where a tone is easiest to lose. */
+const ANY_PAGE: Color[] = [
+  ...Array.from({ length: 32 }, (_unused, step) => {
+    const channel = (step * 8).toString(16).padStart(2, "0");
+    return `#${channel}${channel}${channel}` as Color;
+  }),
+  ...NAMED_PAGES,
+];
+
+/** The greys either side of the point where a page leaves a tone no dark room: both sides of the page
+ * squeeze the five tones into near-white or near-black, so the page behind the row gives way. */
+const CROWDED_PAGES: Color[] = ["#6a6a6a", "#757575", "#767676"];
+
+test("every tone reads on the focused row and apart from the other four, whatever grey the page is", () => {
+  const problems = ANY_PAGE.flatMap((page) => {
+    const set = paletteOn(page);
+    const onThePage = Object.entries(bands(set))
+      .filter(([, band]) => band === page)
+      .map(([role, band]) => `${role} is the page itself (${band})`);
+    const setProblems = [...unreadable(set, page, PAGE_FLOOR), ...crowded(set), ...onThePage];
+    return setProblems.map((problem) => `${page}: ${problem}`);
+  });
+  expect(problems).toEqual([]);
+});
+
+test("the pages the TUI is drawn on keep AA on the focused row and on the page, tones apart", () => {
+  const problems = NAMED_PAGES.flatMap((page) => {
+    const set = paletteOn(page);
+    const setProblems = [...unreadable(set, page), ...crowded(set)];
+    return setProblems.map((problem) => `${page}: ${problem}`);
+  });
+  expect(problems).toEqual([]);
+});
+
+test("a page that leaves AA no room on either side drops the page, not the five tones", () => {
+  const problems = CROWDED_PAGES.flatMap((page) => {
+    const set = paletteOn(page);
+    const setProblems = [...unreadable(set, page, PAGE_FLOOR), ...crowded(set)];
+    return setProblems.map((problem) => `${page}: ${problem}`);
+  });
+  expect(problems).toEqual([]);
+});
+
+test("a background the set was picked on keeps today's colours", () => {
+  expect(paletteOn("#ffffff")).toEqual(LIGHT);
+  expect(paletteOn("#0e0e0f")).toEqual(DARK);
+});

@@ -11,21 +11,44 @@ export interface SectionPayload {
   repo?: string;
   html?: string;
   message?: string;
+  /** A Repo page's list: the pane it belongs to, and which of its two sides. */
+  tab?: string;
+  list?: string;
 }
+
+/** The page's element for a repository: Home's section waiting to become it, or the Repo page itself. */
+const pageOf = (repo: string): HTMLElement | undefined =>
+  [...document.querySelectorAll<HTMLElement>("[data-repo]")].find((node) => node.dataset["repo"] === repo);
+
+/** The descendants of `from` that `selector` matches and whose `dataset[key]` is `value`: compared, never put in a selector. */
+const withData = (from: Element, selector: string, key: string, value: string): HTMLElement | undefined =>
+  [...from.querySelectorAll<HTMLElement>(selector)].find((node) => node.dataset[key] === value);
 
 /** Replaces a repository's skeleton with its rendered section, or drops it when it has nothing to show. */
 function replaceRepo(repo: string, html: string): void {
-  const skeleton = [...document.querySelectorAll<HTMLElement>("[data-repo]")].find((node) => node.dataset["repo"] === repo);
+  const skeleton = pageOf(repo);
   if (!skeleton) return;
   if (html) skeleton.outerHTML = html;
   else skeleton.remove();
   syncTab(); // a Repo page's tabs can arrive with its lists
 }
 
+/** Fills the list the page drew a skeleton for: the pane and side its section names. */
+function fillList(repo: string, tab: string, list: string, html: string): void {
+  const pane = pageOf(repo);
+  const slot = pane && withData(pane, "[data-pane]", "pane", tab);
+  // The rows container, never the Open / Closed switch the pane draws above it with the same side.
+  const target = slot && withData(slot, ".repo-list[data-list]", "list", list);
+  if (target) target.innerHTML = html;
+}
+
 function handle(section: string, payload: SectionPayload): void {
   switch (section) {
     case "repo":
       if (payload.repo) replaceRepo(payload.repo, payload.html ?? "");
+      return;
+    case "list":
+      if (payload.repo && payload.tab && payload.list) fillList(payload.repo, payload.tab, payload.list, payload.html ?? "");
       return;
     case "item": {
       const page = document.getElementById("item-page");

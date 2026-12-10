@@ -22,7 +22,7 @@ import { graphData } from "./graph.ts";
 import { html, type Child, type SafeHtml } from "./html.ts";
 import { itemPage, itemSkeleton, untrackedItem } from "./item.ts";
 import { STYLES_VERSION, page, pageEnd, repoShort, sectionChunk } from "./layout.ts";
-import { repoPage, repoSkeleton, untrackedRepo } from "./repo.ts";
+import { repoPage, repoSkeleton, repoStreamedLists, untrackedRepo } from "./repo.ts";
 import { sameOrigin } from "./same-origin.ts";
 import { search } from "./search.ts";
 import { STYLES } from "./styles.ts";
@@ -337,8 +337,9 @@ export function createHandler(deps: AppDeps): (request: Request) => Promise<Resp
   }
 
   /**
-   * A Repo page: the cached listing at once; a repository never fetched shows skeletons and
-   * then streams its lists in, like Home. A repository outside the Allowlist is never fetched.
+   * A Repo page: the cached listing at once, carrying the list the page lands on, then the other
+   * three as sections; a repository never fetched shows skeletons and then streams its page in,
+   * lists and all, like Home. A repository outside the Allowlist is never fetched.
    */
   function repo(owner: string, name: string, request: Request): Response {
     const display = `${owner}/${name}`;
@@ -346,11 +347,18 @@ export function createHandler(deps: AppDeps): (request: Request) => Promise<Resp
     if (id === undefined) return new Response("not found", { status: 404 });
     if (!store.trackedRepositories().includes(id)) return htmlResponse(html`${shell(display, "", untrackedRepo(display))}${pageEnd(review)}`, request);
 
+    /** Every list but the one the document carries: one section each, from the same cached read. */
+    const sendLists = (send: SendSection, listing: Cached<RepoItems> | null): void => {
+      for (const list of repoStreamedLists(listing, clock())) send("list", { repo: id, tab: list.tab, list: list.list, html: String(list.html) });
+    };
     const cached = store.getRepo(id);
-    if (cached) return htmlResponse(html`${shell(display, id, repoPage(id, cached, errorOf(id), clock()))}${pageEnd(review)}`, request);
-    return streamedPage(request, shell(display, id, repoSkeleton(id)), pageEnd(review), async (send) => {
+    const content = cached ? repoPage(id, cached, errorOf(id), clock()) : repoSkeleton(id);
+    return streamedPage(request, shell(display, id, content), pageEnd(review), async (send) => {
+      if (cached) return sendLists(send, cached);
       await poller.refreshRepo(id);
-      send("repo", { repo: id, html: repoPage(id, store.getRepo(id), errorOf(id), clock()) });
+      const fetched = store.getRepo(id);
+      send("repo", { repo: id, html: String(repoPage(id, fetched, errorOf(id), clock())) });
+      sendLists(send, fetched);
     });
   }
 
