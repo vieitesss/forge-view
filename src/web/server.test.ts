@@ -193,6 +193,9 @@ const settled = (html: string): string => sections(html).reduce((page, section) 
 const itemPart = (html: string, part: string): string =>
   sections(html).find((section) => section.name === "item" && section.payload.part === part)?.payload.html ?? "";
 
+/** The document itself: the bytes before the first streamed section. */
+const documentOf = (html: string): string => html.split("<script>__section(")[0] ?? "";
+
 /** One list a Repo page streamed after its document: the pane it belongs to, then the side. */
 const streamedList = (html: string, tab: string, list: string): string =>
   sections(html).find((section) => section.name === "list" && section.payload.tab === tab && section.payload.list === list)?.payload.html ?? "";
@@ -1192,7 +1195,7 @@ test("an Item and a comment with no author show ghost text and no avatar", async
   const html = await (await get(handler, "/item/acme/app/5")).text();
 
   // The header and the comment each show one ghost, where the author would be.
-  expect(itemPart(html, "head").match(/ghost/g)).toHaveLength(1);
+  expect(documentOf(html).match(/ghost/g)).toHaveLength(1);
   expect(itemPart(html, "history").match(/ghost/g)).toHaveLength(1);
   expect(html).not.toContain(`class="avatar"`);
 });

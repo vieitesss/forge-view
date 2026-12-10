@@ -344,10 +344,16 @@ export function createHandler(deps: AppDeps): (request: Request) => Promise<Resp
         send("error", { message: errorOf(repo) ?? "GitHub returned nothing for this Item" });
         return;
       }
-      // What the page shows now, part by part, as the server would draw it: every tab the document
-      // left out has already landed, so the refreshed copy follows in the parts it draws.
+      // What the page already shows, part by part, as its own read drew it. A poll that renders the
+      // same page sends nothing: re-sending a part costs its graph, its open files and any focus
+      // inside it, for markup that is the same. A page that arrived from nothing has nothing yet.
+      const shown = drawn === null ? new Map<string, string>() : new Map(drawn.parts.map((part) => [part.part, String(part.html)]));
       const now = new Map(pageOf(fresh.value).parts.map((part) => [part.part, String(part.html)]));
-      for (const part of swapped) send("item", { part, html: now.get(part) ?? "" }); // no markup: no such part, so its slot goes
+      for (const part of swapped) {
+        const html = now.get(part) ?? ""; // no markup: the Item has no such part, so its slot goes
+        if (shown.get(part) === html) continue;
+        send("item", { part, html });
+      }
     });
   }
 
