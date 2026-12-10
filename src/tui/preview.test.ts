@@ -45,6 +45,21 @@ function show(source: string, columns: number) {
   return { app, screen, rowOf, band };
 }
 
+test("a lay keeps the bodies it laid, and lays one again only for a width it has not seen", () => {
+  const app = createTestApp({ columns: 80, rows: 4, view: () => {} });
+  const lay = markdownLines();
+  const first = lay(app.frame, "one", 40);
+  const second = lay(app.frame, "two", 40);
+  // A page lays many bodies in a frame: the ones it laid are what the next frame asks for again.
+  expect(lay(app.frame, "one", 40)).toBe(first);
+  expect(lay(app.frame, "two", 40)).toBe(second);
+  // A width a body was not laid for is laid again, and each width the cache holds stays.
+  const wide = lay(app.frame, "one", 60);
+  expect(wide).not.toBe(first);
+  expect(lay(app.frame, "one", 40)).toBe(first);
+  expect(lay(app.frame, "one", 60)).toBe(wide);
+});
+
 test("a ```diff block draws each line the way the website and GitHub do", () => {
   for (const columns of [60, 30]) {
     const { app, screen, rowOf, band } = show(DIFF, columns);

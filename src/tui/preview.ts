@@ -155,22 +155,48 @@ export interface PreviewView {
   page: number;
 }
 
-/** An Item's Markdown, laid out for a width and cached once per frame's styles: every screen with
- * a Preview lays out from one of these. Its raw HTML turns into Markdown first, once per body, and
- * a diff block in it is drawn as a diff. A laid line carries the style ids it was drawn with, so a
- * change of palette lays the body out again. */
+/** How many bodies one Markdown cache keeps: a page's History measures every entry before it draws
+ * the visible few, and a busy PR carries over a hundred of them (126 on the largest seen), so the
+ * cache is sized for a page rather than a pane — smaller, and each frame threw away what the next
+ * one asks for again. Bounded all the same: a page cannot grow it without end. */
+const MARKDOWN_KEEP = 256;
+
+/** Remembers `value` under `key`, dropping the oldest entry once `cache` holds `MARKDOWN_KEEP`: the
+ * newest is what the frame being drawn asked for. */
+function remember<T>(cache: Map<string, T>, key: string, value: T): void {
+  cache.set(key, value);
+  const oldest = cache.keys().next();
+  if (cache.size > MARKDOWN_KEEP && !oldest.done) cache.delete(oldest.value);
+}
+
+/** An Item's Markdown, laid out for a width and cached: every screen with a body lays out from one
+ * of these. Its raw HTML turns into Markdown once per body, and a diff block in it is drawn as a
+ * diff. A laid line carries the style ids it was drawn with, so a change of palette empties the
+ * cache. */
 export function markdownLines(): Lay {
   let markdown: ReturnType<typeof createMarkdown> | null = null;
-  let body: { source: string; markdown: string } | null = null;
-  let drawn: { source: string; columns: number; palette: Palette; lines: Line[] } | null = null;
+  let scheme: Palette | null = null;
+  let bodies = new Map<string, string>();
+  let drawn = new Map<string, Line[]>();
   return (frame, source, columns) => {
     markdown ??= createMarkdown(frame.styles, frame.theme);
-    if (body?.source !== source) body = { source, markdown: htmlToMarkdown(source) };
-    const scheme = palette();
-    if (drawn?.source !== source || drawn.columns !== columns || drawn.palette !== scheme) {
-      drawn = { source, columns, palette: scheme, lines: diffFences(markdown, body.markdown, frame, columns) };
+    const paletteNow = palette();
+    if (scheme !== paletteNow) {
+      scheme = paletteNow;
+      bodies = new Map();
+      drawn = new Map();
     }
-    return drawn.lines;
+    const key = `${columns}\u0000${source}`;
+    const known = drawn.get(key);
+    if (known !== undefined) return known;
+    let body = bodies.get(source);
+    if (body === undefined) {
+      body = htmlToMarkdown(source);
+      remember(bodies, source, body);
+    }
+    const lines = diffFences(markdown, body, frame, columns);
+    remember(drawn, key, lines);
+    return lines;
   };
 }
 

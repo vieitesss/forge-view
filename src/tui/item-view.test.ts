@@ -1,4 +1,5 @@
-import { afterEach, expect, test } from "bun:test";
+import { afterEach, expect, spyOn, test } from "bun:test";
+import * as tui from "tui";
 import { createTestApp, defaultTheme } from "tui";
 
 import { EPOCH, fakeClock } from "../fake-clock.ts";
@@ -6,6 +7,7 @@ import type { BranchUpdateResult, ChangedFile, CheckRun, Comment, Commit, FullIt
 import { openStore } from "../store/index.ts";
 import type { Store } from "../store/index.ts";
 import { screenStack } from "./app.ts";
+import * as proseBody from "./body.ts";
 import { homeScreen } from "./home.ts";
 import { NF } from "./icons.ts";
 import { DARK, LIGHT, usePalette, type Palette } from "./palette.ts";
@@ -1509,6 +1511,84 @@ test("a body is laid out through the Overview's Markdown, indented under its hea
   const titleColumn = lines[row("src/a.ts:42")]!.indexOf("src/a.ts:42");
   expect(lines[row("• one")]!.indexOf("• one")).toBe(titleColumn);
   expect(lines.find((line) => line.includes("alambike    Should"))!.indexOf("alambike    Should")).toBe(titleColumn);
+});
+
+/** The work a frame asks for on prose: how many bodies it turned from HTML into Markdown, and how
+ * many it laid out. Every Markdown cache in the page draws through `tui`'s `createMarkdown`, so
+ * counting its `lines` counts what each cache lays out, with no seam inside the page. */
+function proseWork() {
+  const conversions = spyOn(proseBody, "htmlToMarkdown");
+  const render = tui.createMarkdown;
+  const sources: string[] = [];
+  const layouts = spyOn(tui, "createMarkdown").mockImplementation((styles, theme) => {
+    const markdown = render(styles, theme);
+    return {
+      ...markdown,
+      lines: (source: string, columns: number) => {
+        sources.push(source);
+        return markdown.lines(source, columns);
+      },
+    };
+  });
+  return {
+    conversions: () => conversions.mock.calls.length,
+    layouts: () => sources.length,
+    laid: (source: string) => sources.filter((laid) => laid === source).length,
+    restore: () => {
+      conversions.mockRestore();
+      layouts.mockRestore();
+    },
+  };
+}
+
+test("a History frame drawn again converts and lays out nothing new", () => {
+  const work = proseWork();
+  try {
+    const page = show();
+    page.store.track("acme/busy");
+    page.store.putItem("acme/busy", 7, withHistory());
+    page.app.press("2");
+    page.text();
+    // The tab measures every entry before it draws the visible few, so this frame lays bodies out.
+    expect(work.layouts()).toBeGreaterThan(1);
+    const first = { conversions: work.conversions(), layouts: work.layouts() };
+    page.text();
+    expect({ conversions: work.conversions(), layouts: work.layouts() }).toEqual(first);
+  } finally {
+    work.restore();
+  }
+});
+
+test("on the wide page the Overview body is laid out once across frames", () => {
+  const work = proseWork();
+  try {
+    const page = show({ columns: 160, rows: 44 });
+    page.store.track("acme/busy");
+    page.store.putItem("acme/busy", 7, withHistory());
+    page.text();
+    page.text();
+    // The Overview draws its body beside the History's, and the two caches do not take each other's.
+    expect(work.laid("Body of 7")).toBe(1);
+  } finally {
+    work.restore();
+  }
+});
+
+test("a width change lays the History's bodies out again", () => {
+  const work = proseWork();
+  try {
+    const page = show();
+    page.store.track("acme/busy");
+    page.store.putItem("acme/busy", 7, withHistory());
+    page.app.press("2");
+    page.text();
+    const before = work.layouts();
+    page.app.resize(100, 30);
+    page.text();
+    expect(work.layouts()).toBeGreaterThan(before);
+  } finally {
+    work.restore();
+  }
 });
 
 /** The row the History tab bands: the cursor's entry header, found by the band's own colour. */
