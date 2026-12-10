@@ -1,0 +1,480 @@
+import { expect, test } from "bun:test";
+import { createTestApp, defaultTheme, drawLines } from "tui";
+
+import { whenHighlighted } from "../highlight.ts";
+import { FENCE_FRAME_LINES, fencedLinesRead, markdownLines, type Laid } from "./markdown.ts";
+import { DARK, LIGHT, usePalette } from "./palette.ts";
+
+/** A body with a diff in it: a file's headers, a hunk's header, context, a removed and two added
+ * lines, the second one past any narrow block. */
+const DIFF = [
+  "Before the change.",
+  "",
+  "```diff",
+  "diff --git a/src/x.ts b/src/x.ts",
+  "index 1a2b3c4..5d6e7f8 100644",
+  "--- a/src/x.ts",
+  "+++ b/src/x.ts",
+  "@@ -1,4 +1,4 @@",
+  " const a = 1;",
+  "-const b = 2;",
+  "+const b = 3;",
+  "+const someVariableName = call(one, two, three);",
+  "```",
+  "",
+  "After the change.",
+].join("\n");
+
+/** One body, laid out the way every screen with a body does and drawn onto a screen: its rows as
+ * the owner sees them, and the cell each one has. */
+function show(source: string, columns: number) {
+  const lay = markdownLines();
+  const app = createTestApp({
+    columns,
+    rows: 24,
+    view: (frame) => drawLines(frame, frame.rect, lay(frame, source, columns).lines, 0),
+  });
+  const screen = app.screen();
+  /** The row the text is on. */
+  const rowOf = (text: string): number => {
+    const y = screen.findIndex((line) => line.includes(text));
+    expect(y, `${text} on screen`).toBeGreaterThanOrEqual(0);
+    return y;
+  };
+  /** Every cell's background on a row, left to right: the band a whole-line background paints. */
+  const band = (y: number): string[] => Array.from({ length: columns }, (_, x) => String(app.cell(x, y).bg));
+  return { app, screen, rowOf, band };
+}
+
+test("a lay keeps the bodies it laid, and lays one again only for a width it has not seen", () => {
+  const app = createTestApp({ columns: 80, rows: 4, view: () => {} });
+  const lay = markdownLines();
+  const first = lay(app.frame, "one", 40);
+  const second = lay(app.frame, "two", 40);
+  // A page lays many bodies in a frame: the ones it laid are what the next frame asks for again.
+  expect(lay(app.frame, "one", 40)).toBe(first);
+  expect(lay(app.frame, "two", 40)).toBe(second);
+  // A width a body was not laid for is laid again, and each width the cache holds stays.
+  const wide = lay(app.frame, "one", 60);
+  expect(wide).not.toBe(first);
+  expect(lay(app.frame, "one", 40)).toBe(first);
+  expect(lay(app.frame, "one", 60)).toBe(wide);
+  // The wrap is the layout's too: one body at one width has two of them, and each stays.
+  const cut = lay(app.frame, "one", 40, false);
+  expect(cut).not.toBe(first);
+  expect(lay(app.frame, "one", 40, false)).toBe(cut);
+  expect(lay(app.frame, "one", 40)).toBe(first);
+});
+
+test("a link draws its text, and keeps its address for the terminal rather than printing it", () => {
+  const { app, screen, rowOf } = show(
+    '<p><a href="https://github.com/acme/busy/issues/111">#111</a> and a <a href="https://github.com/acme/busy/pull/314">labelled link</a>.</p>',
+    80,
+  );
+
+  // The text alone, as GitHub draws it: the address is not a second copy of the line.
+  const y = rowOf("#111 and a labelled link.");
+  expect(screen.join("\n")).not.toContain("https://");
+  // The terminal still gets the address, so the link is still one where it can be clicked.
+  expect(app.cell(screen[y]!.indexOf("#111"), y).link).toBe("https://github.com/acme/busy/issues/111");
+  expect(app.cell(screen[y]!.indexOf("labelled"), y).link).toBe("https://github.com/acme/busy/pull/314");
+});
+
+test("a link with no text of its own draws its address, so it still shows and still opens", () => {
+  // A body's links can have no text: an empty anchor, or a badge, which is a link around an image
+  // with no alt. Its text alone would leave the address nowhere on the screen.
+  const empty = show('<p>see <a href="https://x.test/a"></a> end</p>', 52);
+  const badge = show('<p>see <a href="https://x.test/b"><img src="https://x.test/badge.png"></a> end</p>', 52);
+
+  for (const [one, url] of [
+    [empty, "https://x.test/a"],
+    [badge, "https://x.test/b"],
+  ] as const) {
+    const y = one.rowOf("see");
+    expect(one.screen[y]).toContain(url);
+    // The address drew as the link, so the terminal still opens it where it can.
+    expect(one.app.cell(one.screen[y]!.indexOf(url), y).link).toBe(url);
+  }
+});
+
+test("a link whose text is only whitespace draws its address, so it still shows and still opens", () => {
+  // The same root as a link with no text, in the shape a body rarely carries: a label of a space or
+  // the `&nbsp;` GitHub writes, in an anchor or already written as Markdown.
+  const blank = show("<p>see [ ](https://x.test/a) end</p>", 52);
+  const anchor = show('<p>see <a href="https://x.test/a"> </a> end</p>', 52);
+  const nbsp = show('<p>see <a href="https://x.test/a">&nbsp;</a> end</p>', 52);
+
+  for (const one of [blank, anchor, nbsp]) {
+    const y = one.rowOf("see");
+    expect(one.screen[y]).toContain("https://x.test/a");
+    expect(one.app.cell(one.screen[y]!.indexOf("https://x.test/a"), y).link).toBe("https://x.test/a");
+  }
+});
+
+test("a ```diff block draws each line the way the website and GitHub do", () => {
+  for (const columns of [60, 30]) {
+    const { app, screen, rowOf, band } = show(DIFF, columns);
+    // Added and removed lines: the line's own colour across the whole width of the block.
+    expect(screen[rowOf("+const b = 3;")], `added, ${columns} wide`).toBe("  +const b = 3;");
+    expect(new Set(band(rowOf("+const b = 3;"))), `added, ${columns} wide`).toEqual(new Set([`${LIGHT.addBg}`]));
+    expect(app.cell(3, rowOf("+const b = 3;")).fg).toBe(LIGHT.tone.ok);
+    expect(screen[rowOf("-const b = 2;")], `removed, ${columns} wide`).toBe("  -const b = 2;");
+    expect(new Set(band(rowOf("-const b = 2;"))), `removed, ${columns} wide`).toEqual(new Set([`${LIGHT.delBg}`]));
+    expect(app.cell(3, rowOf("-const b = 2;")).fg).toBe(LIGHT.tone.bad);
+    // A hunk's header is set apart: the hunk's background, in muted text.
+    expect(new Set(band(rowOf("@@ -1,4 +1,4 @@"))), `hunk, ${columns} wide`).toEqual(new Set([`${LIGHT.hunkBg}`]));
+    expect(app.cell(3, rowOf("@@ -1,4 +1,4 @@")).dim).toBe(true);
+    // A file's headers are neither added nor removed: the block's own background, in bold.
+    for (const header of ["--- a/src/x.ts", "+++ b/src/x.ts"]) {
+      expect(new Set(band(rowOf(header))), `${header}, ${columns} wide`).toEqual(new Set(["default"]));
+      expect(app.cell(3, rowOf(header)).bold).toBe(true);
+    }
+    // The rest of the block stays code text, as GitHub leaves it.
+    for (const code of ["const a = 1;", "diff --git", "index 1a2b"]) {
+      expect(new Set(band(rowOf(code))), `${code}, ${columns} wide`).toEqual(new Set(["default"]));
+    }
+    // The block stops at its own fences.
+    for (const prose of ["Before the change.", "After the change."]) {
+      expect(new Set(band(rowOf(prose))), `${prose}, ${columns} wide`).toEqual(new Set(["default"]));
+    }
+  }
+});
+
+test("a diff line too long for the block keeps its colour on the rows it wraps onto", () => {
+  const { screen, rowOf, band } = show(DIFF, 30);
+  const first = rowOf("+const someVariableName");
+  // The block is 28 code columns wide plus its two-space indent, so the line takes two rows.
+  expect(screen[first]).toBe("  +const someVariableName = ca");
+  expect(screen[first + 1]).toBe("  ll(one, two, three);");
+  for (const y of [first, first + 1]) expect(new Set(band(y)), `row ${y}`).toEqual(new Set([`${LIGHT.addBg}`]));
+});
+
+test("with wrapping off a diff block's line is one row, cut where the pane ends", () => {
+  const app = createTestApp({ columns: 30, rows: 24, view: () => {} });
+  const lay = markdownLines();
+  const laid = lay(app.frame, DIFF, 30, false);
+  const rows = laid.lines.map((line) => line.map((span) => span.text).join(""));
+  const at = rows.indexOf("  +const someVariableName = call(one, two, three);");
+  expect(at, "the added line on one row").toBeGreaterThanOrEqual(0);
+  // The row under it is the one after the block: the line took one, however long it is.
+  expect(rows[at + 1]).toBe("");
+  // And the rows say how far the block's code runs, which is what `←`/`→` step through.
+  expect(laid.wide).toBeGreaterThan(30);
+});
+
+test("a ```patch block draws as a diff, and a fence of any other language stays code", () => {
+  const patch = show(
+    ["```patch", "--- a/y.ts", "+++ b/y.ts", "@@ -1 +1 @@", "-a", "+b", "```"].join("\n"),
+    40,
+  );
+  expect(new Set(patch.band(patch.rowOf("+b")))).toEqual(new Set([`${LIGHT.addBg}`]));
+  const code = show(["```ts", "-const b = 2;", "+const b = 3;", "@@ not a hunk @@", "```"].join("\n"), 40);
+  expect(code.screen[code.rowOf("+const b = 3;")]).toBe("  +const b = 3;");
+  for (const written of ["-const b = 2;", "+const b = 3;", "@@ not a hunk @@"]) {
+    expect(new Set(code.band(code.rowOf(written))), written).toEqual(new Set(["default"]));
+  }
+});
+
+/** A line wider than the pane, so a wrapped layout gives it more than one row. */
+const LONG = (char: string): string => char.repeat(120);
+
+/** `source` laid out for `columns` as the Overview lays its body: its rows as text, and the layout
+ * beside them, which is what `w` off hands the pane to cut and step. */
+function laidOut(source: string, columns: number, wrap = false) {
+  const app = createTestApp({ columns, rows: 40, view: () => {} });
+  const laid = markdownLines()(app.frame, source, columns, wrap);
+  return { laid, rows: laid.lines.map((line) => line.map((span) => span.text).join("")) };
+}
+
+/** The rows `line` took: one, where wrapping is off and the row it is on is the whole of it. */
+const rowsOfLine = (rows: readonly string[], line: string): string[] => rows.filter((row) => row.trim() === line);
+
+test("a ``` block inside a ```` fence is one row a line with wrapping off", () => {
+  const { laid, rows } = laidOut(["````md", "```js", LONG("a"), "```", "````"].join("\n"), 80);
+  expect(rowsOfLine(rows, LONG("a"))).toHaveLength(1);
+  expect(laid.wide).toBeGreaterThanOrEqual(120);
+  expect(laid.code.filter(Boolean).length).toBeGreaterThanOrEqual(1);
+});
+
+test("a fenced block nested in a list item is one row a line with wrapping off", () => {
+  const { laid, rows } = laidOut(["- item:", "", "  ```js", `  ${LONG("c")}`, "  ```"].join("\n"), 80);
+  expect(rowsOfLine(rows, LONG("c"))).toHaveLength(1);
+  expect(laid.wide).toBeGreaterThanOrEqual(120);
+  expect(laid.code.filter(Boolean).length).toBeGreaterThanOrEqual(1);
+});
+
+test("an indented code block is one row a line with wrapping off", () => {
+  const { laid, rows } = laidOut(["Before the block.", "", `    ${LONG("x")}`].join("\n"), 80);
+  expect(rowsOfLine(rows, LONG("x"))).toHaveLength(1);
+  expect(laid.wide).toBeGreaterThanOrEqual(120);
+  expect(laid.code.filter(Boolean).length).toBe(1);
+});
+
+test("an indented code block holding a fence is one row a line with wrapping off", () => {
+  const { laid, rows } = laidOut(["Before the block.", "", "    ```", "    inner", "    ```"].join("\n"), 80);
+  expect(rowsOfLine(rows, "```")).toHaveLength(2);
+  expect(rowsOfLine(rows, "inner")).toHaveLength(1);
+  expect(laid.code.filter(Boolean)).toHaveLength(3);
+});
+
+test("with wrapping on a ``` block inside a ```` fence still wraps, and nothing is stepped", () => {
+  const { laid, rows } = laidOut(["````md", "```js", LONG("a"), "```", "````"].join("\n"), 80, true);
+  expect(rowsOfLine(rows, LONG("a"))).toHaveLength(0);
+  expect(laid.code.filter(Boolean)).toHaveLength(0);
+  expect(laid.wide).toBe(0);
+});
+
+test("a body with Windows line endings draws its diff the same", () => {
+  const { screen, rowOf, band } = show(DIFF.replace(/\n/g, "\r\n"), 60);
+  expect(screen[rowOf("+const b = 3;")]).toBe("  +const b = 3;");
+  expect(new Set(band(rowOf("+const b = 3;")))).toEqual(new Set([`${LIGHT.addBg}`]));
+});
+
+/** A body with a ```ts block whose first line is a keyword: the theme colours `const` apart from the
+ * rest of the line, so a cell says which of the two the block drew. */
+const TS = ["Before the block.", "", "```ts", "const count = 1;", "```", "", "After the block."].join("\n");
+
+/** A body whose block is written in a language no other test asks for: what says the frame before
+ * the highlighter read a block draws it plainly, and the one after it has its tokens. */
+const LUA = ["```lua", "local count = 1", "```"].join("\n");
+
+/** A body whose prose wraps, at a narrow width, into a row holding nothing but an inline code span:
+ * such a row wears the style a code block's row does, and the ```ts block after it is what says
+ * whether the layout still finds the body's blocks. */
+const WRAPPED = [
+  "- The pinned commit `441b93d` comes from prefapp/tfm#1386, which is still open and depends on",
+  "  the renderer already calling `providers.github.pages.https_enforced`",
+  "  (`packages/cdk8s_renderer/src/claims/github/pages.schema.ts`).",
+  "",
+  "```ts",
+  "const count = 1;",
+  "```",
+].join("\n");
+
+/** github-light-default's and github-dark-default's colour for a keyword, which `const` is and the
+ * rest of a line is not (github-dark-default's number, for the block whose tab is widened under its
+ * tokens). */
+const KEYWORD = { light: "#cf222e", dark: "#ff7b72" } as const;
+const NUMBER = { light: "#0550ae", dark: "#79c0ff" } as const;
+
+/** A promise that settles once the highlighter has landed, whether it already had or not. */
+const highlighted = (): Promise<void> =>
+  new Promise((resolve) => {
+    if (!whenHighlighted(resolve)) resolve();
+  });
+
+/** The cell `text` starts at, on the screen the app shows now. */
+function at(app: ReturnType<typeof createTestApp>, text: string): { x: number; y: number } {
+  const rows = app.screen();
+  const y = rows.findIndex((row) => row.includes(text));
+  expect(y, `${text} on screen`).toBeGreaterThanOrEqual(0);
+  return { x: (rows[y] ?? "").indexOf(text), y };
+}
+
+/** `source` drawn by a screen with a body, as every screen with one draws it: the app, its lay, and
+ * where a piece of the body sits on the screen as it is now. */
+function coloured(source: string, columns: number, wrap = true) {
+  const lay = markdownLines();
+  const app = createTestApp({
+    columns,
+    rows: 24,
+    view: (frame) => drawLines(frame, frame.rect, lay(frame, source, columns, wrap).lines, 0),
+  });
+  return { app, lay, at: (text: string) => at(app, text) };
+}
+
+test("a ```ts block's code takes its language's colours, with wrapping on", async () => {
+  const { app, at } = await coloured(TS, 40);
+  await highlighted();
+  app.settle();
+  // The keyword in github-light's keyword colour, the identifier and the number in theirs, over the
+  // block's own background and indent.
+  const keyword = at("const");
+  expect(app.cell(keyword.x, keyword.y).fg).toBe(KEYWORD.light);
+  expect(app.cell(at("count").x, keyword.y).fg).toBe(NUMBER.light);
+  expect(app.cell(keyword.x - 1, keyword.y).bg).toBe("default");
+  expect(app.screen()[keyword.y]).toBe("  const count = 1;");
+});
+
+test("a ```ts block's code takes its language's colours, with wrapping off", async () => {
+  const { app, at } = await coloured(TS, 40, false);
+  await highlighted();
+  app.settle();
+  expect(app.cell(at("const").x, at("const").y).fg).toBe(KEYWORD.light);
+});
+
+test("a ```ts block keeps its tokens where a narrow wrap leaves an inline code span on a row of its own", async () => {
+  // A list item's prose wraps so that one row of it holds nothing but the code span it carries, and
+  // that row is drawn in the style a block's row is: the layout's blocks must still be the body's
+  // own, so the block under it takes its colours as it does at any width.
+  const { app, at } = await coloured(WRAPPED, 46);
+  await highlighted();
+  app.settle();
+  expect(app.cell(at("const").x, at("const").y).fg).toBe(KEYWORD.light);
+});
+
+test("a fenced block inside a blockquote does not stop the blocks after it taking their colours", async () => {
+  const source = ["> ```ts", "> const a = 1;", "> ```", "", "```ts", "const b = 2;", "```"].join("\n");
+  const { app, at } = await coloured(source, 40);
+  await highlighted();
+  app.settle();
+  // The unquoted block is the one the quoted fence must not stand in for.
+  const plain = at("const b");
+  expect(app.cell(plain.x, plain.y).fg).toBe(KEYWORD.light);
+  // And the quoted block takes the colours of the language its fence names too.
+  const quoted = at("const a");
+  expect(app.cell(quoted.x, quoted.y).fg).toBe(KEYWORD.light);
+});
+
+test("a token is drawn in the colour of the scheme the terminal is on", async () => {
+  usePalette(DARK);
+  try {
+    const { app, at } = await coloured(TS, 40);
+    await highlighted();
+    app.settle();
+    // github-dark's keyword, where the light page draws the same cell in github-light's.
+    expect(app.cell(at("const").x, at("const").y).fg).toBe(KEYWORD.dark);
+  } finally {
+    usePalette(LIGHT);
+  }
+});
+
+test("a tab-indented ```go block keeps its tokens, the tab widened as the renderer widens it", async () => {
+  const { app, at } = await coloured(["```go", "func main() {", "\tx := 1", "}"].join("\n"), 40);
+  await highlighted();
+  app.settle();
+  // The renderer gives the tab two spaces past the block's two-column indent, and the number under
+  // them is drawn in the colour its token gives it, not in the block's own.
+  const line = at("x := 1");
+  expect(app.screen()[line.y]).toBe("    x := 1");
+  expect(app.cell(at("1").x, line.y).fg).toBe(NUMBER.light);
+});
+
+test("a fence nothing highlights, and a ```diff block, keep the look they had", async () => {
+  const unknown = await coloured(["```nonsense", "const count = 1;", "```"].join("\n"), 40);
+  await highlighted();
+  unknown.app.settle();
+  expect(unknown.app.cell(unknown.at("const").x, unknown.at("const").y).fg).toBe(defaultTheme.code.fg ?? "default");
+
+  // A diff is drawn line by line in GitHub's colours: the added line keeps its own ink, band and all.
+  const diff = await coloured(DIFF, 60);
+  await highlighted();
+  diff.app.settle();
+  const added = diff.at("+const b = 3;");
+  expect(diff.app.cell(added.x, added.y).fg).toBe(LIGHT.tone.ok);
+  expect(diff.app.cell(added.x, added.y).bg).toBe(LIGHT.addBg);
+});
+
+test("a fence word that names an Object.prototype key costs only its own block's colours", async () => {
+  // `constructor` is a key of Object.prototype, not a language: the block it fences costs nothing,
+  // and the block after it is coloured like any other.
+  const source = ["```constructor", "const a = 1;", "```", "", "```ts", "const b = 2;", "```"].join("\n");
+  const { app, at } = await coloured(source, 40);
+  await highlighted();
+  app.settle();
+  const after = at("const b");
+  expect(app.cell(after.x, after.y).fg).toBe(KEYWORD.light);
+});
+
+test("a block laid before its tokens land is drawn plainly, and laid again for the frame that has them", async () => {
+  const lay = markdownLines();
+  const app = createTestApp({ columns: 40, rows: 24, view: (frame) => drawLines(frame, frame.rect, lay(frame, LUA, 40).lines, 0) });
+  const plain = at(app, "local count = 1");
+  // The first frame, with nothing from Shiki yet: today's look, the block's own code colour.
+  expect(app.cell(plain.x, plain.y).fg).toBe(defaultTheme.code.fg ?? "default");
+  // That layout is no layout to keep: the frame the tokens land on is the one drawn with them.
+  expect(lay(app.frame, LUA, 40).pending).toBe(true);
+  await highlighted();
+  app.settle();
+  const inked = at(app, "local");
+  expect(app.cell(inked.x, inked.y).fg).toBe(KEYWORD.light);
+  const kept = lay(app.frame, LUA, 40);
+  expect(kept.pending).toBe(false);
+  // The layout with the tokens in it is the one the frames after it are drawn from.
+  expect(lay(app.frame, LUA, 40)).toBe(kept);
+});
+
+test("a block too long for one frame is read a piece at a time, and every row ends coloured", async () => {
+  const rows = 1_000;
+  const source = [
+    "```ts",
+    ...Array.from({ length: rows }, (_, line) => `export const v${line} = compute(${line}, "s") + other.call(a, b); // note`),
+    "```",
+  ].join("\n");
+  const lay = markdownLines();
+  /** Every layout the screen was drawn from: the last one is what the frame drew. */
+  const drawn: Laid[] = [];
+  const app = createTestApp({
+    columns: 80,
+    rows: 26,
+    view: (frame) => {
+      const laid = lay(frame, source, 80);
+      drawn.push(laid);
+      // The block's tail: the rows the first frames have not read yet are the ones to watch.
+      drawLines(frame, frame.rect, laid.lines.slice(-25), 0);
+    },
+  });
+  await highlighted();
+  // The frame the first tokens land on reads its budget's lines and no more...
+  const before = fencedLinesRead();
+  app.settle();
+  const read = fencedLinesRead() - before;
+  expect(read).toBeGreaterThan(0);
+  expect(read).toBeLessThanOrEqual(FENCE_FRAME_LINES);
+  // ...so the block's last line is still the plain code it was, and no layout to keep.
+  expect(drawn.at(-1)!.pending).toBe(true);
+  const plain = at(app, `export const v${rows - 1}`);
+  expect(app.cell(plain.x, plain.y).fg).toBe(defaultTheme.code.fg ?? "default");
+  // The frames after it read on, and the last line takes the colour of its keyword.
+  for (let frame = 0; frame < 4 * Math.ceil(rows / FENCE_FRAME_LINES) && drawn.at(-1)!.pending; frame++) app.settle();
+  expect(drawn.at(-1)!.pending).toBe(false);
+  const inked = at(app, `export const v${rows - 1}`);
+  expect(app.cell(inked.x, inked.y).fg).toBe(KEYWORD.light);
+  // Every row read is the one layout the frames after it are drawn from.
+  const kept = drawn.at(-1)!;
+  expect(lay(app.frame, source, 80)).toBe(kept);
+});
+
+test("a body with more fenced blocks than the cache keeps settles, each block read once", async () => {
+  // More one-line blocks than the Markdown cache has room for: a body's own blocks must not evict
+  // each other, or the frames read the early ones again never stop.
+  const blocks = 300;
+  const source = Array.from({ length: blocks }, (_, at) => ["```ts", `const v${at} = ${at};`, "```"].join("\n")).join("\n\n");
+  const lay = markdownLines();
+  /** Every layout the screen was drawn from: the last one is what the frame drew. */
+  const drawn: Laid[] = [];
+  // Counted from before the screen's first frame: how many lines the body was read for, whether or
+  // not the highlighter was already there for that frame.
+  const before = fencedLinesRead();
+  const app = createTestApp({
+    columns: 80,
+    rows: 26,
+    view: (frame) => {
+      const laid = lay(frame, source, 80);
+      drawn.push(laid);
+      drawLines(frame, frame.rect, laid.lines, 0);
+    },
+  });
+  await highlighted();
+  app.settle();
+  // A frame reads its budget's lines and no more, so the blocks past it are read over the frames after.
+  const frames = blocks / FENCE_FRAME_LINES;
+  for (let frame = 0; frame < 2 * frames && drawn.at(-1)!.pending; frame++) app.settle();
+  expect(drawn.at(-1)!.pending).toBe(false);
+  // Every block was read once: no line was read again for an entry the cache had dropped.
+  expect(fencedLinesRead() - before).toBe(blocks);
+});
+
+test("a wrapped block's tokens follow the row the wrap put a line's rest on", async () => {
+  const source = ["```ts", `const label = "${"word ".repeat(20).trim()}";`, "```"].join("\n");
+  const { app, at } = await coloured(source, 30);
+  await highlighted();
+  app.settle();
+  const start = at("const label");
+  // The first row opens the line, so it starts with the keyword; the row under it starts inside the
+  // string the wrap cut, and takes the string's colour, not the colour of a word.
+  expect(app.cell(start.x, start.y).fg).toBe(KEYWORD.light);
+  const next = app.screen()[start.y + 1] ?? "";
+  expect(next.trim().length).toBeGreaterThan(0);
+  expect(app.cell(next.search(/\S/u), start.y + 1).fg).toBe("#0a3069");
+});

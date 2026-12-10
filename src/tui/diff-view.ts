@@ -18,7 +18,7 @@ import { whenHighlighted, type Token } from "../highlight.ts";
 import { FOLD } from "./icons.ts";
 import { pageOf } from "./page.ts";
 import { palette } from "./palette.ts";
-import type { HelpSection } from "./screen.ts";
+import type { HelpSection, PaneIntent } from "./screen.ts";
 
 /** What a file says when GitHub sent no patch: a binary file, or a diff it will not render. */
 const NO_PATCH = "No diff shown";
@@ -995,16 +995,12 @@ function tokensOf(ink: Ink | null, line: Line, row: Row, slot: number): readonly
   return side.get(row) ?? null;
 }
 
-/** What a key tells the mount to do, which the view cannot draw: open a link on GitHub, or say `y`
- * copied one. The mount opens the browser for `open` and raises the app's popup for `copied`. */
-export type DiffIntent = { kind: "open" | "copied"; url: string };
-
 /**
  * One key on the Diff: true when it did something, or what the mount must do for it. Moves keep the
  * cursor in reach; the draw that follows scrolls it into sight, so a key never needs to know the
  * pane's height.
  */
-export function diffKey(view: DiffView, key: Key): boolean | DiffIntent {
+export function diffKey(view: DiffView, key: Key): boolean | PaneIntent {
   const plain = !key.ctrl && !key.alt;
   // A held `g` waits for its second, and anything else forgets it.
   if (!(plain && key.text === "g")) view.halfG = false;

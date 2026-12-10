@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { createTestApp } from "tui";
 
 import { htmlToMarkdown, tagScanReads } from "./body.ts";
-import { markdownLines } from "./preview.ts";
+import { markdownLines } from "./markdown.ts";
 
 /** The layout every screen with an Item body draws through, on a test app: these read the text the
  * owner would see. Wide on purpose, so a sentence doesn't wrap mid-assertion. */

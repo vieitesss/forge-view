@@ -1,0 +1,242 @@
+// The Links overlay of the Item page: the Items a Link names, drawn over the body pane — one Link to
+// two rows, under its group's heading — and what its keys do to them. src/github/links.ts decides
+// which Links an Item has, and the page passes them in, with what the cache knows of the Items they
+// name; this module owns where they stand in a terminal and which one the keys are on.
+
+import { text, truncate, widthOf, type Frame, type Key, type Rect, type StyleInput } from "tui";
+
+import type { Item, LinkKind, ListedPR } from "../github/index.ts";
+import type { LinkRow } from "../github/links.ts";
+import { overlay } from "./chrome.ts";
+import { flagSlots, itemMark } from "./icons.ts";
+import { FLAGS_COLUMNS, clampListTop } from "./item-list.ts";
+import { palette } from "./palette.ts";
+import type { PaneIntent } from "./screen.ts";
+
+/** The footer while the Links list is over the page: it holds the page, so it says the whole footer
+ * and the app adds nothing to it. */
+const LINKS_KEYS = "Links: j k move · enter open · esc L close";
+
+/** Where the Links list stands: whether it is over the page, the Link its keys are on, and its first
+ * drawn line. */
+export interface LinksTab {
+  open: boolean;
+  focus: number;
+  top: number;
+}
+
+/** What the box reads of the page's cache: the Item a Link names — the title and the mark its two
+ * rows draw — and the open PRs of its repository, which its three flag slots read. This module
+ * never reads the store itself, as the Diff's does not. */
+export interface LinksCache {
+  item(repo: string, number: number): Item | null;
+  openPRs(repo: string): readonly ListedPR[];
+}
+
+/** A Links overlay with nothing on it: the page opens it on the first Link it has. */
+export const createLinksTab = (): LinksTab => ({ open: false, focus: 0, top: 0 });
+
+/** What the footer says while the list holds the page, and nothing while it does not. */
+export const linksFooter = (tab: LinksTab): string | null => (tab.open ? LINKS_KEYS : null);
+
+/** Puts the list over the page, its keys on the first Link: says whether there was one to open. */
+export function openLinks(tab: LinksTab, rows: readonly LinkRow[]): boolean {
+  if (!rows.length) return false;
+  tab.open = true;
+  tab.focus = 0;
+  tab.top = 0;
+  return true;
+}
+
+/**
+ * One drawn line of the Links list: a group's title, or one of the two rows a Link takes — the row
+ * over it reads `second: false`, the row under it names the Link and how it reads from here.
+ */
+type LinkLine = { row: LinkRow; at: number; second: boolean };
+type ListLine = { heading: string } | LinkLine;
+
+/**
+ * The Links list, over the body pane, under the header and the tabs: one Link takes two rows — its
+ * title, then the row under it naming it and how it reads from here — under its group's heading.
+ * The box is as wide as the widest of those rows, its heading or its own title, never wider than
+ * the page leaves and never narrower than `LEAST_COLUMNS`: its left edge stays where it is. A box
+ * with no room for one whole Link — its two rows — does not draw at all.
+ */
+export function drawLinks(tab: LinksTab, frame: Frame, pane: Rect, bottom: number, rows: readonly LinkRow[], item: Item, cache: LinksCache): void {
+  const { styles, theme } = frame;
+  const muted = styles.style(theme.muted);
+  const lines = linesOf(ordered(rows));
+  const label = `Links of ${item.repo}#${item.number}`;
+  const count = `${rows.length} ${rows.length === 1 ? "Link" : "Links"}`;
+  // What the box is as wide as, past its borders: each Link's title row and the row under it, a
+  // group's heading, and its own title with the count at its right end.
+  const content = Math.max(
+    widthOf(` ${label} `) + widthOf(count) + 3,
+    ...GROUPS.map((group) => widthOf(group.title)),
+    ...rows.flatMap((row) => [
+      TITLE_COLUMN + widthOf(cache.item(row.repo, row.number)?.title ?? ""),
+      TITLE_COLUMN + widthOf(`${row.repo}#${row.number}`) + widthOf(REF_SEPARATOR) + widthOf(relationOf(row, item)),
+    ]),
+  );
+  const columns = Math.min(Math.max(content + 2, LEAST_COLUMNS), Math.max(0, pane.columns - 4));
+  const box: Rect = { x: pane.x + 2, y: pane.y, columns, rows: Math.min(lines.length + 2, Math.max(0, bottom - pane.y)) };
+  if (columns < LEAST_COLUMNS || box.rows < 4) return;
+  const inner = overlay(frame, box, { style: styles.style(theme.border) }, pane);
+  // The box's own title row says what it lists, and how many Links it holds.
+  text(frame, box.x + 2, box.y, truncate(` ${label} `, Math.max(0, box.columns - 4)), styles.style({ bold: true }), box);
+  text(frame, Math.max(box.x + 2, box.x + box.columns - 2 - widthOf(count)), box.y, count, muted, box);
+
+  // The cache can shrink under the open list: the focus follows the Links that remain.
+  const focus = Math.max(0, Math.min(tab.focus, rows.length - 1));
+  tab.focus = focus;
+  const at = Math.max(0, lines.findIndex((line) => "row" in line && line.at === focus && !line.second));
+  // The list scrolls so the whole focused Link — both of its rows — stays in the box.
+  tab.top = clampListTop({ top: tab.top, rows: inner.rows, total: lines.length }, at, 2);
+
+  const shown = lines.slice(tab.top, tab.top + inner.rows);
+  for (const [offset, line] of shown.entries()) {
+    const y = inner.y + offset;
+    if ("heading" in line) text(frame, inner.x, y, line.heading, styles.style(theme.heading), inner);
+    else drawLink(frame, inner, line, y, line.at === focus, item, cache);
+  }
+}
+
+/** The PR a Link names, as its repository's cached listing carries it: the fields its three flag
+ * slots read. A Link to an Issue, or to a PR only its own page holds, has none. */
+const listedPR = (row: LinkRow, cache: LinksCache): ListedPR | null =>
+  cache.openPRs(row.repo).find((pr) => pr.number === row.number) ?? null;
+
+/**
+ * One of a Link's two rows. The row over it carries the state of the Item it names when the cache
+ * knows it, a PR's three flag slots, and the title; the row under it names the Link and how it
+ * reads from here, its icon's column left blank. A focused Link paints both of its rows.
+ */
+function drawLink(frame: Frame, inner: Rect, line: LinkLine, y: number, focused: boolean, item: Item, cache: LinksCache): void {
+  const { styles, theme } = frame;
+  const { row, second } = line;
+  const { focusBg, tone: ink } = palette();
+  const known = cache.item(row.repo, row.number);
+  const mark = known ? itemMark(known) : null;
+  const tone = ink[mark?.tone ?? "muted"];
+  const paint = (input: StyleInput): number => styles.style(focused ? { ...input, bg: focusBg } : input);
+  if (focused) text(frame, inner.x, y, " ".repeat(inner.columns), paint({}), inner);
+  if (second) {
+    const x = text(frame, inner.x + TITLE_COLUMN, y, `${row.repo}#${row.number}`, paint({ fg: tone }), inner);
+    const relationX = text(frame, x, y, REF_SEPARATOR, paint(theme.muted), inner);
+    const room = Math.max(0, inner.x + inner.columns - relationX);
+    text(frame, relationX, y, truncate(relationOf(row, item), room), paint(theme.muted), inner);
+    return;
+  }
+  text(frame, inner.x + ICON_COLUMN, y, mark?.glyph ?? "·", paint({ fg: tone }), inner);
+  // Three slots every time, so every row leaves the same column for them and an empty one keeps
+  // its width.
+  const pr = listedPR(row, cache);
+  if (pr) {
+    for (const [i, flag] of flagSlots(pr).entries()) {
+      if (flag) text(frame, inner.x + SLOTS_COLUMN + i * 2, y, flag.glyph, paint({ fg: ink[flag.tone] }), inner);
+    }
+  }
+  // A Link whose title the cache does not hold yet draws none: the row under it still names it.
+  text(frame, inner.x + TITLE_COLUMN, y, truncate(known?.title ?? "", Math.max(0, inner.columns - TITLE_COLUMN)), paint({}), inner);
+}
+
+/**
+ * The keys the Links list answers. It holds the page until it closes: the keys that would leave the
+ * page close it instead. `enter` and `l` say which Item the page puts on top of this one, and the
+ * page does it, as it does the Diff's and the History's own answers.
+ */
+export function keyLinks(tab: LinksTab, input: Key, rows: readonly LinkRow[]): boolean | PaneIntent {
+  const plain = !input.ctrl && !input.alt;
+  const links = ordered(rows);
+  const last = links.length - 1;
+  // The cache can shrink under the open list: the focus follows the Links that remain.
+  tab.focus = Math.max(0, Math.min(tab.focus, last));
+  // The list holds the page: the keys that would leave the page close the list instead.
+  if (input.name === "escape" || (plain && (input.text === "h" || input.text === "L" || input.text === "q" || input.text === "?"))) {
+    tab.open = false;
+    return true;
+  }
+  if (input.name === "down" || (plain && input.text === "j")) {
+    tab.focus = Math.max(0, Math.min(last, tab.focus + 1));
+    return true;
+  }
+  if (input.name === "up" || (plain && input.text === "k")) {
+    tab.focus = Math.max(0, tab.focus - 1);
+    return true;
+  }
+  if (input.name === "enter" || (plain && input.text === "l")) {
+    const row = links[tab.focus];
+    if (row === undefined) return true;
+    tab.open = false;
+    // The Item the Link names goes on top of this one: the breadcrumb shows the stack.
+    return { kind: "push", repo: row.repo, number: row.number };
+  }
+  return false;
+}
+
+/**
+ * The Links list's groups, in the order the box draws them. A Link's kind is the side of it the
+ * Item viewing it recorded, so a parent and a sub-issue are the one group.
+ */
+type Group = "closing" | "sub-issue" | "mention";
+
+const GROUPS: ReadonlyArray<{ key: Group; title: string }> = [
+  { key: "closing", title: "Closing Links" },
+  { key: "sub-issue", title: "Parent and sub-issues" },
+  { key: "mention", title: "Relates to" },
+];
+
+const groupOf = (kind: LinkKind): Group => (kind === "parent" ? "sub-issue" : kind);
+
+/** How a Link reads from this Item, on the right of its row. */
+const RELATION: Record<LinkKind, string> = {
+  closing: "closes this issue",
+  "sub-issue": "sub-issue",
+  parent: "parent",
+  mention: "mentions",
+};
+
+/** How a Link reads from this Item, on the right of its row: each side of a Link says it its own
+ * way, so a Link both sides record never reads the other Item's words. */
+const relationOf = (row: LinkRow, item: Item): string => {
+  if (row.kind === "closing") {
+    // On a PR, the other side's Closing Link names this PR, not the issue its own words suppose.
+    if (!row.own && item.kind === "pr") return `closes #${item.number}`;
+    return row.own ? "closed by this PR" : RELATION.closing;
+  }
+  // A Link that names a parent points the other way: the Item recording it is a sub-issue of this one.
+  if (row.kind === "parent") return row.own ? RELATION.parent : RELATION["sub-issue"];
+  return RELATION[row.kind];
+};
+
+/** The Links list's rows in the order it draws them: group by group, empty groups left out. */
+const ordered = (rows: readonly LinkRow[]): LinkRow[] =>
+  GROUPS.flatMap((group) => rows.filter((row) => groupOf(row.kind) === group.key));
+
+/** Where a Link's rows start inside the box, in its own columns, the same on every row: the state
+ * icon's own column, then a PR's three flag slots, then the title — the ref under it in that one. */
+const ICON_COLUMN = 2;
+const SLOTS_COLUMN = ICON_COLUMN + 2;
+const TITLE_COLUMN = SLOTS_COLUMN + FLAGS_COLUMNS + 2;
+
+/** What stands between a Link's ref and how it reads from this Item, on the row under its title. */
+const REF_SEPARATOR = " · ";
+
+/** The narrowest the Links box draws: under this the page leaves no room for a Link, so it draws none. */
+const LEAST_COLUMNS = 24;
+
+/** The Links list's lines as it draws them: each group's title over its Links, empty groups left out. */
+function linesOf(rows: readonly LinkRow[]): ListLine[] {
+  const lines: ListLine[] = [];
+  let at = 0;
+  for (const group of GROUPS) {
+    const members = rows.filter((row) => groupOf(row.kind) === group.key);
+    if (!members.length) continue;
+    lines.push({ heading: group.title });
+    for (const row of members) {
+      lines.push({ row, at, second: false }, { row, at, second: true });
+      at += 1;
+    }
+  }
+  return lines;
+}

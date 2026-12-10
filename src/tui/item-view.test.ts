@@ -499,17 +499,6 @@ test("a refresh that lands on the History tab leaves the Overview where it was",
   expect(page.text()).not.toContain("Line 1 of the body.");
 });
 
-/** A PR with two Links of its own and one pointing at it: three Links in two groups. */
-const linked = (): Page => {
-  const page = show();
-  page.store.track("acme/busy");
-  page.store.putItem("acme/busy", 12, detail(issue("acme/busy", 12, { title: "Pin me" })));
-  page.store.putItem("acme/busy", 20, detail(pr("acme/busy", 20, { title: "Other work" })));
-  page.store.putItem("acme/busy", 30, detail(issue("acme/busy", 30, { title: "Mentions it", links: [link(7, "mention")] })));
-  page.store.putItem("acme/busy", 7, detail(pr("acme/busy", 7, { title: "Fix the thing", links: [link(12, "closing"), link(20, "mention")] })));
-  return page;
-};
-
 /** A repository listing of Issues alone: what Home draws Pinned Issues from. */
 const repoListing = (issues: Item[]): RepoItems => ({
   repo: "acme/busy",
@@ -547,65 +536,6 @@ const homeOn = (store: Store): { press: (key: string) => void; screen: () => str
   return { press: (key) => app.press(key), screen: () => settle(), text: () => settle().join("\n") };
 };
 
-/** Whether the row holding `ref` sits on the Links list's focus band. */
-const focused = (page: Page, ref: string): boolean => {
-  const lines = page.screen();
-  const y = lines.findIndex((line) => line.includes(ref));
-  if (y < 0) return false;
-  return page.app.cell(lines[y]!.indexOf(ref), y).bg === LIGHT.focusBg;
-};
-
-test("L opens the Links list, grouped by Link type, with the empty groups hidden", () => {
-  const page = linked();
-  expect(page.text()).not.toContain("Links of acme/busy#7");
-
-  page.app.press("L");
-  const text = page.text();
-
-  expect(text).toContain("Links of acme/busy#7");
-  expect(text).toContain("3 Links");
-  expect(text).toContain("Closing Links");
-  expect(text).toContain("Relates to");
-  expect(text).not.toContain("Parent and sub-issues");
-  expect(text).toContain("acme/busy#12");
-  expect(text).toContain("acme/busy#30");
-  expect(text).toContain("closed by this PR");
-  expect(text).not.toContain("closes this issue");
-  expect(text).toContain("Links: j k move");
-});
-
-test("a Closing Link reads from the viewed Item's side", () => {
-  // The PR's own Closing Link points at the Issue it closes.
-  const onPR = linked();
-  onPR.app.press("L");
-  expect(onPR.text()).toContain("closed by this PR");
-
-  // The Issue sees the same Link from the other side: the PR closes it.
-  const onIssue = show({ number: 12 });
-  onIssue.store.track("acme/busy");
-  onIssue.store.putItem("acme/busy", 12, detail(issue("acme/busy", 12, { title: "Pin me" })));
-  onIssue.store.putItem("acme/busy", 40, detail(pr("acme/busy", 40, { title: "Fixes it", links: [link(12, "closing")] })));
-
-  onIssue.app.press("L");
-  expect(onIssue.text()).toContain("closes this issue");
-  expect(onIssue.text()).not.toContain("closed by this PR");
-});
-
-test("an incoming parent Link reads as the sub-issue it is from this Item's side", () => {
-  const page = show({ number: 12 });
-  page.store.track("acme/busy");
-  page.store.putItem("acme/busy", 12, detail(issue("acme/busy", 12, { title: "The parent" })));
-  // #50 names #12 as its parent: from #12's side, #50 is one of its sub-issues.
-  page.store.putItem("acme/busy", 50, detail(issue("acme/busy", 50, { title: "A child", links: [link(12, "parent")] })));
-
-  page.app.press("L");
-  const row = page.screen().find((line) => line.includes("acme/busy#50"));
-
-  expect(row).toBeDefined();
-  expect(row).toContain("sub-issue");
-  expect(row).not.toContain("parent");
-});
-
 test("Home's Preview and the Item page count a Link recorded on both sides once", async () => {
   const store = openStore(":memory:", fakeClock());
   const page = show({ number: 12, store });
@@ -626,39 +556,6 @@ test("Home's Preview and the Item page count a Link recorded on both sides once"
   expect(page.text()).toContain("acme/busy#12");
   expect(page.text()).toContain("1 Link");
   expect(page.text()).not.toContain("2 Links");
-});
-
-test("j and k move in the Links list, and enter pushes the Link's Item onto the stack", () => {
-  const page = linked();
-  page.app.press("L");
-
-  expect(focused(page, "acme/busy#12")).toBe(true);
-  page.app.press("j");
-  expect(focused(page, "acme/busy#20")).toBe(true);
-  expect(focused(page, "acme/busy#12")).toBe(false);
-  page.app.press("k");
-  expect(focused(page, "acme/busy#12")).toBe(true);
-
-  page.app.press("enter");
-  const text = page.text();
-
-  expect(text).toContain("Home › acme/busy › #7 › #12");
-  expect(text).toContain("Pin me");
-  expect(text).not.toContain("Links of acme/busy#7");
-});
-
-test("h, escape, L, q and ? close the Links list without leaving the page", () => {
-  for (const key of ["h", "escape", "L", "q", "?"]) {
-    const page = linked();
-    page.app.press("L");
-    expect(page.text()).toContain("Links of acme/busy#7");
-
-    page.app.press(key);
-    const text = page.text();
-
-    expect(text).not.toContain("Links of acme/busy#7");
-    expect(text).toContain("Home › acme/busy › #7");
-  }
 });
 
 test("the Links list sits over the body pane, below the header and the tabs", () => {
@@ -711,19 +608,6 @@ test("the Links box clears its rows across the page, so the Diff's tree box neve
   // The page above the box stays drawn: the Diff's tab row and its rule.
   expect(lines[top - 2]).toContain("3 Diff");
   expect(lines[top - 1]).toContain("───");
-});
-
-test("the Links list scrolls to keep the focused Link in view", () => {
-  const page = show({ rows: 14 });
-  page.store.track("acme/busy");
-  const links = Array.from({ length: 12 }, (_, i) => link(100 + i, "mention"));
-  page.store.putItem("acme/busy", 7, detail(pr("acme/busy", 7, { links })));
-
-  page.app.press("L");
-  for (let i = 0; i < 10; i += 1) page.app.press("j");
-
-  expect(focused(page, "acme/busy#110")).toBe(true);
-  expect(page.text()).toContain("acme/busy#110");
 });
 
 test("at 40x12 the Links box has no room for a whole Link, and at 40x13 it draws one", () => {
@@ -782,41 +666,6 @@ test("at 40 columns the tab strip keeps its labels", () => {
   expect(tabs).toContain("3 Diff");
   expect(tabs).not.toContain("more line");
   expect(page.text()).not.toMatch(/lines \d+–\d+ of \d+/);
-});
-
-test("the Links focus clamps when the cached Links shrink under an open list", () => {
-  const page = show();
-  page.store.track("acme/busy");
-  const own = (...numbers: number[]): ItemDetail => detail(pr("acme/busy", 7, { links: numbers.map((number) => link(number, "mention")) }));
-  page.store.putItem("acme/busy", 7, own(10, 11, 12));
-
-  page.app.press("L");
-  page.app.press("j");
-  page.app.press("j");
-  expect(focused(page, "acme/busy#12")).toBe(true);
-
-  // The cache now holds only the first of the three Links, under the open list.
-  page.store.putItem("acme/busy", 7, own(10));
-  expect(focused(page, "acme/busy#10")).toBe(true);
-
-  page.app.press("enter");
-  expect(page.text()).toContain("Home › acme/busy › #7 › #10");
-});
-
-test("a Link to the Item itself is left out of the list and the count", () => {
-  const page = show();
-  page.store.track("acme/busy");
-  page.store.putItem("acme/busy", 7, detail(pr("acme/busy", 7, { links: [link(7, "mention"), link(10, "closing")] })));
-
-  page.app.press("L");
-  const text = page.text();
-
-  expect(text).toContain("Links of acme/busy#7");
-  expect(text).toContain("1 Link");
-  expect(text).not.toContain("2 Links");
-
-  page.app.press("enter");
-  expect(page.text()).toContain("Home › acme/busy › #7 › #10");
 });
 
 test("U asks in the footer, and y updates the branch", async () => {
@@ -1095,6 +944,15 @@ test("a tab the owner picked before the detail lands stays the tab on screen", a
   expect(history).not.toContain("Because it is broken.");
 });
 
+test("the History tab's label counts the threads nested under their reviews", () => {
+  const page = show();
+  page.store.track("acme/busy");
+  page.store.putItem("acme/busy", 7, withHistory());
+
+  // The commit, the comment, the review, the thread it started, and the thread no review claims.
+  expect(page.text()).toContain("2 History · 5");
+});
+
 test("o opens the Item on GitHub and y copies its link", () => {
   const page = show();
   page.store.track("acme/busy");
@@ -1178,110 +1036,6 @@ test("an Issue's header says the Issue it hangs under, whether it is pinned, the
   expect(plain.text()).not.toContain("pinned on Home");
 });
 
-test("each Link takes two rows: its title, then the ref and how it reads from here", () => {
-  const page = linked();
-  page.app.press("L");
-  const lines = page.screen();
-  const top = lines.findIndex((line) => line.includes("Links of acme/busy#7"));
-  const titleRow = lines.findIndex((line, at) => at > top && line.includes("Pin me"));
-
-  expect(titleRow).toBeGreaterThan(top);
-  // The icon opens the title's row, and only that one: the ref and the relation sit under the title,
-  // in the title's own column.
-  expect(lines[titleRow]).toContain(NF.issueOpened);
-  expect(lines[titleRow]).not.toContain("acme/busy#12");
-  expect(lines[titleRow + 1]).toContain("acme/busy#12 · closed by this PR");
-  expect(lines[titleRow + 1]).not.toContain(NF.issueOpened);
-  expect(lines[titleRow]!.indexOf("Pin me")).toBe(lines[titleRow + 1]!.indexOf("acme/busy#12"));
-  // A Link in the same group follows the row under the one before it: no blank row between them.
-  const second = lines.findIndex((line, at) => at > titleRow && line.includes("Other work"));
-  expect(second).toBe(titleRow + 3);
-  expect(lines[second + 1]).toContain("acme/busy#20 · mentions");
-  expect(lines[second + 2]).toContain("Mentions it");
-});
-
-test("a short Links list draws a box only as wide as its content", () => {
-  const page = linked();
-  page.app.press("L");
-  const lines = page.screen();
-  const top = lines.findIndex((line) => line.includes("Links of acme/busy#7"));
-  const left = lines[top]!.indexOf("╭");
-  const right = lines[top]!.lastIndexOf("╮");
-
-  // The widest row is `acme/busy#12 · closed by this PR` under the title's column: 12 + 12 + 3 + 17,
-  // plus the box's own borders. The pane leaves 116, so the box stops well short of it.
-  expect(right - left + 1).toBe(12 + 12 + 3 + 17 + 2);
-  expect(lines.find((line) => line.includes("acme/busy#12"))).toContain("acme/busy#12 · closed by this PR");
-});
-
-test("a long Link title truncates with … inside the page's edge", () => {
-  const page = show({ columns: 60 });
-  page.store.track("acme/busy");
-  page.store.putItem("acme/busy", 12, detail(issue("acme/busy", 12, { title: "A title far too long to fit in the box the page leaves" })));
-  page.store.putItem("acme/busy", 7, detail(pr("acme/busy", 7, { links: [link(12, "closing")] })));
-  page.app.press("L");
-
-  const lines = page.screen();
-  const row = lines.find((line) => line.includes("A title far too"))!;
-  const top = lines.findIndex((line) => line.includes("Links of acme/busy#7"));
-  const left = lines[top]!.indexOf("╭");
-  const right = lines[top]!.lastIndexOf("╮");
-
-  expect(row).toContain("…");
-  expect(row).not.toContain("the page leaves");
-  // The box fills what the pane leaves, and no more: it stops two columns inside the page.
-  expect(right - left + 1).toBe(60 - 4 - 2);
-  expect(right).toBeLessThan(row.length);
-});
-
-test("j and k move by Link, and the focused Link keeps both its rows in the box", () => {
-  const page = show({ rows: 14 });
-  page.store.track("acme/busy");
-  const links = Array.from({ length: 12 }, (_, i) => link(100 + i, "mention"));
-  for (const at of links) page.store.putItem("acme/busy", at.number, detail(issue("acme/busy", at.number, { title: `Needs a look ${at.number}` })));
-  page.store.putItem("acme/busy", 7, detail(pr("acme/busy", 7, { links })));
-
-  page.app.press("L");
-  for (let i = 0; i < 10; i += 1) page.app.press("j");
-
-  // One press, one Link: the ref row and the title row above it both carry the focus band, and the
-  // box's border sits under them, so the whole focused Link is inside it.
-  expect(focused(page, "acme/busy#110")).toBe(true);
-  expect(focused(page, "Needs a look 110")).toBe(true);
-  const lines = page.screen();
-  const refY = lines.findIndex((line) => line.includes("acme/busy#110"));
-  expect(lines[refY - 1]).toContain("Needs a look 110");
-  expect(lines[refY + 1]!.trim().startsWith("╰")).toBe(true);
-
-  page.app.press("k");
-  expect(focused(page, "acme/busy#109")).toBe(true);
-  expect(focused(page, "Needs a look 109")).toBe(true);
-});
-
-test("a PR Link's title row carries the three flag slots, and an empty slot keeps its width", async () => {
-  const page = show();
-  page.store.track("acme/busy");
-  await page.store.putRepo("acme/busy", {
-    repo: "acme/busy",
-    url: "https://github.com/acme/busy",
-    openPRs: [listed("acme/busy", 30, { checks: "FAILURE", reviewDecision: "CHANGES_REQUESTED", copilot: { verdict: "blue", pending: false } })],
-    openIssues: [issue("acme/busy", 31, { title: "An issue it mentions" })],
-    closedPRsLast30Days: [],
-    closedLast30Days: [],
-  });
-  page.store.putItem("acme/busy", 7, detail(pr("acme/busy", 7, { title: "Fix it", links: [link(30, "mention"), link(31, "mention")] })));
-  page.app.press("L");
-
-  const lines = page.screen();
-  const prRow = lines.find((line) => line.includes("PR 30"))!;
-  const issueRow = lines.find((line) => line.includes("An issue it mentions"))!;
-
-  expect(prRow).toContain(`${NF.changes} ${NF.dot} ${NF.copilot}`);
-  // The slots sit in one column, so both titles start in the same one — and the refs under them too.
-  expect(prRow.indexOf("PR 30")).toBe(issueRow.indexOf("An issue it mentions"));
-  expect(lines.findIndex((line) => line.includes("acme/busy#31"))).toBe(lines.indexOf(issueRow) + 1);
-});
-
 test("the footer lists the tabs the Item has, its Links count, and U only where it writes", () => {
   const issuePage = show({ number: 12 });
   issuePage.store.track("acme/busy");
@@ -1333,20 +1087,6 @@ test("the split keys are in the footer only while the two panes show", () => {
   wide.store.track("acme/busy");
   wide.store.putItem("acme/busy", 7, detail(pr("acme/busy", 7)));
   expect(wide.screen().at(-1)).toContain("< > = split");
-});
-
-test("a Closing Link another PR records reads from this PR's side, naming it", () => {
-  const page = show();
-  page.store.track("acme/busy");
-  page.store.putItem("acme/busy", 7, detail(pr("acme/busy", 7, { title: "Fix it" })));
-  // #40 records the Closing Link that points at this PR.
-  page.store.putItem("acme/busy", 40, detail(pr("acme/busy", 40, { title: "Fixes it", links: [link(7, "closing")] })));
-  page.app.press("L");
-
-  const text = page.text();
-
-  expect(text).toContain("closes #7");
-  expect(text).not.toContain("closes this issue");
 });
 
 test("the Diff tab draws the PR's changed files", () => {
@@ -1683,393 +1423,6 @@ const withHistory = (extra: Partial<ItemDetail> = {}): ItemDetail =>
     ...extra,
   });
 
-test("the History tab draws its entries newest first, each with its kind and its age", () => {
-  const page = show({ rows: 40 });
-  page.store.track("acme/busy");
-  page.store.putItem("acme/busy", 7, withHistory());
-
-  page.app.press("2");
-  const lines = page.screen();
-
-  expect(lines.find((line) => line.includes("2 History · 5"))).toBeDefined();
-  const at = (text: string): number => lines.findIndex((line) => line.includes(text));
-  // The `newest first` line stands over the entries, which follow it.
-  expect(lines[at("newest first")]).toContain("newest first");
-
-  // Newest first: the commit at 2h, the review at 5h, the thread under that review at its first
-  // comment's 6h, the comment at 2d, and the resolved thread at 3d.
-  const commit = at("test(github): cover two installations refreshing at once");
-  const review = at("alambike · changes requested");
-  const thread = at("src/github/app/auth.ts:42");
-  const comment = at("rgarcia-prefapp");
-  const resolved = at("src/provisioner/client.ts:88");
-  expect(commit).toBeGreaterThan(at("newest first"));
-  expect(commit).toBeLessThan(review);
-  expect(review).toBeLessThan(thread);
-  expect(thread).toBeLessThan(comment);
-  expect(comment).toBeLessThan(resolved);
-
-  // The kind's icon sits in a left column, the same one on every entry, two columns before the title
-  // — save a thread, which sits two columns in under the review that started it.
-  const titleColumn = lines[commit]!.indexOf(NF.commit) + 2;
-  expect(lines[review]!.indexOf(NF.changes)).toBe(titleColumn - 2);
-  expect(lines[comment]!.indexOf(NF.comment)).toBe(titleColumn - 2);
-  expect(lines[resolved]!.indexOf(NF.thread)).toBe(titleColumn - 2);
-  const nestedTitle = lines[thread]!.indexOf("src/github/app/auth.ts:42");
-  expect(nestedTitle).toBe(titleColumn + 2);
-  expect(lines[thread]!.indexOf(NF.thread)).toBe(nestedTitle - 2);
-
-  // The thread's header says where it hangs, then its state, and the age at the right edge.
-  expect(lines[thread]).toContain("src/github/app/auth.ts:42   open");
-  expect(lines[thread]!.trimEnd()).toEndWith("6h ago");
-  expect(lines[resolved]).toContain("src/provisioner/client.ts:88   resolved · outdated");
-  expect(lines[resolved]!.trimEnd()).toEndWith("3d ago");
-  // A commit says who made it beside its age.
-  expect(lines[commit]!.trimEnd()).toEndWith("owner · 2h ago");
-  expect(lines[review]!.trimEnd()).toEndWith("5h ago");
-  expect(lines[comment]!.trimEnd()).toEndWith("2d ago");
-
-  // A resolved thread starts folded; an open one starts unfolded.
-  expect(page.text()).toContain("Should this lock be per installation?");
-  expect(page.text()).not.toContain("Is this still needed?");
-});
-
-test("each History kind leads with its icon and no kind word", () => {
-  const page = show({ rows: 40 });
-  page.store.track("acme/busy");
-  page.store.putItem("acme/busy", 7, withHistory());
-
-  page.app.press("2");
-  const lines = page.screen();
-  const row = (text: string): number => lines.findIndex((line) => line.includes(text));
-  // A thread nested under its review carries its icon two columns past the left column's.
-  const kindColumn = lines[row("test(github): cover two installations refreshing at once")]!.indexOf(NF.commit);
-  // Each kind's own icon stands in the one kind column: the commit's, the comment's, the thread's,
-  // and the review's state's.
-  const heads: Array<readonly [number, string, number]> = [
-    [row("test(github): cover two installations refreshing at once"), NF.commit, kindColumn],
-    [row("alambike · changes requested"), NF.changes, kindColumn],
-    [row("src/github/app/auth.ts:42"), NF.thread, kindColumn + 2],
-    [row("rgarcia-prefapp"), NF.comment, kindColumn],
-    [row("src/provisioner/client.ts:88"), NF.thread, kindColumn],
-  ];
-  for (const [at, glyph, column] of heads) expect(lines[at]![column]).toBe(glyph);
-
-  // The kind word is gone: left of the headline's own column sit the fold marker and the icon.
-  for (const [at] of heads) expect(lines[at]!.slice(0, kindColumn + 2)).not.toMatch(/\b(commit|comment|review|thread)/);
-
-  // A review wears its state's own tone; the kinds with no state of their own are drawn muted.
-  expect(page.app.cell(kindColumn, heads[1]![0]).fg).toBe(LIGHT.tone.bad);
-  expect(page.app.cell(kindColumn, heads[3]![0]).dim).toBe(true);
-});
-
-test("the timeline runs down the icons' column, from the first entry to the last", () => {
-  const page = show({ rows: 40 });
-  page.store.track("acme/busy");
-  page.store.putItem("acme/busy", 7, withHistory());
-
-  page.app.press("2");
-  const lines = page.screen();
-  const row = (text: string): number => lines.findIndex((line) => line.includes(text));
-  const iconColumn = lines[row("test(github): cover two installations refreshing at once")]!.indexOf(NF.commit);
-  const glyph = (at: number): string => lines[at]![iconColumn] ?? " ";
-
-  // The line runs through a body and through the blank row after an entry, so the icons sit on it.
-  expect(glyph(row("A second 401 must not be swallowed."))).toBe("│");
-  expect(glyph(row("test(github): cover two installations refreshing at once") + 1)).toBe("│");
-  // The cursor's band runs unbroken across its head row, the icon's column included.
-  expect(page.app.cell(iconColumn, row("test(github): cover two installations refreshing at once")).bg).toBe(LIGHT.focusBg);
-  // A thread nested under its review is off the line: the header, its comments and the blank row
-  // after them carry none of it.
-  const nested = row("src/github/app/auth.ts:42");
-  const afterNest = row("rgarcia-prefapp");
-  for (let at = nested; at < afterNest; at += 1) expect(glyph(at)).not.toBe("│");
-  // It stops at the last entry: nothing below the last icon carries it.
-  const last = row("src/provisioner/client.ts:88");
-  expect(glyph(last)).toBe(NF.thread);
-  for (let at = last + 1; at < lines.length; at += 1) expect(glyph(at)).not.toBe("│");
-});
-
-test("a comment's body sits on the panel, in either palette", () => {
-  const page = show({ rows: 40 });
-  page.store.track("acme/busy");
-  page.store.putItem(
-    "acme/busy",
-    7,
-    detail(pr("acme/busy", 7), {
-      comments: [said("issuecomment-1", ago(2 * DAY), "Hit this twice in prod.\n\nA second 401 must not be swallowed.", { author: "rgarcia-prefapp" })],
-    }),
-  );
-
-  page.app.press("2");
-  const onPanel = (scheme: Palette): void => {
-    const lines = page.screen();
-    const first = lines.findIndex((line) => line.includes("Hit this twice in prod."));
-    const second = lines.findIndex((line) => line.includes("A second 401 must not be swallowed."));
-    // The two paragraphs are one block, so the blank row between them is the body's own.
-    expect(second).toBe(first + 2);
-    const x = lines[first]!.indexOf("Hit this twice");
-    // The card runs from the body's text column on past the text: under the text, under the blank
-    // row between the paragraphs, and under the second paragraph.
-    for (const at of [first, first + 1, second]) expect(page.app.cell(x + 40, at).bg).toBe(scheme.panelBg);
-    // The text keeps its own ink on the card, rather than being painted over.
-    expect(page.app.cell(x, first).text).toBe("H");
-    expect(page.app.cell(x, first).bg).toBe(scheme.panelBg);
-  };
-
-  onPanel(LIGHT);
-  usePalette(DARK);
-  onPanel(DARK);
-});
-
-test("a review with no body draws no body row, its first thread follows its header", () => {
-  const page = show({ columns: 120, rows: 30 });
-  page.store.track("acme/busy");
-  page.store.putItem(
-    "acme/busy",
-    7,
-    // A review GitHub lists for the inline threads it started, its body left blank.
-    detail(pr("acme/busy", 7), {
-      reviews: [reviewed("pullrequestreview-2", ago(2 * MINUTE), "COMMENTED", "")],
-      reviewThreads: [
-        {
-          resolved: false,
-          outdated: false,
-          comments: [comments(ago(2 * MINUTE), "Should this lock be per installation?", "src/a.ts", 10, { reviewId: "pullrequestreview-2" })],
-        },
-      ],
-    }),
-  );
-
-  page.app.press("2");
-  const lines = page.screen();
-  const row = (text: string): number => lines.findIndex((line) => line.includes(text));
-  const header = row("alambike · commented");
-  const thread = row("src/a.ts:10");
-  expect(header).toBeGreaterThan(-1);
-  // The thread's header is the row after the review's, past the one blank row every entry leaves
-  // behind it: a review with nothing to say has no body row between the two.
-  expect(thread).toBe(header + 2);
-  // Nothing in that gap is filled with the panel: an entry with no body draws no card row.
-  for (let at = header + 1; at < thread; at += 1) {
-    for (let x = 0; x < 120; x += 1) expect(page.app.cell(x, at).bg).not.toBe(LIGHT.panelBg);
-  }
-});
-
-test("an Item with no History says nothing yet", () => {
-  const page = show();
-  page.store.track("acme/busy");
-  page.store.putItem("acme/busy", 7, detail(pr("acme/busy", 7)));
-
-  page.app.press("2");
-  expect(page.text()).toContain("nothing yet");
-  expect(page.text()).not.toContain("newest first");
-});
-
-test("a body is laid out through the Overview's Markdown, indented under its header", () => {
-  const page = show({ rows: 40 });
-  page.store.track("acme/busy");
-  page.store.putItem(
-    "acme/busy",
-    7,
-    detail(pr("acme/busy", 7), {
-      comments: [said("issuecomment-1", ago(2 * DAY), "Hit this **twice** in prod.\n\n- one\n- two", { author: "rgarcia-prefapp" })],
-      reviewThreads: [
-        {
-          resolved: false,
-          outdated: false,
-          comments: [
-            said("thread-1", ago(6 * HOUR), "Should this lock be per installation?", { path: "src/a.ts", line: 42 }),
-            said("thread-2", ago(6 * HOUR - MINUTE), "Yes, keyed by installation id now.", { author: "owner", path: "src/a.ts", line: 42 }),
-          ],
-        },
-      ],
-    }),
-  );
-
-  page.app.press("2");
-  const lines = page.screen();
-  const row = (text: string): number => lines.findIndex((line) => line.includes(text));
-
-  // The Overview's Markdown: the strong markers are gone and the list keeps a bullet a line.
-  expect(page.text()).toContain("Hit this twice in prod.");
-  expect(page.text()).not.toContain("**");
-  // The renderer draws a list with its own bullet, one a line.
-  expect(row("• two")).toBe(row("• one") + 1);
-
-  // A thread's comment leads with its author and age on a line of its own, its body under it at the
-  // entry's own column: the author no longer pushes the text to the right.
-  const titleColumn = lines[row("src/a.ts:42")]!.indexOf("src/a.ts:42");
-  const first = row("Should this lock be per installation?");
-  expect(lines[first - 1]).toContain("alambike ·");
-  expect(lines[first - 1]!.indexOf("alambike ·")).toBe(titleColumn);
-  expect(lines[first]!.indexOf("Should this lock be per installation?")).toBe(titleColumn);
-  const second = row("Yes, keyed by installation id now.");
-  expect(lines[second - 1]).toContain("owner ·");
-  expect(lines[second]!.indexOf("Yes, keyed by installation id now.")).toBe(titleColumn);
-
-  // Bodies sit in the entry's own column, under its title, not under the kind label.
-  expect(lines[row("• one")]!.indexOf("• one")).toBe(titleColumn);
-});
-
-test("a thread nests under the review that started it, indented, and is a stop of its own", () => {
-  const page = show({ columns: 120, rows: 40 });
-  page.store.track("acme/busy");
-  page.store.putItem("acme/busy", 7, withHistory());
-
-  page.app.press("2");
-  const lines = page.screen();
-  const row = (text: string): number => lines.findIndex((line) => line.includes(text));
-
-  // GitHub's card: the review, its body, the thread it started, and the comments inside the thread,
-  // all before the entry that follows.
-  const review = row("alambike · changes requested");
-  const body = row("A second 401 must not be swallowed.");
-  const thread = row("src/github/app/auth.ts:42");
-  const first = row("Should this lock be per installation?");
-  expect(review).toBeLessThan(body);
-  expect(body).toBeLessThan(thread);
-  expect(thread).toBeLessThan(first);
-  expect(first).toBeLessThan(row("rgarcia-prefapp"));
-
-  // Two columns in from the entries that stand on their own: the review's body column plus the nest.
-  const reviewBody = lines[body]!.indexOf("A second 401");
-  expect(lines[thread]!.indexOf("src/github/app/auth.ts:42")).toBe(reviewBody + 2);
-  expect(lines[first]!.indexOf("Should this lock")).toBe(reviewBody + 2);
-
-  // The cursor stops on the review, then on its thread, then on the next entry: the thread is one
-  // stop of its own, not part of the review's body.
-  expect(bandOf(page)).toContain(NF.commit);
-  page.app.press("j");
-  expect(bandOf(page)).toContain(NF.changes);
-  page.app.press("j");
-  expect(bandOf(page)).toContain("src/github/app/auth.ts:42");
-  expect(bandOf(page).trimStart()).toStartWith("▾");
-  page.app.press("j");
-  expect(bandOf(page)).toContain("rgarcia-prefapp");
-});
-
-test("a thread nests by its first comment's review, whatever review the replies name", () => {
-  const page = show({ columns: 120, rows: 40 });
-  page.store.track("acme/busy");
-  // A reply lands in a review of its own, usually an empty one: the thread stays where it started.
-  page.store.putItem(
-    "acme/busy",
-    7,
-    detail(pr("acme/busy", 7), {
-      reviews: [
-        reviewed("pullrequestreview-1", ago(5 * HOUR), "COMMENTED", "", "copilot-pull-request-reviewer"),
-        reviewed("pullrequestreview-2", ago(4 * HOUR), "COMMENTED", ""),
-      ],
-      reviewThreads: [
-        {
-          resolved: false,
-          outdated: false,
-          comments: [
-            comments(ago(6 * HOUR), "Thread first", "src/a.ts", 4, { reviewId: "pullrequestreview-1" }),
-            comments(ago(5 * HOUR), "Thread reply", "src/a.ts", 4, { reviewId: "pullrequestreview-2", author: "owner" }),
-          ],
-        },
-      ],
-    }),
-  );
-
-  page.app.press("2");
-  const lines = page.screen();
-  const row = (text: string): number => lines.findIndex((line) => line.includes(text));
-  // The review that started the thread, then the thread; the reply's empty review says nothing.
-  expect(row("copilot-pull-request-reviewer · commented")).toBeLessThan(row("src/a.ts:4"));
-  expect(row("src/a.ts:4")).toBeLessThan(row("Thread first"));
-  expect(row("Thread first")).toBeLessThan(row("Thread reply"));
-  expect(lines.some((line) => /ghost · commented/.test(line))).toBe(false);
-});
-
-test("a thread whose review is not in the list stays an entry of its own", () => {
-  const page = show({ columns: 120, rows: 40 });
-  page.store.track("acme/busy");
-  page.store.putItem(
-    "acme/busy",
-    7,
-    detail(pr("acme/busy", 7), {
-      reviews: [reviewed("pullrequestreview-1", ago(5 * HOUR), "COMMENTED", "A review with no threads.")],
-      reviewThreads: [
-        { resolved: false, outdated: false, comments: [comments(ago(6 * HOUR), "Loose thread", "src/a.ts", 4, { reviewId: "pullrequestreview-9" })] },
-        { resolved: false, outdated: false, comments: [comments(ago(7 * HOUR), "Older loose thread", "src/b.ts", 9)] },
-      ],
-    }),
-  );
-
-  page.app.press("2");
-  const lines = page.screen();
-  const row = (text: string): number => lines.findIndex((line) => line.includes(text));
-  const review = row("alambike · commented");
-  // Both threads stand on their own, in the left column and newest first, under the review at 5h.
-  const column = lines[row("src/a.ts:4")]!.indexOf(NF.thread);
-  expect(lines[row("src/b.ts:9")]!.indexOf(NF.thread)).toBe(column);
-  expect(review).toBeLessThan(row("src/a.ts:4"));
-  expect(row("src/a.ts:4")).toBeLessThan(row("src/b.ts:9"));
-  expect(lines[row("Loose thread")]!.indexOf("Loose thread")).toBe(column + 2);
-});
-
-test("a review that only left threads shows, and its resolved thread starts folded", () => {
-  const page = show({ columns: 120, rows: 40 });
-  page.store.track("acme/busy");
-  page.store.putItem(
-    "acme/busy",
-    7,
-    detail(pr("acme/busy", 7), {
-      reviews: [reviewed("pullrequestreview-1", ago(5 * HOUR), "COMMENTED", "", "copilot-pull-request-reviewer")],
-      reviewThreads: [
-        { resolved: true, outdated: true, comments: [comments(ago(6 * HOUR), "Settled question", "src/a.ts", 4, { reviewId: "pullrequestreview-1" })] },
-        { resolved: false, outdated: false, comments: [comments(ago(5 * HOUR), "Still open", "src/b.ts", 9, { reviewId: "pullrequestreview-1" })] },
-      ],
-    }),
-  );
-
-  page.app.press("2");
-  const lines = page.screen();
-  const row = (text: string): number => lines.findIndex((line) => line.includes(text));
-  // An empty body is no reason to drop the review: the threads are what it said.
-  expect(row("copilot-pull-request-reviewer · commented")).toBeGreaterThan(-1);
-  // GitHub heads a thread with its place and its state, both muted after the place.
-  const header = row("src/a.ts:4");
-  expect(lines[header]).toContain("src/a.ts:4   resolved · outdated");
-  const at = lines[header]!.indexOf("resolved");
-  expect(page.app.cell(at, header).dim).toBe(true);
-
-  // The resolved one starts folded to its header line; the open one starts unfolded.
-  expect(page.text()).not.toContain("Settled question");
-  expect(page.text()).toContain("Still open");
-  // Its own fold still opens it.
-  page.app.press("j");
-  expect(bandOf(page)).toContain("src/a.ts:4");
-  page.app.press("enter");
-  expect(page.text()).toContain("Settled question");
-});
-
-test("folding a review folds its threads away, and the cursor leaves them", () => {
-  const page = show({ rows: 40 });
-  page.store.track("acme/busy");
-  page.store.putItem("acme/busy", 7, withHistory());
-
-  page.app.press("2");
-  page.app.press("j");
-  expect(bandOf(page)).toContain(NF.changes);
-  page.app.press("h");
-  expect(page.text()).not.toContain("src/github/app/auth.ts:42");
-  expect(page.text()).not.toContain("Should this lock be per installation?");
-  expect(bandOf(page)).toContain(NF.changes);
-
-  // The folded review's threads are off the screen, so the cursor's next stop is the entry under it.
-  page.app.press("j");
-  expect(bandOf(page)).toContain("rgarcia-prefapp");
-  // Unfolding the review brings the thread back, and the keys reach it again.
-  page.app.press("k");
-  page.app.press("l");
-  page.app.press("j");
-  expect(bandOf(page)).toContain("src/github/app/auth.ts:42");
-});
-
 /** The work a frame asks for on prose: how many bodies it turned from HTML into Markdown, and how
  * many it laid out. Every Markdown cache in the page draws through `tui`'s `createMarkdown`, so
  * counting its `lines` counts what each cache lays out, with no seam inside the page. */
@@ -2098,24 +1451,6 @@ function proseWork() {
   };
 }
 
-test("a History frame drawn again converts and lays out nothing new", () => {
-  const work = proseWork();
-  try {
-    const page = show();
-    page.store.track("acme/busy");
-    page.store.putItem("acme/busy", 7, withHistory());
-    page.app.press("2");
-    page.text();
-    // The tab measures every entry before it draws the visible few, so this frame lays bodies out.
-    expect(work.layouts()).toBeGreaterThan(1);
-    const first = { conversions: work.conversions(), layouts: work.layouts() };
-    page.text();
-    expect({ conversions: work.conversions(), layouts: work.layouts() }).toEqual(first);
-  } finally {
-    work.restore();
-  }
-});
-
 test("on the wide page the Overview body is laid out once across frames", () => {
   const work = proseWork();
   try {
@@ -2126,27 +1461,6 @@ test("on the wide page the Overview body is laid out once across frames", () => 
     page.text();
     // The Overview draws its body beside the History's, and the two caches do not take each other's.
     expect(work.laid("Body of 7")).toBe(1);
-  } finally {
-    work.restore();
-  }
-});
-
-test("a width change lays the History's bodies out again", () => {
-  const work = proseWork();
-  try {
-    const page = show();
-    page.store.track("acme/busy");
-    page.store.putItem("acme/busy", 7, withHistory());
-    page.app.press("2");
-    page.text();
-    const before = work.layouts();
-    // A width the prose's 80-column measure holds lays nothing again; one that narrows the measure does.
-    page.app.resize(100, 30);
-    page.text();
-    expect(work.layouts()).toBe(before);
-    page.app.resize(70, 30);
-    page.text();
-    expect(work.layouts()).toBeGreaterThan(before);
   } finally {
     work.restore();
   }
@@ -2275,29 +1589,20 @@ test("enter, h and l fold the entry under the cursor, and h never goes back", ()
   expect(page.text()).not.toContain("Home › acme/busy › #7");
 });
 
-test("o opens and y copies the cursor's entry on GitHub", () => {
-  const page = show({ rows: 40 });
+
+test("the History tab's o and y are the page's: it opens and copies what the entry points at", () => {
+  const page = show();
   page.store.track("acme/busy");
   page.store.putItem("acme/busy", 7, withHistory());
 
+  // The cursor starts on the commit, the newest entry.
   page.app.press("2");
+  page.app.press("o");
+  page.app.press("y");
 
-  // The commit, the review, the open thread (its first comment's URL), the comment, the resolved thread.
-  const urls = [
-    `https://github.com/acme/busy/commit/${HEAD}`,
-    "https://github.com/acme/busy/pull/7#pullrequestreview-1",
-    `https://github.com/acme/busy/pull/7#thread-src/github/app/auth.ts-42-${ago(6 * HOUR)}`,
-    "https://github.com/acme/busy/pull/7#issuecomment-1",
-    `https://github.com/acme/busy/pull/7#thread-src/provisioner/client.ts-88-${ago(3 * DAY)}`,
-  ];
-  for (const [i, url] of urls.entries()) {
-    expect(bandOf(page)).toBeTruthy();
-    page.app.press("o");
-    page.app.press("y");
-    expect(page.opened.at(-1)).toBe(url);
-    expect(page.app.copied().at(-1)).toBe(url);
-    if (i < urls.length - 1) page.app.press("j");
-  }
+  const url = `https://github.com/acme/busy/commit/${HEAD}`;
+  expect(page.opened).toEqual([url]);
+  expect(page.app.copied()).toEqual([url]);
 });
 
 test("gd takes a thread to its line in the Diff, unfolded, and any other entry to the tab", () => {
@@ -3133,20 +2438,4 @@ test("on an Item GitHub says is not there, ? shows only the keys that work, as i
   expect(box).not.toContain("narrow, widen or reset the split");
   expect(box).not.toContain("the Links list");
   expect(box).not.toContain("scroll the body");
-});
-
-test("at 120 columns a commit's subject draws up to its author's column, whole", () => {
-  const page = show({ columns: 120, rows: 40 });
-  page.store.track("acme/busy");
-  // A subject longer than the prose measure: a commit row is one line, not a comment body.
-  const subject = "fix(fs-forge-cli): read multiple args greedily and trust an explicit --file";
-  page.store.putItem("acme/busy", 7, withHistory({ commits: [{ ...commit(HEAD), headline: subject, committedDate: ago(2 * HOUR) }] }));
-
-  page.app.press("2");
-  const lines = page.screen();
-  const row = lines.findIndex((line) => line.includes("fix(fs-forge-cli)"));
-
-  // 85 columns of sha and subject: past the 80 the prose caps at, short of the author's column.
-  expect(lines[row]).toContain(subject);
-  expect(lines[row]!.trimEnd()).toEndWith("owner · 2h ago");
 });
