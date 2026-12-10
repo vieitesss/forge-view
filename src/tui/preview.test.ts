@@ -68,6 +68,20 @@ test("a lay keeps the bodies it laid, and lays one again only for a width it has
   expect(lay(app.frame, "one", 40)).toBe(first);
 });
 
+test("a link draws its text, and keeps its address for the terminal rather than printing it", () => {
+  const { app, screen, rowOf } = show(
+    '<p><a href="https://github.com/acme/busy/issues/111">#111</a> and a <a href="https://github.com/acme/busy/pull/314">labelled link</a>.</p>',
+    80,
+  );
+
+  // The text alone, as GitHub draws it: the address is not a second copy of the line.
+  const y = rowOf("#111 and a labelled link.");
+  expect(screen.join("\n")).not.toContain("https://");
+  // The terminal still gets the address, so the link is still one where it can be clicked.
+  expect(app.cell(screen[y]!.indexOf("#111"), y).link).toBe("https://github.com/acme/busy/issues/111");
+  expect(app.cell(screen[y]!.indexOf("labelled"), y).link).toBe("https://github.com/acme/busy/pull/314");
+});
+
 test("a ```diff block draws each line the way the website and GitHub do", () => {
   for (const columns of [60, 30]) {
     const { app, screen, rowOf, band } = show(DIFF, columns);
