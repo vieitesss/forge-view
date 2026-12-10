@@ -33,7 +33,7 @@ function show(source: string, columns: number) {
   const app = createTestApp({
     columns,
     rows: 24,
-    view: (frame) => drawLines(frame, frame.rect, lay(frame, source, columns), 0),
+    view: (frame) => drawLines(frame, frame.rect, lay(frame, source, columns).lines, 0),
   });
   const screen = app.screen();
   /** The row the text is on. */
@@ -60,6 +60,11 @@ test("a lay keeps the bodies it laid, and lays one again only for a width it has
   expect(wide).not.toBe(first);
   expect(lay(app.frame, "one", 40)).toBe(first);
   expect(lay(app.frame, "one", 60)).toBe(wide);
+  // The wrap is the layout's too: one body at one width has two of them, and each stays.
+  const cut = lay(app.frame, "one", 40, false);
+  expect(cut).not.toBe(first);
+  expect(lay(app.frame, "one", 40, false)).toBe(cut);
+  expect(lay(app.frame, "one", 40)).toBe(first);
 });
 
 test("a ```diff block draws each line the way the website and GitHub do", () => {
@@ -98,6 +103,19 @@ test("a diff line too long for the block keeps its colour on the rows it wraps o
   expect(screen[first]).toBe("  +const someVariableName = ca");
   expect(screen[first + 1]).toBe("  ll(one, two, three);");
   for (const y of [first, first + 1]) expect(new Set(band(y)), `row ${y}`).toEqual(new Set([`${LIGHT.addBg}`]));
+});
+
+test("with wrapping off a diff block's line is one row, cut where the pane ends", () => {
+  const app = createTestApp({ columns: 30, rows: 24, view: () => {} });
+  const lay = markdownLines();
+  const laid = lay(app.frame, DIFF, 30, false);
+  const rows = laid.lines.map((line) => line.map((span) => span.text).join(""));
+  const at = rows.indexOf("  +const someVariableName = call(one, two, three);");
+  expect(at, "the added line on one row").toBeGreaterThanOrEqual(0);
+  // The row under it is the one after the block: the line took one, however long it is.
+  expect(rows[at + 1]).toBe("");
+  // And the rows say how far the block's code runs, which is what `←`/`→` step through.
+  expect(laid.wide).toBeGreaterThan(30);
 });
 
 test("a ```patch block draws as a diff, and a fence of any other language stays code", () => {

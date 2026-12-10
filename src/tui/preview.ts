@@ -38,10 +38,16 @@ function diffLineOf(line: string): DiffLine {
   return "code";
 }
 
-/** The lines between the fences of each diff block in `source`, in the order the source has them. */
-function diffBlocks(source: string): string[][] {
+/** A fenced block a body carries: the lines between its fences, and the language its fence names. */
+interface Fence {
+  body: string[];
+  language: string;
+}
+
+/** The fenced blocks in `source`, in the order the source has them. */
+function fencedBlocks(source: string): Fence[] {
   const lines = source.split("\n");
-  const blocks: string[][] = [];
+  const blocks: Fence[] = [];
   for (let index = 0; index < lines.length; index++) {
     const open = FENCE.exec(lines[index] ?? "");
     if (!open) continue;
@@ -53,7 +59,7 @@ function diffBlocks(source: string): string[][] {
       body.push(lines[index] ?? "");
       index++;
     }
-    if (DIFF_LANGUAGES.has(language)) blocks.push(body);
+    blocks.push({ body, language });
   }
   return blocks;
 }
@@ -73,11 +79,23 @@ function findRun(lines: readonly Line[], run: readonly Line[], from: number): nu
   return -1;
 }
 
+/** A fenced block's lines with `wrap` off: one row each, as long as its line, for the pane's edge
+ * to cut and `←`/`→` to step. The block indents its code two columns, as the renderer does. */
+function cutRows(body: readonly string[], frame: Frame): Line[] {
+  const code = frame.styles.style(frame.theme.code);
+  return body.map((row) => {
+    const whole = row.replace(/\t/g, "  ");
+    return whole ? [{ text: "  ", style: 0 }, { text: whole, style: code }] : [];
+  });
+}
+
 /** A diff block's laid-out rows, each line in the colour of what it is, the added, removed and hunk
- * rows banded to the block's width as GitHub and the website band them. */
-function drawDiffBlock(rows: readonly Line[], body: readonly string[], frame: Frame, columns: number): Line[] {
+ * rows banded to the block's width as GitHub and the website band them. With `wrap` off each line is
+ * one row, cut where the pane ends, as the block's code is. */
+function drawDiffBlock(rows: readonly Line[], body: readonly string[], frame: Frame, columns: number, wrap: boolean): Line[] {
   const { styles, theme } = frame;
   const { tone, addBg, delBg, hunkBg } = palette();
+  const code = styles.style(theme.code);
   /** What a line's role is drawn in, or null for the lines that stay the block's own code text. */
   const inkOf = (kind: DiffLine): number | null => {
     if (kind === "add") return styles.style({ fg: tone.ok, bg: addBg });
@@ -90,19 +108,22 @@ function drawDiffBlock(rows: readonly Line[], body: readonly string[], frame: Fr
   const INDENT = 2;
   const out: Line[] = [];
   let at = 0;
-  for (const line of body) {
-    // The renderer expands a tab to two spaces, and breaks a line too long for the block over the
-    // rows under it: a line's rows are what it takes to hold all of its text.
-    const width = line.replace(/\t/g, "  ").length;
+  /** A line's rows: the renderer expands a tab to two spaces, and breaks a line too long for the
+   * block over the rows under it, so a line's rows are what it takes to hold all of its text. */
+  const rowsOf = (line: string): readonly Line[] => {
+    const expanded = line.replace(/\t/g, "  ");
+    if (!wrap) return [[{ text: " ".repeat(INDENT), style: 0 }, { text: expanded, style: code }]];
     const first = at;
     let taken = "";
-    while (at < rows.length && (at === first || taken.length < width)) {
+    while (at < rows.length && (at === first || taken.length < expanded.length)) {
       taken += rowText(rows[at]!).slice(INDENT);
       at++;
     }
+    return rows.slice(first, at);
+  };
+  for (const line of body) {
     const ink = inkOf(diffLineOf(line));
-    for (let row = first; row < at; row++) {
-      const spans = rows[row]!;
+    for (const spans of rowsOf(line)) {
       // Code text is the renderer's own; a coloured line is one style the block's width long.
       if (ink === null) {
         out.push(spans);
@@ -116,28 +137,58 @@ function drawDiffBlock(rows: readonly Line[], body: readonly string[], frame: Fr
   return out;
 }
 
-/** `source`, a body, laid out with each diff block's rows drawn as a diff: the block is laid out
- * on its own to find it in the whole, then takes the place of what the renderer laid out. */
-function diffFences(renderer: ReturnType<typeof createMarkdown>, source: string, frame: Frame, columns: number): Line[] {
-  const lines = renderer.lines(source, columns);
-  const blocks = diffBlocks(source);
-  if (!blocks.length) return lines;
-  let out = lines;
+/** The fence holding `body`, laid out at the width the whole was: a block laid on its own finds its
+ * own rows in the body, and takes their place. The renderer reads no language, so none is named. */
+const fenceOf = (body: readonly string[]): string => `\`\`\`\n${body.join("\n")}\n\`\`\``;
+
+/**
+ * `source`, a body, laid out for `columns` and the owner's `wrap`: each fenced block's rows take the
+ * place of what the renderer laid out. A diff draws in the colours GitHub gives it; with `wrap` off
+ * a block's lines are one row each, cut at the pane's edge, and every row of them is marked so the
+ * pane can step them sideways.
+ */
+function layoutBody(renderer: ReturnType<typeof createMarkdown>, source: string, frame: Frame, columns: number, wrap: boolean): Laid {
+  let lines = renderer.lines(source, columns);
+  // Only a body with wrapping off has rows to cut and step: a wrapped one marks none, and not
+  // scanning it for the blocks is what keeps a page's History, which always wraps, as cheap as it was.
+  let code: boolean[] | null = wrap ? null : lines.map(() => false);
   let from = 0;
-  for (const body of blocks) {
-    if (!body.length) continue;
-    const fence = `\`\`\`diff\n${body.join("\n")}\n\`\`\``;
-    const rows = renderer.lines(fence, columns);
-    const at = findRun(out, rows, from);
+  for (const block of fencedBlocks(source)) {
+    if (!block.body.length) continue;
+    const laid = renderer.lines(fenceOf(block.body), columns);
+    const at = findRun(lines, laid, from);
     if (at < 0) continue;
-    out = [...out.slice(0, at), ...drawDiffBlock(rows, body, frame, columns), ...out.slice(at + rows.length)];
+    const rows = DIFF_LANGUAGES.has(block.language)
+      ? drawDiffBlock(laid, block.body, frame, columns, wrap)
+      : wrap
+        ? null
+        : cutRows(block.body, frame);
+    if (rows === null) {
+      from = at + laid.length;
+      continue;
+    }
+    lines = [...lines.slice(0, at), ...rows, ...lines.slice(at + laid.length)];
+    if (code !== null) code = [...code.slice(0, at), ...rows.map(() => true), ...code.slice(at + laid.length)];
     from = at + rows.length;
   }
-  return out;
+  // How far the preformatted rows run, in cells: what `←`/`→` can step, no further.
+  let wide = 0;
+  for (let row = 0; row < lines.length; row++) if (code?.[row]) wide = Math.max(wide, widthOf(rowText(lines[row]!)));
+  return { lines, code: code ?? [], wide };
 }
 
-/** An Item's Markdown, laid out for a width: what the Preview draws its body from. */
-export type Lay = (frame: Frame, source: string, columns: number) => ReturnType<ReturnType<typeof createMarkdown>["lines"]>;
+/** A body laid out: its rows, which of them are preformatted — a fenced block's or a diff's lines,
+ * the ones the Overview cuts at its pane's edge and steps with `←`/`→` — and how wide those run. A
+ * body laid with `wrap` on marks no row and has nothing to step. */
+export interface Laid {
+  lines: Line[];
+  code: readonly boolean[];
+  wide: number;
+}
+
+/** An Item's Markdown, laid out for a width and a `wrap`: what a screen with a body draws its rows
+ * from. Rows are laid once for each width and wrap, and kept. */
+export type Lay = (frame: Frame, source: string, columns: number, wrap?: boolean) => Laid;
 
 /** The Item the Preview shows, and how many Links it has: its own and the ones pointing at it. */
 export interface PreviewSubject {
@@ -188,16 +239,16 @@ function remember<T>(cache: Map<string, T>, key: string, value: T): void {
   if (cache.size > MARKDOWN_KEEP && !oldest.done) cache.delete(oldest.value);
 }
 
-/** An Item's Markdown, laid out for a width and cached: every screen with a body lays out from one
- * of these. Its raw HTML turns into Markdown once per body, and a diff block in it is drawn as a
- * diff. A laid line carries the style ids it was drawn with, so a change of palette empties the
- * cache. */
+/** An Item's Markdown, laid out for a width and a wrap, and cached: every screen with a body lays
+ * out from one of these. Its raw HTML turns into Markdown once per body, and a fenced block in it is
+ * drawn as the pane has room for it. A laid line carries the style ids it was drawn with, so a
+ * change of palette empties the cache. */
 export function markdownLines(): Lay {
   let markdown: ReturnType<typeof createMarkdown> | null = null;
   let scheme: Palette | null = null;
   let bodies = new Map<string, string>();
-  let drawn = new Map<string, Line[]>();
-  return (frame, source, columns) => {
+  let drawn = new Map<string, Laid>();
+  return (frame, source, columns, wrap = true) => {
     markdown ??= createMarkdown(frame.styles, frame.theme);
     const paletteNow = palette();
     if (scheme !== paletteNow) {
@@ -205,7 +256,9 @@ export function markdownLines(): Lay {
       bodies = new Map();
       drawn = new Map();
     }
-    const key = `${columns}\u0000${source}`;
+    // The wrap is the layout's, not the draw's: the two layouts of one body, and of one width,
+    // never share an entry.
+    const key = `${columns}\u0000${wrap ? "wrap" : "cut"}\u0000${source}`;
     const known = drawn.get(key);
     if (known !== undefined) return known;
     let body = bodies.get(source);
@@ -213,9 +266,9 @@ export function markdownLines(): Lay {
       body = htmlToMarkdown(source);
       remember(bodies, source, body);
     }
-    const lines = diffFences(markdown, body, frame, columns);
-    remember(drawn, key, lines);
-    return lines;
+    const layout = layoutBody(markdown, body, frame, columns, wrap);
+    remember(drawn, key, layout);
+    return layout;
   };
 }
 
@@ -389,7 +442,7 @@ export function drawPreview(frame: Frame, rect: Rect, subject: PreviewSubject | 
   const body: Rect = { x: inner.x, y, columns: inner.columns, rows: Math.max(0, inner.y + inner.rows - y) };
   view.page = pageOf(body.rows);
   const source = item.body.trim();
-  const rows = source ? lay(frame, source, inner.columns) : [];
+  const rows = source ? lay(frame, source, inner.columns).lines : [];
   const max = Math.max(0, rows.length - body.rows);
   if (view.top > max) view.top = max;
   view.max = max;

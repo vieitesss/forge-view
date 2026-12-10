@@ -4,7 +4,7 @@
 // drawn. The chrome, the paging, the Markdown layout and the Link rows are every screen's, and live
 // in the modules that own them.
 
-import { drawLines, text, truncate, widthOf, wrap, type Frame, type Key, type Line, type Rect, type StyleInput } from "tui";
+import { clusterAt, clusterEnd, clusterWidth, drawLines, text, truncate, widthOf, wrap, type Frame, type Key, type Line, type Rect, type StyleInput } from "tui";
 
 import {
   behindBase,
@@ -102,6 +102,8 @@ const HELP: readonly HelpSection[] = [
       ...TAB_KEYS,
       TAB_CYCLES,
       ["< > =", "narrow, widen or reset the split"],
+      ["w", "wrap the code's long lines, or cut them at the pane's edge"],
+      ["← →", "step the code sideways, with wrapping off"],
       ["p", "pin or unpin the Issue"],
       ["o", "open on GitHub"],
       ["y", "copy the link"],
@@ -209,6 +211,14 @@ const SPLIT_STEP = 4;
 const SPLIT_MIN = 60;
 const SPLIT_GAP = 40;
 
+/** Whether the Overview wraps its preformatted lines, kept between runs: `on` or `off`, and anything
+ * else — nothing at all on a first run — is on, as the Preview always wraps. */
+const OVERVIEW_WRAP_SETTING = "tui.overview.wrap";
+
+/** How far `←`/`→` step the Overview's code sideways with wrapping off: four columns, as the split's
+ * own keys step it. */
+const LEFT_STEP = 4;
+
 /** The split the store remembers, and the one the page draws in `columns`: the Overview's width is
  * the split, and the History keeps at least `SPLIT_GAP` columns less the divider's one. Something
  * that is not a count of columns at all is the default. */
@@ -219,6 +229,37 @@ const splitWithin = (columns: number, page: number): number => Math.max(SPLIT_MI
 /** Whether the page draws the Overview and the History side by side: at `WIDE_COLUMNS` or more.
  * Below that, and on the Diff's own full-width tab, it draws one pane as it always has. */
 const isWide = (columns: number): boolean => columns >= WIDE_COLUMNS;
+
+/** `text` without its first `columns` cells, cut on a character's edge: a character wider than a
+ * cell is kept or dropped whole. */
+function dropLeft(text: string, columns: number): string {
+  let at = 0;
+  let used = 0;
+  while (at < text.length && used < columns) {
+    const cluster = clusterAt(text, at);
+    used += clusterWidth(cluster);
+    at = clusterEnd(cluster);
+  }
+  return text.slice(at);
+}
+
+/** `row` without its first `columns` cells: what a preformatted row shows once `←`/`→` have stepped
+ * the code under the pane. */
+function cutLeft(row: Line, columns: number): Line {
+  if (columns <= 0) return row;
+  const out: Line = [];
+  let skipped = 0;
+  for (const span of row) {
+    const width = widthOf(span.text);
+    if (skipped + width <= columns) {
+      skipped += width;
+      continue;
+    }
+    out.push({ text: dropLeft(span.text, columns - skipped), style: span.style });
+    skipped = columns;
+  }
+  return out;
+}
 
 /**
  * The Links list's groups, in the order the Relation Graph weighs them: what closes this Item,
@@ -495,7 +536,7 @@ function bodyBlocks(entry: HistoryEntry, frame: Frame, columns: number, lay: Lay
   const block = (head: string | null, body: string, width: number): BodyBlock => ({
     head,
     columns: Math.max(4, width),
-    lines: lay(frame, body.trim(), Math.max(4, width)),
+    lines: lay(frame, body.trim(), Math.max(4, width)).lines,
   });
   if (entry.kind === "comment") return [block(null, entry.comment.body, columns)];
   if (entry.kind === "review") return entry.review.body.trim() === "" ? [] : [block(null, entry.review.body, columns)];
@@ -734,6 +775,13 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
     /** The Overview's columns on the wide page, as the owner last set them: what the store
      * remembered, and what `<`, `>` and the mouse move. */
     split: rememberedSplit(deps.store.setting(SPLIT_SETTING)),
+    /** Whether the Overview wraps its preformatted lines: the store's, until `w` turns it the other
+     * way. With it off each code line is one row, cut at the pane's edge. */
+    wrap: deps.store.setting(OVERVIEW_WRAP_SETTING) !== "off",
+    /** How far the Overview's code is stepped sideways with wrapping off: the columns before it, and
+     * how far it can go, as the last draw found it. A wrapped body has nothing off to the side. */
+    left: 0,
+    leftmost: 0,
     /** Whether the mouse holds the split: a press on the divider starts it, a drag moves it, and the
      * button's let-go ends it. */
     dragging: false,
@@ -864,6 +912,7 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
     const tabs = item?.kind === "pr" ? "1/2/3" : "1/2";
     const parts = [`${tabs} tabs`, "j k scroll"];
     if (panes(state.columns)) parts.push("< > = split");
+    parts.push("w wrap");
     parts.push(`L Links (${item ? rowsOf(item).length : 0})`);
     if (item !== null && behindBase(item, detail?.merge ?? null)) parts.push("U update branch");
     return parts.join(" · ");
@@ -1003,13 +1052,18 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
     return y + 1;
   }
 
-  /** Draws the Overview into `screenful`, its body wrapped in `columns`, under its `rule`: the body
+  /** Draws the Overview into `screenful`, its body laid out in `columns`, under its `rule`: the body
    * from `state.top`, the rule's marker for the lines above, the marker on the row the pane keeps for
    * the lines below, and the page's own empty state. It owns the Overview's scroll — the clamp, the
-   * page and the maximum — so the wide page and the single pane both keep it one way. */
+   * page and the maximum — so the wide page and the single pane both keep it one way. A body laid
+   * with wrapping off cuts each preformatted row at the pane's edge and steps it `state.left` columns
+   * to the left: the prose around it always wraps, and never moves. */
   function drawOverview(frame: Frame, rule: Rect, screenful: Rect, item: Item, columns: number): void {
     const muted = frame.styles.style(frame.theme.muted);
-    const rows = lay(frame, item.body.trim(), columns);
+    const laid = lay(frame, item.body.trim(), columns, state.wrap);
+    const rows = laid.lines;
+    state.leftmost = Math.max(0, laid.wide - columns);
+    if (state.left > state.leftmost) state.left = state.leftmost;
     // While the body has more lines than the pane can show, the pane keeps its last row for the
     // marker that says so, as the Preview keeps its box's bottom border: no body line is drawn
     // under that row. A pane one row tall keeps its row for the body it has: nowhere to mark.
@@ -1020,7 +1074,12 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
     if (state.top > state.max) state.top = state.max;
     // How far the Overview has scrolled, centred on the rule under its title, as the Preview says it.
     if (state.top > 0) drawScrollMark(frame, rule, "↑", state.top);
-    drawLines(frame, pane, rows, state.top);
+    const shown = rows.slice(state.top, state.top + pane.rows);
+    for (const [offset, row] of shown.entries()) {
+      const line = laid.code[state.top + offset] ? cutLeft(row, state.left) : row;
+      let x = pane.x;
+      for (const span of line) x = text(frame, x, pane.y + offset, span.text, span.style, pane);
+    }
     // What lies below the pane says so on the row kept for it, in a dashed rule of its own: the
     // pane has no bottom border to put the words in, as the Preview's box has.
     const below = Math.max(0, rows.length - state.top - pane.rows);
@@ -1200,7 +1259,7 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
       // its own drawing to its rect, so nothing of either covers it.
       const between = styles.style(theme.muted);
       for (let at = divider.y; at < bottom; at += 1) text(frame, divider.x, at, "│", between, divider);
-      drawOverview(frame, rule, overview, item, Math.min(OVERVIEW_COLUMNS, columns));
+      drawOverview(frame, rule, overview, item, columns);
       // The History draws in the whole pane: its ages and its bands reach the page's edge, and its
       // prose keeps the readable measure `drawHistory` caps it to.
       if (detail === null) loading(history);
@@ -1407,6 +1466,21 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
       if ((input.ctrl && input.text === "d") || (plain && input.text === "d")) return scroll(state.top + state.page);
       if ((input.ctrl && input.text === "u") || (plain && input.text === "u")) return scroll(state.top - state.page);
       if (plain && input.text === "G") return scroll(state.max);
+      // `w` is the Overview's own choice, as the Diff's is: preformatted lines wrap, or are one row
+      // each cut at the pane's edge, from then on. Nothing is off to the side while they wrap.
+      if (plain && alone && input.text === "w") {
+        state.wrap = !state.wrap;
+        state.left = 0;
+        deps.store.putSetting(OVERVIEW_WRAP_SETTING, state.wrap ? "on" : "off");
+        return true;
+      }
+      // `←`/`→` step the code sideways while it does not wrap: the prose beside it stays where it is,
+      // and a wrapped body has nothing off to the side to show.
+      if (input.name === "left" || input.name === "right") {
+        if (state.wrap) return true;
+        state.left = Math.max(0, Math.min(state.leftmost, state.left + (input.name === "right" ? LEFT_STEP : -LEFT_STEP)));
+        return true;
+      }
     }
 
     if (plain && input.text === "L" && alone && detail) {

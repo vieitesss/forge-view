@@ -9,11 +9,11 @@ import { markdownLines } from "./preview.ts";
 const app = createTestApp({ columns: 80, rows: 4, view: () => {} });
 const lay = markdownLines();
 const rows = (source: string, columns = 200): string[] =>
-  lay(app.frame, source, columns).map((line) => line.map((span) => span.text).join(""));
+  lay(app.frame, source, columns).lines.map((line) => line.map((span) => span.text).join(""));
 const laid = (source: string, columns = 200): string => rows(source, columns).join("\n");
 const styleOf = (source: string, found: string): number | undefined =>
   lay(app.frame, source, 200)
-    .flat()
+    .lines.flat()
     .find((span) => span.text === found)?.style;
 
 /** A tag that reached the screen as its own text, which no body may: `<details>`, `<br />`. */
