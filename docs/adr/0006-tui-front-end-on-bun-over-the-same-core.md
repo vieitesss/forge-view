@@ -41,4 +41,4 @@ The same day the owner approved the keymap, drawn in sketch round 8:
 - Pinning `tui` to an exact version avoids surprise breaks from pre-`1.0` releases and requires deliberate upgrades when `tui` ships changes.
 - Running two front ends against one store duplicates GitHub polling and splits live Agent Session state, so the startup check warns the owner instead of locking the store.
 - The TUI needs a Nerd Font in the owner's terminal. Without one, icons show as missing-glyph boxes.
-- The sketches and the full keymap live outside the repository, in `.agents/sketches/tui-r8/` and `.agents/briefs/tui-keymap.md`, and are not kept with the code.
+- The sketches live outside the repository, in `.agents/sketches/tui-r8/`, and are not kept with the code. The full keymap lives in `docs/tui-keymap.md`.
