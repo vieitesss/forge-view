@@ -54,11 +54,13 @@ const bands = (set: Palette): Record<string, Color> => ({
   panelBg: set.panelBg,
 });
 
-/** The tones with less than AA's 4.5:1 on the set's focused row, named for the report. */
-const tonesUnderAA = (set: Palette): string[] =>
+/** The tones with less than AA's 4.5:1 on the set's focused row or on the page behind it, named for
+ * the report. */
+const tonesUnderAA = (set: Palette, page: Color): string[] =>
   Object.entries(set.tone)
-    .filter(([, tone]) => contrast(tone, set.focusBg) < 4.5)
-    .map(([role, tone]) => `${role} ${tone}: ${contrast(tone, set.focusBg).toFixed(2)}:1 on ${set.focusBg}`);
+    .flatMap(([role, tone]) => [set.focusBg, page].map((ground) => [`${role} ${tone}`, tone, ground] as const))
+    .filter(([, tone, ground]) => contrast(tone, ground) < 4.5)
+    .map(([name, tone, ground]) => `${name}: ${contrast(tone, ground).toFixed(2)}:1 on ${ground}`);
 
 test("the bands sit above a dark background the terminal reports", () => {
   const pages: Color[] = ["#1e1e1e", "#282c34", "#2e3440"];
@@ -68,7 +70,7 @@ test("the bands sit above a dark background the terminal reports", () => {
       .filter(([, band]) => luminance(band) <= luminance(page))
       .map(([role, band]) => `${role} ${band} is not above ${page}`);
     expect(darker).toEqual([]);
-    expect(tonesUnderAA(set)).toEqual([]);
+    expect(tonesUnderAA(set, page)).toEqual([]);
   }
 });
 
@@ -79,7 +81,40 @@ test("the bands sit below a light background that is not white", () => {
     .filter(([, band]) => luminance(band) >= luminance(page))
     .map(([role, band]) => `${role} ${band} is not below ${page}`);
   expect(lighter).toEqual([]);
-  expect(tonesUnderAA(set)).toEqual([]);
+  expect(tonesUnderAA(set, page)).toEqual([]);
+});
+
+/** Every grey from black to white in steps of eight, and the pages the other tests name: a terminal
+ * reports any of them, and a mid-grey one is where a tone is easiest to lose. */
+const ANY_PAGE: Color[] = [
+  ...Array.from({ length: 32 }, (_unused, step) => {
+    const channel = (step * 8).toString(16).padStart(2, "0");
+    return `#${channel}${channel}${channel}` as Color;
+  }),
+  "#ffffff",
+  "#fdf6e3",
+  "#f2efe9",
+  "#0e0e0f",
+  "#1e1e1e",
+  "#282c34",
+  "#2e3440",
+];
+
+test("every tone reads on the focused row and on the page, whatever grey the page is", () => {
+  const problems = ANY_PAGE.flatMap((page) => {
+    const set = paletteOn(page);
+    const tones = Object.values(set.tone);
+    const repeated = tones.filter((tone, at) => tones.indexOf(tone) !== at);
+    const onThePage = Object.entries(bands(set))
+      .filter(([, band]) => band === page)
+      .map(([role, band]) => `${role} is the page itself (${band})`);
+    return [
+      ...tonesUnderAA(set, page).map((under) => `${page}: ${under}`),
+      ...(repeated.length ? [`${page}: ${repeated.join(", ")} repeat a tone`] : []),
+      ...onThePage.map((one) => `${page}: ${one}`),
+    ];
+  });
+  expect(problems).toEqual([]);
 });
 
 test("a background the set was picked on keeps today's colours", () => {
