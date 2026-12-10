@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { createTestApp, widthOf } from "tui";
 
 import type { ChangedFile } from "../github/index.ts";
-import { DIFF_HELP, DIFF_HINTS, createDiffView, diffKey, drawDiff, measuredBreaks, measuredHeights, revealLine, type DiffIntent, type DiffRemembered } from "./diff-view.ts";
+import { DIFF_HELP, DIFF_HINTS, builtLineLists, createDiffView, diffKey, drawDiff, measuredBreaks, measuredHeights, revealLine, type DiffIntent, type DiffRemembered } from "./diff-view.ts";
 import { LIGHT } from "./palette.ts";
 
 /** The sketch's PR: a workflow file, a nested directory of two files, a second directory, a
@@ -926,6 +926,30 @@ test("a width change with wrapping on wraps about one pane of lines, not the who
   expect(narrow).toBeGreaterThan(0);
   expect(narrow).toBeLessThanOrEqual(4 * pane);
   expect(narrow).toBeLessThan(lines);
+});
+
+test("a frame that changes nothing rebuilds no line list, and a fold in place rebuilds one", () => {
+  // The line list is the whole patch, a line object per line: a frame that redraws what the one
+  // before it drew has nothing to build for it, and a fold is what makes it build again.
+  const lines = 5000;
+  const screen = show({ columns: 100, rows: 40, files: longFile(lines), first: "src/big.ts", remembered: { tree: "hidden", view: "stacked" } });
+  screen.view.folded.clear();
+  screen.press("j", "k");
+  const built = builtLineLists();
+  expect(built).toBeGreaterThan(0);
+
+  // The keys redraw the patch, and a frame over lines that did not change builds nothing for it.
+  for (let i = 0; i < 10; i++) screen.press("j", "k");
+  expect(builtLineLists()).toBe(built);
+
+  // `folded` is a set the keys change where it sits, so what it holds, not the set itself, is what
+  // says the lines changed.
+  screen.view.folded.add("src/big.ts");
+  screen.press("j");
+  expect(builtLineLists()).toBe(built + 1);
+  screen.view.folded.clear();
+  screen.press("k");
+  expect(builtLineLists()).toBe(built + 2);
 });
 
 test("o and y encode the ref and the path they name, a segment at a time", () => {

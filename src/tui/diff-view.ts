@@ -324,9 +324,25 @@ function treeRows(view: DiffView): TreeRow[] {
   return rows;
 }
 
+/** The lines the last draw showed, and what it showed them for: the files by identity, what was
+ * folded, and the view. `folded` is a set the keys change where it sits, so what it holds — not the
+ * set itself — is what says the lines changed. */
+let drawn: { files: DiffFile[]; folded: string; split: boolean; lines: Line[] } | null = null;
+
+/** How many line lists this module has built, one per change of the files, the fold or the view: a
+ * frame that redraws what the one before it drew builds none. */
+let lineLists = 0;
+
+/** The line lists built so far, which `diff-view.test.ts` counts to tell a frame that redraws from one
+ * that rebuilds the whole patch: a clock would only say how fast the machine is. */
+export const builtLineLists = (): number => lineLists;
+
 /** The diff's lines, top to bottom: every file's header, then its patch unless it is folded. Split
- * draws the same patch as pairs, so the keys move over what the draw shows. */
+ * draws the same patch as pairs, so the keys move over what the draw shows. The list is kept for the
+ * next frame while none of the three things it is built from changes. */
 function diffLines(view: DiffView): Line[] {
+  const folded = [...view.folded].join("\u0000");
+  if (drawn?.files === view.files && drawn.folded === folded && drawn.split === view.showsSplit) return drawn.lines;
   const lines: Line[] = [];
   for (const entry of view.files) {
     lines.push({ kind: "file", entry });
@@ -343,6 +359,8 @@ function diffLines(view: DiffView): Line[] {
       lines.push("full" in pair ? { kind: "row", row: pair.full } : { kind: "pair", left: pair.left, right: pair.right });
     }
   }
+  lineLists++;
+  drawn = { files: view.files, folded, split: view.showsSplit, lines };
   return lines;
 }
 
