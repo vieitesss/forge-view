@@ -1,7 +1,4 @@
 import { afterEach, expect, spyOn, test } from "bun:test";
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { createTestApp, text, type Key } from "tui";
 
 import { EPOCH, fakeClock } from "../fake-clock.ts";
@@ -535,22 +532,12 @@ test("a late intent that lands after the app stopped is dropped, and draws nothi
   expect(redraws).toBe(0);
 });
 
-/** The directories a test's store lived in, removed after it. */
-let dirs: string[] = [];
-
-afterEach(() => {
-  for (const dir of dirs) rmSync(dir, { recursive: true, force: true });
-  dirs = [];
-});
-
 test("a store that fails under a draw draws its error, and the app lives on", () => {
-  // A store on disk, as both front ends keep it, with Home drawing from it.
-  const dir = mkdtempSync(join(tmpdir(), "forge-view-tui-"));
-  dirs.push(dir);
-  const path = join(dir, "forge-view.db");
-  const store = openStore(path, fakeClock());
-  store.track("acme/busy");
-  store.putRepo("acme/busy", {
+  // A store, as both front ends keep it, with Home drawing from it. Nothing here touches the disk,
+  // so the read that fails fails every time rather than when SQLite's page cache misses.
+  const real = openStore(":memory:", fakeClock());
+  real.track("acme/busy");
+  real.putRepo("acme/busy", {
     repo: "acme/busy",
     url: "https://github.com/acme/busy",
     openPRs: [pr(7)],
@@ -558,18 +545,26 @@ test("a store that fails under a draw draws its error, and the app lives on", ()
     closedPRsLast30Days: [],
     closedLast30Days: [],
   });
+  /** Whether the store's reads have started failing, which the test lands by hand. */
+  let failing = false;
+  const store: Store = {
+    ...real,
+    getRepo: (repo) => {
+      if (failing) throw new Error("disk I/O error");
+      return real.getRepo(repo);
+    },
+  };
   let quits = 0;
   const tui = parts({ store, quit: () => (quits += 1) });
   tui.tick();
   tui.app.settle();
   expect(tui.app.screen().join("\n")).toContain("#7");
 
-  // The store's three files go out from under its open connection: what a `sandbox --fresh` does to
-  // a store another process still holds open, and the read that follows fails with SQLite's
-  // "disk I/O error".
-  for (const suffix of ["", "-wal", "-shm"]) rmSync(path + suffix, { force: true });
+  // The store's read fails from under the draw: what a `sandbox --fresh` leaves a store another
+  // process still holds open, and the error SQLite answers that read with.
+  failing = true;
 
-  // The draw reads a store that is gone: the frame says so instead of the throw reaching the frame
+  // The draw reads a store that fails: the frame says so instead of the throw reaching the frame
   // loop, which is what takes the whole process down.
   tui.tick();
   expect(() => tui.app.screen()).not.toThrow();
