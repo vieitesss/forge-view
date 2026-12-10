@@ -1855,7 +1855,7 @@ test("a PR's Diff tab draws the whole screen", () => {
      ┃                                 ┃ │  10  10  line 10                                                               │
      ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛ └────────────────────────────────────────────────────────────────────────────────┘
     ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
-    j k move · d u page · gg G ends · tab focus · h l scroll · 0 first col · space fold · ] [ file · } { hunk · t tree · s …"
+    j k move · d u page · gg G ends · tab focus · h l scroll · 0 first col · space fold · ] [ file · } { hunk · t tree · < …"
   `);
 });
 
@@ -2101,20 +2101,12 @@ test("the mouse is the terminal's only while the two panes show", () => {
   page.text();
   expect(page.mouse).toEqual([true]);
 
-  // The Diff draws the whole page: the terminal's own text selection comes back.
-  page.app.press("3");
-  page.text();
-  expect(page.mouse).toEqual([true, false]);
-  page.app.press("1");
-  page.text();
-  expect(page.mouse).toEqual([true, false, true]);
-
   // Below 150 columns there is no split to drag, and quitting gives the mouse back once.
   page.app.resize(120, 30);
   page.text();
-  expect(page.mouse).toEqual([true, false, true, false]);
+  expect(page.mouse).toEqual([true, false]);
   page.stop();
-  expect(page.mouse).toEqual([true, false, true, false]);
+  expect(page.mouse).toEqual([true, false]);
 });
 
 test("a page that never had the panes never asks for the mouse", () => {
@@ -2128,6 +2120,71 @@ test("a page that never had the panes never asks for the mouse", () => {
   expect(page.store.setting("tui.item.split")).toBeNull();
   page.stop();
   expect(page.mouse).toEqual([]);
+});
+
+/** The Diff's two boxes on the `Files` row: where the tree starts, and the column its edge is in. */
+const treeBox = (page: Page): { left: number; edge: number } => {
+  const row = page.screen().find((line) => line.includes("Files")) ?? "";
+  const borders = [...row].flatMap((cell, at) => (cell === "┃" || cell === "│" ? [at] : []));
+  return { left: borders[0] ?? 0, edge: borders[1] ?? 0 };
+};
+
+test("the mouse is the terminal's while the Diff draws its tree, and no longer", () => {
+  const page = show({ columns: 160 });
+  page.store.track("acme/busy");
+  page.store.putItem("acme/busy", 7, withFiles());
+  page.text();
+  // The two panes take it first.
+  expect(page.mouse).toEqual([true]);
+
+  // The Diff's tree has an edge to drag, so the mouse stays while it shows.
+  page.app.press("3");
+  page.text();
+  expect(page.mouse).toEqual([true]);
+  page.app.press("t");
+  page.text();
+  expect(page.mouse).toEqual([true, false]);
+  page.app.press("t");
+  page.text();
+  expect(page.mouse).toEqual([true, false, true]);
+
+  // The Overview's panes take it again, and quitting gives it back once.
+  page.app.press("1");
+  page.text();
+  expect(page.mouse).toEqual([true, false, true]);
+  page.stop();
+  expect(page.mouse).toEqual([true, false, true, false]);
+});
+
+test("a drag on the Diff's edge moves its tree, and the store keeps the width", () => {
+  const page = show({ columns: 160 });
+  page.store.track("acme/busy");
+  page.store.putItem("acme/busy", 7, withFiles());
+  page.text();
+  page.app.press("3");
+  page.text();
+
+  const start = treeBox(page);
+  // The left button goes down on the tree's own last column: the edge is the mouse's until it lets go.
+  page.app.input(`\x1b[<0;${start.edge + 1};10M`);
+  page.app.input(`\x1b[<32;${start.edge + 5};10M`);
+  expect(treeBox(page).edge).toBe(start.edge + 4);
+
+  // Letting go ends the drag, and the store keeps the columns the tree came to.
+  page.app.input(`\x1b[<0;${start.edge + 5};10m`);
+  const width = start.edge + 4 - start.left + 1;
+  expect(page.store.setting("tui.diff.treeWidth")).toBe(String(width));
+
+  // Leaving the tab ends the drag: a drag with no fresh press on the edge moves nothing.
+  page.app.input(`\x1b[<0;${start.edge + 5};10M`);
+  page.app.press("1");
+  page.text();
+  page.app.press("3");
+  page.text();
+  page.app.input(`\x1b[<32;${start.edge + 15};10M`);
+  expect(treeBox(page).edge).toBe(start.edge + 4);
+  page.app.input(`\x1b[<0;${start.edge + 15};10m`);
+  expect(page.store.setting("tui.diff.treeWidth")).toBe(String(width));
 });
 
 test("2 and tab move the focus between the panes, and j scrolls only the focused one", () => {

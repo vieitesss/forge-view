@@ -178,6 +178,14 @@ const show = (
 /** Where the first row holding `text` is, or -1 when nothing holds it. */
 const at = (lines: string[], text: string): number => lines.findIndex((line) => line.includes(text));
 
+/** The tree's columns as the last draw made them: the row the Diff keeps for `Files` holds the two
+ * panes' four borders, and the tree's right one is the second. */
+const widthOfTree = (screen: Screen): number => {
+  const row = screen.draw().find((line) => line.includes("Files")) ?? "";
+  const borders = [...row].flatMap((cell, at) => (cell === "┃" || cell === "│" ? [at] : []));
+  return (borders[1] ?? 0) + 1;
+};
+
 test("the tree puts every file under its folders, folds a lone folder chain into one row, and sorts folders first", () => {
   const tree = show().tree();
   const columnOf = (text: string): number => (tree.find((line) => line.includes(text)) ?? "").indexOf(text);
@@ -918,4 +926,102 @@ test("revealLine falls back to the file's header when the patch no longer has th
   revealLine(page.view, "src/gone.ts", 7);
   expect(page.view.diff.cursor).toBe(0);
   expect(page.view.diff.top).toBe(0);
+});
+
+test("< and > move the tree four columns at a time, and = puts back its share of the Diff", () => {
+  const written: string[] = [];
+  const screen = show({ remember: (key, value) => written.push(`${key}=${value}`) });
+  // The Diff at 120 columns: the tree takes its 30% share, 35 of the 119 left past the column
+  // between the panes.
+  expect(widthOfTree(screen)).toBe(35);
+
+  screen.press(">");
+  expect(widthOfTree(screen)).toBe(39);
+  screen.press(">");
+  expect(widthOfTree(screen)).toBe(43);
+  screen.press("<");
+  expect(widthOfTree(screen)).toBe(39);
+  expect(written).toEqual(["tui.diff.treeWidth=39", "tui.diff.treeWidth=43", "tui.diff.treeWidth=39"]);
+
+  // `=` puts the share back, and the store says no width is chosen any more.
+  screen.press("=");
+  expect(widthOfTree(screen)).toBe(35);
+  expect(written.at(-1)).toBe("tui.diff.treeWidth=");
+});
+
+test("the tree keeps 20 columns and the patch 40, by the keys and by a remembered width", () => {
+  const screen = show();
+  screen.press(...Array<string>(20).fill("<"));
+  expect(widthOfTree(screen)).toBe(20);
+
+  screen.press(...Array<string>(40).fill(">"));
+  // 120 columns less the one between the panes and the patch's own 40.
+  expect(widthOfTree(screen)).toBe(79);
+
+  // A width the Diff remembers, which this pane cannot hold, is drawn within it.
+  expect(widthOfTree(show({ remembered: { width: "5" } }))).toBe(20);
+  expect(widthOfTree(show({ remembered: { width: "200" } }))).toBe(79);
+});
+
+test("< and > step from the width the Diff draws, not from the value the store holds", () => {
+  const written: string[] = [];
+  // A width wider than the pane can hold is drawn at 79 of 120 columns: `<` comes down from there.
+  const wide = show({ remembered: { width: "200" }, remember: (key, value) => written.push(`${key}=${value}`) });
+  wide.press("<");
+  expect(widthOfTree(wide)).toBe(75);
+  expect(written).toEqual(["tui.diff.treeWidth=75"]);
+
+  // The same at the tree's least: `>` goes up from the 20 the pane draws.
+  const narrow = show({ remembered: { width: "5" }, remember: (key, value) => written.push(`${key}=${value}`) });
+  narrow.press(">");
+  expect(widthOfTree(narrow)).toBe(24);
+  expect(written.at(-1)).toBe("tui.diff.treeWidth=24");
+});
+
+test("the remembered width is what the Diff opens with, and a value that is no number is the share", () => {
+  const screen = show({ remembered: { width: "50" } });
+  expect(widthOfTree(screen)).toBe(50);
+  // With the tree hidden the width is drawn by the next Diff that shows it, and kept.
+  expect(screen.view.treeWidth).toBe(50);
+
+  expect(widthOfTree(show({ remembered: { width: "wide" } }))).toBe(35);
+  expect(widthOfTree(show({ remembered: { width: "" } }))).toBe(35);
+});
+
+test("a press on the tree's edge takes its width, a drag moves it, and letting go remembers it", () => {
+  const written: string[] = [];
+  const screen = show({ remember: (key, value) => written.push(`${key}=${value}`) });
+  expect(widthOfTree(screen)).toBe(35);
+
+  // The left button goes down on the tree's own last column, 34: the wheel and a drag it did not
+  // start move nothing.
+  screen.app.input("\x1b[<0;35;10M");
+  screen.app.input("\x1b[<64;60;10M");
+  screen.app.input("\x1b[<32;55;10M");
+  expect(widthOfTree(screen)).toBe(55);
+
+  // Letting go ends the drag, and remembers where the edge went.
+  screen.app.input("\x1b[<0;55;10m");
+  expect(written).toEqual(["tui.diff.treeWidth=55"]);
+
+  // A press off the edge, and a drag no button holds, move nothing.
+  screen.app.input("\x1b[<0;10;10M");
+  screen.app.input("\x1b[<32;70;10M");
+  screen.app.input("\x1b[<0;10;10m");
+  expect(widthOfTree(screen)).toBe(55);
+  expect(written).toEqual(["tui.diff.treeWidth=55"]);
+});
+
+test("a drag with no fresh press on the edge moves nothing", () => {
+  const written: string[] = [];
+  const screen = show({ remember: (key, value) => written.push(`${key}=${value}`) });
+  screen.app.input("\x1b[<0;35;10M");
+  // Hiding the tree takes the drag with it: the second `t` brings back a tree no button holds.
+  screen.press("t", "t");
+  const kept = written.length;
+
+  screen.app.input("\x1b[<32;60;10M");
+  expect(widthOfTree(screen)).toBe(35);
+  screen.app.input("\x1b[<0;60;10m");
+  expect(written.length).toBe(kept);
 });

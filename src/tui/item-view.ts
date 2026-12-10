@@ -31,6 +31,7 @@ import {
   DIFF_HELP,
   DIFF_HINTS,
   DIFF_TREE_SETTING,
+  DIFF_TREE_WIDTH_SETTING,
   DIFF_VIEW_SETTING,
   DIFF_WRAP_SETTING,
   createDiffView,
@@ -123,6 +124,9 @@ const DIFF_KEYS: ReadonlySet<string> = new Set([
   "t",
   "s",
   "w",
+  "<",
+  ">",
+  "=",
   "o",
   "y",
 ]);
@@ -654,11 +658,13 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
             view: deps.store.setting(DIFF_VIEW_SETTING),
             tree: deps.store.setting(DIFF_TREE_SETTING),
             wrap: deps.store.setting(DIFF_WRAP_SETTING),
+            width: deps.store.setting(DIFF_TREE_WIDTH_SETTING),
           }
         : {
             view: diffView.split === null ? null : diffView.split ? "split" : "stacked",
             tree: diffView.treeShown ? "shown" : "hidden",
             wrap: diffView.wrap ? "on" : "off",
+            width: diffView.treeWidth === null ? null : String(diffView.treeWidth),
           };
     diffView = createDiffView(detail.files, {
       remembered,
@@ -1003,6 +1009,9 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
     // below `WIDE_COLUMNS` — never gets the release it waits for: the drag ends with the panes, and
     // a later drag with no press since moves nothing.
     if (!panes(state.columns)) state.dragging = false;
+    // The Diff's tree holds its own drag, and its edge stops drawing with the tree — `t`, or another
+    // tab — so that drag ends where the edge does, the same way.
+    if (diffView !== null && !(state.tab === "diff" && diffView.treeShown && detail !== null)) diffView.dragging = false;
     const rect: Rect = { x: body.x + 1, y: body.y, columns: Math.max(0, body.columns - 2), rows: body.rows };
     const corner = cornerText(deps.poller.status(), cached?.fetchedAt ?? null, state.reloading, now);
     const item = itemNow();
@@ -1172,7 +1181,12 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
       return true;
     }
     if (state.links.open && detail) return linksKey(input, detail);
-    if (input.name === "mouse") return mouseKey(input, frame);
+    if (input.name === "mouse") {
+      // The Diff's own tab hands the mouse to the Diff, which owns the edge between its panes as it
+      // owns their keys; everywhere else the page's two panes take it.
+      if (state.tab === "diff" && detail?.item.kind === "pr") return diffAnswer(diffKey(diffFor(detail), input), frame);
+      return mouseKey(input, frame);
+    }
 
     const tab = (to: Tab): true => {
       state.tab = to;
@@ -1311,9 +1325,9 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
     // the page's keys are `hints()` and the app adds the keys every screen answers.
     footer: () => state.notice ?? (state.confirming ? CONFIRM_LINE : state.links.open ? LINKS_KEYS : null),
     help: () => (state.tab === "diff" && hasDiff() ? DIFF_TAB_HELP : state.tab === "history" ? HISTORY_TAB_HELP : HELP),
-    // Only the two panes take the mouse: the page draws them from `WIDE_COLUMNS` up, on every tab
-    // but the Diff's, which draws the whole page on its own.
-    wantsMouse: () => panes(state.columns),
+    // Only a screen with an edge to drag takes the mouse: the page's two panes from `WIDE_COLUMNS`
+    // up on every tab but the Diff's, and the Diff's own tree, which `t` hides.
+    wantsMouse: () => (state.tab === "diff" ? diffView?.treeShown === true : panes(state.columns)),
   };
 }
 
