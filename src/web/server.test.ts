@@ -2184,7 +2184,8 @@ test("every page opens with a skip link that targets the content column", async 
   const afterBody = html.slice(html.indexOf("<body>") + "<body>".length);
 
   expect(afterBody.trimStart().startsWith(`<a class="skip-link" href="#main">Skip to content</a>`)).toBe(true);
-  expect(html).toContain(`<main class="shell" id="main" tabindex="-1">`);
+  // Home is a page of rows: its column is the wide one (styles.ts).
+  expect(html).toContain(`<main class="shell" id="main" data-shell="wide" tabindex="-1">`);
 });
 
 test("the browser chrome names the stylesheet's light and dark backgrounds", async () => {
@@ -2259,6 +2260,51 @@ test("a repository's sidebar entry carries the name the Untrack menu asks with, 
   // The page's own repository is the entry the client would leave Home from.
   expect(entry("acme/tool")).toContain(`class="active"`);
   expect(html).toContain(`<div class="nav-owner"><h2>acme</h2>`);
+});
+
+/**
+ * The page's own `<head>` bootstrap, run as the browser runs it before the first paint: the stored
+ * rail choice and the window's width go in, `<html data-sidebar>` comes out.
+ */
+const bootedRail = (html: string, { stored, narrow }: { stored: string | null; narrow: boolean }): string | undefined => {
+  const script = /<script>([\s\S]*?)<\/script>/.exec(html.slice(html.indexOf("<head>")))?.[1] ?? "";
+  const documentElement = { dataset: {} as Record<string, string> };
+  new Function("document", "localStorage", "matchMedia", "window", script)(
+    { documentElement },
+    { getItem: (key: string) => (key === "forge-sidebar" ? stored : null) },
+    () => ({ matches: narrow }),
+    {},
+  );
+  return documentElement.dataset["sidebar"];
+};
+
+test("a phone's page draws the rail collapsed, and a wide window keeps the stored choice", async () => {
+  const { handler } = app();
+
+  const html = await (await get(handler, "/")).text();
+
+  // With no stored choice, the window decides: a phone has no width to spare for the rail, a
+  // desktop draws it open.
+  expect(bootedRail(html, { stored: null, narrow: true })).toBe("collapsed");
+  expect(bootedRail(html, { stored: null, narrow: false })).toBeUndefined();
+  // The stored choice is the owner's on a desktop...
+  expect(bootedRail(html, { stored: "collapsed", narrow: false })).toBe("collapsed");
+  expect(bootedRail(html, { stored: "open", narrow: false })).toBeUndefined();
+  // ...and it does not open the rail on a phone: only opening it in this view does.
+  expect(bootedRail(html, { stored: "open", narrow: true })).toBe("collapsed");
+});
+
+test("a list page's column is the wide one, and an Item's prose keeps the reading column", async () => {
+  const { store, handler } = app();
+  store.track("acme/app");
+
+  // Home and a Repo's lists are rows rather than prose: their titles are cut while the window has
+  // room, so the shell takes the fluid width (styles.ts).
+  expect(tagOf(await (await get(handler, "/")).text(), `<main class="shell"`)).toContain(`data-shell="wide"`);
+  expect(tagOf(await (await get(handler, "/repo/acme/app")).text(), `<main class="shell"`)).toContain(`data-shell="wide"`);
+  // An Item's Overview and History keep the 810px column the owner reads prose in, so the page
+  // names no width of its own; only the Diff tab lifts the cap, which CSS reads off `html[data-tab]`.
+  expect(tagOf(await (await get(handler, "/item/acme/app/1")).text(), `<main class="shell"`)).not.toContain(`data-shell=`);
 });
 
 /* ---------- Copilot: one icon per PR, one click asks for a balanced review ---------- */
@@ -3202,6 +3248,36 @@ const styleRule = (selector: string): string => {
 test("prose is 16px on a 1.5 line, the line height the coding standards name", () => {
   // CODING_STANDARDS.md, "Web layer": "Prose stays at 16px with 1.5 line height."
   expect(styleRule("body")).toContain("font: 16px/1.5 var(--sans)");
+});
+
+test("the shell is the reading column, and a list page or the Diff tab takes the width beside the rail", () => {
+  // The prose tabs keep the 810px column: the owner dislikes long lines.
+  expect(styleRule(".shell")).toContain("max-width: var(--shell)");
+  // A list's titles are cut, and a Diff's rows wrap, while the window still has room: both take
+  // the width they are given, the list a fluid column, the Diff every pixel beside the rail and an
+  // open Agent Panel.
+  expect(styleRule(`main.shell[data-shell="wide"]`)).toContain("max-width: var(--shell-wide)");
+  expect(styleRule(`html[data-tab="diff"] main.shell`)).toContain("max-width: none");
+  // A Split row keeps its line on one row, as a Stacked one does: the width beside the rail is all
+  // the window has, and a line wrapped at half of it is what the wider table is for.
+  expect(styleRule(".diff-split td.tx")).toContain("white-space: pre");
+});
+
+test("an unwrapped Split row scrolls inside its file's box, and not the page", () => {
+  // A `display: table` box ignores `overflow`: the rows it keeps unwrapped widened the table, the
+  // column and the document, and the page scrolled sideways with the header and the rail. Laid out
+  // as a block, the table is the box `.diff` gives `overflow: auto`, and its rows still lay out as a
+  // table, so the columns stay aligned and the long line scrolls inside the file.
+  expect(styleRule(".diff")).toContain("overflow: auto");
+  expect(styleRule(`html[data-diff-view="split"] .diff-split`)).toContain("display: block");
+});
+
+test("a Repo or Home row is one line, and only the narrow layout wraps it", () => {
+  // The row's fixed columns — state icon, #n, author, updated time — take what the title leaves,
+  // and above the rail's breakpoint the title is the one thing that gives, cut by its ellipsis.
+  expect(styleRule(".pr-row")).not.toContain("flex-wrap");
+  // Under that breakpoint there is no width left to give: the row breaks onto the next line.
+  expect(STYLES).toContain("@media (max-width: 700px) { .pr-row { flex-wrap: wrap; } }");
 });
 
 test("the panel is a viewport-tall column whose header heads it with the Agent button", () => {

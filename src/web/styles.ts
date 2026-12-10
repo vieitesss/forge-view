@@ -1,6 +1,8 @@
 // The one stylesheet: self-hosted fonts, a neutral palette that follows the system's light or
 // dark preference, and the sidebar, Home and shared building blocks.
 
+import { NARROW } from "./client/sidebar.ts";
+
 /**
  * The `--bg` pair, one per colour scheme: the browser's own chrome (the tab strip on a phone) takes
  * its colour from a `<meta>`, which cannot read a custom property, so `layout.ts` names these too.
@@ -31,6 +33,9 @@ export const STYLES = `
   --sans: "Geist", ui-sans-serif, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
   --mono: "Helix Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   --shell: 810px;
+  /* What a page takes instead when it has rows to show rather than prose: a list's titles, and a
+     Diff's two halves. The prose tabs keep the reading column. */
+  --shell-wide: 1100px;
   /* The sidebar's two widths: the rail itself, and what the Item's column is centred beside. */
   --sidebar-w: 232px;
   /* The Agent Panel's width: a page constant, not a rule that has to match the panel first. A
@@ -72,6 +77,12 @@ a:focus-visible, button:focus-visible, summary:focus-visible { outline: 2px soli
 .skip-link:focus-visible { transform: none; border-radius: 6px; }
 .shell { width: 100%; max-width: var(--shell); margin: 0 auto; padding: 0 var(--space-6); }
 main.shell { flex: 1 1 auto; min-width: 0; padding: var(--space-6) var(--space-6) 80px; }
+/* The prose tabs keep the 810px column, which the owner reads in. Two screens have rows instead: a
+   list cuts its titles, and a Split wraps its rows, while the window still has room beside the
+   column. A list page names itself in the markup, and takes the fluid column; the Diff tab takes
+   every pixel beside the rail and any open Agent Panel. */
+main.shell[data-shell="wide"] { max-width: var(--shell-wide); }
+html[data-tab="diff"] main.shell { max-width: none; }
 .layout { display: flex; align-items: flex-start; }
 .sidebar { position: sticky; top: 0; flex: 0 0 auto; display: flex; flex-direction: column; gap: var(--space-3);
   width: var(--sidebar-w); height: 100vh; overflow-y: auto; padding: var(--space-3) var(--space-4) var(--space-4);
@@ -160,6 +171,10 @@ h2 { font-size: 15px; text-wrap: balance; }
 .repo-error { margin: var(--space-1) var(--space-2) 0; font-size: 12px; color: var(--muted); }
 /* Dense GitHub-style rows: state icon, #n, title, status icons, updated time at the right. */
 .pr-row { display: flex; align-items: center; gap: var(--space-3); padding: var(--space-2); border-top: 1px solid var(--line); }
+/* The row's fixed columns take what the title leaves: above the rail's breakpoint the title is the
+   one thing that gives, cut by its ellipsis, and the row stays one line. Under it there is no width
+   left to give, so the row breaks onto the next line. */
+@media ${NARROW} { .pr-row { flex-wrap: wrap; } }
 .pr-row:hover { background: var(--hover); }
 .pr-title { flex: 1 1 auto; min-width: 0; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 /* The page's one copy of the shapes its rows draw: a use reference reaches into it, and it takes no space of its own. */
@@ -439,19 +454,23 @@ html:not([data-diff-view]) .seg button[data-diff-view="stacked"], html[data-diff
 .file { border-top: 1px solid var(--line); padding: var(--space-2) 0; }
 .file:first-of-type { border-top: 0; }
 .file > summary { cursor: pointer; }
-.file .name { font: 13px var(--mono); }
+.file .name { font: 13px var(--mono); overflow-wrap: anywhere; }
 /* A File row's counts sit next to its path, so they take the path's size and mono face and the digits line up. */
 .file > summary .add-count, .file > summary .del-count { font: 13px var(--mono); }
 .diff { font: 12px/1.5 var(--mono); background: var(--code-bg); border: 1px solid var(--line); border-radius: 6px; margin-top: var(--space-2); overflow: auto; max-height: 520px; }
 .diff-stacked { padding: var(--space-2) 0; }
 .diff-stacked .dl { display: flex; min-width: max-content; min-height: 1.5em; white-space: pre; }
 .diff .ln { color: var(--muted); text-align: right; user-select: none; padding: 0 var(--space-2); min-width: 4ch; }
+/* A Split row keeps its line on one row, as a Stacked one does: at half the width a wrapped line
+   reads as two. A table ignores the overflow property, so the box that scrolls a Split sideways is
+   the table laid out as a block: its rows still lay out as a table, and the long line scrolls inside
+   the file box's own overflow, as the stacked rows above it do, instead of widening the page. */
 .diff-split { display: none; width: 100%; border-collapse: collapse; }
 .diff-split td.ln { width: 1%; vertical-align: top; }
-.diff-split td.tx { width: 50%; padding: 0 var(--space-2); vertical-align: top; white-space: pre-wrap; overflow-wrap: anywhere; }
+.diff-split td.tx { width: 50%; padding: 0 var(--space-2); vertical-align: top; white-space: pre; }
 .diff-split td.tx + td.ln { border-left: 1px solid var(--line); }
 html[data-diff-view="split"] .diff-stacked { display: none; }
-html[data-diff-view="split"] .diff-split { display: table; }
+html[data-diff-view="split"] .diff-split { display: block; }
 .diff .add { background: var(--add-line); } .diff .del { background: var(--del-line); }
 /* A changed line's number cell takes the stronger tint, in both renderings: the stacked line's two
    cells by their row's class, the split cell by the kind its own class names. */
