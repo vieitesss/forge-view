@@ -1110,7 +1110,7 @@ test("the help overlay draws over Home", () => {
         owner · 6m ago                                                │Fix the thing                                       │
       Pinned                                                          │owner · updated 6m ago                              │
        #12 Pin me                                                    │ changes requested    checks failing              │
-        ╭  Keys on Home  ───────────────────────────────────────────────────────────────────────────────? or esc close╮    │
+        ╭  Keys on Home  ───────────────────────────────────────────────────────────────────────────── ? or esc close ╮    │
     acme│Everywhere                                              Home                                                 │    │
       no│j k, ↑ ↓            move between Items                  enter l             open the Item or its repository  │    │
         │d u, ctrl-d ctrl-u  half a page                         r                   open the focused row's repository│    │

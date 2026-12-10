@@ -181,13 +181,13 @@ export function drawHelp(frame: Frame, body: Rect, title: string, sections: read
   // on its top border; a screen narrower than that cuts the title, not the way out.
   const wanted = Math.max(
     split ? 2 * column + HELP_GUTTER + 2 : column + 2,
-    widthOf(title) + widthOf(HELP_CLOSE) + 6,
+    widthOf(title) + widthOf(HELP_CLOSE) + 8,
   );
   const columns = Math.min(wanted, body.columns);
   if (body.rows < 3 || columns < 8) return;
   const content = Math.max(...laid.map((each) => each.length), 0);
   const rows = Math.min(content + 2, body.rows);
-  const heading = truncate(title, Math.max(0, columns - widthOf(HELP_CLOSE) - 6));
+  const heading = truncate(title, Math.max(0, columns - widthOf(HELP_CLOSE) - 8));
   const box: Rect = {
     x: body.x + Math.max(0, Math.floor((body.columns - columns) / 2)),
     y: body.y + Math.max(0, Math.floor((body.rows - rows) / 2)),
@@ -201,8 +201,9 @@ export function drawHelp(frame: Frame, body: Rect, title: string, sections: read
     title: heading ? ` ${heading} ` : "",
     titleStyle: styles.style(theme.primary),
   });
-  // The box's own key at its top right, on the border as the title is.
-  const close = truncate(HELP_CLOSE, Math.max(0, box.columns - 4));
+  // The box's own key at its top right, on the border as the title is, with a space either side of
+  // it, and one cell left for the corner.
+  const close = ` ${truncate(HELP_CLOSE, Math.max(0, box.columns - 6))} `;
   text(frame, box.x + Math.max(1, box.columns - 1 - widthOf(close)), box.y, close, styles.style(theme.muted), box);
   view.page = Math.max(1, inner.rows);
   view.max = Math.max(0, content - inner.rows);

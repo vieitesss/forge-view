@@ -665,6 +665,8 @@ test("the box names the screen, groups its keys under the keymap's headings, and
   // The screen's name on the border's left, the box's own key on its right, both on the top row.
   expect(top).toContain("Keys on the Diff");
   expect(top).toContain("? or esc close");
+  // The way out is padded like the title: a space either side of it on the border.
+  expect(top).toContain("─ ? or esc close ╮");
   const inside = lines.join("\n");
   expect(inside).toContain("Everywhere");
   expect(inside).toContain("Split / Stacked (remembered)");
