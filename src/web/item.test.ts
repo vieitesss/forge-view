@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 
-import type { FullItem, ItemDetail, ListedPR } from "../github/index.ts";
+import type { FullItem, ItemDetail, ListedPR, Review, ReviewThread } from "../github/index.ts";
 import type { AgentPanelParts } from "./agent-panel.ts";
 import type { GraphData } from "./graph.ts";
 import { html } from "./html.ts";
@@ -93,4 +93,59 @@ test("an Issue draws no Diff part, and the page draws its parts in one order", (
 
 test("each part is the slot its name selects: the element a section of that part lands in", () => {
   for (const { part, html: markup } of partsOf()) expect(String(markup)).toContain(`data-part="${part}"`);
+});
+
+/* ---------- History: a review nests the threads it started ---------- */
+
+const historyOf = (one: ItemDetail): string =>
+  String(itemStreamedParts(partsOf(one)).find((part) => part.part === "history")?.html ?? "");
+
+/** History's entries as the page draws them: one `.event` div each, in the order they read. A thread
+ * nested in a review's card rides the review's event; one of its own stands in an event of its own. */
+const events = (history: string): string[] => history.split(`<div class="event">`).slice(1);
+
+const review = (extra: Partial<Review> = {}): Review => ({ id: "PRR_1", author: "carol", body: "a review", bodyHTML: "<p>a review</p>", state: "COMMENTED", submittedAt: "2026-05-03T10:00:00Z", url: "https://x/r", ...extra });
+
+const thread = (reviewId: string | null, extra: Partial<ReviewThread> = {}): ReviewThread => ({
+  resolved: false,
+  outdated: false,
+  comments: [{ author: "dave", body: "a thread comment", bodyHTML: "<p>a thread comment</p>", createdAt: "2026-05-04T10:00:00Z", url: "https://x/t", path: "src/a.ts", line: 4, reviewId }],
+  ...extra,
+});
+
+test("History nests a review's thread in its card, after the review's body", () => {
+  const history = historyOf(detail({ reviews: [review()], reviewThreads: [thread("PRR_1")] }));
+
+  const entries = events(history);
+  // The review and the older comment: the thread is no event of its own.
+  expect(entries).toHaveLength(2);
+  const card = entries[0] ?? "";
+  expect(card).toContain("a review");
+  expect(card).toContain("src/a.ts:4");
+  expect(card).toContain("a thread comment");
+  expect(card.indexOf("a review")).toBeLessThan(card.indexOf("src/a.ts:4"));
+  expect(card).toContain(`<details class="thread" open>`);
+});
+
+test("a thread whose review is not listed stays an entry of its own", () => {
+  const older = thread(null, { comments: [{ author: "dave", body: "a loose comment", bodyHTML: "<p>a loose comment</p>", createdAt: "2026-05-01T10:00:00Z", url: "https://x/u", path: "src/b.ts", line: 9, reviewId: null }] });
+  const history = historyOf(detail({ comments: [], reviews: [review()], reviewThreads: [thread("PRR_missing"), older] }));
+
+  const entries = events(history);
+  expect(entries).toHaveLength(3);
+  expect(entries[0]).toContain("src/a.ts:4");
+  expect(entries[0]).not.toContain("a review");
+  expect(entries[1]).toContain("a review");
+  expect(entries[2]).toContain("src/b.ts:9");
+});
+
+test("a review that only left threads renders, with no body of its own", () => {
+  const history = historyOf(detail({ comments: [], reviews: [review({ body: "", bodyHTML: "" })], reviewThreads: [thread("PRR_1")] }));
+
+  const entries = events(history);
+  expect(entries).toHaveLength(1);
+  const card = entries[0] ?? "";
+  expect(card).toContain("carol");
+  expect(card).toContain("src/a.ts:4");
+  expect(card).not.toContain("empty");
 });

@@ -508,6 +508,10 @@ pre.body { white-space: pre-wrap; font: 13px/1.5 var(--mono); margin: 0; }
 .thread .md { font-size: 14px; line-height: 1.4; }
 .thread .md p { margin-bottom: var(--space-3); }
 .thread .md pre, .thread .md code { font-size: 12px; }
+/* A thread nested in a review's card starts below the review's body, and its comments read as rows
+   of that card rather than as cards of their own. */
+.review > .thread { margin-top: var(--space-5); }
+.review > .thread .comment { background: none; border: 0; padding: 0; }
 .commit { display: flex; gap: var(--space-3); align-items: center; flex-wrap: nowrap; font-size: 14px; min-width: 0; }
 .commit .commit-mark { display: inline-flex; flex: none; cursor: default; }
 .commit .headline { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
