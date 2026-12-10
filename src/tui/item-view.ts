@@ -40,9 +40,9 @@ import {
 } from "./diff-view.ts";
 import { FOLD, NF, flagSlots, flagWords, itemMark, reviewStateMark, type Mark, type Tone } from "./icons.ts";
 import { FLAGS_COLUMNS, clampListTop } from "./item-list.ts";
+import { markdownLines, type Lay } from "./markdown.ts";
 import { pageOf } from "./page.ts";
 import { palette, type Palette } from "./palette.ts";
-import { markdownLines, type Lay } from "./preview.ts";
 import type { HelpEntry, HelpSection, Intent, Screen, ScreenDeps } from "./screen.ts";
 import { EVERYWHERE } from "./screen.ts";
 
