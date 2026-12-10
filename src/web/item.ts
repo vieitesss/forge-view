@@ -348,17 +348,21 @@ const waitedBar = (summary: Item | null): SafeHtml =>
  * not (an Issue has no Diff), and the Agent Panel. `login` is the owner's, which marks their own
  * PRs; `graph` is what the Overview's slot draws; `agent` is the Agent button, the Agent Panel and
  * the fold the page opens with, as the Agent Panel module renders them; `pinned` is whether the
- * owner has pinned this Issue onto Home.
+ * owner has pinned this Issue onto Home. An Item's Diff is drawn a file a turn (`diffPane`), so the
+ * page's own markup is built between those turns and a request behind it is answered first.
  */
-export function itemParts(detail: ItemDetail, graph: GraphData, login: string | null, agent: AgentPanelParts, pinned: boolean): ItemPart[] {
+export async function itemParts(detail: ItemDetail, graph: GraphData, login: string | null, agent: AgentPanelParts, pinned: boolean): Promise<ItemPart[]> {
   const { item } = detail;
+  const diff = item.kind === "pr"
+    ? html`<div class="tab-pane" data-pane="diff" data-part="diff">${await diffPane(detail.files, inkOf)}</div>`
+    : null;
   const byPart: Record<ItemPartName, SafeHtml | null> = {
     head: headSlot(detail, login, agent.button, pinned),
     bar: barSlot(detail),
     overview: html`<div class="tab-pane" data-pane="overview" data-part="overview"><div id="graph-slot">${graphSlot(graph)}</div>${bodyHtml(item.body, item.bodyHTML)}</div>`,
     history: html`<div class="tab-pane" data-pane="history" data-part="history">${panel("history", "History", historyHtml(detail))}</div>`,
     // Only a PR has a Diff, so only a PR's page draws the slot: an Issue's page has none at all.
-    diff: item.kind === "pr" ? html`<div class="tab-pane" data-pane="diff" data-part="diff">${diffPane(detail.files, inkOf)}</div>` : null,
+    diff,
     panel: html`<div data-part="panel">${agent.panel}</div>`,
   };
   return ITEM_PARTS.flatMap((part) => {

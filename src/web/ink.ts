@@ -10,7 +10,7 @@ import type { ChangedFile } from "../github/index.ts";
 import type { Token } from "../highlight.ts";
 import { inkFor, type Ink } from "../tui/diff-ink.ts";
 import { painted, type Painted } from "./code.ts";
-import { rowsOf, startsOpen } from "./diff.ts";
+import { rowsOf, startsOpen, turn } from "./diff.ts";
 
 /**
  * What each row of one file's patch is drawn with, by the side of the patch it is on: a context row
@@ -46,9 +46,6 @@ export function inkOf(path: string, rows: readonly Row[]): CodeInk | null {
   if (!ink.pending) paintedInks.set(ink, code);
   return code;
 }
-
-/** A turn of the event loop: what a request behind a Diff waits while the Diff tokenises. */
-const turn = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 0));
 
 /**
  * Reads the colours of the files a page will draw, a piece per turn, before the page is drawn: the

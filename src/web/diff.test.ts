@@ -4,7 +4,7 @@ import { pairRows, parsePatch } from "../diff.ts";
 import { coloured, warmHighlighter, whenHighlighted } from "../highlight.ts";
 import { tokenisedLines } from "../tui/diff-ink.ts";
 import { tokenStyles } from "./code.ts";
-import { diffPane } from "./diff.ts";
+import { diffPane, turn } from "./diff.ts";
 import { inkOf } from "./ink.ts";
 
 const patch = [
@@ -62,8 +62,8 @@ test("split pairing leaves the left empty for a pure addition", () => {
   expect(last && "left" in last ? [last.left, last.right?.text] : null).toEqual([null, "b"]);
 });
 
-test("the Diff pane sends one rendering per file, and the stacked line carries what split needs", () => {
-  const html = String(diffPane([{ path: "a.ts", additions: 1, deletions: 1, patch }]));
+test("the Diff pane sends one rendering per file, and the stacked line carries what split needs", async () => {
+  const html = String(await diffPane([{ path: "a.ts", additions: 1, deletions: 1, patch }]));
   expect(html.match(/diff-stacked/g)).toHaveLength(1);
   expect(html).not.toContain("diff-split");
   // The kind is the line's class; the two `.ln` cells are the old and new number; the `.tx` cell
@@ -74,8 +74,30 @@ test("the Diff pane sends one rendering per file, and the stacked line carries w
   expect(html).toContain(`<div class="dl note"><span class="ln"></span><span class="ln"></span><span class="tx">\\ No newline at end of file</span></div>`);
 });
 
-test("a file with more than 400 changed lines starts collapsed, a smaller one open", () => {
-  const html = String(diffPane([
+test("the Diff pane draws its files a turn at a time, so a page behind it is not held", async () => {
+  // Twenty files that all start open: every one of them is drawn on the page.
+  const files = Array.from({ length: 20 }, (_, file) => ({
+    path: `src/f${file}.ts`,
+    additions: 40,
+    deletions: 0,
+    patch: ["@@ -0,0 +1,40 @@", ...Array.from({ length: 40 }, (_, i) => `+const a${i} = ${i};`)].join("\n"),
+  }));
+
+  let drawn = false;
+  const pane = diffPane(files).then((markup) => {
+    drawn = true;
+    return markup;
+  });
+
+  // A turn of the loop later the pane is still drawing: it hands the loop back between files, so a
+  // page that arrives behind it is answered before its last file has been drawn.
+  await turn();
+  expect(drawn).toBe(false);
+  expect(String(await pane)).toContain(`<span class="name">src/f19.ts`);
+});
+
+test("a file with more than 400 changed lines starts collapsed, a smaller one open", async () => {
+  const html = String(await diffPane([
     { path: "big.ts", additions: 401, deletions: 0, patch: "@@ -0,0 +1 @@\n+x" },
     { path: "small.ts", additions: 1, deletions: 0, patch: "@@ -0,0 +1 @@\n+x" },
   ]));
@@ -100,7 +122,7 @@ const warmed = async (): Promise<void> => {
 /** A one-file pane drawn with every colour the highlighter can give it. */
 const drawn = async (path: string, patch: string): Promise<string> => {
   await warmed();
-  return coloured(() => String(diffPane([{ path, additions: 1, deletions: 1, patch }], inkOf)));
+  return coloured(async () => String(await diffPane([{ path, additions: 1, deletions: 1, patch }], inkOf)));
 };
 
 /** The palette's class for a colour pair, read off the page's token stylesheet. */

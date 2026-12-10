@@ -328,7 +328,7 @@ export function createHandler(deps: AppDeps): (request: Request) => Promise<Resp
         await inkDiffs(detail.files);
         const agent = panel.parts(detail);
         return {
-          parts: itemParts(detail, graphData(store, detail.item), login(), agent, store.isPinned(detail.item.repo, detail.item.number)),
+          parts: await itemParts(detail, graphData(store, detail.item), login(), agent, store.isPinned(detail.item.repo, detail.item.number)),
           folded: agent.folded,
         };
       });

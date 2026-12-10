@@ -62,10 +62,10 @@ const AGENT: AgentPanelParts = {
 
 const GRAPH: GraphData = { focus: "acme/app#5", nodes: [], edges: [] };
 
-const partsOf = (one: ItemDetail = detail()): ItemPart[] => itemParts(one, GRAPH, "alice", AGENT, false);
+const partsOf = async (one: ItemDetail = detail()): Promise<ItemPart[]> => itemParts(one, GRAPH, "alice", AGENT, false);
 
-test("the document carries one tab's content, and the stream carries the other two", () => {
-  const parts = partsOf();
+test("the document carries one tab's content, and the stream carries the other two", async () => {
+  const parts = await partsOf();
 
   const document = String(itemPage(parts, AGENT.folded));
 
@@ -84,21 +84,21 @@ test("the document carries one tab's content, and the stream carries the other t
   expect(String(itemStreamedParts(parts)[1]?.html)).toContain("src/a.ts");
 });
 
-test("an Issue draws no Diff part, and the page draws its parts in one order", () => {
+test("an Issue draws no Diff part, and the page draws its parts in one order", async () => {
   const issue = detail({ item: fullItem({ kind: "issue" }), files: [] });
 
-  expect(partsOf().map((part) => part.part)).toEqual([...ITEM_PARTS]);
-  expect(partsOf(issue).map((part) => part.part)).toEqual(ITEM_PARTS.filter((part) => part !== "diff"));
+  expect((await partsOf()).map((part) => part.part)).toEqual([...ITEM_PARTS]);
+  expect((await partsOf(issue)).map((part) => part.part)).toEqual(ITEM_PARTS.filter((part) => part !== "diff"));
 });
 
-test("each part is the slot its name selects: the element a section of that part lands in", () => {
-  for (const { part, html: markup } of partsOf()) expect(String(markup)).toContain(`data-part="${part}"`);
+test("each part is the slot its name selects: the element a section of that part lands in", async () => {
+  for (const { part, html: markup } of await partsOf()) expect(String(markup)).toContain(`data-part="${part}"`);
 });
 
 /* ---------- History: a review nests the threads it started ---------- */
 
-const historyOf = (one: ItemDetail): string =>
-  String(itemStreamedParts(partsOf(one)).find((part) => part.part === "history")?.html ?? "");
+const historyOf = async (one: ItemDetail): Promise<string> =>
+  String(itemStreamedParts(await partsOf(one)).find((part) => part.part === "history")?.html ?? "");
 
 /** History's entries as the page draws them: one `.event` div each, in the order they read. A thread
  * nested in a review's card rides the review's event; one of its own stands in an event of its own. */
@@ -113,8 +113,8 @@ const thread = (reviewId: string | null, extra: Partial<ReviewThread> = {}): Rev
   ...extra,
 });
 
-test("History nests a review's thread in its card, after the review's body", () => {
-  const history = historyOf(detail({ reviews: [review()], reviewThreads: [thread("PRR_1")] }));
+test("History nests a review's thread in its card, after the review's body", async () => {
+  const history = await historyOf(detail({ reviews: [review()], reviewThreads: [thread("PRR_1")] }));
 
   const entries = events(history);
   // The review and the older comment: the thread is no event of its own.
@@ -127,9 +127,9 @@ test("History nests a review's thread in its card, after the review's body", () 
   expect(card).toContain(`<details class="thread" open>`);
 });
 
-test("a thread whose review is not listed stays an entry of its own", () => {
+test("a thread whose review is not listed stays an entry of its own", async () => {
   const older = thread(null, { comments: [{ author: "dave", body: "a loose comment", bodyHTML: "<p>a loose comment</p>", createdAt: "2026-05-01T10:00:00Z", url: "https://x/u", path: "src/b.ts", line: 9, reviewId: null }] });
-  const history = historyOf(detail({ comments: [], reviews: [review()], reviewThreads: [thread("PRR_missing"), older] }));
+  const history = await historyOf(detail({ comments: [], reviews: [review()], reviewThreads: [thread("PRR_missing"), older] }));
 
   const entries = events(history);
   expect(entries).toHaveLength(3);
@@ -139,8 +139,8 @@ test("a thread whose review is not listed stays an entry of its own", () => {
   expect(entries[2]).toContain("src/b.ts:9");
 });
 
-test("a review that only left threads renders, with no body of its own", () => {
-  const history = historyOf(detail({ comments: [], reviews: [review({ body: "", bodyHTML: "" })], reviewThreads: [thread("PRR_1")] }));
+test("a review that only left threads renders, with no body of its own", async () => {
+  const history = await historyOf(detail({ comments: [], reviews: [review({ body: "", bodyHTML: "" })], reviewThreads: [thread("PRR_1")] }));
 
   const entries = events(history);
   expect(entries).toHaveLength(1);

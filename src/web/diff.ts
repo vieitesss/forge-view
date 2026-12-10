@@ -16,6 +16,11 @@ import type { CodeInk } from "./ink.ts";
 /** What colours one file's rows, by its path: the server's highlighter (ink.ts), or nothing at all. */
 export type InkOf = (path: string, rows: readonly Row[]) => CodeInk | null;
 
+/** A turn of the event loop: what a request behind a Diff waits while the Diff is drawn. `setImmediate`
+ * rather than a timer, because a timer is held to at least a millisecond, and a Diff takes hundreds of
+ * turns: the page behind it would wait that millisecond each time. */
+export const turn = (): Promise<void> => new Promise((resolve) => setImmediate(resolve));
+
 /** The colours a row's text is drawn with, on the side of the patch it is on: a removal takes the
  * old file's, an addition the new file's, and a context row is on both. */
 const tokensAt = (ink: CodeInk | null, row: Row, side: "old" | "new"): readonly Painted[] | undefined =>
@@ -85,7 +90,7 @@ function fileBlock(file: ChangedFile, inkOf: InkOf): SafeHtml {
 export const startsOpen = (file: ChangedFile): boolean => file.additions + file.deletions <= COLLAPSE_OVER;
 
 /** The Diff pane's content for a PR: heading with totals, the view switch, one block per file. */
-export function diffPane(files: ChangedFile[], inkOf: InkOf = () => null): SafeHtml {
+export async function diffPane(files: ChangedFile[], inkOf: InkOf = () => null): Promise<SafeHtml> {
   const added = files.reduce((sum, f) => sum + f.additions, 0);
   const removed = files.reduce((sum, f) => sum + f.deletions, 0);
   const count = `${files.length} ${files.length === 1 ? "file" : "files"}`;
