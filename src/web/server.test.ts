@@ -214,15 +214,46 @@ test("Home lists cached In-flight PRs under their repository and hides repositor
   expect(html).not.toContain(`<h2><a href="/repo/acme/quiet">`);
 });
 
-test("Home names itself in a hidden h1 that says what the title says", async () => {
+test("Home names itself in a visible h1 that says what the title says", async () => {
   const { store, handler } = app();
   store.track("acme/busy");
   store.putRepo("acme/busy", listing("acme/busy", [pr("acme/busy", 7)]));
 
   const html = await (await get(handler, "/")).text();
 
-  expect(html).toContain(`<h1 class="sr-only">home</h1>`);
-  expect(html).toContain(`<title>home · Forge View</title>`);
+  expect(html).toContain(`<h1>Home</h1>`);
+  expect(html).toContain(`<title>Home · Forge View</title>`);
+});
+
+test("Home labels each repository's In-flight PRs and Pinned Issues, and leaves out the label it has no rows for", async () => {
+  const { store, handler } = app();
+  store.track("acme/both");
+  store.track("acme/prs");
+  store.track("acme/pins");
+  store.putRepo("acme/both", listing("acme/both", [pr("acme/both", 7, { title: "Both a PR" })]));
+  store.putRepo("acme/prs", listing("acme/prs", [pr("acme/prs", 8, { title: "Only a PR" })]));
+  store.putRepo("acme/pins", listing("acme/pins", []));
+  store.putItem("acme/both", 12, pinnedIssue("acme/both", 12, { title: "Both a pin" }));
+  store.putItem("acme/pins", 13, pinnedIssue("acme/pins", 13, { title: "Only a pin" }));
+  store.pin("acme/both", 12);
+  store.pin("acme/pins", 13);
+
+  const html = await (await get(handler, "/")).text();
+  const group = (repo: string): string => html.split(`<section class="repo-group" data-repo="${repo}">`)[1]!.split("</section>")[0]!;
+  const label = (name: string): string => `<p class="muted group-label">${name}</p>`;
+
+  // The label sits above the rows it names, In-flight PRs first.
+  expect(group("acme/both")).toContain(label("In-flight PRs"));
+  expect(group("acme/both")).toContain(label("Pinned Issues"));
+  // The Pinned Issues label shares the box its rows sit in, which the Unpin of the last one takes.
+  expect(group("acme/both")).toContain(`<div data-pin-group>${label("Pinned Issues")}`);
+  expect(group("acme/both").indexOf(label("In-flight PRs"))).toBeLessThan(group("acme/both").indexOf("Both a PR"));
+  expect(group("acme/both").indexOf(label("Pinned Issues"))).toBeLessThan(group("acme/both").indexOf("Both a pin"));
+  // A section with no rows of one kind has no label for it.
+  expect(group("acme/prs")).toContain("In-flight PRs");
+  expect(group("acme/prs")).not.toContain("Pinned Issues");
+  expect(group("acme/pins")).toContain("Pinned Issues");
+  expect(group("acme/pins")).not.toContain("In-flight PRs");
 });
 
 test("Home's empty line names both kinds it would show, and hands the client its own words", async () => {
@@ -505,7 +536,7 @@ test("a client that cancels a gzipped page mid-stream leaves the server answerin
     // The process is still there: the next tab gets its page.
     const next = await get(handler, "/");
     expect(next.status).toBe(200);
-    expect(await next.text()).toContain(`<title>home · Forge View</title>`);
+    expect(await next.text()).toContain(`<title>Home · Forge View</title>`);
   } finally {
     process.off("unhandledRejection", capture);
   }
