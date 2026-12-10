@@ -123,11 +123,16 @@ type SendSection = (name: string, payload: unknown) => void;
  * The same bytes, gzipped, flushed after every write. Bun's `CompressionStream` holds a write's
  * output until its own buffer fills, which would hold a streamed page's sections back until the
  * page ended, so this is zlib with an explicit sync flush instead: a section leaves when it lands.
+ *
+ * A client that leaves cancels the source through the reader the pump holds: a `ReadableStream`
+ * that reader has locked refuses `source.cancel()`, and that throw would end the process.
  */
-function gzipped(source: ReadableStream<Uint8Array>): ReadableStream<Uint8Array> {
+export function gzipped(source: ReadableStream<Uint8Array>): ReadableStream<Uint8Array> {
   const gzip = createGzip();
   const chunks: Uint8Array[] = [];
   let ended = false;
+  /** Whether the client is gone: the pump stops reading and the gzip is already down. */
+  let cancelled = false;
   let wake: (() => void) | null = null;
   const ready = (): void => {
     const resolve = wake;
@@ -144,30 +149,35 @@ function gzipped(source: ReadableStream<Uint8Array>): ReadableStream<Uint8Array>
       ready();
     });
   }
+  /** The one holder of `source`: the pump reads through it, so cancel is the only other way in. */
+  const reader = source.getReader();
   void (async () => {
-    const reader = source.getReader();
     try {
       for (;;) {
         const { value, done } = await reader.read();
-        if (done) break;
+        if (done || cancelled) break;
         gzip.write(value);
         gzip.flush(constants.Z_SYNC_FLUSH);
       }
     } catch {
       // A source that fails has already sent its own words into the page: the stream ends here.
     } finally {
-      gzip.end();
+      // The last bytes still go out: only a cancel finds the gzip already torn down.
+      if (!cancelled) gzip.end();
     }
   })();
   return new ReadableStream<Uint8Array>({
     async pull(controller) {
-      while (!chunks.length && !ended) await new Promise<void>((resolve) => (wake = resolve));
+      while (!chunks.length && !ended && !cancelled) await new Promise<void>((resolve) => (wake = resolve));
+      if (cancelled) return;
       const chunk = chunks.shift();
       if (chunk) controller.enqueue(chunk);
       else controller.close();
     },
     cancel() {
-      void source.cancel();
+      cancelled = true;
+      ready(); // a pull waiting on the gzip has nothing left to wait for
+      void reader.cancel().catch(() => {});
       gzip.destroy();
     },
   });

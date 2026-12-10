@@ -15,7 +15,7 @@ import { openStore, type Store } from "../store/index.ts";
 import { createAgentPanel } from "./agent-panel.ts";
 import { avatar } from "./avatar.ts";
 import { ISSUE_CLOSED_ICON, ISSUE_ICON, MERGED_ICON, PR_CLOSED_ICON, PR_DRAFT_ICON, PR_ICON } from "./icons.ts";
-import { createHandler } from "./server.ts";
+import { createHandler, gzipped } from "./server.ts";
 import { STYLES, THEME_COLOR } from "./styles.ts";
 
 let store: Store | undefined;
@@ -473,6 +473,72 @@ test("a page still sends its sections one at a time when the client takes gzip",
   let rest = "";
   for (let part = await reader.read(); !part.done; part = await reader.read()) rest += decoder.decode(part.value);
   expect(rest).toContain(`__section("repo"`);
+});
+
+test("a client that cancels a gzipped page mid-stream leaves the server answering the next request", async () => {
+  const rejections: unknown[] = [];
+  const capture = (reason: unknown): number => rejections.push(reason);
+  process.on("unhandledRejection", capture);
+  try {
+    const poller = fakePoller(["acme/app"]);
+    const read = poller.refreshItem;
+    /** The GitHub read the tab is gone during. */
+    let release = (): void => {};
+    poller.refreshItem = async (repo, kind, number, refresh) => {
+      await new Promise<void>((resolve) => (release = resolve));
+      return read(repo, kind, number, refresh);
+    };
+    const { store: s, handler } = app({ poller });
+    s.track("acme/app");
+    s.putItem("acme/app", 5, detail("acme/app", 5));
+
+    const response = await handler(asking("/item/acme/app/5"));
+    expect(response.headers.get("content-encoding")).toBe("gzip");
+    const reader = response.body!.getReader();
+    await reader.read(); // the shell and the cached page, as gzip lets them out
+    await reader.cancel(); // the tab is gone while its body is still with GitHub
+
+    release();
+    await settle();
+    expect(rejections).toEqual([]);
+
+    // The process is still there: the next tab gets its page.
+    const next = await get(handler, "/");
+    expect(next.status).toBe(200);
+    expect(await next.text()).toContain(`<title>home · Forge View</title>`);
+  } finally {
+    process.off("unhandledRejection", capture);
+  }
+});
+
+test("cancelling a gzipped stream cancels the stream it reads, so the page's source learns the tab is gone", async () => {
+  const rejections: unknown[] = [];
+  const capture = (reason: unknown): number => rejections.push(reason);
+  process.on("unhandledRejection", capture);
+  try {
+    /** A source shaped like a streamed page: one write, then the read GitHub never answers. */
+    let cancelled = 0;
+    const source = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(new TextEncoder().encode("shell"));
+      },
+      cancel() {
+        cancelled += 1;
+        // A failing cancel is still no unhandled rejection: the server keeps answering.
+        throw new Error("source cancel boom");
+      },
+    });
+
+    const reader = gzipped(source).getReader();
+    expect((await reader.read()).done).toBe(false);
+    await reader.cancel();
+
+    await settle();
+    expect(cancelled).toBe(1);
+    expect(rejections).toEqual([]);
+  } finally {
+    process.off("unhandledRejection", capture);
+  }
 });
 
 test("the boot id is one per server, so a restarted server hands every tab a new one", async () => {
