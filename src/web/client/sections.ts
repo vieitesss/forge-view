@@ -20,9 +20,9 @@ export interface SectionPayload {
 const pageOf = (repo: string): HTMLElement | undefined =>
   [...document.querySelectorAll<HTMLElement>("[data-repo]")].find((node) => node.dataset["repo"] === repo);
 
-/** The descendants of `from` whose `dataset[key]` is `value`: compared, never put in a selector. */
-const withData = (from: Element, key: string, value: string): HTMLElement | undefined =>
-  [...from.querySelectorAll<HTMLElement>(`[data-${key}]`)].find((node) => node.dataset[key] === value);
+/** The descendants of `from` that `selector` matches and whose `dataset[key]` is `value`: compared, never put in a selector. */
+const withData = (from: Element, selector: string, key: string, value: string): HTMLElement | undefined =>
+  [...from.querySelectorAll<HTMLElement>(selector)].find((node) => node.dataset[key] === value);
 
 /** Replaces a repository's skeleton with its rendered section, or drops it when it has nothing to show. */
 function replaceRepo(repo: string, html: string): void {
@@ -36,8 +36,9 @@ function replaceRepo(repo: string, html: string): void {
 /** Fills the list the page drew a skeleton for: the pane and side its section names. */
 function fillList(repo: string, tab: string, list: string, html: string): void {
   const pane = pageOf(repo);
-  const slot = pane && withData(pane, "pane", tab);
-  const target = slot && withData(slot, "list", list);
+  const slot = pane && withData(pane, "[data-pane]", "pane", tab);
+  // The rows container, never the Open / Closed switch the pane draws above it with the same side.
+  const target = slot && withData(slot, ".repo-list[data-list]", "list", list);
   if (target) target.innerHTML = html;
 }
 
