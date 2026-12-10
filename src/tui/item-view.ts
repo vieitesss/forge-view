@@ -1135,7 +1135,8 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
    * The Links list, over the body pane, under the header and the tabs: one Link takes two rows — its
    * title, then the row under it naming it and how it reads from here — under its group's heading.
    * The box is as wide as the widest of those rows, its heading or its own title, never wider than
-   * the page leaves and never narrower than `LEAST_COLUMNS`: its left edge stays where it is.
+   * the page leaves and never narrower than `LEAST_COLUMNS`: its left edge stays where it is. A box
+   * with no room for one whole Link — its two rows — does not draw at all.
    */
   function drawLinks(frame: Frame, pane: Rect, bottom: number, rows: readonly LinkRow[], item: Item): void {
     const { styles, theme } = frame;
@@ -1155,7 +1156,7 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
     );
     const columns = Math.min(Math.max(content + 2, LEAST_COLUMNS), Math.max(0, pane.columns - 4));
     const box: Rect = { x: pane.x + 2, y: pane.y, columns, rows: Math.min(lines.length + 2, Math.max(0, bottom - pane.y)) };
-    if (columns < LEAST_COLUMNS || box.rows < 3) return;
+    if (columns < LEAST_COLUMNS || box.rows < 4) return;
     const inner = overlay(frame, box, { style: styles.style(theme.border) }, pane);
     // The box's own title row says what it lists, and how many Links it holds.
     text(frame, box.x + 2, box.y, truncate(` ${label} `, Math.max(0, box.columns - 4)), styles.style({ bold: true }), box);

@@ -725,14 +725,26 @@ test("the Links list scrolls to keep the focused Link in view", () => {
   expect(page.text()).toContain("acme/busy#110");
 });
 
-test("at 40x12 the Links list still shows the focused Link", () => {
-  const page = show({ columns: 40, rows: 12 });
-  page.store.track("acme/busy");
-  page.store.putItem("acme/busy", 7, detail(pr("acme/busy", 7, { links: [link(12, "closing")] })));
+test("at 40x12 the Links box has no room for a whole Link, and at 40x13 it draws one", () => {
+  const narrowed = (rows: number): string => {
+    const page = show({ columns: 40, rows });
+    page.store.track("acme/busy");
+    page.store.putItem("acme/busy", 12, detail(issue("acme/busy", 12, { title: "Pin me" })));
+    page.store.putItem("acme/busy", 7, detail(pr("acme/busy", 7, { links: [link(12, "closing")] })));
 
-  page.app.press("L");
+    page.app.press("L");
+    return page.text();
+  };
 
-  expect(page.text()).toContain("acme/busy#12");
+  // Two inner rows hold one Link whole; one row would draw half of it, so the box draws neither.
+  const tight = narrowed(12);
+  expect(tight).not.toContain("Links of acme/busy#7");
+  expect(tight).not.toContain("acme/busy#12");
+
+  const roomy = narrowed(13);
+  expect(roomy).toContain("Links of acme/busy#7");
+  expect(roomy).toContain("Pin me");
+  expect(roomy).toContain("acme/busy#12");
 });
 
 test("at 12 rows the Links box never shows a Link's ref row without its title row", () => {
