@@ -1,20 +1,23 @@
 // Copilot's one icon on a PR: what its latest Verdict said, whether a review request is
 // pending, and the button that asks for another. Server-side HTML; the click is
 // `client/copilot.ts`'s. A request is a write, so the server checks the Allowlist before
-// anything here is ever clickable.
+// anything here is ever clickable. What Copilot said is `src/marks.ts`'s; whether the icon is a
+// button, and when it is disabled, is this module's.
 
-import type { CopilotStatus, CopilotVerdict, ItemState } from "../github/index.ts";
+import type { CopilotStatus, ItemState } from "../github/index.ts";
+import { copilotMark, type Tone } from "../marks.ts";
 import { COPILOT_ICON } from "./icons.ts";
 import { html, type SafeHtml } from "./html.ts";
 
-/** GLOSSARY.md's three Verdicts, in the words the icon's title uses. */
-const VERDICT_LABEL: Record<CopilotVerdict, string> = {
-  green: "Copilot: Approval recommended",
-  blue: "Copilot: Needs a closer look",
-  yellow: "Copilot: Changes recommended",
+/** The class a tone is drawn in: Copilot's colours are named after the Verdicts that wear them. */
+const TONE_CLASS: Record<Tone, string> = {
+  ok: "green",
+  merged: "blue",
+  wait: "yellow",
+  muted: "pending",
+  bad: "bad",
 };
 
-export const PENDING_LABEL = "Copilot: review pending";
 export const REQUEST_LABEL = "Request Copilot review";
 
 /** One PR's Copilot icon: which Item it is, whether it is still open, whether the owner authored it as a draft, and what Copilot said. */
@@ -44,15 +47,14 @@ const iconSlot = (className: string, label: string): SafeHtml =>
  * merged, so a click would ask for a review of something already done.
  */
 export function copilotSlot(subject: CopilotSubject): SafeHtml {
-  const { verdict, pending } = subject.copilot ?? { verdict: null, pending: false };
-  const label = pending ? PENDING_LABEL : verdict ? VERDICT_LABEL[verdict] : REQUEST_LABEL;
-  const tone = pending ? "pending" : (verdict ?? "");
-  const className = `copilot${tone ? ` ${tone}` : ""}`;
+  const mark = copilotMark(subject.copilot);
+  const label = mark ? mark.label : REQUEST_LABEL;
+  const className = mark ? `copilot ${TONE_CLASS[mark.tone]}` : "copilot";
 
   if (subject.state !== "OPEN" || (subject.own && subject.isDraft)) {
-    return verdict || pending ? iconSlot(className, label) : EMPTY_SLOT;
+    return mark ? iconSlot(className, label) : EMPTY_SLOT;
   }
 
-  const disabled = pending && html` disabled`;
+  const disabled = (subject.copilot?.pending ?? false) && html` disabled`;
   return html`<span class="pr-copilot"><button class="${className}" type="button" data-copilot="${`${subject.repo}#${subject.number}`}" title="${label}" aria-label="${label}"${disabled}>${COPILOT_ICON}</button></span>`;
 }

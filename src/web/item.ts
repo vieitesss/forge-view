@@ -3,7 +3,7 @@
 
 import { behindBase, groupOfCheck, type CheckGroup, type CheckRun, type Comment, type Commit, type Item, type ItemDetail, type MergeState, type Review, type ReviewDecision, type ReviewThread } from "../github/index.ts";
 import { historyOf, type HistoryEvent } from "../history.ts";
-import { reviewState } from "../marks.ts";
+import { reviewMark, reviewState } from "../marks.ts";
 import type { AgentPanelParts } from "./agent-panel.ts";
 import { avatar } from "./avatar.ts";
 import { itemBadge, itemIcon, itemStateClass } from "./badge.ts";
@@ -12,11 +12,11 @@ import { diffPane } from "./diff.ts";
 import { GH_LINK_ATTRS } from "./gh-link.ts";
 import { graphSlot, type GraphData } from "./graph.ts";
 import { html, raw, type Child, type SafeHtml } from "./html.ts";
-import { CONFLICT_ICON, SYNC_ICON } from "./icons.ts";
+import { CONFLICT_ICON, MARK_ICON, SYNC_ICON } from "./icons.ts";
 import { inkOf } from "./ink.ts";
 import { trackAction } from "./layout.ts";
 import { localLinks } from "./markdown.ts";
-import { flag, reviewFlag } from "./review.ts";
+import { flag } from "./review.ts";
 
 // GitHub sends UTC instants, and pinning the zone keeps a stamp from drifting with the reader's.
 const dayFmt = new Intl.DateTimeFormat("en-US", { dateStyle: "medium", timeZone: "UTC" });
@@ -100,10 +100,10 @@ function reviewersOf(reviews: Review[], decision: ReviewDecision | null): string
  * names the reviewers whose verdict it reports.
  */
 function reviewChip(detail: ItemDetail): SafeHtml | null {
-  const marks = reviewFlag({ isDraft: detail.item.isDraft, reviewDecision: detail.reviewDecision });
-  if (marks === null) return null;
+  const mark = reviewMark({ isDraft: detail.item.isDraft, reviewDecision: detail.reviewDecision });
+  if (mark === null) return null;
   const named = reviewersOf(detail.reviews, detail.reviewDecision);
-  return flag(marks.tone, named.length ? `${marks.label} — ${named.join(", ")}` : marks.label, marks.icon);
+  return flag(mark.tone, named.length ? `${mark.label} — ${named.join(", ")}` : mark.label, MARK_ICON[mark.key]);
 }
 
 /** The Pin toggle: one click puts an open Issue on Home, or takes it off. Only an open Issue has one. */
