@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import { createTestApp } from "tui";
 
 import { EPOCH, fakeClock } from "../fake-clock.ts";
+import { countingStore, type CountingStore } from "../counting-store.ts";
 import type { Item, ListedPR, RepoItems } from "../github/index.ts";
 import { openStore } from "../store/index.ts";
 import type { Store } from "../store/index.ts";
@@ -72,6 +73,8 @@ const listing = (repo: string, openPRs: ListedPR[], extra: Partial<RepoItems> = 
 interface Screen {
   app: ReturnType<typeof createTestApp>;
   store: Store;
+  /** The store, counting every call a pass makes to it. */
+  counted: CountingStore;
   clock: ReturnType<typeof fakeClock>;
   /** Every repository `refreshRepo` was asked for, in order. */
   refreshed: string[];
@@ -110,8 +113,10 @@ const show = (options: { columns?: number; rows?: number; warning?: string | nul
     },
   };
   let redraw = (): void => {};
+  // What Home reads through is counted; the poller and the test's own writes use the store itself.
+  const counted = countingStore(store);
   const home = homeScreen({
-    store,
+    store: counted.store,
     poller,
     clock,
     open: (url) => opened.push(url),
@@ -143,6 +148,7 @@ const show = (options: { columns?: number; rows?: number; warning?: string | nul
   return {
     app,
     store,
+    counted,
     clock,
     refreshed,
     opened,
@@ -188,6 +194,16 @@ test("Home groups In-flight PRs and then Pinned Issues under each repository, in
   const names = lines.map((line) => [line.includes("acme/busy"), line.includes("#7"), line.includes("#12")]);
   expect(names.findIndex(([header]) => header)).toBeLessThan(names.findIndex(([, seven]) => seven));
   expect(names.findIndex(([, seven]) => seven)).toBeLessThan(names.findIndex(([, , twelve]) => twelve));
+});
+
+test("a draw reads each repository's listing once, not once per section", () => {
+  const screen = busy(show({ columns: PREVIEW_MIN_COLUMNS - 1 }));
+
+  screen.counted.reset();
+  screen.screen();
+
+  // Two repositories: the group's header and its section read one listing between them.
+  expect(screen.counted.calls("getRepo")).toBe(2);
 });
 
 test("an Item is two rows: the number, the title and the PR's flags; then the author and the age", () => {

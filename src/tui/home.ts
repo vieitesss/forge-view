@@ -124,7 +124,7 @@ export function homeScreen(deps: HomeDeps): Screen {
       // The listings the store holds, on screen or not: an Allowlist whose repositories have
       // nothing to group is loaded too, and the corner ages it rather than claiming to load.
       if (stored === null || cached.fetchedAt.getTime() < stored.getTime()) stored = cached.fetchedAt;
-      const section = homeSection(deps.store, repo, error);
+      const section = homeSection(deps.store, repo, error, cached);
       // The corner ages what the screen shows, and the store's listings when it shows none.
       if (section && (oldest === null || cached.fetchedAt.getTime() < oldest.getTime())) oldest = cached.fetchedAt;
       showing.push(repo);
