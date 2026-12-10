@@ -90,16 +90,17 @@ interface Row {
   remove: () => void;
 }
 
-/** One section of Home: the rows still in it, and whether it has left the page. */
-interface Section {
+/** A part of Home that holds rows — one repository's section, or the group under its label — with
+ * the rows still in it, and whether it has left the page. */
+interface Holder {
   rows: Row[];
   removed: boolean;
   querySelector: (selector: string) => Row | null;
   remove: () => void;
 }
 
-const section = (): Section => {
-  const it: Section = {
+const holding = (): Holder => {
+  const it: Holder = {
     rows: [],
     removed: false,
     querySelector: (selector) => (selector === ".pr-row" ? (it.rows.find((row) => !row.removed) ?? null) : null),
@@ -110,18 +111,45 @@ const section = (): Section => {
   return it;
 };
 
-/** One Pinned Issue's row, with the Unpin button the server rendered on it. */
+/** One section of Home, and the group that holds the `Pinned Issues` label and the rows under it. */
+interface Section extends Holder {
+  pins: Holder;
+}
+
+const section = (): Section => {
+  const it = holding() as Section;
+  it.pins = holding();
+  return it;
+};
+
+/** One Pinned Issue's row, inside its section and inside that section's group, with the Unpin button
+ * the server rendered on it. */
 const rowIn = (home: Section, number: number): { row: Row; unpin: unknown } => {
+  const { pins } = home;
   const row: Row = {
     removed: false,
-    closest: (selector) => (selector === "[data-repo]" ? home : null),
+    closest: (selector) => (selector === "[data-repo]" ? home : selector === "[data-pin-group]" ? pins : null),
     remove: () => {
       row.removed = true;
     },
   };
   const unpin = { dataset: { unpin: `acme/app#${number}` }, disabled: false, closest: (selector: string) => (selector === ".pr-row" ? row : null) };
   home.rows.push(row);
+  pins.rows.push(row);
   return { row, unpin };
+};
+
+/** One In-flight PR's row: it holds no Unpin button, so no unpin ever takes it. */
+const prIn = (home: Section): Row => {
+  const row: Row = {
+    removed: false,
+    closest: () => null,
+    remove: () => {
+      row.removed = true;
+    },
+  };
+  home.rows.push(row);
+  return row;
 };
 
 /** What the pin route answers, as the client reads it: a status with a body, or a network that went away. */
@@ -300,6 +328,25 @@ test("unpinning takes the row, then its emptied section, then Home's own line of
   expect(newer.row.removed).toBe(true);
   expect(home.removed).toBe(true);
   expect(made.empty.textContent).toBe("No In-flight PRs or Pinned Issues in any Tracked Repository.");
+});
+
+test("unpinning a group's last Pinned Issue takes its label and leaves the In-flight rows", async () => {
+  const made = page();
+  const home = section();
+  made.sections.push(home);
+  const pr = prIn(home);
+  const pinned = rowIn(home, 12);
+
+  made.click(clicking("button[data-unpin]", pinned.unpin));
+  await settle();
+
+  expect(pinned.row.removed).toBe(true);
+  // The `Pinned Issues` label sat with its rows: the group leaves once it names nothing.
+  expect(home.pins.removed).toBe(true);
+  // The In-flight PR row is still there, and so is the section that holds it.
+  expect(pr.removed).toBe(false);
+  expect(home.removed).toBe(false);
+  expect(made.empty.textContent).toBe("");
 });
 
 test("a refused unpin keeps the row and section and says the route's sentence", async () => {

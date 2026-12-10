@@ -76,6 +76,10 @@ const groupLabel = (name: string): SafeHtml => html`<p class="muted group-label"
 const IN_FLIGHT_LABEL = groupLabel("In-flight PRs");
 const PINNED_LABEL = groupLabel("Pinned Issues");
 
+/** A group's Pinned Issues: its label and the rows that label names, in one box, so the label leaves
+ * with the last row it named. `data-pin-group` is the hook Home's Unpin finds that box by. */
+const pinnedGroup = (rows: Child): SafeHtml => html`<div data-pin-group>${PINNED_LABEL}${rows}</div>`;
+
 /** What stands in for a repository that has no cached listing yet: what it is waiting on, and its shape. */
 export const skeletonSection = (repo: string): SafeHtml =>
   html`${sectionOpen(repo)}<p class="muted" role="status">fetching ${repo} from GitHub…</p><div class="skel head"></div><div class="skel"></div><div class="skel w60"></div></section>`;
@@ -89,7 +93,7 @@ export function repoSection(section: HomeSection, now: number): SafeHtml {
   return html`${sectionOpen(section.repo)}<h2><a href="${repoHref(name)}">${name}</a>
     <a class="gh" href="${url}" target="_blank" rel="noreferrer">↗ GitHub</a></h2>
     ${inFlight.length ? html`${IN_FLIGHT_LABEL}${inFlight.map((pr) => prRow(pr, now))}` : null}
-    ${pins.length ? html`${PINNED_LABEL}${pins.map((issue) => pinnedRow(issue, now))}` : null}
+    ${pins.length ? pinnedGroup(pins.map((issue) => pinnedRow(issue, now))) : null}
     ${error && html`<p class="repo-error">could not refresh: ${error}</p>`}</section>`;
 }
 

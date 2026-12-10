@@ -245,6 +245,8 @@ test("Home labels each repository's In-flight PRs and Pinned Issues, and leaves 
   // The label sits above the rows it names, In-flight PRs first.
   expect(group("acme/both")).toContain(label("In-flight PRs"));
   expect(group("acme/both")).toContain(label("Pinned Issues"));
+  // The Pinned Issues label shares the box its rows sit in, which the Unpin of the last one takes.
+  expect(group("acme/both")).toContain(`<div data-pin-group>${label("Pinned Issues")}`);
   expect(group("acme/both").indexOf(label("In-flight PRs"))).toBeLessThan(group("acme/both").indexOf("Both a PR"));
   expect(group("acme/both").indexOf(label("Pinned Issues"))).toBeLessThan(group("acme/both").indexOf("Both a pin"));
   // A section with no rows of one kind has no label for it.
