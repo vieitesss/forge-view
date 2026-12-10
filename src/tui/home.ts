@@ -16,9 +16,9 @@ import { PREVIEW_MIN_COLUMNS, drawPreview, keyPreview, markdownLines, previewSub
 import { repoScreen } from "./repo-view.ts";
 import type { HelpEntry, Intent, ItemOpener, Screen, ScreenDeps } from "./screen.ts";
 
-/** What the footer says the keys do; the app adds the ones every screen answers. `?` says the same
- * in full sentences. These are the sketch's words: the common keys, and nothing else. */
-const KEYS_LINE = "j/k move · enter open · J/K scroll preview · p pin/unpin · r repository · / search";
+/** What the footer says Home's own keys do: the ones every screen answers are the app's, and Home
+ * has no pin to offer, so `p` says unpin. `?` says the same in full sentences. */
+const KEYS_LINE = "j/k move · enter open · J/K scroll preview · p unpin · r repository";
 
 /** The keys, and what each does on Home. The ones every screen answers are the app's. */
 const HELP: readonly HelpEntry[] = [

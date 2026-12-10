@@ -985,7 +985,7 @@ test("Home draws the whole screen", () => {
                                                                       │                                                    │
                                                                       ╰────────────────────────────────────────────────────╯
     ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
-    j/k move · enter open · J/K scroll preview · p pin/unpin · r repository · / search · ? help · q quit"
+    j/k move · enter open · J/K scroll preview · p unpin · r repository · o y link · R reload · / search · ? help · q quit"
   `);
 });
 
@@ -1018,6 +1018,6 @@ test("the help overlay draws over Home", () => {
                                                                       │                                                    │
                                                                       ╰────────────────────────────────────────────────────╯
     ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
-    j/k move · enter open · J/K scroll preview · p pin/unpin · r repository · / search · ? help · q quit"
+    j/k move · enter open · J/K scroll preview · p unpin · r repository · o y link · R reload · / search · ? help · q quit"
   `);
 });

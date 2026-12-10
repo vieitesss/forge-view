@@ -90,7 +90,7 @@ const DIFF_TAB_HELP: readonly HelpEntry[] = [...PAGE_KEYS, ...DIFF_HELP];
 
 /** The History's keys, as its footer says them: on its tab the entry list answers more of the
  * page's keys than the page does, as the Diff does. */
-const HISTORY_HINTS = "j k move · d u page · gg G ends · enter fold · o y entry · gd thread in the Diff";
+const HISTORY_HINTS = "j k move · d u page · gg G ends · enter fold · gd thread in the Diff";
 
 /** The History's overlay: the keys the page keeps on its tab, then every key the History answers. */
 const HISTORY_TAB_HELP: readonly HelpEntry[] = [
@@ -739,7 +739,7 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
     const tabs = item?.kind === "pr" ? "1/2/3" : "1/2";
     const parts = [`${tabs} tabs`, "j k scroll", "< > = split", `L Links (${item ? rowsOf(item).length : 0})`];
     if (item !== null && behindBase(item, detail?.merge ?? null)) parts.push("U update branch");
-    return [...parts, "o open", "y copy", "R reload"].join(" · ");
+    return parts.join(" · ");
   };
 
   /** Asks GitHub for this Item as the website's route does; `listing` adds the repository listing `R` reloads. */

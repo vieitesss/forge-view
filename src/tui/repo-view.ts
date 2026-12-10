@@ -31,12 +31,9 @@ const TABS_ROWS = 1;
 /** What a tab is called on its label. */
 const TAB_NAME: Record<Tab, string> = { prs: "PRs", issues: "Issues" };
 
-/** What the footer says the keys do: the sketch's common keys, and the app's `? help · esc back`
- * after them. An open confirm is the question and nothing else, so it says the whole footer. */
-const KEYS_LINE = "j/k move · enter open · 1/2 PRs/Issues · c open/closed · x untrack · J/K scroll preview · / search";
-
-/** The keys the app keeps that this screen's footer spells its own way: the sketch says `esc`. */
-const BACK = " · ? help · esc back";
+/** What the footer says this screen's own keys do: the ones every screen answers are the app's. An
+ * open confirm is the question and nothing else, so it says the whole footer. */
+const KEYS_LINE = "j/k move · enter open · 1/2 PRs/Issues · c open/closed · x untrack · J/K scroll preview";
 
 /** The keys, and what each does here. The ones every screen answers are the app's. */
 const HELP: readonly HelpEntry[] = [
@@ -330,10 +327,10 @@ export function repoScreen(deps: RepoDeps): Screen {
     breadcrumb: () => [deps.repo],
     draw,
     key,
-    // While `x` waits for its answer the footer is the question, as the sketch draws it: this
-    // screen says the whole footer, so the app appends none of its keys to it.
+    // While `x` waits for its answer the footer is the question and nothing else: this screen says
+    // the whole footer, so the app appends none of its keys to it.
     hints: () => KEYS_LINE,
-    footer: () => state.confirm ?? `${KEYS_LINE}${BACK}`,
+    footer: () => state.confirm,
     help: () => HELP,
   };
 }

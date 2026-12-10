@@ -38,6 +38,13 @@ export function drawFooter(frame: Frame, foot: Rect, hints: string, warning: str
   text(frame, foot.x, foot.y, truncate(words, foot.columns), tone, foot);
 }
 
+/** The keys every footer carries, in the keymap's words: the *Everywhere* keys whose meaning is the
+ * same on every screen. A screen's own keys come before them, and `exit` is the way out — `q quit`
+ * on Home, `q back` everywhere else. */
+export function commonHints(exit: "q back" | "q quit"): string {
+  return `o y link · R reload · / search · ? help · ${exit}`;
+}
+
 /** The footer's words: the screen's own keys while they fit, then the keys the app keeps on every
  * screen. A screen's entry gives way whole, first to last, so the tail is never cut: the help and
  * the way out of the screen survive every width. */

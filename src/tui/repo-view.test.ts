@@ -482,6 +482,6 @@ test("a repository view draws the whole screen", () => {
                                                                       │                                                    │
                                                                       ╰────────────────────────────────────────────────────╯
     ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
-    j/k move · enter open · 1/2 PRs/Issues · c open/closed · x untrack · J/K scroll preview · / search · ? help · esc back"
+    j/k move · enter open · 1/2 PRs/Issues · c open/closed · x untrack · o y link · R reload · / search · ? help · q back"
   `);
 });

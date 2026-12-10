@@ -1928,7 +1928,7 @@ test("a PR's page draws the whole screen", () => {
 
 
     ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
-    1/2/3 tabs · j k scroll · < > = split · L Links (1) · U update branch · o open · y copy · R reload · ? help · q back"
+    1/2/3 tabs · j k scroll · < > = split · L Links (1) · U update branch · o y link · R reload · / search · ? help · q back"
   `);
 });
 
@@ -1969,7 +1969,7 @@ test("a PR's Diff tab draws the whole screen", () => {
      ┃                                 ┃ │  10  10  line 10                                                               │
      ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛ └────────────────────────────────────────────────────────────────────────────────┘
     ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
-    j k scroll · space fold · ] [ file · } { hunk · s split · w wrap · t tree · ? help · q back"
+    j k scroll · space fold · ] [ file · } { hunk · s split · w wrap · o y link · R reload · / search · ? help · q back"
   `);
 });
 
