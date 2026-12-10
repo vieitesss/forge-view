@@ -1,6 +1,7 @@
 // Server-side HTML shared by every page. `html` templates (html.ts), no framework.
 
 import { repoShort } from "../repo-id.ts";
+import { NARROW } from "./client/sidebar.ts";
 import { tokenStyles } from "./code.ts";
 import { repoHref } from "./hrefs.ts";
 import { html, raw, type Child, type SafeHtml } from "./html.ts";
@@ -68,6 +69,8 @@ export interface PageOptions {
   login: string | null;
   /** `"home"` or the repository the page is about; highlights its sidebar entry. */
   active: string;
+  /** A page of rows rather than prose: its column takes the width beside the rail (styles.ts). */
+  wide?: boolean;
   content: Child;
 }
 
@@ -94,12 +97,21 @@ const searchDialog = html`<dialog class="search-modal" id="search-modal" role="d
 const PRELOADED_FONTS = ["Geist-Regular.woff2", "Geist-Medium.woff2", "Geist-SemiBold.woff2"];
 
 /**
+ * The `<head>` script: what the first paint cannot wait for. The rail's stored choice, and the
+ * narrow window that draws it collapsed whatever the choice (installSidebar, client/sidebar.ts),
+ * are on `<html>` before the stylesheet is read; so is a stored Split view. Nothing here waits on
+ * the document, so a streamed page never flashes a wide rail or a stacked Diff.
+ */
+const BOOT = raw(`<script>try{var s=localStorage.getItem("forge-sidebar");if(s==="collapsed"||matchMedia("${NARROW}").matches)document.documentElement.dataset.sidebar="collapsed";if(localStorage.getItem("forge-diff-view")==="split")document.documentElement.dataset.diffView="split"}catch(e){}
+window.__pending=[];window.__section=function(n,p){window.__pending.push([n,p])};</script>`);
+
+/**
  * The stylesheet's content hash: `page` puts it in the stylesheet's URL, and server.ts serves that
  * URL as immutable, because the bytes cannot change without the URL changing with them.
  */
 export const STYLES_VERSION = Bun.hash(STYLES).toString(36);
 
-export function page({ title, repos, login, active, content }: PageOptions): SafeHtml {
+export function page({ title, repos, login, active, wide, content }: PageOptions): SafeHtml {
   return html`<!doctype html>
 <html lang="en">
 <head>
@@ -112,8 +124,7 @@ export function page({ title, repos, login, active, content }: PageOptions): Saf
 <link rel="apple-touch-icon" href="/apple-touch-icon.png">
 ${PRELOADED_FONTS.map((font) => html`<link rel="preload" href="/fonts/${font}" as="font" type="font/woff2" crossorigin>
 `)}<title>${title} · Forge View</title>
-<script>try{var s=localStorage.getItem("forge-sidebar");if(s==="collapsed")document.documentElement.dataset.sidebar=s;if(localStorage.getItem("forge-diff-view")==="split")document.documentElement.dataset.diffView="split"}catch(e){}
-window.__pending=[];window.__section=function(n,p){window.__pending.push([n,p])};</script>
+${BOOT}
 <link rel="stylesheet" href="/assets/styles.css?v=${STYLES_VERSION}">
 <style id="token-styles">${raw(tokenStyles())}</style>
 </head>
@@ -124,7 +135,7 @@ ${searchDialog}
 <div class="layout">
 ${sidebar(repos, login, active)}
 <script src="/assets/app.js"></script>
-<main class="shell" id="main" tabindex="-1">${content}`;
+<main class="shell" id="main"${wide && html` data-shell="wide"`} tabindex="-1">${content}`;
 }
 
 /** The end of every page. Review mode adds the feedback overlay; without it no overlay script ships. */

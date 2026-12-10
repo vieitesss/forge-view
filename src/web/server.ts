@@ -259,8 +259,8 @@ export function createHandler(deps: AppDeps): (request: Request) => Promise<Resp
     }),
   );
 
-  const shell = (title: string, active: string, content: Child): SafeHtml =>
-    page({ title, repos: store.trackedRepositories(), login: login(), active, content });
+  const shell = (title: string, active: string, content: Child, wide = false): SafeHtml =>
+    page({ title, repos: store.trackedRepositories(), login: login(), active, wide, content });
 
   const errorOf = (repo: string): string | null => poller.status().repos.find((status) => status.repo === repo)?.lastError ?? null;
 
@@ -290,7 +290,7 @@ export function createHandler(deps: AppDeps): (request: Request) => Promise<Resp
       return shown?.html ?? null;
     });
     const empty = pending.length || visible ? "" : emptyMessage(tracked.length);
-    return streamedPage(request, shell(HOME_TITLE, "home", homeContent(sections, empty)), pageEnd(review), async (send) => {
+    return streamedPage(request, shell(HOME_TITLE, "home", homeContent(sections, empty), true), pageEnd(review), async (send) => {
       await Promise.all(
         pending.map(async (repo) => {
           await poller.refreshRepo(repo);
@@ -387,7 +387,7 @@ export function createHandler(deps: AppDeps): (request: Request) => Promise<Resp
     };
     const cached = store.getRepo(id);
     const content = cached ? repoPage(id, cached, errorOf(id), clock()) : repoSkeleton(id);
-    return streamedPage(request, shell(display, id, content), pageEnd(review), async (send) => {
+    return streamedPage(request, shell(display, id, content, true), pageEnd(review), async (send) => {
       if (cached) return sendLists(send, cached);
       await poller.refreshRepo(id);
       const fetched = store.getRepo(id);
