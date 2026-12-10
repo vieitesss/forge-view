@@ -418,7 +418,9 @@ function markup(source: string): string {
         // first `]`, so the brackets are dropped and the words draw as any other link's.
         const inner = out.slice(linkAt).join("").replace(/[[\]]/g, "");
         out.length = linkAt;
-        out.push(inner, `](${href})`);
+        // A link with no text of its own, such as a badge or an empty anchor, draws its address
+        // instead: the renderer draws a link's text and nothing else, so empty text is no cells.
+        out.push(inner || href, `](${href})`);
       }
       href = null;
       linkAt = -1;
