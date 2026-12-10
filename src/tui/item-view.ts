@@ -71,6 +71,7 @@ const PAGE_KEYS: readonly HelpEntry[] = [
   ["L", "the Links list"],
   ["U", "update the branch when it is behind its base"],
   ["R", "reload this Item from GitHub"],
+  ["/", "open Search"],
 ];
 
 /** The keys, and what each does on the Item page. The ones every screen answers are the app's. */
