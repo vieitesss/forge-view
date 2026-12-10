@@ -34,7 +34,7 @@ for (const repo of REPOS) {
   const items = await fetchRepo(repo, owner);
   const elapsed = Math.round(performance.now() - started);
   store.track(repo);
-  store.putRepo(repo, items);
+  await store.putRepo(repo, items);
 
   const json = JSON.stringify(items);
   const raw = Buffer.byteLength(json);

@@ -4,7 +4,7 @@ import { fakeClock, type FakeClock } from "../fake-clock.ts";
 import { RateLimited } from "../github/gh.ts";
 import type { RepoProbe } from "../github/repo.ts";
 import type { Item, ItemDetail, ItemKind, ItemState, ListedPR, PullRequest, RepoItems } from "../github/types.ts";
-import { openStore, type Store } from "../store/index.ts";
+import { openStore, type Compress, type Store } from "../store/index.ts";
 import {
   BACKOFF_WITHOUT_RESET_MS,
   ITEM_FRESH_MS,
@@ -179,9 +179,9 @@ afterEach(() => {
   for (const store of stores.splice(0)) store.close();
 });
 
-const harness = (repos: string[], failures: Record<string, Error> = {}): Harness => {
+const harness = (repos: string[], failures: Record<string, Error> = {}, compress?: Compress): Harness => {
   const clock = fakeClock();
-  const store = openStore(":memory:", clock);
+  const store = openStore(":memory:", clock, compress);
   stores.push(store);
   for (const repo of repos) store.track(repo);
   const github = fakeGithub(failures);
@@ -213,6 +213,41 @@ test("starting polls every Tracked Repository once, POLL_CONCURRENCY at a time",
   expect(timer.cancelled()).toBe(true);
 });
 
+test("a cycle is not over until the store has written what it fetched", async () => {
+  // A compression this test finishes by hand: the write is out for as long as the test says.
+  const held: Array<() => void> = [];
+  const compress = (value: unknown): Promise<Uint8Array> =>
+    new Promise((resolve) => {
+      held.push(() => resolve(Bun.zstdCompressSync(JSON.stringify(value))));
+    });
+  const { poller, github, store, timer } = harness(["prefapp/daggerverse"], {}, compress);
+
+  poller.start();
+  await drain();
+
+  // The listing came back and is not written yet, so the cycle that fetched it is still running.
+  expect(github.repoCalls).toEqual(["prefapp/daggerverse"]);
+  expect(store.getRepo("prefapp/daggerverse")).toBeNull();
+  expect(held).toHaveLength(1);
+
+  // A tick while the write is out cannot start a cycle, and nothing is cached for it to find.
+  timer.tick();
+  await drain();
+  expect(github.repoCalls).toEqual(["prefapp/daggerverse"]);
+
+  // The write lands, and only then is the cycle over: the next tick finds the cached listing and
+  // probes it instead of fetching it again.
+  held[0]!();
+  await drain();
+  timer.tick();
+  await drain();
+  poller.stop();
+
+  expect(store.getRepo("prefapp/daggerverse")?.value.repo).toBe("prefapp/daggerverse");
+  expect(github.repoCalls).toEqual(["prefapp/daggerverse"]);
+  expect(github.probes).toEqual([{ repo: "prefapp/daggerverse", etag: null }]);
+});
+
 test("a repository with no cached listing is fetched, not probed first", async () => {
   const { poller, github } = harness(["prefapp/daggerverse"]);
 
@@ -242,7 +277,7 @@ test("every tick reads the Allowlist as it is now, so an untracked repository st
 
 test("a probe that finds no change refetches no listing", async () => {
   const { poller, github, store } = harness(["prefapp/daggerverse"]);
-  store.putRepo("prefapp/daggerverse", repoItems("prefapp/daggerverse"));
+  await store.putRepo("prefapp/daggerverse", repoItems("prefapp/daggerverse"));
 
   poller.start();
   await drain();
@@ -255,7 +290,7 @@ test("a probe that finds no change refetches no listing", async () => {
 
 test("a probe that finds a change refetches the listing once, with the ETag it was answered", async () => {
   const { poller, github, store, clock, timer } = harness(["prefapp/daggerverse"]);
-  store.putRepo("prefapp/daggerverse", repoItems("prefapp/daggerverse"));
+  await store.putRepo("prefapp/daggerverse", repoItems("prefapp/daggerverse"));
   github.probe.changed = true;
   github.probe.etag = 'W/"v1"';
   poller.start();
@@ -274,7 +309,7 @@ test("a probe that finds a change refetches the listing once, with the ETag it w
 
 test("the full refresh runs after POLL_EVERY_MS even when no probe saw a change", async () => {
   const { poller, github, store, clock, timer } = harness(["prefapp/daggerverse"]);
-  store.putRepo("prefapp/daggerverse", repoItems("prefapp/daggerverse"));
+  await store.putRepo("prefapp/daggerverse", repoItems("prefapp/daggerverse"));
   poller.start();
   await drain();
 
@@ -298,7 +333,7 @@ test("a rate limit on a probe silences every probe until it resets", async () =>
   stores.push(store);
   store.track("prefapp/daggerverse");
   // Cached and fresh, so the probe is the schedule's first call.
-  store.putRepo("prefapp/daggerverse", repoItems("prefapp/daggerverse"));
+  await store.putRepo("prefapp/daggerverse", repoItems("prefapp/daggerverse"));
   const probes: Array<string | null> = [];
   const repoCalls: string[] = [];
   const timer = fakeTimer();
@@ -343,7 +378,7 @@ test("a rate limit on a probe silences every probe until it resets", async () =>
 test("an untracked repository is never probed", async () => {
   const { poller, github, store, timer } = harness(["prefapp/daggerverse"]);
   // Cached and fresh, so the probe is the one read the schedule makes.
-  store.putRepo("prefapp/daggerverse", repoItems("prefapp/daggerverse"));
+  await store.putRepo("prefapp/daggerverse", repoItems("prefapp/daggerverse"));
   poller.start();
   await drain();
   store.untrack("prefapp/daggerverse");
@@ -410,7 +445,7 @@ test("one failing repository keeps its cached value and does not block the other
   const { poller, github, store, timer } = harness(["prefapp/a", "prefapp/b", "prefapp/c"], {
     "prefapp/b": new Error("gh api graphql failed (502): bad gateway"),
   });
-  store.putRepo("prefapp/b", repoItems("prefapp/b"));
+  await store.putRepo("prefapp/b", repoItems("prefapp/b"));
   github.probe.changed = true;
 
   poller.start();
@@ -524,7 +559,7 @@ test("an Item fetched a moment ago is served from the cache, not refetched", asy
 
 test("an Item refreshed as merged while the listing still has it open refetches the listing", async () => {
   const { poller, github, store } = harness(["prefapp/daggerverse"]);
-  store.putRepo("prefapp/daggerverse", {
+  await store.putRepo("prefapp/daggerverse", {
     ...repoItems("prefapp/daggerverse"),
     openPRs: [listedPR("prefapp/daggerverse", 465)],
   });
@@ -540,7 +575,7 @@ test("an Item refreshed as merged while the listing still has it open refetches 
 
 test("an Item refreshed as closed while the listing still has it open refetches the listing", async () => {
   const { poller, github, store } = harness(["prefapp/daggerverse"]);
-  store.putRepo("prefapp/daggerverse", {
+  await store.putRepo("prefapp/daggerverse", {
     ...repoItems("prefapp/daggerverse"),
     openIssues: [item("prefapp/daggerverse", "issue", 472)],
   });
@@ -554,7 +589,7 @@ test("an Item refreshed as closed while the listing still has it open refetches 
 
 test("an Item refreshed as open while the listing has it merged refetches the listing", async () => {
   const { poller, github, store } = harness(["prefapp/daggerverse"]);
-  store.putRepo("prefapp/daggerverse", {
+  await store.putRepo("prefapp/daggerverse", {
     ...repoItems("prefapp/daggerverse"),
     closedPRsLast30Days: [mergedPR("prefapp/daggerverse", 465)],
   });
@@ -566,7 +601,7 @@ test("an Item refreshed as open while the listing has it merged refetches the li
 
 test("an Item whose state matches the listing's list fetches no listing", async () => {
   const { poller, github, store } = harness(["prefapp/daggerverse"]);
-  store.putRepo("prefapp/daggerverse", {
+  await store.putRepo("prefapp/daggerverse", {
     ...repoItems("prefapp/daggerverse"),
     openPRs: [listedPR("prefapp/daggerverse", 465)],
   });
@@ -579,7 +614,7 @@ test("an Item whose state matches the listing's list fetches no listing", async 
 
 test("an Item the listing holds nowhere contradicts nothing, so no listing is fetched", async () => {
   const { poller, github, store } = harness(["prefapp/daggerverse"]);
-  store.putRepo("prefapp/daggerverse", repoItems("prefapp/daggerverse"));
+  await store.putRepo("prefapp/daggerverse", repoItems("prefapp/daggerverse"));
 
   await poller.refreshItem("prefapp/daggerverse", "pr", 465);
 
@@ -714,7 +749,7 @@ test("a probe answered after its repository was untracked records neither ETag n
   stores.push(store);
   store.track("a/one");
   // Cached and fresh, so each cycle asks the probe first, as the schedule does.
-  store.putRepo("a/one", repoItems("a/one"));
+  await store.putRepo("a/one", repoItems("a/one"));
   const probes: Array<{ etag: string | null; answer: (probe: RepoProbe) => void }> = [];
   const etags: Array<string | null> = [];
   const poller = createPoller({
@@ -738,7 +773,7 @@ test("a probe answered after its repository was untracked records neither ETag n
   await drain();
   store.track("a/one");
   // Cached and fresh, so the re-tracked repository asks the probe again instead of a cold fetch.
-  store.putRepo("a/one", repoItems("a/one"));
+  await store.putRepo("a/one", repoItems("a/one"));
 
   // The re-tracked repository starts fresh: no ETag, no success, from the untracked run.
   poller.stop();

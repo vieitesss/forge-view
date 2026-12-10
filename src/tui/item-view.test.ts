@@ -605,13 +605,13 @@ test("an incoming parent Link reads as the sub-issue it is from this Item's side
   expect(row).not.toContain("parent");
 });
 
-test("Home's Preview and the Item page count a Link recorded on both sides once", () => {
+test("Home's Preview and the Item page count a Link recorded on both sides once", async () => {
   const store = openStore(":memory:", fakeClock());
   const page = show({ number: 12, store });
   store.track("acme/busy");
   // Issue #12 mentions PR #40, and PR #40 closes #12: one Link, recorded on both sides.
   const mentions = [link(40, "mention")];
-  store.putRepo("acme/busy", repoListing([issue("acme/busy", 12, { title: "Pin me", links: mentions })]));
+  await store.putRepo("acme/busy", repoListing([issue("acme/busy", 12, { title: "Pin me", links: mentions })]));
   store.putItem("acme/busy", 12, detail(issue("acme/busy", 12, { title: "Pin me", links: mentions })));
   store.putItem("acme/busy", 40, detail(pr("acme/busy", 40, { title: "Fixes it", links: [link(12, "closing")] })));
   store.pin("acme/busy", 12);
@@ -916,10 +916,10 @@ const listedPage = (body: string): RepoItems => ({
 /** The rows below the top bar that say they are loading: the corner's own `reloading…` is not one. */
 const waiting = (text: string): string[] => text.split("\n").slice(1).filter((line) => line.includes("loading…"));
 
-test("an Item the listing carries draws at once, and only the detail's regions load", () => {
+test("an Item the listing carries draws at once, and only the detail's regions load", async () => {
   const page = show();
   page.store.track("acme/busy");
-  page.store.putRepo("acme/busy", listedPage("# Why\n\nBecause it is broken."));
+  await page.store.putRepo("acme/busy", listedPage("# Why\n\nBecause it is broken."));
 
   // The listing Item carries the header and the Overview's body: the first frame draws both.
   const overview = page.text();
@@ -951,11 +951,11 @@ test("an Item the listing carries draws at once, and only the detail's regions l
 /** The rule under the Overview's tabs: how far it has scrolled, or nothing there. */
 const tabsLine = (text: string): string => text.match(/↑ \d+ more lines?/)![0]!;
 
-test("the detail lands under the page without moving the body", () => {
+test("the detail lands under the page without moving the body", async () => {
   const page = show({ rows: 20 });
   page.store.track("acme/busy");
   const body = Array.from({ length: 12 }, (_, i) => `Line ${i + 1} of the body.`).join("\n\n");
-  page.store.putRepo("acme/busy", listedPage(body));
+  await page.store.putRepo("acme/busy", listedPage(body));
 
   page.app.press("j");
   page.app.press("j");
@@ -969,10 +969,10 @@ test("the detail lands under the page without moving the body", () => {
   expect(page.text()).not.toContain("Line 1 of the body.");
 });
 
-test("a tab the owner picked before the detail lands stays the tab on screen", () => {
+test("a tab the owner picked before the detail lands stays the tab on screen", async () => {
   const page = show();
   page.store.track("acme/busy");
-  page.store.putRepo("acme/busy", listedPage("# Why\n\nBecause it is broken."));
+  await page.store.putRepo("acme/busy", listedPage("# Why\n\nBecause it is broken."));
 
   page.app.press("2");
   expect(waiting(page.text())).toHaveLength(1);
@@ -1068,10 +1068,10 @@ test("an Issue's header says the Issue it hangs under, whether it is pinned, the
   expect(plain.text()).not.toContain("pinned on Home");
 });
 
-test("a PR Link's row carries the three flag slots, and an empty slot keeps its width", () => {
+test("a PR Link's row carries the three flag slots, and an empty slot keeps its width", async () => {
   const page = show();
   page.store.track("acme/busy");
-  page.store.putRepo("acme/busy", {
+  await page.store.putRepo("acme/busy", {
     repo: "acme/busy",
     url: "https://github.com/acme/busy",
     openPRs: [listed("acme/busy", 30, { checks: "FAILURE", reviewDecision: "CHANGES_REQUESTED", copilot: { verdict: "blue", pending: false } })],

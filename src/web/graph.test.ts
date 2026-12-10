@@ -42,14 +42,14 @@ const repoListing = (repo: string, openPRs: ListedPR[]): RepoItems => ({
 });
 
 /** The graph of `focus` with every Item cached, so nothing is fetched from GitHub. */
-const relationGraph = (focus: ListedPR, others: ListedPR[] = []): GraphData => {
+const relationGraph = async (focus: ListedPR, others: ListedPR[] = []): Promise<GraphData> => {
   const store = openStore(":memory:", fakeClock());
   try {
     const byRepo = new Map<string, ListedPR[]>();
     for (const item of [focus, ...others]) byRepo.set(item.repo, [...(byRepo.get(item.repo) ?? []), item]);
     for (const [repo, items] of byRepo) {
       store.track(repo);
-      store.putRepo(repo, repoListing(repo, items));
+      await store.putRepo(repo, repoListing(repo, items));
     }
     return graphData(store, focus);
   } finally {
@@ -153,8 +153,8 @@ for (const [name, focusLinks, otherLinks, edge] of [
     { source: FOCUS, target: OTHER, kind: "closing" },
   ],
 ] as const) {
-  test(name, () => {
-    const graph = relationGraph(linkedPr("acme/app", 1, [...focusLinks]), [linkedPr("acme/app", 2, [...otherLinks])]);
+  test(name, async () => {
+    const graph = await relationGraph(linkedPr("acme/app", 1, [...focusLinks]), [linkedPr("acme/app", 2, [...otherLinks])]);
     expect(graph.edges).toEqual([edge]);
   });
 }
@@ -162,16 +162,16 @@ for (const [name, focusLinks, otherLinks, edge] of [
 // The pair rule holds across repositories too: the node id folds the repository name, so the same
 // number in another repository is another Item, never a second node for this one.
 
-test("a pair in two repositories: one node per Item and one closing edge between them", () => {
-  const graph = relationGraph(linkedPr("acme/app", 1, [{ repo: "acme/lib", number: 1, kind: "mention" }]), [
+test("a pair in two repositories: one node per Item and one closing edge between them", async () => {
+  const graph = await relationGraph(linkedPr("acme/app", 1, [{ repo: "acme/lib", number: 1, kind: "mention" }]), [
     linkedPr("acme/lib", 1, [{ repo: "acme/app", number: 1, kind: "closing" }]),
   ]);
   expect(graph.nodes.map((node) => node.id)).toEqual([FOCUS, "acme/lib#1"]);
   expect(graph.edges).toEqual([{ source: "acme/lib#1", target: FOCUS, kind: "closing" }]);
 });
 
-test("the same cross-repository pair written in mixed case: still one node per Item and one edge", () => {
-  const graph = relationGraph(linkedPr("acme/app", 1, [{ repo: "Acme/Lib", number: 1, kind: "mention" }]), [
+test("the same cross-repository pair written in mixed case: still one node per Item and one edge", async () => {
+  const graph = await relationGraph(linkedPr("acme/app", 1, [{ repo: "Acme/Lib", number: 1, kind: "mention" }]), [
     linkedPr("acme/lib", 1, [{ repo: "ACME/App", number: 1, kind: "closing" }]),
   ]);
   expect(graph.nodes.map((node) => node.id)).toEqual([FOCUS, "acme/lib#1"]);
