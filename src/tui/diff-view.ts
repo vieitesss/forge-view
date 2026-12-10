@@ -499,7 +499,9 @@ function tailOf(text: string, columns: number): string {
  * (`uid-…` twice), where the words that tell them apart sit past the start. The extension is paid
  * for before the room is split, and only while the name's own words keep three columns either side
  * of the mark: in a narrow tree `.test.ts` would fill the whole tail and say nothing the next file's
- * row does not say too, so the tail comes from the stem alone there (`uid…ems`, `uid…ctl`).
+ * row does not say too, so the tail comes from the stem alone there (`uid…tems`, `uid…-ctl`). Both
+ * ends come from one text at two places that never meet, so a stem too short to hold both gives way
+ * to the whole name (`file…name`) rather than to its own start drawn twice (`file…file`).
  */
 export function truncateMiddle(name: string, columns: number): string {
   if (widthOf(name) <= columns) return name;
@@ -509,12 +511,16 @@ export function truncateMiddle(name: string, columns: number): string {
   const dot = extensionAt(name);
   const own = dot > 0 ? name.slice(dot) : "";
   const whole = own !== "" && widthOf(own) + 6 <= room;
-  // Without the room for it, the tail comes from the stem alone: `.test.ts` on its own says nothing
-  // the next file's row does not say too, and the word in front of it is what tells them apart.
+  // Without the room for it, the tail is taken from the stem: `.test.ts` on its own says nothing the
+  // next file's row does not say too, and the word in front of it is what tells them apart.
   const stem = dot > 0 ? name.slice(0, dot) : name;
   const rest = room - (whole ? widthOf(own) : 0);
+  // The head and the tail are cut from one text at two places that never meet, so no character of the
+  // name is drawn twice. A stem no wider than the room cannot hold both: the whole name is cut
+  // instead (`file…name`), where cutting the stem alone drew its start at both ends (`file…file`).
+  const source = widthOf(stem) > rest ? stem : name;
   const head = Math.floor(rest / 2);
-  return `${cutCells(stem, 0, head).text}…${tailOf(stem, rest - head)}${whole ? own : ""}`;
+  return `${cutCells(source, 0, head).text}…${tailOf(source, rest - head)}${whole ? own : ""}`;
 }
 
 /**
@@ -568,13 +574,13 @@ function drawTree(frame: Frame, rect: Rect, view: DiffView, theme: Theme): void 
       return;
     }
     const countsX = drawCounts(frame, inner, y, node.entry.file.additions, node.entry.file.deletions, tone);
-    // The columns between a file's indent and its counts, and the name cut to them. The two that set
-    // the name past the fold marker's column go when the name does not fit: a name that keeps its
-    // start and its tail says more than a straight column of names does.
+    // The columns between a file's indent and its counts, and the name cut to them. The two cells that
+    // set the name past the fold marker's column stay even when the name does not fit, so a cut name
+    // and its whole siblings start in one column; those two cells come out of the name instead.
     const room = Math.max(0, countsX - 1 - x);
-    const padded = widthOf(node.name) + 2 <= room;
-    const name = truncateMiddle(node.name, Math.max(0, room - (padded ? 2 : 0)));
-    text(frame, x, y, `${padded ? "  " : ""}${name}`, tone({ bold: on }), inner);
+    const pad = Math.min(2, room);
+    const name = truncateMiddle(node.name, room - pad);
+    text(frame, x, y, `${" ".repeat(pad)}${name}`, tone({ bold: on }), inner);
   });
 }
 
