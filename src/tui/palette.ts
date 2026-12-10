@@ -9,10 +9,6 @@ import type { Color } from "tui";
 import { channelsOf as channelsIn, contrastOf, hexOf, luminanceOf, type Rgb } from "../colour.ts";
 import type { Tone } from "../marks.ts";
 
-/** The colours a state or a flag is drawn in: the roles src/marks.ts names for a mark's tone, and
- * the website's own `--ok`, `--closing` (bad), `--warn` (wait), `--merged` and `--muted`. */
-export type { Tone };
-
 /** Every colour the TUI takes from the website, as `#rrggbb`. */
 export interface Palette {
   /** Which of the two sets this one is: what tells a code token which of its two colours the terminal

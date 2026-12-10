@@ -9,8 +9,8 @@ import { drawLines, text, truncate, widthOf, type Frame, type Key, type Line, ty
 import type { ReviewThread } from "../github/index.ts";
 import { historyOf, type HistoryEvent, type HistorySource } from "../history.ts";
 import { ago } from "../home.ts";
-import { reviewState } from "../marks.ts";
-import { FOLD, NF, reviewStateMark, type Tone } from "./icons.ts";
+import { reviewState, type Tone } from "../marks.ts";
+import { FOLD, NF, reviewStateMark } from "./icons.ts";
 import { clampListTop } from "./item-list.ts";
 import type { Lay } from "./markdown.ts";
 import { pageOf } from "./page.ts";
@@ -91,7 +91,7 @@ function historyHeadline(entry: HistoryEvent): Headline {
     case "comment":
       return { words: entry.comment.author ?? "ghost", note: null };
     case "review":
-      return { words: `${entry.review.author ?? "ghost"} · ${reviewState(entry.review.state).words}`, note: null };
+      return { words: `${entry.review.author ?? "ghost"} · ${reviewState(entry.review.state)}`, note: null };
     case "thread":
       return { words: threadWhere(entry.thread), note: threadState(entry.thread) };
   }

@@ -1,22 +1,41 @@
 import { expect, test } from "bun:test";
 
-import type { CheckRun } from "./github/index.ts";
+import type { CheckRun, ChecksState, ReviewDecision } from "./github/index.ts";
 import { checksMark, copilotMark, reviewMark } from "./marks.ts";
 
 /** A check as GitHub reports it: only its conclusion matters to a counts word. */
 const check = (conclusion: string): CheckRun => ({ name: conclusion, status: "COMPLETED", conclusion, url: null });
 
-test("a draft carries no review flag", () => {
-  expect(reviewMark({ isDraft: true, reviewDecision: "CHANGES_REQUESTED" })).toBeNull();
+/** A value GitHub added after this code was written: the tables must fall back, not draw `undefined`. */
+const future = <T extends string>(value: string): T => value as unknown as T;
+
+test("a PR's review flag says each decision GitHub names, and an undecided PR needs a review", () => {
+  expect(reviewMark({ isDraft: false, reviewDecision: "APPROVED" })).toMatchObject({ word: "approved", tone: "ok" });
+  expect(reviewMark({ isDraft: false, reviewDecision: "CHANGES_REQUESTED" })).toMatchObject({
+    word: "changes requested",
+    tone: "bad",
+  });
+  expect(reviewMark({ isDraft: false, reviewDecision: "REVIEW_REQUIRED" })).toMatchObject({
+    word: "review needed",
+    tone: "muted",
+  });
+  expect(reviewMark({ isDraft: false, reviewDecision: null })).toMatchObject({ word: "review needed" });
 });
 
-test("an undecided PR needs a review", () => {
-  expect(reviewMark({ isDraft: false, reviewDecision: null })).toEqual({
-    key: "review-required",
-    tone: "muted",
-    word: "review needed",
-    label: "Review: needed",
-  });
+test("a draft carries no review flag, and neither does a decision this code does not know", () => {
+  expect(reviewMark({ isDraft: true, reviewDecision: "CHANGES_REQUESTED" })).toBeNull();
+  expect(reviewMark({ isDraft: false, reviewDecision: future<ReviewDecision>("DISMISSED") })).toBeNull();
+});
+
+test("a PR's checks flag says each state GitHub names, and none when it reported none", () => {
+  expect(checksMark("SUCCESS")).toMatchObject({ word: "checks passing", tone: "ok" });
+  expect(checksMark("FAILURE")).toMatchObject({ word: "checks failing", tone: "bad" });
+  expect(checksMark("PENDING")).toMatchObject({ word: "checks running", tone: "wait" });
+  expect(checksMark(null)).toBeNull();
+});
+
+test("a checks state this code does not know draws no flag", () => {
+  expect(checksMark(future<ChecksState>("QUEUED"))).toBeNull();
 });
 
 test("pending outranks a Verdict", () => {

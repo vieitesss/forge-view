@@ -124,8 +124,8 @@ const REVIEW_STATE: Record<string, string> = {
   pending: "pending",
 };
 
-/** A review's state in the two forms its page prints: the class it takes, and the words it reads as. */
-export function reviewState(state: Review["state"]): { className: string; words: string } {
-  const className = state.toLowerCase();
-  return { className, words: REVIEW_STATE[className] ?? className.replaceAll("_", " ") };
+/** A review's state in the words a page prints; the class where it is drawn is that page's. */
+export function reviewState(state: Review["state"]): string {
+  const key = state.toLowerCase();
+  return REVIEW_STATE[key] ?? key.replaceAll("_", " ");
 }

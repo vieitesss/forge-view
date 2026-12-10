@@ -12,8 +12,8 @@ import {
   reviewStateMark as reviewStateMeaning,
   type Mark as MarkMeaning,
   type MarkKey,
+  type Tone,
 } from "../marks.ts";
-import type { Tone } from "./palette.ts";
 
 /**
  * The octicons' code points, as the Nerd Fonts project assigns them (`nf-oct-*`). Their glyphs
@@ -41,9 +41,6 @@ export const NF = {
 
 /** The two fold markers a list draws before a line that opens or closes, on every screen that folds. */
 export const FOLD = { open: "▾", closed: "▸" } as const;
-
-/** Which colour a state or a flag is drawn in: the roles the palette names (src/tui/palette.ts). */
-export type { Tone };
 
 /** A mark from src/marks.ts as the TUI draws it: the NF glyph its key names, the colour its tone
  * names, and the word the Preview says for it. */

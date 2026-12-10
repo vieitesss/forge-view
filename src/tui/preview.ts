@@ -7,13 +7,14 @@ import { drawBox, drawLines, text, truncate, widthOf, wrap, type Frame, type Key
 import type { Item, ListedPR } from "../github/index.ts";
 import { linkRows } from "../github/links.ts";
 import { ago } from "../home.ts";
+import type { Tone } from "../marks.ts";
 import type { Store } from "../store/index.ts";
 import { ageText, drawScrollMark } from "./chrome.ts";
 import { flagWords, itemMark, type Mark } from "./icons.ts";
 import type { ItemRow } from "./item-list.ts";
 import type { Lay } from "./markdown.ts";
 import { pageOf } from "./page.ts";
-import { palette, type Tone } from "./palette.ts";
+import { palette } from "./palette.ts";
 
 /** Under this many columns the Preview hides and the list takes the screen (ADR 0006). */
 export const PREVIEW_MIN_COLUMNS = 100;
