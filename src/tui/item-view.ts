@@ -534,7 +534,7 @@ function drawEntryBody(frame: Frame, pane: Rect, view: HistoryView, entry: Histo
  * banded and every body under its own header. The pane is scrolled so the cursor's whole entry shows
  * while it fits, as the other lists scroll to their focus.
  */
-function drawHistory(frame: Frame, pane: Rect, view: HistoryView, now: number, lay: Lay, panel: Lay): void {
+function drawHistory(frame: Frame, pane: Rect, view: HistoryView, now: number, panel: Lay): void {
   const muted = frame.styles.style(frame.theme.muted);
   if (pane.rows < 1) return;
   if (!view.entries.length) {
@@ -547,7 +547,9 @@ function drawHistory(frame: Frame, pane: Rect, view: HistoryView, now: number, l
   if (content.rows < 1) return;
 
   const columns = Math.max(0, content.columns - 2 - KIND_COLUMNS);
-  const heights = view.entries.map((entry) => entryHeight(entry, view, frame, columns, lay));
+  // The heights are the bodies' own, laid out on the panel frame the bodies draw with: measured and
+  // drawn from one cache, so a frame drawn again lays and converts nothing.
+  const heights = view.entries.map((entry) => entryHeight(entry, view, panelFrame(frame), columns, panel));
   const offsets: number[] = [];
   let lines = 0;
   for (const height of heights) {
@@ -1048,7 +1050,7 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
         else if (content.rows > 0) drawDiff(frame, content, diffFor(detail), theme);
       } else if (state.tab === "history") {
         if (detail === null) loading(content);
-        else drawHistory(frame, content, historyFor(detail), now, lay, panelLay());
+        else drawHistory(frame, content, historyFor(detail), now, panelLay());
       }
     } else {
       // The split's Overview columns, a muted `│` divider, and the History in what the page has left.
@@ -1068,7 +1070,7 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
       // The History's prose wraps in `PROSE_COLUMNS` however much wider than that its pane runs.
       const prose: Rect = { ...history, columns: Math.min(history.columns, PROSE_COLUMNS) };
       if (detail === null) loading(prose);
-      else drawHistory(frame, prose, historyFor(detail), now, lay, panelLay());
+      else drawHistory(frame, prose, historyFor(detail), now, panelLay());
     }
 
     if (state.links.open && detail !== null) drawLinks(frame, content, bottom, ordered(links), detail.item);
