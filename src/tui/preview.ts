@@ -365,7 +365,13 @@ export function drawPreview(frame: Frame, rect: Rect, subject: PreviewSubject | 
       const ink = styles.style({ fg: palette().tone[part.tone] });
       const lead = part.glyph ? 2 : 0;
       const room = end - x - lead;
-      if (room <= 0) break;
+      if (room <= 0) {
+        // Not even this flag's glyph fits: the tail ends in `…` where the part before it stopped,
+        // taking that part's last column when it ran to the border, so nothing past this one is
+        // dropped without a mark.
+        text(frame, Math.min(x - 3, end - 1), y, "…", ink, inner);
+        break;
+      }
       if (part.glyph) {
         text(frame, x, y, part.glyph, ink, inner);
         x += lead;
