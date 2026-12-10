@@ -1692,6 +1692,53 @@ test("a failed fetch is an error line inside the page, not a 500", async () => {
   expect(html).toContain(`class="sidebar"`);
 });
 
+test("an Item GitHub does not resolve is a 404 that says what it looked for, drawn in the layout", async () => {
+  const poller = fakePoller(["acme/app"], {
+    errors: { "acme/app": "GraphQL: Could not resolve to an Issue with the number of 999999." },
+    itemRefreshFails: true,
+  });
+  const { store: s, handler } = app({ poller });
+  s.track("acme/app");
+
+  const res = await get(handler, "/item/acme/app/999999");
+  const html = await res.text();
+
+  expect(res.status).toBe(404);
+  expect(html).toContain("No Issue or PR #999999 in acme/app");
+  // gh's words for a node it does not have are the server's to read, not the owner's.
+  expect(html).not.toContain("could not load");
+  expect(html).toContain(`class="sidebar"`); // the page keeps the site around it
+  expect(html).toContain(`<a href="/">Home</a>`); // and a way back
+});
+
+test("an unknown path is a 404 in the layout with a way Home, and a route a program reads stays bare", async () => {
+  const { handler } = app();
+
+  const res = await get(handler, "/nothing");
+  const html = await res.text();
+
+  expect(res.status).toBe(404);
+  expect(html).toContain("No page at /nothing");
+  expect(html).toContain(`class="sidebar"`);
+  expect(html).toContain(`<a href="/">Home</a>`);
+
+  // A path under an API head is a program's: its 404 is the text one, never a page.
+  const api = await get(handler, "/api/nothing");
+  expect(api.status).toBe(404);
+  expect(await api.text()).toBe("not found");
+});
+
+test("an Item numbered with anything but digits is a 404 in the layout, never a skeleton", async () => {
+  const { handler } = app();
+
+  const res = await get(handler, "/item/acme/app/abc");
+  const html = await res.text();
+
+  expect(res.status).toBe(404);
+  expect(html).toContain("No Issue or PR #abc in acme/app");
+  expect(html).toContain(`class="sidebar"`);
+});
+
 test("an Item whose refresh throws sends its cached page first, then the error line", async () => {
   const rejections: unknown[] = [];
   const capture = (reason: unknown): number => rejections.push(reason);
