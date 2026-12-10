@@ -806,6 +806,7 @@ test("a repository with no cached listing streams its tabs and lists in once the
   // The tabs arrive with the lists they count, in the section the browser puts in their place.
   expect(settled(html)).toContain(`data-tab="prs"`);
   expect(settled(html)).toContain(`data-pane="issues"`);
+  expect(sections(html).filter((section) => section.name === "list")).toHaveLength(3); // and the lists themselves
 });
 
 test("a repository outside the Allowlist says so and is never fetched", async () => {
