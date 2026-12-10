@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 
-import { messageFor, timingRule } from "./lint.ts";
+import { messageFor, seamRule, timingRule } from "./lint.ts";
 
 /** The timing rule's message for one line of a test file, or null when the line is allowed. */
 const flagged = (line: string): string | null => timingRule.check(line);
@@ -27,6 +27,29 @@ test("a yield is not a sleep, and a timer a test never schedules is no violation
 
 test("the rule reads the test files, not the code they drive", () => {
   expect(timingRule.files).toEqual(["src/**/*.test.ts", "scripts/**/*.test.ts"]);
+});
+
+/** The seam rule's message for one line of a web module, or null when the line is allowed. */
+const reachesTui = (line: string): string | null => seamRule.check(line);
+
+test("a website module that imports from the TUI is pointed at the core", () => {
+  expect(reachesTui('import { PIECE, inkFor } from "../tui/diff-ink.ts";')).toContain("src/diff.ts");
+  expect(reachesTui('import { FOLD } from "../../tui/icons.ts";')).toContain("src/diff.ts");
+  // The `from` of an import split over lines, a side-effect import, and a dynamic one.
+  expect(reachesTui('} from "../tui/diff-view.ts";')).toContain("src/diff.ts");
+  expect(reachesTui('import "../tui/palette.ts";')).toContain("src/diff.ts");
+  expect(reachesTui('const view = await import("../tui/diff-view.ts");')).toContain("src/diff.ts");
+});
+
+test("the core and the module beside it are not the TUI", () => {
+  expect(reachesTui('import { inkFor, type Ink } from "../diff-ink.ts";')).toBeNull();
+  expect(reachesTui('import { rowsOf, startsOpen } from "../diff.ts";')).toBeNull();
+  expect(reachesTui('import { tuiNotes } from "./tui-notes.ts";')).toBeNull();
+  expect(reachesTui('const label = "see src/tui for the panel";')).toBeNull();
+});
+
+test("the seam rule reads the website, not the TUI", () => {
+  expect(seamRule.files).toEqual(["src/web/**/*.ts"]);
 });
 
 test("the one lock hold a message cannot order is allowed, and only that line", () => {

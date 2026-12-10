@@ -7,7 +7,7 @@
 // (ink.ts) and the browser reads them back off the stacked lines it was given, so both renderings
 // draw a line the same way.
 
-import { COLLAPSE_OVER, MARK, parsePatch, type Row, type SplitRow } from "../diff.ts";
+import { MARK, rowsOf, startsOpen, type Row, type SplitRow } from "../diff.ts";
 import type { ChangedFile } from "../github/index.ts";
 import { textHtml, type Painted } from "./code.ts";
 import { html, type SafeHtml } from "./html.ts";
@@ -27,27 +27,6 @@ const tokensAt = (ink: CodeInk | null, row: Row, side: "old" | "new"): readonly 
   ink === null ? undefined : (side === "old" ? ink.old : ink.new).get(row);
 
 const num = (n: number | null): SafeHtml => html`<span class="ln">${n}</span>`;
-
-/** How many patches' rows are kept: a page shows a PR's files, and every poll of it draws them again. */
-const KEEP_PATCHES = 64;
-
-/**
- * The rows a patch parses to, kept by the patch they came from. A poll re-renders the page it already
- * sent to see whether anything changed, and two things hang off the rows' identity: the ink, which
- * `ink.ts` caches on the rows array, and the parse itself. Without this a poll would tokenise every
- * Diff on the page again, for markup it throws away.
- */
-const parsed = new Map<string, Row[]>();
-
-export function rowsOf(patch: string): Row[] {
-  const known = parsed.get(patch);
-  if (known !== undefined) return known;
-  const rows = parsePatch(patch);
-  parsed.set(patch, rows);
-  const oldest = parsed.keys().next();
-  if (parsed.size > KEEP_PATCHES && !oldest.done) parsed.delete(oldest.value);
-  return rows;
-}
 
 /** A patch's stacked lines: the renderer the Diff pane and the Agent Panel's Activity share. */
 export function stackedHtml(rows: Row[], ink: CodeInk | null = null): SafeHtml {
@@ -84,10 +63,6 @@ function fileBlock(file: ChangedFile, inkOf: InkOf): SafeHtml {
   const body = rows.length ? stackedHtml(rows, open ? inkOf(file.path, rows) : null) : html`<p class="muted">No diff shown</p>`;
   return html`<details class="file"${open && html` open`}><summary><span class="name">${file.path}</span> <span class="add-count">+${file.additions}</span> <span class="del-count">−${file.deletions}</span></summary>${body}</details>`;
 }
-
-/** Whether a file's block starts open — and so whether its code is on screen and coloured: a file of
- * more than `COLLAPSE_OVER` changed lines starts folded, in both front ends. */
-export const startsOpen = (file: ChangedFile): boolean => file.additions + file.deletions <= COLLAPSE_OVER;
 
 /**
  * The Diff pane's content for a PR: heading with totals, the view switch, one block per file. It is

@@ -12,7 +12,7 @@ import type { BranchUpdateResult, Commit, CopilotRequestResult, FullItem, GhRunn
 import { fakeRex } from "../implement/fake-rex.ts";
 import type { Poller, PollerStatus } from "../poller/index.ts";
 import { openStore, type Store } from "../store/index.ts";
-import { tokenisedLines } from "../tui/diff-ink.ts";
+import { tokenisedLines } from "../diff-ink.ts";
 import { createAgentPanel } from "./agent-panel.ts";
 import { avatar } from "./avatar.ts";
 import { tokenStyles } from "./code.ts";
@@ -2660,48 +2660,14 @@ test("a refused request keeps GitHub's message and refreshes nothing", async () 
   expect(poller.refreshed).toEqual([]);
 });
 
-test("the Copilot route takes POST from this origin only", async () => {
-  let calls = 0;
-  const { store: s, handler } = app({
-    copilotReview: async () => {
-      calls++;
-      return { status: "requested" };
-    },
-  });
+test("the Copilot route takes POST, and any other method is refused with the one it takes", async () => {
+  const { store: s, handler } = app();
   s.track("acme/busy");
 
   const read = await get(handler, "/api/copilot-review/acme/busy/7");
-  const foreign = await post(handler, "/api/copilot-review/acme/busy/7", { origin: "https://elsewhere.example" });
 
   expect(read.status).toBe(405);
   expect(read.headers.get("allow")).toBe("POST");
-  expect(foreign.status).toBe(403);
-  expect(calls).toBe(0);
-});
-
-test("every refused POST shape is a 403 that never asks Copilot", async () => {
-  let calls = 0;
-  const { store: s, handler } = app({
-    copilotReview: async () => {
-      calls++;
-      return { status: "requested" };
-    },
-  });
-  s.track("acme/busy");
-  const path = "/api/copilot-review/acme/busy/7";
-  const raw = (url: string, headers: Record<string, string>) => handler(new Request(url, { method: "POST", headers }));
-
-  const answers = [
-    await raw(`${HERE}${path}`, {}), // no Origin at all
-    await raw(`${HERE}${path}`, { origin: "null" }), // sandboxed iframe, data: or file: page
-    await raw(`${HERE}${path}`, { origin: "http://" }), // malformed
-    await raw(`${HERE}${path}`, { origin: "https://elsewhere.example" }), // another page
-    await raw(`http://evil.test:4747${path}`, { origin: "http://evil.test:4747" }), // DNS rebinding
-    await raw(`${HERE}${path}`, { origin: HERE, "sec-fetch-site": "cross-site" }),
-  ];
-
-  expect(answers.map((res) => res.status)).toEqual([403, 403, 403, 403, 403, 403]);
-  expect(calls).toBe(0);
 });
 
 /* ---------- Pinned Issues: the owner's own list, the app's third write ---------- */
@@ -2727,19 +2693,15 @@ test("a POST pins an open Issue and a DELETE unpins it, both idempotent", async 
   expect(s.pins()).toEqual([]);
 });
 
-test("the pin route takes POST and DELETE from this origin only", async () => {
+test("the pin route takes POST and DELETE, and a read of it is a 405 that names both", async () => {
   const { store: s, handler } = app();
   s.track("acme/busy");
   s.putItem("acme/busy", 12, pinnedIssue("acme/busy", 12));
 
   const read = await get(handler, "/api/pin/acme/busy/12");
-  const foreign = await post(handler, "/api/pin/acme/busy/12", { origin: "https://elsewhere.example" });
-  const foreignDelete = await del(handler, "/api/pin/acme/busy/12", { origin: "https://elsewhere.example" });
 
   expect(read.status).toBe(405);
   expect(read.headers.get("allow")).toBe("POST, DELETE");
-  expect(foreign.status).toBe(403);
-  expect(foreignDelete.status).toBe(403);
   expect(s.pins()).toEqual([]);
 });
 
@@ -2952,24 +2914,15 @@ test("a rate limit answers 502 with the message the client shows inline, and sto
   expect(poller.backedOff.map((error) => error.resetAt)).toEqual([resetAt]);
 });
 
-test("the update route takes POST from this origin only", async () => {
-  let calls = 0;
-  const { store: s, handler } = app({
-    updateBranch: async () => {
-      calls++;
-      return { status: "updated" };
-    },
-  });
+test("the update route takes POST, and a read of it is a 405 that names it", async () => {
+  const { store: s, handler } = app();
   s.track("acme/busy");
   s.putItem("acme/busy", 7, behind("acme/busy", 7));
 
   const read = await get(handler, "/api/update-branch/acme/busy/7");
-  const foreign = await post(handler, "/api/update-branch/acme/busy/7", { origin: "https://elsewhere.example" });
 
   expect(read.status).toBe(405);
   expect(read.headers.get("allow")).toBe("POST");
-  expect(foreign.status).toBe(403);
-  expect(calls).toBe(0);
 });
 
 test("a PR that is behind its base, and whose branch the owner may update, shows the button", async () => {
@@ -3077,16 +3030,14 @@ test("a track that could not reach GitHub answers 502 with the words, and tracks
   expect(poller.refreshed).toEqual([]);
 });
 
-test("the track route is a POST from this origin only, and asks GitHub nothing before it is one", async () => {
+test("the track route is a POST, and asks GitHub nothing before it is one", async () => {
   const { runner, asked } = checking();
   const { handler } = app({ githubRunner: runner });
 
   const read = await get(handler, "/api/track/acme/busy");
-  const foreign = await post(handler, "/api/track/acme/busy", { origin: "https://elsewhere.example" });
 
   expect(read.status).toBe(405);
   expect(read.headers.get("allow")).toBe("POST");
-  expect(foreign.status).toBe(403);
   expect(asked).toEqual([]);
 });
 
@@ -3256,16 +3207,14 @@ test("untracking a repository outside the Allowlist is a 404 that forgets nothin
   expect(s.trackedRepositories()).toEqual([]);
 });
 
-test("the untrack route is a POST from this origin only", async () => {
+test("the untrack route is a POST, and a read of it untracks nothing", async () => {
   const { store: s, handler } = app();
   s.track("acme/busy");
 
   const read = await get(handler, "/api/untrack/acme/busy");
-  const foreign = await post(handler, "/api/untrack/acme/busy", { origin: "https://elsewhere.example" });
 
   expect(read.status).toBe(405);
   expect(read.headers.get("allow")).toBe("POST");
-  expect(foreign.status).toBe(403);
   expect(s.trackedRepositories()).toEqual(["acme/busy"]);
 });
 

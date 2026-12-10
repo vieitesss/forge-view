@@ -4,7 +4,7 @@ import { createTestApp, widthOf } from "tui";
 import type { ChangedFile } from "../github/index.ts";
 import { whenHighlighted } from "../highlight.ts";
 import { DIFF_HINTS, DIFF_SECTIONS, builtLineLists, createDiffView, diffKey, drawDiff, measuredBreaks, measuredHeights, revealLine, truncateMiddle, type DiffIntent, type DiffRemembered } from "./diff-view.ts";
-import { FRAME_LINES, tokenisedLines } from "./diff-ink.ts";
+import { FRAME_LINES, tokenisedLines } from "../diff-ink.ts";
 import { DARK, LIGHT, usePalette } from "./palette.ts";
 
 /** The sketch's PR: a workflow file, a nested directory of two files, a second directory, a

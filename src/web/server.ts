@@ -20,13 +20,13 @@ import { searchIndex } from "../search-index.ts";
 import type { Cached, Store } from "../store/index.ts";
 import { track, untrack, untrackLoss } from "../track.ts";
 import { createAgentPanel } from "./agent-panel.ts";
+import { writeItem, writeRepo, writeRequest } from "./gate.ts";
 import { HOME_TITLE, emptyMessage, homeContent, repoSection, skeletonSection } from "./home.ts";
 import { graphData } from "./graph.ts";
 import { html, type Child, type SafeHtml } from "./html.ts";
 import { ITEM_PARTS, itemPage, itemParts, itemSkeleton, itemStreamedParts, untrackedItem, type ItemPart } from "./item.ts";
 import { STYLES_VERSION, page, pageEnd, repoShort, sectionChunk } from "./layout.ts";
 import { repoPage, repoSkeleton, repoStreamedLists, untrackedRepo } from "./repo.ts";
-import { sameOrigin } from "./same-origin.ts";
 import { search } from "./search.ts";
 import { STYLES } from "./styles.ts";
 
@@ -441,12 +441,9 @@ export function createHandler(deps: AppDeps): (request: Request) => Promise<Resp
    * went through refreshes what the click changed, so the pending state survives a reload.
    */
   async function requestCopilot(owner: string, name: string, rawNumber: string, request: Request): Promise<Response> {
-    if (request.method !== "POST") return new Response("method not allowed", { status: 405, headers: { allow: "POST" } });
-    // Every request to this server is same-origin: another page's POST spends the owner's credits.
-    if (!sameOrigin(request)) return new Response("forbidden", { status: 403 });
-
-    const ref = parseItemRef(owner, name, rawNumber);
-    if (!ref || !store.trackedRepositories().includes(ref.repo)) return new Response("not found", { status: 404 });
+    // Another page's POST spends the owner's credits: the gate answers before GitHub is asked.
+    const ref = writeItem(store, request, { owner, name, number: rawNumber }, ["POST"]);
+    if (!ref.ok) return ref.response;
 
     const result = await copilotReview(ref.repo, ref.number);
     if (result.status !== "error") {
@@ -480,11 +477,8 @@ export function createHandler(deps: AppDeps): (request: Request) => Promise<Resp
    * click that went through waits for the queued merge to land, because the write made it stale.
    */
   async function requestBranchUpdate(owner: string, name: string, rawNumber: string, request: Request): Promise<Response> {
-    if (request.method !== "POST") return new Response("method not allowed", { status: 405, headers: { allow: "POST" } });
-    if (!sameOrigin(request)) return new Response("forbidden", { status: 403 });
-
-    const ref = parseItemRef(owner, name, rawNumber);
-    if (!ref || !store.trackedRepositories().includes(ref.repo)) return new Response("not found", { status: 404 });
+    const ref = writeItem(store, request, { owner, name, number: rawNumber }, ["POST"]);
+    if (!ref.ok) return ref.response;
 
     const item = store.itemSummary(ref.repo, ref.number);
     if (item?.kind !== "pr" || item.state !== "OPEN") return new Response("not found", { status: 404 });
@@ -513,13 +507,12 @@ export function createHandler(deps: AppDeps): (request: Request) => Promise<Resp
    * spelling and starts refreshing at once, so the page it goes to has something to show.
    */
   async function requestTrack(owner: string, name: string, request: Request): Promise<Response> {
-    if (request.method !== "POST") return new Response("method not allowed", { status: 405, headers: { allow: "POST" } });
-    if (!sameOrigin(request)) return new Response("forbidden", { status: 403 });
+    // The Allowlist test is the one check Track itself makes: the path names the repository the
+    // owner is about to add, so the gate leaves that test out and takes this origin and POST.
+    const tracked = writeRepo(store, request, { owner, name }, ["POST"], false);
+    if (!tracked.ok) return tracked.response;
 
-    const display = `${owner}/${name}`;
-    if (parseRepo(display) === null) return new Response("not found", { status: 404 });
-
-    const result = await track(store, display, githubRunner);
+    const result = await track(store, tracked.repo.display, githubRunner);
     if (result.status !== "tracked") return Response.json({ error: result.message }, { status: result.status === "not-found" ? 404 : 502 });
     // Not awaited: the page that asked goes to the repository now and its sections stream in.
     void poller.refreshRepo(result.repo);
@@ -535,11 +528,9 @@ export function createHandler(deps: AppDeps): (request: Request) => Promise<Resp
    * Repository").
    */
   function requestUntrack(owner: string, name: string, request: Request): Response {
-    if (request.method !== "POST") return new Response("method not allowed", { status: 405, headers: { allow: "POST" } });
-    if (!sameOrigin(request)) return new Response("forbidden", { status: 403 });
-
-    const id = parseRepo(`${owner}/${name}`)?.id;
-    if (id === undefined || !store.trackedRepositories().includes(id)) return new Response("not found", { status: 404 });
+    const tracked = writeRepo(store, request, { owner, name }, ["POST"]);
+    if (!tracked.ok) return tracked.response;
+    const id = tracked.repo.id;
 
     // Both kinds of record are the app's own state, and the sentence counts them together: the
     // store keeps the pins, the panel its Agent Sessions.
@@ -559,17 +550,12 @@ export function createHandler(deps: AppDeps): (request: Request) => Promise<Resp
    * is still a success.
    */
   function requestPin(owner: string, name: string, rawNumber: string, request: Request): Response {
-    if (request.method !== "POST" && request.method !== "DELETE") {
-      return new Response("method not allowed", { status: 405, headers: { allow: "POST, DELETE" } });
-    }
-    if (!sameOrigin(request)) return new Response("forbidden", { status: 403 });
+    // The store makes the Allowlist check itself: false is a repository outside it, a 404 like a
+    // pin's, so the gate parses the Item and leaves that test to the store.
+    const ref = writeItem(store, request, { owner, name, number: rawNumber }, ["POST", "DELETE"], false);
+    if (!ref.ok) return ref.response;
 
-    const ref = parseItemRef(owner, name, rawNumber);
-    if (!ref) return new Response("not found", { status: 404 });
-    if (request.method === "DELETE") {
-      // The store makes the Allowlist check itself: false is a repository outside it, a 404 like a pin's.
-      return new Response(null, { status: store.unpin(ref.repo, ref.number) ? 204 : 404 });
-    }
+    if (request.method === "DELETE") return new Response(null, { status: store.unpin(ref.repo, ref.number) ? 204 : 404 });
 
     // The store answers what the pin was refused for: a missing repository or Item is a 404, an
     // Item it will not pin — a PR, a closed Issue — is a 409. Either says so in the owner's words.
@@ -660,9 +646,9 @@ export function createHandler(deps: AppDeps): (request: Request) => Promise<Resp
         return requestPin(b, c, parts[4]!, request);
       }
       if (review && pathname === "/api/feedback/send") {
-        if (request.method !== "POST") return new Response("method not allowed", { status: 405, headers: { allow: "POST" } });
-        if (!sameOrigin(request)) return new Response("forbidden", { status: 403 });
-        return await sendFeedback(request, clock);
+        // The overlay's send writes a folder on this machine, so it takes this origin and POST only.
+        const write = writeRequest(request, ["POST"]);
+        return write.ok ? await sendFeedback(request, clock) : write.response;
       }
       if (head === "assets" && a === "styles.css" && parts.length === 2) return get(() => stylesheet(url, request));
       if (head === "assets" && a && parts.length === 2) {
