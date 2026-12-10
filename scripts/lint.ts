@@ -92,8 +92,22 @@ export const timingRule: Rule = {
   },
 };
 
+/**
+ * The website and the TUI are two front ends over one core: a patch is read through `src/diff.ts` and
+ * painted through `src/diff-ink.ts`, so nothing under `src/web` reaches into `src/tui`. The reach goes
+ * one way only, and this rule holds it: an import is the whole of the edge.
+ */
+export const seamRule: Rule = {
+  files: ["src/web/**/*.ts"],
+  check: (line) =>
+    /\bfrom\s*["'][^"']*\/tui\/|\bimport\s*\(\s*["'][^"']*\/tui\/|\bimport\s+["'][^"']*\/tui\//.test(line)
+      ? "the website reads a patch through src/diff.ts, never the TUI: nothing under src/web imports from src/tui"
+      : null,
+};
+
 const rules: Rule[] = [
   timingRule,
+  seamRule,
   {
     // Server code reads time through the injected Clock so tests can fake it.
     // Browser bundles (src/web/client, the review overlay) have no Clock.

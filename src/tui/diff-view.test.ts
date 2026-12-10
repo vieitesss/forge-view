@@ -4,7 +4,7 @@ import { createTestApp, widthOf } from "tui";
 import type { ChangedFile } from "../github/index.ts";
 import { whenHighlighted } from "../highlight.ts";
 import { DIFF_HINTS, DIFF_SECTIONS, builtLineLists, createDiffView, diffKey, drawDiff, measuredBreaks, measuredHeights, revealLine, truncateMiddle, type DiffRemembered } from "./diff-view.ts";
-import { FRAME_LINES, tokenisedLines } from "./diff-ink.ts";
+import { FRAME_LINES, tokenisedLines } from "../diff-ink.ts";
 import { DARK, LIGHT, usePalette } from "./palette.ts";
 import type { PaneIntent } from "./screen.ts";
 

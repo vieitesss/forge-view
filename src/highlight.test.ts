@@ -25,11 +25,21 @@ test("a path's language is its extension's, and nothing else", () => {
   expect(languageOf("src/.gitignore")).toBeNull();
 });
 
-test("a TypeScript block comes back as the same text, one colour per scheme", async () => {
-  const first = highlight("src/greeting.ts", "new", SNIPPET.join("\n"));
-  // Nothing is highlighted before the highlighter is built: the caller draws what it drew before.
-  expect(first).toBeNull();
+test("a caller that asks before the highlighter is built is given nothing, not a wait", () => {
+  // The first ask of a process, where the draw keeps drawing what it drew before instead of holding
+  // the frame. A fresh process, because this one has built the highlighter for the tests above:
+  // which file reaches the highlighter first is not this file's to say.
+  const highlight = new URL("./highlight.ts", import.meta.url).href;
+  const probe = [
+    `const { highlight } = await import(${JSON.stringify(highlight)});`,
+    'if (highlight("src/greeting.ts", "new", "const count = 1;") !== null) process.exit(1);',
+  ].join("\n");
+  const child = Bun.spawnSync([process.execPath, "-e", probe], { cwd: import.meta.dir, stderr: "pipe" });
+  expect(child.exitCode, child.stderr.toString()).toBe(0);
+});
 
+test("a TypeScript block comes back as the same text, one colour per scheme", async () => {
+  highlight("src/greeting.ts", "new", SNIPPET.join("\n")); // asks for the language this path is written in
   await highlighted();
   const block = highlight("src/greeting.ts", "new", SNIPPET.join("\n"));
 

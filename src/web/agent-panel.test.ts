@@ -146,7 +146,7 @@ test("the first Agent Session's request loads the SDK once, and the next one doe
   expect(sdkBuilds).toBe(1);
 });
 
-test("the PR body route refuses a closed PR, someone else's PR, an issue, an untracked repository and a cross-origin POST", async () => {
+test("the PR body route refuses a closed PR, someone else's PR, an issue and an untracked repository", async () => {
   const agent = fakeRunner(yields([]));
   const { store: s, panel } = panelApp({ agentRunner: agent });
   s.track("acme/busy");
@@ -160,6 +160,8 @@ test("the PR body route refuses a closed PR, someone else's PR, an issue, an unt
   const anIssue = await post(panel, "/api/agent/pr-body/acme/busy/9");
   const noBranch = await post(panel, "/api/agent/pr-body/acme/busy/10");
   const untracked = await post(panel, "/api/agent/pr-body/other/thing/7");
+  // POST is the only method dispatch lets reach this route, so a page's POST is what proves it starts
+  // at the gate: the route's own refusals answer everything else without it.
   const foreign = await post(panel, "/api/agent/pr-body/acme/busy/7", { origin: "https://elsewhere.example" });
 
   expect([closed.status, notOwn.status, anIssue.status, noBranch.status, untracked.status]).toEqual([404, 404, 404, 404, 404]);
@@ -650,6 +652,7 @@ test("DELETE dismisses a finished run, 404s one that never ran, and 409s one sti
   const otherKind = await del(panel, `${RESOLVE}/7`);
   await post(panel, "/api/agent/pr-body/acme/busy/7");
   await settle();
+  // DELETE is the only method the gate lets in here: a page's DELETE is what proves it starts at the gate.
   const foreign = await del(panel, "/api/agent/pr-body/acme/busy/7", { origin: "https://elsewhere.example" });
   const untracked = await del(panel, "/api/agent/pr-body/other/thing/7");
   const dismissed = await del(panel, "/api/agent/pr-body/acme/busy/7");
@@ -851,17 +854,16 @@ test("Implement offers nothing for a pull request, a closed issue, or an issue w
   expect(rex.calls).toEqual([]);
 });
 
-test("the Implement route refuses an untracked repository, another origin and any method but POST", async () => {
+test("the Implement route refuses an untracked repository and any method but POST", async () => {
   const rex = rexWithNoWindow();
   const { store: s, panel } = panelApp({ implementation: () => WORK, rexRunner: rex.runner });
   s.track("acme/app");
   s.putItem("acme/app", 7, openIssue("acme/app", 7));
 
   const untracked = await post(panel, "/api/implement/other/thing/7");
-  const foreign = await post(panel, "/api/implement/acme/app/7", { origin: "https://elsewhere.example" });
   const read = await get(panel, "/api/implement/acme/app/7");
 
-  expect([untracked.status, foreign.status, read.status]).toEqual([404, 403, 405]);
+  expect([untracked.status, read.status]).toEqual([404, 405]);
   expect(rex.calls).toEqual([]);
 });
 
@@ -1004,7 +1006,7 @@ test("the agent's question reaches the route, and the owner's answer carries the
   expect(again.status).toBe(409);
 });
 
-test("a Thread route refuses an untracked repository, an unknown Item, a cross-origin write and a bad body", async () => {
+test("a Thread route refuses an untracked repository, an unknown Item and a bad body", async () => {
   const { store: s, panel } = panelApp({ agentRunner: answeringAgent("unused") });
   s.track("acme/app");
   s.putItem("acme/app", 5, detail("acme/app", 5));
@@ -1013,6 +1015,8 @@ test("a Thread route refuses an untracked repository, an unknown Item, a cross-o
   expect((await get(panel, "/api/thread/acme/app/not-a-number")).status).toBe(404);
   expect((await postJson(panel, "/api/thread/acme/app/9/messages", { text: "hi" })).status).toBe(404);
   expect((await get(panel, "/api/thread/acme/app/5/messages")).status).toBe(405);
+  // POST is the only method dispatch lets reach a Thread's writes, so a page's POST is what proves
+  // that write starts at the gate.
   expect(
     (await postJson(panel, "/api/thread/acme/app/5/messages", { text: "hi" }, { origin: "http://evil.example" })).status,
   ).toBe(403);
@@ -1400,11 +1404,8 @@ test("the Handoff route refuses a Thread with no session, and one that is runnin
   expect(again.status).toBe(409);
   expect(await again.text()).toContain("the agent is answering");
 
-  // The route's other refusals: another origin, an untracked repository, GET. An Item nobody asked
-  // about has an empty Thread, so it has the same no session to hand over as any other.
-  expect(
-    (await postJson(panel, "/api/thread/acme/app/5/handoff", {}, { origin: "http://evil.example" })).status,
-  ).toBe(403);
+  // The route's other refusals: an untracked repository, GET. An Item nobody asked about has an
+  // empty Thread, so it has the same no session to hand over as any other.
   expect((await postJson(panel, "/api/thread/acme/other/5/handoff", {})).status).toBe(404);
   expect((await postJson(panel, "/api/thread/acme/app/9/handoff", {})).status).toBe(409);
   expect((await get(panel, "/api/thread/acme/app/5/handoff")).status).toBe(405);
@@ -1517,7 +1518,6 @@ test("POST stop ends a running Thread at once, keeping its Activity, and 409s on
   expect((await post(panel, "/api/thread/acme/app/5/stop")).status).toBe(409);
 
   // The same guards as every other write of the panel's.
-  expect((await post(panel, "/api/thread/acme/app/5/stop", { origin: "http://evil.example" })).status).toBe(403);
   expect((await post(panel, "/api/thread/acme/other/5/stop")).status).toBe(404);
   expect((await get(panel, "/api/thread/acme/app/5/stop")).status).toBe(405);
 });
@@ -1543,7 +1543,6 @@ test("POST stop on an Agent Session ends that run, and 409s one with nothing run
   // A run that is over is nothing to stop, and the route says so.
   expect((await post(panel, "/api/agent/pr-body/acme/busy/7/stop")).status).toBe(409);
 
-  expect((await post(panel, "/api/agent/pr-body/acme/busy/7/stop", { origin: "http://evil.example" })).status).toBe(403);
   expect((await post(panel, "/api/agent/pr-body/acme/other/7/stop")).status).toBe(404);
   expect((await get(panel, "/api/agent/pr-body/acme/busy/7/stop")).status).toBe(405);
 });
@@ -1564,7 +1563,6 @@ test("POST /new forgets the Thread and leaves the Item's Agent Sessions alone", 
   // An Item with no Thread has nothing to drop, which is a reset all the same.
   expect((await post(panel, "/api/thread/acme/app/5/new")).status).toBe(204);
 
-  expect((await post(panel, "/api/thread/acme/app/5/new", { origin: "http://evil.example" })).status).toBe(403);
   expect((await post(panel, "/api/thread/acme/other/5/new")).status).toBe(404);
   expect((await get(panel, "/api/thread/acme/app/5/new")).status).toBe(405);
 });

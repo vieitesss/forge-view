@@ -19,11 +19,10 @@ import type { Item, ItemDetail } from "../github/index.ts";
 import { coloured } from "../highlight.ts";
 import { openImplementation, type Implementation, type RexRunner } from "../implement/index.ts";
 import type { Poller } from "../poller/index.ts";
-import { parseItemRef } from "../repo-id.ts";
 import type { Store } from "../store/index.ts";
 import { tokenStyles } from "./code.ts";
+import { trackedItem, writeItem } from "./gate.ts";
 import type { SafeHtml } from "./html.ts";
-import { sameOrigin } from "./same-origin.ts";
 import {
   AGENT_COMMANDS,
   agentPanel,
@@ -253,17 +252,6 @@ export function createAgentPanel(deps: AgentPanelDeps): AgentPanel {
   // a turn that ends leaves nothing for the poller to refresh.
   const threads = createThreads({ runner: agentRunner, clock, store });
 
-  /**
-   * The ref a panel route acts on: an `owner/name` and a number in a Tracked Repository, or the
-   * 404 the guard refuses with. Every route below goes through it before it reads a record, starts
-   * a run or opens a terminal, so none of them reaches a repository outside the Allowlist.
-   */
-  function panelRef(owner: string, name: string, rawNumber: string): { repo: string; number: number } | Response {
-    const ref = parseItemRef(owner, name, rawNumber);
-    if (ref === null || !store.trackedRepositories().includes(ref.repo)) return new Response("not found", { status: 404 });
-    return ref;
-  }
-
   /** The Agent button and the Agent Panel as both a load and a swap render them: one composition. */
   function partsOf(detail: ItemDetail): AgentPanelParts {
     const { repo, number } = detail.item;
@@ -277,10 +265,10 @@ export function createAgentPanel(deps: AgentPanelDeps): AgentPanel {
   }
 
   /**
-   * POST /api/agent/<kind>/<owner>/<name>/<n>: one Agent Session's button. Same guards as the
-   * other writes — this origin, a Tracked Repository — plus the kind's own gate on the PR GitHub
-   * just described. The run takes minutes, so the answer is the session it started; GET on the
-   * same path says where that session stands, and DELETE dismisses a finished one.
+   * POST /api/agent/<kind>/<owner>/<name>/<n>: one Agent Session's button. The gate, then the
+   * kind's own rule on the PR GitHub just described. The run takes minutes, so the answer is the
+   * session it started; GET on the same path says where that session stands, and DELETE dismisses
+   * a finished one.
    */
   async function requestAgent(
     kind: AgentSessionKind,
@@ -289,10 +277,8 @@ export function createAgentPanel(deps: AgentPanelDeps): AgentPanel {
     rawNumber: string,
     request: Request,
   ): Promise<Response> {
-    if (!sameOrigin(request)) return new Response("forbidden", { status: 403 });
-
-    const ref = panelRef(owner, name, rawNumber);
-    if (ref instanceof Response) return ref;
+    const ref = writeItem(store, request, { owner, name, number: rawNumber }, ["POST"]);
+    if (!ref.ok) return ref.response;
 
     // The page's copy can be a poll old, and the write is the one moment it matters: read the
     // Item again, then judge the Item GitHub just described. A read that failed leaves only the
@@ -325,8 +311,8 @@ export function createAgentPanel(deps: AgentPanelDeps): AgentPanel {
    * recorded, so the page can swap a run's Activity in while it runs; 404 when none was started.
    */
   function agentStatus(kind: AgentSessionKind, owner: string, name: string, rawNumber: string): Response {
-    const ref = panelRef(owner, name, rawNumber);
-    if (ref instanceof Response) return ref;
+    const ref = trackedItem(store, { owner, name, number: rawNumber });
+    if (!ref.ok) return ref.response;
     const session = sessions.get(ref.repo, ref.number, kind);
     return session
       ? Response.json({ status: session.state, activity: session.activity.length })
@@ -344,10 +330,8 @@ export function createAgentPanel(deps: AgentPanelDeps): AgentPanel {
     rawNumber: string,
     request: Request,
   ): Response {
-    if (!sameOrigin(request)) return new Response("forbidden", { status: 403 });
-
-    const ref = panelRef(owner, name, rawNumber);
-    if (ref instanceof Response) return ref;
+    const ref = writeItem(store, request, { owner, name, number: rawNumber }, ["DELETE"]);
+    if (!ref.ok) return ref.response;
 
     const result = sessions.dismiss(ref.repo, ref.number, kind);
     if (result === "dismissed") return new Response(null, { status: 204 });
@@ -357,8 +341,8 @@ export function createAgentPanel(deps: AgentPanelDeps): AgentPanel {
 
   /** GET /api/thread/<owner>/<name>/<n>: the Item's Thread, empty for an Item nobody asked about. */
   function threadStatus(owner: string, name: string, rawNumber: string): Response {
-    const ref = panelRef(owner, name, rawNumber);
-    return ref instanceof Response ? ref : Response.json(threads.get(ref.repo, ref.number));
+    const ref = trackedItem(store, { owner, name, number: rawNumber });
+    return ref.ok ? Response.json(threads.get(ref.repo, ref.number)) : ref.response;
   }
 
   /**
@@ -368,8 +352,8 @@ export function createAgentPanel(deps: AgentPanelDeps): AgentPanel {
    * may draw a colour pair the page had not drawn when it was served.
    */
   async function panelSwap(owner: string, name: string, rawNumber: string): Promise<Response> {
-    const ref = panelRef(owner, name, rawNumber);
-    if (ref instanceof Response) return ref;
+    const ref = trackedItem(store, { owner, name, number: rawNumber });
+    if (!ref.ok) return ref.response;
     const detail = store.getItem(ref.repo, ref.number)?.value;
     if (!detail) return new Response("not found", { status: 404 });
     const { button, panel: aside } = await coloured(() => partsOf(detail));
@@ -387,10 +371,8 @@ export function createAgentPanel(deps: AgentPanelDeps): AgentPanel {
     rawNumber: string,
     request: Request,
   ): Promise<Response> {
-    if (!sameOrigin(request)) return new Response("forbidden", { status: 403 });
-
-    const ref = panelRef(owner, name, rawNumber);
-    if (ref instanceof Response) return ref;
+    const ref = writeItem(store, request, { owner, name, number: rawNumber }, ["POST"]);
+    if (!ref.ok) return ref.response;
 
     const text = textOf(await jsonOf(request));
     if (text === null) return new Response("a message needs the owner's text", { status: 400 });
@@ -414,10 +396,8 @@ export function createAgentPanel(deps: AgentPanelDeps): AgentPanel {
     rawNumber: string,
     request: Request,
   ): Promise<Response> {
-    if (!sameOrigin(request)) return new Response("forbidden", { status: 403 });
-
-    const ref = panelRef(owner, name, rawNumber);
-    if (ref instanceof Response) return ref;
+    const ref = writeItem(store, request, { owner, name, number: rawNumber }, ["POST"]);
+    if (!ref.ok) return ref.response;
 
     const answers = answersOf(await jsonOf(request));
     if (answers === null) {
@@ -437,10 +417,8 @@ export function createAgentPanel(deps: AgentPanelDeps): AgentPanel {
    * same words the Thread's other routes use.
    */
   function resetThread(owner: string, name: string, rawNumber: string, request: Request): Response {
-    if (!sameOrigin(request)) return new Response("forbidden", { status: 403 });
-
-    const ref = panelRef(owner, name, rawNumber);
-    if (ref instanceof Response) return ref;
+    const ref = writeItem(store, request, { owner, name, number: rawNumber }, ["POST"]);
+    if (!ref.ok) return ref.response;
 
     const result = threads.reset(ref.repo, ref.number);
     if (result === "reset") return new Response(null, { status: 204 });
@@ -453,10 +431,8 @@ export function createAgentPanel(deps: AgentPanelDeps): AgentPanel {
    * nothing in flight has nothing to stop.
    */
   function stopThread(owner: string, name: string, rawNumber: string, request: Request): Response {
-    if (!sameOrigin(request)) return new Response("forbidden", { status: 403 });
-
-    const ref = panelRef(owner, name, rawNumber);
-    if (ref instanceof Response) return ref;
+    const ref = writeItem(store, request, { owner, name, number: rawNumber }, ["POST"]);
+    if (!ref.ok) return ref.response;
 
     if (threads.stop(ref.repo, ref.number) === "stopped") return new Response(null, { status: 204 });
     return new Response("nothing is running for this Thread", { status: 409 });
@@ -473,10 +449,8 @@ export function createAgentPanel(deps: AgentPanelDeps): AgentPanel {
     rawNumber: string,
     request: Request,
   ): Response {
-    if (!sameOrigin(request)) return new Response("forbidden", { status: 403 });
-
-    const ref = panelRef(owner, name, rawNumber);
-    if (ref instanceof Response) return ref;
+    const ref = writeItem(store, request, { owner, name, number: rawNumber }, ["POST"]);
+    if (!ref.ok) return ref.response;
 
     if (sessions.stop(ref.repo, ref.number, kind) === "stopped") return new Response(null, { status: 204 });
     return new Response(`a ${kind} run is not going for this pull request`, { status: 409 });
@@ -488,10 +462,8 @@ export function createAgentPanel(deps: AgentPanelDeps): AgentPanel {
    * waiting takes none, and one with no session has nothing to hand over.
    */
   function startThreadHandoff(owner: string, name: string, rawNumber: string, request: Request): Response {
-    if (!sameOrigin(request)) return new Response("forbidden", { status: 403 });
-
-    const ref = panelRef(owner, name, rawNumber);
-    if (ref instanceof Response) return ref;
+    const ref = writeItem(store, request, { owner, name, number: rawNumber }, ["POST"]);
+    if (!ref.ok) return ref.response;
 
     const result = threads.handoff(ref.repo, ref.number);
     if (result === "started") return Response.json({ status: "running" }, { status: 202 });
@@ -499,9 +471,9 @@ export function createAgentPanel(deps: AgentPanelDeps): AgentPanel {
   }
 
   /**
-   * POST /api/implement/<owner>/<name>/<n>: the owner's manager, opened in a Rex terminal. Same
-   * guards as the other writes — this origin, a Tracked Repository, an open issue — plus a
-   * directory to open it in, which must exist. Nothing is recorded: the terminal is the record.
+   * POST /api/implement/<owner>/<name>/<n>: the owner's manager, opened in a Rex terminal. The
+   * gate, then the Item's own rule — an open Issue — and a directory to open it in, which must
+   * exist. Nothing is recorded: the terminal is the record.
    */
   async function requestImplementation(
     owner: string,
@@ -509,11 +481,8 @@ export function createAgentPanel(deps: AgentPanelDeps): AgentPanel {
     rawNumber: string,
     request: Request,
   ): Promise<Response> {
-    if (request.method !== "POST") return new Response("method not allowed", { status: 405, headers: { allow: "POST" } });
-    if (!sameOrigin(request)) return new Response("forbidden", { status: 403 });
-
-    const ref = panelRef(owner, name, rawNumber);
-    if (ref instanceof Response) return ref;
+    const ref = writeItem(store, request, { owner, name, number: rawNumber }, ["POST"]);
+    if (!ref.ok) return ref.response;
 
     const item = store.itemSummary(ref.repo, ref.number);
     if (item?.kind !== "issue" || item.state !== "OPEN") return new Response("not found", { status: 404 });
