@@ -6,8 +6,10 @@
 // The Diff's lines and a Markdown body's fenced blocks both draw through here, so a token looks the
 // same wherever it is shown, and every character of it still goes through `html`'s escaping.
 
+import { blend, contrast } from "../colour.ts";
 import { plainColours, type Highlighted, type Token } from "../highlight.ts";
 import { esc, html, raw, type SafeHtml } from "./html.ts";
+import { tokenSurfaces } from "./styles.ts";
 
 /** A run of code in one colour: its characters, and the class naming the colour pair it is drawn
  * with — what the browser reads back off the markup it builds the split view from. */
@@ -36,6 +38,34 @@ let pairs = 0;
 /** Whether two colours are the same one: the themes spell the same colour in either case. */
 const sameColour = (one: string, other: string): boolean => one.toLowerCase() === other.toLowerCase();
 
+/** AA's 4.5:1 with a hair of room, so a channel rounded to a whole number never lands a drawn
+ * colour just back under it. */
+const AA = 4.51;
+
+/** The end a colour is lifted toward, per scheme: the far one from the ground it is drawn on. */
+const INK = { light: "#000000", dark: "#ffffff" } as const;
+
+/** How many shades of the way to that end a lift tries: 24 steps is a shade every 4% of the way, and
+ * the first that reads on every surface wins, so a colour moves no further than it has to. */
+const SHADES = 24;
+
+/**
+ * `colour` as the palette draws it: itself when it reads at AA on every surface a token sits on in
+ * `scheme`, else the nearest shade toward that scheme's black or white that does. GitHub's themes are
+ * drawn for GitHub's own backgrounds: its light comment grey reads 4.25:1 on a diff blob's tint, and
+ * its purple 4.4:1, so the page lifts the few colours that do before it hands them to the browser.
+ */
+function readable(colour: string, scheme: "light" | "dark"): string {
+  const surfaces = tokenSurfaces(scheme);
+  const reads = (shade: string): boolean => surfaces.every((surface) => contrast(shade, surface) >= AA);
+  if (reads(colour)) return colour;
+  for (let step = 1; step < SHADES; step++) {
+    const shade = blend(colour, INK[scheme], step / SHADES);
+    if (reads(shade)) return shade;
+  }
+  return INK[scheme];
+}
+
 /** The class naming one already-seen pair, or the next one: a pair is named the first time a token
  * carries it, so a page and the CSS it links name exactly the pairs it draws. A run in the code's own
  * text colour is named by nothing: it is drawn as the block's text, without a span of its own. */
@@ -47,7 +77,7 @@ function pairClass({ light, dark }: Pair): string {
   const known = PALETTE.get(key);
   if (known !== undefined) return known.name;
   const name = `t${pairs++}`;
-  PALETTE.set(key, { name, light, dark });
+  PALETTE.set(key, { name, light: readable(light, "light"), dark: readable(dark, "dark") });
   return name;
 }
 
@@ -74,7 +104,7 @@ export function tokenStyles(): string {
   if (PALETTE.size === 0) return "";
   const plain = plainColours();
   const rules = (scheme: "light" | "dark"): string =>
-    (plain === null ? "" : `.diff,.md pre code{color:${plain[scheme]}}`) +
+    (plain === null ? "" : `.diff,.md pre code{color:${readable(plain[scheme], scheme)}}`) +
     [...PALETTE.values()].map((pair) => `.${pair.name}{color:${pair[scheme]}}`).join("");
   return `${rules("light")}@media (prefers-color-scheme: dark){${rules("dark")}}`;
 }
