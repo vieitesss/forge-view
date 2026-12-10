@@ -26,6 +26,8 @@ The same day the owner approved the keymap, drawn in sketch round 8:
 - Search takes letters as its query. `ctrl-n`/`ctrl-p` move while typing, and `tab` moves focus to the results, where the list keys work.
 - `R` reloads what is on screen from GitHub at once. The top-right corner always shows how old the data is, such as `updated 40s ago`, and shows when GitHub's rate limit pauses polling.
 
+On 2026-12-10 the owner added a wide Item layout and resizable dividers. At 150 columns or wider, the Item page shows Overview on the left and History on the right under the full-width header, separated by a `│` divider, while the Diff stays full width. Overview defaults to 80 columns, clamped between 60 and 40 columns short of the page width, and History prose caps at 80 columns inside its pane. The owner resizes the split with `<`, `>`, and `=` (4 columns per step, reset to 80) or by dragging the divider, and the width is remembered in the store under `tui.item.split`. The owner approved the same resizable divider pattern for the Diff file tree. Because `tui`'s `runApp({ mouse: true })` stays on for the whole session and intercepts clicks and wheel events, `src/tui/app.ts` instead toggles SGR button-drag mouse reporting (`\x1b[?1002h\x1b[?1006h`) only while the active screen draws a draggable divider, and turns it off on every other screen, when the terminal narrows below 150 columns, and on exit.
+
 ## Considered Options
 
 - Compile the TUI with `tui`'s `scriptc` native binary. The owner rejected this because `bun:sqlite`, `Bun.spawn`, and the Claude Agent SDK do not compile with it.
@@ -35,10 +37,12 @@ The same day the owner approved the keymap, drawn in sketch round 8:
 - Draw the Relation Graph on `tui`'s braille canvas. The owner rejected this because a list of Links, opened with one key, answers the same question in less space.
 - No reload key, relying on the poller as the website does. The owner rejected this because after acting on GitHub elsewhere, the owner wants the change on screen without waiting for the next check.
 - Plain Unicode symbols instead of Nerd Font icons. The owner rejected this because current terminal fonts include Nerd Font glyphs, and the octicons match the website.
+- Enable `runApp({ mouse: true })` for the whole TUI session. Rejected because it disables the terminal's own text selection everywhere and routes clicks and wheel events into `tui` parts.
 
 ## Consequences
 
 - Pinning `tui` to an exact version avoids surprise breaks from pre-`1.0` releases and requires deliberate upgrades when `tui` ships changes.
 - Running two front ends against one store duplicates GitHub polling and splits live Agent Session state, so the startup check warns the owner instead of locking the store.
 - The TUI needs a Nerd Font in the owner's terminal. Without one, icons show as missing-glyph boxes.
+- While a draggable divider is on screen, native terminal text selection requires the terminal's mouse-bypass modifier, such as Option or Shift drag. On every other screen and narrow view, native text selection works without a modifier.
 - The sketches live outside the repository, in `.agents/sketches/tui-r8/`, and are not kept with the code. The full keymap lives in `docs/tui-keymap.md`.
