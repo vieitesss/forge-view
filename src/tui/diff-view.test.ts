@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { createTestApp, widthOf } from "tui";
 
 import type { ChangedFile } from "../github/index.ts";
-import { DIFF_HELP, DIFF_HINTS, createDiffView, diffKey, drawDiff, measuredBreaks, revealLine, type DiffIntent, type DiffRemembered } from "./diff-view.ts";
+import { DIFF_HELP, DIFF_HINTS, builtLineLists, createDiffView, diffKey, drawDiff, measuredBreaks, measuredHeights, revealLine, type DiffIntent, type DiffRemembered } from "./diff-view.ts";
 import { LIGHT } from "./palette.ts";
 
 /** The sketch's PR: a workflow file, a nested directory of two files, a second directory, a
@@ -870,6 +870,86 @@ test("a wrapped patch measures its breaks once per width, not once per frame", (
   expect(wider).toBeGreaterThan(measured);
   screen.draw();
   expect(measuredBreaks()).toBe(wider);
+});
+
+/** One file of `lines` added lines, each long enough that a narrow pane wraps it and a wide one
+ * does not: a patch much longer than the pane that shows it. */
+const longFile = (lines: number): ChangedFile[] => [
+  {
+    path: "src/big.ts",
+    additions: lines,
+    deletions: 0,
+    patch: [
+      `@@ -1,${lines} +1,${lines} @@`,
+      ...Array.from({ length: lines }, (_, i) => `+const value${i} = someFunction(argument${i}, "a longer tail on line ${i}");`),
+    ].join("\n"),
+  },
+];
+
+test("G on a long patch asks for a pane of heights, not one per line it crossed", () => {
+  // `G` is one frame, and the draw carries the cursor the whole way: a settle that adds the heights
+  // from the top up again at every step reads n² of them, and a pane of rows is what it needs. The
+  // count of the heights asked for is what says so, one per line the draw measured.
+  const lines = 5000;
+  const pane = 40;
+  const screen = show({ columns: 100, rows: pane, files: longFile(lines), first: "src/big.ts", remembered: { tree: "hidden", view: "stacked" } });
+  screen.view.folded.clear();
+  screen.draw();
+  const before = measuredHeights();
+
+  screen.press("G");
+  const measured = measuredHeights() - before;
+
+  // The cursor's line is the patch's last one, on screen at the bottom of the pane.
+  expect(screen.cursor()).toContain(`value${lines - 1}`);
+  expect(measured).toBeGreaterThan(0);
+  expect(measured).toBeLessThanOrEqual(4 * pane);
+  expect(measured).toBeLessThan(lines);
+});
+
+test("a width change with wrapping on wraps about one pane of lines, not the whole patch", () => {
+  // A terminal's edge dragged sends a width a step at a time, and every step is a frame: measuring
+  // the whole patch at each new width is what makes the drag lag. The breaks measured are what says
+  // which lines a frame measured.
+  const lines = 5000;
+  const pane = 40;
+  const screen = show({ columns: 100, rows: pane, files: longFile(lines), first: "src/big.ts", remembered: { tree: "hidden", view: "stacked", wrap: "on" } });
+  screen.view.folded.clear();
+
+  screen.draw();
+  const wide = measuredBreaks();
+  screen.app.resize(60, pane);
+  screen.draw();
+  const narrow = measuredBreaks() - wide;
+
+  // Every line on the pane is measured once at the new width, and the thousands under it are not.
+  expect(narrow).toBeGreaterThan(0);
+  expect(narrow).toBeLessThanOrEqual(4 * pane);
+  expect(narrow).toBeLessThan(lines);
+});
+
+test("a frame that changes nothing rebuilds no line list, and a fold in place rebuilds one", () => {
+  // The line list is the whole patch, a line object per line: a frame that redraws what the one
+  // before it drew has nothing to build for it, and a fold is what makes it build again.
+  const lines = 5000;
+  const screen = show({ columns: 100, rows: 40, files: longFile(lines), first: "src/big.ts", remembered: { tree: "hidden", view: "stacked" } });
+  screen.view.folded.clear();
+  screen.press("j", "k");
+  const built = builtLineLists();
+  expect(built).toBeGreaterThan(0);
+
+  // The keys redraw the patch, and a frame over lines that did not change builds nothing for it.
+  for (let i = 0; i < 10; i++) screen.press("j", "k");
+  expect(builtLineLists()).toBe(built);
+
+  // `folded` is a set the keys change where it sits, so what it holds, not the set itself, is what
+  // says the lines changed.
+  screen.view.folded.add("src/big.ts");
+  screen.press("j");
+  expect(builtLineLists()).toBe(built + 1);
+  screen.view.folded.clear();
+  screen.press("k");
+  expect(builtLineLists()).toBe(built + 2);
 });
 
 test("o and y encode the ref and the path they name, a segment at a time", () => {

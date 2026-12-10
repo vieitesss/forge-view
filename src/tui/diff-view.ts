@@ -324,9 +324,25 @@ function treeRows(view: DiffView): TreeRow[] {
   return rows;
 }
 
+/** The lines the last draw showed, and what it showed them for: the files by identity, what was
+ * folded, and the view. `folded` is a set the keys change where it sits, so what it holds — not the
+ * set itself — is what says the lines changed. */
+let drawn: { files: DiffFile[]; folded: string; split: boolean; lines: Line[] } | null = null;
+
+/** How many line lists this module has built, one per change of the files, the fold or the view: a
+ * frame that redraws what the one before it drew builds none. */
+let lineLists = 0;
+
+/** The line lists built so far, which `diff-view.test.ts` counts to tell a frame that redraws from one
+ * that rebuilds the whole patch: a clock would only say how fast the machine is. */
+export const builtLineLists = (): number => lineLists;
+
 /** The diff's lines, top to bottom: every file's header, then its patch unless it is folded. Split
- * draws the same patch as pairs, so the keys move over what the draw shows. */
+ * draws the same patch as pairs, so the keys move over what the draw shows. The list is kept for the
+ * next frame while none of the three things it is built from changes. */
 function diffLines(view: DiffView): Line[] {
+  const folded = [...view.folded].join("\u0000");
+  if (drawn?.files === view.files && drawn.folded === folded && drawn.split === view.showsSplit) return drawn.lines;
   const lines: Line[] = [];
   for (const entry of view.files) {
     lines.push({ kind: "file", entry });
@@ -343,34 +359,49 @@ function diffLines(view: DiffView): Line[] {
       lines.push("full" in pair ? { kind: "row", row: pair.full } : { kind: "pair", left: pair.left, right: pair.right });
     }
   }
+  lineLists++;
+  drawn = { files: view.files, folded, split: view.showsSplit, lines };
   return lines;
 }
 
 const clamp = (value: number, last: number): number => Math.max(0, Math.min(Math.max(0, last), value));
 
 /**
- * Keeps a pane's cursor on a line and its lines in view: `heights[i]` is how many rows line `i`
+ * Keeps a pane's cursor on a line and its lines in view: `heightOf(i)` is how many rows line `i`
  * takes, and the cursor's line stays whole while it fits the pane. The draw's own clamp, so a key
- * never needs to know how tall the pane is.
+ * never needs to know how tall the pane is. The heights are asked for only where the answer moves the
+ * pane, never for the whole patch: a line is wrapped when it is asked about.
  */
-function settle(scroll: Scroll, heights: readonly number[], height: number): void {
-  const last = heights.length - 1;
-  const rows = (from: number, to: number): number => {
-    let sum = 0;
-    for (let i = from; i <= to; i++) sum += heights[i] ?? 1;
-    return sum;
-  };
+function settle(scroll: Scroll, heightOf: (index: number) => number, count: number, height: number): void {
+  const last = Math.max(0, count - 1);
   scroll.cursor = clamp(scroll.cursor, last);
   if (scroll.cursor < scroll.top) scroll.top = scroll.cursor;
-  while (scroll.top < scroll.cursor && rows(scroll.top, scroll.cursor) > height) scroll.top++;
+  // The cursor's line stays whole, so the sum runs from it back up until the pane is full: a jump to
+  // the far end adds up a pane of lines instead of every line it flew over.
+  let top = scroll.top;
+  for (let i = scroll.cursor, sum = 0; i >= scroll.top && i < count; i--) {
+    sum += heightOf(i);
+    if (sum > height) {
+      top = Math.min(i + 1, scroll.cursor);
+      break;
+    }
+  }
   // Filling the pane from the bottom keeps a line or two of what came before in sight, right up to
-  // the first one.
-  while (scroll.top > 0 && rows(scroll.top - 1, last) <= height) scroll.top--;
+  // the first one. Every line takes a row at least, so a pane with fewer rows than the lines from
+  // `top` on holds none of them: only a pane that could hold them all is worth measuring for.
+  if (top > 0 && last - top + 2 <= height) {
+    let rest = 0;
+    for (let i = top; i < count; i++) rest += heightOf(i);
+    while (top > 0) {
+      const above = heightOf(top - 1);
+      if (rest + above > height) break;
+      top--;
+      rest += above;
+    }
+  }
+  scroll.top = top;
   scroll.page = pageOf(height);
 }
-
-/** The rows each of `count` lines takes when every one of them is drawn in a row of its own. */
-const oneRowEach = (count: number): number[] => new Array<number>(Math.max(0, count)).fill(1);
 
 /**
  * The counts a row carries, `+85 −12`, drawn at the pane's right edge in the added and removed
@@ -418,7 +449,7 @@ function drawTree(frame: Frame, rect: Rect, view: DiffView, theme: Theme): void 
 
   const rows = treeRows(view);
   const height = Math.max(0, inner.rows - 1);
-  settle(view.tree, oneRowEach(rows.length), height);
+  settle(view.tree, () => 1, rows.length, height);
 
   rows.slice(view.tree.top, view.tree.top + height).forEach((row, index) => {
     const y = inner.y + 1 + index;
@@ -457,9 +488,14 @@ function drawPatch(frame: Frame, rect: Rect, view: DiffView, theme: Theme): void
   // A wrapped line shows every column it has, so there is nothing left to scroll to, and nothing
   // to measure the scroll's limit against.
   if (view.wrap) view.left = 0;
-  const heights = lines.map((line) => (view.wrap ? wrappedHeight(line, codes) : 1));
-  settle(view.diff, heights, inner.rows);
-  if (!view.wrap) view.left = clamp(view.left, leftLimit(lines, heights, view.diff.top, inner.rows, codes[0]?.columns ?? 0));
+  // A line's rows are asked for as the draw needs them — from the top until the pane fills, and the
+  // ones settle's range adds up — so a width change measures the pane and not the whole patch.
+  const heightOf = (at: number): number => {
+    heights++;
+    return view.wrap ? wrappedHeight(lines[at]!, codes) : 1;
+  };
+  settle(view.diff, heightOf, lines.length, inner.rows);
+  if (!view.wrap) view.left = clamp(view.left, leftLimit(lines, heightOf, view.diff.top, inner.rows, codes[0]?.columns ?? 0));
 
   const bottom = inner.y + inner.rows;
   const { focusBg } = palette();
@@ -467,7 +503,7 @@ function drawPatch(frame: Frame, rect: Rect, view: DiffView, theme: Theme): void
   for (let i = view.diff.top; i < lines.length && y < bottom; i++) {
     const line = lines[i]!;
     const on = focused && i === view.diff.cursor;
-    const tall = heights[i] ?? 1;
+    const tall = heightOf(i);
     // The band runs under every row the cursor's line takes, so a wrapped line says where it starts.
     if (on) paint(frame, { x: inner.x, y, columns: inner.columns, rows: Math.min(tall, bottom - y) }, styles.style({ bg: focusBg }));
     const tone = (input: StyleInput): number => styles.style(on ? { ...input, bg: focusBg } : input);
@@ -513,6 +549,14 @@ let kept: { widths: string; rows: WeakMap<Row, Map<number, string[]>> } = { widt
 /** How many lines this module has measured for wrapping, one per line and width it broke: a draw
  * that breaks what the frame before it already broke shows here. */
 let breaks = 0;
+
+/** How many heights this module has asked a line for, one per ask: a draw that measures the pane it
+ * shows says one number, and one that measures the whole patch says another. */
+let heights = 0;
+
+/** The heights asked for so far, which `diff-view.test.ts` counts to tell a draw proportional to the
+ * pane from one proportional to the patch: a clock would only say how fast the machine is. */
+export const measuredHeights = (): number => heights;
 
 /** The lines measured for wrapping so far, which `diff-view.test.ts` counts to tell a break measured
  * once per width from one measured once per frame: a clock would only say how fast the machine is. */
@@ -571,11 +615,11 @@ function codeWidth(line: Line): number {
  * The furthest the code can scroll: where the longest line on screen ends, less the columns there are
  * to show it in. A line longer than the pane keeps one column for the mark that says it goes on.
  */
-function leftLimit(lines: readonly Line[], heights: readonly number[], top: number, height: number, columns: number): number {
+function leftLimit(lines: readonly Line[], heightOf: (index: number) => number, top: number, height: number, columns: number): number {
   let widest = 0;
   for (let i = top, seen = 0; i < lines.length && seen < height; i++) {
     widest = Math.max(widest, codeWidth(lines[i]!));
-    seen += heights[i] ?? 1;
+    seen += heightOf(i);
   }
   return widest <= columns ? 0 : widest - columns + 1;
 }
