@@ -735,6 +735,26 @@ test("at 40x12 the Links list still shows the focused Link", () => {
   expect(page.text()).toContain("acme/busy#12");
 });
 
+test("at 12 rows the Links box never shows a Link's ref row without its title row", () => {
+  const page = show({ columns: 80, rows: 12 });
+  page.store.track("acme/busy");
+  const links = [link(100, "closing"), link(101, "closing")];
+  for (const at of links) page.store.putItem("acme/busy", at.number, detail(issue("acme/busy", at.number, { title: `Title${at.number}` })));
+  page.store.putItem("acme/busy", 7, detail(pr("acme/busy", 7, { links })));
+
+  page.app.press("L");
+  // Whatever the box does with so few rows, a Link drawn by half — its ref row, not its title row —
+  // is a Link the reader cannot place.
+  for (const key of ["", "j", "j", "k"]) {
+    if (key) page.app.press(key);
+    const text = page.text();
+    for (const at of links) {
+      if (!text.includes(`acme/busy#${at.number} ·`)) continue;
+      expect(text).toContain(`Title${at.number}`);
+    }
+  }
+});
+
 test("at 40 columns the tab strip keeps its labels", () => {
   const page = show({ columns: 40, rows: 12 });
   page.store.track("acme/busy");
