@@ -44,6 +44,7 @@ const parts = (options: { quit?: () => void; store?: Store; rows?: number; warni
       refreshRepo: async () => {},
       refreshMissing: () => {},
       refreshItem: async () => false,
+      start: () => {},
     },
     clock,
     open: () => {},

@@ -114,6 +114,7 @@ const build = (): Tui => {
       refreshRepo: async () => {},
       refreshMissing: () => {},
       refreshItem: async () => false,
+      start: () => {},
     },
     clock,
     open: () => {},

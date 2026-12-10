@@ -29,9 +29,10 @@ const setIntervalTimer: SetTimer = (tick, everyMs) => {
 };
 
 export interface TuiDeps extends Omit<HomeDeps, "open" | "redraw" | "item" | "poller"> {
-  /** The poller: the per-Item refreshes the Item page starts, and from Home the ask for the
-   * repositories the store has never fetched. */
-  poller: Pick<Poller, "status" | "refreshItem" | "refreshRepo" | "refreshMissing">;
+  /** The poller: the per-Item refreshes the Item page starts, from Home the ask for the
+   * repositories the store has never fetched, and the schedule `runTui` starts once the first frame
+   * is drawn. */
+  poller: Pick<Poller, "start" | "status" | "refreshItem" | "refreshRepo" | "refreshMissing">;
   /** Opens an Item on GitHub; defaults to the owner's browser. */
   open?: (url: string) => void;
   /** Ends the app. Defaults to stopping the redraw, which is what a test wants. */
@@ -353,6 +354,9 @@ export async function runTui(deps: TuiDeps): Promise<number> {
   const parts = tuiParts({ ...deps, quit: () => quit() });
   const app = runApp({ view: parts.view, keys: parts.key });
   quit = () => app.stop();
+  // `runApp` draws and paints the first frame before it returns, so the poller's first cycle starts
+  // after the frame the owner is waiting for: no `gh` spawn lands inside it.
+  deps.poller.start();
   // Asked once the terminal is taken over, so its answer is read as a key instead of sitting until
   // a newline. `runApp` keeps `tui`'s terminal to itself, so the query is written here; a terminal
   // that never answers, or one behind a pipe, leaves the light palette in place.

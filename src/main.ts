@@ -49,7 +49,7 @@ if (invocation.kind === "tui") {
   const claim = claimFrontEnd(storePath, "tui");
   const warning = claim.others[0];
   const poller = createPoller({ store, clock: systemClock, viewer: login.ask });
-  poller.start();
+  // `runTui` starts it once the first frame is drawn, so the owner's first paint waits on no `gh`.
   const code = await runTui({ store, poller, clock: systemClock, warning: warning ? frontEndWarning(warning) : null });
   poller.stop();
   claim.release();

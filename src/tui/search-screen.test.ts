@@ -110,6 +110,7 @@ const build = (options: { columns?: number; rows?: number; githubRunner?: GhRunn
       },
       refreshMissing: () => {},
       refreshItem: async () => false,
+      start: () => {},
     },
     clock,
     open: (url) => opened.push(url),
