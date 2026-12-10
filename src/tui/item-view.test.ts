@@ -1062,6 +1062,16 @@ test("the default footer is the page's keys and the ones every screen answers", 
   );
 });
 
+test("the Overview's footer keeps its first keys, the help and the way out at 80 columns", () => {
+  const page = show({ columns: 80, rows: 24 });
+  page.store.track("acme/busy");
+  page.store.putItem("acme/busy", 7, detail(pr("acme/busy", 7)));
+
+  const footer = page.screen().at(-1)?.trimEnd() ?? "";
+  expect(footer).toBe("1/2/3 tabs · j k scroll · o y link · R reload · / search · ? help · q back");
+  expect([...footer].length).toBeLessThanOrEqual(80);
+});
+
 test("the split keys are in the footer only while the two panes show", () => {
   const narrow = show({ columns: 120, rows: 30 });
   narrow.store.track("acme/busy");

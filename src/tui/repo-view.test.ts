@@ -421,6 +421,13 @@ test("the footer is the screen's own keys, then the ones every screen answers", 
   );
 });
 
+test("the footer keeps its first keys, the help and the way out at 80 columns", () => {
+  const footer = repoView({ columns: 80, rows: 30 }).screen().at(-1)?.trimEnd() ?? "";
+
+  expect(footer).toBe("j/k move · enter open · o y link · R reload · / search · ? help · q back");
+  expect([...footer].length).toBeLessThanOrEqual(80);
+});
+
 test("the Preview's keys are in the footer only while a Preview is drawn", () => {
   const narrow = repoView({ columns: 95, rows: 30 });
   expect(narrow.screen().at(-1)).not.toContain("J/K scroll preview");

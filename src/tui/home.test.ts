@@ -918,6 +918,12 @@ test("Home's footer is its own keys and the ones every screen answers: p unpins"
   expect(screen.screen().at(-1)?.trimEnd()).toBe(
     "j/k move · enter open · J/K scroll preview · p unpin · r repository · o y link · R reload · / search · ? help · q quit",
   );
+
+  // At 80 columns the line gives up Home's own keys from the last, and never the help or the way
+  // out: what is left of its own keys is the start of them.
+  const narrow = busy(show({ columns: 80 })).screen().at(-1)?.trimEnd() ?? "";
+  expect(narrow).toBe("j/k move · enter open · o y link · R reload · / search · ? help · q quit");
+  expect([...narrow].length).toBeLessThanOrEqual(80);
 });
 
 test("the Preview's keys are in the footer only while a Preview is drawn", () => {
