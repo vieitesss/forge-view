@@ -1585,6 +1585,21 @@ test("a poll whose copy renders the same page sends no part at all, so nothing o
   expect(streamedParts(html)).toEqual(["history", "diff"]);
 });
 
+test("a poll of an unchanged Issue sends no part at all, not even the empty Diff the page never had", async () => {
+  const poller = fakePoller(["acme/app"], { onRefreshItem: (repo, _kind, number) => store?.putItem(repo, number, detail(repo, number, { item: fullItem(repo, number, { kind: "issue" }) })) });
+  const { store: s, handler, clock } = app({ poller });
+  s.track("acme/app");
+  s.putItem("acme/app", 6, detail("acme/app", 6, { item: fullItem("acme/app", 6, { kind: "issue" }) }));
+  clock.advance(60_000); // a new fetchedAt, and the very same page
+
+  const html = await (await get(handler, "/item/acme/app/6")).text();
+
+  // An Issue draws no Diff pane at all. The page has no such part and the fresh read has none
+  // either, which is the same page: a poll that sent `diff` with empty markup would be sending a
+  // removal of a slot that was never there.
+  expect(streamedParts(html)).toEqual(["history"]);
+});
+
 test("a poll that renamed the Item sends the header's parts alone, and leaves every tab it did not", async () => {
   const poller = fakePoller(["acme/app"], {
     onRefreshItem: (repo, kind, number) => {
