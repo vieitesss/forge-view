@@ -6,7 +6,7 @@
 import type { Frame, Key, Rect } from "tui";
 
 import type { GhRunner } from "../github/index.ts";
-import { search as find, type SearchGroups } from "../search.ts";
+import { search as find, type SearchGroups, type SearchIndex } from "../search.ts";
 import { searchIndex } from "../search-index.ts";
 import { togglePin, track, untrack, untrackPrompt } from "../track.ts";
 import { repoScreen } from "./repo-view.ts";
@@ -68,8 +68,13 @@ export function searchScreen(deps: SearchDeps, under: Screen): Screen {
    * offer, however many times the owner presses it while GitHub is still checking. */
   const tracking = new Set<string>();
 
-  /** The groups the query finds now, over the index the store holds at this frame. */
-  const groups = (): SearchGroups => find(searchIndex(deps.store), state.query);
+  /** The index this pass read the store into: `draw` builds it once, and the footer, the hints and
+   * the keys that follow match the query against it, so a pass never builds it twice. */
+  let index: SearchIndex | null = null;
+
+  /** The groups the query finds now, over this pass's index: a new query is matched exactly, and a
+   * keystroke that only changes the query needs no build. */
+  const groups = (): SearchGroups => find((index ??= searchIndex(deps.store)), state.query);
 
   /** A Tracked Repository's view: `replace`, so `esc` there returns to the screen Search opened on. */
   const repoView = (repo: string): Screen => repoScreen({ ...deps, repo });
@@ -159,6 +164,10 @@ export function searchScreen(deps: SearchDeps, under: Screen): Screen {
   }
 
   function draw(frame: Frame, body: Rect): string | null {
+    // A pass builds the index once, here: the store may have changed since the last one — a
+    // poller's write, a pin, an untrack — so the footer and the keys that follow this draw read
+    // what this pass built, and the next draw builds it again.
+    index = null;
     // The screen `/` was pressed on stays behind Search: its own draw, then the box over it, and the
     // corner says how old what is behind the box is.
     const corner = under.draw(frame, body);
