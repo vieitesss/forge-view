@@ -351,7 +351,9 @@ export function createHandler(deps: AppDeps): (request: Request) => Promise<Resp
       const now = new Map(pageOf(fresh.value).parts.map((part) => [part.part, String(part.html)]));
       for (const part of swapped) {
         const html = now.get(part) ?? ""; // no markup: the Item has no such part, so its slot goes
-        if (shown.get(part) === html) continue;
+        // A part the page has none of and the read has none of is the same page: an Issue draws no
+        // Diff, so a poll of an unchanged one must not send the empty markup that would remove it.
+        if ((shown.get(part) ?? "") === html) continue;
         send("item", { part, html });
       }
     });
