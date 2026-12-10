@@ -18,8 +18,13 @@
 
 const ESCAPES: Record<string, string> = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" };
 
-/** The single escaping function: text in, text safe in element content and in quoted attributes. */
-function esc(value: string): string {
+/**
+ * The single escaping function: text in, text safe in element content and in quoted attributes. The
+ * one caller outside this file is `web/code.ts`, which builds a code block's token spans by
+ * concatenation: a `html` template per run costs twice what the run's own text costs, and there are
+ * tens of thousands of them on one Diff.
+ */
+export function esc(value: string): string {
   return value.replace(/[&<>"']/g, (char) => ESCAPES[char] as string);
 }
 

@@ -8,6 +8,9 @@ import { createGzip, constants } from "node:zlib";
 import { systemClock, type Clock } from "../clock.ts";
 import type { AgentRunner } from "../agent/index.ts";
 import { RateLimited, type BranchUpdateResult, type CopilotRequestResult, type GhRunner, type ItemDetail, type RepoItems } from "../github/index.ts";
+import { coloured, warmHighlighter } from "../highlight.ts";
+import { tokenStyles } from "./code.ts";
+import { inkDiffs } from "./ink.ts";
 import { homeSection, type HomeSection } from "../home.ts";
 import type { Implementation, RexRunner } from "../implement/index.ts";
 import { sendFeedback } from "../review/server.ts";
@@ -219,6 +222,9 @@ function streamedPage(request: Request, shell: SafeHtml, end: SafeHtml, run: (se
 }
 
 export function createHandler(deps: AppDeps): (request: Request) => Promise<Response> {
+  // The highlighter is built while the server starts listening, so the build overlaps the first
+  // request's own work rather than starting inside it.
+  warmHighlighter();
   const {
     store,
     poller,
@@ -313,16 +319,21 @@ export function createHandler(deps: AppDeps): (request: Request) => Promise<Resp
       return htmlResponse(html`${shell(title, "", untrackedItem(display, number, `${display}#${number}`))}${pageEnd(review)}`, request);
     }
 
-    /** The page as the store draws it now: its parts, and whether the Agent Panel opens folded. */
-    const pageOf = (detail: ItemDetail): { parts: ItemPart[]; folded: boolean } => {
-      const agent = panel.parts(detail);
-      return {
-        parts: itemParts(detail, graphData(store, detail.item), login(), agent, store.isPinned(detail.item.repo, detail.item.number)),
-        folded: agent.folded,
-      };
-    };
+    /** The page as the store draws it now: its parts, and whether the Agent Panel opens folded. The
+     * code it draws is read before it is drawn — one frame's worth per turn (`inkDiffs`), so a big
+     * Diff never holds the event loop — and a language still loading is waited for (`coloured`), as a
+     * page is drawn once, never plain and then coloured again by a script the browser does not run. */
+    const pageOf = (detail: ItemDetail): Promise<{ parts: ItemPart[]; folded: boolean }> =>
+      coloured(async () => {
+        await inkDiffs(detail.files);
+        const agent = panel.parts(detail);
+        return {
+          parts: await itemParts(detail, graphData(store, detail.item), login(), agent, store.isPinned(detail.item.repo, detail.item.number)),
+          folded: agent.folded,
+        };
+      });
     const cached = store.getItem(repo, number);
-    const drawn = cached ? pageOf(cached.value) : null;
+    const drawn = cached ? await pageOf(cached.value) : null;
     const content = drawn
       ? itemPage(drawn.parts, drawn.folded)
       : itemSkeleton(`${display}#${number}`, store.itemSummary(repo, number));
@@ -332,7 +343,7 @@ export function createHandler(deps: AppDeps): (request: Request) => Promise<Resp
     const swapped = drawn === null ? ITEM_PARTS : ITEM_PARTS.filter((part) => part !== "panel");
     return streamedPage(request, shell(title, repo, content), pageEnd(review), async (send) => {
       // The tabs the document left out follow at once, from the read it already made.
-      for (const part of itemStreamedParts(drawn?.parts ?? [])) send("item", { part: part.part, html: String(part.html) });
+      for (const part of itemStreamedParts(drawn?.parts ?? [])) send("item", { part: part.part, html: String(part.html), tokens: tokenStyles() });
       const known = cached?.value.item.kind ?? store.itemSummary(repo, number)?.kind;
       // The kind is unknown for an Item never listed: try a PR, then an issue.
       for (const kind of known ? [known] : (["pr", "issue"] as const)) {
@@ -348,13 +359,13 @@ export function createHandler(deps: AppDeps): (request: Request) => Promise<Resp
       // same page sends nothing: re-sending a part costs its graph, its open files and any focus
       // inside it, for markup that is the same. A page that arrived from nothing has nothing yet.
       const shown = drawn === null ? new Map<string, string>() : new Map(drawn.parts.map((part) => [part.part, String(part.html)]));
-      const now = new Map(pageOf(fresh.value).parts.map((part) => [part.part, String(part.html)]));
+      const now = new Map((await pageOf(fresh.value)).parts.map((part) => [part.part, String(part.html)]));
       for (const part of swapped) {
         const html = now.get(part) ?? ""; // no markup: the Item has no such part, so its slot goes
         // A part the page has none of and the read has none of is the same page: an Issue draws no
         // Diff, so a poll of an unchanged one must not send the empty markup that would remove it.
         if ((shown.get(part) ?? "") === html) continue;
-        send("item", { part, html });
+        send("item", { part, html, tokens: tokenStyles() });
       }
     });
   }

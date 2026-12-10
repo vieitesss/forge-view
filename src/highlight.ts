@@ -73,83 +73,87 @@ const LANGUAGES = {
 
 type Language = keyof typeof LANGUAGES;
 
-/** The language each extension names, lowercased: what a path's extension is looked up in. */
-const EXTENSIONS: Readonly<Record<string, Language>> = {
-  ts: "typescript",
-  mts: "typescript",
-  cts: "typescript",
-  tsx: "tsx",
-  js: "javascript",
-  mjs: "javascript",
-  cjs: "javascript",
-  jsx: "jsx",
-  json: "json",
-  jsonc: "jsonc",
-  json5: "jsonc",
-  yml: "yaml",
-  yaml: "yaml",
-  toml: "toml",
-  md: "markdown",
-  markdown: "markdown",
-  mdx: "markdown",
-  css: "css",
-  scss: "scss",
-  sass: "scss",
-  html: "html",
-  htm: "html",
-  xml: "xml",
-  svg: "xml",
-  py: "python",
-  rs: "rust",
-  go: "go",
-  java: "java",
-  kt: "kotlin",
-  kts: "kotlin",
-  swift: "swift",
-  rb: "ruby",
-  php: "php",
-  c: "c",
-  h: "c",
-  cc: "cpp",
-  cpp: "cpp",
-  cxx: "cpp",
-  hpp: "cpp",
-  hxx: "cpp",
-  cs: "csharp",
-  sh: "shellscript",
-  bash: "shellscript",
-  zsh: "shellscript",
-  sql: "sql",
-  diff: "diff",
-  patch: "diff",
-  dockerfile: "docker",
-  mk: "make",
-  lua: "lua",
-  hcl: "hcl",
-  tf: "hcl",
-  graphql: "graphql",
-  gql: "graphql",
-};
+/** The language each extension names, lowercased: what a path's extension is looked up in. A Map,
+ * not an object literal, so a name that is an Object.prototype key (`constructor`, `__proto__`) is
+ * an extension nothing here knows, not a function this module would hand to the loader. */
+const EXTENSIONS = new Map<string, Language>([
+  ["ts", "typescript"],
+  ["mts", "typescript"],
+  ["cts", "typescript"],
+  ["tsx", "tsx"],
+  ["js", "javascript"],
+  ["mjs", "javascript"],
+  ["cjs", "javascript"],
+  ["jsx", "jsx"],
+  ["json", "json"],
+  ["jsonc", "jsonc"],
+  ["json5", "jsonc"],
+  ["yml", "yaml"],
+  ["yaml", "yaml"],
+  ["toml", "toml"],
+  ["md", "markdown"],
+  ["markdown", "markdown"],
+  ["mdx", "markdown"],
+  ["css", "css"],
+  ["scss", "scss"],
+  ["sass", "scss"],
+  ["html", "html"],
+  ["htm", "html"],
+  ["xml", "xml"],
+  ["svg", "xml"],
+  ["py", "python"],
+  ["rs", "rust"],
+  ["go", "go"],
+  ["java", "java"],
+  ["kt", "kotlin"],
+  ["kts", "kotlin"],
+  ["swift", "swift"],
+  ["rb", "ruby"],
+  ["php", "php"],
+  ["c", "c"],
+  ["h", "c"],
+  ["cc", "cpp"],
+  ["cpp", "cpp"],
+  ["cxx", "cpp"],
+  ["hpp", "cpp"],
+  ["hxx", "cpp"],
+  ["cs", "csharp"],
+  ["sh", "shellscript"],
+  ["bash", "shellscript"],
+  ["zsh", "shellscript"],
+  ["sql", "sql"],
+  ["diff", "diff"],
+  ["patch", "diff"],
+  ["dockerfile", "docker"],
+  ["mk", "make"],
+  ["lua", "lua"],
+  ["hcl", "hcl"],
+  ["tf", "hcl"],
+  ["graphql", "graphql"],
+  ["gql", "graphql"],
+]);
 
 /** The names a fence gives its language in full, which no extension spells: a body writes
  * ```typescript or ```go, and the extensions above are what a word that is not here is looked up in,
- * so a fence's `ts` or `go` names the same language its extension does. */
-const FENCES: Readonly<Record<string, Language>> = {
-  typescript: "typescript",
-  javascript: "javascript",
-  python: "python",
-  rust: "rust",
-  ruby: "ruby",
-  golang: "go",
-  kotlin: "kotlin",
-  csharp: "csharp",
-  shell: "shellscript",
-  shellscript: "shellscript",
-  docker: "docker",
-  make: "make",
-  makefile: "make",
-  terraform: "hcl",
-};
+ * so a fence's `ts` or `go` names the same language its extension does. A Map for the reason
+ * `EXTENSIONS` is one: a fence word that is an `Object.prototype` key (`constructor`, `__proto__`)
+ * names no language, rather than handing the loader a function off the prototype. */
+const FENCES = new Map<string, Language>([
+  ["typescript", "typescript"],
+  ["javascript", "javascript"],
+  ["python", "python"],
+  ["rust", "rust"],
+  ["ruby", "ruby"],
+  ["golang", "go"],
+  ["kotlin", "kotlin"],
+  ["csharp", "csharp"],
+  ["shell", "shellscript"],
+  ["shellscript", "shellscript"],
+  ["docker", "docker"],
+  ["make", "make"],
+  ["makefile", "make"],
+  ["terraform", "hcl"],
+]);
 
 /** The two schemes a token carries, by the theme that colours each: `codeToTokensWithThemes` keys
  * the colours it hands back by these, so `variants.light` is the light scheme's. */
@@ -166,7 +170,7 @@ export function languageOf(path: string): Language | null {
   const name = path.slice(path.lastIndexOf("/") + 1);
   const dot = name.lastIndexOf(".");
   if (dot <= 0) return null;
-  return EXTENSIONS[name.slice(dot + 1).toLowerCase()] ?? null;
+  return EXTENSIONS.get(name.slice(dot + 1).toLowerCase()) ?? null;
 }
 
 /** The word a fence's info string names its language by, lowercased: ```ts title=x names `ts`. */
@@ -181,7 +185,7 @@ function fenceWord(info: string): string {
  */
 export function fenceLanguage(info: string): Language | null {
   const word = fenceWord(info);
-  return FENCES[word] ?? EXTENSIONS[word] ?? null;
+  return FENCES.get(word) ?? EXTENSIONS.get(word) ?? null;
 }
 
 /** The highlighter, once it is built; null until the first block asks for tokens. */
@@ -193,9 +197,13 @@ let building: Promise<void> | null = null;
 /** The languages asked for and not loaded yet, in the order they were asked for. */
 const wanted = new Set<Language>();
 
-/** The languages loaded into the highlighter, and whether it could not be built at all. */
+/** The languages loaded into the highlighter, and the ones whose grammar would not load. A grammar
+ * that fails costs its own language its colours, never the languages around it. */
 const loaded = new Set<Language>();
-let failed = false;
+const broken = new Set<Language>();
+
+/** Whether the highlighter itself could not be built: the one failure that leaves no block coloured. */
+let unusable = false;
 
 /** What a language reads once it is loaded: its first block pays for the grammar's own compile and
  * the engine's start — a hundred milliseconds or more, whatever the block's size — so a line is read
@@ -214,6 +222,21 @@ let builds = 0;
  * nothing from one that reaches Shiki: a clock would only say how fast the machine is. */
 export const highlighterBuilds = (): number => builds;
 
+/**
+ * The colour both themes give text no rule coloured: what a code block's own text is drawn in, and
+ * so the colour a run of it needs no span for. Kept once read, because every run of every block asks
+ * for it. Null until the highlighter is built, and for good if it could not be.
+ */
+let plainInk: { light: string; dark: string } | null = null;
+
+/** Both themes' colours for uncoloured code text, or null while there is no highlighter to say. */
+export function plainColours(): { light: string; dark: string } | null {
+  const at = highlighter;
+  if (plainInk !== null || at === null) return plainInk;
+  plainInk = { light: at.getTheme(THEME.light).fg ?? "", dark: at.getTheme(THEME.dark).fg ?? "" };
+  return plainInk;
+}
+
 /** The block cache, by the text it was made from and the path it belongs to. */
 const cache = new Map<string, Highlighted>();
 
@@ -228,7 +251,7 @@ let waiting: (() => void)[] = [];
  * what it drew before.
  */
 export function whenHighlighted(listener: () => void): boolean {
-  if (failed || building === null) return false;
+  if (unusable || building === null) return false;
   waiting.push(listener);
   return true;
 }
@@ -240,6 +263,45 @@ function settle(ready: boolean): void {
   if (ready) for (const listener of told) listener();
 }
 
+/**
+ * `build`'s result, made again once the highlighter has the build and the languages `build` asked
+ * for: a page the server renders is served with its code coloured, rather than plain and never
+ * upgraded, since the browser has no highlighter to colour it with. The TUI cannot wait for one, so
+ * a frame asks to be told instead (`whenHighlighted`).
+ *
+ * A highlighter that cannot be built at all leaves `building` null, so the page is served plain and
+ * never waits for what will not come.
+ */
+export async function coloured<T>(build: () => T | Promise<T>): Promise<T> {
+  let drawn = await build();
+  while (building !== null) {
+    await building;
+    drawn = await build();
+  }
+  return drawn;
+}
+
+/**
+ * A promise of what is loading now — the highlighter, or a language asked for — settled when there is
+ * nothing loading any more. A page that must read every file it colours waits on this the moment a
+ * read comes back empty, so it is drawn whole coloured or whole plain, never with its first files
+ * coloured and its last ones not.
+ */
+export async function whenHighlighterReady(): Promise<void> {
+  while (building !== null) await building;
+}
+
+/**
+ * Starts building the highlighter now, without waiting for it: the server calls this as it begins to
+ * listen, so the build overlaps the first request's own work instead of starting inside it. A
+ * language is still loaded the first time a block of it is drawn (`block`, `highlightChunk`), and the
+ * page that asked for it is drawn again once it lands.
+ */
+export function warmHighlighter(): void {
+  if (unusable || highlighter !== null || building !== null) return;
+  building = drain();
+}
+
 /** Remembers `tokens` under `key`, dropping the oldest block once the cache is full: the newest is
  * what the frame being drawn asked for. */
 function keep(key: string, tokens: Highlighted): void {
@@ -248,25 +310,19 @@ function keep(key: string, tokens: Highlighted): void {
   if (cache.size > KEEP && !oldest.done) cache.delete(oldest.value);
 }
 
-/** Builds the highlighter with both themes and no language, then loads `language` into it: what the
- * first block of a language needs. */
-async function prepare(language: Language): Promise<void> {
-  if (highlighter === null) {
-    const [{ createHighlighterCore }, { createOnigurumaEngine }] = await Promise.all([
-      import("shiki/core"),
-      import("shiki/engine/oniguruma"),
-    ]);
-    builds++;
-    highlighter = await createHighlighterCore({
-      engine: createOnigurumaEngine(import("shiki/wasm")),
-      themes: [import("shiki/themes/github-light.mjs"), import("shiki/themes/github-dark.mjs")],
-      langs: [],
-    });
-  }
-  if (loaded.has(language)) return;
-  await highlighter.loadLanguage(LANGUAGES[language]());
-  loaded.add(language);
-  tokenise(highlighter, language, WARM, null);
+/** Builds the highlighter with both themes and no language: what the first block of any language
+ * needs before its grammar can be loaded into it. */
+async function build(): Promise<HighlighterCore> {
+  const [{ createHighlighterCore }, { createOnigurumaEngine }] = await Promise.all([
+    import("shiki/core"),
+    import("shiki/engine/oniguruma"),
+  ]);
+  builds++;
+  return createHighlighterCore({
+    engine: createOnigurumaEngine(import("shiki/wasm")),
+    themes: [import("shiki/themes/github-light.mjs"), import("shiki/themes/github-dark.mjs")],
+    langs: [],
+  });
 }
 
 /** Starts building the highlighter, or loading `language` into it, unless that is already under
@@ -274,29 +330,42 @@ async function prepare(language: Language): Promise<void> {
  * for while another loads waits its turn, so two files of different languages on one frame are both
  * ready by the time the frame is drawn again. */
 function ask(language: Language): void {
-  if (failed) return;
-  if (highlighter !== null && loaded.has(language)) return;
+  if (unusable || broken.has(language) || (highlighter !== null && loaded.has(language))) return;
   wanted.add(language);
   if (building === null) building = drain();
 }
 
-/** Loads what was asked for, one language at a time, then tells the draws that asked. */
+/** Builds the highlighter if it is not built yet, then loads what was asked for, one language at a
+ * time, then tells the draws that asked. A warm start asks for no language and only builds. */
 async function drain(): Promise<void> {
+  let at: HighlighterCore;
   try {
-    while (wanted.size > 0) {
-      const next = wanted.values().next().value as Language;
-      wanted.delete(next);
-      await prepare(next);
-    }
+    highlighter ??= await build();
+    at = highlighter;
   } catch {
-    failed = true;
+    unusable = true;
     building = null;
     settle(false);
     return;
   }
+  let ready = true;
+  while (wanted.size > 0) {
+    const next = wanted.values().next().value as Language;
+    wanted.delete(next);
+    if (broken.has(next) || loaded.has(next)) continue;
+    try {
+      await at.loadLanguage(LANGUAGES[next]());
+      loaded.add(next);
+      // The grammar's own compile and the engine's start are paid here, where no frame waits.
+      tokenise(at, next, WARM, null);
+    } catch {
+      // A grammar that will not load costs its own language its colours, never the whole run's.
+      broken.add(next);
+    }
+  }
   // A listener that asks for another language starts a chain of its own, so this one is over first.
   building = null;
-  settle(true);
+  settle(ready);
 }
 
 /** `text` as tokens, read on from `state` when the block comes in pieces: the state the lines after
@@ -311,7 +380,7 @@ function tokenise(at: HighlighterCore, language: Language, text: string, state: 
     return { tokens: [], state };
   }
   // A token no rule gave a colour takes its theme's own: the page's text colour.
-  const plain = { light: at.getTheme(THEME.light).fg ?? "", dark: at.getTheme(THEME.dark).fg ?? "" };
+  const plain = plainColours() ?? { light: "", dark: "" };
   const tokens = lines.map((line) =>
     line.map((token) => ({
       text: token.content,
@@ -323,10 +392,11 @@ function tokenise(at: HighlighterCore, language: Language, text: string, state: 
   return { tokens, state: after };
 }
 
-/** `text` in `language`, kept under `key`: its tokens, or null while the highlighter is still
- * loading, and null for a text nothing here highlights. */
-function tokensIn(language: Language | null, key: string, text: string): Highlighted | null {
-  if (language === null || failed) return null;
+/** A block of `language`, cached under `key`: the one place a whole block is tokenised and kept.
+ * Null while the highlighter is loading, and for a language nothing here highlights, or one whose
+ * grammar would not load. */
+function block(language: Language | null, key: string, text: string): Highlighted | null {
+  if (language === null || unusable || broken.has(language)) return null;
   const known = cache.get(key);
   if (known !== undefined) return known;
   const at = highlighter;
@@ -345,7 +415,7 @@ function tokensIn(language: Language | null, key: string, text: string): Highlig
  * here highlights: either way the caller draws what it draws today.
  */
 export function highlight(path: string, side: Side, text: string): Highlighted | null {
-  return tokensIn(languageOf(path), `${path}\u0000${side}\u0000${text}`, text);
+  return block(languageOf(path), `${path}\u0000${side}\u0000${text}`, text);
 }
 
 /**
@@ -354,7 +424,7 @@ export function highlight(path: string, side: Side, text: string): Highlighted |
  * highlighter loads, and for a fence whose language nothing here highlights.
  */
 export function highlightFence(info: string, text: string): Highlighted | null {
-  return tokensIn(fenceLanguage(info), `\u0000fence\u0000${info}\u0000${text}`, text);
+  return block(fenceLanguage(info), `\u0000fence\u0000${info}\u0000${text}`, text);
 }
 
 /**
@@ -378,9 +448,10 @@ export function highlightFenceChunk(info: string, text: string, state: GrammarSt
 }
 
 /** `text` in `language` read on from `state`: the piece's tokens and the state the lines after it
- * start from, or null while the highlighter is still loading, and for a language nothing here reads. */
+ * start from, or null while the highlighter is still loading, for a language nothing here reads, and
+ * for one whose grammar would not load. */
 function chunkIn(language: Language | null, text: string, state: GrammarState | null): Chunk | null {
-  if (language === null || failed) return null;
+  if (language === null || unusable || broken.has(language)) return null;
   const at = highlighter;
   if (at === null || !loaded.has(language)) {
     ask(language);

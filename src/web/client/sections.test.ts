@@ -310,9 +310,10 @@ const itemPageNodes = (content: string) => {
 };
 
 /** The page a fetched PR is drawn as: the document's own parts, the tabs it streams sketched. */
-const prPageNodes = (): ReturnType<typeof itemPageNodes> => {
+const prPageNodes = async (): Promise<ReturnType<typeof itemPageNodes>> => {
   const agent = { button: html``, panel: html`<aside id="agent-panel"></aside>`, folded: false };
-  return itemPageNodes(String(itemPage(itemParts(item(), { focus: "acme/app#5", nodes: [], edges: [] }, null, agent, false), false)));
+  const parts = await itemParts(item(), { focus: "acme/app#5", nodes: [], edges: [] }, null, agent, false);
+  return itemPageNodes(String(itemPage(parts, false)));
 };
 
 /** The page a first sight of an Item is drawn as: every part a skeleton, the kind still unknown. */
@@ -332,13 +333,14 @@ const emptyThread: Thread = {
 };
 
 /** The Agent Panel's part as the server composes it for that empty Thread: the panel says it starts folded. */
-const foldedPanelPart = (): SafeHtml => {
+const foldedPanelPart = async (): Promise<SafeHtml> => {
   const agent = { button: html``, panel: agentPanel({ repo: "acme/app", number: 5, thread: emptyThread, sessions: [], commands: [] }), folded: true };
-  return itemParts(item(), { focus: "acme/app#5", nodes: [], edges: [] }, null, agent, false).find((one) => one.part === "panel")?.html ?? html``;
+  const parts = await itemParts(item(), { focus: "acme/app#5", nodes: [], edges: [] }, null, agent, false);
+  return parts.find((one) => one.part === "panel")?.html ?? html``;
 };
 
-test("a streamed part lands in the slot that names it, and the parts already drawn keep the nodes they had", () => {
-  const { root, partOf } = prPageNodes();
+test("a streamed part lands in the slot that names it, and the parts already drawn keep the nodes they had", async () => {
+  const { root, partOf } = await prPageNodes();
   const history = partOf("history") as FakeElement;
   const overview = partOf("overview") as FakeElement;
   // The document never carried the tab's content: its slot is a skeleton until the section lands.
@@ -371,16 +373,34 @@ test("a part an Item turns out to have none of takes its slot out of the page", 
   expect(root.querySelectorAll("[data-part]").map((node) => node.dataset["part"])).toEqual(["head", "bar", "overview", "history", "panel"]);
 });
 
-test("a cold Item's Agent Panel starts folded, because the panel's own thread-start says it does", () => {
+test("a cold Item's Agent Panel starts folded, because the panel's own thread-start says it does", async () => {
   const { pageOf } = itemSkeletonNodes();
   // A skeleton knows nothing about the Thread, so it cannot say how the panel opens: the panel does.
   expect(pageOf()?.hasAttribute("data-thread-folded")).toBe(false);
 
   (globals["window"] as { __pending: Array<[string, unknown]> }).__pending = [
-    ["item", { part: "panel", html: String(foldedPanelPart()) }],
+    ["item", { part: "panel", html: String(await foldedPanelPart()) }],
   ];
 
   installSections();
 
   expect(pageOf()?.hasAttribute("data-thread-folded")).toBe(true);
+});
+
+test("a part that names a colour pair the page was not drawn with brings its palette with it", () => {
+  // A token's colour lives in the page's own token stylesheet (`web/code.ts`), which the head
+  // carries: a part drawn after the page can name a pair it has never heard of.
+  const style = { id: "token-styles", textContent: ".t0{color:#111111}" };
+  globals["document"] = {
+    getElementById: (id: string) => (id === "token-styles" ? style : null),
+    querySelectorAll: () => [],
+  };
+  const palette = `.t0{color:#111111}.t1{color:#222222}@media (prefers-color-scheme: dark){.t0{color:#333333}.t1{color:#444444}}`;
+  globals["window"] = {
+    __pending: [["item", { part: "diff", html: `<div class="tab-pane" data-pane="diff" data-part="diff"><span class="tk t1">x</span></div>`, tokens: palette }]],
+  };
+
+  installSections();
+
+  expect(style.textContent).toBe(palette);
 });

@@ -357,6 +357,17 @@ test("a fence nothing highlights, and a ```diff block, keep the look they had", 
   expect(diff.app.cell(added.x, added.y).bg).toBe(LIGHT.addBg);
 });
 
+test("a fence word that names an Object.prototype key costs only its own block's colours", async () => {
+  // `constructor` is a key of Object.prototype, not a language: the block it fences costs nothing,
+  // and the block after it is coloured like any other.
+  const source = ["```constructor", "const a = 1;", "```", "", "```ts", "const b = 2;", "```"].join("\n");
+  const { app, at } = await coloured(source, 40);
+  await highlighted();
+  app.settle();
+  const after = at("const b");
+  expect(app.cell(after.x, after.y).fg).toBe(KEYWORD.light);
+});
+
 test("a block laid before its tokens land is drawn plainly, and laid again for the frame that has them", async () => {
   const lay = markdownLines();
   const app = createTestApp({ columns: 40, rows: 24, view: (frame) => drawLines(frame, frame.rect, lay(frame, LUA, 40).lines, 0) });

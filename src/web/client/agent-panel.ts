@@ -8,6 +8,8 @@
 // module's whole: the chord's pure function, the keydown and the title line's button all fold the
 // panel, and the composer beside it is client/thread.ts's.
 
+import { paintTokens } from "./tokens.ts";
+
 /** The panel's own key: ⌘⇧K — Ctrl+Shift+K off macOS, the way ⌘K answers Ctrl+K. */
 const CHORD = "⌘⇧K";
 
@@ -213,11 +215,12 @@ export function syncSend(input: HTMLTextAreaElement): void {
   if (send) send.disabled = input.value.trim() === "" || input.readOnly || turnOwned(input);
 }
 
-/** The Agent Panel and the Agent button as the server renders them now, or null when it cannot say. */
-async function partsOf(path: string): Promise<{ button: string; panel: string } | null> {
+/** The Agent Panel and the Agent button as the server renders them now, or null when it cannot say.
+ * The token palette comes with them: a reply may draw a colour pair the page has not drawn yet. */
+async function partsOf(path: string): Promise<{ button: string; panel: string; tokens?: string } | null> {
   const response = await fetch(path).catch(() => null);
   if (!response?.ok) return null;
-  return (await response.json().catch(() => null)) as { button: string; panel: string } | null;
+  return (await response.json().catch(() => null)) as { button: string; panel: string; tokens?: string } | null;
 }
 
 /** What the owner was doing in the composer, which the server's panel knows nothing about. */
@@ -240,6 +243,7 @@ export async function refreshAgentPanel(): Promise<boolean> {
   if (!panel || !path) return false;
   const answer = await partsOf(path);
   if (!answer) return false;
+  if (answer.tokens !== undefined) paintTokens(answer.tokens);
   const input = panel.querySelector<HTMLTextAreaElement>("[data-thread-input]");
   const kept: Kept | null = input
     ? {

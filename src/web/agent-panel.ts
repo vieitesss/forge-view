@@ -16,10 +16,12 @@ import {
 } from "../agent/index.ts";
 import type { Clock } from "../clock.ts";
 import type { Item, ItemDetail } from "../github/index.ts";
+import { coloured } from "../highlight.ts";
 import { openImplementation, type Implementation, type RexRunner } from "../implement/index.ts";
 import type { Poller } from "../poller/index.ts";
 import { parseItemRef } from "../repo-id.ts";
 import type { Store } from "../store/index.ts";
+import { tokenStyles } from "./code.ts";
 import type { SafeHtml } from "./html.ts";
 import { sameOrigin } from "./same-origin.ts";
 import {
@@ -361,15 +363,17 @@ export function createAgentPanel(deps: AgentPanelDeps): AgentPanel {
 
   /**
    * GET /api/agent-panel/<owner>/<name>/<n>: the Agent button and the Agent Panel as the Item page
-   * renders them, so the browser updates them in place instead of reloading the page.
+   * renders them, so the browser updates them in place instead of reloading the page. A reply's code
+   * is coloured before it is sent, as the page's is, and the token palette travels with it: a reply
+   * may draw a colour pair the page had not drawn when it was served.
    */
-  function panelSwap(owner: string, name: string, rawNumber: string): Response {
+  async function panelSwap(owner: string, name: string, rawNumber: string): Promise<Response> {
     const ref = panelRef(owner, name, rawNumber);
     if (ref instanceof Response) return ref;
     const detail = store.getItem(ref.repo, ref.number)?.value;
     if (!detail) return new Response("not found", { status: 404 });
-    const { button, panel } = partsOf(detail);
-    return Response.json({ button: String(button), panel: String(panel) });
+    const { button, panel: aside } = await coloured(() => partsOf(detail));
+    return Response.json({ button: String(button), panel: String(aside), tokens: tokenStyles() });
   }
 
   /**
@@ -531,7 +535,7 @@ export function createAgentPanel(deps: AgentPanelDeps): AgentPanel {
     if (head !== "api") return null;
     const readOnly = request.method === "GET" || request.method === "HEAD";
     /** The panel's read routes take GET and HEAD only: any other method is refused with those. */
-    const get = (route: () => Response): Response =>
+    const get = (route: () => Response | Promise<Response>): Response | Promise<Response> =>
       readOnly ? route() : new Response("method not allowed", { status: 405, headers: { allow: "GET, HEAD" } });
 
     if (a === "implement" && b && c && parts[4] && parts.length === 5) {

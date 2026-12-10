@@ -12,8 +12,10 @@ import type { BranchUpdateResult, Commit, CopilotRequestResult, FullItem, GhRunn
 import { fakeRex } from "../implement/fake-rex.ts";
 import type { Poller, PollerStatus } from "../poller/index.ts";
 import { openStore, type Store } from "../store/index.ts";
+import { tokenisedLines } from "../tui/diff-ink.ts";
 import { createAgentPanel } from "./agent-panel.ts";
 import { avatar } from "./avatar.ts";
+import { tokenStyles } from "./code.ts";
 import { ISSUE_CLOSED_ICON, ISSUE_ICON, MERGED_ICON, PR_CLOSED_ICON, PR_DRAFT_ICON, PR_ICON } from "./icons.ts";
 import { ITEM_PARTS } from "./item.ts";
 import { createHandler, gzipped } from "./server.ts";
@@ -1227,10 +1229,58 @@ test("a PR's Diff pane shows counts, one block per file, escaped patches and a m
   expect(diff).toContain(`<span class="add-count">+2</span> <span class="del-count">−1</span></h2>`);
   expect(diff).toContain(`<span class="name">src/a.ts</span>`);
   expect(diff).toContain(`<span class="name">logo.png</span>`);
-  expect(diff).toContain("&lt;script&gt;alert(1)&lt;/script&gt;");
+  // The patch's text stays escaped, now a span per token, so no character of it arrives as markup.
   expect(diff).not.toContain("<script>alert(1)");
+  expect(diff).toContain("&lt;");
+  expect(diff).toContain(">alert<");
+  // The page is served with the line already coloured: the server waits for the highlighter rather
+  // than sending plain code the browser has no way to colour.
+  expect(diff).toContain('class="tk ');
   expect(diff).toContain(`<p class="muted">No diff shown</p>`);
   expect(diff).toContain(`data-diff-view="split"`);
+});
+
+test("a file that starts folded is served plain: a page never tokenises code nobody has opened", async () => {
+  const { store, handler } = app();
+  store.track("acme/app");
+  const lines = Array.from({ length: 401 }, (_, i) => `+const a${i} = ${i};`);
+  store.putItem("acme/app", 5, detail("acme/app", 5, {
+    files: [{ path: "src/folded.ts", additions: 401, deletions: 0, patch: ["@@ -0,0 +1,401 @@", ...lines].join("\n") }],
+  }));
+
+  const before = tokenisedLines();
+  const html = await (await get(handler, "/item/acme/app/5")).text();
+
+  expect(itemPart(html, "diff")).toContain(`<details class="file"><summary><span class="name">src/folded.ts`);
+  expect(itemPart(html, "diff")).not.toContain('class="tk');
+  expect(tokenisedLines()).toBe(before);
+});
+
+test("a file that starts open is read a frame's worth at a time, so a page behind a big Diff is not held", async () => {
+  const { store, handler } = app();
+  store.track("acme/app");
+  const lines = Array.from({ length: 400 }, (_, i) => `+const a${i} = ${i};`);
+  store.putItem("acme/app", 5, detail("acme/app", 5, {
+    files: [{ path: "src/big.ts", additions: 400, deletions: 0, patch: ["@@ -0,0 +1,400 @@", ...lines].join("\n") }],
+  }));
+
+  const order: string[] = [];
+  const big = get(handler, "/item/acme/app/5").then((response) => {
+    order.push("big");
+    return response;
+  });
+  const quick = get(handler, "/").then((response) => {
+    order.push("quick");
+    return response;
+  });
+
+  // The Diff of 400 changed lines — the largest that starts open — tokenises in pieces of a frame a
+  // call: the event loop turns between them, so the page asked for behind it is answered first
+  // instead of waiting for the whole file.
+  expect((await quick).status).toBe(200);
+  const html = await (await big).text();
+  expect(order).toEqual(["quick", "big"]);
+  expect(itemPart(html, "diff")).toContain('class="tk ');
 });
 
 test("an issue has no Diff tab and no checks", async () => {
@@ -3134,10 +3184,12 @@ test("the panel's swap and the Thread's route answer through the handler", async
   s.track("acme/app");
   s.putItem("acme/app", 5, detail("acme/app", 5));
 
-  const swapped = (await (await get(handler, "/api/agent-panel/acme/app/5")).json()) as { button: string; panel: string };
+  const swapped = (await (await get(handler, "/api/agent-panel/acme/app/5")).json()) as { button: string; panel: string; tokens: string };
   const thread = (await (await get(handler, "/api/thread/acme/app/5")).json()) as { repo: string; number: number; state: string };
 
-  expect(Object.keys(swapped)).toEqual(["button", "panel"]);
+  expect(Object.keys(swapped)).toEqual(["button", "panel", "tokens"]);
+  // A reply may draw a colour pair the page had not drawn yet: the palette travels with the swap.
+  expect(swapped.tokens).toBe(tokenStyles());
   expect(thread).toMatchObject({ repo: "acme/app", number: 5, state: "idle" });
 });
 

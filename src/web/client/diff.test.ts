@@ -2,7 +2,7 @@ import { afterEach, expect, test } from "bun:test";
 
 import { MARK, pairRows, parsePatch, type Row } from "../../diff.ts";
 import { splitHtml } from "../diff.ts";
-import { installDiffView, rowsFrom, syncSplitViews } from "./diff.ts";
+import { drawnFrom, installDiffView, syncSplitViews } from "./diff.ts";
 
 const globals = globalThis as unknown as Record<string, unknown>;
 
@@ -16,25 +16,60 @@ afterEach(() => {
 const patch = ["@@ -10,2 +10,4 @@", " ctx", "-gone", "+one", "+two", "+three", "\\ No newline at end of file"].join("\n");
 
 /** The split table the server sent for that patch on main, before the browser built it. */
-const SPLIT = `<table class="diff diff-split"><tr class="hunk"><td class="ln"></td><td class="tx hunk" colspan="3">@@ -10,2 +10,4 @@</td></tr><tr><td class="ln">10</td><td class="tx ctx">ctx</td><td class="ln">10</td><td class="tx ctx">ctx</td></tr><tr><td class="ln">11</td><td class="tx del">gone</td><td class="ln">11</td><td class="tx add">one</td></tr><tr><td class="ln"></td><td class="tx gap"></td><td class="ln">12</td><td class="tx add">two</td></tr><tr><td class="ln"></td><td class="tx gap"></td><td class="ln">13</td><td class="tx add">three</td></tr><tr class="note"><td class="ln"></td><td class="tx note" colspan="3">\\ No newline at end of file</td></tr></table>`;
+const SPLIT = `<table class="diff diff-split"><tr class="hunk"><td class="ln"></td><td class="tx hunk" colspan="3">@@ -10,2 +10,4 @@</td></tr><tr><td class="ln ctx">10</td><td class="tx ctx">ctx</td><td class="ln ctx">10</td><td class="tx ctx">ctx</td></tr><tr><td class="ln del">11</td><td class="tx del">gone</td><td class="ln add">11</td><td class="tx add">one</td></tr><tr><td class="ln"></td><td class="tx gap"></td><td class="ln add">12</td><td class="tx add">two</td></tr><tr><td class="ln"></td><td class="tx gap"></td><td class="ln add">13</td><td class="tx add">three</td></tr><tr class="note"><td class="ln"></td><td class="tx note" colspan="3">\\ No newline at end of file</td></tr></table>`;
 
 const text = (value: string) => ({ textContent: value });
 
+/** One token span as the server writes it: its characters, and the class naming its colour pair. */
+type Shown = { text: string; cls: string };
+
+/** One child node of a `.tx` cell as the browser has it: the characters, and the palette class of a
+ * span — a run in the code's own colour is a text node, with no class at all. */
+type Child = { nodeType: number; textContent: string; classList: string[] };
+
+/** The node type of a text node, which is how a run drawn plain is told from a span. */
+const TEXT_NODE = 3;
+
+/** One stacked line's text cell as the page has it: the marker, then the runs the server drew, a
+ * node each — a span for a colour the palette named, the bare characters for the plain one, which
+ * the browser parses as one text node. A line the server drew plain has no span at all. */
+const cell = (row: Row, tokens: readonly Shown[]) => {
+  const runs = tokens.length ? tokens : [{ text: row.text, cls: "" }];
+  const nodes: Child[] = runs.map((token) =>
+    token.cls === ""
+      ? { nodeType: TEXT_NODE, textContent: token.text, classList: [] }
+      : { nodeType: 1, textContent: token.text, classList: ["tk", token.cls] },
+  );
+  const first = nodes[0];
+  if (first === undefined || first.nodeType !== TEXT_NODE) nodes.unshift({ nodeType: TEXT_NODE, textContent: MARK[row.kind], classList: [] });
+  else first.textContent = `${MARK[row.kind]}${first.textContent}`;
+  return {
+    textContent: nodes.map((node) => node.textContent).join(""),
+    childNodes: nodes,
+    // What the page read a cell's runs off before it read the cell's children: the spans alone.
+    querySelectorAll: (selector: string) => (selector === ".tk" ? nodes.filter((node) => node.nodeType !== TEXT_NODE) : []),
+  };
+};
+
 /** One `.dl` as the server renders it: kind as a class, the numbers as `.ln`, the text as `.tx`. */
-const line = (row: Row) => ({
+const line = (row: Row, tokens: readonly Shown[] = []) => ({
   classList: { contains: (name: string) => name === row.kind },
-  querySelectorAll: () => [text(row.old === null ? "" : String(row.old)), text(row.new === null ? "" : String(row.new))],
-  querySelector: () => text(`${MARK[row.kind]}${row.text}`),
+  querySelectorAll: (selector: string) =>
+    selector === ".ln"
+      ? [text(row.old === null ? "" : String(row.old)), text(row.new === null ? "" : String(row.new))]
+      : [],
+  querySelector: () => cell(row, tokens),
 });
 
-/** One file's `.diff-stacked`, recording what the browser inserts after it. */
-const stacked = (rows: Row[]) => {
+/** One file's `.diff-stacked`, recording what the browser inserts after it. `tokens` is what each
+ * row's line was drawn with, by row. */
+const stacked = (rows: Row[], tokens: (row: Row) => readonly Shown[] = () => []) => {
   const built: { where: string; markup: string }[] = [];
   const element = {
     built,
     open: false,
     nextElementSibling: null as { classList: { contains(name: string): boolean } } | null,
-    querySelectorAll: () => rows.map(line),
+    querySelectorAll: () => rows.map((row) => line(row, tokens(row))),
     querySelector: () => element,
     closest: (selector: string) => (selector === "details.file" ? element : null),
     insertAdjacentHTML(where: string, markup: string) {
@@ -134,8 +169,51 @@ const page = (view: string | null, files: ReturnType<typeof stacked>[], buttons 
 };
 
 test("the rows read off the stacked lines rebuild the split table the server used to send", () => {
-  const rebuilt = splitHtml(pairRows(rowsFrom(stacked(parsePatch(patch)) as unknown as Element)));
+  const rebuilt = splitHtml(pairRows(drawnFrom(stacked(parsePatch(patch)) as unknown as Element).rows));
   expect(String(rebuilt)).toBe(SPLIT);
+});
+
+test("the split table keeps the colours the stacked lines were drawn with", () => {
+  const KEYWORD: Shown = { text: "one", cls: "t7" };
+  const file = stacked(parsePatch(patch), (row) => (row.kind === "add" && row.text === "one" ? [KEYWORD] : []));
+  const { buttons, click, show } = page("split", [file]);
+
+  syncSplitViews();
+  show(file);
+  click(buttons[1]!);
+
+  const built = file.built[0]?.markup ?? "";
+  // The one run the server drew, on the cell whose stacked line had it, in the class it was painted
+  // with: the browser copies the class, never the colours behind it.
+  expect(built).toContain(`<td class="tx add"><span class="tk ${KEYWORD.cls}">one</span></td>`);
+  // A line the server drew plain stays plain: its text is the cell's own.
+  expect(built).toContain(`<td class="tx ctx">ctx</td>`);
+});
+
+test("a split cell keeps the plain text between the runs the palette named", () => {
+  const rows = parsePatch("@@ -1,1 +1,1 @@\n+jest.mock('../src/logger', () => ({");
+  const runs: Shown[] = [
+    { text: "jest.", cls: "" },
+    { text: "mock", cls: "t3" },
+    { text: "(", cls: "" },
+    { text: "'../src/logger'", cls: "t0" },
+    { text: ", () ", cls: "" },
+    { text: "=>", cls: "t4" },
+    { text: " ({", cls: "" },
+  ];
+  const file = stacked(rows, () => runs);
+  const { show } = page("split", [file]);
+
+  syncSplitViews();
+  show(file);
+
+  const built = file.built[0]?.markup ?? "";
+  // Every character of the line reaches the split cell: the runs the palette named keep their span,
+  // and the characters between them stay the text they are. The stacked cell of this line is the
+  // same, which is what the split view promises.
+  expect(built).toContain(
+    `<td class="tx add">jest.<span class="tk t3">mock</span>(<span class="tk t0">&#39;../src/logger&#39;</span>, () <span class="tk t4">=&gt;</span> ({</td>`,
+  );
 });
 
 test("the stacked view builds no split table", () => {
