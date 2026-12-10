@@ -17,6 +17,7 @@ import {
   draw as drawOverlay,
   footer as searchFooter,
   key as searchKey,
+  searchLineCount,
   type SearchIntent,
   type SearchRef,
   type SearchState,
@@ -64,11 +65,18 @@ const HELP: readonly HelpSection[] = [
   },
 ];
 
-/** The box the sketch draws Search in: at most 100 columns and 17 rows, centred across the body and
- * one row down from its top, so the screen `/` was pressed on still shows around it. */
-function boxOf(body: Rect): Rect {
+/** The box the sketch draws Search in: at most 100 columns, and rows for the lines the query found —
+ * never fewer than the sketch's 17, and never more than about 70% of the body, so the screen `/` was
+ * pressed on still shows above and below it. A query with more rows than that scrolls, and the box's
+ * bottom border counts what it scrolled past. */
+const FEWEST_ROWS = 17;
+const BODY_SHARE = 7;
+
+function boxOf(body: Rect, lines: number): Rect {
   const columns = Math.min(100, Math.max(0, body.columns - 4));
-  const rows = Math.min(17, Math.max(0, body.rows - 2));
+  const most = Math.min(Math.max(0, body.rows - 2), Math.max(FEWEST_ROWS, Math.round((body.rows * BODY_SHARE) / 10)));
+  // The query row, the rule under it and the box's two borders sit around the lines.
+  const rows = Math.max(0, Math.min(most, Math.max(FEWEST_ROWS, lines + 4)));
   return { x: body.x + Math.floor((body.columns - columns) / 2), y: body.y + 1, columns, rows };
 }
 
@@ -189,7 +197,8 @@ export function searchScreen(deps: SearchDeps, under: Screen): Screen {
     // The screen `/` was pressed on stays behind Search: its own draw, then the box over it, and the
     // corner says how old what is behind the box is.
     const corner = under.draw(frame, body);
-    drawOverlay(frame, boxOf(body), body, state, groups(), deps.clock());
+    const found = groups();
+    drawOverlay(frame, boxOf(body, searchLineCount(found)), body, state, found, deps.clock());
     return corner;
   }
 

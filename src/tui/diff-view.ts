@@ -467,6 +467,74 @@ export function drawDiff(frame: Frame, rect: Rect, view: DiffView, theme: Theme)
   drawPatch(frame, diffRect, view, theme);
 }
 
+/** Where a name's extension starts: the first dot of its last segment, so `.test.ts` is one
+ * extension and a dot in a folder above the name is not this name's business. `-1` when it has
+ * none. */
+function extensionAt(name: string): number {
+  const segment = name.lastIndexOf("/") + 1;
+  const dot = name.indexOf(".", segment);
+  return dot > segment ? dot : -1;
+}
+
+/** The last `columns` cells of `text`, cut on a character's edge, so a wide character is never cut in
+ * half and a name's tail never starts inside one. */
+function tailOf(text: string, columns: number): string {
+  const starts: number[] = [];
+  const widths: number[] = [];
+  for (let at = 0; at < text.length; ) {
+    const packed = clusterAt(text, at);
+    starts.push(at);
+    widths.push(clusterWidth(packed));
+    at = clusterEnd(packed);
+  }
+  let taken = 0;
+  let kept = starts.length;
+  while (kept > 0 && taken + widths[kept - 1]! <= columns) taken += widths[--kept]!;
+  return text.slice(starts[kept] ?? text.length);
+}
+
+/**
+ * `name` cut to `columns` cells in the middle: its start, an ellipsis, its tail and, while there is
+ * room for it, its extension. A tree that cut the tail alone drew two files of one folder alike
+ * (`uid-…` twice), where the words that tell them apart sit past the start. The extension is paid
+ * for before the room is split, and only while the name's own words keep three columns either side
+ * of the mark: in a narrow tree `.test.ts` would fill the whole tail and say nothing the next file's
+ * row does not say too, so the tail comes from the stem alone there (`uid…tems`, `uid…-ctl`). Both
+ * ends come from one text at two places that never meet, so a stem too short to hold both gives way
+ * to the whole name (`file…name`) rather than to its own start drawn twice (`file…file`).
+ */
+export function truncateMiddle(name: string, columns: number): string {
+  if (widthOf(name) <= columns) return name;
+  // No room for a start, a mark and a tail: cut the tail, as any label too long for its pane goes.
+  if (columns < 3) return truncate(name, columns);
+  const room = columns - 1;
+  const dot = extensionAt(name);
+  const own = dot > 0 ? name.slice(dot) : "";
+  const whole = own !== "" && widthOf(own) + 6 <= room;
+  // Without the room for it, the tail is taken from the stem: `.test.ts` on its own says nothing the
+  // next file's row does not say too, and the word in front of it is what tells them apart.
+  const stem = dot > 0 ? name.slice(0, dot) : name;
+  const rest = room - (whole ? widthOf(own) : 0);
+  // The head and the tail are cut from one text at two places that never meet, so no character of the
+  // name is drawn twice. A stem no wider than the room cannot hold both: the whole name is cut
+  // instead (`file…name`), where cutting the stem alone drew its start at both ends (`file…file`).
+  const source = widthOf(stem) > rest ? stem : name;
+  const head = Math.floor(rest / 2);
+  return `${cutCells(source, 0, head).text}…${tailOf(source, rest - head)}${whole ? own : ""}`;
+}
+
+/**
+ * A folder's chain cut to `columns`: the deepest folder is the one that names the rows under it, so
+ * it stays whole and the folders between it and the first are what goes (`e2e/…/github`), rather
+ * than a cut that lands inside a segment (`e2e/_…s__/github`).
+ */
+function shortenChain(label: string, columns: number): string {
+  if (widthOf(label) <= columns) return label;
+  const parts = label.split("/");
+  const elided = `${parts[0]}/…/${parts.at(-1)}`;
+  return parts.length > 2 && widthOf(elided) <= columns ? elided : truncateMiddle(label, columns);
+}
+
 function drawTree(frame: Frame, rect: Rect, view: DiffView, theme: Theme): void {
   const { styles } = frame;
   const focused = view.focus === "tree";
@@ -499,11 +567,20 @@ function drawTree(frame: Frame, rect: Rect, view: DiffView, theme: Theme): void 
     // A folder leads with its fold marker; a file keeps that column blank, so both indent alike.
     if (node.kind === "folder") {
       const mark = view.closed.has(node.path) ? FOLD.closed : FOLD.open;
-      text(frame, x, y, truncate(`${mark} ${node.label}/`, Math.max(0, inner.x + inner.columns - x)), tone({ bold: on }), inner);
+      // The mark, the folder's chain and its slash: a chain longer than its row keeps its start and
+      // its deepest folder, which is the one that names the rows under it.
+      const room = Math.max(0, inner.x + inner.columns - x - widthOf(mark) - 2);
+      text(frame, x, y, `${mark} ${shortenChain(node.label, room)}/`, tone({ bold: on }), inner);
       return;
     }
     const countsX = drawCounts(frame, inner, y, node.entry.file.additions, node.entry.file.deletions, tone);
-    text(frame, x, y, truncate(`  ${node.name}`, Math.max(0, countsX - 1 - x)), tone({ bold: on }), inner);
+    // The columns between a file's indent and its counts, and the name cut to them. The two cells that
+    // set the name past the fold marker's column stay even when the name does not fit, so a cut name
+    // and its whole siblings start in one column; those two cells come out of the name instead.
+    const room = Math.max(0, countsX - 1 - x);
+    const pad = Math.min(2, room);
+    const name = truncateMiddle(node.name, room - pad);
+    text(frame, x, y, `${" ".repeat(pad)}${name}`, tone({ bold: on }), inner);
   });
 }
 

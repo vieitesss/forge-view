@@ -8,7 +8,7 @@ import type { ItemKind, ItemState } from "../github/types.ts";
 import { ago } from "../home.ts";
 import { repoShort } from "../repo-id.ts";
 import type { RepoCounts, SearchGroups, SearchHit, UntrackedRef } from "../search.ts";
-import { drawRule, overlay } from "./chrome.ts";
+import { drawRule, drawScrollMark, overlay } from "./chrome.ts";
 import { NF, flagSlots, itemMark, type Mark } from "./icons.ts";
 import { palette } from "./palette.ts";
 
@@ -103,6 +103,12 @@ export function searchRows(groups: SearchGroups): SearchRow[] {
   return searchLines(groups).flatMap((line) => (line.kind === "row" ? [line.row] : []));
 }
 
+/** How many lines the groups take in the box, headings and the blank line between groups included:
+ * what the box sizes itself to, so a box with the room draws every row. */
+export function searchLineCount(groups: SearchGroups): number {
+  return searchLines(groups).length;
+}
+
 /** What a row names, for the keys that act on it. */
 const refOf = (row: SearchRow): SearchRef =>
   row.kind === "untracked" ? { repo: row.ref.repo, number: row.ref.number } : { repo: row.hit.repo, number: row.hit.number };
@@ -172,7 +178,7 @@ export function draw(frame: Frame, rect: Rect, over: Rect, state: SearchState, g
     inner,
   );
   if (state.focus === "query") text(frame, typed, inner.y, "▉", muted, inner);
-  const corner = groups.untracked ? "not tracked" : `${rows.length} results`;
+  const corner = groups.untracked ? "not tracked" : state.query.trim() === "" ? "" : `${rows.length} results`;
   right(frame, inner, inner.y, corner, muted);
   drawRule(frame, { x: inner.x, y: inner.y + 1, columns: inner.columns, rows: 1 });
 
@@ -180,7 +186,7 @@ export function draw(frame: Frame, rect: Rect, over: Rect, state: SearchState, g
     drawUntracked(frame, inner, groups.untracked);
     return;
   }
-  drawResults(frame, inner, state, groups, now);
+  drawResults(frame, rect, inner, state, groups, now);
 }
 
 /** A line right-aligned against the box's right edge. */
@@ -190,7 +196,7 @@ function right(frame: Frame, box: Rect, y: number, words: string, style: number)
 }
 
 /** The groups, from `state.top` down, scrolled so the cursor's row stays in the box. */
-function drawResults(frame: Frame, inner: Rect, state: SearchState, groups: SearchGroups, now: number): void {
+function drawResults(frame: Frame, rect: Rect, inner: Rect, state: SearchState, groups: SearchGroups, now: number): void {
   const { styles, theme } = frame;
   const { tone, focusBg } = palette();
   const muted = styles.style(theme.muted);
@@ -202,7 +208,9 @@ function drawResults(frame: Frame, inner: Rect, state: SearchState, groups: Sear
   // A query that found nothing says so where the rows would be, holding the query as it was typed.
   if (!lines.length) {
     state.top = 0;
-    if (area > 0) text(frame, inner.x + 2, inner.y + 2, truncate(`nothing matches "${state.query}"`, inner.columns - 2), muted, inner);
+    // Nothing typed is no failure to match: the box asks for a query, in the words these rows hold.
+    const words = state.query.trim() === "" ? "type to search" : `nothing matches "${state.query}"`;
+    if (area > 0) text(frame, inner.x + 2, inner.y + 2, truncate(words, inner.columns - 2), muted, inner);
     return;
   }
 
@@ -260,6 +268,13 @@ function drawResults(frame: Frame, inner: Rect, state: SearchState, groups: Sear
       text(frame, titleAt, y, truncate(row.hit.title, Math.max(0, endX - titleAt)), paint({ bold: focused }), inner);
     }
     right(frame, inner, y, rightOf(row, now), paint(theme.muted));
+  }
+
+  // What lies past the box's last row says so in its bottom border, as the Preview says it in its own.
+  const below = Math.max(0, lines.length - state.top - area);
+  if (below > 0) {
+    const marker: Rect = { x: rect.x + 1, y: rect.y + rect.rows - 1, columns: Math.max(0, rect.columns - 2), rows: 1 };
+    drawScrollMark(frame, marker, "↓", below);
   }
 }
 
