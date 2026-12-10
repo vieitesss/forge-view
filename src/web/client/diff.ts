@@ -20,13 +20,23 @@ const lineNumber = (cell: Element): number | null => (cell.textContent ? Number(
  * number. A span without one is a run the palette would not name, and it is drawn plain. */
 const PAIR = /^t\d+$/;
 
-/** The runs one stacked line's text cell was drawn with, read off the spans the server put in it:
- * the characters are the span's own, and its colour is the palette class it carries. */
-const tokensOf = (cell: Element): readonly Painted[] =>
-  [...cell.querySelectorAll<HTMLElement>(".tk")].map((span) => ({
-    text: span.textContent ?? "",
-    cls: [...span.classList].find((name) => PAIR.test(name)) ?? "",
-  }));
+/** A text node's `nodeType`: what the server wrote as bare characters, a run in the code's own colour,
+ * against the span it wrote for a colour the palette named. */
+const TEXT_NODE = 3;
+
+/** The runs one stacked line's text cell was drawn with, read off its children in the order the server
+ * wrote them: a span's characters in the palette class it carries, and a bare text node's as the plain
+ * run it is. The cell starts with the row's marker, which the split cells leave out. */
+const tokensOf = (cell: Element, kind: Row["kind"]): readonly Painted[] => {
+  let marker = MARK[kind].length;
+  const runs = [...cell.childNodes].map((node) => {
+    const text = (node.textContent ?? "").slice(marker);
+    marker = 0;
+    if (node.nodeType === TEXT_NODE) return { text, cls: "" };
+    return { text, cls: [...(node as Element).classList].find((name) => PAIR.test(name)) ?? "" };
+  });
+  return runs.filter((run) => run.text !== "");
+};
 
 /** One file's stacked lines as the browser reads them back: its rows, and the colours each side of
  * them was drawn with, so the split table it builds shows the colours the stacked view shows. */
@@ -36,7 +46,7 @@ export interface Drawn {
 }
 
 /** The rows behind one file's stacked lines: the kind is the class, the numbers the two `.ln` cells,
- * and the colours the spans its text was drawn with. */
+ * and the colours the runs its text was drawn with. */
 export function drawnFrom(stacked: Element): Drawn {
   const rows: Row[] = [];
   const ink = { old: new Map<Row, readonly Painted[]>(), new: new Map<Row, readonly Painted[]>() };
@@ -51,7 +61,7 @@ export function drawnFrom(stacked: Element): Drawn {
     rows.push(row);
     if (cell === null) continue;
     // A removal is the old file's line, an addition the new one's, and a context row is both.
-    const tokens = tokensOf(cell);
+    const tokens = tokensOf(cell, kind);
     if (!tokens.length) continue;
     if (kind !== "add") ink.old.set(row, tokens);
     if (kind !== "del") ink.new.set(row, tokens);
