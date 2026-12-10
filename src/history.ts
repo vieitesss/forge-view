@@ -1,24 +1,8 @@
 // The History tab, both front ends' one answer: the events an Item's History lists, in the order it
-// lists them, and how a review's state names itself. The website renders these as HTML
-// (src/web/item.ts) and the TUI draws them (src/tui/history-tab.ts); neither one decides them.
+// lists them. The website renders these as HTML (src/web/item.ts) and the TUI draws them
+// (src/tui/history-tab.ts); neither one decides them. A review's state names itself in src/marks.ts.
 
 import type { Comment, Commit, ItemDetail, Review, ReviewThread } from "./github/index.ts";
-
-/** The states GitHub reports, in the words both front ends print. A state GitHub adds later falls
- * back to its own words, so an unknown one never prints an empty line. */
-const REVIEW_STATE: Record<string, string> = {
-  approved: "approved",
-  changes_requested: "changes requested",
-  commented: "commented",
-  dismissed: "dismissed",
-  pending: "pending",
-};
-
-/** A review's state in the two forms its page prints: the class it takes, and the words it reads as. */
-export function reviewState(state: Review["state"]): { className: string; words: string } {
-  const className = state.toLowerCase();
-  return { className, words: REVIEW_STATE[className] ?? className.replaceAll("_", " ") };
-}
 
 /** A review thread as an event of its own: at its first comment's time, with a key a refresh finds
  * it by, so the cursor and the folds follow the thread and not the place it was drawn. */

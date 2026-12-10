@@ -1,6 +1,7 @@
 // Inline SVG icons for PR rows and the sidebar. Octicon-style, filled with currentColor so the theme colours them.
 // Each is a vetted constant, so `raw` marks it SafeHtml for the `html` templates that embed it.
 
+import type { MarkKey } from "../marks.ts";
 import { raw, type SafeHtml } from "./html.ts";
 
 /**
@@ -70,6 +71,25 @@ export const CHECKS_ICON = spriteIcon("checks");
 
 /** Copilot's own octicon: the one mark a PR row carries for Copilot's review. */
 export const COPILOT_ICON = spriteIcon("copilot");
+
+/**
+ * The sprite icon each of the domain's marks names (src/marks.ts's `MarkKey`): the website's half of
+ * the drawing, the TUI's `GLYPH` being the other. Exhaustive, so a mark added to the domain has to
+ * be given an icon before it can be drawn.
+ */
+export const MARK_ICON: Record<MarkKey, SafeHtml> = {
+  "pull-request": PR_ICON,
+  "pull-request-draft": PR_DRAFT_ICON,
+  "pull-request-closed": PR_CLOSED_ICON,
+  merged: MERGED_ICON,
+  "issue-opened": ISSUE_ICON,
+  "issue-closed": ISSUE_CLOSED_ICON,
+  approved: APPROVED_ICON,
+  "changes-requested": CHANGES_ICON,
+  "review-required": REVIEW_ICON,
+  checks: CHECKS_ICON,
+  copilot: COPILOT_ICON,
+};
 
 /** A PR behind its base: GitHub's sync octicon, the one its "Update branch" sits beside. */
 export const SYNC_ICON = raw(

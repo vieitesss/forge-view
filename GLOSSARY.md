@@ -40,6 +40,10 @@ _Avoid_: Command palette (it runs no commands), quick open, finder
 A summary of the Item focused in a list, shown beside that list: its state, title, flags, Link count and its body. Moving the focus changes the Preview; opening the Item leaves the list.
 _Avoid_: Detail pane, peek, inspector, quick look
 
+**Mark**:
+The state or flag one Item carries, named once for both front ends: an Item's state, a pull request's review flag, its checks, Copilot's Verdict and a review's own state. A Mark's **Tone** is the colour role it is drawn in. Each front end only draws a Mark: the website as an icon and a label, the TUI as a glyph and a word.
+_Avoid_: Status, badge, indicator
+
 **Relation Graph**:
 A drawing of Items as nodes and Links as edges.
 _Avoid_: Dependency graph, tree

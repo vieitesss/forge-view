@@ -18,6 +18,7 @@ import {
 } from "../github/index.ts";
 import { linkRows, type LinkRow } from "../github/links.ts";
 import { ago } from "../home.ts";
+import { itemMark, type Tone } from "../marks.ts";
 import type { Poller } from "../poller/index.ts";
 import { cornerText, drawRule, drawScrollMark } from "./chrome.ts";
 import { gChord } from "./chord.ts";
@@ -48,7 +49,7 @@ import {
   refreshHistory,
   type HistoryTab,
 } from "./history-tab.ts";
-import { NF, flagWords, itemMark, type Mark, type Tone } from "./icons.ts";
+import { NF, drawn, flagWords } from "./icons.ts";
 import { createLinksTab, drawLinks, keyLinks, linksFooter, openLinks, type LinksCache } from "./links-tab.ts";
 import { markdownLines, type Lay } from "./markdown.ts";
 import { pageOf } from "./page.ts";
@@ -553,7 +554,7 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
     const { tone } = palette();
     const muted = styles.style(theme.muted);
     const row = (at: number): Rect => ({ x: rect.x, y: at, columns: rect.columns, rows: 1 });
-    const mark = itemMark(item);
+    const mark = drawn(itemMark(item));
     const ink = styles.style({ fg: tone[mark.tone] });
 
     text(frame, rect.x, y, mark.glyph, ink, row(y));
