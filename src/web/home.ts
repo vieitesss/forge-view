@@ -68,7 +68,7 @@ const unpinButton = (issue: Item): SafeHtml =>
 
 const pinnedRow = (issue: Item, now: number): SafeHtml => itemRow(issue, PIN_FLAGS, now, unpinButton(issue), true);
 
-const sectionOpen = (repo: string): SafeHtml => html`<section class="repo-group" data-repo="${repo}">`;
+const sectionOpen = (repo: string, waiting = false): SafeHtml => html`<section class="repo-group" data-repo="${repo}"${waiting && html` data-waiting`}>`;
 
 /** A group's rows are named above them, in the app's muted label style. */
 const groupLabel = (name: string): SafeHtml => html`<p class="muted group-label">${name}</p>`;
@@ -82,7 +82,7 @@ const pinnedGroup = (rows: Child): SafeHtml => html`<div data-pin-group>${PINNED
 
 /** What stands in for a repository that has no cached listing yet: what it is waiting on, and its shape. */
 export const skeletonSection = (repo: string): SafeHtml =>
-  html`${sectionOpen(repo)}<p class="muted" role="status">fetching ${repo} from GitHub…</p><div class="skel head"></div><div class="skel"></div><div class="skel w60"></div></section>`;
+  html`${sectionOpen(repo, true)}<p class="muted" role="status">fetching ${repo} from GitHub…</p><div class="skel head"></div><div class="skel"></div><div class="skel w60"></div></section>`;
 
 /**
  * One Tracked Repository: its name, its way out, its In-flight PRs then its Pinned Issues, and the

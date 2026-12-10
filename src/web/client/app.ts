@@ -15,7 +15,7 @@ import { installPin } from "./pin.ts";
 import { installThread } from "./thread.ts";
 import { installPopovers } from "./popover.ts";
 import { installReload } from "./reload.ts";
-import { installSections } from "./sections.ts";
+import { fillAbandonedSections, installSections } from "./sections.ts";
 import { installSearch } from "./search.ts";
 import { installSidebar } from "./sidebar.ts";
 import { installTabs } from "./tabs.ts";
@@ -45,3 +45,5 @@ document.addEventListener("DOMContentLoaded", () => {
   mountPageGraph();
   syncCompactBar();
 });
+// The stream ends the document: a skeleton still waiting now is one no section is coming for.
+document.addEventListener("DOMContentLoaded", fillAbandonedSections);
