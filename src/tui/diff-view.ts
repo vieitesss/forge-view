@@ -94,12 +94,18 @@ export interface DiffFile {
   rows: Row[];
 }
 
+/** Where a `z` chord puts the cursor's line on the pane: at its top, its centre, or its last row. */
+type Anchor = "top" | "centre" | "bottom";
+
 /** Where the keys are in one pane: the row the cursor is on, the first row on screen, and how many
  * rows one `d` or `u` moves through, which the draw sets from the pane's height. */
 interface Scroll {
   cursor: number;
   top: number;
   page: number;
+  /** Where the cursor's line lands on the next draw, which moves the scroll for it and clears this:
+   * a `z` chord asks for a spot, and only the draw knows the pane's height and each line's. */
+  anchor: Anchor | null;
 }
 
 /** The Diff's state: the files, what is folded where, and where the keys are. */
@@ -145,6 +151,8 @@ export interface DiffView {
   remember: <K extends DiffSettingKey>(key: K, value: DiffSettings[K]) => void;
   /** A `g` that a second `g` makes `gg`. */
   halfG: boolean;
+  /** A `z` that `z`, `space` or `enter` makes a chord: where the cursor's line then goes. */
+  halfZ: boolean;
 }
 
 /** The owner's remembered choices, as the store keeps them: `DIFF_VIEW_SETTING`,
@@ -186,8 +194,8 @@ export function createDiffView(files: readonly ChangedFile[], options: DiffOptio
     closed: new Set(),
     // A hidden tree takes no keys, so the diff has them from the first draw.
     focus: treeShown ? "tree" : "diff",
-    tree: { cursor: 0, top: 0, page: 5 },
-    diff: { cursor: 0, top: 0, page: 5 },
+    tree: { cursor: 0, top: 0, page: 5, anchor: null },
+    diff: { cursor: 0, top: 0, page: 5, anchor: null },
     treeShown,
     treeWidth: rememberedWidth(options.remembered?.width),
     area: null,
@@ -200,6 +208,7 @@ export function createDiffView(files: readonly ChangedFile[], options: DiffOptio
     showsSplit: split === true,
     remember: options.remember ?? (() => {}),
     halfG: false,
+    halfZ: false,
   };
 }
 
@@ -371,6 +380,25 @@ function diffLines(view: DiffView): Line[] {
 const clamp = (value: number, last: number): number => Math.max(0, Math.min(Math.max(0, last), value));
 
 /**
+ * The line the pane starts at when the cursor's line sits where `anchor` asks: the rows its own line
+ * leaves over go above it, whole lines only, so a line taller than the pane keeps its top. Rows are
+ * counted with `heightOf`, so a wrapped line takes the ones it does.
+ */
+function anchoredTop(heightOf: (index: number) => number, cursor: number, height: number, anchor: Anchor): number {
+  const spare = Math.max(0, height - heightOf(cursor));
+  const above = anchor === "top" ? 0 : anchor === "bottom" ? spare : Math.floor(spare / 2);
+  let top = cursor;
+  let rows = 0;
+  while (top > 0) {
+    const each = heightOf(top - 1);
+    if (rows + each > above) break;
+    rows += each;
+    top -= 1;
+  }
+  return top;
+}
+
+/**
  * Keeps a pane's cursor on a line and its lines in view: `heightOf(i)` is how many rows line `i`
  * takes, and the cursor's line stays whole while it fits the pane. The draw's own clamp, so a key
  * never needs to know how tall the pane is. The heights are asked for only where the answer moves the
@@ -379,6 +407,11 @@ const clamp = (value: number, last: number): number => Math.max(0, Math.min(Math
 function settle(scroll: Scroll, heightOf: (index: number) => number, count: number, height: number): void {
   const last = Math.max(0, count - 1);
   scroll.cursor = clamp(scroll.cursor, last);
+  // A `z` chord says where the cursor's line goes; the clamps below keep it inside the patch, so a
+  // key at the start or the end of it leaves no empty rows the frame would have to draw.
+  const anchor = scroll.anchor;
+  scroll.anchor = null;
+  if (anchor !== null) scroll.top = anchoredTop(heightOf, scroll.cursor, height, anchor);
   if (scroll.cursor < scroll.top) scroll.top = scroll.cursor;
   // The cursor's line stays whole, so the sum runs from it back up until the pane is full: a jump to
   // the far end adds up a pane of lines instead of every line it flew over.
@@ -863,7 +896,9 @@ function drawCode(frame: Frame, inner: Rect, codes: readonly Code[], line: Line,
             ? String((slot === 0 ? row.old : row.new) ?? "").padStart(NUMBER_COLUMNS)
             : `${String(row.old ?? "").padStart(NUMBER_COLUMNS)}${String(row.new ?? "").padStart(NUMBER_COLUMNS)} `;
         text(frame, clip.x, at, figures, tone({ ...muted, bg: numbers }), clip);
-        text(frame, code.x - 1, at, MARK[row.kind], tone(base), clip);
+        // The `+`/`-` sign sits on the band in the pane's own ink, as GitHub draws it: the side's
+        // colour is the band behind the line, not the character in front of it.
+        text(frame, code.x - 1, at, MARK[row.kind], tone({ bg: base.bg }), clip);
       }
       const tokens = tokensOf(ink, line, row, slot);
       if (view.wrap) drawInked(frame, code.x, at, row.text, starts[slot]?.[k] ?? -1, stretch, tokens, tone, base, clip);
@@ -896,6 +931,13 @@ export function diffKey(view: DiffView, key: Key): boolean | DiffIntent {
   const plain = !key.ctrl && !key.alt;
   // A held `g` waits for its second, and anything else forgets it.
   if (!(plain && key.text === "g")) view.halfG = false;
+  // So does a held `z`, whose second may be `z`, `space` or `enter`: those three are the chord's
+  // here, never the pane's, so `z space` does not fold and `z enter` does not open.
+  if (view.halfZ) {
+    view.halfZ = false;
+    const anchor = plain ? (key.name === "enter" ? "top" : Z_CHORD[key.text]) : undefined;
+    if (anchor !== undefined) return anchorKey(view, anchor);
+  }
   // The mouse moves the edge between the tree and the patch, whichever pane has the keys.
   if (key.name === "mouse") return mouseKey(view, key);
 
@@ -939,8 +981,27 @@ export function diffKey(view: DiffView, key: Key): boolean | DiffIntent {
   }
   // `]`/`[` and `}`/`{` name a place in the diff, not a pane: they move its cursor from either.
   if (jumpKey(view, key, plain)) return true;
+  // `z` waits for the second key of a chord, as `g` does for `gg`.
+  if (plain && key.text === "z") {
+    view.halfZ = true;
+    return true;
+  }
 
   return view.focus === "tree" ? treeKey(view, key, plain) : patchKey(view, key, plain);
+}
+
+/** The two keys that complete a held `z` and type a character, and where each puts the cursor's row;
+ * `enter`, the third, has no character of its own. */
+const Z_CHORD: Readonly<Record<string, Anchor>> = { z: "centre", " ": "bottom" };
+
+/**
+ * Puts the cursor's row where `anchor` asks on the pane the keys are in: the next draw moves the
+ * scroll for it, with the heights only it knows.
+ */
+function anchorKey(view: DiffView, anchor: Anchor): boolean {
+  const scroll = view.focus === "tree" ? view.tree : view.diff;
+  scroll.anchor = anchor;
+  return true;
 }
 
 /** Remembers the tree's width as the store spells it: its columns, or the empty value that means the
@@ -1161,6 +1222,7 @@ export const DIFF_SECTIONS: readonly HelpSection[] = [
       ["tab", "focus tree / diff"],
       ["] / [", "next / previous file"],
       ["} / {", "next / previous hunk"],
+      ["zz / z space / z enter", "scroll so the cursor's row is centred, at the bottom, or at the top of the pane"],
       ["space", "fold/unfold the file under the cursor"],
       ["t", "show/hide the tree (remembered)"],
       ["< > =", "narrow, widen or reset the tree (remembered)"],

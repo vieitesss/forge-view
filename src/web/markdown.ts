@@ -2,7 +2,7 @@
 // changes: GitHub writes Item references as absolute github.com URLs, and its own Items are
 // local pages.
 
-import { highlightNamed } from "../highlight.ts";
+import { highlightFence } from "../highlight.ts";
 import { linesHtml } from "./code.ts";
 import { html, type Child, type SafeHtml } from "./html.ts";
 
@@ -54,12 +54,11 @@ function inline(text: string): SafeHtml {
 
 /**
  * A fenced block: the fence's own language's colours when Forge View highlights that language, and the
- * plain block it always was otherwise. The fence's info string names the language; its first word
- * only, since a fence may carry more after it (```ts title=example).
+ * plain block it always was otherwise. The fence's info string names the language, and the shared
+ * lookup reads its first word, since a fence may carry more after it (```ts title=example).
  */
 function codeBlock(text: string, info: string): SafeHtml {
-  const language = info.trim().split(/\s+/)[0] ?? "";
-  const tokens = language === "" ? null : highlightNamed(language, text);
+  const tokens = highlightFence(info, text);
   return tokens === null ? html`<pre><code>${text}</code></pre>` : html`<pre><code>${linesHtml(text, tokens)}</code></pre>`;
 }
 
