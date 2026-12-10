@@ -228,9 +228,9 @@ export function openStore(path: string = defaultStorePath(), clock: Clock = syst
   // missing from a listing (they stop at 100) never costs its pin.
   const closedIssue = (item: Item): boolean => item.kind === "issue" && item.state !== "OPEN";
 
-  const write = db.transaction((repo: string, key: string, value: unknown, items: Item[]): boolean => {
+  const write = db.transaction((repo: string, key: string, stored: Uint8Array, items: Item[]): boolean => {
     if (selectTracked.get(repo) === null) return false;
-    upsertValue.run(key, clock(), encode(value));
+    upsertValue.run(key, clock(), stored);
     deleteLinks.run(key);
     for (const item of items) {
       for (const link of item.links) insertLink.run(key, repo, item.number, foldRepo(link.repo), link.number);
@@ -239,6 +239,17 @@ export function openStore(path: string = defaultStorePath(), clock: Clock = syst
     }
     return true;
   });
+
+  // A cache row, and the decode memo seeded with the very value it wrote: the frame after a write
+  // reads what it just stored, and decoding the bytes back would be that frame paying for a value
+  // it already has. What is memoised is the caller's own object, handed on as it stands — as what a
+  // read decodes is — so no caller writes to it.
+  const writeCache = (repo: string, key: string, value: unknown, items: Item[]): boolean => {
+    const stored = encode(value);
+    if (!write.immediate(repo, key, stored, items)) return false;
+    decoded.set(key, { stored, value });
+    return true;
+  };
 
   // Same tracked check, same transaction: an untrack between a run's start and its finish leaves
   // no session record behind.
@@ -383,9 +394,9 @@ export function openStore(path: string = defaultStorePath(), clock: Clock = syst
     pin: (repo, number) => writePin.immediate(repoId(repo), number),
     unpin: (repo, number) => removePin.immediate(repoId(repo), number),
     getRepo: (repo) => read<RepoItems>(repoKey(repoId(repo))),
-    putRepo: (repo, items) => write.immediate(repoId(repo), repoKey(repoId(repo)), items, listed(items)),
+    putRepo: (repo, items) => writeCache(repoId(repo), repoKey(repoId(repo)), items, listed(items)),
     getItem: (repo, number) => read<ItemDetail>(itemKey(repoId(repo), number)),
-    putItem: (repo, number, detail) => write.immediate(repoId(repo), itemKey(repoId(repo), number), detail, [detail.item]),
+    putItem: (repo, number, detail) => writeCache(repoId(repo), itemKey(repoId(repo), number), detail, [detail.item]),
     itemSummary,
     incomingLinks,
     agentSessions: () => {

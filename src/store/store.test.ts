@@ -197,6 +197,17 @@ test("a cached listing is decoded once while the bytes it was decoded from stand
   expect(second?.openPRs).toHaveLength(0);
 });
 
+test("a listing is read back as the very value that was written", () => {
+  const store = openStore(":memory:");
+  store.track("prefapp/claims");
+  const items = repoItems("prefapp/claims");
+  store.putRepo("prefapp/claims", items);
+
+  // Identity is the proof: a read that decoded the row would hand back a fresh object. The frame
+  // after a landing write reads the listing it just stored, and it has the value already.
+  expect(store.getRepo("prefapp/claims")?.value).toBe(items);
+});
+
 test("a listing the other front end wrote is read, not the one this one decoded last", () => {
   const path = storePath();
   const tui = openStore(path);
