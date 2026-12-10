@@ -2,9 +2,27 @@
 default:
     @just --list
 
-# Install dependencies.
-install:
+# Install dependencies, then link `forge-view` on the PATH to this checkout's src/main.ts.
+# BIN_DIR overrides where the link goes: `BIN_DIR=/dir just install`, `just BIN_DIR=/dir install`,
+# or `just install BIN_DIR=/dir`.
+BIN_DIR := env("BIN_DIR", home_dir() / ".bun/bin")
+
+install dir=(BIN_DIR):
+    #!/usr/bin/env bash
+    set -euo pipefail
+    cd "{{ justfile_directory() }}"
     bun install
+    main="{{ justfile_directory() }}/src/main.ts"
+    # just reads `BIN_DIR=/dir` after the recipe name as a positional argument, not an override.
+    bin_dir="{{ dir }}"
+    bin_dir="${bin_dir#BIN_DIR=}"
+    bin_dir="${bin_dir%/}"
+    mkdir -p "$bin_dir"
+    ln -sfn "$main" "$bin_dir/forge-view"
+    echo "linked $bin_dir/forge-view -> $main"
+    if [[ ":${PATH}:" != *":$bin_dir:"* ]]; then
+        echo "warning: $bin_dir is not on PATH; add it to run forge-view" >&2
+    fi
 
 # Start the Forge View server.
 start:
