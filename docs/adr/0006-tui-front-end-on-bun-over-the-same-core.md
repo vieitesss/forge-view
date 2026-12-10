@@ -28,6 +28,8 @@ The same day the owner approved the keymap, drawn in sketch round 8:
 
 On 2026-12-10 the owner added a wide Item layout and resizable dividers. At 150 columns or wider, the Item page shows Overview on the left and History on the right under the full-width header, separated by a `│` divider, while the Diff stays full width. Overview defaults to 80 columns, clamped between 60 and 40 columns short of the page width, and History prose caps at 80 columns inside its pane. The owner resizes the split with `<`, `>`, and `=` (4 columns per step, reset to 80) or by dragging the divider, and the width is remembered in the store under `tui.item.split`. The owner approved the same resizable divider pattern for the Diff file tree. Because `tui`'s `runApp({ mouse: true })` stays on for the whole session and intercepts clicks and wheel events, `src/tui/app.ts` instead toggles SGR button-drag mouse reporting (`\x1b[?1002h\x1b[?1006h`) only while the active screen draws a draggable divider, and turns it off on every other screen, when the terminal narrows below 150 columns, and on exit.
 
+The same day the TUI gained a dark palette matching the website's dark scheme in `src/web/styles.ts`, plus a dark focus tint (`#14202b`). On startup in a TTY, `src/tui/app.ts` sends one OSC 11 query (`\x1b]11;?\x1b\\`) after `runApp` takes over the terminal. `tuiParts` intercepts the terminal's `reply` key before any screen sees it, reads only OSC 11 background responses, selects the dark palette when Rec. 709 luminance is below 0.5, and redraws. Until a reply arrives, or when a terminal never answers, the TUI stays on the light palette.
+
 ## Considered Options
 
 - Compile the TUI with `tui`'s `scriptc` native binary. The owner rejected this because `bun:sqlite`, `Bun.spawn`, and the Claude Agent SDK do not compile with it.
@@ -38,6 +40,7 @@ On 2026-12-10 the owner added a wide Item layout and resizable dividers. At 150 
 - No reload key, relying on the poller as the website does. The owner rejected this because after acting on GitHub elsewhere, the owner wants the change on screen without waiting for the next check.
 - Plain Unicode symbols instead of Nerd Font icons. The owner rejected this because current terminal fonts include Nerd Font glyphs, and the octicons match the website.
 - Enable `runApp({ mouse: true })` for the whole TUI session. Rejected because it disables the terminal's own text selection everywhere and routes clicks and wheel events into `tui` parts.
+- A manual light/dark theme setting or `COLORFGBG` detection. Rejected because OSC 11 reads the terminal's actual background with no configuration, while `COLORFGBG` is inconsistent across terminals.
 
 ## Consequences
 
@@ -45,4 +48,5 @@ On 2026-12-10 the owner added a wide Item layout and resizable dividers. At 150 
 - Running two front ends against one store duplicates GitHub polling and splits live Agent Session state, so the startup check warns the owner instead of locking the store.
 - The TUI needs a Nerd Font in the owner's terminal. Without one, icons show as missing-glyph boxes.
 - While a draggable divider is on screen, native terminal text selection requires the terminal's mouse-bypass modifier, such as Option or Shift drag. On every other screen and narrow view, native text selection works without a modifier.
+- A terminal that ignores OSC 11 stays on the light palette, and a dark terminal draws in the light palette until the OSC 11 reply arrives.
 - The sketches live outside the repository, in `.agents/sketches/tui-r8/`, and are not kept with the code. The full keymap lives in `docs/tui-keymap.md`.
