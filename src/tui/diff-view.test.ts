@@ -214,6 +214,38 @@ test("the tree's header carries the whole Diff's counts", () => {
   expect(tree[at(tree, "Files")]).toContain(TOTAL);
 });
 
+/** The audit's PR: two test files whose names share their first four columns, as deep in the tree
+ * as the ones that read alike there, with the folders that keep them below three levels. */
+const TWINS: ChangedFile[] = [
+  { path: "packages/e2e/group-recreate-same-name.test.ts", additions: 111, deletions: 0, patch: "@@ -0,0 +1,1 @@\n+const group = 1;" },
+  { path: "packages/operator/__tests__/uid-aware-work-items.test.ts", additions: 114, deletions: 0, patch: "@@ -0,0 +1,1 @@\n+const aware = 1;" },
+  { path: "packages/operator/__tests__/uid-store-ctl.test.ts", additions: 150, deletions: 0, patch: "@@ -0,0 +1,1 @@\n+const store = 1;" },
+  { path: "packages/operator/src/ctl.ts", additions: 48, deletions: 4, patch: "@@ -1,2 +1,2 @@\n-const a = 1;\n+const a = 2;" },
+];
+
+test("a narrow tree cuts each name in the middle, so two files that share their start still differ", () => {
+  const narrow = show({ columns: 80, files: TWINS }).tree();
+  const rows = narrow.filter((line) => line.includes("+114") || line.includes("+150"));
+
+  expect(rows).toHaveLength(2);
+  // Each row keeps its own counts, and its name keeps its start and the mark of what was cut.
+  expect(rows[0]).toContain("+114 −0");
+  expect(rows[1]).toContain("+150 −0");
+  for (const row of rows) {
+    // A cut name still starts with its own first characters, and marks where its middle went.
+    expect(row.trim().replace(/^┃\s*/, "")).not.toStartWith("…");
+    expect(row).toContain("…");
+  }
+  // The words the two names do not share survive the cut, so the rows no longer read alike.
+  expect(rows[0]).toContain("ems");
+  expect(rows[1]).toContain("ctl");
+  expect(rows[0]).not.toBe(rows[1]);
+
+  // With the room for it, the tail keeps the extension too.
+  const wide = show({ columns: 120, files: TWINS }).tree();
+  expect(wide.find((line) => line.includes("+114"))).toContain(".test.ts");
+});
+
 test("the diff starts with the first file's header, then its hunk header, then its numbered lines", () => {
   const diff = show().diff();
   const rows = [FIRST, "@@ -1,3 +1,5 @@", " runner:", "+on:", "-  - pull_request"];
