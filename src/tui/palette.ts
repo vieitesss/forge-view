@@ -41,9 +41,10 @@ export const LIGHT: Palette = {
 };
 
 /**
- * The website's dark scheme. Its accent band has no dark counterpart to borrow, so the focused row
- * takes a dark blue tint of its own: 1.2:1 against the dark page, as the light band is against
- * white, and every dark tone keeps at least 5:1 on it, as the light tones keep on theirs.
+ * The website's dark scheme, picked on the website's own dark page. Its accent band has no dark
+ * counterpart to borrow, so the focused row takes a dark blue tint of its own: 1.2:1 against that
+ * page, as the light band is against white, and every dark tone keeps at least 5:1 on it, as the
+ * light tones keep on theirs. A terminal whose page is not this one gets the bands `onPage` derives.
  */
 export const DARK: Palette = {
   tone: { ok: "#5fbf86", bad: "#e0705a", wait: "#d9a750", merged: "#b18ae0", muted: "#9a9aa1" },
@@ -55,6 +56,12 @@ export const DARK: Palette = {
 };
 
 let current: Palette = LIGHT;
+
+/** The page colour `LIGHT` was picked on, and the one `DARK` was picked on: the website's own light
+ * and dark pages. A band's distance from the page it was picked on is what a terminal's own page
+ * keeps, in whatever scheme it is. */
+const LIGHT_PAGE = "#ffffff";
+const DARK_PAGE = "#0e0e0f";
 
 /** The colours to draw in now. Every drawing site reads this, so no screen carries a scheme. */
 export const palette = (): Palette => current;
@@ -81,14 +88,123 @@ function backgroundOf(reply: string): readonly [number, number, number] | null {
   return [channel(1), channel(2), channel(3)];
 }
 
+/** A colour's three channels, each 0–255. */
+type Rgb = readonly [number, number, number];
+
+const channelsOf = (colour: Color): Rgb => {
+  const hex = String(colour);
+  const at = (index: number): number => parseInt(hex.slice(1 + 2 * index, 3 + 2 * index), 16);
+  return [at(0), at(1), at(2)];
+};
+
+/** Channels as a terminal draws a colour: whole numbers, each inside 0–255. */
+const whole = (channels: readonly number[]): Rgb => {
+  const clamp = (value: number): number => Math.round(Math.min(255, Math.max(0, value)));
+  return [clamp(channels[0]!), clamp(channels[1]!), clamp(channels[2]!)];
+};
+
+const colourOf = ([red, green, blue]: Rgb): Color =>
+  `#${[red, green, blue].map((channel) => channel.toString(16).padStart(2, "0")).join("")}` as Color;
+
+/** A channel as WCAG linearizes it: the eye sees a 0–255 value through this gamma. */
+const linear = (channel: number): number => {
+  const value = channel / 255;
+  return value <= 0.03928 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4;
+};
+
+/** How light a colour reads, as WCAG measures it: 0 for black, 1 for white. */
+const luminance = ([red, green, blue]: Rgb): number =>
+  0.2126 * linear(red) + 0.7152 * linear(green) + 0.0722 * linear(blue);
+
+/** WCAG's contrast ratio of two colours: 1 at the same colour, 21 for black on white. */
+const contrast = (one: Rgb, other: Rgb): number => {
+  const [lighter, darker] =
+    luminance(one) >= luminance(other) ? [luminance(one), luminance(other)] : [luminance(other), luminance(one)];
+  return (lighter + 0.05) / (darker + 0.05);
+};
+
+/** AA's 4.5:1 with a hair of room, so a channel rounded to a whole number never lands a drawn
+ * colour just back under it. */
+const AA = 4.52;
+
+/** How many steps of the way a band is blended from its page, so `bandOn` can stop on a whole
+ * channel. */
+const STEPS = 512;
+
+/**
+ * `band` on the page `page` the terminal reported, as a colour blended onto it: every channel keeps
+ * the whole step it stands away from the page `pickedOn` the band was chosen against, scaled until
+ * the blend stands the same contrast ratio from the page as the band does today. A band stays on
+ * the side of the page it was on — above a dark page, below a light one — and about as far off it.
+ */
+function bandOn(band: Color, pickedOn: Color, page: Rgb): Color {
+  const from = channelsOf(pickedOn);
+  const target = channelsOf(band);
+  const want = contrast(target, from);
+  const mix = (step: number): Rgb => {
+    const part = step / STEPS;
+    return whole(page.map((channel, index) => channel + part * (target[index]! - from[index]!)));
+  };
+  // Every channel only ever moves toward the band, so the band's ratio to the page grows with the
+  // step: the first step that stands as far off the page as the band does today is the one to draw.
+  // Two pages' worth of steps reaches that on a page that moved in either direction.
+  let blend = mix(0);
+  for (let step = 1; step <= 2 * STEPS; step++) {
+    blend = mix(step);
+    if (contrast(blend, page) >= want) break;
+  }
+  return colourOf(blend);
+}
+
+/**
+ * `tone` kept where it already reads on `band`, else moved away from it until it has AA's 4.5:1 —
+ * toward black under a light band, toward white under a dark one. Either way the mix keeps the
+ * tone's hue, so a state stays the colour the website gives it.
+ */
+function readableOn(tone: Color, band: Color): Color {
+  const from = channelsOf(tone);
+  const ground = channelsOf(band);
+  const end = luminance(from) < luminance(ground) ? 0 : 255;
+  let blend = from;
+  for (let step = 0; step <= STEPS; step++) {
+    const part = step / STEPS;
+    blend = whole(from.map((channel) => channel + part * (end - channel)));
+    if (contrast(blend, ground) >= AA) break;
+  }
+  return colourOf(blend);
+}
+
+/**
+ * `set`'s colours for the page the terminal reported: its bands blended onto that page, and each
+ * tone moved only as far as AA needs it to read on the focused band. The page a set was picked on
+ * comes back as the set stands, which is what a terminal that never answers keeps.
+ */
+function onPage(set: Palette, pickedOn: Color, page: Rgb): Palette {
+  const focusBg = bandOn(set.focusBg, pickedOn, page);
+  const tone = Object.fromEntries(
+    Object.entries(set.tone).map(([role, colour]) => [role, readableOn(colour, focusBg)]),
+  ) as Record<Tone, Color>;
+  return {
+    tone,
+    focusBg,
+    addBg: bandOn(set.addBg, pickedOn, page),
+    delBg: bandOn(set.delBg, pickedOn, page),
+    hunkBg: bandOn(set.hunkBg, pickedOn, page),
+    panelBg: bandOn(set.panelBg, pickedOn, page),
+  };
+}
+
 /**
  * Follows a terminal's answer about its background: the dark set when the colour is darker than
  * mid-grey, the light set when it is lighter or says nothing this reads. Luminance is the eye's
  * weighting of the three channels, as Rec. 709 measures it, so a saturated blue reads as dark.
+ * Either set's bands are then blended onto the page the terminal reported, so a page that is not
+ * the website's own keeps the bands as far off it as it has them today.
  */
 export function followBackground(reply: string): void {
   const background = backgroundOf(reply);
   if (!background) return;
   const [red, green, blue] = background;
-  usePalette((0.2126 * red + 0.7152 * green + 0.0722 * blue) / 255 < 0.5 ? DARK : LIGHT);
+  const dark = (0.2126 * red + 0.7152 * green + 0.0722 * blue) / 255 < 0.5;
+  usePalette(onPage(dark ? DARK : LIGHT, dark ? DARK_PAGE : LIGHT_PAGE, background));
 }

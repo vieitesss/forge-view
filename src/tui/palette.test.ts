@@ -1,7 +1,7 @@
 import { afterEach, expect, test } from "bun:test";
 import type { Color } from "tui";
 
-import { LIGHT, usePalette } from "./palette.ts";
+import { DARK, followBackground, LIGHT, palette, usePalette, type Palette } from "./palette.ts";
 
 // A test that asks for another palette puts the light one back for the rest of the file.
 afterEach(() => usePalette(LIGHT));
@@ -34,4 +34,55 @@ test("every light tone reads on the focused row and on the page", () => {
     .filter(([, ratio]) => ratio < 4.5)
     .map(([where, ratio]) => `${where}: ${ratio.toFixed(2)}:1`);
   expect(under).toEqual([]);
+});
+
+/** The palette an OSC 11 reply for `page` picks, as the app hands the terminal's answer over. */
+const paletteOn = (page: Color): Palette => {
+  // Each channel answers in four hex digits, the widest of the forms the reply may take.
+  const hex = String(page);
+  const four = (at: number): string => hex.slice(at, at + 2).repeat(2);
+  followBackground(`11;rgb:${four(1)}/${four(3)}/${four(5)}`);
+  return palette();
+};
+
+/** The palette's bands, by name. */
+const bands = (set: Palette): Record<string, Color> => ({
+  focusBg: set.focusBg,
+  addBg: set.addBg,
+  delBg: set.delBg,
+  hunkBg: set.hunkBg,
+  panelBg: set.panelBg,
+});
+
+/** The tones with less than AA's 4.5:1 on the set's focused row, named for the report. */
+const tonesUnderAA = (set: Palette): string[] =>
+  Object.entries(set.tone)
+    .filter(([, tone]) => contrast(tone, set.focusBg) < 4.5)
+    .map(([role, tone]) => `${role} ${tone}: ${contrast(tone, set.focusBg).toFixed(2)}:1 on ${set.focusBg}`);
+
+test("the bands sit above a dark background the terminal reports", () => {
+  const pages: Color[] = ["#1e1e1e", "#282c34", "#2e3440"];
+  for (const page of pages) {
+    const set = paletteOn(page);
+    const darker = Object.entries(bands(set))
+      .filter(([, band]) => luminance(band) <= luminance(page))
+      .map(([role, band]) => `${role} ${band} is not above ${page}`);
+    expect(darker).toEqual([]);
+    expect(tonesUnderAA(set)).toEqual([]);
+  }
+});
+
+test("the bands sit below a light background that is not white", () => {
+  const page: Color = "#f2efe9";
+  const set = paletteOn(page);
+  const lighter = Object.entries(bands(set))
+    .filter(([, band]) => luminance(band) >= luminance(page))
+    .map(([role, band]) => `${role} ${band} is not below ${page}`);
+  expect(lighter).toEqual([]);
+  expect(tonesUnderAA(set)).toEqual([]);
+});
+
+test("a background the set was picked on keeps today's colours", () => {
+  expect(paletteOn("#ffffff")).toEqual(LIGHT);
+  expect(paletteOn("#0e0e0f")).toEqual(DARK);
 });
