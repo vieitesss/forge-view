@@ -78,6 +78,8 @@ The top-right corner always shows the data age, such as `updated 40s ago`. After
 | `]`/`[` | next or previous file |
 | `}`/`{` | next or previous hunk |
 | `t` | show or hide the file tree (remembered) |
+| `<` / `>` / `=` | narrow the file tree by 4 columns, widen it by 4 columns, or reset it to 30% (remembered; only while the tree shows) |
+| mouse drag on the divider | press the left button on the tree edge and drag to resize the file tree (remembered; only while the tree shows) |
 | `s` | switch between Split and Stacked (remembered) |
 | `w` | turn line wrapping on or off (remembered) |
 | `o`/`y` | open or copy a link to the file at the cursor's line on GitHub |
