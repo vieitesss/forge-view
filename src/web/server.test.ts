@@ -15,7 +15,7 @@ import { openStore, type Store } from "../store/index.ts";
 import { createAgentPanel } from "./agent-panel.ts";
 import { avatar } from "./avatar.ts";
 import { ISSUE_CLOSED_ICON, ISSUE_ICON, MERGED_ICON, PR_CLOSED_ICON, PR_DRAFT_ICON, PR_ICON } from "./icons.ts";
-import { createHandler } from "./server.ts";
+import { createHandler, gzipped } from "./server.ts";
 import { STYLES, THEME_COLOR } from "./styles.ts";
 
 let store: Store | undefined;
@@ -170,6 +170,12 @@ test("building the website handler loads no Agent SDK module", () => {
 
 const get = (handler: ReturnType<typeof app>["handler"], path: string) => handler(new Request(`http://local${path}`));
 
+/** A request as a browser that takes gzip sends it. */
+const asking = (path: string): Request => new Request(`http://local${path}`, { headers: { "accept-encoding": "gzip, deflate, br" } });
+
+/** A gzipped body as the text it carries. */
+const unzipped = (body: ArrayBuffer): string => new TextDecoder().decode(Bun.gunzipSync(new Uint8Array(body)));
+
 /** The marker a page's own GitHub link carries: the chord's handle, the tooltip and the key hint. */
 const MARKED = `data-gh-link title="Copy GitHub link (⌘⇧Y)" aria-keyshortcuts="Meta+Shift+Y Control+Shift+Y"`;
 
@@ -252,7 +258,7 @@ test("Home shows a repository's Pinned Issues below its In-flight PRs, newest fi
   const pin = rows[1]!;
   expect(pin).toContain(`<span class="pr-icon state-open">${ISSUE_ICON}</span>`);
   expect(pin).toContain(`<a class="pr-num" href="https://github.com/acme/busy/issues/12" target="_blank" rel="noreferrer">#12</a>`);
-  expect(pin).toContain(`<a class="pr-title item-ref" href="/item/acme/busy/12" data-gh-item="acme/busy#12">Newer pin</a>`);
+  expect(pin).toContain(`<a class="pr-title item-ref" href="/item/acme/busy/12" data-gh-item="acme/busy#12" title="Newer pin">Newer pin</a>`);
   // The PR row's three flag slots, empty, so the age column stays aligned; the only control is the
   // Unpin button, which takes no column of its own.
   expect(pin.match(/class="pr-flag"/g)).toHaveLength(3);
@@ -260,6 +266,19 @@ test("Home shows a repository's Pinned Issues below its In-flight PRs, newest fi
   expect(pin).toContain(`<time class="pr-updated" datetime="2026-05-03T08:00:00Z"`);
   // A PR row is not a Pinned Issue, so it has nothing to unpin.
   expect(rows[0]).not.toContain("data-unpin");
+});
+
+test("a row's title is its tooltip too, escaped like the text, so a clipped one still reads whole", async () => {
+  const { store, handler } = app();
+  const title = `feat(state_repo_apps): add "reactive" label hydration & more`;
+  store.track("acme/busy");
+  store.putRepo("acme/busy", listing("acme/busy", [pr("acme/busy", 7, { title })]));
+
+  const escaped = `feat(state_repo_apps): add &quot;reactive&quot; label hydration &amp; more`;
+  // Home's rows and a repository's rows clip their titles the same way, so both say the whole one.
+  for (const page of ["/", "/repo/acme/busy"]) {
+    expect(await (await get(handler, page)).text()).toContain(`title="${escaped}">${escaped}</a>`);
+  }
 });
 
 test("a Pinned Issue's row says so in a class of its own, and the PR rows above it do not", async () => {
@@ -379,6 +398,149 @@ test("a client bundle carries an ETag, and a matching If-None-Match gets a 304 w
   expect(await again.text()).toBe("");
 });
 
+test("a client bundle goes out gzipped to a client that takes gzip, and as it stands to one that does not", async () => {
+  const { handler } = app({ assets: new Map([["app.js", "// app"]]) });
+
+  const zipped = await handler(asking("/assets/app.js"));
+  expect(zipped.headers.get("content-encoding")).toBe("gzip");
+  expect(zipped.headers.get("vary")).toBe("accept-encoding");
+  expect(unzipped(await zipped.arrayBuffer())).toBe("// app");
+
+  const plain = await get(handler, "/assets/app.js");
+  expect(plain.headers.get("content-encoding")).toBeNull();
+  expect(await plain.text()).toBe("// app");
+});
+
+test("the stylesheet is a linked asset under its content hash, cached forever, and gzipped when asked", async () => {
+  const { handler } = app();
+
+  const page = await (await get(handler, "/")).text();
+  const href = /<link rel="stylesheet" href="([^"]+)">/.exec(page)?.[1] ?? "";
+
+  expect(page).not.toContain("<style>");
+  expect(href).toMatch(/^\/assets\/styles\.css\?v=[0-9a-z]+$/);
+
+  const sheet = await get(handler, href);
+  expect(sheet.headers.get("content-type")).toBe("text/css; charset=utf-8");
+  expect(sheet.headers.get("cache-control")).toBe("public, max-age=31536000, immutable");
+  expect(await sheet.text()).toBe(STYLES);
+
+  const zipped = await handler(asking(href));
+  expect(zipped.headers.get("content-encoding")).toBe("gzip");
+  expect(unzipped(await zipped.arrayBuffer())).toBe(STYLES);
+});
+
+test("a page goes out gzipped to a client that takes gzip, and as it stands to one that does not", async () => {
+  const { store, handler } = app();
+  store.track("acme/busy");
+  store.putRepo("acme/busy", listing("acme/busy", [pr("acme/busy", 7, { title: "Fix the thing" })]));
+
+  const zipped = await handler(asking("/"));
+  expect(zipped.headers.get("content-encoding")).toBe("gzip");
+  expect(zipped.headers.get("vary")).toBe("accept-encoding");
+  expect(unzipped(await zipped.arrayBuffer())).toContain("Fix the thing");
+
+  const plain = await get(handler, "/");
+  expect(plain.headers.get("content-encoding")).toBeNull();
+  expect(plain.headers.get("vary")).toBe("accept-encoding");
+  expect(await plain.text()).toContain("Fix the thing");
+});
+
+test("a page still sends its sections one at a time when the client takes gzip", async () => {
+  const poller = fakePoller(["acme/fresh"]);
+  const readRepo = poller.refreshRepo;
+  /** The GitHub read the test holds open until the shell has arrived. */
+  let release = (): void => {};
+  poller.refreshRepo = async (repo) => {
+    await new Promise<void>((resolve) => (release = resolve));
+    await readRepo(repo);
+  };
+  const { store: s, handler } = app({ poller });
+  s.track("acme/fresh");
+
+  const reader = (await handler(asking("/"))).body!.pipeThrough(new DecompressionStream("gzip")).getReader();
+  const decoder = new TextDecoder();
+  let shell = "";
+  while (!shell.includes(`data-repo="acme/fresh"`)) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    shell += decoder.decode(value);
+  }
+  // The shell and its skeleton leave before GitHub answers: gzip does not hold the page back.
+  expect(shell).toContain(`<div class="skel head">`);
+
+  release();
+  let rest = "";
+  for (let part = await reader.read(); !part.done; part = await reader.read()) rest += decoder.decode(part.value);
+  expect(rest).toContain(`__section("repo"`);
+});
+
+test("a client that cancels a gzipped page mid-stream leaves the server answering the next request", async () => {
+  const rejections: unknown[] = [];
+  const capture = (reason: unknown): number => rejections.push(reason);
+  process.on("unhandledRejection", capture);
+  try {
+    const poller = fakePoller(["acme/app"]);
+    const read = poller.refreshItem;
+    /** The GitHub read the tab is gone during. */
+    let release = (): void => {};
+    poller.refreshItem = async (repo, kind, number, refresh) => {
+      await new Promise<void>((resolve) => (release = resolve));
+      return read(repo, kind, number, refresh);
+    };
+    const { store: s, handler } = app({ poller });
+    s.track("acme/app");
+    s.putItem("acme/app", 5, detail("acme/app", 5));
+
+    const response = await handler(asking("/item/acme/app/5"));
+    expect(response.headers.get("content-encoding")).toBe("gzip");
+    const reader = response.body!.getReader();
+    await reader.read(); // the shell and the cached page, as gzip lets them out
+    await reader.cancel(); // the tab is gone while its body is still with GitHub
+
+    release();
+    await settle();
+    expect(rejections).toEqual([]);
+
+    // The process is still there: the next tab gets its page.
+    const next = await get(handler, "/");
+    expect(next.status).toBe(200);
+    expect(await next.text()).toContain(`<title>home · Forge View</title>`);
+  } finally {
+    process.off("unhandledRejection", capture);
+  }
+});
+
+test("cancelling a gzipped stream cancels the stream it reads, so the page's source learns the tab is gone", async () => {
+  const rejections: unknown[] = [];
+  const capture = (reason: unknown): number => rejections.push(reason);
+  process.on("unhandledRejection", capture);
+  try {
+    /** A source shaped like a streamed page: one write, then the read GitHub never answers. */
+    let cancelled = 0;
+    const source = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(new TextEncoder().encode("shell"));
+      },
+      cancel() {
+        cancelled += 1;
+        // A failing cancel is still no unhandled rejection: the server keeps answering.
+        throw new Error("source cancel boom");
+      },
+    });
+
+    const reader = gzipped(source).getReader();
+    expect((await reader.read()).done).toBe(false);
+    await reader.cancel();
+
+    await settle();
+    expect(cancelled).toBe(1);
+    expect(rejections).toEqual([]);
+  } finally {
+    process.off("unhandledRejection", capture);
+  }
+});
+
 test("the boot id is one per server, so a restarted server hands every tab a new one", async () => {
   const before = app();
   const after = app();
@@ -401,6 +563,16 @@ test("a page preloads the Geist faces its first screen draws text in, and each o
 
   expect(preloaded).toEqual(["/fonts/Geist-Regular.woff2", "/fonts/Geist-Medium.woff2", "/fonts/Geist-SemiBold.woff2"]);
   for (const href of preloaded) expect((await get(handler, href)).status).toBe(200);
+});
+
+test("a font face is cached for a day and not revalidated within it", async () => {
+  const { handler } = app();
+
+  const face = await get(handler, "/fonts/Geist-Regular.woff2");
+
+  expect(face.status).toBe(200);
+  expect(face.headers.get("content-type")).toBe("font/woff2");
+  expect(face.headers.get("cache-control")).toBe("public, max-age=86400, immutable");
 });
 
 test("review routes 404 without review mode", async () => {
@@ -437,9 +609,19 @@ test("a repository with no cached listing shows a skeleton, then its section onc
   const html = await (await get(handler, "/")).text();
 
   expect(poller.refreshed).toEqual(["acme/fresh"]);
-  expect(html).toContain(`<section class="repo-group" data-repo="acme/fresh"><div class="skel head">`);
+  expect(html).toContain(`<section class="repo-group" data-repo="acme/fresh">`);
   expect(html).toContain("__section(\"repo\"");
   expect(html).toContain("Brand new");
+});
+
+test("a skeleton section says which repository it is waiting for, in a line the page announces", async () => {
+  const { store: s, handler } = app({ poller: fakePoller(["acme/fresh"]) });
+  s.track("acme/fresh");
+
+  const html = await (await get(handler, "/")).text();
+
+  // The page holds open while GitHub answers: the words say for whom, instead of three grey boxes.
+  expect(html).toContain(`<p class="muted" role="status">fetching acme/fresh from GitHub…</p>`);
 });
 
 test("a poller error for a repository shows inline under its section", async () => {
@@ -588,8 +770,9 @@ test("a repository with no cached listing streams its tabs and lists in once the
   expect(html).toContain(`<div id="repo-page" data-repo="acme/app"><div class="item-sticky"><div class="skel head">`);
   expect(html).toContain(`__section("repo",{"repo":"acme/app"`);
   expect(html).toContain("Brand new");
-  expect(html).toContain(`data-tab="prs"`); // the tabs arrive with the lists they count
-  expect(html).toContain(`data-pane="issues"`);
+  // The tabs arrive with the lists they count, in the section the browser puts in their place.
+  expect(settled(html)).toContain(`data-tab="prs"`);
+  expect(settled(html)).toContain(`data-pane="issues"`);
 });
 
 test("a repository outside the Allowlist says so and is never fetched", async () => {

@@ -8,17 +8,16 @@ import { ago } from "../home.ts";
 import { CLOSED_WINDOW, NO_CLOSED_ISSUES, NO_CLOSED_PRS, NO_OPEN_ISSUES, NO_OPEN_PRS } from "../repo.ts";
 import { avatar } from "./avatar.ts";
 import { itemIcon, itemStateClass } from "./badge.ts";
-import { flags } from "./home.ts";
+import { flags, titleAnchor } from "./home.ts";
 import { GH_LINK_ATTRS } from "./gh-link.ts";
 import { html, type Child, type SafeHtml } from "./html.ts";
-import { itemHref } from "./hrefs.ts";
 import { trackAction } from "./layout.ts";
 
 /** One row: state icon, #n, title, author, updated. A PR row also carries Home's flags. */
 function row(item: Item, now: number, flagSlots: Child): SafeHtml {
   return html`<div class="pr-row">
     <span class="pr-icon ${itemStateClass(item)}">${itemIcon(item)}</span><a class="pr-num" href="${item.url}" target="_blank" rel="noreferrer">#${item.number}</a>
-    <a class="pr-title item-ref" href="${itemHref(item.repo, item.number)}" data-gh-item="${`${item.repo}#${item.number}`}">${item.title}</a>
+    ${titleAnchor(item)}
     ${flagSlots}<span class="pr-author">${item.author ? avatar(item.author) : "ghost"}</span>
     <time class="pr-updated" datetime="${item.updatedAt}" title="${item.updatedAt}">${ago(item.updatedAt, now)}</time></div>`;
 }

@@ -3,6 +3,8 @@
 // that Track needs before a repository may enter the Allowlist. A plain `(Request) => Response`
 // so tests drive it without opening a port.
 
+import { createGzip, constants } from "node:zlib";
+
 import { systemClock, type Clock } from "../clock.ts";
 import type { AgentRunner } from "../agent/index.ts";
 import { RateLimited, type BranchUpdateResult, type CopilotRequestResult, type GhRunner, type ItemDetail, type RepoItems } from "../github/index.ts";
@@ -19,10 +21,11 @@ import { HOME_TITLE, emptyMessage, homeContent, repoSection, skeletonSection } f
 import { graphData } from "./graph.ts";
 import { html, type Child, type SafeHtml } from "./html.ts";
 import { itemPage, itemSkeleton, untrackedItem } from "./item.ts";
-import { page, pageEnd, repoShort, sectionChunk } from "./layout.ts";
+import { STYLES_VERSION, page, pageEnd, repoShort, sectionChunk } from "./layout.ts";
 import { repoPage, repoSkeleton, untrackedRepo } from "./repo.ts";
 import { sameOrigin } from "./same-origin.ts";
 import { search } from "./search.ts";
+import { STYLES } from "./styles.ts";
 
 export interface AppDeps {
   store: Store;
@@ -52,6 +55,31 @@ export interface AppDeps {
 }
 
 const HTML = { "content-type": "text/html; charset=utf-8" };
+
+/** The one stylesheet, and the gzip of it: both constant, so both computed once at import. */
+const STYLES_GZIP = Bun.gzipSync(STYLES);
+
+/**
+ * Whether the request takes gzip: it names it in `accept-encoding` and does not refuse it with
+ * `q=0`. Bun.serve has no compression option, so a page's bytes are gzipped here.
+ */
+function acceptsGzip(request: Request): boolean {
+  return (request.headers.get("accept-encoding") ?? "").split(",").some((part) => {
+    const [encoding = "", ...params] = part.trim().toLowerCase().split(";");
+    return encoding === "gzip" && !params.some((param) => /^q=0(\.0*)?$/.test(param.trim()));
+  });
+}
+
+/** The ETag that names exactly the bytes a response carries. */
+const etagOf = (body: string | Uint8Array): string => `"${Bun.hash(body).toString(36)}"`;
+
+/** A page's headers: always a `vary`, because the body's encoding depends on the request. */
+const pageHeaders = (gzip: boolean): Record<string, string> => ({
+  ...HTML,
+  vary: "accept-encoding",
+  ...(gzip ? { "content-encoding": "gzip" } : {}),
+});
+
 const FONT_DIR = `${import.meta.dir}/fonts`;
 const ICON_DIR = `${import.meta.dir}/static`;
 /** The app icon at the paths the head links, by content type: the favicon, the SVG and the touch icon. */
@@ -83,9 +111,77 @@ const BRANCH_UPDATE_READ_EVERY_MS = 2500;
 const defaultSleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
 
 /** A whole page as a Response: the one place SafeHtml becomes a string. */
-const htmlResponse = (body: SafeHtml, status = 200): Response => new Response(String(body), { status, headers: HTML });
+const htmlResponse = (body: SafeHtml, request: Request, status = 200): Response => {
+  const gzip = acceptsGzip(request);
+  const markup = String(body);
+  return new Response(gzip ? Bun.gzipSync(markup) : markup, { status, headers: pageHeaders(gzip) });
+};
 
 type SendSection = (name: string, payload: unknown) => void;
+
+/**
+ * The same bytes, gzipped, flushed after every write. Bun's `CompressionStream` holds a write's
+ * output until its own buffer fills, which would hold a streamed page's sections back until the
+ * page ended, so this is zlib with an explicit sync flush instead: a section leaves when it lands.
+ *
+ * A client that leaves cancels the source through the reader the pump holds: a `ReadableStream`
+ * that reader has locked refuses `source.cancel()`, and that throw would end the process.
+ */
+export function gzipped(source: ReadableStream<Uint8Array>): ReadableStream<Uint8Array> {
+  const gzip = createGzip();
+  const chunks: Uint8Array[] = [];
+  let ended = false;
+  /** Whether the client is gone: the pump stops reading and the gzip is already down. */
+  let cancelled = false;
+  let wake: (() => void) | null = null;
+  const ready = (): void => {
+    const resolve = wake;
+    wake = null;
+    resolve?.();
+  };
+  gzip.on("data", (chunk: Uint8Array) => {
+    chunks.push(chunk);
+    ready();
+  });
+  for (const ending of ["end", "error"] as const) {
+    gzip.on(ending, () => {
+      ended = true;
+      ready();
+    });
+  }
+  /** The one holder of `source`: the pump reads through it, so cancel is the only other way in. */
+  const reader = source.getReader();
+  void (async () => {
+    try {
+      for (;;) {
+        const { value, done } = await reader.read();
+        if (done || cancelled) break;
+        gzip.write(value);
+        gzip.flush(constants.Z_SYNC_FLUSH);
+      }
+    } catch {
+      // A source that fails has already sent its own words into the page: the stream ends here.
+    } finally {
+      // The last bytes still go out: only a cancel finds the gzip already torn down.
+      if (!cancelled) gzip.end();
+    }
+  })();
+  return new ReadableStream<Uint8Array>({
+    async pull(controller) {
+      while (!chunks.length && !ended && !cancelled) await new Promise<void>((resolve) => (wake = resolve));
+      if (cancelled) return;
+      const chunk = chunks.shift();
+      if (chunk) controller.enqueue(chunk);
+      else controller.close();
+    },
+    cancel() {
+      cancelled = true;
+      ready(); // a pull waiting on the gzip has nothing left to wait for
+      void reader.cancel().catch(() => {});
+      gzip.destroy();
+    },
+  });
+}
 
 /**
  * A page that paints at once: the shell and its skeletons go out immediately, then each
@@ -93,7 +189,7 @@ type SendSection = (name: string, payload: unknown) => void;
  * whatever the page was still rendering writes into it as a no-op: the page's work never
  * decides whether the process lives.
  */
-function streamedPage(shell: SafeHtml, end: SafeHtml, run: (send: SendSection) => Promise<void>): Response {
+function streamedPage(request: Request, shell: SafeHtml, end: SafeHtml, run: (send: SendSection) => Promise<void>): Response {
   const encoder = new TextEncoder();
   /** Whether the page may still write: false once it ended or the client cancelled. */
   let open = true;
@@ -118,7 +214,8 @@ function streamedPage(shell: SafeHtml, end: SafeHtml, run: (send: SendSection) =
       open = false;
     },
   });
-  return new Response(stream, { headers: HTML });
+  const gzip = acceptsGzip(request);
+  return new Response(gzip ? gzipped(stream) : stream, { headers: pageHeaders(gzip) });
 }
 
 export function createHandler(deps: AppDeps): (request: Request) => Promise<Response> {
@@ -145,6 +242,17 @@ export function createHandler(deps: AppDeps): (request: Request) => Promise<Resp
   // One id per running server: a tab that sees it change knows the server restarted and reloads.
   const bootId = crypto.randomUUID();
 
+  /**
+   * Each client bundle as it may go on the wire: the plain bytes, the gzip of them, and each one's
+   * ETag. All computed once, because the bytes only change with the process.
+   */
+  const bundles = new Map(
+    [...assets].map(([name, code]) => {
+      const gzip = Bun.gzipSync(code);
+      return [name, { code, gzip, codeEtag: etagOf(code), gzipEtag: etagOf(gzip) }];
+    }),
+  );
+
   const shell = (title: string, active: string, content: Child): SafeHtml =>
     page({ title, repos: store.trackedRepositories(), login: login(), active, content });
 
@@ -160,7 +268,7 @@ export function createHandler(deps: AppDeps): (request: Request) => Promise<Resp
   };
 
   /** Cache first: each repository renders from the store; the ones never fetched stream in. */
-  function home(): Response {
+  function home(request: Request): Response {
     const tracked = store.trackedRepositories();
     const now = clock();
     const pending: string[] = [];
@@ -176,7 +284,7 @@ export function createHandler(deps: AppDeps): (request: Request) => Promise<Resp
       return shown?.html ?? null;
     });
     const empty = pending.length || visible ? "" : emptyMessage(tracked.length);
-    return streamedPage(shell(HOME_TITLE, "home", homeContent(sections, empty)), pageEnd(review), async (send) => {
+    return streamedPage(request, shell(HOME_TITLE, "home", homeContent(sections, empty)), pageEnd(review), async (send) => {
       await Promise.all(
         pending.map(async (repo) => {
           await poller.refreshRepo(repo);
@@ -195,14 +303,14 @@ export function createHandler(deps: AppDeps): (request: Request) => Promise<Resp
    * Item was never fetched), the page again in its place. A repository outside the Allowlist
    * is never fetched.
    */
-  async function item(owner: string, name: string, rawNumber: string): Promise<Response> {
+  async function item(owner: string, name: string, rawNumber: string, request: Request): Promise<Response> {
     const display = `${owner}/${name}`;
     const ref = parseItemRef(owner, name, rawNumber);
     if (ref === null) return new Response("not found", { status: 404 });
     const { repo, number } = ref;
     const title = `${repoShort(display)}#${number}`;
     if (!store.trackedRepositories().includes(repo)) {
-      return htmlResponse(html`${shell(title, "", untrackedItem(display, number, `${display}#${number}`))}${pageEnd(review)}`);
+      return htmlResponse(html`${shell(title, "", untrackedItem(display, number, `${display}#${number}`))}${pageEnd(review)}`, request);
     }
 
     /** An Item's page: its structure and its bodies, in one piece. */
@@ -212,7 +320,7 @@ export function createHandler(deps: AppDeps): (request: Request) => Promise<Resp
     const content = cached
       ? render(cached.value)
       : itemSkeleton(`${display}#${number}`, store.itemSummary(repo, number));
-    return streamedPage(shell(title, repo, content), pageEnd(review), async (send) => {
+    return streamedPage(request, shell(title, repo, content), pageEnd(review), async (send) => {
       const known = cached?.value.item.kind ?? store.itemSummary(repo, number)?.kind;
       // The kind is unknown for an Item never listed: try a PR, then an issue.
       for (const kind of known ? [known] : (["pr", "issue"] as const)) {
@@ -232,15 +340,15 @@ export function createHandler(deps: AppDeps): (request: Request) => Promise<Resp
    * A Repo page: the cached listing at once; a repository never fetched shows skeletons and
    * then streams its lists in, like Home. A repository outside the Allowlist is never fetched.
    */
-  function repo(owner: string, name: string): Response {
+  function repo(owner: string, name: string, request: Request): Response {
     const display = `${owner}/${name}`;
     const id = parseRepo(display)?.id;
     if (id === undefined) return new Response("not found", { status: 404 });
-    if (!store.trackedRepositories().includes(id)) return htmlResponse(html`${shell(display, "", untrackedRepo(display))}${pageEnd(review)}`);
+    if (!store.trackedRepositories().includes(id)) return htmlResponse(html`${shell(display, "", untrackedRepo(display))}${pageEnd(review)}`, request);
 
     const cached = store.getRepo(id);
-    if (cached) return htmlResponse(html`${shell(display, id, repoPage(id, cached, errorOf(id), clock()))}${pageEnd(review)}`);
-    return streamedPage(shell(display, id, repoSkeleton(id)), pageEnd(review), async (send) => {
+    if (cached) return htmlResponse(html`${shell(display, id, repoPage(id, cached, errorOf(id), clock()))}${pageEnd(review)}`, request);
+    return streamedPage(request, shell(display, id, repoSkeleton(id)), pageEnd(review), async (send) => {
       await poller.refreshRepo(id);
       send("repo", { repo: id, html: repoPage(id, store.getRepo(id), errorOf(id), clock()) });
     });
@@ -399,12 +507,33 @@ export function createHandler(deps: AppDeps): (request: Request) => Promise<Resp
     return new Response(PIN_REFUSED[outcome], { status: outcome === "untracked" || outcome === "missing" ? 404 : 409 });
   }
 
+  /**
+   * The one stylesheet, which layout.ts links under the stylesheet's content hash: a request for
+   * that URL is cached forever, any other revalidates.
+   */
+  function stylesheet(url: URL, request: Request): Response {
+    const hashed = url.searchParams.get("v") === STYLES_VERSION;
+    const gzip = acceptsGzip(request);
+    const etag = etagOf(gzip ? STYLES_GZIP : STYLES);
+    const headers = {
+      "content-type": "text/css; charset=utf-8",
+      "cache-control": hashed ? "public, max-age=31536000, immutable" : "no-cache",
+      etag,
+      vary: "accept-encoding",
+      ...(gzip ? { "content-encoding": "gzip" } : {}),
+    };
+    if (request.headers.get("if-none-match") === etag) return new Response(null, { status: 304, headers });
+    return new Response(gzip ? STYLES_GZIP : STYLES, { headers });
+  }
+
   async function font(file: string): Promise<Response> {
     if (!/^[A-Za-z0-9._-]+\.(woff2|txt)$/.test(file)) return new Response("no such font", { status: 404 });
     const path = Bun.file(`${FONT_DIR}/${file}`);
     if (!(await path.exists())) return new Response("no such font", { status: 404 });
     const type = file.endsWith(".woff2") ? "font/woff2" : "text/plain; charset=utf-8";
-    return new Response(path, { headers: { "content-type": type, "cache-control": "public, max-age=86400" } });
+    // A day, and immutable within it: the faces only change with a release, and a page load must not
+    // re-ask for 185 KB of them.
+    return new Response(path, { headers: { "content-type": type, "cache-control": "public, max-age=86400, immutable" } });
   }
 
   async function icon(file: string): Promise<Response> {
@@ -416,7 +545,8 @@ export function createHandler(deps: AppDeps): (request: Request) => Promise<Resp
   }
 
   return async (request) => {
-    const { pathname } = new URL(request.url);
+    const url = new URL(request.url);
+    const { pathname } = url;
     const readOnly = request.method === "GET" || request.method === "HEAD";
     /** Page, API and asset routes are read-only: any other method is refused with the ones allowed. */
     const get = (route: () => Response | Promise<Response>): Response | Promise<Response> =>
@@ -434,10 +564,10 @@ export function createHandler(deps: AppDeps): (request: Request) => Promise<Resp
       // null for anything else, which the routes below answer as usual.
       const agent = await panel.route(request, parts);
       if (agent) return agent;
-      if (pathname === "/") return get(home);
+      if (pathname === "/") return get(() => home(request));
       if (head === "api" && a === "boot" && parts.length === 2) return get(() => Response.json({ bootId }));
-      if (head === "repo" && a && b && parts.length === 3) return get(() => repo(a, b));
-      if (head === "item" && a && b && c && parts.length === 4) return get(() => item(a, b, c));
+      if (head === "repo" && a && b && parts.length === 3) return get(() => repo(a, b, request));
+      if (head === "item" && a && b && c && parts.length === 4) return get(() => item(a, b, c, request));
       if (head === "api" && a === "item" && b && c && parts.length === 5 && parts[4]) return get(() => hoverItem(b, c, parts[4]!));
       if (head === "api" && a === "search" && parts.length === 2) {
         const query = new URL(request.url).searchParams.get("q") ?? "";
@@ -463,16 +593,24 @@ export function createHandler(deps: AppDeps): (request: Request) => Promise<Resp
         if (!sameOrigin(request)) return new Response("forbidden", { status: 403 });
         return await sendFeedback(request, clock);
       }
+      if (head === "assets" && a === "styles.css" && parts.length === 2) return get(() => stylesheet(url, request));
       if (head === "assets" && a && parts.length === 2) {
         return get(() => {
-          const code = assets.get(a);
-          if (!code) return new Response("no such asset", { status: 404 });
+          const bundle = bundles.get(a);
+          if (!bundle) return new Response("no such asset", { status: 404 });
           // The bundle only changes with a restart: the browser revalidates each page load and
-          // a 304 keeps its cached (and already compiled) copy.
-          const etag = `"${Bun.hash(code).toString(36)}"`;
-          const headers = { "content-type": "text/javascript; charset=utf-8", "cache-control": "no-cache", etag };
-          if (request.headers.get("if-none-match") === etag) return new Response(null, { status: 304, headers });
-          return new Response(code, { headers });
+          // a 304 keeps its cached (and already compiled) copy. The ETag names the bytes sent,
+          // so the gzip and the plain copy do not answer for each other.
+          const gzip = acceptsGzip(request);
+          const headers = {
+            "content-type": "text/javascript; charset=utf-8",
+            "cache-control": "no-cache",
+            etag: gzip ? bundle.gzipEtag : bundle.codeEtag,
+            vary: "accept-encoding",
+            ...(gzip ? { "content-encoding": "gzip" } : {}),
+          };
+          if (request.headers.get("if-none-match") === headers.etag) return new Response(null, { status: 304, headers });
+          return new Response(gzip ? bundle.gzip : bundle.code, { headers });
         });
       }
       if (head === "fonts" && a && parts.length === 2) return await get(() => font(a));
@@ -482,7 +620,7 @@ export function createHandler(deps: AppDeps): (request: Request) => Promise<Resp
       console.error(error);
       const message = error instanceof Error ? error.message : String(error);
       const body = html`<h1>Forge View hit an error</h1><pre class="muted">${message}</pre><p><a href="/">back home</a></p>`;
-      return htmlResponse(html`${shell("Error", "", body)}${pageEnd(review)}`, 500);
+      return htmlResponse(html`${shell("Error", "", body)}${pageEnd(review)}`, request, 500);
     }
   };
 }
