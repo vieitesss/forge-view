@@ -73,7 +73,7 @@ test("a PR page carries the full body, comments, threads, checks, commits and fi
                     commit: {
                       oid: "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678",
                       abbreviatedOid: "a1b2c3d",
-                      messageHeadline: "add gizmo",
+                      message: "add gizmo",
                       committedDate: at,
                       url: "https://github.com/acme/widgets/commit/a1b2c3d4e5f60718293a4b5c6d7e8f9012345678",
                       author: { name: "Vieites", user: { login: "vieitesss" } },
@@ -83,7 +83,7 @@ test("a PR page carries the full body, comments, threads, checks, commits and fi
                     commit: {
                       oid: "b2c3d4e5f60718293a4b5c6d7e8f901234567890",
                       abbreviatedOid: "b2c3d4e",
-                      messageHeadline: "wire gizmo",
+                      message: "wire gizmo",
                       committedDate: "2026-11-20T11:00:00Z",
                       url: "https://github.com/acme/widgets/commit/b2c3d4e5f60718293a4b5c6d7e8f901234567890",
                       author: { name: "Git Only", user: null },
@@ -93,7 +93,7 @@ test("a PR page carries the full body, comments, threads, checks, commits and fi
                     commit: {
                       oid: "c3d4e5f60718293a4b5c6d7e8f90123456789012",
                       abbreviatedOid: "c3d4e5f",
-                      messageHeadline: "orphan",
+                      message: "orphan",
                       committedDate: "2026-11-20T12:00:00Z",
                       url: "https://github.com/acme/widgets/commit/c3d4e5f60718293a4b5c6d7e8f90123456789012",
                       author: null,

@@ -490,7 +490,7 @@ test("a commit with an empty git author name has no author; a login still wins",
   const raw = {
     oid: "a",
     abbreviatedOid: "a",
-    messageHeadline: "m",
+    message: "m",
     committedDate: "2026-01-01T00:00:00Z",
     url: "https://github.com/a/b/commit/a",
   };
@@ -498,6 +498,22 @@ test("a commit with an empty git author name has no author; a login still wins",
   expect(toCommit({ ...raw, author: { name: "", user: null } }).author).toBeNull();
   expect(toCommit({ ...raw, author: { name: "Bob", user: null } }).author).toBe("Bob");
   expect(toCommit({ ...raw, author: { name: "", user: { login: "bob" } } }).author).toBe("bob");
+});
+
+test("a commit's headline is its message's first line, whole", () => {
+  const raw = {
+    oid: "a",
+    abbreviatedOid: "a",
+    committedDate: "2026-01-01T00:00:00Z",
+    url: "https://github.com/a/b/commit/a",
+    author: null,
+  };
+  const subject = "fix(fs-forge-cli): read multiple args greedily and trust an explicit --file";
+
+  // `messageHeadline` is GitHub's own shortened line, cut at seventy columns: the message is not.
+  expect(toCommit({ ...raw, message: `${subject}\n\nWhy the change:\nthe flags say so.` }).headline).toBe(subject);
+  // A message written with Windows line endings has the same first line.
+  expect(toCommit({ ...raw, message: `${subject}\r\n\r\nA body.` }).headline).toBe(subject);
 });
 
 test("a listed PR keeps its draft flag next to checks and review state", () => {

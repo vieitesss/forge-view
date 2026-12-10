@@ -135,7 +135,9 @@ export interface RawRollup {
 export interface RawCommit {
   oid: string;
   abbreviatedOid: string;
-  messageHeadline: string;
+  /** The whole message: its first line is the headline. GitHub's `messageHeadline` is cut at 70
+   * columns with an ellipsis, so a long subject came back shortened. */
+  message: string;
   committedDate: string;
   url: string;
   author: { name: string | null; user: { login: string } | null } | null;
@@ -375,11 +377,14 @@ export function toChecks(rollup: RawRollup | null | undefined): CheckRun[] {
   );
 }
 
+/** The first line of `text`, whatever line endings wrote it. */
+const firstLine = (text: string): string => text.split(/\r?\n/, 1)[0] ?? "";
+
 export function toCommit(raw: RawCommit): Commit {
   return {
     oid: raw.oid,
     abbreviatedOid: raw.abbreviatedOid,
-    headline: raw.messageHeadline,
+    headline: firstLine(raw.message),
     author: raw.author?.user?.login || raw.author?.name || null,
     committedDate: raw.committedDate,
     url: raw.url,

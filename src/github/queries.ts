@@ -153,9 +153,10 @@ const ROLLUP_FIELDS = `statusCheckRollup {
  * is what a thread's first comment names when it belongs to this review. */
 const REVIEW_FIELDS = `id author { login } body bodyHTML state submittedAt url`;
 
-/** The last 100 commits, oldest first; a longer PR loses its earliest. */
+/** The last 100 commits, oldest first; a longer PR loses its earliest. The message comes whole, not
+ * as `messageHeadline`, which GitHub cuts at 70 columns: a commit row shows its subject in full. */
 const COMMIT_FIELDS = `commits(last: 100) {
-  nodes { commit { oid abbreviatedOid messageHeadline committedDate url author { name user { login } } } }
+  nodes { commit { oid abbreviatedOid message committedDate url author { name user { login } } } }
 }`;
 
 /**
