@@ -190,6 +190,55 @@ test("a flag tail too long for the Preview ends in `…` inside its borders, dro
   }
 });
 
+/** A line wider than the pane, so a wrapped layout gives it more than one row. */
+const LONG = (char: string): string => char.repeat(120);
+
+/** `source` laid out for `columns` as the Overview lays its body: its rows as text, and the layout
+ * beside them, which is what `w` off hands the pane to cut and step. */
+function laidOut(source: string, columns: number, wrap = false) {
+  const app = createTestApp({ columns, rows: 40, view: () => {} });
+  const laid = markdownLines()(app.frame, source, columns, wrap);
+  return { laid, rows: laid.lines.map((line) => line.map((span) => span.text).join("")) };
+}
+
+/** The rows `line` took: one, where wrapping is off and the row it is on is the whole of it. */
+const rowsOfLine = (rows: readonly string[], line: string): string[] => rows.filter((row) => row.trim() === line);
+
+test("a ``` block inside a ```` fence is one row a line with wrapping off", () => {
+  const { laid, rows } = laidOut(["````md", "```js", LONG("a"), "```", "````"].join("\n"), 80);
+  expect(rowsOfLine(rows, LONG("a"))).toHaveLength(1);
+  expect(laid.wide).toBeGreaterThanOrEqual(120);
+  expect(laid.code.filter(Boolean).length).toBeGreaterThanOrEqual(1);
+});
+
+test("a fenced block nested in a list item is one row a line with wrapping off", () => {
+  const { laid, rows } = laidOut(["- item:", "", "  ```js", `  ${LONG("c")}`, "  ```"].join("\n"), 80);
+  expect(rowsOfLine(rows, LONG("c"))).toHaveLength(1);
+  expect(laid.wide).toBeGreaterThanOrEqual(120);
+  expect(laid.code.filter(Boolean).length).toBeGreaterThanOrEqual(1);
+});
+
+test("an indented code block is one row a line with wrapping off", () => {
+  const { laid, rows } = laidOut(["Before the block.", "", `    ${LONG("x")}`].join("\n"), 80);
+  expect(rowsOfLine(rows, LONG("x"))).toHaveLength(1);
+  expect(laid.wide).toBeGreaterThanOrEqual(120);
+  expect(laid.code.filter(Boolean).length).toBe(1);
+});
+
+test("an indented code block holding a fence is one row a line with wrapping off", () => {
+  const { laid, rows } = laidOut(["Before the block.", "", "    ```", "    inner", "    ```"].join("\n"), 80);
+  expect(rowsOfLine(rows, "```")).toHaveLength(2);
+  expect(rowsOfLine(rows, "inner")).toHaveLength(1);
+  expect(laid.code.filter(Boolean)).toHaveLength(3);
+});
+
+test("with wrapping on a ``` block inside a ```` fence still wraps, and nothing is stepped", () => {
+  const { laid, rows } = laidOut(["````md", "```js", LONG("a"), "```", "````"].join("\n"), 80, true);
+  expect(rowsOfLine(rows, LONG("a"))).toHaveLength(0);
+  expect(laid.code.filter(Boolean)).toHaveLength(0);
+  expect(laid.wide).toBe(0);
+});
+
 test("a body with Windows line endings draws its diff the same", () => {
   const { screen, rowOf, band } = show(DIFF.replace(/\n/g, "\r\n"), 60);
   expect(screen[rowOf("+const b = 3;")]).toBe("  +const b = 3;");
