@@ -54,6 +54,14 @@ const CONFIRM_LINE = "Update branch? y/n";
 /** What the footer says to a `U` that arrived while the branch write it asked for still runs. */
 const UPDATING_LINE = "Update already running";
 
+/** What the footer says to a `U` on an Item GitHub would not write a branch for: the key is never
+ * silent, and each reason is the one that holds for it. */
+const noBranchWrite = (item: Pick<Item, "kind">, merge: MergeState | null): string => {
+  if (item.kind !== "pr") return "only a pull request has a branch";
+  if (merge?.mergeable === "CONFLICTING") return "the branch conflicts with its base";
+  return "branch is up to date with its base";
+};
+
 /** The footer of an Item GitHub says is not there: the body says what is missing, and only the keys
  * that still act on it are offered. An Item page always sits over Home, so its way out is `q back`. */
 const MISSING_KEYS = "R reload · ? help · q back";
@@ -1534,7 +1542,13 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
       state.links.top = 0;
       return true;
     }
-    if (plain && input.text === "U" && alone && detail && behindBase(detail.item, detail.merge)) {
+    if (plain && input.text === "U" && alone && detail) {
+      // Nothing for the branch to catch up on, or no branch at all: the footer says why it wrote
+      // nothing, so the key answers on every Item rather than only on the ones it can write.
+      if (!behindBase(detail.item, detail.merge)) {
+        state.notice = noBranchWrite(detail.item, detail.merge);
+        return true;
+      }
       // A second `U` while the write runs would write the same branch twice: the footer says so.
       if (state.updating) {
         state.notice = UPDATING_LINE;
