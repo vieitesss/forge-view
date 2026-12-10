@@ -133,6 +133,8 @@ const unlink = (node: FakeElement): number => {
 /** One element of the fake page, with the query a streamed section runs on it. */
 const elementOf = (tag: string, raw: string): FakeElement => {
   const attributes = attributesOf(raw);
+  /** What a section wrote into this element, which the fake reads back verbatim. */
+  let inside = "";
   const node: FakeElement = {
     tag,
     classNames: (attributes["class"] ?? "").split(/\s+/).filter(Boolean),
@@ -149,8 +151,18 @@ const elementOf = (tag: string, raw: string): FakeElement => {
     attributes: new Set(Object.keys(attributes)),
     value: "",
     scrollHeight: 0,
-    innerHTML: "",
     outerHTML: "",
+    // A section writes an element's contents by markup: the fake parses it into the element's
+    // children, as the browser does, and reads back the string it was given.
+    get innerHTML() {
+      return inside;
+    },
+    set innerHTML(markup: string) {
+      inside = markup;
+      const held = treeOf(markup).children;
+      for (const child of held) if (typeof child !== "string") child.parent = node;
+      node.children = held;
+    },
     children: [],
     querySelector: (selector) => node.querySelectorAll(selector)[0],
     querySelectorAll: (selector) => descendants(node).filter((child) => matches(child, selector)),
@@ -498,4 +510,41 @@ test("a cold Item's panes the stream never sent say they did not load, and its o
   // The head and the bar arrive with their content, and the panel with the owner's Agent: a slot
   // that was never a skeleton keeps what it has.
   expect(root.querySelectorAll("[data-part]").map((node) => node.dataset["part"])).toEqual(["head", "bar", "panel"]);
+});
+
+test("an abandoned pane keeps its tab, so its line shows on that tab and no other", () => {
+  // A pane's visibility is the page's own rule on `.tab-pane[data-pane]`: a line outside the pane
+  // would show on every tab at once.
+  const root = treeOf(String(itemSkeleton("acme/app#5")));
+  globals["document"] = { querySelectorAll: (selector: string) => root.querySelectorAll(selector) };
+  globals["window"] = { __pending: [] };
+
+  installSections();
+  fillAbandonedSections();
+
+  const panes = root.querySelectorAll(".tab-pane");
+  expect(panes.map((node) => node.dataset["pane"])).toEqual(["overview", "history", "diff"]);
+  for (const pane of panes) {
+    expect(pane.hasAttribute("data-waiting")).toBe(false);
+    expect(textOf(pane)).toBe("This part did not load. Reload");
+  }
+});
+
+test("an abandoned list keeps its side, so only the chosen one shows its line", () => {
+  // A list's visibility is `.repo-list[data-list]`: a line outside the list would show under whichever
+  // side the page chose, including the Closed line under Open.
+  const { root, paneOf } = repoPageNodes();
+
+  installSections();
+  fillAbandonedSections();
+
+  const prs = paneOf("prs") as FakeElement;
+  const closed = sideOf(prs, "repo-list", "closed");
+  expect(closed).toBeDefined();
+  expect(closed?.dataset["list"]).toBe("closed");
+  expect(closed?.hasAttribute("data-waiting")).toBe(false);
+  expect(textOf(closed as FakeElement)).toBe("This part did not load. Reload");
+  // The list the page carried keeps its rows, and no other slot still waits.
+  expect(sideOf(prs, "repo-list", "open")?.innerHTML).toBe("");
+  expect(root.querySelectorAll("[data-waiting]")).toEqual([]);
 });
