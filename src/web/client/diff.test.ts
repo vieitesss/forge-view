@@ -23,15 +23,33 @@ const text = (value: string) => ({ textContent: value });
 /** One token span as the server writes it: its characters, and the class naming its colour pair. */
 type Shown = { text: string; cls: string };
 
-/** One stacked line's text cell as the page has it: the marker, then a span per run of colour when
- * the file's language is one Forge View highlights. */
-const cell = (row: Row, tokens: readonly Shown[]) => ({
-  textContent: `${MARK[row.kind]}${row.text}`,
-  querySelectorAll: (selector: string) =>
-    selector === ".tk"
-      ? tokens.map((token) => ({ textContent: token.text, classList: ["tk", token.cls] }))
-      : [],
-});
+/** One child node of a `.tx` cell as the browser has it: the characters, and the palette class of a
+ * span — a run in the code's own colour is a text node, with no class at all. */
+type Child = { nodeType: number; textContent: string; classList: string[] };
+
+/** The node type of a text node, which is how a run drawn plain is told from a span. */
+const TEXT_NODE = 3;
+
+/** One stacked line's text cell as the page has it: the marker, then the runs the server drew, a
+ * node each — a span for a colour the palette named, the bare characters for the plain one, which
+ * the browser parses as one text node. A line the server drew plain has no span at all. */
+const cell = (row: Row, tokens: readonly Shown[]) => {
+  const runs = tokens.length ? tokens : [{ text: row.text, cls: "" }];
+  const nodes: Child[] = runs.map((token) =>
+    token.cls === ""
+      ? { nodeType: TEXT_NODE, textContent: token.text, classList: [] }
+      : { nodeType: 1, textContent: token.text, classList: ["tk", token.cls] },
+  );
+  const first = nodes[0];
+  if (first === undefined || first.nodeType !== TEXT_NODE) nodes.unshift({ nodeType: TEXT_NODE, textContent: MARK[row.kind], classList: [] });
+  else first.textContent = `${MARK[row.kind]}${first.textContent}`;
+  return {
+    textContent: nodes.map((node) => node.textContent).join(""),
+    childNodes: nodes,
+    // What the page read a cell's runs off before it read the cell's children: the spans alone.
+    querySelectorAll: (selector: string) => (selector === ".tk" ? nodes.filter((node) => node.nodeType !== TEXT_NODE) : []),
+  };
+};
 
 /** One `.dl` as the server renders it: kind as a class, the numbers as `.ln`, the text as `.tx`. */
 const line = (row: Row, tokens: readonly Shown[] = []) => ({
@@ -170,6 +188,32 @@ test("the split table keeps the colours the stacked lines were drawn with", () =
   expect(built).toContain(`<td class="tx add"><span class="tk ${KEYWORD.cls}">one</span></td>`);
   // A line the server drew plain stays plain: its text is the cell's own.
   expect(built).toContain(`<td class="tx ctx">ctx</td>`);
+});
+
+test("a split cell keeps the plain text between the runs the palette named", () => {
+  const rows = parsePatch("@@ -1,1 +1,1 @@\n+jest.mock('../src/logger', () => ({");
+  const runs: Shown[] = [
+    { text: "jest.", cls: "" },
+    { text: "mock", cls: "t3" },
+    { text: "(", cls: "" },
+    { text: "'../src/logger'", cls: "t0" },
+    { text: ", () ", cls: "" },
+    { text: "=>", cls: "t4" },
+    { text: " ({", cls: "" },
+  ];
+  const file = stacked(rows, () => runs);
+  const { show } = page("split", [file]);
+
+  syncSplitViews();
+  show(file);
+
+  const built = file.built[0]?.markup ?? "";
+  // Every character of the line reaches the split cell: the runs the palette named keep their span,
+  // and the characters between them stay the text they are. The stacked cell of this line is the
+  // same, which is what the split view promises.
+  expect(built).toContain(
+    `<td class="tx add">jest.<span class="tk t3">mock</span>(<span class="tk t0">&#39;../src/logger&#39;</span>, () <span class="tk t4">=&gt;</span> ({</td>`,
+  );
 });
 
 test("the stacked view builds no split table", () => {
