@@ -56,7 +56,7 @@ const KEEP_PATCHES = 64;
 /**
  * The rows a patch parses to, kept by the patch they came from. A poll re-renders the page it already
  * sent to see whether anything changed, and two things hang off the rows' identity: the ink, which
- * `web/ink.ts` caches on the rows array, and the parse itself. Without this a poll would tokenise every
+ * `diff-ink.ts` caches on the rows array, and the parse itself. Without this a poll would tokenise every
  * Diff on the page again, for markup it throws away.
  */
 const parsed = new Map<string, Row[]>();

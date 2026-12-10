@@ -20,7 +20,7 @@ import { searchIndex } from "../search-index.ts";
 import type { Cached, Store } from "../store/index.ts";
 import { track, untrack, untrackLoss } from "../track.ts";
 import { createAgentPanel } from "./agent-panel.ts";
-import { writeGate } from "./gate.ts";
+import { writeItem, writeRepo, writeRequest } from "./gate.ts";
 import { HOME_TITLE, emptyMessage, homeContent, repoSection, skeletonSection } from "./home.ts";
 import { graphData } from "./graph.ts";
 import { html, type Child, type SafeHtml } from "./html.ts";
@@ -442,15 +442,15 @@ export function createHandler(deps: AppDeps): (request: Request) => Promise<Resp
    */
   async function requestCopilot(owner: string, name: string, rawNumber: string, request: Request): Promise<Response> {
     // Another page's POST spends the owner's credits: the gate answers before GitHub is asked.
-    const gate = writeGate(store, request, { owner, name, number: rawNumber }, { methods: ["POST"] });
-    if (!gate.ok) return gate.response;
+    const ref = writeItem(store, request, { owner, name, number: rawNumber }, ["POST"]);
+    if (!ref.ok) return ref.response;
 
-    const result = await copilotReview(gate.repo, gate.number);
+    const result = await copilotReview(ref.repo, ref.number);
     if (result.status !== "error") {
       // The Item's detail and its repository's listing both now say pending: refresh each, the
       // Item even though it was read a moment ago, because the click is what made it stale.
-      void poller.refreshItem(gate.repo, "pr", gate.number, { force: true });
-      void poller.refreshRepo(gate.repo);
+      void poller.refreshItem(ref.repo, "pr", ref.number, { force: true });
+      void poller.refreshRepo(ref.repo);
     }
     return Response.json(result, { status: result.status === "error" ? 502 : 200 });
   }
@@ -477,15 +477,15 @@ export function createHandler(deps: AppDeps): (request: Request) => Promise<Resp
    * click that went through waits for the queued merge to land, because the write made it stale.
    */
   async function requestBranchUpdate(owner: string, name: string, rawNumber: string, request: Request): Promise<Response> {
-    const gate = writeGate(store, request, { owner, name, number: rawNumber }, { methods: ["POST"] });
-    if (!gate.ok) return gate.response;
+    const ref = writeItem(store, request, { owner, name, number: rawNumber }, ["POST"]);
+    if (!ref.ok) return ref.response;
 
-    const item = store.itemSummary(gate.repo, gate.number);
+    const item = store.itemSummary(ref.repo, ref.number);
     if (item?.kind !== "pr" || item.state !== "OPEN") return new Response("not found", { status: 404 });
 
     let result: BranchUpdateResult;
     try {
-      result = await updateBranch(gate.repo, gate.number);
+      result = await updateBranch(ref.repo, ref.number);
     } catch (error) {
       // A rate limit, or a `gh` that never reached GitHub: the client shows the words inline.
       if (error instanceof RateLimited) poller.backOff(error);
@@ -494,7 +494,7 @@ export function createHandler(deps: AppDeps): (request: Request) => Promise<Resp
     if (result.status === "updated") {
       // GitHub merges in the background, so the page must not reload onto the head it just left:
       // a wait that runs out answers `queued`, and the client says so instead of showing the button.
-      const landed = await settleBranchUpdate(gate.repo, gate.number);
+      const landed = await settleBranchUpdate(ref.repo, ref.number);
       if (!landed) return Response.json({ status: "queued" });
     }
     return Response.json(result, { status: { updated: 200, conflict: 409, forbidden: 403, error: 502 }[result.status] });
@@ -509,10 +509,10 @@ export function createHandler(deps: AppDeps): (request: Request) => Promise<Resp
   async function requestTrack(owner: string, name: string, request: Request): Promise<Response> {
     // The Allowlist test is the one check Track itself makes: the path names the repository the
     // owner is about to add, so the gate leaves that test out and takes this origin and POST.
-    const gate = writeGate(store, request, { owner, name }, { methods: ["POST"], allowlist: false });
-    if (!gate.ok) return gate.response;
+    const tracked = writeRepo(store, request, { owner, name }, ["POST"], false);
+    if (!tracked.ok) return tracked.response;
 
-    const result = await track(store, gate.repo.display, githubRunner);
+    const result = await track(store, tracked.repo.display, githubRunner);
     if (result.status !== "tracked") return Response.json({ error: result.message }, { status: result.status === "not-found" ? 404 : 502 });
     // Not awaited: the page that asked goes to the repository now and its sections stream in.
     void poller.refreshRepo(result.repo);
@@ -528,9 +528,9 @@ export function createHandler(deps: AppDeps): (request: Request) => Promise<Resp
    * Repository").
    */
   function requestUntrack(owner: string, name: string, request: Request): Response {
-    const gate = writeGate(store, request, { owner, name }, { methods: ["POST"] });
-    if (!gate.ok) return gate.response;
-    const id = gate.repo.id;
+    const tracked = writeRepo(store, request, { owner, name }, ["POST"]);
+    if (!tracked.ok) return tracked.response;
+    const id = tracked.repo.id;
 
     // Both kinds of record are the app's own state, and the sentence counts them together: the
     // store keeps the pins, the panel its Agent Sessions.
@@ -552,14 +552,14 @@ export function createHandler(deps: AppDeps): (request: Request) => Promise<Resp
   function requestPin(owner: string, name: string, rawNumber: string, request: Request): Response {
     // The store makes the Allowlist check itself: false is a repository outside it, a 404 like a
     // pin's, so the gate parses the Item and leaves that test to the store.
-    const gate = writeGate(store, request, { owner, name, number: rawNumber }, { methods: ["POST", "DELETE"], allowlist: false });
-    if (!gate.ok) return gate.response;
+    const ref = writeItem(store, request, { owner, name, number: rawNumber }, ["POST", "DELETE"], false);
+    if (!ref.ok) return ref.response;
 
-    if (request.method === "DELETE") return new Response(null, { status: store.unpin(gate.repo, gate.number) ? 204 : 404 });
+    if (request.method === "DELETE") return new Response(null, { status: store.unpin(ref.repo, ref.number) ? 204 : 404 });
 
     // The store answers what the pin was refused for: a missing repository or Item is a 404, an
     // Item it will not pin — a PR, a closed Issue — is a 409. Either says so in the owner's words.
-    const outcome = store.pin(gate.repo, gate.number);
+    const outcome = store.pin(ref.repo, ref.number);
     if (outcome === "pinned") return new Response(null, { status: 204 });
     return new Response(PIN_REFUSED[outcome], { status: outcome === "untracked" || outcome === "missing" ? 404 : 409 });
   }
@@ -647,8 +647,8 @@ export function createHandler(deps: AppDeps): (request: Request) => Promise<Resp
       }
       if (review && pathname === "/api/feedback/send") {
         // The overlay's send writes a folder on this machine, so it takes this origin and POST only.
-        const gate = writeGate(store, request, null, { methods: ["POST"] });
-        return gate.ok ? await sendFeedback(request, clock) : gate.response;
+        const write = writeRequest(request, ["POST"]);
+        return write.ok ? await sendFeedback(request, clock) : write.response;
       }
       if (head === "assets" && a === "styles.css" && parts.length === 2) return get(() => stylesheet(url, request));
       if (head === "assets" && a && parts.length === 2) {

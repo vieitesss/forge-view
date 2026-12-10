@@ -11,39 +11,22 @@ import { sameOrigin } from "./same-origin.ts";
 type Allowlist = Pick<Store, "trackedRepositories">;
 
 /** The parts of a write's path: the `owner` and `name` it names, and the Item `number` after them. */
-export interface WritePath {
-  owner: string;
-  name: string;
-  /** The Item number the path carries, when it carries one. */
-  number?: string;
-}
+type WritePath = { owner: string; name: string; number: string };
+
+/** The parts of a path that names a repository and nothing under it. */
+type RepoPath = { owner: string; name: string };
 
 /** A write the gate refuses: the response that answers the request, for the route to return as is. */
 export type Refusal = { ok: false; response: Response };
 
-/** A write whose path names no repository: the one route that writes what it is sent. */
-export type AcceptedNothing = { ok: true };
+/** A request the gate accepts: the route reads on into the request, or into what the path names. */
+type Accepted = { ok: true };
 
 /** A write about a repository: the name as GitHub spells it and as the Allowlist holds it. */
-export type AcceptedRepo = { ok: true; repo: RepoName };
+type AcceptedRepo = { ok: true; repo: RepoName };
 
 /** A write about one Item: its repository's id, and its number. */
-export type AcceptedItem = { ok: true; repo: string; number: number };
-
-/**
- * What every route adds to the guard: the methods it writes with, and whether the Allowlist is the
- * gate's to test.
- */
-export interface WriteRules {
-  /** The methods this write takes; any other answers 405, naming these in `allow`. */
-  methods: readonly string[];
-  /**
-   * Whether the gate tests the Allowlist (the default). Track's path names a repository the
-   * Allowlist does not hold yet, and Pin's store answers an untracked repository in the owner's own
-   * words, so both leave the test out.
-   */
-  allowlist?: boolean;
-}
+type AcceptedItem = { ok: true; repo: string; number: number };
 
 /** The refusal every write answers with: the body as it stands, and the header that explains a 405. */
 const refusal = (status: number, body: string, headers?: Record<string, string>): Refusal => ({
@@ -53,57 +36,67 @@ const refusal = (status: number, body: string, headers?: Record<string, string>)
 
 const notFound = (): Refusal => refusal(404, "not found");
 
+/** Whether the Allowlist holds this repository: the test every write makes but Track's and Pin's. */
+const allowed = (store: Allowlist, id: string): boolean => store.trackedRepositories().includes(id);
+
 /**
- * A write this server accepts, and what its path names: the Item, the repository, or nothing — or
- * the refusal that answers for it. The method comes first, so a read of a write's path is a 405 that
- * names the write's methods, and the origin second, so a page that is not this app learns nothing
- * about the Allowlist.
+ * The request a write arrives in, or the refusal that answers for it: the methods the route writes
+ * with, and this origin. The method comes first, so a read of a write's path is a 405 that names the
+ * write's methods, and the origin second. Nothing here reads the store, so a page that is not this
+ * app learns nothing about the Allowlist.
  */
-export function writeGate(store: Allowlist, request: Request, path: null, rules: WriteRules): AcceptedNothing | Refusal;
-export function writeGate(
-  store: Allowlist,
-  request: Request,
-  path: { owner: string; name: string; number?: undefined },
-  rules: WriteRules,
-): AcceptedRepo | Refusal;
-export function writeGate(
-  store: Allowlist,
-  request: Request,
-  path: { owner: string; name: string; number: string },
-  rules: WriteRules,
-): AcceptedItem | Refusal;
-export function writeGate(
-  store: Allowlist,
-  request: Request,
-  path: WritePath | null,
-  rules: WriteRules,
-): AcceptedNothing | AcceptedRepo | AcceptedItem | Refusal {
-  if (!rules.methods.includes(request.method)) {
-    return refusal(405, "method not allowed", { allow: rules.methods.join(", ") });
-  }
-  if (!sameOrigin(request)) return refusal(403, "forbidden");
-  if (path === null) return { ok: true };
-  const { owner, name, number } = path;
-  if (number === undefined) {
-    const repo = parseRepo(`${owner}/${name}`);
-    if (repo === null) return notFound();
-    return rules.allowlist === false || store.trackedRepositories().includes(repo.id) ? { ok: true, repo } : notFound();
-  }
-  return trackedItem(store, { owner, name, number }, rules);
+export function writeRequest(request: Request, methods: readonly string[]): Accepted | Refusal {
+  if (!methods.includes(request.method)) return refusal(405, "method not allowed", { allow: methods.join(", ") });
+  return sameOrigin(request) ? { ok: true } : refusal(403, "forbidden");
 }
 
 /**
- * The Item a path names in a Tracked Repository, or the 404 that answers for it: what the panel's
- * reads and its writes both ask, so neither parses an Item's path its own way. `allowlist: false`
- * leaves the test to the route, for the one write whose store answers in the owner's own words.
+ * A write whose path names one Item: the request check, then the Item's path in a Tracked
+ * Repository. `allowlist: false` leaves the Allowlist test to the store, for the one write whose own
+ * answer an untracked repository, or an Item it will not pin, is the store's to give.
  */
-export function trackedItem(
+export function writeItem(
   store: Allowlist,
-  path: { owner: string; name: string; number: string },
-  rules: Pick<WriteRules, "allowlist"> = {},
+  request: Request,
+  path: WritePath,
+  methods: readonly string[],
+  allowlist = true,
 ): AcceptedItem | Refusal {
+  const write = writeRequest(request, methods);
+  return write.ok ? trackedItem(store, path, allowlist) : write;
+}
+
+/**
+ * A write whose path names a repository: the request check, then the Allowlist. `allowlist: false`
+ * leaves that test to the route, for the one write whose path names the repository it is about to add.
+ */
+export function writeRepo(
+  store: Allowlist,
+  request: Request,
+  path: RepoPath,
+  methods: readonly string[],
+  allowlist = true,
+): AcceptedRepo | Refusal {
+  const write = writeRequest(request, methods);
+  return write.ok ? trackedRepo(store, path, allowlist) : write;
+}
+
+/**
+ * The repository a path names in the Allowlist, or the 404 that answers for it: the name as GitHub
+ * spells it and as the Allowlist holds it.
+ */
+function trackedRepo(store: Allowlist, path: RepoPath, allowlist = true): AcceptedRepo | Refusal {
+  const repo = parseRepo(`${path.owner}/${path.name}`);
+  if (repo === null || (allowlist && !allowed(store, repo.id))) return notFound();
+  return { ok: true, repo };
+}
+
+/**
+ * The Item a path names in a Tracked Repository, or the 404 that answers for it: what the Agent
+ * Panel's reads ask, so no read parses an Item's path its own way.
+ */
+export function trackedItem(store: Allowlist, path: WritePath, allowlist = true): AcceptedItem | Refusal {
   const ref = parseItemRef(path.owner, path.name, path.number);
-  if (ref === null) return notFound();
-  if (rules.allowlist === false || store.trackedRepositories().includes(ref.repo)) return { ok: true, ...ref };
-  return notFound();
+  if (ref === null || (allowlist && !allowed(store, ref.repo))) return notFound();
+  return { ok: true, ...ref };
 }

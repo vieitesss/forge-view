@@ -21,7 +21,7 @@ import { openImplementation, type Implementation, type RexRunner } from "../impl
 import type { Poller } from "../poller/index.ts";
 import type { Store } from "../store/index.ts";
 import { tokenStyles } from "./code.ts";
-import { trackedItem, writeGate } from "./gate.ts";
+import { trackedItem, writeItem } from "./gate.ts";
 import type { SafeHtml } from "./html.ts";
 import {
   AGENT_COMMANDS,
@@ -277,19 +277,19 @@ export function createAgentPanel(deps: AgentPanelDeps): AgentPanel {
     rawNumber: string,
     request: Request,
   ): Promise<Response> {
-    const gate = writeGate(store, request, { owner, name, number: rawNumber }, { methods: ["POST"] });
-    if (!gate.ok) return gate.response;
+    const ref = writeItem(store, request, { owner, name, number: rawNumber }, ["POST"]);
+    if (!ref.ok) return ref.response;
 
     // The page's copy can be a poll old, and the write is the one moment it matters: read the
     // Item again, then judge the Item GitHub just described. A read that failed leaves only the
     // cached copy, which is no basis for a write, so this click is refused.
-    const fresh = await poller.refreshItem(gate.repo, "pr", gate.number, { force: true });
+    const fresh = await poller.refreshItem(ref.repo, "pr", ref.number, { force: true });
     if (!fresh) return new Response("GitHub could not be read for this pull request", { status: 503 });
-    const detail = store.getItem(gate.repo, gate.number)?.value;
+    const detail = store.getItem(ref.repo, ref.number)?.value;
     if (detail === undefined) return new Response("not found", { status: 404 });
     // One run of a kind at a time: the same kind's second click is refused with the run it holds.
     // Another kind is free to run beside it, on the same Item.
-    const current = sessions.get(gate.repo, gate.number, kind);
+    const current = sessions.get(ref.repo, ref.number, kind);
     if (current?.state === "running") {
       return new Response(`a ${kind} run is already running for this pull request`, { status: 409 });
     }
@@ -302,7 +302,7 @@ export function createAgentPanel(deps: AgentPanelDeps): AgentPanel {
         : new Response("the PR's head or base branch is not a legal branch name", { status: 422 });
     }
 
-    const session = sessions.start({ repo: detail.item.repo, number: gate.number, kind, prompt });
+    const session = sessions.start({ repo: detail.item.repo, number: ref.number, kind, prompt });
     return Response.json({ status: session.state }, { status: 202 });
   }
 
@@ -330,10 +330,10 @@ export function createAgentPanel(deps: AgentPanelDeps): AgentPanel {
     rawNumber: string,
     request: Request,
   ): Response {
-    const gate = writeGate(store, request, { owner, name, number: rawNumber }, { methods: ["DELETE"] });
-    if (!gate.ok) return gate.response;
+    const ref = writeItem(store, request, { owner, name, number: rawNumber }, ["DELETE"]);
+    if (!ref.ok) return ref.response;
 
-    const result = sessions.dismiss(gate.repo, gate.number, kind);
+    const result = sessions.dismiss(ref.repo, ref.number, kind);
     if (result === "dismissed") return new Response(null, { status: 204 });
     if (result === "running") return new Response(`a ${kind} run is still going for this pull request`, { status: 409 });
     return new Response("not found", { status: 404 });
@@ -371,14 +371,14 @@ export function createAgentPanel(deps: AgentPanelDeps): AgentPanel {
     rawNumber: string,
     request: Request,
   ): Promise<Response> {
-    const gate = writeGate(store, request, { owner, name, number: rawNumber }, { methods: ["POST"] });
-    if (!gate.ok) return gate.response;
+    const ref = writeItem(store, request, { owner, name, number: rawNumber }, ["POST"]);
+    if (!ref.ok) return ref.response;
 
     const text = textOf(await jsonOf(request));
     if (text === null) return new Response("a message needs the owner's text", { status: 400 });
 
     // The first turn's prompt names the Item, so the Item has to be known before the run starts.
-    const item = store.itemSummary(gate.repo, gate.number);
+    const item = store.itemSummary(ref.repo, ref.number);
     if (item === null) return new Response("not found", { status: 404 });
 
     const result = threads.post({ repo: item.repo, number: item.number, kind: item.kind, title: item.title, text });
@@ -396,15 +396,15 @@ export function createAgentPanel(deps: AgentPanelDeps): AgentPanel {
     rawNumber: string,
     request: Request,
   ): Promise<Response> {
-    const gate = writeGate(store, request, { owner, name, number: rawNumber }, { methods: ["POST"] });
-    if (!gate.ok) return gate.response;
+    const ref = writeItem(store, request, { owner, name, number: rawNumber }, ["POST"]);
+    if (!ref.ok) return ref.response;
 
     const answers = answersOf(await jsonOf(request));
     if (answers === null) {
       return new Response("an answer is one choice per question, keyed by the question's text", { status: 400 });
     }
 
-    if (threads.answer(gate.repo, gate.number, answers) === "answered") {
+    if (threads.answer(ref.repo, ref.number, answers) === "answered") {
       return Response.json({ status: "running" }, { status: 202 });
     }
     return new Response("no question is open: this Thread has nothing to answer", { status: 409 });
@@ -417,10 +417,10 @@ export function createAgentPanel(deps: AgentPanelDeps): AgentPanel {
    * same words the Thread's other routes use.
    */
   function resetThread(owner: string, name: string, rawNumber: string, request: Request): Response {
-    const gate = writeGate(store, request, { owner, name, number: rawNumber }, { methods: ["POST"] });
-    if (!gate.ok) return gate.response;
+    const ref = writeItem(store, request, { owner, name, number: rawNumber }, ["POST"]);
+    if (!ref.ok) return ref.response;
 
-    const result = threads.reset(gate.repo, gate.number);
+    const result = threads.reset(ref.repo, ref.number);
     if (result === "reset") return new Response(null, { status: 204 });
     return new Response(THREAD_BUSY[result], { status: 409 });
   }
@@ -431,10 +431,10 @@ export function createAgentPanel(deps: AgentPanelDeps): AgentPanel {
    * nothing in flight has nothing to stop.
    */
   function stopThread(owner: string, name: string, rawNumber: string, request: Request): Response {
-    const gate = writeGate(store, request, { owner, name, number: rawNumber }, { methods: ["POST"] });
-    if (!gate.ok) return gate.response;
+    const ref = writeItem(store, request, { owner, name, number: rawNumber }, ["POST"]);
+    if (!ref.ok) return ref.response;
 
-    if (threads.stop(gate.repo, gate.number) === "stopped") return new Response(null, { status: 204 });
+    if (threads.stop(ref.repo, ref.number) === "stopped") return new Response(null, { status: 204 });
     return new Response("nothing is running for this Thread", { status: 409 });
   }
 
@@ -449,10 +449,10 @@ export function createAgentPanel(deps: AgentPanelDeps): AgentPanel {
     rawNumber: string,
     request: Request,
   ): Response {
-    const gate = writeGate(store, request, { owner, name, number: rawNumber }, { methods: ["POST"] });
-    if (!gate.ok) return gate.response;
+    const ref = writeItem(store, request, { owner, name, number: rawNumber }, ["POST"]);
+    if (!ref.ok) return ref.response;
 
-    if (sessions.stop(gate.repo, gate.number, kind) === "stopped") return new Response(null, { status: 204 });
+    if (sessions.stop(ref.repo, ref.number, kind) === "stopped") return new Response(null, { status: 204 });
     return new Response(`a ${kind} run is not going for this pull request`, { status: 409 });
   }
 
@@ -462,10 +462,10 @@ export function createAgentPanel(deps: AgentPanelDeps): AgentPanel {
    * waiting takes none, and one with no session has nothing to hand over.
    */
   function startThreadHandoff(owner: string, name: string, rawNumber: string, request: Request): Response {
-    const gate = writeGate(store, request, { owner, name, number: rawNumber }, { methods: ["POST"] });
-    if (!gate.ok) return gate.response;
+    const ref = writeItem(store, request, { owner, name, number: rawNumber }, ["POST"]);
+    if (!ref.ok) return ref.response;
 
-    const result = threads.handoff(gate.repo, gate.number);
+    const result = threads.handoff(ref.repo, ref.number);
     if (result === "started") return Response.json({ status: "running" }, { status: 202 });
     return new Response(result === "no-session" ? NO_SESSION : THREAD_BUSY[result], { status: 409 });
   }
@@ -481,11 +481,11 @@ export function createAgentPanel(deps: AgentPanelDeps): AgentPanel {
     rawNumber: string,
     request: Request,
   ): Promise<Response> {
-    const gate = writeGate(store, request, { owner, name, number: rawNumber }, { methods: ["POST"] });
-    if (!gate.ok) return gate.response;
+    const ref = writeItem(store, request, { owner, name, number: rawNumber }, ["POST"]);
+    if (!ref.ok) return ref.response;
 
-    const item = store.itemSummary(gate.repo, gate.number);
-    if (item === null || item.kind !== "issue" || item.state !== "OPEN") return new Response("not found", { status: 404 });
+    const item = store.itemSummary(ref.repo, ref.number);
+    if (item?.kind !== "issue" || item.state !== "OPEN") return new Response("not found", { status: 404 });
     const place = implementation(item.repo);
     if (place === null) return new Response("nowhere to implement this issue", { status: 404 });
 

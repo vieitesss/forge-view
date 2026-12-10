@@ -3,7 +3,7 @@
 // it is on — is the Diff's own reading of them.
 //
 // A file may be larger than a frame can tokenise: the first frame of a generated 10,000-line file
-// would freeze the TUI if it read every hunk. So a hunk is read a piece at a time, carried by the
+// would freeze the front end if it read every hunk. So a hunk is read a piece at a time, carried by the
 // grammar state the piece before it left, and a frame reads only as far past what it draws as its
 // budget allows. What it cannot reach this frame is drawn as it was, and the draw comes again.
 
@@ -52,7 +52,7 @@ interface Hunk {
   newState: Continuation;
 }
 
-/** One file's ink and the hunks it is read from: what the cache keeps until the view's rows go. */
+/** One file's ink and the hunks it is read from: what the cache keeps until the rows it was built from go. */
 interface FileInk {
   readonly ink: Ink;
   readonly old: Map<Row, readonly Token[]>;
@@ -69,7 +69,7 @@ const built = new WeakMap<readonly Row[], Map<string, FileInk>>();
  * says the pane's number, and the first frame of a 10,000-line file used to say ten thousand. */
 let tokenised = 0;
 
-/** The lines tokenised so far, which `diff-view.test.ts` counts to tell a frame bounded by its budget
+/** The lines tokenised so far, which the front ends' tests count to tell a frame bounded by its budget
  * from one that reads the whole hunk: a clock would only say how fast the machine is. */
 export const tokenisedLines = (): number => tokenised;
 
