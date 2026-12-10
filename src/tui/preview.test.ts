@@ -99,6 +99,20 @@ test("a link with no text of its own draws its address, so it still shows and st
   }
 });
 
+test("a link whose text is only whitespace draws its address, so it still shows and still opens", () => {
+  // The same root as a link with no text, in the shape a body rarely carries: a label of a space or
+  // the `&nbsp;` GitHub writes, in an anchor or already written as Markdown.
+  const blank = show("<p>see [ ](https://x.test/a) end</p>", 52);
+  const anchor = show('<p>see <a href="https://x.test/a"> </a> end</p>', 52);
+  const nbsp = show('<p>see <a href="https://x.test/a">&nbsp;</a> end</p>', 52);
+
+  for (const one of [blank, anchor, nbsp]) {
+    const y = one.rowOf("see");
+    expect(one.screen[y]).toContain("https://x.test/a");
+    expect(one.app.cell(one.screen[y]!.indexOf("https://x.test/a"), y).link).toBe("https://x.test/a");
+  }
+});
+
 test("a ```diff block draws each line the way the website and GitHub do", () => {
   for (const columns of [60, 30]) {
     const { app, screen, rowOf, band } = show(DIFF, columns);
