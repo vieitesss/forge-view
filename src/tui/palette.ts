@@ -28,9 +28,11 @@ export interface Palette {
 }
 
 /** The website's light scheme, and the TUI's colours until the terminal says its background is
- * dark: the focused row's tint is the website's light accent band. */
+ * dark: the focused row's tint is the website's light accent band. `ok`, `wait` and `merged` are a
+ * step darker than the website's `--ok`, `--warn` and `--merged`, the same hue shortened: on the
+ * focused row's tint the website's own three come out at 4.46, 4.28 and 4.43:1, under AA's 4.5. */
 export const LIGHT: Palette = {
-  tone: { ok: "#1a7f37", bad: "#cf222e", wait: "#9a6700", merged: "#8250df", muted: "#5c5c63" },
+  tone: { ok: "#197a35", bad: "#cf222e", wait: "#916100", merged: "#7d4dd6", muted: "#5c5c63" },
   focusBg: "#ddf4ff",
   addBg: "#dafbe1",
   delBg: "#ffebe9",
