@@ -2,6 +2,8 @@
 // changes: GitHub writes Item references as absolute github.com URLs, and its own Items are
 // local pages.
 
+import { highlightNamed } from "../highlight.ts";
+import { linesHtml } from "./code.ts";
 import { html, type Child, type SafeHtml } from "./html.ts";
 
 /** GitHub writes Item references as absolute github.com URLs; Forge View Items are local. */
@@ -51,6 +53,17 @@ function inline(text: string): SafeHtml {
 }
 
 /**
+ * A fenced block: the fence's own language's colours when Forge View highlights that language, and the
+ * plain block it always was otherwise. The fence's info string names the language; its first word
+ * only, since a fence may carry more after it (```ts title=example).
+ */
+function codeBlock(text: string, info: string): SafeHtml {
+  const language = info.trim().split(/\s+/)[0] ?? "";
+  const tokens = language === "" ? null : highlightNamed(language, text);
+  return tokens === null ? html`<pre><code>${text}</code></pre>` : html`<pre><code>${linesHtml(text, tokens)}</code></pre>`;
+}
+
+/**
  * An Agent Session writes Markdown, and only GitHub's renderer ever turned Markdown into HTML for
  * this site, so a Thread's reply is rendered here. The blocks an answer uses: paragraphs, headings,
  * numbered and bulleted lists, fenced code — and, on every line, inline code, bold and links.
@@ -67,11 +80,12 @@ export function renderMarkdown(text: string): SafeHtml {
       continue;
     }
     if (line.startsWith(FENCE)) {
+      const info = line.slice(FENCE.length);
       const body: string[] = [];
       at++;
       while (at < lines.length && !(lines[at] ?? "").startsWith(FENCE)) body.push(lines[at++] ?? "");
       at++; // the closing fence, or the end of a reply that never closed one
-      blocks.push(html`<pre><code>${body.join("\n")}</code></pre>`);
+      blocks.push(codeBlock(body.join("\n"), info));
       continue;
     }
     const heading = HEADING.exec(line);

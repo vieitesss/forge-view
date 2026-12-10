@@ -23,6 +23,10 @@ export const STYLES = `
   --muted: #5c5c63; --closing: #cf222e; --ok: #1a7f37; --warn: #9a6700; --merged: #8250df;
   --agent: #0b62c4;
   --code-bg: #f7f7f8; --add-bg: #dafbe1; --del-bg: #ffebe9; --hunk-bg: #ececee; --gap-bg: #f1f1f3;
+  /* GitHub's diff bands: a changed row's own tint, and the stronger one its line-number cells take.
+     A token's colours sit on top of both, so the row is lighter than the --add-bg/--del-bg a blob
+     in a body is, and the text keeps its contrast. */
+  --add-line: #e6ffec; --add-num: #ccffd8; --del-line: #ffebe9; --del-num: #ffd7d5;
   --skel: #e6e6e9; --ink: #1b2a3d; --edge: #6b6b73; --focus: #1a1a1c; --shadow: #1a1a1c26; --hover: #ececee;
   --sans: "Geist", ui-sans-serif, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
   --mono: "Helix Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
@@ -41,6 +45,7 @@ export const STYLES = `
     --muted: #9a9aa1; --closing: #e0705a; --ok: #5fbf86; --warn: #d9a750; --merged: #b18ae0;
     --agent: #7cb3f0;
     --code-bg: #0a0a0b; --add-bg: #12281b; --del-bg: #2b1614; --hunk-bg: #121213; --gap-bg: #080809;
+    --add-line: #12281b; --add-num: #1c3b27; --del-line: #2b1614; --del-num: #44201c;
     --skel: #202022; --ink: #c9d4e3; --edge: #9a9aa1; --focus: #f5f5f7; --shadow: #0009; --hover: #1d1d1f;
   }
 }
@@ -447,9 +452,17 @@ html:not([data-diff-view]) .seg button[data-diff-view="stacked"], html[data-diff
 .diff-split td.tx + td.ln { border-left: 1px solid var(--line); }
 html[data-diff-view="split"] .diff-stacked { display: none; }
 html[data-diff-view="split"] .diff-split { display: table; }
-.diff .add { background: var(--add-bg); } .diff .del { background: var(--del-bg); }
+.diff .add { background: var(--add-line); } .diff .del { background: var(--del-line); }
+/* A changed line's number cell takes the stronger tint, in both renderings: the stacked line's two
+   cells by their row's class, the split cell by the kind its own class names. */
+.diff .dl.add .ln { background: var(--add-num); } .diff .dl.del .ln { background: var(--del-num); }
+.diff-split td.ln.add { background: var(--add-num); } .diff-split td.ln.del { background: var(--del-num); }
 .diff .hunk { color: var(--muted); background: var(--hunk-bg); } .diff .note { color: var(--muted); }
 .diff-split td.gap { background: var(--gap-bg); }
+/* A token carries both schemes' colours, so the one page the server sends is coloured for the light
+   scheme and the dark one, and no highlighter reaches the browser. */
+.tk { color: var(--l); }
+@media (prefers-color-scheme: dark) { .tk { color: var(--d); } }
 .tab-pane { display: none; }
 html[data-tab="overview"] .tab-pane[data-pane="overview"], html[data-tab="history"] .tab-pane[data-pane="history"], html[data-tab="diff"] .tab-pane[data-pane="diff"],
 html[data-tab="prs"] .tab-pane[data-pane="prs"], html[data-tab="issues"] .tab-pane[data-pane="issues"],

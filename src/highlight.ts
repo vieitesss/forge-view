@@ -149,6 +149,15 @@ export function languageOf(path: string): Language | null {
   return EXTENSIONS[name.slice(dot + 1).toLowerCase()] ?? null;
 }
 
+/** The language a fence's info string names, in either spelling: Shiki's own (`typescript`,
+ * `shellscript`), or the extension a writer is likelier to type (`ts`, `sh`). Null for a name
+ * nothing here highlights, which its owner draws plain. */
+export function languageNamed(name: string): Language | null {
+  const key = name.trim().toLowerCase();
+  if (Object.hasOwn(LANGUAGES, key)) return key as Language;
+  return EXTENSIONS[key] ?? null;
+}
+
 /** The highlighter, once it is built; null until the first block asks for tokens. */
 let highlighter: HighlighterCore | null = null;
 
@@ -194,6 +203,23 @@ function settle(ready: boolean): void {
   const told = waiting;
   waiting = [];
   if (ready) for (const listener of told) listener();
+}
+
+/**
+ * `build`'s result, made again once the highlighter has the languages `build` asked for: a page the
+ * server renders is served with its code coloured, rather than plain and never upgraded. The TUI
+ * cannot wait for one, so a frame asks to be told instead (`whenHighlighted`).
+ *
+ * A build that could not be made at all leaves `building` null (`drain` swallows it), so the page is
+ * served plain instead of never being served.
+ */
+export async function coloured<T>(build: () => T): Promise<T> {
+  let drawn = build();
+  while (building !== null) {
+    await building;
+    drawn = build();
+  }
+  return drawn;
 }
 
 /** Remembers `tokens` under `key`, dropping the oldest block once the cache is full: the newest is
@@ -278,15 +304,10 @@ function tokenise(at: HighlighterCore, language: Language, text: string, state: 
   return { tokens, state: after };
 }
 
-/**
- * `text` — one hunk's old lines or its new ones, or a fenced block — highlighted as one block of
- * `path`'s language, one array of tokens per line. Null while the highlighter is still loading, and
- * null for a path nothing here highlights: either way the caller draws what it draws today.
- */
-export function highlight(path: string, side: Side, text: string): Highlighted | null {
-  const language = languageOf(path);
+/** A block of `language`, cached under `key`: the one place a whole block is tokenised and kept.
+ * Null while the highlighter is loading, and for a language nothing here highlights. */
+function block(language: Language | null, key: string, text: string): Highlighted | null {
   if (language === null || failed) return null;
-  const key = `${path}\u0000${side}\u0000${text}`;
   const known = cache.get(key);
   if (known !== undefined) return known;
   const at = highlighter;
@@ -297,6 +318,22 @@ export function highlight(path: string, side: Side, text: string): Highlighted |
   const chunk = tokenise(at, language, text, null);
   keep(key, chunk.tokens);
   return chunk.tokens;
+}
+
+/**
+ * `text` — one hunk's old lines or its new ones — highlighted as one block of `path`'s language, one
+ * array of tokens per line. Null while the highlighter is still loading, and null for a path nothing
+ * here highlights: either way the caller draws what it draws today.
+ */
+export function highlight(path: string, side: Side, text: string): Highlighted | null {
+  return block(languageOf(path), `${path}\u0000${side}\u0000${text}`, text);
+}
+
+/** `text` — a fenced code block — highlighted as one block of the language its fence named, one
+ * array of tokens per line. Null while the highlighter is still loading, and for a language nothing
+ * here highlights. */
+export function highlightNamed(name: string, text: string): Highlighted | null {
+  return block(languageNamed(name), `\u0000${name}\u0000${text}`, text);
 }
 
 /**

@@ -8,6 +8,7 @@ import { createGzip, constants } from "node:zlib";
 import { systemClock, type Clock } from "../clock.ts";
 import type { AgentRunner } from "../agent/index.ts";
 import { RateLimited, type BranchUpdateResult, type CopilotRequestResult, type GhRunner, type ItemDetail, type RepoItems } from "../github/index.ts";
+import { coloured } from "../highlight.ts";
 import { homeSection, type HomeSection } from "../home.ts";
 import type { Implementation, RexRunner } from "../implement/index.ts";
 import { sendFeedback } from "../review/server.ts";
@@ -313,16 +314,19 @@ export function createHandler(deps: AppDeps): (request: Request) => Promise<Resp
       return htmlResponse(html`${shell(title, "", untrackedItem(display, number, `${display}#${number}`))}${pageEnd(review)}`, request);
     }
 
-    /** The page as the store draws it now: its parts, and whether the Agent Panel opens folded. */
-    const pageOf = (detail: ItemDetail): { parts: ItemPart[]; folded: boolean } => {
-      const agent = panel.parts(detail);
-      return {
-        parts: itemParts(detail, graphData(store, detail.item), login(), agent, store.isPinned(detail.item.repo, detail.item.number)),
-        folded: agent.folded,
-      };
-    };
+    /** The page as the store draws it now: its parts, and whether the Agent Panel opens folded. Its
+     * code is coloured before it is served (`coloured`): a page is drawn once, never plain and then
+     * coloured again by a script the browser does not run. */
+    const pageOf = (detail: ItemDetail): Promise<{ parts: ItemPart[]; folded: boolean }> =>
+      coloured(() => {
+        const agent = panel.parts(detail);
+        return {
+          parts: itemParts(detail, graphData(store, detail.item), login(), agent, store.isPinned(detail.item.repo, detail.item.number)),
+          folded: agent.folded,
+        };
+      });
     const cached = store.getItem(repo, number);
-    const drawn = cached ? pageOf(cached.value) : null;
+    const drawn = cached ? await pageOf(cached.value) : null;
     const content = drawn
       ? itemPage(drawn.parts, drawn.folded)
       : itemSkeleton(`${display}#${number}`, store.itemSummary(repo, number));
@@ -348,7 +352,7 @@ export function createHandler(deps: AppDeps): (request: Request) => Promise<Resp
       // same page sends nothing: re-sending a part costs its graph, its open files and any focus
       // inside it, for markup that is the same. A page that arrived from nothing has nothing yet.
       const shown = drawn === null ? new Map<string, string>() : new Map(drawn.parts.map((part) => [part.part, String(part.html)]));
-      const now = new Map(pageOf(fresh.value).parts.map((part) => [part.part, String(part.html)]));
+      const now = new Map((await pageOf(fresh.value)).parts.map((part) => [part.part, String(part.html)]));
       for (const part of swapped) {
         const html = now.get(part) ?? ""; // no markup: the Item has no such part, so its slot goes
         // A part the page has none of and the read has none of is the same page: an Issue draws no

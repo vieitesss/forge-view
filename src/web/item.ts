@@ -11,6 +11,7 @@ import { GH_LINK_ATTRS } from "./gh-link.ts";
 import { graphSlot, type GraphData } from "./graph.ts";
 import { html, raw, type Child, type SafeHtml } from "./html.ts";
 import { CONFLICT_ICON, SYNC_ICON } from "./icons.ts";
+import { inkOf } from "./ink.ts";
 import { trackAction } from "./layout.ts";
 import { localLinks } from "./markdown.ts";
 import { flag, reviewFlag } from "./review.ts";
@@ -357,7 +358,7 @@ export function itemParts(detail: ItemDetail, graph: GraphData, login: string | 
     overview: html`<div class="tab-pane" data-pane="overview" data-part="overview"><div id="graph-slot">${graphSlot(graph)}</div>${bodyHtml(item.body, item.bodyHTML)}</div>`,
     history: html`<div class="tab-pane" data-pane="history" data-part="history">${panel("history", "History", historyHtml(detail))}</div>`,
     // Only a PR has a Diff, so only a PR's page draws the slot: an Issue's page has none at all.
-    diff: item.kind === "pr" ? html`<div class="tab-pane" data-pane="diff" data-part="diff">${diffPane(detail.files)}</div>` : null,
+    diff: item.kind === "pr" ? html`<div class="tab-pane" data-pane="diff" data-part="diff">${diffPane(detail.files, inkOf)}</div>` : null,
     panel: html`<div data-part="panel">${agent.panel}</div>`,
   };
   return ITEM_PARTS.flatMap((part) => {

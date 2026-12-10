@@ -1227,8 +1227,13 @@ test("a PR's Diff pane shows counts, one block per file, escaped patches and a m
   expect(diff).toContain(`<span class="add-count">+2</span> <span class="del-count">−1</span></h2>`);
   expect(diff).toContain(`<span class="name">src/a.ts</span>`);
   expect(diff).toContain(`<span class="name">logo.png</span>`);
-  expect(diff).toContain("&lt;script&gt;alert(1)&lt;/script&gt;");
+  // The patch's text stays escaped, now a span per token, so no character of it arrives as markup.
   expect(diff).not.toContain("<script>alert(1)");
+  expect(diff).toContain("&lt;");
+  expect(diff).toContain(">alert<");
+  // The page is served with the line already coloured: the server waits for the highlighter rather
+  // than sending plain code the browser has no way to colour.
+  expect(diff).toContain('class="tk" style="--l:#');
   expect(diff).toContain(`<p class="muted">No diff shown</p>`);
   expect(diff).toContain(`data-diff-view="split"`);
 });

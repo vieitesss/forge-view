@@ -1,7 +1,10 @@
 import { expect, test } from "bun:test";
 
 import { pairRows, parsePatch } from "../diff.ts";
+import { coloured } from "../highlight.ts";
+import { tokenisedLines } from "../tui/diff-ink.ts";
 import { diffPane } from "./diff.ts";
+import { inkOf } from "./ink.ts";
 
 const patch = [
   "@@ -1,3 +1,3 @@ fn a",
@@ -77,4 +80,41 @@ test("a file with more than 400 changed lines starts collapsed, a smaller one op
   ]));
   expect(html).toContain(`<details class="file"><summary><span class="name">big.ts`);
   expect(html).toContain(`<details class="file" open><summary><span class="name">small.ts`);
+});
+
+/** The colour each of Shiki's two themes gives `const`: a keyword, a worked example off the themes. */
+const KEYWORD = { light: "#D73A49", dark: "#F97583" };
+
+/** A one-file pane drawn with every colour the highlighter can give it. */
+const drawn = (path: string, patch: string): Promise<string> =>
+  coloured(() => String(diffPane([{ path, additions: 1, deletions: 1, patch }], inkOf)));
+
+test("a hunk's added line is drawn in the file's language's colours, both schemes on one span", async () => {
+  const html = await drawn("a.ts", ["@@ -1,1 +1,2 @@", " const a = 1;", "+const b = a < 2 && a;"].join("\n"));
+
+  // The keyword's span carries github-light's colour and github-dark's: the scheme is the reader's.
+  expect(html).toContain(`<span class="tk" style="--l:${KEYWORD.light};--d:${KEYWORD.dark}">const</span>`);
+  // The added line keeps its marker and its own text, escaped, with the spans on top of them.
+  expect(html).toContain(`<div class="dl add"><span class="ln"></span><span class="ln">2</span><span class="tx">+<span class="tk"`);
+  expect(html).toContain("&lt;");
+  expect(html).toContain("&amp;&amp;");
+});
+
+test("a file whose extension nothing highlights keeps the stacked lines it had", async () => {
+  const html = await drawn("src/data.unknownext", "@@ -1 +1 @@\n-old\n+new");
+
+  expect(html).not.toContain('class="tk"');
+  expect(html).toContain(`<div class="dl add"><span class="ln"></span><span class="ln">1</span><span class="tx">+new</span></div>`);
+});
+
+test("a page drawn again, as its poll draws it, reads its Diff through the highlighter once", async () => {
+  const patch = "@@ -1,2 +1,2 @@\n-const a = 1;\n+const a = 2;\n export {};";
+  await drawn("src/polled.ts", patch);
+
+  const before = tokenisedLines();
+  const again = await drawn("src/polled.ts", patch);
+
+  // The same patch is the same rows, so the colours it was drawn with are already there.
+  expect(tokenisedLines()).toBe(before);
+  expect(again).toContain('class="tk"');
 });
