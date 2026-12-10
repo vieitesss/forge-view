@@ -86,11 +86,16 @@ const startsFolded = (panel: HTMLElement): boolean => panel.dataset["threadStart
 /** Folds or opens the panel. Opening grows the box to its text and puts the caret in it. */
 function fold(panel: HTMLElement, folded: boolean): void {
   paint(panel, folded);
-  if (folded) return;
-  const input = panel.querySelector<HTMLTextAreaElement>("[data-thread-input]");
-  if (input) grow(input);
-  placeBody(panel);
-  input?.focus();
+  if (!folded) {
+    const input = panel.querySelector<HTMLTextAreaElement>("[data-thread-input]");
+    if (input) grow(input);
+    placeBody(panel);
+    input?.focus();
+    return;
+  }
+  // Nothing inside a folded panel may keep the caret: the page takes it back, as the skip link
+  // does. `preventScroll` keeps the place a Diff was scrolled to.
+  document.getElementById("main")?.focus({ preventScroll: true });
 }
 
 export interface FoldKeyContext {
@@ -110,12 +115,21 @@ export interface FoldKeyContext {
   repeat: boolean;
   /** The focused element takes text: `\` types there, so only the chord folds the panel. */
   typing: boolean;
+  /** The focused element is the panel's own composer, the field Escape may leave. */
+  composer: boolean;
+  /** That composer holds no text: Escape there is the panel's, and with text it belongs to the text. */
+  empty: boolean;
+  /** The panel is open now, so a key that folds it has something to fold. */
+  open: boolean;
 }
 
 /** Whether this keydown folds the panel. The chord fires in a text field too: it types nothing. */
-export function isFoldKey({ key, metaKey, ctrlKey, altKey, shiftKey, composing, repeat, typing }: FoldKeyContext): boolean {
+export function isFoldKey({ key, metaKey, ctrlKey, altKey, shiftKey, composing, repeat, typing, composer, empty, open }: FoldKeyContext): boolean {
   if (composing || repeat) return false;
   if (!altKey && shiftKey && (metaKey || ctrlKey) && key.toLowerCase() === "k") return true;
+  // Escape leaves an open panel from its own composer, once the owner has finished writing: it is
+  // the key every one of the browser's own boxes answers, so a composer holding text keeps it.
+  if (key === "Escape") return open && composer && empty;
   return !metaKey && !ctrlKey && !altKey && !typing && key === "\\";
 }
 
@@ -466,8 +480,15 @@ async function halt(button: HTMLButtonElement): Promise<void> {
 
 /** Whether the focused element takes text, where `\` is a character and not a shortcut. */
 function typing(): boolean {
-  const active = document.activeElement;
-  return active instanceof HTMLElement && (active.isContentEditable || active.matches("input, textarea, select"));
+  // `activeElement` is an element or nothing; a textarea is only one of the elements that types.
+  const active = document.activeElement as HTMLElement | null;
+  return active !== null && (active.isContentEditable || active.matches("input, textarea, select"));
+}
+
+/** The panel's own composer, when the caret is in it: the one field Escape may leave the panel from. */
+function composerOf(panel: HTMLElement): HTMLTextAreaElement | null {
+  const input = panel.querySelector<HTMLTextAreaElement>("[data-thread-input]");
+  return input !== null && document.activeElement === input ? input : null;
 }
 
 export function installAgentPanel(): void {
@@ -484,6 +505,10 @@ export function installAgentPanel(): void {
     }
   });
   document.addEventListener("keydown", (event) => {
+    const panel = panelOf();
+    if (!panel) return;
+    const composer = composerOf(panel);
+    const folded = isFolded();
     if (
       isFoldKey({
         key: event.key,
@@ -494,12 +519,13 @@ export function installAgentPanel(): void {
         composing: event.isComposing || event.keyCode === 229,
         repeat: event.repeat,
         typing: typing(),
+        composer: composer !== null,
+        empty: composer?.value === "",
+        open: !folded,
       })
     ) {
-      const panel = panelOf();
-      if (!panel) return;
       event.preventDefault(); // the page claims the key before the browser or the field where it can
-      fold(panel, !isFolded());
+      fold(panel, !folded);
     }
   });
   // The script runs before the page body is parsed: the rendered panel is mounted once it is.
