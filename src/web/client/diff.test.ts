@@ -9,6 +9,7 @@ const globals = globalThis as unknown as Record<string, unknown>;
 afterEach(() => {
   delete globals["document"];
   delete globals["localStorage"];
+  delete globals["IntersectionObserver"];
 });
 
 /** A patch with a hunk, context, one removal against three additions, and the trailing note. */
@@ -31,8 +32,11 @@ const stacked = (rows: Row[]) => {
   const built: { where: string; markup: string }[] = [];
   const element = {
     built,
+    open: false,
     nextElementSibling: null as { classList: { contains(name: string): boolean } } | null,
     querySelectorAll: () => rows.map(line),
+    querySelector: () => element,
+    closest: (selector: string) => (selector === "details.file" ? element : null),
     insertAdjacentHTML(where: string, markup: string) {
       built.push({ where, markup });
       element.nextElementSibling = { classList: { contains: (name: string) => name === "diff-split" } };
@@ -79,25 +83,54 @@ const item = (tagName: string, view: string | null = null, parent: Item | null =
 /** One Stacked / Split button, which records the pressed state it is given. */
 const button = (view: string) => item("button", view);
 
-/** A page whose `<html>` names `view`, whose expanded files each hold one stacked rendering, and
- * whose Diff panel carries the two view buttons. */
+/** A page whose `<html>` names `view`, whose Diff panel holds `files`, and whose buttons are the
+ * two view options. `show` fires the observer as a file's scroll into view would; `toggle` as a
+ * file opening would. */
 const page = (view: string | null, files: ReturnType<typeof stacked>[], buttons = [button("stacked"), button("split")]) => {
   const html = item("html", view);
   for (const it of buttons) it.parent = html;
   const carrying = [html, ...buttons];
   const written: string[] = [];
   const clicks: ((event: { target: Item }) => void)[] = [];
+  const toggles: ((event: { target: Item }) => void)[] = [];
+  let observer: { callback: (entries: { isIntersecting: boolean; target: object }[]) => void; watching: object[] } | null = null;
   globals["document"] = {
     documentElement: html,
     addEventListener: (type: string, handler: (event: { target: Item }) => void) => {
       if (type === "click") clicks.push(handler);
+      if (type === "toggle") toggles.push(handler);
     },
     querySelectorAll: (selector: string) =>
-      selector === "details.file[open]" ? files.map((element) => ({ querySelector: () => element })) : carrying.filter((it) => named(it, selector)),
+      selector === "details.file" ? files : carrying.filter((it) => named(it, selector)),
   };
   globals["localStorage"] = { setItem: (key: string, value: string) => written.push(`${key}=${value}`) };
+  globals["IntersectionObserver"] = class {
+    callback: (entries: { isIntersecting: boolean; target: object }[]) => void;
+    watching: object[] = [];
+    constructor(callback: (entries: { isIntersecting: boolean; target: object }[]) => void) {
+      this.callback = callback;
+      observer = this;
+    }
+    observe(target: object) {
+      this.watching.push(target);
+    }
+    unobserve(target: object) {
+      const at = this.watching.indexOf(target);
+      if (at >= 0) this.watching.splice(at, 1);
+    }
+    disconnect() {
+      this.watching.length = 0;
+    }
+  };
   installDiffView();
-  return { buttons, html, written, click: (target: Item) => clicks.forEach((handler) => handler({ target })) };
+  return {
+    buttons,
+    html,
+    written,
+    click: (target: Item) => clicks.forEach((handler) => handler({ target })),
+    show: (...targets: object[]) => observer?.callback(targets.map((target) => ({ isIntersecting: true, target }))),
+    toggle: (target: object) => toggles.forEach((handler) => handler({ target: target as Item })),
+  };
 };
 
 test("the rows read off the stacked lines rebuild the split table the server used to send", () => {
@@ -114,12 +147,42 @@ test("the stacked view builds no split table", () => {
   expect(file.built).toEqual([]);
 });
 
-test("the split view builds each expanded file's table, once", () => {
-  const file = stacked(parsePatch(patch));
-  page("split", [file]);
+test("the split view builds a file's table when it first comes on screen, and not before", () => {
+  const first = stacked(parsePatch(patch));
+  const second = stacked(parsePatch(patch));
+  const { show } = page("split", [first, second]);
 
   syncSplitViews();
+  expect([first.built.length, second.built.length]).toEqual([0, 0]);
+
+  show(first);
+
+  expect(first.built).toEqual([{ where: "afterend", markup: SPLIT }]);
+  expect(second.built).toEqual([]);
+});
+
+test("switching to Split builds what is on screen, and switching back and forth adds no table", () => {
+  const file = stacked(parsePatch(patch));
+  const { buttons, click, show } = page(null, [file]);
+
   syncSplitViews();
+  show(file);
+  expect(file.built).toEqual([]);
+
+  click(buttons[1]!);
+  expect(file.built).toEqual([{ where: "afterend", markup: SPLIT }]);
+
+  click(buttons[0]!);
+  click(buttons[1]!);
+  expect(file.built).toEqual([{ where: "afterend", markup: SPLIT }]);
+});
+
+test("a file opened in the split view builds its table even before it scrolls into view", () => {
+  const file = stacked(parsePatch(patch));
+  const { toggle } = page("split", [file]);
+
+  file.open = true;
+  toggle(file);
 
   expect(file.built).toEqual([{ where: "afterend", markup: SPLIT }]);
 });
