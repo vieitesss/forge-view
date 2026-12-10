@@ -142,7 +142,12 @@ const ABANDONED = `<p class="muted" role="status">This part did not load. <a hre
  * Only a finished document counts — one still streaming has not failed to send anything yet.
  */
 export function fillAbandonedSections(): void {
-  for (const node of document.querySelectorAll("[data-waiting]")) node.outerHTML = ABANDONED;
+  for (const node of document.querySelectorAll("[data-waiting]")) {
+    // The waiting node is the slot itself (a tab's pane, a list, a page), which the page's own rules
+    // find by the attributes it carries: the line goes inside the slot, and only the hook goes.
+    node.innerHTML = ABANDONED;
+    node.removeAttribute("data-waiting");
+  }
 }
 
 declare global {

@@ -473,8 +473,12 @@ test("a section the stream never sent says it did not load, and offers the way b
   const [reload] = (line as FakeElement).querySelectorAll("a");
   expect(textOf(reload as FakeElement)).toBe("Reload");
   expect(reload?.attributes.has("href")).toBe(true);
-  // The section that did arrive keeps what the stream put there, and stays the only one.
-  expect(root.querySelectorAll("[data-repo]").map((node) => node.dataset["repo"])).toEqual(["acme/app"]);
+  // The section that did arrive keeps what the stream put there; the one that did not keeps its slot,
+  // with the line inside it where its skeleton stood.
+  const waiting = root.querySelectorAll("[data-repo]").find((node) => node.dataset["repo"] === "acme/waiting");
+  expect(textOf(waiting as FakeElement)).toBe("This part did not load. Reload");
+  expect(waiting?.querySelectorAll(".skel")).toEqual([]);
+  expect(root.querySelectorAll("[data-repo]").map((node) => node.dataset["repo"])).toEqual(["acme/app", "acme/waiting"]);
 });
 
 test("a list whose own section landed keeps its rows, and only the lists left waiting say they did not load", () => {
@@ -507,9 +511,9 @@ test("a cold Item's panes the stream never sent say they did not load, and its o
   fillAbandonedSections();
 
   expect(abandonedLines(root).length).toBe(3);
-  // The head and the bar arrive with their content, and the panel with the owner's Agent: a slot
-  // that was never a skeleton keeps what it has.
-  expect(root.querySelectorAll("[data-part]").map((node) => node.dataset["part"])).toEqual(["head", "bar", "panel"]);
+  // Each pane keeps its place in the page, so the tab rules still show one pane at a time; the head
+  // and the bar arrive with their content, and the panel with the owner's Agent.
+  expect(root.querySelectorAll("[data-part]").map((node) => node.dataset["part"])).toEqual(["head", "bar", "overview", "history", "diff", "panel"]);
 });
 
 test("an abandoned pane keeps its tab, so its line shows on that tab and no other", () => {
