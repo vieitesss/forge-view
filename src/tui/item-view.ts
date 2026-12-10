@@ -126,7 +126,7 @@ const HISTORY_HINTS = "j k move · d u page · gg G ends · enter fold · gd thr
 
 /** The History's overlay: the keys every tab answers, the page's own, then every key the list does. */
 const HISTORY_TAB_HELP: readonly HelpSection[] = [
-  { name: EVERYWHERE, entries: everywhere("move between entries", "first / last entry") },
+  { name: EVERYWHERE, entries: everywhere("move between entries", "first / last entry", "q esc") },
   {
     name: "Item page",
     entries: [...TAB_KEYS, TAB_CYCLES, ["< > =", "narrow, widen or reset the split"], ["p", "pin or unpin the Issue"]],

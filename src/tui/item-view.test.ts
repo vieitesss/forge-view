@@ -1930,6 +1930,9 @@ test("the History tab says its own keys in the footer and in ?", () => {
   expect(help).toContain("a thread: its line in the Diff");
   // The keys the page keeps on every tab are listed under the History's own.
   expect(help).toContain("the Links list");
+  // `h` acts inside the History's pane, as the list's own entry says, so the way back is `q esc`.
+  expect(help).toContain("q esc");
+  expect(help).not.toContain("q h esc");
 
   page.app.press("?");
   page.app.press("1");
@@ -2457,7 +2460,7 @@ test("`?` names the tab and groups the page's keys, and lists every key the page
     const history = page.text();
     expect(history).toContain("Keys on the History");
     for (const name of ["Everywhere", "Item page", "History"]) expect(history).toContain(name);
-    for (const key of ["j k, ↑ ↓", "d u, ctrl-d ctrl-u", "gg / G", "/", "R", "?", "q h esc", "ctrl-c", "1 2 3", "go gh gd", "L", "U", "a", "tab", "< > =", "p", "enter, h l", "gd", "o / y"]) {
+    for (const key of ["j k, ↑ ↓", "d u, ctrl-d ctrl-u", "gg / G", "/", "R", "?", "q esc", "ctrl-c", "1 2 3", "go gh gd", "L", "U", "a", "tab", "< > =", "p", "enter, h l", "gd", "o / y"]) {
       expect(history).toContain(key);
     }
     expect(history).toContain("cycle tabs; at 150 columns or wider, switch panes");
