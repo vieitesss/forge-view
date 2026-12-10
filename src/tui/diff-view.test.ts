@@ -872,6 +872,41 @@ test("a wrapped patch measures its breaks once per width, not once per frame", (
   expect(measuredBreaks()).toBe(wider);
 });
 
+/** One file of `lines` added lines, each long enough that a narrow pane wraps it and a wide one
+ * does not: a patch much longer than the pane that shows it. */
+const longFile = (lines: number): ChangedFile[] => [
+  {
+    path: "src/big.ts",
+    additions: lines,
+    deletions: 0,
+    patch: [
+      `@@ -1,${lines} +1,${lines} @@`,
+      ...Array.from({ length: lines }, (_, i) => `+const value${i} = someFunction(argument${i}, "a longer tail on line ${i}");`),
+    ].join("\n"),
+  },
+];
+
+test("a width change with wrapping on wraps about one pane of lines, not the whole patch", () => {
+  // A terminal's edge dragged sends a width a step at a time, and every step is a frame: measuring
+  // the whole patch at each new width is what makes the drag lag. The breaks measured are what says
+  // which lines a frame measured.
+  const lines = 5000;
+  const pane = 40;
+  const screen = show({ columns: 100, rows: pane, files: longFile(lines), first: "src/big.ts", remembered: { tree: "hidden", view: "stacked", wrap: "on" } });
+  screen.view.folded.clear();
+
+  screen.draw();
+  const wide = measuredBreaks();
+  screen.app.resize(60, pane);
+  screen.draw();
+  const narrow = measuredBreaks() - wide;
+
+  // Every line on the pane is measured once at the new width, and the thousands under it are not.
+  expect(narrow).toBeGreaterThan(0);
+  expect(narrow).toBeLessThanOrEqual(4 * pane);
+  expect(narrow).toBeLessThan(lines);
+});
+
 test("o and y encode the ref and the path they name, a segment at a time", () => {
   const files: ChangedFile[] = [{ path: "src/a b#c?d.ts", additions: 1, deletions: 0, patch: "@@ -1,1 +1,1 @@\n+hello" }];
   const screen = show({

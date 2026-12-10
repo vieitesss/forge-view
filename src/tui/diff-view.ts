@@ -349,15 +349,15 @@ function diffLines(view: DiffView): Line[] {
 const clamp = (value: number, last: number): number => Math.max(0, Math.min(Math.max(0, last), value));
 
 /**
- * Keeps a pane's cursor on a line and its lines in view: `heights[i]` is how many rows line `i`
+ * Keeps a pane's cursor on a line and its lines in view: `heightOf(i)` is how many rows line `i`
  * takes, and the cursor's line stays whole while it fits the pane. The draw's own clamp, so a key
  * never needs to know how tall the pane is.
  */
-function settle(scroll: Scroll, heights: readonly number[], height: number): void {
-  const last = heights.length - 1;
+function settle(scroll: Scroll, heightOf: (index: number) => number, count: number, height: number): void {
+  const last = count - 1;
   const rows = (from: number, to: number): number => {
     let sum = 0;
-    for (let i = from; i <= to; i++) sum += heights[i] ?? 1;
+    for (let i = from; i <= to; i++) sum += heightOf(i);
     return sum;
   };
   scroll.cursor = clamp(scroll.cursor, last);
@@ -368,9 +368,6 @@ function settle(scroll: Scroll, heights: readonly number[], height: number): voi
   while (scroll.top > 0 && rows(scroll.top - 1, last) <= height) scroll.top--;
   scroll.page = pageOf(height);
 }
-
-/** The rows each of `count` lines takes when every one of them is drawn in a row of its own. */
-const oneRowEach = (count: number): number[] => new Array<number>(Math.max(0, count)).fill(1);
 
 /**
  * The counts a row carries, `+85 −12`, drawn at the pane's right edge in the added and removed
@@ -418,7 +415,7 @@ function drawTree(frame: Frame, rect: Rect, view: DiffView, theme: Theme): void 
 
   const rows = treeRows(view);
   const height = Math.max(0, inner.rows - 1);
-  settle(view.tree, oneRowEach(rows.length), height);
+  settle(view.tree, () => 1, rows.length, height);
 
   rows.slice(view.tree.top, view.tree.top + height).forEach((row, index) => {
     const y = inner.y + 1 + index;
@@ -457,9 +454,11 @@ function drawPatch(frame: Frame, rect: Rect, view: DiffView, theme: Theme): void
   // A wrapped line shows every column it has, so there is nothing left to scroll to, and nothing
   // to measure the scroll's limit against.
   if (view.wrap) view.left = 0;
-  const heights = lines.map((line) => (view.wrap ? wrappedHeight(line, codes) : 1));
-  settle(view.diff, heights, inner.rows);
-  if (!view.wrap) view.left = clamp(view.left, leftLimit(lines, heights, view.diff.top, inner.rows, codes[0]?.columns ?? 0));
+  // A line's rows are asked for as the draw needs them — from the top until the pane fills, and the
+  // ones settle's range adds up — so a width change measures the pane and not the whole patch.
+  const heightOf = (at: number): number => (view.wrap ? wrappedHeight(lines[at]!, codes) : 1);
+  settle(view.diff, heightOf, lines.length, inner.rows);
+  if (!view.wrap) view.left = clamp(view.left, leftLimit(lines, heightOf, view.diff.top, inner.rows, codes[0]?.columns ?? 0));
 
   const bottom = inner.y + inner.rows;
   const { focusBg } = palette();
@@ -467,7 +466,7 @@ function drawPatch(frame: Frame, rect: Rect, view: DiffView, theme: Theme): void
   for (let i = view.diff.top; i < lines.length && y < bottom; i++) {
     const line = lines[i]!;
     const on = focused && i === view.diff.cursor;
-    const tall = heights[i] ?? 1;
+    const tall = heightOf(i);
     // The band runs under every row the cursor's line takes, so a wrapped line says where it starts.
     if (on) paint(frame, { x: inner.x, y, columns: inner.columns, rows: Math.min(tall, bottom - y) }, styles.style({ bg: focusBg }));
     const tone = (input: StyleInput): number => styles.style(on ? { ...input, bg: focusBg } : input);
@@ -571,11 +570,11 @@ function codeWidth(line: Line): number {
  * The furthest the code can scroll: where the longest line on screen ends, less the columns there are
  * to show it in. A line longer than the pane keeps one column for the mark that says it goes on.
  */
-function leftLimit(lines: readonly Line[], heights: readonly number[], top: number, height: number, columns: number): number {
+function leftLimit(lines: readonly Line[], heightOf: (index: number) => number, top: number, height: number, columns: number): number {
   let widest = 0;
   for (let i = top, seen = 0; i < lines.length && seen < height; i++) {
     widest = Math.max(widest, codeWidth(lines[i]!));
-    seen += heights[i] ?? 1;
+    seen += heightOf(i);
   }
   return widest <= columns ? 0 : widest - columns + 1;
 }
