@@ -1,6 +1,7 @@
 // Sections: the shell ships skeletons, the server streams one chunk per section, and this
 // is the one place that puts a section on screen.
 
+import { html, type SafeHtml } from "../html.ts";
 import { syncCompactBar } from "./compact.ts";
 import { mountPageGraph } from "./graph.ts";
 import { mountAgentPanel } from "./agent-panel.ts";
@@ -75,11 +76,19 @@ function handle(section: string, payload: SectionPayload): void {
       return;
     }
     case "error": {
-      const line = document.createElement("p");
-      line.className = "muted";
-      line.setAttribute("role", "status"); // the failure lands without focus: it is announced
-      line.textContent = `could not load: ${payload.message ?? "unknown error"}`;
-      document.querySelector("main")?.append(line);
+      // A failure says itself once: the reason and the way back, in the slots the stream leaves
+      // waiting — instead of those slots' own "did not load" line repeating it under the reason.
+      const line = failedLine(payload.message ?? "unknown error");
+      const waiting = [...document.querySelectorAll("[data-waiting]")];
+      if (waiting.length === 0) {
+        // Nothing was waiting for this section: the page holds what it drew, and the line lands under it.
+        document.querySelector("main")?.insertAdjacentHTML("beforeend", String(line));
+        return;
+      }
+      for (const node of waiting) {
+        node.innerHTML = String(line);
+        node.removeAttribute("data-waiting"); // its line is not the skeleton's: the ended-document check leaves it alone
+      }
       return;
     }
   }
@@ -135,6 +144,13 @@ export function installSections(): void {
 
 /** What a skeleton leaves behind when the stream ended before its section did: the line, and the way back. */
 const ABANDONED = `<p class="muted" role="status">This part did not load. <a href="">Reload</a></p>`;
+
+/**
+ * What the stream says when a section failed instead: the reason, and the same way back. It goes
+ * where the page was waiting, so a failure reads as one message rather than two.
+ */
+const failedLine = (reason: string): SafeHtml =>
+  html`<p class="muted" role="status">could not load: ${reason} <a href="">Reload</a></p>`;
 
 /**
  * Gives every skeleton the document ended without filling a line in its place: a stream that broke
