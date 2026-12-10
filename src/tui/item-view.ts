@@ -20,6 +20,7 @@ import { linkRows, type LinkRow } from "../github/links.ts";
 import { ago } from "../home.ts";
 import type { Poller } from "../poller/index.ts";
 import { cornerText, drawRule, drawScrollMark } from "./chrome.ts";
+import { gChord } from "./chord.ts";
 import {
   DIFF_HINTS,
   DIFF_SECTIONS,
@@ -329,7 +330,7 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
     /** What the page knows about an Item that will not arrive: the word it draws, or null while one may. */
     missing: null as string | null,
     /** A `g` that a second key makes `gg` or a tab chord. */
-    halfG: false,
+    chord: gChord(),
     /** The Overview's columns on the wide page, as the owner last set them: what the store
      * remembered, and what `<`, `>` and the mouse move. */
     split: rememberedSplit(deps.store.setting(SPLIT_SETTING)),
@@ -818,29 +819,28 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
     const forgetChord = (): void => {
       if (diffView === null) return;
       diffView.halfZ = false;
-      diffView.halfG = false;
+      diffView.chord.forget();
     };
 
     const tab = (to: Tab): true => {
       state.tab = to;
-      state.halfG = false;
+      state.chord.forget();
       forgetChord();
       return true;
     };
     // A held `g` waits for its chord; anything else forgets it. The page keeps one `g` state: on
     // the Diff tab its second press is the Diff's own `gg`.
-    if (plain && input.text === "g") {
-      if (!state.halfG) {
-        state.halfG = true;
-        // The page holds this `g`, so the Diff hears nothing of it: `z g space` folds.
-        forgetChord();
-        return true;
-      }
-      state.halfG = false;
+    const chord = state.chord.feed(input);
+    if (chord === "held") {
+      // The page holds this `g`, so the Diff hears nothing of it: `z g space` folds.
+      forgetChord();
+      return true;
+    }
+    if (chord === "gg") {
       if (state.tab === "diff" && detail?.item.kind === "pr") {
         const view = diffFor(detail);
         // The page's first `g` armed the Diff's as well: this second one takes it to its top.
-        view.halfG = true;
+        view.chord.arm();
         return paneAnswer(diffKey(view, input), frame);
       }
       // `gg` on the History tab is the entry list's first entry, as it is the Diff's first line.
@@ -851,8 +851,7 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
       state.top = 0;
       return true;
     }
-    if (state.halfG) {
-      state.halfG = false;
+    if (chord === "second") {
       if (plain && input.text === "o") return tab("overview");
       if (plain && input.text === "h") return tab("history");
       if (plain && input.text === "d" && hasDiff()) {
