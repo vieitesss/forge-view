@@ -15,6 +15,7 @@ import { inkFor, type Ink } from "../diff-ink.ts";
 import { MARK, pairRows, parsePatch, startsOpen, type Row } from "../diff.ts";
 import type { ChangedFile } from "../github/index.ts";
 import { whenHighlighted, type Token } from "../highlight.ts";
+import { dividerKey, dividerMouse, type Divider, type DividerRoom } from "./divider.ts";
 import { FOLD } from "./icons.ts";
 import { pageOf } from "./page.ts";
 import { palette } from "./palette.ts";
@@ -65,11 +66,10 @@ const CHOICES = {
 type DiffSettings = { [K in keyof typeof CHOICES]: (typeof CHOICES)[K][number] } & { [DIFF_TREE_WIDTH_SETTING]: string };
 type DiffSettingKey = keyof DiffSettings;
 
-/** The tree's columns: its share of the Diff until the owner sets one, four at a time by `<` and
- * `>`, and never so narrow the tree has fewer than `TREE_MIN` columns or so wide the patch has
- * fewer than `PATCH_MIN`. */
+/** The tree's columns: its share of the Diff until the owner sets one, a `DIVIDER_STEP` at a time by
+ * `<` and `>`, and never so narrow the tree has fewer than `TREE_MIN` columns or so wide the patch
+ * has fewer than `PATCH_MIN`. */
 const TREE_SHARE = 30;
-const TREE_STEP = 4;
 const TREE_MIN = 20;
 const PATCH_MIN = 40;
 
@@ -1079,8 +1079,18 @@ function anchorKey(view: DiffView, anchor: Anchor): boolean {
 
 /** Remembers the tree's width as the store spells it: its columns, or the empty value that means the
  * owner has chosen the tree's own share again. */
-const rememberWidth = (view: DiffView): void =>
-  view.remember(DIFF_TREE_WIDTH_SETTING, view.treeWidth === null ? "" : String(view.treeWidth));
+const rememberWidth = (view: DiffView, width: number | null): void =>
+  view.remember(DIFF_TREE_WIDTH_SETTING, width === null ? "" : String(width));
+
+/** The tree's width as the divider holds it: its columns, or null for the tree's own share. */
+const dividerOf = (view: DiffView): Divider => ({ width: view.treeWidth, dragging: view.dragging });
+
+/** What the divider is told of this frame: the tree's columns as drawn, and the least and most the
+ * two panes leave each other. */
+const treeRoom = (area: Rect, treeWidth: number | null): DividerRoom => ({
+  drawn: treeColumns(area.columns, treeWidth),
+  clamp: (width) => treeColumns(area.columns, width),
+});
 
 /**
  * `<`, `>` and `=` on the tree's width: four columns either way, and the share again. The keys step
@@ -1091,9 +1101,9 @@ const rememberWidth = (view: DiffView): void =>
 function widthKey(view: DiffView, text: string): boolean {
   const area = view.area;
   if (area === null || !view.treeShown) return false;
-  const from = treeColumns(area.columns, view.treeWidth);
-  view.treeWidth = text === "=" ? null : treeColumns(area.columns, from + (text === ">" ? TREE_STEP : -TREE_STEP));
-  rememberWidth(view);
+  const answer = dividerKey(dividerOf(view), text, treeRoom(area, view.treeWidth), null, (width) => rememberWidth(view, width));
+  if (answer === null) return false;
+  view.treeWidth = answer.state.width;
   return true;
 }
 
@@ -1104,27 +1114,15 @@ function widthKey(view: DiffView, text: string): boolean {
  * it stops drawing, as it does for its own panes.
  */
 function mouseKey(view: DiffView, key: Key): boolean {
-  const mouse = key.mouse;
   const area = view.area;
-  if (mouse === undefined || area === null || !view.treeShown || mouse.button !== "left") return false;
+  if (area === null || !view.treeShown) return false;
   // The edge is the tree's own last column, where the last draw put it.
-  const edge = area.x + treeColumns(area.columns, view.treeWidth) - 1;
-  if (mouse.action === "press") {
-    view.dragging = mouse.x === edge;
-    return view.dragging;
-  }
-  if (!view.dragging) return false;
-  if (mouse.action === "drag") {
-    // The edge follows the pointer, so the tree takes every column from its left up to it.
-    view.treeWidth = treeColumns(area.columns, mouse.x - area.x + 1);
-    return true;
-  }
-  if (mouse.action === "release") {
-    view.dragging = false;
-    rememberWidth(view);
-    return true;
-  }
-  return false;
+  const room = treeRoom(area, view.treeWidth);
+  const answer = dividerMouse(dividerOf(view), key, { ...room, edge: area.x + room.drawn - 1 }, (width) => rememberWidth(view, width));
+  if (answer === null) return false;
+  view.treeWidth = answer.state.width;
+  view.dragging = answer.state.dragging;
+  return answer.answered;
 }
 
 /** `]`/`[` on the next or previous file, `}`/`{` on the next or previous hunk, whatever the focus.
