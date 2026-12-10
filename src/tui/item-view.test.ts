@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
-import { createTestApp } from "tui";
+import { createTestApp, defaultTheme } from "tui";
 
 import { EPOCH, fakeClock } from "../fake-clock.ts";
 import type { BranchUpdateResult, ChangedFile, CheckRun, Comment, Commit, FullItem, Item, ItemDetail, Link, ListedPR, RepoItems, Review } from "../github/index.ts";
@@ -1852,4 +1852,130 @@ test("a PR's Diff tab draws the whole screen", () => {
     ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
     j k move · d u page · gg G ends · tab focus · h l scroll · 0 first col · space fold · ] [ file · } { hunk · t tree · s …"
   `);
+});
+
+/** The row of the two panes' titles, and the column the `│` divider stands in on it. */
+const panesOf = (page: Page): { titles: number; divider: number } => {
+  const lines = page.screen();
+  const titles = lines.findIndex((line) => line.includes("1 Overview"));
+  return { titles, divider: (lines[titles + 1] ?? "").indexOf("│") };
+};
+
+test("at 160 columns the Overview and the History stand side by side, under a muted │", () => {
+  const page = show({ columns: 160 });
+  page.store.track("acme/busy");
+  page.store.putItem("acme/busy", 7, withHistory());
+
+  const { titles, divider } = panesOf(page);
+  expect(titles).toBeGreaterThan(-1);
+  expect(divider).toBeGreaterThan(0);
+  const lines = page.screen();
+  // The rule under the titles runs on both sides of the divider, which breaks it.
+  const rule = lines[titles + 1]!;
+  expect(rule.slice(0, divider)).toMatch(/^ ─+$/);
+  expect(rule.slice(divider + 1)).toMatch(/^─+$/);
+  // The divider is one column down every row of the two panes' bodies.
+  for (const line of lines.slice(titles, titles + 6)) expect(line[divider]).toBe("│");
+
+  // Both panes show on the same row: the Overview's body on the left, the History's on the right.
+  const shared = lines.findIndex((line) => line.includes("Body of 7"));
+  expect(shared).toBeGreaterThan(titles);
+  expect(lines[shared]!.indexOf("Body of 7")).toBeLessThan(divider);
+  expect(lines[shared]!.indexOf("newest first")).toBeGreaterThan(divider);
+  expect(page.app.cell(divider, shared).dim).toBe(true);
+
+  // Each pane carries its own title, the focused one in the accent tone and the other dimmed.
+  const overviewX = lines[titles]!.indexOf("1 Overview");
+  const historyX = lines[titles]!.indexOf("2 History");
+  expect(overviewX).toBeLessThan(divider);
+  expect(historyX).toBeGreaterThan(divider);
+  expect(page.app.cell(overviewX, titles).fg).toBe(defaultTheme.primary.fg ?? "default");
+  expect(page.app.cell(overviewX, titles).dim).toBe(false);
+  expect(page.app.cell(historyX, titles).dim).toBe(true);
+  expect(lines[titles]).toContain("3 Diff");
+
+  // `3` opens the Diff on the whole page again, the two panes and their divider gone.
+  page.app.press("3");
+  expect(page.text()).not.toContain("newest first");
+  expect(panesOf(page).divider).toBe(-1);
+});
+
+test("at 149 columns the page draws one pane, as it always has", () => {
+  const page = show({ columns: 149 });
+  page.store.track("acme/busy");
+  page.store.putItem("acme/busy", 7, withHistory());
+
+  const lines = page.screen();
+  const tabs = lines.findIndex((line) => line.includes("1 Overview"));
+  // The tabs stand over one body, and the History waits for its own tab.
+  expect(lines[tabs]).toContain("2 History");
+  expect(lines[tabs]).toContain("3 Diff");
+  expect(lines[tabs]).not.toContain("│");
+  expect(lines[tabs + 1]?.trim()).toMatch(/^─+$/);
+  expect(page.text()).toContain("Body of 7");
+  expect(page.text()).not.toContain("newest first");
+
+  page.app.press("2");
+  expect(page.text()).toContain("newest first");
+  expect(page.text()).not.toContain("Body of 7");
+});
+
+test("2 and tab move the focus between the panes, and j scrolls only the focused one", () => {
+  const page = show({ columns: 160, rows: 24 });
+  page.store.track("acme/busy");
+  page.store.putItem("acme/busy", 7, detail(pr("acme/busy", 7, { body: longBody() }), { comments: notes(30) }));
+  page.text();
+
+  page.app.press("2");
+  // The History title takes the accent tone and the Overview's is dimmed.
+  const { titles, divider } = panesOf(page);
+  const line = page.screen()[titles]!;
+  expect(page.app.cell(line.indexOf("2 History"), titles).fg).toBe(defaultTheme.primary.fg ?? "default");
+  expect(page.app.cell(line.indexOf("1 Overview"), titles).dim).toBe(true);
+  expect(divider).toBeGreaterThan(0);
+
+  // `j` takes the History's cursor down, and leaves the Overview where it stood.
+  expect(bandOf(page)).toContain("user01");
+  page.app.press("j");
+  expect(bandOf(page)).toContain("user02");
+  expect(scrolledTo(page)).toBe("");
+
+  // `tab` hands the keys back to the Overview: `j` scrolls it, and the History's cursor stays.
+  page.app.press("tab");
+  page.app.press("j");
+  expect(scrolledTo(page)).toBe("↑ 1 more line");
+  expect(bandOf(page)).toContain("user02");
+});
+
+test("an Issue at 160 columns gets the two panes and no Diff tab", () => {
+  const page = show({ columns: 160, number: 12 });
+  page.store.track("acme/busy");
+  page.store.putItem("acme/busy", 12, detail(issue("acme/busy", 12, { body: "Body of 12" }), { comments: notes(3) }));
+
+  const lines = page.screen();
+  const { titles, divider } = panesOf(page);
+  expect(lines[titles]).toContain("2 History");
+  expect(lines[titles]).not.toContain("Diff");
+  expect(divider).toBeGreaterThan(0);
+  expect(page.text()).toContain("Body of 12");
+  expect(page.text()).toContain("newest first");
+  expect(page.text()).toContain("user01");
+});
+
+test("a resize below 150 columns with the History focused shows the History tab", () => {
+  const page = show({ columns: 160 });
+  page.store.track("acme/busy");
+  page.store.putItem("acme/busy", 7, detail(pr("acme/busy", 7, { body: "Body of 7" }), { comments: notes(3) }));
+
+  page.app.press("2");
+  expect(page.text()).toContain("Body of 7");
+  expect(page.text()).toContain("newest first");
+
+  page.app.resize(120, 30);
+  const lines = page.screen();
+  const tabs = lines.findIndex((line) => line.includes("1 Overview"));
+  expect(lines[tabs]).toContain("3 Diff");
+  expect(page.text()).toContain("newest first");
+  expect(page.text()).not.toContain("Body of 7");
+  expect(page.text()).toContain("enter fold");
 });
