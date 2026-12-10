@@ -170,6 +170,12 @@ test("building the website handler loads no Agent SDK module", () => {
 
 const get = (handler: ReturnType<typeof app>["handler"], path: string) => handler(new Request(`http://local${path}`));
 
+/** A request as a browser that takes gzip sends it. */
+const asking = (path: string): Request => new Request(`http://local${path}`, { headers: { "accept-encoding": "gzip, deflate, br" } });
+
+/** A gzipped body as the text it carries. */
+const unzipped = (body: ArrayBuffer): string => new TextDecoder().decode(Bun.gunzipSync(new Uint8Array(body)));
+
 /** The marker a page's own GitHub link carries: the chord's handle, the tooltip and the key hint. */
 const MARKED = `data-gh-link title="Copy GitHub link (⌘⇧Y)" aria-keyshortcuts="Meta+Shift+Y Control+Shift+Y"`;
 
@@ -377,6 +383,83 @@ test("a client bundle carries an ETag, and a matching If-None-Match gets a 304 w
   expect(etag).not.toBe("");
   expect(again.status).toBe(304);
   expect(await again.text()).toBe("");
+});
+
+test("a client bundle goes out gzipped to a client that takes gzip, and as it stands to one that does not", async () => {
+  const { handler } = app({ assets: new Map([["app.js", "// app"]]) });
+
+  const zipped = await handler(asking("/assets/app.js"));
+  expect(zipped.headers.get("content-encoding")).toBe("gzip");
+  expect(zipped.headers.get("vary")).toBe("accept-encoding");
+  expect(unzipped(await zipped.arrayBuffer())).toBe("// app");
+
+  const plain = await get(handler, "/assets/app.js");
+  expect(plain.headers.get("content-encoding")).toBeNull();
+  expect(await plain.text()).toBe("// app");
+});
+
+test("the stylesheet is a linked asset under its content hash, cached forever, and gzipped when asked", async () => {
+  const { handler } = app();
+
+  const page = await (await get(handler, "/")).text();
+  const href = /<link rel="stylesheet" href="([^"]+)">/.exec(page)?.[1] ?? "";
+
+  expect(page).not.toContain("<style>");
+  expect(href).toMatch(/^\/assets\/styles\.css\?v=[0-9a-z]+$/);
+
+  const sheet = await get(handler, href);
+  expect(sheet.headers.get("content-type")).toBe("text/css; charset=utf-8");
+  expect(sheet.headers.get("cache-control")).toBe("public, max-age=31536000, immutable");
+  expect(await sheet.text()).toBe(STYLES);
+
+  const zipped = await handler(asking(href));
+  expect(zipped.headers.get("content-encoding")).toBe("gzip");
+  expect(unzipped(await zipped.arrayBuffer())).toBe(STYLES);
+});
+
+test("a page goes out gzipped to a client that takes gzip, and as it stands to one that does not", async () => {
+  const { store, handler } = app();
+  store.track("acme/busy");
+  store.putRepo("acme/busy", listing("acme/busy", [pr("acme/busy", 7, { title: "Fix the thing" })]));
+
+  const zipped = await handler(asking("/"));
+  expect(zipped.headers.get("content-encoding")).toBe("gzip");
+  expect(zipped.headers.get("vary")).toBe("accept-encoding");
+  expect(unzipped(await zipped.arrayBuffer())).toContain("Fix the thing");
+
+  const plain = await get(handler, "/");
+  expect(plain.headers.get("content-encoding")).toBeNull();
+  expect(plain.headers.get("vary")).toBe("accept-encoding");
+  expect(await plain.text()).toContain("Fix the thing");
+});
+
+test("a page still sends its sections one at a time when the client takes gzip", async () => {
+  const poller = fakePoller(["acme/fresh"]);
+  const readRepo = poller.refreshRepo;
+  /** The GitHub read the test holds open until the shell has arrived. */
+  let release = (): void => {};
+  poller.refreshRepo = async (repo) => {
+    await new Promise<void>((resolve) => (release = resolve));
+    await readRepo(repo);
+  };
+  const { store: s, handler } = app({ poller });
+  s.track("acme/fresh");
+
+  const reader = (await handler(asking("/"))).body!.pipeThrough(new DecompressionStream("gzip")).getReader();
+  const decoder = new TextDecoder();
+  let shell = "";
+  while (!shell.includes(`data-repo="acme/fresh"`)) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    shell += decoder.decode(value);
+  }
+  // The shell and its skeleton leave before GitHub answers: gzip does not hold the page back.
+  expect(shell).toContain(`<div class="skel head">`);
+
+  release();
+  let rest = "";
+  for (let part = await reader.read(); !part.done; part = await reader.read()) rest += decoder.decode(part.value);
+  expect(rest).toContain(`__section("repo"`);
 });
 
 test("the boot id is one per server, so a restarted server hands every tab a new one", async () => {
@@ -588,8 +671,9 @@ test("a repository with no cached listing streams its tabs and lists in once the
   expect(html).toContain(`<div id="repo-page" data-repo="acme/app"><div class="item-sticky"><div class="skel head">`);
   expect(html).toContain(`__section("repo",{"repo":"acme/app"`);
   expect(html).toContain("Brand new");
-  expect(html).toContain(`data-tab="prs"`); // the tabs arrive with the lists they count
-  expect(html).toContain(`data-pane="issues"`);
+  // The tabs arrive with the lists they count, in the section the browser puts in their place.
+  expect(settled(html)).toContain(`data-tab="prs"`);
+  expect(settled(html)).toContain(`data-pane="issues"`);
 });
 
 test("a repository outside the Allowlist says so and is never fetched", async () => {

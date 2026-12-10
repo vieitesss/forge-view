@@ -92,6 +92,12 @@ const searchDialog = html`<dialog class="search-modal" id="search-modal" role="d
  */
 const PRELOADED_FONTS = ["Geist-Regular.woff2", "Geist-Medium.woff2", "Geist-SemiBold.woff2"];
 
+/**
+ * The stylesheet's content hash: `page` puts it in the stylesheet's URL, and server.ts serves that
+ * URL as immutable, because the bytes cannot change without the URL changing with them.
+ */
+export const STYLES_VERSION = Bun.hash(STYLES).toString(36);
+
 export function page({ title, repos, login, active, content }: PageOptions): SafeHtml {
   return html`<!doctype html>
 <html lang="en">
@@ -107,7 +113,7 @@ ${PRELOADED_FONTS.map((font) => html`<link rel="preload" href="/fonts/${font}" a
 `)}<title>${title} · Forge View</title>
 <script>try{var s=localStorage.getItem("forge-sidebar");if(s==="collapsed")document.documentElement.dataset.sidebar=s;if(localStorage.getItem("forge-diff-view")==="split")document.documentElement.dataset.diffView="split"}catch(e){}
 window.__pending=[];window.__section=function(n,p){window.__pending.push([n,p])};</script>
-<style>${raw(STYLES)}</style>
+<link rel="stylesheet" href="/assets/styles.css?v=${STYLES_VERSION}">
 </head>
 <body>
 <a class="skip-link" href="#main">Skip to content</a>
