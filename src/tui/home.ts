@@ -205,7 +205,8 @@ export function homeScreen(deps: HomeDeps): Screen {
     fetchMissing(model.awaiting);
 
     const muted = styles.style(theme.muted);
-    const side = body.columns >= PREVIEW_MIN_COLUMNS ? (split(body, "columns", [-55, -45]) as [Rect, Rect]) : null;
+    // One blank column between the list and the Preview's box, so the list's rules end short of it.
+    const side = body.columns >= PREVIEW_MIN_COLUMNS ? (split(body, "columns", [-55, -45], 1) as [Rect, Rect]) : null;
     const list = side ? side[0] : body;
     const preview = side ? side[1] : null;
     state.previewDrawn = preview !== null;

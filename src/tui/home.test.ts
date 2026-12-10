@@ -251,6 +251,19 @@ test("a dim Pinned label stands before a group's Pinned Issue rows", () => {
   expect(screen.app.cell(0, issueRow).bg).toBe(LIGHT.focusBg);
 });
 
+test("a blank column stands between the list, its rules included, and the Preview's box", () => {
+  const screen = busy(show({ columns: 120, rows: 24 }));
+
+  const lines = screen.screen();
+  const header = lines.findIndex((line) => line.startsWith("acme/busy ─"));
+  const box = (lines[header] ?? "").indexOf("╭");
+
+  // The repository's rule ends in a blank column, not against the Preview's corner.
+  expect(screen.app.cell(box, header).text).toBe("╭");
+  expect(screen.app.cell(box - 1, header).text).toBe(" ");
+  expect(screen.app.cell(box - 2, header).text).toBe("─");
+});
+
 test("a draw reads each repository's listing once, not once per section", () => {
   const screen = busy(show({ columns: PREVIEW_MIN_COLUMNS - 1 }));
 
@@ -1059,13 +1072,13 @@ test("Home draws the whole screen", () => {
 
   expect(screen.screen().map((line) => line.trimEnd()).join("\n")).toMatchInlineSnapshot(`
     "Home                                                                                                    updated just now
-    acme/busy ────────────────────────────────────────────────────────╭  Preview  ─────────────────────────────────────────╮
-       #7 Fix the thing                                            │ open    acme/busy#7                               │
+    acme/busy ─────────────────────────────────────────────────────── ╭  Preview  ─────────────────────────────────────────╮
+       #7 Fix the thing                                            │ open    acme/busy#7                               │
         owner · 6m ago                                                │Fix the thing                                       │
       Pinned                                                          │owner · updated 6m ago                              │
        #12 Pin me                                                    │ changes requested    checks failing              │
         owner · 2m ago                                                │                                                    │
-    acme/quiet ───────────────────────────────────────────────────────│Why                                                 │
+    acme/quiet ────────────────────────────────────────────────────── │Why                                                 │
       no In-flight PRs in acme/quiet                                  │                                                    │
                                                                       │Because it is broken.                               │
                                                                       │                                                    │
@@ -1092,8 +1105,8 @@ test("the help overlay draws over Home", () => {
 
   expect(screen.screen().map((line) => line.trimEnd()).join("\n")).toMatchInlineSnapshot(`
     "Home                                                                                                    updated just now
-    acme/busy ────────────────────────────────────────────────────────╭  Preview  ─────────────────────────────────────────╮
-       #7 Fix the thing                                            │ open    acme/busy#7                               │
+    acme/busy ─────────────────────────────────────────────────────── ╭  Preview  ─────────────────────────────────────────╮
+       #7 Fix the thing                                            │ open    acme/busy#7                               │
         owner · 6m ago                                                │Fix the thing                                       │
       Pinned                         ╭  keys  ───────────────────────────────────────────╮ago                              │
        #12 Pin me                   │j k, ↑ ↓            move between Items             │    checks failing              │
