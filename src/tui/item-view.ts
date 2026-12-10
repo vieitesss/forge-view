@@ -691,6 +691,11 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
   /** Whether the page draws the Overview and the History side by side at `columns` body columns. */
   const panes = (columns: number): boolean => isWide(columns) && state.tab !== "diff";
 
+  /** The Overview's columns as this frame draws them: the split clamped to what the page's own
+   * columns — the frame's less the margin on each side — allow. The keys step from these, so the
+   * first key on a split the page had to clamp still moves the divider the whole step. */
+  const drawnSplit = (frame: Frame): number => splitWithin(state.split, frame.rect.columns - 2);
+
   /**
    * The mouse on the wide page: the left button on the divider's column takes the split, a drag
    * moves it, and letting go ends the drag and remembers where it went. The wheel and a click
@@ -700,9 +705,9 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
     const mouse = input.mouse;
     if (mouse === undefined || !panes(frame.rect.columns)) return false;
     // The page starts one column in from the frame on each side: the divider stands at the split's
-    // own column, which the last frame drew from the split's value.
+    // own column, which the last frame drew.
     const page = frame.rect.columns - 2;
-    const divider = frame.rect.x + 1 + splitWithin(state.split, page);
+    const divider = frame.rect.x + 1 + drawnSplit(frame);
     if (mouse.button !== "left") return false;
     if (mouse.action === "press") {
       state.dragging = mouse.x === divider;
@@ -1000,6 +1005,10 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
     const muted = styles.style(theme.muted);
     // The mouse and the split's keys go by what this frame draws: the page's own columns.
     state.columns = body.columns;
+    // Mouse reporting follows the panes, so a drag the page left mid-air — `3`, or a page narrowed
+    // below `WIDE_COLUMNS` — never gets the release it waits for: the drag ends with the panes, and
+    // a later drag with no press since moves nothing.
+    if (!panes(state.columns)) state.dragging = false;
     const rect: Rect = { x: body.x + 1, y: body.y, columns: Math.max(0, body.columns - 2), rows: body.rows };
     const corner = cornerText(deps.poller.status(), cached?.fetchedAt ?? null, state.reloading, now);
     const item = itemNow();
@@ -1246,8 +1255,8 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
     // With the two panes drawn, `<` and `>` move the split and `=` puts it back to its default. They
     // are the panes' own keys: below `WIDE_COLUMNS`, and on the Diff, they do nothing.
     if (plain && alone && panes(frame.rect.columns)) {
-      if (input.text === "<") return splitTo(frame, state.split - SPLIT_STEP);
-      if (input.text === ">") return splitTo(frame, state.split + SPLIT_STEP);
+      if (input.text === "<") return splitTo(frame, drawnSplit(frame) - SPLIT_STEP);
+      if (input.text === ">") return splitTo(frame, drawnSplit(frame) + SPLIT_STEP);
       if (input.text === "=") return splitTo(frame, SPLIT_DEFAULT);
     }
 
