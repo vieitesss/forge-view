@@ -6,6 +6,8 @@
 
 import type { Color } from "tui";
 
+import { channelsOf as channelsIn, contrastOf, hexOf, luminanceOf, type Rgb } from "../colour.ts";
+
 /** The colours a state or a flag is drawn in: the roles the website's `--ok`, `--closing` (bad),
  * `--warn` (wait), `--merged` and `--muted` name. */
 export type Tone = "ok" | "bad" | "wait" | "merged" | "muted";
@@ -101,40 +103,15 @@ function backgroundOf(reply: string): readonly [number, number, number] | null {
   return [channel(1), channel(2), channel(3)];
 }
 
-/** A colour's three channels, each 0–255. */
-type Rgb = readonly [number, number, number];
-
-const channelsOf = (colour: Color): Rgb => {
-  const hex = String(colour);
-  const at = (index: number): number => parseInt(hex.slice(1 + 2 * index, 3 + 2 * index), 16);
-  return [at(0), at(1), at(2)];
-};
+/** A colour the terminal named — `#rrggbb`, or a palette index — as its three channels, each
+ * 0–255. */
+const channelsOf = (colour: Color): Rgb => channelsIn(String(colour));
 
 /** Channels as a terminal draws a colour: whole numbers, each inside 0–255. */
-const whole = (channels: readonly number[]): Rgb => {
-  const clamp = (value: number): number => Math.round(Math.min(255, Math.max(0, value)));
-  return [clamp(channels[0]!), clamp(channels[1]!), clamp(channels[2]!)];
-};
+const whole = (channels: readonly number[]): Rgb => channelsIn(hexOf(channels));
 
-const colourOf = ([red, green, blue]: Rgb): Color =>
-  `#${[red, green, blue].map((channel) => channel.toString(16).padStart(2, "0")).join("")}` as Color;
-
-/** A channel as WCAG linearizes it: the eye sees a 0–255 value through this gamma. */
-const linear = (channel: number): number => {
-  const value = channel / 255;
-  return value <= 0.03928 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4;
-};
-
-/** How light a colour reads, as WCAG measures it: 0 for black, 1 for white. */
-const luminance = ([red, green, blue]: Rgb): number =>
-  0.2126 * linear(red) + 0.7152 * linear(green) + 0.0722 * linear(blue);
-
-/** WCAG's contrast ratio of two colours: 1 at the same colour, 21 for black on white. */
-const contrast = (one: Rgb, other: Rgb): number => {
-  const [lighter, darker] =
-    luminance(one) >= luminance(other) ? [luminance(one), luminance(other)] : [luminance(other), luminance(one)];
-  return (lighter + 0.05) / (darker + 0.05);
-};
+/** A colour as a terminal draws it, from its channels. */
+const colourOf = (channels: Rgb): Color => hexOf(channels) as Color;
 
 /** AA's 4.5:1 with a hair of room, so a channel rounded to a whole number never lands a drawn
  * colour just back under it. */
@@ -163,7 +140,7 @@ const STEPS = 512;
 function bandOn(band: Color, pickedOn: Color, page: Rgb, side: 1 | -1 = 1): Color {
   const from = channelsOf(pickedOn);
   const target = channelsOf(band);
-  const want = contrast(target, from);
+  const want = contrastOf(target, from);
   const mix = (step: number): Rgb => {
     const part = (side * step) / STEPS;
     return whole(page.map((channel, index) => channel + part * (target[index]! - from[index]!)));
@@ -174,7 +151,7 @@ function bandOn(band: Color, pickedOn: Color, page: Rgb, side: 1 | -1 = 1): Colo
   let blend = mix(0);
   for (let step = 1; step <= 2 * STEPS; step++) {
     blend = mix(step);
-    if (contrast(blend, page) >= want) break;
+    if (contrastOf(blend, page) >= want) break;
   }
   return colourOf(blend);
 }
@@ -190,8 +167,8 @@ function readableOn(tone: Color, grounds: readonly Rgb[], needs: readonly number
   const from = channelsOf(tone);
   const blendAt = (end: number, step: number): Rgb =>
     whole(from.map((channel) => channel + (step / STEPS) * (end - channel)));
-  const reads = (blend: Rgb): boolean => grounds.every((ground, at) => contrast(blend, ground) >= needs[at]!);
-  const away = luminance(from) < luminance(grounds[0]!) ? 0 : 255;
+  const reads = (blend: Rgb): boolean => grounds.every((ground, at) => contrastOf(blend, ground) >= needs[at]!);
+  const away = luminanceOf(from) < luminanceOf(grounds[0]!) ? 0 : 255;
   for (const end of [away, 255 - away]) {
     // Whether the whole walk reaches the needs, so a way that never does is not walked at all.
     if (!reads(blendAt(end, STEPS))) continue;
@@ -200,10 +177,10 @@ function readableOn(tone: Color, grounds: readonly Rgb[], needs: readonly number
       if (reads(blend)) return colourOf(blend);
     }
   }
-  const end = contrast([255, 255, 255], grounds[0]!) >= contrast([0, 0, 0], grounds[0]!) ? 255 : 0;
+  const end = contrastOf([255, 255, 255], grounds[0]!) >= contrastOf([0, 0, 0], grounds[0]!) ? 255 : 0;
   for (let step = 0; step <= STEPS; step++) {
     const blend = blendAt(end, step);
-    if (contrast(blend, grounds[0]!) >= needs[0]!) return colourOf(blend);
+    if (contrastOf(blend, grounds[0]!) >= needs[0]!) return colourOf(blend);
   }
   return colourOf(blendAt(end, STEPS));
 }
@@ -254,7 +231,7 @@ function reads(set: Palette, page: Rgb, pageNeed: number): boolean {
   const needs = [AA, pageNeed];
   return (
     closest(tones) >= APART &&
-    tones.every((tone) => grounds.every((ground, at) => contrast(channelsOf(tone), ground) >= needs[at]!))
+    tones.every((tone) => grounds.every((ground, at) => contrastOf(channelsOf(tone), ground) >= needs[at]!))
   );
 }
 

@@ -8,6 +8,20 @@
  */
 export const THEME_COLOR = { light: "#ffffff", dark: "#0e0e0f" } as const;
 
+/**
+ * The surfaces a highlighted token is painted on, one set per scheme: the page, the ground a code
+ * block sits on, the tint a body's diff blob fills, the Diff's two changed bands, a hunk's line and
+ * the gap between a split file's halves. They are interpolated into the stylesheet below, and
+ * `web/code.ts` reads them to lift a token colour that would read under 4.5:1 on any of them.
+ */
+const SURFACE = {
+  light: { page: THEME_COLOR.light, code: "#f7f7f8", blobAdd: "#dafbe1", blobDel: "#ffebe9", lineAdd: "#e6ffec", lineDel: "#ffebe9", hunk: "#ececee", gap: "#f1f1f3" },
+  dark: { page: THEME_COLOR.dark, code: "#0a0a0b", blobAdd: "#12281b", blobDel: "#2b1614", lineAdd: "#12281b", lineDel: "#2b1614", hunk: "#121213", gap: "#080809" },
+} as const;
+
+/** The surfaces a token sits on in one scheme: what its colours are read against. */
+export const tokenSurfaces = (scheme: keyof typeof SURFACE): readonly string[] => Object.values(SURFACE[scheme]);
+
 export const STYLES = `
 @font-face { font-family: "Geist"; src: url("/fonts/Geist-Regular.woff2") format("woff2"); font-weight: 400; font-display: swap; }
 @font-face { font-family: "Geist"; src: url("/fonts/Geist-Medium.woff2") format("woff2"); font-weight: 500; font-display: swap; }
@@ -22,11 +36,11 @@ export const STYLES = `
   --bg: ${THEME_COLOR.light}; --panel: #f7f7f8; --panel-2: #ececee; --line: #d4d4d8; --text: #1a1a1c;
   --muted: #5c5c63; --closing: #cf222e; --ok: #1a7f37; --warn: #9a6700; --merged: #8250df;
   --agent: #0b62c4;
-  --code-bg: #f7f7f8; --add-bg: #dafbe1; --del-bg: #ffebe9; --hunk-bg: #ececee; --gap-bg: #f1f1f3;
+  --code-bg: ${SURFACE.light.code}; --add-bg: ${SURFACE.light.blobAdd}; --del-bg: ${SURFACE.light.blobDel}; --hunk-bg: ${SURFACE.light.hunk}; --gap-bg: ${SURFACE.light.gap};
   /* GitHub's diff bands: a changed row's own tint, and the stronger one its line-number cells take.
      A token's colours sit on top of both, so the row is lighter than the --add-bg/--del-bg a blob
      in a body is, and the text keeps its contrast. */
-  --add-line: #e6ffec; --add-num: #ccffd8; --del-line: #ffebe9; --del-num: #ffd7d5;
+  --add-line: ${SURFACE.light.lineAdd}; --add-num: #ccffd8; --del-line: ${SURFACE.light.lineDel}; --del-num: #ffd7d5;
   --num-ink: #5c5c63;
   --skel: #e6e6e9; --ink: #1b2a3d; --edge: #6b6b73; --focus: #1a1a1c; --shadow: #1a1a1c26; --hover: #ececee;
   --sans: "Geist", ui-sans-serif, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
@@ -45,8 +59,8 @@ export const STYLES = `
     --bg: ${THEME_COLOR.dark}; --panel: #151516; --panel-2: #1d1d1f; --line: #2c2c2f; --text: #ececee;
     --muted: #9a9aa1; --closing: #e0705a; --ok: #5fbf86; --warn: #d9a750; --merged: #b18ae0;
     --agent: #7cb3f0;
-    --code-bg: #0a0a0b; --add-bg: #12281b; --del-bg: #2b1614; --hunk-bg: #121213; --gap-bg: #080809;
-    --add-line: #12281b; --add-num: #1c3b27; --del-line: #2b1614; --del-num: #44201c;
+    --code-bg: ${SURFACE.dark.code}; --add-bg: ${SURFACE.dark.blobAdd}; --del-bg: ${SURFACE.dark.blobDel}; --hunk-bg: ${SURFACE.dark.hunk}; --gap-bg: ${SURFACE.dark.gap};
+    --add-line: ${SURFACE.dark.lineAdd}; --add-num: #1c3b27; --del-line: ${SURFACE.dark.lineDel}; --del-num: #44201c;
     /* A changed line's number sits on the band's strongest tint, where --muted reads 4.41:1 on the
        added one: a step lighter clears 4.5 on both, and on the bands either side of them. */
     --num-ink: #a6a6ad;
