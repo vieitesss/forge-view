@@ -34,5 +34,8 @@
     "d3-selection": "^3.0.1",
     "shiki": "4.6.1",
     "tui": "0.2.1"
+  },
+  "patchedDependencies": {
+    "tui@0.2.1": "patches/tui@0.2.1.patch"
   }
 }

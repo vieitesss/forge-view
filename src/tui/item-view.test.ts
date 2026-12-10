@@ -872,14 +872,91 @@ test("a second U while the update runs is ignored, and the footer says so", asyn
   expect(page.screen().at(-1)).toContain("Update already running");
 });
 
-test("U does nothing when the PR is not behind its base", () => {
+test("U on a PR that is not behind its base says why it wrote nothing", () => {
   const page = show();
   page.store.track("acme/busy");
   page.store.putItem("acme/busy", 7, detail(pr("acme/busy", 7), { merge: { mergeable: "MERGEABLE", status: "CLEAN", viewerCanUpdateBranch: true } }));
 
   page.app.press("U");
 
+  // No question, because there is nothing to write, and no silence either: the footer says it.
   expect(page.screen().at(-1)).not.toContain("Update branch?");
+  expect(page.screen().at(-1)).toContain("branch is up to date with its base");
+  expect(page.updates).toEqual([]);
+});
+
+test("U says a merged PR is merged, rather than that its branch is up to date", () => {
+  const page = show();
+  page.store.track("acme/busy");
+  // A merged PR is behind its base by definition: there is no open branch left to write.
+  page.store.putItem("acme/busy", 7, detail(pr("acme/busy", 7, { state: "MERGED" }), { merge: { mergeable: "MERGEABLE", status: "BEHIND", viewerCanUpdateBranch: true } }));
+
+  page.app.press("U");
+
+  const footer = page.screen().at(-1) ?? "";
+  expect(footer).toContain("pull request is merged");
+  expect(footer).not.toContain("up to date");
+  expect(page.updates).toEqual([]);
+});
+
+test("U says a closed PR is closed, rather than that its branch is up to date", () => {
+  const page = show();
+  page.store.track("acme/busy");
+  page.store.putItem("acme/busy", 7, detail(pr("acme/busy", 7, { state: "CLOSED" }), { merge: { mergeable: "MERGEABLE", status: "BEHIND", viewerCanUpdateBranch: true } }));
+
+  page.app.press("U");
+
+  const footer = page.screen().at(-1) ?? "";
+  expect(footer).toContain("pull request is closed");
+  expect(footer).not.toContain("up to date");
+  expect(page.updates).toEqual([]);
+});
+
+test("U says the viewer cannot update a branch GitHub gives it no right to write", () => {
+  const page = show();
+  page.store.track("acme/busy");
+  // Behind its base, so the branch does need catching up: the reason it is not written is who asks.
+  page.store.putItem("acme/busy", 7, detail(pr("acme/busy", 7), { merge: { mergeable: "MERGEABLE", status: "BEHIND", viewerCanUpdateBranch: false } }));
+
+  page.app.press("U");
+
+  const footer = page.screen().at(-1) ?? "";
+  expect(footer).toContain("you cannot update this branch");
+  expect(footer).not.toContain("up to date");
+  expect(page.updates).toEqual([]);
+});
+
+test("U before the merge state has loaded says so, rather than that the branch is up to date", () => {
+  const page = show();
+  page.store.track("acme/busy");
+  // A detail cached before the merge state was fetched has none: nothing says where the branch is.
+  page.store.putItem("acme/busy", 7, detail(pr("acme/busy", 7)));
+
+  page.app.press("U");
+
+  const footer = page.screen().at(-1) ?? "";
+  expect(footer).toContain("merge state not loaded yet");
+  expect(footer).not.toContain("up to date");
+  expect(page.updates).toEqual([]);
+});
+
+test("U says a conflicting branch conflicts, and an Issue has no branch at all", () => {
+  const page = show();
+  page.store.track("acme/busy");
+  page.store.putItem("acme/busy", 7, detail(pr("acme/busy", 7), { merge: { mergeable: "CONFLICTING", status: "DIRTY", viewerCanUpdateBranch: true } }));
+
+  page.app.press("U");
+
+  expect(page.screen().at(-1)).toContain("the branch conflicts with its base");
+
+  // An Issue has no head branch, so `U` has nothing to name: the footer says what it would need.
+  const issuePage = show({ number: 9 });
+  issuePage.store.track("acme/busy");
+  issuePage.store.putItem("acme/busy", 9, detail(issue("acme/busy", 9)));
+
+  issuePage.app.press("U");
+
+  expect(issuePage.screen().at(-1)).toContain("only a pull request has a branch");
 });
 
 test("an Item that will not arrive says so instead of loading forever", async () => {
@@ -3056,4 +3133,20 @@ test("on an Item GitHub says is not there, ? shows only the keys that work, as i
   expect(box).not.toContain("narrow, widen or reset the split");
   expect(box).not.toContain("the Links list");
   expect(box).not.toContain("scroll the body");
+});
+
+test("at 120 columns a commit's subject draws up to its author's column, whole", () => {
+  const page = show({ columns: 120, rows: 40 });
+  page.store.track("acme/busy");
+  // A subject longer than the prose measure: a commit row is one line, not a comment body.
+  const subject = "fix(fs-forge-cli): read multiple args greedily and trust an explicit --file";
+  page.store.putItem("acme/busy", 7, withHistory({ commits: [{ ...commit(HEAD), headline: subject, committedDate: ago(2 * HOUR) }] }));
+
+  page.app.press("2");
+  const lines = page.screen();
+  const row = lines.findIndex((line) => line.includes("fix(fs-forge-cli)"));
+
+  // 85 columns of sha and subject: past the 80 the prose caps at, short of the author's column.
+  expect(lines[row]).toContain(subject);
+  expect(lines[row]!.trimEnd()).toEndWith("owner · 2h ago");
 });

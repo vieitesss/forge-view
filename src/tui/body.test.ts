@@ -102,6 +102,9 @@ test("HTML inside a fenced block or a code span stays as it was written", () => 
 
 test("the HTML a reader needs becomes the Markdown the renderer styles", () => {
   expect(htmlToMarkdown('<a href="https://example.com/x">text</a>')).toBe("[text](https://example.com/x)");
+  // A link with no text of its own draws its address, so the address is not lost with it.
+  expect(htmlToMarkdown('<a href="https://example.com/x"></a>')).toBe("[https://example.com/x](https://example.com/x)");
+  expect(htmlToMarkdown('<a href="https://example.com/x"><img src="https://example.com/i.png"></a>')).toBe("[https://example.com/x](https://example.com/x)");
   expect(htmlToMarkdown("<code>x</code> <b>y</b> <strong>z</strong> <i>u</i> <em>v</em>")).toBe("`x` **y** **z** _u_ _v_");
   // The styles the renderer gives those markers, so a body keeps the emphasis it had on the site.
   expect(styleOf("<code>x</code>", "x")).not.toBe(styleOf("plain", "plain"));
@@ -170,9 +173,11 @@ test("an <a> whose text has brackets draws as any other link draws", () => {
   // A link's text cannot carry a bracket: the renderer ends the label at the first `]`, so the
   // brackets are dropped and the words draw as the link any other anchor becomes.
   const link = laid('<a href="https://x.test">x</a>');
-  expect(link).toBe("x (https://x.test)");
+  expect(link).toBe("x");
   expect(laid('<a href="https://x.test">[x]</a>')).toBe(link);
   expect(htmlToMarkdown('<a href="https://x.test">[x]</a>')).toBe("[x](https://x.test)");
+  // Both are the link, not the plain text the dropped brackets could leave behind.
+  expect(styleOf('<a href="https://x.test">[x]</a>', "x")).toBe(styleOf('<a href="https://x.test">x</a>', "x"));
 });
 
 test("a <details> inside a <details> shows the outer summary alone", () => {

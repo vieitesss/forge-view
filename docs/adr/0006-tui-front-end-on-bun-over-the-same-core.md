@@ -2,7 +2,7 @@
 
 On 2026-12-06 the owner decided to add a second front end to Forge View, a TUI started with `bun src/main.ts tui`. It lives in this repository beside `src/web` and uses the same core modules: `src/github`, `src/store`, `src/poller`, `src/agent`, and `src/implement`. The website stays.
 
-The TUI uses the experimental `tui` npm package from `vercel-labs`, pinned to exactly `0.2.1`. Because `vercel-labs` promises API changes before `1.0`, the repository bumps the pin on purpose as `tui` releases land. The TUI runs on Bun, the same runtime as the server. It does not use `tui`'s `scriptc` native binary, because `bun:sqlite`, `Bun.spawn`, and the Claude Agent SDK do not compile with it.
+The TUI uses the experimental `tui` npm package from `vercel-labs`, pinned to exactly `0.2.1`. One patch rides on that pin: `patches/tui@0.2.1.patch` drops the Markdown renderer's ` (url)` suffix, and it must be carried over or dropped on each `tui` bump. Because `vercel-labs` promises API changes before `1.0`, the repository bumps the pin on purpose as `tui` releases land. The TUI runs on Bun, the same runtime as the server. It does not use `tui`'s `scriptc` native binary, because `bun:sqlite`, `Bun.spawn`, and the Claude Agent SDK do not compile with it.
 
 Only one front end runs against a given store at a time. Each front end runs its own poller and live Agent Sessions. Starting a second front end on a store that another instance already uses warns the owner and does not refuse.
 
