@@ -1,19 +1,18 @@
 // The octicons and colours the TUI draws, the same ones the website draws (src/web/icons.ts,
-// src/web/styles.ts): a state or a flag looks the same in either front end. Each is one Nerd Font
-// glyph, which a terminal with a Nerd Font shows in a single cell.
+// src/web/styles.ts): a state or a flag looks the same in either front end. What each one means is
+// src/marks.ts's, which names a mark's octicon and its tone; this module draws it. Each is one Nerd
+// Font glyph, which a terminal with a Nerd Font shows in a single cell.
 
+import { type CheckRun, type ChecksState, type CopilotStatus, type Item, type ListedPR, type Review } from "../github/index.ts";
 import {
-  groupOfCheck,
-  isDraft,
-  type CheckGroup,
-  type CheckRun,
-  type ChecksState,
-  type CopilotStatus,
-  type Item,
-  type ListedPR,
-  type Review,
-  type ReviewDecision,
-} from "../github/index.ts";
+  checksMark as checksMeaning,
+  copilotMark as copilotMeaning,
+  itemMark as itemMeaning,
+  reviewMark as reviewMeaning,
+  reviewStateMark as reviewStateMeaning,
+  type Mark as MarkMeaning,
+  type MarkKey,
+} from "../marks.ts";
 import type { Tone } from "./palette.ts";
 
 /**
@@ -46,71 +45,58 @@ export const FOLD = { open: "▾", closed: "▸" } as const;
 /** Which colour a state or a flag is drawn in: the roles the palette names (src/tui/palette.ts). */
 export type { Tone };
 
-/** An octicon with the colour it is drawn in, and the word the Preview says for it. */
+/** A mark from src/marks.ts as the TUI draws it: the NF glyph its key names, the colour its tone
+ * names, and the word the Preview says for it. */
 export interface Mark {
   glyph: string;
   tone: Tone;
   word: string;
 }
 
+/** The NF glyph each mark key draws: the octicon the website's sprite draws for the same key. */
+const GLYPH: Record<MarkKey, string> = {
+  "pull-request": NF.pullRequest,
+  "pull-request-draft": NF.pullRequestDraft,
+  "pull-request-closed": NF.pullRequestClosed,
+  merged: NF.merged,
+  "issue-opened": NF.issueOpened,
+  "issue-closed": NF.issueClosed,
+  approved: NF.approved,
+  "changes-requested": NF.changes,
+  "review-required": NF.review,
+  checks: NF.dot,
+  copilot: NF.copilot,
+};
+
+/** A mark as this front end draws it. */
+const drawn = (mark: MarkMeaning): Mark => ({ glyph: GLYPH[mark.key], tone: mark.tone, word: mark.word });
+
 /** An Item's state as the icon it is drawn with, the colour, and its word: the list's row 1 and the Preview's head. */
-export function itemMark(item: Pick<Item, "kind" | "state" | "isDraft">): Mark {
-  if (item.kind === "issue") {
-    return item.state === "OPEN"
-      ? { glyph: NF.issueOpened, tone: "ok", word: "open" }
-      : { glyph: NF.issueClosed, tone: "bad", word: "closed" };
-  }
-  if (isDraft(item)) return { glyph: NF.pullRequestDraft, tone: "muted", word: "draft" };
-  if (item.state === "MERGED") return { glyph: NF.merged, tone: "merged", word: "merged" };
-  if (item.state === "CLOSED") return { glyph: NF.pullRequestClosed, tone: "bad", word: "closed" };
-  return { glyph: NF.pullRequest, tone: "ok", word: "open" };
-}
+export const itemMark = (item: Pick<Item, "kind" | "state" | "isDraft">): Mark => drawn(itemMeaning(item));
 
-const REVIEW_MARK: Record<ReviewDecision, Mark> = {
-  APPROVED: { glyph: NF.approved, tone: "ok", word: "approved" },
-  CHANGES_REQUESTED: { glyph: NF.changes, tone: "bad", word: "changes requested" },
-  REVIEW_REQUIRED: { glyph: NF.review, tone: "muted", word: "review needed" },
+/** A PR's review flag, when it has one: a draft carries none, and an undecided PR needs a review. */
+export const reviewMark = (pr: Pick<ListedPR, "isDraft" | "reviewDecision">): Mark | null => {
+  const mark = reviewMeaning(pr);
+  return mark ? drawn(mark) : null;
 };
 
-/** A PR's review flag: an undecided PR needs a review even when the repository asks for none. A
- * draft waits for nothing, so it carries no flag. */
-export function reviewMark(pr: Pick<ListedPR, "isDraft" | "reviewDecision">): Mark | null {
-  if (pr.isDraft) return null;
-  return REVIEW_MARK[pr.reviewDecision ?? "REVIEW_REQUIRED"] ?? null;
-}
+/** A review's own state as the mark its History entry leads with. */
+export const reviewStateMark = (state: Review["state"]): Mark => drawn(reviewStateMeaning(state));
 
-/** A review's own state as the mark its History entry leads with: approved and changes requested
- * keep their flags' marks, and the states no flag names wear the muted review mark. */
-export function reviewStateMark(state: Review["state"]): Mark {
-  if (state === "APPROVED") return REVIEW_MARK.APPROVED;
-  if (state === "CHANGES_REQUESTED") return REVIEW_MARK.CHANGES_REQUESTED;
-  return REVIEW_MARK.REVIEW_REQUIRED;
-}
-
-const CHECKS_MARK: Record<ChecksState, Mark> = {
-  SUCCESS: { glyph: NF.dot, tone: "ok", word: "checks passing" },
-  FAILURE: { glyph: NF.dot, tone: "bad", word: "checks failing" },
-  PENDING: { glyph: NF.dot, tone: "wait", word: "checks running" },
+/**
+ * A PR's checks flag as this front end draws it, its word counting the runs the caller holds; null
+ * when GitHub reported no checks at all.
+ */
+export const checksMark = (checks: ChecksState | null, runs: readonly CheckRun[] | null = null): Mark | null => {
+  const mark = checksMeaning(checks, runs);
+  return mark ? drawn(mark) : null;
 };
-
-/** A PR's checks flag; null when GitHub reported no checks at all. */
-export const checksMark = (checks: ChecksState | null): Mark | null => (checks ? (CHECKS_MARK[checks] ?? null) : null);
 
 /** A PR's Copilot Verdict, or the review it is waiting for; null when GitHub was not asked. */
-export function copilotMark(copilot: CopilotStatus | null): Mark | null {
-  if (!copilot) return null;
-  if (copilot.pending) return { glyph: NF.copilot, tone: "muted", word: "review pending" };
-  switch (copilot.verdict) {
-    case "green":
-      return { glyph: NF.copilot, tone: "ok", word: "Approval recommended" };
-    case "blue":
-      return { glyph: NF.copilot, tone: "merged", word: "Needs a closer look" };
-    case "yellow":
-      return { glyph: NF.copilot, tone: "wait", word: "Changes recommended" };
-    default:
-      return null;
-  }
-}
+export const copilotMark = (copilot: CopilotStatus | null): Mark | null => {
+  const mark = copilotMeaning(copilot);
+  return mark ? drawn(mark) : null;
+};
 
 /**
  * A row's three flag slots, in their fixed order — review, checks, Copilot — with null where a PR
@@ -121,22 +107,6 @@ export const flagSlots = (
 ): Array<Mark | null> => [reviewMark(pr), checksMark(pr.checks), copilotMark(pr.copilot)];
 
 /**
- * A PR's checks flag as words: its counts when the caller holds the runs, as `1/4 checks failing`,
- * and the state's word alone when it does not, since only a read of the PR counts its checks.
- */
-const checksWord = (state: ChecksState | null, runs: readonly CheckRun[] | null): Mark | null => {
-  if (runs === null) return checksMark(state);
-  if (!runs.length) return null;
-  const counts: Record<CheckGroup, number> = { failing: 0, pending: 0, success: 0 };
-  for (const check of runs) counts[groupOfCheck(check)]++;
-  const overall: CheckGroup = counts.failing ? "failing" : counts.pending ? "pending" : "success";
-  const mark = checksMark(overall === "failing" ? "FAILURE" : overall === "pending" ? "PENDING" : "SUCCESS");
-  if (!mark) return null;
-  const counted = overall === "success" ? runs.length : counts[overall];
-  return { ...mark, word: `${counted}/${runs.length} ${mark.word}` };
-};
-
-/**
  * A PR's flags in the words every screen says them in — the review, the checks, Copilot's Verdict —
  * in the order a row draws them. `runs` is the PR's checks when the caller holds them, as the Item's
  * page does and a Preview does once the store has cached its detail; null when it holds none.
@@ -145,4 +115,4 @@ export const flagWords = (
   pr: Pick<ListedPR, "isDraft" | "reviewDecision" | "checks" | "copilot">,
   runs: readonly CheckRun[] | null = null,
 ): Mark[] =>
-  [reviewMark(pr), checksWord(pr.checks, runs), copilotMark(pr.copilot)].filter((mark): mark is Mark => mark !== null);
+  [reviewMark(pr), checksMark(pr.checks, runs), copilotMark(pr.copilot)].filter((mark): mark is Mark => mark !== null);
