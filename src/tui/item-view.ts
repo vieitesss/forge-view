@@ -1009,6 +1009,9 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
     // below `WIDE_COLUMNS` — never gets the release it waits for: the drag ends with the panes, and
     // a later drag with no press since moves nothing.
     if (!panes(state.columns)) state.dragging = false;
+    // The Diff's tree holds its own drag, and its edge stops drawing with the tree — `t`, or another
+    // tab — so that drag ends where the edge does, the same way.
+    if (diffView !== null && !(state.tab === "diff" && diffView.treeShown && detail !== null)) diffView.dragging = false;
     const rect: Rect = { x: body.x + 1, y: body.y, columns: Math.max(0, body.columns - 2), rows: body.rows };
     const corner = cornerText(deps.poller.status(), cached?.fetchedAt ?? null, state.reloading, now);
     const item = itemNow();
@@ -1188,8 +1191,6 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
     const tab = (to: Tab): true => {
       state.tab = to;
       state.halfG = false;
-      // A tab that leaves the Diff takes the drag the Diff's tree held with it.
-      if (diffView !== null) diffView.dragging = false;
       return true;
     };
     // A held `g` waits for its chord; anything else forgets it. The page keeps one `g` state: on

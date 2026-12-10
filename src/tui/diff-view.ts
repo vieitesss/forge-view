@@ -393,6 +393,8 @@ export function drawDiff(frame: Frame, rect: Rect, view: DiffView, theme: Theme)
   const panes = view.treeShown ? split(rect, "columns", [treeColumns(rect.columns, view.treeWidth), -100], 1) : null;
   const treeRect = panes?.[0] ?? null;
   const diffRect = panes?.[1] ?? rect;
+  // A hidden tree has no edge: the drag that held it ends with the last frame that drew it.
+  if (treeRect === null) view.dragging = false;
   if (treeRect) drawTree(frame, treeRect, view, theme);
   drawPatch(frame, diffRect, view, theme);
 }
@@ -688,8 +690,6 @@ export function diffKey(view: DiffView, key: Key): boolean | DiffIntent {
   }
   if (plain && key.text === "t") {
     view.treeShown = !view.treeShown;
-    // The hidden tree takes the drag that held its edge with it.
-    view.dragging = false;
     if (!view.treeShown) view.focus = "diff";
     view.remember(DIFF_TREE_SETTING, view.treeShown ? "shown" : "hidden");
     return true;
@@ -749,7 +749,8 @@ function widthKey(view: DiffView, text: string): boolean {
 /**
  * The mouse on the tree's edge: the left button on its own column takes the width, a drag moves it,
  * and letting go ends the drag and remembers where it went. A press anywhere else, and a drag no
- * button holds, move nothing, so the Diff says it answered nothing.
+ * button holds, move nothing, so the Diff says it answered nothing. The page ends a drag whose edge
+ * it stops drawing, as it does for its own panes.
  */
 function mouseKey(view: DiffView, key: Key): boolean {
   const mouse = key.mouse;
