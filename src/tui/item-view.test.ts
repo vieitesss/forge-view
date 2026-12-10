@@ -1407,11 +1407,13 @@ const said = (url: string, at: string, body: string, extra: Partial<Comment> = {
   url: `https://github.com/acme/busy/pull/7#${url}`,
   path: null,
   line: null,
+  reviewId: null,
   ...extra,
 });
 
 /** One review with a body, and the state GitHub reports for it. */
 const reviewed = (id: string, at: string, state: Review["state"], body: string, author = "alambike"): Review => ({
+  id,
   author,
   body,
   bodyHTML: "",
@@ -1421,8 +1423,8 @@ const reviewed = (id: string, at: string, state: Review["state"], body: string, 
 });
 
 /** One review thread, as GitHub hands it over: its comments oldest first. */
-const comments = (at: string, body: string, path: string | null, line: number | null, author = "alambike"): Comment =>
-  said(`thread-${path}-${line}-${at}`, at, body, { author, path, line });
+const comments = (at: string, body: string, path: string | null, line: number | null, extra: Partial<Comment> = {}): Comment =>
+  said(`thread-${path}-${line}-${at}`, at, body, { path, line, ...extra });
 
 /** The History the sketch draws: a commit, a comment, a review with a body, and two threads. */
 const withHistory = (extra: Partial<ItemDetail> = {}): ItemDetail =>
@@ -1436,7 +1438,7 @@ const withHistory = (extra: Partial<ItemDetail> = {}): ItemDetail =>
         outdated: false,
         comments: [
           comments(ago(6 * HOUR), "Should this lock be per installation?", "src/github/app/auth.ts", 42),
-          comments(ago(6 * HOUR - MINUTE), "Yes, keyed by installation id now.", "src/github/app/auth.ts", 42, "owner"),
+          comments(ago(6 * HOUR - MINUTE), "Yes, keyed by installation id now.", "src/github/app/auth.ts", 42, { author: "owner" }),
         ],
       },
       {

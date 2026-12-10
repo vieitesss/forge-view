@@ -60,6 +60,7 @@ test("a PR page carries the full body, comments, threads, checks, commits and fi
                           url: "https://github.com/acme/widgets/pull/7#rc1",
                           path: "src/a.ts",
                           line: 12,
+                          pullRequestReview: { id: "PRR_kwDOA1" },
                         },
                       ],
                     },
@@ -131,7 +132,7 @@ test("a PR page carries the full body, comments, threads, checks, commits and fi
     { repo: "other/tools", number: 4, kind: "mention" },
   ]);
   expect(detail.comments).toEqual([
-    { author: "rev", body: "nit", bodyHTML: "", createdAt: at, url: "https://github.com/acme/widgets/pull/7#c1", path: null, line: null },
+    { author: "rev", body: "nit", bodyHTML: "", createdAt: at, url: "https://github.com/acme/widgets/pull/7#c1", path: null, line: null, reviewId: null },
   ]);
   expect(detail.reviewThreads).toEqual([
     {
@@ -146,6 +147,7 @@ test("a PR page carries the full body, comments, threads, checks, commits and fi
           url: "https://github.com/acme/widgets/pull/7#rc1",
           path: "src/a.ts",
           line: 12,
+          reviewId: "PRR_kwDOA1",
         },
       ],
     },
@@ -187,6 +189,14 @@ test("a PR page carries the full body, comments, threads, checks, commits and fi
 test("the PR query asks for the last 100 commits next to the one-commit checks rollup, under different aliases", () => {
   expect(PR_QUERY).toContain("commits(last: 100)");
   expect(PR_QUERY).toContain("lastCommit: commits(last: 1)");
+});
+
+test("the PR query asks each review for its id and each review comment for the review it belongs to", () => {
+  // The History nests a thread under the review its first comment came from, so both ids come along.
+  expect(PR_QUERY).toContain("reviewThreads(first: 100)");
+  expect(PR_QUERY).toContain("pullRequestReview { id }");
+  // A review's fields open with its id.
+  expect(PR_QUERY).toContain("nodes { id author { login }");
 });
 
 test("an Item's page asks GitHub for each body's HTML, and a listing does not", () => {
@@ -361,6 +371,7 @@ test("a comment's Link names the Item's own repository, whatever spelling the ca
 
 test("a PR's reviews are fetched with the PR, paginated, and mapped (author, body, state, submittedAt, url)", async () => {
   const review = (n: number, login: string | null, state: string, body: string) => ({
+    id: `PRR_kwDOA${n}`,
     author: login === null ? null : { login },
     body,
     bodyHTML: body === "" ? "" : `<p>${body}</p>`,
@@ -416,6 +427,7 @@ test("a PR's reviews are fetched with the PR, paginated, and mapped (author, bod
   expect(requested.filter((call) => call.query === PR_REVIEWS_PAGE).map((call) => call.after)).toEqual(["r-1"]);
   expect(detail.reviews).toEqual([
     {
+      id: "PRR_kwDOA1",
       author: "copilot-pull-request-reviewer",
       body: "## Pull request overview",
       bodyHTML: "<p>## Pull request overview</p>",
@@ -424,6 +436,7 @@ test("a PR's reviews are fetched with the PR, paginated, and mapped (author, bod
       url: "https://github.com/acme/widgets/pull/7#pullrequestreview-1",
     },
     {
+      id: "PRR_kwDOA2",
       author: null,
       body: "",
       bodyHTML: "",

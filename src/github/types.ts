@@ -6,7 +6,7 @@
  * Bumped whenever a cached type below (`RepoItems`, `ItemDetail`), the store's key layout or
  * its cache tables change. `store.test.ts` pins a hash of those shapes next to this number.
  */
-export const CACHE_SCHEMA_VERSION = 16;
+export const CACHE_SCHEMA_VERSION = 17;
 
 export type ItemKind = "pr" | "issue";
 export type ItemState = "OPEN" | "CLOSED" | "MERGED";
@@ -141,6 +141,12 @@ export interface Comment {
   /** Review comments hang on a file and line; ordinary comments have neither. */
   path: string | null;
   line: number | null;
+  /**
+   * The review a review comment came from: the one whose threads it belongs to, though a reply made
+   * later joins it from a review of its own. Null for an ordinary comment, and for a review comment
+   * GitHub no longer ties to a review.
+   */
+  reviewId: string | null;
 }
 
 export interface ReviewThread {
@@ -151,6 +157,8 @@ export interface ReviewThread {
 
 /** A PR review as a whole: its summary body and verdict, apart from its inline comments. */
 export interface Review {
+  /** GitHub's node id, which a review comment names as the review it belongs to. */
+  id: string;
   author: string | null;
   /** Empty when the reviewer only left inline comments. */
   body: string;

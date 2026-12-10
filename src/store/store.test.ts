@@ -72,7 +72,7 @@ const itemDetail = (repo: string, number: number): ItemDetail => ({
   copilot: null,
   reviewDecision: null,
   merge: null,
-  comments: [{ author: "vieitesprefapp", body: "Comment", bodyHTML: "<p>Comment</p>", createdAt: "2026-01-02T03:04:05Z", url: "u", path: null, line: null }],
+  comments: [{ author: "vieitesprefapp", body: "Comment", bodyHTML: "<p>Comment</p>", createdAt: "2026-01-02T03:04:05Z", url: "u", path: null, line: null, reviewId: null }],
   reviewThreads: [],
   reviews: [],
   checks: [],
@@ -616,11 +616,11 @@ test("the cached shape and CACHE_SCHEMA_VERSION change together", () => {
     copilot: null,
     reviewDecision: "APPROVED",
     merge: { mergeable: "CONFLICTING", status: "BEHIND", viewerCanUpdateBranch: true },
-    comments: [{ author: "a", body: "b", bodyHTML: "<p>b</p>", createdAt: "c", url: "u", path: "p", line: 1 }],
+    comments: [{ author: "a", body: "b", bodyHTML: "<p>b</p>", createdAt: "c", url: "u", path: "p", line: 1, reviewId: null }],
     reviewThreads: [
-      { resolved: true, outdated: false, comments: [{ author: "a", body: "b", bodyHTML: "<p>b</p>", createdAt: "c", url: "u", path: "p", line: 1 }] },
+      { resolved: true, outdated: false, comments: [{ author: "a", body: "b", bodyHTML: "<p>b</p>", createdAt: "c", url: "u", path: "p", line: 1, reviewId: "R_1" }] },
     ],
-    reviews: [{ author: "a", body: "b", bodyHTML: "<p>b</p>", state: "COMMENTED", submittedAt: "d", url: "u" }],
+    reviews: [{ id: "R_1", author: "a", body: "b", bodyHTML: "<p>b</p>", state: "COMMENTED", submittedAt: "d", url: "u" }],
     checks: [{ name: "n", status: "s", conclusion: "c", url: "u" }],
     files: [{ path: "p", additions: 1, deletions: 1, patch: "x" }],
     commits: [{ oid: "o", abbreviatedOid: "a", headline: "h", author: "a", committedDate: "d", url: "u" }],
@@ -637,7 +637,7 @@ test("the cached shape and CACHE_SCHEMA_VERSION change together", () => {
   const hash = Bun.hash(shapeOf(repo).sort().join(" ") + "|" + shapeOf(detail).sort().join(" ")).toString(36);
 
   // Changing a cached type changes the hash: bump CACHE_SCHEMA_VERSION and update both literals here.
-  expect([CACHE_SCHEMA_VERSION, hash]).toEqual([16, "33lqyy22fevhg"]);
+  expect([CACHE_SCHEMA_VERSION, hash]).toEqual([17, "f64f03kszois"]);
 });
 
 test("incoming Links are the cached Items, in tracked repositories, that point at an Item; a newer detail row beats the listing", async () => {

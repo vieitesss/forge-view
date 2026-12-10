@@ -104,9 +104,12 @@ export interface RawComment {
   url: string;
   path?: string | null;
   line?: number | null;
+  /** Only a review comment carries one: the review it came from. */
+  pullRequestReview?: { id: string } | null;
 }
 
 export interface RawReview {
+  id: string;
   author: { login: string } | null;
   body: string;
   bodyHTML?: string;
@@ -339,11 +342,13 @@ export function toComment(raw: RawComment): Comment {
     url: raw.url,
     path: raw.path ?? null,
     line: raw.line ?? null,
+    reviewId: raw.pullRequestReview?.id ?? null,
   };
 }
 
 export function toReview(raw: RawReview): Review {
   return {
+    id: raw.id,
     author: raw.author?.login ?? null,
     body: raw.body ?? "",
     bodyHTML: raw.bodyHTML ?? "",

@@ -1182,7 +1182,7 @@ test("the Item header and each comment show the author's avatar inside the profi
   const { store, handler } = app();
   store.track("acme/app");
   store.putItem("acme/app", 5, detail("acme/app", 5, {
-    comments: [{ author: "bob", body: "hi", bodyHTML: "<p>hi</p>", createdAt: "2026-05-02T10:00:00Z", url: "https://x/c", path: null, line: null }],
+    comments: [{ author: "bob", body: "hi", bodyHTML: "<p>hi</p>", createdAt: "2026-05-02T10:00:00Z", url: "https://x/c", path: null, line: null, reviewId: null }],
   }));
 
   const html = await (await get(handler, "/item/acme/app/5")).text();
@@ -1198,7 +1198,7 @@ test("an Item and a comment with no author show ghost text and no avatar", async
   store.putItem("acme/app", 5, {
     ...base,
     item: { ...base.item, author: null },
-    comments: [{ author: null, body: "hi", bodyHTML: "<p>hi</p>", createdAt: "2026-05-02T10:00:00Z", url: "https://x/c", path: null, line: null }],
+    comments: [{ author: null, body: "hi", bodyHTML: "<p>hi</p>", createdAt: "2026-05-02T10:00:00Z", url: "https://x/c", path: null, line: null, reviewId: null }],
   });
 
   const html = await (await get(handler, "/item/acme/app/5")).text();
@@ -1446,7 +1446,7 @@ test("the review chip names the reviewers whose verdict GitHub's decision report
   const { store, handler } = app();
   store.track("acme/app");
   const review = (author: string, state: Review["state"], submittedAt: string): Review => ({
-    author, state, submittedAt, body: "", bodyHTML: "", url: `https://x/${author}`,
+    id: `PRR_${author}_${submittedAt}`, author, state, submittedAt, body: "", bodyHTML: "", url: `https://x/${author}`,
   });
   store.putItem("acme/app", 5, detail("acme/app", 5, {
     reviewDecision: "APPROVED",
@@ -1531,7 +1531,7 @@ test("an Item's page carries each body's GitHub HTML in the page's own chunks, w
   const { store, handler } = app();
   store.track("acme/app");
   store.putItem("acme/app", 5, detail("acme/app", 5, {
-    comments: [{ author: "bob", body: "a comment", bodyHTML: "<p>comment <em>html</em></p>", createdAt: "2026-05-02T10:00:00Z", url: "https://x/c", path: null, line: null }],
+    comments: [{ author: "bob", body: "a comment", bodyHTML: "<p>comment <em>html</em></p>", createdAt: "2026-05-02T10:00:00Z", url: "https://x/c", path: null, line: null, reviewId: null }],
   }));
 
   const next = chunks(await get(handler, "/item/acme/app/5"));
@@ -1737,7 +1737,7 @@ test("every page marks its GitHub link for the copy chord, with the title and th
 });
 
 test("History interleaves comments, review threads and commits, newest first", async () => {
-  const comment = (body: string, createdAt: string) => ({ author: "bob", body, bodyHTML: `<p>${body}</p>`, createdAt, url: "https://x/c", path: null, line: null });
+  const comment = (body: string, createdAt: string) => ({ author: "bob", body, bodyHTML: `<p>${body}</p>`, createdAt, url: "https://x/c", path: null, line: null, reviewId: null });
   const { store, handler } = app();
   store.track("acme/app");
   store.putItem("acme/app", 5, detail("acme/app", 5, {
@@ -1758,7 +1758,7 @@ test("History stamps are Intl dates in UTC, not sliced ISO", async () => {
   store.track("acme/app");
   // 23:30 UTC keeps its own day in UTC; an ambient zone east of it would roll over to May 3.
   store.putItem("acme/app", 5, detail("acme/app", 5, {
-    comments: [{ author: "bob", body: "late", bodyHTML: "<p>late</p>", createdAt: "2026-05-02T23:30:00Z", url: "https://x/c", path: null, line: null }],
+    comments: [{ author: "bob", body: "late", bodyHTML: "<p>late</p>", createdAt: "2026-05-02T23:30:00Z", url: "https://x/c", path: null, line: null, reviewId: null }],
   }));
 
   const html = await (await get(handler, "/item/acme/app/5")).text();
@@ -1767,11 +1767,11 @@ test("History stamps are Intl dates in UTC, not sliced ISO", async () => {
 });
 
 test("History shows a review body with its state at submittedAt and skips empty-body reviews", async () => {
-  const review = (body: string, state: "APPROVED" | "CHANGES_REQUESTED" | "COMMENTED", submittedAt: string) => ({ author: "copilot", body, bodyHTML: `<p>${body}</p>`, state, submittedAt, url: "https://x/review" });
+  const review = (body: string, state: "APPROVED" | "CHANGES_REQUESTED" | "COMMENTED", submittedAt: string) => ({ id: `PRR_${submittedAt}`, author: "copilot", body, bodyHTML: `<p>${body}</p>`, state, submittedAt, url: "https://x/review" });
   const { store, handler } = app();
   store.track("acme/app");
   store.putItem("acme/app", 5, detail("acme/app", 5, {
-    comments: [{ author: "bob", body: "older-comment", bodyHTML: "<p>older-comment</p>", createdAt: "2026-05-01T10:00:00Z", url: "https://x/c", path: null, line: null }],
+    comments: [{ author: "bob", body: "older-comment", bodyHTML: "<p>older-comment</p>", createdAt: "2026-05-01T10:00:00Z", url: "https://x/c", path: null, line: null, reviewId: null }],
     reviews: [
       review("Pull request overview", "COMMENTED", "2026-05-02T10:00:00Z"),
       review("", "APPROVED", "2026-05-03T10:00:00Z"),
@@ -1791,7 +1791,7 @@ test("History shows a review body with its state at submittedAt and skips empty-
 
 test("a review state outside the label map shows its own words, not 'undefined', and its class is escaped", async () => {
   const review = (body: string, state: string, submittedAt: string) =>
-    ({ author: "copilot", body, bodyHTML: `<p>${body}</p>`, state: state as Review["state"], submittedAt, url: "https://x/review" });
+    ({ id: `PRR_${submittedAt}`, author: "copilot", body, bodyHTML: `<p>${body}</p>`, state: state as Review["state"], submittedAt, url: "https://x/review" });
   const { store, handler } = app();
   store.track("acme/app");
   store.putItem("acme/app", 5, detail("acme/app", 5, {
@@ -1829,7 +1829,7 @@ test("a commit row is an icon with the date as its tooltip, no 'commit' word and
 });
 
 test("a resolved review thread is collapsed and an open one is not", async () => {
-  const thread = (resolved: boolean) => ({ resolved, outdated: false, comments: [{ author: "bob", body: "x", bodyHTML: "<p>x</p>", createdAt: "2026-05-03T10:00:00Z", url: "https://x", path: "a.ts", line: 1 }] });
+  const thread = (resolved: boolean) => ({ resolved, outdated: false, comments: [{ author: "bob", body: "x", bodyHTML: "<p>x</p>", createdAt: "2026-05-03T10:00:00Z", url: "https://x", path: "a.ts", line: 1, reviewId: null }] });
   const { store, handler } = app();
   store.track("acme/app");
   store.putItem("acme/app", 5, detail("acme/app", 5, { reviewThreads: [thread(true), thread(false)] }));
