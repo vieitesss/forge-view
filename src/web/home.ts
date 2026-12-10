@@ -70,9 +70,9 @@ const pinnedRow = (issue: Item, now: number): SafeHtml => itemRow(issue, PIN_FLA
 
 const sectionOpen = (repo: string): SafeHtml => html`<section class="repo-group" data-repo="${repo}">`;
 
-/** What stands in for a repository that has no cached listing yet. */
+/** What stands in for a repository that has no cached listing yet: what it is waiting on, and its shape. */
 export const skeletonSection = (repo: string): SafeHtml =>
-  html`${sectionOpen(repo)}<div class="skel head"></div><div class="skel"></div><div class="skel w60"></div></section>`;
+  html`${sectionOpen(repo)}<p class="muted" role="status">fetching ${repo} from GitHub…</p><div class="skel head"></div><div class="skel"></div><div class="skel w60"></div></section>`;
 
 /**
  * One Tracked Repository: its name, its way out, its In-flight PRs then its Pinned Issues, and the

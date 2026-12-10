@@ -533,9 +533,19 @@ test("a repository with no cached listing shows a skeleton, then its section onc
   const html = await (await get(handler, "/")).text();
 
   expect(poller.refreshed).toEqual(["acme/fresh"]);
-  expect(html).toContain(`<section class="repo-group" data-repo="acme/fresh"><div class="skel head">`);
+  expect(html).toContain(`<section class="repo-group" data-repo="acme/fresh">`);
   expect(html).toContain("__section(\"repo\"");
   expect(html).toContain("Brand new");
+});
+
+test("a skeleton section says which repository it is waiting for, in a line the page announces", async () => {
+  const { store: s, handler } = app({ poller: fakePoller(["acme/fresh"]) });
+  s.track("acme/fresh");
+
+  const html = await (await get(handler, "/")).text();
+
+  // The page holds open while GitHub answers: the words say for whom, instead of three grey boxes.
+  expect(html).toContain(`<p class="muted" role="status">fetching acme/fresh from GitHub…</p>`);
 });
 
 test("a poller error for a repository shows inline under its section", async () => {
