@@ -3263,6 +3263,23 @@ test("the shell is the reading column, and a list page or the Diff tab takes the
   expect(styleRule(".diff-split td.tx")).toContain("white-space: pre");
 });
 
+test("an unwrapped Split row scrolls inside its file's box, and not the page", () => {
+  // A `display: table` box ignores `overflow`: the rows it keeps unwrapped widened the table, the
+  // column and the document, and the page scrolled sideways with the header and the rail. Laid out
+  // as a block, the table is the box `.diff` gives `overflow: auto`, and its rows still lay out as a
+  // table, so the columns stay aligned and the long line scrolls inside the file.
+  expect(styleRule(".diff")).toContain("overflow: auto");
+  expect(styleRule(`html[data-diff-view="split"] .diff-split`)).toContain("display: block");
+});
+
+test("a Repo or Home row is one line, and only the narrow layout wraps it", () => {
+  // The row's fixed columns — state icon, #n, author, updated time — take what the title leaves,
+  // and above the rail's breakpoint the title is the one thing that gives, cut by its ellipsis.
+  expect(styleRule(".pr-row")).not.toContain("flex-wrap");
+  // Under that breakpoint there is no width left to give: the row breaks onto the next line.
+  expect(STYLES).toContain("@media (max-width: 700px) { .pr-row { flex-wrap: wrap; } }");
+});
+
 test("the panel is a viewport-tall column whose header heads it with the Agent button", () => {
   // The width is a page constant, defined where nothing has to match for it to exist: a fixed box
   // whose width falls back to `auto` shrink-to-fits, and the reply's one long code line then sizes
