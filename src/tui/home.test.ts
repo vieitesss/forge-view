@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import { createTestApp } from "tui";
 
 import { EPOCH, fakeClock } from "../fake-clock.ts";
+import { countingStore, type CountingStore } from "../counting-store.ts";
 import type { Item, ListedPR, RepoItems } from "../github/index.ts";
 import { openStore } from "../store/index.ts";
 import type { Store } from "../store/index.ts";
@@ -72,6 +73,8 @@ const listing = (repo: string, openPRs: ListedPR[], extra: Partial<RepoItems> = 
 interface Screen {
   app: ReturnType<typeof createTestApp>;
   store: Store;
+  /** The store, counting every call a pass makes to it. */
+  counted: CountingStore;
   clock: ReturnType<typeof fakeClock>;
   /** Every repository `refreshRepo` was asked for, in order. */
   refreshed: string[];
@@ -81,6 +84,8 @@ interface Screen {
   quits: () => number;
   /** Holds `refreshRepo` open: `release` lets the reload land. */
   release: () => void;
+  /** Draws a frame now, as the app draws one before a key arrives. */
+  draw: () => void;
   screen: () => string[];
   text: () => string;
 }
@@ -110,8 +115,10 @@ const show = (options: { columns?: number; rows?: number; warning?: string | nul
     },
   };
   let redraw = (): void => {};
+  // What Home reads through is counted; the poller and the test's own writes use the store itself.
+  const counted = countingStore(store);
   const home = homeScreen({
-    store,
+    store: counted.store,
     poller,
     clock,
     open: (url) => opened.push(url),
@@ -143,11 +150,15 @@ const show = (options: { columns?: number; rows?: number; warning?: string | nul
   return {
     app,
     store,
+    counted,
     clock,
     refreshed,
     opened,
     quits: () => quits,
     release,
+    draw: () => {
+      settle();
+    },
     screen: () => settle(),
     text: () => settle().join("\n"),
   };
@@ -188,6 +199,28 @@ test("Home groups In-flight PRs and then Pinned Issues under each repository, in
   const names = lines.map((line) => [line.includes("acme/busy"), line.includes("#7"), line.includes("#12")]);
   expect(names.findIndex(([header]) => header)).toBeLessThan(names.findIndex(([, seven]) => seven));
   expect(names.findIndex(([, seven]) => seven)).toBeLessThan(names.findIndex(([, , twelve]) => twelve));
+});
+
+test("a draw reads each repository's listing once, not once per section", () => {
+  const screen = busy(show({ columns: PREVIEW_MIN_COLUMNS - 1 }));
+
+  screen.counted.reset();
+  screen.screen();
+
+  // Two repositories: the group's header and its section read one listing between them.
+  expect(screen.counted.calls("getRepo")).toBe(2);
+});
+
+test("a keypress and the draw after it walk the store once, not twice", () => {
+  const screen = busy(show({ columns: PREVIEW_MIN_COLUMNS - 1 }));
+  screen.draw();
+
+  screen.counted.reset();
+  screen.app.press("j");
+
+  // One pass: the key reads the model the last draw built, and the draw after it builds a fresh one.
+  expect(screen.counted.calls("trackedRepositories")).toBe(1);
+  expect(screen.counted.calls("getRepo")).toBe(2);
 });
 
 test("an Item is two rows: the number, the title and the PR's flags; then the author and the age", () => {
@@ -407,6 +440,7 @@ test("the Preview counts incoming Links an Item has no Links of its own to", () 
     listing("acme/busy", [pr("acme/busy", 7, { links: [{ repo: "acme/busy", number: 12, kind: "closing" }] })], { openIssues: [issue("acme/busy", 12)] }),
   );
   screen.store.pin("acme/busy", 12);
+  screen.draw();
 
   // The Pinned Issue is the second Item: the Preview shows it, and it has no flags to show.
   screen.app.press("j");
@@ -416,6 +450,7 @@ test("the Preview counts incoming Links an Item has no Links of its own to", () 
 
 test("j and k move between Items, and the Preview follows", () => {
   const screen = busy(show({ columns: 120 }));
+  screen.draw();
 
   screen.app.press("j");
   expect(screen.text()).toContain("Pin me");
@@ -434,6 +469,7 @@ test("d and u move half a page, gg and G go to the ends, and the arrows move one
   const screen = show({ columns: PREVIEW_MIN_COLUMNS - 1, rows: 24 });
   screen.store.track("acme/busy");
   screen.store.putRepo("acme/busy", listing("acme/busy", Array.from({ length: 12 }, (_, i) => pr("acme/busy", i + 1, { title: `Item ${i + 1}` }))));
+  screen.draw();
 
   screen.app.press("G");
   expect(focused(screen, 12)).toBe(true);
@@ -534,6 +570,7 @@ test("p unpins the focused Pinned Issue, and a PR has nothing to unpin", () => {
   const screen = busy(show());
   screen.store.track("acme/quiet");
   screen.store.putRepo("acme/quiet", listing("acme/quiet", []));
+  screen.draw();
 
   // The Pinned Issue is the second Item; the PR above it has nothing to unpin.
   screen.app.press("p");
@@ -571,6 +608,7 @@ test("p starts the Item it lands on at its own top, as moving focus does", () =>
 
 test("o opens the focused Item on GitHub and y copies its link", () => {
   const screen = busy(show());
+  screen.draw();
 
   screen.app.press("o");
   screen.app.press("y");
@@ -594,6 +632,7 @@ test("y says so in a popup that clears itself", () => {
 
 test("R reloads every repository on screen, and the corner says reloading until they land", async () => {
   const screen = busy(show({ reloadHangs: true }));
+  screen.draw();
 
   screen.app.press("R");
 

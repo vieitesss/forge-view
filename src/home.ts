@@ -2,8 +2,8 @@
 // order, and how old they are. The website renders these as HTML (src/web/home.ts) and the TUI
 // draws them (src/tui/home.ts); neither one decides what Home holds.
 
-import type { Item, ListedPR } from "./github/index.ts";
-import type { Store } from "./store/index.ts";
+import type { Item, ListedPR, RepoItems } from "./github/index.ts";
+import type { Cached, Store } from "./store/index.ts";
 
 /** "3d ago" style age; the full timestamp stays in the title attribute. */
 export function ago(iso: string, now: number): string {
@@ -45,17 +45,17 @@ export function pinnedIssues(store: Store, repo: string): Item[] {
 
 /**
  * One Tracked Repository's home: its In-flight PRs then its Pinned Issues, newest first, and the
- * poller's error for it. Null — nothing on Home — when it has none of the three.
+ * poller's error for it. `listing` is the repository's cached listing, which the caller has read;
+ * null when nothing has fetched it. Null — nothing on Home — when it holds none of the three.
  */
-export function homeSection(store: Store, repo: string, error: string | null): HomeSection | null {
-  const cached = store.getRepo(repo);
-  const inFlight = cached?.value.openPRs.filter((pr) => pr.inFlight) ?? [];
+export function homeSection(store: Store, repo: string, error: string | null, listing: Cached<RepoItems> | null): HomeSection | null {
+  const inFlight = listing?.value.openPRs.filter((pr) => pr.inFlight) ?? [];
   const pins = [...pinnedIssues(store, repo)].sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt));
   if (!inFlight.length && !pins.length && !error) return null;
   return {
     repo,
-    name: cached?.value.repo ?? repo,
-    url: cached?.value.url ?? `https://github.com/${repo}`,
+    name: listing?.value.repo ?? repo,
+    url: listing?.value.url ?? `https://github.com/${repo}`,
     inFlight,
     pins,
     error,

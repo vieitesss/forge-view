@@ -1,12 +1,15 @@
 import { expect, test } from "bun:test";
-import { createTestApp } from "tui";
+import { createTestApp, type Frame, type Key, type Rect } from "tui";
 
 import { settle } from "../agent/fake-runner.ts";
+import { countingStore } from "../counting-store.ts";
 import { EPOCH, fakeClock } from "../fake-clock.ts";
 import type { GhRunner, Item, ListedPR, RepoItems } from "../github/index.ts";
 import { openStore } from "../store/index.ts";
 import type { Store } from "../store/index.ts";
 import { tuiParts } from "./app.ts";
+import { searchScreen } from "./search-screen.ts";
+import type { Screen } from "./screen.ts";
 
 const MINUTE = 60_000;
 
@@ -169,6 +172,7 @@ test("`/` opens Search over Home, which stays drawn behind it", async () => {
 
 test("`/` opens Search over the Repository view, and `esc` goes back to it", async () => {
   const tui = busy();
+  await tui.text();
   await tui.press("r");
 
   const text = await tui.press("/");
@@ -373,6 +377,80 @@ test("`?` with the results focused shows the keys Search answers", async () => {
   expect(text).toContain("type in the query");
   expect(text).toContain("gg / G");
   expect(text).toContain("close these keys");
+});
+
+/** A screen under Search that draws nothing and reads nothing: a pass over Search alone then reads
+ * the store only what Search itself asks for, which is what the counts below are. */
+const bareScreen = (): Screen => ({
+  breadcrumb: () => [],
+  draw: () => null,
+  key: () => false,
+  hints: () => "",
+  help: () => [],
+});
+
+/** A frame to draw into, and the body a screen draws itself in. */
+const drawable = (): { frame: Frame; body: Rect } => {
+  const app = createTestApp({ columns: 120, rows: 30, view: () => {}, keys: () => false });
+  return { frame: app.frame, body: { x: 0, y: 1, columns: 120, rows: 28 } };
+};
+
+/** A typed character, as the terminal sends one. */
+const typed = (text: string): Key => ({
+  name: "char",
+  text,
+  base: text,
+  event: "press",
+  ctrl: false,
+  alt: false,
+  shift: false,
+  alone: true,
+});
+
+test("Search builds its index once a pass, and a keystroke matches the query in the one it built", () => {
+  const clock = fakeClock();
+  const store = openStore(":memory:", clock);
+  store.track("acme/busy");
+  store.putRepo(
+    "acme/busy",
+    listing("acme/busy", [pr("acme/busy", 7, { title: "Fix the thing" })], { openIssues: [issue("acme/busy", 280)] }),
+  );
+  const counted = countingStore(store);
+  const screen = searchScreen(
+    {
+      store: counted.store,
+      poller: { status: () => ({ repos: [], backedOffUntil: null }), refreshRepo: async () => {} },
+      clock,
+      open: () => {},
+      redraw: () => {},
+      item: bareScreen,
+    },
+    bareScreen(),
+  );
+  const { frame, body } = drawable();
+
+  // One pass is the body, then the footer and the hints the app draws after it: one index for all
+  // three, so the store is read once.
+  screen.draw(frame, body);
+  screen.footer?.();
+  screen.hints();
+  expect(counted.calls("trackedRepositories")).toBe(1);
+  expect(counted.calls("getRepo")).toBe(1);
+
+  // A keystroke changes only the query: it matches the pass's index, exactly as the new query asks,
+  // and reads nothing from the store.
+  counted.reset();
+  screen.key(typed("f"), frame);
+  expect(counted.calls("trackedRepositories")).toBe(0);
+  expect(counted.calls("getRepo")).toBe(0);
+  expect(screen.footer?.()).toContain("enter open busy#7");
+
+  // The draw after a store change builds the index again, so the pass reads what it holds now.
+  counted.reset();
+  store.track("acme/new");
+  screen.draw(frame, body);
+  expect(counted.calls("trackedRepositories")).toBe(1);
+  expect(counted.calls("getRepo")).toBe(2);
 });
 
 // The whole screen, so a layout change shows in the diff as the screen it draws (as in home.test.ts).
