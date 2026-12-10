@@ -50,6 +50,13 @@ export class GraphQLRefused extends Error {
   }
 }
 
+/**
+ * Whether a failure's words are GitHub's for a node the account has not got — `Could not resolve to
+ * an Issue or PullRequest with the number of 9` — rather than a read that went wrong. The command's
+ * words are the only place this is said, so reading them is this module's job too.
+ */
+export const unresolved = (message: string | null): boolean => message !== null && /Could not resolve to an (?:Issue|PullRequest)\b/.test(message);
+
 /** One page of a GitHub connection, and how to ask for the next one. */
 export interface Connection<T> {
   nodes: T[];

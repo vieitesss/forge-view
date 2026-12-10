@@ -373,6 +373,22 @@ test("a part an Item turns out to have none of takes its slot out of the page", 
   expect(root.querySelectorAll("[data-part]").map((node) => node.dataset["part"])).toEqual(["head", "bar", "overview", "history", "panel"]);
 });
 
+test("the not-found section takes the skeleton's place when gh does not have the Item", () => {
+  const { root, pageOf } = itemSkeletonNodes();
+  expect(pageOf()).toBeDefined();
+
+  (globals["window"] as { __pending: Array<[string, unknown]> }).__pending = [
+    ["notfound", { html: `<h1>Not found</h1><p>No Issue or PR #5 in acme/app</p><p><a href="/">back home</a></p>` }],
+  ];
+
+  installSections();
+
+  // The whole skeleton goes, not one slot of it: the page says what it looked for and how to get home.
+  expect(pageOf()).toBeUndefined();
+  expect(textOf(root)).toContain("No Issue or PR #5 in acme/app");
+  expect(textOf(root)).toContain("back home");
+});
+
 test("a cold Item's Agent Panel starts folded, because the panel's own thread-start says it does", async () => {
   const { pageOf } = itemSkeletonNodes();
   // A skeleton knows nothing about the Thread, so it cannot say how the panel opens: the panel does.

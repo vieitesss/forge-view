@@ -1349,8 +1349,8 @@ const highlighted = (): Promise<void> =>
     if (!whenHighlighted(resolve)) resolve();
   });
 
-/** github-light's colour for a keyword, which `const` is and the rest of the line is not. */
-const KEYWORD = "#d73a49";
+/** github-light-default's colour for a keyword, which `const` is and the rest of the line is not. */
+const KEYWORD = "#cf222e";
 
 test("a code line's tokens are drawn in their theme colour once the highlighter lands", async () => {
   const screen = show({ files: SYNTAX });
@@ -1366,7 +1366,7 @@ test("a code line's tokens are drawn in their theme colour once the highlighter 
   // The removed line is the old file's, and the line's last punctuation keeps the theme's plain ink.
   const gone = screen.app.find("-const count = 1;")!;
   expect(screen.app.cell(gone.x + 1, gone.y).fg).toBe(KEYWORD);
-  expect(screen.app.cell(gone.x + 16, gone.y).fg).toBe("#24292e");
+  expect(screen.app.cell(gone.x + 16, gone.y).fg).toBe("#1f2328");
 });
 
 test("a focused code line keeps the band under its tokens", async () => {
@@ -1389,8 +1389,8 @@ test("a token is drawn in the colour of the scheme the terminal is on", async ()
     await highlighted();
     screen.draw();
     const added = screen.app.find("+const count = 2;")!;
-    // github-dark's keyword, where the light page draws the same cell in github-light's.
-    expect(screen.app.cell(added.x + 1, added.y).fg).toBe("#f97583");
+    // github-dark-default's keyword, where the light page draws the same cell in github-light-default's.
+    expect(screen.app.cell(added.x + 1, added.y).fg).toBe("#ff7b72");
   } finally {
     usePalette(LIGHT);
   }
@@ -1424,7 +1424,7 @@ test("a wrapped line's tokens are on the row the characters they cover are on", 
   // The first row opens the line, so it starts with the keyword; the row under it starts inside the
   // string the wrap cut, and takes the string's colour, not the colour of a word.
   expect(screen.app.cell(start.x + 1, start.y).fg).toBe(KEYWORD);
-  expect(screen.app.cell(start.x + 1, start.y + 1).fg).toBe("#032f62");
+  expect(screen.app.cell(start.x + 1, start.y + 1).fg).toBe("#0a3069");
 });
 
 test("in Split, each half is drawn with the tokens of the side of the patch it shows", async () => {
@@ -1454,7 +1454,7 @@ test("a sideways-scrolled line takes its tokens from where it now starts", async
   const y = lines.findIndex((line) => line.includes("«"));
   const line = lines[y] ?? "";
   expect(line).not.toContain("const label");
-  expect(screen.app.cell(line.indexOf("«") + 1, y).fg).toBe("#032f62");
+  expect(screen.app.cell(line.indexOf("«") + 1, y).fg).toBe("#0a3069");
 });
 
 /** One tab-indented Go line: `wrap` turns the tab into a space, and a row whose stretch is looked
@@ -1478,7 +1478,7 @@ test("a tab-indented line keeps its tokens with wrap on", async () => {
   // The tab became a space, and the row still starts at the keyword's own column of the line.
   expect(screen.app.cell(keyword.x, keyword.y).fg).toBe(KEYWORD);
   // The string two cells later is the string's colour, not the keyword's and not the line's ink.
-  expect(screen.app.cell(keyword.x + 7, keyword.y).fg).toBe("#032f62");
+  expect(screen.app.cell(keyword.x + 7, keyword.y).fg).toBe("#0a3069");
 });
 
 test("an added and a removed line take their band and gutter tint under the tokens", async () => {

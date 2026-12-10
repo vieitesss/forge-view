@@ -60,6 +60,13 @@ function handle(section: string, payload: SectionPayload): void {
     case "item":
       if (payload.part && fillItemPart(payload.part, payload.html ?? "")) mountItemPart(payload.part);
       return;
+    case "notfound": {
+      // gh does not have the Item: the whole skeleton the page started with gives way to the words
+      // the 404 page draws, in the tab that is already open.
+      const page = document.getElementById("item-page");
+      if (page) page.outerHTML = payload.html ?? "";
+      return;
+    }
     case "empty": {
       const empty = document.getElementById("home-empty");
       if (empty) empty.innerHTML = payload.html ?? "";

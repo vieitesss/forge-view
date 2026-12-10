@@ -61,6 +61,21 @@ test("a path nothing highlights has no tokens, and asks Shiki for nothing", () =
   expect(highlighterBuilds()).toBe(before);
 });
 
+test("a block is coloured with the themes GitHub draws today, not the legacy pair", async () => {
+  const text = SNIPPET.join("\n");
+  highlight("src/scheme.ts", "new", text); // asks for the language this path is written in
+  await highlighted();
+  const block = highlight("src/scheme.ts", "new", text)!;
+  /** The colour one scheme gives the token holding `word`. */
+  const colourOf = (word: string, scheme: "light" | "dark"): string =>
+    block.flatMap((line) => line).find((token) => token.text.includes(word))![scheme];
+
+  // github-dark-default's comment grey, where the legacy theme's #6a737d reads 3.24:1 on the added
+  // band; github-light-default's keyword, where the legacy #d73a49 read 4.33:1.
+  expect(colourOf("//", "dark")).toBe("#8B949E");
+  expect(colourOf("export", "light")).toBe("#CF222E");
+});
+
 test("a fence's word names the language a body's block is written in", () => {
   // A fence writes an extension (`ts`, `yml`) or the language's name in full (`typescript`, `go`).
   expect(fenceLanguage("ts")).toBe("typescript");

@@ -229,6 +229,9 @@ const textarea = (value: string, caret: [number, number] = [0, 0]) => {
     selectionEnd: caret[1],
     caret,
     focused: false,
+    isContentEditable: false,
+    // It is a textarea, so a keydown in it types: the panel reads this to tell `\` from a shortcut.
+    matches: (selector: string) => selector === "input, textarea, select",
     style: {} as Record<string, string>,
     scrollHeight: 26,
     offsetHeight: 26,
@@ -358,13 +361,16 @@ export function fakePage(
     toggleAttribute: (_name: string, value: boolean) => void (folded = value),
     querySelectorAll: () => [] as unknown[],
   };
+  /** The page's <main>: where a folded panel hands the caret back. */
+  const main = { focused: false, focus: (_options?: { preventScroll?: boolean }) => void (main.focused = true) };
   const agents = { innerHTML: "" };
   const alive = (nodes: Node[]) => nodes.filter((one) => !one.gone);
 
   globals["getComputedStyle"] = () => ({ lineHeight: "21px", fontSize: "14px" });
   globals["document"] = {
     addEventListener: (type: string, handler: (event: unknown) => void) => listeners.set(type, handler),
-    getElementById: (id: string) => (id === "item-page" ? host : id === "agent-panel" ? panel() : null),
+    getElementById: (id: string) =>
+      id === "item-page" ? host : id === "agent-panel" ? panel() : id === "main" ? main : null,
     querySelector: (selector: string) => {
       if (selector === ".thread-run.running") return alive(turns)[0] ?? null;
       if (selector === ".thread-run.failed") return alive(failing)[0] ?? null;
@@ -403,6 +409,8 @@ export function fakePage(
     turns: () => alive(turns),
     failing: () => alive(failing),
     folded: () => folded,
+    /** Whether the page itself took the caret back from the panel. */
+    pageFocused: () => main.focused,
     old,
     fresh,
     activity: () => folds,

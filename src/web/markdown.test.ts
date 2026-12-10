@@ -4,9 +4,10 @@ import { coloured, warmHighlighter, whenHighlighted } from "../highlight.ts";
 import { tokenStyles } from "./code.ts";
 import { renderMarkdown } from "./markdown.ts";
 
-/** The colour each of Shiki's two themes gives `const` and `=`: a keyword, in the light scheme and
- * the dark one. A worked example off the themes, not a second reading of the highlighter. */
-const KEYWORD = { light: "#D73A49", dark: "#F97583" };
+/** The colour github-light-default and github-dark-default give `const` and `=`: a keyword, in the
+ * light scheme and the dark one. A worked example off the themes, not a second reading of the
+ * highlighter. */
+const KEYWORD = { light: "#CF222E", dark: "#FF7B72" };
 
 /** A reply drawn with every colour the highlighter can give it, once the build is done: a page
  * waits for a language, never for the build. */

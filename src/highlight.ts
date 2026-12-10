@@ -12,9 +12,9 @@ import type { GrammarState, HighlighterCore, ThemedTokenWithVariants } from "shi
 /** One token of a highlighted block: the characters, and the colour each scheme gives them. */
 export interface Token {
   readonly text: string;
-  /** `#rrggbb` as `github-light` draws it. */
+  /** `#rrggbb` as `github-light-default` draws it. */
   readonly light: string;
-  /** `#rrggbb` as `github-dark` draws it. */
+  /** `#rrggbb` as `github-dark-default` draws it. */
   readonly dark: string;
 }
 
@@ -156,8 +156,10 @@ const FENCES = new Map<string, Language>([
 ]);
 
 /** The two schemes a token carries, by the theme that colours each: `codeToTokensWithThemes` keys
- * the colours it hands back by these, so `variants.light` is the light scheme's. */
-const THEME = { light: "github-light", dark: "github-dark" } as const;
+ * the colours it hands back by these, so `variants.light` is the light scheme's. The `-default`
+ * pair is the one GitHub draws with today: the legacy themes' comment grey reads 3.24:1 on a diff
+ * row's added band, and its orange 3.30:1, under the 4.5:1 code text needs. */
+const THEME = { light: "github-light-default", dark: "github-dark-default" } as const;
 
 /** How many blocks one cache keeps, as the Markdown cache keeps its bodies: a Diff of a large PR
  * asks for every hunk of every file it has shown, and the frames after it ask for them again. It is
@@ -320,7 +322,10 @@ async function build(): Promise<HighlighterCore> {
   builds++;
   return createHighlighterCore({
     engine: createOnigurumaEngine(import("shiki/wasm")),
-    themes: [import("shiki/themes/github-light.mjs"), import("shiki/themes/github-dark.mjs")],
+    themes: [
+      import("shiki/themes/github-light-default.mjs"),
+      import("shiki/themes/github-dark-default.mjs"),
+    ],
     langs: [],
   });
 }

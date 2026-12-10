@@ -105,8 +105,9 @@ test("a file with more than 400 changed lines starts collapsed, a smaller one op
   expect(html).toContain(`<details class="file" open><summary><span class="name">small.ts`);
 });
 
-/** The colour each of Shiki's two themes gives `const`: a keyword, a worked example off the themes. */
-const KEYWORD = { light: "#D73A49", dark: "#F97583" };
+/** The colour github-light-default and github-dark-default give `const`: a keyword, a worked example
+ * off the themes. */
+const KEYWORD = { light: "#CF222E", dark: "#FF7B72" };
 
 /**
  * Settles once the highlighter is built: a page waits for a language, never for the build, so a test
