@@ -22,8 +22,8 @@ export interface Palette {
   readonly addBg: Color;
   readonly delBg: Color;
   readonly hunkBg: Color;
-  /** The card a comment or a review body sits on, as the website's `.comment` takes the `--panel`
-   * the page's edges sit on. */
+  /** The panel a comment's or a review's body sits on, as the website's `.comment` takes the
+   * `--panel` its page's edges sit on. */
   readonly panelBg: Color;
 }
 

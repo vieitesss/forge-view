@@ -44,7 +44,7 @@ import {
 import { FOLD, NF, checksMark, copilotMark, flagSlots, itemMark, reviewMark, reviewStateMark, type Mark, type Tone } from "./icons.ts";
 import { FLAGS_COLUMNS, clampListTop } from "./item-list.ts";
 import { pageOf } from "./page.ts";
-import { palette } from "./palette.ts";
+import { palette, type Palette } from "./palette.ts";
 import { markdownLines, type Lay } from "./preview.ts";
 import type { HelpEntry, Intent, Screen, ScreenDeps } from "./screen.ts";
 
@@ -369,6 +369,19 @@ const iconX = (pane: Rect): number => pane.x + 2;
 const bodyX = (pane: Rect): number => iconX(pane) + KIND_COLUMNS;
 
 /**
+ * The frame an entry's body is laid out on: the same one, its styles told to give every span that
+ * asks for no background of its own the panel's. A body drawn with it shows the panel under its
+ * text, not just around it.
+ */
+const panelFrame = (frame: Frame): Frame => ({
+  ...frame,
+  styles: {
+    ...frame.styles,
+    style: (input: StyleInput): number => frame.styles.style({ ...input, bg: input.bg ?? palette().panelBg }),
+  },
+});
+
+/**
  * The body of an unfolded entry, laid out through the same Markdown the Overview draws: a comment
  * or a review body as it is, and a thread as one block per comment, each under its author.
  */
@@ -453,18 +466,27 @@ function drawEntryHead(frame: Frame, pane: Rect, entry: HistoryEntry, folded: bo
   text(frame, Math.max(titleX, ageX), y, age, paint(theme.muted), row);
 }
 
-/** One entry's body, indented under its header, from the top of the row below it; the pane clips it. */
-function drawEntryBody(frame: Frame, pane: Rect, view: HistoryView, entry: HistoryEntry, y: number, columns: number, lay: Lay): void {
+/**
+ * One entry's body, indented under its header, from the top of the row below it; the pane clips it.
+ * A comment's or a review's body sits on the panel, as the website's `.comment` card does.
+ */
+function drawEntryBody(frame: Frame, pane: Rect, view: HistoryView, entry: HistoryEntry, y: number, columns: number, panel: Lay): void {
   if (!foldsAtAll(entry) || foldedIn(view, entry)) return;
-  const muted = frame.styles.style(frame.theme.muted);
+  const { panelBg } = palette();
+  const muted = frame.styles.style({ ...frame.theme.muted, bg: panelBg });
+  const band = frame.styles.style({ bg: panelBg });
   const bottom = pane.y + pane.rows;
   let at = y;
-  for (const block of bodyBlocks(entry, frame, columns, lay)) {
+  for (const block of bodyBlocks(entry, panelFrame(frame), columns, panel)) {
     if (at >= bottom) return;
     // The block's top may sit above the pane, where its entry is scrolled partly out of sight: the
     // pane clips those rows, so the first row it draws starts the block at the offset they took.
     const top = Math.max(at, pane.y);
     const skip = top - at;
+    // The panel's band: the entry's whole text column, on every row the block takes — the blank
+    // and the wrapped ones included — so it runs from the title out to the pane's edge.
+    const rows = Math.min(at + Math.max(1, block.lines.length), bottom);
+    for (let row = top; row < rows; row += 1) text(frame, bodyX(pane), row, " ".repeat(columns), band, pane);
     let x = bodyX(pane);
     if (block.author !== null) {
       if (skip === 0) text(frame, x, at, block.author, muted, pane);
@@ -480,7 +502,7 @@ function drawEntryBody(frame: Frame, pane: Rect, view: HistoryView, entry: Histo
  * banded and every body under its own header. The pane is scrolled so the cursor's whole entry shows
  * while it fits, as the other lists scroll to their focus.
  */
-function drawHistory(frame: Frame, pane: Rect, view: HistoryView, now: number, lay: Lay): void {
+function drawHistory(frame: Frame, pane: Rect, view: HistoryView, now: number, lay: Lay, panel: Lay): void {
   const muted = frame.styles.style(frame.theme.muted);
   if (pane.rows < 1) return;
   if (!view.entries.length) {
@@ -521,7 +543,7 @@ function drawHistory(frame: Frame, pane: Rect, view: HistoryView, now: number, l
     if (y + heights[i]! <= content.y) continue;
     if (y >= content.y + content.rows) break;
     drawEntryHead(frame, content, entry, foldedIn(view, entry), i === view.cursor, y, now);
-    drawEntryBody(frame, content, view, entry, y + 1, columns, lay);
+    drawEntryBody(frame, content, view, entry, y + 1, columns, panel);
   }
 }
 
@@ -667,6 +689,14 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
 
   /** Caches the Overview's Markdown laid out for this width, once per frame's styles. */
   const lay = markdownLines();
+
+  /** The History's bodies on the panel, in a lay of its own: a laid-out Markdown keeps the styles it
+   * was made with, and the panel's colour is one of them, so each palette gets a fresh one. */
+  let panels: { scheme: Palette; lay: Lay } | null = null;
+  const panelLay = (): Lay => {
+    if (panels?.scheme !== palette()) panels = { scheme: palette(), lay: markdownLines() };
+    return panels.lay;
+  };
 
   /** The History tab's view: what the tab keeps between draws and between refreshes. */
   let historyView: HistoryView | null = null;
@@ -895,7 +925,7 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
       else if (pane.rows > 0) drawDiff(frame, pane, diffFor(detail), theme);
     } else if (state.tab === "history") {
       if (detail === null) loading();
-      else drawHistory(frame, pane, historyFor(detail), now, lay);
+      else drawHistory(frame, pane, historyFor(detail), now, lay, panelLay());
     }
 
     if (state.links.open && detail !== null) drawLinks(frame, pane, bottom, ordered(links), detail.item);
