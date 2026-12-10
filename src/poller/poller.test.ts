@@ -626,6 +626,74 @@ test("a repository already queued or in flight is asked for once", async () => {
   expect([...calls].sort()).toEqual([...repos].sort());
 });
 
+test("a repository the owner refreshed while it waited its turn is not fetched a second time", async () => {
+  const repos = Array.from({ length: 10 }, (_, index) => `acme/r${index}`);
+  const last = repos.at(-1) ?? "";
+  const { poller, calls, release } = releasedFetches(repos);
+  let landed = 0;
+
+  poller.refreshMissing(repos, () => {
+    landed += 1;
+  });
+  await drain();
+  expect(calls).toHaveLength(POLL_CONCURRENCY);
+
+  // `R` on the last one, still waiting its turn: it lands before the queue reaches it.
+  const refreshed = poller.refreshRepo(last);
+  release();
+  await refreshed;
+
+  for (let round = 0; round < 6; round += 1) {
+    release();
+    await drain();
+  }
+
+  // The queue found it cached and said so, instead of asking GitHub the same thing again.
+  expect([...calls].sort()).toEqual([...repos].sort());
+  expect(landed).toBe(repos.length);
+});
+
+test("stopping the poller starts no fetch that was still waiting its turn", async () => {
+  const repos = Array.from({ length: 10 }, (_, index) => `a/${index}`);
+  const { poller, calls, release } = releasedFetches(repos);
+
+  poller.refreshMissing(repos, () => {});
+  poller.start();
+  await drain();
+  const beforeStop = calls.length;
+  expect(beforeStop).toBe(POLL_CONCURRENCY);
+
+  poller.stop();
+  for (let round = 0; round < 6; round += 1) {
+    release();
+    await drain();
+  }
+
+  expect(calls).toHaveLength(beforeStop);
+});
+
+test("a screen's asks and the schedule's cycle never add up to more than POLL_CONCURRENCY", async () => {
+  const repos = Array.from({ length: 10 }, (_, index) => `a/${index}`);
+  const { poller, calls, peak, release } = releasedFetches(repos);
+
+  // The frame asked for every one of them at a cold start, in the other order, while the
+  // schedule's first cycle runs over the same cold store: two callers, one pool of workers.
+  poller.refreshMissing([...repos].reverse(), () => {});
+  poller.start();
+  await drain();
+  expect(calls).toHaveLength(POLL_CONCURRENCY);
+  expect(peak()).toBe(POLL_CONCURRENCY);
+
+  for (let round = 0; round < 6; round += 1) {
+    release();
+    await drain();
+  }
+  poller.stop();
+
+  expect([...calls].sort()).toEqual([...repos].sort());
+  expect(peak()).toBe(POLL_CONCURRENCY);
+});
+
 test("an Item fetched a moment ago is served from the cache, not refetched", async () => {
   const { poller, github, store, clock } = harness(["prefapp/daggerverse"]);
   store.putItem("prefapp/daggerverse", 465, itemDetail("prefapp/daggerverse", "pr", 465));
