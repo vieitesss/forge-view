@@ -8,6 +8,7 @@ import {
   type CopilotStatus,
   type Item,
   type ListedPR,
+  type Review,
   type ReviewDecision,
 } from "../github/index.ts";
 import type { Tone } from "./palette.ts";
@@ -27,6 +28,9 @@ export const NF = {
   approved: "\uF49E",
   changes: "\uF4D2",
   review: "\uF441",
+  commit: "\uF417",
+  comment: "\uF41F",
+  thread: "\uF442",
   dot: "\uF444",
   copilot: "\uF4B8",
   sync: "\uF46A",
@@ -70,6 +74,14 @@ const REVIEW_MARK: Record<ReviewDecision, Mark> = {
 export function reviewMark(pr: Pick<ListedPR, "isDraft" | "reviewDecision">): Mark | null {
   if (pr.isDraft) return null;
   return REVIEW_MARK[pr.reviewDecision ?? "REVIEW_REQUIRED"] ?? null;
+}
+
+/** A review's own state as the mark its History entry leads with: approved and changes requested
+ * keep their flags' marks, and the states no flag names wear the muted review mark. */
+export function reviewStateMark(state: Review["state"]): Mark {
+  if (state === "APPROVED") return REVIEW_MARK.APPROVED;
+  if (state === "CHANGES_REQUESTED") return REVIEW_MARK.CHANGES_REQUESTED;
+  return REVIEW_MARK.REVIEW_REQUIRED;
 }
 
 const CHECKS_MARK: Record<ChecksState, Mark> = {

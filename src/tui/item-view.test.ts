@@ -1,4 +1,4 @@
-import { expect, test } from "bun:test";
+import { afterEach, expect, test } from "bun:test";
 import { createTestApp } from "tui";
 
 import { EPOCH, fakeClock } from "../fake-clock.ts";
@@ -8,9 +8,12 @@ import type { Store } from "../store/index.ts";
 import { screenStack } from "./app.ts";
 import { homeScreen } from "./home.ts";
 import { NF } from "./icons.ts";
-import { LIGHT } from "./palette.ts";
+import { DARK, LIGHT, usePalette, type Palette } from "./palette.ts";
 import { itemScreen } from "./item-view.ts";
 import type { Screen } from "./screen.ts";
+
+/** Each test draws in the light scheme, whatever one it switched to. */
+afterEach(() => usePalette(LIGHT));
 
 /** Six minutes before the fake clock's now, so the header says how old the Item is. */
 const ago = (ms: number): string => new Date(EPOCH - ms).toISOString();
@@ -1347,12 +1350,12 @@ test("the History tab draws its entries newest first, each with its kind and its
   expect(thread).toBeLessThan(comment);
   expect(comment).toBeLessThan(resolved);
 
-  // The kind sits in a left column, the same one on every entry, and the title after it.
-  const kindColumn = lines[thread]!.indexOf("thread");
-  expect(lines[review]!.indexOf("review")).toBe(kindColumn);
-  expect(lines[commit]!.indexOf("commit")).toBe(kindColumn);
-  expect(lines[comment]!.indexOf("comment")).toBe(kindColumn);
-  expect(lines[thread]!.indexOf("src/github/app/auth.ts:42")).toBeGreaterThan(kindColumn);
+  // The kind's icon sits in a left column, the same one on every entry, two columns before the title.
+  const titleColumn = lines[thread]!.indexOf("src/github/app/auth.ts:42");
+  expect(lines[thread]![titleColumn - 2]).toBe(NF.thread);
+  expect(lines[review]!.indexOf(NF.changes)).toBe(titleColumn - 2);
+  expect(lines[commit]!.indexOf(NF.commit)).toBe(titleColumn - 2);
+  expect(lines[comment]!.indexOf(NF.comment)).toBe(titleColumn - 2);
 
   // The thread's summary, as the website writes it, and the age at the right edge.
   expect(lines[thread]).toContain("src/github/app/auth.ts:42   alambike · 2 comments · open");
@@ -1367,6 +1370,89 @@ test("the History tab draws its entries newest first, each with its kind and its
   // A resolved thread starts folded; an open one starts unfolded.
   expect(page.text()).toContain("Should this lock be per installation?");
   expect(page.text()).not.toContain("Is this still needed?");
+});
+
+test("each History kind leads with its icon and no kind word", () => {
+  const page = show({ rows: 40 });
+  page.store.track("acme/busy");
+  page.store.putItem("acme/busy", 7, withHistory());
+
+  page.app.press("2");
+  const lines = page.screen();
+  const row = (text: string): number => lines.findIndex((line) => line.includes(text));
+  const thread = row("src/github/app/auth.ts:42");
+  const kindColumn = lines[thread]!.indexOf(NF.thread);
+  // Each kind's own icon stands in the one kind column: the commit's, the comment's, the thread's,
+  // and the review's state's.
+  const heads: Array<readonly [number, string]> = [
+    [row("test(github): cover two installations refreshing at once"), NF.commit],
+    [row("alambike · changes requested"), NF.changes],
+    [thread, NF.thread],
+    [row("rgarcia-prefapp"), NF.comment],
+    [row("src/provisioner/client.ts:88"), NF.thread],
+  ];
+  for (const [at, glyph] of heads) expect(lines[at]![kindColumn]).toBe(glyph);
+
+  // The kind word is gone: left of the headline's own column sit the fold marker and the icon.
+  for (const [at] of heads) expect(lines[at]!.slice(0, kindColumn + 2)).not.toMatch(/\b(commit|comment|review|thread)/);
+
+  // A review wears its state's own tone; the kinds with no state of their own are drawn muted.
+  expect(page.app.cell(kindColumn, heads[1]![0]).fg).toBe(LIGHT.tone.bad);
+  expect(page.app.cell(kindColumn, heads[3]![0]).dim).toBe(true);
+});
+
+test("the timeline runs down the icons' column, from the first entry to the last", () => {
+  const page = show({ rows: 40 });
+  page.store.track("acme/busy");
+  page.store.putItem("acme/busy", 7, withHistory());
+
+  page.app.press("2");
+  const lines = page.screen();
+  const row = (text: string): number => lines.findIndex((line) => line.includes(text));
+  const iconColumn = lines[row("src/github/app/auth.ts:42")]!.indexOf(NF.thread);
+  const glyph = (at: number): string => lines[at]![iconColumn] ?? " ";
+
+  // The line runs through a body and through the blank row after an entry, so the icons sit on it.
+  expect(glyph(row("A second 401 must not be swallowed."))).toBe("│");
+  expect(glyph(row("test(github): cover two installations refreshing at once") + 1)).toBe("│");
+  // The cursor's band runs unbroken across its head row, the icon's column included.
+  expect(page.app.cell(iconColumn, row("test(github): cover two installations refreshing at once")).bg).toBe(LIGHT.focusBg);
+  // It stops at the last entry: nothing below the last icon carries it.
+  const last = row("src/provisioner/client.ts:88");
+  expect(glyph(last)).toBe(NF.thread);
+  for (let at = last + 1; at < lines.length; at += 1) expect(glyph(at)).not.toBe("│");
+});
+
+test("a comment's body sits on the panel, in either palette", () => {
+  const page = show({ rows: 40 });
+  page.store.track("acme/busy");
+  page.store.putItem(
+    "acme/busy",
+    7,
+    detail(pr("acme/busy", 7), {
+      comments: [said("issuecomment-1", ago(2 * DAY), "Hit this twice in prod.\n\nA second 401 must not be swallowed.", { author: "rgarcia-prefapp" })],
+    }),
+  );
+
+  page.app.press("2");
+  const onPanel = (scheme: Palette): void => {
+    const lines = page.screen();
+    const first = lines.findIndex((line) => line.includes("Hit this twice in prod."));
+    const second = lines.findIndex((line) => line.includes("A second 401 must not be swallowed."));
+    // The two paragraphs are one block, so the blank row between them is the body's own.
+    expect(second).toBe(first + 2);
+    const x = lines[first]!.indexOf("Hit this twice");
+    // The card runs from the body's text column on past the text: under the text, under the blank
+    // row between the paragraphs, and under the second paragraph.
+    for (const at of [first, first + 1, second]) expect(page.app.cell(x + 40, at).bg).toBe(scheme.panelBg);
+    // The text keeps its own ink on the card, rather than being painted over.
+    expect(page.app.cell(x, first).text).toBe("H");
+    expect(page.app.cell(x, first).bg).toBe(scheme.panelBg);
+  };
+
+  onPanel(LIGHT);
+  usePalette(DARK);
+  onPanel(DARK);
 });
 
 test("an Item with no History says nothing yet", () => {
@@ -1506,7 +1592,7 @@ test("enter, h and l fold the entry under the cursor, and h never goes back", ()
 
   page.app.press("2");
   // The cursor starts on the newest entry, the commit: one line, so there is nothing to fold.
-  expect(bandOf(page)).toContain("commit");
+  expect(bandOf(page)).toContain(NF.commit);
   const before = page.screen();
   page.app.press("enter");
   expect(page.screen()).toEqual(before);
@@ -1514,11 +1600,11 @@ test("enter, h and l fold the entry under the cursor, and h never goes back", ()
 
   // The review below it folds away and back, the cursor staying on its own entry.
   page.app.press("j");
-  expect(bandOf(page)).toContain("review");
+  expect(bandOf(page)).toContain(NF.changes);
   expect(page.text()).toContain("A second 401 must not be swallowed.");
   page.app.press("h");
   expect(page.text()).not.toContain("A second 401 must not be swallowed.");
-  expect(bandOf(page)).toContain("review");
+  expect(bandOf(page)).toContain(NF.changes);
   expect(bandOf(page).trimStart()).toStartWith("▸");
   page.app.press("l");
   expect(page.text()).toContain("A second 401 must not be swallowed.");
@@ -1591,7 +1677,7 @@ test("gd takes a thread to its line in the Diff, unfolded, and any other entry t
   expect(bandOf(page)).toContain("src/github/app/auth.ts:42");
   page.app.press("g");
   page.app.press("g");
-  expect(bandOf(page)).toContain("commit");
+  expect(bandOf(page)).toContain(NF.commit);
   page.app.press("g");
   page.app.press("d");
   expect(page.text()).toContain("Files");
