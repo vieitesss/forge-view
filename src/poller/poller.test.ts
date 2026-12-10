@@ -544,12 +544,15 @@ test("concurrent manual refreshes of one repository share a single fetch", async
 });
 
 /** A poller whose listing fetches only finish when the test releases them, and counts what ran at once. */
-const releasedFetches = (repos: string[]): { poller: Poller; calls: string[]; peak: () => number; release: () => void } => {
+const releasedFetches = (
+  repos: string[],
+): { poller: Poller; calls: string[]; probes: string[]; peak: () => number; release: () => void } => {
   const clock = fakeClock();
   const store = openStore(":memory:", clock);
   stores.push(store);
   for (const repo of repos) store.track(repo);
   const calls: string[] = [];
+  const probes: string[] = [];
   const releases: Array<() => void> = [];
   let active = 0;
   let peak = 0;
@@ -564,11 +567,20 @@ const releasedFetches = (repos: string[]): { poller: Poller; calls: string[]; pe
       return repoItems(repo);
     },
     fetchItem: async (repo, kind, number) => itemDetail(repo, kind, number),
-    fetchProbe: quietProbe,
+    fetchProbe: async (repo, etag) => {
+      probes.push(repo);
+      return { changed: false, etag };
+    },
     viewer: async () => OWNER,
     clock,
   });
-  return { poller, calls, peak: () => peak, release: () => releases.splice(0).forEach((resolve) => resolve()) };
+  return {
+    poller,
+    calls,
+    probes,
+    peak: () => peak,
+    release: () => releases.splice(0).forEach((resolve) => resolve()),
+  };
 };
 
 test("repositories a screen asks for are fetched POLL_CONCURRENCY at a time, after the asking turn", async () => {
@@ -674,7 +686,7 @@ test("stopping the poller starts no fetch that was still waiting its turn", asyn
 
 test("a screen's asks and the schedule's cycle never add up to more than POLL_CONCURRENCY", async () => {
   const repos = Array.from({ length: 10 }, (_, index) => `a/${index}`);
-  const { poller, calls, peak, release } = releasedFetches(repos);
+  const { poller, calls, probes, peak, release } = releasedFetches(repos);
 
   // The frame asked for every one of them at a cold start, in the other order, while the
   // schedule's first cycle runs over the same cold store: two callers, one pool of workers.
@@ -692,6 +704,9 @@ test("a screen's asks and the schedule's cycle never add up to more than POLL_CO
 
   expect([...calls].sort()).toEqual([...repos].sort());
   expect(peak()).toBe(POLL_CONCURRENCY);
+  // The cycle had nothing to add for what a screen already queued: no probe of a listing the
+  // poller was about to fetch anyway.
+  expect(probes).toEqual([]);
 });
 
 test("an Item fetched a moment ago is served from the cache, not refetched", async () => {

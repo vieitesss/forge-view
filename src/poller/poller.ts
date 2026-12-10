@@ -357,6 +357,9 @@ export function createPoller(deps: PollerDeps): Poller {
     cycling = true;
     try {
       for (const repo of tracked()) {
+        // A screen already asked for it and its fetch brings the whole listing: a pass over it now
+        // would only probe what this poller has just read.
+        if (queuedByScreen.has(repo) || repoFetches.has(repo)) continue;
         queue.push(async () => {
           // Untracked while it waited its turn: nothing to probe and nothing to fetch.
           if (!isTracked(repo)) return;
