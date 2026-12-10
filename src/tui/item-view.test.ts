@@ -1978,6 +1978,31 @@ test("the split stops at 60 columns, and where the History still has 39", () => 
   expect(wide.text()).toContain("newest first");
 });
 
+test("< and > start from the split the page draws, so the first key moves the divider", () => {
+  // A split larger than the page can hold is drawn clamped: `<` must narrow what shows, not the
+  // unclamped number the store remembers.
+  const roomy = openStore(":memory:", fakeClock());
+  roomy.putSetting("tui.item.split", "500");
+  const wide = show({ columns: 160, rows: 24, store: roomy });
+  wide.store.track("acme/busy");
+  wide.store.putItem("acme/busy", 7, withHistory());
+  expect(panesOf(wide).divider).toBe(119);
+  wide.app.press("<");
+  expect(panesOf(wide).divider).toBe(115);
+  expect(wide.store.setting("tui.item.split")).toBe("114");
+
+  // And one below the Overview's floor is drawn at the floor: `>` must widen from there.
+  const tight = openStore(":memory:", fakeClock());
+  tight.putSetting("tui.item.split", "10");
+  const narrow = show({ columns: 160, rows: 24, store: tight });
+  narrow.store.track("acme/busy");
+  narrow.store.putItem("acme/busy", 7, withHistory());
+  expect(panesOf(narrow).divider).toBe(61);
+  narrow.app.press(">");
+  expect(panesOf(narrow).divider).toBe(65);
+  expect(narrow.store.setting("tui.item.split")).toBe("64");
+});
+
 test("the Overview's body wraps at 80 columns however wide the split makes it", () => {
   const page = show({ columns: 200, rows: 24 });
   page.store.track("acme/busy");
@@ -2039,6 +2064,34 @@ test("a press on the divider takes the split, a drag moves it, and letting go en
   page.app.input("\x1b[<32;140;10M");
   expect(panesOf(page).divider).toBe(101);
   expect(page.store.setting("tui.item.split")).toBe("100");
+});
+
+test("leaving the two panes mid-drag ends the drag, so no release is missed", () => {
+  // `3` takes the panes away with the button still down, and the terminal stops reporting the
+  // mouse: the drag has to end with them, or the next bare drag moves the divider.
+  const page = show({ columns: 160, rows: 24 });
+  page.store.track("acme/busy");
+  page.store.putItem("acme/busy", 7, withHistory());
+  expect(panesOf(page).divider).toBe(81);
+  page.app.input("\x1b[<0;82;10M");
+  page.app.press("3");
+  page.text();
+  page.app.press("1");
+  page.text();
+  page.app.input("\x1b[<32;70;10M");
+  expect(panesOf(page).divider).toBe(81);
+  expect(page.store.setting("tui.item.split")).toBeNull();
+
+  // Narrowing below 150 columns with the button down does the same, and widening back does not
+  // hand the drag the mouse never ended back to the divider.
+  page.app.input("\x1b[<0;82;10M");
+  page.app.resize(140, 24);
+  page.text();
+  page.app.resize(160, 24);
+  page.text();
+  page.app.input("\x1b[<32;68;10M");
+  expect(panesOf(page).divider).toBe(81);
+  expect(page.store.setting("tui.item.split")).toBeNull();
 });
 
 test("the mouse is the terminal's only while the two panes show", () => {
