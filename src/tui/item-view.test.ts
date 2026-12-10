@@ -1038,13 +1038,13 @@ test("the footer lists the tabs the Item has, its Links count, and U only where 
 
   const issueFooter = issuePage.screen().find((line) => line.includes(" tabs ·"))!;
 
-  expect(issueFooter).toContain("1/2 tabs · j k scroll · < > = split · L Links (1)");
+  expect(issueFooter).toContain("1/2 tabs · j k scroll · L Links (1)");
   expect(issueFooter).not.toContain("U update branch");
 
   const behindPage = show();
   behindPage.store.track("acme/busy");
   behindPage.store.putItem("acme/busy", 7, behind("acme/busy", 7));
-  expect(behindPage.screen().find((line) => line.includes(" tabs ·"))).toContain("1/2/3 tabs · j k scroll · < > = split · L Links (0) · U update branch");
+  expect(behindPage.screen().find((line) => line.includes(" tabs ·"))).toContain("1/2/3 tabs · j k scroll · L Links (0) · U update branch");
 
   const upToDate = show();
   upToDate.store.track("acme/busy");
@@ -1058,7 +1058,7 @@ test("the default footer is the page's keys and the ones every screen answers", 
   page.store.putItem("acme/busy", 7, detail(pr("acme/busy", 7)));
 
   expect(page.screen().at(-1)?.trimEnd()).toBe(
-    "1/2/3 tabs · j k scroll · < > = split · L Links (0) · o y link · R reload · / search · ? help · q back",
+    "1/2/3 tabs · j k scroll · L Links (0) · o y link · R reload · / search · ? help · q back",
   );
 });
 
@@ -1940,7 +1940,7 @@ test("a PR's page draws the whole screen", () => {
 
 
     ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
-    1/2/3 tabs · j k scroll · < > = split · L Links (1) · U update branch · o y link · R reload · / search · ? help · q back"
+    1/2/3 tabs · j k scroll · L Links (1) · U update branch · o y link · R reload · / search · ? help · q back"
   `);
 });
 

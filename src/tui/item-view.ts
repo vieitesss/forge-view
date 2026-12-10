@@ -728,16 +728,19 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
     return false;
   }
 
-  /** What the footer says this page's keys do: only the tabs the Item has, `U` only where it writes
-   * a branch behind its base, and how many Links the page lists. On the Diff tab the Diff's own
-   * keys stand in for them, since it answers more of the page's than the page does there. */
+  /** What the footer says this page's keys do: only the tabs the Item has, the split's keys only
+   * while this frame draws both panes, `U` only where it writes a branch behind its base, and how
+   * many Links the page lists. On the Diff tab the Diff's own keys stand in for them, since it
+   * answers more of the page's than the page does there. */
   const keysLine = (): string => {
     const detail = detailNow();
     const item = itemNow();
     if (state.tab === "diff" && item?.kind === "pr") return DIFF_HINTS;
     if (state.tab === "history") return HISTORY_HINTS;
     const tabs = item?.kind === "pr" ? "1/2/3" : "1/2";
-    const parts = [`${tabs} tabs`, "j k scroll", "< > = split", `L Links (${item ? rowsOf(item).length : 0})`];
+    const parts = [`${tabs} tabs`, "j k scroll"];
+    if (panes(state.columns)) parts.push("< > = split");
+    parts.push(`L Links (${item ? rowsOf(item).length : 0})`);
     if (item !== null && behindBase(item, detail?.merge ?? null)) parts.push("U update branch");
     return parts.join(" · ");
   };
