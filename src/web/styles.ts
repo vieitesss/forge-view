@@ -459,10 +459,10 @@ html[data-diff-view="split"] .diff-split { display: table; }
 .diff-split td.ln.add { background: var(--add-num); } .diff-split td.ln.del { background: var(--del-num); }
 .diff .hunk { color: var(--muted); background: var(--hunk-bg); } .diff .note { color: var(--muted); }
 .diff-split td.gap { background: var(--gap-bg); }
-/* A token carries both schemes' colours, so the one page the server sends is coloured for the light
-   scheme and the dark one, and no highlighter reaches the browser. */
-.tk { color: var(--l); }
-@media (prefers-color-scheme: dark) { .tk { color: var(--d); } }
+/* A token's span carries the class its colour pair was named with: the page's own token stylesheet
+   (web/code.ts, emitted in the head) gives that class both schemes' colours, so the one page the
+   server sends is coloured for the light scheme and the dark one, and no highlighter reaches the
+   browser. The tk class marks a token span for the browser's split view; it paints nothing. */
 .tab-pane { display: none; }
 html[data-tab="overview"] .tab-pane[data-pane="overview"], html[data-tab="history"] .tab-pane[data-pane="history"], html[data-tab="diff"] .tab-pane[data-pane="diff"],
 html[data-tab="prs"] .tab-pane[data-pane="prs"], html[data-tab="issues"] .tab-pane[data-pane="issues"],

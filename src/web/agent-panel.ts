@@ -21,6 +21,7 @@ import { openImplementation, type Implementation, type RexRunner } from "../impl
 import type { Poller } from "../poller/index.ts";
 import { parseItemRef } from "../repo-id.ts";
 import type { Store } from "../store/index.ts";
+import { tokenStyles } from "./code.ts";
 import type { SafeHtml } from "./html.ts";
 import { sameOrigin } from "./same-origin.ts";
 import {
@@ -363,7 +364,8 @@ export function createAgentPanel(deps: AgentPanelDeps): AgentPanel {
   /**
    * GET /api/agent-panel/<owner>/<name>/<n>: the Agent button and the Agent Panel as the Item page
    * renders them, so the browser updates them in place instead of reloading the page. A reply's code
-   * is coloured before it is sent, as the page's is.
+   * is coloured before it is sent, as the page's is, and the token palette travels with it: a reply
+   * may draw a colour pair the page had not drawn when it was served.
    */
   async function panelSwap(owner: string, name: string, rawNumber: string): Promise<Response> {
     const ref = panelRef(owner, name, rawNumber);
@@ -371,7 +373,7 @@ export function createAgentPanel(deps: AgentPanelDeps): AgentPanel {
     const detail = store.getItem(ref.repo, ref.number)?.value;
     if (!detail) return new Response("not found", { status: 404 });
     const { button, panel: aside } = await coloured(() => partsOf(detail));
-    return Response.json({ button: String(button), panel: String(aside) });
+    return Response.json({ button: String(button), panel: String(aside), tokens: tokenStyles() });
   }
 
   /**

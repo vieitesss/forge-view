@@ -20,19 +20,16 @@ const SPLIT = `<table class="diff diff-split"><tr class="hunk"><td class="ln"></
 
 const text = (value: string) => ({ textContent: value });
 
-/** One token span as the server writes it: its characters, and the colour each scheme gives them. */
-type Shown = { text: string; light: string; dark: string };
+/** One token span as the server writes it: its characters, and the class naming its colour pair. */
+type Shown = { text: string; cls: string };
 
-/** One stacked line's text cell as the page has it: the marker, then a span per token when the file's
- * language is one Forge View highlights. */
+/** One stacked line's text cell as the page has it: the marker, then a span per run of colour when
+ * the file's language is one Forge View highlights. */
 const cell = (row: Row, tokens: readonly Shown[]) => ({
   textContent: `${MARK[row.kind]}${row.text}`,
   querySelectorAll: (selector: string) =>
     selector === ".tk"
-      ? tokens.map((token) => ({
-          textContent: token.text,
-          style: { getPropertyValue: (name: string) => (name === "--l" ? token.light : token.dark) },
-        }))
+      ? tokens.map((token) => ({ textContent: token.text, classList: ["tk", token.cls] }))
       : [],
 });
 
@@ -159,7 +156,7 @@ test("the rows read off the stacked lines rebuild the split table the server use
 });
 
 test("the split table keeps the colours the stacked lines were drawn with", () => {
-  const KEYWORD: Shown = { text: "one", light: "#D73A49", dark: "#F97583" };
+  const KEYWORD: Shown = { text: "one", cls: "t7" };
   const file = stacked(parsePatch(patch), (row) => (row.kind === "add" && row.text === "one" ? [KEYWORD] : []));
   const { buttons, click, show } = page("split", [file]);
 
@@ -168,8 +165,9 @@ test("the split table keeps the colours the stacked lines were drawn with", () =
   click(buttons[1]!);
 
   const built = file.built[0]?.markup ?? "";
-  // The one token the server drew, on the cell whose stacked line had it, with both schemes' colours.
-  expect(built).toContain(`<td class="tx add"><span class="tk" style="--l:${KEYWORD.light};--d:${KEYWORD.dark}">one</span></td>`);
+  // The one run the server drew, on the cell whose stacked line had it, in the class it was painted
+  // with: the browser copies the class, never the colours behind it.
+  expect(built).toContain(`<td class="tx add"><span class="tk ${KEYWORD.cls}">one</span></td>`);
   // A line the server drew plain stays plain: its text is the cell's own.
   expect(built).toContain(`<td class="tx ctx">ctx</td>`);
 });

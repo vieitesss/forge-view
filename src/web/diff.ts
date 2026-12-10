@@ -9,8 +9,7 @@
 
 import { COLLAPSE_OVER, MARK, parsePatch, type Row, type SplitRow } from "../diff.ts";
 import type { ChangedFile } from "../github/index.ts";
-import type { Token } from "../highlight.ts";
-import { textHtml } from "./code.ts";
+import { textHtml, type Painted } from "./code.ts";
 import { html, type SafeHtml } from "./html.ts";
 import type { CodeInk } from "./ink.ts";
 
@@ -19,7 +18,7 @@ export type InkOf = (path: string, rows: readonly Row[]) => CodeInk | null;
 
 /** The colours a row's text is drawn with, on the side of the patch it is on: a removal takes the
  * old file's, an addition the new file's, and a context row is on both. */
-const tokensAt = (ink: CodeInk | null, row: Row, side: "old" | "new"): readonly Token[] | undefined =>
+const tokensAt = (ink: CodeInk | null, row: Row, side: "old" | "new"): readonly Painted[] | undefined =>
   ink === null ? undefined : (side === "old" ? ink.old : ink.new).get(row);
 
 const num = (n: number | null): SafeHtml => html`<span class="ln">${n}</span>`;
@@ -35,7 +34,7 @@ const KEEP_PATCHES = 64;
  */
 const parsed = new Map<string, Row[]>();
 
-function rowsOf(patch: string): Row[] {
+export function rowsOf(patch: string): Row[] {
   const known = parsed.get(patch);
   if (known !== undefined) return known;
   const rows = parsePatch(patch);
@@ -73,11 +72,17 @@ export function splitHtml(rows: SplitRow[], ink: CodeInk | null = null): SafeHtm
 }
 
 function fileBlock(file: ChangedFile, inkOf: InkOf): SafeHtml {
-  const open = file.additions + file.deletions <= COLLAPSE_OVER && html` open`;
+  const open = startsOpen(file);
   const rows = file.patch ? rowsOf(file.patch) : [];
-  const body = rows.length ? stackedHtml(rows, inkOf(file.path, rows)) : html`<p class="muted">No diff shown</p>`;
-  return html`<details class="file"${open}><summary><span class="name">${file.path}</span> <span class="add-count">+${file.additions}</span> <span class="del-count">−${file.deletions}</span></summary>${body}</details>`;
+  // Only a file that starts open has its code on screen: a folded one is drawn plain, and read the
+  // first time the owner opens it.
+  const body = rows.length ? stackedHtml(rows, open ? inkOf(file.path, rows) : null) : html`<p class="muted">No diff shown</p>`;
+  return html`<details class="file"${open && html` open`}><summary><span class="name">${file.path}</span> <span class="add-count">+${file.additions}</span> <span class="del-count">−${file.deletions}</span></summary>${body}</details>`;
 }
+
+/** Whether a file's block starts open — and so whether its code is on screen and coloured: a file of
+ * more than `COLLAPSE_OVER` changed lines starts folded, in both front ends. */
+export const startsOpen = (file: ChangedFile): boolean => file.additions + file.deletions <= COLLAPSE_OVER;
 
 /** The Diff pane's content for a PR: heading with totals, the view switch, one block per file. */
 export function diffPane(files: ChangedFile[], inkOf: InkOf = () => null): SafeHtml {

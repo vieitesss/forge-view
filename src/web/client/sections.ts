@@ -6,6 +6,7 @@ import { mountPageGraph } from "./graph.ts";
 import { mountAgentPanel } from "./agent-panel.ts";
 import { syncSplitViews } from "./diff.ts";
 import { syncTab } from "./tabs.ts";
+import { paintTokens } from "./tokens.ts";
 
 export interface SectionPayload {
   repo?: string;
@@ -16,6 +17,9 @@ export interface SectionPayload {
   list?: string;
   /** An Item page's part: the one slot of the page this section's markup belongs in. */
   part?: string;
+  /** The token palette the markup names its code colours in: a part can draw a colour pair the page
+   * was not drawn with, and its class is only a colour once this is the page's stylesheet. */
+  tokens?: string;
 }
 
 /** The page's element for a repository: Home's section waiting to become it, or the Repo page itself. */
@@ -45,6 +49,7 @@ function fillList(repo: string, tab: string, list: string, html: string): void {
 }
 
 function handle(section: string, payload: SectionPayload): void {
+  paintTokens(payload.tokens);
   switch (section) {
     case "repo":
       if (payload.repo) replaceRepo(payload.repo, payload.html ?? "");

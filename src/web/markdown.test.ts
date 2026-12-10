@@ -1,14 +1,31 @@
 import { expect, test } from "bun:test";
 
-import { coloured } from "../highlight.ts";
+import { coloured, warmHighlighter, whenHighlighted } from "../highlight.ts";
+import { tokenStyles } from "./code.ts";
 import { renderMarkdown } from "./markdown.ts";
 
 /** The colour each of Shiki's two themes gives `const` and `=`: a keyword, in the light scheme and
  * the dark one. A worked example off the themes, not a second reading of the highlighter. */
 const KEYWORD = { light: "#D73A49", dark: "#F97583" };
 
-/** A reply drawn with every colour the highlighter can give it. */
-const drawn = (text: string): Promise<string> => coloured(() => String(renderMarkdown(text)));
+/** A reply drawn with every colour the highlighter can give it, once the build is done: a page
+ * waits for a language, never for the build. */
+const drawn = async (text: string): Promise<string> => {
+  warmHighlighter();
+  await new Promise<void>((resolve) => {
+    if (!whenHighlighted(resolve)) resolve();
+  });
+  return coloured(() => String(renderMarkdown(text)));
+};
+
+/** The palette's class for a colour pair, read off the page's token stylesheet. */
+const classOf = (light: string, dark: string): string => {
+  const css = tokenStyles();
+  const [lightRules = "", darkRules = ""] = css.split("@media (prefers-color-scheme: dark)");
+  const classes = [...lightRules.matchAll(/\.(t\d+)\{color:(#[0-9a-f]{6})\}/gi)].map((match) => [match[1]!, match[2]!] as const);
+  const darkOf = new Map([...darkRules.matchAll(/\.(t\d+)\{color:(#[0-9a-f]{6})\}/gi)].map((match) => [match[1]!, match[2]!]));
+  return classes.find(([cls, colour]) => colour === light && darkOf.get(cls) === dark)?.[0] ?? "";
+};
 
 test("a fence word that names an Object.prototype key is an unknown language, and the reply after it is still coloured", async () => {
   for (const info of ["constructor", "__proto__", "__defineGetter__"]) {
@@ -18,10 +35,12 @@ test("a fence word that names an Object.prototype key is an unknown language, an
   }
 });
 
-test("a fenced block in a language Forge View knows comes back as a span per token, both schemes' colours", async () => {
+test("a fenced block in a language Forge View knows comes back as a span per run, in the class its colour pair was named", async () => {
   const html = await drawn(["```ts", "const a = 1;", "```"].join("\n"));
+  const keyword = classOf(KEYWORD.light, KEYWORD.dark);
 
-  expect(html).toContain(`<span class="tk" style="--l:${KEYWORD.light};--d:${KEYWORD.dark}">const</span>`);
+  expect(keyword).not.toBe("");
+  expect(html).toContain(`<span class="tk ${keyword}">const</span>`);
   // The line's text is still the line's text, between and around the spans.
   expect(html).toContain(">a<");
   expect(html).toContain(">1<");
@@ -43,8 +62,9 @@ test("a fence Forge View has no language for keeps the plain block it was", asyn
 });
 
 test("a fence's language is spelled the way a reply spells it", async () => {
+  const keyword = classOf(KEYWORD.light, KEYWORD.dark);
   for (const info of ["ts", "typescript", "TypeScript"]) {
     const html = await drawn([`\`\`\`${info}`, "const a = 1;", "```"].join("\n"));
-    expect(html).toContain(`--l:${KEYWORD.light};--d:${KEYWORD.dark}`);
+    expect(html).toContain(`<span class="tk ${keyword}">const</span>`);
   }
 });

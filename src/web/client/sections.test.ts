@@ -384,3 +384,21 @@ test("a cold Item's Agent Panel starts folded, because the panel's own thread-st
 
   expect(pageOf()?.hasAttribute("data-thread-folded")).toBe(true);
 });
+
+test("a part that names a colour pair the page was not drawn with brings its palette with it", () => {
+  // A token's colour lives in the page's own token stylesheet (`web/code.ts`), which the head
+  // carries: a part drawn after the page can name a pair it has never heard of.
+  const style = { id: "token-styles", textContent: ".t0{color:#111111}" };
+  globals["document"] = {
+    getElementById: (id: string) => (id === "token-styles" ? style : null),
+    querySelectorAll: () => [],
+  };
+  const palette = `.t0{color:#111111}.t1{color:#222222}@media (prefers-color-scheme: dark){.t0{color:#333333}.t1{color:#444444}}`;
+  globals["window"] = {
+    __pending: [["item", { part: "diff", html: `<div class="tab-pane" data-pane="diff" data-part="diff"><span class="tk t1">x</span></div>`, tokens: palette }]],
+  };
+
+  installSections();
+
+  expect(style.textContent).toBe(palette);
+});

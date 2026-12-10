@@ -5,7 +5,7 @@
 // arrive in a streamed section after this script ran.
 
 import { MARK, pairRows, type Row } from "../../diff.ts";
-import type { Token } from "../../highlight.ts";
+import type { Painted } from "../code.ts";
 import { splitHtml } from "../diff.ts";
 import type { CodeInk } from "../ink.ts";
 
@@ -16,14 +16,16 @@ const KINDS = ["hunk", "add", "del", "ctx", "note"] as const;
 
 const lineNumber = (cell: Element): number | null => (cell.textContent ? Number(cell.textContent) : null);
 
-/** The tokens one stacked line's text cell was drawn with, read off the spans the server put in it:
- * the characters are the span's own, and each sequence's colour sits in the custom property the CSS
- * reads for it. */
-const tokensOf = (cell: Element): readonly Token[] =>
+/** The class naming one run's colour, on the token spans the server wrote: `t` and the pair's
+ * number. A span without one is a run the palette would not name, and it is drawn plain. */
+const PAIR = /^t\d+$/;
+
+/** The runs one stacked line's text cell was drawn with, read off the spans the server put in it:
+ * the characters are the span's own, and its colour is the palette class it carries. */
+const tokensOf = (cell: Element): readonly Painted[] =>
   [...cell.querySelectorAll<HTMLElement>(".tk")].map((span) => ({
     text: span.textContent ?? "",
-    light: span.style.getPropertyValue("--l"),
-    dark: span.style.getPropertyValue("--d"),
+    cls: [...span.classList].find((name) => PAIR.test(name)) ?? "",
   }));
 
 /** One file's stacked lines as the browser reads them back: its rows, and the colours each side of
@@ -37,7 +39,7 @@ export interface Drawn {
  * and the colours the spans its text was drawn with. */
 export function drawnFrom(stacked: Element): Drawn {
   const rows: Row[] = [];
-  const ink = { old: new Map<Row, readonly Token[]>(), new: new Map<Row, readonly Token[]>() };
+  const ink = { old: new Map<Row, readonly Painted[]>(), new: new Map<Row, readonly Painted[]>() };
   for (const line of stacked.querySelectorAll(".dl")) {
     const kind = KINDS.find((known) => line.classList.contains(known));
     if (!kind) continue;

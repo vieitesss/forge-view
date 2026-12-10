@@ -1,8 +1,9 @@
 import { expect, test } from "bun:test";
 
 import { pairRows, parsePatch } from "../diff.ts";
-import { coloured } from "../highlight.ts";
+import { coloured, warmHighlighter, whenHighlighted } from "../highlight.ts";
 import { tokenisedLines } from "../tui/diff-ink.ts";
+import { tokenStyles } from "./code.ts";
 import { diffPane } from "./diff.ts";
 import { inkOf } from "./ink.ts";
 
@@ -85,9 +86,31 @@ test("a file with more than 400 changed lines starts collapsed, a smaller one op
 /** The colour each of Shiki's two themes gives `const`: a keyword, a worked example off the themes. */
 const KEYWORD = { light: "#D73A49", dark: "#F97583" };
 
+/**
+ * Settles once the highlighter is built: a page waits for a language, never for the build, so a test
+ * that wants colours says when the build is done before it draws.
+ */
+const warmed = async (): Promise<void> => {
+  warmHighlighter();
+  await new Promise<void>((resolve) => {
+    if (!whenHighlighted(resolve)) resolve();
+  });
+};
+
 /** A one-file pane drawn with every colour the highlighter can give it. */
-const drawn = (path: string, patch: string): Promise<string> =>
-  coloured(() => String(diffPane([{ path, additions: 1, deletions: 1, patch }], inkOf)));
+const drawn = async (path: string, patch: string): Promise<string> => {
+  await warmed();
+  return coloured(() => String(diffPane([{ path, additions: 1, deletions: 1, patch }], inkOf)));
+};
+
+/** The palette's class for a colour pair, read off the page's token stylesheet. */
+const classOf = (light: string, dark: string): string => {
+  const css = tokenStyles();
+  const [lightRules = "", darkRules = ""] = css.split("@media (prefers-color-scheme: dark)");
+  const classes = [...lightRules.matchAll(/\.(t\d+)\{color:(#[0-9a-f]{6})\}/gi)].map((match) => [match[1]!, match[2]!] as const);
+  const darkOf = new Map([...darkRules.matchAll(/\.(t\d+)\{color:(#[0-9a-f]{6})\}/gi)].map((match) => [match[1]!, match[2]!]));
+  return classes.find(([cls, colour]) => colour === light && darkOf.get(cls) === dark)?.[0] ?? "";
+};
 
 test("a path whose extension names an Object.prototype key is unknown, and the file after it is still coloured", async () => {
   const one = "@@ -1,1 +1,1 @@\n-const a = 1;\n+const a = 2;";
@@ -101,21 +124,30 @@ test("a path whose extension names an Object.prototype key is unknown, and the f
 
 test("a file that starts folded is drawn plain: nobody has opened its code", async () => {
   const patch = ["@@ -0,0 +1,401 @@", ...Array.from({ length: 401 }, (_, i) => `+const a${i} = ${i};`)].join("\n");
+  await warmed();
   const before = tokenisedLines();
   const html = String(await coloured(() => diffPane([{ path: "src/folded.ts", additions: 401, deletions: 0, patch }], inkOf)));
 
   expect(html).toContain(`<details class="file"><summary><span class="name">src/folded.ts`);
-  expect(html).not.toContain('class="tk"');
+  expect(html).not.toContain('class="tk');
   expect(tokenisedLines()).toBe(before);
 });
 
 test("a hunk's added line is drawn in the file's language's colours, both schemes on one span", async () => {
   const html = await drawn("a.ts", ["@@ -1,1 +1,2 @@", " const a = 1;", "+const b = a < 2 && a;"].join("\n"));
+  const keyword = classOf(KEYWORD.light, KEYWORD.dark);
 
-  // The keyword's span carries github-light's colour and github-dark's: the scheme is the reader's.
-  expect(html).toContain(`<span class="tk" style="--l:${KEYWORD.light};--d:${KEYWORD.dark}">const</span>`);
+  // The keyword's run carries the class the palette named its pair, and the page's stylesheet has
+  // both schemes' colours for that class: the scheme is the reader's, not the server's.
+  expect(keyword).not.toBe("");
+  expect(html).toContain(`<span class="tk ${keyword}">const</span>`);
+  expect(tokenStyles()).toContain(`.${keyword}{color:${KEYWORD.light}}`);
+  const dark = tokenStyles().slice(tokenStyles().indexOf("@media (prefers-color-scheme: dark)"));
+  expect(dark).toContain(`.${keyword}{color:${KEYWORD.dark}}`);
+  // A colour sits in a class, never in an inline style the browser would read per span.
+  expect(html).not.toContain("style=");
   // The added line keeps its marker and its own text, escaped, with the spans on top of them.
-  expect(html).toContain(`<div class="dl add"><span class="ln"></span><span class="ln">2</span><span class="tx">+<span class="tk"`);
+  expect(html).toContain(`<div class="dl add"><span class="ln"></span><span class="ln">2</span><span class="tx">+<span class="tk `);
   expect(html).toContain("&lt;");
   expect(html).toContain("&amp;&amp;");
 });
@@ -136,5 +168,5 @@ test("a page drawn again, as its poll draws it, reads its Diff through the highl
 
   // The same patch is the same rows, so the colours it was drawn with are already there.
   expect(tokenisedLines()).toBe(before);
-  expect(again).toContain('class="tk"');
+  expect(again).toContain('class="tk ');
 });

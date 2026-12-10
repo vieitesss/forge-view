@@ -1,6 +1,7 @@
 // Server-side HTML shared by every page. `html` templates (html.ts), no framework.
 
 import { repoShort } from "../repo-id.ts";
+import { tokenStyles } from "./code.ts";
 import { repoHref } from "./hrefs.ts";
 import { html, raw, type Child, type SafeHtml } from "./html.ts";
 import { BRAND_ICON, HOME_ICON, SEARCH_ICON, SIDEBAR_COLLAPSE_ICON, SIDEBAR_EXPAND_ICON, SPRITE } from "./icons.ts";
@@ -114,6 +115,7 @@ ${PRELOADED_FONTS.map((font) => html`<link rel="preload" href="/fonts/${font}" a
 <script>try{var s=localStorage.getItem("forge-sidebar");if(s==="collapsed")document.documentElement.dataset.sidebar=s;if(localStorage.getItem("forge-diff-view")==="split")document.documentElement.dataset.diffView="split"}catch(e){}
 window.__pending=[];window.__section=function(n,p){window.__pending.push([n,p])};</script>
 <link rel="stylesheet" href="/assets/styles.css?v=${STYLES_VERSION}">
+<style id="token-styles">${raw(tokenStyles())}</style>
 </head>
 <body>
 <a class="skip-link" href="#main">Skip to content</a>
