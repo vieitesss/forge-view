@@ -72,15 +72,22 @@ const rowsOf = (listing: RepoItems, tab: Tab, side: Side, now: number): SafeHtml
 /** What stands in a list the document left out until its own section lands: the rows' shape, greyed. */
 const LIST_SKELETON = html`<div class="skel"></div><div class="skel"></div><div class="skel w60"></div>`;
 
+/** Whether the document carries this list's rows itself, or draws a skeleton for the section that has them. */
+const carried = (tab: Tab, side: Side): boolean => tab === FIRST.tab && side === FIRST.list;
+
+/** One list's slot: the rows the document carries, or the skeleton its section replaces in place. */
+const listSlot = (tab: Tab, side: Side, cached: Cached<RepoItems> | null, now: number): SafeHtml =>
+  html`<div class="repo-list" data-list="${side}"${!carried(tab, side) && html` data-waiting`}>${listOf(tab, side, cached, now)}</div>`;
+
 /** One list of a pane, or the skeleton its section will replace. */
 const listOf = (tab: Tab, side: Side, cached: Cached<RepoItems> | null, now: number): Child => {
   if (!cached) return null;
-  return tab === FIRST.tab && side === FIRST.list ? rowsOf(cached.value, tab, side, now) : LIST_SKELETON;
+  return carried(tab, side) ? rowsOf(cached.value, tab, side, now) : LIST_SKELETON;
 };
 
 /** One tab pane: the switch, then the open list and the closed list, only one of them shown. */
 const pane = (tab: Tab, label: string, cached: Cached<RepoItems> | null, counts: [number, number] | null, now: number): SafeHtml =>
-  html`<div class="tab-pane" data-pane="${tab}">${counts && html`${listSwitch(tab, counts[0], counts[1], label)}<div class="repo-list" data-list="open">${listOf(tab, "open", cached, now)}</div><div class="repo-list" data-list="closed">${listOf(tab, "closed", cached, now)}</div>`}</div>`;
+  html`<div class="tab-pane" data-pane="${tab}">${counts && html`${listSwitch(tab, counts[0], counts[1], label)}${listSlot(tab, "open", cached, now)}${listSlot(tab, "closed", cached, now)}`}</div>`;
 
 /** One list the document left out: the pane it belongs to, the side, and the rows that fill it. */
 export interface RepoList {
@@ -127,7 +134,7 @@ export function repoPage(repo: string, cached: Cached<RepoItems> | null, error: 
 
 /** What stands in for a repository with no cached listing: the poller's answer replaces it. */
 export const repoSkeleton = (repo: string): SafeHtml =>
-  html`<div id="repo-page" data-repo="${repo}"><div class="item-sticky"><div class="skel head"></div></div><div class="skel"></div><div class="skel w60"></div></div>`;
+  html`<div id="repo-page" data-repo="${repo}" data-waiting><div class="item-sticky"><div class="skel head"></div></div><div class="skel"></div><div class="skel w60"></div></div>`;
 
 /** A repository outside the Allowlist: its name, the way to GitHub and the way to track it. */
 export const untrackedRepo = (repo: string): SafeHtml =>

@@ -331,7 +331,7 @@ const streams = (part: ItemPartName): part is PanePart => STREAMED_PARTS.some((s
 
 /** One tab's pane, greyed: what stands in it until its own section lands. */
 const waitedPane = (pane: PanePart): SafeHtml =>
-  html`<div class="tab-pane" data-pane="${pane}" data-part="${pane}"><div class="skel"></div><div class="skel"></div><div class="skel w60"></div></div>`;
+  html`<div class="tab-pane" data-pane="${pane}" data-part="${pane}" data-waiting><div class="skel"></div><div class="skel"></div><div class="skel w60"></div></div>`;
 
 /** The Agent Panel's empty slot: the section that carries the panel lands in it. */
 const WAITED_PANEL = html`<div data-part="panel"></div>`;

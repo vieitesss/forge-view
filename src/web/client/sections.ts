@@ -45,7 +45,9 @@ function fillList(repo: string, tab: string, list: string, html: string): void {
   const slot = pane && withData(pane, "[data-pane]", "pane", tab);
   // The rows container, never the Open / Closed switch the pane draws above it with the same side.
   const target = slot && withData(slot, ".repo-list[data-list]", "list", list);
-  if (target) target.innerHTML = html;
+  if (!target) return;
+  target.innerHTML = html;
+  target.removeAttribute("data-waiting"); // its own section landed: the ended-document check leaves it alone
 }
 
 function handle(section: string, payload: SectionPayload): void {
@@ -129,6 +131,23 @@ export function installSections(): void {
   window.__pending = [];
   window.__section = handle as (section: string, payload: unknown) => void;
   for (const [section, payload] of pending) handle(section, payload as SectionPayload);
+}
+
+/** What a skeleton leaves behind when the stream ended before its section did: the line, and the way back. */
+const ABANDONED = `<p class="muted" role="status">This part did not load. <a href="">Reload</a></p>`;
+
+/**
+ * Gives every skeleton the document ended without filling a line in its place: a stream that broke
+ * mid-page (a restart, a dropped connection, a throw) would otherwise leave it animating forever.
+ * Only a finished document counts — one still streaming has not failed to send anything yet.
+ */
+export function fillAbandonedSections(): void {
+  for (const node of document.querySelectorAll("[data-waiting]")) {
+    // The waiting node is the slot itself (a tab's pane, a list, a page), which the page's own rules
+    // find by the attributes it carries: the line goes inside the slot, and only the hook goes.
+    node.innerHTML = ABANDONED;
+    node.removeAttribute("data-waiting");
+  }
 }
 
 declare global {

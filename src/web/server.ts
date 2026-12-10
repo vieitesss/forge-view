@@ -385,14 +385,15 @@ export function createHandler(deps: AppDeps): (request: Request) => Promise<Resp
       }
       // What the page already shows, part by part, as its own read drew it. A poll that renders the
       // same page sends nothing: re-sending a part costs its graph, its open files and any focus
-      // inside it, for markup that is the same. A page that arrived from nothing has nothing yet.
-      const shown = drawn === null ? new Map<string, string>() : new Map(drawn.parts.map((part) => [part.part, String(part.html)]));
+      // inside it, for markup that is the same. A page that arrived from nothing has nothing yet, so
+      // the read's parts all land there, and the ones the skeleton guessed and the Item lacks go.
+      const shown = drawn === null ? null : new Map(drawn.parts.map((part) => [part.part, String(part.html)]));
       const now = new Map((await pageOf(fresh.value)).parts.map((part) => [part.part, String(part.html)]));
       for (const part of swapped) {
         const html = now.get(part) ?? ""; // no markup: the Item has no such part, so its slot goes
         // A part the page has none of and the read has none of is the same page: an Issue draws no
         // Diff, so a poll of an unchanged one must not send the empty markup that would remove it.
-        if ((shown.get(part) ?? "") === html) continue;
+        if (shown !== null && (shown.get(part) ?? "") === html) continue;
         send("item", { part, html, tokens: tokenStyles() });
       }
     });

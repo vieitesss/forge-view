@@ -75,8 +75,8 @@ test("the document carries one tab's content, and the stream carries the other t
   // History and Diff are not: each is the greyed slot its own section lands in.
   expect(document).not.toContain("a comment");
   expect(document).not.toContain("src/a.ts");
-  expect(document).toContain(`<div class="tab-pane" data-pane="history" data-part="history"><div class="skel"></div>`);
-  expect(document).toContain(`<div class="tab-pane" data-pane="diff" data-part="diff"><div class="skel"></div>`);
+  expect(document).toContain(`<div class="tab-pane" data-pane="history" data-part="history" data-waiting><div class="skel"></div>`);
+  expect(document).toContain(`<div class="tab-pane" data-pane="diff" data-part="diff" data-waiting><div class="skel"></div>`);
 
   // The stream carries them, a section each, from the read the document already made.
   expect(itemStreamedParts(parts).map((part) => part.part)).toEqual(["history", "diff"]);
