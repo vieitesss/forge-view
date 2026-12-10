@@ -79,7 +79,7 @@ interface Screen {
 }
 
 /** Home on a test app, as src/tui/home.test.ts builds it, for a Repository view pushed over it. */
-const show = (options: { columns?: number; rows?: number } = {}): Screen => {
+const show = (options: { columns?: number; rows?: number; errors?: Record<string, string> } = {}): Screen => {
   const clock = fakeClock();
   const store = openStore(":memory:", clock);
   const refreshed: string[] = [];
@@ -87,7 +87,7 @@ const show = (options: { columns?: number; rows?: number } = {}): Screen => {
   const opened: string[] = [];
   const poller = {
     status: () => ({
-      repos: store.trackedRepositories().map((repo) => ({ repo, lastSuccessAt: null, lastError: null })),
+      repos: store.trackedRepositories().map((repo) => ({ repo, lastSuccessAt: null, lastError: options.errors?.[repo] ?? null })),
       backedOffUntil: null,
     }),
     refreshRepo: async (repo: string): Promise<void> => {
@@ -370,6 +370,17 @@ test("a repository nothing has fetched is asked for outside the frame's turn, on
   screen.text();
   screen.text();
   expect(screen.missing).toEqual([["acme/busy"], ["acme/busy"]]);
+});
+
+test("a repository nothing has cached says why its fetch failed, before the first listing lands", () => {
+  const screen = show({ columns: 120, rows: 30, errors: { "acme/busy": "HTTP 502" } });
+  screen.store.track("acme/busy");
+
+  // Home draws the repository it cannot fill; `r` opens the view over the same nothing.
+  screen.text();
+  screen.app.press("r");
+
+  expect(screen.text()).toContain("could not refresh: HTTP 502");
 });
 
 test("x and any other key cancels: nothing is untracked and the footer goes back to the keys", async () => {

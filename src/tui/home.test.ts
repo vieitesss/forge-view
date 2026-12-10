@@ -605,6 +605,25 @@ test("the Preview summarises the repository a header has the focus on, from the 
   expect(screen.text()).toContain("1 Pinned Issue");
 });
 
+test("a half g chord does not survive enter or l on a group header", async () => {
+  const screen = await busy(show({ columns: 120, rows: 24 }));
+
+  for (const open of ["enter", "l"]) {
+    // The keys start on the first In-flight PR; `k` puts them on its repository's header.
+    screen.app.press("k");
+    screen.app.press("g");
+    screen.app.press(open);
+    screen.text();
+    // Back on Home, the focus stays on the header: the key that opened it forgot the half chord.
+    screen.app.press("escape");
+    screen.text();
+    screen.app.press("g");
+
+    // A single `g` leaves the focus on the header, whose Preview is the repository's summary.
+    expect(screen.text()).toContain("1 In-flight PR");
+  }
+});
+
 test("the Preview counts incoming Links an Item has no Links of its own to", async () => {
   const screen = show({ columns: 120 });
   screen.store.track("acme/busy");
