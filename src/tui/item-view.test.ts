@@ -1,4 +1,4 @@
-import { expect, test } from "bun:test";
+import { afterEach, expect, test } from "bun:test";
 import { createTestApp } from "tui";
 
 import { EPOCH, fakeClock } from "../fake-clock.ts";
@@ -8,9 +8,12 @@ import type { Store } from "../store/index.ts";
 import { screenStack } from "./app.ts";
 import { homeScreen } from "./home.ts";
 import { NF } from "./icons.ts";
-import { LIGHT } from "./palette.ts";
+import { DARK, LIGHT, usePalette, type Palette } from "./palette.ts";
 import { itemScreen } from "./item-view.ts";
 import type { Screen } from "./screen.ts";
+
+/** Each test draws in the light scheme, whatever one it switched to. */
+afterEach(() => usePalette(LIGHT));
 
 /** Six minutes before the fake clock's now, so the header says how old the Item is. */
 const ago = (ms: number): string => new Date(EPOCH - ms).toISOString();
@@ -1358,6 +1361,38 @@ test("the timeline runs down the icons' column, from the first entry to the last
   const last = row("src/provisioner/client.ts:88");
   expect(glyph(last)).toBe(NF.thread);
   for (let at = last + 1; at < lines.length; at += 1) expect(glyph(at)).not.toBe("│");
+});
+
+test("a comment's body sits on the panel, in either palette", () => {
+  const page = show({ rows: 40 });
+  page.store.track("acme/busy");
+  page.store.putItem(
+    "acme/busy",
+    7,
+    detail(pr("acme/busy", 7), {
+      comments: [said("issuecomment-1", ago(2 * DAY), "Hit this twice in prod.\n\nA second 401 must not be swallowed.", { author: "rgarcia-prefapp" })],
+    }),
+  );
+
+  page.app.press("2");
+  const onPanel = (scheme: Palette): void => {
+    const lines = page.screen();
+    const first = lines.findIndex((line) => line.includes("Hit this twice in prod."));
+    const second = lines.findIndex((line) => line.includes("A second 401 must not be swallowed."));
+    // The two paragraphs are one block, so the blank row between them is the body's own.
+    expect(second).toBe(first + 2);
+    const x = lines[first]!.indexOf("Hit this twice");
+    // The card runs from the body's text column on past the text: under the text, under the blank
+    // row between the paragraphs, and under the second paragraph.
+    for (const at of [first, first + 1, second]) expect(page.app.cell(x + 40, at).bg).toBe(scheme.panelBg);
+    // The text keeps its own ink on the card, rather than being painted over.
+    expect(page.app.cell(x, first).text).toBe("H");
+    expect(page.app.cell(x, first).bg).toBe(scheme.panelBg);
+  };
+
+  onPanel(LIGHT);
+  usePalette(DARK);
+  onPanel(DARK);
 });
 
 test("an Item with no History says nothing yet", () => {

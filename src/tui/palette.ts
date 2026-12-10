@@ -22,6 +22,9 @@ export interface Palette {
   readonly addBg: Color;
   readonly delBg: Color;
   readonly hunkBg: Color;
+  /** The card a comment or a review body sits on, as the website's `.comment` takes the `--panel`
+   * the page's edges sit on. */
+  readonly panelBg: Color;
 }
 
 /** The website's light scheme, and the TUI's colours until the terminal says its background is
@@ -32,6 +35,7 @@ export const LIGHT: Palette = {
   addBg: "#dafbe1",
   delBg: "#ffebe9",
   hunkBg: "#ececee",
+  panelBg: "#f7f7f8",
 };
 
 /**
@@ -45,6 +49,7 @@ export const DARK: Palette = {
   addBg: "#12281b",
   delBg: "#2b1614",
   hunkBg: "#121213",
+  panelBg: "#151516",
 };
 
 let current: Palette = LIGHT;
