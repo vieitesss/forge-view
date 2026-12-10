@@ -65,10 +65,10 @@ const parts = (options: { quit?: () => void; store?: Store; rows?: number; warni
 // A test that asks for the dark palette puts the light one back for the rest of the file.
 afterEach(() => usePalette(LIGHT));
 
-test("the timer draws what the poller wrote, without a key", () => {
+test("the timer draws what the poller wrote, without a key", async () => {
   const tui = parts();
   tui.store.track("acme/busy");
-  tui.store.putRepo("acme/busy", {
+  await tui.store.putRepo("acme/busy", {
     repo: "acme/busy",
     url: "https://github.com/acme/busy",
     openPRs: [pr(7)],
@@ -83,13 +83,13 @@ test("the timer draws what the poller wrote, without a key", () => {
   expect(tui.app.screen().join("\n")).toContain("#7");
 });
 
-test("y raises no timer of its own: the tick retires the popup, and stopping leaves nothing pending", () => {
+test("y raises no timer of its own: the tick retires the popup, and stopping leaves nothing pending", async () => {
   // Watches only for a timer scheduled by the popup itself: the parts' own tick is injected.
   const timers = spyOn(globalThis, "setTimeout");
   try {
     const tui = parts();
     tui.store.track("acme/busy");
-    tui.store.putRepo("acme/busy", {
+    await tui.store.putRepo("acme/busy", {
       repo: "acme/busy",
       url: "https://github.com/acme/busy",
       openPRs: [pr(7)],
@@ -136,9 +136,9 @@ test("stopping the parts cancels the redraw, once", () => {
 });
 
 /** A Home with one PR that carries a diff in its body: the focused row, and the Preview's diff. */
-const homeWithDiff = (tui: ReturnType<typeof parts>): void => {
+const homeWithDiff = async (tui: ReturnType<typeof parts>): Promise<void> => {
   tui.store.track("acme/busy");
-  tui.store.putRepo("acme/busy", {
+  await tui.store.putRepo("acme/busy", {
     repo: "acme/busy",
     url: "https://github.com/acme/busy",
     openPRs: [{ ...pr(7), checks: "SUCCESS", body: "```diff\n@@ -1,2 +1,2 @@\n-const b = 2;\n+const b = 3;\n```" }],
@@ -156,9 +156,9 @@ const itemRow = (lines: readonly string[]): number => {
   return y;
 };
 
-test("a dark terminal draws the focused row and a body's diff in the dark palette", () => {
+test("a dark terminal draws the focused row and a body's diff in the dark palette", async () => {
   const tui = parts({ rows: 24 });
-  homeWithDiff(tui);
+  await homeWithDiff(tui);
   tui.tick();
   tui.app.settle();
 
@@ -178,9 +178,9 @@ test("a dark terminal draws the focused row and a body's diff in the dark palett
   expect(tui.app.cell(lines[removed]!.indexOf("-const b = 2;"), removed).bg).toBe(DARK.delBg);
 });
 
-test("a light answer, or none, keeps the light palette", () => {
+test("a light answer, or none, keeps the light palette", async () => {
   const tui = parts();
-  homeWithDiff(tui);
+  await homeWithDiff(tui);
   tui.tick();
   tui.app.settle();
 
@@ -194,9 +194,9 @@ test("a light answer, or none, keeps the light palette", () => {
   expect(tui.app.cell(0, itemRow(tui.app.screen())).bg).toBe(LIGHT.focusBg);
 });
 
-test("only the background's answer picks the palette, not another question's", () => {
+test("only the background's answer picks the palette, not another question's", async () => {
   const tui = parts();
-  homeWithDiff(tui);
+  await homeWithDiff(tui);
   tui.tick();
   tui.app.settle();
 
@@ -586,12 +586,12 @@ test("a late intent that lands after the app stopped is dropped, and draws nothi
   expect(redraws).toBe(0);
 });
 
-test("a store that fails under a draw draws its error, and the app lives on", () => {
+test("a store that fails under a draw draws its error, and the app lives on", async () => {
   // A store, as both front ends keep it, with Home drawing from it. Nothing here touches the disk,
   // so the read that fails fails every time rather than when SQLite's page cache misses.
   const real = openStore(":memory:", fakeClock());
   real.track("acme/busy");
-  real.putRepo("acme/busy", {
+  await real.putRepo("acme/busy", {
     repo: "acme/busy",
     url: "https://github.com/acme/busy",
     openPRs: [pr(7)],

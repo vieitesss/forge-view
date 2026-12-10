@@ -40,8 +40,12 @@ export interface Store {
   /** Unpins; refused (false) for a repository outside the Allowlist, so no pin outlives untrack either. */
   unpin(repo: string, number: number): boolean;
   getRepo(repo: string): Cached<RepoItems> | null;
-  /** Stores the listing; refused (false) for a repository not in the Allowlist, so no row outlives untrack. */
-  putRepo(repo: string, items: RepoItems): boolean;
+  /**
+   * Stores the listing, refusing (false) for a repository not in the Allowlist, so no row outlives
+   * untrack. Compressing a listing is the biggest write the store makes, so it happens away from
+   * the main thread, and a caller is told when the row is there.
+   */
+  putRepo(repo: string, items: RepoItems): Promise<boolean>;
   /** Issues and PRs share one number space per repository, so an Item is found by number alone. */
   getItem(repo: string, number: number): Cached<ItemDetail> | null;
   /** Stores the detail; refused (false) for a repository not in the Allowlist. */
@@ -95,6 +99,15 @@ const itemKey = (repo: string, number: number): string => `item:${repo}:${number
 
 const encode = (value: unknown): Uint8Array => Bun.zstdCompressSync(JSON.stringify(value));
 
+/**
+ * What `encode` gives, compressed away from the main thread: a landing listing is hundreds of
+ * kilobytes of zstd, and the frame that landed it is still drawing. A test hands in its own to
+ * decide when a compression finishes.
+ */
+export type Compress = (value: unknown) => Promise<Uint8Array>;
+
+const encodeOffThread: Compress = (value) => Bun.zstdCompress(JSON.stringify(value));
+
 const decode = <T>(stored: Uint8Array): T =>
   JSON.parse(new TextDecoder().decode(Bun.zstdDecompressSync(stored))) as T;
 
@@ -102,7 +115,11 @@ const decode = <T>(stored: Uint8Array): T =>
  * Opens the database, creating it and its directory when missing. `":memory:"` gives a
  * throwaway store, which is what the tests use.
  */
-export function openStore(path: string = defaultStorePath(), clock: Clock = systemClock): Store {
+export function openStore(
+  path: string = defaultStorePath(),
+  clock: Clock = systemClock,
+  compress: Compress = encodeOffThread,
+): Store {
   if (path !== ":memory:") mkdirSync(dirname(path), { recursive: true });
   const db = new Database(path, { create: true });
 
@@ -244,11 +261,28 @@ export function openStore(path: string = defaultStorePath(), clock: Clock = syst
   // reads what it just stored, and decoding the bytes back would be that frame paying for a value
   // it already has. What is memoised is the caller's own object, handed on as it stands — as what a
   // read decodes is — so no caller writes to it.
-  const writeCache = (repo: string, key: string, value: unknown, items: Item[]): boolean => {
-    const stored = encode(value);
+  const writeCache = (repo: string, key: string, value: unknown, stored: Uint8Array, items: Item[]): boolean => {
     if (!write.immediate(repo, key, stored, items)) return false;
     decoded.set(key, { stored, value });
     return true;
+  };
+
+  // The write of a key that has not finished yet. The writes of one key land in the order they
+  // were made whatever order their compressions finish in, so the last write made is the one
+  // stored, as a synchronous store's was.
+  const writing = new Map<string, Promise<unknown>>();
+  const inWriteOrder = <T>(key: string, write: () => Promise<T>): Promise<T> => {
+    const next = (writing.get(key) ?? Promise.resolve()).then(write);
+    // A failed write is its own caller's to hear; the writes queued behind it still run.
+    const settled: Promise<void> = next.then(
+      () => undefined,
+      () => undefined,
+    );
+    writing.set(key, settled);
+    void settled.then(() => {
+      if (writing.get(key) === settled) writing.delete(key);
+    });
+    return next;
   };
 
   // Same tracked check, same transaction: an untrack between a run's start and its finish leaves
@@ -394,9 +428,19 @@ export function openStore(path: string = defaultStorePath(), clock: Clock = syst
     pin: (repo, number) => writePin.immediate(repoId(repo), number),
     unpin: (repo, number) => removePin.immediate(repoId(repo), number),
     getRepo: (repo) => read<RepoItems>(repoKey(repoId(repo))),
-    putRepo: (repo, items) => writeCache(repoId(repo), repoKey(repoId(repo)), items, listed(items)),
+    putRepo: (repo, items) => {
+      const id = repoId(repo);
+      const key = repoKey(id);
+      // The compression starts now, off the main thread, so the frame that landed this write draws
+      // while it runs; only the transaction waits for an earlier write of this key to land.
+      const compressed = compress(items);
+      // The write that hears this failure is queued behind others, so it may attach its handler a
+      // turn late: until then the rejection would be the process's to end.
+      void compressed.catch(() => undefined);
+      return inWriteOrder(key, async () => writeCache(id, key, items, await compressed, listed(items)));
+    },
     getItem: (repo, number) => read<ItemDetail>(itemKey(repoId(repo), number)),
-    putItem: (repo, number, detail) => writeCache(repoId(repo), itemKey(repoId(repo), number), detail, [detail.item]),
+    putItem: (repo, number, detail) => writeCache(repoId(repo), itemKey(repoId(repo), number), detail, encode(detail), [detail.item]),
     itemSummary,
     incomingLinks,
     agentSessions: () => {

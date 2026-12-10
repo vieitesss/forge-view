@@ -27,6 +27,14 @@ const storePath = (): string => {
   return join(dirname(path), "nested", "forge-view.db");
 };
 
+/**
+ * Lets the microtasks run that a write waiting on another one needs. Twenty is more than a write
+ * takes, and the loop waits on nothing but the queue: what it proves is about order, not time.
+ */
+const microtasks = async (): Promise<void> => {
+  for (let index = 0; index < 20; index += 1) await Promise.resolve();
+};
+
 const pullRequest = (repo: string, number: number): Item => ({
   repo,
   number,
@@ -109,14 +117,14 @@ test("tracked repositories come back in the order they were tracked", () => {
   expect(store.trackedRepositories()).toEqual(["prefapp/claims", "firestartr-pro/firestartr"]);
 });
 
-test("untrack drops that repository's cache rows and no others", () => {
+test("untrack drops that repository's cache rows and no others", async () => {
   const store = openStore(":memory:");
   store.track("prefapp/claims");
   store.track("prefapp/claims-v2");
-  store.putRepo("prefapp/claims", repoItems("prefapp/claims"));
+  await store.putRepo("prefapp/claims", repoItems("prefapp/claims"));
   store.putItem("prefapp/claims", 1, itemDetail("prefapp/claims", 1));
   store.putAgentSession("prefapp/claims", "prefapp/claims:1:pr-body", { id: "claims" });
-  store.putRepo("prefapp/claims-v2", repoItems("prefapp/claims-v2"));
+  await store.putRepo("prefapp/claims-v2", repoItems("prefapp/claims-v2"));
   store.putItem("prefapp/claims-v2", 3, itemDetail("prefapp/claims-v2", 3));
   store.putAgentSession("prefapp/claims-v2", "prefapp/claims-v2:3:pr-body", { id: "claims-v2" });
 
@@ -129,10 +137,10 @@ test("untrack drops that repository's cache rows and no others", () => {
   expect(store.getItem("prefapp/claims-v2", 3)).not.toBeNull();
 });
 
-test("a repository that is not tracked gets no row, and an untrack between fetch and write leaves none", () => {
+test("a repository that is not tracked gets no row, and an untrack between fetch and write leaves none", async () => {
   const store = openStore(":memory:");
 
-  expect(store.putRepo("prefapp/claims", repoItems("prefapp/claims"))).toBe(false);
+  expect(await store.putRepo("prefapp/claims", repoItems("prefapp/claims"))).toBe(false);
   expect(store.putItem("prefapp/claims", 1, itemDetail("prefapp/claims", 1))).toBe(false);
   expect(store.putAgentSession("prefapp/claims", "prefapp/claims:1:pr-body", { state: "done" })).toBe(false);
   expect(store.getRepo("prefapp/claims")).toBeNull();
@@ -142,7 +150,7 @@ test("a repository that is not tracked gets no row, and an untrack between fetch
   store.track("prefapp/claims");
   store.untrack("prefapp/claims");
 
-  expect(store.putRepo("Prefapp/Claims", repoItems("prefapp/claims"))).toBe(false);
+  expect(await store.putRepo("Prefapp/Claims", repoItems("prefapp/claims"))).toBe(false);
   expect(store.putItem("Prefapp/Claims", 1, itemDetail("prefapp/claims", 1))).toBe(false);
   expect(store.putAgentSession("Prefapp/Claims", "prefapp/claims:1:pr-body", { state: "done" })).toBe(false);
   expect(store.getRepo("prefapp/claims")).toBeNull();
@@ -150,13 +158,13 @@ test("a repository that is not tracked gets no row, and an untrack between fetch
   expect(store.agentSessions()).toEqual([]);
 
   store.track("prefapp/claims");
-  expect(store.putRepo("prefapp/claims", repoItems("prefapp/claims"))).toBe(true);
+  expect(await store.putRepo("prefapp/claims", repoItems("prefapp/claims"))).toBe(true);
   expect(store.putAgentSession("prefapp/claims", "prefapp/claims:1:pr-body", { state: "done" })).toBe(true);
   expect(store.getRepo("prefapp/claims")).not.toBeNull();
   expect(store.agentSessions()).toEqual([{ key: "prefapp/claims:1:pr-body", value: { state: "done" } }]);
 });
 
-test("put then get round-trips the value and its fetched-at time", () => {
+test("put then get round-trips the value and its fetched-at time", async () => {
   const store = openStore(":memory:", fakeClock(Date.parse("2026-03-04T05:06:07.000Z")));
   store.track("prefapp/claims");
   const items = repoItems("prefapp/claims");
@@ -164,7 +172,7 @@ test("put then get round-trips the value and its fetched-at time", () => {
 
   expect(store.getRepo("prefapp/claims")).toBeNull();
 
-  store.putRepo("prefapp/claims", items);
+  await store.putRepo("prefapp/claims", items);
   store.putItem("prefapp/claims", 465, detail);
 
   const cachedRepo = store.getRepo("prefapp/claims");
@@ -175,14 +183,14 @@ test("put then get round-trips the value and its fetched-at time", () => {
   expect(cachedItem?.value).toEqual(detail);
   expect(cachedItem?.fetchedAt.getTime()).toBe(new Date("2026-03-04T05:06:07.000Z").getTime());
 
-  store.putRepo("prefapp/claims", { ...items, openIssues: [pullRequest("prefapp/claims", 9)] });
+  await store.putRepo("prefapp/claims", { ...items, openIssues: [pullRequest("prefapp/claims", 9)] });
   expect(store.getRepo("prefapp/claims")?.value.openIssues).toHaveLength(1);
 });
 
-test("a cached listing is decoded once while the bytes it was decoded from stand", () => {
+test("a cached listing is decoded once while the bytes it was decoded from stand", async () => {
   const store = openStore(":memory:");
   store.track("prefapp/claims");
-  store.putRepo("prefapp/claims", repoItems("prefapp/claims"));
+  await store.putRepo("prefapp/claims", repoItems("prefapp/claims"));
 
   // One Home draw reads each repository's listing many times over. A read that finds the bytes it
   // last decoded hands the same value back; decoding them again could only make a fresh one.
@@ -191,33 +199,83 @@ test("a cached listing is decoded once while the bytes it was decoded from stand
   for (let read = 0; read < 15; read++) expect(store.getRepo("prefapp/claims")?.value).toBe(first);
 
   // A write changed the bytes, so the next read is a new value: what was decoded last says nothing.
-  store.putRepo("prefapp/claims", { ...repoItems("prefapp/claims"), openPRs: [] });
+  await store.putRepo("prefapp/claims", { ...repoItems("prefapp/claims"), openPRs: [] });
   const second = store.getRepo("prefapp/claims")?.value;
   expect(second).not.toBe(first);
   expect(second?.openPRs).toHaveLength(0);
 });
 
-test("a listing is read back as the very value that was written", () => {
+test("a listing is read back as the very value that was written", async () => {
   const store = openStore(":memory:");
   store.track("prefapp/claims");
   const items = repoItems("prefapp/claims");
-  store.putRepo("prefapp/claims", items);
+  await store.putRepo("prefapp/claims", items);
 
   // Identity is the proof: a read that decoded the row would hand back a fresh object. The frame
   // after a landing write reads the listing it just stored, and it has the value already.
   expect(store.getRepo("prefapp/claims")?.value).toBe(items);
 });
 
-test("a listing the other front end wrote is read, not the one this one decoded last", () => {
+test("a key's writes land in the order they were made, though their compressions finish inside out", async () => {
+  // A compression this test finishes by hand: which of two writes is ready first is the test's to say.
+  const compressions: Array<() => void> = [];
+  const compress = (value: unknown): Promise<Uint8Array> =>
+    new Promise((resolve) => {
+      compressions.push(() => resolve(Bun.zstdCompressSync(JSON.stringify(value))));
+    });
+  const store = openStore(":memory:", undefined, compress);
+  store.track("prefapp/claims");
+  const first = repoItems("prefapp/claims");
+  const second = { ...repoItems("prefapp/claims"), openPRs: [] };
+
+  const writes = [store.putRepo("prefapp/claims", first), store.putRepo("prefapp/claims", second)];
+  expect(compressions).toHaveLength(2);
+
+  // The second write is ready before the first is, and still waits for it: a key is written in
+  // the order its writes were made, not the order their bytes arrived.
+  compressions[1]!();
+  await microtasks();
+  expect(store.getRepo("prefapp/claims")).toBeNull();
+
+  compressions[0]!();
+  await Promise.all(writes);
+  // The last write made is the one stored, and the one read back: the value it wrote.
+  expect(store.getRepo("prefapp/claims")?.value).toBe(second);
+});
+
+test("a listing is compressed once per write, off the main thread, to the bytes the main thread's encoder gives", async () => {
+  const path = storePath();
+  const compressed: unknown[] = [];
+  const compress = (value: unknown): Promise<Uint8Array> => {
+    compressed.push(value);
+    return Bun.zstdCompress(JSON.stringify(value));
+  };
+  const store = openStore(path, undefined, compress);
+  store.track("prefapp/claims");
+  const items = repoItems("prefapp/claims");
+  await store.putRepo("prefapp/claims", items);
+  store.close();
+
+  // One compression for the one write, of the listing itself.
+  expect(compressed).toEqual([items]);
+  // And the row is the row it was: zstd of the same JSON, byte for byte, as the other front end
+  // and an older build read and write it.
+  const raw = new Database(path);
+  const row = raw.query<{ value: Uint8Array }, [string]>("SELECT value FROM cache WHERE key = ?").get("repo:prefapp/claims");
+  raw.close();
+  expect(row?.value).toEqual(Bun.zstdCompressSync(JSON.stringify(items)));
+});
+
+test("a listing the other front end wrote is read, not the one this one decoded last", async () => {
   const path = storePath();
   const tui = openStore(path);
   const web = openStore(path);
   tui.track("prefapp/claims");
-  tui.putRepo("prefapp/claims", repoItems("prefapp/claims"));
+  await tui.putRepo("prefapp/claims", repoItems("prefapp/claims"));
   expect(tui.getRepo("prefapp/claims")?.value.openPRs).toHaveLength(2);
 
   // The other process's write changes the row's bytes: what this one reads is what is stored.
-  web.putRepo("prefapp/claims", { ...repoItems("prefapp/claims"), openPRs: repoItems("prefapp/claims").openPRs.slice(0, 1) });
+  await web.putRepo("prefapp/claims", { ...repoItems("prefapp/claims"), openPRs: repoItems("prefapp/claims").openPRs.slice(0, 1) });
   expect(tui.getRepo("prefapp/claims")?.value.openPRs).toHaveLength(1);
 
   tui.close();
@@ -232,11 +290,11 @@ test("an invalid repository name is rejected", () => {
   expect(store.trackedRepositories()).toEqual([]);
 });
 
-test("a schema version bump keeps the Allowlist and drops the cache", () => {
+test("a schema version bump keeps the Allowlist and drops the cache", async () => {
   const path = storePath();
   const first = openStore(path);
   first.track("prefapp/claims");
-  first.putRepo("prefapp/claims", repoItems("prefapp/claims"));
+  await first.putRepo("prefapp/claims", repoItems("prefapp/claims"));
   first.close();
 
   const raw = new Database(path);
@@ -249,11 +307,11 @@ test("a schema version bump keeps the Allowlist and drops the cache", () => {
   second.close();
 });
 
-test("a row cached under version 2, keyed by kind, is a miss", () => {
+test("a row cached under version 2, keyed by kind, is a miss", async () => {
   const path = storePath();
   const first = openStore(path);
   first.track("prefapp/claims");
-  first.putRepo("prefapp/claims", repoItems("prefapp/claims"));
+  await first.putRepo("prefapp/claims", repoItems("prefapp/claims"));
   first.putItem("prefapp/claims", 1, itemDetail("prefapp/claims", 1));
   first.close();
 
@@ -319,8 +377,8 @@ test("a second handle on the same file gets WAL and waits out a held lock", asyn
 
   const worker = new Worker(HOLD_WRITE_LOCK, { eval: true, workerData: path });
   await new Promise((locked) => worker.once("message", locked));
-  // Without `busy_timeout` this throws SQLITE_BUSY instead of waiting for the commit.
-  expect(() => second.putRepo("prefapp/claims", repoItems("prefapp/claims"))).not.toThrow();
+  // Without `busy_timeout` this rejects with SQLITE_BUSY instead of waiting for the commit.
+  expect(await second.putRepo("prefapp/claims", repoItems("prefapp/claims"))).toBe(true);
   await worker.terminate();
 
   expect(first.getRepo("prefapp/claims")?.value.repo).toBe("prefapp/claims");
@@ -328,10 +386,10 @@ test("a second handle on the same file gets WAL and waits out a held lock", asyn
   second.close();
 });
 
-test("an unreadable cache row is a miss, not an error", () => {
+test("an unreadable cache row is a miss, not an error", async () => {
   const path = storePath();
   const first = openStore(path);
-  first.putRepo("prefapp/claims", repoItems("prefapp/claims"));
+  await first.putRepo("prefapp/claims", repoItems("prefapp/claims"));
   first.putItem("prefapp/claims", 1, itemDetail("prefapp/claims", 1));
   first.close();
 
@@ -365,14 +423,14 @@ test("an Item is stored by repository and number, whichever kind it is, in any r
   expect(store.getItem("prefapp/other", 12)).toBeNull();
 });
 
-test("an Item summary comes from the cached detail, else the cached listing, else nothing", () => {
+test("an Item summary comes from the cached detail, else the cached listing, else nothing", async () => {
   const clock = fakeClock();
   const store = openStore(":memory:", clock);
   store.track("prefapp/claims");
   const listed = repoItems("Prefapp/Claims");
   const merged = { ...pullRequest("Prefapp/Claims", 5), state: "MERGED" as const, checks: null, reviewDecision: null, copilot: { verdict: null, pending: false } };
   const openIssue = { ...pullRequest("Prefapp/Claims", 6), kind: "issue" as const };
-  store.putRepo("prefapp/claims", { ...listed, closedPRsLast30Days: [merged], openIssues: [openIssue] });
+  await store.putRepo("prefapp/claims", { ...listed, closedPRsLast30Days: [merged], openIssues: [openIssue] });
 
   expect(store.itemSummary("prefapp/claims", 1)?.title).toBe("PR 1");
   expect(store.itemSummary("PREFAPP/claims", 5)?.state).toBe("MERGED");
@@ -391,7 +449,7 @@ test("an Item summary comes from the cached detail, else the cached listing, els
   expect(store.itemSummary("prefapp/claims", 99)?.number).toBe(99);
 });
 
-test("an Item summary is the fresher of its cached detail and its cached listing", () => {
+test("an Item summary is the fresher of its cached detail and its cached listing", async () => {
   const clock = fakeClock();
   const store = openStore(":memory:", clock);
   store.track("prefapp/claims");
@@ -399,7 +457,7 @@ test("an Item summary is the fresher of its cached detail and its cached listing
 
   // The listing is polled long after the Issue page was cached, and it brings the closing state.
   clock.advance(60_000);
-  store.putRepo("prefapp/claims", {
+  await store.putRepo("prefapp/claims", {
     ...repoItems("prefapp/claims"),
     closedLast30Days: [issue("prefapp/claims", 12, { state: "CLOSED", title: "Closed since" })],
   });
@@ -446,10 +504,10 @@ test("the store says whether an Item is pinned, in any repository case", () => {
   store.close();
 });
 
-test("a pin is refused for a repository outside the Allowlist, a PR, and an Issue known closed", () => {
+test("a pin is refused for a repository outside the Allowlist, a PR, and an Issue known closed", async () => {
   const store = openStore(":memory:");
   store.track("prefapp/claims");
-  store.putRepo("prefapp/claims", {
+  await store.putRepo("prefapp/claims", {
     ...repoItems("prefapp/claims"),
     openIssues: [issue("prefapp/claims", 12)],
     closedLast30Days: [issue("prefapp/claims", 13, { state: "CLOSED" })],
@@ -512,18 +570,18 @@ test("untracking a repository deletes its pins and leaves the others", () => {
   store.close();
 });
 
-test("a pin goes when its Issue is cached closed, and stays when a listing only leaves it out", () => {
+test("a pin goes when its Issue is cached closed, and stays when a listing only leaves it out", async () => {
   const store = openStore(":memory:");
   store.track("prefapp/claims");
   store.putItem("prefapp/claims", 12, issueDetail("prefapp/claims", 12));
   store.pin("prefapp/claims", 12);
 
   // The listing's open issues stop at 100, so a pin can be missing from it: that is no evidence.
-  store.putRepo("prefapp/claims", repoItems("prefapp/claims"));
+  await store.putRepo("prefapp/claims", repoItems("prefapp/claims"));
   expect(store.pins()).toHaveLength(1);
 
   // A listing's closed window is positive evidence, and the pin goes.
-  store.putRepo("prefapp/claims", {
+  await store.putRepo("prefapp/claims", {
     ...repoItems("prefapp/claims"),
     closedLast30Days: [issue("prefapp/claims", 12, { state: "CLOSED" })],
   });
@@ -582,14 +640,14 @@ test("the cached shape and CACHE_SCHEMA_VERSION change together", () => {
   expect([CACHE_SCHEMA_VERSION, hash]).toEqual([16, "33lqyy22fevhg"]);
 });
 
-test("incoming Links are the cached Items, in tracked repositories, that point at an Item; a newer detail row beats the listing", () => {
+test("incoming Links are the cached Items, in tracked repositories, that point at an Item; a newer detail row beats the listing", async () => {
   const clock = fakeClock();
   const store = openStore(":memory:", clock);
   store.track("acme/a");
   store.track("acme/b");
   const to = (repo: string, number: number) => ({ repo, number, kind: "mention" as const });
   const listed = (number: number, links: Item["links"]) => ({ ...pullRequest("acme/a", number), links, checks: null, reviewDecision: null, copilot: { verdict: null, pending: false }, inFlight: true });
-  store.putRepo("acme/a", { ...repoItems("acme/a"), openPRs: [listed(1, [to("ACME/b", 9)]), listed(2, [to("acme/b", 8)]), listed(3, [to("acme/b", 9)])] });
+  await store.putRepo("acme/a", { ...repoItems("acme/a"), openPRs: [listed(1, [to("ACME/b", 9)]), listed(2, [to("acme/b", 8)]), listed(3, [to("acme/b", 9)])] });
   // The detail of #3 is fetched after the listing: it no longer links to b#9.
   clock.advance(60_000);
   store.putItem("acme/a", 3, { ...itemDetail("acme/a", 3), item: { ...pullRequest("acme/a", 3), bodyHTML: "", links: [] } });
@@ -602,7 +660,7 @@ test("incoming Links are the cached Items, in tracked repositories, that point a
   store.close();
 });
 
-test("an incoming Link reads the fresher of the source Item's cached detail and listing", () => {
+test("an incoming Link reads the fresher of the source Item's cached detail and listing", async () => {
   const clock = fakeClock();
   const store = openStore(":memory:", clock);
   store.track("acme/a");
@@ -613,7 +671,7 @@ test("an incoming Link reads the fresher of the source Item's cached detail and 
 
   // The listing is polled long after that page, and it brings the closing state, Link still there.
   clock.advance(60_000);
-  store.putRepo("acme/a", {
+  await store.putRepo("acme/a", {
     ...repoItems("acme/a"),
     openPRs: [],
     closedLast30Days: [issue("acme/a", 3, { state: "CLOSED", title: "Closed since", links: [to("acme/b", 9)] })],
@@ -625,7 +683,7 @@ test("an incoming Link reads the fresher of the source Item's cached detail and 
   store.close();
 });
 
-test("an incoming Link a comment writes outlives a newer listing that cannot carry it", () => {
+test("an incoming Link a comment writes outlives a newer listing that cannot carry it", async () => {
   const clock = fakeClock();
   const store = openStore(":memory:", clock);
   store.track("acme/a");
@@ -635,13 +693,13 @@ test("an incoming Link a comment writes outlives a newer listing that cannot car
 
   // The listing polled after it carries the same Issue closed, and no Link: a listing reads bodies.
   clock.advance(60_000);
-  store.putRepo("acme/a", { ...repoItems("acme/a"), openPRs: [], closedLast30Days: [issue("acme/a", 1, { state: "CLOSED" })] });
+  await store.putRepo("acme/a", { ...repoItems("acme/a"), openPRs: [], closedLast30Days: [issue("acme/a", 1, { state: "CLOSED" })] });
 
   expect(store.incomingLinks("acme/a", 9).map((item) => `${item.repo}#${item.number}:${item.state}`)).toEqual(["acme/a#1:CLOSED"]);
   store.close();
 });
 
-test("an incoming Item carries the Links it was judged on, so the Link a listing cannot carry stays on it", () => {
+test("an incoming Item carries the Links it was judged on, so the Link a listing cannot carry stays on it", async () => {
   const clock = fakeClock();
   const store = openStore(":memory:", clock);
   store.track("acme/a");
@@ -651,7 +709,7 @@ test("an incoming Item carries the Links it was judged on, so the Link a listing
 
   // The listing polled after it finds the same Issue closed, carrying only the body's Link.
   clock.advance(60_000);
-  store.putRepo("acme/a", { ...repoItems("acme/a"), openPRs: [], closedLast30Days: [issue("acme/a", 1, { state: "CLOSED", links: [to(5)] })] });
+  await store.putRepo("acme/a", { ...repoItems("acme/a"), openPRs: [], closedLast30Days: [issue("acme/a", 1, { state: "CLOSED", links: [to(5)] })] });
 
   const incoming = store.incomingLinks("acme/a", 9);
 
