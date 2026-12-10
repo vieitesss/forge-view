@@ -487,7 +487,9 @@ const panelFrame = (frame: Frame): Frame => ({
 /**
  * The body of an unfolded entry, laid out through the same Markdown the Overview draws: a comment
  * or a review body as it is, and a thread as one block per comment — its author and age on a line of
- * their own, the body under them at the entry's full prose width.
+ * their own, the body under them at the entry's full prose width. A review GitHub lists only for the
+ * inline threads it started has nothing to say, so it gets no block: with no block it has no rows of
+ * its own, and its first thread follows its header the way any other entry's does.
  */
 function bodyBlocks(entry: HistoryEntry, frame: Frame, columns: number, lay: Lay, now: number): BodyBlock[] {
   const block = (head: string | null, body: string, width: number): BodyBlock => ({
@@ -496,7 +498,7 @@ function bodyBlocks(entry: HistoryEntry, frame: Frame, columns: number, lay: Lay
     lines: lay(frame, body.trim(), Math.max(4, width)),
   });
   if (entry.kind === "comment") return [block(null, entry.comment.body, columns)];
-  if (entry.kind === "review") return [block(null, entry.review.body, columns)];
+  if (entry.kind === "review") return entry.review.body.trim() === "" ? [] : [block(null, entry.review.body, columns)];
   if (entry.kind !== "thread") return [];
   return entry.thread.comments.map((comment) => block(`${comment.author ?? "ghost"} · ${ago(comment.createdAt, now)}`, comment.body, columns));
 }
