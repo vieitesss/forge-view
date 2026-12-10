@@ -78,6 +78,7 @@ const HELP: readonly HelpEntry[] = [
   ["j k, ↑ ↓", "scroll the body"],
   ["d u, ctrl-d ctrl-u", "half a page"],
   ["gg / G", "first line / last line"],
+  ["< > =", "narrow, widen or reset the split"],
   ["p", "pin or unpin the Issue"],
   ["o", "open on GitHub"],
   ["y", "copy the link"],
@@ -145,6 +146,22 @@ const TAB_LABEL: Record<Tab, string> = { overview: "Overview", history: "History
 const WIDE_COLUMNS = 150;
 const OVERVIEW_COLUMNS = 80;
 const PROSE_COLUMNS = 80;
+
+/** Where the owner's split of the two panes is kept: the Overview's columns, as a number.
+ * `<` and `>` move it by `SPLIT_STEP`, `=` puts it back to `SPLIT_DEFAULT`, and it never goes below
+ * `SPLIT_MIN` or closer to the page's edge than the History's own `SPLIT_GAP`. */
+const SPLIT_SETTING = "tui.item.split";
+const SPLIT_DEFAULT = OVERVIEW_COLUMNS;
+const SPLIT_STEP = 4;
+const SPLIT_MIN = 60;
+const SPLIT_GAP = 40;
+
+/** The split the store remembers, and the one the page draws in `columns`: the Overview's width is
+ * the split, and the History keeps at least `SPLIT_GAP` columns less the divider's one. Something
+ * that is not a count of columns at all is the default. */
+const rememberedSplit = (value: string | null): number =>
+  value !== null && /^\d+$/.test(value.trim()) ? Number(value) : SPLIT_DEFAULT;
+const splitWithin = (columns: number, page: number): number => Math.max(SPLIT_MIN, Math.min(page - SPLIT_GAP, columns));
 
 /** Whether the page draws the Overview and the History side by side: at `WIDE_COLUMNS` or more.
  * Below that, and on the Diff's own full-width tab, it draws one pane as it always has. */
@@ -584,6 +601,14 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
     missing: null as string | null,
     /** A `g` that a second key makes `gg` or a tab chord. */
     halfG: false,
+    /** The Overview's columns on the wide page, as the owner last set them: what the store
+     * remembered, and what `<`, `>` and the mouse move. */
+    split: rememberedSplit(deps.store.setting(SPLIT_SETTING)),
+    /** Whether the mouse holds the split: a press on the divider starts it, a drag moves it, and the
+     * button's let-go ends it. */
+    dragging: false,
+    /** The body's columns as the last frame drew it: what says the page has its two panes. */
+    columns: 0,
   };
   /** Whether the first draw has already asked the poller for this Item. */
   let asked = false;
@@ -649,6 +674,47 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
   /** Every Link this Item has, as its page lists and counts them: one row per Item the Links name. */
   const rowsOf = (item: Item): LinkRow[] => linkRows(item, deps.store.incomingLinks(item.repo, item.number));
 
+  /** Sets the split to `columns`, within what this page's own columns allow, and remembers it for the
+   * next Item and the next start: the page's columns are the frame's less the margin on each side. */
+  function splitTo(frame: Frame, columns: number): true {
+    state.split = splitWithin(columns, frame.rect.columns - 2);
+    deps.store.putSetting(SPLIT_SETTING, String(state.split));
+    return true;
+  }
+
+  /** Whether the page draws the Overview and the History side by side at `columns` body columns. */
+  const panes = (columns: number): boolean => isWide(columns) && state.tab !== "diff";
+
+  /**
+   * The mouse on the wide page: the left button on the divider's column takes the split, a drag
+   * moves it, and letting go ends the drag and remembers where it went. The wheel and a click
+   * anywhere else are nothing new, so the page says it answered nothing.
+   */
+  function mouseKey(input: Key, frame: Frame): boolean {
+    const mouse = input.mouse;
+    if (mouse === undefined || !panes(frame.rect.columns)) return false;
+    // The page starts one column in from the frame on each side: the divider stands at the split's
+    // own column, which the last frame drew from the split's value.
+    const page = frame.rect.columns - 2;
+    const divider = frame.rect.x + 1 + splitWithin(state.split, page);
+    if (mouse.button !== "left") return false;
+    if (mouse.action === "press") {
+      state.dragging = mouse.x === divider;
+      return state.dragging;
+    }
+    if (!state.dragging) return false;
+    if (mouse.action === "drag") {
+      state.split = splitWithin(mouse.x - frame.rect.x - 1, page);
+      return true;
+    }
+    if (mouse.action === "release") {
+      state.dragging = false;
+      deps.store.putSetting(SPLIT_SETTING, String(state.split));
+      return true;
+    }
+    return false;
+  }
+
   /** What the footer says this page's keys do: only the tabs the Item has, `U` only where it writes
    * a branch behind its base, and how many Links the page lists. On the Diff tab the Diff's own
    * keys stand in for them, since it answers more of the page's than the page does there. */
@@ -658,7 +724,7 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
     if (state.tab === "diff" && item?.kind === "pr") return DIFF_HINTS;
     if (state.tab === "history") return HISTORY_HINTS;
     const tabs = item?.kind === "pr" ? "1/2/3" : "1/2";
-    const parts = [`${tabs} tabs`, "j k scroll", `L Links (${item ? rowsOf(item).length : 0})`];
+    const parts = [`${tabs} tabs`, "j k scroll", "< > = split", `L Links (${item ? rowsOf(item).length : 0})`];
     if (item !== null && behindBase(item, detail?.merge ?? null)) parts.push("U update branch");
     return [...parts, "o open", "y copy", "R reload"].join(" · ");
   };
@@ -791,13 +857,13 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
     return y + 1;
   }
 
-  /** Draws the Overview into `screenful`, under its `rule`: the body from `state.top`, the rule's
-   * marker for the lines above, the marker on the row the pane keeps for the lines below, and the
-   * page's own empty state. It owns the Overview's scroll — the clamp, the page and the maximum —
-   * so the wide page and the single pane both keep it one way. */
-  function drawOverview(frame: Frame, rule: Rect, screenful: Rect, item: Item): void {
+  /** Draws the Overview into `screenful`, its body wrapped in `columns`, under its `rule`: the body
+   * from `state.top`, the rule's marker for the lines above, the marker on the row the pane keeps for
+   * the lines below, and the page's own empty state. It owns the Overview's scroll — the clamp, the
+   * page and the maximum — so the wide page and the single pane both keep it one way. */
+  function drawOverview(frame: Frame, rule: Rect, screenful: Rect, item: Item, columns: number): void {
     const muted = frame.styles.style(frame.theme.muted);
-    const rows = lay(frame, item.body.trim(), screenful.columns);
+    const rows = lay(frame, item.body.trim(), columns);
     // While the body has more lines than the pane can show, the pane keeps its last row for the
     // marker that says so, as the Preview keeps its box's bottom border: no body line is drawn
     // under that row. A pane one row tall keeps its row for the body it has: nowhere to mark.
@@ -926,6 +992,8 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
     const cached = deps.store.getItem(repo, number);
     const detail = cached?.value ?? null;
     const muted = styles.style(theme.muted);
+    // The mouse and the split's keys go by what this frame draws: the page's own columns.
+    state.columns = body.columns;
     const rect: Rect = { x: body.x + 1, y: body.y, columns: Math.max(0, body.columns - 2), rows: body.rows };
     const corner = cornerText(deps.poller.status(), cached?.fetchedAt ?? null, state.reloading, now);
     const item = itemNow();
@@ -950,11 +1018,11 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
       if (pane.rows > 0) text(frame, pane.x, pane.y, LOADING, muted, pane);
     };
 
-    if (!isWide(body.columns) || state.tab === "diff") {
+    if (!panes(body.columns)) {
       const rule: Rect = { x: rect.x, y: tabsY + 1, columns: rect.columns, rows: 1 };
       drawTabs(frame, rect, item, detail, tabsY);
       drawRule(frame, rule);
-      if (state.tab === "overview") drawOverview(frame, rule, content, item);
+      if (state.tab === "overview") drawOverview(frame, rule, content, item, content.columns);
       else if (state.tab === "diff" && item.kind === "pr") {
         // The Diff draws what GitHub sent: a file with no patch says so itself, and a PR with no files
         // draws nothing at all, so the page adds no empty state of its own.
@@ -965,10 +1033,11 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
         else drawHistory(frame, content, historyFor(detail), now, lay, panelLay());
       }
     } else {
-      // The Overview's 80 columns, a muted `│` divider, and the History in what the page has left.
-      const overview: Rect = { ...content, columns: OVERVIEW_COLUMNS };
-      const history: Rect = { ...content, x: rect.x + OVERVIEW_COLUMNS + 1, columns: rect.columns - OVERVIEW_COLUMNS - 1 };
-      const divider: Rect = { x: rect.x + OVERVIEW_COLUMNS, y: tabsY, columns: 1, rows: bottom - tabsY };
+      // The split's Overview columns, a muted `│` divider, and the History in what the page has left.
+      const columns = splitWithin(state.split, rect.columns);
+      const overview: Rect = { ...content, columns };
+      const history: Rect = { ...content, x: rect.x + columns + 1, columns: rect.columns - columns - 1 };
+      const divider: Rect = { x: rect.x + columns, y: tabsY, columns: 1, rows: bottom - tabsY };
       drawPaneTitles(frame, rect, item, overview, history, tabsY);
       const rule: Rect = { ...overview, y: tabsY + 1, rows: 1 };
       drawRule(frame, rule);
@@ -977,7 +1046,7 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
       // its own drawing to its rect, so nothing of either covers it.
       const between = styles.style(theme.muted);
       for (let at = divider.y; at < bottom; at += 1) text(frame, divider.x, at, "│", between, divider);
-      drawOverview(frame, rule, overview, item);
+      drawOverview(frame, rule, overview, item, Math.min(OVERVIEW_COLUMNS, columns));
       // The History's prose wraps in `PROSE_COLUMNS` however much wider than that its pane runs.
       const prose: Rect = { ...history, columns: Math.min(history.columns, PROSE_COLUMNS) };
       if (detail === null) loading(prose);
@@ -1094,6 +1163,7 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
       return true;
     }
     if (state.links.open && detail) return linksKey(input, detail);
+    if (input.name === "mouse") return mouseKey(input, frame);
 
     const tab = (to: Tab): true => {
       state.tab = to;
@@ -1160,6 +1230,14 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
       return tab(cycle[(cycle.indexOf(state.tab) + 1) % cycle.length]!);
     }
 
+    // With the two panes drawn, `<` and `>` move the split and `=` puts it back to its default. They
+    // are the panes' own keys: below `WIDE_COLUMNS`, and on the Diff, they do nothing.
+    if (plain && alone && panes(frame.rect.columns)) {
+      if (input.text === "<") return splitTo(frame, state.split - SPLIT_STEP);
+      if (input.text === ">") return splitTo(frame, state.split + SPLIT_STEP);
+      if (input.text === "=") return splitTo(frame, SPLIT_DEFAULT);
+    }
+
     if (state.tab === "overview") {
       const scroll = (to: number): true => {
         state.top = Math.max(0, Math.min(state.max, to));
@@ -1224,6 +1302,9 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
     // the page's keys are `hints()` and the app adds the keys every screen answers.
     footer: () => state.notice ?? (state.confirming ? CONFIRM_LINE : state.links.open ? LINKS_KEYS : null),
     help: () => (state.tab === "diff" && hasDiff() ? DIFF_TAB_HELP : state.tab === "history" ? HISTORY_TAB_HELP : HELP),
+    // Only the two panes take the mouse: the page draws them from `WIDE_COLUMNS` up, on every tab
+    // but the Diff's, which draws the whole page on its own.
+    wantsMouse: () => panes(state.columns),
   };
 }
 

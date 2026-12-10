@@ -133,6 +133,10 @@ interface Page {
   opened: string[];
   /** Every Item `U` wrote, in order. */
   updates: string[];
+  /** Every time the app asked the terminal for the mouse, or gave it back: only on a change. */
+  mouse: boolean[];
+  /** Stops the stack, as quitting does. */
+  stop: () => void;
   screen: () => string[];
   text: () => string;
 }
@@ -191,7 +195,8 @@ const show = (
     hints: () => "",
     help: () => [],
   };
-  const stack = screenStack(home, { quit: () => {}, clock });
+  const mouse: boolean[] = [];
+  const stack = screenStack(home, { quit: () => {}, clock, mouse: (on) => mouse.push(on) });
   const app = createTestApp({ columns: options.columns ?? 120, rows: options.rows ?? 30, view: stack.view, keys: stack.key });
   redraw = () => app.frame.redraw();
   app.press("enter");
@@ -200,7 +205,7 @@ const show = (
     app.settle();
     return app.screen();
   };
-  return { app, store, refreshed, opened, updates, screen: () => settle(), text: () => settle().join("\n") };
+  return { app, store, refreshed, opened, updates, mouse, stop: () => stack.stop(), screen: () => settle(), text: () => settle().join("\n") };
 };
 
 test("a PR's page draws the header, its tabs and its body", () => {
@@ -1031,13 +1036,13 @@ test("the footer lists the tabs the Item has, its Links count, and U only where 
 
   const issueFooter = issuePage.screen().find((line) => line.includes(" tabs ·"))!;
 
-  expect(issueFooter).toContain("1/2 tabs · j k scroll · L Links (1)");
+  expect(issueFooter).toContain("1/2 tabs · j k scroll · < > = split · L Links (1)");
   expect(issueFooter).not.toContain("U update branch");
 
   const behindPage = show();
   behindPage.store.track("acme/busy");
   behindPage.store.putItem("acme/busy", 7, behind("acme/busy", 7));
-  expect(behindPage.screen().find((line) => line.includes(" tabs ·"))).toContain("1/2/3 tabs · j k scroll · L Links (0) · U update branch");
+  expect(behindPage.screen().find((line) => line.includes(" tabs ·"))).toContain("1/2/3 tabs · j k scroll · < > = split · L Links (0) · U update branch");
 
   const upToDate = show();
   upToDate.store.track("acme/busy");
@@ -1050,7 +1055,7 @@ test("the default footer ends with the keys every screen answers, after the page
   page.store.track("acme/busy");
   page.store.putItem("acme/busy", 7, detail(pr("acme/busy", 7)));
 
-  expect(page.screen().at(-1)?.trimEnd()).toBe("1/2/3 tabs · j k scroll · L Links (0) · o open · y copy · R reload · ? help · q back");
+  expect(page.screen().at(-1)?.trimEnd()).toBe("1/2/3 tabs · j k scroll · < > = split · L Links (0) · o open · y copy · R reload · ? help · q back");
 });
 
 test("a Closing Link another PR records reads from this PR's side, naming it", () => {
@@ -1809,7 +1814,7 @@ test("a PR's page draws the whole screen", () => {
 
 
     ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
-    1/2/3 tabs · j k scroll · L Links (1) · U update branch · o open · y copy · R reload · ? help · q back"
+    1/2/3 tabs · j k scroll · < > = split · L Links (1) · U update branch · o open · y copy · R reload · ? help · q back"
   `);
 });
 
@@ -1918,6 +1923,158 @@ test("at 149 columns the page draws one pane, as it always has", () => {
   page.app.press("2");
   expect(page.text()).toContain("newest first");
   expect(page.text()).not.toContain("Body of 7");
+});
+
+test("< and > move the split 4 columns, and = puts it back to 80", () => {
+  const page = show({ columns: 200, rows: 24 });
+  page.store.track("acme/busy");
+  page.store.putItem("acme/busy", 7, withHistory());
+
+  // The split stands at its default 80 columns, one column in from the page's own edge.
+  expect(panesOf(page).divider).toBe(81);
+
+  page.app.press(">");
+  expect(panesOf(page).divider).toBe(85);
+  page.app.press("<");
+  expect(panesOf(page).divider).toBe(81);
+  page.app.press("<");
+  expect(panesOf(page).divider).toBe(77);
+
+  page.app.press(">");
+  page.app.press(">");
+  page.app.press(">");
+  page.app.press("=");
+  expect(panesOf(page).divider).toBe(81);
+  expect(page.store.setting("tui.item.split")).toBe("80");
+
+  // On the Diff the page has one pane, and the panes' keys are not there to press.
+  page.app.press("3");
+  page.app.press(">");
+  expect(panesOf(page).divider).toBe(-1);
+  expect(page.store.setting("tui.item.split")).toBe("80");
+});
+
+test("the split stops at 60 columns, and where the History still has 39", () => {
+  // A remembered split of 10 is drawn at 60: the Overview never takes less than that.
+  const tight = openStore(":memory:", fakeClock());
+  tight.putSetting("tui.item.split", "10");
+  const page = show({ columns: 200, rows: 24, store: tight });
+  page.store.track("acme/busy");
+  page.store.putItem("acme/busy", 7, withHistory());
+  expect(panesOf(page).divider).toBe(61);
+  page.app.press("<");
+  expect(panesOf(page).divider).toBe(61);
+  expect(page.text()).toContain("newest first");
+
+  // A remembered 500 leaves the History 39 of the page's 198 columns, and the divider its one.
+  const roomy = openStore(":memory:", fakeClock());
+  roomy.putSetting("tui.item.split", "500");
+  const wide = show({ columns: 200, rows: 24, store: roomy });
+  wide.store.track("acme/busy");
+  wide.store.putItem("acme/busy", 7, withHistory());
+  expect(panesOf(wide).divider).toBe(159);
+  wide.app.press(">");
+  expect(panesOf(wide).divider).toBe(159);
+  expect(wide.text()).toContain("newest first");
+});
+
+test("the Overview's body wraps at 80 columns however wide the split makes it", () => {
+  const page = show({ columns: 200, rows: 24 });
+  page.store.track("acme/busy");
+  const body = Array.from({ length: 40 }, (_, i) => `word${i}`).join(" ");
+  page.store.putItem("acme/busy", 7, detail(pr("acme/busy", 7, { body }), { comments: notes(3) }));
+
+  // Four `>` take the split from 80 columns to 96: the divider moves on, the paragraph does not.
+  for (let i = 0; i < 4; i += 1) page.app.press(">");
+  const { titles, divider } = panesOf(page);
+  expect(divider).toBe(97);
+  for (const line of page.screen().slice(titles + 2, titles + 8)) {
+    expect(line.slice(divider - 16, divider).trim()).toBe("");
+  }
+});
+
+test("the split is the store's: the next Item draws it, and a value that is no number is 80", () => {
+  const store = openStore(":memory:", fakeClock());
+  const first = show({ columns: 200, rows: 24, store });
+  first.store.track("acme/busy");
+  first.store.putItem("acme/busy", 7, withHistory());
+  first.app.press(">");
+  first.app.press(">");
+  expect(panesOf(first).divider).toBe(89);
+
+  // The next Item opens on the split the last one left behind.
+  const next = show({ columns: 200, rows: 24, store, number: 8 });
+  next.store.putItem("acme/busy", 8, detail(pr("acme/busy", 8), { comments: notes(3) }));
+  expect(panesOf(next).divider).toBe(89);
+
+  // A value the page cannot read is its default 80 columns.
+  store.putSetting("tui.item.split", "wide");
+  const other = show({ columns: 200, rows: 24, store, number: 9 });
+  other.store.putItem("acme/busy", 9, detail(pr("acme/busy", 9), { comments: notes(3) }));
+  expect(panesOf(other).divider).toBe(81);
+});
+
+test("a press on the divider takes the split, a drag moves it, and letting go ends it", () => {
+  const page = show({ columns: 200, rows: 24 });
+  page.store.track("acme/busy");
+  page.store.putItem("acme/busy", 7, withHistory());
+  expect(panesOf(page).divider).toBe(81);
+
+  // The left button goes down on the divider's own column: the split is the mouse's until it lets go.
+  page.app.input("\x1b[<0;82;10M");
+  page.app.input("\x1b[<64;120;10M");
+  expect(panesOf(page).divider).toBe(81);
+  page.app.input("\x1b[<32;102;10M");
+  expect(panesOf(page).divider).toBe(101);
+
+  // Letting go ends the drag, and remembers where the split went.
+  page.app.input("\x1b[<0;102;10m");
+  expect(page.store.setting("tui.item.split")).toBe("100");
+
+  // A click off the divider, and a drag no button holds, move nothing.
+  page.app.input("\x1b[<0;40;10M");
+  page.app.input("\x1b[<32;60;10M");
+  page.app.input("\x1b[<0;40;10m");
+  expect(panesOf(page).divider).toBe(101);
+  page.app.input("\x1b[<32;140;10M");
+  expect(panesOf(page).divider).toBe(101);
+  expect(page.store.setting("tui.item.split")).toBe("100");
+});
+
+test("the mouse is the terminal's only while the two panes show", () => {
+  const page = show({ columns: 160 });
+  page.store.track("acme/busy");
+  page.store.putItem("acme/busy", 7, withHistory());
+  page.text();
+  expect(page.mouse).toEqual([true]);
+
+  // The Diff draws the whole page: the terminal's own text selection comes back.
+  page.app.press("3");
+  page.text();
+  expect(page.mouse).toEqual([true, false]);
+  page.app.press("1");
+  page.text();
+  expect(page.mouse).toEqual([true, false, true]);
+
+  // Below 150 columns there is no split to drag, and quitting gives the mouse back once.
+  page.app.resize(120, 30);
+  page.text();
+  expect(page.mouse).toEqual([true, false, true, false]);
+  page.stop();
+  expect(page.mouse).toEqual([true, false, true, false]);
+});
+
+test("a page that never had the panes never asks for the mouse", () => {
+  const page = show({ columns: 120 });
+  page.store.track("acme/busy");
+  page.store.putItem("acme/busy", 7, withHistory());
+  page.text();
+
+  // The panes' keys do nothing on one pane, and the mouse stays the terminal's own.
+  page.app.press(">");
+  expect(page.store.setting("tui.item.split")).toBeNull();
+  page.stop();
+  expect(page.mouse).toEqual([]);
 });
 
 test("2 and tab move the focus between the panes, and j scrolls only the focused one", () => {

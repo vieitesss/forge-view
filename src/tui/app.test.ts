@@ -283,6 +283,40 @@ const pushing = (pushed: Screen) => {
   return { app, stack, quits: () => quits };
 };
 
+test("the app asks the terminal for the mouse only on a change, and gives it back when it stops", () => {
+  const asked: boolean[] = [];
+  let wants = false;
+  const home: Screen = { ...repository("Home", "the home body"), wantsMouse: () => wants };
+  const stack = screenStack(home, { quit: () => {}, clock: fakeClock(), mouse: (on) => asked.push(on) });
+  const app = createTestApp({ columns: 80, rows: 10, view: stack.view, keys: stack.key });
+  /** Draws a frame, as the redraw that follows a key or the poller's tick does. */
+  const frame = (): void => {
+    app.frame.redraw();
+    app.settle();
+  };
+
+  // A screen that asks for nothing leaves the terminal's own selection alone, frame after frame.
+  frame();
+  frame();
+  expect(asked).toEqual([]);
+
+  wants = true;
+  frame();
+  frame();
+  expect(asked).toEqual([true]);
+
+  wants = false;
+  frame();
+  expect(asked).toEqual([true, false]);
+
+  // A screen on top that still wants it gives it back when the app stops, and only once.
+  wants = true;
+  frame();
+  stack.stop();
+  stack.stop();
+  expect(asked).toEqual([true, false, true, false]);
+});
+
 test("the screen on top gets q, h, ?, esc and ctrl-c first: the app neither pops nor quits for it", () => {
   const seen: string[] = [];
   const { app, stack, quits } = pushing(claiming(seen));
