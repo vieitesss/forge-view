@@ -7,7 +7,7 @@
 import { split, text, wrap, type Frame, type Key, type Rect, type StyleInput } from "tui";
 
 import type { Item, ListedPR } from "../github/index.ts";
-import { NO_REPOSITORIES, homeSection } from "../home.ts";
+import { NOTHING as NO_ITEMS, NO_REPOSITORIES, homeSection } from "../home.ts";
 import { cornerText } from "./chrome.ts";
 import { clampListTop, drawItem, inside, keyItemList } from "./item-list.ts";
 import { pageOf } from "./page.ts";
@@ -35,7 +35,7 @@ interface Model {
   oldest: Date | null;
   /** Tracked Repositories the store has never fetched: the screen asks for them once. */
   awaiting: string[];
-  /** The Tracked Repositories on screen, in Allowlist order: what `R` reloads. */
+  /** Every Tracked Repository, in Allowlist order: what `R` reloads, a hidden one included. */
   shown: string[];
   /** How many repositories the Allowlist holds: with none, the corner has nothing to age. */
   tracked: number;
@@ -45,14 +45,11 @@ type HomeRow =
   /** A repository's group header: `repo` is the Allowlist's spelling, `name` GitHub's. */
   | { kind: "header"; repo: string; name: string }
   | { kind: "item"; item: Item; pr: ListedPR | null; pinned: boolean }
-  /** A repository with nothing to group says so, in one dim line under its header. */
+  /** A dim line between a group's rows: the label over its Pinned Issues. */
   | { kind: "hint"; message: string }
   | { kind: "loading" }
   | { kind: "error"; error: string }
   | { kind: "empty"; message: string };
-
-/** What a Tracked Repository with no In-flight PR and no Pinned Issue says under its header. */
-const NO_IN_FLIGHT = "no In-flight PRs";
 
 /** What stands over a group's Pinned Issue rows, so an Issue row reads as one. */
 const PINNED = "Pinned";
@@ -97,8 +94,6 @@ export function homeScreen(deps: HomeDeps): Screen {
     const items: Model["items"] = [];
     const awaiting: string[] = [];
     const showing: string[] = [];
-    // The repositories with nothing to group: they say it in one line under the groups that have rows.
-    const empty: string[] = [];
     let oldest: Date | null = null;
     let stored: Date | null = null;
     // Whether the body says a repository is still on its way; a failed one says so instead.
@@ -130,15 +125,11 @@ export function homeScreen(deps: HomeDeps): Screen {
       // The corner ages what the screen shows, and the store's listings when it shows none.
       if (section && (oldest === null || cached.fetchedAt.getTime() < oldest.getTime())) oldest = cached.fetchedAt;
       showing.push(repo);
-      const header: Model["stops"][number] = { kind: "header", repo, name: section?.name ?? cached.value.repo };
+      // A repository with nothing to group draws nothing: neither a header nor a line of its own.
+      if (!section) continue;
+      const header: Model["stops"][number] = { kind: "header", repo, name: section.name };
       rows.push(header);
       stops.push(header);
-      // A repository with nothing to group still draws its header, so its Repository view is
-      // reachable from Home; what it holds is said once, under the groups that have rows.
-      if (!section) {
-        empty.push(cached.value.repo);
-        continue;
-      }
       for (const pr of section.inFlight) {
         const row: Model["items"][number] = { kind: "item", item: pr, pr, pinned: false };
         rows.push(row);
@@ -155,9 +146,10 @@ export function homeScreen(deps: HomeDeps): Screen {
       }
       if (section.error) rows.push({ kind: "error", error: section.error });
     }
-    // Every Tracked Repository draws its header, so only an empty Allowlist has nothing to say.
+    // Only an empty Allowlist, or one whose every repository is hidden, has nothing to say: an
+    // empty Allowlist says how to add one, the other the words every front end shares.
     if (!tracked.length) rows.push({ kind: "empty", message: NO_REPOSITORIES });
-    else if (empty.length) rows.push({ kind: "hint", message: `${NO_IN_FLIGHT} in ${empty.join(", ")}` });
+    else if (!rows.length) rows.push({ kind: "empty", message: NO_ITEMS });
     // A repository whose row says it is loading is what the corner says too; otherwise the corner
     // ages the store's listings, whether or not one had anything to group. A repository the poller
     // failed says so in the body, so it leaves the corner to age what is loaded.
