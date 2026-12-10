@@ -885,6 +885,61 @@ test("U on a PR that is not behind its base says why it wrote nothing", () => {
   expect(page.updates).toEqual([]);
 });
 
+test("U says a merged PR is merged, rather than that its branch is up to date", () => {
+  const page = show();
+  page.store.track("acme/busy");
+  // A merged PR is behind its base by definition: there is no open branch left to write.
+  page.store.putItem("acme/busy", 7, detail(pr("acme/busy", 7, { state: "MERGED" }), { merge: { mergeable: "MERGEABLE", status: "BEHIND", viewerCanUpdateBranch: true } }));
+
+  page.app.press("U");
+
+  const footer = page.screen().at(-1) ?? "";
+  expect(footer).toContain("pull request is merged");
+  expect(footer).not.toContain("up to date");
+  expect(page.updates).toEqual([]);
+});
+
+test("U says a closed PR is closed, rather than that its branch is up to date", () => {
+  const page = show();
+  page.store.track("acme/busy");
+  page.store.putItem("acme/busy", 7, detail(pr("acme/busy", 7, { state: "CLOSED" }), { merge: { mergeable: "MERGEABLE", status: "BEHIND", viewerCanUpdateBranch: true } }));
+
+  page.app.press("U");
+
+  const footer = page.screen().at(-1) ?? "";
+  expect(footer).toContain("pull request is closed");
+  expect(footer).not.toContain("up to date");
+  expect(page.updates).toEqual([]);
+});
+
+test("U says the viewer cannot update a branch GitHub gives it no right to write", () => {
+  const page = show();
+  page.store.track("acme/busy");
+  // Behind its base, so the branch does need catching up: the reason it is not written is who asks.
+  page.store.putItem("acme/busy", 7, detail(pr("acme/busy", 7), { merge: { mergeable: "MERGEABLE", status: "BEHIND", viewerCanUpdateBranch: false } }));
+
+  page.app.press("U");
+
+  const footer = page.screen().at(-1) ?? "";
+  expect(footer).toContain("you cannot update this branch");
+  expect(footer).not.toContain("up to date");
+  expect(page.updates).toEqual([]);
+});
+
+test("U before the merge state has loaded says so, rather than that the branch is up to date", () => {
+  const page = show();
+  page.store.track("acme/busy");
+  // A detail cached before the merge state was fetched has none: nothing says where the branch is.
+  page.store.putItem("acme/busy", 7, detail(pr("acme/busy", 7)));
+
+  page.app.press("U");
+
+  const footer = page.screen().at(-1) ?? "";
+  expect(footer).toContain("merge state not loaded yet");
+  expect(footer).not.toContain("up to date");
+  expect(page.updates).toEqual([]);
+});
+
 test("U says a conflicting branch conflicts, and an Issue has no branch at all", () => {
   const page = show();
   page.store.track("acme/busy");
