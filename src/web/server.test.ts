@@ -1708,7 +1708,7 @@ test("an Item GitHub does not resolve is a 404 that says what it looked for, dra
   // gh's words for a node it does not have are the server's to read, not the owner's.
   expect(html).not.toContain("could not load");
   expect(html).toContain(`class="sidebar"`); // the page keeps the site around it
-  expect(html).toContain(`<a href="/">Home</a>`); // and a way back
+  expect(html).toContain(`<a href="/">back home</a>`); // and a way back
 });
 
 test("an unknown path is a 404 in the layout with a way Home, and a route a program reads stays bare", async () => {
@@ -1720,7 +1720,7 @@ test("an unknown path is a 404 in the layout with a way Home, and a route a prog
   expect(res.status).toBe(404);
   expect(html).toContain("No page at /nothing");
   expect(html).toContain(`class="sidebar"`);
-  expect(html).toContain(`<a href="/">Home</a>`);
+  expect(html).toContain(`<a href="/">back home</a>`);
 
   // A path under an API head is a program's: its 404 is the text one, never a page.
   const api = await get(handler, "/api/nothing");

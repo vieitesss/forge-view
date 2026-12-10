@@ -7,7 +7,7 @@ import { createGzip, constants } from "node:zlib";
 
 import { systemClock, type Clock } from "../clock.ts";
 import type { AgentRunner } from "../agent/index.ts";
-import { RateLimited, type BranchUpdateResult, type CopilotRequestResult, type GhRunner, type ItemDetail, type RepoItems } from "../github/index.ts";
+import { RateLimited, unresolved, type BranchUpdateResult, type CopilotRequestResult, type GhRunner, type ItemDetail, type RepoItems } from "../github/index.ts";
 import { coloured, warmHighlighter } from "../highlight.ts";
 import { tokenStyles } from "./code.ts";
 import { inkDiffs } from "./ink.ts";
@@ -265,6 +265,17 @@ export function createHandler(deps: AppDeps): (request: Request) => Promise<Resp
   const errorOf = (repo: string): string | null => poller.status().repos.find((status) => status.repo === repo)?.lastError ?? null;
 
   /**
+   * A page nothing answers, drawn in the page's own shell: the sidebar stays, the words say what was
+   * not found, and the way Home is the one the error page draws. A 404, because nothing is there.
+   */
+  const missing = (request: Request, why: Child | null = null): Response =>
+    htmlResponse(
+      html`${shell("Not found", "", html`<h1>Not found</h1>${why ?? html`<p>No page at ${new URL(request.url).pathname}</p>`}<p><a href="/">back home</a></p>`)}${pageEnd(review)}`,
+      request,
+      404,
+    );
+
+  /**
    * This repository's Home section, read from the cache as it stands now; null when it has nothing
    * to show. src/home.ts decides what Home holds.
    */
@@ -312,7 +323,7 @@ export function createHandler(deps: AppDeps): (request: Request) => Promise<Resp
   async function item(owner: string, name: string, rawNumber: string, request: Request): Promise<Response> {
     const display = `${owner}/${name}`;
     const ref = parseItemRef(owner, name, rawNumber);
-    if (ref === null) return new Response("not found", { status: 404 });
+    if (ref === null) return missing(request, html`<p>No Issue or PR #${rawNumber} in ${display}</p>`);
     const { repo, number } = ref;
     const title = `${repoShort(display)}#${number}`;
     if (!store.trackedRepositories().includes(repo)) {
@@ -333,6 +344,26 @@ export function createHandler(deps: AppDeps): (request: Request) => Promise<Resp
         };
       });
     const cached = store.getItem(repo, number);
+    const notFound = (): Response => missing(request, html`<p>No Issue or PR #${number} in ${display}</p>`);
+    /** Reads the Item from GitHub as the stream does below; once, because a cold page reads before
+     * it draws — to know whether the Item is there at all — and its stream asks no second time. */
+    let read = false;
+    const readAhead = async (): Promise<void> => {
+      if (read) return;
+      read = true;
+      const known = cached?.value.item.kind ?? store.itemSummary(repo, number)?.kind;
+      // The kind is unknown for an Item never listed: try a PR, then an issue.
+      for (const kind of known ? [known] : (["pr", "issue"] as const)) {
+        await poller.refreshItem(repo, kind, number);
+        if (store.getItem(repo, number)) break;
+      }
+    };
+    // gh's "no such node" is not a read to retry: the Item is not there, and a skeleton left to fill
+    // forever is not a page. Any other failure still streams its error line into the page it made.
+    if (!cached) {
+      await readAhead();
+      if (!store.getItem(repo, number) && unresolved(errorOf(repo))) return notFound();
+    }
     const drawn = cached ? await pageOf(cached.value) : null;
     const content = drawn
       ? itemPage(drawn.parts, drawn.folded)
@@ -344,12 +375,7 @@ export function createHandler(deps: AppDeps): (request: Request) => Promise<Resp
     return streamedPage(request, shell(title, repo, content), pageEnd(review), async (send) => {
       // The tabs the document left out follow at once, from the read it already made.
       for (const part of itemStreamedParts(drawn?.parts ?? [])) send("item", { part: part.part, html: String(part.html), tokens: tokenStyles() });
-      const known = cached?.value.item.kind ?? store.itemSummary(repo, number)?.kind;
-      // The kind is unknown for an Item never listed: try a PR, then an issue.
-      for (const kind of known ? [known] : (["pr", "issue"] as const)) {
-        await poller.refreshItem(repo, kind, number);
-        if (store.getItem(repo, number)) break;
-      }
+      await readAhead();
       const fresh = store.getItem(repo, number);
       if (!fresh) {
         send("error", { message: errorOf(repo) ?? "GitHub returned nothing for this Item" });
@@ -378,7 +404,7 @@ export function createHandler(deps: AppDeps): (request: Request) => Promise<Resp
   function repo(owner: string, name: string, request: Request): Response {
     const display = `${owner}/${name}`;
     const id = parseRepo(display)?.id;
-    if (id === undefined) return new Response("not found", { status: 404 });
+    if (id === undefined) return missing(request);
     if (!store.trackedRepositories().includes(id)) return htmlResponse(html`${shell(display, "", untrackedRepo(display))}${pageEnd(review)}`, request);
 
     /** Every list but the one the document carries: one section each, from the same cached read. */
@@ -657,7 +683,9 @@ export function createHandler(deps: AppDeps): (request: Request) => Promise<Resp
       }
       if (head === "fonts" && a && parts.length === 2) return await get(() => font(a));
       if (parts.length === 1 && head && ICONS.has(head)) return await get(() => icon(head));
-      return new Response("not found", { status: 404 });
+      // A path under /api is a program's: its 404 is the text one. A page's is a page.
+      if (head === "api") return new Response("not found", { status: 404 });
+      return missing(request);
     } catch (error) {
       console.error(error);
       const message = error instanceof Error ? error.message : String(error);

@@ -57,6 +57,6 @@ test("a tab hidden from its first turn reads nothing while it is hidden", async 
   const { reads, waits, reloads } = await polled(["one", "two"], [true, true, true, false, false]);
 
   expect(reads).toBe(2);
-  expect(waits).toBe(5);
+  expect(waits).toBe(4);
   expect(reloads).toBe(1);
 });
