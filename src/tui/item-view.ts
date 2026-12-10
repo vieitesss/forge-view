@@ -79,6 +79,10 @@ const TAB_KEYS: readonly HelpEntry[] = [
   ["a", "the Agent Panel (not yet active)"],
 ];
 
+/** `tab` on the page's own tabs: it cycles them, and with the two panes drawn it goes between them.
+ * The Diff lists the `tab` its tree answers instead. */
+const TAB_CYCLES: HelpEntry = ["tab", "cycle tabs; at 150 columns or wider, switch panes"];
+
 /** The keys every tab answers, in the app's words and the tab's: what `j`/`k` and `gg`/`G` move
  * here, and how the owner gets back out — `h` acts inside the History and the Diff. */
 const everywhere = (scroll: string, ends: string, back = "q h esc"): readonly HelpEntry[] => [
@@ -100,6 +104,7 @@ const HELP: readonly HelpSection[] = [
     name: "Item page",
     entries: [
       ...TAB_KEYS,
+      TAB_CYCLES,
       ["< > =", "narrow, widen or reset the split"],
       ["p", "pin or unpin the Issue"],
       ["o", "open on GitHub"],
@@ -124,7 +129,7 @@ const HISTORY_TAB_HELP: readonly HelpSection[] = [
   { name: EVERYWHERE, entries: everywhere("move between entries", "first / last entry") },
   {
     name: "Item page",
-    entries: [...TAB_KEYS, ["< > =", "narrow, widen or reset the split"], ["p", "pin or unpin the Issue"]],
+    entries: [...TAB_KEYS, TAB_CYCLES, ["< > =", "narrow, widen or reset the split"], ["p", "pin or unpin the Issue"]],
   },
   {
     name: "History",

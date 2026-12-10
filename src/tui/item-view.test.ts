@@ -2442,9 +2442,13 @@ test("`?` names the tab and groups the page's keys, and lists every key the page
     expect(overview).toContain("? or esc close");
     expect(overview).toContain("Help: ? or esc close");
     for (const name of ["Everywhere", "Item page"]) expect(overview).toContain(name);
-    for (const key of ["j k, ↑ ↓", "d u, ctrl-d ctrl-u", "gg / G", "/", "R", "?", "q h esc", "ctrl-c", "1 2 3", "go gh gd", "L", "U", "a", "< > =", "p", "o", "y"]) {
+    for (const key of ["j k, ↑ ↓", "d u, ctrl-d ctrl-u", "gg / G", "/", "R", "?", "q h esc", "ctrl-c", "1 2 3", "go gh gd", "L", "U", "a", "tab", "< > =", "p", "o", "y"]) {
       expect(overview).toContain(key);
     }
+    // `tab` cycles the tabs and, with the two panes drawn, goes between them: the keymap's one
+    // meaning, told once.
+    expect(overview).toContain("cycle tabs; at 150 columns or wider, switch panes");
+    expect(overview.match(/cycle tabs/g)).toHaveLength(1);
     page.app.press("?");
 
     // The History: its own entry list words the movement, and owns the keys the entries answer.
@@ -2453,9 +2457,11 @@ test("`?` names the tab and groups the page's keys, and lists every key the page
     const history = page.text();
     expect(history).toContain("Keys on the History");
     for (const name of ["Everywhere", "Item page", "History"]) expect(history).toContain(name);
-    for (const key of ["j k, ↑ ↓", "d u, ctrl-d ctrl-u", "gg / G", "/", "R", "?", "q h esc", "ctrl-c", "1 2 3", "go gh gd", "L", "U", "a", "< > =", "p", "enter, h l", "gd", "o / y"]) {
+    for (const key of ["j k, ↑ ↓", "d u, ctrl-d ctrl-u", "gg / G", "/", "R", "?", "q h esc", "ctrl-c", "1 2 3", "go gh gd", "L", "U", "a", "tab", "< > =", "p", "enter, h l", "gd", "o / y"]) {
       expect(history).toContain(key);
     }
+    expect(history).toContain("cycle tabs; at 150 columns or wider, switch panes");
+    expect(history.match(/cycle tabs/g)).toHaveLength(1);
     page.app.press("?");
 
     // The Diff: every key the Diff answers, under the sections the keymap gives them.
