@@ -102,6 +102,8 @@ interface Screen {
   clock: ReturnType<typeof fakeClock>;
   /** Every repository `refreshRepo` was asked for, in order. */
   refreshed: string[];
+  /** Each ask for the repositories nothing has fetched yet, in order: the poller starts those. */
+  missing: string[][];
   /** Every URL `o` opened, in order. */
   opened: string[];
   /** How many times Home asked to end the app. */
@@ -122,6 +124,7 @@ const show = (options: { columns?: number; rows?: number; warning?: string | nul
   const clock = fakeClock();
   const store = openStore(":memory:", clock);
   const refreshed: string[] = [];
+  const missing: string[][] = [];
   const opened: string[] = [];
   let quits = 0;
   let release = (): void => {};
@@ -136,6 +139,10 @@ const show = (options: { columns?: number; rows?: number; warning?: string | nul
     refreshRepo: async (repo: string): Promise<void> => {
       refreshed.push(repo);
       if (options.reloadHangs) await held;
+    },
+    // The poller, not the frame, starts what a draw found uncached: this fake only records the ask.
+    refreshMissing: (repos: readonly string[]): void => {
+      missing.push([...repos]);
     },
   };
   let redraw = (): void => {};
@@ -177,6 +184,7 @@ const show = (options: { columns?: number; rows?: number; warning?: string | nul
     counted,
     clock,
     refreshed,
+    missing,
     opened,
     quits: () => quits,
     release,
@@ -911,15 +919,21 @@ test("a repository the poller failed does not keep the corner loading beside a c
   expect(screen.screen()[0]).toContain("updated just now");
 });
 
-test("a repository nothing has fetched says loading, and the poller is asked for it once", () => {
+test("a repository nothing has fetched says loading, and the poller is asked for it outside the frame's turn, once", () => {
   const screen = show();
   screen.store.track("acme/new");
+  screen.store.track("other/tool");
 
+  // The frame says what the store has never fetched and starts nothing of its own: the `gh`
+  // spawns that used to freeze the first frame are the poller's, in a later turn.
+  screen.draw();
+  expect(screen.missing).toEqual([["acme/new", "other/tool"]]);
+  expect(screen.refreshed).toEqual([]);
   expect(screen.text()).toContain("loading…");
-  expect(screen.refreshed).toEqual(["acme/new"]);
 
-  screen.screen();
-  expect(screen.refreshed).toEqual(["acme/new"]);
+  // The frame after it asks nothing again.
+  screen.draw();
+  expect(screen.missing).toEqual([["acme/new", "other/tool"]]);
 });
 
 test("each repository nothing has fetched still says which one it is, with loading under its own header", () => {

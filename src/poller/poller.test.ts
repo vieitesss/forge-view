@@ -543,6 +543,172 @@ test("concurrent manual refreshes of one repository share a single fetch", async
   expect(github.repoCalls).toEqual(["prefapp/daggerverse"]);
 });
 
+/** A poller whose listing fetches only finish when the test releases them, and counts what ran at once. */
+const releasedFetches = (
+  repos: string[],
+): { poller: Poller; calls: string[]; probes: string[]; peak: () => number; release: () => void } => {
+  const clock = fakeClock();
+  const store = openStore(":memory:", clock);
+  stores.push(store);
+  for (const repo of repos) store.track(repo);
+  const calls: string[] = [];
+  const probes: string[] = [];
+  const releases: Array<() => void> = [];
+  let active = 0;
+  let peak = 0;
+  const poller = createPoller({
+    store,
+    fetchRepo: async (repo) => {
+      calls.push(repo);
+      active += 1;
+      peak = Math.max(peak, active);
+      await new Promise<void>((resolve) => releases.push(resolve));
+      active -= 1;
+      return repoItems(repo);
+    },
+    fetchItem: async (repo, kind, number) => itemDetail(repo, kind, number),
+    fetchProbe: async (repo, etag) => {
+      probes.push(repo);
+      return { changed: false, etag };
+    },
+    viewer: async () => OWNER,
+    clock,
+  });
+  return {
+    poller,
+    calls,
+    probes,
+    peak: () => peak,
+    release: () => releases.splice(0).forEach((resolve) => resolve()),
+  };
+};
+
+test("repositories a screen asks for are fetched POLL_CONCURRENCY at a time, after the asking turn", async () => {
+  const repos = Array.from({ length: 10 }, (_, index) => `a/${index}`);
+  const { poller, calls, peak, release } = releasedFetches(repos);
+  let landed = 0;
+
+  poller.refreshMissing(repos, () => {
+    landed += 1;
+  });
+
+  // The frame that asked is drawn first: nothing starts in the caller's turn.
+  expect(calls).toEqual([]);
+
+  await drain();
+  expect(calls).toHaveLength(POLL_CONCURRENCY);
+
+  // One round lands: the next POLL_CONCURRENCY start, and never more than that at once.
+  release();
+  await drain();
+  expect(calls).toHaveLength(POLL_CONCURRENCY * 2);
+  expect(landed).toBe(POLL_CONCURRENCY);
+
+  release();
+  await drain();
+  release();
+  await drain();
+
+  expect([...calls].sort()).toEqual([...repos].sort());
+  expect(peak()).toBe(POLL_CONCURRENCY);
+  // Each repository that finished said so, so a screen redraws as its rows arrive.
+  expect(landed).toBe(repos.length);
+});
+
+test("a repository already queued or in flight is asked for once", async () => {
+  const repos = Array.from({ length: POLL_CONCURRENCY + 2 }, (_, index) => `a/${index}`);
+  const { poller, calls, release } = releasedFetches(repos);
+
+  // Asked twice in one turn: once.
+  poller.refreshMissing(repos, () => {});
+  poller.refreshMissing(repos, () => {});
+  await drain();
+  expect(calls).toHaveLength(POLL_CONCURRENCY);
+
+  // Asked again while a round is out and the rest are queued: still once.
+  poller.refreshMissing(repos, () => {});
+  await drain();
+  expect(calls).toHaveLength(POLL_CONCURRENCY);
+
+  release();
+  await drain();
+  release();
+  await drain();
+
+  expect([...calls].sort()).toEqual([...repos].sort());
+});
+
+test("a repository the owner refreshed while it waited its turn is not fetched a second time", async () => {
+  const repos = Array.from({ length: 10 }, (_, index) => `acme/r${index}`);
+  const last = repos.at(-1) ?? "";
+  const { poller, calls, release } = releasedFetches(repos);
+  let landed = 0;
+
+  poller.refreshMissing(repos, () => {
+    landed += 1;
+  });
+  await drain();
+  expect(calls).toHaveLength(POLL_CONCURRENCY);
+
+  // `R` on the last one, still waiting its turn: it lands before the queue reaches it.
+  const refreshed = poller.refreshRepo(last);
+  release();
+  await refreshed;
+
+  for (let round = 0; round < 6; round += 1) {
+    release();
+    await drain();
+  }
+
+  // The queue found it cached and said so, instead of asking GitHub the same thing again.
+  expect([...calls].sort()).toEqual([...repos].sort());
+  expect(landed).toBe(repos.length);
+});
+
+test("stopping the poller starts no fetch that was still waiting its turn", async () => {
+  const repos = Array.from({ length: 10 }, (_, index) => `a/${index}`);
+  const { poller, calls, release } = releasedFetches(repos);
+
+  poller.refreshMissing(repos, () => {});
+  poller.start();
+  await drain();
+  const beforeStop = calls.length;
+  expect(beforeStop).toBe(POLL_CONCURRENCY);
+
+  poller.stop();
+  for (let round = 0; round < 6; round += 1) {
+    release();
+    await drain();
+  }
+
+  expect(calls).toHaveLength(beforeStop);
+});
+
+test("a screen's asks and the schedule's cycle never add up to more than POLL_CONCURRENCY", async () => {
+  const repos = Array.from({ length: 10 }, (_, index) => `a/${index}`);
+  const { poller, calls, probes, peak, release } = releasedFetches(repos);
+
+  // The frame asked for every one of them at a cold start, in the other order, while the
+  // schedule's first cycle runs over the same cold store: two callers, one pool of workers.
+  poller.refreshMissing([...repos].reverse(), () => {});
+  poller.start();
+  await drain();
+  expect(calls).toHaveLength(POLL_CONCURRENCY);
+  expect(peak()).toBe(POLL_CONCURRENCY);
+
+  for (let round = 0; round < 6; round += 1) {
+    release();
+    await drain();
+  }
+  poller.stop();
+
+  expect([...calls].sort()).toEqual([...repos].sort());
+  expect(peak()).toBe(POLL_CONCURRENCY);
+  // The cycle had nothing to add for what a screen already queued: no probe of a listing the
+  // poller was about to fetch anyway.
+  expect(probes).toEqual([]);
+});
+
 test("an Item fetched a moment ago is served from the cache, not refetched", async () => {
   const { poller, github, store, clock } = harness(["prefapp/daggerverse"]);
   store.putItem("prefapp/daggerverse", 465, itemDetail("prefapp/daggerverse", "pr", 465));

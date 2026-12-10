@@ -76,10 +76,21 @@ export interface PollerDeps {
 export interface Poller {
   /** Probes now, then every PROBE_EVERY_MS. Starting a started poller does nothing. */
   start(): void;
-  /** Cancels the schedule. A cycle already running stops before its next repository. */
+  /**
+   * Cancels the schedule. What waited its turn is dropped, a fetch already out finishes, and no
+   * fetch starts after.
+   */
   stop(): void;
   /** Refreshes one repository now, outside the schedule. Never rejects. */
   refreshRepo(repo: string): Promise<void>;
+  /**
+   * Asks for repositories a screen found nothing cached for. Returns at once and starts nothing
+   * in the caller's turn — the frame that asked is drawn first — then fetches them in the schedule's
+   * own pool, at most POLL_CONCURRENCY GitHub reads at once, each once whether it was already
+   * queued, cached or in flight. `landed` runs as each one finishes, so a screen draws its rows as
+   * they arrive.
+   */
+  refreshMissing(repos: readonly string[], landed: () => void): void;
   /**
    * Stores a fresh copy of one Item unless its cached copy is younger than ITEM_FRESH_MS;
    * `force` skips that rule for a caller whose own write just made the cached copy stale.
@@ -115,6 +126,15 @@ export function createPoller(deps: PollerDeps): Poller {
   /** The fetch already running for each key, so a second caller shares it. */
   const repoFetches = new Map<string, Promise<void>>();
   const itemFetches = new Map<string, Promise<boolean>>();
+  /**
+   * What the schedule and the screens owe in repository work, and one queue for both: a pool of
+   * workers takes from it, so the two together never run more of it at once.
+   */
+  const queue: Array<() => Promise<void>> = [];
+  /** Repositories a screen already queued, so a second ask for one adds no job. */
+  const queuedByScreen = new Set<string>();
+  /** The drain taking from `queue`, while one is. */
+  let draining: Promise<void> | null = null;
 
   let owner: Promise<string> | null = null;
   let cancel: (() => void) | null = null;
@@ -212,6 +232,69 @@ export function createPoller(deps: PollerDeps): Poller {
   };
 
   /**
+   * Takes the queue, POLL_CONCURRENCY jobs at a time, until it is empty: the schedule's own
+   * pacing, so a cold start's burst lands over a smooth second instead of a block of spawns
+   * inside one frame. A caller that finds a drain running joins it, which is what keeps what a
+   * screen asked for and what the schedule owes from adding their workers up.
+   */
+  const drain = (): Promise<void> => {
+    if (draining !== null) return draining;
+    const worker = async (): Promise<void> => {
+      // A job may queue another, a screen asking while the schedule runs: the loop takes it too.
+      for (let job = queue.shift(); job !== undefined; job = queue.shift()) await job();
+    };
+    const run = (async () => {
+      while (queue.length > 0) await Promise.all(Array.from({ length: POLL_CONCURRENCY }, worker));
+    })();
+    draining = run.finally(() => {
+      draining = null;
+    });
+    return draining;
+  };
+
+  /**
+   * One repository a screen found nothing cached for: nothing to do when the schedule or `R`
+   * fetched it while it waited, because a fetch here would only repeat that read.
+   */
+  const fetchMissing = async (repo: string): Promise<void> => {
+    // On its way: wait for the answer out rather than asking GitHub the same thing twice.
+    const running = repoFetches.get(repo);
+    if (running !== undefined) return running;
+    if (store.getRepo(repo) !== null) return;
+    await refreshRepo(repo);
+  };
+
+  const refreshMissing = (rawRepos: readonly string[], landed: () => void): void => {
+    for (const rawRepo of rawRepos) {
+      const repo = parseRepo(rawRepo)?.id;
+      if (repo === undefined) continue;
+      // Cached since the frame asked, from the schedule or another screen: it is here now, so say so.
+      if (store.getRepo(repo) !== null) {
+        landed();
+        continue;
+      }
+      // Already on its way, from the schedule or another screen: nothing to start, and the answer
+      // says when it lands.
+      const running = repoFetches.get(repo);
+      if (running !== undefined) {
+        void running.then(landed);
+        continue;
+      }
+      // Asking again for one already waiting its turn changes nothing: it is fetched once, and the
+      // ask that queued it hears it land. A screen's redraw is the app's own frame either way.
+      if (queuedByScreen.has(repo)) continue;
+      queuedByScreen.add(repo);
+      queue.push(async () => {
+        queuedByScreen.delete(repo);
+        await fetchMissing(repo);
+        landed();
+      });
+    }
+    // Off this turn: whatever frame asked is drawn, and its paint written, before a fetch starts.
+    if (queue.length) setImmediate(() => void drain());
+  };
+
+  /**
    * Whether the cached listing contradicts a fresh Item: a list of open ones holds an Item that
    * is not open, or a list of merged or closed ones holds an Item that is. Belonging to no list
    * contradicts nothing — an Item older than the 30-day window is in none of them.
@@ -272,24 +355,23 @@ export function createPoller(deps: PollerDeps): Poller {
     return listing === null || clock() - listing.fetchedAt.getTime() >= POLL_EVERY_MS;
   };
 
-  /** One pass over the Allowlist, `POLL_CONCURRENCY` repositories at a time, stopping early if told to. */
+  /** One pass over the Allowlist, POLL_CONCURRENCY repositories at a time on the shared queue. */
   const cycle = async (): Promise<void> => {
     if (cycling) return;
     cycling = true;
     try {
-      // The workers share one iterator, so each repository is taken by exactly one of them.
-      const queue = tracked()[Symbol.iterator]();
-      const worker = async (): Promise<void> => {
-        for (let next = queue.next(); !next.done; next = queue.next()) {
-          if (cancel === null) return;
-          const repo = next.value;
+      for (const repo of tracked()) {
+        // A screen already asked for it and its fetch brings the whole listing: a pass over it now
+        // would only probe what this poller has just read.
+        if (queuedByScreen.has(repo) || repoFetches.has(repo)) continue;
+        queue.push(async () => {
           // Untracked while it waited its turn: nothing to probe and nothing to fetch.
-          if (!isTracked(repo)) continue;
+          if (!isTracked(repo)) return;
           // A listing already due is fetched without asking first: a probe could only say yes.
           if (dueForRefresh(repo) || (await probeChanged(repo))) await refreshRepo(repo);
-        }
-      };
-      await Promise.all(Array.from({ length: POLL_CONCURRENCY }, worker));
+        });
+      }
+      await drain();
     } finally {
       cycling = false;
     }
@@ -305,6 +387,10 @@ export function createPoller(deps: PollerDeps): Poller {
   const stop = (): void => {
     cancel?.();
     cancel = null;
+    // Nothing new starts, whoever queued it: a fetch already out finishes, and what waited its turn
+    // is dropped rather than run for a poller that has stopped.
+    queue.length = 0;
+    queuedByScreen.clear();
   };
 
   const status = (): PollerStatus => {
@@ -323,5 +409,5 @@ export function createPoller(deps: PollerDeps): Poller {
     };
   };
 
-  return { start, stop, refreshRepo, refreshItem, backOff, status };
+  return { start, stop, refreshRepo, refreshMissing, refreshItem, backOff, status };
 }

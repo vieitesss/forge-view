@@ -43,6 +43,13 @@ export const EVERYWHERE = "Everywhere";
  */
 export type ItemOpener = (repo: string, number: number) => Screen;
 
+/**
+ * The poller a screen that fills what nothing has cached holds: the reads every screen makes, and
+ * the ask for the repositories the store has never fetched, which the poller starts itself, off
+ * the asking frame's turn.
+ */
+export type RefreshPoller = Pick<Poller, "status" | "refreshRepo" | "refreshMissing">;
+
 /** What every screen on the stack needs to draw itself and answer keys: the store the front ends
  * share, the poller that keeps it fresh, the clock, how to open a browser, and how to ask for
  * another frame. Home and the Repository view take these and nothing more; a screen that holds a

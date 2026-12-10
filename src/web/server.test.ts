@@ -92,6 +92,7 @@ const fakePoller = (
       // The real poller's cycle is not over until its write is, so the fake waits for one too.
       await options.onRefresh?.(repo);
     },
+    refreshMissing: () => {},
     refreshItem: async (repo, kind, number, refresh) => {
       options.onRefreshItem?.(repo, kind, number, refresh?.force === true);
       if (options.itemRefreshThrows === true) throw new Error("poller boom");
