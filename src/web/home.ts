@@ -70,6 +70,12 @@ const pinnedRow = (issue: Item, now: number): SafeHtml => itemRow(issue, PIN_FLA
 
 const sectionOpen = (repo: string): SafeHtml => html`<section class="repo-group" data-repo="${repo}">`;
 
+/** A group's rows are named above them, in the app's muted label style. */
+const groupLabel = (name: string): SafeHtml => html`<p class="muted group-label">${name}</p>`;
+
+const IN_FLIGHT_LABEL = groupLabel("In-flight PRs");
+const PINNED_LABEL = groupLabel("Pinned Issues");
+
 /** What stands in for a repository that has no cached listing yet: what it is waiting on, and its shape. */
 export const skeletonSection = (repo: string): SafeHtml =>
   html`${sectionOpen(repo)}<p class="muted" role="status">fetching ${repo} from GitHub…</p><div class="skel head"></div><div class="skel"></div><div class="skel w60"></div></section>`;
@@ -82,17 +88,17 @@ export function repoSection(section: HomeSection, now: number): SafeHtml {
   const { name, url, inFlight, pins, error } = section;
   return html`${sectionOpen(section.repo)}<h2><a href="${repoHref(name)}">${name}</a>
     <a class="gh" href="${url}" target="_blank" rel="noreferrer">↗ GitHub</a></h2>
-    ${inFlight.map((pr) => prRow(pr, now))}
-    ${pins.map((issue) => pinnedRow(issue, now))}
+    ${inFlight.length ? html`${IN_FLIGHT_LABEL}${inFlight.map((pr) => prRow(pr, now))}` : null}
+    ${pins.length ? html`${PINNED_LABEL}${pins.map((issue) => pinnedRow(issue, now))}` : null}
     ${error && html`<p class="repo-error">could not refresh: ${error}</p>`}</section>`;
 }
 
-/** What Home is called: its `<title>` and the hidden heading that names the page for a screen reader. */
-export const HOME_TITLE = "home";
+/** What Home is called: its `<title>` and its heading. */
+export const HOME_TITLE = "Home";
 
 export function emptyMessage(tracked: number): SafeHtml {
   return tracked ? html`${NOTHING}` : html`No Tracked Repositories yet. Add one with <code>${TRACK_COMMAND}</code>.`;
 }
 
 export const homeContent = (sections: Child, empty: Child): SafeHtml =>
-  html`<h1 class="sr-only">${HOME_TITLE}</h1>\n<section id="inflight">${sections}</section>\n<p class="muted" id="home-empty" data-empty="${NOTHING}">${empty}</p>`;
+  html`<h1>${HOME_TITLE}</h1>\n<section id="inflight">${sections}</section>\n<p class="muted" id="home-empty" data-empty="${NOTHING}">${empty}</p>`;

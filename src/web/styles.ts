@@ -149,6 +149,9 @@ h2 { font-size: 15px; text-wrap: balance; }
 .repo-group { margin-bottom: var(--space-6); }
 .repo-group h2 { font-size: 22px; line-height: 1.3; margin: 0 0 var(--space-2); display: flex; gap: var(--space-3); align-items: baseline; }
 .repo-group h2 .gh { font-size: 12px; font-weight: 400; }
+/* A group's two lists are named above their rows at the app's label size, in muted ink: the
+   glossary's names for In-flight PRs and Pinned Issues. */
+.repo-group .group-label { margin: var(--space-3) 0 var(--space-1); font-size: 12px; font-weight: 400; text-transform: uppercase; letter-spacing: .07em; }
 .repo-error { margin: var(--space-1) var(--space-2) 0; font-size: 12px; color: var(--muted); }
 /* Dense GitHub-style rows: state icon, #n, title, status icons, updated time at the right. */
 .pr-row { display: flex; align-items: center; gap: var(--space-3); padding: var(--space-2); border-top: 1px solid var(--line); }
