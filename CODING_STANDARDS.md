@@ -41,4 +41,3 @@ it cannot make. Each rule names the review finding that produced it.
   second copy (three `esc` copies once lived side by side). jscpd catches the large copies; a
   copied closure or table under its threshold is this rule's.
 - Names follow `GLOSSARY.md`. A new domain concept gets a glossary entry in the same change.
-- Tests drive time through a fake Clock and never sleep to wait for state.

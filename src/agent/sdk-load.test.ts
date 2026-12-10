@@ -43,16 +43,17 @@ const { createAgentSessions } = await import("./src/agent/sessions.ts");
 
 const store = openStore(":memory:", Date.now);
 store.track("acme/widgets");
-const sessions = createAgentSessions({ runner: sdkRunner, clock: Date.now, store });
+let finished;
+const done = new Promise((resolve) => {
+  finished = resolve;
+});
+const sessions = createAgentSessions({ runner: sdkRunner, clock: Date.now, store, onFinish: (session) => finished(session) });
 const started = sessions.start({ repo: "acme/widgets", number: 42, kind: "pr-body", prompt: "Update PR 42" }).state;
 
-let ended = sessions.get("acme/widgets", 42, "pr-body");
-for (let wait = 0; wait < 200 && ended !== null && ended.state === "running"; wait += 1) {
-  await new Promise((resolve) => setTimeout(resolve, 5));
-  ended = sessions.get("acme/widgets", 42, "pr-body");
-}
+// The record is the answer to a run that ends: no polling of a state it will reach in its own time.
+const ended = await done;
 store.close();
-console.log(JSON.stringify({ started, state: ended?.state ?? null, error: ended?.error ?? null, unhandled }));
+console.log(JSON.stringify({ started, state: ended.state ?? null, error: ended.error ?? null, unhandled }));
 `;
 
 /** Runs a script in a bun process of its own, from the repository root, and answers with its JSON. */

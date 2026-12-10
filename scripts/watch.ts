@@ -22,19 +22,27 @@ export const isWatched = (path: string): boolean => !path.endsWith(".test.ts");
  */
 export const gracefulExit = (code: number | null): boolean => code === 0;
 
+/** Starts a timer and returns its cancel; injected so a test never waits, as `app.ts`'s tick is. */
+export type SetTimer = (run: () => void, ms: number) => () => void;
+
+const realTimer: SetTimer = (run, ms) => {
+  const timer = setTimeout(run, ms);
+  return () => clearTimeout(timer);
+};
+
 /**
  * Collects the changes of one burst into a single restart. The burst's first path names it in the
  * log, and a merge that touches many files still restarts once.
  */
-export function debounce(restart: (path: string) => void, ms: number): (path: string) => void {
-  let timer: ReturnType<typeof setTimeout> | undefined;
+export function debounce(restart: (path: string) => void, ms: number, timer: SetTimer = realTimer): (path: string) => void {
+  let cancel: (() => void) | undefined;
   let first = "";
   return (path) => {
     if (!isWatched(path)) return;
-    if (timer === undefined) first = path;
-    clearTimeout(timer);
-    timer = setTimeout(() => {
-      timer = undefined;
+    if (cancel === undefined) first = path;
+    cancel?.();
+    cancel = timer(() => {
+      cancel = undefined;
       restart(first);
     }, ms);
   };
