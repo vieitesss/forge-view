@@ -501,7 +501,7 @@ function tailOf(text: string, columns: number): string {
  * of the mark: in a narrow tree `.test.ts` would fill the whole tail and say nothing the next file's
  * row does not say too, so the tail comes from the stem alone there (`uid…ems`, `uid…ctl`).
  */
-function truncateMiddle(name: string, columns: number): string {
+export function truncateMiddle(name: string, columns: number): string {
   if (widthOf(name) <= columns) return name;
   // No room for a start, a mark and a tail: cut the tail, as any label too long for its pane goes.
   if (columns < 3) return truncate(name, columns);

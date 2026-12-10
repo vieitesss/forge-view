@@ -3,7 +3,7 @@ import { createTestApp, widthOf } from "tui";
 
 import type { ChangedFile } from "../github/index.ts";
 import { whenHighlighted } from "../highlight.ts";
-import { DIFF_HINTS, DIFF_SECTIONS, builtLineLists, createDiffView, diffKey, drawDiff, measuredBreaks, measuredHeights, revealLine, type DiffIntent, type DiffRemembered } from "./diff-view.ts";
+import { DIFF_HINTS, DIFF_SECTIONS, builtLineLists, createDiffView, diffKey, drawDiff, measuredBreaks, measuredHeights, revealLine, truncateMiddle, type DiffIntent, type DiffRemembered } from "./diff-view.ts";
 import { FRAME_LINES, tokenisedLines } from "./diff-ink.ts";
 import { DARK, LIGHT, usePalette } from "./palette.ts";
 
@@ -236,14 +236,61 @@ test("a narrow tree cuts each name in the middle, so two files that share their 
     expect(row.trim().replace(/^┃\s*/, "")).not.toStartWith("…");
     expect(row).toContain("…");
   }
-  // The words the two names do not share survive the cut, so the rows no longer read alike.
-  expect(rows[0]).toContain("ems");
-  expect(rows[1]).toContain("ctl");
+  // The words the two names do not share survive the cut, so the rows no longer read alike: each row
+  // keeps the end of its own name, the `ms` of `items` and the `tl` of `ctl`. The two cells a file
+  // keeps past the fold marker leave a deep row only five cells of name here.
+  expect(rows[0]).toContain("ui…ms");
+  expect(rows[1]).toContain("ui…tl");
   expect(rows[0]).not.toBe(rows[1]);
 
   // With the room for it, the tail keeps the extension too.
   const wide = show({ columns: 120, files: TWINS }).tree();
   expect(wide.find((line) => line.includes("+114"))).toContain(".test.ts");
+});
+
+test("a name whose extension cannot be kept is cut whole, so its start is never also its tail", () => {
+  // The audit's two: a long extension, and a name that is dots all the way down. `extensionAt` takes
+  // the first dot, so both have a stem far shorter than the room; cut from that stem alone, the row
+  // showed its own start twice and dropped the end of the name (`file…file`, `a…a`).
+  for (const name of ["file.verylongextensionname", "a.b.c.d.e.f.g.h"])
+    for (const columns of [4, 9, 14]) {
+      const cut = truncateMiddle(name, columns);
+      expect(widthOf(cut)).toBeLessThanOrEqual(columns);
+      const [head, tail, third] = cut.split("…");
+      // One mark, a start and an end, and nothing after them.
+      expect(third).toBeUndefined();
+      // The start is the name's own first characters, and the end comes from the name after it: the
+      // two never meet, so no character of the name is drawn on the row twice.
+      expect(name.startsWith(head!)).toBe(true);
+      expect(name.slice(head!.length)).toContain(tail!);
+      expect(tail).not.toBe("");
+    }
+  // At 9 columns the long extension gives way and the dotted name keeps its two ends.
+  expect(truncateMiddle("file.verylongextensionname", 9)).toBe("file…name");
+  expect(truncateMiddle("a.b.c.d.e.f.g.h", 9)).toBe("a.b.….g.h");
+});
+
+/** One folder holding a name longer than a narrow tree keeps and two that fit whole, so a cut row
+ * sits beside its uncut siblings. */
+const MIXED: ChangedFile[] = [
+  { path: "src/processItem.slot.ts", additions: 12, deletions: 0, patch: "@@ -0,0 +1,1 @@\n+const slot = 1;" },
+  { path: "src/app.ts", additions: 8, deletions: 0, patch: "@@ -0,0 +1,1 @@\n+const app = 1;" },
+  { path: "src/ctl.ts", additions: 48, deletions: 4, patch: "@@ -1,2 +1,2 @@\n-const a = 1;\n+const a = 2;" },
+];
+
+test("a cut file name keeps its two cells past the fold marker, so it starts in its siblings' column", () => {
+  const tree = show({ columns: 80, files: MIXED }).tree();
+  const columnOf = (text: string): number => (tree.find((line) => line.includes(text)) ?? "").indexOf(text);
+
+  // The long name is cut; the other two are whole.
+  expect(tree.join("\n")).toContain("…");
+  expect(columnOf("app.ts")).toBeGreaterThan(0);
+  expect(columnOf("ctl.ts")).toBeGreaterThan(0);
+  // All three start in one column: two cells past the folder's own label, where the depth says they
+  // start, and never on the column a subfolder's fold marker sits in.
+  expect(columnOf("proc")).toBe(columnOf("app.ts"));
+  expect(columnOf("proc")).toBe(columnOf("ctl.ts"));
+  expect(columnOf("proc") - columnOf("src/")).toBe(2);
 });
 
 test("the diff starts with the first file's header, then its hunk header, then its numbered lines", () => {
