@@ -126,14 +126,24 @@ test("a sub-issue relation never makes an Item its own Link", () => {
 });
 
 test("a 200k-character unbroken token is scanned in linear time", () => {
-  const body = `${"a".repeat(200_000)} #42`;
+  // Four times the token, about four times the work: a scan that looked back over the token took
+  // sixteen. Both sizes are measured in the same rounds so a slow moment lands on both, and each
+  // is the fastest of its runs, so neither is a machine's worst frame.
+  let short = Infinity;
+  let long = Infinity;
+  for (let run = 0; run < 5; run++) {
+    for (const chars of [200_000, 800_000]) {
+      const body = `${"a".repeat(chars)} #42`;
+      const started = performance.now();
+      parseLinks(body, self.repo, self.number);
+      const took = performance.now() - started;
+      if (chars === 200_000) short = Math.min(short, took);
+      else long = Math.min(long, took);
+    }
+  }
 
-  const started = performance.now();
-  const links = parseLinks(body, self.repo, self.number);
-  const elapsed = performance.now() - started;
-
-  expect(links).toEqual([{ repo: "acme/widgets", number: 42 }]);
-  expect(elapsed).toBeLessThan(50);
+  expect(parseLinks(`${"a".repeat(200_000)} #42`, self.repo, self.number)).toEqual([{ repo: "acme/widgets", number: 42 }]);
+  expect(long / short).toBeLessThan(8);
 });
 
 test("a reference inside inline code or a fenced block is not a Link", () => {

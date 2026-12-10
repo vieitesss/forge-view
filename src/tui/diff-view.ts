@@ -510,6 +510,14 @@ function codesOf(inner: Rect, showsSplit: boolean): Code[] {
  * when a draw measures the code at other widths. */
 let kept: { widths: string; rows: WeakMap<Row, Map<number, string[]>> } = { widths: "", rows: new WeakMap() };
 
+/** How many lines this module has measured for wrapping, one per line and width it broke: a draw
+ * that breaks what the frame before it already broke shows here. */
+let breaks = 0;
+
+/** The lines measured for wrapping so far, which `diff-view.test.ts` counts to tell a break measured
+ * once per width from one measured once per frame: a clock would only say how fast the machine is. */
+export const measuredBreaks = (): number => breaks;
+
 /** Starts the kept wraps over unless they are this draw's widths: a resized pane keeps the breaks of
  * the width it draws, and not of every width it has been. */
 function keepWraps(codes: readonly Code[]): void {
@@ -534,6 +542,7 @@ function wrappedRows(row: Row, columns: number): string[] {
   }
   let rows = widths.get(columns);
   if (!rows) {
+    breaks++;
     rows = wrap(row.text, columns);
     if (!rows.length) rows = [""];
     widths.set(columns, rows);

@@ -126,12 +126,25 @@ test("an <img> shows its alt text, or nothing without one, and any other tag is 
 });
 
 test("an unclosed tag costs one pass, not one per tag", () => {
+  // The claim is that eighty thousand unclosed tags cost about what twenty thousand do: the scan
+  // is linear, so four times the tags is about four times the work, where a pass per tag is
+  // sixteen. Both sizes are measured in the same rounds so a slow moment lands on both, and each
+  // is the fastest of its runs, so neither is a machine's worst frame.
+  let few = Infinity;
+  let many = Infinity;
+  for (let run = 0; run < 5; run++) {
+    for (const tags of [20_000, 80_000]) {
+      const source = "<a ".repeat(tags);
+      const start = performance.now();
+      htmlToMarkdown(source);
+      const took = performance.now() - start;
+      if (tags === 20_000) few = Math.min(few, took);
+      else many = Math.min(many, took);
+    }
+  }
   const source = "<a ".repeat(20_000);
-  const start = performance.now();
-  const markdown = htmlToMarkdown(source);
-  const took = performance.now() - start;
-  expect(markdown).toBe(source);
-  expect(took).toBeLessThan(50);
+  expect(htmlToMarkdown(source)).toBe(source);
+  expect(many / few).toBeLessThan(8);
 });
 
 test("prose with < and > stays as it was written", () => {
