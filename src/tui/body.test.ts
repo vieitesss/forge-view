@@ -102,6 +102,9 @@ test("HTML inside a fenced block or a code span stays as it was written", () => 
 
 test("the HTML a reader needs becomes the Markdown the renderer styles", () => {
   expect(htmlToMarkdown('<a href="https://example.com/x">text</a>')).toBe("[text](https://example.com/x)");
+  // A link with no text of its own draws its address, so the address is not lost with it.
+  expect(htmlToMarkdown('<a href="https://example.com/x"></a>')).toBe("[https://example.com/x](https://example.com/x)");
+  expect(htmlToMarkdown('<a href="https://example.com/x"><img src="https://example.com/i.png"></a>')).toBe("[https://example.com/x](https://example.com/x)");
   expect(htmlToMarkdown("<code>x</code> <b>y</b> <strong>z</strong> <i>u</i> <em>v</em>")).toBe("`x` **y** **z** _u_ _v_");
   // The styles the renderer gives those markers, so a body keeps the emphasis it had on the site.
   expect(styleOf("<code>x</code>", "x")).not.toBe(styleOf("plain", "plain"));

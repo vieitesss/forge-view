@@ -82,6 +82,23 @@ test("a link draws its text, and keeps its address for the terminal rather than 
   expect(app.cell(screen[y]!.indexOf("labelled"), y).link).toBe("https://github.com/acme/busy/pull/314");
 });
 
+test("a link with no text of its own draws its address, so it still shows and still opens", () => {
+  // A body's links can have no text: an empty anchor, or a badge, which is a link around an image
+  // with no alt. Its text alone would leave the address nowhere on the screen.
+  const empty = show('<p>see <a href="https://x.test/a"></a> end</p>', 52);
+  const badge = show('<p>see <a href="https://x.test/b"><img src="https://x.test/badge.png"></a> end</p>', 52);
+
+  for (const [one, url] of [
+    [empty, "https://x.test/a"],
+    [badge, "https://x.test/b"],
+  ] as const) {
+    const y = one.rowOf("see");
+    expect(one.screen[y]).toContain(url);
+    // The address drew as the link, so the terminal still opens it where it can.
+    expect(one.app.cell(one.screen[y]!.indexOf(url), y).link).toBe(url);
+  }
+});
+
 test("a ```diff block draws each line the way the website and GitHub do", () => {
   for (const columns of [60, 30]) {
     const { app, screen, rowOf, band } = show(DIFF, columns);
