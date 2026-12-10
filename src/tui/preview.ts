@@ -379,6 +379,10 @@ interface Reading {
   done: boolean;
 }
 
+/** One body's blocks being read, by the language and the text that say which block is which: a map
+ * of the body's own, so its blocks never evict each other, however many it has. */
+type Readings = Map<string, Reading>;
+
 /** What one frame may still spend reading a body's fenced blocks: the lines of its budget left, and
  * when its reading began, so a slow machine reads fewer at that count than a fast one. */
 interface Budget {
@@ -394,13 +398,14 @@ let fenceLines = 0;
 /** The lines read for fenced blocks so far. */
 export const fencedLinesRead = (): number => fenceLines;
 
-/** The reading of `info`'s block of these `lines`, started when this is the first frame to ask. */
-function readingOf(readings: Map<string, Reading>, info: string, lines: readonly string[]): Reading {
+/** The reading of `info`'s block of these `lines`, started when this is the first frame to ask. The
+ * body's map holds every block of the body, so nothing here drops one: a block is read once. */
+function readingOf(readings: Readings, info: string, lines: readonly string[]): Reading {
   const key = `${info}\u0000${lines.join("\n")}`;
   const known = readings.get(key);
   if (known !== undefined) return known;
   const read: Reading = { tokens: [], state: null, done: lines.length === 0 };
-  remember(readings, key, read);
+  readings.set(key, read);
   return read;
 }
 
@@ -464,7 +469,7 @@ function absent(read: Reading, frame: Frame): "waiting" | null {
  * the colours GitHub gives it; with `wrap` off a block's lines are one row each, cut at the pane's
  * edge, and every row of them is marked so the pane can step them sideways.
  */
-function layoutBody(renderer: ReturnType<typeof createMarkdown>, source: string, frame: Frame, columns: number, wrap: boolean, readings: Map<string, Reading>): Laid {
+function layoutBody(renderer: ReturnType<typeof createMarkdown>, source: string, frame: Frame, columns: number, wrap: boolean, readings: Map<string, Readings>): Laid {
   const code = frame.styles.style(frame.theme.code);
   // The renderer reads no indented code block: with the lines cut, a run of them is fenced first, so
   // it is laid out as the code it is rather than as prose.
@@ -503,6 +508,8 @@ function layoutBody(renderer: ReturnType<typeof createMarkdown>, source: string,
   let pending = false;
   /** What this frame may still spend reading a block's lines: nothing until the first block asks. */
   let budget: Budget | null = null;
+  /** This body's readings, made when its first block asks to be read. */
+  let own: Readings | null = null;
   let fence = 0;
   for (let at = 0; at < drawn.length; at++) {
     const run = drawn[at]!;
@@ -525,7 +532,8 @@ function layoutBody(renderer: ReturnType<typeof createMarkdown>, source: string,
       // the indent of a list or a quote already taken out — are what the highlighter reads, so a token
       // covers exactly the characters drawn in its colour.
       budget ??= { lines: FENCE_FRAME_LINES, started: performance.now() };
-      const read = readingOf(readings, language, written);
+      own ??= readingsOf(readings, source);
+      const read = readingOf(own, language, written);
       const more = readOn(language, written, read, budget, frame);
       if (more === "more") {
         // The block has lines this frame did not reach: the next frame reads them, and until then they
@@ -612,6 +620,23 @@ function remember<T>(cache: Map<string, T>, key: string, value: T): void {
   if (cache.size > MARKDOWN_KEEP && !oldest.done) cache.delete(oldest.value);
 }
 
+/** The readings of the body `body`, made when its first block asks to be read: a map of the body's
+ * own, so that a body's blocks are only ever dropped with the body. */
+function readingsOf(readings: Map<string, Readings>, body: string): Readings {
+  const known = readings.get(body);
+  if (known !== undefined) return known;
+  const made: Readings = new Map();
+  readings.set(body, made);
+  // The cache is a page's, not a pane's: it drops a body whole once it holds more than it keeps, and
+  // never one the frames are still reading — a body read again is read from its first block.
+  for (const [at, each] of readings) {
+    if (readings.size <= MARKDOWN_KEEP) break;
+    if (at === body || [...each.values()].some((read) => !read.done)) continue;
+    readings.delete(at);
+  }
+  return made;
+}
+
 /** An Item's Markdown, laid out for a width and a wrap, and cached: every screen with a body lays
  * out from one of these. Its raw HTML turns into Markdown once per body, and a fenced block in it is
  * drawn as the pane has room for it. A laid line carries the style ids it was drawn with, so a
@@ -621,9 +646,9 @@ export function markdownLines(): Lay {
   let scheme: Palette | null = null;
   let bodies = new Map<string, string>();
   let drawn = new Map<string, Laid>();
-  /** The blocks read a piece at a time, by their language and their text: a body laid again for
-   * another width, or for the frame the next piece lands on, reads on where the last frame left. */
-  let readings = new Map<string, Reading>();
+  /** The blocks read a piece at a time, a map for each body: a body laid again for another width, or
+   * for the frame the next piece lands on, reads on where the last frame left. */
+  let readings = new Map<string, Readings>();
   return (frame, source, columns, wrap = true) => {
     markdown ??= createMarkdown(frame.styles, frame.theme);
     const paletteNow = palette();
