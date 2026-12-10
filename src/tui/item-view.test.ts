@@ -1248,6 +1248,38 @@ test("a PR with no files draws the Diff's own panes and no other empty state", (
   expect(text).not.toContain("enter fold");
 });
 
+test("the Diff's footer fits 120 columns with its keys and the way out whole", () => {
+  const page = show({ columns: 120, rows: 30 });
+  page.store.track("acme/busy");
+  page.store.putItem("acme/busy", 7, withFiles());
+
+  page.app.press("3");
+  const footer = page.screen().at(-1)?.trimEnd() ?? "";
+
+  expect([...footer].length).toBeLessThanOrEqual(120);
+  expect(footer).toContain("j k scroll");
+  expect(footer).toContain("space fold");
+  expect(footer).toContain("] [ file");
+  expect(footer).toContain("} { hunk");
+  expect(footer).toContain("s split");
+  expect(footer).toContain("w wrap");
+  expect(footer).toContain("? help");
+  expect(footer).toEndWith("q back");
+});
+
+test("the Diff's footer keeps `? help` and the way out at 80 columns", () => {
+  const page = show({ columns: 80, rows: 24 });
+  page.store.track("acme/busy");
+  page.store.putItem("acme/busy", 7, withFiles());
+
+  page.app.press("3");
+  const footer = page.screen().at(-1)?.trimEnd() ?? "";
+
+  expect([...footer].length).toBeLessThanOrEqual(80);
+  expect(footer).toContain("? help");
+  expect(footer).toEndWith("q back");
+});
+
 test("the Diff tab says the Diff's keys in the footer and in ?", () => {
   const page = show({ columns: 200, rows: 40 });
   page.store.track("acme/busy");
