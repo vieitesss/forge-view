@@ -415,11 +415,13 @@ function drawPatch(frame: Frame, rect: Rect, view: DiffView, theme: Theme): void
   view.showsSplit = view.split ?? rect.columns >= SPLIT_MIN_COLUMNS;
   const lines = diffLines(view);
   const codes = codesOf(inner, view.showsSplit);
-  // A wrapped line shows every column it has, so there is nothing left to scroll to.
+  keepWraps(codes);
+  // A wrapped line shows every column it has, so there is nothing left to scroll to, and nothing
+  // to measure the scroll's limit against.
   if (view.wrap) view.left = 0;
   const heights = lines.map((line) => (view.wrap ? wrappedHeight(line, codes) : 1));
   settle(view.diff, heights, inner.rows);
-  view.left = clamp(view.left, leftLimit(lines, heights, view.diff.top, inner.rows, codes[0]?.columns ?? 0));
+  if (!view.wrap) view.left = clamp(view.left, leftLimit(lines, heights, view.diff.top, inner.rows, codes[0]?.columns ?? 0));
 
   const bottom = inner.y + inner.rows;
   const { focusBg } = palette();
@@ -465,25 +467,49 @@ function codesOf(inner: Rect, showsSplit: boolean): Code[] {
   return cells.map((cell) => ({ x: cell.x + gutter, columns: Math.max(0, cell.columns - gutter) }));
 }
 
+/** The wraps a draw keeps between frames: the code widths they were measured at, and each code
+ * line's rows at those widths. A code line never changes, so the row is the key, and the breaks go
+ * when a draw measures the code at other widths. */
+let kept: { widths: string; rows: WeakMap<Row, Map<number, string[]>> } = { widths: "", rows: new WeakMap() };
+
+/** Starts the kept wraps over unless they are this draw's widths: a resized pane keeps the breaks of
+ * the width it draws, and not of every width it has been. */
+function keepWraps(codes: readonly Code[]): void {
+  const widths = codes.map((code) => code.columns).join(",");
+  if (widths === kept.widths) return;
+  kept = { widths, rows: new WeakMap() };
+}
+
 /**
- * A code line as the rows it takes when it wraps: each broken at the last space inside the columns,
- * or at the exact column when there is none, as the owner asked, the space it broke at dropped. A
- * line that fits is one row, and so is one with nothing on it: the diff draws a row for every line
- * it shows. `wrap` measures the terminal's own cells, so a wide character takes two and breaks at
- * its own edge.
+ * `row`'s text as the rows it takes when it wraps at `columns`: each broken at the last space
+ * inside the columns, or at the exact column when there is none, as the owner asked, the space it
+ * broke at dropped. A line that fits is one row, and so is one with nothing on it: the diff draws a
+ * row for every line it shows. `wrap` measures the terminal's own cells, so a wide character takes
+ * two and breaks at its own edge. A frame asks for these same rows twice over, once for the line's
+ * height and once for what it draws, so one measurement serves both.
  */
-function wrapText(line: string, columns: number): string[] {
-  const rows = wrap(line, columns);
-  return rows.length ? rows : [""];
+function wrappedRows(row: Row, columns: number): string[] {
+  let widths = kept.rows.get(row);
+  if (!widths) {
+    widths = new Map();
+    kept.rows.set(row, widths);
+  }
+  let rows = widths.get(columns);
+  if (!rows) {
+    rows = wrap(row.text, columns);
+    if (!rows.length) rows = [""];
+    widths.set(columns, rows);
+  }
+  return rows;
 }
 
 /** The rows a diff line takes when it wraps: one for a header or a hunk, and one per stretch of a
  * code line's text, a pair being as tall as its taller side. */
 function wrappedHeight(line: Line, codes: readonly Code[]): number {
   if (line.kind === "file") return 1;
-  if (line.kind === "row") return line.row.kind === "hunk" || line.row.kind === "note" ? 1 : wrapText(line.row.text, codes[0]?.columns ?? 0).length;
+  if (line.kind === "row") return line.row.kind === "hunk" || line.row.kind === "note" ? 1 : wrappedRows(line.row, codes[0]?.columns ?? 0).length;
   const sides = [line.left, line.right];
-  return Math.max(1, ...sides.map((row, slot) => (row ? wrapText(row.text, codes[slot]?.columns ?? 0).length : 0)));
+  return Math.max(1, ...sides.map((row, slot) => (row ? wrappedRows(row, codes[slot]?.columns ?? 0).length : 0)));
 }
 
 /** The widest code text a diff line holds, in the terminal's cells: none for a header, a hunk or a
@@ -568,7 +594,7 @@ function drawCode(frame: Frame, inner: Rect, codes: readonly Code[], line: Line,
   const halves = line.kind === "pair" ? split(inner, "columns", [-50, -50], 1) : [inner];
   const sides = line.kind === "row" ? [line.row] : line.kind === "pair" ? [line.left, line.right] : [];
   // Each side wraps on its own width, so the line is as tall as its tallest side.
-  const pieces = sides.map((row, slot) => (row ? (view.wrap ? wrapText(row.text, codes[slot]?.columns ?? 0) : [row.text]) : []));
+  const pieces = sides.map((row, slot) => (row ? (view.wrap ? wrappedRows(row, codes[slot]?.columns ?? 0) : [row.text]) : []));
   const tall = Math.max(1, ...pieces.map((stretches) => stretches.length));
 
   for (let k = 0; k < tall; k++) {
