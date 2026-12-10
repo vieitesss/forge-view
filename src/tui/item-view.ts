@@ -362,8 +362,11 @@ interface BodyBlock {
   lines: Line[];
 }
 
+/** The column the entries' icons stand in, past the fold marker: the timeline runs down it. */
+const iconX = (pane: Rect): number => pane.x + 2;
+
 /** The columns an entry's body starts at, its title's own: past the fold marker and the kind's icon. */
-const bodyX = (pane: Rect): number => pane.x + 2 + KIND_COLUMNS;
+const bodyX = (pane: Rect): number => iconX(pane) + KIND_COLUMNS;
 
 /**
  * The body of an unfolded entry, laid out through the same Markdown the Overview draws: a comment
@@ -442,7 +445,7 @@ function drawEntryHead(frame: Frame, pane: Rect, entry: HistoryEntry, folded: bo
   if (focused) text(frame, pane.x, y, " ".repeat(pane.columns), paint({}), row);
   text(frame, pane.x, y, !foldsAtAll(entry) ? " " : folded ? FOLD.closed : FOLD.open, paint(theme.muted), row);
   const mark = historyMark(entry);
-  text(frame, pane.x + 2, y, mark.glyph, paint(mark.tone === null ? theme.muted : { fg: tone[mark.tone] }), row);
+  text(frame, iconX(pane), y, mark.glyph, paint(mark.tone === null ? theme.muted : { fg: tone[mark.tone] }), row);
   const titleX = bodyX(pane);
   const age = historyAge(entry, now);
   const ageX = pane.x + pane.columns - widthOf(age);
@@ -502,6 +505,15 @@ function drawHistory(frame: Frame, pane: Rect, view: HistoryView, now: number, l
   view.page = pageOf(content.rows);
   const height = Math.min(heights[view.cursor] ?? 1, content.rows);
   view.top = clampListTop({ top: view.top, rows: content.rows, total: lines }, offsets[view.cursor] ?? 0, height);
+
+  // The timeline: one muted line down the icons' column, from the first entry's icon to the last
+  // one's, through the bodies and the blank rows between them. It scrolls with the entries, and
+  // the icons are drawn over it, so each sits on the line.
+  const timeline = frame.styles.style(frame.theme.muted);
+  for (let at = offsets[0] ?? 0; at <= (offsets.at(-1) ?? 0); at += 1) {
+    const y = content.y + at - view.top;
+    if (y >= content.y && y < content.y + content.rows) text(frame, iconX(content), y, "│", timeline, content);
+  }
 
   for (const [i, entry] of view.entries.entries()) {
     const start = offsets[i]!;
