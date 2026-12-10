@@ -1415,9 +1415,18 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
       return mouseKey(input, frame);
     }
 
+    // A held `z` on the Diff dies with every key the page answers itself, because only `diffKey`
+    // forgets it and those keys never reach it: `z 1 3 space` folds, it does not finish a `z space`.
+    const forgetChord = (): void => {
+      if (diffView === null) return;
+      diffView.halfZ = false;
+      diffView.halfG = false;
+    };
+
     const tab = (to: Tab): true => {
       state.tab = to;
       state.halfG = false;
+      forgetChord();
       return true;
     };
     // A held `g` waits for its chord; anything else forgets it. The page keeps one `g` state: on
@@ -1425,6 +1434,8 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
     if (plain && input.text === "g") {
       if (!state.halfG) {
         state.halfG = true;
+        // The page holds this `g`, so the Diff hears nothing of it: `z g space` folds.
+        forgetChord();
         return true;
       }
       state.halfG = false;
