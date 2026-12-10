@@ -2,7 +2,8 @@
 // History. Pure HTML from an `ItemDetail`; the server decides when to send it (see server.ts).
 
 import { behindBase, groupOfCheck, type CheckGroup, type CheckRun, type Comment, type Commit, type Item, type ItemDetail, type MergeState, type Review, type ReviewDecision, type ReviewThread } from "../github/index.ts";
-import { historyOf, reviewState, type HistoryEvent } from "../history.ts";
+import { historyOf, type HistoryEvent } from "../history.ts";
+import { reviewState } from "../marks.ts";
 import type { AgentPanelParts } from "./agent-panel.ts";
 import { avatar } from "./avatar.ts";
 import { itemBadge, itemIcon, itemStateClass } from "./badge.ts";

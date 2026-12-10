@@ -7,8 +7,9 @@
 import { drawLines, text, truncate, widthOf, type Frame, type Key, type Line, type Rect, type StyleInput } from "tui";
 
 import type { ReviewThread } from "../github/index.ts";
-import { historyOf, reviewState, type HistoryEvent, type HistorySource } from "../history.ts";
+import { historyOf, type HistoryEvent, type HistorySource } from "../history.ts";
 import { ago } from "../home.ts";
+import { reviewState } from "../marks.ts";
 import { FOLD, NF, reviewStateMark, type Tone } from "./icons.ts";
 import { clampListTop } from "./item-list.ts";
 import type { Lay } from "./markdown.ts";
