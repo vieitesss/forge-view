@@ -896,7 +896,9 @@ function drawCode(frame: Frame, inner: Rect, codes: readonly Code[], line: Line,
             ? String((slot === 0 ? row.old : row.new) ?? "").padStart(NUMBER_COLUMNS)
             : `${String(row.old ?? "").padStart(NUMBER_COLUMNS)}${String(row.new ?? "").padStart(NUMBER_COLUMNS)} `;
         text(frame, clip.x, at, figures, tone({ ...muted, bg: numbers }), clip);
-        text(frame, code.x - 1, at, MARK[row.kind], tone(base), clip);
+        // The `+`/`-` sign sits on the band in the pane's own ink, as GitHub draws it: the side's
+        // colour is the band behind the line, not the character in front of it.
+        text(frame, code.x - 1, at, MARK[row.kind], tone({ bg: base.bg }), clip);
       }
       const tokens = tokensOf(ink, line, row, slot);
       if (view.wrap) drawInked(frame, code.x, at, row.text, starts[slot]?.[k] ?? -1, stretch, tokens, tone, base, clip);
