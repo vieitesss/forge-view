@@ -5,12 +5,16 @@
 // `diffKey` writes a new one through the callback it was given: this module never reads the store
 // itself. A code line starts cut at the pane's edge and `h`/`l` scroll it sideways, the gutter and
 // its numbers staying where they are; `w` wraps it instead, and the row it goes on in keeps the
-// code column. `o`/`y` name the cursor's line on GitHub, which the mount opens or copies.
+// code column. `o`/`y` name the cursor's line on GitHub, which the mount opens or copies. A code
+// line's characters take the colours its language gives them once `src/highlight.ts` has them; until
+// then — and where the tokens do not reach — the line keeps the ink its side of the patch gives it.
 
-import { clusterAt, clusterEnd, clusterWidth, drawBox, paint, split, text, truncate, widthOf, wrap, type Frame, type Key, type Rect, type StyleInput, type Theme } from "tui";
+import { clusterAt, clusterEnd, clusterWidth, drawBox, paint, split, text, truncate, widthOf, wrap, type Color, type Frame, type Key, type Rect, type StyleInput, type Theme } from "tui";
 
 import { COLLAPSE_OVER, MARK, pairRows, parsePatch, type Row } from "../diff.ts";
 import type { ChangedFile } from "../github/index.ts";
+import { whenHighlighted, type Token } from "../highlight.ts";
+import { inkFor, type Ink } from "./diff-ink.ts";
 import { FOLD } from "./icons.ts";
 import { pageOf } from "./page.ts";
 import { palette } from "./palette.ts";
@@ -499,6 +503,19 @@ function drawPatch(frame: Frame, rect: Rect, view: DiffView, theme: Theme): void
 
   const bottom = inner.y + inner.rows;
   const { focusBg } = palette();
+  // The rows of each file on the pane this frame: a large file's ink is read for them, and not for
+  // every hunk it holds that the owner has scrolled past.
+  const shown = shownRows(lines, view.diff.top, inner.rows, heightOf);
+  // Each file's ink is asked for once a frame, with the rows it shows, not once a code line: the
+  // frame's tokenising budget is one file's, not every line's.
+  const inks = new Map<DiffFile, Ink | null>();
+  const inkAt = (entry: DiffFile): Ink | null => {
+    if (!inks.has(entry)) inks.set(entry, inkOf(frame, entry, shown.get(entry) ?? []));
+    return inks.get(entry) ?? null;
+  };
+  // The file whose rows are drawn from the top: the pane may start past its header, which is why
+  // the header is looked for above `top` and not only walked past.
+  let entry = entryAt(lines, view.diff.top);
   let y = inner.y;
   for (let i = view.diff.top; i < lines.length && y < bottom; i++) {
     const line = lines[i]!;
@@ -507,11 +524,69 @@ function drawPatch(frame: Frame, rect: Rect, view: DiffView, theme: Theme): void
     // The band runs under every row the cursor's line takes, so a wrapped line says where it starts.
     if (on) paint(frame, { x: inner.x, y, columns: inner.columns, rows: Math.min(tall, bottom - y) }, styles.style({ bg: focusBg }));
     const tone = (input: StyleInput): number => styles.style(on ? { ...input, bg: focusBg } : input);
-    if (line.kind === "file") drawFileHeader(frame, inner, line.entry, view.folded.has(line.entry.file.path), y, tone);
-    else if (line.kind === "row" && (line.row.kind === "hunk" || line.row.kind === "note")) text(frame, inner.x, y, line.row.text, tone(theme.muted), inner);
-    else drawCode(frame, inner, codes, line, view, y, tone, theme.muted, bottom);
+    if (line.kind === "file") {
+      entry = line.entry;
+      drawFileHeader(frame, inner, line.entry, view.folded.has(line.entry.file.path), y, tone);
+    } else if (line.kind === "row" && (line.row.kind === "hunk" || line.row.kind === "note")) text(frame, inner.x, y, line.row.text, tone(theme.muted), inner);
+    else drawCode(frame, inner, codes, line, view, entry === null ? null : inkAt(entry), y, tone, theme.muted, bottom);
     y += tall;
   }
+}
+
+/**
+ * The file the pane's top line is in: the last header above it, since the pane may start inside a
+ * file and only a header says whose rows these are.
+ */
+function entryAt(lines: readonly Line[], top: number): DiffFile | null {
+  let entry: DiffFile | null = null;
+  for (let i = 0; i < top && i < lines.length; i++) {
+    const line = lines[i]!;
+    if (line.kind === "file") entry = line.entry;
+  }
+  return entry;
+}
+
+/**
+ * The code rows each file has on the pane this frame: from `top` until the pane fills, the lines the
+ * draw walks. The ink of a file is asked for these, so opening a 10,000-line file reads the pane's
+ * own rows and not every hunk under them.
+ */
+function shownRows(lines: readonly Line[], top: number, height: number, heightOf: (index: number) => number): Map<DiffFile, Row[]> {
+  const shown = new Map<DiffFile, Row[]>();
+  let entry = entryAt(lines, top);
+  let y = 0;
+  for (let i = top; i < lines.length && y < height; i++) {
+    const line = lines[i]!;
+    if (line.kind === "file") {
+      entry = line.entry;
+    } else if (entry !== null) {
+      const rows = line.kind === "row" ? [line.row] : [line.left, line.right];
+      const code = rows.filter((row): row is Row => row !== null && (row.kind === "add" || row.kind === "del" || row.kind === "ctx"));
+      if (code.length) {
+        const into = shown.get(entry);
+        if (into) into.push(...code);
+        else shown.set(entry, code);
+      }
+    }
+    y += heightOf(i);
+  }
+  return shown;
+}
+
+/**
+ * The tokens a file's rows are drawn with, or null while the highlighter is still loading. A frame
+ * asks only for the rows it shows: the ink it gets back may still be reading on, and then the frame
+ * asks to be drawn again, as it does while the highlighter loads. A path nothing highlights asks for
+ * nothing, since there is no answer to wait for.
+ */
+function inkOf(frame: Frame, entry: DiffFile, shown: readonly Row[]): Ink | null {
+  const ink = inkFor(entry.file.path, entry.rows, shown);
+  if (ink === null) {
+    whenHighlighted(() => frame.redraw());
+    return null;
+  }
+  if (ink.pending) frame.redraw();
+  return ink;
 }
 
 /** One file's header line: its fold marker, its path, and the counts on the right. */
@@ -522,9 +597,19 @@ function drawFileHeader(frame: Frame, inner: Rect, entry: DiffFile, folded: bool
   text(frame, inner.x, y, truncate(label, Math.max(0, countsX - 1 - inner.x)), tone({ bold: true }), inner);
 }
 
-/** What a code line's text is drawn in: an added line takes the added colour, a removed one the
- * removed colour, and a context line the pane's own. */
-const rowInk = (row: Row): StyleInput => (row.kind === "add" ? { fg: palette().tone.ok } : row.kind === "del" ? { fg: palette().tone.bad } : {});
+/** What a code line is drawn in: an added line takes the added band and a removed one the removed
+ * band, behind the whole line and its number gutter alike; a context line keeps the pane's own. The
+ * side's colour is what draws whatever the tokens do not cover, as the Diff drew before them. */
+const rowInk = (row: Row): StyleInput =>
+  row.kind === "add"
+    ? { fg: palette().tone.ok, bg: palette().addBg }
+    : row.kind === "del"
+      ? { fg: palette().tone.bad, bg: palette().delBg }
+      : {};
+
+/** The stronger tint a changed line's number gutter takes, or undefined on a context line. */
+const numberInk = (row: Row): Color | undefined =>
+  row.kind === "add" ? palette().addNumberBg : row.kind === "del" ? palette().delNumberBg : undefined;
 
 /** Where a code line's text goes on the pane, or on one side of Split: the column it starts at and
  * how many columns it takes. Both layouts leave the row's marker in the column before it. */
@@ -624,9 +709,12 @@ function leftLimit(lines: readonly Line[], heightOf: (index: number) => number, 
   return widest <= columns ? 0 : widest - columns + 1;
 }
 
-/** A code line cut for the pane: the cells that fit, and whether any of it is left over. */
+/** A code line cut for the pane: the cells that fit, where they start in the line, and whether any
+ * of it is left over. */
 interface Cut {
   text: string;
+  /** Where `text` starts in the line it was cut from, in characters: where its tokens start too. */
+  from: number;
   more: boolean;
 }
 
@@ -653,39 +741,97 @@ function cutCells(line: string, from: number, columns: number): Cut {
     taken += width;
     at = clusterEnd(packed);
   }
-  return { text: start < 0 ? "" : line.slice(start, at), more: at < line.length };
+  return { text: start < 0 ? "" : line.slice(start, at), from: Math.max(0, start), more: at < line.length };
+}
+
+/** The colour a token is drawn in, in the scheme the terminal chose: the highlighter hands back one
+ * colour per scheme, and the palette says which the page it draws on is. */
+const tokenInk = (token: Token): Color => (palette().scheme === "dark" ? token.dark : token.light) as Color;
+
+/**
+ * `text` with each tab a space, as `wrap` reads it: a wrapped row is measured and drawn with spaces,
+ * so a token's tab is looked for and drawn as the space it became. A tab is one character and one
+ * cell either way, so an index into the expanded text is an index into the line's own characters.
+ */
+const spacesForTabs = (text: string): string => (text.includes("\t") ? text.replaceAll("\t", " ") : text);
+
+/**
+ * Where each of `stretches` — a wrapped row's rows, in order — starts in `text`, in characters. The
+ * wrap drops the space it breaks at and any spaces it ends a row with, and turns a tab into a space,
+ * so each row is found from where the one before it ended; a row the text does not hold (−1) is
+ * drawn in the line's own ink.
+ */
+function stretchStarts(text: string, stretches: readonly string[]): number[] {
+  const source = spacesForTabs(text);
+  const starts: number[] = [];
+  let from = 0;
+  for (const stretch of stretches) {
+    const at = source.indexOf(stretch, from);
+    starts.push(at);
+    if (at >= 0) from = at + stretch.length;
+  }
+  return starts;
+}
+
+/**
+ * `value` — the stretch of `source` that starts at character `at` — drawn from `x` on with the colour
+ * each of `tokens` gives the characters it covers, over the `base` style the line would be drawn with
+ * otherwise. A stretch the tokens cannot be mapped to keeps the line's ink whole, so a wrap that cast
+ * a tab to a space still draws every character it was given.
+ */
+function drawInked(frame: Frame, x: number, y: number, source: string, at: number, value: string, tokens: readonly Token[] | null, tone: (input: StyleInput) => number, base: StyleInput, clip: Rect): void {
+  if (tokens === null || at < 0 || value === "") {
+    text(frame, x, y, value, tone(base), clip);
+    return;
+  }
+  const end = at + value.length;
+  let from = 0;
+  let drawn = 0;
+  let cells = 0;
+  for (const token of tokens) {
+    const start = from;
+    from += token.text.length;
+    if (from <= at || start >= end) continue;
+    const piece = spacesForTabs(token.text.slice(Math.max(0, at - start), Math.min(token.text.length, end - start)));
+    text(frame, x + cells, y, piece, tone({ ...base, fg: tokenInk(token) }), clip);
+    drawn += piece.length;
+    cells += widthOf(piece);
+  }
+  // Tokens cover the text they were made from: anything left over keeps the line's ink.
+  if (drawn < value.length) text(frame, x + cells, y, value.slice(drawn), tone(base), clip);
 }
 
 /** A code line cut to show from column `left` on, with the sketch's marks saying more of it is off to
- * the left and to the right. */
-function drawCut(frame: Frame, code: Code, line: string, left: number, y: number, ink: number, clip: Rect): void {
+ * the left and to the right, each token in the colour its language gave it. */
+function drawCut(frame: Frame, code: Code, row: Row, tokens: readonly Token[] | null, left: number, y: number, base: StyleInput, tone: (input: StyleInput) => number, clip: Rect): void {
   if (code.columns <= 0) return;
   const head = left > 0 ? MORE_LEFT : "";
   const room = code.columns - head.length;
   if (room < 1) {
-    text(frame, code.x, y, head, ink, clip);
+    text(frame, code.x, y, head, tone(base), clip);
     return;
   }
-  const body = cutCells(line, left, room);
-  if (!body.more) {
-    text(frame, code.x, y, head + body.text, ink, clip);
-    return;
-  }
+  const whole = cutCells(row.text, left, room);
   // The last column says the line goes on, so the text stops short of it.
-  text(frame, code.x, y, head + cutCells(line, left, room - 1).text, ink, clip);
-  text(frame, code.x + code.columns - 1, y, MORE_RIGHT, ink, clip);
+  const body = whole.more ? cutCells(row.text, left, room - 1) : whole;
+  if (head) text(frame, code.x, y, head, tone(base), clip);
+  drawInked(frame, code.x + head.length, y, row.text, body.from, body.text, tokens, tone, base, clip);
+  if (whole.more) text(frame, code.x + code.columns - 1, y, MORE_RIGHT, tone(base), clip);
 }
 
 /**
  * One code line: Stacked's single column, or Split's pair side by side, each with its own numbers.
  * The line is cut at the pane's edge and scrolled, or wrapped under its code column with the gutter
- * blank and the sketch's arrow where the marker was.
+ * blank and the sketch's arrow where the marker was. `ink` is the file's tokens, once they are
+ * there: null draws the line in its side's own colour, as the Diff drew before them.
  */
-function drawCode(frame: Frame, inner: Rect, codes: readonly Code[], line: Line, view: DiffView, y: number, tone: (input: StyleInput) => number, muted: StyleInput, bottom: number): void {
+function drawCode(frame: Frame, inner: Rect, codes: readonly Code[], line: Line, view: DiffView, ink: Ink | null, y: number, tone: (input: StyleInput) => number, muted: StyleInput, bottom: number): void {
   const halves = line.kind === "pair" ? split(inner, "columns", [-50, -50], 1) : [inner];
   const sides = line.kind === "row" ? [line.row] : line.kind === "pair" ? [line.left, line.right] : [];
   // Each side wraps on its own width, so the line is as tall as its tallest side.
   const pieces = sides.map((row, slot) => (row ? (view.wrap ? wrappedRows(row, codes[slot]?.columns ?? 0) : [row.text]) : []));
+  // Where each wrapped stretch starts in its line's own text: where its tokens start too.
+  const starts = sides.map((row, slot) => (row && view.wrap ? stretchStarts(row.text, pieces[slot] ?? []) : []));
   const tall = Math.max(1, ...pieces.map((stretches) => stretches.length));
 
   for (let k = 0; k < tall; k++) {
@@ -701,22 +847,40 @@ function drawCode(frame: Frame, inner: Rect, codes: readonly Code[], line: Line,
       if (stretch === undefined) return;
       const code = codes[slot]!;
       const clip = halves[slot]!;
-      const ink = tone(rowInk(row));
+      // The row's own fg and bg: a token replaces the colour, never the band under it.
+      const base = rowInk(row);
+      const numbers = numberInk(row);
+      // The band runs under the whole row, gutter to the pane's edge, and the numbers sit on a
+      // stronger tint of it; the focused line's band still wins over both, under its tokens.
+      if (base.bg) paint(frame, { x: clip.x, y: at, columns: clip.columns, rows: 1 }, tone({ bg: base.bg }));
+      if (numbers) paint(frame, { x: clip.x, y: at, columns: line.kind === "pair" ? NUMBER_COLUMNS : 2 * NUMBER_COLUMNS, rows: 1 }, tone({ bg: numbers }));
       if (k > 0) {
-        text(frame, code.x - 1, at, CONTINUED, tone(muted), clip);
+        text(frame, code.x - 1, at, CONTINUED, tone({ ...muted, bg: base.bg }), clip);
       } else {
         // Stacked prints both of a line's numbers; a Split cell prints only its own side's.
-        const numbers =
+        const figures =
           line.kind === "pair"
             ? String((slot === 0 ? row.old : row.new) ?? "").padStart(NUMBER_COLUMNS)
             : `${String(row.old ?? "").padStart(NUMBER_COLUMNS)}${String(row.new ?? "").padStart(NUMBER_COLUMNS)} `;
-        text(frame, clip.x, at, numbers, tone(muted), clip);
-        text(frame, code.x - 1, at, MARK[row.kind], ink, clip);
+        text(frame, clip.x, at, figures, tone({ ...muted, bg: numbers }), clip);
+        text(frame, code.x - 1, at, MARK[row.kind], tone(base), clip);
       }
-      if (view.wrap) text(frame, code.x, at, stretch, ink, clip);
-      else drawCut(frame, code, row.text, view.left, at, ink, clip);
+      const tokens = tokensOf(ink, line, row, slot);
+      if (view.wrap) drawInked(frame, code.x, at, row.text, starts[slot]?.[k] ?? -1, stretch, tokens, tone, base, clip);
+      else drawCut(frame, code, row, tokens, view.left, at, base, tone, clip);
     });
   }
+}
+
+/**
+ * The tokens of the cell `slot` shows: Split's left cell is the old file and its right the new one,
+ * and Stacked's single cell is the side its row belongs to, a context line being the new file's,
+ * which is the file the change makes.
+ */
+function tokensOf(ink: Ink | null, line: Line, row: Row, slot: number): readonly Token[] | null {
+  if (ink === null) return null;
+  const side = line.kind === "pair" ? (slot === 0 ? ink.old : ink.new) : row.kind === "del" ? ink.old : ink.new;
+  return side.get(row) ?? null;
 }
 
 /** What a key tells the mount to do, which the view cannot draw: open a link on GitHub, or say `y`

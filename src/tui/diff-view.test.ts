@@ -2,8 +2,10 @@ import { expect, test } from "bun:test";
 import { createTestApp, widthOf } from "tui";
 
 import type { ChangedFile } from "../github/index.ts";
+import { whenHighlighted } from "../highlight.ts";
 import { DIFF_HINTS, DIFF_SECTIONS, builtLineLists, createDiffView, diffKey, drawDiff, measuredBreaks, measuredHeights, revealLine, type DiffIntent, type DiffRemembered } from "./diff-view.ts";
-import { LIGHT } from "./palette.ts";
+import { FRAME_LINES, tokenisedLines } from "./diff-ink.ts";
+import { DARK, LIGHT, usePalette } from "./palette.ts";
 
 /** The sketch's PR: a workflow file, a nested directory of two files, a second directory, a
  * binary file GitHub sends no patch for, and the lock file that starts folded. */
@@ -897,13 +899,16 @@ test("G on a long patch asks for a pane of heights, not one per line it crossed"
   screen.draw();
   const before = measuredHeights();
 
-  screen.press("G");
+  // The frame the key itself draws: what the ink read after it lands is another frame, counted after.
+  screen.app.press("G");
   const measured = measuredHeights() - before;
 
   // The cursor's line is the patch's last one, on screen at the bottom of the pane.
   expect(screen.cursor()).toContain(`value${lines - 1}`);
+  // A few panes, not a few patches: the wrapper draws again when the ink is still arriving, so the
+  // bound is a handful of pane measurements rather than one.
   expect(measured).toBeGreaterThan(0);
-  expect(measured).toBeLessThanOrEqual(4 * pane);
+  expect(measured).toBeLessThanOrEqual(10 * pane);
   expect(measured).toBeLessThan(lines);
 });
 
@@ -1113,4 +1118,258 @@ test("a drag with no fresh press on the edge moves nothing", () => {
   expect(widthOfTree(screen)).toBe(35);
   screen.app.input("\x1b[<0;60;10m");
   expect(written.length).toBe(kept);
+});
+
+/**
+ * One file whose added line holds a keyword: the theme colours `const` apart from the rest of the
+ * line, so a cell says which of the two the diff drew.
+ */
+const SYNTAX: ChangedFile[] = [
+  {
+    path: "src/count.ts",
+    additions: 1,
+    deletions: 1,
+    patch: ["@@ -1,2 +1,2 @@", "-const count = 1;", "+const count = 2;", " export default count;"].join("\n"),
+  },
+];
+
+/** A promise that settles once the highlighter has landed, whether it already had or not. */
+const highlighted = (): Promise<void> =>
+  new Promise((resolve) => {
+    if (!whenHighlighted(resolve)) resolve();
+  });
+
+/** github-light's colour for a keyword, which `const` is and the rest of the line is not. */
+const KEYWORD = "#d73a49";
+
+test("a code line's tokens are drawn in their theme colour once the highlighter lands", async () => {
+  const screen = show({ files: SYNTAX });
+  // The first frame asked for the file's tokens; this is the frame it asked for, once they landed.
+  await highlighted();
+  screen.draw();
+
+  const added = screen.app.find("+const count = 2;")!;
+  expect(screen.app.cell(added.x + 1, added.y).fg).toBe(KEYWORD);
+  // The line carries the added band, as GitHub's diff does; the tokens go on top of it.
+  expect(screen.app.cell(added.x + 1, added.y).bg).toBe(LIGHT.addBg);
+
+  // The removed line is the old file's, and the line's last punctuation keeps the theme's plain ink.
+  const gone = screen.app.find("-const count = 1;")!;
+  expect(screen.app.cell(gone.x + 1, gone.y).fg).toBe(KEYWORD);
+  expect(screen.app.cell(gone.x + 16, gone.y).fg).toBe("#24292e");
+});
+
+test("a focused code line keeps the band under its tokens", async () => {
+  const screen = show({ files: SYNTAX });
+  await highlighted();
+  screen.press("tab", "j", "j", "j");
+
+  const y = screen.bandRow();
+  const line = screen.draw()[y] ?? "";
+  expect(line).toContain("+const count = 2;");
+  const x = line.indexOf("+const count = 2;") + 1;
+  expect(screen.app.cell(x, y).fg).toBe(KEYWORD);
+  expect(screen.app.cell(x, y).bg).toBe(LIGHT.focusBg);
+});
+
+test("a token is drawn in the colour of the scheme the terminal is on", async () => {
+  usePalette(DARK);
+  try {
+    const screen = show({ files: SYNTAX });
+    await highlighted();
+    screen.draw();
+    const added = screen.app.find("+const count = 2;")!;
+    // github-dark's keyword, where the light page draws the same cell in github-light's.
+    expect(screen.app.cell(added.x + 1, added.y).fg).toBe("#f97583");
+  } finally {
+    usePalette(LIGHT);
+  }
+});
+
+test("a code line whose path nothing highlights keeps the ink its side of the patch gives it", () => {
+  const screen = show({
+    files: [{ path: "notes/todo.unknownext", additions: 1, deletions: 0, patch: "@@ -0,0 +1,1 @@\n+const count = 2;" }],
+  });
+  const added = screen.app.find("+const count = 2;")!;
+  expect(screen.app.cell(added.x + 1, added.y).fg).toBe(LIGHT.tone.ok);
+});
+
+/** One file whose only line is longer than the pane, so `w` puts its rest on the row below. */
+const WRAPPED: ChangedFile[] = [
+  {
+    path: "src/label.ts",
+    additions: 1,
+    deletions: 0,
+    patch: ["@@ -0,0 +1,1 @@", `+const label = "${"word ".repeat(20).trim()}";`].join("\n"),
+  },
+];
+
+test("a wrapped line's tokens are on the row the characters they cover are on", async () => {
+  const screen = show({ files: WRAPPED });
+  await highlighted();
+  screen.press("w");
+  screen.draw();
+
+  const start = screen.app.find("+const label")!;
+  // The first row opens the line, so it starts with the keyword; the row under it starts inside the
+  // string the wrap cut, and takes the string's colour, not the colour of a word.
+  expect(screen.app.cell(start.x + 1, start.y).fg).toBe(KEYWORD);
+  expect(screen.app.cell(start.x + 1, start.y + 1).fg).toBe("#032f62");
+});
+
+test("in Split, each half is drawn with the tokens of the side of the patch it shows", async () => {
+  const screen = show({ columns: 200, files: SYNTAX });
+  await highlighted();
+  screen.draw();
+  expect(screen.view.showsSplit).toBe(true);
+
+  // The removal is the left half of the row and the addition the right one, each in the tokens of
+  // its own file: the same code, so the same colours.
+  const gone = screen.app.find("-const count = 1;")!;
+  const added = screen.app.find("+const count = 2;")!;
+  expect(added.y).toBe(gone.y);
+  expect(added.x).toBeGreaterThan(gone.x);
+  expect(screen.app.cell(gone.x + 1, gone.y).fg).toBe(KEYWORD);
+  expect(screen.app.cell(added.x + 1, added.y).fg).toBe(KEYWORD);
+});
+
+test("a sideways-scrolled line takes its tokens from where it now starts", async () => {
+  const screen = show({ files: WRAPPED });
+  await highlighted();
+  screen.press("tab", "l", "l");
+
+  // The line is cut 16 columns in, inside the string: the mark says so, and the cells after it are
+  // the string's colour, which only a cut that moved the tokens with it gets right.
+  const lines = screen.draw();
+  const y = lines.findIndex((line) => line.includes("«"));
+  const line = lines[y] ?? "";
+  expect(line).not.toContain("const label");
+  expect(screen.app.cell(line.indexOf("«") + 1, y).fg).toBe("#032f62");
+});
+
+/** One tab-indented Go line: `wrap` turns the tab into a space, and a row whose stretch is looked
+ * for in the line's own text would never find it. */
+const TABBED: ChangedFile[] = [
+  {
+    path: "main.go",
+    additions: 1,
+    deletions: 0,
+    patch: ['@@ -0,0 +1,1 @@', '+\treturn "x" // y'].join("\n"),
+  },
+];
+
+test("a tab-indented line keeps its tokens with wrap on", async () => {
+  const screen = show({ files: TABBED });
+  await highlighted();
+  screen.press("w");
+  expect(screen.view.wrap).toBe(true);
+
+  const keyword = screen.app.find("return \"x\"")!;
+  // The tab became a space, and the row still starts at the keyword's own column of the line.
+  expect(screen.app.cell(keyword.x, keyword.y).fg).toBe(KEYWORD);
+  // The string two cells later is the string's colour, not the keyword's and not the line's ink.
+  expect(screen.app.cell(keyword.x + 7, keyword.y).fg).toBe("#032f62");
+});
+
+test("an added and a removed line take their band and gutter tint under the tokens", async () => {
+  for (const view of ["stacked", "split"] as const) {
+    const screen = show({ files: SYNTAX, remembered: { view } });
+    await highlighted();
+    screen.draw();
+
+    const added = screen.app.find("+const count = 2;")!;
+    const gone = screen.app.find("-const count = 1;")!;
+    // The code's own colour sits on top of the band, on both lines.
+    expect(screen.app.cell(added.x + 1, added.y).fg).toBe(KEYWORD);
+    expect(screen.app.cell(added.x + 1, added.y).bg).toBe(LIGHT.addBg);
+    expect(screen.app.cell(gone.x + 1, gone.y).fg).toBe(KEYWORD);
+    expect(screen.app.cell(gone.x + 1, gone.y).bg).toBe(LIGHT.delBg);
+    // The number gutter of a changed line takes the stronger tint of the same hue.
+    expect(screen.app.cell(added.x - 2, added.y).bg).toBe(LIGHT.addNumberBg);
+    expect(screen.app.cell(gone.x - 2, gone.y).bg).toBe(LIGHT.delNumberBg);
+
+    // The band runs to the pane's edge: Stacked's right one, or Split's divider, which the removal
+    // sits left of.
+    if (view === "stacked") expect(screen.app.cell(118, added.y).bg).toBe(LIGHT.addBg);
+    else {
+      expect(screen.app.cell(118, added.y).bg).toBe(LIGHT.addBg);
+      // The removal sits in the left half, so its band runs to the divider the pair shares.
+      const divider = (screen.draw()[gone.y] ?? "").lastIndexOf(DIVIDER, added.x);
+      expect(screen.app.cell(divider - 1, gone.y).bg).toBe(LIGHT.delBg);
+    }
+
+    // A context line has no band at all.
+    const context = screen.app.find("export default count;")!;
+    expect(screen.app.cell(context.x + 1, context.y).bg).toBe("default");
+  }
+});
+
+test("a wrapped added line keeps its band on the row it continues on", async () => {
+  const screen = show({ files: WRAPPED, remembered: { view: "stacked" } });
+  await highlighted();
+  screen.press("w");
+
+  const start = screen.app.find("+const label")!;
+  expect(screen.app.cell(start.x + 1, start.y + 1).bg).toBe(LIGHT.addBg);
+});
+
+test("a 10,000-line file's first frame tokenises only the rows it shows", async () => {
+  // The grammar is warm, as it is after any Diff of the same language, so the lines read are this
+  // change's and not Shiki's load.
+  const warm = show({ files: SYNTAX });
+  await highlighted();
+  warm.draw();
+
+  const rows = Array.from({ length: 10_000 }, (_unused, at) => `+export function f${at}(a: number): string { return "${at}" + a; }`);
+  const files: ChangedFile[] = [
+    { path: "generated/big.ts", additions: 1, deletions: 0, patch: [`@@ -0,0 +1,${rows.length} @@`, ...rows].join("\n") },
+  ];
+
+  // What the frame cost is the lines it read, which is what made the first frame three seconds: a
+  // clock would only say how fast this machine is.
+  const before = tokenisedLines();
+  const screen = show({ files });
+  screen.draw();
+  const read = tokenisedLines() - before;
+
+  expect(read).toBeGreaterThan(0);
+  expect(read).toBeLessThanOrEqual(FRAME_LINES);
+  // The file's own rows, not the 10,000 it holds: the pane it opened on says how many.
+  expect(read).toBeLessThan(rows.length);
+  expect(screen.draw().join("\n")).toContain("f0(");
+});
+
+test("jumping to the end of a huge hunk leaves the frame bounded, and the rest arrives by redraw", async () => {
+  // The grammar is warm, as it is after any Diff of the same language, so the lines read are this
+  // change's and not Shiki's load.
+  const warm = show({ files: SYNTAX });
+  await highlighted();
+  warm.draw();
+
+  const rows = Array.from({ length: 1_000 }, (_unused, at) => `+export function f${at}(a: number): string { return "${at}" + a; }`);
+  const screen = show({
+    files: [{ path: "generated/big.ts", additions: 1, deletions: 0, patch: [`@@ -0,0 +1,${rows.length} @@`, ...rows].join("\n") }],
+  });
+  screen.press("tab");
+  screen.draw();
+
+  // The pane's own rows need the 990 above them to read first: the frame reads its budget and asks
+  // to be drawn again instead of waiting for the whole hunk.
+  const before = tokenisedLines();
+  screen.app.press("G");
+  const read = tokenisedLines() - before;
+
+  // A frame the tui composes twice (it learns the focus on the first pass) reads two budgets; one
+  // that draws a whole 1,000-line hunk would read a thousand.
+  expect(read).toBeGreaterThan(0);
+  expect(read).toBeLessThanOrEqual(2 * FRAME_LINES);
+  expect(screen.app.find("f999(")).not.toBeNull();
+  // The frames after it are what colour the line it jumped to, a piece at a time.
+  let last = screen.app.find("f999(")!;
+  for (let frame = 0; frame < FRAME_LINES && screen.app.cell(last.x - 16, last.y).fg !== KEYWORD; frame++) {
+    screen.app.settle();
+    last = screen.app.find("f999(")!;
+  }
+  expect(screen.app.cell(last.x - 16, last.y).fg).toBe(KEYWORD);
+  expect(tokenisedLines() - before).toBeGreaterThan(FRAME_LINES);
 });
