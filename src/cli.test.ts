@@ -1,6 +1,6 @@
 import { afterEach, expect, test } from "bun:test";
 
-import { allowlistCommand } from "./cli.ts";
+import { allowlistCommand, parseInvocation } from "./cli.ts";
 import type { GhResponse, GhRunner } from "./github/index.ts";
 import { openStore, type Store } from "./store/index.ts";
 
@@ -75,10 +75,33 @@ test("untrack removes a repository", async () => {
   expect(s.trackedRepositories()).toEqual([]);
 });
 
-test("track without a name is a usage error; other words are not Allowlist commands", async () => {
+test("track without a name is a usage error", async () => {
   const s = open();
 
   await expect(allowlistCommand(s, ["track"])).rejects.toThrow(/usage/);
-  expect(await allowlistCommand(s, ["--review"])).toBeNull();
-  expect(await allowlistCommand(s, [])).toBeNull();
+});
+
+test("no command serves the website, and --review only adds the overlay", () => {
+  expect(parseInvocation([])).toEqual({ kind: "serve", review: false });
+  expect(parseInvocation(["--review"])).toEqual({ kind: "serve", review: true });
+});
+
+test("help, --help and -h all ask for the usage", () => {
+  for (const word of ["help", "--help", "-h"]) expect(parseInvocation([word])).toEqual({ kind: "usage" });
+});
+
+test("tui alone is the terminal front end", () => {
+  expect(parseInvocation(["tui"])).toEqual({ kind: "tui" });
+});
+
+test("Allowlist commands keep their arguments for allowlistCommand to read", () => {
+  expect(parseInvocation(["list"])).toEqual({ kind: "allowlist", args: ["list"] });
+  expect(parseInvocation(["track", "acme/busy"])).toEqual({ kind: "allowlist", args: ["track", "acme/busy"] });
+  expect(parseInvocation(["untrack", "acme/busy"])).toEqual({ kind: "allowlist", args: ["untrack", "acme/busy"] });
+});
+
+test("a word that is not a command is the command the usage names", () => {
+  expect(parseInvocation(["bogus"])).toEqual({ kind: "unknown", command: "bogus" });
+  expect(parseInvocation(["--bogus"])).toEqual({ kind: "unknown", command: "--bogus" });
+  expect(parseInvocation(["tui", "--bogus"])).toEqual({ kind: "unknown", command: "--bogus" });
 });
