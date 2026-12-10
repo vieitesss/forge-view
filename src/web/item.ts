@@ -3,7 +3,7 @@
 
 import { behindBase, groupOfCheck, type CheckGroup, type CheckRun, type Comment, type Commit, type Item, type ItemDetail, type MergeState, type Review, type ReviewDecision, type ReviewThread } from "../github/index.ts";
 import { historyOf, type HistoryEvent } from "../history.ts";
-import { reviewMark, reviewState } from "../marks.ts";
+import { checksMark, reviewMark, reviewState, type Tone } from "../marks.ts";
 import type { AgentPanelParts } from "./agent-panel.ts";
 import { avatar } from "./avatar.ts";
 import { itemBadge, itemIcon, itemStateClass } from "./badge.ts";
@@ -214,15 +214,15 @@ function jobHtml(job: Job): SafeHtml {
   return html`<details class="check-group ${job.worst}"${job.worst !== "success" && html` open`}><summary><span class="dot"></span>${job.name} <span class="muted">· ${summary}</span></summary><ul>${job.checks.map(checkRow)}</ul></details>`;
 }
 
+/** The class the header's summary takes for a checks mark's tone: a checks mark only wears the three
+ * tones its groups give it, and the group names the class. */
+const checksClass = (tone: Tone): CheckGroup => (tone === "bad" ? "failing" : tone === "wait" ? "pending" : "success");
+
 /** The header's checks summary ("2/3 checks failing") and a popover of jobs, failing first. */
 function checksSummary(checks: CheckRun[]): SafeHtml {
-  if (checks.length === 0) return html`<span class="muted">no checks</span>`;
-  const counts = { failing: 0, pending: 0, success: 0 };
-  for (const check of checks) counts[groupOfCheck(check)]++;
-  const overall: CheckGroup = counts.failing ? "failing" : counts.pending ? "pending" : "success";
-  const label = overall === "success" ? "passing" : overall;
-  const n = overall === "success" ? checks.length : counts[overall];
-  return html`<details class="checks-pop ${overall}" id="checks-pop"><summary><span class="dot"></span>${n}/${checks.length} checks ${label}</summary><div class="checks">${jobsOf(checks).map(jobHtml)}</div></details>`;
+  const mark = checksMark(null, checks);
+  if (!mark) return html`<span class="muted">no checks</span>`;
+  return html`<details class="checks-pop ${checksClass(mark.tone)}" id="checks-pop"><summary><span class="dot"></span>${mark.label}</summary><div class="checks">${jobsOf(checks).map(jobHtml)}</div></details>`;
 }
 
 /* ---------- history ---------- */

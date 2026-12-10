@@ -85,7 +85,9 @@ const CHECKS_MARK: Record<ChecksState, Mark> = {
  * A PR's checks flag; null when GitHub reported no checks at all. `runs` is the PR's checks when the
  * caller holds them, as the Item's page does and a Preview does once the store has cached its
  * detail: the runs that fail outrank the ones still running, and the word counts the group that wins
- * over the runs it counted, as `1/4 checks failing`. Null when the caller holds none of the runs.
+ * over the runs it counted, as `1/4 checks failing`. That counted mark carries both wordings: the
+ * TUI's word (`1/4 checks running`) and the website's label (`1/4 checks pending`), which is the one
+ * the Item's header prints. Null when the caller holds none of the runs.
  */
 export function checksMark(checks: ChecksState | null, runs: readonly CheckRun[] | null = null): Mark | null {
   if (runs === null) return checks ? (CHECKS_MARK[checks] ?? null) : null;
@@ -95,8 +97,12 @@ export function checksMark(checks: ChecksState | null, runs: readonly CheckRun[]
   const overall: CheckGroup = counts.failing ? "failing" : counts.pending ? "pending" : "success";
   const base = CHECKS_MARK[overall === "failing" ? "FAILURE" : overall === "pending" ? "PENDING" : "SUCCESS"];
   const wins = overall === "success" ? runs.length : counts[overall];
-  return { ...base, word: `${wins}/${runs.length} ${base.word}` };
+  return { ...base, word: `${wins}/${runs.length} ${base.word}`, label: `${wins}/${runs.length} checks ${GROUP_WORD[overall]}` };
 }
+
+/** The website's word for a counted group: the Item's header says `1/4 checks pending`, where the
+ * TUI's word for the same count says the checks are running. */
+const GROUP_WORD: Record<CheckGroup, string> = { failing: "failing", pending: "pending", success: "passing" };
 
 const COPILOT_MARK: Record<CopilotVerdict, Mark> = {
   green: { key: "copilot", tone: "ok", word: "Approval recommended", label: "Copilot: Approval recommended" },

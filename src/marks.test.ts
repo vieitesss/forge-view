@@ -51,12 +51,16 @@ test("failures outrank pending", () => {
   expect(checksMark("PENDING", [check("SUCCESS"), check("FAILURE"), check("PENDING")])).toMatchObject({
     tone: "bad",
     word: "1/3 checks failing",
+    label: "1/3 checks failing",
   });
 });
 
 test("a counts word counts the runs in the group that wins, and the state says it alone when no run is held", () => {
-  expect(checksMark("PENDING", [check("SUCCESS"), check("SUCCESS"), check("PENDING")])?.word).toBe("1/3 checks running");
-  expect(checksMark("FAILURE", [check("CANCELLED"), check("FAILURE")])?.word).toBe("2/2 checks failing");
-  expect(checksMark("SUCCESS", [check("SUCCESS"), check("SKIPPED")])?.word).toBe("2/2 checks passing");
+  expect(checksMark("PENDING", [check("SUCCESS"), check("SUCCESS"), check("PENDING")])).toMatchObject({
+    word: "1/3 checks running",
+    label: "1/3 checks pending",
+  });
+  expect(checksMark("FAILURE", [check("CANCELLED"), check("FAILURE")])).toMatchObject({ word: "2/2 checks failing", label: "2/2 checks failing" });
+  expect(checksMark("SUCCESS", [check("SUCCESS"), check("SKIPPED")])).toMatchObject({ word: "2/2 checks passing", label: "2/2 checks passing" });
   expect(checksMark("PENDING", null)?.word).toBe("checks running");
 });
