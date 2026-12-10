@@ -56,9 +56,14 @@ const UPDATING_LINE = "Update already running";
 
 /** What the footer says to a `U` on an Item GitHub would not write a branch for: the key is never
  * silent, and each reason is the one that holds for it. */
-const noBranchWrite = (item: Pick<Item, "kind">, merge: MergeState | null): string => {
+const noBranchWrite = (item: Pick<Item, "kind" | "state">, merge: MergeState | null): string => {
   if (item.kind !== "pr") return "only a pull request has a branch";
-  if (merge?.mergeable === "CONFLICTING") return "the branch conflicts with its base";
+  if (item.state === "MERGED") return "pull request is merged";
+  if (item.state === "CLOSED") return "pull request is closed";
+  // A detail cached before the merge state was fetched has none: nothing says where it stands.
+  if (merge === null) return "merge state not loaded yet";
+  if (merge.mergeable === "CONFLICTING") return "the branch conflicts with its base";
+  if (!merge.viewerCanUpdateBranch) return "you cannot update this branch";
   return "branch is up to date with its base";
 };
 
