@@ -40,6 +40,8 @@ just track owner/name
 just start
 ```
 
+`just install` also links `forge-view` onto your PATH (`~/.bun/bin`, or `BIN_DIR=/dir`), so `forge-view`, `forge-view tui` and `forge-view list` run this checkout's latest code after a merge, with no reinstall.
+
 Without `just`, run the equivalent `bun` commands:
 
 ```sh

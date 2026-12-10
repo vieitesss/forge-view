@@ -1,3 +1,4 @@
+#!/usr/bin/env bun
 // Forge View's entry point: `bun src/main.ts` serves the app; `bun src/main.ts tui` runs the
 // terminal front end on the same store; `track`, `untrack` and `list` manage the Allowlist and
 // exit. `--review` (or REVIEW=1) mounts the feedback overlay.
