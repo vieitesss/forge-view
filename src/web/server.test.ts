@@ -661,7 +661,7 @@ test("a repository with no cached listing shows a skeleton, then its section onc
   const html = await (await get(handler, "/")).text();
 
   expect(poller.refreshed).toEqual(["acme/fresh"]);
-  expect(html).toContain(`<section class="repo-group" data-repo="acme/fresh">`);
+  expect(html).toContain(`<section class="repo-group" data-repo="acme/fresh" data-waiting>`);
   expect(html).toContain("__section(\"repo\"");
   expect(html).toContain("Brand new");
 });
@@ -850,7 +850,7 @@ test("a repository with no cached listing streams its tabs and lists in once the
   const html = await (await get(handler, "/repo/acme/app")).text();
 
   expect(poller.refreshed).toEqual(["acme/app"]);
-  expect(html).toContain(`<div id="repo-page" data-repo="acme/app"><div class="item-sticky"><div class="skel head">`);
+  expect(html).toContain(`<div id="repo-page" data-repo="acme/app" data-waiting><div class="item-sticky"><div class="skel head">`);
   expect(html).toContain(`__section("repo",{"repo":"acme/app"`);
   expect(html).toContain("Brand new");
   // The tabs arrive with the lists they count, in the section the browser puts in their place.
@@ -902,8 +902,9 @@ test("the Repo page's document carries one list, and its stream carries the othe
   expect(document).toContain("Open PR thing");
   for (const waiting of ["Closed PR thing", "Open issue thing", "Closed issue thing"]) expect(document).not.toContain(waiting);
   expect(document.match(/class="pr-row"/g)).toHaveLength(1);
-  // Each waiting list is the skeleton the owner sees in its place until its own section lands.
-  expect(document.match(/<div class="repo-list" data-list="[a-z]+"><div class="skel"><\/div>/g)).toHaveLength(3);
+  // Each waiting list is the skeleton the owner sees in its place until its own section lands, and
+  // the hook the ended-document check finds it by.
+  expect(document.match(/<div class="repo-list" data-list="[a-z]+" data-waiting><div class="skel"><\/div>/g)).toHaveLength(3);
 
   // The stream carries one section per waiting list, in the order the page draws them.
   expect(streamed.map((section) => `${section.name}:${section.payload.tab}:${section.payload.list}`)).toEqual([
@@ -1562,6 +1563,27 @@ test("an Item never fetched shows a skeleton, then the page once the poller has 
   // The page arrived from nothing: its skeleton draws a slot for every part a section fills, so the
   // sections have somewhere to land — the tabs over the panes, an Item no listing described yet.
   for (const part of ITEM_PARTS) expect(documentOf(html)).toContain(`data-part="${part}"`);
+});
+
+test("a cold Issue's read takes away the Diff slot its skeleton guessed", async () => {
+  const poller = fakePoller(["acme/app"], {
+    onRefreshItem: (repo, kind, number) => {
+      if (kind === "issue") store?.putItem(repo, number, detail(repo, number, { item: fullItem(repo, number, { kind: "issue" }) }));
+    },
+  });
+  const { store: s, handler } = app({ poller });
+  s.track("acme/app");
+
+  const html = await (await get(handler, "/item/acme/app/9")).text();
+
+  // The skeleton drew a Diff pane only because the kind was unknown. The read says Issue, so the
+  // stream takes the guess away rather than leaving a slot no section would ever fill.
+  expect(documentOf(html)).toContain(`data-part="diff"`);
+  expect(streamedParts(html)).toContain("diff");
+  expect(itemPart(html, "diff")).toBe("");
+  // The panes the Issue does have land as usual.
+  expect(itemPart(html, "history")).toContain(`id="panel-history"`);
+  expect(documentOf(html)).toContain(`data-part="diff" data-waiting`);
 });
 
 test("an Item never fetched shows the header its summary already knows while the read runs", async () => {

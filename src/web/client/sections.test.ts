@@ -3,11 +3,13 @@ import { afterEach, expect, test } from "bun:test";
 import type { Thread } from "../../agent/index.ts";
 import type { FullItem, ItemDetail, RepoItems } from "../../github/index.ts";
 import type { Cached } from "../../store/index.ts";
+import type { HomeSection } from "../../home.ts";
+import { homeContent, repoSection, skeletonSection } from "../home.ts";
 import { html, type SafeHtml } from "../html.ts";
 import { itemPage, itemParts, itemSkeleton } from "../item.ts";
 import { repoPage } from "../repo.ts";
 import { agentPanel } from "../thread.ts";
-import { installSections } from "./sections.ts";
+import { fillAbandonedSections, installSections } from "./sections.ts";
 
 const globals = globalThis as unknown as Record<string, unknown>;
 
@@ -89,6 +91,7 @@ interface FakeElement {
   hasAttribute: (name: string) => boolean;
   toggleAttribute: (name: string, force?: boolean) => void;
   addEventListener: () => void;
+  removeAttribute: (name: string) => void;
   remove: () => void;
 }
 
@@ -165,6 +168,10 @@ const elementOf = (tag: string, raw: string): FakeElement => {
       else node.attributes.delete(name);
     },
     addEventListener: () => undefined,
+    removeAttribute: (name) => {
+      node.attributes.delete(name);
+      if (name.startsWith("data-")) delete node.dataset[dataKey(name.slice("data-".length))];
+    },
     remove: () => void unlink(node),
   };
   // A section replaces an element by its markup, not by what it reads back: the fake parses the
@@ -419,4 +426,76 @@ test("a part that names a colour pair the page was not drawn with brings its pal
   installSections();
 
   expect(style.textContent).toBe(palette);
+});
+
+/**
+ * A Home as the document draws it: a section the store already had, and one the poller had not
+ * answered for when the stream ended.
+ */
+const homePageNodes = () => {
+  const section: HomeSection = { repo: "acme/app", name: "acme/app", url: "https://github.com/acme/app", inFlight: [], pins: [], error: null };
+  const root = treeOf(String(homeContent([repoSection(section, 0), skeletonSection("acme/waiting")], "")));
+  globals["document"] = { querySelectorAll: (selector: string) => root.querySelectorAll(selector) };
+  globals["window"] = { __pending: [] };
+  return { root };
+};
+
+/** The line a skeleton leaves, wherever the document ends up putting it. */
+const abandonedLines = (root: FakeElement): FakeElement[] =>
+  root.querySelectorAll(".muted").filter((node) => textOf(node).includes("did not load"));
+
+test("a section the stream never sent says it did not load, and offers the way back", () => {
+  const { root } = homePageNodes();
+  // Nothing arrived for acme/waiting before the document finished: its skeleton is still there.
+  expect(root.querySelectorAll("[data-waiting]").length).toBe(1);
+
+  installSections();
+  fillAbandonedSections();
+
+  // The skeleton gives way to a line in its place, one the page announces.
+  expect(root.querySelectorAll("[data-waiting]")).toEqual([]);
+  const [line] = abandonedLines(root);
+  expect(line?.tag).toBe("p");
+  expect(line?.attributes.has("role")).toBe(true);
+  expect(textOf(line as FakeElement)).toBe("This part did not load. Reload");
+  const [reload] = (line as FakeElement).querySelectorAll("a");
+  expect(textOf(reload as FakeElement)).toBe("Reload");
+  expect(reload?.attributes.has("href")).toBe(true);
+  // The section that did arrive keeps what the stream put there, and stays the only one.
+  expect(root.querySelectorAll("[data-repo]").map((node) => node.dataset["repo"])).toEqual(["acme/app"]);
+});
+
+test("a list whose own section landed keeps its rows, and only the lists left waiting say they did not load", () => {
+  const { root, paneOf } = repoPageNodes();
+  // The document carries prs/open: its other three lists wait for a section each.
+  expect(root.querySelectorAll("[data-waiting]").length).toBe(3);
+
+  (globals["window"] as { __pending: Array<[string, unknown]> }).__pending = [
+    ["list", { repo: "acme/app", tab: "issues", list: "closed", html: "<p>rows</p>" }],
+  ];
+  installSections();
+  fillAbandonedSections();
+
+  const issues = paneOf("issues") as FakeElement;
+  const rows = sideOf(issues, "repo-list", "closed");
+  // The list that arrived is still the list, not a line about what did not.
+  expect(rows?.innerHTML).toBe("<p>rows</p>");
+  expect(rows?.hasAttribute("data-waiting")).toBe(false);
+  expect(abandonedLines(root).length).toBe(2);
+});
+
+test("a cold Item's panes the stream never sent say they did not load, and its other slots stay", () => {
+  // The skeleton a cold Item streams while its read runs: a stream that broke before any section
+  // leaves every pane it sketched waiting, and nothing else.
+  const root = treeOf(String(itemSkeleton("acme/app#5")));
+  globals["document"] = { querySelectorAll: (selector: string) => root.querySelectorAll(selector) };
+  globals["window"] = { __pending: [] };
+
+  installSections();
+  fillAbandonedSections();
+
+  expect(abandonedLines(root).length).toBe(3);
+  // The head and the bar arrive with their content, and the panel with the owner's Agent: a slot
+  // that was never a skeleton keeps what it has.
+  expect(root.querySelectorAll("[data-part]").map((node) => node.dataset["part"])).toEqual(["head", "bar", "panel"]);
 });
