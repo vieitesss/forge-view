@@ -2,7 +2,7 @@
 default:
     @just --list
 
-# Install dependencies, then link `forge-view` on the PATH to this checkout's src/main.ts.
+# Install dependencies, then link `fv` on the PATH to this checkout's src/main.ts.
 # BIN_DIR overrides where the link goes: `BIN_DIR=/dir just install`, `just BIN_DIR=/dir install`,
 # or `just install BIN_DIR=/dir`.
 BIN_DIR := env("BIN_DIR", home_dir() / ".bun/bin")
@@ -18,10 +18,16 @@ install dir=(BIN_DIR):
     bin_dir="${bin_dir#BIN_DIR=}"
     bin_dir="${bin_dir%/}"
     mkdir -p "$bin_dir"
-    ln -sfn "$main" "$bin_dir/forge-view"
-    echo "linked $bin_dir/forge-view -> $main"
+    # The first version of this recipe linked `forge-view` instead of `fv`. Drop that leftover,
+    # but never a link to another checkout.
+    if [[ -L "$bin_dir/forge-view" && "$(readlink "$bin_dir/forge-view")" == "$main" ]]; then
+        rm -f "$bin_dir/forge-view"
+        echo "removed legacy link $bin_dir/forge-view"
+    fi
+    ln -sfn "$main" "$bin_dir/fv"
+    echo "linked $bin_dir/fv -> $main"
     if [[ ":${PATH}:" != *":$bin_dir:"* ]]; then
-        echo "warning: $bin_dir is not on PATH; add it to run forge-view" >&2
+        echo "warning: $bin_dir is not on PATH; add it to run fv" >&2
     fi
 
 # Start the Forge View server.
