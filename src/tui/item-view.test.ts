@@ -499,7 +499,7 @@ test("a refresh that lands on the History tab leaves the Overview where it was",
   expect(page.text()).not.toContain("Line 1 of the body.");
 });
 
-/** A PR with two Links of its own and one pointing at it: three rows in two groups. */
+/** A PR with two Links of its own and one pointing at it: three Links in two groups. */
 const linked = (): Page => {
   const page = show();
   page.store.track("acme/busy");
@@ -1068,7 +1068,87 @@ test("an Issue's header says the Issue it hangs under, whether it is pinned, the
   expect(plain.text()).not.toContain("pinned on Home");
 });
 
-test("a PR Link's row carries the three flag slots, and an empty slot keeps its width", async () => {
+test("each Link takes two rows: its title, then the ref and how it reads from here", () => {
+  const page = linked();
+  page.app.press("L");
+  const lines = page.screen();
+  const top = lines.findIndex((line) => line.includes("Links of acme/busy#7"));
+  const titleRow = lines.findIndex((line, at) => at > top && line.includes("Pin me"));
+
+  expect(titleRow).toBeGreaterThan(top);
+  // The icon opens the title's row, and only that one: the ref and the relation sit under the title,
+  // in the title's own column.
+  expect(lines[titleRow]).toContain(NF.issueOpened);
+  expect(lines[titleRow]).not.toContain("acme/busy#12");
+  expect(lines[titleRow + 1]).toContain("acme/busy#12 · closed by this PR");
+  expect(lines[titleRow + 1]).not.toContain(NF.issueOpened);
+  expect(lines[titleRow]!.indexOf("Pin me")).toBe(lines[titleRow + 1]!.indexOf("acme/busy#12"));
+  // A Link in the same group follows the row under the one before it: no blank row between them.
+  const second = lines.findIndex((line, at) => at > titleRow && line.includes("Other work"));
+  expect(second).toBe(titleRow + 3);
+  expect(lines[second + 1]).toContain("acme/busy#20 · mentions");
+  expect(lines[second + 2]).toContain("Mentions it");
+});
+
+test("a short Links list draws a box only as wide as its content", () => {
+  const page = linked();
+  page.app.press("L");
+  const lines = page.screen();
+  const top = lines.findIndex((line) => line.includes("Links of acme/busy#7"));
+  const left = lines[top]!.indexOf("╭");
+  const right = lines[top]!.lastIndexOf("╮");
+
+  // The widest row is `acme/busy#12 · closed by this PR` under the title's column: 12 + 12 + 3 + 17,
+  // plus the box's own borders. The pane leaves 116, so the box stops well short of it.
+  expect(right - left + 1).toBe(12 + 12 + 3 + 17 + 2);
+  expect(lines.find((line) => line.includes("acme/busy#12"))).toContain("acme/busy#12 · closed by this PR");
+});
+
+test("a long Link title truncates with … inside the page's edge", () => {
+  const page = show({ columns: 60 });
+  page.store.track("acme/busy");
+  page.store.putItem("acme/busy", 12, detail(issue("acme/busy", 12, { title: "A title far too long to fit in the box the page leaves" })));
+  page.store.putItem("acme/busy", 7, detail(pr("acme/busy", 7, { links: [link(12, "closing")] })));
+  page.app.press("L");
+
+  const lines = page.screen();
+  const row = lines.find((line) => line.includes("A title far too"))!;
+  const top = lines.findIndex((line) => line.includes("Links of acme/busy#7"));
+  const left = lines[top]!.indexOf("╭");
+  const right = lines[top]!.lastIndexOf("╮");
+
+  expect(row).toContain("…");
+  expect(row).not.toContain("the page leaves");
+  // The box fills what the pane leaves, and no more: it stops two columns inside the page.
+  expect(right - left + 1).toBe(60 - 4 - 2);
+  expect(right).toBeLessThan(row.length);
+});
+
+test("j and k move by Link, and the focused Link keeps both its rows in the box", () => {
+  const page = show({ rows: 14 });
+  page.store.track("acme/busy");
+  const links = Array.from({ length: 12 }, (_, i) => link(100 + i, "mention"));
+  for (const at of links) page.store.putItem("acme/busy", at.number, detail(issue("acme/busy", at.number, { title: `Needs a look ${at.number}` })));
+  page.store.putItem("acme/busy", 7, detail(pr("acme/busy", 7, { links })));
+
+  page.app.press("L");
+  for (let i = 0; i < 10; i += 1) page.app.press("j");
+
+  // One press, one Link: the ref row and the title row above it both carry the focus band, and the
+  // box's border sits under them, so the whole focused Link is inside it.
+  expect(focused(page, "acme/busy#110")).toBe(true);
+  expect(focused(page, "Needs a look 110")).toBe(true);
+  const lines = page.screen();
+  const refY = lines.findIndex((line) => line.includes("acme/busy#110"));
+  expect(lines[refY - 1]).toContain("Needs a look 110");
+  expect(lines[refY + 1]!.trim().startsWith("╰")).toBe(true);
+
+  page.app.press("k");
+  expect(focused(page, "acme/busy#109")).toBe(true);
+  expect(focused(page, "Needs a look 109")).toBe(true);
+});
+
+test("a PR Link's title row carries the three flag slots, and an empty slot keeps its width", async () => {
   const page = show();
   page.store.track("acme/busy");
   await page.store.putRepo("acme/busy", {
@@ -1083,12 +1163,13 @@ test("a PR Link's row carries the three flag slots, and an empty slot keeps its 
   page.app.press("L");
 
   const lines = page.screen();
-  const prRow = lines.find((line) => line.includes("acme/busy#30"))!;
-  const issueRow = lines.find((line) => line.includes("acme/busy#31"))!;
+  const prRow = lines.find((line) => line.includes("PR 30"))!;
+  const issueRow = lines.find((line) => line.includes("An issue it mentions"))!;
 
   expect(prRow).toContain(`${NF.changes} ${NF.dot} ${NF.copilot}`);
-  // The slots sit in one column, so both titles start in the same one.
+  // The slots sit in one column, so both titles start in the same one — and the refs under them too.
   expect(prRow.indexOf("PR 30")).toBe(issueRow.indexOf("An issue it mentions"));
+  expect(lines.findIndex((line) => line.includes("acme/busy#31"))).toBe(lines.indexOf(issueRow) + 1);
 });
 
 test("the footer lists the tabs the Item has, its Links count, and U only where it writes", () => {
@@ -2185,6 +2266,48 @@ test("the History tab says its own keys in the footer and in ?", () => {
 });
 
 // The whole screen, so a layout change shows in the diff as the screen it draws (as in home.test.ts).
+test("the Links box over the page draws the whole screen", () => {
+  const page = show({ columns: 120, rows: 30 });
+  page.store.track("acme/busy");
+  page.store.putItem("acme/busy", 7, detail(pr("acme/busy", 7, { title: "Fix the thing", links: [link(12, "closing"), link(20, "mention")] })));
+  page.store.putItem("acme/busy", 12, detail(issue("acme/busy", 12, { title: "Pin me" })));
+
+  page.app.press("L");
+
+  expect(page.screen().map((line) => line.trimEnd()).join("\n")).toMatchInlineSnapshot(`
+    "Home › acme/busy › #7                                                                                         reloading…
+      open  acme/busy#7                                                                             owner · updated 6m ago
+     Fix the thing
+      review needed · 2 Links
+
+      1 Overview    2 History    3 Diff
+     ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+       ╭─ Links of acme/busy#7 ─────────────2 Links─╮
+       │Closing Links                               │
+       │           Pin me                          │
+       │            acme/busy#12 · closed by this PR│
+       │Relates to                                  │
+       │  ·                                         │
+       │            acme/busy#20 · mentions         │
+       ╰────────────────────────────────────────────╯
+
+
+
+
+
+
+
+
+
+
+
+
+
+    ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+    Links: j k move · enter open · esc L close"
+  `);
+});
+
 test("a PR's page draws the whole screen", () => {
   const page = show({ columns: 120, rows: 30 });
   page.store.track("acme/busy");

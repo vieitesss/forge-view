@@ -333,14 +333,24 @@ const noteOf = (item: Item, merge: MergeState | null): Note | null => {
 const ordered = (rows: readonly LinkRow[]): LinkRow[] =>
   GROUPS.flatMap((group) => rows.filter((row) => groupOf(row.kind) === group.key));
 
-/** Where a Link row's three flag slots and its title start, the same column on every row. */
-interface RowColumns {
-  slots: number;
-  title: number;
-}
+/** Where a Link's rows start inside the box, in its own columns, the same on every row: the state
+ * icon's own column, then a PR's three flag slots, then the title — the ref under it in that one. */
+const ICON_COLUMN = 2;
+const SLOTS_COLUMN = ICON_COLUMN + 2;
+const TITLE_COLUMN = SLOTS_COLUMN + FLAGS_COLUMNS + 2;
 
-/** One drawn line of the Links list: a group's title, or a Link and its place in the focus order. */
-type ListLine = { heading: string } | { row: LinkRow; at: number };
+/** What stands between a Link's ref and how it reads from this Item, on the row under its title. */
+const REF_SEPARATOR = " · ";
+
+/** The narrowest the Links box draws: under this the page leaves no room for a Link, so it draws none. */
+const LEAST_COLUMNS = 24;
+
+/**
+ * One drawn line of the Links list: a group's title, or one of the two rows a Link takes — the row
+ * over it reads `second: false`, the row under it names the Link and how it reads from here.
+ */
+type LinkLine = { row: LinkRow; at: number; second: boolean };
+type ListLine = { heading: string } | LinkLine;
 
 /** The Links list's lines as it draws them: each group's title over its Links, empty groups left out. */
 function linesOf(rows: readonly LinkRow[]): ListLine[] {
@@ -350,7 +360,10 @@ function linesOf(rows: readonly LinkRow[]): ListLine[] {
     const members = rows.filter((row) => groupOf(row.kind) === group.key);
     if (!members.length) continue;
     lines.push({ heading: group.title });
-    for (const row of members) lines.push({ row, at: at++ });
+    for (const row of members) {
+      lines.push({ row, at, second: false }, { row, at, second: true });
+      at += 1;
+    }
   }
   return lines;
 }
@@ -1118,37 +1131,48 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
     }
   }
 
-  /** The Links list, over the body pane, under the header and the tabs: one row per Link, under its group. */
+  /**
+   * The Links list, over the body pane, under the header and the tabs: one Link takes two rows — its
+   * title, then the row under it naming it and how it reads from here — under its group's heading.
+   * The box is as wide as the widest of those rows, its heading or its own title, never wider than
+   * the page leaves and never narrower than `LEAST_COLUMNS`: its left edge stays where it is.
+   */
   function drawLinks(frame: Frame, pane: Rect, bottom: number, rows: readonly LinkRow[], item: Item): void {
     const { styles, theme } = frame;
     const muted = styles.style(theme.muted);
-    const columns = Math.max(0, pane.columns - 4);
     const lines = linesOf(rows);
+    const label = `Links of ${repo}#${number}`;
+    const count = `${rows.length} ${rows.length === 1 ? "Link" : "Links"}`;
+    // What the box is as wide as, past its borders: each Link's title row and the row under it, a
+    // group's heading, and its own title with the count at its right end.
+    const content = Math.max(
+      widthOf(` ${label} `) + widthOf(count) + 3,
+      ...GROUPS.map((group) => widthOf(group.title)),
+      ...rows.flatMap((row) => [
+        TITLE_COLUMN + widthOf(deps.store.itemSummary(row.repo, row.number)?.title ?? ""),
+        TITLE_COLUMN + widthOf(`${row.repo}#${row.number}`) + widthOf(REF_SEPARATOR) + widthOf(relationOf(row, item)),
+      ]),
+    );
+    const columns = Math.min(Math.max(content + 2, LEAST_COLUMNS), Math.max(0, pane.columns - 4));
     const box: Rect = { x: pane.x + 2, y: pane.y, columns, rows: Math.min(lines.length + 2, Math.max(0, bottom - pane.y)) };
-    if (columns < 24 || box.rows < 3) return;
+    if (columns < LEAST_COLUMNS || box.rows < 3) return;
     const inner = overlay(frame, box, { style: styles.style(theme.border) }, pane);
     // The box's own title row says what it lists, and how many Links it holds.
-    const count = `${rows.length} ${rows.length === 1 ? "Link" : "Links"}`;
-    text(frame, box.x + 2, box.y, truncate(` Links of ${repo}#${number} `, Math.max(0, box.columns - 4)), styles.style({ bold: true }), box);
+    text(frame, box.x + 2, box.y, truncate(` ${label} `, Math.max(0, box.columns - 4)), styles.style({ bold: true }), box);
     text(frame, Math.max(box.x + 2, box.x + box.columns - 2 - widthOf(count)), box.y, count, muted, box);
 
     // The cache can shrink under the open list: the focus follows the Links that remain.
     const focus = Math.max(0, Math.min(state.links.focus, rows.length - 1));
     state.links.focus = focus;
-    const at = Math.max(0, lines.findIndex((line) => "row" in line && line.at === focus));
-    // The list scrolls so the focused Link stays in the box.
-    state.links.top = clampListTop({ top: state.links.top, rows: inner.rows, total: lines.length }, at, 1);
-
-    // A PR's flag slots sit in one column past the widest ref, so every title starts in the same
-    // one, as the sketch's list draws it.
-    const widest = Math.max(0, ...rows.map((row) => widthOf(`${row.repo}#${row.number}`)));
-    const rowColumns: RowColumns = { slots: inner.x + 4 + widest + 2, title: inner.x + 4 + widest + 2 + FLAGS_COLUMNS + 2 };
+    const at = Math.max(0, lines.findIndex((line) => "row" in line && line.at === focus && !line.second));
+    // The list scrolls so the whole focused Link — both of its rows — stays in the box.
+    state.links.top = clampListTop({ top: state.links.top, rows: inner.rows, total: lines.length }, at, 2);
 
     const shown = lines.slice(state.links.top, state.links.top + inner.rows);
     for (const [offset, line] of shown.entries()) {
       const y = inner.y + offset;
       if ("heading" in line) text(frame, inner.x, y, line.heading, styles.style(theme.heading), inner);
-      else drawLink(frame, inner, line.row, y, line.at === focus, rowColumns, item);
+      else drawLink(frame, inner, line, y, line.at === focus, item);
     }
   }
 
@@ -1158,31 +1182,38 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
     deps.store.getRepo(at)?.value.openPRs.find((pr) => pr.number === n) ?? null;
   const listedPR = (row: LinkRow): ListedPR | null => inListing(row.repo, row.number);
 
-  /** One Link: the state of the Item it names when the cache knows it, its ref, a PR's three flag
-   * slots, its title, its relation. */
-  function drawLink(frame: Frame, inner: Rect, row: LinkRow, y: number, focused: boolean, columns: RowColumns, item: Item): void {
+  /**
+   * One of a Link's two rows. The row over it carries the state of the Item it names when the cache
+   * knows it, a PR's three flag slots, and the title; the row under it names the Link and how it
+   * reads from here, its icon's column left blank. A focused Link paints both of its rows.
+   */
+  function drawLink(frame: Frame, inner: Rect, line: LinkLine, y: number, focused: boolean, item: Item): void {
     const { styles, theme } = frame;
+    const { row, second } = line;
     const { focusBg, tone: ink } = palette();
     const known = deps.store.itemSummary(row.repo, row.number);
     const mark = known ? itemMark(known) : null;
     const tone = ink[mark?.tone ?? "muted"];
     const paint = (input: StyleInput): number => styles.style(focused ? { ...input, bg: focusBg } : input);
     if (focused) text(frame, inner.x, y, " ".repeat(inner.columns), paint({}), inner);
-    text(frame, inner.x + 2, y, mark?.glyph ?? "·", paint({ fg: tone }), inner);
-    const ref = `${row.repo}#${row.number}`;
-    text(frame, inner.x + 4, y, ref, paint({ fg: tone }), inner);
+    if (second) {
+      const x = text(frame, inner.x + TITLE_COLUMN, y, `${row.repo}#${row.number}`, paint({ fg: tone }), inner);
+      const relationX = text(frame, x, y, REF_SEPARATOR, paint(theme.muted), inner);
+      const room = Math.max(0, inner.x + inner.columns - relationX);
+      text(frame, relationX, y, truncate(relationOf(row, item), room), paint(theme.muted), inner);
+      return;
+    }
+    text(frame, inner.x + ICON_COLUMN, y, mark?.glyph ?? "·", paint({ fg: tone }), inner);
     // Three slots every time, so every row leaves the same column for them and an empty one keeps
     // its width.
     const pr = listedPR(row);
     if (pr) {
       for (const [i, flag] of flagSlots(pr).entries()) {
-        if (flag) text(frame, columns.slots + i * 2, y, flag.glyph, paint({ fg: ink[flag.tone] }), inner);
+        if (flag) text(frame, inner.x + SLOTS_COLUMN + i * 2, y, flag.glyph, paint({ fg: ink[flag.tone] }), inner);
       }
     }
-    const relation = relationOf(row, item);
-    const relationX = Math.max(columns.title, inner.x + inner.columns - widthOf(relation));
-    if (known && relationX > columns.title) text(frame, columns.title, y, truncate(known.title, relationX - columns.title - 1), paint({}), inner);
-    text(frame, relationX, y, truncate(relation, Math.max(0, inner.x + inner.columns - relationX)), styles.style(theme.muted), inner);
+    // A Link whose title the cache does not hold yet draws none: the row under it still names it.
+    text(frame, inner.x + TITLE_COLUMN, y, truncate(known?.title ?? "", Math.max(0, inner.columns - TITLE_COLUMN)), paint({}), inner);
   }
 
   /** Draws the page and says how old the Item on it is. */
