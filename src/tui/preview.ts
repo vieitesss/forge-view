@@ -2,11 +2,12 @@
 // its flags in words, its Link count, and its body from wherever the owner has scrolled it, with
 // the scroll markers that say how much is above and below. Every list screen shows one.
 
-import { createMarkdown, drawBox, drawLines, mergeStyles, text, truncate, widthOf, wrap, type Frame, type Key, type Line, type Rect } from "tui";
+import { createMarkdown, drawBox, drawLines, mergeStyles, text, truncate, widthOf, wrap, type Color, type Frame, type Key, type Line, type Rect } from "tui";
 
 import type { Item, ListedPR } from "../github/index.ts";
 import { linkRows } from "../github/links.ts";
 import { ago } from "../home.ts";
+import { fenceLanguage, highlightFence, whenHighlighted, type Highlighted, type Token } from "../highlight.ts";
 import type { Store } from "../store/index.ts";
 import { htmlToMarkdown } from "./body.ts";
 import { ageText, drawScrollMark } from "./chrome.ts";
@@ -83,6 +84,11 @@ function rowText(row: Line): string {
 function codeText(row: Line): string {
   return row[row.length - 1]?.text ?? "";
 }
+
+/** A code block's own style with a token's colour over it: the token replaces the block's text colour
+ * and nothing else, so the block's background and weight stay where they were. */
+const tokenStyle = (frame: Frame, token: Token): number =>
+  frame.styles.style(mergeStyles(frame.theme.code, { fg: token[palette().scheme] as Color }));
 
 /** Whether `row` is a code block's line as the renderer drew it: the block's prefix, then the whole
  * line in the block's code style, and nothing after it. */
@@ -264,6 +270,64 @@ function fenceIndented(body: string): string {
 }
 
 /**
+ * `row` — one row of a code block, the renderer's prefix and then as much of a line's text as the row
+ * holds — with each character in the colour its token gives it, from character `from` of the line.
+ * The prefix span and the block's own style stay, so the block's indent and background do not move;
+ * a character no token covers keeps the block's ink.
+ */
+function inkedRow(row: Line, tokens: readonly Token[], from: number, frame: Frame, code: number): Line {
+  const value = codeText(row);
+  const end = from + value.length;
+  const out: Line = row.slice(0, -1);
+  let at = 0;
+  let drawn = 0;
+  for (const token of tokens) {
+    const start = at;
+    at += token.text.length;
+    if (at <= from || start >= end) continue;
+    const piece = token.text.slice(Math.max(0, from - start), Math.min(token.text.length, end - start));
+    if (!piece) continue;
+    out.push({ text: piece, style: tokenStyle(frame, token) });
+    drawn += piece.length;
+  }
+  // Tokens cover the text they were made from: anything left over keeps the block's ink.
+  if (drawn < value.length) out.push({ text: value.slice(drawn), style: code });
+  return out;
+}
+
+/**
+ * `rows` — a code block's rows as the renderer laid them out at this width, one row a line or the
+ * pieces the wrap cut a line into — with each character in the colour its token gives it, read from
+ * character `from` of the line it took. A line's tokens follow the pieces it was broken into, and a
+ * line the rows do not hold keeps the renderer's own.
+ */
+function inkedRows(rows: readonly Line[], written: readonly string[], tokens: Highlighted, frame: Frame, code: number): Line[] {
+  const out: Line[] = [];
+  let at = 0;
+  for (let line = 0; line < written.length; line++) {
+    const text = written[line] ?? "";
+    // The rows this line took: the renderer breaks a line too long for the block over the rows under
+    // it, so a line's rows are what it takes to hold all of its text.
+    const first = at;
+    let taken = "";
+    while (at < rows.length && (at === first || taken.length < text.length)) {
+      taken += codeText(rows[at]!);
+      at++;
+    }
+    const ink = tokens[line] ?? [];
+    let from = 0;
+    for (const row of rows.slice(first, at)) {
+      const piece = codeText(row);
+      out.push(piece && isCodeRow(row, code) ? inkedRow(row, ink, from, frame, code) : row);
+      from += piece.length;
+    }
+  }
+  // A block with more rows than its lines says is the renderer's: it draws them as it drew them.
+  if (at < rows.length) out.push(...rows.slice(at));
+  return out;
+}
+
+/**
  * `source`, a body, laid out for `columns` and the owner's `wrap`: the rows the renderer drew, with a
  * code block's lines taken from a layout wide enough to hold each of them on one row. A diff draws in
  * the colours GitHub gives it; with `wrap` off a block's lines are one row each, cut at the pane's
@@ -280,18 +344,20 @@ function layoutBody(renderer: ReturnType<typeof createMarkdown>, source: string,
   const unmarked = lines.map(() => false);
   // A body the renderer reads no code in has nothing to cut, and nothing to look for: not scanning it
   // is what keeps a page's History, which always wraps, as cheap as it was.
-  if (!drawn.some((run) => run.code)) return { lines, code: wrap ? [] : unmarked, wide: 0 };
-  // The renderer reads no language either: a block's fence is what names it, and only a diff's rows
-  // are drawn apart from the rest.
+  if (!drawn.some((run) => run.code)) return { lines, code: wrap ? [] : unmarked, wide: 0, pending: false };
+  // The renderer reads no language either: a block's fence is what names it. A block whose lines are
+  // drawn apart from the rest — a diff in GitHub's colours, code in a language the highlighter reads —
+  // is what makes a wrapped body worth laying out again at a width no line overruns.
   const fences = fencedBlocks(body);
-  if (wrap && !fences.some((block) => DIFF_LANGUAGES.has(block.language))) return { lines, code: [], wide: 0 };
+  const apart = (language: string): boolean => DIFF_LANGUAGES.has(language) || fenceLanguage(language) !== null;
+  if (wrap && !fences.some((block) => apart(block.language))) return { lines, code: [], wide: 0, pending: false };
   // The same body laid out where no line overruns: there a block's line is one row, so those rows say
   // how many lines a block has, and what each of them says.
   const whole = runs(renderer.lines(body, wideEnough(body, columns)), code);
   // Two layouts that do not read the code alike leave nothing here to cut: the body keeps the rows the
   // renderer gave it, as a wrapped one does.
   const paired = whole.length === drawn.length && whole.every((run, at) => run.code === drawn[at]!.code);
-  if (!paired) return { lines, code: wrap ? [] : unmarked, wide: 0 };
+  if (!paired) return { lines, code: wrap ? [] : unmarked, wide: 0, pending: false };
   const out: Line[] = [];
   const marked: boolean[] = [];
   /** Adds `row` to the body, marked when the pane may step it: only a block's line with something on
@@ -300,6 +366,9 @@ function layoutBody(renderer: ReturnType<typeof createMarkdown>, source: string,
     out.push(row);
     marked.push(!wrap && preformatted && rowText(row).trim() !== "");
   };
+  /** Whether a block was drawn in plain code because the highlighter had not read it yet: the rows it
+   * was drawn on are no layout to keep, and the frame the tokens land on lays it again. */
+  let pending = false;
   let fence = 0;
   for (let at = 0; at < drawn.length; at++) {
     const run = drawn[at]!;
@@ -312,20 +381,24 @@ function layoutBody(renderer: ReturnType<typeof createMarkdown>, source: string,
     const block = whole[at]!.rows;
     const written = block.map(codeText);
     while (fence < fences.length && !sameLines(fences[fence]!.body, written)) fence++;
-    const isDiff = DIFF_LANGUAGES.has(fences[fence++]?.language ?? "");
-    const rows = isDiff
-      ? wrap
-        ? drawDiff(run.rows, written, frame, columns)
-        : block.map((row, line) => diffRow(row, written[line] ?? "", frame, columns))
-      : wrap
-        ? run.rows
-        : block;
+    const language = fences[fence++]?.language ?? "";
+    let rows: Line[];
+    if (DIFF_LANGUAGES.has(language)) {
+      rows = wrap ? drawDiff(run.rows, written, frame, columns) : block.map((row, line) => diffRow(row, written[line] ?? "", frame, columns));
+    } else {
+      // The block's lines as the renderer drew them — a tab already the two spaces it widens one to,
+      // the indent of a list or a quote already taken out — are what the highlighter reads, so a token
+      // covers exactly the characters drawn in its colour.
+      const tokens = highlightFence(language, written.join("\n"));
+      if (tokens === null && fenceLanguage(language) !== null) pending = whenHighlighted(() => frame.redraw()) || pending;
+      rows = tokens === null ? (wrap ? run.rows : block) : inkedRows(wrap ? run.rows : block, written, tokens, frame, code);
+    }
     for (const row of rows) add(row, true);
   }
   // How far the preformatted rows run, in cells: what `←`/`→` can step, no further.
   let wide = 0;
   for (let row = 0; row < out.length; row++) if (marked[row]) wide = Math.max(wide, widthOf(rowText(out[row]!)));
-  return { lines: out, code: wrap ? [] : marked, wide };
+  return { lines: out, code: wrap ? [] : marked, wide, pending };
 }
 
 /** A body laid out: its rows, which of them are preformatted — a fenced block's or a diff's lines,
@@ -335,6 +408,9 @@ export interface Laid {
   lines: Line[];
   code: readonly boolean[];
   wide: number;
+  /** True when a block was drawn in plain code because the highlighter had not read it yet: such a
+   * layout is not kept, so the frame the tokens land on draws them. */
+  pending: boolean;
 }
 
 /** An Item's Markdown, laid out for a width and a `wrap`: what a screen with a body draws its rows
@@ -418,6 +494,9 @@ export function markdownLines(): Lay {
       remember(bodies, source, body);
     }
     const layout = layoutBody(markdown, body, frame, columns, wrap);
+    // A layout drawn before the highlighter had a block's tokens is no layout to keep: the frame the
+    // tokens land on lays it again, in colour, and keeps that one.
+    if (layout.pending) return layout;
     remember(drawn, key, layout);
     return layout;
   };

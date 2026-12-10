@@ -1,9 +1,10 @@
 import { expect, test } from "bun:test";
-import { createTestApp, drawLines } from "tui";
+import { createTestApp, defaultTheme, drawLines } from "tui";
 
 import type { CheckRun, Item } from "../github/index.ts";
+import { whenHighlighted } from "../highlight.ts";
 import { flagWords } from "./icons.ts";
-import { LIGHT } from "./palette.ts";
+import { DARK, LIGHT, usePalette } from "./palette.ts";
 import { drawPreview, markdownLines, type PreviewSubject } from "./preview.ts";
 
 /** A body with a diff in it: a file's headers, a hunk's header, context, a removed and two added
@@ -243,4 +244,158 @@ test("a body with Windows line endings draws its diff the same", () => {
   const { screen, rowOf, band } = show(DIFF.replace(/\n/g, "\r\n"), 60);
   expect(screen[rowOf("+const b = 3;")]).toBe("  +const b = 3;");
   expect(new Set(band(rowOf("+const b = 3;")))).toEqual(new Set([`${LIGHT.addBg}`]));
+});
+
+/** A body with a ```ts block whose first line is a keyword: the theme colours `const` apart from the
+ * rest of the line, so a cell says which of the two the block drew. */
+const TS = ["Before the block.", "", "```ts", "const count = 1;", "```", "", "After the block."].join("\n");
+
+/** A body whose block is written in a language no other test asks for: what says the frame before
+ * the highlighter read a block draws it plainly, and the one after it has its tokens. */
+const LUA = ["```lua", "local count = 1", "```"].join("\n");
+
+/** github-light's and github-dark's colour for a keyword, which `const` is and the rest of a line is
+ * not (github-dark's number, for the block whose tab is widened under its tokens). */
+const KEYWORD = { light: "#d73a49", dark: "#f97583" } as const;
+const NUMBER = { light: "#005cc5", dark: "#79b8ff" } as const;
+
+/** A promise that settles once the highlighter has landed, whether it already had or not. */
+const highlighted = (): Promise<void> =>
+  new Promise((resolve) => {
+    if (!whenHighlighted(resolve)) resolve();
+  });
+
+/** The cell `text` starts at, on the screen the app shows now. */
+function at(app: ReturnType<typeof createTestApp>, text: string): { x: number; y: number } {
+  const rows = app.screen();
+  const y = rows.findIndex((row) => row.includes(text));
+  expect(y, `${text} on screen`).toBeGreaterThanOrEqual(0);
+  return { x: (rows[y] ?? "").indexOf(text), y };
+}
+
+/** `source` drawn by a screen with a body, as every screen with one draws it: the app, its lay, and
+ * where a piece of the body sits on the screen as it is now. */
+function coloured(source: string, columns: number, wrap = true) {
+  const lay = markdownLines();
+  const app = createTestApp({
+    columns,
+    rows: 24,
+    view: (frame) => drawLines(frame, frame.rect, lay(frame, source, columns, wrap).lines, 0),
+  });
+  return { app, lay, at: (text: string) => at(app, text) };
+}
+
+test("a ```ts block's code takes its language's colours, with wrapping on", async () => {
+  const { app, at } = await coloured(TS, 40);
+  await highlighted();
+  app.settle();
+  // The keyword in github-light's keyword colour, the identifier and the number in theirs, over the
+  // block's own background and indent.
+  const keyword = at("const");
+  expect(app.cell(keyword.x, keyword.y).fg).toBe(KEYWORD.light);
+  expect(app.cell(at("count").x, keyword.y).fg).toBe(NUMBER.light);
+  expect(app.cell(keyword.x - 1, keyword.y).bg).toBe("default");
+  expect(app.screen()[keyword.y]).toBe("  const count = 1;");
+});
+
+test("a ```ts block's code takes its language's colours, with wrapping off", async () => {
+  const { app, at } = await coloured(TS, 40, false);
+  await highlighted();
+  app.settle();
+  expect(app.cell(at("const").x, at("const").y).fg).toBe(KEYWORD.light);
+});
+
+test("a token is drawn in the colour of the scheme the terminal is on", async () => {
+  usePalette(DARK);
+  try {
+    const { app, at } = await coloured(TS, 40);
+    await highlighted();
+    app.settle();
+    // github-dark's keyword, where the light page draws the same cell in github-light's.
+    expect(app.cell(at("const").x, at("const").y).fg).toBe(KEYWORD.dark);
+  } finally {
+    usePalette(LIGHT);
+  }
+});
+
+test("a tab-indented ```go block keeps its tokens, the tab widened as the renderer widens it", async () => {
+  const { app, at } = await coloured(["```go", "func main() {", "\tx := 1", "}"].join("\n"), 40);
+  await highlighted();
+  app.settle();
+  // The renderer gives the tab two spaces past the block's two-column indent, and the number under
+  // them is drawn in the colour its token gives it, not in the block's own.
+  const line = at("x := 1");
+  expect(app.screen()[line.y]).toBe("    x := 1");
+  expect(app.cell(at("1").x, line.y).fg).toBe(NUMBER.light);
+});
+
+test("a fence nothing highlights, and a ```diff block, keep the look they had", async () => {
+  const unknown = await coloured(["```nonsense", "const count = 1;", "```"].join("\n"), 40);
+  await highlighted();
+  unknown.app.settle();
+  expect(unknown.app.cell(unknown.at("const").x, unknown.at("const").y).fg).toBe(defaultTheme.code.fg ?? "default");
+
+  // A diff is drawn line by line in GitHub's colours: the added line keeps its own ink, band and all.
+  const diff = await coloured(DIFF, 60);
+  await highlighted();
+  diff.app.settle();
+  const added = diff.at("+const b = 3;");
+  expect(diff.app.cell(added.x, added.y).fg).toBe(LIGHT.tone.ok);
+  expect(diff.app.cell(added.x, added.y).bg).toBe(LIGHT.addBg);
+});
+
+test("a block laid before its tokens land is drawn plainly, and laid again for the frame that has them", async () => {
+  const lay = markdownLines();
+  const app = createTestApp({ columns: 40, rows: 24, view: (frame) => drawLines(frame, frame.rect, lay(frame, LUA, 40).lines, 0) });
+  const plain = at(app, "local count = 1");
+  // The first frame, with nothing from Shiki yet: today's look, the block's own code colour.
+  expect(app.cell(plain.x, plain.y).fg).toBe(defaultTheme.code.fg ?? "default");
+  // That layout is no layout to keep: the frame the tokens land on is the one drawn with them.
+  expect(lay(app.frame, LUA, 40).pending).toBe(true);
+  await highlighted();
+  app.settle();
+  const inked = at(app, "local");
+  expect(app.cell(inked.x, inked.y).fg).toBe(KEYWORD.light);
+  const kept = lay(app.frame, LUA, 40);
+  expect(kept.pending).toBe(false);
+  // The layout with the tokens in it is the one the frames after it are drawn from.
+  expect(lay(app.frame, LUA, 40)).toBe(kept);
+});
+
+test("the Preview draws a body's ```ts block in its language's colours", async () => {
+  const subject: PreviewSubject = { ...THREE_FLAGS, item: { ...THREE_FLAGS.item, body: TS } };
+  const app = createTestApp({
+    columns: 100,
+    rows: 30,
+    view: (frame) =>
+      drawPreview(
+        frame,
+        { x: 0, y: 0, columns: 100, rows: 30 },
+        subject,
+        Date.parse("2026-12-10T12:00:00Z"),
+        markdownLines(),
+        { top: 0, max: 0, page: 5 },
+      ),
+  });
+  const rows = app.screen();
+  const y = rows.findIndex((row) => row.includes("const count = 1;"));
+  expect(y, "the block on screen").toBeGreaterThanOrEqual(0);
+  const x = (rows[y] ?? "").indexOf("const");
+  await highlighted();
+  app.settle();
+  expect(app.cell(x, y).fg).toBe(KEYWORD.light);
+});
+
+test("a wrapped block's tokens follow the row the wrap put a line's rest on", async () => {
+  const source = ["```ts", `const label = "${"word ".repeat(20).trim()}";`, "```"].join("\n");
+  const { app, at } = await coloured(source, 30);
+  await highlighted();
+  app.settle();
+  const start = at("const label");
+  // The first row opens the line, so it starts with the keyword; the row under it starts inside the
+  // string the wrap cut, and takes the string's colour, not the colour of a word.
+  expect(app.cell(start.x, start.y).fg).toBe(KEYWORD.light);
+  const next = app.screen()[start.y + 1] ?? "";
+  expect(next.trim().length).toBeGreaterThan(0);
+  expect(app.cell(next.search(/\S/u), start.y + 1).fg).toBe("#032f62");
 });
