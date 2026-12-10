@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 
-import { highlight, highlighterBuilds, languageOf, whenHighlighted, type Highlighted } from "./highlight.ts";
+import { highlight, highlighterBuilds, fenceLanguage, languageOf, whenHighlighted, type Highlighted } from "./highlight.ts";
 
 /** A promise that settles once the highlighter has landed, whether it already had or not: the draw
  * cannot wait for it, so a test waits instead. */
@@ -59,6 +59,20 @@ test("a path nothing highlights has no tokens, and asks Shiki for nothing", () =
   expect(highlight("Makefile", "new", "all:\n\ttrue\n")).toBeNull();
   // The path is answered before anything is built: a plain file costs a run nothing at all.
   expect(highlighterBuilds()).toBe(before);
+});
+
+test("a fence's word names the language a body's block is written in", () => {
+  // A fence writes an extension (`ts`, `yml`) or the language's name in full (`typescript`, `go`).
+  expect(fenceLanguage("ts")).toBe("typescript");
+  expect(fenceLanguage("typescript")).toBe("typescript");
+  expect(fenceLanguage("go")).toBe("go");
+  expect(fenceLanguage("yml")).toBe("yaml");
+  // A fence's info string says more than its language, and the language is its first word.
+  expect(fenceLanguage("ts title=\"src/count.ts\"")).toBe("typescript");
+  // A fence that names no language, and one nothing here highlights, have none.
+  expect(fenceLanguage("")).toBeNull();
+  expect(fenceLanguage("text")).toBeNull();
+  expect(fenceLanguage("console")).toBeNull();
 });
 
 test("importing the TUI loads no module under shiki", () => {

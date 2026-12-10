@@ -131,6 +131,26 @@ const EXTENSIONS: Readonly<Record<string, Language>> = {
   gql: "graphql",
 };
 
+/** The names a fence gives its language in full, which no extension spells: a body writes
+ * ```typescript or ```go, and the extensions above are what a word that is not here is looked up in,
+ * so a fence's `ts` or `go` names the same language its extension does. */
+const FENCES: Readonly<Record<string, Language>> = {
+  typescript: "typescript",
+  javascript: "javascript",
+  python: "python",
+  rust: "rust",
+  ruby: "ruby",
+  golang: "go",
+  kotlin: "kotlin",
+  csharp: "csharp",
+  shell: "shellscript",
+  shellscript: "shellscript",
+  docker: "docker",
+  make: "make",
+  makefile: "make",
+  terraform: "hcl",
+};
+
 /** The two schemes a token carries, by the theme that colours each: `codeToTokensWithThemes` keys
  * the colours it hands back by these, so `variants.light` is the light scheme's. */
 const THEME = { light: "github-light", dark: "github-dark" } as const;
@@ -149,6 +169,21 @@ export function languageOf(path: string): Language | null {
   return EXTENSIONS[name.slice(dot + 1).toLowerCase()] ?? null;
 }
 
+/** The word a fence's info string names its language by, lowercased: ```ts title=x names `ts`. */
+function fenceWord(info: string): string {
+  return (info.trim().split(/\s+/)[0] ?? "").toLowerCase();
+}
+
+/**
+ * A fence's language, from the info string after its ticks: the word is one a fence writes in full
+ * (```typescript, ```go) or an extension (```ts, ```yml). Null for a fence that names no language,
+ * and for one that names something nothing here highlights (```text, ```console).
+ */
+export function fenceLanguage(info: string): Language | null {
+  const word = fenceWord(info);
+  return FENCES[word] ?? EXTENSIONS[word] ?? null;
+}
+
 /** The highlighter, once it is built; null until the first block asks for tokens. */
 let highlighter: HighlighterCore | null = null;
 
@@ -161,6 +196,15 @@ const wanted = new Set<Language>();
 /** The languages loaded into the highlighter, and whether it could not be built at all. */
 const loaded = new Set<Language>();
 let failed = false;
+
+/** What a language reads once it is loaded: its first block pays for the grammar's own compile and
+ * the engine's start — a hundred milliseconds or more, whatever the block's size — so a line is read
+ * here, while no frame waits on it. */
+const WARM = [
+  'a = compute(1, "s") + other.call(b, c); // note',
+  "export function f(x) { return x; }",
+  "if (!a) { b += 2; }",
+].join("\n");
 
 /** How many highlighters this module has built, one at most: what a test counts to tell a module
  * that loads Shiki on the first block from one that loads it on import. */
@@ -222,6 +266,7 @@ async function prepare(language: Language): Promise<void> {
   if (loaded.has(language)) return;
   await highlighter.loadLanguage(LANGUAGES[language]());
   loaded.add(language);
+  tokenise(highlighter, language, WARM, null);
 }
 
 /** Starts building the highlighter, or loading `language` into it, unless that is already under
@@ -278,15 +323,10 @@ function tokenise(at: HighlighterCore, language: Language, text: string, state: 
   return { tokens, state: after };
 }
 
-/**
- * `text` — one hunk's old lines or its new ones, or a fenced block — highlighted as one block of
- * `path`'s language, one array of tokens per line. Null while the highlighter is still loading, and
- * null for a path nothing here highlights: either way the caller draws what it draws today.
- */
-export function highlight(path: string, side: Side, text: string): Highlighted | null {
-  const language = languageOf(path);
+/** `text` in `language`, kept under `key`: its tokens, or null while the highlighter is still
+ * loading, and null for a text nothing here highlights. */
+function tokensIn(language: Language | null, key: string, text: string): Highlighted | null {
   if (language === null || failed) return null;
-  const key = `${path}\u0000${side}\u0000${text}`;
   const known = cache.get(key);
   if (known !== undefined) return known;
   const at = highlighter;
@@ -294,9 +334,27 @@ export function highlight(path: string, side: Side, text: string): Highlighted |
     ask(language);
     return null;
   }
-  const chunk = tokenise(at, language, text, null);
-  keep(key, chunk.tokens);
-  return chunk.tokens;
+  const block = tokenise(at, language, text, null).tokens;
+  keep(key, block);
+  return block;
+}
+
+/**
+ * `text` — one hunk's old lines or its new ones — highlighted as one block of `path`'s language, one
+ * array of tokens per line. Null while the highlighter is still loading, and null for a path nothing
+ * here highlights: either way the caller draws what it draws today.
+ */
+export function highlight(path: string, side: Side, text: string): Highlighted | null {
+  return tokensIn(languageOf(path), `${path}\u0000${side}\u0000${text}`, text);
+}
+
+/**
+ * `text` — a Markdown body's fenced block, its lines between the fences — highlighted as the language
+ * the fence's `info` names, one array of tokens per line. Null as `highlight` is: while the
+ * highlighter loads, and for a fence whose language nothing here highlights.
+ */
+export function highlightFence(info: string, text: string): Highlighted | null {
+  return tokensIn(fenceLanguage(info), `\u0000fence\u0000${info}\u0000${text}`, text);
 }
 
 /**
@@ -307,7 +365,21 @@ export function highlight(path: string, side: Side, text: string): Highlighted |
  * path nothing here highlights: the caller draws what it drew before.
  */
 export function highlightChunk(path: string, text: string, state: GrammarState | null): Chunk | null {
-  const language = languageOf(path);
+  return chunkIn(languageOf(path), text, state);
+}
+
+/**
+ * `text` — one piece of a Markdown body's fenced block — highlighted as the language the fence's
+ * `info` names, from `state`, and the state the lines after it start from. A block larger than one
+ * frame may spend is read this way, as a hunk of a patch is. Null as `highlightChunk` is.
+ */
+export function highlightFenceChunk(info: string, text: string, state: GrammarState | null): Chunk | null {
+  return chunkIn(fenceLanguage(info), text, state);
+}
+
+/** `text` in `language` read on from `state`: the piece's tokens and the state the lines after it
+ * start from, or null while the highlighter is still loading, and for a language nothing here reads. */
+function chunkIn(language: Language | null, text: string, state: GrammarState | null): Chunk | null {
   if (language === null || failed) return null;
   const at = highlighter;
   if (at === null || !loaded.has(language)) {
