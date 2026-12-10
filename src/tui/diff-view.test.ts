@@ -482,7 +482,7 @@ test("a file over 400 changed lines starts folded, and a smaller one starts open
   expect(diff[at(diff, "src/provisioner/client.ts") + 1]).toContain("@@ -78,2 +78,6 @@");
 });
 
-test("j, k, d, u, gg and G move the diff's cursor, and the draw keeps it on screen", () => {
+test("j, k, d, u and G move the diff's cursor, and the draw keeps it on screen", () => {
   // A screen too short for the whole diff, so moving far has to scroll.
   const screen = show({ rows: 12 });
   screen.press("tab");
@@ -499,11 +499,6 @@ test("j, k, d, u, gg and G move the diff's cursor, and the draw keeps it on scre
   expect(screen.cursor()).toContain("@@ -1,3 +1,5 @@");
 
   screen.press("G");
-  expect(screen.cursor()).toContain("pnpm-lock.yaml");
-  screen.press("g", "g");
-  expect(screen.cursor()).toContain(FIRST);
-  // One `g` moves nothing: the second is what goes to the top.
-  screen.press("G", "g");
   expect(screen.cursor()).toContain("pnpm-lock.yaml");
 });
 

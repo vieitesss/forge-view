@@ -15,7 +15,6 @@ import { inkFor, type Ink } from "../diff-ink.ts";
 import { MARK, pairRows, parsePatch, startsOpen, type Row } from "../diff.ts";
 import type { ChangedFile } from "../github/index.ts";
 import { whenHighlighted, type Token } from "../highlight.ts";
-import { gChord, type GChord } from "./chord.ts";
 import { dividerKey, dividerMouse, type Divider, type DividerRoom } from "./divider.ts";
 import { FOLD } from "./icons.ts";
 import { pageOf } from "./page.ts";
@@ -150,8 +149,6 @@ export interface DiffView {
   showsSplit: boolean;
   /** Writes a choice the owner made, so the next run opens the same way; a no-op without a store. */
   remember: <K extends DiffSettingKey>(key: K, value: DiffSettings[K]) => void;
-  /** A `g` that a second `g` makes `gg`. */
-  chord: GChord;
   /** A `z` that `z`, `space` or `enter` makes a chord: where the cursor's line then goes. */
   halfZ: boolean;
 }
@@ -208,7 +205,6 @@ export function createDiffView(files: readonly ChangedFile[], options: DiffOptio
     split,
     showsSplit: split === true,
     remember: options.remember ?? (() => {}),
-    chord: gChord(),
     halfZ: false,
   };
 }
@@ -1003,9 +999,6 @@ function tokensOf(ink: Ink | null, line: Line, row: Row, slot: number): readonly
  */
 export function diffKey(view: DiffView, key: Key): boolean | PaneIntent {
   const plain = !key.ctrl && !key.alt;
-  // A held `g` waits for its second, and anything else forgets it: the second takes the cursor to
-  // the top of the pane the keys are on, as it does down a list.
-  const chord = view.chord.feed(key);
   // A held `z`, whose second may be `z`, `space` or `enter`: those three are the chord's here, never
   // the pane's, so `z space` does not fold and `z enter` does not open.
   if (view.halfZ) {
@@ -1013,8 +1006,6 @@ export function diffKey(view: DiffView, key: Key): boolean | PaneIntent {
     const anchor = plain ? (key.name === "enter" ? "top" : Z_CHORD[key.text]) : undefined;
     if (anchor !== undefined) return anchorKey(view, anchor);
   }
-  if (chord === "held") return true;
-  if (chord === "gg") return topKey(view);
   // The mouse moves the edge between the tree and the patch, whichever pane has the keys.
   if (key.name === "mouse") return mouseKey(view, key);
 
@@ -1058,7 +1049,7 @@ export function diffKey(view: DiffView, key: Key): boolean | PaneIntent {
   }
   // `]`/`[` and `}`/`{` name a place in the diff, not a pane: they move its cursor from either.
   if (jumpKey(view, key, plain)) return true;
-  // `z` waits for the second key of a chord, as `g` does for `gg`.
+  // `z` waits for the second key of a chord, as the page's `g` waits for its second.
   if (plain && key.text === "z") {
     view.halfZ = true;
     return true;
@@ -1170,8 +1161,8 @@ function moveKey(view: DiffView, scroll: Scroll, key: Key, plain: boolean, last:
 }
 
 /** `gg`: the cursor to the top of the pane the keys are on: the line above the patch's first, or the
- * tree's first row. */
-function topKey(view: DiffView): true {
+ * tree's first row. The page feeds the chord and calls this, so the Diff owns one key of it here. */
+export function diffTop(view: DiffView): true {
   (view.focus === "tree" ? view.tree : view.diff).cursor = 0;
   return true;
 }

@@ -35,17 +35,12 @@ test("a second g completes gg, a lone g waits for its second, and any other key 
   expect(chord.waiting()).toBe(false);
 });
 
-test("a forgotten g is no longer waiting, and a g held for a key fed elsewhere completes there", () => {
+test("a forgotten g is no longer waiting, and the next g starts a chord of its own", () => {
   const chord = gChord();
   chord.feed(key("g"));
   chord.forget();
   expect(chord.waiting()).toBe(false);
   // The forgotten chord starts no `gg` with the next `g`.
   expect(chord.feed(key("g"))).toBe("held");
-
-  // A page that kept a `g` for its own chord holds one here: the `g` it hands over completes it.
-  chord.forget();
-  chord.arm();
-  expect(chord.waiting()).toBe(true);
   expect(chord.feed(key("g"))).toBe("gg");
 });

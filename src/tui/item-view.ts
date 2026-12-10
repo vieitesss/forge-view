@@ -30,6 +30,7 @@ import {
   DIFF_WRAP_SETTING,
   createDiffView,
   diffKey,
+  diffTop,
   drawDiff,
   revealLine,
   type DiffRemembered,
@@ -816,33 +817,26 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
 
     // A held `z` on the Diff dies with every key the page answers itself, because only `diffKey`
     // forgets it and those keys never reach it: `z 1 3 space` folds, it does not finish a `z space`.
-    const forgetChord = (): void => {
-      if (diffView === null) return;
-      diffView.halfZ = false;
-      diffView.chord.forget();
+    const forgetZ = (): void => {
+      if (diffView !== null) diffView.halfZ = false;
     };
 
     const tab = (to: Tab): true => {
       state.tab = to;
       state.chord.forget();
-      forgetChord();
+      forgetZ();
       return true;
     };
-    // A held `g` waits for its chord; anything else forgets it. The page keeps one `g` state: on
-    // the Diff tab its second press is the Diff's own `gg`.
+    // A held `g` waits for its chord; anything else forgets it. The page keeps the one `g` state:
+    // its second press is `gg`, which the page answers for the tab it is on.
     const chord = state.chord.feed(input);
     if (chord === "held") {
       // The page holds this `g`, so the Diff hears nothing of it: `z g space` folds.
-      forgetChord();
+      forgetZ();
       return true;
     }
     if (chord === "gg") {
-      if (state.tab === "diff" && detail?.item.kind === "pr") {
-        const view = diffFor(detail);
-        // The page's first `g` armed the Diff's as well: this second one takes it to its top.
-        view.chord.arm();
-        return paneAnswer(diffKey(view, input), frame);
-      }
+      if (state.tab === "diff" && detail?.item.kind === "pr") return diffTop(diffFor(detail));
       // `gg` on the History tab is the entry list's first entry, as it is the Diff's first line.
       if (state.tab === "history" && detail) {
         historyToTop(historyFor(detail));

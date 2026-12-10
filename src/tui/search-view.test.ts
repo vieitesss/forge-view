@@ -396,6 +396,33 @@ test("with the results focused, l opens, gg and G go to the ends, and d u ctrl-d
   expect(shown.intent()).toEqual({ open: { repo: "firestartr-pro/firestartr", number: 316 } });
 });
 
+test("a lone g waits for its second in the results, and any other key forgets it", () => {
+  const shown = overlay("provisioner", index, 9);
+  shown.press("tab");
+  shown.press("j");
+  shown.press("j");
+  expect(shown.state().cursor).toBe(2);
+
+  // A lone `g` moves nothing: the second press is the one that goes to the top.
+  shown.press("g");
+  expect(shown.state().cursor).toBe(2);
+  shown.press("g");
+  expect(shown.state().cursor).toBe(0);
+
+  // Any other key forgets the first `g` and answers its own: `G` goes to the last row, and `k`
+  // one row up from where it was.
+  shown.press("G");
+  expect(shown.state().cursor).toBe(5);
+  shown.press("g");
+  shown.press("k");
+  expect(shown.state().cursor).toBe(4);
+
+  // A `g` on its own is no prefix of `l`: the row under the cursor opens.
+  shown.press("g");
+  shown.press("l");
+  expect(shown.intent()).toEqual({ open: { repo: "firestartr-pro/firestartr", number: 280 } });
+});
+
 test("in query focus ctrl-u still clears the query, and a list letter is a letter", () => {
   const shown = overlay("provisioner");
   shown.app.type("d");
@@ -404,6 +431,10 @@ test("in query focus ctrl-u still clears the query, and a list letter is a lette
 
   shown.press("ctrl+u");
   expect(shown.state().query).toBe("");
+
+  // `g` is a letter here too: the chord is the results' and never swallows what the query takes.
+  shown.app.type("g");
+  expect(shown.state().query).toBe("g");
 });
 
 test("the box clears what is drawn under it, so the screen beneath shows through nowhere", () => {
