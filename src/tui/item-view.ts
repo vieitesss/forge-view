@@ -4,7 +4,7 @@
 // drawn. The chrome, the paging, the Markdown layout and the Link rows are every screen's, and live
 // in the modules that own them.
 
-import { drawLines, text, truncate, widthOf, wrap, type Frame, type Key, type Line, type Rect, type StyleInput } from "tui";
+import { clusterAt, clusterEnd, clusterWidth, drawLines, text, truncate, widthOf, wrap, type Frame, type Key, type Line, type Rect, type StyleInput } from "tui";
 
 import {
   behindBase,
@@ -102,6 +102,8 @@ const HELP: readonly HelpSection[] = [
       ...TAB_KEYS,
       TAB_CYCLES,
       ["< > =", "narrow, widen or reset the split"],
+      ["w", "wrap the code's long lines, or cut them at the pane's edge"],
+      ["← →", "step the code sideways, with wrapping off"],
       ["p", "pin or unpin the Issue"],
       ["o", "open on GitHub"],
       ["y", "copy the link"],
@@ -209,6 +211,14 @@ const SPLIT_STEP = 4;
 const SPLIT_MIN = 60;
 const SPLIT_GAP = 40;
 
+/** Whether the Overview wraps its preformatted lines, kept between runs: `on` or `off`, and anything
+ * else — nothing at all on a first run — is on, as the Preview always wraps. */
+const OVERVIEW_WRAP_SETTING = "tui.overview.wrap";
+
+/** How far `←`/`→` step the Overview's code sideways with wrapping off: four columns, as the split's
+ * own keys step it. */
+const LEFT_STEP = 4;
+
 /** The split the store remembers, and the one the page draws in `columns`: the Overview's width is
  * the split, and the History keeps at least `SPLIT_GAP` columns less the divider's one. Something
  * that is not a count of columns at all is the default. */
@@ -219,6 +229,37 @@ const splitWithin = (columns: number, page: number): number => Math.max(SPLIT_MI
 /** Whether the page draws the Overview and the History side by side: at `WIDE_COLUMNS` or more.
  * Below that, and on the Diff's own full-width tab, it draws one pane as it always has. */
 const isWide = (columns: number): boolean => columns >= WIDE_COLUMNS;
+
+/** `text` without its first `columns` cells, cut on a character's edge: a character wider than a
+ * cell is kept or dropped whole. */
+function dropLeft(text: string, columns: number): string {
+  let at = 0;
+  let used = 0;
+  while (at < text.length && used < columns) {
+    const cluster = clusterAt(text, at);
+    used += clusterWidth(cluster);
+    at = clusterEnd(cluster);
+  }
+  return text.slice(at);
+}
+
+/** `row` without its first `columns` cells: what a preformatted row shows once `←`/`→` have stepped
+ * the code under the pane. */
+function cutLeft(row: Line, columns: number): Line {
+  if (columns <= 0) return row;
+  const out: Line = [];
+  let skipped = 0;
+  for (const span of row) {
+    const width = widthOf(span.text);
+    if (skipped + width <= columns) {
+      skipped += width;
+      continue;
+    }
+    out.push({ text: dropLeft(span.text, columns - skipped), style: span.style });
+    skipped = columns;
+  }
+  return out;
+}
 
 /**
  * The Links list's groups, in the order the Relation Graph weighs them: what closes this Item,
@@ -292,14 +333,24 @@ const noteOf = (item: Item, merge: MergeState | null): Note | null => {
 const ordered = (rows: readonly LinkRow[]): LinkRow[] =>
   GROUPS.flatMap((group) => rows.filter((row) => groupOf(row.kind) === group.key));
 
-/** Where a Link row's three flag slots and its title start, the same column on every row. */
-interface RowColumns {
-  slots: number;
-  title: number;
-}
+/** Where a Link's rows start inside the box, in its own columns, the same on every row: the state
+ * icon's own column, then a PR's three flag slots, then the title — the ref under it in that one. */
+const ICON_COLUMN = 2;
+const SLOTS_COLUMN = ICON_COLUMN + 2;
+const TITLE_COLUMN = SLOTS_COLUMN + FLAGS_COLUMNS + 2;
 
-/** One drawn line of the Links list: a group's title, or a Link and its place in the focus order. */
-type ListLine = { heading: string } | { row: LinkRow; at: number };
+/** What stands between a Link's ref and how it reads from this Item, on the row under its title. */
+const REF_SEPARATOR = " · ";
+
+/** The narrowest the Links box draws: under this the page leaves no room for a Link, so it draws none. */
+const LEAST_COLUMNS = 24;
+
+/**
+ * One drawn line of the Links list: a group's title, or one of the two rows a Link takes — the row
+ * over it reads `second: false`, the row under it names the Link and how it reads from here.
+ */
+type LinkLine = { row: LinkRow; at: number; second: boolean };
+type ListLine = { heading: string } | LinkLine;
 
 /** The Links list's lines as it draws them: each group's title over its Links, empty groups left out. */
 function linesOf(rows: readonly LinkRow[]): ListLine[] {
@@ -309,7 +360,10 @@ function linesOf(rows: readonly LinkRow[]): ListLine[] {
     const members = rows.filter((row) => groupOf(row.kind) === group.key);
     if (!members.length) continue;
     lines.push({ heading: group.title });
-    for (const row of members) lines.push({ row, at: at++ });
+    for (const row of members) {
+      lines.push({ row, at, second: false }, { row, at, second: true });
+      at += 1;
+    }
   }
   return lines;
 }
@@ -495,7 +549,7 @@ function bodyBlocks(entry: HistoryEntry, frame: Frame, columns: number, lay: Lay
   const block = (head: string | null, body: string, width: number): BodyBlock => ({
     head,
     columns: Math.max(4, width),
-    lines: lay(frame, body.trim(), Math.max(4, width)),
+    lines: lay(frame, body.trim(), Math.max(4, width)).lines,
   });
   if (entry.kind === "comment") return [block(null, entry.comment.body, columns)];
   if (entry.kind === "review") return entry.review.body.trim() === "" ? [] : [block(null, entry.review.body, columns)];
@@ -734,6 +788,13 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
     /** The Overview's columns on the wide page, as the owner last set them: what the store
      * remembered, and what `<`, `>` and the mouse move. */
     split: rememberedSplit(deps.store.setting(SPLIT_SETTING)),
+    /** Whether the Overview wraps its preformatted lines: the store's, until `w` turns it the other
+     * way. With it off each code line is one row, cut at the pane's edge. */
+    wrap: deps.store.setting(OVERVIEW_WRAP_SETTING) !== "off",
+    /** How far the Overview's code is stepped sideways with wrapping off: the columns before it, and
+     * how far it can go, as the last draw found it. A wrapped body has nothing off to the side. */
+    left: 0,
+    leftmost: 0,
     /** Whether the mouse holds the split: a press on the divider starts it, a drag moves it, and the
      * button's let-go ends it. */
     dragging: false,
@@ -864,6 +925,7 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
     const tabs = item?.kind === "pr" ? "1/2/3" : "1/2";
     const parts = [`${tabs} tabs`, "j k scroll"];
     if (panes(state.columns)) parts.push("< > = split");
+    parts.push("w wrap");
     parts.push(`L Links (${item ? rowsOf(item).length : 0})`);
     if (item !== null && behindBase(item, detail?.merge ?? null)) parts.push("U update branch");
     return parts.join(" · ");
@@ -1003,13 +1065,18 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
     return y + 1;
   }
 
-  /** Draws the Overview into `screenful`, its body wrapped in `columns`, under its `rule`: the body
+  /** Draws the Overview into `screenful`, its body laid out in `columns`, under its `rule`: the body
    * from `state.top`, the rule's marker for the lines above, the marker on the row the pane keeps for
    * the lines below, and the page's own empty state. It owns the Overview's scroll — the clamp, the
-   * page and the maximum — so the wide page and the single pane both keep it one way. */
+   * page and the maximum — so the wide page and the single pane both keep it one way. A body laid
+   * with wrapping off cuts each preformatted row at the pane's edge and steps it `state.left` columns
+   * to the left: the prose around it always wraps, and never moves. */
   function drawOverview(frame: Frame, rule: Rect, screenful: Rect, item: Item, columns: number): void {
     const muted = frame.styles.style(frame.theme.muted);
-    const rows = lay(frame, item.body.trim(), columns);
+    const laid = lay(frame, item.body.trim(), columns, state.wrap);
+    const rows = laid.lines;
+    state.leftmost = Math.max(0, laid.wide - columns);
+    if (state.left > state.leftmost) state.left = state.leftmost;
     // While the body has more lines than the pane can show, the pane keeps its last row for the
     // marker that says so, as the Preview keeps its box's bottom border: no body line is drawn
     // under that row. A pane one row tall keeps its row for the body it has: nowhere to mark.
@@ -1020,7 +1087,12 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
     if (state.top > state.max) state.top = state.max;
     // How far the Overview has scrolled, centred on the rule under its title, as the Preview says it.
     if (state.top > 0) drawScrollMark(frame, rule, "↑", state.top);
-    drawLines(frame, pane, rows, state.top);
+    const shown = rows.slice(state.top, state.top + pane.rows);
+    for (const [offset, row] of shown.entries()) {
+      const line = laid.code[state.top + offset] ? cutLeft(row, state.left) : row;
+      let x = pane.x;
+      for (const span of line) x = text(frame, x, pane.y + offset, span.text, span.style, pane);
+    }
     // What lies below the pane says so on the row kept for it, in a dashed rule of its own: the
     // pane has no bottom border to put the words in, as the Preview's box has.
     const below = Math.max(0, rows.length - state.top - pane.rows);
@@ -1059,37 +1131,49 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
     }
   }
 
-  /** The Links list, over the body pane, under the header and the tabs: one row per Link, under its group. */
+  /**
+   * The Links list, over the body pane, under the header and the tabs: one Link takes two rows — its
+   * title, then the row under it naming it and how it reads from here — under its group's heading.
+   * The box is as wide as the widest of those rows, its heading or its own title, never wider than
+   * the page leaves and never narrower than `LEAST_COLUMNS`: its left edge stays where it is. A box
+   * with no room for one whole Link — its two rows — does not draw at all.
+   */
   function drawLinks(frame: Frame, pane: Rect, bottom: number, rows: readonly LinkRow[], item: Item): void {
     const { styles, theme } = frame;
     const muted = styles.style(theme.muted);
-    const columns = Math.max(0, pane.columns - 4);
     const lines = linesOf(rows);
+    const label = `Links of ${repo}#${number}`;
+    const count = `${rows.length} ${rows.length === 1 ? "Link" : "Links"}`;
+    // What the box is as wide as, past its borders: each Link's title row and the row under it, a
+    // group's heading, and its own title with the count at its right end.
+    const content = Math.max(
+      widthOf(` ${label} `) + widthOf(count) + 3,
+      ...GROUPS.map((group) => widthOf(group.title)),
+      ...rows.flatMap((row) => [
+        TITLE_COLUMN + widthOf(deps.store.itemSummary(row.repo, row.number)?.title ?? ""),
+        TITLE_COLUMN + widthOf(`${row.repo}#${row.number}`) + widthOf(REF_SEPARATOR) + widthOf(relationOf(row, item)),
+      ]),
+    );
+    const columns = Math.min(Math.max(content + 2, LEAST_COLUMNS), Math.max(0, pane.columns - 4));
     const box: Rect = { x: pane.x + 2, y: pane.y, columns, rows: Math.min(lines.length + 2, Math.max(0, bottom - pane.y)) };
-    if (columns < 24 || box.rows < 3) return;
+    if (columns < LEAST_COLUMNS || box.rows < 4) return;
     const inner = overlay(frame, box, { style: styles.style(theme.border) }, pane);
     // The box's own title row says what it lists, and how many Links it holds.
-    const count = `${rows.length} ${rows.length === 1 ? "Link" : "Links"}`;
-    text(frame, box.x + 2, box.y, truncate(` Links of ${repo}#${number} `, Math.max(0, box.columns - 4)), styles.style({ bold: true }), box);
+    text(frame, box.x + 2, box.y, truncate(` ${label} `, Math.max(0, box.columns - 4)), styles.style({ bold: true }), box);
     text(frame, Math.max(box.x + 2, box.x + box.columns - 2 - widthOf(count)), box.y, count, muted, box);
 
     // The cache can shrink under the open list: the focus follows the Links that remain.
     const focus = Math.max(0, Math.min(state.links.focus, rows.length - 1));
     state.links.focus = focus;
-    const at = Math.max(0, lines.findIndex((line) => "row" in line && line.at === focus));
-    // The list scrolls so the focused Link stays in the box.
-    state.links.top = clampListTop({ top: state.links.top, rows: inner.rows, total: lines.length }, at, 1);
-
-    // A PR's flag slots sit in one column past the widest ref, so every title starts in the same
-    // one, as the sketch's list draws it.
-    const widest = Math.max(0, ...rows.map((row) => widthOf(`${row.repo}#${row.number}`)));
-    const rowColumns: RowColumns = { slots: inner.x + 4 + widest + 2, title: inner.x + 4 + widest + 2 + FLAGS_COLUMNS + 2 };
+    const at = Math.max(0, lines.findIndex((line) => "row" in line && line.at === focus && !line.second));
+    // The list scrolls so the whole focused Link — both of its rows — stays in the box.
+    state.links.top = clampListTop({ top: state.links.top, rows: inner.rows, total: lines.length }, at, 2);
 
     const shown = lines.slice(state.links.top, state.links.top + inner.rows);
     for (const [offset, line] of shown.entries()) {
       const y = inner.y + offset;
       if ("heading" in line) text(frame, inner.x, y, line.heading, styles.style(theme.heading), inner);
-      else drawLink(frame, inner, line.row, y, line.at === focus, rowColumns, item);
+      else drawLink(frame, inner, line, y, line.at === focus, item);
     }
   }
 
@@ -1099,31 +1183,38 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
     deps.store.getRepo(at)?.value.openPRs.find((pr) => pr.number === n) ?? null;
   const listedPR = (row: LinkRow): ListedPR | null => inListing(row.repo, row.number);
 
-  /** One Link: the state of the Item it names when the cache knows it, its ref, a PR's three flag
-   * slots, its title, its relation. */
-  function drawLink(frame: Frame, inner: Rect, row: LinkRow, y: number, focused: boolean, columns: RowColumns, item: Item): void {
+  /**
+   * One of a Link's two rows. The row over it carries the state of the Item it names when the cache
+   * knows it, a PR's three flag slots, and the title; the row under it names the Link and how it
+   * reads from here, its icon's column left blank. A focused Link paints both of its rows.
+   */
+  function drawLink(frame: Frame, inner: Rect, line: LinkLine, y: number, focused: boolean, item: Item): void {
     const { styles, theme } = frame;
+    const { row, second } = line;
     const { focusBg, tone: ink } = palette();
     const known = deps.store.itemSummary(row.repo, row.number);
     const mark = known ? itemMark(known) : null;
     const tone = ink[mark?.tone ?? "muted"];
     const paint = (input: StyleInput): number => styles.style(focused ? { ...input, bg: focusBg } : input);
     if (focused) text(frame, inner.x, y, " ".repeat(inner.columns), paint({}), inner);
-    text(frame, inner.x + 2, y, mark?.glyph ?? "·", paint({ fg: tone }), inner);
-    const ref = `${row.repo}#${row.number}`;
-    text(frame, inner.x + 4, y, ref, paint({ fg: tone }), inner);
+    if (second) {
+      const x = text(frame, inner.x + TITLE_COLUMN, y, `${row.repo}#${row.number}`, paint({ fg: tone }), inner);
+      const relationX = text(frame, x, y, REF_SEPARATOR, paint(theme.muted), inner);
+      const room = Math.max(0, inner.x + inner.columns - relationX);
+      text(frame, relationX, y, truncate(relationOf(row, item), room), paint(theme.muted), inner);
+      return;
+    }
+    text(frame, inner.x + ICON_COLUMN, y, mark?.glyph ?? "·", paint({ fg: tone }), inner);
     // Three slots every time, so every row leaves the same column for them and an empty one keeps
     // its width.
     const pr = listedPR(row);
     if (pr) {
       for (const [i, flag] of flagSlots(pr).entries()) {
-        if (flag) text(frame, columns.slots + i * 2, y, flag.glyph, paint({ fg: ink[flag.tone] }), inner);
+        if (flag) text(frame, inner.x + SLOTS_COLUMN + i * 2, y, flag.glyph, paint({ fg: ink[flag.tone] }), inner);
       }
     }
-    const relation = relationOf(row, item);
-    const relationX = Math.max(columns.title, inner.x + inner.columns - widthOf(relation));
-    if (known && relationX > columns.title) text(frame, columns.title, y, truncate(known.title, relationX - columns.title - 1), paint({}), inner);
-    text(frame, relationX, y, truncate(relation, Math.max(0, inner.x + inner.columns - relationX)), styles.style(theme.muted), inner);
+    // A Link whose title the cache does not hold yet draws none: the row under it still names it.
+    text(frame, inner.x + TITLE_COLUMN, y, truncate(known?.title ?? "", Math.max(0, inner.columns - TITLE_COLUMN)), paint({}), inner);
   }
 
   /** Draws the page and says how old the Item on it is. */
@@ -1200,7 +1291,7 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
       // its own drawing to its rect, so nothing of either covers it.
       const between = styles.style(theme.muted);
       for (let at = divider.y; at < bottom; at += 1) text(frame, divider.x, at, "│", between, divider);
-      drawOverview(frame, rule, overview, item, Math.min(OVERVIEW_COLUMNS, columns));
+      drawOverview(frame, rule, overview, item, columns);
       // The History draws in the whole pane: its ages and its bands reach the page's edge, and its
       // prose keeps the readable measure `drawHistory` caps it to.
       if (detail === null) loading(history);
@@ -1407,6 +1498,21 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
       if ((input.ctrl && input.text === "d") || (plain && input.text === "d")) return scroll(state.top + state.page);
       if ((input.ctrl && input.text === "u") || (plain && input.text === "u")) return scroll(state.top - state.page);
       if (plain && input.text === "G") return scroll(state.max);
+      // `w` is the Overview's own choice, as the Diff's is: preformatted lines wrap, or are one row
+      // each cut at the pane's edge, from then on. Nothing is off to the side while they wrap.
+      if (plain && alone && input.text === "w") {
+        state.wrap = !state.wrap;
+        state.left = 0;
+        deps.store.putSetting(OVERVIEW_WRAP_SETTING, state.wrap ? "on" : "off");
+        return true;
+      }
+      // `←`/`→` step the code sideways while it does not wrap: the prose beside it stays where it is,
+      // and a wrapped body has nothing off to the side to show.
+      if (input.name === "left" || input.name === "right") {
+        if (state.wrap) return true;
+        state.left = Math.max(0, Math.min(state.leftmost, state.left + (input.name === "right" ? LEFT_STEP : -LEFT_STEP)));
+        return true;
+      }
     }
 
     if (plain && input.text === "L" && alone && detail) {

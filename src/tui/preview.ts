@@ -24,6 +24,15 @@ const FENCE = /^ {0,3}(`{3,}|~{3,})(.*)$/;
 /** The languages a fenced block is drawn as a diff in: the two the website colours line by line. */
 const DIFF_LANGUAGES = new Set(["diff", "patch"]);
 
+/** A line that starts a list item, and one that starts a quote, as the renderer reads them: the two
+ * blocks that take the lines indented under them as their own content. */
+const ITEM_LINE = /^ {0,12}(?:[-*+]|\d{1,9}[.)])(?:\s|$)/;
+const QUOTE_LINE = /^ {0,3}>/;
+
+/** What the renderer draws before a code block's line: the block's two-column indent, and the
+ * bullet, number or bar of the list or quote it sits in. Nothing else sits before a block's line. */
+const CODE_PREFIX = /^(?:[ •◦▪☐☑│]|\d{1,9}[.)]\s)*$/u;
+
 /** How a diff's line reads: an added line, a removed one, a hunk's header, a file's header, which
  * `+++`/`---` open, or the code around them. */
 type DiffLine = "add" | "del" | "hunk" | "file" | "code";
@@ -38,10 +47,17 @@ function diffLineOf(line: string): DiffLine {
   return "code";
 }
 
-/** The lines between the fences of each diff block in `source`, in the order the source has them. */
-function diffBlocks(source: string): string[][] {
+/** A fenced block a body carries: the lines between its fences, and the language its fence names. */
+interface Fence {
+  body: string[];
+  language: string;
+}
+
+/** The fenced blocks in `source`, in the order the source has them: what a block is written in, which
+ * the renderer reads not at all, so the body's own fences are what says it. */
+function fencedBlocks(source: string): Fence[] {
   const lines = source.split("\n");
-  const blocks: string[][] = [];
+  const blocks: Fence[] = [];
   for (let index = 0; index < lines.length; index++) {
     const open = FENCE.exec(lines[index] ?? "");
     if (!open) continue;
@@ -53,7 +69,7 @@ function diffBlocks(source: string): string[][] {
       body.push(lines[index] ?? "");
       index++;
     }
-    if (DIFF_LANGUAGES.has(language)) blocks.push(body);
+    blocks.push({ body, language });
   }
   return blocks;
 }
@@ -63,47 +79,118 @@ function rowText(row: Line): string {
   return row.map((span) => span.text).join("");
 }
 
-/** Where `run` first sits in `lines` from `from` on, or -1: a block's own rows inside the body's. */
-function findRun(lines: readonly Line[], run: readonly Line[], from: number): number {
-  for (let at = from; at + run.length <= lines.length; at++) {
-    let found = true;
-    for (let row = 0; row < run.length && found; row++) found = rowText(lines[at + row]!) === rowText(run[row]!);
-    if (found) return at;
-  }
-  return -1;
+/** A code block's own text on one of its rows: what the renderer drew past the block's prefix. */
+function codeText(row: Line): string {
+  return row[row.length - 1]?.text ?? "";
 }
 
-/** A diff block's laid-out rows, each line in the colour of what it is, the added, removed and hunk
- * rows banded to the block's width as GitHub and the website band them. */
-function drawDiffBlock(rows: readonly Line[], body: readonly string[], frame: Frame, columns: number): Line[] {
+/** Whether `row` is a code block's line as the renderer drew it: the block's prefix, then the whole
+ * line in the block's code style, and nothing after it. */
+function isCodeRow(row: Line, code: number): boolean {
+  const last = row[row.length - 1];
+  if (!last || row.length < 2 || last.style !== code) return false;
+  const prefix = row.slice(0, -1);
+  if (prefix.some((span) => span.style === code)) return false;
+  return CODE_PREFIX.test(prefix.map((span) => span.text).join(""));
+}
+
+/** Whether `row` says nothing of its own: a gap between two blocks, or a block's own empty line,
+ * which is the block's prefix alone. */
+function isBlankRow(row: Line, code: number): boolean {
+  const only = row[0];
+  if (!only) return true;
+  return row.length === 1 && only.style !== code && !only.text.trim();
+}
+
+/** A run of a laid-out body: the rows a code block takes, or the rows of anything else between two
+ * of them. */
+interface Run {
+  code: boolean;
+  rows: Line[];
+}
+
+/** `lines` split into its runs, as the renderer drew them: a code block's rows are the ones carrying
+ * the block's code style, and every other row is prose, a list, a table or a rule. */
+function runs(lines: readonly Line[], code: number): Run[] {
+  const out: Run[] = [];
+  for (const row of lines) {
+    const last = out[out.length - 1];
+    // A blank row says nothing about what it belongs to: it stays with the run the row before it
+    // made, so a block's empty line is the block's and a gap between two blocks is not code.
+    if (isBlankRow(row, code)) {
+      if (last) last.rows.push(row);
+      else out.push({ code: false, rows: [row] });
+      continue;
+    }
+    const kind = isCodeRow(row, code);
+    if (last && last.code === kind) last.rows.push(row);
+    else out.push({ code: kind, rows: [row] });
+  }
+  return out;
+}
+
+/** A width every line of `source` fits, with room to spare for the indent and the list markers and
+ * quote bars before a block's line: the width the renderer holds a block's line on one row at. */
+function wideEnough(source: string, columns: number): number {
+  let widest = 0;
+  for (const line of source.split("\n")) widest = Math.max(widest, widthOf(line.replace(/\t/g, "  ")));
+  return Math.max(columns, widest + 24);
+}
+
+/** Whether a fenced block's lines are these: the renderer copies a block's lines into its rows as they
+ * are, so a block is the one whose lines a run of rows says. The blank lines a block has at either
+ * end say nothing about which block it is: they are the body's own, and a run carries them. */
+function sameLines(body: readonly string[], lines: readonly string[]): boolean {
+  const trimmed = (list: readonly string[]): string[] => {
+    const said = list.map((line) => line.trim());
+    while (said.length && !said[said.length - 1]) said.pop();
+    while (said.length && !said[0]) said.shift();
+    return said;
+  };
+  const one = trimmed(body);
+  const other = trimmed(lines);
+  return one.length === other.length && one.every((line, at) => line === other[at]);
+}
+
+/** What a diff's line is drawn in: the added, removed and hunk lines their own colours, a file's
+ * header in bold, and null for the code around them, which stays the block's own text. */
+function diffInk(kind: DiffLine, frame: Frame): number | null {
   const { styles, theme } = frame;
   const { tone, addBg, delBg, hunkBg } = palette();
-  /** What a line's role is drawn in, or null for the lines that stay the block's own code text. */
-  const inkOf = (kind: DiffLine): number | null => {
-    if (kind === "add") return styles.style({ fg: tone.ok, bg: addBg });
-    if (kind === "del") return styles.style({ fg: tone.bad, bg: delBg });
-    if (kind === "hunk") return styles.style(mergeStyles(theme.muted, { bg: hunkBg }));
-    if (kind === "file") return styles.style({ ...theme.code, bold: true });
-    return null;
-  };
-  // The block indents its code two columns, as the renderer lays a fence out.
-  const INDENT = 2;
+  if (kind === "add") return styles.style({ fg: tone.ok, bg: addBg });
+  if (kind === "del") return styles.style({ fg: tone.bad, bg: delBg });
+  if (kind === "hunk") return styles.style(mergeStyles(theme.muted, { bg: hunkBg }));
+  if (kind === "file") return styles.style({ ...theme.code, bold: true });
+  return null;
+}
+
+/** One line of a diff with wrapping off: its one row, as long as the line, in the colour of what the
+ * line is, banded out to the pane's width where the line is a coloured one. */
+function diffRow(row: Line, line: string, frame: Frame, columns: number): Line {
+  const ink = diffInk(diffLineOf(line), frame);
+  if (ink === null) return row;
+  const used = widthOf(rowText(row));
+  const band = used < columns ? [{ text: " ".repeat(columns - used), style: ink }] : [];
+  return [...row.slice(0, -1), { text: line, style: ink }, ...band];
+}
+
+/** A diff block's rows as the renderer wrapped them, each line's rows in the colour of what the line
+ * is, a coloured line banded out to `columns`: the block's width, as GitHub and the website band it. */
+function drawDiff(rows: readonly Line[], lines: readonly string[], frame: Frame, columns: number): Line[] {
   const out: Line[] = [];
   let at = 0;
-  for (const line of body) {
-    // The renderer expands a tab to two spaces, and breaks a line too long for the block over the
-    // rows under it: a line's rows are what it takes to hold all of its text.
-    const width = line.replace(/\t/g, "  ").length;
+  for (const line of lines) {
+    // A line's rows: the renderer breaks a line too long for the block over the rows under it, so a
+    // line's rows are what it takes to hold all of its text.
     const first = at;
     let taken = "";
-    while (at < rows.length && (at === first || taken.length < width)) {
-      taken += rowText(rows[at]!).slice(INDENT);
+    while (at < rows.length && (at === first || taken.length < line.length)) {
+      taken += codeText(rows[at]!);
       at++;
     }
-    const ink = inkOf(diffLineOf(line));
-    for (let row = first; row < at; row++) {
-      const spans = rows[row]!;
-      // Code text is the renderer's own; a coloured line is one style the block's width long.
+    const ink = diffInk(diffLineOf(line), frame);
+    for (const spans of rows.slice(first, at)) {
+      // Code text is the renderer's own; a coloured line is one style, banded to the pane's edge.
       if (ink === null) {
         out.push(spans);
         continue;
@@ -116,28 +203,143 @@ function drawDiffBlock(rows: readonly Line[], body: readonly string[], frame: Fr
   return out;
 }
 
-/** `source`, a body, laid out with each diff block's rows drawn as a diff: the block is laid out
- * on its own to find it in the whole, then takes the place of what the renderer laid out. */
-function diffFences(renderer: ReturnType<typeof createMarkdown>, source: string, frame: Frame, columns: number): Line[] {
-  const lines = renderer.lines(source, columns);
-  const blocks = diffBlocks(source);
-  if (!blocks.length) return lines;
-  let out = lines;
-  let from = 0;
-  for (const body of blocks) {
-    if (!body.length) continue;
-    const fence = `\`\`\`diff\n${body.join("\n")}\n\`\`\``;
-    const rows = renderer.lines(fence, columns);
-    const at = findRun(out, rows, from);
-    if (at < 0) continue;
-    out = [...out.slice(0, at), ...drawDiffBlock(rows, body, frame, columns), ...out.slice(at + rows.length)];
-    from = at + rows.length;
+/** `body` with each run of indented code fenced, four spaces off its lines: the renderer reads no
+ * indented code block and lays one out as prose, so a run of indented lines is fenced first and the
+ * pane lays it out, and cuts it, as the code it is. A run starts under a blank line or at the body's
+ * start — a paragraph's own lines are no block — and not under a list item or a quote, which read the
+ * lines indented under them as their own content. */
+function fenceIndented(body: string): string {
+  const lines = body.split("\n");
+  const out: string[] = [];
+  /** The fence the scan is inside, the last line that was not blank, and whether a blank line has
+   * come since. */
+  let fence: string | null = null;
+  let last = "";
+  let blank = true;
+  let index = 0;
+  while (index < lines.length) {
+    const line = lines[index] ?? "";
+    if (fence !== null) {
+      out.push(line);
+      index++;
+      if (line.trim().startsWith(fence)) fence = null;
+      blank = !line.trim();
+      if (line.trim()) last = line;
+      continue;
+    }
+    const open = FENCE.exec(line);
+    if (open) {
+      fence = open[1] ?? "";
+      out.push(line);
+      index++;
+      last = line;
+      blank = false;
+      continue;
+    }
+    if (blank && line.startsWith("    ") && !ITEM_LINE.test(last) && !QUOTE_LINE.test(last)) {
+      // The run: the indented lines and the blank ones between them, to the last line that is not
+      // blank, which is the body's own again.
+      let end = index;
+      while (end < lines.length && ((lines[end] ?? "").startsWith("    ") || !(lines[end] ?? "").trim())) end++;
+      while (end > index && !(lines[end - 1] ?? "").trim()) end--;
+      const run = lines.slice(index, end).map((line) => line.slice(4));
+      // A fence outrunning any the run carries itself: the code's own text never closes it early.
+      let ticks = 2;
+      for (const code of run) for (const found of code.match(/`+/g) ?? []) ticks = Math.max(ticks, found.length);
+      const marker = "`".repeat(ticks + 1);
+      out.push(marker, ...run, marker);
+      index = end;
+      last = marker;
+      blank = false;
+      continue;
+    }
+    out.push(line);
+    index++;
+    if (line.trim()) {
+      last = line;
+      blank = false;
+    } else blank = true;
   }
-  return out;
+  return out.join("\n");
 }
 
-/** An Item's Markdown, laid out for a width: what the Preview draws its body from. */
-export type Lay = (frame: Frame, source: string, columns: number) => ReturnType<ReturnType<typeof createMarkdown>["lines"]>;
+/**
+ * `source`, a body, laid out for `columns` and the owner's `wrap`: the rows the renderer drew, with a
+ * code block's lines taken from a layout wide enough to hold each of them on one row. A diff draws in
+ * the colours GitHub gives it; with `wrap` off a block's lines are one row each, cut at the pane's
+ * edge, and every row of them is marked so the pane can step them sideways.
+ */
+function layoutBody(renderer: ReturnType<typeof createMarkdown>, source: string, frame: Frame, columns: number, wrap: boolean): Laid {
+  const code = frame.styles.style(frame.theme.code);
+  // The renderer reads no indented code block: with the lines cut, a run of them is fenced first, so
+  // it is laid out as the code it is rather than as prose.
+  const body = wrap ? source : fenceIndented(source);
+  const lines = renderer.lines(body, columns);
+  const drawn = runs(lines, code);
+  /** The mark on each row: with wrapping on, no row is cut or stepped, and none is marked. */
+  const unmarked = lines.map(() => false);
+  // A body the renderer reads no code in has nothing to cut, and nothing to look for: not scanning it
+  // is what keeps a page's History, which always wraps, as cheap as it was.
+  if (!drawn.some((run) => run.code)) return { lines, code: wrap ? [] : unmarked, wide: 0 };
+  // The renderer reads no language either: a block's fence is what names it, and only a diff's rows
+  // are drawn apart from the rest.
+  const fences = fencedBlocks(body);
+  if (wrap && !fences.some((block) => DIFF_LANGUAGES.has(block.language))) return { lines, code: [], wide: 0 };
+  // The same body laid out where no line overruns: there a block's line is one row, so those rows say
+  // how many lines a block has, and what each of them says.
+  const whole = runs(renderer.lines(body, wideEnough(body, columns)), code);
+  // Two layouts that do not read the code alike leave nothing here to cut: the body keeps the rows the
+  // renderer gave it, as a wrapped one does.
+  const paired = whole.length === drawn.length && whole.every((run, at) => run.code === drawn[at]!.code);
+  if (!paired) return { lines, code: wrap ? [] : unmarked, wide: 0 };
+  const out: Line[] = [];
+  const marked: boolean[] = [];
+  /** Adds `row` to the body, marked when the pane may step it: only a block's line with something on
+   * it, since a blank row has nothing to cut and nothing to step. */
+  const add = (row: Line, preformatted: boolean): void => {
+    out.push(row);
+    marked.push(!wrap && preformatted && rowText(row).trim() !== "");
+  };
+  let fence = 0;
+  for (let at = 0; at < drawn.length; at++) {
+    const run = drawn[at]!;
+    if (!run.code) {
+      for (const row of run.rows) add(row, false);
+      continue;
+    }
+    // The block's lines, one row each, and what it is written in: the source's next fence whose lines
+    // are this block's names it, and a run the source does not fence is code and nothing more.
+    const block = whole[at]!.rows;
+    const written = block.map(codeText);
+    while (fence < fences.length && !sameLines(fences[fence]!.body, written)) fence++;
+    const isDiff = DIFF_LANGUAGES.has(fences[fence++]?.language ?? "");
+    const rows = isDiff
+      ? wrap
+        ? drawDiff(run.rows, written, frame, columns)
+        : block.map((row, line) => diffRow(row, written[line] ?? "", frame, columns))
+      : wrap
+        ? run.rows
+        : block;
+    for (const row of rows) add(row, true);
+  }
+  // How far the preformatted rows run, in cells: what `←`/`→` can step, no further.
+  let wide = 0;
+  for (let row = 0; row < out.length; row++) if (marked[row]) wide = Math.max(wide, widthOf(rowText(out[row]!)));
+  return { lines: out, code: wrap ? [] : marked, wide };
+}
+
+/** A body laid out: its rows, which of them are preformatted — a fenced block's or a diff's lines,
+ * the ones the Overview cuts at its pane's edge and steps with `←`/`→` — and how wide those run. A
+ * body laid with `wrap` on marks no row and has nothing to step. */
+export interface Laid {
+  lines: Line[];
+  code: readonly boolean[];
+  wide: number;
+}
+
+/** An Item's Markdown, laid out for a width and a `wrap`: what a screen with a body draws its rows
+ * from. Rows are laid once for each width and wrap, and kept. */
+export type Lay = (frame: Frame, source: string, columns: number, wrap?: boolean) => Laid;
 
 /** The Item the Preview shows, and how many Links it has: its own and the ones pointing at it. */
 export interface PreviewSubject {
@@ -188,16 +390,16 @@ function remember<T>(cache: Map<string, T>, key: string, value: T): void {
   if (cache.size > MARKDOWN_KEEP && !oldest.done) cache.delete(oldest.value);
 }
 
-/** An Item's Markdown, laid out for a width and cached: every screen with a body lays out from one
- * of these. Its raw HTML turns into Markdown once per body, and a diff block in it is drawn as a
- * diff. A laid line carries the style ids it was drawn with, so a change of palette empties the
- * cache. */
+/** An Item's Markdown, laid out for a width and a wrap, and cached: every screen with a body lays
+ * out from one of these. Its raw HTML turns into Markdown once per body, and a fenced block in it is
+ * drawn as the pane has room for it. A laid line carries the style ids it was drawn with, so a
+ * change of palette empties the cache. */
 export function markdownLines(): Lay {
   let markdown: ReturnType<typeof createMarkdown> | null = null;
   let scheme: Palette | null = null;
   let bodies = new Map<string, string>();
-  let drawn = new Map<string, Line[]>();
-  return (frame, source, columns) => {
+  let drawn = new Map<string, Laid>();
+  return (frame, source, columns, wrap = true) => {
     markdown ??= createMarkdown(frame.styles, frame.theme);
     const paletteNow = palette();
     if (scheme !== paletteNow) {
@@ -205,7 +407,9 @@ export function markdownLines(): Lay {
       bodies = new Map();
       drawn = new Map();
     }
-    const key = `${columns}\u0000${source}`;
+    // The wrap is the layout's, not the draw's: the two layouts of one body, and of one width,
+    // never share an entry.
+    const key = `${columns}\u0000${wrap ? "wrap" : "cut"}\u0000${source}`;
     const known = drawn.get(key);
     if (known !== undefined) return known;
     let body = bodies.get(source);
@@ -213,9 +417,9 @@ export function markdownLines(): Lay {
       body = htmlToMarkdown(source);
       remember(bodies, source, body);
     }
-    const lines = diffFences(markdown, body, frame, columns);
-    remember(drawn, key, lines);
-    return lines;
+    const layout = layoutBody(markdown, body, frame, columns, wrap);
+    remember(drawn, key, layout);
+    return layout;
   };
 }
 
@@ -389,7 +593,7 @@ export function drawPreview(frame: Frame, rect: Rect, subject: PreviewSubject | 
   const body: Rect = { x: inner.x, y, columns: inner.columns, rows: Math.max(0, inner.y + inner.rows - y) };
   view.page = pageOf(body.rows);
   const source = item.body.trim();
-  const rows = source ? lay(frame, source, inner.columns) : [];
+  const rows = source ? lay(frame, source, inner.columns).lines : [];
   const max = Math.max(0, rows.length - body.rows);
   if (view.top > max) view.top = max;
   view.max = max;
