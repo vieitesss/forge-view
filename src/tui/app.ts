@@ -10,11 +10,11 @@ import type { Clock } from "../clock.ts";
 import type { GhRunner } from "../github/index.ts";
 import { spawnRunner, updatePullRequestBranch } from "../github/index.ts";
 import type { Poller } from "../poller/index.ts";
-import { COPIED_MS, commonHints, drawCopied, drawFooter, drawHelp, drawRule, drawTopBar, footerHints } from "./chrome.ts";
+import { COPIED_MS, HELP_FOOTER, commonHints, drawCopied, drawFooter, drawHelp, drawRule, drawTopBar, footerHints, keyHelp, type HelpView } from "./chrome.ts";
 import { homeScreen, type HomeDeps } from "./home.ts";
 import { itemScreen } from "./item-view.ts";
 import { followBackground, palette } from "./palette.ts";
-import type { HelpEntry, Intent, ItemOpener, Screen, ScreenDeps } from "./screen.ts";
+import type { Intent, ItemOpener, Screen, ScreenDeps } from "./screen.ts";
 import { searchScreen } from "./search-screen.ts";
 
 /** How often the screen reads the store again: ages tick, and the poller's writes arrive. */
@@ -125,6 +125,8 @@ export function screenStack(home: Screen, deps: StackDeps): ScreenStack {
   let stopped = false;
   let warning = deps.warning ?? null;
   let help = false;
+  /** Where the `?` box is scrolled, for a terminal too short to hold it whole. */
+  const helpView: HelpView = { top: 0, max: 0, page: 1 };
   /** The last frame's failure, until a frame draws itself again: what the body says meanwhile. */
   let failure: string | null = null;
   /** What `y` last copied, and until when the popup says so. */
@@ -165,19 +167,6 @@ export function screenStack(home: Screen, deps: StackDeps): ScreenStack {
     stack.push(intent.screen);
   }
 
-  /** The keys every screen answers: `q` backs or quits, and `ctrl-c` always quits. */
-  const globalHelp = (): readonly HelpEntry[] =>
-    stack.length > 1
-      ? [
-          ["? esc", "close these keys"],
-          ["q", "back"],
-          ["ctrl-c", "quit"],
-        ]
-      : [
-          ["? esc", "close these keys"],
-          ["q ctrl-c", "quit"],
-        ];
-
   return {
     view: (frame) => {
       const [bar, body, rule, foot] = split(frame.rect, "rows", [1, -1, 1, 1]) as [Rect, Rect, Rect, Rect];
@@ -201,10 +190,14 @@ export function screenStack(home: Screen, deps: StackDeps): ScreenStack {
       drawTopBar(frame, bar, stack.flatMap((each) => each.breadcrumb()), corner);
       drawRule(frame, rule);
       // A screen that says its whole footer is drawn as it wrote it: the app adds nothing to it.
+      // While the `?` box is open the footer is the box's own keys: the screen behind it is not
+      // what the keys reach.
       const own = screen.footer?.() ?? null;
-      const hints = own ?? footerHints(screen.hints(), commonHints(stack.length > 1 ? "q back" : "q quit"), foot.columns);
+      const hints = help
+        ? HELP_FOOTER
+        : (own ?? footerHints(screen.hints(), commonHints(stack.length > 1 ? "q back" : "q quit"), foot.columns));
       drawFooter(frame, foot, hints, warning);
-      if (help) drawHelp(frame, [...screen.help(), ...globalHelp()]);
+      if (help) drawHelp(frame, body, screen.helpTitle(), screen.help(), helpView);
       // The screen on top just drew itself: the mouse is the terminal's until it asks for it.
       follow();
     },
@@ -216,6 +209,7 @@ export function screenStack(home: Screen, deps: StackDeps): ScreenStack {
       }
       if (help) {
         if (input.name === "escape" || input.text === "?") help = false;
+        else keyHelp(helpView, input);
         return true;
       }
       // The screen on top sees every key first: one typing in a field, or holding a confirm open,
@@ -270,7 +264,9 @@ export function screenStack(home: Screen, deps: StackDeps): ScreenStack {
       }
       if (input.name === "escape" || (plain && input.text === "h")) return back();
       if (plain && input.text === "?") {
+        // Every box opens at its top, wherever the last one was left.
         help = true;
+        helpView.top = 0;
         return true;
       }
       return false;

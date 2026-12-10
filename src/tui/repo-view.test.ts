@@ -100,7 +100,7 @@ const show = (options: { columns?: number; rows?: number } = {}): Screen => {
     redraw: () => redraw(),
     // The Item page the app builds once, from what only it holds: Home just pushes it, and the
     // trail is the stub's own ref.
-    item: (_repo, number) => ({ breadcrumb: () => [`#${number}`], draw: () => null, key: () => false, hints: () => "", help: () => [] }),
+    item: (_repo, number) => ({ breadcrumb: () => [`#${number}`], draw: () => null, key: () => false, hints: () => "", helpTitle: () => "", help: () => [] }),
   });
   const stack = screenStack(home, { quit: () => {}, clock });
   const app = createTestApp({
@@ -517,4 +517,23 @@ test("a repository view draws the whole screen", () => {
     ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
     j/k move · enter open · 1/2 PRs/Issues · c open/closed · x untrack · o y link · R reload · / search · ? help · q back"
   `);
+});
+
+test("`?` names the screen and groups its keys, and lists every key the repository answers, at 80 and at 160 columns", () => {
+  for (const columns of [80, 160]) {
+    const screen = repoView({ columns, rows: 40 });
+    screen.app.press("?");
+    const box = screen.text();
+
+    expect(box).toContain("Keys on the Repository view");
+    expect(box).toContain("? or esc close");
+    expect(box).toContain("Help: ? or esc close");
+    for (const name of ["Everywhere", "Repository view"]) expect(box).toContain(name);
+    // Every key this screen answers, once: the ones the app keeps on every screen, then its own.
+    for (const key of ["j k, ↑ ↓", "d u, ctrl-d ctrl-u", "gg / G", "/", "R", "?", "q h esc", "ctrl-c", "enter l", "1 2, tab, gp gi", "c", "p", "x", "o", "y"]) {
+      expect(box).toContain(key);
+    }
+    // The Preview's keys only while a Preview is beside the list: 80 columns leaves it out.
+    expect(box.includes("J K, D U")).toBe(columns >= PREVIEW_MIN_COLUMNS);
+  }
 });

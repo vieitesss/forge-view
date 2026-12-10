@@ -14,28 +14,15 @@ import { pageOf } from "./page.ts";
 import { palette } from "./palette.ts";
 import { PREVIEW_MIN_COLUMNS, drawPreview, drawRepoPreview, keyPreview, markdownLines, previewSubject, repoPreview, type PreviewView } from "./preview.ts";
 import { repoScreen } from "./repo-view.ts";
-import type { HelpEntry, Intent, ItemOpener, Screen, ScreenDeps } from "./screen.ts";
+import type { HelpEntry, HelpSection, Intent, ItemOpener, Screen, ScreenDeps } from "./screen.ts";
+import { EVERYWHERE } from "./screen.ts";
 
 /** What the footer says Home's own keys do: the ones every screen answers are the app's, Home has
- * no pin to offer so `p` says unpin, and the Preview's keys are said only while a Preview is
- * drawn, because a key this frame cannot take is noise. `?` says the same in full sentences. */
+ * no pin to offer so `p` says unpin, and the Preview's keys are said only while a Preview the keys
+ * can scroll is drawn, because a key this frame cannot take is noise. `?` says the same in full
+ * sentences. */
 const keysLine = (preview: boolean): string =>
   ["j/k move", "enter open", ...(preview ? ["J/K scroll preview"] : []), "p unpin", "r repository"].join(" · ");
-
-/** The keys, and what each does on Home. The ones every screen answers are the app's. */
-const HELP: readonly HelpEntry[] = [
-  ["j k, ↑ ↓", "move between Items"],
-  ["d u, ctrl-d ctrl-u", "half a page"],
-  ["gg / G", "first Item / last Item"],
-  ["enter l", "open the Item or its repository"],
-  ["r", "open the row's repository"],
-  ["J K, D U", "scroll the Preview"],
-  ["p", "unpin the Pinned Issue"],
-  ["o", "open on GitHub"],
-  ["y", "copy the link"],
-  ["/", "open Search"],
-  ["R", "reload every repository"],
-];
 
 /** What Home holds for one draw: the rows top to bottom, the rows the keys stop on, and what the
  * corner and the keys need to know about them. */
@@ -93,6 +80,9 @@ export function homeScreen(deps: HomeDeps): Screen {
     halfG: false,
     /** Whether the last draw put a Preview beside the list: the footer says its keys only then. */
     previewDrawn: false,
+    /** Whether that Preview is a repository's summary, which nothing scrolls: the keys the Preview
+     * would answer are left out of the footer and of `?` while it is. */
+    repoPreview: false,
   };
   /** The repositories already asked for: one the store has never fetched is asked for once. */
   const asked = new Set<string>();
@@ -210,6 +200,7 @@ export function homeScreen(deps: HomeDeps): Screen {
     const list = side ? side[0] : body;
     const preview = side ? side[1] : null;
     state.previewDrawn = preview !== null;
+    state.repoPreview = false;
 
     // The focus stays inside the stops on screen; a key past the end clamps on the way in.
     if (state.focus !== null) state.focus = Math.min(Math.max(0, state.focus), Math.max(0, model.stops.length - 1));
@@ -266,6 +257,7 @@ export function homeScreen(deps: HomeDeps): Screen {
       // for it, and fetches nothing of its own.
       const stop = model.stops[focus];
       const repository = stop?.kind === "header" ? repoPreview(deps.store, stop.repo) : null;
+      state.repoPreview = repository !== null;
       if (repository) drawRepoPreview(frame, preview, repository, now, state.preview);
       else drawPreview(frame, preview, previewSubject(deps.store, stop?.kind === "item" ? stop : null), now, lines, state.preview);
     }
@@ -365,11 +357,44 @@ export function homeScreen(deps: HomeDeps): Screen {
     return false;
   }
 
+  /** Home's keys, grouped as the keymap groups them: the ones every screen answers, then Home's own.
+   * `J`/`K` are said only while a Preview stands beside the list that they can scroll: a
+   * repository's summary has nothing to scroll, and a key the screen cannot take is noise. */
+  const help = (): readonly HelpSection[] => {
+    const scroll = state.previewDrawn && !state.repoPreview;
+    return [
+      {
+        name: EVERYWHERE,
+        entries: [
+          ["j k, ↑ ↓", "move between Items"],
+          ["d u, ctrl-d ctrl-u", "half a page"],
+          ["gg / G", "first Item / last Item"],
+          ["/", "open Search"],
+          ["R", "reload every repository"],
+          ["?", "this help (? or esc closes it)"],
+          ["q ctrl-c", "quit"],
+        ],
+      },
+      {
+        name: "Home",
+        entries: [
+          ["enter l", "open the Item or its repository"],
+          ["r", "open the focused row's repository"],
+          ...(scroll ? [["J K, D U", "scroll the Preview"] as HelpEntry] : []),
+          ["p", "unpin the Pinned Issue"],
+          ["o", "open on GitHub"],
+          ["y", "copy the link"],
+        ],
+      },
+    ];
+  };
+
   return {
     breadcrumb: () => ["Home"],
     draw,
     key,
-    hints: () => keysLine(state.previewDrawn),
-    help: () => HELP,
+    hints: () => keysLine(state.previewDrawn && !state.repoPreview),
+    helpTitle: () => "Keys on Home",
+    help,
   };
 }

@@ -9,7 +9,7 @@ import { screenStack, tuiParts, type TuiDeps } from "./app.ts";
 import { COPIED_MS } from "./chrome.ts";
 import { NF } from "./icons.ts";
 import { DARK, LIGHT, usePalette } from "./palette.ts";
-import type { Intent, Screen } from "./screen.ts";
+import type { HelpEntry, HelpSection, Intent, Screen } from "./screen.ts";
 
 const pr = (number: number): ListedPR => ({
   repo: "acme/busy",
@@ -230,7 +230,8 @@ const repository = (name: string, body: string): Screen => ({
   },
   key: () => false,
   hints: () => "1 2 tabs",
-  help: () => [["1 2", "PRs / Issues"]],
+  helpTitle: () => "Keys on the Repository",
+  help: () => [{ name: "Everywhere", entries: [["1 2", "PRs / Issues"]] }],
 });
 
 /** A stack over a Home that remembers its focus, and pushes a Repository view on `enter`. */
@@ -252,7 +253,8 @@ const stackOf = () => {
       return false;
     },
     hints: () => "j k move",
-    help: () => [["j k", "move between Items"]],
+    helpTitle: () => "Keys on Home",
+    help: () => [{ name: "Everywhere", entries: [["j k", "move between Items"]] }],
   };
   let quits = 0;
   const stack = screenStack(home, { quit: () => (quits += 1), clock: fakeClock() });
@@ -332,13 +334,16 @@ test("the screen on top gets q, h, ?, esc and ctrl-c first: the app neither pops
   expect(quits()).toBe(0);
   // The app's own `?` never opened, so the screen is still drawn as it was.
   expect(app.screen().join("\n")).toContain("the claiming screen");
-  expect(app.screen().join("\n")).not.toContain("close these keys");
+  expect(app.screen().join("\n")).not.toContain("PRs / Issues");
 });
 
 test("the keys box is as wide as its entries, so only a narrow screen cuts a meaning short", () => {
   // The longest meaning the Diff's overlay writes: wider than the 54 columns the box used to keep.
   const meaning = "file: unfold it in the diff, jump to it, focus the diff; folder: unfold";
-  const screen = (): Screen => ({ ...repository("acme/busy", "the body"), help: () => [["tree: enter, l", meaning]] });
+  const screen = (): Screen => ({
+    ...repository("acme/busy", "the body"),
+    help: () => [{ name: "Diff, tree focused", entries: [["tree: enter, l", meaning]] }],
+  });
   const helpOver = (columns: number): string => {
     const stack = screenStack(screen(), { quit: () => {}, clock: fakeClock() });
     const app = createTestApp({ columns, rows: 8, view: stack.view, keys: stack.key });
@@ -377,9 +382,9 @@ test("a screen that declines a key leaves the app's answer to it: h and esc pop,
   app.settle();
   app.press("?");
   app.settle();
-  // Both help lists: the screen's own, and the ones the app answers for every screen.
+  // The screen's own keys, under the title that names the screen.
+  expect(app.screen().join("\n")).toContain("Keys on the Repository");
   expect(app.screen().join("\n")).toContain("PRs / Issues");
-  expect(app.screen().join("\n")).toContain("close these keys");
 });
 
 test("popping a screen stops what it holds", () => {
@@ -454,9 +459,9 @@ test("the keys every screen answers work over a pushed screen: help, q back, ctr
 
   app.press("?");
   app.settle();
-  // The pushed screen's own keys, and the ones the app answers for every screen.
+  // The pushed screen's own keys, under the title that names the screen.
+  expect(app.screen().join("\n")).toContain("Keys on the Repository");
   expect(app.screen().join("\n")).toContain("PRs / Issues");
-  expect(app.screen().join("\n")).toContain("close these keys");
   app.press("escape");
   app.settle();
   expect(app.screen().join("\n")).not.toContain("PRs / Issues");
@@ -624,4 +629,117 @@ test("a store that fails under a draw draws its error, and the app lives on", ()
   expect(quits).toBe(1);
   tui.tick();
   expect(tui.app.screen().join("\n")).toContain("could not draw this frame");
+});
+
+/** A screen whose `?` box is the one under test: Home's frame, with the title and sections given. */
+const boxed = (title: string, sections: HelpSection[]): Screen => ({
+  ...repository("acme/busy", "the body"),
+  helpTitle: () => title,
+  help: () => sections,
+});
+
+/** That screen on a test app, with the keys that open and scroll its box. */
+const boxApp = (screen: Screen, columns: number, rows: number) => {
+  const stack = screenStack(screen, { quit: () => {}, clock: fakeClock() });
+  const app = createTestApp({ columns, rows, view: stack.view, keys: stack.key });
+  const press = (key: string): string[] => {
+    app.press(key);
+    app.settle();
+    return app.screen();
+  };
+  return { open: () => press("?"), press };
+};
+
+test("the box names the screen, groups its keys under the keymap's headings, and says how it closes", () => {
+  const { open } = boxApp(
+    boxed("Keys on the Diff", [
+      { name: "Everywhere", entries: [["q esc", "back"]] },
+      { name: "Diff", entries: [["s", "Split / Stacked (remembered)"]] },
+    ]),
+    120,
+    20,
+  );
+
+  const lines = open();
+  const top = lines.find((line) => line.includes("Keys on the Diff")) ?? "";
+  // The screen's name on the border's left, the box's own key on its right, both on the top row.
+  expect(top).toContain("Keys on the Diff");
+  expect(top).toContain("? or esc close");
+  const inside = lines.join("\n");
+  expect(inside).toContain("Everywhere");
+  expect(inside).toContain("Split / Stacked (remembered)");
+  // While the box is open the footer is the box's, not the screen's.
+  expect(lines.at(-1)).toBe("Help: ? or esc close");
+});
+
+test("the sections run into two columns when the body is wide, and stack when it is not", () => {
+  const sections: HelpSection[] = [
+    { name: "Everywhere", entries: [["d u, ctrl-d ctrl-u", "half a page"]] },
+    { name: "Diff", entries: [["s", "Split / Stacked"]] },
+  ];
+  // The first section's heading sits against the box's left border; the second is either beside it,
+  // mid-row, or under the first section's keys, at the border again.
+  const top = (lines: string[]): number => lines.findIndex((line) => line.includes("│Everywhere"));
+
+  // 160 columns hold a meaning beside each shortcut in both columns: the second column's blank line
+  // and its heading share rows with the first column's heading and key.
+  const wide = boxApp(boxed("Keys on the Diff", sections), 160, 20).open();
+  expect(wide[top(wide)]).toContain("Everywhere");
+  expect(wide[top(wide) + 1]).toContain("d u, ctrl-d ctrl-u");
+  expect(wide[top(wide) + 1]).toContain("Diff");
+
+  // 80 do not: the sections stack, and the second heading falls below the first section's key.
+  const narrow = boxApp(boxed("Keys on the Diff", sections), 80, 20).open();
+  expect(narrow[top(narrow) + 1]).toContain("d u, ctrl-d ctrl-u");
+  expect(narrow[top(narrow) + 1]).not.toContain("Diff");
+  expect(narrow.findIndex((line) => line.includes("│Diff"))).toBeGreaterThan(top(narrow) + 1);
+});
+
+test("a box taller than the body scrolls to its last key, and its border says how far it has left", () => {
+  // Zero-padded, so one key's name is not part of another's.
+  const entries: HelpEntry[] = Array.from({ length: 20 }, (_, index) => [`K${String(index).padStart(2, "0")}`, "a meaning"]);
+  const { open, press } = boxApp(boxed("Keys on the Diff", [{ name: "Diff", entries }]), 80, 12);
+
+  const first = open().join("\n");
+  expect(first).toContain("K00");
+  expect(first).not.toContain("K19");
+  // How much of the box is left sits on its bottom border.
+  expect(first).toMatch(/↓ \d+ more lines/);
+
+  // The box's own keys move it a line or half a page, as the lists' do: one line down scrolls the
+  // section's heading away, and half a page takes the first key with it.
+  const oneDown = press("j").join("\n");
+  expect(oneDown).toContain("↑ 1 more line");
+  expect(oneDown).toContain("K00");
+  expect(oneDown).not.toContain("│Diff");
+  const paged = press("d").join("\n");
+  expect(paged).not.toContain("K00");
+
+  const last = press("G").join("\n");
+  expect(last).toContain("K19");
+  expect(last).not.toContain("K00");
+  expect(last).toMatch(/↑ \d+ more lines/);
+  expect(last).not.toContain("↓");
+});
+
+test("the box blanks every column it covers, so the screen beneath shows through nowhere", () => {
+  const columns = 80;
+  const screen: Screen = {
+    ...repository("acme/busy", ""),
+    // Every cell of the body says so, and none of it may show inside the box.
+    draw: (frame, rect) => {
+      for (let y = rect.y; y < rect.y + rect.rows; y++) text(frame, rect.x, y, "~".repeat(rect.columns), frame.styles.style({}), rect);
+      return null;
+    },
+    helpTitle: () => "Keys on the Diff",
+    // A meaning wide enough that the box takes the body's whole width.
+    help: () => [{ name: "Diff", entries: [["s", "Split / Stacked".padEnd(120, ".")]] }],
+  };
+
+  const lines = boxApp(screen, columns, 12).open();
+  const top = lines.findIndex((line) => line.includes("Keys on the Diff"));
+  const bottom = lines.findIndex((line, index) => index > top && line.includes("╰"));
+  expect(top).toBeGreaterThanOrEqual(0);
+  expect(bottom).toBeGreaterThan(top);
+  expect(lines.slice(top, bottom + 1).join("\n")).not.toContain("~");
 });
