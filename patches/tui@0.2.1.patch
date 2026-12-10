@@ -1,0 +1,24 @@
+diff --git a/dist/markdown/markdown.js b/dist/markdown/markdown.js
+index 72939769dfea5605a93e2f02e09811364a90e293..05c9ce0cf0e4ced424111f64787283f421482f0a 100644
+--- a/dist/markdown/markdown.js
++++ b/dist/markdown/markdown.js
+@@ -156,9 +156,6 @@ function inline(source, flags, out) {
+                         piece.url = url;
+                     }
+                 }
+-                if (url && url !== title && !url.startsWith("#")) {
+-                    out.push({ text: ` (${url})`, flags: flags | MUTED });
+-                }
+                 index = end + 1;
+                 continue;
+             }
+@@ -200,7 +197,8 @@ function paragraphs(lines) {
+  * Turns Markdown into rows of styled text that fit a width, for a chat's messages or a document.
+  * It reads what agents write: paragraphs, headings, lists and task lists, quotes, code blocks,
+  * tables, rules, and the inline code, strong, emphasis, strikethrough and links in them. A link
+- * shows its address after its text. Each source is laid out once for each width it's drawn at.
++ * shows its text, with its address kept for the terminal to open. Each source is laid out once for
++ * each width it's drawn at.
+  * Its styles come from `theme`: pass the frame's, `frame.theme`, to match the app.
+  * @experimental
+  */

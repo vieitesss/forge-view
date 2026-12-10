@@ -170,9 +170,11 @@ test("an <a> whose text has brackets draws as any other link draws", () => {
   // A link's text cannot carry a bracket: the renderer ends the label at the first `]`, so the
   // brackets are dropped and the words draw as the link any other anchor becomes.
   const link = laid('<a href="https://x.test">x</a>');
-  expect(link).toBe("x (https://x.test)");
+  expect(link).toBe("x");
   expect(laid('<a href="https://x.test">[x]</a>')).toBe(link);
   expect(htmlToMarkdown('<a href="https://x.test">[x]</a>')).toBe("[x](https://x.test)");
+  // Both are the link, not the plain text the dropped brackets could leave behind.
+  expect(styleOf('<a href="https://x.test">[x]</a>', "x")).toBe(styleOf('<a href="https://x.test">x</a>', "x"));
 });
 
 test("a <details> inside a <details> shows the outer summary alone", () => {

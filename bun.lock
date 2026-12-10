@@ -25,6 +25,9 @@
       },
     },
   },
+  "patchedDependencies": {
+    "tui@0.2.1": "patches/tui@0.2.1.patch",
+  },
   "packages": {
     "@ai-sdk/provider": ["@ai-sdk/provider@4.0.39", "", { "dependencies": { "json-schema": "^0.4.0" } }, "sha512-jRvAhvW23+TeMGVCME2WGejP/TjzyDg7TplUep3t8HcEYnC2/8zqhCy9RRrjjVs1ljcygABZ8pQ21MbCRdF01w=="],
 
