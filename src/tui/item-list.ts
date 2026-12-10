@@ -3,13 +3,12 @@
 // ago. Every list screen draws Items this way, and the focused one sits on a band of its own, so it
 // lives here.
 
-import { text, truncate, widthOf, type Frame, type Key, type Rect, type StyleInput } from "tui";
+import { text, truncate, widthOf, type Frame, type Rect, type StyleInput } from "tui";
 
 import type { Item, ListedPR } from "../github/index.ts";
 import { ago } from "../home.ts";
 import { flagSlots, itemMark } from "./icons.ts";
 import { palette } from "./palette.ts";
-import type { Intent } from "./screen.ts";
 
 /** The columns a PR's three flag slots take: a glyph and a space each. */
 export const FLAGS_COLUMNS = 6;
@@ -42,48 +41,6 @@ export function clampListTop(view: ListViewport, focusAt: number, focusHeight: n
   if (focusAt < top) top = focusAt;
   if (focusAt + focusHeight > top + view.rows) top = focusAt + focusHeight - view.rows;
   return Math.max(0, Math.min(top, Math.max(0, view.total - view.rows)));
-}
-
-/** What the keys every list answers did: the Item the focus moves to, or what the app should do. */
-export type ListKey = number | Intent | true;
-
-/** What a list's common keys need to know to answer. */
-export interface ListKeys {
-  /** The Item the keys are on. */
-  focus: number;
-  /** How many Items `d`/`u` move through: half a page, as the last draw found it. */
-  page: number;
-  /** The Item the focus is on now, or null when the list has none. */
-  focused: ItemRow | null;
-  /** Opens a link on GitHub: `o`'s way out, injected so a test never opens a browser. */
-  open: (url: string) => void;
-}
-
-/**
- * Applies the keys every two-row Item list answers the same way: the arrows and `j`/`k` move one
- * Item, `d`/`u` and their ctrl twins half a page, `o` opens the focused Item on GitHub and `y`
- * copies its link. Says what it did, or null when the key is not one of them or no Item is focused
- * to open or copy.
- */
-export function keyItemList(input: Key, frame: Frame, list: ListKeys): ListKey | null {
-  const plain = !input.ctrl && !input.alt;
-  if (input.name === "down" || (plain && input.text === "j")) return list.focus + 1;
-  if (input.name === "up" || (plain && input.text === "k")) return list.focus - 1;
-  if ((input.ctrl && input.text === "d") || (plain && input.text === "d")) return list.focus + list.page;
-  if ((input.ctrl && input.text === "u") || (plain && input.text === "u")) return list.focus - list.page;
-  // A paste is text, not keys: the keys that reach past the screen need a keystroke of its own.
-  if (!plain || !input.alone || !list.focused) return null;
-  const url = list.focused.item.url;
-  if (input.text === "o") {
-    list.open(url);
-    return true;
-  }
-  if (input.text === "y") {
-    // The app raises the popup and retires it on its redraw tick: the list keeps no state for it.
-    frame.copy(url);
-    return { kind: "copied", url };
-  }
-  return null;
 }
 
 /** An Item's second row: who opened it and how long since it changed. */

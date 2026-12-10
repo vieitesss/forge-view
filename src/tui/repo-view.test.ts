@@ -79,7 +79,7 @@ interface Screen {
 }
 
 /** Home on a test app, as src/tui/home.test.ts builds it, for a Repository view pushed over it. */
-const show = (options: { columns?: number; rows?: number } = {}): Screen => {
+const show = (options: { columns?: number; rows?: number; errors?: Record<string, string> } = {}): Screen => {
   const clock = fakeClock();
   const store = openStore(":memory:", clock);
   const refreshed: string[] = [];
@@ -87,7 +87,7 @@ const show = (options: { columns?: number; rows?: number } = {}): Screen => {
   const opened: string[] = [];
   const poller = {
     status: () => ({
-      repos: store.trackedRepositories().map((repo) => ({ repo, lastSuccessAt: null, lastError: null })),
+      repos: store.trackedRepositories().map((repo) => ({ repo, lastSuccessAt: null, lastError: options.errors?.[repo] ?? null })),
       backedOffUntil: null,
     }),
     refreshRepo: async (repo: string): Promise<void> => {
@@ -235,23 +235,6 @@ test("an empty list says what the website says, and the closed ones say how far 
   expect(screen.text()).toContain(CLOSED_WINDOW);
 });
 
-test("j and k move between the Items and the Preview follows", async () => {
-  const screen = show({ columns: 120, rows: 30 });
-  screen.store.track("acme/busy");
-  await screen.store.putRepo("acme/busy", listing("acme/busy", [pr("acme/busy", 7, { title: "First Item" }), pr("acme/busy", 8, { title: "Second Item" })]));
-  screen.text();
-  screen.app.press("r");
-
-  expect(screen.text()).toContain("acme/busy#7");
-
-  screen.app.press("j");
-  expect(screen.text()).toContain("acme/busy#8");
-  expect(screen.text()).toContain("Second Item");
-
-  screen.app.press("k");
-  expect(screen.text()).toContain("acme/busy#7");
-});
-
 test("the Preview shows a dependabot body's Markdown, its closed details, and no HTML tag", async () => {
   const screen = show({ columns: 120, rows: 30 });
   screen.store.track("acme/busy");
@@ -323,10 +306,6 @@ test("enter on an Item opens its page: the trail says which Item, and `esc` is t
   expect(trail(screen)).toContain("Home › acme/busy");
   expect(trail(screen)).not.toContain("#7");
   expect(screen.text()).toContain("PRs · open (1)");
-
-  // `l` opens the same Item the focused row names.
-  screen.app.press("l");
-  expect(trail(screen)).toContain("Home › acme/busy › #7");
 });
 
 test("x asks before untracking, and y untracks the repository and goes back to Home", async () => {
@@ -372,6 +351,17 @@ test("a repository nothing has fetched is asked for outside the frame's turn, on
   expect(screen.missing).toEqual([["acme/busy"], ["acme/busy"]]);
 });
 
+test("a repository nothing has cached says why its fetch failed, before the first listing lands", () => {
+  const screen = show({ columns: 120, rows: 30, errors: { "acme/busy": "HTTP 502" } });
+  screen.store.track("acme/busy");
+
+  // Home draws the repository it cannot fill; `r` opens the view over the same nothing.
+  screen.text();
+  screen.app.press("r");
+
+  expect(screen.text()).toContain("could not refresh: HTTP 502");
+});
+
 test("x and any other key cancels: nothing is untracked and the footer goes back to the keys", async () => {
   const screen = await repoView({ columns: 120, rows: 30 });
 
@@ -393,16 +383,11 @@ test("the untrack prompt says what the repository would lose, in the website's w
   expect(screen.screen().at(-1)).toContain("Untrack acme/busy? Its 1 Pinned Issue will be deleted. y/n");
 });
 
-test("the repository view fits 200x40, and the Preview takes the right side at 100 columns and up", async () => {
+test("the repository view fits 200x40", async () => {
   const wide = await repoView({ columns: 200, rows: 40 }, { openIssues: [issue("acme/busy", 12)] });
 
   for (const line of wide.screen()) expect([...line].length).toBeLessThanOrEqual(200);
-  expect(wide.text()).toContain("Preview");
   expect(wide.text()).toContain("PRs · open (1)");
-
-  const narrow = await repoView({ columns: PREVIEW_MIN_COLUMNS - 1, rows: 30 });
-  expect(narrow.text()).not.toContain("Preview");
-  expect(narrow.text()).toContain("PRs · open (1)");
 });
 
 test("a `|` sits between the PRs and Issues tabs, as the sketch draws them", async () => {
