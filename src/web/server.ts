@@ -520,7 +520,9 @@ export function createHandler(deps: AppDeps): (request: Request) => Promise<Resp
     const path = Bun.file(`${FONT_DIR}/${file}`);
     if (!(await path.exists())) return new Response("no such font", { status: 404 });
     const type = file.endsWith(".woff2") ? "font/woff2" : "text/plain; charset=utf-8";
-    return new Response(path, { headers: { "content-type": type, "cache-control": "public, max-age=86400" } });
+    // A day, and immutable within it: the faces only change with a release, and a page load must not
+    // re-ask for 185 KB of them.
+    return new Response(path, { headers: { "content-type": type, "cache-control": "public, max-age=86400, immutable" } });
   }
 
   async function icon(file: string): Promise<Response> {

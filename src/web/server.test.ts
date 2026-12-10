@@ -499,6 +499,16 @@ test("a page preloads the Geist faces its first screen draws text in, and each o
   for (const href of preloaded) expect((await get(handler, href)).status).toBe(200);
 });
 
+test("a font face is cached for a day and not revalidated within it", async () => {
+  const { handler } = app();
+
+  const face = await get(handler, "/fonts/Geist-Regular.woff2");
+
+  expect(face.status).toBe(200);
+  expect(face.headers.get("content-type")).toBe("font/woff2");
+  expect(face.headers.get("cache-control")).toBe("public, max-age=86400, immutable");
+});
+
 test("review routes 404 without review mode", async () => {
   const { handler } = app();
 
