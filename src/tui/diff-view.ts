@@ -46,6 +46,8 @@ export const DIFF_VIEW_SETTING = "tui.diff.view";
 export const DIFF_TREE_SETTING = "tui.diff.tree";
 /** Whether lines wrap: `on` or `off`. */
 export const DIFF_WRAP_SETTING = "tui.diff.wrap";
+/** The tree's width in columns; nothing under it is the tree's own share of the Diff. */
+export const DIFF_TREE_WIDTH_SETTING = "tui.diff.treeWidth";
 
 /** The values each key takes, and the only ones the store is asked to keep under it. */
 const CHOICES = {
@@ -54,14 +56,33 @@ const CHOICES = {
   [DIFF_WRAP_SETTING]: ["on", "off"],
 } as const;
 
-/** What the Diff remembers, key by key, and what the value under it may be. */
-type DiffSettings = { [K in keyof typeof CHOICES]: (typeof CHOICES)[K][number] };
+/** What the Diff remembers, key by key, and what the value under it may be: one of a key's choices,
+ * or a count of columns for the tree. */
+type DiffSettings = { [K in keyof typeof CHOICES]: (typeof CHOICES)[K][number] } & { [DIFF_TREE_WIDTH_SETTING]: string };
 type DiffSettingKey = keyof DiffSettings;
+
+/** The tree's columns: its share of the Diff until the owner sets one, four at a time by `<` and
+ * `>`, and never so narrow the tree has fewer than `TREE_MIN` columns or so wide the patch has
+ * fewer than `PATCH_MIN`. */
+const TREE_SHARE = 30;
+const TREE_STEP = 4;
+const TREE_MIN = 20;
+const PATCH_MIN = 40;
 
 /** One remembered value, narrowed to what its key takes: anything else is as if nothing was kept. */
 function oneOf<T extends string>(value: string | null | undefined, allowed: readonly T[]): T | null {
   return (allowed as readonly string[]).includes(value ?? "") ? (value as T) : null;
 }
+
+/** The tree's width the store remembers, or null when it keeps nothing the Diff can hold: a value
+ * that is no count of columns, or none at all, is the tree's share. */
+const rememberedWidth = (value: string | null | undefined): number | null =>
+  typeof value === "string" && /^\d+$/.test(value.trim()) ? Number(value) : null;
+
+/** The tree's columns out of `columns` of Diff: a width the owner set, or the share the tree draws
+ * with until they set one, kept within what the two panes need. */
+const treeColumns = (columns: number, width: number | null): number =>
+  Math.max(TREE_MIN, Math.min(columns - 1 - PATCH_MIN, width ?? Math.floor(((columns - 1) * TREE_SHARE) / 100)));
 
 /** A changed file with its patch read once, when the view is made. */
 export interface DiffFile {
@@ -92,6 +113,15 @@ export interface DiffView {
   diff: Scroll;
   /** Whether the tree is on screen at all; `t` hides it and says so until the next time. */
   treeShown: boolean;
+  /** The tree's columns, as `<`, `>` and the mouse last left them; null follows the tree's own share
+   * of the Diff. The draw keeps it within what the two panes need. */
+  treeWidth: number | null;
+  /** Where the last draw put the Diff: what the width's keys and the mouse measure the tree against.
+   * Null until the Diff has drawn. */
+  area: Rect | null;
+  /** Whether the mouse holds the tree's edge: a press on it starts the drag, and the button's
+   * let-go ends it. */
+  dragging: boolean;
   /** Whether long lines wrap under their code column instead of running off the edge; `w` flips it
    * and says so until the next time. */
   wrap: boolean;
@@ -120,6 +150,7 @@ export interface DiffRemembered {
   view?: string | null;
   tree?: string | null;
   wrap?: string | null;
+  width?: string | null;
 }
 
 /** What the Diff carries in from the run before: the choices already made, where a new one goes, and
@@ -154,6 +185,9 @@ export function createDiffView(files: readonly ChangedFile[], options: DiffOptio
     tree: { cursor: 0, top: 0, page: 5 },
     diff: { cursor: 0, top: 0, page: 5 },
     treeShown,
+    treeWidth: rememberedWidth(options.remembered?.width),
+    area: null,
+    dragging: false,
     wrap: oneOf(options.remembered?.wrap, CHOICES[DIFF_WRAP_SETTING]) === "on",
     left: 0,
     repo: options.repo ?? null,
@@ -354,7 +388,9 @@ function drawCounts(frame: Frame, inner: Rect, y: number, added: number, removed
 }
 
 export function drawDiff(frame: Frame, rect: Rect, view: DiffView, theme: Theme): void {
-  const panes = view.treeShown ? split(rect, "columns", [-30, -70], 1) : null;
+  // The keys and the mouse measure the tree against what this draw has room for.
+  view.area = rect;
+  const panes = view.treeShown ? split(rect, "columns", [treeColumns(rect.columns, view.treeWidth), -100], 1) : null;
   const treeRect = panes?.[0] ?? null;
   const diffRect = panes?.[1] ?? rect;
   if (treeRect) drawTree(frame, treeRect, view, theme);
@@ -641,6 +677,8 @@ export function diffKey(view: DiffView, key: Key): boolean | DiffIntent {
   const plain = !key.ctrl && !key.alt;
   // A held `g` waits for its second, and anything else forgets it.
   if (!(plain && key.text === "g")) view.halfG = false;
+  // The mouse moves the edge between the tree and the patch, whichever pane has the keys.
+  if (key.name === "mouse") return mouseKey(view, key);
 
   if (key.name === "tab") {
     // The tree is the only other side, so with it hidden there is nowhere to go.
@@ -650,10 +688,15 @@ export function diffKey(view: DiffView, key: Key): boolean | DiffIntent {
   }
   if (plain && key.text === "t") {
     view.treeShown = !view.treeShown;
+    // The hidden tree takes the drag that held its edge with it.
+    view.dragging = false;
     if (!view.treeShown) view.focus = "diff";
     view.remember(DIFF_TREE_SETTING, view.treeShown ? "shown" : "hidden");
     return true;
   }
+  // The tree's width is a choice like `t`: `<` and `>` move it four columns and `=` puts the share
+  // back. They are the tree's own keys, so a hidden tree has no width to move.
+  if (plain && key.alone && (key.text === "<" || key.text === ">" || key.text === "=")) return widthKey(view, key.text);
   // `s` is a view choice like `t`, not a pane's: the last draw said which view is up, so the key
   // flips it, and from now on the owner's choice wins at any width.
   if (plain && key.text === "s") {
@@ -681,6 +724,55 @@ export function diffKey(view: DiffView, key: Key): boolean | DiffIntent {
   if (jumpKey(view, key, plain)) return true;
 
   return view.focus === "tree" ? treeKey(view, key, plain) : patchKey(view, key, plain);
+}
+
+/** Remembers the tree's width as the store spells it: its columns, or the empty value that means the
+ * owner has chosen the tree's own share again. */
+const rememberWidth = (view: DiffView): void =>
+  view.remember(DIFF_TREE_WIDTH_SETTING, view.treeWidth === null ? "" : String(view.treeWidth));
+
+/**
+ * `<`, `>` and `=` on the tree's width: four columns either way, and the share again. The keys step
+ * from the width the last draw had room for, so a press at a pane's edge never takes the tree under
+ * its least columns or the patch under its own. A diff no draw has shown has no width to move, and
+ * neither has one whose tree is hidden.
+ */
+function widthKey(view: DiffView, text: string): boolean {
+  const area = view.area;
+  if (area === null || !view.treeShown) return false;
+  const from = treeColumns(area.columns, view.treeWidth);
+  view.treeWidth = text === "=" ? null : treeColumns(area.columns, from + (text === ">" ? TREE_STEP : -TREE_STEP));
+  rememberWidth(view);
+  return true;
+}
+
+/**
+ * The mouse on the tree's edge: the left button on its own column takes the width, a drag moves it,
+ * and letting go ends the drag and remembers where it went. A press anywhere else, and a drag no
+ * button holds, move nothing, so the Diff says it answered nothing.
+ */
+function mouseKey(view: DiffView, key: Key): boolean {
+  const mouse = key.mouse;
+  const area = view.area;
+  if (mouse === undefined || area === null || !view.treeShown || mouse.button !== "left") return false;
+  // The edge is the tree's own last column, where the last draw put it.
+  const edge = area.x + treeColumns(area.columns, view.treeWidth) - 1;
+  if (mouse.action === "press") {
+    view.dragging = mouse.x === edge;
+    return view.dragging;
+  }
+  if (!view.dragging) return false;
+  if (mouse.action === "drag") {
+    // The edge follows the pointer, so the tree takes every column from its left up to it.
+    view.treeWidth = treeColumns(area.columns, mouse.x - area.x + 1);
+    return true;
+  }
+  if (mouse.action === "release") {
+    view.dragging = false;
+    rememberWidth(view);
+    return true;
+  }
+  return false;
 }
 
 /** `]`/`[` on the next or previous file, `}`/`{` on the next or previous hunk, whatever the focus.
@@ -838,7 +930,7 @@ function linkAt(view: DiffView): string | null {
 
 /** What the footer says the Diff's keys do; the app adds the ones every screen answers. */
 export const DIFF_HINTS =
-  "j k move · d u page · gg G ends · tab focus · h l scroll · 0 first col · space fold · ] [ file · } { hunk · t tree · s split/stacked · w wrap · o y link";
+  "j k move · d u page · gg G ends · tab focus · h l scroll · 0 first col · space fold · ] [ file · } { hunk · t tree · < > = tree width · s split/stacked · w wrap · o y link";
 
 /** Every key the Diff answers, for `?`. The app adds the ones every screen answers. */
 export const DIFF_HELP: readonly HelpEntry[] = [
@@ -854,6 +946,7 @@ export const DIFF_HELP: readonly HelpEntry[] = [
   ["] / [", "next / previous file"],
   ["} / {", "next / previous hunk"],
   ["t", "show/hide the tree"],
+  ["< > =", "narrow, widen or reset the tree"],
   ["s", "Split / Stacked"],
   ["w", "wrap on/off"],
   ["o / y", "open / copy the file at the cursor's line on GitHub"],
