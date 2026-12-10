@@ -1,13 +1,14 @@
 import { expect, test } from "bun:test";
 
-import { parsePatch, type Row } from "../diff.ts";
-import { whenHighlighted } from "../highlight.ts";
+import { parsePatch, type Row } from "./diff.ts";
+import { whenHighlighted } from "./highlight.ts";
 import { inkFor, type Ink } from "./diff-ink.ts";
 
-/** A promise that settles once the highlighter has landed, whether it already had or not. */
-const highlighted = (): Promise<void> =>
+/** Asks to be told when the highlighter next has something new: false when nothing is loading, so
+ * nothing will land. */
+const highlighted = (): Promise<boolean> =>
   new Promise((resolve) => {
-    if (!whenHighlighted(resolve)) resolve();
+    if (!whenHighlighted(() => resolve(true))) resolve(false);
   });
 
 /**
@@ -36,13 +37,16 @@ const rowOf = (text: string): Row => {
   return row;
 };
 
-/** The fixture's ink, asked for as a frame asks for it and read once the highlighter has landed. */
+/** The fixture's ink, read as the TUI reads it: a frame that ran out of time reads on in the next
+ * one, so the whole hunk is there before a test reads it. */
 const inkReady = async (): Promise<Ink> => {
-  inkFor(PATH, ROWS);
-  await highlighted();
-  const ink = inkFor(PATH, ROWS);
-  if (ink === null) throw new Error("no ink once the highlighter landed");
-  return ink;
+  for (;;) {
+    const ink = inkFor(PATH, ROWS);
+    if (ink !== null && !ink.pending) return ink;
+    // The language is still loading: the draw asks again once it lands. A path nothing highlights,
+    // and a language that never loads, have no ink to wait for.
+    if (ink === null && !(await highlighted())) throw new Error("no ink, and nothing is loading it");
+  }
 };
 
 /** The colours a row's tokens took, in order. */

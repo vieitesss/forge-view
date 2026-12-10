@@ -1,15 +1,15 @@
-// The website's reading of a patch's colours, one file at a time. `src/tui/diff-ink.ts` owns what a
-// row of a patch is drawn with: a hunk read as one block per side, so a line that continues a comment
-// or a string above it is coloured as the comment or string it is. A page draws its Diff a file a
-// turn, so `inkDiffs` reads one chunk and paints one file a turn: a request behind it waits a turn,
-// never the whole Diff.
+// The website's reading of a patch's colours, one file at a time. `src/diff-ink.ts` owns what a row
+// of a patch is drawn with: a hunk read as one block per side, so a line that continues a comment or
+// a string above it is coloured as the comment or string it is. A page draws its Diff a file a turn,
+// so `inkDiffs` reads one chunk and paints one file a turn: a request behind it waits a turn, never
+// the whole Diff.
 
-import type { Row } from "../diff.ts";
+import { PIECE, inkFor, type Ink } from "../diff-ink.ts";
+import { rowsOf, startsOpen, type Row } from "../diff.ts";
 import type { ChangedFile } from "../github/index.ts";
 import { whenHighlighterReady, type Token } from "../highlight.ts";
-import { PIECE, inkFor, type Ink } from "../tui/diff-ink.ts";
 import { painted, type Painted } from "./code.ts";
-import { rowsOf, startsOpen, turn } from "./diff.ts";
+import { turn } from "./diff.ts";
 
 /**
  * What each row of one file's patch is drawn with, by the side of the patch it is on: a context row

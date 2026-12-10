@@ -11,10 +11,10 @@
 
 import { clusterAt, clusterEnd, clusterWidth, drawBox, paint, split, text, truncate, widthOf, wrap, type Color, type Frame, type Key, type Rect, type StyleInput, type Theme } from "tui";
 
-import { COLLAPSE_OVER, MARK, pairRows, parsePatch, type Row } from "../diff.ts";
+import { inkFor, type Ink } from "../diff-ink.ts";
+import { MARK, pairRows, parsePatch, startsOpen, type Row } from "../diff.ts";
 import type { ChangedFile } from "../github/index.ts";
 import { whenHighlighted, type Token } from "../highlight.ts";
-import { inkFor, type Ink } from "./diff-ink.ts";
 import { FOLD } from "./icons.ts";
 import { pageOf } from "./page.ts";
 import { palette } from "./palette.ts";
@@ -181,8 +181,8 @@ export interface DiffOptions {
 export function createDiffView(files: readonly ChangedFile[], options: DiffOptions = {}): DiffView {
   const folded = new Set<string>();
   const entries = files.map((file): DiffFile => {
-    // A file over 400 changed lines starts folded, as the website starts it.
-    if (file.additions + file.deletions > COLLAPSE_OVER) folded.add(file.path);
+    // A file that does not start open is folded, as the website starts it.
+    if (!startsOpen(file)) folded.add(file.path);
     return { file, rows: file.patch ? parsePatch(file.patch) : [] };
   });
   const chosen = oneOf(options.remembered?.view, CHOICES[DIFF_VIEW_SETTING]);

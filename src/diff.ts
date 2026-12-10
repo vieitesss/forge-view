@@ -1,8 +1,14 @@
 // A changed file's patch, read the same way by both front ends: the website's Diff pane and the
 // TUI's. A patch is a list of numbered rows, and those rows pair into the side-by-side view.
 
+import type { ChangedFile } from "./github/index.ts";
+
 /** Files over this many changed lines start folded, in both front ends. */
 export const COLLAPSE_OVER = 400;
+
+/** Whether a file's block starts open — and so whether its code is on screen and coloured: a file of
+ * more than `COLLAPSE_OVER` changed lines starts folded, in both front ends. */
+export const startsOpen = (file: ChangedFile): boolean => file.additions + file.deletions <= COLLAPSE_OVER;
 
 export interface Row {
   kind: "hunk" | "add" | "del" | "ctx" | "note";
@@ -41,6 +47,28 @@ export function parsePatch(patch: string): Row[] {
       rows.push({ kind: "ctx", old: old++, new: next++, text: line.slice(1) });
     }
   }
+  return rows;
+}
+
+/** How many patches' rows are kept: a page shows a PR's files, and every poll of it draws them again. */
+const KEEP_PATCHES = 64;
+
+/**
+ * The rows a patch parses to, kept by the patch they came from. A poll re-renders the page it already
+ * sent to see whether anything changed, and two things hang off the rows' identity: the ink, which
+ * `web/ink.ts` caches on the rows array, and the parse itself. Without this a poll would tokenise every
+ * Diff on the page again, for markup it throws away.
+ */
+const parsed = new Map<string, Row[]>();
+
+/** A patch's rows, parsed once: the website reads the same patch each time its page is drawn again. */
+export function rowsOf(patch: string): Row[] {
+  const known = parsed.get(patch);
+  if (known !== undefined) return known;
+  const rows = parsePatch(patch);
+  parsed.set(patch, rows);
+  const oldest = parsed.keys().next();
+  if (parsed.size > KEEP_PATCHES && !oldest.done) parsed.delete(oldest.value);
   return rows;
 }
 

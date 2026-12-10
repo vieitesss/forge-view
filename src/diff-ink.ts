@@ -7,8 +7,8 @@
 // grammar state the piece before it left, and a frame reads only as far past what it draws as its
 // budget allows. What it cannot reach this frame is drawn as it was, and the draw comes again.
 
-import type { Row } from "../diff.ts";
-import { highlightChunk, languageOf, type Token } from "../highlight.ts";
+import type { Row } from "./diff.ts";
+import { highlightChunk, languageOf, type Token } from "./highlight.ts";
 
 /** What each row of one file's patch is drawn with, by the side of the patch it is on: a context
  * row faces itself on both, a removal is on the old side alone, an addition on the new one. */

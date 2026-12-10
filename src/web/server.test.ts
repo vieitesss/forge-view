@@ -12,7 +12,7 @@ import type { BranchUpdateResult, Commit, CopilotRequestResult, FullItem, GhRunn
 import { fakeRex } from "../implement/fake-rex.ts";
 import type { Poller, PollerStatus } from "../poller/index.ts";
 import { openStore, type Store } from "../store/index.ts";
-import { tokenisedLines } from "../tui/diff-ink.ts";
+import { tokenisedLines } from "../diff-ink.ts";
 import { createAgentPanel } from "./agent-panel.ts";
 import { avatar } from "./avatar.ts";
 import { tokenStyles } from "./code.ts";
