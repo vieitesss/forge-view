@@ -1286,8 +1286,8 @@ test("the Diff tab says the Diff's keys in the footer and in ?", () => {
   page.store.putItem("acme/busy", 7, withFiles());
 
   page.app.press("3");
-  const footer = page.screen().find((line) => line.includes("tab focus"))!;
-  expect(footer).toContain("j k move");
+  const footer = page.screen().at(-1) ?? "";
+  expect(footer).toContain("j k scroll");
   expect(footer).toContain("space fold");
   expect(footer).toContain("w wrap");
   expect(footer).not.toContain("1/2/3 tabs");
@@ -1967,7 +1967,7 @@ test("a PR's Diff tab draws the whole screen", () => {
      ┃                                 ┃ │  10  10  line 10                                                               │
      ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛ └────────────────────────────────────────────────────────────────────────────────┘
     ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
-    j k move · d u page · gg G ends · tab focus · h l scroll · 0 first col · space fold · ] [ file · } { hunk · t tree · < …"
+    j k scroll · space fold · ] [ file · } { hunk · s split · w wrap · t tree · ? help · q back"
   `);
 });
 

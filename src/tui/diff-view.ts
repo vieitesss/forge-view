@@ -938,9 +938,10 @@ function linkAt(view: DiffView): string | null {
   return number === null ? null : `${base}#L${number}`;
 }
 
-/** What the footer says the Diff's keys do; the app adds the ones every screen answers. */
+/** What the footer says the Diff's keys do, in the order they matter: the app fits them to the
+ * footer and adds the ones every screen answers, so the last entries are the first to give way. */
 export const DIFF_HINTS =
-  "j k move · d u page · gg G ends · tab focus · h l scroll · 0 first col · space fold · ] [ file · } { hunk · t tree · < > = tree width · s split/stacked · w wrap · o y link";
+  "j k scroll · space fold · ] [ file · } { hunk · s split · w wrap · t tree";
 
 /** Every key the Diff answers, for `?`. The app adds the ones every screen answers. */
 export const DIFF_HELP: readonly HelpEntry[] = [

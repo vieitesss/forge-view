@@ -894,12 +894,13 @@ test("o and y encode the ref and the path they name, a segment at a time", () =>
 });
 
 test("the hints and the help both list the Diff's keys", () => {
-  expect(DIFF_HINTS).toContain("s split/stacked");
+  // The footer carries the keys the Diff is worked with; the rest keep their place in the help.
+  expect(DIFF_HINTS).toContain("] [ file");
+  expect(DIFF_HINTS).toContain("} { hunk");
+  expect(DIFF_HINTS).toContain("s split");
   expect(DIFF_HINTS).toContain("w wrap");
-  expect(DIFF_HINTS).toContain("gg G ends");
-  expect(DIFF_HINTS).toContain("h l scroll");
-  expect(DIFF_HINTS).toContain("0 first col");
-  expect(DIFF_HINTS).toContain("o y link");
+  expect(DIFF_HINTS).toContain("t tree");
+  expect(DIFF_HELP.find(([keys]) => keys === "d u, ctrl-d ctrl-u")).toEqual(["d u, ctrl-d ctrl-u", "half a page"]);
   expect(DIFF_HELP.find(([keys]) => keys === "gg / G")).toEqual(["gg / G", "first / last row or line"]);
   expect(DIFF_HELP.find(([keys]) => keys === "s")).toEqual(["s", "Split / Stacked"]);
   expect(DIFF_HELP.find(([keys]) => keys === "w")).toEqual(["w", "wrap on/off"]);

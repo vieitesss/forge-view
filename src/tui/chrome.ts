@@ -14,6 +14,9 @@ export const COPIED_MS = 2000;
 /** The warning's suffix: the sentence is the footer until the first key, and this says so. */
 const WARNING_DISMISSES = " · any key dismisses";
 
+/** What the footer puts between its keys. Every screen joins its own entries with it too. */
+const SEPARATOR = " · ";
+
 /** The top bar: where the owner is, as `Home › owner/name › #314`, and how old the data is. */
 export function drawTopBar(frame: Frame, bar: Rect, trail: readonly string[], corner: string | null): void {
   const { styles, theme } = frame;
@@ -33,6 +36,22 @@ export function drawFooter(frame: Frame, foot: Rect, hints: string, warning: str
   const words = warning ? `${warning}${WARNING_DISMISSES}` : hints;
   const tone = warning ? styles.style({ fg: palette().tone.wait }) : styles.style(theme.muted);
   text(frame, foot.x, foot.y, truncate(words, foot.columns), tone, foot);
+}
+
+/** The footer's words: the screen's own keys while they fit, then the keys the app keeps on every
+ * screen. A screen's entry gives way whole, first to last, so the tail is never cut: the help and
+ * the way out of the screen survive every width. */
+export function footerHints(own: string, tail: string, columns: number): string {
+  const room = columns - widthOf(tail) - widthOf(SEPARATOR);
+  const kept: string[] = [];
+  let used = 0;
+  for (const part of own === "" ? [] : own.split(SEPARATOR)) {
+    const size = widthOf(part) + (kept.length === 0 ? 0 : widthOf(SEPARATOR));
+    if (used + size > room) break;
+    kept.push(part);
+    used += size;
+  }
+  return kept.length === 0 ? tail : `${kept.join(SEPARATOR)}${SEPARATOR}${tail}`;
 }
 
 /** A box over what is already drawn: its border, and nothing of what was under it inside. */
