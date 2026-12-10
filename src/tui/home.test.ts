@@ -910,11 +910,28 @@ test("a repository's group header takes the focus band, and Home looks as it did
   expect(screen.app.cell(0, header()).bg).not.toBe(LIGHT.focusBg);
 });
 
-test("Home's footer is the sketch's line: the common keys, and the ones every screen answers", () => {
+test("Home's footer is its own keys and the ones every screen answers: p unpins", () => {
   const screen = busy(show());
 
-  // Home is the whole stack, so the app closes the line with quit.
-  expect(screen.screen().at(-1)?.trimEnd()).toBe("j/k move · enter open · J/K scroll preview · p pin/unpin · r repository · / search · ? help · q quit");
+  // Home is the whole stack, so the app closes the line with quit, and Home only unpins: its
+  // footer promises no pin.
+  expect(screen.screen().at(-1)?.trimEnd()).toBe(
+    "j/k move · enter open · J/K scroll preview · p unpin · r repository · o y link · R reload · / search · ? help · q quit",
+  );
+
+  // At 80 columns the line gives up Home's own keys from the last, and never the help or the way
+  // out: what is left of its own keys is the start of them.
+  const narrow = busy(show({ columns: 80 })).screen().at(-1)?.trimEnd() ?? "";
+  expect(narrow).toBe("j/k move · enter open · o y link · R reload · / search · ? help · q quit");
+  expect([...narrow].length).toBeLessThanOrEqual(80);
+});
+
+test("the Preview's keys are in the footer only while a Preview is drawn", () => {
+  const narrow = busy(show({ columns: 95, rows: 30 }));
+  expect(narrow.screen().at(-1)).not.toContain("J/K scroll preview");
+
+  const wide = busy(show({ columns: 120, rows: 30 }));
+  expect(wide.screen().at(-1)).toContain("J/K scroll preview");
 });
 
 test("? lists the header's key and the repository's key with the rest of Home's", () => {
@@ -982,7 +999,7 @@ test("Home draws the whole screen", () => {
                                                                       │                                                    │
                                                                       ╰────────────────────────────────────────────────────╯
     ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
-    j/k move · enter open · J/K scroll preview · p pin/unpin · r repository · / search · ? help · q quit"
+    j/k move · enter open · J/K scroll preview · p unpin · r repository · o y link · R reload · / search · ? help · q quit"
   `);
 });
 
@@ -1015,6 +1032,6 @@ test("the help overlay draws over Home", () => {
                                                                       │                                                    │
                                                                       ╰────────────────────────────────────────────────────╯
     ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
-    j/k move · enter open · J/K scroll preview · p pin/unpin · r repository · / search · ? help · q quit"
+    j/k move · enter open · J/K scroll preview · p unpin · r repository · o y link · R reload · / search · ? help · q quit"
   `);
 });

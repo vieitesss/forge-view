@@ -10,7 +10,7 @@ import type { Clock } from "../clock.ts";
 import type { GhRunner } from "../github/index.ts";
 import { spawnRunner, updatePullRequestBranch } from "../github/index.ts";
 import type { Poller } from "../poller/index.ts";
-import { COPIED_MS, drawCopied, drawFooter, drawHelp, drawRule, drawTopBar } from "./chrome.ts";
+import { COPIED_MS, commonHints, drawCopied, drawFooter, drawHelp, drawRule, drawTopBar, footerHints } from "./chrome.ts";
 import { homeScreen, type HomeDeps } from "./home.ts";
 import { itemScreen } from "./item-view.ts";
 import { followBackground, palette } from "./palette.ts";
@@ -202,7 +202,7 @@ export function screenStack(home: Screen, deps: StackDeps): ScreenStack {
       drawRule(frame, rule);
       // A screen that says its whole footer is drawn as it wrote it: the app adds nothing to it.
       const own = screen.footer?.() ?? null;
-      const hints = own ?? `${screen.hints()} · ? help · ${stack.length > 1 ? "q back" : "q quit"}`;
+      const hints = own ?? footerHints(screen.hints(), commonHints(stack.length > 1 ? "q back" : "q quit"), foot.columns);
       drawFooter(frame, foot, hints, warning);
       if (help) drawHelp(frame, [...screen.help(), ...globalHelp()]);
       // The screen on top just drew itself: the mouse is the terminal's until it asks for it.

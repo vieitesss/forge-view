@@ -31,12 +31,18 @@ const TABS_ROWS = 1;
 /** What a tab is called on its label. */
 const TAB_NAME: Record<Tab, string> = { prs: "PRs", issues: "Issues" };
 
-/** What the footer says the keys do: the sketch's common keys, and the app's `? help · esc back`
- * after them. An open confirm is the question and nothing else, so it says the whole footer. */
-const KEYS_LINE = "j/k move · enter open · 1/2 PRs/Issues · c open/closed · x untrack · J/K scroll preview · / search";
-
-/** The keys the app keeps that this screen's footer spells its own way: the sketch says `esc`. */
-const BACK = " · ? help · esc back";
+/** What the footer says this screen's own keys do: the ones every screen answers are the app's, and
+ * the Preview's keys are said only while a Preview is drawn, because a key this frame cannot take is
+ * noise. An open confirm is the question and nothing else, so it says the whole footer. */
+const keysLine = (preview: boolean): string =>
+  [
+    "j/k move",
+    "enter open",
+    "1/2 PRs/Issues",
+    "c open/closed",
+    "x untrack",
+    ...(preview ? ["J/K scroll preview"] : []),
+  ].join(" · ");
 
 /** The keys, and what each does here. The ones every screen answers are the app's. */
 const HELP: readonly HelpEntry[] = [
@@ -120,6 +126,8 @@ export function repoScreen(deps: RepoDeps): Screen {
     halfG: false,
     /** What `x` asks in the footer while it waits for `y`; null when it asks nothing. */
     confirm: null as string | null,
+    /** Whether the last draw put a Preview beside the list: the footer says its keys only then. */
+    previewDrawn: false,
   };
   /** Whether the repository has already been asked for: one nothing has fetched is asked once. */
   let asked = false;
@@ -172,6 +180,7 @@ export function repoScreen(deps: RepoDeps): Screen {
     const side = body.columns >= PREVIEW_MIN_COLUMNS ? (split(body, "columns", [-55, -45]) as [Rect, Rect]) : null;
     const [tabs, list] = split(side ? side[0] : body, "rows", [TABS_ROWS, -1]) as [Rect, Rect];
     const preview = side ? side[1] : null;
+    state.previewDrawn = preview !== null;
     drawTabs(frame, tabs, model.counts);
 
     state.focus = Math.min(Math.max(0, state.focus), Math.max(0, model.rows.length - 1));
@@ -330,10 +339,10 @@ export function repoScreen(deps: RepoDeps): Screen {
     breadcrumb: () => [deps.repo],
     draw,
     key,
-    // While `x` waits for its answer the footer is the question, as the sketch draws it: this
-    // screen says the whole footer, so the app appends none of its keys to it.
-    hints: () => KEYS_LINE,
-    footer: () => state.confirm ?? `${KEYS_LINE}${BACK}`,
+    // While `x` waits for its answer the footer is the question and nothing else: this screen says
+    // the whole footer, so the app appends none of its keys to it.
+    hints: () => keysLine(state.previewDrawn),
+    footer: () => state.confirm,
     help: () => HELP,
   };
 }

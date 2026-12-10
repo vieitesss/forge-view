@@ -413,12 +413,27 @@ test("tab cycles the tabs, as the keymap says it does everywhere", () => {
   expect(active("PRs · open (1)")).toBe(true);
 });
 
-test("the footer is the sketch's line, whole: the app adds no keys of its own", () => {
-  const screen = repoView({ columns: 130, rows: 30 });
+test("the footer is the screen's own keys, then the ones every screen answers", () => {
+  const screen = repoView({ columns: 140, rows: 30 });
 
   expect(screen.screen().at(-1)).toBe(
-    "j/k move · enter open · 1/2 PRs/Issues · c open/closed · x untrack · J/K scroll preview · / search · ? help · esc back",
+    "j/k move · enter open · 1/2 PRs/Issues · c open/closed · x untrack · J/K scroll preview · o y link · R reload · / search · ? help · q back",
   );
+});
+
+test("the footer keeps its first keys, the help and the way out at 80 columns", () => {
+  const footer = repoView({ columns: 80, rows: 30 }).screen().at(-1)?.trimEnd() ?? "";
+
+  expect(footer).toBe("j/k move · enter open · o y link · R reload · / search · ? help · q back");
+  expect([...footer].length).toBeLessThanOrEqual(80);
+});
+
+test("the Preview's keys are in the footer only while a Preview is drawn", () => {
+  const narrow = repoView({ columns: 95, rows: 30 });
+  expect(narrow.screen().at(-1)).not.toContain("J/K scroll preview");
+
+  const wide = repoView({ columns: 140, rows: 30 });
+  expect(wide.screen().at(-1)).toContain("J/K scroll preview");
 });
 
 test("`?` shows the keys the repository answers, its chords written as they are typed", () => {
@@ -482,6 +497,6 @@ test("a repository view draws the whole screen", () => {
                                                                       │                                                    │
                                                                       ╰────────────────────────────────────────────────────╯
     ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
-    j/k move · enter open · 1/2 PRs/Issues · c open/closed · x untrack · J/K scroll preview · / search · ? help · esc back"
+    j/k move · enter open · 1/2 PRs/Issues · c open/closed · x untrack · o y link · R reload · / search · ? help · q back"
   `);
 });

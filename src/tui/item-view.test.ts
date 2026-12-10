@@ -1038,13 +1038,13 @@ test("the footer lists the tabs the Item has, its Links count, and U only where 
 
   const issueFooter = issuePage.screen().find((line) => line.includes(" tabs ·"))!;
 
-  expect(issueFooter).toContain("1/2 tabs · j k scroll · < > = split · L Links (1)");
+  expect(issueFooter).toContain("1/2 tabs · j k scroll · L Links (1)");
   expect(issueFooter).not.toContain("U update branch");
 
   const behindPage = show();
   behindPage.store.track("acme/busy");
   behindPage.store.putItem("acme/busy", 7, behind("acme/busy", 7));
-  expect(behindPage.screen().find((line) => line.includes(" tabs ·"))).toContain("1/2/3 tabs · j k scroll · < > = split · L Links (0) · U update branch");
+  expect(behindPage.screen().find((line) => line.includes(" tabs ·"))).toContain("1/2/3 tabs · j k scroll · L Links (0) · U update branch");
 
   const upToDate = show();
   upToDate.store.track("acme/busy");
@@ -1052,12 +1052,36 @@ test("the footer lists the tabs the Item has, its Links count, and U only where 
   expect(upToDate.screen().find((line) => line.includes(" tabs ·"))).not.toContain("U update branch");
 });
 
-test("the default footer ends with the keys every screen answers, after the page's own", () => {
+test("the default footer is the page's keys and the ones every screen answers", () => {
   const page = show();
   page.store.track("acme/busy");
   page.store.putItem("acme/busy", 7, detail(pr("acme/busy", 7)));
 
-  expect(page.screen().at(-1)?.trimEnd()).toBe("1/2/3 tabs · j k scroll · < > = split · L Links (0) · o open · y copy · R reload · ? help · q back");
+  expect(page.screen().at(-1)?.trimEnd()).toBe(
+    "1/2/3 tabs · j k scroll · L Links (0) · o y link · R reload · / search · ? help · q back",
+  );
+});
+
+test("the Overview's footer keeps its first keys, the help and the way out at 80 columns", () => {
+  const page = show({ columns: 80, rows: 24 });
+  page.store.track("acme/busy");
+  page.store.putItem("acme/busy", 7, detail(pr("acme/busy", 7)));
+
+  const footer = page.screen().at(-1)?.trimEnd() ?? "";
+  expect(footer).toBe("1/2/3 tabs · j k scroll · o y link · R reload · / search · ? help · q back");
+  expect([...footer].length).toBeLessThanOrEqual(80);
+});
+
+test("the split keys are in the footer only while the two panes show", () => {
+  const narrow = show({ columns: 120, rows: 30 });
+  narrow.store.track("acme/busy");
+  narrow.store.putItem("acme/busy", 7, detail(pr("acme/busy", 7)));
+  expect(narrow.screen().at(-1)).not.toContain("< > = split");
+
+  const wide = show({ columns: 150, rows: 30 });
+  wide.store.track("acme/busy");
+  wide.store.putItem("acme/busy", 7, detail(pr("acme/busy", 7)));
+  expect(wide.screen().at(-1)).toContain("< > = split");
 });
 
 test("a Closing Link another PR records reads from this PR's side, naming it", () => {
@@ -1248,14 +1272,46 @@ test("a PR with no files draws the Diff's own panes and no other empty state", (
   expect(text).not.toContain("enter fold");
 });
 
+test("the Diff's footer fits 120 columns with its keys and the way out whole", () => {
+  const page = show({ columns: 120, rows: 30 });
+  page.store.track("acme/busy");
+  page.store.putItem("acme/busy", 7, withFiles());
+
+  page.app.press("3");
+  const footer = page.screen().at(-1)?.trimEnd() ?? "";
+
+  expect([...footer].length).toBeLessThanOrEqual(120);
+  expect(footer).toContain("j k scroll");
+  expect(footer).toContain("space fold");
+  expect(footer).toContain("] [ file");
+  expect(footer).toContain("} { hunk");
+  expect(footer).toContain("s split");
+  expect(footer).toContain("w wrap");
+  expect(footer).toContain("? help");
+  expect(footer).toEndWith("q back");
+});
+
+test("the Diff's footer keeps `? help` and the way out at 80 columns", () => {
+  const page = show({ columns: 80, rows: 24 });
+  page.store.track("acme/busy");
+  page.store.putItem("acme/busy", 7, withFiles());
+
+  page.app.press("3");
+  const footer = page.screen().at(-1)?.trimEnd() ?? "";
+
+  expect([...footer].length).toBeLessThanOrEqual(80);
+  expect(footer).toContain("? help");
+  expect(footer).toEndWith("q back");
+});
+
 test("the Diff tab says the Diff's keys in the footer and in ?", () => {
   const page = show({ columns: 200, rows: 40 });
   page.store.track("acme/busy");
   page.store.putItem("acme/busy", 7, withFiles());
 
   page.app.press("3");
-  const footer = page.screen().find((line) => line.includes("tab focus"))!;
-  expect(footer).toContain("j k move");
+  const footer = page.screen().at(-1) ?? "";
+  expect(footer).toContain("j k scroll");
   expect(footer).toContain("space fold");
   expect(footer).toContain("w wrap");
   expect(footer).not.toContain("1/2/3 tabs");
@@ -1832,7 +1888,7 @@ test("the History tab says its own keys in the footer and in ?", () => {
   page.app.press("2");
   const footer = page.screen().find((line) => line.includes("enter fold"))!;
   expect(footer).toContain("j k move");
-  expect(footer).toContain("o y entry");
+  expect(footer).toContain("o y link");
   expect(footer).toContain("gd thread in the Diff");
   expect(footer).not.toContain("1/2/3 tabs");
 
@@ -1894,8 +1950,21 @@ test("a PR's page draws the whole screen", () => {
 
 
     ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
-    1/2/3 tabs · j k scroll · < > = split · L Links (1) · U update branch · o open · y copy · R reload · ? help · q back"
+    1/2/3 tabs · j k scroll · L Links (1) · U update branch · o y link · R reload · / search · ? help · q back"
   `);
+});
+
+test("the help names Search on every tab, which every tab answers", () => {
+  const page = show({ columns: 120, rows: 30 });
+  page.store.track("acme/busy");
+  page.store.putItem("acme/busy", 7, withFiles());
+
+  for (const tab of ["1", "2", "3"]) {
+    page.app.press(tab);
+    page.app.press("?");
+    expect(page.text()).toMatch(/\/\s+open Search/);
+    page.app.press("?");
+  }
 });
 
 test("a PR's Diff tab draws the whole screen", () => {
@@ -1935,7 +2004,7 @@ test("a PR's Diff tab draws the whole screen", () => {
      ┃                                 ┃ │  10  10  line 10                                                               │
      ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛ └────────────────────────────────────────────────────────────────────────────────┘
     ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
-    j k move · d u page · gg G ends · tab focus · h l scroll · 0 first col · space fold · ] [ file · } { hunk · t tree · < …"
+    j k scroll · space fold · ] [ file · } { hunk · s split · w wrap · o y link · R reload · / search · ? help · q back"
   `);
 });
 

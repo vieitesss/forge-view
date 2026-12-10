@@ -71,6 +71,7 @@ const PAGE_KEYS: readonly HelpEntry[] = [
   ["L", "the Links list"],
   ["U", "update the branch when it is behind its base"],
   ["R", "reload this Item from GitHub"],
+  ["/", "open Search"],
 ];
 
 /** The keys, and what each does on the Item page. The ones every screen answers are the app's. */
@@ -90,7 +91,7 @@ const DIFF_TAB_HELP: readonly HelpEntry[] = [...PAGE_KEYS, ...DIFF_HELP];
 
 /** The History's keys, as its footer says them: on its tab the entry list answers more of the
  * page's keys than the page does, as the Diff does. */
-const HISTORY_HINTS = "j k move · d u page · gg G ends · enter fold · o y entry · gd thread in the Diff";
+const HISTORY_HINTS = "j k move · d u page · gg G ends · enter fold · gd thread in the Diff";
 
 /** The History's overlay: the keys the page keeps on its tab, then every key the History answers. */
 const HISTORY_TAB_HELP: readonly HelpEntry[] = [
@@ -728,18 +729,21 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
     return false;
   }
 
-  /** What the footer says this page's keys do: only the tabs the Item has, `U` only where it writes
-   * a branch behind its base, and how many Links the page lists. On the Diff tab the Diff's own
-   * keys stand in for them, since it answers more of the page's than the page does there. */
+  /** What the footer says this page's keys do: only the tabs the Item has, the split's keys only
+   * while this frame draws both panes, `U` only where it writes a branch behind its base, and how
+   * many Links the page lists. On the Diff tab the Diff's own keys stand in for them, since it
+   * answers more of the page's than the page does there. */
   const keysLine = (): string => {
     const detail = detailNow();
     const item = itemNow();
     if (state.tab === "diff" && item?.kind === "pr") return DIFF_HINTS;
     if (state.tab === "history") return HISTORY_HINTS;
     const tabs = item?.kind === "pr" ? "1/2/3" : "1/2";
-    const parts = [`${tabs} tabs`, "j k scroll", "< > = split", `L Links (${item ? rowsOf(item).length : 0})`];
+    const parts = [`${tabs} tabs`, "j k scroll"];
+    if (panes(state.columns)) parts.push("< > = split");
+    parts.push(`L Links (${item ? rowsOf(item).length : 0})`);
     if (item !== null && behindBase(item, detail?.merge ?? null)) parts.push("U update branch");
-    return [...parts, "o open", "y copy", "R reload"].join(" · ");
+    return parts.join(" · ");
   };
 
   /** Asks GitHub for this Item as the website's route does; `listing` adds the repository listing `R` reloads. */

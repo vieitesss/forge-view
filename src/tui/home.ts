@@ -16,9 +16,11 @@ import { PREVIEW_MIN_COLUMNS, drawPreview, keyPreview, markdownLines, previewSub
 import { repoScreen } from "./repo-view.ts";
 import type { HelpEntry, Intent, ItemOpener, Screen, ScreenDeps } from "./screen.ts";
 
-/** What the footer says the keys do; the app adds the ones every screen answers. `?` says the same
- * in full sentences. These are the sketch's words: the common keys, and nothing else. */
-const KEYS_LINE = "j/k move · enter open · J/K scroll preview · p pin/unpin · r repository · / search";
+/** What the footer says Home's own keys do: the ones every screen answers are the app's, Home has
+ * no pin to offer so `p` says unpin, and the Preview's keys are said only while a Preview is
+ * drawn, because a key this frame cannot take is noise. `?` says the same in full sentences. */
+const keysLine = (preview: boolean): string =>
+  ["j/k move", "enter open", ...(preview ? ["J/K scroll preview"] : []), "p unpin", "r repository"].join(" · ");
 
 /** The keys, and what each does on Home. The ones every screen answers are the app's. */
 const HELP: readonly HelpEntry[] = [
@@ -86,6 +88,8 @@ export function homeScreen(deps: HomeDeps): Screen {
     reloading: false,
     /** A `g` that a second `g` makes `gg`. */
     halfG: false,
+    /** Whether the last draw put a Preview beside the list: the footer says its keys only then. */
+    previewDrawn: false,
   };
   /** The repositories already asked for: one the store has never fetched is asked for once. */
   const asked = new Set<string>();
@@ -196,6 +200,7 @@ export function homeScreen(deps: HomeDeps): Screen {
     const side = body.columns >= PREVIEW_MIN_COLUMNS ? (split(body, "columns", [-55, -45]) as [Rect, Rect]) : null;
     const list = side ? side[0] : body;
     const preview = side ? side[1] : null;
+    state.previewDrawn = preview !== null;
 
     // The focus stays inside the stops on screen; a key past the end clamps on the way in.
     if (state.focus !== null) state.focus = Math.min(Math.max(0, state.focus), Math.max(0, model.stops.length - 1));
@@ -346,7 +351,7 @@ export function homeScreen(deps: HomeDeps): Screen {
     breadcrumb: () => ["Home"],
     draw,
     key,
-    hints: () => KEYS_LINE,
+    hints: () => keysLine(state.previewDrawn),
     help: () => HELP,
   };
 }
