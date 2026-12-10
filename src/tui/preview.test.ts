@@ -1,8 +1,10 @@
 import { expect, test } from "bun:test";
 import { createTestApp, drawLines } from "tui";
 
+import type { CheckRun, Item } from "../github/index.ts";
+import { flagWords } from "./icons.ts";
 import { LIGHT } from "./palette.ts";
-import { markdownLines } from "./preview.ts";
+import { drawPreview, markdownLines, type PreviewSubject } from "./preview.ts";
 
 /** A body with a diff in it: a file's headers, a hunk's header, context, a removed and two added
  * lines, the second one past any narrow block. */
@@ -108,6 +110,65 @@ test("a ```patch block draws as a diff, and a fence of any other language stays 
   expect(code.screen[code.rowOf("+const b = 3;")]).toBe("  +const b = 3;");
   for (const written of ["-const b = 2;", "+const b = 3;", "@@ not a hunk @@"]) {
     expect(new Set(code.band(code.rowOf(written))), written).toEqual(new Set(["default"]));
+  }
+});
+
+/** A PR with three flags — the review, its checks count, Copilot's Verdict — and one Link: the
+ * longest flag tail a Preview draws, and the subject of the width-42 report. */
+const THREE_FLAGS: PreviewSubject = {
+  item: {
+    repo: "acme/app",
+    number: 1,
+    kind: "pr",
+    state: "OPEN",
+    isDraft: false,
+    mergedAt: null,
+    closedAt: null,
+    title: "A PR title",
+    body: "body",
+    author: "alice",
+    updatedAt: "2026-12-10T10:00:00Z",
+    url: "https://example.com/1",
+    links: [],
+  },
+  flags: flagWords(
+    { isDraft: false, reviewDecision: "REVIEW_REQUIRED", checks: "SUCCESS", copilot: { verdict: "blue", pending: false } },
+    Array.from(
+      { length: 24 },
+      (_, index): CheckRun => ({ name: `check ${index}`, status: "COMPLETED", conclusion: "SUCCESS", url: null }),
+    ),
+  ),
+  links: 1,
+};
+
+/** The Preview's flag line for `subject` at `columns`, and the columns inside its borders. */
+function tailAt(subject: PreviewSubject, columns: number): string {
+  const app = createTestApp({
+    columns,
+    rows: 12,
+    view: (frame) =>
+      drawPreview(
+        frame,
+        { x: 0, y: 0, columns, rows: 12 },
+        subject,
+        Date.parse("2026-12-10T12:00:00Z"),
+        markdownLines(),
+        { top: 0, max: 0, page: 5 },
+      ),
+  });
+  const line = app.screen().find((row) => row.includes("review needed"));
+  expect(line, `the flag line at ${columns} columns`).toBeDefined();
+  return line!.slice(1, -1);
+}
+
+test("a flag tail too long for the Preview ends in `…` inside its borders, dropping no flag", () => {
+  // The report's widths: the review and its checks count fill the box, and the Copilot Verdict and
+  // the Link count after them do not fit at all, so the tail has to say it was cut.
+  for (const columns of [42, 43, 44, 45]) {
+    const inner = tailAt(THREE_FLAGS, columns);
+    expect(inner, `the flag line at ${columns} columns: ${inner}`).toContain("…");
+    expect(inner.trimEnd(), `the flag line at ${columns} columns: ${inner}`).toEndWith("…");
+    expect(inner.length, `the flag line at ${columns} columns: ${inner}`).toBe(columns - 2);
   }
 });
 
