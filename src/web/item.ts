@@ -37,13 +37,12 @@ const ghLink = (url: string, label: Child = "↗"): SafeHtml =>
 /**
  * The page's stand-in while the Item is fetched: its name and skeleton lines, plus the header
  * the store's summary already knows, so an Item never listed still shows what it is. Every slot
- * holds the skeleton its own section replaces, an Issue's Diff among them: the pane goes when
- * the Item turns out to have none.
+ * is here from the start, holding the skeleton its own section replaces, an Issue's Diff among
+ * them: the pane goes when the Item turns out to have none.
  */
 export const itemSkeleton = (title: string, summary: Item | null = null): SafeHtml => {
   const head = html`<div class="item-head" data-part="head">${summary ? summaryHeader(summary) : html`<h1 id="item-title">${title}</h1>`}</div>`;
-  const bar = summary && html`<div class="item-sticky item-bar" data-part="bar">${compactBar(summary)}</div>`;
-  return html`<div id="item-page">${head}${bar}${waitedPane("overview")}${waitedPane("history")}${waitedPane("diff")}${WAITED_PANEL}</div>`;
+  return html`<div id="item-page">${head}${waitedBar(summary)}${waitedPane("overview")}${waitedPane("history")}${waitedPane("diff")}${WAITED_PANEL}</div>`;
 };
 
 /** What a summary alone can say about an Item: its kind and state, its number, and its title. */
@@ -315,6 +314,13 @@ const waitedPane = (pane: PanePart): SafeHtml =>
 
 /** The Agent Panel's empty slot: the section that carries the panel lands in it. */
 const WAITED_PANEL = html`<div data-part="panel"></div>`;
+
+/**
+ * The bar's slot for a skeleton: the compact line when the store's summary can draw one, else an
+ * empty bar — the tabs arrive with its section, and only a slot can receive them.
+ */
+const waitedBar = (summary: Item | null): SafeHtml =>
+  html`<div class="item-sticky item-bar" data-part="bar">${summary && compactBar(summary)}</div>`;
 
 /**
  * An Item's page in its parts: the head and the bar, the tab the page lands on, the tabs it does

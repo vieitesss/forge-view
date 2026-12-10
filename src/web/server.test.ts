@@ -15,6 +15,7 @@ import { openStore, type Store } from "../store/index.ts";
 import { createAgentPanel } from "./agent-panel.ts";
 import { avatar } from "./avatar.ts";
 import { ISSUE_CLOSED_ICON, ISSUE_ICON, MERGED_ICON, PR_CLOSED_ICON, PR_DRAFT_ICON, PR_ICON } from "./icons.ts";
+import { ITEM_PARTS } from "./item.ts";
 import { createHandler, gzipped } from "./server.ts";
 import { STYLES, THEME_COLOR } from "./styles.ts";
 
@@ -1499,6 +1500,9 @@ test("an Item never fetched shows a skeleton, then the page once the poller has 
   expect(html).toContain(`<div class="skel">`);
   expect(html).toContain(`__section("item"`);
   expect(html).toContain("Add the widget");
+  // The page arrived from nothing: its skeleton draws a slot for every part a section fills, so the
+  // sections have somewhere to land — the tabs over the panes, an Item no listing described yet.
+  for (const part of ITEM_PARTS) expect(documentOf(html)).toContain(`data-part="${part}"`);
 });
 
 test("an Item never fetched shows the header its summary already knows while the read runs", async () => {

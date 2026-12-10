@@ -306,7 +306,6 @@ test("a part an Item turns out to have none of takes its slot out of the page", 
   installSections();
 
   expect(partOf("diff")).toBeUndefined();
-  // The slot goes, and no other does. The bar is absent here because a skeleton only draws it for
-  // an Item the store's listing already knew.
-  expect(root.querySelectorAll("[data-part]").map((node) => node.dataset["part"])).toEqual(["head", "overview", "history", "panel"]);
+  // The slot goes, and no other does.
+  expect(root.querySelectorAll("[data-part]").map((node) => node.dataset["part"])).toEqual(["head", "bar", "overview", "history", "panel"]);
 });
