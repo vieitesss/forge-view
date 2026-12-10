@@ -14,8 +14,9 @@ import { cornerText } from "./chrome.ts";
 import { drawItem, inside, type ItemRow } from "./item-list.ts";
 import { NOT_TRACKED } from "./item-view.ts";
 import { createListScreen, ITEM_ROWS, listColumns, type ListSpec } from "./list-screen.ts";
+import { markdownLines } from "./markdown.ts";
 import { palette } from "./palette.ts";
-import { drawPreview, markdownLines, previewSubject } from "./preview.ts";
+import { drawPreview, previewSubject } from "./preview.ts";
 import type { HelpEntry, HelpSection, Intent, ItemOpener, RefreshPoller, Screen, ScreenDeps } from "./screen.ts";
 import { EVERYWHERE } from "./screen.ts";
 
