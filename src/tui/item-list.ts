@@ -33,8 +33,9 @@ export interface ListViewport {
 }
 
 /**
- * Where a list's top goes so the focused row shows whole and the list stays inside its box: what
- * every two-row Item list does when the focus moves, the list shrinks, or the screen resizes.
+ * Where a list's top goes so the focused row shows whole and the list stays inside its box: what a
+ * list of rows does when the focus moves to a row of known height, the list shrinks, or the screen
+ * resizes. An Item's two rows and a History entry's many both answer to it.
  */
 export function clampListTop(view: ListViewport, focusAt: number, focusHeight: number): number {
   let top = view.top;
