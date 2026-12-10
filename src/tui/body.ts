@@ -21,6 +21,28 @@ const COMMENT = /<!--[\s\S]*?-->/g;
 /** One entity: named, `&#39;` decimal, or `&#x27;` hex. */
 const ENTITY = /&(#[0-9]+|#[xX][0-9a-fA-F]+|[a-zA-Z]+);/g;
 
+/** A label that says nothing — an image with no alt, a link whose text is a space or the `&nbsp;`
+ * GitHub writes — its `!` when it is an image, and the address it carries, a title included. A `\`
+ * before the bracket unsays it, so that one is text the body wrote, and text stays as it was written. */
+const SILENT = /(?<!\\)(!?)\[\s*\]\(\s*([^\s)]+)(?:\s+(?:"[^"]*"|'[^']*'|\([^()]*\)))?\s*\)/g;
+
+/** `found` said nothing of its own: a link's label becomes its address, the only text the renderer
+ * draws, and an image's label stays empty, as an `<img>` with no alt shows nothing either. */
+function labelOfNothing(_found: string, image: string, href: string): string {
+  return image === "" ? `[${href}](${href})` : "";
+}
+
+/** `text` with every label that said nothing drawn as its address. The pass runs again until nothing
+ * changes, so a badge's image goes before the link that held it: that link had no text of its own. Each
+ * pass drops an image or fills a blank label, and neither comes back, so the passes run out. */
+function silentLinks(text: string): string {
+  for (let before = ""; before !== text; ) {
+    before = text;
+    text = text.replace(SILENT, labelOfNothing);
+  }
+  return text;
+}
+
 /** The entities GitHub writes in a body, and the text each stands for. */
 const NAMED: Record<string, string> = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", nbsp: " " };
 
@@ -418,9 +440,10 @@ function markup(source: string): string {
         // first `]`, so the brackets are dropped and the words draw as any other link's.
         const inner = out.slice(linkAt).join("").replace(/[[\]]/g, "");
         out.length = linkAt;
-        // A link with no text of its own, such as a badge or an empty anchor, draws its address
-        // instead: the renderer draws a link's text and nothing else, so empty text is no cells.
-        out.push(inner || href, `](${href})`);
+        // A link with no text of its own — a badge or an empty anchor — keeps its empty text here: the
+        // pass over the Markdown the body became draws its address for it, whether the body wrote the
+        // link as an anchor or already as Markdown.
+        out.push(inner, `](${href})`);
       }
       href = null;
       linkAt = -1;
@@ -441,5 +464,5 @@ function markup(source: string): string {
 /** An Item's body as Markdown, with the raw HTML in it turned into Markdown or dropped. */
 export function htmlToMarkdown(source: string): string {
   const held: string[] = [];
-  return restore(markup(hold(source, held).replace(COMMENT, "")), held);
+  return restore(silentLinks(markup(hold(source, held).replace(COMMENT, ""))), held);
 }

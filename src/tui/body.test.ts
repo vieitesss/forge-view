@@ -105,11 +105,41 @@ test("the HTML a reader needs becomes the Markdown the renderer styles", () => {
   // A link with no text of its own draws its address, so the address is not lost with it.
   expect(htmlToMarkdown('<a href="https://example.com/x"></a>')).toBe("[https://example.com/x](https://example.com/x)");
   expect(htmlToMarkdown('<a href="https://example.com/x"><img src="https://example.com/i.png"></a>')).toBe("[https://example.com/x](https://example.com/x)");
+  // Text that says nothing is no text: a space, or the `&nbsp;` GitHub writes, draws the address too.
+  expect(htmlToMarkdown('<a href="https://example.com/x"> </a>')).toBe("[https://example.com/x](https://example.com/x)");
+  expect(htmlToMarkdown('<a href="https://example.com/x">&nbsp;</a>')).toBe("[https://example.com/x](https://example.com/x)");
+  // A body carries links written as Markdown as well, and one whose text is only whitespace is a
+  // link the renderer draws as nothing at all.
+  expect(htmlToMarkdown("[ ](https://example.com/x)")).toBe("[https://example.com/x](https://example.com/x)");
   expect(htmlToMarkdown("<code>x</code> <b>y</b> <strong>z</strong> <i>u</i> <em>v</em>")).toBe("`x` **y** **z** _u_ _v_");
   // The styles the renderer gives those markers, so a body keeps the emphasis it had on the site.
   expect(styleOf("<code>x</code>", "x")).not.toBe(styleOf("plain", "plain"));
   expect(styleOf("<b>y</b>", "y")).not.toBe(styleOf("plain", "plain"));
   expect(styleOf("<i>v</i>", "v")).not.toBe(styleOf("plain", "plain"));
+});
+
+test("a body's escaped bracket is text, so its blank link is left as it was written", () => {
+  // The backslash makes the bracket plain text: there is no link to draw an address for.
+  expect(laid("A \\[ ](https://x.test/esc) B")).toBe("A [ ](https://x.test/esc) B");
+});
+
+test("a blank link with a title draws its address too", () => {
+  // A title says nothing about the text, so the link is as silent as `[ ](url)`, and its address shows.
+  expect(laid('T [ ](https://x.test/t "title") U')).toBe("T https://x.test/t U");
+});
+
+test("an image with no alt shows nothing, as an <img> with none does", () => {
+  // The renderer leaves a lone `!` where the image's alt would have gone: an image that says nothing
+  // says nothing, and the HTML path already drops an <img> without an alt.
+  expect(htmlToMarkdown("I ![](https://x.test/img.png) J")).toBe("I  J");
+  expect(laid("I ![](https://x.test/img.png) J")).toBe("I J");
+  // An image with an alt is text the body wrote: the rule leaves it as it is.
+  expect(htmlToMarkdown("I ![a diagram](https://x.test/img.png) J")).toBe("I ![a diagram](https://x.test/img.png) J");
+});
+
+test("a badge whose label is an image with no alt draws the link it points at", () => {
+  // The label says nothing on the pane, so it is the silent link `[ ](url)` is: the address shows.
+  expect(laid("B [![](https://x.test/i.png)](https://x.test/d) C")).toBe("B https://x.test/d C");
 });
 
 test("<p>, <br> and <br /> break lines; <ul> and <ol> become lists; <h1>-<h6> become headings", () => {
