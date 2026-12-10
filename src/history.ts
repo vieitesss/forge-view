@@ -1,6 +1,6 @@
 // The History tab, both front ends' one answer: the events an Item's History lists, in the order it
-// lists them, and the words a review's state reads as. The website renders these as HTML
-// (src/web/item.ts) and the TUI draws them (src/tui/item-view.ts); neither one decides them.
+// lists them, and how a review's state names itself. The website renders these as HTML
+// (src/web/item.ts) and the TUI draws them (src/tui/history-tab.ts); neither one decides them.
 
 import type { Comment, Commit, ItemDetail, Review, ReviewThread } from "./github/index.ts";
 
@@ -14,15 +14,15 @@ const REVIEW_STATE: Record<string, string> = {
   pending: "pending",
 };
 
-/** A review's state in words. */
-export function reviewStateWords(state: Review["state"]): string {
-  const kind = state.toLowerCase();
-  return REVIEW_STATE[kind] ?? kind.replaceAll("_", " ");
+/** A review's state in the two forms its page prints: the class it takes, and the words it reads as. */
+export function reviewState(state: Review["state"]): { className: string; words: string } {
+  const className = state.toLowerCase();
+  return { className, words: REVIEW_STATE[className] ?? className.replaceAll("_", " ") };
 }
 
 /** A review thread as an event of its own: at its first comment's time, with a key a refresh finds
  * it by, so the cursor and the folds follow the thread and not the place it was drawn. */
-export type ThreadEvent = { kind: "thread"; at: string; key: string; thread: ReviewThread };
+type ThreadEvent = { kind: "thread"; at: string; key: string; thread: ReviewThread };
 
 /**
  * One event of the History tab: a commit, a comment, a review with a body or with threads, or a
@@ -41,13 +41,16 @@ function threadEvent(thread: ReviewThread): ThreadEvent {
   return { kind: "thread", at: first?.createdAt ?? "", key: `thread:${first?.url ?? `${place}:${first?.createdAt ?? ""}`}`, thread };
 }
 
+/** The detail the History lists: what `historyOf` reads of it, and nothing a body needs it for. */
+export type HistorySource = Pick<ItemDetail, "commits" | "comments" | "reviews" | "reviewThreads">;
+
 /**
  * The History tab's events, newest first: commits, comments, reviews, and review threads at their
  * first comment's time. A thread nests under the review its first comment came from, as GitHub shows
  * it; a reply made later names another, usually empty, review and still stays in the thread. A thread
  * whose review is not in the list is an event of its own.
  */
-export function historyOf(detail: Pick<ItemDetail, "commits" | "comments" | "reviews" | "reviewThreads">): HistoryEvent[] {
+export function historyOf(detail: HistorySource): HistoryEvent[] {
   const threads = detail.reviewThreads.map(threadEvent);
   const byReview = new Map<string, ThreadEvent[]>();
   for (const thread of threads) {

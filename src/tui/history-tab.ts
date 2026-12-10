@@ -6,8 +6,8 @@
 
 import { drawLines, text, truncate, widthOf, type Frame, type Key, type Line, type Rect, type StyleInput } from "tui";
 
-import type { ItemDetail, ReviewThread } from "../github/index.ts";
-import { historyOf, reviewStateWords, type HistoryEvent } from "../history.ts";
+import type { ReviewThread } from "../github/index.ts";
+import { historyOf, reviewState, type HistoryEvent, type HistorySource } from "../history.ts";
 import { ago } from "../home.ts";
 import { FOLD, NF, reviewStateMark, type Tone } from "./icons.ts";
 import { clampListTop } from "./item-list.ts";
@@ -37,9 +37,6 @@ export interface HistoryTab {
   /** How many stops `d` or `u` move through: half of what shows, at least one. */
   page: number;
 }
-
-/** The detail the tab lists: what `historyOf` reads of it, and nothing a body needs it for. */
-export type HistorySource = Pick<ItemDetail, "commits" | "comments" | "reviews" | "reviewThreads">;
 
 /** A History tab with nothing on it, and its keys on the first entry a detail brings. */
 export const createHistoryTab = (): HistoryTab => ({
@@ -93,7 +90,7 @@ function historyHeadline(entry: HistoryEvent): Headline {
     case "comment":
       return { words: entry.comment.author ?? "ghost", note: null };
     case "review":
-      return { words: `${entry.review.author ?? "ghost"} · ${reviewStateWords(entry.review.state)}`, note: null };
+      return { words: `${entry.review.author ?? "ghost"} · ${reviewState(entry.review.state).words}`, note: null };
     case "thread":
       return { words: threadWhere(entry.thread), note: threadState(entry.thread) };
   }
@@ -192,23 +189,29 @@ interface HistoryStop {
   depth: number;
 }
 
-/** Whether an entry is folded now: the owner's choice, or the fold the entry starts with. */
-const foldedIn = (tab: HistoryTab, entry: HistoryEvent): boolean => tab.folds.get(entry.key) ?? startsFolded(entry);
+/** Whether an entry is folded under these folds: the owner's choice, or the fold the entry starts with. */
+const foldedIn = (folds: ReadonlyMap<string, boolean>, entry: HistoryEvent): boolean => folds.get(entry.key) ?? startsFolded(entry);
 
 /**
- * The stops the History's cursor moves through, in drawing order: every entry, and under an unfolded
- * review the threads it started — a review's fold takes its threads off the screen, so the keys leave
- * them too.
+ * The stops from these entries and folds, in drawing order: every entry, and under an unfolded review
+ * the threads it started — a review's fold takes its threads off the screen, so the keys leave them too.
  */
-function historyStops(tab: HistoryTab): HistoryStop[] {
+function stopsOf(entries: HistoryEvent[], folds: ReadonlyMap<string, boolean>): HistoryStop[] {
   const stops: HistoryStop[] = [];
-  for (const entry of tab.entries) {
+  for (const entry of entries) {
     stops.push({ entry, depth: 0 });
-    if (entry.kind !== "review" || foldedIn(tab, entry)) continue;
+    if (entry.kind !== "review" || foldedIn(folds, entry)) continue;
     for (const thread of entry.threads) stops.push({ entry: thread, depth: 1 });
   }
   return stops;
 }
+
+/** The stops the History's cursor moves through, in drawing order. */
+const historyStops = (tab: HistoryTab): HistoryStop[] => stopsOf(tab.entries, tab.folds);
+
+/** How many stops a detail's History holds, as the tab's label counts them: with the folds a tab starts
+ * with, so no review folded, and every thread a review started one stop of its own. */
+export const historyCount = (detail: HistorySource): number => stopsOf(historyOf(detail), new Map()).length;
 
 /** Puts the History tab's cursor on a stop, and keeps its key: a refresh finds the entry by it. */
 function cursorTo(tab: HistoryTab, at: number): void {
@@ -227,7 +230,7 @@ export const historyToTop = (tab: HistoryTab): void => cursorTo(tab, 0);
 /** How many lines a stop takes drawn: its header, its body when it is unfolded, and the blank line after it. */
 function entryHeight(stop: HistoryStop, tab: HistoryTab, frame: Frame, pane: Rect, lay: Lay, now: number): number {
   const { entry, depth } = stop;
-  if (!foldsAtAll(entry) || foldedIn(tab, entry)) return 2;
+  if (!foldsAtAll(entry) || foldedIn(tab.folds, entry)) return 2;
   const blocks = bodyBlocks(entry, frame, bodyColumns(pane, depth), lay, now);
   return 2 + blocks.reduce((sum, block) => sum + blockRows(block), 0);
 }
@@ -288,7 +291,7 @@ function drawEntryHead(frame: Frame, pane: Rect, stop: HistoryStop, folded: bool
  */
 function drawEntryBody(frame: Frame, pane: Rect, tab: HistoryTab, stop: HistoryStop, y: number, panel: Lay, now: number): void {
   const { entry, depth } = stop;
-  if (!foldsAtAll(entry) || foldedIn(tab, entry)) return;
+  if (!foldsAtAll(entry) || foldedIn(tab.folds, entry)) return;
   const { panelBg } = palette();
   const muted = frame.styles.style({ ...frame.theme.muted, bg: panelBg });
   const band = frame.styles.style({ bg: panelBg });
@@ -375,7 +378,7 @@ export function drawHistory(tab: HistoryTab, frame: Frame, pane: Rect, now: numb
     const y = content.y + start - tab.top;
     if (y + heights[i]! <= content.y) continue;
     if (y >= content.y + content.rows) break;
-    drawEntryHead(frame, content, stop, foldedIn(tab, stop.entry), i === tab.cursor, y, now);
+    drawEntryHead(frame, content, stop, foldedIn(tab.folds, stop.entry), i === tab.cursor, y, now);
     drawEntryBody(frame, content, tab, stop, y + 1, panel, now);
   }
 }
@@ -405,7 +408,7 @@ export function keyHistory(tab: HistoryTab, input: Key, detail: HistorySource | 
   // `enter`, `h` and `l` fold the entry under the cursor; on a commit, and on an empty tab, they
   // are the tab's keys all the same, so none of them reaches the app.
   if (input.name === "enter" || (plain && (input.text === "h" || input.text === "l"))) {
-    if (entry !== undefined && foldsAtAll(entry)) tab.folds.set(entry.key, !foldedIn(tab, entry));
+    if (entry !== undefined && foldsAtAll(entry)) tab.folds.set(entry.key, !foldedIn(tab.folds, entry));
     return true;
   }
 

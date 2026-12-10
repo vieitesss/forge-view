@@ -2,7 +2,7 @@
 // History. Pure HTML from an `ItemDetail`; the server decides when to send it (see server.ts).
 
 import { behindBase, groupOfCheck, type CheckGroup, type CheckRun, type Comment, type Commit, type Item, type ItemDetail, type MergeState, type Review, type ReviewDecision, type ReviewThread } from "../github/index.ts";
-import { historyOf, reviewStateWords, type HistoryEvent } from "../history.ts";
+import { historyOf, reviewState, type HistoryEvent } from "../history.ts";
 import type { AgentPanelParts } from "./agent-panel.ts";
 import { avatar } from "./avatar.ts";
 import { itemBadge, itemIcon, itemStateClass } from "./badge.ts";
@@ -254,8 +254,8 @@ const commitBlock = (commit: Commit): SafeHtml => {
  * after it, as GitHub shows them. A review GitHub lists only for its inline threads has nothing to
  * say, so it gets no body block: its first thread follows its header. */
 function reviewBlock(review: Review, threads: ReviewThread[]): SafeHtml {
-  const kind = review.state.toLowerCase();
-  const who = html`<div class="who">${userLink(review.author)} <span class="review-state ${kind}">${reviewStateWords(review.state)}</span> <time datetime="${review.submittedAt}">${when(review.submittedAt)}</time> ${ghLink(review.url)}</div>`;
+  const { className, words } = reviewState(review.state);
+  const who = html`<div class="who">${userLink(review.author)} <span class="review-state ${className}">${words}</span> <time datetime="${review.submittedAt}">${when(review.submittedAt)}</time> ${ghLink(review.url)}</div>`;
   const body = review.body.trim() === "" ? null : bodyHtml(review.body, review.bodyHTML);
   return html`<div class="comment review">${who}${body}${threads.map(threadBlock)}</div>`;
 }

@@ -944,6 +944,15 @@ test("a tab the owner picked before the detail lands stays the tab on screen", a
   expect(history).not.toContain("Because it is broken.");
 });
 
+test("the History tab's label counts the threads nested under their reviews", () => {
+  const page = show();
+  page.store.track("acme/busy");
+  page.store.putItem("acme/busy", 7, withHistory());
+
+  // The commit, the comment, the review, the thread it started, and the thread no review claims.
+  expect(page.text()).toContain("2 History · 5");
+});
+
 test("o opens the Item on GitHub and y copies its link", () => {
   const page = show();
   page.store.track("acme/busy");

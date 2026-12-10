@@ -17,7 +17,6 @@ import {
   type ReviewThread,
 } from "../github/index.ts";
 import { linkRows, type LinkRow } from "../github/links.ts";
-import { historyOf } from "../history.ts";
 import { ago } from "../home.ts";
 import type { Poller } from "../poller/index.ts";
 import { cornerText, drawRule, drawScrollMark } from "./chrome.ts";
@@ -39,6 +38,7 @@ import {
   createHistoryTab,
   cursorEntry,
   drawHistory,
+  historyCount,
   historyFooter,
   historyToTop,
   keyHistory,
@@ -305,11 +305,6 @@ const noteOf = (item: Item, merge: MergeState | null): Note | null => {
   if (merge.mergeable === "CONFLICTING") return { glyph: NF.alert, ink: "bad", word: "conflicts with base", tone: "bad" };
   return behindBase(item, merge) ? { glyph: NF.sync, ink: null, word: "behind base", tone: "muted" } : null;
 };
-
-/** How much of a PR's History tab the detail already holds: the tab's label counts the entries and
- * the threads nested under their reviews. */
-const historyCount = (detail: ItemDetail): number =>
-  historyOf(detail).reduce((sum, entry) => sum + 1 + (entry.kind === "review" ? entry.threads.length : 0), 0);
 
 /**
  * The Item page: `repo#number` as one screen of the stack. It shows the cached detail at once and

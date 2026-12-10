@@ -4,8 +4,9 @@ import { createTestApp } from "tui";
 
 import { EPOCH } from "../fake-clock.ts";
 import type { Comment, Commit, Review } from "../github/index.ts";
+import type { HistorySource } from "../history.ts";
 import * as proseBody from "./body.ts";
-import { createHistoryTab, drawHistory, keyHistory, refreshHistory, type HistorySource, type HistoryTab } from "./history-tab.ts";
+import { createHistoryTab, drawHistory, historyCount, keyHistory, refreshHistory, type HistoryTab } from "./history-tab.ts";
 import { NF } from "./icons.ts";
 import { markdownLines, type Lay } from "./markdown.ts";
 import { DARK, LIGHT, palette, usePalette, type Palette } from "./palette.ts";
@@ -509,6 +510,17 @@ test("a review that only left threads shows, and its resolved thread starts fold
   expect(bandOf(page)).toContain("src/a.ts:4");
   page.app.press("enter");
   expect(page.text()).toContain("Settled question");
+});
+
+test("the number on the History tab's label is the stops its cursor moves through", () => {
+  const history = withHistory();
+  const page = show(history, { rows: 40 });
+
+  // The commit, the comment, the review, the thread the review started, and the resolved thread no
+  // review claims: five stops, and the number the tab's label shows is their count.
+  page.app.press("G");
+  expect(page.tab.cursor).toBe(4);
+  expect(historyCount(history)).toBe(page.tab.cursor + 1);
 });
 
 test("folding a review folds its threads away, and the cursor leaves them", () => {
