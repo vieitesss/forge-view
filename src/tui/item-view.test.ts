@@ -1099,13 +1099,13 @@ test("the footer lists the tabs the Item has, its Links count, and U only where 
 
   const issueFooter = issuePage.screen().find((line) => line.includes(" tabs ·"))!;
 
-  expect(issueFooter).toContain("1/2 tabs · j k scroll · L Links (1)");
+  expect(issueFooter).toContain("1/2 tabs · j k scroll · w wrap · L Links (1)");
   expect(issueFooter).not.toContain("U update branch");
 
   const behindPage = show();
   behindPage.store.track("acme/busy");
   behindPage.store.putItem("acme/busy", 7, behind("acme/busy", 7));
-  expect(behindPage.screen().find((line) => line.includes(" tabs ·"))).toContain("1/2/3 tabs · j k scroll · L Links (0) · U update branch");
+  expect(behindPage.screen().find((line) => line.includes(" tabs ·"))).toContain("1/2/3 tabs · j k scroll · w wrap · L Links (0) · U update branch");
 
   const upToDate = show();
   upToDate.store.track("acme/busy");
@@ -1119,7 +1119,7 @@ test("the default footer is the page's keys and the ones every screen answers", 
   page.store.putItem("acme/busy", 7, detail(pr("acme/busy", 7)));
 
   expect(page.screen().at(-1)?.trimEnd()).toBe(
-    "1/2/3 tabs · j k scroll · L Links (0) · o y link · R reload · / search · ? help · q back",
+    "1/2/3 tabs · j k scroll · w wrap · L Links (0) · o y link · R reload · / search · ? help · q back",
   );
 });
 
@@ -2229,7 +2229,7 @@ test("a PR's page draws the whole screen", () => {
 
 
     ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
-    1/2/3 tabs · j k scroll · L Links (1) · U update branch · o y link · R reload · / search · ? help · q back"
+    1/2/3 tabs · j k scroll · w wrap · L Links (1) · U update branch · o y link · R reload · / search · ? help · q back"
   `);
 });
 
@@ -2286,6 +2286,12 @@ test("a PR's Diff tab draws the whole screen", () => {
     j k scroll · space fold · ] [ file · } { hunk · s split · w wrap · o y link · R reload · / search · ? help · q back"
   `);
 });
+
+/** A code line longer than any pane the page draws: one row with `w` off, several with it on. */
+const OVERLONG = `first ${"y".repeat(200)} tailmark`;
+
+/** The rows a wrapped code line broke over: the run of `y`s only the code body carries. */
+const codeRows = (lines: readonly string[]): string[] => lines.filter((line) => /y{20}/.test(line));
 
 /** The row of the two panes' titles, and the column the `│` divider stands in on it. */
 const panesOf = (page: Page): { titles: number; divider: number } => {
@@ -2461,19 +2467,103 @@ test("< and > start from the split the page draws, so the first key moves the di
   expect(narrow.store.setting("tui.item.split")).toBe("64");
 });
 
-test("the Overview's body wraps at 80 columns however wide the split makes it", () => {
+test("widening the split past 80 columns widens the Overview's text with it", () => {
   const page = show({ columns: 200, rows: 24 });
   page.store.track("acme/busy");
   const body = Array.from({ length: 40 }, (_, i) => `word${i}`).join(" ");
-  page.store.putItem("acme/busy", 7, detail(pr("acme/busy", 7, { body }), { comments: notes(3) }));
+  // A code line longer than the 80 columns the split opens at, and shorter than the pane it gets.
+  const code = Array.from({ length: 15 }, (_, i) => `cell${i}`).join(" ");
+  page.store.putItem("acme/busy", 7, detail(pr("acme/busy", 7, { body: `${body}\n\n\`\`\`\n${code}\n\`\`\`` }), { comments: notes(3) }));
 
-  // Four `>` take the split from 80 columns to 96: the divider moves on, the paragraph does not.
+  // Four `>` take the split from 80 columns to 96: the divider moves on, and both the paragraph
+  // and the code line take the columns the pane now has.
   for (let i = 0; i < 4; i += 1) page.app.press(">");
   const { titles, divider } = panesOf(page);
   expect(divider).toBe(97);
-  for (const line of page.screen().slice(titles + 2, titles + 8)) {
-    expect(line.slice(divider - 16, divider).trim()).toBe("");
-  }
+  const lines = page.screen().slice(titles + 2, titles + 12);
+  // The prose runs on to the pane's edge, where the cap at 80 columns used to stop it.
+  expect(lines.some((line) => line.slice(divider - 16, divider).trim() !== "")).toBe(true);
+  // And the code line is one row across the wider pane, not two broken at 80.
+  const codeRow = lines.find((line) => line.includes("cell0"));
+  expect(codeRow).toContain("cell14");
+});
+
+test("`w` turns code wrapping off: each code line is one row, cut at the pane's edge", () => {
+  const page = show({ columns: 120, rows: 24 });
+  page.store.track("acme/busy");
+  page.store.putItem("acme/busy", 7, detail(pr("acme/busy", 7, { body: `\`\`\`\n${OVERLONG}\n\`\`\`` })));
+
+  // Wrapping on: the line runs over the rows under it, so all of it is on screen.
+  expect(codeRows(page.screen()).length).toBeGreaterThan(1);
+  expect(page.text()).toContain("tailmark");
+
+  page.app.press("w");
+  const lines = page.screen();
+  // One row a line, cut where the pane ends: the tail is off to the right, for `→` to bring in.
+  expect(codeRows(lines)).toHaveLength(1);
+  expect(lines.join("\n")).not.toContain("tailmark");
+  expect(page.store.setting("tui.overview.wrap")).toBe("off");
+});
+
+test("in the split, w cuts the Overview's code in the pane it has", () => {
+  const page = show({ columns: 160, rows: 30 });
+  page.store.track("acme/busy");
+  page.store.putItem("acme/busy", 7, detail(pr("acme/busy", 7, { body: `\`\`\`\n${OVERLONG}\n\`\`\`` })));
+
+  expect(panesOf(page).divider).toBe(81);
+  expect(codeRows(page.screen()).length).toBeGreaterThan(1);
+  page.app.press("w");
+  // One row in the 80 columns the split gives it, the rest of the line off to its right.
+  expect(codeRows(page.screen())).toHaveLength(1);
+  expect(panesOf(page).divider).toBe(81);
+});
+
+test("the wrap is the store's: the next Item page opens with the code as the last one left it", () => {
+  const store = openStore(":memory:", fakeClock());
+  const first = show({ columns: 120, rows: 24, store });
+  first.store.track("acme/busy");
+  first.store.putItem("acme/busy", 7, detail(pr("acme/busy", 7, { body: `\`\`\`\n${OVERLONG}\n\`\`\`` })));
+  first.app.press("w");
+  expect(first.store.setting("tui.overview.wrap")).toBe("off");
+
+  // The next Item opens on the wrap the last one left behind: its code is cut, not wrapped.
+  const next = show({ columns: 120, rows: 24, store, number: 8 });
+  next.store.putItem("acme/busy", 8, detail(pr("acme/busy", 8, { body: `\`\`\`\n${OVERLONG}\n\`\`\`` })));
+  expect(codeRows(next.screen())).toHaveLength(1);
+  expect(next.text()).not.toContain("tailmark");
+
+  // `w` again says on, and the code wraps as it did before.
+  next.app.press("w");
+  expect(next.store.setting("tui.overview.wrap")).toBe("on");
+  expect(codeRows(next.screen()).length).toBeGreaterThan(1);
+});
+
+test("with wrapping off, → steps the code sideways and leaves the prose where it was", () => {
+  const page = show({ columns: 120, rows: 24 });
+  page.store.track("acme/busy");
+  page.store.putItem("acme/busy", 7, detail(pr("acme/busy", 7, { body: `Prose stays here.\n\n\`\`\`\n${OVERLONG}\n\`\`\`` })));
+
+  // Wrapped, there is nothing off to the side: the code is every column it has.
+  const wrapped = page.screen();
+  page.app.press("right");
+  expect(codeRows(page.screen())[0]).toBe(codeRows(wrapped)[0]);
+
+  page.app.press("w");
+  const before = page.screen();
+  const proseRow = before.find((line) => line.includes("Prose stays here."))!;
+  expect(codeRows(before)[0]).toContain("first");
+
+  // The line is a pane and a bit long: a handful of `→` take it as far as it goes.
+  for (let i = 0; i < 30; i += 1) page.app.press("right");
+  const after = page.screen();
+  expect(codeRows(after)[0]).toContain("tailmark");
+  expect(codeRows(after)[0]).not.toContain("first");
+  // The prose is the pane's, wherever the code stands.
+  expect(after.find((line) => line.includes("Prose stays here."))).toBe(proseRow);
+
+  // `←` takes the code back, and the prose still has not moved.
+  page.app.press("left");
+  expect(codeRows(page.screen())[0]).not.toContain("tailmark");
 });
 
 test("the split is the store's: the next Item draws it, and a value that is no number is 80", () => {
