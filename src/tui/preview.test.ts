@@ -416,6 +416,36 @@ test("a block too long for one frame is read a piece at a time, and every row en
   expect(lay(app.frame, source, 80)).toBe(kept);
 });
 
+test("a body with more fenced blocks than the cache keeps settles, each block read once", async () => {
+  // More one-line blocks than the Markdown cache has room for: a body's own blocks must not evict
+  // each other, or the frames read the early ones again never stop.
+  const blocks = 300;
+  const source = Array.from({ length: blocks }, (_, at) => ["```ts", `const v${at} = ${at};`, "```"].join("\n")).join("\n\n");
+  const lay = markdownLines();
+  /** Every layout the screen was drawn from: the last one is what the frame drew. */
+  const drawn: Laid[] = [];
+  // Counted from before the screen's first frame: how many lines the body was read for, whether or
+  // not the highlighter was already there for that frame.
+  const before = fencedLinesRead();
+  const app = createTestApp({
+    columns: 80,
+    rows: 26,
+    view: (frame) => {
+      const laid = lay(frame, source, 80);
+      drawn.push(laid);
+      drawLines(frame, frame.rect, laid.lines, 0);
+    },
+  });
+  await highlighted();
+  app.settle();
+  // A frame reads its budget's lines and no more, so the blocks past it are read over the frames after.
+  const frames = blocks / FENCE_FRAME_LINES;
+  for (let frame = 0; frame < 2 * frames && drawn.at(-1)!.pending; frame++) app.settle();
+  expect(drawn.at(-1)!.pending).toBe(false);
+  // Every block was read once: no line was read again for an entry the cache had dropped.
+  expect(fencedLinesRead() - before).toBe(blocks);
+});
+
 test("the Preview draws a body's ```ts block in its language's colours", async () => {
   const subject: PreviewSubject = { ...THREE_FLAGS, item: { ...THREE_FLAGS.item, body: TS } };
   const app = createTestApp({
