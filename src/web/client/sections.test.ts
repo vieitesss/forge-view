@@ -53,3 +53,38 @@ test("a section that failed says so in a line the page announces", () => {
   expect(line?.role).toBe("status");
   expect(line?.textContent).toBe("could not load: boom");
 });
+
+/** One node of a fake Repo page: only the dataset, its slot's content, and the query a section runs. */
+interface FakeElement {
+  dataset: Record<string, string>;
+  innerHTML: string;
+  querySelectorAll: (selector: string) => FakeElement[];
+}
+
+/** The smallest Repo page a streamed list reads: one pane, holding its open and closed list. */
+const repoPage = () => {
+  const node = (dataset: Record<string, string>, children: FakeElement[] = []): FakeElement => ({
+    dataset,
+    innerHTML: "",
+    querySelectorAll: (selector) => {
+      const key = /^\[data-(\w+)\]$/.exec(selector)?.[1] ?? "";
+      return children.filter((child) => child.dataset[key] !== undefined);
+    },
+  });
+  const closed = node({ list: "closed" });
+  const issues = node({ pane: "issues" }, [node({ list: "open" }), closed]);
+  globals["document"] = { querySelectorAll: () => [node({ repo: "acme/app" }, [node({ pane: "prs" }), issues])] };
+  globals["window"] = { __pending: [] };
+  return { closed };
+};
+
+test("a streamed list fills the page's own slot, and no other", () => {
+  const { closed } = repoPage();
+  (globals["window"] as { __pending: Array<[string, unknown]> }).__pending = [
+    ["list", { repo: "acme/app", tab: "issues", list: "closed", html: "<p>rows</p>" }],
+  ];
+
+  installSections();
+
+  expect(closed.innerHTML).toBe("<p>rows</p>");
+});

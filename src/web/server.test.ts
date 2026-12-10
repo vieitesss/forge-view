@@ -180,14 +180,18 @@ const unzipped = (body: ArrayBuffer): string => new TextDecoder().decode(Bun.gun
 const MARKED = `data-gh-link title="Copy GitHub link (⌘⇧Y)" aria-keyshortcuts="Meta+Shift+Y Control+Shift+Y"`;
 
 /** The streamed sections a page sent, as the browser runs them: name and payload. */
-const sections = (html: string): Array<{ name: string; payload: { id?: string; html?: string; message?: string } }> =>
+const sections = (html: string): Array<{ name: string; payload: { id?: string; html?: string; message?: string; repo?: string; tab?: string; list?: string } }> =>
   [...html.matchAll(/<script>__section\("(\w+)",([\s\S]*?)\)<\/script>/g)].map((match) => ({
     name: match[1]!,
-    payload: JSON.parse(match[2]!) as { id?: string; html?: string; message?: string },
+    payload: JSON.parse(match[2]!) as { id?: string; html?: string; message?: string; repo?: string; tab?: string; list?: string },
   }));
 
 /** The page as the browser ends up with it: the shell, then every section's markup in its place. */
 const settled = (html: string): string => sections(html).reduce((page, section) => page + (section.payload.html ?? ""), html);
+
+/** One list a Repo page streamed after its document: the pane it belongs to, then the side. */
+const streamedList = (html: string, tab: string, list: string): string =>
+  sections(html).find((section) => section.name === "list" && section.payload.tab === tab && section.payload.list === list)?.payload.html ?? "";
 
 /** Reads a streamed page one chunk at a time, so a test sees each part when the browser saw it. */
 const chunks = (response: Response) => {
@@ -690,7 +694,7 @@ test("the Repo page shows the repository as the GitHub link, both tabs with coun
   });
 
   const html = await (await get(handler, "/repo/acme/app")).text();
-  const rows = html.split(`<div class="pr-row">`).slice(1);
+  const rows = settled(html).split(`<div class="pr-row">`).slice(1);
 
   expect(html).toContain(`<a class="repo-name" href="https://github.com/acme/app" target="_blank" rel="noreferrer" ${MARKED}>acme/app</a>`);
   expect(html).toMatch(/Pull requests\s*<span class="count">\(1\)<\/span>/);
@@ -826,8 +830,40 @@ test("an empty list on the Repo page is a muted line under a zero count", async 
 
   expect(html).toMatch(/Pull requests\s*<span class="count">\(0\)<\/span>/);
   expect(html).toMatch(/Issues\s*<span class="count">\(0\)<\/span>/);
-  expect(html).toContain(`<p class="muted">No open pull requests.</p>`);
-  expect(html).toContain(`<p class="muted">No open issues.</p>`);
+  expect(settled(html)).toContain(`<p class="muted">No open pull requests.</p>`);
+  expect(settled(html)).toContain(`<p class="muted">No open issues.</p>`);
+});
+
+test("the Repo page's document carries one list, and its stream carries the other three", async () => {
+  const { store, handler } = app();
+  store.track("acme/app");
+  store.putRepo("acme/app", listing("acme/app", [pr("acme/app", 7, { title: "Open PR thing" })], {
+    openIssues: [issue("acme/app", 12, { title: "Open issue thing" })],
+    closedPRsLast30Days: [pr("acme/app", 3, { state: "MERGED", title: "Closed PR thing" })],
+    closedLast30Days: [issue("acme/app", 9, { state: "CLOSED", title: "Closed issue thing" })],
+  }));
+
+  const html = await (await get(handler, "/repo/acme/app")).text();
+  const document = html.slice(0, html.indexOf("<script>__section("));
+  const streamed = sections(html);
+
+  // The document opens on the list the page opens on; the other three wait where they will land.
+  expect(document).toContain("Open PR thing");
+  for (const waiting of ["Closed PR thing", "Open issue thing", "Closed issue thing"]) expect(document).not.toContain(waiting);
+  expect(document.match(/class="pr-row"/g)).toHaveLength(1);
+  // Each waiting list is the skeleton the owner sees in its place until its own section lands.
+  expect(document.match(/<div class="repo-list" data-list="[a-z]+"><div class="skel"><\/div>/g)).toHaveLength(3);
+
+  // The stream carries one section per waiting list, in the order the page draws them.
+  expect(streamed.map((section) => `${section.name}:${section.payload.tab}:${section.payload.list}`)).toEqual([
+    "list:prs:closed",
+    "list:issues:open",
+    "list:issues:closed",
+  ]);
+  expect(streamed.map((section) => section.payload.repo)).toEqual(["acme/app", "acme/app", "acme/app"]);
+  expect(streamed[0]?.payload.html).toContain("Closed PR thing");
+  expect(streamed[1]?.payload.html).toContain("Open issue thing");
+  expect(streamed[2]?.payload.html).toContain("Closed issue thing");
 });
 
 test("each Repo pane offers Open and Closed, the switch counting its own list while the tab keeps the open count", async () => {
@@ -858,10 +894,8 @@ test("the closed lists show merged PRs and closed issues with their state octico
   }));
 
   const html = await (await get(handler, "/repo/acme/app")).text();
-  const body = html.slice(html.indexOf(`<div id="repo-page"`));
-  const prs = body.slice(body.indexOf(`data-pane="prs"`), body.indexOf(`data-pane="issues"`));
-  const merged = prs.slice(prs.indexOf(`<div class="repo-list" data-list="closed">`));
-  const closed = body.slice(body.indexOf(`data-pane="issues"`)).split(`<div class="repo-list" data-list="closed">`)[1] ?? "";
+  const merged = streamedList(html, "prs", "closed");
+  const closed = streamedList(html, "issues", "closed");
 
   expect(merged).toContain(`<span class="pr-icon state-merged">${MERGED_ICON}</span>`);
   expect(merged).toContain(`<a class="pr-title item-ref" href="/item/acme/app/3"`);
@@ -884,8 +918,7 @@ test("a closed-unmerged PR carries the closed PR octicon while a merged one keep
   }));
 
   const html = await (await get(handler, "/repo/acme/app")).text();
-  const body = html.slice(html.indexOf(`<div id="repo-page"`));
-  const closed = body.slice(body.indexOf(`data-pane="prs"`), body.indexOf(`data-pane="issues"`));
+  const closed = streamedList(html, "prs", "closed");
 
   expect(closed).toContain(`<span class="pr-icon state-closed">${PR_CLOSED_ICON}</span>`);
   expect(closed).toContain(`<a class="pr-title item-ref" href="/item/acme/app/4"`);
@@ -901,10 +934,8 @@ test("a draft closed without merging shows the closed PR octicon, while an open 
   }));
 
   const html = await (await get(handler, "/repo/acme/app")).text();
-  const body = html.slice(html.indexOf(`<div id="repo-page"`));
-  const prs = body.slice(body.indexOf(`data-pane="prs"`), body.indexOf(`data-pane="issues"`));
-  const open = prs.slice(prs.indexOf(`<div class="repo-list" data-list="open">`), prs.indexOf(`<div class="repo-list" data-list="closed">`));
-  const closed = prs.slice(prs.indexOf(`<div class="repo-list" data-list="closed">`));
+  const open = html.slice(html.indexOf(`<div class="repo-list" data-list="open">`));
+  const closed = streamedList(html, "prs", "closed");
 
   expect(closed).toContain(`<span class="pr-icon state-closed">${PR_CLOSED_ICON}</span>`);
   expect(closed).not.toContain(`state-draft`);
@@ -918,8 +949,8 @@ test("an empty closed list says nothing was merged or closed in the last 30 days
 
   const html = await (await get(handler, "/repo/acme/app")).text();
 
-  expect(html).toContain(`<p class="muted">No pull requests merged or closed in the last 30 days.</p>`);
-  expect(html).toContain(`<p class="muted">No issues closed in the last 30 days.</p>`);
+  expect(settled(html)).toContain(`<p class="muted">No pull requests merged or closed in the last 30 days.</p>`);
+  expect(settled(html)).toContain(`<p class="muted">No issues closed in the last 30 days.</p>`);
 });
 
 test("a row's number links to the Item on GitHub, so the browser's own menu can copy the link", async () => {
@@ -935,8 +966,8 @@ test("a row's number links to the Item on GitHub, so the browser's own menu can 
 
   expect(home).toContain(`<a class="pr-num" href="https://github.com/acme/app/pull/7" target="_blank" rel="noreferrer">#7</a>`);
   expect(repo).toContain(`<a class="pr-num" href="https://github.com/acme/app/pull/7" target="_blank" rel="noreferrer">#7</a>`);
-  expect(repo).toContain(`<a class="pr-num" href="https://github.com/acme/app/pull/3" target="_blank" rel="noreferrer">#3</a>`);
-  expect(repo).toContain(`<a class="pr-num" href="https://github.com/acme/app/issues/9" target="_blank" rel="noreferrer">#9</a>`);
+  expect(streamedList(repo, "prs", "closed")).toContain(`<a class="pr-num" href="https://github.com/acme/app/pull/3" target="_blank" rel="noreferrer">#3</a>`);
+  expect(streamedList(repo, "issues", "closed")).toContain(`<a class="pr-num" href="https://github.com/acme/app/issues/9" target="_blank" rel="noreferrer">#9</a>`);
 });
 
 test("a poller error for the repository shows inline on its Repo page", async () => {
