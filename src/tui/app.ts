@@ -35,6 +35,9 @@ export interface TuiDeps extends Omit<HomeDeps, "open" | "redraw" | "item" | "po
   open?: (url: string) => void;
   /** Ends the app. Defaults to stopping the redraw, which is what a test wants. */
   quit?: () => void;
+  /** Asks the terminal for the mouse, or gives it back; defaults to writing the terminal's own
+   * sequences to stdout. */
+  mouse?: MouseReporting;
   /** How often the screen reads the store again. */
   everyMs?: number;
   setTimer?: SetTimer;
@@ -44,6 +47,22 @@ export interface TuiDeps extends Omit<HomeDeps, "open" | "redraw" | "item" | "po
    * real one. */
   githubRunner?: GhRunner;
 }
+
+/** Asks the terminal for the mouse's reports, or gives them back: `true` while the screen on top
+ * wants them, `false` when it stops, and once more when the app stops. */
+export type MouseReporting = (on: boolean) => void;
+
+/** The terminal's mouse reporting on and off: `1002` reports a button's press, its drag and its
+ * let-go with no motion in between, and `1006` carries the cell as a number rather than a byte.
+ * With them off the terminal keeps its own text selection. */
+const MOUSE_ON = "\x1b[?1002h\x1b[?1006h";
+const MOUSE_OFF = "\x1b[?1006l\x1b[?1002l";
+
+/** Writes the terminal's own answer, as `ASK_BACKGROUND` is written: a terminal behind a pipe has
+ * no mouse to ask for. */
+const reportMouse: MouseReporting = (on) => {
+  if (process.stdout.isTTY) process.stdout.write(on ? MOUSE_ON : MOUSE_OFF);
+};
 
 /** What the TUI is made of, apart from the terminal: what it draws, what a key does, how it stops. */
 export interface TuiParts {
@@ -59,6 +78,9 @@ export interface StackDeps {
   quit: () => void;
   /** Reads the time: `y`'s popup lives for `COPIED_MS` of it. */
   clock: Clock;
+  /** Asks the terminal for the mouse, or gives it back; defaults to writing the terminal's own
+   * sequences to stdout. */
+  mouse?: MouseReporting;
   /** The sentence a second front end on this store earned, until the first key dismisses it. */
   warning?: string | null;
   /** The Search screen `/` opens over the screen on top, built by whoever wired the app. */
@@ -107,7 +129,20 @@ export function screenStack(home: Screen, deps: StackDeps): ScreenStack {
   let failure: string | null = null;
   /** What `y` last copied, and until when the popup says so. */
   let copied: { url: string; until: number } | null = null;
+  /** Whether the terminal is reporting the mouse for the screen on top, and how to ask it. */
+  let reporting = false;
+  const report = deps.mouse ?? reportMouse;
   const top = (): Screen => stack[stack.length - 1]!;
+
+  /** Asks the terminal for the mouse, or gives it back, the first time the screen on top says it
+   * wants it: a screen that draws its body another way, or leaves the stack, gives the owner the
+   * terminal's own selection back. */
+  function follow(): void {
+    const wanted = top().wantsMouse?.() ?? false;
+    if (wanted === reporting) return;
+    reporting = wanted;
+    report(wanted);
+  }
 
   /** Pops one screen; false on Home, which has nowhere to go back to. */
   function back(): boolean {
@@ -170,6 +205,8 @@ export function screenStack(home: Screen, deps: StackDeps): ScreenStack {
       const hints = own ?? `${screen.hints()} · ? help · ${stack.length > 1 ? "q back" : "q quit"}`;
       drawFooter(frame, foot, hints, warning);
       if (help) drawHelp(frame, [...screen.help(), ...globalHelp()]);
+      // The screen on top just drew itself: the mouse is the terminal's until it asks for it.
+      follow();
     },
     key: (input, frame) => {
       // The first key after a second front end's warning only dismisses the warning.
@@ -242,6 +279,11 @@ export function screenStack(home: Screen, deps: StackDeps): ScreenStack {
     stop: () => {
       stopped = true;
       for (const screen of stack) screen.stop?.();
+      // The app is giving the terminal back: the mouse goes with it.
+      if (reporting) {
+        reporting = false;
+        report(false);
+      }
     },
   };
 }
@@ -280,6 +322,7 @@ export function tuiParts(deps: TuiDeps): TuiParts {
     quit: deps.quit ?? halt,
     warning: deps.warning ?? null,
     clock,
+    mouse: deps.mouse,
     // `/` opens Search over the screen on top, as `?` opens the keys over it.
     search: (under) => searchScreen({ ...common, item, githubRunner: deps.githubRunner }, under),
     redraw: redrawNow,

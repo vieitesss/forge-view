@@ -76,6 +76,12 @@ export interface Screen {
   footer?(): string | null;
   /** Every key this screen answers, for `?`. */
   help(): readonly HelpEntry[];
+  /**
+   * Whether this screen wants the terminal's mouse reports. The app asks the screen on top after
+   * every frame it draws, and asks the terminal for the mouse only while the answer is yes: the
+   * terminal's own text selection is the owner's everywhere else.
+   */
+  wantsMouse?(): boolean;
   /** Stops what the screen holds, if anything. */
   stop?(): void;
 }
