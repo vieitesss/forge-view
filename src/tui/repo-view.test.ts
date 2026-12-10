@@ -413,11 +413,11 @@ test("tab cycles the tabs, as the keymap says it does everywhere", () => {
   expect(active("PRs · open (1)")).toBe(true);
 });
 
-test("the footer is the sketch's line, whole: the app adds no keys of its own", () => {
-  const screen = repoView({ columns: 130, rows: 30 });
+test("the footer is the screen's own keys, then the ones every screen answers", () => {
+  const screen = repoView({ columns: 140, rows: 30 });
 
   expect(screen.screen().at(-1)).toBe(
-    "j/k move · enter open · 1/2 PRs/Issues · c open/closed · x untrack · J/K scroll preview · / search · ? help · esc back",
+    "j/k move · enter open · 1/2 PRs/Issues · c open/closed · x untrack · J/K scroll preview · o y link · R reload · / search · ? help · q back",
   );
 });
 

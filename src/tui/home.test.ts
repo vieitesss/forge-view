@@ -910,11 +910,14 @@ test("a repository's group header takes the focus band, and Home looks as it did
   expect(screen.app.cell(0, header()).bg).not.toBe(LIGHT.focusBg);
 });
 
-test("Home's footer is the sketch's line: the common keys, and the ones every screen answers", () => {
+test("Home's footer is its own keys and the ones every screen answers: p unpins", () => {
   const screen = busy(show());
 
-  // Home is the whole stack, so the app closes the line with quit.
-  expect(screen.screen().at(-1)?.trimEnd()).toBe("j/k move · enter open · J/K scroll preview · p pin/unpin · r repository · / search · ? help · q quit");
+  // Home is the whole stack, so the app closes the line with quit, and Home only unpins: its
+  // footer promises no pin.
+  expect(screen.screen().at(-1)?.trimEnd()).toBe(
+    "j/k move · enter open · J/K scroll preview · p unpin · r repository · o y link · R reload · / search · ? help · q quit",
+  );
 });
 
 test("? lists the header's key and the repository's key with the rest of Home's", () => {

@@ -471,6 +471,20 @@ test("the keys every screen answers work over a pushed screen: help, q back, ctr
   expect(quits()).toBe(1);
 });
 
+test("every footer ends with the same keys, and the help and the way out survive 80 columns", () => {
+  const { app } = stackOf();
+
+  // Home is the whole stack, so it says quit; a pushed screen says back. The keys before them are
+  // the same segment on every screen.
+  expect(app.screen().at(-1)?.trimEnd()).toBe("j k move · o y link · R reload · / search · ? help · q quit");
+
+  app.press("enter");
+  app.settle();
+  const pushed = app.screen().at(-1)?.trimEnd() ?? "";
+  expect(pushed).toBe("1 2 tabs · o y link · R reload · / search · ? help · q back");
+  expect([...pushed].length).toBeLessThanOrEqual(80);
+});
+
 test("a pasted q is text, not keys: the app does not quit on one", () => {
   const { app, quits } = stackOf();
 

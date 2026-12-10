@@ -1052,12 +1052,14 @@ test("the footer lists the tabs the Item has, its Links count, and U only where 
   expect(upToDate.screen().find((line) => line.includes(" tabs ·"))).not.toContain("U update branch");
 });
 
-test("the default footer ends with the keys every screen answers, after the page's own", () => {
+test("the default footer is the page's keys and the ones every screen answers", () => {
   const page = show();
   page.store.track("acme/busy");
   page.store.putItem("acme/busy", 7, detail(pr("acme/busy", 7)));
 
-  expect(page.screen().at(-1)?.trimEnd()).toBe("1/2/3 tabs · j k scroll · < > = split · L Links (0) · o open · y copy · R reload · ? help · q back");
+  expect(page.screen().at(-1)?.trimEnd()).toBe(
+    "1/2/3 tabs · j k scroll · < > = split · L Links (0) · o y link · R reload · / search · ? help · q back",
+  );
 });
 
 test("a Closing Link another PR records reads from this PR's side, naming it", () => {
@@ -1864,7 +1866,7 @@ test("the History tab says its own keys in the footer and in ?", () => {
   page.app.press("2");
   const footer = page.screen().find((line) => line.includes("enter fold"))!;
   expect(footer).toContain("j k move");
-  expect(footer).toContain("o y entry");
+  expect(footer).toContain("o y link");
   expect(footer).toContain("gd thread in the Diff");
   expect(footer).not.toContain("1/2/3 tabs");
 
