@@ -141,11 +141,61 @@ interface Run {
   rows: Line[];
 }
 
+/** What `row` says, the gaps a wrap puts between its pieces left out: the text two layouts of one body
+ * hold in common, one a row of its own and the other the piece of a row. */
+function bareText(row: Line): string {
+  return rowText(row).replace(/\s+/gu, "");
+}
+
+/**
+ * Which of `lines` — a body laid out at the pane's width — are a code block's rows, as `wide`, the same
+ * body laid out where no line overruns, reads the same text: null when the two layouts do not say the
+ * same words. A wrap can leave a row holding nothing but an inline code span, and such a row wears the
+ * style a block's row does: the wide layout, where no prose row is ever cut, is what says whether that
+ * text is a block's or the prose row above it carried.
+ */
+function codeRows(lines: readonly Line[], wide: readonly Line[], code: number): boolean[] | null {
+  const kinds: boolean[] = [];
+  /** The row of `lines` the scan is in, and how much of what it says the wide layout has read. */
+  let at = 0;
+  let from = 0;
+  for (const row of wide) {
+    const said = bareText(row);
+    const kind = isCodeRow(row, code);
+    // The rows of `lines` this one's text was drawn across, the first and the last perhaps in part.
+    let read = 0;
+    while (read < said.length) {
+      const piece = lines[at];
+      if (piece === undefined) return null;
+      if (from === 0) kinds.push(kind);
+      const have = bareText(piece);
+      const take = Math.min(have.length - from, said.length - read);
+      if (!said.startsWith(have.slice(from, from + take), read)) return null;
+      read += take;
+      from += take;
+      if (from === have.length) {
+        at += 1;
+        from = 0;
+      }
+    }
+  }
+  if (from !== 0) return null;
+  // A row left over says nothing: the gaps a block or a paragraph is drawn with, which no row of the
+  // wide layout holds.
+  for (; at < lines.length; at += 1) {
+    if (bareText(lines[at]!) !== "") return null;
+    kinds.push(false);
+  }
+  return kinds;
+}
+
 /** `lines` split into its runs, as the renderer drew them: a code block's rows are the ones carrying
- * the block's code style, and every other row is prose, a list, a table or a rule. */
-function runs(lines: readonly Line[], code: number): Run[] {
+ * the block's code style, and every other row is prose, a list, a table or a rule. `kindAt` says of a
+ * row whether it is a block's, for a layout read one way here and another by the wide one. */
+function runs(lines: readonly Line[], code: number, kindAt?: readonly boolean[]): Run[] {
   const out: Run[] = [];
-  for (const row of lines) {
+  for (let at = 0; at < lines.length; at += 1) {
+    const row = lines[at]!;
     const last = out[out.length - 1];
     // A blank row says nothing about what it belongs to: it stays with the run the row before it
     // made, so a block's empty line is the block's and a gap between two blocks is not code. An
@@ -156,7 +206,7 @@ function runs(lines: readonly Line[], code: number): Run[] {
       else out.push({ code: false, rows: [row] });
       continue;
     }
-    const kind = isCodeRow(row, code);
+    const kind = kindAt?.[at] ?? isCodeRow(row, code);
     if (last && last.code === kind) last.rows.push(row);
     else out.push({ code: kind, rows: [row] });
   }
@@ -475,7 +525,7 @@ function layoutBody(renderer: ReturnType<typeof createMarkdown>, source: string,
   // it is laid out as the code it is rather than as prose.
   const body = wrap ? source : fenceIndented(source);
   const lines = renderer.lines(body, columns);
-  const drawn = runs(lines, code);
+  let drawn = runs(lines, code);
   /** The mark on each row: with wrapping on, no row is cut or stepped, and none is marked. */
   const unmarked = lines.map(() => false);
   // A body the renderer reads no code in has nothing to cut, and nothing to look for: not scanning it
@@ -489,11 +539,22 @@ function layoutBody(renderer: ReturnType<typeof createMarkdown>, source: string,
   if (wrap && !fences.some((block) => apart(block.language))) return { lines, code: [], wide: 0, pending: false };
   // The same body laid out where no line overruns: there a block's line is one row, so those rows say
   // how many lines a block has, and what each of them says.
-  const whole = runs(renderer.lines(body, wideEnough(body, columns)), code);
-  // Two layouts that do not read the code alike leave nothing here to cut: the body keeps the rows the
-  // renderer gave it, as a wrapped one does.
-  const paired = whole.length === drawn.length && whole.every((run, at) => run.code === drawn[at]!.code);
-  if (!paired) return { lines, code: wrap ? [] : unmarked, wide: 0, pending: false };
+  const wideLines = renderer.lines(body, wideEnough(body, columns));
+  const whole = runs(wideLines, code);
+  // Two layouts that read the code alike are the layouts to cut: their runs are the same, run for run,
+  // so a block's rows in one are the rows of that block in the other.
+  const paired = (rows: readonly Run[]): boolean => whole.length === rows.length && whole.every((run, at) => run.code === rows[at]!.code);
+  if (!paired(drawn)) {
+    // A row a wrap left holding nothing but an inline code span wears the code style a block's row
+    // does, and such a row reads as a block of its own: the wide layout, where no prose row is cut,
+    // is what says it is the prose above it, so the rows at this width are read again with its word.
+    const kinds = codeRows(lines, wideLines, code);
+    const again = kinds === null ? null : runs(lines, code, kinds);
+    // Two layouts that read the code apart leave nothing here to cut: the body keeps the rows the
+    // renderer gave it, as a wrapped one does.
+    if (again === null || !paired(again)) return { lines, code: wrap ? [] : unmarked, wide: 0, pending: false };
+    drawn = again;
+  }
   const out: Line[] = [];
   const marked: boolean[] = [];
   /** Adds `row` to the body, marked when the pane may step it: only a block's line with something on

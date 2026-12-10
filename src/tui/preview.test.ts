@@ -99,6 +99,20 @@ test("a link with no text of its own draws its address, so it still shows and st
   }
 });
 
+test("a link whose text is only whitespace draws its address, so it still shows and still opens", () => {
+  // The same root as a link with no text, in the shape a body rarely carries: a label of a space or
+  // the `&nbsp;` GitHub writes, in an anchor or already written as Markdown.
+  const blank = show("<p>see [ ](https://x.test/a) end</p>", 52);
+  const anchor = show('<p>see <a href="https://x.test/a"> </a> end</p>', 52);
+  const nbsp = show('<p>see <a href="https://x.test/a">&nbsp;</a> end</p>', 52);
+
+  for (const one of [blank, anchor, nbsp]) {
+    const y = one.rowOf("see");
+    expect(one.screen[y]).toContain("https://x.test/a");
+    expect(one.app.cell(one.screen[y]!.indexOf("https://x.test/a"), y).link).toBe("https://x.test/a");
+  }
+});
+
 test("a ```diff block draws each line the way the website and GitHub do", () => {
   for (const columns of [60, 30]) {
     const { app, screen, rowOf, band } = show(DIFF, columns);
@@ -285,6 +299,19 @@ const TS = ["Before the block.", "", "```ts", "const count = 1;", "```", "", "Af
  * the highlighter read a block draws it plainly, and the one after it has its tokens. */
 const LUA = ["```lua", "local count = 1", "```"].join("\n");
 
+/** A body whose prose wraps, at a narrow width, into a row holding nothing but an inline code span:
+ * such a row wears the style a code block's row does, and the ```ts block after it is what says
+ * whether the layout still finds the body's blocks. */
+const WRAPPED = [
+  "- The pinned commit `441b93d` comes from prefapp/tfm#1386, which is still open and depends on",
+  "  the renderer already calling `providers.github.pages.https_enforced`",
+  "  (`packages/cdk8s_renderer/src/claims/github/pages.schema.ts`).",
+  "",
+  "```ts",
+  "const count = 1;",
+  "```",
+].join("\n");
+
 /** github-light-default's and github-dark-default's colour for a keyword, which `const` is and the
  * rest of a line is not (github-dark-default's number, for the block whose tab is widened under its
  * tokens). */
@@ -332,6 +359,16 @@ test("a ```ts block's code takes its language's colours, with wrapping on", asyn
 
 test("a ```ts block's code takes its language's colours, with wrapping off", async () => {
   const { app, at } = await coloured(TS, 40, false);
+  await highlighted();
+  app.settle();
+  expect(app.cell(at("const").x, at("const").y).fg).toBe(KEYWORD.light);
+});
+
+test("a ```ts block keeps its tokens where a narrow wrap leaves an inline code span on a row of its own", async () => {
+  // A list item's prose wraps so that one row of it holds nothing but the code span it carries, and
+  // that row is drawn in the style a block's row is: the layout's blocks must still be the body's
+  // own, so the block under it takes its colours as it does at any width.
+  const { app, at } = await coloured(WRAPPED, 46);
   await highlighted();
   app.settle();
   expect(app.cell(at("const").x, at("const").y).fg).toBe(KEYWORD.light);
