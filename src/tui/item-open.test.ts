@@ -147,10 +147,10 @@ const build = (): Tui => {
  * A TUI whose Allowlist holds `acme/busy`: one In-flight PR and one open Issue, each closed twin,
  * and every one of them cached as a full Item.
  */
-const busy = (): Tui => {
+const busy = async (): Promise<Tui> => {
   const tui = build();
   tui.store.track("acme/busy");
-  tui.store.putRepo(
+  await tui.store.putRepo(
     "acme/busy",
     listing("acme/busy", [pr("acme/busy", 7, { title: "Fix the thing" })], {
       openIssues: [issue("acme/busy", 280, { title: "Epic: provisioner reliability" })],
@@ -168,7 +168,7 @@ const busy = (): Tui => {
 };
 
 test("enter on an Item in Home opens its page: the trail says Home, the header the repository and the number", async () => {
-  const tui = busy();
+  const tui = await busy();
   await tui.text();
 
   const text = await tui.press("enter");
@@ -181,7 +181,7 @@ test("enter on an Item in Home opens its page: the trail says Home, the header t
 });
 
 test("a lone `l` on an Item in Home opens the same page", async () => {
-  const tui = busy();
+  const tui = await busy();
   await tui.text();
 
   await tui.press("j");
@@ -194,7 +194,7 @@ test("a lone `l` on an Item in Home opens the same page", async () => {
 });
 
 test("enter on an Item in the Repository view opens its page, in both tabs and both lists", async () => {
-  const tui = busy();
+  const tui = await busy();
   await tui.text();
   await tui.press("r");
 
@@ -223,7 +223,7 @@ test("enter on an Item in the Repository view opens its page, in both tabs and b
 });
 
 test("enter on an Item result opens its page in Search's place, and esc lands on Search's opener", async () => {
-  const tui = busy();
+  const tui = await busy();
   await tui.text();
   await tui.press("/");
   await tui.type("Fix the thing");

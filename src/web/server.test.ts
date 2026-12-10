@@ -67,7 +67,7 @@ const fakePoller = (
   repos: string[],
   options: {
     errors?: Record<string, string>;
-    onRefresh?: (repo: string) => void;
+    onRefresh?: (repo: string) => void | Promise<void>;
     onRefreshItem?: (repo: string, kind: string, number: number, force: boolean) => void;
     /** The Item read GitHub never answers: `refreshItem` answers `false`, as a failed read does. */
     itemRefreshFails?: boolean;
@@ -89,7 +89,8 @@ const fakePoller = (
     backOff: (error) => backedOff.push(error),
     refreshRepo: async (repo) => {
       refreshed.push(repo);
-      options.onRefresh?.(repo);
+      // The real poller's cycle is not over until its write is, so the fake waits for one too.
+      await options.onRefresh?.(repo);
     },
     refreshItem: async (repo, kind, number, refresh) => {
       options.onRefreshItem?.(repo, kind, number, refresh?.force === true);
@@ -215,8 +216,8 @@ test("Home lists cached In-flight PRs under their repository and hides repositor
   const { store, handler } = app();
   store.track("acme/busy");
   store.track("acme/quiet");
-  store.putRepo("acme/busy", listing("acme/busy", [pr("acme/busy", 7, { title: "Fix the thing" }), pr("acme/busy", 8, { inFlight: false, title: "Someone else's" })]));
-  store.putRepo("acme/quiet", listing("acme/quiet", [pr("acme/quiet", 1, { inFlight: false })]));
+  await store.putRepo("acme/busy", listing("acme/busy", [pr("acme/busy", 7, { title: "Fix the thing" }), pr("acme/busy", 8, { inFlight: false, title: "Someone else's" })]));
+  await store.putRepo("acme/quiet", listing("acme/quiet", [pr("acme/quiet", 1, { inFlight: false })]));
 
   const html = await (await get(handler, "/")).text();
 
@@ -229,7 +230,7 @@ test("Home lists cached In-flight PRs under their repository and hides repositor
 test("Home names itself in a visible h1 that says what the title says", async () => {
   const { store, handler } = app();
   store.track("acme/busy");
-  store.putRepo("acme/busy", listing("acme/busy", [pr("acme/busy", 7)]));
+  await store.putRepo("acme/busy", listing("acme/busy", [pr("acme/busy", 7)]));
 
   const html = await (await get(handler, "/")).text();
 
@@ -242,9 +243,9 @@ test("Home labels each repository's In-flight PRs and Pinned Issues, and leaves 
   store.track("acme/both");
   store.track("acme/prs");
   store.track("acme/pins");
-  store.putRepo("acme/both", listing("acme/both", [pr("acme/both", 7, { title: "Both a PR" })]));
-  store.putRepo("acme/prs", listing("acme/prs", [pr("acme/prs", 8, { title: "Only a PR" })]));
-  store.putRepo("acme/pins", listing("acme/pins", []));
+  await store.putRepo("acme/both", listing("acme/both", [pr("acme/both", 7, { title: "Both a PR" })]));
+  await store.putRepo("acme/prs", listing("acme/prs", [pr("acme/prs", 8, { title: "Only a PR" })]));
+  await store.putRepo("acme/pins", listing("acme/pins", []));
   store.putItem("acme/both", 12, pinnedIssue("acme/both", 12, { title: "Both a pin" }));
   store.putItem("acme/pins", 13, pinnedIssue("acme/pins", 13, { title: "Only a pin" }));
   store.pin("acme/both", 12);
@@ -271,7 +272,7 @@ test("Home labels each repository's In-flight PRs and Pinned Issues, and leaves 
 test("Home's empty line names both kinds it would show, and hands the client its own words", async () => {
   const { store, handler } = app();
   store.track("acme/quiet");
-  store.putRepo("acme/quiet", listing("acme/quiet", []));
+  await store.putRepo("acme/quiet", listing("acme/quiet", []));
 
   const html = await (await get(handler, "/")).text();
 
@@ -283,7 +284,7 @@ test("Home's empty line names both kinds it would show, and hands the client its
 test("Home shows a repository's Pinned Issues below its In-flight PRs, newest first, in the PR row's shape", async () => {
   const { store, handler } = app();
   store.track("acme/busy");
-  store.putRepo("acme/busy", listing("acme/busy", [pr("acme/busy", 7, { title: "Fix the thing" })]));
+  await store.putRepo("acme/busy", listing("acme/busy", [pr("acme/busy", 7, { title: "Fix the thing" })]));
   store.putItem("acme/busy", 11, pinnedIssue("acme/busy", 11, { title: "Older pin", updatedAt: "2026-05-01T08:00:00Z" }));
   store.putItem("acme/busy", 12, pinnedIssue("acme/busy", 12, { title: "Newer pin", updatedAt: "2026-05-03T08:00:00Z" }));
   store.pin("acme/busy", 11);
@@ -315,7 +316,7 @@ test("a row's title is its tooltip too, escaped like the text, so a clipped one 
   const { store, handler } = app();
   const title = `feat(state_repo_apps): add "reactive" label hydration & more`;
   store.track("acme/busy");
-  store.putRepo("acme/busy", listing("acme/busy", [pr("acme/busy", 7, { title })]));
+  await store.putRepo("acme/busy", listing("acme/busy", [pr("acme/busy", 7, { title })]));
 
   const escaped = `feat(state_repo_apps): add &quot;reactive&quot; label hydration &amp; more`;
   // Home's rows and a repository's rows clip their titles the same way, so both say the whole one.
@@ -327,7 +328,7 @@ test("a row's title is its tooltip too, escaped like the text, so a clipped one 
 test("a Pinned Issue's row says so in a class of its own, and the PR rows above it do not", async () => {
   const { store, handler } = app();
   store.track("acme/busy");
-  store.putRepo("acme/busy", listing("acme/busy", [pr("acme/busy", 7, { title: "Fix the thing" })]));
+  await store.putRepo("acme/busy", listing("acme/busy", [pr("acme/busy", 7, { title: "Fix the thing" })]));
   store.putItem("acme/busy", 12, pinnedIssue("acme/busy", 12, { title: "Newer pin" }));
   store.pin("acme/busy", 12);
 
@@ -340,7 +341,7 @@ test("a Pinned Issue's row says so in a class of its own, and the PR rows above 
 test("a repository with Pinned Issues and no In-flight PRs still gets a section", async () => {
   const { store, handler } = app();
   store.track("acme/pins");
-  store.putRepo("acme/pins", listing("acme/pins", [pr("acme/pins", 3, { inFlight: false })]));
+  await store.putRepo("acme/pins", listing("acme/pins", [pr("acme/pins", 3, { inFlight: false })]));
   store.putItem("acme/pins", 5, pinnedIssue("acme/pins", 5, { title: "Only a pin" }));
   store.pin("acme/pins", 5);
 
@@ -353,7 +354,7 @@ test("a repository with Pinned Issues and no In-flight PRs still gets a section"
 test("a Pinned Issue that closes leaves Home, and its pin goes with it", async () => {
   const { store, handler } = app();
   store.track("acme/busy");
-  store.putRepo("acme/busy", listing("acme/busy", []));
+  await store.putRepo("acme/busy", listing("acme/busy", []));
   store.putItem("acme/busy", 12, pinnedIssue("acme/busy", 12, { title: "Closing pin" }));
   store.pin("acme/busy", 12);
 
@@ -368,8 +369,9 @@ test("a Pinned Issue that closes leaves Home, and its pin goes with it", async (
 
 test("a streamed Home section drops a Pinned Issue its own refresh found closed", async () => {
   const poller = fakePoller(["acme/busy"], {
-    onRefresh: (repo) =>
-      store?.putRepo(repo, listing(repo, [], { closedLast30Days: [fullIssue(repo, 12, { state: "CLOSED" })] })),
+    onRefresh: async (repo) => {
+      await store?.putRepo(repo, listing(repo, [], { closedLast30Days: [fullIssue(repo, 12, { state: "CLOSED" })] }));
+    },
   });
   const { store: s, handler } = app({ poller });
   s.track("acme/busy");
@@ -401,7 +403,9 @@ test("a repository whose Pins are all Home shows streams its section in once its
     raw.close();
 
     const poller = fakePoller(["acme/pins"], {
-      onRefresh: (repo) => store?.putRepo(repo, listing(repo, [], { openIssues: [fullIssue(repo, 5, { title: "Only a pin" })] })),
+      onRefresh: async (repo) => {
+        await store?.putRepo(repo, listing(repo, [], { openIssues: [fullIssue(repo, 5, { title: "Only a pin" })] }));
+      },
     });
     const { store: s, handler } = app({ store: openStore(path, fakeClock()), poller });
     expect(s.pins()).toEqual([{ repo: "acme/pins", number: 5 }]);
@@ -476,7 +480,7 @@ test("the stylesheet is a linked asset under its content hash, cached forever, a
 test("a page goes out gzipped to a client that takes gzip, and as it stands to one that does not", async () => {
   const { store, handler } = app();
   store.track("acme/busy");
-  store.putRepo("acme/busy", listing("acme/busy", [pr("acme/busy", 7, { title: "Fix the thing" })]));
+  await store.putRepo("acme/busy", listing("acme/busy", [pr("acme/busy", 7, { title: "Fix the thing" })]));
 
   const zipped = await handler(asking("/"));
   expect(zipped.headers.get("content-encoding")).toBe("gzip");
@@ -644,7 +648,9 @@ test("review mode mounts the overlay script and the send route", async () => {
 
 test("a repository with no cached listing shows a skeleton, then its section once the poller has fetched it", async () => {
   const poller = fakePoller(["acme/fresh"], {
-    onRefresh: () => store?.putRepo("acme/fresh", listing("acme/fresh", [pr("acme/fresh", 3, { title: "Brand new" })])),
+    onRefresh: async () => {
+      await store?.putRepo("acme/fresh", listing("acme/fresh", [pr("acme/fresh", 3, { title: "Brand new" })]));
+    },
   });
   const { store: s, handler } = app({ poller });
   s.track("acme/fresh");
@@ -670,7 +676,7 @@ test("a skeleton section says which repository it is waiting for, in a line the 
 test("a poller error for a repository shows inline under its section", async () => {
   const { store: s, handler } = app({ poller: fakePoller(["acme/busy"], { errors: { "acme/busy": "HTTP 502" } }) });
   s.track("acme/busy");
-  s.putRepo("acme/busy", listing("acme/busy", [pr("acme/busy", 7)]));
+  await s.putRepo("acme/busy", listing("acme/busy", [pr("acme/busy", 7)]));
 
   const html = await (await get(handler, "/")).text();
 
@@ -680,7 +686,7 @@ test("a poller error for a repository shows inline under its section", async () 
 test("the hover card's data comes from the cache, and an unknown Item is a 404", async () => {
   const { store: s, handler } = app();
   s.track("acme/busy");
-  s.putRepo("acme/busy", listing("acme/busy", [pr("acme/busy", 7, { title: "Fix the thing" })]));
+  await s.putRepo("acme/busy", listing("acme/busy", [pr("acme/busy", 7, { title: "Fix the thing" })]));
 
   const hit = await get(handler, "/api/item/acme/busy/7");
   const miss = await get(handler, "/api/item/acme/busy/99");
@@ -727,7 +733,7 @@ const fullIssue = (repo: string, number: number, extra: Partial<Item> = {}): Ful
 test("the Repo page shows the repository as the GitHub link, both tabs with counts, and one row per Item", async () => {
   const { store, handler } = app();
   store.track("acme/app");
-  store.putRepo("acme/app", {
+  await store.putRepo("acme/app", {
     ...listing("acme/app", [pr("acme/app", 7, { title: "Fix the thing", author: "alice" })]),
     openIssues: [issue("acme/app", 12, { title: "Something broken", author: "bob" })],
   });
@@ -753,7 +759,7 @@ test("the Repo page shows the repository as the GitHub link, both tabs with coun
 test("a Repo row shows its author's GitHub avatar, with the login on hover", async () => {
   const { store, handler } = app();
   store.track("acme/app");
-  store.putRepo("acme/app", listing("acme/app", [pr("acme/app", 7, { author: "alice" })]));
+  await store.putRepo("acme/app", listing("acme/app", [pr("acme/app", 7, { author: "alice" })]));
 
   const row = (await (await get(handler, "/repo/acme/app")).text()).split(`<div class="pr-row">`)[1] ?? "";
 
@@ -769,7 +775,7 @@ test("an avatar's src percent-encodes the login, so no slash or query escapes th
 test("a Repo row whose author is null keeps the ghost text and shows no image", async () => {
   const { store, handler } = app();
   store.track("acme/app");
-  store.putRepo("acme/app", listing("acme/app", [pr("acme/app", 7, { author: null })]));
+  await store.putRepo("acme/app", listing("acme/app", [pr("acme/app", 7, { author: null })]));
 
   const row = (await (await get(handler, "/repo/acme/app")).text()).split(`<div class="pr-row">`)[1] ?? "";
 
@@ -780,7 +786,7 @@ test("a Repo row whose author is null keeps the ghost text and shows no image", 
 test("a draft PR row on the Repo page shows GitHub's draft octicon in the state slot and no Draft flag", async () => {
   const { store, handler } = app();
   store.track("acme/app");
-  store.putRepo("acme/app", listing("acme/app", [pr("acme/app", 7, { isDraft: true })]));
+  await store.putRepo("acme/app", listing("acme/app", [pr("acme/app", 7, { isDraft: true })]));
 
   const row = (await (await get(handler, "/repo/acme/app")).text()).split(`<div class="pr-row">`)[1] ?? "";
 
@@ -792,7 +798,7 @@ test("a draft PR row on the Repo page shows GitHub's draft octicon in the state 
 test("a PR row on the Repo page carries the same review and checks flags as Home's rows", async () => {
   const { store, handler } = app();
   store.track("acme/app");
-  store.putRepo("acme/app", listing("acme/app", [pr("acme/app", 7, { reviewDecision: "APPROVED", checks: "PENDING" })]));
+  await store.putRepo("acme/app", listing("acme/app", [pr("acme/app", 7, { reviewDecision: "APPROVED", checks: "PENDING" })]));
 
   const row = (await (await get(handler, "/repo/acme/app")).text()).split(`<div class="pr-row">`)[1] ?? "";
 
@@ -804,7 +810,7 @@ test("a Repo page's rows draw their icons from the page's one sprite instead of 
   const { store, handler } = app();
   store.track("acme/app");
   const busy = { reviewDecision: "APPROVED" as const, checks: "SUCCESS" as const, copilot: { verdict: "green" as const, pending: false } };
-  store.putRepo("acme/app", listing("acme/app", [pr("acme/app", 7, busy), pr("acme/app", 8, busy)]));
+  await store.putRepo("acme/app", listing("acme/app", [pr("acme/app", 7, busy), pr("acme/app", 8, busy)]));
 
   const html = await (await get(handler, "/repo/acme/app")).text();
   const rows = html.split(`<div class="pr-row">`).slice(1);
@@ -831,7 +837,9 @@ test("a Repo page's rows draw their icons from the page's one sprite instead of 
 
 test("a repository with no cached listing streams its tabs and lists in once the poller has fetched it", async () => {
   const poller = fakePoller(["acme/app"], {
-    onRefresh: () => store?.putRepo("acme/app", listing("acme/app", [pr("acme/app", 3, { title: "Brand new" })])),
+    onRefresh: async () => {
+      await store?.putRepo("acme/app", listing("acme/app", [pr("acme/app", 3, { title: "Brand new" })]));
+    },
   });
   const { store: s, handler } = app({ poller });
   s.track("acme/app");
@@ -850,7 +858,7 @@ test("a repository with no cached listing streams its tabs and lists in once the
 
 test("a repository outside the Allowlist says so and is never fetched", async () => {
   const asked: string[] = [];
-  const { handler } = app({ poller: fakePoller([], { onRefresh: (repo) => asked.push(repo) }) });
+  const { handler } = app({ poller: fakePoller([], { onRefresh: (repo) => void asked.push(repo) }) });
 
   const html = await (await get(handler, "/repo/other/thing")).text();
 
@@ -864,7 +872,7 @@ test("a repository outside the Allowlist says so and is never fetched", async ()
 test("an empty list on the Repo page is a muted line under a zero count", async () => {
   const { store, handler } = app();
   store.track("acme/app");
-  store.putRepo("acme/app", listing("acme/app", []));
+  await store.putRepo("acme/app", listing("acme/app", []));
 
   const html = await (await get(handler, "/repo/acme/app")).text();
 
@@ -877,7 +885,7 @@ test("an empty list on the Repo page is a muted line under a zero count", async 
 test("the Repo page's document carries one list, and its stream carries the other three", async () => {
   const { store, handler } = app();
   store.track("acme/app");
-  store.putRepo("acme/app", listing("acme/app", [pr("acme/app", 7, { title: "Open PR thing" })], {
+  await store.putRepo("acme/app", listing("acme/app", [pr("acme/app", 7, { title: "Open PR thing" })], {
     openIssues: [issue("acme/app", 12, { title: "Open issue thing" })],
     closedPRsLast30Days: [pr("acme/app", 3, { state: "MERGED", title: "Closed PR thing" })],
     closedLast30Days: [issue("acme/app", 9, { state: "CLOSED", title: "Closed issue thing" })],
@@ -909,7 +917,7 @@ test("the Repo page's document carries one list, and its stream carries the othe
 test("each Repo pane offers Open and Closed, the switch counting its own list while the tab keeps the open count", async () => {
   const { store, handler } = app();
   store.track("acme/app");
-  store.putRepo("acme/app", listing("acme/app", [pr("acme/app", 7), pr("acme/app", 8)], {
+  await store.putRepo("acme/app", listing("acme/app", [pr("acme/app", 7), pr("acme/app", 8)], {
     openIssues: [issue("acme/app", 12)],
     closedPRsLast30Days: [pr("acme/app", 3, { state: "MERGED" })],
     closedLast30Days: [issue("acme/app", 9, { state: "CLOSED" }), issue("acme/app", 10, { state: "CLOSED" })],
@@ -928,7 +936,7 @@ test("each Repo pane offers Open and Closed, the switch counting its own list wh
 test("the closed lists show merged PRs and closed issues with their state octicons and none of Home's flags", async () => {
   const { store, handler } = app();
   store.track("acme/app");
-  store.putRepo("acme/app", listing("acme/app", [], {
+  await store.putRepo("acme/app", listing("acme/app", [], {
     closedPRsLast30Days: [pr("acme/app", 3, { state: "MERGED", title: "Merged thing" })],
     closedLast30Days: [issue("acme/app", 9, { state: "CLOSED", title: "Closed thing" })],
   }));
@@ -950,7 +958,7 @@ test("the closed lists show merged PRs and closed issues with their state octico
 test("a closed-unmerged PR carries the closed PR octicon while a merged one keeps the merge icon", async () => {
   const { store, handler } = app();
   store.track("acme/app");
-  store.putRepo("acme/app", listing("acme/app", [], {
+  await store.putRepo("acme/app", listing("acme/app", [], {
     closedPRsLast30Days: [
       pr("acme/app", 4, { state: "CLOSED", closedAt: "2026-05-02T09:00:00Z", title: "Abandoned thing" }),
       pr("acme/app", 3, { state: "MERGED", title: "Merged thing" }),
@@ -969,7 +977,7 @@ test("a closed-unmerged PR carries the closed PR octicon while a merged one keep
 test("a draft closed without merging shows the closed PR octicon, while an open draft keeps the draft one", async () => {
   const { store, handler } = app();
   store.track("acme/app");
-  store.putRepo("acme/app", listing("acme/app", [pr("acme/app", 8, { isDraft: true })], {
+  await store.putRepo("acme/app", listing("acme/app", [pr("acme/app", 8, { isDraft: true })], {
     closedPRsLast30Days: [pr("acme/app", 4, { state: "CLOSED", isDraft: true, closedAt: "2026-05-02T09:00:00Z" })],
   }));
 
@@ -985,7 +993,7 @@ test("a draft closed without merging shows the closed PR octicon, while an open 
 test("an empty closed list says nothing was merged or closed in the last 30 days", async () => {
   const { store, handler } = app();
   store.track("acme/app");
-  store.putRepo("acme/app", listing("acme/app", [pr("acme/app", 7)]));
+  await store.putRepo("acme/app", listing("acme/app", [pr("acme/app", 7)]));
 
   const html = await (await get(handler, "/repo/acme/app")).text();
 
@@ -996,7 +1004,7 @@ test("an empty closed list says nothing was merged or closed in the last 30 days
 test("a row's number links to the Item on GitHub, so the browser's own menu can copy the link", async () => {
   const { store, handler } = app();
   store.track("acme/app");
-  store.putRepo("acme/app", listing("acme/app", [pr("acme/app", 7)], {
+  await store.putRepo("acme/app", listing("acme/app", [pr("acme/app", 7)], {
     closedPRsLast30Days: [pr("acme/app", 3, { state: "MERGED" })],
     closedLast30Days: [issue("acme/app", 9, { state: "CLOSED" })],
   }));
@@ -1013,7 +1021,7 @@ test("a row's number links to the Item on GitHub, so the browser's own menu can 
 test("a poller error for the repository shows inline on its Repo page", async () => {
   const { store: s, handler } = app({ poller: fakePoller(["acme/app"], { errors: { "acme/app": "HTTP 502" } }) });
   s.track("acme/app");
-  s.putRepo("acme/app", listing("acme/app", [pr("acme/app", 7)]));
+  await s.putRepo("acme/app", listing("acme/app", [pr("acme/app", 7)]));
 
   const html = await (await get(handler, "/repo/acme/app")).text();
 
@@ -1050,7 +1058,7 @@ test("page and asset routes answer GET and HEAD only; the send route answers POS
 test("a Home row shows review-decision and checks icons from the PR's fields", async () => {
   const { store, handler } = app();
   store.track("acme/app");
-  store.putRepo("acme/app", listing("acme/app", [
+  await store.putRepo("acme/app", listing("acme/app", [
     pr("acme/app", 1, { reviewDecision: "CHANGES_REQUESTED", checks: "FAILURE" }),
     pr("acme/app", 2),
   ]));
@@ -1070,7 +1078,7 @@ test("a Home row shows review-decision and checks icons from the PR's fields", a
 test("the approved and changes-requested flags are filled octicons, not stroked rings", async () => {
   const { store, handler } = app();
   store.track("acme/app");
-  store.putRepo("acme/app", listing("acme/app", [
+  await store.putRepo("acme/app", listing("acme/app", [
     pr("acme/app", 1, { reviewDecision: "APPROVED" }),
     pr("acme/app", 2, { reviewDecision: "CHANGES_REQUESTED" }),
   ]));
@@ -1088,7 +1096,7 @@ test("the approved and changes-requested flags are filled octicons, not stroked 
 test("a non-draft PR with no review decision asks for review, and a draft with none asks for nothing", async () => {
   const { store, handler } = app();
   store.track("acme/app");
-  store.putRepo("acme/app", listing("acme/app", [
+  await store.putRepo("acme/app", listing("acme/app", [
     pr("acme/app", 1, { reviewDecision: null }),
     pr("acme/app", 2, { isDraft: true, reviewDecision: null }),
   ]));
@@ -1104,7 +1112,7 @@ test("a non-draft PR with no review decision asks for review, and a draft with n
 test("a draft PR row on Home shows GitHub's draft octicon and no Draft flag", async () => {
   const { store, handler } = app();
   store.track("acme/app");
-  store.putRepo("acme/app", listing("acme/app", [pr("acme/app", 1, { isDraft: true })]));
+  await store.putRepo("acme/app", listing("acme/app", [pr("acme/app", 1, { isDraft: true })]));
 
   const row = (await (await get(handler, "/")).text()).split(`<div class="pr-row">`)[1] ?? "";
 
@@ -1508,7 +1516,7 @@ test("an Item never fetched shows a skeleton, then the page once the poller has 
 test("an Item never fetched shows the header its summary already knows while the read runs", async () => {
   const { store: s, handler } = app({ poller: fakePoller(["acme/app"]) });
   s.track("acme/app");
-  s.putRepo("acme/app", listing("acme/app", [pr("acme/app", 7, { title: "Fix the thing", state: "OPEN" })]));
+  await s.putRepo("acme/app", listing("acme/app", [pr("acme/app", 7, { title: "Fix the thing", state: "OPEN" })]));
 
   const html = await (await get(handler, "/item/acme/app/7")).text();
 
@@ -1713,7 +1721,7 @@ test("every page marks its GitHub link for the copy chord, with the title and th
   const { store, handler } = app();
   store.track("acme/app");
   store.putItem("acme/app", 5, detail("acme/app", 5));
-  store.putRepo("acme/app", listing("acme/app", [pr("acme/app", 7)]));
+  await store.putRepo("acme/app", listing("acme/app", [pr("acme/app", 7)]));
 
   const item = await (await get(handler, "/item/acme/app/5")).text();
   expect(item).toContain(`<a class="gh-ref" href="https://github.com/acme/app/pull/5" target="_blank" rel="noreferrer" ${MARKED}>acme/app#5</a>`);
@@ -1931,7 +1939,7 @@ test("the Relation Graph has the focus, its Link targets and the cached Items th
   const { store, handler } = app();
   store.track("acme/app");
   const links: Link[] = [{ repo: "acme/app", number: 2, kind: "closing" }, { repo: "acme/app", number: 3, kind: "mention" }];
-  store.putRepo("acme/app", listing("acme/app", [pr("acme/app", 2, { title: "Cached target", state: "MERGED" }), pr("acme/app", 5, { links: [{ repo: "ACME/app", number: 1, kind: "closing" }] })]));
+  await store.putRepo("acme/app", listing("acme/app", [pr("acme/app", 2, { title: "Cached target", state: "MERGED" }), pr("acme/app", 5, { links: [{ repo: "ACME/app", number: 1, kind: "closing" }] })]));
   store.putItem("acme/app", 1, withItem(pr("acme/app", 1, { links })));
 
   const html = await (await get(handler, "/item/acme/app/1")).text();
@@ -1990,7 +1998,7 @@ test("duplicate incoming Links, plain then closing, make one closing edge", asyn
   const { store, handler } = app();
   store.track("acme/app");
   const links: Link[] = [{ repo: "acme/app", number: 1, kind: "mention" }, { repo: "ACME/app", number: 1, kind: "closing" }];
-  store.putRepo("acme/app", listing("acme/app", [pr("acme/app", 5, { links })]));
+  await store.putRepo("acme/app", listing("acme/app", [pr("acme/app", 5, { links })]));
   store.putItem("acme/app", 1, withItem(pr("acme/app", 1, { links: [{ repo: "acme/app", number: 7, kind: "mention" }] })));
 
   const graph = graphOf(await (await get(handler, "/item/acme/app/1")).text())!;
@@ -2027,7 +2035,7 @@ test("a title with </script> cannot break out of the graph's JSON block", async 
   const { store, handler } = app();
   store.track("acme/app");
   const evil = `</script><img src=x onerror=alert(1)><!--`;
-  store.putRepo("acme/app", listing("acme/app", [pr("acme/app", 2, { title: evil })]));
+  await store.putRepo("acme/app", listing("acme/app", [pr("acme/app", 2, { title: evil })]));
   store.putItem("acme/app", 1, withItem(pr("acme/app", 1, { links: [{ repo: "acme/app", number: 2, kind: "mention" }] })));
 
   const html = await (await get(handler, "/item/acme/app/1")).text();
@@ -2042,7 +2050,7 @@ test("the Search picker's data comes from the cached listings, and no repository
   const poller = fakePoller(["acme/app"]);
   const { store, handler } = app({ poller });
   store.track("acme/app");
-  store.putRepo("acme/app", {
+  await store.putRepo("acme/app", {
     ...listing("acme/app", [pr("acme/app", 7, { title: "Fix the parser" })]),
     openIssues: [issue("acme/app", 12, { title: "Parser drops a byte" })],
     closedPRsLast30Days: [pr("acme/app", 3, { title: "Old parser", state: "MERGED" })],
@@ -2064,7 +2072,7 @@ test("the Search picker's data comes from the cached listings, and no repository
 test("a Search hit carries the draft flag, so a draft row marks itself", async () => {
   const { store, handler } = app();
   store.track("acme/app");
-  store.putRepo("acme/app", listing("acme/app", [pr("acme/app", 7, { isDraft: true })], {
+  await store.putRepo("acme/app", listing("acme/app", [pr("acme/app", 7, { isDraft: true })], {
     closedPRsLast30Days: [
       pr("acme/app", 3, { state: "MERGED" }),
       pr("acme/app", 4, { state: "CLOSED", isDraft: true }),
@@ -2155,7 +2163,7 @@ test("the sidebar's login may land after the first page, and the next page names
   let known: string | null = null;
   const { store, handler } = app({ login: () => known });
   store.track("acme/app");
-  store.putRepo("acme/app", listing("acme/app", [pr("acme/app", 7)]));
+  await store.putRepo("acme/app", listing("acme/app", [pr("acme/app", 7)]));
 
   // The site serves before the login is known (D1): the page is whole, the user line is not there.
   const early = await (await get(handler, "/")).text();
@@ -2227,7 +2235,7 @@ const postJson = (handler: ReturnType<typeof app>["handler"], path: string, body
 test("a PR Copilot never reviewed offers a request in the icon slot beside the flags", async () => {
   const { store, handler } = app();
   store.track("acme/busy");
-  store.putRepo("acme/busy", listing("acme/busy", [pr("acme/busy", 7)]));
+  await store.putRepo("acme/busy", listing("acme/busy", [pr("acme/busy", 7)]));
 
   const row = (await (await get(handler, "/")).text()).split(`<div class="pr-row">`)[1] ?? "";
   const button = tagOf(row, `data-copilot="acme/busy#7"`);
@@ -2246,7 +2254,7 @@ for (const [verdict, label] of [
   test(`a ${verdict} Verdict colours the icon and names it`, async () => {
     const { store, handler } = app();
     store.track("acme/busy");
-    store.putRepo("acme/busy", listing("acme/busy", [pr("acme/busy", 7, { copilot: { verdict, pending: false } })]));
+    await store.putRepo("acme/busy", listing("acme/busy", [pr("acme/busy", 7, { copilot: { verdict, pending: false } })]));
 
     const row = (await (await get(handler, "/")).text()).split(`<div class="pr-row">`)[1] ?? "";
     const button = tagOf(row, `data-copilot="acme/busy#7"`);
@@ -2261,7 +2269,7 @@ for (const [verdict, label] of [
 test("a pending review request shows the pending look on a disabled button", async () => {
   const { store, handler } = app();
   store.track("acme/busy");
-  store.putRepo("acme/busy", listing("acme/busy", [pr("acme/busy", 7, { copilot: { verdict: null, pending: true } })]));
+  await store.putRepo("acme/busy", listing("acme/busy", [pr("acme/busy", 7, { copilot: { verdict: null, pending: true } })]));
 
   const row = (await (await get(handler, "/")).text()).split(`<div class="pr-row">`)[1] ?? "";
   const button = tagOf(row, `data-copilot="acme/busy#7"`);
@@ -2274,7 +2282,7 @@ test("a pending review request shows the pending look on a disabled button", asy
 test("the owner's own draft offers no request button and shows only a status it has", async () => {
   const { store, handler } = app();
   store.track("acme/busy");
-  store.putRepo(
+  await store.putRepo(
     "acme/busy",
     listing("acme/busy", [
       pr("acme/busy", 7, { isDraft: true, copilot: { verdict: "yellow", pending: false } }),
@@ -2356,7 +2364,7 @@ test("a merged PR on the Repo page offers no request button", async () => {
   store.track("acme/app");
   // A listing cached before the merge still holds the row, and Copilot has no status for a
   // merged PR, so nothing in it can be asked for.
-  store.putRepo("acme/app", listing("acme/app", [pr("acme/app", 7), pr("acme/app", 3, { state: "MERGED", inFlight: false, copilot: null })]));
+  await store.putRepo("acme/app", listing("acme/app", [pr("acme/app", 7), pr("acme/app", 3, { state: "MERGED", inFlight: false, copilot: null })]));
 
   const body = await (await get(handler, "/repo/acme/app")).text();
 
@@ -2378,7 +2386,7 @@ test("a POST on a tracked PR asks the injected runner, then refreshes the Item a
   const requested: Array<[string, number]> = [];
   const refreshed: string[] = [];
   const poller = fakePoller(["acme/busy"], {
-    onRefresh: (repo) => refreshed.push(repo),
+    onRefresh: (repo) => void refreshed.push(repo),
     onRefreshItem: (repo, kind, number) => refreshed.push(`${repo}:${kind}:${number}`),
   });
   const { store: s, handler } = app({
@@ -2525,7 +2533,7 @@ test("the pin route takes POST and DELETE from this origin only", async () => {
 test("pinning is refused outside the Allowlist, for a PR and for a closed Issue", async () => {
   const { store: s, handler } = app();
   s.track("acme/busy");
-  s.putRepo("acme/busy", listing("acme/busy", [pr("acme/busy", 7)]));
+  await s.putRepo("acme/busy", listing("acme/busy", [pr("acme/busy", 7)]));
   s.putItem("acme/busy", 13, pinnedIssue("acme/busy", 13, { state: "CLOSED" }));
 
   expect((await post(handler, "/api/pin/other/thing/12")).status).toBe(404);
@@ -2540,7 +2548,7 @@ test("pinning is refused outside the Allowlist, for a PR and for a closed Issue"
 test("a refused pin answers with the sentence the owner reads, not the store's word for it", async () => {
   const { store: s, handler } = app();
   s.track("acme/busy");
-  s.putRepo("acme/busy", listing("acme/busy", [pr("acme/busy", 7)]));
+  await s.putRepo("acme/busy", listing("acme/busy", [pr("acme/busy", 7)]));
   s.putItem("acme/busy", 13, pinnedIssue("acme/busy", 13, { state: "CLOSED" }));
 
   expect(await (await post(handler, "/api/pin/other/thing/12")).text()).toBe("This is not a Tracked Repository");
@@ -2552,7 +2560,7 @@ test("a refused pin answers with the sentence the owner reads, not the store's w
 test("the Issue page's Pin button shows the pin the store holds, and only an open Issue gets one", async () => {
   const { store: s, handler } = app();
   s.track("acme/busy");
-  s.putRepo("acme/busy", listing("acme/busy", [pr("acme/busy", 7)]));
+  await s.putRepo("acme/busy", listing("acme/busy", [pr("acme/busy", 7)]));
   s.putItem("acme/busy", 12, pinnedIssue("acme/busy", 12));
   s.putItem("acme/busy", 13, pinnedIssue("acme/busy", 13));
   s.putItem("acme/busy", 14, pinnedIssue("acme/busy", 14, { state: "CLOSED" }));
@@ -2600,7 +2608,7 @@ test("a POST on a tracked, open PR updates its branch, waits for GitHub's merge 
   const refreshed: string[] = [];
   let landed: (() => void) | null = null;
   const poller = fakePoller(["acme/busy"], {
-    onRefresh: (repo) => refreshed.push(`repo:${repo}`),
+    onRefresh: (repo) => void refreshed.push(`repo:${repo}`),
     onRefreshItem: (repo, kind, number, force) => {
       refreshed.push(`${repo}:${kind}:${number}:force=${force}`);
       // GitHub had already landed this one: the first read after the write sees the new head.
@@ -2694,7 +2702,7 @@ test("the update route refuses an untracked repository, a merged or closed PR an
 test("a conflict answers 409 with GitHub's words, and refreshes nothing", async () => {
   const refreshed: string[] = [];
   const poller = fakePoller(["acme/busy"], {
-    onRefresh: (repo) => refreshed.push(`repo:${repo}`),
+    onRefresh: (repo) => void refreshed.push(`repo:${repo}`),
     onRefreshItem: (repo, kind, number) => refreshed.push(`${repo}:${kind}:${number}`),
   });
   const { store: s, handler } = app({
@@ -2915,7 +2923,7 @@ const sessionRow = (repo: string, number: number, kind: "pr-body" | "resolve-con
 test("untracking a repository with nothing to lose forgets it, cache and all", async () => {
   const { store: s, handler } = app();
   s.track("acme/busy");
-  s.putRepo("acme/busy", listing("acme/busy", [pr("acme/busy", 7)]));
+  await s.putRepo("acme/busy", listing("acme/busy", [pr("acme/busy", 7)]));
 
   const res = await post(handler, "/api/untrack/acme/busy");
 

@@ -143,10 +143,10 @@ const build = (options: { columns?: number; rows?: number; githubRunner?: GhRunn
 };
 
 /** A TUI whose Allowlist holds `acme/busy`: one In-flight PR, and one open Issue. */
-const busy = (options: { githubRunner?: GhRunner; columns?: number; rows?: number } = {}): Tui => {
+const busy = async (options: { githubRunner?: GhRunner; columns?: number; rows?: number } = {}): Promise<Tui> => {
   const tui = build(options);
   tui.store.track("acme/busy");
-  tui.store.putRepo(
+  await tui.store.putRepo(
     "acme/busy",
     listing("acme/busy", [pr("acme/busy", 7, { title: "Fix the thing" })], {
       openIssues: [issue("acme/busy", 280, { title: "Epic: provisioner reliability" })],
@@ -159,7 +159,7 @@ const busy = (options: { githubRunner?: GhRunner; columns?: number; rows?: numbe
 const SEARCH_FOOTER = "Search: type to filter";
 
 test("`/` opens Search over Home, which stays drawn behind it", async () => {
-  const tui = busy();
+  const tui = await busy();
   await tui.text();
 
   const text = await tui.press("/");
@@ -171,7 +171,7 @@ test("`/` opens Search over Home, which stays drawn behind it", async () => {
 });
 
 test("`/` opens Search over the Repository view, and `esc` goes back to it", async () => {
-  const tui = busy();
+  const tui = await busy();
   await tui.text();
   await tui.press("r");
 
@@ -187,7 +187,7 @@ test("`/` opens Search over the Repository view, and `esc` goes back to it", asy
 });
 
 test("a letter goes to the query, not to the keys the app keeps", async () => {
-  const tui = busy();
+  const tui = await busy();
   await tui.press("/");
 
   // `q` and `h` quit and go back everywhere else; in Search's query they are letters.
@@ -199,7 +199,7 @@ test("a letter goes to the query, not to the keys the app keeps", async () => {
 });
 
 test("`esc` closes Search and returns to the screen it was opened from", async () => {
-  const tui = busy();
+  const tui = await busy();
   await tui.press("/");
   await tui.type("q");
 
@@ -212,7 +212,7 @@ test("`esc` closes Search and returns to the screen it was opened from", async (
 });
 
 test("`enter` on a repository result takes Search's place, so `esc` there returns to the opener", async () => {
-  const tui = busy();
+  const tui = await busy();
   await tui.press("/");
   await tui.type("acme/busy");
 
@@ -227,7 +227,7 @@ test("`enter` on a repository result takes Search's place, so `esc` there return
 });
 
 test("`enter` on the offer to track tracks it, asks the poller and opens its Repository view", async () => {
-  const tui = busy();
+  const tui = await busy();
   await tui.press("/");
   await tui.type("acme/new");
 
@@ -244,7 +244,7 @@ test("`enter` on the offer to track tracks it, asks the poller and opens its Rep
 });
 
 test("a Track GitHub would not make says why in the footer, until the next key", async () => {
-  const tui = busy({ githubRunner: refusing() });
+  const tui = await busy({ githubRunner: refusing() });
   await tui.press("/");
   await tui.type("acme/nope");
 
@@ -263,7 +263,7 @@ test("a second `enter` while the offer's Track is in flight tracks it once", asy
   // The Track GitHub is checking, landed by the test once both keys have been pressed.
   const landing: Array<() => void> = [];
   const asked: string[] = [];
-  const tui = busy({
+  const tui = await busy({
     githubRunner: async (args) => {
       const repo = (args.at(-1) ?? "").replace(/^repos\//, "");
       asked.push(repo);
@@ -288,7 +288,7 @@ test("a second `enter` while the offer's Track is in flight tracks it once", asy
 });
 
 test("a Track the runner threw out of says why in the footer, until the next key", async () => {
-  const tui = busy({
+  const tui = await busy({
     githubRunner: async () => {
       throw new Error("gh threw");
     },
@@ -307,7 +307,7 @@ test("a Track the runner threw out of says why in the footer, until the next key
 });
 
 test("`enter` on an Item result opens its page in Search's place", async () => {
-  const tui = busy();
+  const tui = await busy();
   await tui.press("/");
   await tui.type("Fix");
 
@@ -319,7 +319,7 @@ test("`enter` on an Item result opens its page in Search's place", async () => {
 });
 
 test("`p` pins the Issue under the cursor through the store", async () => {
-  const tui = busy();
+  const tui = await busy();
   await tui.press("/");
   await tui.type("Epic");
   await tui.press("tab");
@@ -330,7 +330,7 @@ test("`p` pins the Issue under the cursor through the store", async () => {
 });
 
 test("`x` asks for `y`, and then untracks the repository through the store", async () => {
-  const tui = busy();
+  const tui = await busy();
   await tui.press("/");
   await tui.type("acme/busy");
   await tui.press("tab");
@@ -345,7 +345,7 @@ test("`x` asks for `y`, and then untracks the repository through the store", asy
 });
 
 test("`y` copies the result's GitHub link and raises the popup", async () => {
-  const tui = busy();
+  const tui = await busy();
   await tui.press("/");
   await tui.type("acme/busy");
   await tui.press("tab");
@@ -356,7 +356,7 @@ test("`y` copies the result's GitHub link and raises the popup", async () => {
 });
 
 test("`o` opens the result on GitHub", async () => {
-  const tui = busy();
+  const tui = await busy();
   await tui.press("/");
   await tui.type("acme/busy");
   await tui.press("tab");
@@ -367,7 +367,7 @@ test("`o` opens the result on GitHub", async () => {
 });
 
 test("`?` with the results focused shows the keys Search answers", async () => {
-  const tui = busy();
+  const tui = await busy();
   await tui.press("/");
   await tui.type("acme/busy");
   await tui.press("tab");
@@ -411,11 +411,11 @@ const typed = (text: string): Key => ({
   alone: true,
 });
 
-test("Search builds its index once a pass, and a keystroke matches the query in the one it built", () => {
+test("Search builds its index once a pass, and a keystroke matches the query in the one it built", async () => {
   const clock = fakeClock();
   const store = openStore(":memory:", clock);
   store.track("acme/busy");
-  store.putRepo(
+  await store.putRepo(
     "acme/busy",
     listing("acme/busy", [pr("acme/busy", 7, { title: "Fix the thing" })], { openIssues: [issue("acme/busy", 280)] }),
   );
@@ -459,7 +459,7 @@ test("Search builds its index once a pass, and a keystroke matches the query in 
 
 // The whole screen, so a layout change shows in the diff as the screen it draws (as in home.test.ts).
 test("Search draws the whole screen over Home", async () => {
-  const tui = busy();
+  const tui = await busy();
   await tui.text();
   await tui.press("/");
 
@@ -501,7 +501,7 @@ test("Search draws the whole screen over Home", async () => {
 
 test("`?` names the screen and groups its keys, and lists every key Search answers, at 80 and at 160 columns", async () => {
   for (const columns of [80, 160]) {
-    const tui = busy({ columns, rows: 40 });
+    const tui = await busy({ columns, rows: 40 });
     await tui.text();
     await tui.press("/");
     await tui.type("acme/busy");

@@ -122,10 +122,10 @@ const show = (options: { columns?: number; rows?: number } = {}): Screen => {
  * A Repository view on the test app: `acme/busy` holds one In-flight PR, so `r` on it pushes the
  * repository — the way the owner opens one.
  */
-const repoView = (options: { columns?: number; rows?: number } = {}, extra: Partial<RepoItems> = {}): Screen => {
+const repoView = async (options: { columns?: number; rows?: number } = {}, extra: Partial<RepoItems> = {}): Promise<Screen> => {
   const screen = show(options);
   screen.store.track("acme/busy");
-  screen.store.putRepo("acme/busy", listing("acme/busy", [pr("acme/busy", 7, { title: "Fix the thing" })], extra));
+  await screen.store.putRepo("acme/busy", listing("acme/busy", [pr("acme/busy", 7, { title: "Fix the thing" })], extra));
   screen.text();
   screen.app.press("r");
   screen.text();
@@ -135,8 +135,8 @@ const repoView = (options: { columns?: number; rows?: number } = {}, extra: Part
 /** The row the breadcrumb is on: the top bar, where the screen says where the owner is. */
 const trail = (screen: Screen): string => screen.screen()[0] ?? "";
 
-test("a repository view draws its breadcrumb, its two tabs with their counts, and the open list's Items", () => {
-  const screen = repoView({ columns: 120, rows: 30 }, { openIssues: [issue("acme/busy", 12)], closedLast30Days: [issue("acme/busy", 9, { state: "CLOSED" })] });
+test("a repository view draws its breadcrumb, its two tabs with their counts, and the open list's Items", async () => {
+  const screen = await repoView({ columns: 120, rows: 30 }, { openIssues: [issue("acme/busy", 12)], closedLast30Days: [issue("acme/busy", 9, { state: "CLOSED" })] });
 
   const text = screen.text();
 
@@ -150,8 +150,8 @@ test("a repository view draws its breadcrumb, its two tabs with their counts, an
   expect(text).toContain("acme/busy#7");
 });
 
-test("the tab strip is one row: the active tab bold, the other dim, and no box", () => {
-  const screen = repoView({ columns: 120, rows: 30 });
+test("the tab strip is one row: the active tab bold, the other dim, and no box", async () => {
+  const screen = await repoView({ columns: 120, rows: 30 });
 
   /** Where the label starts: its row, and the column it begins at. */
   const at = (label: string): { x: number; y: number } => {
@@ -182,8 +182,8 @@ test("the tab strip is one row: the active tab bold, the other dim, and no box",
   expect(screen.app.cell(at("Issues · open").x, at("Issues · open").y).bold).toBe(true);
 });
 
-test("1 and 2 and gp and gi switch tabs, and c toggles only the tab on screen", () => {
-  const screen = repoView({ columns: 120, rows: 30 }, { openIssues: [issue("acme/busy", 12)], closedPRsLast30Days: [pr("acme/busy", 5, { state: "MERGED" }), pr("acme/busy", 6, { state: "CLOSED" })] });
+test("1 and 2 and gp and gi switch tabs, and c toggles only the tab on screen", async () => {
+  const screen = await repoView({ columns: 120, rows: 30 }, { openIssues: [issue("acme/busy", 12)], closedPRsLast30Days: [pr("acme/busy", 5, { state: "MERGED" }), pr("acme/busy", 6, { state: "CLOSED" })] });
 
   screen.app.press("2");
   expect(screen.text()).toContain("Issues · open (1)");
@@ -208,10 +208,10 @@ test("1 and 2 and gp and gi switch tabs, and c toggles only the tab on screen", 
   expect(screen.text()).toContain("PRs · closed (2)");
 });
 
-test("an empty list says what the website says, and the closed ones say how far back they go", () => {
-  const screen = repoView({ columns: 120, rows: 30 });
+test("an empty list says what the website says, and the closed ones say how far back they go", async () => {
+  const screen = await repoView({ columns: 120, rows: 30 });
   // The poller lands nothing: every list is empty now.
-  screen.store.putRepo("acme/busy", listing("acme/busy", []));
+  await screen.store.putRepo("acme/busy", listing("acme/busy", []));
 
   expect(screen.text()).toContain(NO_OPEN_PRS);
   expect(screen.text()).not.toContain(CLOSED_WINDOW);
@@ -228,10 +228,10 @@ test("an empty list says what the website says, and the closed ones say how far 
   expect(screen.text()).toContain(CLOSED_WINDOW);
 });
 
-test("j and k move between the Items and the Preview follows", () => {
+test("j and k move between the Items and the Preview follows", async () => {
   const screen = show({ columns: 120, rows: 30 });
   screen.store.track("acme/busy");
-  screen.store.putRepo("acme/busy", listing("acme/busy", [pr("acme/busy", 7, { title: "First Item" }), pr("acme/busy", 8, { title: "Second Item" })]));
+  await screen.store.putRepo("acme/busy", listing("acme/busy", [pr("acme/busy", 7, { title: "First Item" }), pr("acme/busy", 8, { title: "Second Item" })]));
   screen.text();
   screen.app.press("r");
 
@@ -245,7 +245,7 @@ test("j and k move between the Items and the Preview follows", () => {
   expect(screen.text()).toContain("acme/busy#7");
 });
 
-test("the Preview shows a dependabot body's Markdown, its closed details, and no HTML tag", () => {
+test("the Preview shows a dependabot body's Markdown, its closed details, and no HTML tag", async () => {
   const screen = show({ columns: 120, rows: 30 });
   screen.store.track("acme/busy");
   const body = [
@@ -260,7 +260,7 @@ test("the Preview shows a dependabot body's Markdown, its closed details, and no
     "",
     "Dependabot will resolve any conflicts with this PR as long as you don't alter it yourself.",
   ].join("\n");
-  screen.store.putRepo("acme/busy", listing("acme/busy", [pr("acme/busy", 7, { title: "Bump tar from 7.5.23 to 7.5.24", body })]));
+  await screen.store.putRepo("acme/busy", listing("acme/busy", [pr("acme/busy", 7, { title: "Bump tar from 7.5.23 to 7.5.24", body })]));
   screen.text();
   screen.app.press("r");
 
@@ -271,8 +271,8 @@ test("the Preview shows a dependabot body's Markdown, its closed details, and no
   expect(text).toContain("Dependabot will resolve any conflicts");
 });
 
-test("the focused Item sits on the focus band, and the corner ages this repository's listing", () => {
-  const screen = repoView({ columns: 120, rows: 30 });
+test("the focused Item sits on the focus band, and the corner ages this repository's listing", async () => {
+  const screen = await repoView({ columns: 120, rows: 30 });
   const y = screen.screen().findIndex((line) => line.includes(`${NF.pullRequest} #7`));
 
   expect(screen.app.cell(0, y).bg).toBe(LIGHT.focusBg);
@@ -283,7 +283,7 @@ test("the focused Item sits on the focus band, and the corner ages this reposito
 });
 
 test("R reloads this repository, and the corner says so until it lands", async () => {
-  const screen = repoView({ columns: 120, rows: 30 });
+  const screen = await repoView({ columns: 120, rows: 30 });
 
   screen.app.press("R");
   expect(screen.refreshed).toEqual(["acme/busy"]);
@@ -292,8 +292,8 @@ test("R reloads this repository, and the corner says so until it lands", async (
   expect(screen.text()).toContain("updated just now");
 });
 
-test("p pins the focused open Issue and unpins it again", () => {
-  const screen = repoView({ columns: 120, rows: 30 }, { openIssues: [issue("acme/busy", 12)] });
+test("p pins the focused open Issue and unpins it again", async () => {
+  const screen = await repoView({ columns: 120, rows: 30 }, { openIssues: [issue("acme/busy", 12)] });
   screen.app.press("2");
 
   screen.app.press("p");
@@ -303,8 +303,8 @@ test("p pins the focused open Issue and unpins it again", () => {
   expect(screen.store.pins()).toEqual([]);
 });
 
-test("enter on an Item opens its page: the trail says which Item, and `esc` is the Repository view again", () => {
-  const screen = repoView({ columns: 120, rows: 30 });
+test("enter on an Item opens its page: the trail says which Item, and `esc` is the Repository view again", async () => {
+  const screen = await repoView({ columns: 120, rows: 30 });
 
   screen.app.press("enter");
 
@@ -322,8 +322,8 @@ test("enter on an Item opens its page: the trail says which Item, and `esc` is t
   expect(trail(screen)).toContain("Home › acme/busy › #7");
 });
 
-test("x asks before untracking, and y untracks the repository and goes back to Home", () => {
-  const screen = repoView({ columns: 120, rows: 30 });
+test("x asks before untracking, and y untracks the repository and goes back to Home", async () => {
+  const screen = await repoView({ columns: 120, rows: 30 });
 
   screen.app.press("x");
   expect(screen.screen().at(-1)).toContain("Untrack acme/busy? y/n");
@@ -335,8 +335,8 @@ test("x asks before untracking, and y untracks the repository and goes back to H
   expect(screen.text()).toContain("No Tracked Repositories yet.");
 });
 
-test("a repository untracked underneath the view says not tracked, not loading forever", () => {
-  const screen = repoView({ columns: 120, rows: 30 });
+test("a repository untracked underneath the view says not tracked, not loading forever", async () => {
+  const screen = await repoView({ columns: 120, rows: 30 });
   // Untracking from Search forgets everything held for it: the listing under this view is gone,
   // and nothing will fetch it again because it is outside the Allowlist.
   screen.store.untrack("acme/busy");
@@ -348,8 +348,8 @@ test("a repository untracked underneath the view says not tracked, not loading f
   expect(text).not.toContain("loading…");
 });
 
-test("x and any other key cancels: nothing is untracked and the footer goes back to the keys", () => {
-  const screen = repoView({ columns: 120, rows: 30 });
+test("x and any other key cancels: nothing is untracked and the footer goes back to the keys", async () => {
+  const screen = await repoView({ columns: 120, rows: 30 });
 
   screen.app.press("x");
   screen.app.press("n");
@@ -360,8 +360,8 @@ test("x and any other key cancels: nothing is untracked and the footer goes back
   expect(screen.screen().at(-1)).toContain("x untrack");
 });
 
-test("the untrack prompt says what the repository would lose, in the website's words", () => {
-  const screen = repoView({ columns: 120, rows: 30 }, { openIssues: [issue("acme/busy", 12)] });
+test("the untrack prompt says what the repository would lose, in the website's words", async () => {
+  const screen = await repoView({ columns: 120, rows: 30 }, { openIssues: [issue("acme/busy", 12)] });
   screen.store.pin("acme/busy", 12);
 
   screen.app.press("x");
@@ -369,20 +369,20 @@ test("the untrack prompt says what the repository would lose, in the website's w
   expect(screen.screen().at(-1)).toContain("Untrack acme/busy? Its 1 Pinned Issue will be deleted. y/n");
 });
 
-test("the repository view fits 200x40, and the Preview takes the right side at 100 columns and up", () => {
-  const wide = repoView({ columns: 200, rows: 40 }, { openIssues: [issue("acme/busy", 12)] });
+test("the repository view fits 200x40, and the Preview takes the right side at 100 columns and up", async () => {
+  const wide = await repoView({ columns: 200, rows: 40 }, { openIssues: [issue("acme/busy", 12)] });
 
   for (const line of wide.screen()) expect([...line].length).toBeLessThanOrEqual(200);
   expect(wide.text()).toContain("Preview");
   expect(wide.text()).toContain("PRs · open (1)");
 
-  const narrow = repoView({ columns: PREVIEW_MIN_COLUMNS - 1, rows: 30 });
+  const narrow = await repoView({ columns: PREVIEW_MIN_COLUMNS - 1, rows: 30 });
   expect(narrow.text()).not.toContain("Preview");
   expect(narrow.text()).toContain("PRs · open (1)");
 });
 
-test("a `|` sits between the PRs and Issues tabs, as the sketch draws them", () => {
-  const screen = repoView({ columns: 120, rows: 30 });
+test("a `|` sits between the PRs and Issues tabs, as the sketch draws them", async () => {
+  const screen = await repoView({ columns: 120, rows: 30 });
   /** The row the tabs are on, and the one `|` the tabs are `|` apart on. */
   const strip = (): string => screen.screen().find((line) => line.includes("· open")) ?? "";
 
@@ -394,8 +394,8 @@ test("a `|` sits between the PRs and Issues tabs, as the sketch draws them", () 
   expect(strip().split("|")).toHaveLength(2);
 });
 
-test("tab cycles the tabs, as the keymap says it does everywhere", () => {
-  const screen = repoView({ columns: 120, rows: 30 });
+test("tab cycles the tabs, as the keymap says it does everywhere", async () => {
+  const screen = await repoView({ columns: 120, rows: 30 });
   /** Whether the tab's label is drawn bold, as the active tab is. */
   const active = (label: string): boolean => {
     const lines = screen.screen();
@@ -413,31 +413,31 @@ test("tab cycles the tabs, as the keymap says it does everywhere", () => {
   expect(active("PRs · open (1)")).toBe(true);
 });
 
-test("the footer is the screen's own keys, then the ones every screen answers", () => {
-  const screen = repoView({ columns: 140, rows: 30 });
+test("the footer is the screen's own keys, then the ones every screen answers", async () => {
+  const screen = await repoView({ columns: 140, rows: 30 });
 
   expect(screen.screen().at(-1)).toBe(
     "j/k move · enter open · 1/2 PRs/Issues · c open/closed · x untrack · J/K scroll preview · o y link · R reload · / search · ? help · q back",
   );
 });
 
-test("the footer keeps its first keys, the help and the way out at 80 columns", () => {
-  const footer = repoView({ columns: 80, rows: 30 }).screen().at(-1)?.trimEnd() ?? "";
+test("the footer keeps its first keys, the help and the way out at 80 columns", async () => {
+  const footer = (await repoView({ columns: 80, rows: 30 })).screen().at(-1)?.trimEnd() ?? "";
 
   expect(footer).toBe("j/k move · enter open · o y link · R reload · / search · ? help · q back");
   expect([...footer].length).toBeLessThanOrEqual(80);
 });
 
-test("the Preview's keys are in the footer only while a Preview is drawn", () => {
-  const narrow = repoView({ columns: 95, rows: 30 });
+test("the Preview's keys are in the footer only while a Preview is drawn", async () => {
+  const narrow = await repoView({ columns: 95, rows: 30 });
   expect(narrow.screen().at(-1)).not.toContain("J/K scroll preview");
 
-  const wide = repoView({ columns: 140, rows: 30 });
+  const wide = await repoView({ columns: 140, rows: 30 });
   expect(wide.screen().at(-1)).toContain("J/K scroll preview");
 });
 
-test("`?` shows the keys the repository answers, its chords written as they are typed", () => {
-  const screen = repoView();
+test("`?` shows the keys the repository answers, its chords written as they are typed", async () => {
+  const screen = await repoView();
 
   screen.app.press("?");
   const text = screen.text();
@@ -447,16 +447,16 @@ test("`?` shows the keys the repository answers, its chords written as they are 
   expect(text).toContain("gg / G");
 });
 
-test("while x waits for its answer the footer is only the question", () => {
-  const screen = repoView({ columns: 130, rows: 30 });
+test("while x waits for its answer the footer is only the question", async () => {
+  const screen = await repoView({ columns: 130, rows: 30 });
 
   screen.app.press("x");
 
   expect(screen.screen().at(-1)?.trimEnd()).toBe("Untrack acme/busy? y/n");
 });
 
-test("an Item's number and state icon sit where Home puts them, and a closed PR carries no flags", () => {
-  const screen = repoView({ columns: PREVIEW_MIN_COLUMNS - 1, rows: 30 }, { closedPRsLast30Days: [pr("acme/busy", 5, { state: "MERGED" })] });
+test("an Item's number and state icon sit where Home puts them, and a closed PR carries no flags", async () => {
+  const screen = await repoView({ columns: PREVIEW_MIN_COLUMNS - 1, rows: 30 }, { closedPRsLast30Days: [pr("acme/busy", 5, { state: "MERGED" })] });
   screen.app.press("c");
 
   const lines = screen.screen();
@@ -467,9 +467,9 @@ test("an Item's number and state icon sit where Home puts them, and a closed PR 
 });
 
 // The whole screen, so a layout change shows in the diff as the screen it draws (as in home.test.ts).
-test("the Preview's box stands a blank column off the list, as Home's does", () => {
+test("the Preview's box stands a blank column off the list, as Home's does", async () => {
   // An Issue row carries no flags, so its title runs on to the list's last column.
-  const screen = repoView(
+  const screen = await repoView(
     { columns: 120, rows: 24 },
     { openIssues: [issue("acme/busy", 12, { title: "Provisioner fails with 401 after the GitHub App token expires" })] },
   );
@@ -485,8 +485,8 @@ test("the Preview's box stands a blank column off the list, as Home's does", () 
   expect(screen.app.cell(box - 1, row).text).toBe(" ");
 });
 
-test("a repository view draws the whole screen", () => {
-  const screen = repoView(
+test("a repository view draws the whole screen", async () => {
+  const screen = await repoView(
     { columns: 120, rows: 24 },
     { openIssues: [issue("acme/busy", 12, { title: "Pin me" })], closedLast30Days: [issue("acme/busy", 9, { state: "CLOSED" })] },
   );
@@ -519,9 +519,9 @@ test("a repository view draws the whole screen", () => {
   `);
 });
 
-test("`?` names the screen and groups its keys, and lists every key the repository answers, at 80 and at 160 columns", () => {
+test("`?` names the screen and groups its keys, and lists every key the repository answers, at 80 and at 160 columns", async () => {
   for (const columns of [80, 160]) {
-    const screen = repoView({ columns, rows: 40 });
+    const screen = await repoView({ columns, rows: 40 });
     screen.app.press("?");
     const box = screen.text();
 
