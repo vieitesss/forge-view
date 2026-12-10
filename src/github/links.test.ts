@@ -126,24 +126,21 @@ test("a sub-issue relation never makes an Item its own Link", () => {
 });
 
 test("a 200k-character unbroken token is scanned in linear time", () => {
-  // Four times the token, about four times the work: a scan that looked back over the token took
-  // sixteen. Both sizes are measured in the same rounds so a slow moment lands on both, and each
-  // is the fastest of its runs, so neither is a machine's worst frame.
-  let short = Infinity;
-  let long = Infinity;
-  for (let run = 0; run < 5; run++) {
-    for (const chars of [200_000, 800_000]) {
-      const body = `${"a".repeat(chars)} #42`;
-      const started = performance.now();
-      parseLinks(body, self.repo, self.number);
-      const took = performance.now() - started;
-      if (chars === 200_000) short = Math.min(short, took);
-      else long = Math.min(long, took);
-    }
-  }
-
-  expect(parseLinks(`${"a".repeat(200_000)} #42`, self.repo, self.number)).toEqual([{ repo: "acme/widgets", number: 42 }]);
-  expect(long / short).toBeLessThan(8);
+  // Four times the token, about four times the walk: a token that ends in an owner/name reference
+  // is read back over once, where a scan that looked back over it for every reference read it
+  // sixteen times. The characters the scan walked is what says so: a clock would only say how fast
+  // this machine is.
+  const walked = (chars: number): number => {
+    const work = { walked: 0 };
+    const repo = "a".repeat(chars) + "/b";
+    expect(parseLinks(repo + "#42", self.repo, self.number, work)).toEqual([{ repo, number: 42 }]);
+    return work.walked;
+  };
+  const short = walked(200_000);
+  const long = walked(800_000);
+  // The scan read the whole token back over, so a walk that stopped reading is not counted as cheap.
+  expect(short).toBeGreaterThanOrEqual(200_000);
+  expect(long).toBeLessThan(8 * short);
 });
 
 test("a reference inside inline code or a fenced block is not a Link", () => {
