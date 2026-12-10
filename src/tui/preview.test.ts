@@ -305,6 +305,19 @@ test("a ```ts block's code takes its language's colours, with wrapping off", asy
   expect(app.cell(at("const").x, at("const").y).fg).toBe(KEYWORD.light);
 });
 
+test("a fenced block inside a blockquote does not stop the blocks after it taking their colours", async () => {
+  const source = ["> ```ts", "> const a = 1;", "> ```", "", "```ts", "const b = 2;", "```"].join("\n");
+  const { app, at } = await coloured(source, 40);
+  await highlighted();
+  app.settle();
+  // The unquoted block is the one the quoted fence must not stand in for.
+  const plain = at("const b");
+  expect(app.cell(plain.x, plain.y).fg).toBe(KEYWORD.light);
+  // And the quoted block takes the colours of the language its fence names too.
+  const quoted = at("const a");
+  expect(app.cell(quoted.x, quoted.y).fg).toBe(KEYWORD.light);
+});
+
 test("a token is drawn in the colour of the scheme the terminal is on", async () => {
   usePalette(DARK);
   try {

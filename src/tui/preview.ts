@@ -54,20 +54,33 @@ interface Fence {
   language: string;
 }
 
+/** A line without the quote bars before it, one per quote it sits in: the line the renderer draws
+ * for a line a body writes inside a quote. */
+function unquoted(line: string): string {
+  return line.replace(/^(?: {0,3}> ?)+/, "");
+}
+
 /** The fenced blocks in `source`, in the order the source has them: what a block is written in, which
- * the renderer reads not at all, so the body's own fences are what says it. */
+ * the renderer reads not at all, so the body's own fences are what says it. A fence inside a quote is
+ * read without the bars that quote it, since the renderer draws its block without them. */
 function fencedBlocks(source: string): Fence[] {
   const lines = source.split("\n");
   const blocks: Fence[] = [];
   for (let index = 0; index < lines.length; index++) {
-    const open = FENCE.exec(lines[index] ?? "");
+    const line = lines[index] ?? "";
+    const quoted = QUOTE_LINE.test(line);
+    const open = FENCE.exec(quoted ? unquoted(line) : line);
     if (!open) continue;
     const marker = open[1] ?? "";
     const language = (open[2] ?? "").trim().split(/\s+/)[0]?.toLowerCase() ?? "";
     const body: string[] = [];
     index++;
-    while (index < lines.length && !(lines[index] ?? "").trim().startsWith(marker)) {
-      body.push(lines[index] ?? "");
+    while (index < lines.length) {
+      const inner = lines[index] ?? "";
+      // A quoted block ends with its quote: a line outside the quote is the body's again.
+      if (quoted && !QUOTE_LINE.test(inner)) break;
+      if ((quoted ? unquoted(inner) : inner).trim().startsWith(marker)) break;
+      body.push(inner);
       index++;
     }
     blocks.push({ body, language });
@@ -122,9 +135,11 @@ function runs(lines: readonly Line[], code: number): Run[] {
   for (const row of lines) {
     const last = out[out.length - 1];
     // A blank row says nothing about what it belongs to: it stays with the run the row before it
-    // made, so a block's empty line is the block's and a gap between two blocks is not code.
+    // made, so a block's empty line is the block's and a gap between two blocks is not code. An
+    // empty row is a gap — two fences drawn back to back leave one — and a block's own empty line
+    // is the block's prefix alone, so only that one stays in the code run.
     if (isBlankRow(row, code)) {
-      if (last) last.rows.push(row);
+      if (last && !(last.code && row.length === 0)) last.rows.push(row);
       else out.push({ code: false, rows: [row] });
       continue;
     }
@@ -145,10 +160,13 @@ function wideEnough(source: string, columns: number): number {
 
 /** Whether a fenced block's lines are these: the renderer copies a block's lines into its rows as they
  * are, so a block is the one whose lines a run of rows says. The blank lines a block has at either
- * end say nothing about which block it is: they are the body's own, and a run carries them. */
+ * end say nothing about which block it is: they are the body's own, and a run carries them. A quoted
+ * block's lines carry the quote's bars and the renderer draws them without, so the bars are taken off
+ * before the two are compared. */
 function sameLines(body: readonly string[], lines: readonly string[]): boolean {
+  const stripped = (line: string): string => unquoted(line).trim();
   const trimmed = (list: readonly string[]): string[] => {
-    const said = list.map((line) => line.trim());
+    const said = list.map(stripped);
     while (said.length && !said[said.length - 1]) said.pop();
     while (said.length && !said[0]) said.shift();
     return said;
@@ -156,6 +174,14 @@ function sameLines(body: readonly string[], lines: readonly string[]): boolean {
   const one = trimmed(body);
   const other = trimmed(lines);
   return one.length === other.length && one.every((line, at) => line === other[at]);
+}
+
+/** Where the block whose lines these are sits in `fences`, looking from `from` on: -1 for a run the
+ * source does not fence, which is code and nothing more. A block that matches no fence leaves the
+ * search where it was, so it does not stand in for the blocks after it. */
+function fenceAt(fences: readonly Fence[], written: readonly string[], from: number): number {
+  for (let at = from; at < fences.length; at++) if (sameLines(fences[at]!.body, written)) return at;
+  return -1;
 }
 
 /** What a diff's line is drawn in: the added, removed and hunk lines their own colours, a file's
@@ -380,8 +406,9 @@ function layoutBody(renderer: ReturnType<typeof createMarkdown>, source: string,
     // are this block's names it, and a run the source does not fence is code and nothing more.
     const block = whole[at]!.rows;
     const written = block.map(codeText);
-    while (fence < fences.length && !sameLines(fences[fence]!.body, written)) fence++;
-    const language = fences[fence++]?.language ?? "";
+    const found = fenceAt(fences, written, fence);
+    const language = found === -1 ? "" : fences[found]!.language;
+    if (found !== -1) fence = found + 1;
     let rows: Line[];
     if (DIFF_LANGUAGES.has(language)) {
       rows = wrap ? drawDiff(run.rows, written, frame, columns) : block.map((row, line) => diffRow(row, written[line] ?? "", frame, columns));
