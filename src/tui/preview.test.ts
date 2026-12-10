@@ -5,7 +5,7 @@ import type { CheckRun, Item } from "../github/index.ts";
 import { whenHighlighted } from "../highlight.ts";
 import { flagWords } from "./icons.ts";
 import { DARK, LIGHT, usePalette } from "./palette.ts";
-import { drawPreview, markdownLines, type PreviewSubject } from "./preview.ts";
+import { drawPreview, FENCE_FRAME_LINES, fencedLinesRead, markdownLines, type Laid, type PreviewSubject } from "./preview.ts";
 
 /** A body with a diff in it: a file's headers, a hunk's header, context, a removed and two added
  * lines, the second one past any narrow block. */
@@ -373,6 +373,47 @@ test("a block laid before its tokens land is drawn plainly, and laid again for t
   expect(kept.pending).toBe(false);
   // The layout with the tokens in it is the one the frames after it are drawn from.
   expect(lay(app.frame, LUA, 40)).toBe(kept);
+});
+
+test("a block too long for one frame is read a piece at a time, and every row ends coloured", async () => {
+  const rows = 1_000;
+  const source = [
+    "```ts",
+    ...Array.from({ length: rows }, (_, line) => `export const v${line} = compute(${line}, "s") + other.call(a, b); // note`),
+    "```",
+  ].join("\n");
+  const lay = markdownLines();
+  /** Every layout the screen was drawn from: the last one is what the frame drew. */
+  const drawn: Laid[] = [];
+  const app = createTestApp({
+    columns: 80,
+    rows: 26,
+    view: (frame) => {
+      const laid = lay(frame, source, 80);
+      drawn.push(laid);
+      // The block's tail: the rows the first frames have not read yet are the ones to watch.
+      drawLines(frame, frame.rect, laid.lines.slice(-25), 0);
+    },
+  });
+  await highlighted();
+  // The frame the first tokens land on reads its budget's lines and no more...
+  const before = fencedLinesRead();
+  app.settle();
+  const read = fencedLinesRead() - before;
+  expect(read).toBeGreaterThan(0);
+  expect(read).toBeLessThanOrEqual(FENCE_FRAME_LINES);
+  // ...so the block's last line is still the plain code it was, and no layout to keep.
+  expect(drawn.at(-1)!.pending).toBe(true);
+  const plain = at(app, `export const v${rows - 1}`);
+  expect(app.cell(plain.x, plain.y).fg).toBe(defaultTheme.code.fg ?? "default");
+  // The frames after it read on, and the last line takes the colour of its keyword.
+  for (let frame = 0; frame < 4 * Math.ceil(rows / FENCE_FRAME_LINES) && drawn.at(-1)!.pending; frame++) app.settle();
+  expect(drawn.at(-1)!.pending).toBe(false);
+  const inked = at(app, `export const v${rows - 1}`);
+  expect(app.cell(inked.x, inked.y).fg).toBe(KEYWORD.light);
+  // Every row read is the one layout the frames after it are drawn from.
+  const kept = drawn.at(-1)!;
+  expect(lay(app.frame, source, 80)).toBe(kept);
 });
 
 test("the Preview draws a body's ```ts block in its language's colours", async () => {

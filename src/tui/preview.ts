@@ -7,7 +7,7 @@ import { createMarkdown, drawBox, drawLines, mergeStyles, text, truncate, widthO
 import type { Item, ListedPR } from "../github/index.ts";
 import { linkRows } from "../github/links.ts";
 import { ago } from "../home.ts";
-import { fenceLanguage, highlightFence, whenHighlighted, type Highlighted, type Token } from "../highlight.ts";
+import { fenceLanguage, highlightFence, highlightFenceChunk, whenHighlighted, type Highlighted, type Token } from "../highlight.ts";
 import type { Store } from "../store/index.ts";
 import { htmlToMarkdown } from "./body.ts";
 import { ageText, drawScrollMark } from "./chrome.ts";
@@ -18,6 +18,19 @@ import { palette, type Palette, type Tone } from "./palette.ts";
 
 /** Under this many columns the Preview hides and the list takes the screen (ADR 0006). */
 export const PREVIEW_MIN_COLUMNS = 100;
+
+/** How many lines of a fenced block one frame reads at most: a block longer than this — a generated
+ * file pasted into a body — is read a piece per frame, so the frame its tokens land on is not one that
+ * waits for the whole block. */
+export const FENCE_FRAME_LINES = 72;
+
+/** How many of those lines one piece holds: the grammar state carried between pieces is what lets a
+ * frame stop after any of them, so a piece stays small enough to be a frame's own cost. */
+const FENCE_PIECE = 12;
+
+/** How long a frame's reading may take, in milliseconds, whatever `FENCE_FRAME_LINES` leaves of its
+ * budget: what keeps a frame short on a machine slower than the one the line count was picked on. */
+const FENCE_FRAME_MS = 20;
 
 /** A fenced block's opening fence: its marker, and the language written after it. */
 const FENCE = /^ {0,3}(`{3,}|~{3,})(.*)$/;
@@ -353,13 +366,105 @@ function inkedRows(rows: readonly Line[], written: readonly string[], tokens: Hi
   return out;
 }
 
+/** The grammar state one piece of a block leaves for the next: `highlightFenceChunk`'s own. */
+type Continuation = Parameters<typeof highlightFenceChunk>[2];
+
+/** One block being read, by its fence's language and its text: the tokens of the lines read so far,
+ * from the block's first, and the grammar state the next piece starts from. Kept across frames, and
+ * across the layouts of one body, so a block read once is not read again for another width. */
+interface Reading {
+  readonly tokens: (readonly Token[])[];
+  state: Continuation;
+  /** True once the block has been read to its last line, or nothing here will ever read it. */
+  done: boolean;
+}
+
+/** What one frame may still spend reading a body's fenced blocks: the lines of its budget left, and
+ * when its reading began, so a slow machine reads fewer at that count than a fast one. */
+interface Budget {
+  lines: number;
+  started: number;
+}
+
+/** How many lines this module has read for fenced blocks, one per line of a piece: what
+ * `preview.test.ts` counts to tell a frame bounded by its budget from one that reads a whole block — a
+ * clock would only say how fast the machine is. */
+let fenceLines = 0;
+
+/** The lines read for fenced blocks so far. */
+export const fencedLinesRead = (): number => fenceLines;
+
+/** The reading of `info`'s block of these `lines`, started when this is the first frame to ask. */
+function readingOf(readings: Map<string, Reading>, info: string, lines: readonly string[]): Reading {
+  const key = `${info}\u0000${lines.join("\n")}`;
+  const known = readings.get(key);
+  if (known !== undefined) return known;
+  const read: Reading = { tokens: [], state: null, done: lines.length === 0 };
+  remember(readings, key, read);
+  return read;
+}
+
+/**
+ * Reads on in `read` toward the block's last line, as far as this frame's `budget` reaches: a block the
+ * budget holds whole is read in one go, and a longer one a piece at a time, each piece picking up the
+ * grammar state the one before it left. "more" while the block has lines this frame did not reach,
+ * "waiting" while the highlighter is still loading the language — the frame it lands on reads on —
+ * and null when the block is read out, or when nothing here reads it at all.
+ */
+function readOn(info: string, lines: readonly string[], read: Reading, budget: Budget, frame: Frame): "more" | "waiting" | null {
+  if (read.done) return null;
+  // A block the frame's budget holds whole is read in one go, which is most blocks, and the highlighter
+  // keeps its tokens for every body that shows the same block.
+  if (read.tokens.length === 0 && lines.length <= budget.lines) {
+    const tokens = highlightFence(info, lines.join("\n"));
+    if (tokens === null) return absent(read, frame);
+    read.tokens.push(...tokens);
+    read.done = true;
+    spend(budget, lines.length);
+    return null;
+  }
+  // A longer one is read a piece at a time, no further than this frame's budget reaches: the rows it
+  // does not reach keep the block's own ink until a later frame reads the lines they are from.
+  while (read.tokens.length < lines.length) {
+    if (budget.lines <= 0 || performance.now() - budget.started >= FENCE_FRAME_MS) return "more";
+    const from = read.tokens.length;
+    const piece = lines.slice(from, from + Math.min(FENCE_PIECE, budget.lines));
+    const chunk = highlightFenceChunk(info, piece.join("\n"), read.state);
+    if (chunk === null) return absent(read, frame);
+    // Shiki hands back one array per line of the piece: a piece it reads as fewer keeps its lines'
+    // places, so a later piece's tokens still land on the lines they are the tokens of.
+    const got = chunk.tokens.slice(0, piece.length);
+    while (got.length < piece.length) got.push([]);
+    read.tokens.push(...got);
+    read.state = chunk.state;
+    spend(budget, piece.length);
+  }
+  read.done = true;
+  return null;
+}
+
+/** Counts `lines` read against the frame's budget: one more line of a block, in this frame's time. */
+function spend(budget: Budget, lines: number): void {
+  budget.lines -= lines;
+  fenceLines += lines;
+}
+
+/** The block a frame's reading could not reach: waiting for the language the highlighter is still
+ * loading, or a block nothing here will ever read — one whose language it could not load — which is
+ * drawn plainly from now on. */
+function absent(read: Reading, frame: Frame): "waiting" | null {
+  if (whenHighlighted(() => frame.redraw())) return "waiting";
+  read.done = true;
+  return null;
+}
+
 /**
  * `source`, a body, laid out for `columns` and the owner's `wrap`: the rows the renderer drew, with a
  * code block's lines taken from a layout wide enough to hold each of them on one row. A diff draws in
  * the colours GitHub gives it; with `wrap` off a block's lines are one row each, cut at the pane's
  * edge, and every row of them is marked so the pane can step them sideways.
  */
-function layoutBody(renderer: ReturnType<typeof createMarkdown>, source: string, frame: Frame, columns: number, wrap: boolean): Laid {
+function layoutBody(renderer: ReturnType<typeof createMarkdown>, source: string, frame: Frame, columns: number, wrap: boolean, readings: Map<string, Reading>): Laid {
   const code = frame.styles.style(frame.theme.code);
   // The renderer reads no indented code block: with the lines cut, a run of them is fenced first, so
   // it is laid out as the code it is rather than as prose.
@@ -392,9 +497,12 @@ function layoutBody(renderer: ReturnType<typeof createMarkdown>, source: string,
     out.push(row);
     marked.push(!wrap && preformatted && rowText(row).trim() !== "");
   };
-  /** Whether a block was drawn in plain code because the highlighter had not read it yet: the rows it
-   * was drawn on are no layout to keep, and the frame the tokens land on lays it again. */
+  /** Whether a block was drawn without its tokens — in plain code because the highlighter had not
+   * read it yet, or because it has not read all of it yet: such rows are no layout to keep, and the
+   * frames the tokens land on draw them. */
   let pending = false;
+  /** What this frame may still spend reading a block's lines: nothing until the first block asks. */
+  let budget: Budget | null = null;
   let fence = 0;
   for (let at = 0; at < drawn.length; at++) {
     const run = drawn[at]!;
@@ -416,9 +524,20 @@ function layoutBody(renderer: ReturnType<typeof createMarkdown>, source: string,
       // The block's lines as the renderer drew them — a tab already the two spaces it widens one to,
       // the indent of a list or a quote already taken out — are what the highlighter reads, so a token
       // covers exactly the characters drawn in its colour.
-      const tokens = highlightFence(language, written.join("\n"));
-      if (tokens === null && fenceLanguage(language) !== null) pending = whenHighlighted(() => frame.redraw()) || pending;
-      rows = tokens === null ? (wrap ? run.rows : block) : inkedRows(wrap ? run.rows : block, written, tokens, frame, code);
+      budget ??= { lines: FENCE_FRAME_LINES, started: performance.now() };
+      const read = readingOf(readings, language, written);
+      const more = readOn(language, written, read, budget, frame);
+      if (more === "more") {
+        // The block has lines this frame did not reach: the next frame reads them, and until then they
+        // are the plain code they were.
+        pending = true;
+        frame.redraw();
+      } else if (more === "waiting") pending = true;
+      const drawnRows = wrap ? run.rows : block;
+      rows =
+        read.tokens.length === 0
+          ? drawnRows
+          : inkedRows(drawnRows, written.slice(0, read.tokens.length), read.tokens, frame, code);
     }
     for (const row of rows) add(row, true);
   }
@@ -435,8 +554,8 @@ export interface Laid {
   lines: Line[];
   code: readonly boolean[];
   wide: number;
-  /** True when a block was drawn in plain code because the highlighter had not read it yet: such a
-   * layout is not kept, so the frame the tokens land on draws them. */
+  /** True when a block was drawn without all of its tokens, because the highlighter had not read them
+   * yet: such a layout is not kept, and the frames the tokens land on draw them. */
   pending: boolean;
 }
 
@@ -502,6 +621,9 @@ export function markdownLines(): Lay {
   let scheme: Palette | null = null;
   let bodies = new Map<string, string>();
   let drawn = new Map<string, Laid>();
+  /** The blocks read a piece at a time, by their language and their text: a body laid again for
+   * another width, or for the frame the next piece lands on, reads on where the last frame left. */
+  let readings = new Map<string, Reading>();
   return (frame, source, columns, wrap = true) => {
     markdown ??= createMarkdown(frame.styles, frame.theme);
     const paletteNow = palette();
@@ -509,6 +631,7 @@ export function markdownLines(): Lay {
       scheme = paletteNow;
       bodies = new Map();
       drawn = new Map();
+      readings = new Map();
     }
     // The wrap is the layout's, not the draw's: the two layouts of one body, and of one width,
     // never share an entry.
@@ -520,9 +643,9 @@ export function markdownLines(): Lay {
       body = htmlToMarkdown(source);
       remember(bodies, source, body);
     }
-    const layout = layoutBody(markdown, body, frame, columns, wrap);
-    // A layout drawn before the highlighter had a block's tokens is no layout to keep: the frame the
-    // tokens land on lays it again, in colour, and keeps that one.
+    const layout = layoutBody(markdown, body, frame, columns, wrap, readings);
+    // A layout drawn without the tokens a block is owed is no layout to keep: the frames the pieces
+    // land on lay it again, in colour, and the one that reads the last piece keeps it.
     if (layout.pending) return layout;
     remember(drawn, key, layout);
     return layout;

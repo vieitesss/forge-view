@@ -197,6 +197,15 @@ const wanted = new Set<Language>();
 const loaded = new Set<Language>();
 let failed = false;
 
+/** What a language reads once it is loaded: its first block pays for the grammar's own compile and
+ * the engine's start — a hundred milliseconds or more, whatever the block's size — so a line is read
+ * here, while no frame waits on it. */
+const WARM = [
+  'a = compute(1, "s") + other.call(b, c); // note',
+  "export function f(x) { return x; }",
+  "if (!a) { b += 2; }",
+].join("\n");
+
 /** How many highlighters this module has built, one at most: what a test counts to tell a module
  * that loads Shiki on the first block from one that loads it on import. */
 let builds = 0;
@@ -257,6 +266,7 @@ async function prepare(language: Language): Promise<void> {
   if (loaded.has(language)) return;
   await highlighter.loadLanguage(LANGUAGES[language]());
   loaded.add(language);
+  tokenise(highlighter, language, WARM, null);
 }
 
 /** Starts building the highlighter, or loading `language` into it, unless that is already under
@@ -355,7 +365,21 @@ export function highlightFence(info: string, text: string): Highlighted | null {
  * path nothing here highlights: the caller draws what it drew before.
  */
 export function highlightChunk(path: string, text: string, state: GrammarState | null): Chunk | null {
-  const language = languageOf(path);
+  return chunkIn(languageOf(path), text, state);
+}
+
+/**
+ * `text` — one piece of a Markdown body's fenced block — highlighted as the language the fence's
+ * `info` names, from `state`, and the state the lines after it start from. A block larger than one
+ * frame may spend is read this way, as a hunk of a patch is. Null as `highlightChunk` is.
+ */
+export function highlightFenceChunk(info: string, text: string, state: GrammarState | null): Chunk | null {
+  return chunkIn(fenceLanguage(info), text, state);
+}
+
+/** `text` in `language` read on from `state`: the piece's tokens and the state the lines after it
+ * start from, or null while the highlighter is still loading, and for a language nothing here reads. */
+function chunkIn(language: Language | null, text: string, state: GrammarState | null): Chunk | null {
   if (language === null || failed) return null;
   const at = highlighter;
   if (at === null || !loaded.has(language)) {
