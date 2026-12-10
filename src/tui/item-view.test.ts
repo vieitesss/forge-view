@@ -1944,6 +1944,19 @@ test("a PR's page draws the whole screen", () => {
   `);
 });
 
+test("the help names Search on every tab, which every tab answers", () => {
+  const page = show({ columns: 120, rows: 30 });
+  page.store.track("acme/busy");
+  page.store.putItem("acme/busy", 7, withFiles());
+
+  for (const tab of ["1", "2", "3"]) {
+    page.app.press(tab);
+    page.app.press("?");
+    expect(page.text()).toMatch(/\/\s+open Search/);
+    page.app.press("?");
+  }
+});
+
 test("a PR's Diff tab draws the whole screen", () => {
   const page = show({ columns: 120, rows: 30 });
   page.store.track("acme/busy");
