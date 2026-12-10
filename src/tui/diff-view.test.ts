@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { createTestApp, widthOf } from "tui";
 
 import type { ChangedFile } from "../github/index.ts";
-import { DIFF_HELP, DIFF_HINTS, createDiffView, diffKey, drawDiff, measuredBreaks, revealLine, type DiffIntent, type DiffRemembered } from "./diff-view.ts";
+import { DIFF_HELP, DIFF_HINTS, createDiffView, diffKey, drawDiff, measuredBreaks, measuredHeights, revealLine, type DiffIntent, type DiffRemembered } from "./diff-view.ts";
 import { LIGHT } from "./palette.ts";
 
 /** The sketch's PR: a workflow file, a nested directory of two files, a second directory, a
@@ -885,6 +885,27 @@ const longFile = (lines: number): ChangedFile[] => [
     ].join("\n"),
   },
 ];
+
+test("G on a long patch asks for a pane of heights, not one per line it crossed", () => {
+  // `G` is one frame, and the draw carries the cursor the whole way: a settle that adds the heights
+  // from the top up again at every step reads n² of them, and a pane of rows is what it needs. The
+  // count of the heights asked for is what says so, one per line the draw measured.
+  const lines = 5000;
+  const pane = 40;
+  const screen = show({ columns: 100, rows: pane, files: longFile(lines), first: "src/big.ts", remembered: { tree: "hidden", view: "stacked" } });
+  screen.view.folded.clear();
+  screen.draw();
+  const before = measuredHeights();
+
+  screen.press("G");
+  const measured = measuredHeights() - before;
+
+  // The cursor's line is the patch's last one, on screen at the bottom of the pane.
+  expect(screen.cursor()).toContain(`value${lines - 1}`);
+  expect(measured).toBeGreaterThan(0);
+  expect(measured).toBeLessThanOrEqual(4 * pane);
+  expect(measured).toBeLessThan(lines);
+});
 
 test("a width change with wrapping on wraps about one pane of lines, not the whole patch", () => {
   // A terminal's edge dragged sends a width a step at a time, and every step is a frame: measuring

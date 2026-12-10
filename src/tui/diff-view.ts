@@ -351,21 +351,37 @@ const clamp = (value: number, last: number): number => Math.max(0, Math.min(Math
 /**
  * Keeps a pane's cursor on a line and its lines in view: `heightOf(i)` is how many rows line `i`
  * takes, and the cursor's line stays whole while it fits the pane. The draw's own clamp, so a key
- * never needs to know how tall the pane is.
+ * never needs to know how tall the pane is. The heights are asked for only where the answer moves the
+ * pane, never for the whole patch: a line is wrapped when it is asked about.
  */
 function settle(scroll: Scroll, heightOf: (index: number) => number, count: number, height: number): void {
-  const last = count - 1;
-  const rows = (from: number, to: number): number => {
-    let sum = 0;
-    for (let i = from; i <= to; i++) sum += heightOf(i);
-    return sum;
-  };
+  const last = Math.max(0, count - 1);
   scroll.cursor = clamp(scroll.cursor, last);
   if (scroll.cursor < scroll.top) scroll.top = scroll.cursor;
-  while (scroll.top < scroll.cursor && rows(scroll.top, scroll.cursor) > height) scroll.top++;
+  // The cursor's line stays whole, so the sum runs from it back up until the pane is full: a jump to
+  // the far end adds up a pane of lines instead of every line it flew over.
+  let top = scroll.top;
+  for (let i = scroll.cursor, sum = 0; i >= scroll.top && i < count; i--) {
+    sum += heightOf(i);
+    if (sum > height) {
+      top = Math.min(i + 1, scroll.cursor);
+      break;
+    }
+  }
   // Filling the pane from the bottom keeps a line or two of what came before in sight, right up to
-  // the first one.
-  while (scroll.top > 0 && rows(scroll.top - 1, last) <= height) scroll.top--;
+  // the first one. Every line takes a row at least, so a pane with fewer rows than the lines from
+  // `top` on holds none of them: only a pane that could hold them all is worth measuring for.
+  if (top > 0 && last - top + 2 <= height) {
+    let rest = 0;
+    for (let i = top; i < count; i++) rest += heightOf(i);
+    while (top > 0) {
+      const above = heightOf(top - 1);
+      if (rest + above > height) break;
+      top--;
+      rest += above;
+    }
+  }
+  scroll.top = top;
   scroll.page = pageOf(height);
 }
 
@@ -456,7 +472,10 @@ function drawPatch(frame: Frame, rect: Rect, view: DiffView, theme: Theme): void
   if (view.wrap) view.left = 0;
   // A line's rows are asked for as the draw needs them — from the top until the pane fills, and the
   // ones settle's range adds up — so a width change measures the pane and not the whole patch.
-  const heightOf = (at: number): number => (view.wrap ? wrappedHeight(lines[at]!, codes) : 1);
+  const heightOf = (at: number): number => {
+    heights++;
+    return view.wrap ? wrappedHeight(lines[at]!, codes) : 1;
+  };
   settle(view.diff, heightOf, lines.length, inner.rows);
   if (!view.wrap) view.left = clamp(view.left, leftLimit(lines, heightOf, view.diff.top, inner.rows, codes[0]?.columns ?? 0));
 
@@ -512,6 +531,14 @@ let kept: { widths: string; rows: WeakMap<Row, Map<number, string[]>> } = { widt
 /** How many lines this module has measured for wrapping, one per line and width it broke: a draw
  * that breaks what the frame before it already broke shows here. */
 let breaks = 0;
+
+/** How many heights this module has asked a line for, one per ask: a draw that measures the pane it
+ * shows says one number, and one that measures the whole patch says another. */
+let heights = 0;
+
+/** The heights asked for so far, which `diff-view.test.ts` counts to tell a draw proportional to the
+ * pane from one proportional to the patch: a clock would only say how fast the machine is. */
+export const measuredHeights = (): number => heights;
 
 /** The lines measured for wrapping so far, which `diff-view.test.ts` counts to tell a break measured
  * once per width from one measured once per frame: a clock would only say how fast the machine is. */
