@@ -14,7 +14,7 @@ import { COPIED_MS, HELP_FOOTER, commonHints, drawCopied, drawFooter, drawHelp, 
 import { homeScreen, type HomeDeps } from "./home.ts";
 import { itemScreen } from "./item-view.ts";
 import { followBackground, palette } from "./palette.ts";
-import type { Intent, ItemOpener, Screen, ScreenDeps } from "./screen.ts";
+import type { Intent, ItemOpener, RefreshPoller, Screen, ScreenDeps } from "./screen.ts";
 import { searchScreen } from "./search-screen.ts";
 
 /** How often the screen reads the store again: ages tick, and the poller's writes arrive. */
@@ -29,8 +29,9 @@ const setIntervalTimer: SetTimer = (tick, everyMs) => {
 };
 
 export interface TuiDeps extends Omit<HomeDeps, "open" | "redraw" | "item" | "poller"> {
-  /** The poller, asked for the per-Item refreshes the Item page starts on its own. */
-  poller: Pick<Poller, "status" | "refreshItem" | "refreshRepo">;
+  /** The poller: the per-Item refreshes the Item page starts, and from Home the ask for the
+   * repositories the store has never fetched. */
+  poller: Pick<Poller, "status" | "refreshItem" | "refreshRepo" | "refreshMissing">;
   /** Opens an Item on GitHub; defaults to the owner's browser. */
   open?: (url: string) => void;
   /** Ends the app. Defaults to stopping the redraw, which is what a test wants. */
@@ -308,7 +309,7 @@ export function tuiParts(deps: TuiDeps): TuiParts {
   const redrawNow = (): void => {
     if (!stopped) redraw();
   };
-  const common: ScreenDeps = { store, poller, clock, open: deps.open ?? openInBrowser, redraw: redrawNow };
+  const common: ScreenDeps & { poller: RefreshPoller } = { store, poller, clock, open: deps.open ?? openInBrowser, redraw: redrawNow };
   // The Item page every list pushes, built once: it reads the poller's per-Item refresh and writes
   // the branch through the same core function the website's Update branch route calls.
   const runner = deps.githubRunner ?? spawnRunner;

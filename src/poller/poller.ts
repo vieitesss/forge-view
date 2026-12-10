@@ -81,6 +81,13 @@ export interface Poller {
   /** Refreshes one repository now, outside the schedule. Never rejects. */
   refreshRepo(repo: string): Promise<void>;
   /**
+   * Asks for repositories a screen found nothing cached for. Returns at once and starts nothing
+   * in the caller's turn — the frame that asked is drawn first — then fetches them
+   * POLL_CONCURRENCY at a time, each once whether it was already queued or in flight. `landed`
+   * runs as each one finishes, so a screen draws its rows as they arrive.
+   */
+  refreshMissing(repos: readonly string[], landed: () => void): void;
+  /**
    * Stores a fresh copy of one Item unless its cached copy is younger than ITEM_FRESH_MS;
    * `force` skips that rule for a caller whose own write just made the cached copy stale.
    * Answers whether GitHub was read and its answer stored, so a caller that forced the read
@@ -115,6 +122,9 @@ export function createPoller(deps: PollerDeps): Poller {
   /** The fetch already running for each key, so a second caller shares it. */
   const repoFetches = new Map<string, Promise<void>>();
   const itemFetches = new Map<string, Promise<boolean>>();
+  /** What screens asked for that nothing has fetched yet, and the redraw that hears each land. */
+  const missing: Array<{ repo: string; landed: () => void }> = [];
+  let pumping = false;
 
   let owner: Promise<string> | null = null;
   let cancel: (() => void) | null = null;
@@ -209,6 +219,49 @@ export function createPoller(deps: PollerDeps): Poller {
         return store.putRepo(repo, items);
       });
     });
+  };
+
+  /**
+   * Runs what screens asked for, POLL_CONCURRENCY at a time, until the queue is empty: the
+   * schedule's own pacing, so a cold start's burst lands over a smooth second instead of a
+   * block of spawns inside one frame. Each one that lands says so, for a screen drawing rows.
+   */
+  const pump = async (): Promise<void> => {
+    if (pumping) return;
+    pumping = true;
+    try {
+      // The workers share the queue, so each repository is taken by exactly one of them.
+      const worker = async (): Promise<void> => {
+        for (let next = missing.shift(); next !== undefined; next = missing.shift()) {
+          await refreshRepo(next.repo);
+          next.landed();
+        }
+      };
+      // A screen may ask while this runs: the loop takes what arrived rather than leaving it.
+      while (missing.length) await Promise.all(Array.from({ length: POLL_CONCURRENCY }, worker));
+    } finally {
+      pumping = false;
+    }
+  };
+
+  const refreshMissing = (rawRepos: readonly string[], landed: () => void): void => {
+    for (const rawRepo of rawRepos) {
+      const repo = parseRepo(rawRepo)?.id;
+      if (repo === undefined) continue;
+      // Already on its way, from the schedule or another screen: nothing to start, and the answer
+      // says when it lands.
+      const running = repoFetches.get(repo);
+      if (running !== undefined) {
+        void running.then(landed);
+        continue;
+      }
+      // Asking again for one already waiting its turn changes nothing: it is fetched once, and the
+      // ask that queued it hears it land. A screen's redraw is the app's own frame either way.
+      if (missing.some((entry) => entry.repo === repo)) continue;
+      missing.push({ repo, landed });
+    }
+    // Off this turn: whatever frame asked is drawn, and its paint written, before a fetch starts.
+    if (missing.length) setImmediate(() => void pump());
   };
 
   /**
@@ -323,5 +376,5 @@ export function createPoller(deps: PollerDeps): Poller {
     };
   };
 
-  return { start, stop, refreshRepo, refreshItem, backOff, status };
+  return { start, stop, refreshRepo, refreshMissing, refreshItem, backOff, status };
 }

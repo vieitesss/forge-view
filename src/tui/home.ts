@@ -14,7 +14,7 @@ import { pageOf } from "./page.ts";
 import { palette } from "./palette.ts";
 import { PREVIEW_MIN_COLUMNS, drawPreview, drawRepoPreview, keyPreview, markdownLines, previewSubject, repoPreview, type PreviewView } from "./preview.ts";
 import { repoScreen } from "./repo-view.ts";
-import type { HelpEntry, HelpSection, Intent, ItemOpener, Screen, ScreenDeps } from "./screen.ts";
+import type { HelpEntry, HelpSection, Intent, ItemOpener, RefreshPoller, Screen, ScreenDeps } from "./screen.ts";
 import { EVERYWHERE } from "./screen.ts";
 
 /** What the footer says Home's own keys do: the ones every screen answers are the app's, Home has
@@ -54,10 +54,12 @@ type HomeRow =
 /** What stands over a group's Pinned Issue rows, so an Issue row reads as one. */
 const PINNED = "Pinned";
 
-/** What Home needs to draw itself and answer keys: what every screen on the stack needs, and the
- * Item page `enter` and `l` push on a focused row. */
+/** What Home needs to draw itself and answer keys: what every screen on the stack needs, the Item
+ * page `enter` and `l` push on a focused row, and the ask for the repositories the store has never
+ * fetched, which the poller starts off the drawing frame's turn. */
 export interface HomeDeps extends ScreenDeps {
   item: ItemOpener;
+  poller: RefreshPoller;
 }
 
 export function homeScreen(deps: HomeDeps): Screen {
@@ -165,14 +167,16 @@ export function homeScreen(deps: HomeDeps): Screen {
     return Math.min(state.focus, Math.max(0, model.stops.length - 1));
   }
 
-  /** Asks the poller for every repository on screen that nothing has fetched yet. */
+  /** Asks the poller for every repository on screen that nothing has fetched yet. The poller
+   * starts them in a later turn, so the frame that noticed them is drawn first. */
   function fetchMissing(awaiting: readonly string[]): void {
+    const ask: string[] = [];
     for (const repo of awaiting) {
       if (asked.has(repo)) continue;
       asked.add(repo);
-      // refreshRepo never rejects: a failure lands on the repository's row as its error.
-      void deps.poller.refreshRepo(repo).then(() => deps.redraw());
+      ask.push(repo);
     }
+    if (ask.length) deps.poller.refreshMissing(ask, () => deps.redraw());
   }
 
   /** Caches an Item's Markdown laid out for this width, once per frame's styles. */

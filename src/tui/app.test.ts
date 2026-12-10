@@ -42,6 +42,7 @@ const parts = (options: { quit?: () => void; store?: Store; rows?: number; warni
     poller: {
       status: () => ({ repos: [], backedOffUntil: null }),
       refreshRepo: async () => {},
+      refreshMissing: () => {},
       refreshItem: async () => false,
     },
     clock,

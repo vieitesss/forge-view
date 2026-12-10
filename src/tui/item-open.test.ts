@@ -112,6 +112,7 @@ const build = (): Tui => {
         backedOffUntil: null,
       }),
       refreshRepo: async () => {},
+      refreshMissing: () => {},
       refreshItem: async () => false,
     },
     clock,

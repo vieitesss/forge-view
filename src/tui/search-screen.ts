@@ -10,7 +10,7 @@ import { search as find, type SearchGroups, type SearchIndex } from "../search.t
 import { searchIndex } from "../search-index.ts";
 import { togglePin, track, untrack, untrackPrompt } from "../track.ts";
 import { repoScreen } from "./repo-view.ts";
-import type { HelpSection, Intent, ItemOpener, Screen, ScreenDeps } from "./screen.ts";
+import type { HelpSection, Intent, ItemOpener, RefreshPoller, Screen, ScreenDeps } from "./screen.ts";
 import { EVERYWHERE } from "./screen.ts";
 import {
   EMPTY_SEARCH,
@@ -22,12 +22,14 @@ import {
   type SearchState,
 } from "./search-view.ts";
 
-/** What Search needs beyond every screen's deps: the gh its Track check runs through, and the Item
- * page `enter` opens in its place. */
+/** What Search needs beyond every screen's deps: the gh its Track check runs through, the Item
+ * page `enter` opens in its place, and the poller, because it opens a repository's view, which
+ * fills one the store has never fetched. */
 export interface SearchDeps extends ScreenDeps {
   /** The gh the Track check runs through; the real one by default. */
   githubRunner?: GhRunner;
   item: ItemOpener;
+  poller: RefreshPoller;
 }
 
 /** The keys, and what each does on Search, in the sections the keymap names. The ones every screen

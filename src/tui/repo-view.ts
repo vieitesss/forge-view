@@ -16,7 +16,7 @@ import { NOT_TRACKED } from "./item-view.ts";
 import { pageOf } from "./page.ts";
 import { palette } from "./palette.ts";
 import { PREVIEW_MIN_COLUMNS, drawPreview, keyPreview, markdownLines, previewSubject, type PreviewView } from "./preview.ts";
-import type { HelpEntry, HelpSection, Intent, ItemOpener, Screen, ScreenDeps } from "./screen.ts";
+import type { HelpEntry, HelpSection, Intent, ItemOpener, RefreshPoller, Screen, ScreenDeps } from "./screen.ts";
 import { EVERYWHERE } from "./screen.ts";
 
 /** The two tabs, in the order the keys number them: `1` opens PRs, `2` Issues. */
@@ -67,6 +67,9 @@ export interface RepoDeps extends ScreenDeps {
   /** The Tracked Repository, as the Allowlist spells it. */
   repo: string;
   item: ItemOpener;
+  /** This view fills the one repository the store has never fetched: it asks the poller, which
+   * starts the fetch off this frame's turn. */
+  poller: RefreshPoller;
 }
 
 /** One tab's list as the cache holds it now. */
@@ -140,12 +143,12 @@ export function repoScreen(deps: RepoDeps): Screen {
     };
   }
 
-  /** Asks the poller for the repository, once, when nothing has fetched it yet. */
+  /** Asks the poller for the repository, once, when nothing has fetched it yet: the poller starts
+   * the fetch in a later turn, so the frame that noticed it is drawn first. */
   function fetchMissing(fetchedAt: Date | null): void {
     if (fetchedAt !== null || asked) return;
     asked = true;
-    // refreshRepo never rejects: a failure lands on the screen as its error.
-    void deps.poller.refreshRepo(deps.repo).then(() => deps.redraw());
+    deps.poller.refreshMissing([deps.repo], () => deps.redraw());
   }
 
   /** Caches an Item's Markdown laid out for this width, once per frame's styles. */

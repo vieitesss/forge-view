@@ -543,6 +543,89 @@ test("concurrent manual refreshes of one repository share a single fetch", async
   expect(github.repoCalls).toEqual(["prefapp/daggerverse"]);
 });
 
+/** A poller whose listing fetches only finish when the test releases them, and counts what ran at once. */
+const releasedFetches = (repos: string[]): { poller: Poller; calls: string[]; peak: () => number; release: () => void } => {
+  const clock = fakeClock();
+  const store = openStore(":memory:", clock);
+  stores.push(store);
+  for (const repo of repos) store.track(repo);
+  const calls: string[] = [];
+  const releases: Array<() => void> = [];
+  let active = 0;
+  let peak = 0;
+  const poller = createPoller({
+    store,
+    fetchRepo: async (repo) => {
+      calls.push(repo);
+      active += 1;
+      peak = Math.max(peak, active);
+      await new Promise<void>((resolve) => releases.push(resolve));
+      active -= 1;
+      return repoItems(repo);
+    },
+    fetchItem: async (repo, kind, number) => itemDetail(repo, kind, number),
+    fetchProbe: quietProbe,
+    viewer: async () => OWNER,
+    clock,
+  });
+  return { poller, calls, peak: () => peak, release: () => releases.splice(0).forEach((resolve) => resolve()) };
+};
+
+test("repositories a screen asks for are fetched POLL_CONCURRENCY at a time, after the asking turn", async () => {
+  const repos = Array.from({ length: 10 }, (_, index) => `a/${index}`);
+  const { poller, calls, peak, release } = releasedFetches(repos);
+  let landed = 0;
+
+  poller.refreshMissing(repos, () => {
+    landed += 1;
+  });
+
+  // The frame that asked is drawn first: nothing starts in the caller's turn.
+  expect(calls).toEqual([]);
+
+  await drain();
+  expect(calls).toHaveLength(POLL_CONCURRENCY);
+
+  // One round lands: the next POLL_CONCURRENCY start, and never more than that at once.
+  release();
+  await drain();
+  expect(calls).toHaveLength(POLL_CONCURRENCY * 2);
+  expect(landed).toBe(POLL_CONCURRENCY);
+
+  release();
+  await drain();
+  release();
+  await drain();
+
+  expect([...calls].sort()).toEqual([...repos].sort());
+  expect(peak()).toBe(POLL_CONCURRENCY);
+  // Each repository that finished said so, so a screen redraws as its rows arrive.
+  expect(landed).toBe(repos.length);
+});
+
+test("a repository already queued or in flight is asked for once", async () => {
+  const repos = Array.from({ length: POLL_CONCURRENCY + 2 }, (_, index) => `a/${index}`);
+  const { poller, calls, release } = releasedFetches(repos);
+
+  // Asked twice in one turn: once.
+  poller.refreshMissing(repos, () => {});
+  poller.refreshMissing(repos, () => {});
+  await drain();
+  expect(calls).toHaveLength(POLL_CONCURRENCY);
+
+  // Asked again while a round is out and the rest are queued: still once.
+  poller.refreshMissing(repos, () => {});
+  await drain();
+  expect(calls).toHaveLength(POLL_CONCURRENCY);
+
+  release();
+  await drain();
+  release();
+  await drain();
+
+  expect([...calls].sort()).toEqual([...repos].sort());
+});
+
 test("an Item fetched a moment ago is served from the cache, not refetched", async () => {
   const { poller, github, store, clock } = harness(["prefapp/daggerverse"]);
   store.putItem("prefapp/daggerverse", 465, itemDetail("prefapp/daggerverse", "pr", 465));

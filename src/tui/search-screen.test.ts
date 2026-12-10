@@ -108,6 +108,7 @@ const build = (options: { columns?: number; rows?: number; githubRunner?: GhRunn
       refreshRepo: async (repo: string): Promise<void> => {
         refreshed.push(repo);
       },
+      refreshMissing: () => {},
       refreshItem: async () => false,
     },
     clock,
@@ -424,7 +425,7 @@ test("Search builds its index once a pass, and a keystroke matches the query in 
   const screen = searchScreen(
     {
       store: counted.store,
-      poller: { status: () => ({ repos: [], backedOffUntil: null }), refreshRepo: async () => {} },
+      poller: { status: () => ({ repos: [], backedOffUntil: null }), refreshRepo: async () => {}, refreshMissing: () => {} },
       clock,
       open: () => {},
       redraw: () => {},

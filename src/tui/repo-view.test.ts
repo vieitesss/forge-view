@@ -70,6 +70,8 @@ interface Screen {
   clock: ReturnType<typeof fakeClock>;
   /** Every repository `refreshRepo` was asked for, in order. */
   refreshed: string[];
+  /** Each ask for the repositories nothing has fetched yet, in order: the poller starts those. */
+  missing: string[][];
   /** Every URL `o` opened, in order. */
   opened: string[];
   screen: () => string[];
@@ -81,6 +83,7 @@ const show = (options: { columns?: number; rows?: number } = {}): Screen => {
   const clock = fakeClock();
   const store = openStore(":memory:", clock);
   const refreshed: string[] = [];
+  const missing: string[][] = [];
   const opened: string[] = [];
   const poller = {
     status: () => ({
@@ -89,6 +92,10 @@ const show = (options: { columns?: number; rows?: number } = {}): Screen => {
     }),
     refreshRepo: async (repo: string): Promise<void> => {
       refreshed.push(repo);
+    },
+    // The poller, not the frame, starts what a draw found uncached: this fake only records the ask.
+    refreshMissing: (repos: readonly string[]): void => {
+      missing.push([...repos]);
     },
   };
   let redraw = (): void => {};
@@ -115,7 +122,7 @@ const show = (options: { columns?: number; rows?: number } = {}): Screen => {
     app.settle();
     return app.screen();
   };
-  return { app, store, clock, refreshed, opened, screen: () => settle(), text: () => settle().join("\n") };
+  return { app, store, clock, refreshed, missing, opened, screen: () => settle(), text: () => settle().join("\n") };
 };
 
 /**
@@ -346,6 +353,23 @@ test("a repository untracked underneath the view says not tracked, not loading f
   // The Item page's word for an Item of an untracked repository, where the loading was.
   expect(text).toContain("not tracked");
   expect(text).not.toContain("loading…");
+});
+
+test("a repository nothing has fetched is asked for outside the frame's turn, once", () => {
+  const screen = show({ columns: 120, rows: 30 });
+  screen.store.track("acme/busy");
+
+  // Home draws first and asks for the repository it cannot fill; `r` opens the view over the same
+  // nothing, and it asks too. Neither frame starts a fetch in its own turn.
+  screen.text();
+  screen.app.press("r");
+  expect(screen.missing).toEqual([["acme/busy"], ["acme/busy"]]);
+  expect(screen.refreshed).toEqual([]);
+
+  // The view asks nothing again.
+  screen.text();
+  screen.text();
+  expect(screen.missing).toEqual([["acme/busy"], ["acme/busy"]]);
 });
 
 test("x and any other key cancels: nothing is untracked and the footer goes back to the keys", async () => {
