@@ -1313,6 +1313,45 @@ test("tab hands the keys from the tree to the diff, and switches no tab", () => 
   expect(page.text()).toContain("3 Diff");
 });
 
+test("z 1 3 space folds the file: a key the page answers spends the Diff's held z", () => {
+  const page = show();
+  page.store.track("acme/busy");
+  page.store.putItem("acme/busy", 7, withFiles());
+
+  // The Diff's keys, with its cursor on the first file's header, which `space` folds.
+  page.app.press("3");
+  page.app.press("tab");
+  expect(page.text()).toContain("same line");
+
+  // `1` and `3` are the page's own: they never reach the Diff, so they spend a held `z` as `j`
+  // does, and `space` folds the file instead of finishing a `z space` that would only scroll.
+  page.app.press("z");
+  page.app.press("1");
+  page.app.press("3");
+  page.app.press("space");
+
+  expect(page.text()).not.toContain("same line");
+  expect(page.text()).toContain("3 Diff");
+});
+
+test("z g space folds the file too: a g the page holds spends the Diff's z", () => {
+  const page = show();
+  page.store.track("acme/busy");
+  page.store.putItem("acme/busy", 7, withFiles());
+
+  page.app.press("3");
+  page.app.press("tab");
+  expect(page.text()).toContain("same line");
+
+  // The first `g` is the page's, so the `z` it interrupts is spent: `space` folds, it does not
+  // complete a `z space`.
+  page.app.press("z");
+  page.app.press("g");
+  page.app.press("space");
+
+  expect(page.text()).not.toContain("same line");
+});
+
 test("h on the Diff tab never goes back, and esc does", () => {
   const page = show();
   page.store.track("acme/busy");
