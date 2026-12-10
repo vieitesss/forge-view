@@ -683,6 +683,35 @@ test("the Links list sits over the body pane, below the header and the tabs", ()
   expect(text).toContain("3 Diff");
 });
 
+test("the Links box clears its rows across the page, so the Diff's tree box never splices with it", () => {
+  const page = show({ columns: 120, rows: 30 });
+  page.store.track("acme/busy");
+  page.store.putItem("acme/busy", 7, detail(pr("acme/busy", 7, { links: [link(12, "mention")] }), { files: FILES, commits: [commit(HEAD)] }));
+
+  page.app.press("3");
+  page.app.press("L");
+  const lines = page.screen();
+  const top = lines.findIndex((line) => line.includes("Links of acme/busy#7"));
+  expect(top).toBeGreaterThan(0);
+  const left = lines[top]!.indexOf("╭");
+  const right = lines[top]!.lastIndexOf("╮");
+  expect(left).toBeGreaterThan(0);
+
+  // Nothing of the page shows on the box's own rows, on either side of it: the tree's `┏━` top
+  // border and its `┃` side would splice with the Links box's border.
+  let rows = 0;
+  for (let y = top; y < lines.length && "╭│╰".includes(lines[y]![left] ?? ""); y += 1) {
+    expect(lines[y]!.slice(0, left).trim()).toBe("");
+    expect(lines[y]!.slice(right + 1).trim()).toBe("");
+    rows += 1;
+  }
+  expect(rows).toBeGreaterThan(3);
+
+  // The page above the box stays drawn: the Diff's tab row and its rule.
+  expect(lines[top - 2]).toContain("3 Diff");
+  expect(lines[top - 1]).toContain("───");
+});
+
 test("the Links list scrolls to keep the focused Link in view", () => {
   const page = show({ rows: 14 });
   page.store.track("acme/busy");
@@ -1671,7 +1700,11 @@ test("a width change lays the History's bodies out again", () => {
     page.app.press("2");
     page.text();
     const before = work.layouts();
+    // A width the prose's 80-column measure holds lays nothing again; one that narrows the measure does.
     page.app.resize(100, 30);
+    page.text();
+    expect(work.layouts()).toBe(before);
+    page.app.resize(70, 30);
     page.text();
     expect(work.layouts()).toBeGreaterThan(before);
   } finally {
@@ -2087,6 +2120,36 @@ test("at 160 columns the Overview and the History stand side by side, under a mu
   page.app.press("3");
   expect(page.text()).not.toContain("newest first");
   expect(panesOf(page).divider).toBe(-1);
+});
+
+test("at 200 columns the History's ages reach the pane's edge while its prose keeps to its measure", () => {
+  const page = show({ columns: 200, rows: 30 });
+  page.store.track("acme/busy");
+  const long = Array.from({ length: 40 }, (_, i) => `word${i}`).join(" ");
+  page.store.putItem("acme/busy", 7, detail(pr("acme/busy", 7), { comments: [said("issuecomment-1", ago(2 * DAY), long, { author: "rgarcia-prefapp" })] }));
+  page.app.press("2");
+
+  const lines = page.screen();
+  const { titles, divider } = panesOf(page);
+  const head = lines.findIndex((line) => line.includes("rgarcia-prefapp"));
+
+  // The entry's age right-aligns to the pane's last column, where the History's own rule ends:
+  // the page's right margin, one column in from 200.
+  expect(head).toBeGreaterThan(0);
+  const ruleEnd = lines[titles + 1]!.trimEnd().length;
+  expect(ruleEnd).toBe(199);
+  expect(lines[head]!.trimEnd().length).toBe(ruleEnd);
+  expect(lines[head]!.trimEnd()).toEndWith("2d ago");
+
+  // The prose wraps at the 80-column measure the page keeps for it, not in the pane's 118: its
+  // rows break over several lines and none of them runs past the measure.
+  const body = lines.filter((line) => line.slice(divider + 1).startsWith("    word"));
+  expect(body.length).toBeGreaterThan(1);
+  for (const line of body) expect(line.trimEnd().length).toBeLessThanOrEqual(divider + 1 + 80);
+
+  // The panel under the body reaches the pane's edge all the same, as the cursor's band does.
+  const bodyRow = lines.indexOf(body[0]!);
+  expect(page.app.cell(ruleEnd - 1, bodyRow).bg).toBe(LIGHT.panelBg);
 });
 
 test("at 149 columns the page draws one pane, as it always has", () => {

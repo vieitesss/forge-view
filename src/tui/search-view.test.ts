@@ -68,7 +68,7 @@ const overlay = (query = "", of: SearchIndex = index, rows = 16): Overlay => {
   const app = createTestApp({
     columns: 130,
     rows,
-    view: (frame: Frame) => draw(frame, frame.rect, state, groups(), NOW),
+    view: (frame: Frame) => draw(frame, frame.rect, frame.rect, state, groups(), NOW),
     keys: (pressed: Key) => {
       const next = key(state, pressed, groups());
       state = next.state;
@@ -400,7 +400,7 @@ test("the box clears what is drawn under it, so the screen beneath shows through
     view: (frame: Frame) => {
       const { rect } = frame;
       for (let y = rect.y; y < rect.y + rect.rows; y++) text(frame, rect.x, y, "~".repeat(columns), frame.styles.style({}), rect);
-      draw(frame, rect, { ...EMPTY_SEARCH, query: "provisioner" }, search(index, "provisioner"), NOW);
+      draw(frame, rect, rect, { ...EMPTY_SEARCH, query: "provisioner" }, search(index, "provisioner"), NOW);
     },
     keys: () => true,
   });

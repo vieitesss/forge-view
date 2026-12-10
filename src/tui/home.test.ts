@@ -3,7 +3,8 @@ import { createTestApp } from "tui";
 
 import { EPOCH, fakeClock } from "../fake-clock.ts";
 import { countingStore, type CountingStore } from "../counting-store.ts";
-import type { Item, ListedPR, RepoItems } from "../github/index.ts";
+import type { CheckRun, Item, ItemDetail, ListedPR, RepoItems } from "../github/index.ts";
+import { NOTHING } from "../home.ts";
 import { openStore } from "../store/index.ts";
 import type { Store } from "../store/index.ts";
 import { screenStack } from "./app.ts";
@@ -69,6 +70,29 @@ const listing = (repo: string, openPRs: ListedPR[], extra: Partial<RepoItems> = 
   closedLast30Days: [],
   ...extra,
 });
+
+/** A PR as its own page caches it: the whole body and GitHub's HTML for it, its checks and
+ * Copilot's status. */
+const detail = (pr: ListedPR, checks: CheckRun[] = [], extra: Partial<ItemDetail> = {}): ItemDetail => ({
+  item: { ...pr, bodyHTML: "" },
+  headRefName: null,
+  baseRefName: null,
+  isCrossRepository: false,
+  viewerDidAuthor: false,
+  copilot: pr.copilot,
+  reviewDecision: pr.reviewDecision,
+  merge: null,
+  comments: [],
+  reviewThreads: [],
+  reviews: [],
+  checks,
+  files: [],
+  commits: [],
+  ...extra,
+});
+
+/** A check run GitHub completed, in the conclusion it ended with. */
+const check = (name: string, conclusion: string): CheckRun => ({ name, status: "COMPLETED", conclusion, url: null });
 
 interface Screen {
   app: ReturnType<typeof createTestApp>;
@@ -191,9 +215,8 @@ test("Home groups In-flight PRs and then Pinned Issues under each repository, in
   const text = screen.text();
 
   expect(lines.find((line) => line.includes("acme/busy"))).toContain("acme/busy");
-  // The quiet repository draws its header too, and one dim line saying why it holds no Items.
-  expect(text).toContain("acme/quiet ─");
-  expect(text).toContain("no In-flight PRs");
+  // A repository with nothing to group draws nothing, and no PR that is not In-flight.
+  expect(text).not.toContain("acme/quiet");
   expect(text).not.toContain("Someone else's");
   // The repository's name, then its In-flight PR, then its Pinned Issue.
   const names = lines.map((line) => [line.includes("acme/busy"), line.includes("#7"), line.includes("#12")]);
@@ -201,35 +224,46 @@ test("Home groups In-flight PRs and then Pinned Issues under each repository, in
   expect(names.findIndex(([, seven]) => seven)).toBeLessThan(names.findIndex(([, , twelve]) => twelve));
 });
 
-test("the empty groups say it in one dim line after the groups with rows, and keep their headers", async () => {
+test("a repository with neither an In-flight PR nor a Pinned Issue draws nothing, and `R` still reloads it", async () => {
   const screen = show({ columns: PREVIEW_MIN_COLUMNS - 1 });
-  screen.store.track("acme/busy");
   screen.store.track("acme/quiet");
-  screen.store.track("acme/empty");
-  await screen.store.putRepo("acme/busy", listing("acme/busy", [pr("acme/busy", 7, { title: "Fix the thing" })]));
+  screen.store.track("acme/busy");
   await screen.store.putRepo("acme/quiet", listing("acme/quiet", []));
-  await screen.store.putRepo("acme/empty", listing("acme/empty", []));
+  await screen.store.putRepo("acme/busy", listing("acme/busy", [pr("acme/busy", 7, { title: "Fix the thing" })]));
 
   const lines = screen.screen();
   const text = lines.join("\n");
-  const headerOf = (repo: string): number => lines.findIndex((line) => line.startsWith(`${repo} ─`));
-  const rolled = lines.findIndex((line) => line.includes("no In-flight PRs in"));
 
-  // One line names every repository with nothing to group, after the group that has rows.
-  expect(text).toContain("no In-flight PRs in acme/quiet, acme/empty");
-  expect(text.match(/no In-flight PRs/g)).toHaveLength(1);
-  expect(rolled).toBeGreaterThan(lines.findIndex((line) => line.includes("#7 Fix the thing")));
-  expect(screen.app.cell(lines[rolled]?.indexOf("no") ?? 0, rolled).dim).toBe(true);
+  // The busy group is all Home shows: no header for the quiet repository, and no line saying so.
+  expect(text).toContain("acme/busy ─");
+  expect(text).toContain("#7 Fix the thing");
+  expect(text).not.toContain("acme/quiet");
+  expect(text).not.toContain("no In-flight PRs");
 
-  // Their headers stay, so the keys still reach each repository and `enter` opens it.
-  expect(headerOf("acme/quiet")).toBeGreaterThan(0);
-  expect(headerOf("acme/empty")).toBeGreaterThan(headerOf("acme/quiet"));
-  screen.app.press("j");
-  expect(screen.app.cell(0, headerOf("acme/quiet")).bg).toBe(LIGHT.focusBg);
-  screen.app.press("j");
-  expect(screen.app.cell(0, headerOf("acme/empty")).bg).toBe(LIGHT.focusBg);
-  screen.app.press("enter");
-  expect(screen.screen()[0]).toContain("Home › acme/empty");
+  // `R` reloads every Tracked Repository, the hidden one included, so it comes back with a PR.
+  screen.app.press("R");
+  expect(screen.refreshed).toEqual(["acme/quiet", "acme/busy"]);
+  await screen.store.putRepo("acme/quiet", listing("acme/quiet", [pr("acme/quiet", 9, { title: "Now in flight" })]));
+  expect(screen.text()).toContain("acme/quiet ─");
+});
+
+test("a Home whose every repository is hidden says so in one muted line, as the website's empty Home does", async () => {
+  const screen = show({ columns: PREVIEW_MIN_COLUMNS - 1 });
+  screen.store.track("acme/quiet");
+  screen.store.track("other/empty");
+  await screen.store.putRepo("acme/quiet", listing("acme/quiet", []));
+  await screen.store.putRepo("other/empty", listing("other/empty", []));
+
+  const lines = screen.screen();
+  const line = lines.findIndex((each) => each.includes(NOTHING));
+
+  // One muted line, in the words both front ends share, and no group over it.
+  expect(line).toBeGreaterThan(0);
+  expect(screen.app.cell(0, line).dim).toBe(true);
+  expect(lines.join("\n")).not.toContain("acme/quiet");
+  expect(lines.join("\n")).not.toContain("no In-flight PRs");
+  // The footer keeps the way off an empty Home: `/` search.
+  expect(lines.at(-1)).toContain("/ search");
 });
 
 test("a dim Pinned label stands before a group's Pinned Issue rows", async () => {
@@ -486,6 +520,38 @@ test("the Preview says the focused Item's state, ref, title, age, flags in words
   expect(text).toContain("Because it is broken.");
 });
 
+test("the Preview says the header's flag words, the checks counted, and ends a tail it cannot fit with an ellipsis", async () => {
+  const show120 = async (columns: number) => {
+    const screen = show({ columns, rows: 24 });
+    screen.store.track("acme/busy");
+    const flagged = pr("acme/busy", 7, {
+      title: "Fix the thing",
+      checks: "SUCCESS",
+      reviewDecision: "REVIEW_REQUIRED",
+      copilot: { verdict: "blue", pending: false },
+      links: [{ repo: "acme/busy", number: 12, kind: "mention" }],
+    });
+    await screen.store.putRepo("acme/busy", listing("acme/busy", [flagged]));
+    // The Item's own page cached its detail, where the runs are: the Preview counts them as it does.
+    screen.store.putItem("acme/busy", 7, detail(flagged, [check("build", "SUCCESS")]));
+    return screen;
+  };
+
+  const narrow = (await show120(120)).screen();
+  const narrowRow = narrow.find((line) => line.includes("review needed")) ?? "";
+
+  // The count is the header's, and the tail that does not fit ends in `…`: no flag disappears
+  // without a mark, and the Link label never takes the column a flag left.
+  expect(narrowRow).toContain("1/1 checks passing");
+  expect(narrowRow).toContain("…");
+  expect(narrowRow).not.toContain("1 Link");
+
+  // Wide enough for all of them, the Verdict is there whole, with the Link count after it.
+  const wide = (await show120(200)).text();
+  expect(wide).toContain("Needs a closer look");
+  expect(wide).toContain("1 Link");
+});
+
 test("the Preview counts one Link as one Link", async () => {
   const screen = show({ columns: 120 });
   screen.store.track("acme/busy");
@@ -518,11 +584,17 @@ test("the Preview summarises the repository a header has the focus on, from the 
   // A header's summary is what the store already holds: the Preview fetches nothing of its own.
   expect(screen.refreshed).toEqual([]);
 
-  // The group with nothing in flight gets the same summary: its counts say what it holds.
+  // A repository whose only rows are Pinned Issues gets the same summary: its counts say what it
+  // holds, and none of them is In-flight.
+  screen.store.track("acme/pinned");
+  await screen.store.putRepo("acme/pinned", listing("acme/pinned", [], { openIssues: [issue("acme/pinned", 21)] }));
+  screen.store.pin("acme/pinned", 21);
+  // A key acts on the model the last draw built, so the draw comes after the store change.
+  screen.draw();
   screen.app.press("G");
-  screen.app.press("j");
+  screen.app.press("k");
   expect(screen.text()).toContain("0 In-flight PRs");
-  expect(screen.text()).toContain("0 Pinned Issues");
+  expect(screen.text()).toContain("1 Pinned Issue");
 });
 
 test("the Preview counts incoming Links an Item has no Links of its own to", async () => {
@@ -588,7 +660,9 @@ test("d and u move half a page, gg and G go to the ends, and the arrows move one
 });
 
 test("with no Items at all, G goes to the last repository's header and gg to the first", async () => {
-  const screen = show({ columns: PREVIEW_MIN_COLUMNS - 1 });
+  // The poller failed every one of them: a header with nothing under it but its error.
+  const errors = { "acme/one": "HTTP 502", "acme/two": "HTTP 502", "acme/three": "HTTP 502" };
+  const screen = show({ columns: PREVIEW_MIN_COLUMNS - 1, errors });
   for (const repo of ["acme/one", "acme/two", "acme/three"]) {
     screen.store.track(repo);
     await screen.store.putRepo(repo, listing(repo, []));
@@ -785,7 +859,7 @@ test("the footer says the warning's key dismisses it", async () => {
   expect(screen.screen().at(-1)?.trimEnd()).toBe("The website (pid 4821) also uses this store: both poll GitHub · any key dismisses");
 });
 
-test("Home says which empty it is: no repositories, or a repository with nothing in flight", async () => {
+test("Home says which empty it is: no repositories, or no repository with anything to show", async () => {
   const none = show();
   expect(none.text()).toContain("No Tracked Repositories yet.");
   expect(none.text()).toContain("bun src/main.ts track owner/name");
@@ -793,11 +867,11 @@ test("Home says which empty it is: no repositories, or a repository with nothing
   const quiet = show();
   quiet.store.track("acme/quiet");
   await quiet.store.putRepo("acme/quiet", listing("acme/quiet", []));
-  // A repository is tracked: its own header and hint say it, not the sentence that stood in for
-  // a Home with nothing on it.
-  expect(quiet.text()).toContain("acme/quiet ─");
-  expect(quiet.text()).toContain("no In-flight PRs");
-  expect(quiet.text()).not.toContain("No In-flight PRs or Pinned Issues in any Tracked Repository.");
+  // A repository is tracked but every one of them is hidden: the shared sentence, under a body
+  // with no group in it.
+  expect(quiet.text()).toContain(NOTHING);
+  expect(quiet.text()).not.toContain("acme/quiet ─");
+  expect(quiet.text()).toContain("updated just now");
 });
 
 test("a store whose repositories have nothing to group says how old its data is, not that it is loading", async () => {
@@ -807,7 +881,7 @@ test("a store whose repositories have nothing to group says how old its data is,
 
   const lines = screen.screen();
 
-  expect(lines.join("\n")).toContain("no In-flight PRs");
+  expect(lines.join("\n")).toContain(NOTHING);
   // The hint is why it holds no Items, but the store's listing is loaded: the corner ages it
   // rather than claiming a load that would never end.
   expect(lines[0]).toContain("updated just now");
@@ -877,41 +951,31 @@ test("enter on a header nothing has fetched yet opens its Repository view, as on
   expect(screen.screen()[0]).toContain("Home › acme/new");
 });
 
-test("a repository with listings but nothing in flight draws its header and a dim hint, and enter opens it", async () => {
+test("a repository with listings but nothing in flight draws no group, and `enter` has nothing to open", async () => {
   const screen = show({ columns: PREVIEW_MIN_COLUMNS - 1 });
   screen.store.track("prefapp/daggerverse");
   // Nine open PRs, none the owner's: an In-flight PR is one the owner authored.
   await screen.store.putRepo("prefapp/daggerverse", listing("prefapp/daggerverse", [pr("prefapp/daggerverse", 4, { author: "someone-else", inFlight: false })]));
 
   const lines = screen.screen();
-  const header = lines.findIndex((line) => line.startsWith("prefapp/daggerverse"));
 
-  // The repository draws its header, and the line that names the empty groups says why it holds no
-  // Items: it is the only group, so the line stands under its header.
-  expect(lines[header]).toStartWith("prefapp/daggerverse ─");
-  expect(lines[header + 1]?.trimStart()).toBe("no In-flight PRs in prefapp/daggerverse");
-  expect(screen.app.cell(2, header + 1).dim).toBe(true);
+  // The repository is hidden, so no group header, no line of its own, and no PR nobody asked for.
+  expect(lines.join("\n")).not.toContain("prefapp/daggerverse");
+  expect(lines.join("\n")).not.toContain("no In-flight PRs");
+  expect(lines.join("\n")).toContain(NOTHING);
+  expect(screen.app.cell(0, lines.findIndex((line) => line.includes(NOTHING))).dim).toBe(true);
 
-  // Nothing is in flight, so the header is the row the keys are on: the hint is not a stop, and
-  // no key past the header lands on it.
-  expect(screen.app.cell(0, header).bg).toBe(LIGHT.focusBg);
-  screen.app.press("j");
-  expect(screen.app.cell(0, header + 1).bg).not.toBe(LIGHT.focusBg);
-  expect(screen.app.cell(0, header).bg).toBe(LIGHT.focusBg);
-
-  // A repository is tracked and on screen, so the sentence that stood in for it is gone.
-  expect(screen.text()).not.toContain("No In-flight PRs or Pinned Issues in any Tracked Repository.");
-
-  screen.app.press("enter");
-  expect(screen.screen()[0]).toContain("Home › prefapp/daggerverse");
+  // The corner still ages the listing the store holds: the repository is loaded, not loading.
+  expect(lines[0]).toContain("updated just now");
 });
 
 test("r on a repository header opens its Repository view, as it does on an Item", async () => {
   const screen = show();
   screen.store.track("acme/quiet");
-  await screen.store.putRepo("acme/quiet", listing("acme/quiet", []));
+  await screen.store.putRepo("acme/quiet", listing("acme/quiet", [pr("acme/quiet", 1)]));
 
-  // Nothing is in flight, so the keys start on the header: `r` opens the repository it names.
+  // The keys start on the first Item: `k` goes up to the header that names its repository.
+  screen.app.press("k");
   const header = screen.screen().findIndex((line) => line.startsWith("acme/quiet ─"));
   expect(screen.app.cell(0, header).bg).toBe(LIGHT.focusBg);
   screen.app.press("r");
@@ -1078,8 +1142,8 @@ test("Home draws the whole screen", async () => {
       Pinned                                                          │owner · updated 6m ago                              │
        #12 Pin me                                                    │ changes requested    checks failing              │
         owner · 2m ago                                                │                                                    │
-    acme/quiet ────────────────────────────────────────────────────── │Why                                                 │
-      no In-flight PRs in acme/quiet                                  │                                                    │
+                                                                      │Why                                                 │
+                                                                      │                                                    │
                                                                       │Because it is broken.                               │
                                                                       │                                                    │
                                                                       │                                                    │
@@ -1110,16 +1174,16 @@ test("the help overlay draws over Home", async () => {
         owner · 6m ago                                                │Fix the thing                                       │
       Pinned                                                          │owner · updated 6m ago                              │
        #12 Pin me                                                    │ changes requested    checks failing              │
-        ╭  Keys on Home  ───────────────────────────────────────────────────────────────────────────── ? or esc close ╮    │
-    acme│Everywhere                                              Home                                                 │    │
-      no│j k, ↑ ↓            move between Items                  enter l             open the Item or its repository  │    │
-        │d u, ctrl-d ctrl-u  half a page                         r                   open the focused row's repository│    │
-        │gg / G              first Item / last Item              J K, D U            scroll the Preview               │    │
-        │/                   open Search                         p                   unpin the Pinned Issue           │    │
-        │R                   reload every repository             o                   open on GitHub                   │    │
-        │?                   this help (? or esc closes it)      y                   copy the link                    │    │
-        │q ctrl-c            quit                                                                                     │    │
-        ╰─────────────────────────────────────────────────────────────────────────────────────────────────────────────╯    │
+        ╭  Keys on Home  ───────────────────────────────────────────────────────────────────────────── ? or esc close ╮
+        │Everywhere                                              Home                                                 │
+        │j k, ↑ ↓            move between Items                  enter l             open the Item or its repository  │
+        │d u, ctrl-d ctrl-u  half a page                         r                   open the focused row's repository│
+        │gg / G              first Item / last Item              J K, D U            scroll the Preview               │
+        │/                   open Search                         p                   unpin the Pinned Issue           │
+        │R                   reload every repository             o                   open on GitHub                   │
+        │?                   this help (? or esc closes it)      y                   copy the link                    │
+        │q ctrl-c            quit                                                                                     │
+        ╰─────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
                                                                       │                                                    │
                                                                       │                                                    │
                                                                       │                                                    │
@@ -1137,6 +1201,28 @@ const helpAt = async (columns: number): Promise<string> => {
   screen.app.press("?");
   return screen.text();
 };
+
+test("the `?` box clears its rows across Home, so the Preview's frame never splices with it", async () => {
+  const screen = await busy(show({ columns: 120, rows: 24 }));
+  screen.app.press("?");
+
+  const lines = screen.screen();
+  const top = lines.findIndex((line) => line.includes("Keys on Home"));
+  expect(top).toBeGreaterThan(0);
+  const left = lines[top]!.indexOf("╭");
+  const right = lines[top]!.lastIndexOf("╮");
+  let rows = 0;
+  for (let y = top; y < lines.length && "╭│╰".includes(lines[y]![left] ?? ""); y += 1) {
+    expect(lines[y]!.slice(0, left).trim()).toBe("");
+    expect(lines[y]!.slice(right + 1).trim()).toBe("");
+    rows += 1;
+  }
+  expect(rows).toBeGreaterThan(3);
+
+  // The page above the box is still Home: the list's Items and the Preview's own frame.
+  expect(lines.slice(0, top).join("\n")).toContain("╭  Preview");
+  expect(lines.slice(0, top).join("\n")).toContain("#7 Fix the thing");
+});
 
 test("`?` names the screen and groups Home's keys, and lists every key Home answers, at 80 and at 160 columns", async () => {
   for (const columns of [80, 160]) {

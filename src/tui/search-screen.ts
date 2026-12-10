@@ -187,7 +187,7 @@ export function searchScreen(deps: SearchDeps, under: Screen): Screen {
     // The screen `/` was pressed on stays behind Search: its own draw, then the box over it, and the
     // corner says how old what is behind the box is.
     const corner = under.draw(frame, body);
-    drawOverlay(frame, boxOf(body), state, groups(), deps.clock());
+    drawOverlay(frame, boxOf(body), body, state, groups(), deps.clock());
     return corner;
   }
 

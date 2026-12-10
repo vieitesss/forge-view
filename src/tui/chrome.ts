@@ -71,11 +71,12 @@ export function footerHints(own: string, tail: string, columns: number): string 
   return [...kept, ...keptTail].join(SEPARATOR);
 }
 
-/** A box over what is already drawn: its border, and nothing of what was under it inside. */
-export function overlay(frame: Frame, box: Rect, options: Parameters<typeof drawBox>[2]): Rect {
-  const inner = drawBox(frame.cells, box, options);
-  for (let y = inner.y; y < inner.y + inner.rows; y++) text(frame, inner.x, y, " ".repeat(inner.columns), 0, inner);
-  return inner;
+/** A box over what is already drawn: its border, and nothing of what was under it. Its rows are
+ * cleared across the body it stands over before the border goes down, so a frame the page drew under
+ * the box never splices with the box's own; the page above and below the box stays visible. */
+export function overlay(frame: Frame, box: Rect, options: Parameters<typeof drawBox>[2], over: Rect = box): Rect {
+  for (let y = box.y; y < box.y + box.rows; y++) text(frame, over.x, y, " ".repeat(Math.max(0, over.columns)), 0, over);
+  return drawBox(frame.cells, box, options);
 }
 
 /** The popup `y` raises: a small box at the bottom right of the screen's body. */
@@ -200,7 +201,7 @@ export function drawHelp(frame: Frame, body: Rect, title: string, sections: read
     // keeps the way out whole and cuts the title, which the footer names in full.
     title: heading ? ` ${heading} ` : "",
     titleStyle: styles.style(theme.primary),
-  });
+  }, body);
   // The box's own key at its top right, on the border as the title is, with a space either side of
   // it, and one cell left for the corner.
   const close = ` ${truncate(HELP_CLOSE, Math.max(0, box.columns - 6))} `;

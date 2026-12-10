@@ -150,11 +150,12 @@ export function footer(state: SearchState, groups: SearchGroups): string {
   return parts.join(" · ");
 }
 
-/** Draws the overlay inside `rect`: its box, the query row, and what the query found. */
-export function draw(frame: Frame, rect: Rect, state: SearchState, groups: SearchGroups, now: number): void {
+/** Draws the overlay inside `rect`, over the body `over` the screen it stands on drew: its box, the
+ * query row, and what the query found. */
+export function draw(frame: Frame, rect: Rect, over: Rect, state: SearchState, groups: SearchGroups, now: number): void {
   const { styles, theme } = frame;
   const muted = styles.style(theme.muted);
-  const inner = overlay(frame, rect, { style: styles.style(theme.border) });
+  const inner = overlay(frame, rect, { style: styles.style(theme.border) }, over);
   if (inner.columns < 12 || inner.rows < 3) return;
 
   const rows = searchRows(groups);
