@@ -34,6 +34,7 @@ import {
   type DiffRemembered,
   type DiffView,
 } from "./diff-view.ts";
+import { dividerKey, dividerMouse, type Divider, type DividerRoom } from "./divider.ts";
 import {
   createHistoryTab,
   cursorEntry,
@@ -216,11 +217,10 @@ const WIDE_COLUMNS = 150;
 const OVERVIEW_COLUMNS = 80;
 
 /** Where the owner's split of the two panes is kept: the Overview's columns, as a number.
- * `<` and `>` move it by `SPLIT_STEP`, `=` puts it back to `SPLIT_DEFAULT`, and it never goes below
- * `SPLIT_MIN` or closer to the page's edge than the History's own `SPLIT_GAP`. */
+ * `<` and `>` move it by a `DIVIDER_STEP`, `=` puts it back to `SPLIT_DEFAULT`, and it never goes
+ * below `SPLIT_MIN` or closer to the page's edge than the History's own `SPLIT_GAP`. */
 const SPLIT_SETTING = "tui.item.split";
 const SPLIT_DEFAULT = OVERVIEW_COLUMNS;
-const SPLIT_STEP = 4;
 const SPLIT_MIN = 60;
 const SPLIT_GAP = 40;
 
@@ -412,21 +412,38 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
   /** Every Link this Item has, as its page lists and counts them: one row per Item the Links name. */
   const rowsOf = (item: Item): LinkRow[] => linkRows(item, deps.store.incomingLinks(item.repo, item.number));
 
-  /** Sets the split to `columns`, within what this page's own columns allow, and remembers it for the
-   * next Item and the next start: the page's columns are the frame's less the margin on each side. */
-  function splitTo(frame: Frame, columns: number): true {
-    state.split = splitWithin(columns, frame.rect.columns - 2);
-    deps.store.putSetting(SPLIT_SETTING, String(state.split));
-    return true;
-  }
-
   /** Whether the page draws the Overview and the History side by side at `columns` body columns. */
   const panes = (columns: number): boolean => isWide(columns) && state.tab !== "diff";
 
+  /** The columns the split is measured and clamped in: the frame's own, less the margin on each
+   * side. */
+  const splitPage = (frame: Frame): number => frame.rect.columns - 2;
+
   /** The Overview's columns as this frame draws them: the split clamped to what the page's own
-   * columns — the frame's less the margin on each side — allow. The keys step from these, so the
-   * first key on a split the page had to clamp still moves the divider the whole step. */
-  const drawnSplit = (frame: Frame): number => splitWithin(state.split, frame.rect.columns - 2);
+   * columns allow. The keys and the drag go by these, so the first key on a split the page had to
+   * clamp still moves the divider the whole step. */
+  const drawnSplit = (frame: Frame): number => splitWithin(state.split, splitPage(frame));
+
+  /** What the divider is told of this frame: the Overview's columns as drawn, and what the page's
+   * own columns let them be — never under `SPLIT_MIN`, never nearer the edge than `SPLIT_GAP`. */
+  const splitRoom = (frame: Frame): DividerRoom => ({
+    drawn: drawnSplit(frame),
+    clamp: (width) => splitWithin(width, splitPage(frame)),
+  });
+
+  /** The split as the divider holds it: the Overview's columns, and whether the mouse has them. */
+  const splitNow = (): Divider => ({ width: state.split, dragging: state.dragging });
+
+  /** Takes the divider's answer as the page's split. The Overview has no share of its own to fall
+   * back on, so a width of null is `SPLIT_DEFAULT`. */
+  const takeSplit = (next: Divider): void => {
+    state.split = next.width ?? SPLIT_DEFAULT;
+    state.dragging = next.dragging;
+  };
+
+  /** What the store keeps of the split: the Overview's columns, for the next Item and the next
+   * start. */
+  const rememberSplit = (width: number | null): void => deps.store.putSetting(SPLIT_SETTING, String(width ?? SPLIT_DEFAULT));
 
   /**
    * The mouse on the wide page: the left button on the divider's column takes the split, a drag
@@ -434,28 +451,14 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
    * anywhere else are nothing new, so the page says it answered nothing.
    */
   function mouseKey(input: Key, frame: Frame): boolean {
-    const mouse = input.mouse;
-    if (mouse === undefined || !panes(frame.rect.columns)) return false;
+    if (!panes(frame.rect.columns)) return false;
     // The page starts one column in from the frame on each side: the divider stands at the split's
     // own column, which the last frame drew.
-    const page = frame.rect.columns - 2;
-    const divider = frame.rect.x + 1 + drawnSplit(frame);
-    if (mouse.button !== "left") return false;
-    if (mouse.action === "press") {
-      state.dragging = mouse.x === divider;
-      return state.dragging;
-    }
-    if (!state.dragging) return false;
-    if (mouse.action === "drag") {
-      state.split = splitWithin(mouse.x - frame.rect.x - 1, page);
-      return true;
-    }
-    if (mouse.action === "release") {
-      state.dragging = false;
-      deps.store.putSetting(SPLIT_SETTING, String(state.split));
-      return true;
-    }
-    return false;
+    const room = splitRoom(frame);
+    const answer = dividerMouse(splitNow(), input, { ...room, edge: frame.rect.x + 1 + room.drawn }, rememberSplit);
+    if (answer === null) return false;
+    takeSplit(answer.state);
+    return answer.answered;
   }
 
   /** What the footer says this page's keys do: only the tabs the Item has, the split's keys only
@@ -889,9 +892,11 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
     // With the two panes drawn, `<` and `>` move the split and `=` puts it back to its default. They
     // are the panes' own keys: below `WIDE_COLUMNS`, and on the Diff, they do nothing.
     if (plain && alone && panes(frame.rect.columns)) {
-      if (input.text === "<") return splitTo(frame, drawnSplit(frame) - SPLIT_STEP);
-      if (input.text === ">") return splitTo(frame, drawnSplit(frame) + SPLIT_STEP);
-      if (input.text === "=") return splitTo(frame, SPLIT_DEFAULT);
+      const answer = dividerKey(splitNow(), input.text, splitRoom(frame), SPLIT_DEFAULT, rememberSplit);
+      if (answer !== null) {
+        takeSplit(answer.state);
+        return true;
+      }
     }
 
     if (state.tab === "overview") {
