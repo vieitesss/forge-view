@@ -79,8 +79,8 @@ export function splitHtml(rows: SplitRow[], ink: CodeInk | null = null): SafeHtm
 function fileBlock(file: ChangedFile, inkOf: InkOf): SafeHtml {
   const open = startsOpen(file);
   const rows = file.patch ? rowsOf(file.patch) : [];
-  // Only a file that starts open has its code on screen: a folded one is drawn plain, and read the
-  // first time the owner opens it.
+  // Only a file that starts open has its code coloured: a folded one is drawn plain, and stays
+  // plain when the owner opens it.
   const body = rows.length ? stackedHtml(rows, open ? inkOf(file.path, rows) : null) : html`<p class="muted">No diff shown</p>`;
   return html`<details class="file"${open && html` open`}><summary><span class="name">${file.path}</span> <span class="add-count">+${file.additions}</span> <span class="del-count">−${file.deletions}</span></summary>${body}</details>`;
 }
@@ -89,10 +89,19 @@ function fileBlock(file: ChangedFile, inkOf: InkOf): SafeHtml {
  * more than `COLLAPSE_OVER` changed lines starts folded, in both front ends. */
 export const startsOpen = (file: ChangedFile): boolean => file.additions + file.deletions <= COLLAPSE_OVER;
 
-/** The Diff pane's content for a PR: heading with totals, the view switch, one block per file. */
+/**
+ * The Diff pane's content for a PR: heading with totals, the view switch, one block per file. It is
+ * drawn a file a turn, so a page a request behind it asks for is answered while a big Diff is still
+ * being drawn, instead of waiting for its last file.
+ */
 export async function diffPane(files: ChangedFile[], inkOf: InkOf = () => null): Promise<SafeHtml> {
   const added = files.reduce((sum, f) => sum + f.additions, 0);
   const removed = files.reduce((sum, f) => sum + f.deletions, 0);
   const count = `${files.length} ${files.length === 1 ? "file" : "files"}`;
-  return html`<section class="panel" id="panel-diff"><div class="panel-head"><h2>Changed files · ${count} <span class="add-count">+${added}</span> <span class="del-count">−${removed}</span></h2><div class="seg" role="group" aria-label="Diff view"><button type="button" data-diff-view="stacked">Stacked</button><button type="button" data-diff-view="split">Split</button></div></div>${files.length ? files.map((file) => fileBlock(file, inkOf)) : html`<p class="muted">No changed files</p>`}</section>`;
+  const blocks: SafeHtml[] = [];
+  for (const file of files) {
+    blocks.push(fileBlock(file, inkOf));
+    await turn();
+  }
+  return html`<section class="panel" id="panel-diff"><div class="panel-head"><h2>Changed files · ${count} <span class="add-count">+${added}</span> <span class="del-count">−${removed}</span></h2><div class="seg" role="group" aria-label="Diff view"><button type="button" data-diff-view="stacked">Stacked</button><button type="button" data-diff-view="split">Split</button></div></div>${files.length ? blocks : html`<p class="muted">No changed files</p>`}</section>`;
 }

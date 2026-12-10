@@ -282,6 +282,16 @@ export async function coloured<T>(build: () => T | Promise<T>): Promise<T> {
 }
 
 /**
+ * A promise of what is loading now — the highlighter, or a language asked for — settled when there is
+ * nothing loading any more. A page that must read every file it colours waits on this the moment a
+ * read comes back empty, so it is drawn whole coloured or whole plain, never with its first files
+ * coloured and its last ones not.
+ */
+export async function whenHighlighterReady(): Promise<void> {
+  while (building !== null) await building;
+}
+
+/**
  * Starts building the highlighter now, without waiting for it: the server calls this as it begins to
  * listen, so the build overlaps the first request's own work instead of starting inside it. A
  * language is still loaded the first time a block of it is drawn (`block`, `highlightChunk`), and the

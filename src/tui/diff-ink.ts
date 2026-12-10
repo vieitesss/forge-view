@@ -24,8 +24,9 @@ export interface Ink {
 export const FRAME_LINES = 120;
 
 /** How many of those lines one chunk holds: the grammar state carried between chunks is what lets a
- * frame stop after any of them, so the chunks stay small enough to be a frame's whole cost. */
-const PIECE = 24;
+ * frame stop after any of them, so the chunks stay small enough to be a frame's whole cost. A page
+ * reads one of them a turn (`inkDiffs`), because a request behind it waits a turn. */
+export const PIECE = 24;
 
 /** How long a frame's tokenising may take, in milliseconds, whatever `FRAME_LINES` leaves of its
  * budget: what keeps a frame short on a machine slower than the one the line count was picked on. */
@@ -85,9 +86,9 @@ interface Reach {
  * highlighter is still loading, and null for a path nothing highlights.
  *
  * `wanted` is the rows the frame draws: only the hunks they are on are read, only as far past them
- * as `MARGIN`, and only as far as one frame's `BUDGET` reaches. The ink is the file's, kept between
- * frames, so a hunk read once is not read again; `pending` says the frame asked for more than it
- * could have.
+ * as `MARGIN`, and only as far as `budget` lines of a frame's reach. The ink is the file's, kept
+ * between frames, so a hunk read once is not read again; `pending` says the frame asked for more
+ * than it could have.
  *
  * A hunk is highlighted as two blocks of continuous text: the old file's context and removed lines,
  * and the new file's context and added lines. Tokenised line by line, a line that continues a
@@ -95,7 +96,7 @@ interface Reach {
  * a block, it is the comment or the string it is part of, as far as the hunk shows them. A block too
  * large for one frame keeps that reading across its pieces through the grammar state they pass on.
  */
-export function inkFor(path: string, rows: readonly Row[], wanted: readonly Row[] = rows): Ink | null {
+export function inkFor(path: string, rows: readonly Row[], wanted: readonly Row[] = rows, budget: number = FRAME_LINES): Ink | null {
   if (languageOf(path) === null) return null;
   let files = built.get(rows);
   if (files === undefined) {
@@ -127,7 +128,7 @@ export function inkFor(path: string, rows: readonly Row[], wanted: readonly Row[
     reach.set(hunk, at);
   }
 
-  let left = FRAME_LINES;
+  let left = budget;
   let pending = false;
   const started = performance.now();
   let ran = false;

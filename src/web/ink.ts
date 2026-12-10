@@ -1,14 +1,13 @@
 // The website's reading of a patch's colours, one file at a time. `src/tui/diff-ink.ts` owns what a
 // row of a patch is drawn with: a hunk read as one block per side, so a line that continues a comment
-// or a string above it is coloured as the comment or string it is. It reads a frame's worth at a
-// time because the TUI cannot stall a frame; a page is drawn in one go, so `inkDiffs` reads the
-// files the page will colour a frame's worth per turn, and a request behind it waits a turn, never
-// the whole Diff.
+// or a string above it is coloured as the comment or string it is. A page draws its Diff a file a
+// turn, so `inkDiffs` reads one chunk and paints one file a turn: a request behind it waits a turn,
+// never the whole Diff.
 
 import type { Row } from "../diff.ts";
 import type { ChangedFile } from "../github/index.ts";
-import type { Token } from "../highlight.ts";
-import { inkFor, type Ink } from "../tui/diff-ink.ts";
+import { whenHighlighterReady, type Token } from "../highlight.ts";
+import { PIECE, inkFor, type Ink } from "../tui/diff-ink.ts";
 import { painted, type Painted } from "./code.ts";
 import { rowsOf, startsOpen, turn } from "./diff.ts";
 
@@ -47,20 +46,39 @@ export function inkOf(path: string, rows: readonly Row[]): CodeInk | null {
   return code;
 }
 
+/** How many lines of a file one turn reads: half a frame's chunk, because a turn here is another
+ * request's chance at the loop, and a big Diff has two such requests behind it. */
+const READ = PIECE / 2;
+
 /**
- * Reads the colours of the files a page will draw, a piece per turn, before the page is drawn: the
- * files that start folded are left alone, because nobody has opened their code. `diff-ink` reads a
- * frame's worth a call and this yields between calls, so a big Diff never holds the event loop for
- * longer than one frame and the pages behind it are served in the meantime.
+ * Reads the colours of the files a page will draw, a chunk per turn, before the page is drawn: the
+ * files that start folded are left alone, because nobody has opened their code. One turn reads one
+ * chunk and paints one file, so a big Diff never holds the event loop for longer than a chunk and
+ * the pages behind it are served in the meantime.
+ *
+ * A file whose language is still loading is waited for rather than skipped: the page is drawn once,
+ * so a read that went on without it would leave a page whose first files are coloured and whose last
+ * are not, and the same page drawn a moment later would differ from it.
  */
 export async function inkDiffs(files: readonly ChangedFile[]): Promise<void> {
   for (const file of files) {
     if (!startsOpen(file) || !file.patch) continue;
     const rows = rowsOf(file.patch);
+    let waited = false;
     for (;;) {
-      const ink = inkFor(file.path, rows);
-      if (ink === null || !ink.pending) break;
+      const ink = inkFor(file.path, rows, rows, READ);
+      if (ink === null) {
+        // Nothing asked twice: a path nothing highlights, and a grammar that broke, stay plain.
+        if (waited) break;
+        waited = true;
+        await whenHighlighterReady();
+        continue;
+      }
+      if (!ink.pending) break;
       await turn();
     }
+    // The paint is the page draw's own work too, so it happens here and not in the draw.
+    inkOf(file.path, rows);
+    await turn();
   }
 }
