@@ -254,10 +254,11 @@ const TS = ["Before the block.", "", "```ts", "const count = 1;", "```", "", "Af
  * the highlighter read a block draws it plainly, and the one after it has its tokens. */
 const LUA = ["```lua", "local count = 1", "```"].join("\n");
 
-/** github-light's and github-dark's colour for a keyword, which `const` is and the rest of a line is
- * not (github-dark's number, for the block whose tab is widened under its tokens). */
-const KEYWORD = { light: "#d73a49", dark: "#f97583" } as const;
-const NUMBER = { light: "#005cc5", dark: "#79b8ff" } as const;
+/** github-light-default's and github-dark-default's colour for a keyword, which `const` is and the
+ * rest of a line is not (github-dark-default's number, for the block whose tab is widened under its
+ * tokens). */
+const KEYWORD = { light: "#cf222e", dark: "#ff7b72" } as const;
+const NUMBER = { light: "#0550ae", dark: "#79c0ff" } as const;
 
 /** A promise that settles once the highlighter has landed, whether it already had or not. */
 const highlighted = (): Promise<void> =>
@@ -492,5 +493,5 @@ test("a wrapped block's tokens follow the row the wrap put a line's rest on", as
   expect(app.cell(start.x, start.y).fg).toBe(KEYWORD.light);
   const next = app.screen()[start.y + 1] ?? "";
   expect(next.trim().length).toBeGreaterThan(0);
-  expect(app.cell(next.search(/\S/u), start.y + 1).fg).toBe("#032f62");
+  expect(app.cell(next.search(/\S/u), start.y + 1).fg).toBe("#0a3069");
 });

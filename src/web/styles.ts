@@ -27,6 +27,7 @@ export const STYLES = `
      A token's colours sit on top of both, so the row is lighter than the --add-bg/--del-bg a blob
      in a body is, and the text keeps its contrast. */
   --add-line: #e6ffec; --add-num: #ccffd8; --del-line: #ffebe9; --del-num: #ffd7d5;
+  --num-ink: #5c5c63;
   --skel: #e6e6e9; --ink: #1b2a3d; --edge: #6b6b73; --focus: #1a1a1c; --shadow: #1a1a1c26; --hover: #ececee;
   --sans: "Geist", ui-sans-serif, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
   --mono: "Helix Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
@@ -46,6 +47,9 @@ export const STYLES = `
     --agent: #7cb3f0;
     --code-bg: #0a0a0b; --add-bg: #12281b; --del-bg: #2b1614; --hunk-bg: #121213; --gap-bg: #080809;
     --add-line: #12281b; --add-num: #1c3b27; --del-line: #2b1614; --del-num: #44201c;
+    /* A changed line's number sits on the band's strongest tint, where --muted reads 4.41:1 on the
+       added one: a step lighter clears 4.5 on both, and on the bands either side of them. */
+    --num-ink: #a6a6ad;
     --skel: #202022; --ink: #c9d4e3; --edge: #9a9aa1; --focus: #f5f5f7; --shadow: #0009; --hover: #1d1d1f;
   }
 }
@@ -457,6 +461,7 @@ html[data-diff-view="split"] .diff-split { display: table; }
    cells by their row's class, the split cell by the kind its own class names. */
 .diff .dl.add .ln { background: var(--add-num); } .diff .dl.del .ln { background: var(--del-num); }
 .diff-split td.ln.add { background: var(--add-num); } .diff-split td.ln.del { background: var(--del-num); }
+.diff .dl.add .ln, .diff .dl.del .ln, .diff-split td.ln.add, .diff-split td.ln.del { color: var(--num-ink); }
 .diff .hunk { color: var(--muted); background: var(--hunk-bg); } .diff .note { color: var(--muted); }
 .diff-split td.gap { background: var(--gap-bg); }
 /* A token's span carries the class its colour pair was named with: the page's own token stylesheet
