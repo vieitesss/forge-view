@@ -195,6 +195,7 @@ test("a lone `l` on an Item in Home opens the same page", async () => {
 
 test("enter on an Item in the Repository view opens its page, in both tabs and both lists", async () => {
   const tui = busy();
+  await tui.text();
   await tui.press("r");
 
   const openPR = await tui.press("enter");

@@ -172,6 +172,7 @@ test("`/` opens Search over Home, which stays drawn behind it", async () => {
 
 test("`/` opens Search over the Repository view, and `esc` goes back to it", async () => {
   const tui = busy();
+  await tui.text();
   await tui.press("r");
 
   const text = await tui.press("/");

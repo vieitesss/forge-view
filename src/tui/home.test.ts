@@ -84,6 +84,8 @@ interface Screen {
   quits: () => number;
   /** Holds `refreshRepo` open: `release` lets the reload land. */
   release: () => void;
+  /** Draws a frame now, as the app draws one before a key arrives. */
+  draw: () => void;
   screen: () => string[];
   text: () => string;
 }
@@ -154,6 +156,9 @@ const show = (options: { columns?: number; rows?: number; warning?: string | nul
     opened,
     quits: () => quits,
     release,
+    draw: () => {
+      settle();
+    },
     screen: () => settle(),
     text: () => settle().join("\n"),
   };
@@ -203,6 +208,18 @@ test("a draw reads each repository's listing once, not once per section", () => 
   screen.screen();
 
   // Two repositories: the group's header and its section read one listing between them.
+  expect(screen.counted.calls("getRepo")).toBe(2);
+});
+
+test("a keypress and the draw after it walk the store once, not twice", () => {
+  const screen = busy(show({ columns: PREVIEW_MIN_COLUMNS - 1 }));
+  screen.draw();
+
+  screen.counted.reset();
+  screen.app.press("j");
+
+  // One pass: the key reads the model the last draw built, and the draw after it builds a fresh one.
+  expect(screen.counted.calls("trackedRepositories")).toBe(1);
   expect(screen.counted.calls("getRepo")).toBe(2);
 });
 
@@ -423,6 +440,7 @@ test("the Preview counts incoming Links an Item has no Links of its own to", () 
     listing("acme/busy", [pr("acme/busy", 7, { links: [{ repo: "acme/busy", number: 12, kind: "closing" }] })], { openIssues: [issue("acme/busy", 12)] }),
   );
   screen.store.pin("acme/busy", 12);
+  screen.draw();
 
   // The Pinned Issue is the second Item: the Preview shows it, and it has no flags to show.
   screen.app.press("j");
@@ -432,6 +450,7 @@ test("the Preview counts incoming Links an Item has no Links of its own to", () 
 
 test("j and k move between Items, and the Preview follows", () => {
   const screen = busy(show({ columns: 120 }));
+  screen.draw();
 
   screen.app.press("j");
   expect(screen.text()).toContain("Pin me");
@@ -450,6 +469,7 @@ test("d and u move half a page, gg and G go to the ends, and the arrows move one
   const screen = show({ columns: PREVIEW_MIN_COLUMNS - 1, rows: 24 });
   screen.store.track("acme/busy");
   screen.store.putRepo("acme/busy", listing("acme/busy", Array.from({ length: 12 }, (_, i) => pr("acme/busy", i + 1, { title: `Item ${i + 1}` }))));
+  screen.draw();
 
   screen.app.press("G");
   expect(focused(screen, 12)).toBe(true);
@@ -550,6 +570,7 @@ test("p unpins the focused Pinned Issue, and a PR has nothing to unpin", () => {
   const screen = busy(show());
   screen.store.track("acme/quiet");
   screen.store.putRepo("acme/quiet", listing("acme/quiet", []));
+  screen.draw();
 
   // The Pinned Issue is the second Item; the PR above it has nothing to unpin.
   screen.app.press("p");
@@ -587,6 +608,7 @@ test("p starts the Item it lands on at its own top, as moving focus does", () =>
 
 test("o opens the focused Item on GitHub and y copies its link", () => {
   const screen = busy(show());
+  screen.draw();
 
   screen.app.press("o");
   screen.app.press("y");
@@ -610,6 +632,7 @@ test("y says so in a popup that clears itself", () => {
 
 test("R reloads every repository on screen, and the corner says reloading until they land", async () => {
   const screen = busy(show({ reloadHangs: true }));
+  screen.draw();
 
   screen.app.press("R");
 

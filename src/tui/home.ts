@@ -89,6 +89,9 @@ export function homeScreen(deps: HomeDeps): Screen {
   };
   /** The repositories already asked for: one the store has never fetched is asked for once. */
   const asked = new Set<string>();
+  /** The model the last draw built: `key` reads it, because a keystroke acts on what is on screen,
+   * and the draw after a key builds a fresh one, so what the store holds between frames is drawn. */
+  let drawn: Model | null = null;
 
   /** Every row Home draws now, from the store and the poller as they stand. */
   function modelOf(): Model {
@@ -186,6 +189,7 @@ export function homeScreen(deps: HomeDeps): Screen {
     const { styles, theme } = frame;
     const now = deps.clock();
     const model = modelOf();
+    drawn = model;
     fetchMissing(model.awaiting);
 
     const muted = styles.style(theme.muted);
@@ -274,7 +278,7 @@ export function homeScreen(deps: HomeDeps): Screen {
 
   /** Applies Home's own keys: the ones every screen answers are the app's. */
   function key(input: Key, frame: Frame): boolean | Intent {
-    const model = modelOf();
+    const model = drawn ?? modelOf();
     const focus = focusOf(model);
     const last = Math.max(0, model.stops.length - 1);
     const stop = model.stops[focus];
@@ -314,6 +318,8 @@ export function homeScreen(deps: HomeDeps): Screen {
       if (!focused?.pinned || !deps.store.unpin(focused.item.repo, focused.item.number)) return false;
       // The Item is gone, so the focus is on another one now: its Preview starts at its own top.
       move(focus);
+      // The store changed under the model: the next key reads it again.
+      drawn = null;
       deps.redraw();
       return true;
     }

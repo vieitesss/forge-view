@@ -97,6 +97,7 @@ test("y raises no timer of its own: the tick retires the popup, and stopping lea
       closedPRsLast30Days: [],
       closedLast30Days: [],
     });
+    tui.tick();
     tui.app.settle();
     timers.mockClear();
 
