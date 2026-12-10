@@ -88,6 +88,10 @@ a:focus-visible, button:focus-visible, summary:focus-visible { outline: 2px soli
   padding: var(--space-2) var(--space-4); border: 1px solid var(--line); border-radius: 6px; background: var(--panel);
   color: var(--text); font-size: 13px; line-height: 1.4; transform: translateY(calc(-100% - var(--space-3))); }
 .skip-link:focus-visible { transform: none; border-radius: 6px; }
+/* The content column is where the skip link lands and where Escape from a folded Agent Panel gives
+   the focus back: a scroll target, not a control. Its ring would circle the whole page. Everything a
+   keyboard operates keeps its own. */
+#main:focus { outline: none; }
 .shell { width: 100%; max-width: var(--shell); margin: 0 auto; padding: 0 var(--space-6); }
 main.shell { flex: 1 1 auto; min-width: 0; padding: var(--space-6) var(--space-6) 80px; }
 .layout { display: flex; align-items: flex-start; }
