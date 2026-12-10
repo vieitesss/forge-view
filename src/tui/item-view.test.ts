@@ -195,6 +195,7 @@ const show = (
     draw: () => null,
     key: () => ({ kind: "push", screen: page }),
     hints: () => "",
+    helpTitle: () => "",
     help: () => [],
   };
   const mouse: boolean[] = [];
@@ -532,7 +533,7 @@ const homeOn = (store: Store): { press: (key: string) => void; screen: () => str
     open: () => {},
     redraw: () => redraw(),
     // The Item page the app builds once, from what only it holds: Home just pushes it.
-    item: () => ({ breadcrumb: () => [], draw: () => null, key: () => false, hints: () => "", help: () => [] }),
+    item: () => ({ breadcrumb: () => [], draw: () => null, key: () => false, hints: () => "", helpTitle: () => "", help: () => [] }),
   });
   const stack = screenStack(home, { quit: () => {}, clock: fakeClock() });
   const app = createTestApp({ columns: 140, rows: 24, view: stack.view, keys: stack.key });
@@ -1349,8 +1350,9 @@ test("the Diff tab says the Diff's keys in the footer and in ?", () => {
   page.app.press("?");
   const help = page.text();
   expect(help).toContain("focus tree / diff");
-  expect(help).toContain("Split / Stacked");
-  expect(help).not.toContain("remembered");
+  expect(help).toContain("Split / Stacked (remembered)");
+  // The footer keeps the words short; `?` is where a setting says it is remembered.
+  expect(footer).not.toContain("remembered");
   // A chord reads the way it is typed: `go`, `gh` and `gd`, not the letters apart.
   expect(help).toContain("go gh gd");
   expect(help).not.toContain("g o g h g d");
@@ -1928,6 +1930,9 @@ test("the History tab says its own keys in the footer and in ?", () => {
   expect(help).toContain("a thread: its line in the Diff");
   // The keys the page keeps on every tab are listed under the History's own.
   expect(help).toContain("the Links list");
+  // `h` acts inside the History's pane, as the list's own entry says, so the way back is `q esc`.
+  expect(help).toContain("q esc");
+  expect(help).not.toContain("q h esc");
 
   page.app.press("?");
   page.app.press("1");
@@ -2424,4 +2429,73 @@ test("a resize below 150 columns with the History focused shows the History tab"
   expect(page.text()).toContain("newest first");
   expect(page.text()).not.toContain("Body of 7");
   expect(page.text()).toContain("enter fold");
+});
+
+test("`?` names the tab and groups the page's keys, and lists every key the page answers, at 80 and at 160 columns", () => {
+  for (const columns of [80, 160]) {
+    const page = show({ columns, rows: 60 });
+    page.store.track("acme/busy");
+    page.store.putItem("acme/busy", 7, withFiles());
+    page.text();
+
+    // The Overview: the tabs and the split, then the keys the body and its links answer.
+    page.app.press("?");
+    const overview = page.text();
+    expect(overview).toContain("Keys on the Overview");
+    expect(overview).toContain("? or esc close");
+    expect(overview).toContain("Help: ? or esc close");
+    for (const name of ["Everywhere", "Item page"]) expect(overview).toContain(name);
+    for (const key of ["j k, ↑ ↓", "d u, ctrl-d ctrl-u", "gg / G", "/", "R", "?", "q h esc", "ctrl-c", "1 2 3", "go gh gd", "L", "U", "a", "tab", "< > =", "p", "o", "y"]) {
+      expect(overview).toContain(key);
+    }
+    // `tab` cycles the tabs and, with the two panes drawn, goes between them: the keymap's one
+    // meaning, told once.
+    expect(overview).toContain("cycle tabs; at 150 columns or wider, switch panes");
+    expect(overview.match(/cycle tabs/g)).toHaveLength(1);
+    page.app.press("?");
+
+    // The History: its own entry list words the movement, and owns the keys the entries answer.
+    page.app.press("2");
+    page.app.press("?");
+    const history = page.text();
+    expect(history).toContain("Keys on the History");
+    for (const name of ["Everywhere", "Item page", "History"]) expect(history).toContain(name);
+    for (const key of ["j k, ↑ ↓", "d u, ctrl-d ctrl-u", "gg / G", "/", "R", "?", "q esc", "ctrl-c", "1 2 3", "go gh gd", "L", "U", "a", "tab", "< > =", "p", "enter, h l", "gd", "o / y"]) {
+      expect(history).toContain(key);
+    }
+    expect(history).toContain("cycle tabs; at 150 columns or wider, switch panes");
+    expect(history.match(/cycle tabs/g)).toHaveLength(1);
+    page.app.press("?");
+
+    // The Diff: every key the Diff answers, under the sections the keymap gives them.
+    page.app.press("3");
+    page.app.press("?");
+    const diff = page.text();
+    expect(diff).toContain("Keys on the Diff");
+    for (const name of ["Everywhere", "Item page", "Diff", "Diff, tree focused", "Diff, diff focused"]) {
+      expect(diff).toContain(name);
+    }
+    for (const key of ["j k, ↑ ↓", "d u, ctrl-d ctrl-u", "gg / G", "/", "R", "?", "q esc", "ctrl-c", "1 2 3", "go gh gd", "L", "U", "a", "tab", "] / [", "} / {", "space", "t", "< > =", "s", "w", "o / y", "enter, l", "h", "h l", "0"]) {
+      expect(diff).toContain(key);
+    }
+  }
+});
+
+test("on an Item GitHub says is not there, ? shows only the keys that work, as its footer does", async () => {
+  const missing = show({ repo: "acme/busy", number: 999, columns: 140, rows: 30 });
+  missing.store.track("acme/busy");
+  missing.screen();
+  await flush();
+
+  missing.app.press("?");
+
+  const box = missing.text();
+  expect(box).toContain("R");
+  expect(box).toContain("reload this Item from GitHub");
+  expect(box).toContain("q h esc");
+  // Nothing the page needs a body or a tab strip for: no tabs, no split, no Links list.
+  expect(box).not.toContain("1 2 3");
+  expect(box).not.toContain("narrow, widen or reset the split");
+  expect(box).not.toContain("the Links list");
+  expect(box).not.toContain("scroll the body");
 });

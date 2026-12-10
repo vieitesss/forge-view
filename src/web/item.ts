@@ -36,12 +36,13 @@ const ghLink = (url: string, label: Child = "↗"): SafeHtml =>
 
 /**
  * The page's stand-in while the Item is fetched: its name and skeleton lines, plus the header
- * the store's summary already knows, so an Item never listed still shows what it is.
+ * the store's summary already knows, so an Item never listed still shows what it is. Every slot
+ * is here from the start, holding the skeleton its own section replaces, an Issue's Diff among
+ * them: the pane goes when the Item turns out to have none.
  */
 export const itemSkeleton = (title: string, summary: Item | null = null): SafeHtml => {
-  const head = html`<div class="item-head">${summary ? summaryHeader(summary) : html`<h1 id="item-title">${title}</h1>`}</div>`;
-  const bar = summary && html`<div class="item-sticky item-bar">${compactBar(summary)}</div>`;
-  return html`<div id="item-page">${head}${bar}<div class="skel"></div><div class="skel w60"></div><div class="skel"></div></div>`;
+  const head = html`<div class="item-head" data-part="head">${summary ? summaryHeader(summary) : html`<h1 id="item-title">${title}</h1>`}</div>`;
+  return html`<div id="item-page">${head}${waitedBar(summary)}${waitedPane("overview")}${waitedPane("history")}${waitedPane("diff")}${WAITED_PANEL}</div>`;
 };
 
 /** What a summary alone can say about an Item: its kind and state, its number, and its title. */
@@ -108,13 +109,13 @@ const pinToggle = (item: Item, pinned: boolean): SafeHtml | null =>
     ? html`<button class="pin-toggle" type="button" data-pin="${`${item.repo}#${item.number}`}" aria-pressed="${pinned ? "true" : "false"}" title="${pinned ? "Unpin from home" : "Pin to home"}">${pinned ? "Pinned" : "Pin"}</button>`
     : null;
 
-function header(detail: ItemDetail, login: string | null, agents: SafeHtml, pinned: boolean): SafeHtml {
+/**
+ * The head above the tabs: what the Item is, and a PR's health. It is a slot of its own, and so is
+ * the bar below it, because the bar only sticks inside the page: a wrapper around both would hold
+ * it in a box the height of the header, and the tabs would scroll away with it.
+ */
+function headSlot(detail: ItemDetail, login: string | null, agents: SafeHtml, pinned: boolean): SafeHtml {
   const { item } = detail;
-  const tabs = [
-    html`<a class="tab" data-tab="overview" href="#overview">Overview</a>`,
-    html`<a class="tab" data-tab="history" href="#history">History</a>`,
-    item.kind === "pr" && html`<a class="tab" data-tab="diff" href="#diff">Diff</a>`,
-  ];
   // Copilot's icon sits with the PR's other health; an issue has no Copilot. The slot is
   // rendered for every PR: `copilotSlot` speaks for a null status as "nothing yet".
   const copilot = item.kind === "pr"
@@ -131,12 +132,22 @@ function header(detail: ItemDetail, login: string | null, agents: SafeHtml, pinn
   // The third row is a PR's health: its review decision, its checks, Copilot's icon and the
   // merge note. An issue carries none of the four, so it has no row at all.
   const health = item.kind === "pr" ? [reviewChip(detail), checksSummary(detail.checks), copilot, mergeNote(detail)] : [];
-  return html`<div class="item-head">
+  return html`<div class="item-head" data-part="head">
   <div class="row" id="item-meta">${itemBadge(item)}<a class="gh-ref" href="${item.url}" target="_blank" rel="noreferrer" ${GH_LINK_ATTRS}>${item.repo}#${item.number}</a><span class="meta-small meta-end">${userLink(item.author)} <span class="muted">updated <time datetime="${item.updatedAt}">${updatedOn(item.updatedAt)}</time></span></span>${pinToggle(item, pinned)}<span class="item-agents">${agents}</span></div>
   <h1 id="item-title">${item.title}</h1>
   ${health.some(Boolean) && html`<div class="row" id="item-health">${health}</div>`}
-</div>
-<div class="item-sticky item-bar">${compactBar(item)}<nav class="tabs" aria-label="Item views">${tabs}</nav></div>`;
+</div>`;
+}
+
+/** The line that stays pinned once the head has scrolled away: its compact copy, and the tabs. */
+function barSlot(detail: ItemDetail): SafeHtml {
+  const { item } = detail;
+  const tabs = [
+    html`<a class="tab" data-tab="overview" href="#overview">Overview</a>`,
+    html`<a class="tab" data-tab="history" href="#history">History</a>`,
+    item.kind === "pr" && html`<a class="tab" data-tab="diff" href="#diff">Diff</a>`,
+  ];
+  return html`<div class="item-sticky item-bar" data-part="bar">${compactBar(item)}<nav class="tabs" aria-label="Item views">${tabs}</nav></div>`;
 }
 
 /** One body, in the box every body shares. The box grows with its body: the page owns the
@@ -271,22 +282,84 @@ const panel = (id: string, heading: string, body: Child): SafeHtml =>
   html`<section class="panel" id="panel-${id}"><h2>${heading}</h2>${body}</section>`;
 
 /**
- * The whole page body for a fetched Item; `login` is the owner's, which marks their own PRs,
- * `agent` is the Agent button, the Agent Panel and the fold the page opens with, as the Agent
- * Panel module renders them for both a load and the panel's own swap, and `pinned` is whether the
+ * One part of an Item's page: a slot of its own, and the markup that fills it. The page is drawn
+ * in these because a come-back can replace one without touching the others: the state a part
+ * holds — the open files of a Diff, the graph the owner moved, the caret in the composer — is the
+ * owner's, and only the part that changed may lose it.
+ */
+export interface ItemPart {
+  part: ItemPartName;
+  html: SafeHtml;
+}
+
+/**
+ * The page's slots. `head` and `bar` are the two the header spans, split because the bar only
+ * sticks inside the page itself; `panel` is the Agent Panel, apart from the tabs it sits beside.
+ */
+export type ItemPartName = "head" | "bar" | "overview" | "history" | "diff" | "panel";
+
+/** Every slot the page draws, in the order it draws them. */
+export const ITEM_PARTS: readonly ItemPartName[] = ["head", "bar", "overview", "history", "diff", "panel"];
+
+/** The tabs whose pane a section carries: every tab but the one the document lands on. */
+const STREAMED_PARTS: readonly PanePart[] = ["history", "diff"];
+
+type PanePart = "overview" | "history" | "diff";
+
+const streams = (part: ItemPartName): part is PanePart => STREAMED_PARTS.some((streamed) => streamed === part);
+
+/** One tab's pane, greyed: what stands in it until its own section lands. */
+const waitedPane = (pane: PanePart): SafeHtml =>
+  html`<div class="tab-pane" data-pane="${pane}" data-part="${pane}"><div class="skel"></div><div class="skel"></div><div class="skel w60"></div></div>`;
+
+/** The Agent Panel's empty slot: the section that carries the panel lands in it. */
+const WAITED_PANEL = html`<div data-part="panel"></div>`;
+
+/**
+ * The bar's slot for a skeleton: the compact line when the store's summary can draw one, else an
+ * empty bar — the tabs arrive with its section, and only a slot can receive them.
+ */
+const waitedBar = (summary: Item | null): SafeHtml =>
+  html`<div class="item-sticky item-bar" data-part="bar">${summary && compactBar(summary)}</div>`;
+
+/**
+ * An Item's page in its parts: the head and the bar, the tab the page lands on, the tabs it does
+ * not (an Issue has no Diff), and the Agent Panel. `login` is the owner's, which marks their own
+ * PRs; `graph` is what the Overview's slot draws; `agent` is the Agent button, the Agent Panel and
+ * the fold the page opens with, as the Agent Panel module renders them; `pinned` is whether the
  * owner has pinned this Issue onto Home.
  */
-export function itemPage(detail: ItemDetail, graph: GraphData, login: string | null, agent: AgentPanelParts, pinned: boolean): SafeHtml {
+export function itemParts(detail: ItemDetail, graph: GraphData, login: string | null, agent: AgentPanelParts, pinned: boolean): ItemPart[] {
   const { item } = detail;
-  const body = bodyHtml(item.body, item.bodyHTML);
-  const history = historyHtml(detail);
-  const diff = item.kind === "pr" && html`<div class="tab-pane" data-pane="diff">${diffPane(detail.files)}</div>`;
-  return html`<div id="item-page"${agent.folded && html` data-thread-folded`}>${header(detail, login, agent.button, pinned)}
-  <div class="tab-pane" data-pane="overview"><div id="graph-slot">${graphSlot(graph)}</div>${body}</div>
-  <div class="tab-pane" data-pane="history">${panel("history", "History", history)}</div>
-  ${diff}
-  ${agent.panel}
-</div>`;
+  const byPart: Record<ItemPartName, SafeHtml | null> = {
+    head: headSlot(detail, login, agent.button, pinned),
+    bar: barSlot(detail),
+    overview: html`<div class="tab-pane" data-pane="overview" data-part="overview"><div id="graph-slot">${graphSlot(graph)}</div>${bodyHtml(item.body, item.bodyHTML)}</div>`,
+    history: html`<div class="tab-pane" data-pane="history" data-part="history">${panel("history", "History", historyHtml(detail))}</div>`,
+    // Only a PR has a Diff, so only a PR's page draws the slot: an Issue's page has none at all.
+    diff: item.kind === "pr" ? html`<div class="tab-pane" data-pane="diff" data-part="diff">${diffPane(detail.files)}</div>` : null,
+    panel: html`<div data-part="panel">${agent.panel}</div>`,
+  };
+  return ITEM_PARTS.flatMap((part) => {
+    const markup = byPart[part];
+    return markup === null ? [] : [{ part, html: markup }];
+  });
+}
+
+/**
+ * The parts the document leaves out of its own markup: the tabs after the one it lands on. The
+ * server streams one section each from the read it already made, so a 150 KB Diff is not parsed
+ * by a page whose owner never opens it (audit F3).
+ */
+export const itemStreamedParts = (parts: readonly ItemPart[]): ItemPart[] => parts.filter((part) => streams(part.part));
+
+/**
+ * The page body a document carries: the parts it is given, with the panes the stream fills left as
+ * their skeletons. `folded` is whether the Agent Panel opens folded.
+ */
+export function itemPage(parts: readonly ItemPart[], folded: boolean): SafeHtml {
+  const drawn = parts.map((part) => (streams(part.part) ? waitedPane(part.part) : part.html));
+  return html`<div id="item-page"${folded && html` data-thread-folded`}>${drawn}</div>`;
 }
 
 /** An Item of a repository outside the Allowlist: its name, the way to GitHub and the way to track it. */

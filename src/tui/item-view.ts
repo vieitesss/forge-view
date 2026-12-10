@@ -26,10 +26,10 @@ import {
 import { linkRows, type LinkRow } from "../github/links.ts";
 import { ago } from "../home.ts";
 import type { Poller } from "../poller/index.ts";
-import { cornerText, drawRule, overlay } from "./chrome.ts";
+import { cornerText, drawRule, drawScrollMark, overlay } from "./chrome.ts";
 import {
-  DIFF_HELP,
   DIFF_HINTS,
+  DIFF_SECTIONS,
   DIFF_TREE_SETTING,
   DIFF_TREE_WIDTH_SETTING,
   DIFF_VIEW_SETTING,
@@ -46,8 +46,9 @@ import { FOLD, NF, checksMark, copilotMark, flagSlots, itemMark, reviewMark, rev
 import { FLAGS_COLUMNS, clampListTop } from "./item-list.ts";
 import { pageOf } from "./page.ts";
 import { palette, type Palette } from "./palette.ts";
-import { drawScrollMark, markdownLines, type Lay } from "./preview.ts";
-import type { HelpEntry, Intent, Screen, ScreenDeps } from "./screen.ts";
+import { markdownLines, type Lay } from "./preview.ts";
+import type { HelpEntry, HelpSection, Intent, Screen, ScreenDeps } from "./screen.ts";
+import { EVERYWHERE } from "./screen.ts";
 
 /** The footer while the Links list is over the page and while `U`'s question waits: each holds the
  * page, so each says the whole footer and the app adds nothing to it. */
@@ -68,44 +69,91 @@ const NOT_FOUND = "not found";
 /** What a region says while the Item's own read, which only it needs, is in flight. */
 const LOADING = "loading…";
 
-/** The keys the page keeps on every tab: the Diff's own overlay lists these under the rest. */
-const PAGE_KEYS: readonly HelpEntry[] = [
+/** The keys the page keeps on every tab: the tabs themselves, the Links list, the branch write and
+ * the Agent Panel's reserved key. The Diff and the History list these under the rest. */
+const TAB_KEYS: readonly HelpEntry[] = [
   ["1 2 3", "Overview / History / Diff"],
   ["go gh gd", "the same tabs"],
   ["L", "the Links list"],
   ["U", "update the branch when it is behind its base"],
-  ["R", "reload this Item from GitHub"],
-  ["/", "open Search"],
+  ["a", "the Agent Panel (not yet active)"],
 ];
 
-/** The keys, and what each does on the Item page. The ones every screen answers are the app's. */
-const HELP: readonly HelpEntry[] = [
-  ...PAGE_KEYS,
-  ["j k, ↑ ↓", "scroll the body"],
+/** `tab` on the page's own tabs: it cycles them, and with the two panes drawn it goes between them.
+ * The Diff lists the `tab` its tree answers instead. */
+const TAB_CYCLES: HelpEntry = ["tab", "cycle tabs; at 150 columns or wider, switch panes"];
+
+/** The keys every tab answers, in the app's words and the tab's: what `j`/`k` and `gg`/`G` move
+ * here, and how the owner gets back out — `h` acts inside the History and the Diff. */
+const everywhere = (scroll: string, ends: string, back = "q h esc"): readonly HelpEntry[] => [
+  ["j k, ↑ ↓", scroll],
   ["d u, ctrl-d ctrl-u", "half a page"],
-  ["gg / G", "first line / last line"],
-  ["< > =", "narrow, widen or reset the split"],
-  ["p", "pin or unpin the Issue"],
-  ["o", "open on GitHub"],
-  ["y", "copy the link"],
+  ["gg / G", ends],
+  ["/", "open Search"],
+  ["R", "reload this Item from GitHub"],
+  ["?", "this help (? or esc closes it)"],
+  [back, "back"],
+  ["ctrl-c", "quit"],
 ];
 
-/** The Diff's overlay: the keys the page keeps on its tab, then every key the Diff answers. */
-const DIFF_TAB_HELP: readonly HelpEntry[] = [...PAGE_KEYS, ...DIFF_HELP];
+/** The keys, and what each does on the Overview: the ones every tab answers, then the tabs, the split
+ * and the keys the body's own links answer. */
+const HELP: readonly HelpSection[] = [
+  { name: EVERYWHERE, entries: everywhere("scroll the body", "first line / last line") },
+  {
+    name: "Item page",
+    entries: [
+      ...TAB_KEYS,
+      TAB_CYCLES,
+      ["< > =", "narrow, widen or reset the split"],
+      ["p", "pin or unpin the Issue"],
+      ["o", "open on GitHub"],
+      ["y", "copy the link"],
+    ],
+  },
+];
+
+/** The Diff's overlay: the keys every tab answers, the page's own, then every key the Diff answers. */
+const DIFF_TAB_HELP: readonly HelpSection[] = [
+  { name: EVERYWHERE, entries: everywhere("move in the tree, scroll the diff", "first / last row or line", "q esc") },
+  { name: "Item page", entries: TAB_KEYS },
+  ...DIFF_SECTIONS,
+];
 
 /** The History's keys, as its footer says them: on its tab the entry list answers more of the
  * page's keys than the page does, as the Diff does. */
 const HISTORY_HINTS = "j k move · d u page · gg G ends · enter fold · gd thread in the Diff";
 
-/** The History's overlay: the keys the page keeps on its tab, then every key the History answers. */
-const HISTORY_TAB_HELP: readonly HelpEntry[] = [
-  ...PAGE_KEYS,
-  ["j k, ↑ ↓", "move between entries"],
-  ["d u, ctrl-d ctrl-u", "half a page"],
-  ["gg / G", "first / last entry"],
-  ["enter, h l", "fold or unfold the entry (a commit is one line)"],
-  ["o / y", "open / copy the entry on GitHub"],
-  ["gd", "a thread: its line in the Diff"],
+/** The History's overlay: the keys every tab answers, the page's own, then every key the list does. */
+const HISTORY_TAB_HELP: readonly HelpSection[] = [
+  { name: EVERYWHERE, entries: everywhere("move between entries", "first / last entry", "q esc") },
+  {
+    name: "Item page",
+    entries: [...TAB_KEYS, TAB_CYCLES, ["< > =", "narrow, widen or reset the split"], ["p", "pin or unpin the Issue"]],
+  },
+  {
+    name: "History",
+    entries: [
+      ["enter, h l", "fold or unfold the entry (a commit is one line)"],
+      ["gd", "a thread: its line in the Diff"],
+      ["o / y", "open / copy the entry on GitHub"],
+    ],
+  },
+];
+
+/** The keys an Item GitHub says is not there answers: what its footer offers, and nothing that needs
+ * a body the page does not have. */
+const MISSING_HELP: readonly HelpSection[] = [
+  {
+    name: EVERYWHERE,
+    entries: [
+      ["R", "reload this Item from GitHub"],
+      ["/", "open Search"],
+      ["?", "this help (? or esc closes it)"],
+      ["q h esc", "back"],
+      ["ctrl-c", "quit"],
+    ],
+  },
 ];
 
 /** The Diff's keys, as `diffKey` owns them on its tab: one that changes nothing there — `h` while
@@ -1338,7 +1386,15 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
     footer: () =>
       state.notice ??
       (state.confirming ? CONFIRM_LINE : state.links.open ? LINKS_KEYS : state.missing ? MISSING_KEYS : null),
-    help: () => (state.tab === "diff" && hasDiff() ? DIFF_TAB_HELP : state.tab === "history" ? HISTORY_TAB_HELP : HELP),
+    helpTitle: () => `Keys on the ${TAB_LABEL[state.tab]}`,
+    help: () =>
+      state.missing
+        ? MISSING_HELP
+        : state.tab === "diff" && hasDiff()
+          ? DIFF_TAB_HELP
+          : state.tab === "history"
+            ? HISTORY_TAB_HELP
+            : HELP,
     // Only a screen with an edge to drag takes the mouse: the page's two panes from `WIDE_COLUMNS`
     // up on every tab but the Diff's, and the Diff's own tree, which `t` hides.
     wantsMouse: () => (state.tab === "diff" ? diffView?.treeShown === true : panes(state.columns)),

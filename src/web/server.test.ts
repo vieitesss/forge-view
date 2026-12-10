@@ -15,6 +15,7 @@ import { openStore, type Store } from "../store/index.ts";
 import { createAgentPanel } from "./agent-panel.ts";
 import { avatar } from "./avatar.ts";
 import { ISSUE_CLOSED_ICON, ISSUE_ICON, MERGED_ICON, PR_CLOSED_ICON, PR_DRAFT_ICON, PR_ICON } from "./icons.ts";
+import { ITEM_PARTS } from "./item.ts";
 import { createHandler, gzipped } from "./server.ts";
 import { STYLES, THEME_COLOR } from "./styles.ts";
 
@@ -180,14 +181,21 @@ const unzipped = (body: ArrayBuffer): string => new TextDecoder().decode(Bun.gun
 const MARKED = `data-gh-link title="Copy GitHub link (⌘⇧Y)" aria-keyshortcuts="Meta+Shift+Y Control+Shift+Y"`;
 
 /** The streamed sections a page sent, as the browser runs them: name and payload. */
-const sections = (html: string): Array<{ name: string; payload: { id?: string; html?: string; message?: string; repo?: string; tab?: string; list?: string } }> =>
+const sections = (html: string): Array<{ name: string; payload: { id?: string; html?: string; message?: string; repo?: string; tab?: string; list?: string; part?: string } }> =>
   [...html.matchAll(/<script>__section\("(\w+)",([\s\S]*?)\)<\/script>/g)].map((match) => ({
     name: match[1]!,
-    payload: JSON.parse(match[2]!) as { id?: string; html?: string; message?: string; repo?: string; tab?: string; list?: string },
+    payload: JSON.parse(match[2]!) as { id?: string; html?: string; message?: string; repo?: string; tab?: string; list?: string; part?: string },
   }));
 
 /** The page as the browser ends up with it: the shell, then every section's markup in its place. */
 const settled = (html: string): string => sections(html).reduce((page, section) => page + (section.payload.html ?? ""), html);
+
+/** The markup one part of an Item page streamed: the section a slot of that name carries. */
+const itemPart = (html: string, part: string): string =>
+  sections(html).find((section) => section.name === "item" && section.payload.part === part)?.payload.html ?? "";
+
+/** The document itself: the bytes before the first streamed section. */
+const documentOf = (html: string): string => html.split("<script>__section(")[0] ?? "";
 
 /** One list a Repo page streamed after its document: the pane it belongs to, then the side. */
 const streamedList = (html: string, tab: string, list: string): string =>
@@ -1172,7 +1180,7 @@ test("the Item header and each comment show the author's avatar inside the profi
   const html = await (await get(handler, "/item/acme/app/5")).text();
 
   expect(html).toContain(`<a class="user-ref" href="https://github.com/alice" target="_blank" rel="noreferrer"><img class="avatar" src="https://github.com/alice.png?size=40" alt="alice" title="alice"`);
-  expect(html).toContain(`<img class="avatar" src="https://github.com/bob.png?size=40" alt="bob" title="bob"`);
+  expect(itemPart(html, "history")).toContain(`<img class="avatar" src="https://github.com/bob.png?size=40" alt="bob" title="bob"`);
 });
 
 test("an Item and a comment with no author show ghost text and no avatar", async () => {
@@ -1187,7 +1195,9 @@ test("an Item and a comment with no author show ghost text and no avatar", async
 
   const html = await (await get(handler, "/item/acme/app/5")).text();
 
-  expect(html.match(/ghost/g)).toHaveLength(2); // the header and the comment
+  // The header and the comment each show one ghost, where the author would be.
+  expect(documentOf(html).match(/ghost/g)).toHaveLength(1);
+  expect(itemPart(html, "history").match(/ghost/g)).toHaveLength(1);
   expect(html).not.toContain(`class="avatar"`);
 });
 
@@ -1202,15 +1212,16 @@ test("a PR's Diff pane shows counts, one block per file, escaped patches and a m
   }));
 
   const html = await (await get(handler, "/item/acme/app/5")).text();
+  const diff = itemPart(html, "diff");
 
-  expect(html).toContain("Changed files · 2 files");
-  expect(html).toContain(`<span class="add-count">+2</span> <span class="del-count">−1</span></h2>`);
-  expect(html).toContain(`<span class="name">src/a.ts</span>`);
-  expect(html).toContain(`<span class="name">logo.png</span>`);
-  expect(html).toContain("&lt;script&gt;alert(1)&lt;/script&gt;");
-  expect(html).not.toContain("<script>alert(1)");
-  expect(html).toContain(`<p class="muted">No diff shown</p>`);
-  expect(html).toContain(`data-diff-view="split"`);
+  expect(diff).toContain("Changed files · 2 files");
+  expect(diff).toContain(`<span class="add-count">+2</span> <span class="del-count">−1</span></h2>`);
+  expect(diff).toContain(`<span class="name">src/a.ts</span>`);
+  expect(diff).toContain(`<span class="name">logo.png</span>`);
+  expect(diff).toContain("&lt;script&gt;alert(1)&lt;/script&gt;");
+  expect(diff).not.toContain("<script>alert(1)");
+  expect(diff).toContain(`<p class="muted">No diff shown</p>`);
+  expect(diff).toContain(`data-diff-view="split"`);
 });
 
 test("an issue has no Diff tab and no checks", async () => {
@@ -1489,6 +1500,9 @@ test("an Item never fetched shows a skeleton, then the page once the poller has 
   expect(html).toContain(`<div class="skel">`);
   expect(html).toContain(`__section("item"`);
   expect(html).toContain("Add the widget");
+  // The page arrived from nothing: its skeleton draws a slot for every part a section fills, so the
+  // sections have somewhere to land — the tabs over the panes, an Item no listing described yet.
+  for (const part of ITEM_PARTS) expect(documentOf(html)).toContain(`data-part="${part}"`);
 });
 
 test("an Item never fetched shows the header its summary already knows while the read runs", async () => {
@@ -1505,7 +1519,7 @@ test("an Item never fetched shows the header its summary already knows while the
   expect(html).toContain(`<div class="skel"></div>`); // the rest of the page is still to come
 });
 
-test("an Item's page carries each body's GitHub HTML in its first HTML, with no section left to fill", async () => {
+test("an Item's page carries each body's GitHub HTML in the page's own chunks, with no body fetched later", async () => {
   const { store, handler } = app();
   store.track("acme/app");
   store.putItem("acme/app", 5, detail("acme/app", 5, {
@@ -1514,16 +1528,21 @@ test("an Item's page carries each body's GitHub HTML in its first HTML, with no 
 
   const next = chunks(await get(handler, "/item/acme/app/5"));
   const page = await next();
+  let rest = "";
+  for (let chunk = await next(); chunk; chunk = await next()) rest += chunk;
+  const html = page + rest;
 
+  // The Item's own body is in the document; the comment's arrives with the History tab's section.
   expect(page).toContain("Add the widget");
   expect(page).toContain(`id="graph-slot"`);
   expect(page).toContain(`<div class="md"><p>Widget **body**</p></div>`);
-  expect(page).toContain(`<div class="md"><p>comment <em>html</em></p></div>`);
-  expect(page).not.toContain(`<pre class="body">`);
-  expect(await next()).not.toContain(`__section("markdown"`);
+  expect(itemPart(html, "history")).toContain(`<div class="md"><p>comment <em>html</em></p></div>`);
+  expect(html).not.toContain(`<pre class="body">`);
+  // No body is left for the browser to fetch: the render carried every one.
+  expect(html).not.toContain(`__section("markdown"`);
 });
 
-test("a refreshed Item is sent again as one section, its bodies already in place", async () => {
+test("a refreshed Item is sent as the page's parts, its bodies already in place", async () => {
   const poller = fakePoller(["acme/app"], {
     onRefreshItem: (repo, kind, number) => {
       if (kind !== "pr") return;
@@ -1538,11 +1557,68 @@ test("a refreshed Item is sent again as one section, its bodies already in place
   const html = await (await get(handler, "/item/acme/app/5")).text();
 
   expect(html).toContain(`<div class="md"><p>Widget **body**</p></div>`); // the cached page, at once
-  const sent = sections(html);
-  expect(sent.map((section) => section.name)).toEqual(["item"]);
-  expect(String(sent[0]!.payload.html)).toContain("Renamed since the click");
-  expect(String(sent[0]!.payload.html)).toContain(`<div class="md"><p>New **body**</p></div>`);
-  expect(String(sent[0]!.payload.html)).not.toContain(`<pre class="body">`);
+  // The tabs the document left out arrive first, from the read it already made...
+  expect(sections(html).map((section) => section.payload.part).slice(0, 2)).toEqual(["history", "diff"]);
+  // ...then the refreshed copy, in the parts it draws.
+  expect(itemPart(html, "head")).toContain("Renamed since the click");
+  expect(itemPart(html, "overview")).toContain(`<div class="md"><p>New **body**</p></div>`);
+  expect(itemPart(html, "overview")).not.toContain(`<pre class="body">`);
+});
+
+/** The parts an Item page's stream carried, in the order the sections arrived. */
+const streamedParts = (html: string): Array<string | undefined> =>
+  sections(html)
+    .filter((section) => section.name === "item")
+    .map((section) => section.payload.part);
+
+test("a poll whose copy renders the same page sends no part at all, so nothing on screen is touched", async () => {
+  const poller = fakePoller(["acme/app"], { onRefreshItem: (repo, _kind, number) => store?.putItem(repo, number, detail(repo, number)) });
+  const { store: s, handler, clock } = app({ poller });
+  s.track("acme/app");
+  s.putItem("acme/app", 5, detail("acme/app", 5));
+  clock.advance(60_000); // a new fetchedAt, and the very same page
+
+  const html = await (await get(handler, "/item/acme/app/5")).text();
+
+  // Only the tabs the document left out travelled: re-sending a part the page already shows
+  // would re-mount its graph, drop its focus and move everything under it.
+  expect(streamedParts(html)).toEqual(["history", "diff"]);
+});
+
+test("a poll of an unchanged Issue sends no part at all, not even the empty Diff the page never had", async () => {
+  const poller = fakePoller(["acme/app"], { onRefreshItem: (repo, _kind, number) => store?.putItem(repo, number, detail(repo, number, { item: fullItem(repo, number, { kind: "issue" }) })) });
+  const { store: s, handler, clock } = app({ poller });
+  s.track("acme/app");
+  s.putItem("acme/app", 6, detail("acme/app", 6, { item: fullItem("acme/app", 6, { kind: "issue" }) }));
+  clock.advance(60_000); // a new fetchedAt, and the very same page
+
+  const html = await (await get(handler, "/item/acme/app/6")).text();
+
+  // An Issue draws no Diff pane at all. The page has no such part and the fresh read has none
+  // either, which is the same page: a poll that sent `diff` with empty markup would be sending a
+  // removal of a slot that was never there.
+  expect(streamedParts(html)).toEqual(["history"]);
+});
+
+test("a poll that renamed the Item sends the header's parts alone, and leaves every tab it did not", async () => {
+  const poller = fakePoller(["acme/app"], {
+    onRefreshItem: (repo, kind, number) => {
+      if (kind !== "pr") return;
+      const held = store?.getItem(repo, number)?.value;
+      // The one field the poll changed: the copy it hands back is otherwise the one on screen.
+      if (held) store?.putItem(repo, number, { ...held, item: { ...held.item, title: "Renamed since the click" } });
+    },
+  });
+  const { store: s, handler, clock } = app({ poller });
+  s.track("acme/app");
+  s.putItem("acme/app", 5, detail("acme/app", 5));
+  clock.advance(60_000);
+
+  const html = await (await get(handler, "/item/acme/app/5")).text();
+
+  // The name is written twice: in the head, and in the line the head scrolls under. (An Item with
+  // Links writes it a third time, on the graph's own node, so its Overview would travel as well.)
+  expect(streamedParts(html)).toEqual(["history", "diff", "head", "bar"]);
 });
 
 test("a failed fetch is an error line inside the page, not a 500", async () => {
@@ -1679,7 +1755,7 @@ test("History stamps are Intl dates in UTC, not sliced ISO", async () => {
 
   const html = await (await get(handler, "/item/acme/app/5")).text();
 
-  expect(html).toContain(`<time datetime="2026-05-02T23:30:00Z">May 2, 2026 at 23:30</time>`);
+  expect(itemPart(html, "history")).toContain(`<time datetime="2026-05-02T23:30:00Z">May 2, 2026 at 23:30</time>`);
 });
 
 test("History shows a review body with its state at submittedAt and skips empty-body reviews", async () => {
@@ -1695,14 +1771,14 @@ test("History shows a review body with its state at submittedAt and skips empty-
     ],
   }));
 
-  const html = await (await get(handler, "/item/acme/app/5")).text();
-  const order = ["please fix", "Pull request overview", "older-comment"].map((text) => html.indexOf(text));
+  const history = itemPart(await (await get(handler, "/item/acme/app/5")).text(), "history");
+  const order = ["please fix", "Pull request overview", "older-comment"].map((text) => history.indexOf(text));
 
   expect(order.every((at) => at > 0)).toBe(true);
   expect(order).toEqual([...order].sort((a, b) => a - b));
-  expect(html).toContain("changes requested");
-  expect(html).not.toContain(">approved<");
-  expect(html.match(/class="comment review"/g)?.length).toBe(2);
+  expect(history).toContain("changes requested");
+  expect(history).not.toContain(">approved<");
+  expect(history.match(/class="comment review"/g)?.length).toBe(2);
 });
 
 test("a review state outside the label map shows its own words, not 'undefined', and its class is escaped", async () => {
@@ -1718,12 +1794,12 @@ test("a review state outside the label map shows its own words, not 'undefined',
     ],
   }));
 
-  const html = await (await get(handler, "/item/acme/app/5")).text();
+  const history = itemPart(await (await get(handler, "/item/acme/app/5")).text(), "history");
 
-  expect(html).toContain(`<span class="review-state dismissed">dismissed</span>`);
-  expect(html).toContain(`<span class="review-state future_state">future state</span>`);
-  expect(html).toContain(`<span class="review-state a&quot;b">a&quot;b</span>`);
-  expect(html).not.toContain("undefined");
+  expect(history).toContain(`<span class="review-state dismissed">dismissed</span>`);
+  expect(history).toContain(`<span class="review-state future_state">future state</span>`);
+  expect(history).toContain(`<span class="review-state a&quot;b">a&quot;b</span>`);
+  expect(history).not.toContain("undefined");
 });
 
 test("a commit row is an icon with the date as its tooltip, no 'commit' word and no visible date, author beside the headline", async () => {
@@ -1733,8 +1809,8 @@ test("a commit row is an icon with the date as its tooltip, no 'commit' word and
     commits: [{ oid: "abc1234def", abbreviatedOid: "abc1234", headline: "the-headline", author: "alice", committedDate: "2026-05-01T10:00:00Z", url: "https://x/commit" }],
   }));
 
-  const html = await (await get(handler, "/item/acme/app/5")).text();
-  const row = html.match(/<div class="commit">.*?<\/div>/s)?.[0] ?? "";
+  const history = itemPart(await (await get(handler, "/item/acme/app/5")).text(), "history");
+  const row = history.match(/<div class="commit">.*?<\/div>/s)?.[0] ?? "";
 
   expect(row).toContain(`<svg class="commit-icon"`);
   expect(row).toMatch(/title="[^"]*2026[^"]*"/);
@@ -1750,10 +1826,10 @@ test("a resolved review thread is collapsed and an open one is not", async () =>
   store.track("acme/app");
   store.putItem("acme/app", 5, detail("acme/app", 5, { reviewThreads: [thread(true), thread(false)] }));
 
-  const html = await (await get(handler, "/item/acme/app/5")).text();
+  const history = itemPart(await (await get(handler, "/item/acme/app/5")).text(), "history");
 
-  expect(html).toContain(`<details class="thread resolved">`);
-  expect(html).toContain(`<details class="thread" open>`);
+  expect(history).toContain(`<details class="thread resolved">`);
+  expect(history).toContain(`<details class="thread" open>`);
 });
 
 test("GitHub's HTML for a body has its Item links pointed at local pages, with a hover-card hook", async () => {

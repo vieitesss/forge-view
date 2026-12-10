@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { createTestApp, widthOf } from "tui";
 
 import type { ChangedFile } from "../github/index.ts";
-import { DIFF_HELP, DIFF_HINTS, builtLineLists, createDiffView, diffKey, drawDiff, measuredBreaks, measuredHeights, revealLine, type DiffIntent, type DiffRemembered } from "./diff-view.ts";
+import { DIFF_HINTS, DIFF_SECTIONS, builtLineLists, createDiffView, diffKey, drawDiff, measuredBreaks, measuredHeights, revealLine, type DiffIntent, type DiffRemembered } from "./diff-view.ts";
 import { LIGHT } from "./palette.ts";
 
 /** The sketch's PR: a workflow file, a nested directory of two files, a second directory, a
@@ -980,13 +980,14 @@ test("the hints and the help both list the Diff's keys", () => {
   expect(DIFF_HINTS).toContain("s split");
   expect(DIFF_HINTS).toContain("w wrap");
   expect(DIFF_HINTS).toContain("t tree");
-  expect(DIFF_HELP.find(([keys]) => keys === "d u, ctrl-d ctrl-u")).toEqual(["d u, ctrl-d ctrl-u", "half a page"]);
-  expect(DIFF_HELP.find(([keys]) => keys === "gg / G")).toEqual(["gg / G", "first / last row or line"]);
-  expect(DIFF_HELP.find(([keys]) => keys === "s")).toEqual(["s", "Split / Stacked"]);
-  expect(DIFF_HELP.find(([keys]) => keys === "w")).toEqual(["w", "wrap on/off"]);
-  expect(DIFF_HELP.find(([keys]) => keys === "diff: h l")).toEqual(["diff: h l", "scroll sideways (nothing to scroll when wrapping)"]);
-  expect(DIFF_HELP.find(([keys]) => keys === "diff: 0")).toEqual(["diff: 0", "back to the first column"]);
-  expect(DIFF_HELP.find(([keys]) => keys === "o / y")).toEqual(["o / y", "open / copy the file at the cursor's line on GitHub"]);
+  // The help groups them the way the keymap does: the whole Diff first, then each focus on its own.
+  expect(DIFF_SECTIONS.map((section) => section.name)).toEqual(["Diff", "Diff, tree focused", "Diff, diff focused"]);
+  const help = DIFF_SECTIONS.flatMap((section) => section.entries);
+  expect(help).toContainEqual(["s", "Split / Stacked (remembered)"]);
+  expect(help).toContainEqual(["w", "wrap on/off (remembered)"]);
+  expect(help).toContainEqual(["h l", "scroll sideways (nothing to scroll when wrapping)"]);
+  expect(help).toContainEqual(["0", "back to the first column"]);
+  expect(help).toContainEqual(["o / y", "open / copy the file at the cursor's line on GitHub"]);
 });
 
 test("revealLine unfolds the file and puts the cursor on the line a thread names", () => {

@@ -20,7 +20,7 @@ import { createAgentPanel } from "./agent-panel.ts";
 import { HOME_TITLE, emptyMessage, homeContent, repoSection, skeletonSection } from "./home.ts";
 import { graphData } from "./graph.ts";
 import { html, type Child, type SafeHtml } from "./html.ts";
-import { itemPage, itemSkeleton, untrackedItem } from "./item.ts";
+import { ITEM_PARTS, itemPage, itemParts, itemSkeleton, itemStreamedParts, untrackedItem, type ItemPart } from "./item.ts";
 import { STYLES_VERSION, page, pageEnd, repoShort, sectionChunk } from "./layout.ts";
 import { repoPage, repoSkeleton, repoStreamedLists, untrackedRepo } from "./repo.ts";
 import { sameOrigin } from "./same-origin.ts";
@@ -299,9 +299,9 @@ export function createHandler(deps: AppDeps): (request: Request) => Promise<Resp
   }
 
   /**
-   * An Item page: the cached detail at once, then, if the poller has a fresher copy (or the
-   * Item was never fetched), the page again in its place. A repository outside the Allowlist
-   * is never fetched.
+   * An Item page: the tab it lands on from the cached detail, then the other tabs as sections;
+   * then, if the poller's copy renders differently, the parts of the page that changed. A
+   * repository outside the Allowlist is never fetched.
    */
   async function item(owner: string, name: string, rawNumber: string, request: Request): Promise<Response> {
     const display = `${owner}/${name}`;
@@ -313,14 +313,26 @@ export function createHandler(deps: AppDeps): (request: Request) => Promise<Resp
       return htmlResponse(html`${shell(title, "", untrackedItem(display, number, `${display}#${number}`))}${pageEnd(review)}`, request);
     }
 
-    /** An Item's page: its structure and its bodies, in one piece. */
-    const render = (detail: ItemDetail): SafeHtml =>
-      itemPage(detail, graphData(store, detail.item), login(), panel.parts(detail), store.isPinned(detail.item.repo, detail.item.number));
+    /** The page as the store draws it now: its parts, and whether the Agent Panel opens folded. */
+    const pageOf = (detail: ItemDetail): { parts: ItemPart[]; folded: boolean } => {
+      const agent = panel.parts(detail);
+      return {
+        parts: itemParts(detail, graphData(store, detail.item), login(), agent, store.isPinned(detail.item.repo, detail.item.number)),
+        folded: agent.folded,
+      };
+    };
     const cached = store.getItem(repo, number);
-    const content = cached
-      ? render(cached.value)
+    const drawn = cached ? pageOf(cached.value) : null;
+    const content = drawn
+      ? itemPage(drawn.parts, drawn.folded)
       : itemSkeleton(`${display}#${number}`, store.itemSummary(repo, number));
+    // What a poll may swap: the parts that follow the Item's data, never the Agent Panel, which
+    // keeps what the owner typed and the run it is in the middle of (it refreshes itself). Only a
+    // page that arrived from nothing is given one.
+    const swapped = drawn === null ? ITEM_PARTS : ITEM_PARTS.filter((part) => part !== "panel");
     return streamedPage(request, shell(title, repo, content), pageEnd(review), async (send) => {
+      // The tabs the document left out follow at once, from the read it already made.
+      for (const part of itemStreamedParts(drawn?.parts ?? [])) send("item", { part: part.part, html: String(part.html) });
       const known = cached?.value.item.kind ?? store.itemSummary(repo, number)?.kind;
       // The kind is unknown for an Item never listed: try a PR, then an issue.
       for (const kind of known ? [known] : (["pr", "issue"] as const)) {
@@ -330,8 +342,19 @@ export function createHandler(deps: AppDeps): (request: Request) => Promise<Resp
       const fresh = store.getItem(repo, number);
       if (!fresh) {
         send("error", { message: errorOf(repo) ?? "GitHub returned nothing for this Item" });
-      } else if (fresh.fetchedAt.getTime() !== cached?.fetchedAt.getTime()) {
-        send("item", { html: String(render(fresh.value)) });
+        return;
+      }
+      // What the page already shows, part by part, as its own read drew it. A poll that renders the
+      // same page sends nothing: re-sending a part costs its graph, its open files and any focus
+      // inside it, for markup that is the same. A page that arrived from nothing has nothing yet.
+      const shown = drawn === null ? new Map<string, string>() : new Map(drawn.parts.map((part) => [part.part, String(part.html)]));
+      const now = new Map(pageOf(fresh.value).parts.map((part) => [part.part, String(part.html)]));
+      for (const part of swapped) {
+        const html = now.get(part) ?? ""; // no markup: the Item has no such part, so its slot goes
+        // A part the page has none of and the read has none of is the same page: an Issue draws no
+        // Diff, so a poll of an unchanged one must not send the empty markup that would remove it.
+        if ((shown.get(part) ?? "") === html) continue;
+        send("item", { part, html });
       }
     });
   }

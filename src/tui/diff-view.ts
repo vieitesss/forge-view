@@ -14,7 +14,7 @@ import type { ChangedFile } from "../github/index.ts";
 import { FOLD } from "./icons.ts";
 import { pageOf } from "./page.ts";
 import { palette } from "./palette.ts";
-import type { HelpEntry } from "./screen.ts";
+import type { HelpSection } from "./screen.ts";
 
 /** What a file says when GitHub sent no patch: a binary file, or a diff it will not render. */
 const NO_PATCH = "No diff shown";
@@ -987,22 +987,36 @@ function linkAt(view: DiffView): string | null {
 export const DIFF_HINTS =
   "j k scroll · space fold · ] [ file · } { hunk · s split · w wrap · t tree";
 
-/** Every key the Diff answers, for `?`. The app adds the ones every screen answers. */
-export const DIFF_HELP: readonly HelpEntry[] = [
-  ["j k, ↑ ↓", "move in the tree, scroll the diff"],
-  ["d u, ctrl-d ctrl-u", "half a page"],
-  ["gg / G", "first / last row or line"],
-  ["tab", "focus tree / diff"],
-  ["tree: enter, l", "file: unfold it in the diff, jump to it, focus the diff; folder: unfold"],
-  ["tree: h", "fold the folder; on a file, fold it in the diff"],
-  ["diff: h l", "scroll sideways (nothing to scroll when wrapping)"],
-  ["diff: 0", "back to the first column"],
-  ["space", "fold/unfold the file under the cursor"],
-  ["] / [", "next / previous file"],
-  ["} / {", "next / previous hunk"],
-  ["t", "show/hide the tree"],
-  ["< > =", "narrow, widen or reset the tree"],
-  ["s", "Split / Stacked"],
-  ["w", "wrap on/off"],
-  ["o / y", "open / copy the file at the cursor's line on GitHub"],
+/** Every key the Diff answers, for `?`, in the sections the keymap names: the keys that work
+ * wherever the Diff has the focus, and the ones each pane answers on its own. The keys every screen
+ * answers are the page's, in its `Everywhere` section. */
+export const DIFF_SECTIONS: readonly HelpSection[] = [
+  {
+    name: "Diff",
+    entries: [
+      ["tab", "focus tree / diff"],
+      ["] / [", "next / previous file"],
+      ["} / {", "next / previous hunk"],
+      ["space", "fold/unfold the file under the cursor"],
+      ["t", "show/hide the tree (remembered)"],
+      ["< > =", "narrow, widen or reset the tree (remembered)"],
+      ["s", "Split / Stacked (remembered)"],
+      ["w", "wrap on/off (remembered)"],
+      ["o / y", "open / copy the file at the cursor's line on GitHub"],
+    ],
+  },
+  {
+    name: "Diff, tree focused",
+    entries: [
+      ["enter, l", "file: unfold it in the diff, jump to it, focus the diff; folder: unfold"],
+      ["h", "fold the folder; on a file, fold it in the diff"],
+    ],
+  },
+  {
+    name: "Diff, diff focused",
+    entries: [
+      ["h l", "scroll sideways (nothing to scroll when wrapping)"],
+      ["0", "back to the first column"],
+    ],
+  },
 ];

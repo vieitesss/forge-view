@@ -124,7 +124,7 @@ const show = (options: { columns?: number; rows?: number; warning?: string | nul
     open: (url) => opened.push(url),
     redraw: () => redraw(),
     // The Item page the app builds once, from what only it holds: Home just pushes it.
-    item: () => ({ breadcrumb: () => [], draw: () => null, key: () => false, hints: () => "", help: () => [] }),
+    item: () => ({ breadcrumb: () => [], draw: () => null, key: () => false, hints: () => "", helpTitle: () => "", help: () => [] }),
   });
   // The app's frame around Home: the chrome, and the keys every screen answers.
   const stack = screenStack(home, {
@@ -1035,7 +1035,7 @@ test("? lists the header's key and the repository's key with the rest of Home's"
   screen.app.press("?");
 
   expect(screen.text()).toContain("open the Item or its repository");
-  expect(screen.text()).toContain("open the row's repository");
+  expect(screen.text()).toContain("open the focused row's repository");
 });
 
 test("enter on a repository's header opens its Repository view, and q comes back to Home", () => {
@@ -1108,25 +1108,66 @@ test("the help overlay draws over Home", () => {
     acme/busy ─────────────────────────────────────────────────────── ╭  Preview  ─────────────────────────────────────────╮
        #7 Fix the thing                                            │ open    acme/busy#7                               │
         owner · 6m ago                                                │Fix the thing                                       │
-      Pinned                         ╭  keys  ───────────────────────────────────────────╮ago                              │
-       #12 Pin me                   │j k, ↑ ↓            move between Items             │    checks failing              │
-        owner · 2m ago               │d u, ctrl-d ctrl-u  half a page                    │                                 │
-    acme/quiet ──────────────────────│gg / G              first Item / last Item         │                                 │
-      no In-flight PRs in acme/quiet │enter l             open the Item or its repository│                                 │
-                                     │r                   open the row's repository      │n.                               │
-                                     │J K, D U            scroll the Preview             │                                 │
-                                     │p                   unpin the Pinned Issue         │                                 │
-                                     │o                   open on GitHub                 │                                 │
-                                     │y                   copy the link                  │                                 │
-                                     │/                   open Search                    │                                 │
-                                     │R                   reload every repository        │                                 │
-                                     │? esc               close these keys               │                                 │
-                                     │q ctrl-c            quit                           │                                 │
-                                     ╰───────────────────────────────────────────────────╯                                 │
+      Pinned                                                          │owner · updated 6m ago                              │
+       #12 Pin me                                                    │ changes requested    checks failing              │
+        ╭  Keys on Home  ───────────────────────────────────────────────────────────────────────────── ? or esc close ╮    │
+    acme│Everywhere                                              Home                                                 │    │
+      no│j k, ↑ ↓            move between Items                  enter l             open the Item or its repository  │    │
+        │d u, ctrl-d ctrl-u  half a page                         r                   open the focused row's repository│    │
+        │gg / G              first Item / last Item              J K, D U            scroll the Preview               │    │
+        │/                   open Search                         p                   unpin the Pinned Issue           │    │
+        │R                   reload every repository             o                   open on GitHub                   │    │
+        │?                   this help (? or esc closes it)      y                   copy the link                    │    │
+        │q ctrl-c            quit                                                                                     │    │
+        ╰─────────────────────────────────────────────────────────────────────────────────────────────────────────────╯    │
+                                                                      │                                                    │
+                                                                      │                                                    │
+                                                                      │                                                    │
                                                                       │                                                    │
                                                                       │                                                    │
                                                                       ╰────────────────────────────────────────────────────╯
     ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
-    j/k move · enter open · J/K scroll preview · p unpin · r repository · o y link · R reload · / search · ? help · q quit"
+    Help: ? or esc close"
   `);
+});
+
+/** Home's `?` box at one width: the whole screen with the box over it. */
+const helpAt = (columns: number): string => {
+  const screen = busy(show({ columns, rows: 40 }));
+  screen.app.press("?");
+  return screen.text();
+};
+
+test("`?` names the screen and groups Home's keys, and lists every key Home answers, at 80 and at 160 columns", () => {
+  for (const columns of [80, 160]) {
+    const box = helpAt(columns);
+
+    expect(box).toContain("Keys on Home");
+    expect(box).toContain("? or esc close");
+    expect(box).toContain("Help: ? or esc close");
+    for (const name of ["Everywhere", "Home"]) expect(box).toContain(name);
+    // Every key Home answers, once: the ones the app keeps on every screen, then Home's own.
+    for (const key of ["j k, ↑ ↓", "d u, ctrl-d ctrl-u", "gg / G", "/", "R", "?", "q ctrl-c", "enter l", "r", "p", "o", "y"]) {
+      expect(box).toContain(key);
+    }
+    // The Preview's keys only while a Preview is beside the list: 80 columns leaves it out.
+    expect(box.includes("J K, D U")).toBe(columns >= PREVIEW_MIN_COLUMNS);
+  }
+});
+
+test("on a repository's header the footer and ? leave out the Preview's keys, which cannot scroll", () => {
+  const screen = busy(show({ columns: 140, rows: 30 }));
+
+  // `k` from the first Item lands on acme/busy's own row, whose Preview is the repository's summary.
+  screen.app.press("k");
+  expect(screen.screen().at(-1)).not.toContain("J/K scroll preview");
+  screen.app.press("?");
+  expect(screen.text()).not.toContain("J K, D U");
+
+  // One row down is an Item with a body of its own: its keys are back, in the footer and in `?`.
+  screen.app.press("?");
+  screen.app.press("j");
+  expect(screen.screen().at(-1)).toContain("J/K scroll preview");
+  screen.app.press("?");
+  expect(screen.text()).toContain("J K, D U");
 });
