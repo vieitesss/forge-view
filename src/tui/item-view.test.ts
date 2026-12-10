@@ -1338,6 +1338,28 @@ test("each History kind leads with its icon and no kind word", () => {
   expect(page.app.cell(kindColumn, heads[3]![0]).dim).toBe(true);
 });
 
+test("the timeline runs down the icons' column, from the first entry to the last", () => {
+  const page = show({ rows: 40 });
+  page.store.track("acme/busy");
+  page.store.putItem("acme/busy", 7, withHistory());
+
+  page.app.press("2");
+  const lines = page.screen();
+  const row = (text: string): number => lines.findIndex((line) => line.includes(text));
+  const iconColumn = lines[row("src/github/app/auth.ts:42")]!.indexOf(NF.thread);
+  const glyph = (at: number): string => lines[at]![iconColumn] ?? " ";
+
+  // The line runs through a body and through the blank row after an entry, so the icons sit on it.
+  expect(glyph(row("A second 401 must not be swallowed."))).toBe("│");
+  expect(glyph(row("test(github): cover two installations refreshing at once") + 1)).toBe("│");
+  // The cursor's band runs unbroken across its head row, the icon's column included.
+  expect(page.app.cell(iconColumn, row("test(github): cover two installations refreshing at once")).bg).toBe(LIGHT.focusBg);
+  // It stops at the last entry: nothing below the last icon carries it.
+  const last = row("src/provisioner/client.ts:88");
+  expect(glyph(last)).toBe(NF.thread);
+  for (let at = last + 1; at < lines.length; at += 1) expect(glyph(at)).not.toBe("│");
+});
+
 test("an Item with no History says nothing yet", () => {
   const page = show();
   page.store.track("acme/busy");
