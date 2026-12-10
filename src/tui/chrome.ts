@@ -151,7 +151,10 @@ function helpColumns(blocks: readonly HelpLine[][], two: boolean): HelpLine[][] 
     if (first.length > 0 && first.length + block.length > half) break;
     first.push(...block);
   }
-  return [first, blocks.slice(next).flat()];
+  // The first column starts at the first section, which no blank sets apart; the second starts at a
+  // section whose blank would drop its heading a row below the first column's, so it goes.
+  const second = blocks.slice(next).flat();
+  return [first, second[0]?.kind === "blank" ? second.slice(1) : second];
 }
 
 /**

@@ -681,12 +681,15 @@ test("the sections run into two columns when the body is wide, and stack when it
   // mid-row, or under the first section's keys, at the border again.
   const top = (lines: string[]): number => lines.findIndex((line) => line.includes("│Everywhere"));
 
-  // 160 columns hold a meaning beside each shortcut in both columns: the second column's blank line
-  // and its heading share rows with the first column's heading and key.
+  // 160 columns hold a meaning beside each shortcut in both columns: the two headings share the
+  // box's first row, so neither column starts a row lower than the other.
   const wide = boxApp(boxed("Keys on the Diff", sections), 160, 20).open();
-  expect(wide[top(wide)]).toContain("Everywhere");
+  const first = wide[top(wide)]!;
+  expect(first).toContain("Everywhere");
+  expect(first).toContain("Diff");
+  expect(first.indexOf("Diff")).toBeGreaterThan(first.indexOf("Everywhere"));
   expect(wide[top(wide) + 1]).toContain("d u, ctrl-d ctrl-u");
-  expect(wide[top(wide) + 1]).toContain("Diff");
+  expect(wide[top(wide) + 1]).toContain("Split / Stacked");
 
   // 80 do not: the sections stack, and the second heading falls below the first section's key.
   const narrow = boxApp(boxed("Keys on the Diff", sections), 80, 20).open();

@@ -1111,14 +1111,14 @@ test("the help overlay draws over Home", () => {
       Pinned                                                          │owner · updated 6m ago                              │
        #12 Pin me                                                    │ changes requested    checks failing              │
         ╭  Keys on Home  ───────────────────────────────────────────────────────────────────────────────? or esc close╮    │
-    acme│Everywhere                                                                                                   │    │
-      no│j k, ↑ ↓            move between Items                  Home                                                 │    │
-        │d u, ctrl-d ctrl-u  half a page                         enter l             open the Item or its repository  │    │
-        │gg / G              first Item / last Item              r                   open the focused row's repository│    │
-        │/                   open Search                         J K, D U            scroll the Preview               │    │
-        │R                   reload every repository             p                   unpin the Pinned Issue           │    │
-        │?                   this help (? or esc closes it)      o                   open on GitHub                   │    │
-        │q ctrl-c            quit                                y                   copy the link                    │    │
+    acme│Everywhere                                              Home                                                 │    │
+      no│j k, ↑ ↓            move between Items                  enter l             open the Item or its repository  │    │
+        │d u, ctrl-d ctrl-u  half a page                         r                   open the focused row's repository│    │
+        │gg / G              first Item / last Item              J K, D U            scroll the Preview               │    │
+        │/                   open Search                         p                   unpin the Pinned Issue           │    │
+        │R                   reload every repository             o                   open on GitHub                   │    │
+        │?                   this help (? or esc closes it)      y                   copy the link                    │    │
+        │q ctrl-c            quit                                                                                     │    │
         ╰─────────────────────────────────────────────────────────────────────────────────────────────────────────────╯    │
                                                                       │                                                    │
                                                                       │                                                    │
