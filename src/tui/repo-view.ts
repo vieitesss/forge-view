@@ -165,8 +165,11 @@ export function repoScreen(deps: RepoDeps): Screen {
     const error = deps.poller.status().repos.find((each) => each.repo === deps.repo)?.lastError ?? null;
     if (!cached) {
       // Untracking forgot the listing, and a repository outside the Allowlist is never fetched
-      // again: the list says so instead of waiting for rows that will never come.
-      const rows: RepoRow[] = isTracked() ? [] : [{ kind: "empty", message: NOT_TRACKED }];
+      // again: the list says so instead of waiting for rows that will never come. A fetch that
+      // failed before anything landed says why, as it does over rows.
+      const rows: RepoRow[] = [];
+      if (error) rows.push({ kind: "error", error });
+      if (!isTracked()) rows.push({ kind: "empty", message: NOT_TRACKED });
       return { rows, items: [], counts: null, fetchedAt: null };
     }
     const value = cached.value;

@@ -264,12 +264,14 @@ export function homeScreen(deps: HomeDeps): Screen {
     const plain = !input.ctrl && !input.alt;
     // A paste is text, not keys: the keys that reach past the screen need a keystroke of its own.
     const alone = input.alone;
-    // A group header opens its repository, as `r` opens the focused Item's.
+    const step = pane.key(input, frame, model.rows, focused);
+    if (step !== false) return step;
+    // A group header opens its repository, as `r` opens the focused Item's. The list's keys ran
+    // first, so the key that opens it forgets a half `g` chord, as it did before a header could be
+    // focused.
     if ((input.name === "enter" || (plain && input.text === "l" && alone)) && stop?.kind === "header") {
       return { kind: "push", screen: repoView(stop.repo) };
     }
-    const step = pane.key(input, frame, model.rows, focused);
-    if (step !== false) return step;
     if (plain && input.text === "p" && alone) {
       if (!focused?.pinned || !deps.store.unpin(focused.item.repo, focused.item.number)) return false;
       // The Item is gone, so the focus is on another one now: its Preview starts at its own top.
