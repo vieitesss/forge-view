@@ -25,6 +25,10 @@ export interface Palette {
   readonly addBg: Color;
   readonly delBg: Color;
   readonly hunkBg: Color;
+  /** The line-number gutter of an added or removed line: a stronger tint of the same hue, as
+   * GitHub's diff draws it. */
+  readonly addNumberBg: Color;
+  readonly delNumberBg: Color;
   /** The panel a comment's or a review's body sits on, as the website's `.comment` takes the
    * `--panel` its page's edges sit on. */
   readonly panelBg: Color;
@@ -38,9 +42,11 @@ export const LIGHT: Palette = {
   scheme: "light",
   tone: { ok: "#197a35", bad: "#cf222e", wait: "#916100", merged: "#7d4dd6", muted: "#5c5c63" },
   focusBg: "#ddf4ff",
-  addBg: "#dafbe1",
+  addBg: "#e6ffec",
   delBg: "#ffebe9",
   hunkBg: "#ececee",
+  addNumberBg: "#ccffd8",
+  delNumberBg: "#ffd7d5",
   panelBg: "#f7f7f8",
 };
 
@@ -57,6 +63,8 @@ export const DARK: Palette = {
   addBg: "#12281b",
   delBg: "#2b1614",
   hunkBg: "#121213",
+  addNumberBg: "#164227",
+  delNumberBg: "#481e19",
   panelBg: "#151516",
 };
 
@@ -219,6 +227,8 @@ function onSide(set: Palette, pickedOn: Color, page: Rgb, side: 1 | -1, pageNeed
     addBg: bandOn(set.addBg, pickedOn, page, side),
     delBg: bandOn(set.delBg, pickedOn, page, side),
     hunkBg: bandOn(set.hunkBg, pickedOn, page, side),
+    addNumberBg: bandOn(set.addNumberBg, pickedOn, page, side),
+    delNumberBg: bandOn(set.delNumberBg, pickedOn, page, side),
     panelBg: bandOn(set.panelBg, pickedOn, page, side),
   };
 }

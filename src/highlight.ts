@@ -7,7 +7,7 @@
 // A block, not a line, is what gets highlighted: a hunk that starts inside a comment or a string
 // only colours the rest right when it is tokenised with the lines above it.
 
-import type { HighlighterCore, ThemedTokenWithVariants } from "shiki/core";
+import type { GrammarState, HighlighterCore, ThemedTokenWithVariants } from "shiki/core";
 
 /** One token of a highlighted block: the characters, and the colour each scheme gives them. */
 export interface Token {
@@ -20,6 +20,14 @@ export interface Token {
 
 /** A highlighted block, one array of tokens per line of the text it came from. */
 export type Highlighted = readonly (readonly Token[])[];
+
+/** Part of a block, and the grammar state the lines after it start from: a hunk too large to
+ * tokenise in one frame is read a piece at a time, and each piece picks up where the last ended. */
+export interface Chunk {
+  readonly tokens: Highlighted;
+  /** What to hand the next piece of the same block, or null when the grammar cannot say. */
+  readonly state: GrammarState | null;
+}
 
 /** Which file a block of a patch is: the old file's lines, or the new one's. */
 export type Side = "old" | "new";
@@ -246,25 +254,28 @@ async function drain(): Promise<void> {
   settle(true);
 }
 
-/** One block as tokens, by the token colours of both themes: null when Shiki cannot read it, which
- * leaves the block drawn as it was. */
-function tokenise(at: HighlighterCore, language: Language, text: string): Highlighted | null {
-  const options = { lang: language, themes: THEME };
+/** `text` as tokens, read on from `state` when the block comes in pieces: the state the lines after
+ * it start from, or — when Shiki cannot read the text — the state it was given, with no tokens. */
+function tokenise(at: HighlighterCore, language: Language, text: string, state: GrammarState | null): Chunk {
+  const options = { lang: language, themes: THEME, ...(state === null ? {} : { grammarState: state }) };
   let lines: ThemedTokenWithVariants[][];
   try {
     lines = at.codeToTokensWithThemes(text, options);
   } catch {
-    return null;
+    // Shiki cannot read this text: leave it as it was, and let the block read on after it.
+    return { tokens: [], state };
   }
   // A token no rule gave a colour takes its theme's own: the page's text colour.
   const plain = { light: at.getTheme(THEME.light).fg ?? "", dark: at.getTheme(THEME.dark).fg ?? "" };
-  return lines.map((line) =>
+  const tokens = lines.map((line) =>
     line.map((token) => ({
       text: token.content,
       light: token.variants.light?.color ?? plain.light,
       dark: token.variants.dark?.color ?? plain.dark,
     })),
   );
+  const after = at.getLastGrammarState(lines) ?? null;
+  return { tokens, state: after };
 }
 
 /**
@@ -283,7 +294,25 @@ export function highlight(path: string, side: Side, text: string): Highlighted |
     ask(language);
     return null;
   }
-  const tokens = tokenise(at, language, text);
-  if (tokens !== null) keep(key, tokens);
-  return tokens;
+  const chunk = tokenise(at, language, text, null);
+  keep(key, chunk.tokens);
+  return chunk.tokens;
+}
+
+/**
+ * `text` — one piece of a hunk's old or new lines — highlighted from `state`, the grammar state the
+ * lines above it left, and the state the lines after it start from. A hunk larger than one frame
+ * may spend is read this way, a piece per frame, so its block keeps the grammar the lines above gave
+ * it without the frame waiting for all of them. Null while the highlighter is loading, and for a
+ * path nothing here highlights: the caller draws what it drew before.
+ */
+export function highlightChunk(path: string, text: string, state: GrammarState | null): Chunk | null {
+  const language = languageOf(path);
+  if (language === null || failed) return null;
+  const at = highlighter;
+  if (at === null || !loaded.has(language)) {
+    ask(language);
+    return null;
+  }
+  return tokenise(at, language, text, state);
 }

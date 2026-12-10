@@ -61,12 +61,17 @@ test("a path nothing highlights has no tokens, and asks Shiki for nothing", () =
   expect(highlighterBuilds()).toBe(before);
 });
 
-test("importing the TUI asks Shiki for nothing", async () => {
+test("importing the TUI loads no module under shiki", () => {
   // What a run pays before its first frame: the TUI's modules, imported as `bun src/main.ts` does.
   // (`src/main.ts` itself reads the command line and opens the store as it loads, so a test stops at
-  // the front end it starts.)
-  const before = highlighterBuilds();
-  await import("./tui/app.ts");
-
-  expect(highlighterBuilds()).toBe(before);
+  // the front end it starts.) A fresh process, because this one has built the highlighter for the
+  // tests above: what says the TUI reaches no Shiki is what its loader loaded, not what it built.
+  const app = new URL("./tui/app.ts", import.meta.url).href;
+  const probe = [
+    `await import(${JSON.stringify(app)});`,
+    'const loaded = Object.keys(require.cache).filter((path) => path.includes("/shiki@") || path.includes("/@shikijs/"));',
+    'if (loaded.length) { console.error(loaded.join("\\n")); process.exit(1); }',
+  ].join("\n");
+  const child = Bun.spawnSync([process.execPath, "-e", probe], { cwd: import.meta.dir, stderr: "pipe" });
+  expect(child.exitCode, child.stderr.toString()).toBe(0);
 });

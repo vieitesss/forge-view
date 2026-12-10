@@ -503,9 +503,20 @@ function drawPatch(frame: Frame, rect: Rect, view: DiffView, theme: Theme): void
 
   const bottom = inner.y + inner.rows;
   const { focusBg } = palette();
+  // The rows of each file on the pane this frame: a large file's ink is read for them, and not for
+  // every hunk it holds that the owner has scrolled past.
+  const shown = shownRows(lines, view.diff.top, inner.rows, heightOf);
+  // Each file's ink is asked for once a frame, with the rows it shows, not once a code line: the
+  // frame's tokenising budget is one file's, not every line's.
+  const inks = new Map<DiffFile, Ink | null>();
+  const inkAt = (entry: DiffFile): Ink | null => {
+    if (!inks.has(entry)) inks.set(entry, inkOf(frame, entry, shown.get(entry) ?? []));
+    return inks.get(entry) ?? null;
+  };
+  // The file whose rows are drawn from the top: the pane may start past its header, which is why
+  // the header is looked for above `top` and not only walked past.
+  let entry = entryAt(lines, view.diff.top);
   let y = inner.y;
-  // The file whose rows are being drawn: its patch is what a code line's tokens come from.
-  let entry: DiffFile | null = null;
   for (let i = view.diff.top; i < lines.length && y < bottom; i++) {
     const line = lines[i]!;
     const on = focused && i === view.diff.cursor;
@@ -517,22 +528,65 @@ function drawPatch(frame: Frame, rect: Rect, view: DiffView, theme: Theme): void
       entry = line.entry;
       drawFileHeader(frame, inner, line.entry, view.folded.has(line.entry.file.path), y, tone);
     } else if (line.kind === "row" && (line.row.kind === "hunk" || line.row.kind === "note")) text(frame, inner.x, y, line.row.text, tone(theme.muted), inner);
-    else drawCode(frame, inner, codes, line, view, entry === null ? null : inkOf(frame, entry), y, tone, theme.muted, bottom);
+    else drawCode(frame, inner, codes, line, view, entry === null ? null : inkAt(entry), y, tone, theme.muted, bottom);
     y += tall;
   }
 }
 
 /**
- * The tokens a file's rows are drawn with, or null while the highlighter is still loading. A frame
- * that has none asks to be drawn again when they land: every code line of it asks, and the asks are
- * one redraw, since a redraw is a flag the next draw paints whole. A path nothing highlights asks
- * for nothing, since there is no answer to wait for.
+ * The file the pane's top line is in: the last header above it, since the pane may start inside a
+ * file and only a header says whose rows these are.
  */
-function inkOf(frame: Frame, entry: DiffFile): Ink | null {
-  const ink = inkFor(entry.file.path, entry.rows);
-  if (ink !== null) return ink;
-  whenHighlighted(() => frame.redraw());
-  return null;
+function entryAt(lines: readonly Line[], top: number): DiffFile | null {
+  let entry: DiffFile | null = null;
+  for (let i = 0; i < top && i < lines.length; i++) {
+    const line = lines[i]!;
+    if (line.kind === "file") entry = line.entry;
+  }
+  return entry;
+}
+
+/**
+ * The code rows each file has on the pane this frame: from `top` until the pane fills, the lines the
+ * draw walks. The ink of a file is asked for these, so opening a 10,000-line file reads the pane's
+ * own rows and not every hunk under them.
+ */
+function shownRows(lines: readonly Line[], top: number, height: number, heightOf: (index: number) => number): Map<DiffFile, Row[]> {
+  const shown = new Map<DiffFile, Row[]>();
+  let entry = entryAt(lines, top);
+  let y = 0;
+  for (let i = top; i < lines.length && y < height; i++) {
+    const line = lines[i]!;
+    if (line.kind === "file") {
+      entry = line.entry;
+    } else if (entry !== null) {
+      const rows = line.kind === "row" ? [line.row] : [line.left, line.right];
+      const code = rows.filter((row): row is Row => row !== null && (row.kind === "add" || row.kind === "del" || row.kind === "ctx"));
+      if (code.length) {
+        const into = shown.get(entry);
+        if (into) into.push(...code);
+        else shown.set(entry, code);
+      }
+    }
+    y += heightOf(i);
+  }
+  return shown;
+}
+
+/**
+ * The tokens a file's rows are drawn with, or null while the highlighter is still loading. A frame
+ * asks only for the rows it shows: the ink it gets back may still be reading on, and then the frame
+ * asks to be drawn again, as it does while the highlighter loads. A path nothing highlights asks for
+ * nothing, since there is no answer to wait for.
+ */
+function inkOf(frame: Frame, entry: DiffFile, shown: readonly Row[]): Ink | null {
+  const ink = inkFor(entry.file.path, entry.rows, shown);
+  if (ink === null) {
+    whenHighlighted(() => frame.redraw());
+    return null;
+  }
+  if (ink.pending) frame.redraw();
+  return ink;
 }
 
 /** One file's header line: its fold marker, its path, and the counts on the right. */
@@ -543,9 +597,19 @@ function drawFileHeader(frame: Frame, inner: Rect, entry: DiffFile, folded: bool
   text(frame, inner.x, y, truncate(label, Math.max(0, countsX - 1 - inner.x)), tone({ bold: true }), inner);
 }
 
-/** What a code line's text is drawn in: an added line takes the added colour, a removed one the
- * removed colour, and a context line the pane's own. */
-const rowInk = (row: Row): StyleInput => (row.kind === "add" ? { fg: palette().tone.ok } : row.kind === "del" ? { fg: palette().tone.bad } : {});
+/** What a code line is drawn in: an added line takes the added band and a removed one the removed
+ * band, behind the whole line and its number gutter alike; a context line keeps the pane's own. The
+ * side's colour is what draws whatever the tokens do not cover, as the Diff drew before them. */
+const rowInk = (row: Row): StyleInput =>
+  row.kind === "add"
+    ? { fg: palette().tone.ok, bg: palette().addBg }
+    : row.kind === "del"
+      ? { fg: palette().tone.bad, bg: palette().delBg }
+      : {};
+
+/** The stronger tint a changed line's number gutter takes, or undefined on a context line. */
+const numberInk = (row: Row): Color | undefined =>
+  row.kind === "add" ? palette().addNumberBg : row.kind === "del" ? palette().delNumberBg : undefined;
 
 /** Where a code line's text goes on the pane, or on one side of Split: the column it starts at and
  * how many columns it takes. Both layouts leave the row's marker in the column before it. */
@@ -685,15 +749,24 @@ function cutCells(line: string, from: number, columns: number): Cut {
 const tokenInk = (token: Token): Color => (palette().scheme === "dark" ? token.dark : token.light) as Color;
 
 /**
+ * `text` with each tab a space, as `wrap` reads it: a wrapped row is measured and drawn with spaces,
+ * so a token's tab is looked for and drawn as the space it became. A tab is one character and one
+ * cell either way, so an index into the expanded text is an index into the line's own characters.
+ */
+const spacesForTabs = (text: string): string => (text.includes("\t") ? text.replaceAll("\t", " ") : text);
+
+/**
  * Where each of `stretches` — a wrapped row's rows, in order — starts in `text`, in characters. The
- * wrap drops the space it breaks at and any spaces it ends a row with, so each row is found from
- * where the one before it ended; a row the text does not hold (−1) is drawn in the line's own ink.
+ * wrap drops the space it breaks at and any spaces it ends a row with, and turns a tab into a space,
+ * so each row is found from where the one before it ended; a row the text does not hold (−1) is
+ * drawn in the line's own ink.
  */
 function stretchStarts(text: string, stretches: readonly string[]): number[] {
+  const source = spacesForTabs(text);
   const starts: number[] = [];
   let from = 0;
   for (const stretch of stretches) {
-    const at = text.indexOf(stretch, from);
+    const at = source.indexOf(stretch, from);
     starts.push(at);
     if (at >= 0) from = at + stretch.length;
   }
@@ -719,7 +792,7 @@ function drawInked(frame: Frame, x: number, y: number, source: string, at: numbe
     const start = from;
     from += token.text.length;
     if (from <= at || start >= end) continue;
-    const piece = token.text.slice(Math.max(0, at - start), Math.min(token.text.length, end - start));
+    const piece = spacesForTabs(token.text.slice(Math.max(0, at - start), Math.min(token.text.length, end - start)));
     text(frame, x + cells, y, piece, tone({ ...base, fg: tokenInk(token) }), clip);
     drawn += piece.length;
     cells += widthOf(piece);
@@ -776,15 +849,20 @@ function drawCode(frame: Frame, inner: Rect, codes: readonly Code[], line: Line,
       const clip = halves[slot]!;
       // The row's own fg and bg: a token replaces the colour, never the band under it.
       const base = rowInk(row);
+      const numbers = numberInk(row);
+      // The band runs under the whole row, gutter to the pane's edge, and the numbers sit on a
+      // stronger tint of it; the focused line's band still wins over both, under its tokens.
+      if (base.bg) paint(frame, { x: clip.x, y: at, columns: clip.columns, rows: 1 }, tone({ bg: base.bg }));
+      if (numbers) paint(frame, { x: clip.x, y: at, columns: line.kind === "pair" ? NUMBER_COLUMNS : 2 * NUMBER_COLUMNS, rows: 1 }, tone({ bg: numbers }));
       if (k > 0) {
-        text(frame, code.x - 1, at, CONTINUED, tone(muted), clip);
+        text(frame, code.x - 1, at, CONTINUED, tone({ ...muted, bg: base.bg }), clip);
       } else {
         // Stacked prints both of a line's numbers; a Split cell prints only its own side's.
-        const numbers =
+        const figures =
           line.kind === "pair"
             ? String((slot === 0 ? row.old : row.new) ?? "").padStart(NUMBER_COLUMNS)
             : `${String(row.old ?? "").padStart(NUMBER_COLUMNS)}${String(row.new ?? "").padStart(NUMBER_COLUMNS)} `;
-        text(frame, clip.x, at, numbers, tone(muted), clip);
+        text(frame, clip.x, at, figures, tone({ ...muted, bg: numbers }), clip);
         text(frame, code.x - 1, at, MARK[row.kind], tone(base), clip);
       }
       const tokens = tokensOf(ink, line, row, slot);

@@ -59,6 +59,8 @@ const bands = (set: Palette): Record<string, Color> => ({
   addBg: set.addBg,
   delBg: set.delBg,
   hunkBg: set.hunkBg,
+  addNumberBg: set.addNumberBg,
+  delNumberBg: set.delNumberBg,
   panelBg: set.panelBg,
 });
 
