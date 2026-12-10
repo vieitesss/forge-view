@@ -10,6 +10,14 @@ const KEYWORD = { light: "#D73A49", dark: "#F97583" };
 /** A reply drawn with every colour the highlighter can give it. */
 const drawn = (text: string): Promise<string> => coloured(() => String(renderMarkdown(text)));
 
+test("a fence word that names an Object.prototype key is an unknown language, and the reply after it is still coloured", async () => {
+  for (const info of ["constructor", "__proto__", "__defineGetter__"]) {
+    expect(await drawn(["```" + info, "x < y", "```"].join("\n"))).toBe("<pre><code>x &lt; y</code></pre>");
+    // The unknown fence word colours its own block plain, and nothing else in the run.
+    expect(await drawn(["```ts", "const a = 1;", "```"].join("\n"))).toContain('class="tk');
+  }
+});
+
 test("a fenced block in a language Forge View knows comes back as a span per token, both schemes' colours", async () => {
   const html = await drawn(["```ts", "const a = 1;", "```"].join("\n"));
 

@@ -12,6 +12,7 @@ import type { BranchUpdateResult, Commit, CopilotRequestResult, FullItem, GhRunn
 import { fakeRex } from "../implement/fake-rex.ts";
 import type { Poller, PollerStatus } from "../poller/index.ts";
 import { openStore, type Store } from "../store/index.ts";
+import { tokenisedLines } from "../tui/diff-ink.ts";
 import { createAgentPanel } from "./agent-panel.ts";
 import { avatar } from "./avatar.ts";
 import { ISSUE_CLOSED_ICON, ISSUE_ICON, MERGED_ICON, PR_CLOSED_ICON, PR_DRAFT_ICON, PR_ICON } from "./icons.ts";
@@ -1236,6 +1237,22 @@ test("a PR's Diff pane shows counts, one block per file, escaped patches and a m
   expect(diff).toContain('class="tk" style="--l:#');
   expect(diff).toContain(`<p class="muted">No diff shown</p>`);
   expect(diff).toContain(`data-diff-view="split"`);
+});
+
+test("a file that starts folded is served plain: a page never tokenises code nobody has opened", async () => {
+  const { store, handler } = app();
+  store.track("acme/app");
+  const lines = Array.from({ length: 401 }, (_, i) => `+const a${i} = ${i};`);
+  store.putItem("acme/app", 5, detail("acme/app", 5, {
+    files: [{ path: "src/folded.ts", additions: 401, deletions: 0, patch: ["@@ -0,0 +1,401 @@", ...lines].join("\n") }],
+  }));
+
+  const before = tokenisedLines();
+  const html = await (await get(handler, "/item/acme/app/5")).text();
+
+  expect(itemPart(html, "diff")).toContain(`<details class="file"><summary><span class="name">src/folded.ts`);
+  expect(itemPart(html, "diff")).not.toContain('class="tk');
+  expect(tokenisedLines()).toBe(before);
 });
 
 test("an issue has no Diff tab and no checks", async () => {

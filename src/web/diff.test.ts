@@ -89,6 +89,26 @@ const KEYWORD = { light: "#D73A49", dark: "#F97583" };
 const drawn = (path: string, patch: string): Promise<string> =>
   coloured(() => String(diffPane([{ path, additions: 1, deletions: 1, patch }], inkOf)));
 
+test("a path whose extension names an Object.prototype key is unknown, and the file after it is still coloured", async () => {
+  const one = "@@ -1,1 +1,1 @@\n-const a = 1;\n+const a = 2;";
+  for (const path of ["src/x.constructor", "src/x.__proto__", "src/x.toString"]) {
+    // A key of Object.prototype is not an extension this module knows: its file is drawn plain.
+    expect(await drawn(path, one)).not.toContain('class="tk');
+    // And it does not turn the highlighter off for the rest of the run.
+    expect(await drawn(`src/a${path.length}.ts`, one)).toContain('class="tk');
+  }
+});
+
+test("a file that starts folded is drawn plain: nobody has opened its code", async () => {
+  const patch = ["@@ -0,0 +1,401 @@", ...Array.from({ length: 401 }, (_, i) => `+const a${i} = ${i};`)].join("\n");
+  const before = tokenisedLines();
+  const html = String(await coloured(() => diffPane([{ path: "src/folded.ts", additions: 401, deletions: 0, patch }], inkOf)));
+
+  expect(html).toContain(`<details class="file"><summary><span class="name">src/folded.ts`);
+  expect(html).not.toContain('class="tk"');
+  expect(tokenisedLines()).toBe(before);
+});
+
 test("a hunk's added line is drawn in the file's language's colours, both schemes on one span", async () => {
   const html = await drawn("a.ts", ["@@ -1,1 +1,2 @@", " const a = 1;", "+const b = a < 2 && a;"].join("\n"));
 
