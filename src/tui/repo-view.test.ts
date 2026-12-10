@@ -421,6 +421,14 @@ test("the footer is the screen's own keys, then the ones every screen answers", 
   );
 });
 
+test("the Preview's keys are in the footer only while a Preview is drawn", () => {
+  const narrow = repoView({ columns: 95, rows: 30 });
+  expect(narrow.screen().at(-1)).not.toContain("J/K scroll preview");
+
+  const wide = repoView({ columns: 140, rows: 30 });
+  expect(wide.screen().at(-1)).toContain("J/K scroll preview");
+});
+
 test("`?` shows the keys the repository answers, its chords written as they are typed", () => {
   const screen = repoView();
 

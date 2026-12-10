@@ -1062,6 +1062,18 @@ test("the default footer is the page's keys and the ones every screen answers", 
   );
 });
 
+test("the split keys are in the footer only while the two panes show", () => {
+  const narrow = show({ columns: 120, rows: 30 });
+  narrow.store.track("acme/busy");
+  narrow.store.putItem("acme/busy", 7, detail(pr("acme/busy", 7)));
+  expect(narrow.screen().at(-1)).not.toContain("< > = split");
+
+  const wide = show({ columns: 150, rows: 30 });
+  wide.store.track("acme/busy");
+  wide.store.putItem("acme/busy", 7, detail(pr("acme/busy", 7)));
+  expect(wide.screen().at(-1)).toContain("< > = split");
+});
+
 test("a Closing Link another PR records reads from this PR's side, naming it", () => {
   const page = show();
   page.store.track("acme/busy");

@@ -920,6 +920,14 @@ test("Home's footer is its own keys and the ones every screen answers: p unpins"
   );
 });
 
+test("the Preview's keys are in the footer only while a Preview is drawn", () => {
+  const narrow = busy(show({ columns: 95, rows: 30 }));
+  expect(narrow.screen().at(-1)).not.toContain("J/K scroll preview");
+
+  const wide = busy(show({ columns: 120, rows: 30 }));
+  expect(wide.screen().at(-1)).toContain("J/K scroll preview");
+});
+
 test("? lists the header's key and the repository's key with the rest of Home's", () => {
   const screen = busy(show());
 
