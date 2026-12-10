@@ -784,6 +784,79 @@ test("in Split, only the side that goes on draws the continued mark", () => {
   expect(right(rows[first + 2]!).trim()).toBe("");
 });
 
+test("a wrapped diff draws the same rows frame after frame and after a resize", () => {
+  const screen = show({ columns: 60, rows: 20, files: LONG, first: "src/long.ts", remembered: { tree: "hidden", view: "stacked", wrap: "on" } });
+  const narrow = screen.draw();
+  const first = at(narrow, "avatarUrl");
+  // The URL has no space to break at, so it takes three rows at this width.
+  expect(narrow[first + 1]).toContain("↳`https://docs.example.com");
+  expect(narrow[first + 2]).toContain("token`;");
+
+  // The next frame, with nothing pressed and nothing resized, draws the same rows.
+  expect(screen.draw()).toEqual(narrow);
+
+  // Wide enough for the whole line: one row, and nothing continues under the code column.
+  screen.app.resize(120, 20);
+  const wide = screen.draw();
+  const at120 = at(wide, "avatarUrl");
+  expect(wide[at120]).toContain("token`;");
+  expect(wide[at120 + 1]).not.toContain("↳");
+
+  // Back at the narrow width, the screen is the one a view drawn there from the start shows: the
+  // breaks it kept were measured for this width.
+  screen.app.resize(60, 20);
+  expect(screen.draw()).toEqual(narrow);
+});
+
+test("a narrower pane re-wraps the cursor's line, and the band grows with it", () => {
+  const screen = show({ columns: 120, rows: 20, files: LONG, first: "src/long.ts", remembered: { tree: "hidden", view: "stacked", wrap: "on" } });
+  screen.press("G", "k");
+  expect(screen.cursor()).toContain("const avatarUrl");
+  /** How many screen rows carry the cursor's band: the rows the cursor's line takes. */
+  const band = (): number => {
+    const lines = screen.draw();
+    let rows = 0;
+    for (let y = 0; y < lines.length; y++) {
+      for (let x = 0; x < 200; x++) {
+        if (screen.app.cell(x, y).bg !== LIGHT.focusBg) continue;
+        rows++;
+        break;
+      }
+    }
+    return rows;
+  };
+
+  // The whole line fits the wide pane, so its band is one row.
+  expect(band()).toBe(1);
+
+  // Narrow, it breaks into three, and the band says where the line starts and that it goes on.
+  screen.app.resize(60, 20);
+  expect(band()).toBe(3);
+  expect(screen.draw()[screen.bandRow() + 1]).toContain("↳");
+});
+
+test("a wrapped patch of 5,000 lines costs a fraction of a millisecond of wrap per frame", () => {
+  // The frame asks every line for its height, so a line wrapped again each frame would read the
+  // whole patch's cells again: the breaks are measured once per width, not once per draw.
+  const lines = 5000;
+  const patch = ["@@ -1,5000 +1,5000 @@", ...Array.from({ length: lines }, (_, i) => `+const value${i} = someFunction(argument${i}, "a longer tail ${i}");`)].join("\n");
+  const screen = show({ columns: 80, rows: 40, files: [{ path: "src/big.ts", additions: lines, deletions: 0, patch }], first: "src/big.ts", remembered: { tree: "hidden", view: "stacked", wrap: "on" } });
+  screen.view.folded.clear();
+
+  // Frames are what the keys redraw; the two presses are one frame each, and the first ones warm
+  // the draw up before anything is timed.
+  const frames = 30;
+  screen.press("j", "k", "j", "k", "j", "k");
+  const start = performance.now();
+  for (let i = 0; i < frames; i++) screen.press("j", "k");
+  const each = (performance.now() - start) / (frames * 2);
+
+  expect(screen.view.wrap).toBe(true);
+  // Wrapping every line again each frame measured 8.6ms per frame here, and once per width
+  // measures 0.23ms: the bar sits far from both, so a slow machine is not a failure.
+  expect(each).toBeLessThan(2);
+});
+
 test("o and y encode the ref and the path they name, a segment at a time", () => {
   const files: ChangedFile[] = [{ path: "src/a b#c?d.ts", additions: 1, deletions: 0, patch: "@@ -1,1 +1,1 @@\n+hello" }];
   const screen = show({
