@@ -73,6 +73,14 @@ function paint(panel: HTMLElement, folded: boolean): void {
 
 const isFolded = (): boolean => pageOf()?.hasAttribute("data-thread-folded") ?? false;
 
+/**
+ * The fold when nothing explicit and nothing remembered sets it: the panel's own `data-thread-start`,
+ * which the server renders from the Thread, so an Item with nothing to open onto starts folded — a
+ * cold Item's panel streams into a skeleton that carries no fold of its own — then the page's
+ * attribute, for a page the server drew folded.
+ */
+const startsFolded = (panel: HTMLElement): boolean => panel.dataset["threadStart"] === "folded" || isFolded();
+
 /** Folds or opens the panel. Opening grows the box to its text and puts the caret in it. */
 function fold(panel: HTMLElement, folded: boolean): void {
   paint(panel, folded);
@@ -401,7 +409,7 @@ export function mountAgentPanel(folded?: boolean): void {
   if (!panel) return;
   const key = keyOf(panel);
   const mine = panel.dataset["threadStart"] === "open" && key ? remembered(key) : null;
-  paint(panel, folded ?? mine ?? isFolded());
+  paint(panel, folded ?? mine ?? startsFolded(panel));
   settleBody(panel);
   const input = panel.querySelector<HTMLTextAreaElement>("[data-thread-input]");
   if (input) {

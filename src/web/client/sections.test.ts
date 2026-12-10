@@ -1,8 +1,12 @@
 import { afterEach, expect, test } from "bun:test";
 
-import type { RepoItems } from "../../github/index.ts";
+import type { Thread } from "../../agent/index.ts";
+import type { FullItem, ItemDetail, RepoItems } from "../../github/index.ts";
 import type { Cached } from "../../store/index.ts";
+import { html, type SafeHtml } from "../html.ts";
+import { itemPage, itemParts, itemSkeleton } from "../item.ts";
 import { repoPage } from "../repo.ts";
+import { agentPanel } from "../thread.ts";
 import { installSections } from "./sections.ts";
 
 const globals = globalThis as unknown as Record<string, unknown>;
@@ -62,10 +66,30 @@ interface FakeElement {
   tag: string;
   classNames: string[];
   dataset: Record<string, string>;
+  id: string;
+  /** The tree this element sits in, so a section can take it away or put markup in its place. */
+  parent: FakeElement | undefined;
   /** What a streamed section wrote into this element, when it landed here. */
   innerHTML: string;
+  /** The markup that took this element's place, when a section put one there. */
+  outerHTML: string;
   children: Array<FakeElement | string>;
+  /** The element this one sits in, as the composer's own queries walk up to the panel. */
+  readonly parentElement: FakeElement | undefined;
+  /** Every attribute name the element carries, for the fold's boolean attribute. */
+  attributes: Set<string>;
+  /** The textarea's text, which the composer's sync reads. */
+  value: string;
+  /** The box's height: nothing here measures a composer, so it stays one line. */
+  scrollHeight: number;
+  querySelector: (selector: string) => FakeElement | undefined;
   querySelectorAll: (selector: string) => FakeElement[];
+  setAttribute: (name: string, value: string) => void;
+  closest: (selector: string) => FakeElement | undefined;
+  hasAttribute: (name: string) => boolean;
+  toggleAttribute: (name: string, force?: boolean) => void;
+  addEventListener: () => void;
+  remove: () => void;
 }
 
 /** Tags markup leaves open: nothing nests inside them. */
@@ -79,6 +103,9 @@ const attributesOf = (raw: string): Record<string, string> =>
 const descendants = (from: FakeElement): FakeElement[] =>
   from.children.flatMap((child) => (typeof child === "string" ? [] : [child, ...descendants(child)]));
 
+/** A `data-*` attribute's name as the browser's `dataset` spells it: `data-thread-start` → `threadStart`. */
+const dataKey = (name: string): string => name.replace(/-([a-z])/g, (_all, letter: string) => letter.toUpperCase());
+
 /** Whether an element matches one of the plain selectors a section asks for: a tag, `.class`, `[data-x]`. */
 const matches = (node: FakeElement, selector: string): boolean => {
   const [tag] = selector.split(/[.[]/);
@@ -87,8 +114,17 @@ const matches = (node: FakeElement, selector: string): boolean => {
   return (
     (!tag || tag === node.tag) &&
     classes.every((name) => node.classNames.includes(name)) &&
-    keys.every((key) => node.dataset[key] !== undefined)
+    keys.every((key) => node.dataset[dataKey(key)] !== undefined)
   );
+};
+
+/** Takes an element out of its tree: what `remove()` and a replaced `outerHTML` both do. */
+const unlink = (node: FakeElement): number => {
+  const siblings = node.parent?.children;
+  const at = siblings?.indexOf(node) ?? -1;
+  if (!siblings || at < 0) return -1;
+  siblings.splice(at, 1);
+  return at;
 };
 
 /** One element of the fake page, with the query a streamed section runs on it. */
@@ -100,12 +136,50 @@ const elementOf = (tag: string, raw: string): FakeElement => {
     dataset: Object.fromEntries(
       Object.entries(attributes)
         .filter(([name]) => name.startsWith("data-"))
-        .map(([name, value]) => [name.slice("data-".length), value]),
+        .map(([name, value]) => [dataKey(name.slice("data-".length)), value]),
     ),
+    id: attributes["id"] ?? "",
+    parent: undefined,
+    get parentElement() {
+      return node.parent;
+    },
+    attributes: new Set(Object.keys(attributes)),
+    value: "",
+    scrollHeight: 0,
     innerHTML: "",
+    outerHTML: "",
     children: [],
+    querySelector: (selector) => node.querySelectorAll(selector)[0],
     querySelectorAll: (selector) => descendants(node).filter((child) => matches(child, selector)),
+    setAttribute: (name, value) => {
+      node.attributes.add(name);
+      if (name.startsWith("data-")) node.dataset[dataKey(name.slice("data-".length))] = value;
+    },
+    closest: (selector) => {
+      for (let up = node.parent; up; up = up.parent) if (matches(up, selector)) return up;
+      return undefined;
+    },
+    hasAttribute: (name) => node.attributes.has(name),
+    toggleAttribute: (name, force = !node.attributes.has(name)) => {
+      if (force) node.attributes.add(name);
+      else node.attributes.delete(name);
+    },
+    addEventListener: () => undefined,
+    remove: () => void unlink(node),
   };
+  // A section replaces an element by its markup, not by what it reads back: the fake parses the
+  // markup and splices the elements in where the old one was, as the browser does.
+  Object.defineProperty(node, "outerHTML", {
+    get: () => "",
+    set: (markup: string) => {
+      const at = unlink(node);
+      const siblings = node.parent?.children;
+      if (!siblings || at < 0) return;
+      const placed = treeOf(markup).children.filter((child): child is FakeElement => typeof child !== "string");
+      for (const child of placed) child.parent = node.parent;
+      siblings.splice(at, 0, ...placed);
+    },
+  });
   return node;
 };
 
@@ -129,6 +203,7 @@ const treeOf = (markup: string): FakeElement => {
       if (open.length > 1) open.pop();
     } else {
       const child = elementOf(tag.toLowerCase(), raw);
+      child.parent = top;
       top.children.push(child);
       if (!selfClosing && !VOID_TAGS.has(child.tag)) open.push(child);
     }
@@ -179,4 +254,133 @@ test("a streamed list lands in the pane's own rows container, and the switch abo
   // The other pane's lists, and every switch, keep what the document drew.
   const others = root.querySelectorAll("[data-list]").filter((node) => node !== rows && node !== toggle);
   expect(others.filter((node) => node.innerHTML !== "")).toEqual([]);
+});
+
+/** The PR the Item page fixtures are about: one comment, one changed file. */
+const item = (): ItemDetail => {
+  const one: FullItem = {
+    repo: "acme/app",
+    number: 5,
+    kind: "pr",
+    title: "Add the widget",
+    state: "OPEN",
+    author: "alice",
+    url: "https://github.com/acme/app/pull/5",
+    updatedAt: "2026-05-01T09:00:00Z",
+    body: "Widget body",
+    bodyHTML: "<p>Widget body</p>",
+    isDraft: false,
+    mergedAt: null,
+    closedAt: null,
+    links: [],
+  };
+  return {
+    item: one,
+    headRefName: "widget",
+    baseRefName: "main",
+    viewerDidAuthor: true,
+    isCrossRepository: false,
+    copilot: null,
+    reviewDecision: null,
+    merge: null,
+    comments: [{ author: "bob", body: "the comment", bodyHTML: "<p>the comment</p>", createdAt: "2026-05-02T10:00:00Z", url: "https://x/c", path: null, line: null }],
+    reviewThreads: [],
+    reviews: [],
+    checks: [],
+    files: [{ path: "src/a.ts", additions: 1, deletions: 0, patch: "@@ -1 +1,2 @@\n keep\n+more" }],
+    commits: [],
+  };
+};
+
+/** What an Item page's sections land on: the real page, and the queries the browser would answer. */
+const itemPageNodes = (content: string) => {
+  const root = treeOf(content);
+  globals["document"] = {
+    documentElement: { dataset: {} as Record<string, string> },
+    getElementById: (id: string) => root.querySelectorAll("[id]").find((node) => node.id === id) ?? null,
+    querySelectorAll: () => [], // the mounts a part runs find their own elements; none are here
+  };
+  globals["window"] = { __pending: [] };
+  /** One part of the page, by the name its slot carries. */
+  const partOf = (part: string): FakeElement | undefined =>
+    root.querySelectorAll("[data-part]").find((node) => node.dataset["part"] === part);
+  /** The page itself, where the Agent Panel's fold is painted. */
+  const pageOf = (): FakeElement | undefined => root.querySelectorAll("[id]").find((node) => node.id === "item-page");
+  return { root, pageOf, partOf };
+};
+
+/** The page a fetched PR is drawn as: the document's own parts, the tabs it streams sketched. */
+const prPageNodes = (): ReturnType<typeof itemPageNodes> => {
+  const agent = { button: html``, panel: html`<aside id="agent-panel"></aside>`, folded: false };
+  return itemPageNodes(String(itemPage(itemParts(item(), { focus: "acme/app#5", nodes: [], edges: [] }, null, agent, false), false)));
+};
+
+/** The page a first sight of an Item is drawn as: every part a skeleton, the kind still unknown. */
+const itemSkeletonNodes = (): ReturnType<typeof itemPageNodes> => itemPageNodes(String(itemSkeleton("acme/app#5")));
+
+/** A Thread with nothing said in it yet: the one the server renders as a folded panel. */
+const emptyThread: Thread = {
+  repo: "acme/app",
+  number: 5,
+  state: "idle",
+  sessionId: null,
+  messages: [],
+  activity: [],
+  handoff: null,
+  question: null,
+  error: null,
+};
+
+/** The Agent Panel's part as the server composes it for that empty Thread: the panel says it starts folded. */
+const foldedPanelPart = (): SafeHtml => {
+  const agent = { button: html``, panel: agentPanel({ repo: "acme/app", number: 5, thread: emptyThread, sessions: [], commands: [] }), folded: true };
+  return itemParts(item(), { focus: "acme/app#5", nodes: [], edges: [] }, null, agent, false).find((one) => one.part === "panel")?.html ?? html``;
+};
+
+test("a streamed part lands in the slot that names it, and the parts already drawn keep the nodes they had", () => {
+  const { root, partOf } = prPageNodes();
+  const history = partOf("history") as FakeElement;
+  const overview = partOf("overview") as FakeElement;
+  // The document never carried the tab's content: its slot is a skeleton until the section lands.
+  expect(textOf(history)).toBe("");
+  expect(textOf(overview)).toContain("Widget body");
+
+  (globals["window"] as { __pending: Array<[string, unknown]> }).__pending = [
+    ["item", { part: "history", html: `<div class="tab-pane" data-pane="history" data-part="history"><p>the comment</p></div>` }],
+  ];
+
+  installSections();
+
+  expect(textOf(partOf("history") as FakeElement)).toBe("the comment");
+  // The tab the document drew is the same element: its graph, its scroll and its selection stay.
+  expect(partOf("overview")).toBe(overview);
+  expect(root.querySelectorAll("[data-part]").map((node) => node.dataset["part"])).toEqual(["head", "bar", "overview", "history", "diff", "panel"]);
+});
+
+test("a part an Item turns out to have none of takes its slot out of the page", () => {
+  const { root, partOf } = itemSkeletonNodes();
+  // The skeleton could only guess, so it drew every pane; an Issue has no Diff.
+  expect(partOf("diff")).toBeDefined();
+
+  (globals["window"] as { __pending: Array<[string, unknown]> }).__pending = [["item", { part: "diff", html: "" }]];
+
+  installSections();
+
+  expect(partOf("diff")).toBeUndefined();
+  // The slot goes, and no other does.
+  expect(root.querySelectorAll("[data-part]").map((node) => node.dataset["part"])).toEqual(["head", "bar", "overview", "history", "panel"]);
+});
+
+test("a cold Item's Agent Panel starts folded, because the panel's own thread-start says it does", () => {
+  const { pageOf } = itemSkeletonNodes();
+  // A skeleton knows nothing about the Thread, so it cannot say how the panel opens: the panel does.
+  expect(pageOf()?.hasAttribute("data-thread-folded")).toBe(false);
+
+  (globals["window"] as { __pending: Array<[string, unknown]> }).__pending = [
+    ["item", { part: "panel", html: String(foldedPanelPart()) }],
+  ];
+
+  installSections();
+
+  expect(pageOf()?.hasAttribute("data-thread-folded")).toBe(true);
 });
