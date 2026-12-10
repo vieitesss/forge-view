@@ -973,7 +973,7 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
     const lines = linesOf(rows);
     const box: Rect = { x: pane.x + 2, y: pane.y, columns, rows: Math.min(lines.length + 2, Math.max(0, bottom - pane.y)) };
     if (columns < 24 || box.rows < 3) return;
-    const inner = overlay(frame, box, { style: styles.style(theme.border) });
+    const inner = overlay(frame, box, { style: styles.style(theme.border) }, pane);
     // The box's own title row says what it lists, and how many Links it holds.
     const count = `${rows.length} ${rows.length === 1 ? "Link" : "Links"}`;
     text(frame, box.x + 2, box.y, truncate(` Links of ${repo}#${number} `, Math.max(0, box.columns - 4)), styles.style({ bold: true }), box);

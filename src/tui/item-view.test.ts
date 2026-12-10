@@ -683,6 +683,35 @@ test("the Links list sits over the body pane, below the header and the tabs", ()
   expect(text).toContain("3 Diff");
 });
 
+test("the Links box clears its rows across the page, so the Diff's tree box never splices with it", () => {
+  const page = show({ columns: 120, rows: 30 });
+  page.store.track("acme/busy");
+  page.store.putItem("acme/busy", 7, detail(pr("acme/busy", 7, { links: [link(12, "mention")] }), { files: FILES, commits: [commit(HEAD)] }));
+
+  page.app.press("3");
+  page.app.press("L");
+  const lines = page.screen();
+  const top = lines.findIndex((line) => line.includes("Links of acme/busy#7"));
+  expect(top).toBeGreaterThan(0);
+  const left = lines[top]!.indexOf("╭");
+  const right = lines[top]!.lastIndexOf("╮");
+  expect(left).toBeGreaterThan(0);
+
+  // Nothing of the page shows on the box's own rows, on either side of it: the tree's `┏━` top
+  // border and its `┃` side would splice with the Links box's border.
+  let rows = 0;
+  for (let y = top; y < lines.length && "╭│╰".includes(lines[y]![left] ?? ""); y += 1) {
+    expect(lines[y]!.slice(0, left).trim()).toBe("");
+    expect(lines[y]!.slice(right + 1).trim()).toBe("");
+    rows += 1;
+  }
+  expect(rows).toBeGreaterThan(3);
+
+  // The page above the box stays drawn: the Diff's tab row and its rule.
+  expect(lines[top - 2]).toContain("3 Diff");
+  expect(lines[top - 1]).toContain("───");
+});
+
 test("the Links list scrolls to keep the focused Link in view", () => {
   const page = show({ rows: 14 });
   page.store.track("acme/busy");

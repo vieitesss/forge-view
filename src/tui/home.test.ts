@@ -1174,16 +1174,16 @@ test("the help overlay draws over Home", () => {
         owner · 6m ago                                                │Fix the thing                                       │
       Pinned                                                          │owner · updated 6m ago                              │
        #12 Pin me                                                    │ changes requested    checks failing              │
-        ╭  Keys on Home  ───────────────────────────────────────────────────────────────────────────── ? or esc close ╮    │
-        │Everywhere                                              Home                                                 │    │
-        │j k, ↑ ↓            move between Items                  enter l             open the Item or its repository  │    │
-        │d u, ctrl-d ctrl-u  half a page                         r                   open the focused row's repository│    │
-        │gg / G              first Item / last Item              J K, D U            scroll the Preview               │    │
-        │/                   open Search                         p                   unpin the Pinned Issue           │    │
-        │R                   reload every repository             o                   open on GitHub                   │    │
-        │?                   this help (? or esc closes it)      y                   copy the link                    │    │
-        │q ctrl-c            quit                                                                                     │    │
-        ╰─────────────────────────────────────────────────────────────────────────────────────────────────────────────╯    │
+        ╭  Keys on Home  ───────────────────────────────────────────────────────────────────────────── ? or esc close ╮
+        │Everywhere                                              Home                                                 │
+        │j k, ↑ ↓            move between Items                  enter l             open the Item or its repository  │
+        │d u, ctrl-d ctrl-u  half a page                         r                   open the focused row's repository│
+        │gg / G              first Item / last Item              J K, D U            scroll the Preview               │
+        │/                   open Search                         p                   unpin the Pinned Issue           │
+        │R                   reload every repository             o                   open on GitHub                   │
+        │?                   this help (? or esc closes it)      y                   copy the link                    │
+        │q ctrl-c            quit                                                                                     │
+        ╰─────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
                                                                       │                                                    │
                                                                       │                                                    │
                                                                       │                                                    │
@@ -1201,6 +1201,28 @@ const helpAt = (columns: number): string => {
   screen.app.press("?");
   return screen.text();
 };
+
+test("the `?` box clears its rows across Home, so the Preview's frame never splices with it", () => {
+  const screen = busy(show({ columns: 120, rows: 24 }));
+  screen.app.press("?");
+
+  const lines = screen.screen();
+  const top = lines.findIndex((line) => line.includes("Keys on Home"));
+  expect(top).toBeGreaterThan(0);
+  const left = lines[top]!.indexOf("╭");
+  const right = lines[top]!.lastIndexOf("╮");
+  let rows = 0;
+  for (let y = top; y < lines.length && "╭│╰".includes(lines[y]![left] ?? ""); y += 1) {
+    expect(lines[y]!.slice(0, left).trim()).toBe("");
+    expect(lines[y]!.slice(right + 1).trim()).toBe("");
+    rows += 1;
+  }
+  expect(rows).toBeGreaterThan(3);
+
+  // The page above the box is still Home: the list's Items and the Preview's own frame.
+  expect(lines.slice(0, top).join("\n")).toContain("╭  Preview");
+  expect(lines.slice(0, top).join("\n")).toContain("#7 Fix the thing");
+});
 
 test("`?` names the screen and groups Home's keys, and lists every key Home answers, at 80 and at 160 columns", () => {
   for (const columns of [80, 160]) {

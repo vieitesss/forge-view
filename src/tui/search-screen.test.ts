@@ -158,16 +158,17 @@ const busy = (options: { githubRunner?: GhRunner; columns?: number; rows?: numbe
 /** The Search footer, which only a screen Search is up over is without. */
 const SEARCH_FOOTER = "Search: type to filter";
 
-test("`/` opens Search over Home, which stays drawn behind it", async () => {
+test("`/` opens Search over Home, which stays drawn above and below the box", async () => {
   const tui = busy();
   await tui.text();
 
   const text = await tui.press("/");
 
   expect(text).toContain(SEARCH_FOOTER);
-  // The trail is still Home's, and Home's own rows show either side of Search's box.
+  // The trail is still Home's, and the rows above Search's box are still Home's own.
   expect(text.split("\n")[0]).toContain("Home");
-  expect(text).toContain("#7");
+  expect(text).toContain("acme/busy ─");
+  expect(text).toContain("╭  Preview");
 });
 
 test("`/` opens Search over the Repository view, and `esc` goes back to it", async () => {
@@ -468,23 +469,23 @@ test("Search draws the whole screen over Home", async () => {
   expect(text.split("\n").map((line) => line.trimEnd()).join("\n")).toMatchInlineSnapshot(`
     "Home                                                                                                                                            updated just now
     acme/busy ───────────────────────────────────────────────────────────────────────────── ╭  Preview  ───────────────────────────────────────────────────────────╮
-       #7 Fix the thing          ╭──────────────────────────────────────────────────────────────────────────────────────────────────╮                             │
-        owner · 6m ago            │  / fix▉                                                                                 1 results│                             │
-                                  │──────────────────────────────────────────────────────────────────────────────────────────────────│                             │
-                                  │  Pull requests                                                                                  1│                             │
-                                  │   busy#7          Fix the thing                                                           6m ago│                             │
-                                  │                                                                                                  │                             │
-                                  │                                                                                                  │                             │
-                                  │                                                                                                  │                             │
-                                  │                                                                                                  │                             │
-                                  │                                                                                                  │                             │
-                                  │                                                                                                  │                             │
-                                  │                                                                                                  │                             │
-                                  │                                                                                                  │                             │
-                                  │                                                                                                  │                             │
-                                  │                                                                                                  │                             │
-                                  │                                                                                                  │                             │
-                                  ╰──────────────────────────────────────────────────────────────────────────────────────────────────╯                             │
+                                  ╭──────────────────────────────────────────────────────────────────────────────────────────────────╮
+                                  │  / fix▉                                                                                 1 results│
+                                  │──────────────────────────────────────────────────────────────────────────────────────────────────│
+                                  │  Pull requests                                                                                  1│
+                                  │   busy#7          Fix the thing                                                           6m ago│
+                                  │                                                                                                  │
+                                  │                                                                                                  │
+                                  │                                                                                                  │
+                                  │                                                                                                  │
+                                  │                                                                                                  │
+                                  │                                                                                                  │
+                                  │                                                                                                  │
+                                  │                                                                                                  │
+                                  │                                                                                                  │
+                                  │                                                                                                  │
+                                  │                                                                                                  │
+                                  ╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
                                                                                             │                                                                      │
                                                                                             │                                                                      │
                                                                                             │                                                                      │
@@ -497,6 +498,29 @@ test("Search draws the whole screen over Home", async () => {
     ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
     Search: type to filter · enter open busy#7 · tab focus results · esc close"
   `);
+});
+
+test("the box clears its rows across Home, so the Preview's frame never splices with it", async () => {
+  const tui = busy();
+  await tui.text();
+  await tui.press("/");
+
+  const lines = (await tui.type("fix")).split("\n");
+  const top = lines.findIndex((line) => line.includes("/ fix")) - 1;
+  expect(top).toBeGreaterThan(0);
+  const left = lines[top]!.indexOf("╭");
+  const right = lines[top]!.lastIndexOf("╮");
+  let rows = 0;
+  for (let y = top; y < lines.length && "╭│╰".includes(lines[y]![left] ?? ""); y += 1) {
+    expect(lines[y]!.slice(0, left).trim()).toBe("");
+    expect(lines[y]!.slice(right + 1).trim()).toBe("");
+    rows += 1;
+  }
+  expect(rows).toBeGreaterThan(3);
+
+  // The screen `/` was pressed on is still drawn around the box, above and below it.
+  expect(lines.slice(0, top).join("\n")).toContain("╭  Preview");
+  expect(lines.slice(rows + top).join("\n")).toMatch(/[│╰]/);
 });
 
 test("`?` names the screen and groups its keys, and lists every key Search answers, at 80 and at 160 columns", async () => {
