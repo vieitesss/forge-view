@@ -2,6 +2,7 @@
 // History. Pure HTML from an `ItemDetail`; the server decides when to send it (see server.ts).
 
 import { behindBase, groupOfCheck, type CheckGroup, type CheckRun, type Comment, type Commit, type Item, type ItemDetail, type MergeState, type Review, type ReviewDecision, type ReviewThread } from "../github/index.ts";
+import { historyOf, reviewStateWords, type HistoryEvent } from "../history.ts";
 import type { AgentPanelParts } from "./agent-panel.ts";
 import { avatar } from "./avatar.ts";
 import { itemBadge, itemIcon, itemStateClass } from "./badge.ts";
@@ -249,54 +250,34 @@ const commitBlock = (commit: Commit): SafeHtml => {
   return html`<div class="commit"><span class="muted commit-mark" title="${date}" aria-label="${date}" role="img">${COMMIT_ICON}</span><a class="sha" href="${commit.url}" target="_blank" rel="noreferrer">${commit.abbreviatedOid}</a><span class="headline">${commit.headline}</span>${commit.author && html`<span class="muted author">${commit.author}</span>`}</div>`;
 };
 
-const REVIEW_STATE: Record<string, string> = {
-  approved: "approved",
-  changes_requested: "changes requested",
-  commented: "commented",
-  dismissed: "dismissed",
-  pending: "pending",
-};
-
 /** A review's summary body as a comment card with its verdict, and the threads it started nested
  * after it, as GitHub shows them. A review GitHub lists only for its inline threads has nothing to
- * say, so it gets no body block: its first thread follows its header. A state GitHub adds later
- * falls back to its own words, so an unknown value never prints `undefined`. */
+ * say, so it gets no body block: its first thread follows its header. */
 function reviewBlock(review: Review, threads: ReviewThread[]): SafeHtml {
-  const kind = String(review.state).toLowerCase();
-  const label = REVIEW_STATE[kind] ?? kind.replaceAll("_", " ");
-  const who = html`<div class="who">${userLink(review.author)} <span class="review-state ${kind}">${label}</span> <time datetime="${review.submittedAt}">${when(review.submittedAt)}</time> ${ghLink(review.url)}</div>`;
+  const kind = review.state.toLowerCase();
+  const who = html`<div class="who">${userLink(review.author)} <span class="review-state ${kind}">${reviewStateWords(review.state)}</span> <time datetime="${review.submittedAt}">${when(review.submittedAt)}</time> ${ghLink(review.url)}</div>`;
   const body = review.body.trim() === "" ? null : bodyHtml(review.body, review.bodyHTML);
   return html`<div class="comment review">${who}${body}${threads.map(threadBlock)}</div>`;
 }
 
-/**
- * Comments, reviews with the threads they started nested in their card, review threads whose review
- * is not listed, and commits, newest first. A thread nests under the review its first comment came
- * from, as GitHub shows it; a reply made later names another, usually empty, review and still stays
- * in the thread.
- */
-function historyHtml(detail: ItemDetail): SafeHtml {
-  const threads = detail.reviewThreads.map((thread) => ({ at: thread.comments[0]?.createdAt ?? "", thread }));
-  const byReview = new Map<string, ReviewThread[]>();
-  for (const { thread } of threads) {
-    const reviewId = thread.comments[0]?.reviewId;
-    if (reviewId == null) continue;
-    const under = byReview.get(reviewId);
-    if (under) under.push(thread);
-    else byReview.set(reviewId, [thread]);
+/** One History event as the page draws it: a review carries the threads nested in its card. */
+function historyEvent(event: HistoryEvent): SafeHtml {
+  switch (event.kind) {
+    case "commit":
+      return commitBlock(event.commit);
+    case "comment":
+      return commentBlock(event.comment);
+    case "review":
+      return reviewBlock(event.review, event.threads.map((thread) => thread.thread));
+    case "thread":
+      return threadBlock(event.thread);
   }
-  const reviews = detail.reviews
-    .map((review) => ({ review, threads: byReview.get(review.id) ?? [] }))
-    // GitHub shows a review that only left inline comments: the threads are what it said.
-    .filter(({ review, threads: own }) => review.body.trim() !== "" || own.length > 0);
-  const nested = new Set(reviews.flatMap(({ threads: own }) => own));
-  const entries = [
-    ...detail.commits.map((commit) => ({ at: commit.committedDate, html: commitBlock(commit) })),
-    ...detail.comments.map((comment) => ({ at: comment.createdAt, html: commentBlock(comment) })),
-    ...reviews.map(({ review, threads: own }) => ({ at: review.submittedAt, html: reviewBlock(review, own) })),
-    ...threads.filter(({ thread }) => !nested.has(thread)).map(({ at, thread }) => ({ at, html: threadBlock(thread) })),
-  ].sort((a, b) => b.at.localeCompare(a.at));
-  return entries.length ? html`${entries.map((entry) => html`<div class="event">${entry.html}</div>`)}` : html`<p class="muted">nothing yet</p>`;
+}
+
+/** The History tab: one event of the detail's history per block, in the order `historyOf` lists them. */
+function historyHtml(detail: ItemDetail): SafeHtml {
+  const events = historyOf(detail).map(historyEvent);
+  return events.length ? html`${events.map((event) => html`<div class="event">${event}</div>`)}` : html`<p class="muted">nothing yet</p>`;
 }
 
 const panel = (id: string, heading: string, body: Child): SafeHtml =>

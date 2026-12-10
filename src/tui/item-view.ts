@@ -9,17 +9,15 @@ import { clusterAt, clusterEnd, clusterWidth, drawLines, text, truncate, widthOf
 import {
   behindBase,
   type BranchUpdateResult,
-  type Comment,
-  type Commit,
   type Item,
   type ItemDetail,
   type LinkKind,
   type ListedPR,
   type MergeState,
-  type Review,
   type ReviewThread,
 } from "../github/index.ts";
 import { linkRows, type LinkRow } from "../github/links.ts";
+import { historyOf, reviewStateWords, type HistoryEvent } from "../history.ts";
 import { ago } from "../home.ts";
 import type { Poller } from "../poller/index.ts";
 import { cornerText, drawRule, drawScrollMark, overlay } from "./chrome.ts";
@@ -381,78 +379,10 @@ function linesOf(rows: readonly LinkRow[]): ListLine[] {
   return lines;
 }
 
-/** How much of a PR's History tab the detail already holds: what the tab's label counts, a thread
- * nested under its review included. */
+/** How much of a PR's History tab the detail already holds: the tab's label counts the entries and
+ * the threads nested under their reviews. */
 const historyCount = (detail: ItemDetail): number =>
-  historyEntries(detail).reduce((sum, entry) => sum + 1 + (entry.kind === "review" ? entry.threads.length : 0), 0);
-
-/** A review's state in the website's words: `REVIEW_STATE` in src/web/item.ts. A state GitHub adds
- * later falls back to its own words, so an unknown one never prints an empty line. */
-const REVIEW_STATE: Record<string, string> = {
-  approved: "approved",
-  changes_requested: "changes requested",
-  commented: "commented",
-  dismissed: "dismissed",
-  pending: "pending",
-};
-
-const reviewWords = (state: string): string => {
-  const kind = state.toLowerCase();
-  return REVIEW_STATE[kind] ?? kind.replaceAll("_", " ");
-};
-
-/** A review thread as the History draws it: a cursor stop and a fold of its own. */
-type ThreadEntry = { kind: "thread"; at: string; key: string; thread: ReviewThread };
-
-/**
- * One event of the History tab: a commit, a comment, a review with a body or with threads, or a review
- * thread. A review carries the threads its first comments started, in thread order.
- */
-type HistoryEntry =
-  | { kind: "commit"; at: string; key: string; commit: Commit }
-  | { kind: "comment"; at: string; key: string; comment: Comment }
-  | { kind: "review"; at: string; key: string; review: Review; threads: ThreadEntry[] }
-  | ThreadEntry;
-
-/** One review thread as an entry of its own, at its first comment's time. */
-function threadEntry(thread: ReviewThread): ThreadEntry {
-  const first = thread.comments[0];
-  const place = `${first?.path ?? ""}:${first?.line ?? ""}`;
-  return { kind: "thread", at: first?.createdAt ?? "", key: `thread:${first?.url ?? `${place}:${first?.createdAt ?? ""}`}`, thread };
-}
-
-/**
- * The History tab's entries, newest first: commits, comments, reviews, and review threads at their
- * first comment's time — what the website's `historyHtml` lists, in its order. A thread nests under
- * the review its first comment came from, as GitHub shows it; a reply made later names another,
- * usually empty, review and still stays in the thread. A thread whose review is not in the list is an
- * entry of its own. Each carries the key a refresh finds it by, so the cursor and the folds follow an
- * entry, not a place.
- */
-function historyEntries(detail: ItemDetail): HistoryEntry[] {
-  const threads = detail.reviewThreads.map(threadEntry);
-  const byReview = new Map<string, ThreadEntry[]>();
-  for (const thread of threads) {
-    const reviewId = thread.thread.comments[0]?.reviewId;
-    if (reviewId == null) continue;
-    const under = byReview.get(reviewId);
-    if (under) under.push(thread);
-    else byReview.set(reviewId, [thread]);
-  }
-  const reviews = detail.reviews
-    .map((review) => ({ review, threads: byReview.get(review.id) ?? [] }))
-    // GitHub shows a review that only left inline comments: the threads are what it said.
-    .filter(({ review, threads }) => review.body.trim() !== "" || threads.length > 0);
-  const nested = new Set(reviews.flatMap(({ threads: own }) => own));
-  const entries: HistoryEntry[] = [
-    ...detail.commits.map((commit): HistoryEntry => ({ kind: "commit", at: commit.committedDate, key: `commit:${commit.oid}`, commit })),
-    ...detail.comments.map((comment): HistoryEntry => ({ kind: "comment", at: comment.createdAt, key: `comment:${comment.url}`, comment })),
-    ...reviews.map(({ review, threads: own }): HistoryEntry => ({ kind: "review", at: review.submittedAt, key: `review:${review.url}`, review, threads: own })),
-    ...threads.filter((thread) => !nested.has(thread)),
-  ];
-  // Newest first; a tie keeps the order the detail came in, as a stable sort does.
-  return entries.sort((a, b) => b.at.localeCompare(a.at));
-}
+  historyOf(detail).reduce((sum, entry) => sum + 1 + (entry.kind === "review" ? entry.threads.length : 0), 0);
 
 /** Where a thread hangs, as GitHub heads it: the file and line its first comment is on. */
 function threadWhere(thread: ReviewThread): string {
@@ -471,27 +401,27 @@ interface Headline {
 }
 
 /** The words after the entry's kind column: what the entry is about. */
-function historyHeadline(entry: HistoryEntry): Headline {
+function historyHeadline(entry: HistoryEvent): Headline {
   switch (entry.kind) {
     case "commit":
       return { words: `${entry.commit.abbreviatedOid}  ${entry.commit.headline}`, note: null };
     case "comment":
       return { words: entry.comment.author ?? "ghost", note: null };
     case "review":
-      return { words: `${entry.review.author ?? "ghost"} · ${reviewWords(entry.review.state)}`, note: null };
+      return { words: `${entry.review.author ?? "ghost"} · ${reviewStateWords(entry.review.state)}`, note: null };
     case "thread":
       return { words: threadWhere(entry.thread), note: threadState(entry.thread) };
   }
 }
 
 /** What the entry's right edge says: a commit says who made it, then every entry says how old it is. */
-function historyAge(entry: HistoryEntry, now: number): string {
+function historyAge(entry: HistoryEvent, now: number): string {
   const age = ago(entry.at, now);
   return entry.kind === "commit" ? `${entry.commit.author ?? "ghost"} · ${age}` : age;
 }
 
 /** The entry's place on GitHub; a thread's is its first comment's, and a thread with no comments has none. */
-const historyUrl = (entry: HistoryEntry): string | null =>
+const historyUrl = (entry: HistoryEvent): string | null =>
   entry.kind === "commit"
     ? entry.commit.url
     : entry.kind === "comment"
@@ -501,10 +431,10 @@ const historyUrl = (entry: HistoryEntry): string | null =>
         : (entry.thread.comments[0]?.url ?? null);
 
 /** Whether an entry folds at all: a commit is one line, so it does not. */
-const foldsAtAll = (entry: HistoryEntry): boolean => entry.kind !== "commit";
+const foldsAtAll = (entry: HistoryEvent): boolean => entry.kind !== "commit";
 
 /** Whether an entry starts folded: a resolved thread does, as the website starts it. */
-const startsFolded = (entry: HistoryEntry): boolean => entry.kind === "thread" && entry.thread.resolved;
+const startsFolded = (entry: HistoryEvent): boolean => entry.kind === "thread" && entry.thread.resolved;
 
 /** The columns the kind takes: its icon, and the space after it. */
 const KIND_COLUMNS = 2;
@@ -558,7 +488,7 @@ const panelFrame = (frame: Frame): Frame => ({
  * inline threads it started has nothing to say, so it gets no block: with no block it has no rows of
  * its own, and its first thread follows its header the way any other entry's does.
  */
-function bodyBlocks(entry: HistoryEntry, frame: Frame, columns: number, lay: Lay, now: number): BodyBlock[] {
+function bodyBlocks(entry: HistoryEvent, frame: Frame, columns: number, lay: Lay, now: number): BodyBlock[] {
   const block = (head: string | null, body: string, width: number): BodyBlock => ({
     head,
     columns: Math.max(4, width),
@@ -572,8 +502,8 @@ function bodyBlocks(entry: HistoryEntry, frame: Frame, columns: number, lay: Lay
 
 /** Where the History tab's keys and folds stand: the entries, the folds the owner made, and the cursor. */
 interface HistoryView {
-  /** The entries as `historyEntries` lists them; a review holds the threads it started. */
-  entries: HistoryEntry[];
+  /** The entries as `historyOf` lists them; a review holds the threads it started. */
+  entries: HistoryEvent[];
   /** The folds the owner chose, by entry key: a thread they never folded keeps the fold it starts with. */
   folds: Map<string, boolean>;
   /** The stop the keys are on, and its key, so a refresh keeps the cursor while the entry is there. */
@@ -588,12 +518,12 @@ interface HistoryView {
 /** One stop the History's cursor moves through: an entry, and how deep it sits — a thread under the
  * review that started it sits one level in. */
 interface HistoryStop {
-  entry: HistoryEntry;
+  entry: HistoryEvent;
   depth: number;
 }
 
 /** Whether an entry is folded now: the owner's choice, or the fold the entry starts with. */
-const foldedIn = (view: HistoryView, entry: HistoryEntry): boolean => view.folds.get(entry.key) ?? startsFolded(entry);
+const foldedIn = (view: HistoryView, entry: HistoryEvent): boolean => view.folds.get(entry.key) ?? startsFolded(entry);
 
 /**
  * The stops the History's cursor moves through, in drawing order: every entry, and under an unfolded
@@ -627,7 +557,7 @@ function entryHeight(stop: HistoryStop, view: HistoryView, frame: Frame, pane: R
 
 /** The icon an entry leads with in its kind column, and the tone its state asks for; the kinds with
  * no state of their own are drawn muted, as the kind word they stand in for was. */
-function historyMark(entry: HistoryEntry): { glyph: string; tone: Tone | null } {
+function historyMark(entry: HistoryEvent): { glyph: string; tone: Tone | null } {
   switch (entry.kind) {
     case "commit":
       return { glyph: NF.commit, tone: null };
@@ -999,7 +929,7 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
    * folds the owner made, the cursor's entry by its key, and the scroll.
    */
   function historyFor(detail: ItemDetail): HistoryView {
-    const entries = historyEntries(detail);
+    const entries = historyOf(detail);
     const view = historyView ?? (historyView = { entries, folds: new Map(), cursor: 0, cursorKey: null, top: 0, page: 5 });
     view.entries = entries;
     // A refresh that kept the cursor's entry keeps the cursor on it; one that dropped it leaves the
