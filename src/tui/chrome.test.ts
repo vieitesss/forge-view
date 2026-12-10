@@ -17,8 +17,8 @@ test("the tail gives way at its front below 48 columns: ? help and the way out s
     expect(widthOf(words)).toBeLessThanOrEqual(columns);
   }
 
-  // At 40 columns the tail keeps `/ search` and Home's first own entry fits before it.
-  expect(footer(40)).toBe("j/k move · / search · ? help · q quit");
-  // At 30 the tail's `/ search` still fits, and no own entry does.
+  // At 40 columns the tail keeps `/ search` and `R reload` before them, and no own entry fits.
+  expect(footer(40)).toBe("R reload · / search · ? help · q quit");
+  // At 30 the tail's `/ search` still fits, and nothing of the screen's own does.
   expect(footer(30)).toBe("/ search · ? help · q quit");
 });

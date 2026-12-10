@@ -46,10 +46,20 @@ export function commonHints(exit: "q back" | "q quit"): string {
 }
 
 /** The footer's words: the screen's own keys while they fit, then the keys the app keeps on every
- * screen. A screen's entry gives way whole, first to last, so the tail is never cut: the help and
- * the way out of the screen survive every width. */
+ * screen. A screen's entry gives way whole, first to last, and the tail gives way from its front,
+ * so nothing is ever cut mid-word: the help and the way out of the screen survive every width. */
 export function footerHints(own: string, tail: string, columns: number): string {
-  const room = columns - widthOf(tail) - widthOf(SEPARATOR);
+  const keptTail: string[] = [];
+  let tailWidth = 0;
+  const tailParts = tail.split(SEPARATOR);
+  for (let i = tailParts.length - 1; i >= 0; i--) {
+    const part = tailParts[i]!;
+    const size = widthOf(part) + (keptTail.length === 0 ? 0 : widthOf(SEPARATOR));
+    if (tailWidth + size > columns) break;
+    keptTail.unshift(part);
+    tailWidth += size;
+  }
+  const room = columns - tailWidth - (keptTail.length === 0 ? 0 : widthOf(SEPARATOR));
   const kept: string[] = [];
   let used = 0;
   for (const part of own === "" ? [] : own.split(SEPARATOR)) {
@@ -58,7 +68,7 @@ export function footerHints(own: string, tail: string, columns: number): string 
     kept.push(part);
     used += size;
   }
-  return kept.length === 0 ? tail : `${kept.join(SEPARATOR)}${SEPARATOR}${tail}`;
+  return [...kept, ...keptTail].join(SEPARATOR);
 }
 
 /** A box over what is already drawn: its border, and nothing of what was under it inside. */
