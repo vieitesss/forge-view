@@ -57,6 +57,10 @@ const CONFIRM_LINE = "Update branch? y/n";
 /** What the footer says to a `U` that arrived while the branch write it asked for still runs. */
 const UPDATING_LINE = "Update already running";
 
+/** The footer of an Item GitHub says is not there: the body says what is missing, and only the keys
+ * that still act on it are offered. An Item page always sits over Home, so its way out is `q back`. */
+const MISSING_KEYS = "R reload · ? help · q back";
+
 /** What the page says when the repository is outside the Allowlist, and when the Item is not there. */
 export const NOT_TRACKED = "not tracked";
 const NOT_FOUND = "not found";
@@ -1019,7 +1023,8 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
     // tab — so that drag ends where the edge does, the same way.
     if (diffView !== null && !(state.tab === "diff" && diffView.treeShown && detail !== null)) diffView.dragging = false;
     const rect: Rect = { x: body.x + 1, y: body.y, columns: Math.max(0, body.columns - 2), rows: body.rows };
-    const corner = cornerText(deps.poller.status(), cached?.fetchedAt ?? null, state.reloading, now);
+    // An Item the page has said is not there has no age to report: the corner ages data, and there is none.
+    const corner = state.missing ? null : cornerText(deps.poller.status(), cached?.fetchedAt ?? null, state.reloading, now);
     const item = itemNow();
     if (item === null) {
       // An Item the page knows will not arrive says so, instead of waiting for one that never comes.
@@ -1327,9 +1332,12 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
     draw,
     key,
     hints: () => keysLine(),
-    // While the Links list or `U`'s question holds the page the footer is that line alone; otherwise
-    // the page's keys are `hints()` and the app adds the keys every screen answers.
-    footer: () => state.notice ?? (state.confirming ? CONFIRM_LINE : state.links.open ? LINKS_KEYS : null),
+    // While the Links list or `U`'s question holds the page the footer is that line alone, and an
+    // Item that is not there says its own; otherwise the page's keys are `hints()` and the app adds
+    // the keys every screen answers.
+    footer: () =>
+      state.notice ??
+      (state.confirming ? CONFIRM_LINE : state.links.open ? LINKS_KEYS : state.missing ? MISSING_KEYS : null),
     help: () => (state.tab === "diff" && hasDiff() ? DIFF_TAB_HELP : state.tab === "history" ? HISTORY_TAB_HELP : HELP),
     // Only a screen with an edge to drag takes the mouse: the page's two panes from `WIDE_COLUMNS`
     // up on every tab but the Diff's, and the Diff's own tree, which `t` hides.
