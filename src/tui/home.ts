@@ -67,6 +67,9 @@ type HomeRow =
 /** What a Tracked Repository with no In-flight PR and no Pinned Issue says under its header. */
 const NO_IN_FLIGHT = "no In-flight PRs";
 
+/** What stands over a group's Pinned Issue rows, so an Issue row reads as one. */
+const PINNED = "Pinned";
+
 /** What Home needs to draw itself and answer keys: what every screen on the stack needs, and the
  * Item page `enter` and `l` push on a focused row. */
 export interface HomeDeps extends ScreenDeps {
@@ -104,6 +107,8 @@ export function homeScreen(deps: HomeDeps): Screen {
     const items: Model["items"] = [];
     const awaiting: string[] = [];
     const showing: string[] = [];
+    // The repositories with nothing to group: they say it in one line under the groups that have rows.
+    const empty: string[] = [];
     let oldest: Date | null = null;
     let stored: Date | null = null;
     // Whether the body says a repository is still on its way; a failed one says so instead.
@@ -139,9 +144,9 @@ export function homeScreen(deps: HomeDeps): Screen {
       rows.push(header);
       stops.push(header);
       // A repository with nothing to group still draws its header, so its Repository view is
-      // reachable from Home; the dim line under it is not a row the keys stop on.
+      // reachable from Home; what it holds is said once, under the groups that have rows.
       if (!section) {
-        rows.push({ kind: "hint", message: NO_IN_FLIGHT });
+        empty.push(cached.value.repo);
         continue;
       }
       for (const pr of section.inFlight) {
@@ -150,6 +155,8 @@ export function homeScreen(deps: HomeDeps): Screen {
         stops.push(row);
         items.push(row);
       }
+      // The Pinned Issues of a group are told apart from its PRs by their own label, not by a glyph.
+      if (section.pins.length) rows.push({ kind: "hint", message: PINNED });
       for (const issue of section.pins) {
         const row: Model["items"][number] = { kind: "item", item: issue, pr: null, pinned: true };
         rows.push(row);
@@ -160,6 +167,7 @@ export function homeScreen(deps: HomeDeps): Screen {
     }
     // Every Tracked Repository draws its header, so only an empty Allowlist has nothing to say.
     if (!tracked.length) rows.push({ kind: "empty", message: NO_REPOSITORIES });
+    else if (empty.length) rows.push({ kind: "hint", message: `${NO_IN_FLIGHT} in ${empty.join(", ")}` });
     // A repository whose row says it is loading is what the corner says too; otherwise the corner
     // ages the store's listings, whether or not one had anything to group. A repository the poller
     // failed says so in the body, so it leaves the corner to age what is loaded.
@@ -208,7 +216,10 @@ export function homeScreen(deps: HomeDeps): Screen {
     state.page = pageOf(list.rows, 2);
 
     // Where the focused row sits in the list, in lines from its top, so the list can scroll to it.
-    const heightOf = (row: HomeRow): number => (row.kind === "item" ? 2 : 1);
+    const hintWidth = Math.max(1, list.columns - 2);
+    const hintLines = (message: string): string[] => wrap(message, hintWidth);
+    const heightOf = (row: HomeRow): number =>
+      row.kind === "item" ? 2 : row.kind === "hint" ? hintLines(row.message).length : 1;
     const focusHeight = model.stops[focus]?.kind === "item" ? 2 : 1;
     const total = model.rows.reduce((sum, row) => sum + heightOf(row), 0);
     let focusedAt = 0;
@@ -232,7 +243,9 @@ export function homeScreen(deps: HomeDeps): Screen {
         seen += 1;
         if (inside(list, y)) drawHeader(frame, list, row, y, seen === focus);
       } else if (row.kind === "hint") {
-        if (inside(list, y)) text(frame, list.x + 2, y, row.message, muted, list);
+        hintLines(row.message).forEach((line, i) => {
+          if (inside(list, y + i)) text(frame, list.x + 2, y + i, line, muted, list);
+        });
       } else if (row.kind === "loading") {
         if (inside(list, y)) text(frame, list.x + 2, y, "loading…", muted, list);
       } else if (row.kind === "error") {
