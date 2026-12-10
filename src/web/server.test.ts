@@ -1558,6 +1558,47 @@ test("a refreshed Item is sent as the page's parts, its bodies already in place"
   expect(itemPart(html, "overview")).not.toContain(`<pre class="body">`);
 });
 
+/** The parts an Item page's stream carried, in the order the sections arrived. */
+const streamedParts = (html: string): Array<string | undefined> =>
+  sections(html)
+    .filter((section) => section.name === "item")
+    .map((section) => section.payload.part);
+
+test("a poll whose copy renders the same page sends no part at all, so nothing on screen is touched", async () => {
+  const poller = fakePoller(["acme/app"], { onRefreshItem: (repo, _kind, number) => store?.putItem(repo, number, detail(repo, number)) });
+  const { store: s, handler, clock } = app({ poller });
+  s.track("acme/app");
+  s.putItem("acme/app", 5, detail("acme/app", 5));
+  clock.advance(60_000); // a new fetchedAt, and the very same page
+
+  const html = await (await get(handler, "/item/acme/app/5")).text();
+
+  // Only the tabs the document left out travelled: re-sending a part the page already shows
+  // would re-mount its graph, drop its focus and move everything under it.
+  expect(streamedParts(html)).toEqual(["history", "diff"]);
+});
+
+test("a poll that renamed the Item sends the header's parts alone, and leaves every tab it did not", async () => {
+  const poller = fakePoller(["acme/app"], {
+    onRefreshItem: (repo, kind, number) => {
+      if (kind !== "pr") return;
+      const held = store?.getItem(repo, number)?.value;
+      // The one field the poll changed: the copy it hands back is otherwise the one on screen.
+      if (held) store?.putItem(repo, number, { ...held, item: { ...held.item, title: "Renamed since the click" } });
+    },
+  });
+  const { store: s, handler, clock } = app({ poller });
+  s.track("acme/app");
+  s.putItem("acme/app", 5, detail("acme/app", 5));
+  clock.advance(60_000);
+
+  const html = await (await get(handler, "/item/acme/app/5")).text();
+
+  // The name is written twice: in the head, and in the line the head scrolls under. (An Item with
+  // Links writes it a third time, on the graph's own node, so its Overview would travel as well.)
+  expect(streamedParts(html)).toEqual(["history", "diff", "head", "bar"]);
+});
+
 test("a failed fetch is an error line inside the page, not a 500", async () => {
   const { store: s, handler } = app({ poller: fakePoller(["acme/app"], { errors: { "acme/app": "HTTP 502" } }) });
   s.track("acme/app");
