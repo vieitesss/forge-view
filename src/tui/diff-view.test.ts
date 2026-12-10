@@ -228,13 +228,22 @@ test("the diff starts with the first file's header, then its hunk header, then i
   expect(diff[at(diff, " jobs:")]?.slice(0, 9)).toBe("   4   5 ");
 });
 
-test("added lines are drawn in the added colour and removed ones in the removed colour", () => {
+test("an added line is drawn on the added band, its sign in plain ink", () => {
   const screen = show();
   const added = screen.app.find("+on:")!;
+
+  // The line's band is the side's, and the sign in front of the line is the pane's own ink, as
+  // GitHub draws it: the side's colour is the band behind the line, not the character on it.
+  expect(screen.app.cell(added.x, added.y).fg).toBe("default");
+  expect(screen.app.cell(added.x, added.y).bg).toBe(LIGHT.addBg);
+});
+
+test("a removed line is drawn on the removed band, its sign in plain ink", () => {
+  const screen = show();
   const removed = screen.app.find("-  - pull_request")!;
 
-  expect(screen.app.cell(added.x, added.y).fg).toBe(LIGHT.tone.ok);
-  expect(screen.app.cell(removed.x, removed.y).fg).toBe(LIGHT.tone.bad);
+  expect(screen.app.cell(removed.x, removed.y).fg).toBe("default");
+  expect(screen.app.cell(removed.x, removed.y).bg).toBe(LIGHT.delBg);
 });
 
 test("tab moves the band from the tree to the diff", () => {
