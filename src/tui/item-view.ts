@@ -139,6 +139,17 @@ type Tab = "overview" | "history" | "diff";
 const TABS: readonly Tab[] = ["overview", "history", "diff"];
 const TAB_LABEL: Record<Tab, string> = { overview: "Overview", history: "History", diff: "Diff" };
 
+/** The terminal columns from which the Item page sets the panes side by side, and the Overview's
+ * own width there: the History takes what the divider leaves, and its prose wraps in `PROSE_COLUMNS`
+ * however much wider than that the pane runs. */
+const WIDE_COLUMNS = 150;
+const OVERVIEW_COLUMNS = 80;
+const PROSE_COLUMNS = 80;
+
+/** Whether the page draws the Overview and the History side by side: at `WIDE_COLUMNS` or more.
+ * Below that, and on the Diff's own full-width tab, it draws one pane as it always has. */
+const isWide = (columns: number): boolean => columns >= WIDE_COLUMNS;
+
 /**
  * The Links list's groups, in the order the Relation Graph weighs them: what closes this Item,
  * then its parent and sub-issues, then what only mentions it. A Link that names a parent points
@@ -780,6 +791,48 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
     return y + 1;
   }
 
+  /** Draws the Overview into `screenful`, under its `rule`: the body from `state.top`, the rule's
+   * marker for the lines above, the marker on the row the pane keeps for the lines below, and the
+   * page's own empty state. It owns the Overview's scroll — the clamp, the page and the maximum —
+   * so the wide page and the single pane both keep it one way. */
+  function drawOverview(frame: Frame, rule: Rect, screenful: Rect, item: Item): void {
+    const muted = frame.styles.style(frame.theme.muted);
+    const rows = lay(frame, item.body.trim(), screenful.columns);
+    // While the body has more lines than the pane can show, the pane keeps its last row for the
+    // marker that says so, as the Preview keeps its box's bottom border: no body line is drawn
+    // under that row. A pane one row tall keeps its row for the body it has: nowhere to mark.
+    const marked = rows.length > screenful.rows && screenful.rows > 1;
+    const pane: Rect = { ...screenful, rows: Math.max(0, screenful.rows - (marked ? 1 : 0)) };
+    state.page = pageOf(pane.rows);
+    state.max = Math.max(0, rows.length - pane.rows);
+    if (state.top > state.max) state.top = state.max;
+    // How far the Overview has scrolled, centred on the rule under its title, as the Preview says it.
+    if (state.top > 0) drawScrollMark(frame, rule, "↑", state.top);
+    drawLines(frame, pane, rows, state.top);
+    // What lies below the pane says so on the row kept for it, in a dashed rule of its own: the
+    // pane has no bottom border to put the words in, as the Preview's box has.
+    const below = Math.max(0, rows.length - state.top - pane.rows);
+    if (marked && below > 0) {
+      const marker: Rect = { x: pane.x, y: pane.y + pane.rows, columns: pane.columns, rows: 1 };
+      text(frame, marker.x, marker.y, "╌".repeat(marker.columns), muted, marker);
+      drawScrollMark(frame, marker, "↓", below);
+    }
+    if (!item.body.trim() && pane.rows > 0) text(frame, pane.x, pane.y, "empty", muted, pane);
+  }
+
+  /** The two panes' titles, where the tabs stand under `WIDE_COLUMNS`: each pane's own name, the
+   * focused one in the accent tone and the other dimmed, and the Diff's tab at the page's right. */
+  function drawPaneTitles(frame: Frame, rect: Rect, item: Item, overview: Rect, history: Rect, y: number): void {
+    const { styles, theme } = frame;
+    const row: Rect = { x: rect.x, y, columns: rect.columns, rows: 1 };
+    const title = (tab: Tab): number => styles.style(tab === state.tab ? theme.primary : theme.muted);
+    text(frame, overview.x, y, truncate(` 1 ${TAB_LABEL.overview} `, overview.columns), title("overview"), row);
+    text(frame, history.x, y, truncate(` 2 ${TAB_LABEL.history} `, history.columns), title("history"), row);
+    if (item.kind !== "pr") return;
+    const label = ` 3 ${TAB_LABEL.diff} `;
+    text(frame, Math.max(rect.x, rect.x + rect.columns - widthOf(label)), y, label, styles.style(theme.muted), row);
+  }
+
   /** The tabs, the active one boxed. A tab's label counts only what the detail carries, so a page
    * without one draws the tab's name alone. */
   function drawTabs(frame: Frame, rect: Rect, item: Item, detail: ItemDetail | null, y: number): void {
@@ -889,54 +942,49 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
     // A blank row under the header, then the tab bar and its rule, need three rows before the body.
     if (y + 2 >= bottom) return corner;
 
-    // The body under the tabs, laid out for its width. While the Overview has more lines than the
-    // pane can show, it keeps the pane's last row for the marker that says so, as the Preview keeps
-    // its box's bottom border: no body line is drawn under that row. A pane one row tall keeps its
-    // row for the body it has: there is nowhere to put the marker.
     const tabsY = y + 1;
-    const rule: Rect = { x: rect.x, y: tabsY + 1, columns: rect.columns, rows: 1 };
-    const screenful: Rect = { x: rect.x, y: tabsY + 2, columns: rect.columns, rows: Math.max(0, bottom - tabsY - 2) };
-    const rows = state.tab === "overview" ? lay(frame, item.body.trim(), screenful.columns) : [];
-    const marked = state.tab === "overview" && rows.length > screenful.rows && screenful.rows > 1;
-    const pane: Rect = { ...screenful, rows: Math.max(0, screenful.rows - (marked ? 1 : 0)) };
-    state.page = pageOf(pane.rows);
-    // The Overview's scroll is clamped against the rows it shows, and only while it is the tab
-    // drawn: another tab has no rows of its own to clamp it against, and its keys never move it.
-    if (state.tab === "overview") {
-      state.max = Math.max(0, rows.length - pane.rows);
-      if (state.top > state.max) state.top = state.max;
-    }
-    drawTabs(frame, rect, item, detail, tabsY);
-    drawRule(frame, rule);
-    // How far the Overview has scrolled, centred on the rule under its tabs, as the Preview says it.
-    if (state.tab === "overview" && state.top > 0) drawScrollMark(frame, rule, "↑", state.top);
-
-    // A tab the detail fills, and the page has not read yet, says in its own region that it waits.
-    const loading = (): void => {
+    const top = tabsY + 2;
+    const content: Rect = { x: rect.x, y: top, columns: rect.columns, rows: Math.max(0, bottom - top) };
+    // A pane the detail fills, and the page has not read yet, says in its own region that it waits.
+    const loading = (pane: Rect): void => {
       if (pane.rows > 0) text(frame, pane.x, pane.y, LOADING, muted, pane);
     };
-    if (state.tab === "overview") {
-      drawLines(frame, pane, rows, state.top);
-      // What lies below the pane says so on the row kept for it, in a dashed rule of its own: the
-      // pane has no bottom border to put the words in, as the Preview's box has.
-      const below = Math.max(0, rows.length - state.top - pane.rows);
-      if (marked && below > 0) {
-        const marker: Rect = { x: pane.x, y: pane.y + pane.rows, columns: pane.columns, rows: 1 };
-        text(frame, marker.x, marker.y, "╌".repeat(marker.columns), muted, marker);
-        drawScrollMark(frame, marker, "↓", below);
+
+    if (!isWide(body.columns) || state.tab === "diff") {
+      const rule: Rect = { x: rect.x, y: tabsY + 1, columns: rect.columns, rows: 1 };
+      drawTabs(frame, rect, item, detail, tabsY);
+      drawRule(frame, rule);
+      if (state.tab === "overview") drawOverview(frame, rule, content, item);
+      else if (state.tab === "diff" && item.kind === "pr") {
+        // The Diff draws what GitHub sent: a file with no patch says so itself, and a PR with no files
+        // draws nothing at all, so the page adds no empty state of its own.
+        if (detail === null) loading(content);
+        else if (content.rows > 0) drawDiff(frame, content, diffFor(detail), theme);
+      } else if (state.tab === "history") {
+        if (detail === null) loading(content);
+        else drawHistory(frame, content, historyFor(detail), now, lay, panelLay());
       }
-      if (!item.body.trim() && pane.rows > 0) text(frame, pane.x, pane.y, "empty", muted, pane);
-    } else if (state.tab === "diff" && item.kind === "pr") {
-      // The Diff draws what GitHub sent: a file with no patch says so itself, and a PR with no files
-      // draws nothing at all, so the page adds no empty state of its own.
-      if (detail === null) loading();
-      else if (pane.rows > 0) drawDiff(frame, pane, diffFor(detail), theme);
-    } else if (state.tab === "history") {
-      if (detail === null) loading();
-      else drawHistory(frame, pane, historyFor(detail), now, lay, panelLay());
+    } else {
+      // The Overview's 80 columns, a muted `│` divider, and the History in what the page has left.
+      const overview: Rect = { ...content, columns: OVERVIEW_COLUMNS };
+      const history: Rect = { ...content, x: rect.x + OVERVIEW_COLUMNS + 1, columns: rect.columns - OVERVIEW_COLUMNS - 1 };
+      const divider: Rect = { x: rect.x + OVERVIEW_COLUMNS, y: tabsY, columns: 1, rows: bottom - tabsY };
+      drawPaneTitles(frame, rect, item, overview, history, tabsY);
+      const rule: Rect = { ...overview, y: tabsY + 1, rows: 1 };
+      drawRule(frame, rule);
+      drawRule(frame, { ...history, y: tabsY + 1, rows: 1 });
+      // The divider runs from the titles down past the rules to the page's last row; each pane clips
+      // its own drawing to its rect, so nothing of either covers it.
+      const between = styles.style(theme.muted);
+      for (let at = divider.y; at < bottom; at += 1) text(frame, divider.x, at, "│", between, divider);
+      drawOverview(frame, rule, overview, item);
+      // The History's prose wraps in `PROSE_COLUMNS` however much wider than that its pane runs.
+      const prose: Rect = { ...history, columns: Math.min(history.columns, PROSE_COLUMNS) };
+      if (detail === null) loading(prose);
+      else drawHistory(frame, prose, historyFor(detail), now, lay, panelLay());
     }
 
-    if (state.links.open && detail !== null) drawLinks(frame, pane, bottom, ordered(links), detail.item);
+    if (state.links.open && detail !== null) drawLinks(frame, content, bottom, ordered(links), detail.item);
     return corner;
   }
 
@@ -1104,8 +1152,10 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
       if (answer !== false) return answer;
     }
 
-    // `tab` cycles the tabs this Item has, so an Issue never lands on the Diff it has no tab for.
+    // `tab` cycles the tabs this Item has — so an Issue never lands on the Diff it has no tab for —
+    // except that with the two panes drawn it goes between them: they are the page.
     if (input.name === "tab") {
+      if (isWide(frame.rect.columns) && state.tab !== "diff") return tab(state.tab === "overview" ? "history" : "overview");
       const cycle = TABS.filter((to) => to !== "diff" || detail?.item.kind === "pr");
       return tab(cycle[(cycle.indexOf(state.tab) + 1) % cycle.length]!);
     }
