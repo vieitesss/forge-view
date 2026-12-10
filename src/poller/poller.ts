@@ -76,15 +76,19 @@ export interface PollerDeps {
 export interface Poller {
   /** Probes now, then every PROBE_EVERY_MS. Starting a started poller does nothing. */
   start(): void;
-  /** Cancels the schedule. A cycle already running stops before its next repository. */
+  /**
+   * Cancels the schedule. What waited its turn is dropped, a fetch already out finishes, and no
+   * fetch starts after.
+   */
   stop(): void;
   /** Refreshes one repository now, outside the schedule. Never rejects. */
   refreshRepo(repo: string): Promise<void>;
   /**
    * Asks for repositories a screen found nothing cached for. Returns at once and starts nothing
-   * in the caller's turn — the frame that asked is drawn first — then fetches them
-   * POLL_CONCURRENCY at a time, each once whether it was already queued or in flight. `landed`
-   * runs as each one finishes, so a screen draws its rows as they arrive.
+   * in the caller's turn — the frame that asked is drawn first — then fetches them in the schedule's
+   * own pool, at most POLL_CONCURRENCY GitHub reads at once, each once whether it was already
+   * queued, cached or in flight. `landed` runs as each one finishes, so a screen draws its rows as
+   * they arrive.
    */
   refreshMissing(repos: readonly string[], landed: () => void): void;
   /**
