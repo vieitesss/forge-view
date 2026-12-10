@@ -161,16 +161,25 @@ test("an Item whose window is already open is focused, and starts no second mana
 });
 
 /**
- * A rex that keeps the sessions and windows it is given and answers slowly, so two calls made at
- * once overlap the way two clicks on the same Item do.
+ * A rex that keeps the sessions and windows it is given and holds its first call until the test lets
+ * it go, so two opens made at once meet inside one call the way two clicks on the same Item do.
  */
-const slowRex = () => {
+const heldRex = () => {
   const sessions: { session_id: string; label: string }[] = [];
   const windows: { window_id: string; label: string }[] = [];
+  let entered!: () => void;
+  const firstCall = new Promise<void>((resolve) => {
+    entered = resolve;
+  });
+  let go!: () => void;
+  const held = new Promise<void>((resolve) => {
+    go = resolve;
+  });
   const runner: RexRunner = async (args) => {
     const body = JSON.parse(args[3] ?? "null") as { label?: string; window_label?: string };
     const answer = (value: unknown) => ({ ok: true, stdout: JSON.stringify(value), stderr: "" });
-    await Bun.sleep(1);
+    entered();
+    await held;
     switch (args[2]) {
       case "session.list":
         return answer({ sessions: [...sessions] });
@@ -190,17 +199,20 @@ const slowRex = () => {
         return answer({});
     }
   };
-  return { runner, sessions, windows };
+  return { runner, sessions, windows, firstCall, release: () => go() };
 };
 
 test("two Implementations asked for at once open one session and one window", async () => {
   const home = homeWith("work/acme", "work/home");
-  const rex = slowRex();
+  const rex = heldRex();
 
-  await Promise.all([
-    openImplementation(place(home), ISSUE, rex.runner),
-    openImplementation(place(home), ISSUE, rex.runner),
-  ]);
+  // The first open is in flight, inside its first rex call, when the second one starts: two clicks
+  // on the same Item, with nothing but the two promises ordering them.
+  const first = openImplementation(place(home), ISSUE, rex.runner);
+  await rex.firstCall;
+  const second = openImplementation(place(home), ISSUE, rex.runner);
+  rex.release();
+  await Promise.all([first, second]);
 
   expect(rex.sessions).toHaveLength(1);
   expect(rex.windows).toHaveLength(1);

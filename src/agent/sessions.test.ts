@@ -267,9 +267,18 @@ test("a record on disk with a shape this server never wrote is dropped, not a cr
 
 test("stopping a run fails it with the owner's words and keeps its Activity, for both kinds", async () => {
   const clock = fakeClock();
+  // A run is asked for its next event only after the event before it is folded, so a run that has
+  // resumed past its Activity has had it recorded: the promise is that moment, not a wait.
+  let bothLanded!: () => void;
+  const landed = new Promise<void>((resolve) => {
+    bothLanded = resolve;
+  });
+  let folded = 0;
   const runner = fakeRunner(async function* () {
     yield { type: "session-id", id: "sdk-1" };
     yield { type: "activity", entry: { kind: "text", text: "Reading the diff.", parent: null } };
+    folded += 1;
+    if (folded === 2) bothLanded();
     await new Promise<void>(() => {});
   });
   const { next, onFinish } = finishWatcher();
@@ -278,7 +287,7 @@ test("stopping a run fails it with the owner's words and keeps its Activity, for
 
   sessions.start(start());
   sessions.start(start(42, "resolve-conflicts"));
-  for (let i = 0; i < 100 && sessions.get("acme/widgets", 42, "pr-body")?.activity.length !== 1; i++) await new Promise((r) => setTimeout(r, 0));
+  await landed;
 
   clock.advance(700);
   expect(sessions.stop("acme/widgets", 42, "pr-body")).toBe("stopped");

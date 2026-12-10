@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { createTestApp } from "tui";
 
-import { htmlToMarkdown } from "./body.ts";
+import { htmlToMarkdown, tagScanReads } from "./body.ts";
 import { markdownLines } from "./preview.ts";
 
 /** The layout every screen with an Item body draws through, on a test app: these read the text the
@@ -127,24 +127,20 @@ test("an <img> shows its alt text, or nothing without one, and any other tag is 
 
 test("an unclosed tag costs one pass, not one per tag", () => {
   // The claim is that eighty thousand unclosed tags cost about what twenty thousand do: the scan
-  // is linear, so four times the tags is about four times the work, where a pass per tag is
-  // sixteen. Both sizes are measured in the same rounds so a slow moment lands on both, and each
-  // is the fastest of its runs, so neither is a machine's worst frame.
-  let few = Infinity;
-  let many = Infinity;
-  for (let run = 0; run < 5; run++) {
-    for (const tags of [20_000, 80_000]) {
-      const source = "<a ".repeat(tags);
-      const start = performance.now();
-      htmlToMarkdown(source);
-      const took = performance.now() - start;
-      if (tags === 20_000) few = Math.min(few, took);
-      else many = Math.min(many, took);
-    }
-  }
-  const source = "<a ".repeat(20_000);
-  expect(htmlToMarkdown(source)).toBe(source);
-  expect(many / few).toBeLessThan(8);
+  // is linear, so four times the tags reads about four times as many characters, where a pass per
+  // tag reads sixteen. The characters the tag scan read is what says so: a clock would only say
+  // how fast this machine is.
+  const reads = (tags: number): number => {
+    const source = "<a ".repeat(tags);
+    const before = tagScanReads();
+    expect(htmlToMarkdown(source)).toBe(source);
+    return tagScanReads() - before;
+  };
+  const few = reads(20_000);
+  const many = reads(80_000);
+  // Every `<` costs at least its own read, so a scan that stopped reading is not counted as cheap.
+  expect(few).toBeGreaterThanOrEqual(20_000);
+  expect(many).toBeLessThan(8 * few);
 });
 
 test("prose with < and > stays as it was written", () => {

@@ -31,9 +31,12 @@ const isSelf = (repo: string, number: number, selfRepo: string, selfNumber: numb
   number === selfNumber && foldRepo(repo) === foldRepo(selfRepo);
 
 /** The run of name characters and slashes ending right before `#`; "" when `#` starts a word. */
-function wordBefore(body: string, hash: number): string {
+function wordBefore(body: string, hash: number, work?: ScanWork): string {
   let start = hash;
-  while (start > 0 && (NAME.test(body[start - 1] ?? "") || body[start - 1] === "/")) start--;
+  while (start > 0 && (NAME.test(body[start - 1] ?? "") || body[start - 1] === "/")) {
+    start--;
+    if (work !== undefined) work.walked += 1;
+  }
   return body.slice(start, hash);
 }
 
@@ -44,11 +47,19 @@ function isRepo(word: string): boolean {
 }
 
 /**
+ * What a scan walked, when the caller asks: `walked` is the characters a `wordBefore` read back over,
+ * so a test counts the work instead of timing it. A caller that does not count passes nothing.
+ */
+export interface ScanWork {
+  walked: number;
+}
+
+/**
  * Every Link written in `body`, deduplicated and without references to the Item itself.
  * A plain text scan on purpose: inbound Links are not searched for, and a body can only
  * link out to what its author typed.
  */
-export function parseLinks(body: string, repo: string, selfNumber: number): LinkTarget[] {
+export function parseLinks(body: string, repo: string, selfNumber: number, work?: ScanWork): LinkTarget[] {
   const found = new Map<string, LinkTarget>();
   const add = (targetRepo: string, number: number): void => {
     if (!Number.isInteger(number) || number <= 0) return;
@@ -66,7 +77,7 @@ export function parseLinks(body: string, repo: string, selfNumber: number): Link
       continue;
     }
     if (digits === undefined) continue;
-    const word = wordBefore(body, (match.index ?? 0) + text.indexOf("#"));
+    const word = wordBefore(body, (match.index ?? 0) + text.indexOf("#"), work);
     // A bare `#12`, an `owner/repo#12`, or a token that is neither a repository of its own
     // (`foo#12`) nor one written in full (`host/owner/repo#12`), which is dropped.
     if (word === "") add(repo, Number(digits));

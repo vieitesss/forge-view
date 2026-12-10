@@ -282,7 +282,9 @@ test("only GitHub owner/name pairs are tracked", () => {
   expect(store.trackedRepositories()).toEqual(["firestartr-pro/firestartr", "owner/repo.name_1"]);
 });
 
-/** A worker thread that holds the database's write lock just long enough to be waited out. */
+/** A worker thread that holds the database's write lock just long enough to be waited out. No message
+ * can release it against a main thread blocked inside the write, so the hold is the one real delay
+ * the timing rule allows (scripts/lint.ts), and the store's busy_timeout of 5000ms is its margin. */
 const HOLD_WRITE_LOCK = `
   const { Database } = require("bun:sqlite");
   const { parentPort, workerData } = require("node:worker_threads");
