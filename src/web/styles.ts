@@ -157,6 +157,8 @@ h2 { font-size: 15px; text-wrap: balance; }
 .pr-row { display: flex; align-items: center; gap: var(--space-3); padding: var(--space-2); border-top: 1px solid var(--line); }
 .pr-row:hover { background: var(--hover); }
 .pr-title { flex: 1 1 auto; min-width: 0; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* The page's one copy of the shapes its rows draw: a use reference reaches into it, and it takes no space of its own. */
+.sprite { position: absolute; width: 0; height: 0; overflow: hidden; }
 .pr-icon, .pr-flag { display: inline-flex; flex: none; }
 .pr-icon svg { width: 16px; height: 16px; fill: currentColor; }
 /* Raised a hair onto the row's text ink: an icon centred on the flex line's box reads low against a

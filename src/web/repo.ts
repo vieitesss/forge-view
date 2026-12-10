@@ -1,6 +1,7 @@
 // The Repo page: one Tracked Repository's PRs and issues, one tab each, with an Open / Closed
 // switch per tab. Pure HTML from a cached listing; the server decides when to send it (see
-// server.ts).
+// server.ts): the document carries the list the owner lands on, and the other three follow as
+// sections, so a page paints one list instead of four.
 
 import type { Item, ListedPR, RepoItems } from "../github/index.ts";
 import type { Cached } from "../store/index.ts";
@@ -44,7 +45,7 @@ const closedIssues = (issues: Item[], now: number): SafeHtml =>
     : html`${muted(NO_CLOSED_ISSUES)}${WINDOW_LINE}`;
 
 /** One option of a tab's switch: its own count, and the hash that selects it. */
-const option = (tab: string, list: "open" | "closed", count: number): SafeHtml =>
+const option = (tab: string, list: Side, count: number): SafeHtml =>
   html`<a class="switch" data-list="${list}" href="#${tab}${list === "closed" ? "-closed" : ""}"><span class="count">${count}</span> ${list === "closed" ? "Closed" : "Open"}</a>`;
 
 /** GitHub's two-option toggle above a list: the tab's Open count, then its Closed count. */
@@ -55,14 +56,58 @@ const listSwitch = (tab: string, open: number, closed: number, label: string): S
 const tab = (name: string, label: string, count: number | null): SafeHtml =>
   html`<a class="tab" data-tab="${name}" href="#${name}">${label}${count !== null && html` <span class="count">(${count})</span>`}</a>`;
 
+/** The two tabs, and each tab's two sides. */
+type Tab = "prs" | "issues";
+type Side = "open" | "closed";
+
+/** The list the document carries: the one the page lands on, and what an empty hash selects. */
+const FIRST: { tab: Tab; list: Side } = { tab: "prs", list: "open" };
+
+/** One list's rows, from the listing the server already read: the page's own, or one the stream carries. */
+const rowsOf = (listing: RepoItems, tab: Tab, side: Side, now: number): SafeHtml => {
+  if (tab === "prs") return side === "open" ? openPRs(listing.openPRs, now) : closedPRs(listing.closedPRsLast30Days, now);
+  return side === "open" ? openIssues(listing.openIssues, now) : closedIssues(listing.closedLast30Days, now);
+};
+
+/** What stands in a list the document left out until its own section lands: the rows' shape, greyed. */
+const LIST_SKELETON = html`<div class="skel"></div><div class="skel"></div><div class="skel w60"></div>`;
+
+/** One list of a pane, or the skeleton its section will replace. */
+const listOf = (tab: Tab, side: Side, cached: Cached<RepoItems> | null, now: number): Child => {
+  if (!cached) return null;
+  return tab === FIRST.tab && side === FIRST.list ? rowsOf(cached.value, tab, side, now) : LIST_SKELETON;
+};
+
 /** One tab pane: the switch, then the open list and the closed list, only one of them shown. */
-const pane = (tab: string, label: string, open: Child, closed: Child, counts: [number, number] | null): SafeHtml =>
-  html`<div class="tab-pane" data-pane="${tab}">${counts && html`${listSwitch(tab, counts[0], counts[1], label)}<div class="repo-list" data-list="open">${open}</div><div class="repo-list" data-list="closed">${closed}</div>`}</div>`;
+const pane = (tab: Tab, label: string, cached: Cached<RepoItems> | null, counts: [number, number] | null, now: number): SafeHtml =>
+  html`<div class="tab-pane" data-pane="${tab}">${counts && html`${listSwitch(tab, counts[0], counts[1], label)}<div class="repo-list" data-list="open">${listOf(tab, "open", cached, now)}</div><div class="repo-list" data-list="closed">${listOf(tab, "closed", cached, now)}</div>`}</div>`;
+
+/** One list the document left out: the pane it belongs to, the side, and the rows that fill it. */
+export interface RepoList {
+  tab: Tab;
+  list: Side;
+  html: SafeHtml;
+}
+
+/**
+ * The lists the document does not carry, in the order the page draws them. The server streams
+ * one section each, from the listing it already holds: filling them in costs no second read.
+ */
+export function repoStreamedLists(cached: Cached<RepoItems> | null, now: number): RepoList[] {
+  if (!cached) return [];
+  const waiting: Array<{ tab: Tab; list: Side }> = [
+    { tab: "prs", list: "closed" },
+    { tab: "issues", list: "open" },
+    { tab: "issues", list: "closed" },
+  ];
+  return waiting.map(({ tab, list }) => ({ tab, list, html: rowsOf(cached.value, tab, list, now) }));
+}
 
 /**
  * The page body for a repository: its name as the way to GitHub, the two tabs, the poller's
- * last error for it, and the lists. Without a cached listing the lists are empty: the poller
- * has not answered yet.
+ * last error for it, and the list the page lands on; the other three wait as skeletons for
+ * `repoStreamedLists`. Without a cached listing the lists are empty: the poller has not
+ * answered yet.
  */
 export function repoPage(repo: string, cached: Cached<RepoItems> | null, error: string | null, now: number): SafeHtml {
   const name = cached?.value.repo ?? repo;
@@ -75,20 +120,8 @@ export function repoPage(repo: string, cached: Cached<RepoItems> | null, error: 
     <nav class="tabs" aria-label="Repository views">${tab("prs", "Pull requests", prs)}${tab("issues", "Issues", issues)}</nav>
   </div>
   ${error && html`<p class="repo-error">could not refresh: ${error}</p>`}
-  ${pane(
-    "prs",
-    "Pull request state",
-    cached && openPRs(cached.value.openPRs, now),
-    cached && closedPRs(cached.value.closedPRsLast30Days, now),
-    cached ? [cached.value.openPRs.length, cached.value.closedPRsLast30Days.length] : null,
-  )}
-  ${pane(
-    "issues",
-    "Issue state",
-    cached && openIssues(cached.value.openIssues, now),
-    cached && closedIssues(cached.value.closedLast30Days, now),
-    cached ? [cached.value.openIssues.length, cached.value.closedLast30Days.length] : null,
-  )}
+  ${pane("prs", "Pull request state", cached, cached ? [cached.value.openPRs.length, cached.value.closedPRsLast30Days.length] : null, now)}
+  ${pane("issues", "Issue state", cached, cached ? [cached.value.openIssues.length, cached.value.closedLast30Days.length] : null, now)}
 </div>`;
 }
 

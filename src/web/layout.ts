@@ -3,7 +3,7 @@
 import { repoShort } from "../repo-id.ts";
 import { repoHref } from "./hrefs.ts";
 import { html, raw, type Child, type SafeHtml } from "./html.ts";
-import { BRAND_ICON, HOME_ICON, SEARCH_ICON, SIDEBAR_COLLAPSE_ICON, SIDEBAR_EXPAND_ICON } from "./icons.ts";
+import { BRAND_ICON, HOME_ICON, SEARCH_ICON, SIDEBAR_COLLAPSE_ICON, SIDEBAR_EXPAND_ICON, SPRITE } from "./icons.ts";
 import { STYLES, THEME_COLOR } from "./styles.ts";
 
 export { repoShort };
@@ -117,6 +117,7 @@ window.__pending=[];window.__section=function(n,p){window.__pending.push([n,p])}
 </head>
 <body>
 <a class="skip-link" href="#main">Skip to content</a>
+${SPRITE}
 ${searchDialog}
 <div class="layout">
 ${sidebar(repos, login, active)}
