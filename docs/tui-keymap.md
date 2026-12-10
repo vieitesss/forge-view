@@ -1,0 +1,96 @@
+# TUI keymap
+
+Key bindings for the TUI front end, matching the `help()` entries in `src/tui/`.
+
+## Everywhere outside a text field
+
+| Key | Action |
+|---|---|
+| `j`/`k`, down/up | move in a list; scroll on a text screen (Overview, Diff) |
+| `d`/`u`, `ctrl-d`/`ctrl-u` | move half a page, on the same target as `j`/`k` |
+| `gg` / `G` | first / last row or line |
+| `enter`, `l` | open the focused Item or repository header (lists); unfold (History, Diff tree) |
+| `h`, `esc` | go back by popping the navigation stack (Home does nothing; in History and Diff, `h` acts inside the pane and `esc` goes back) |
+| `J`/`K` | scroll the Preview one line |
+| `D`/`U` | scroll the Preview half a page |
+| `1`/`2`/`3`, `tab` | switch tabs; `tab` cycles tabs, switches panes on the wide Item page, or switches focus between tree and diff in the Diff |
+| `o` | open the thing under the cursor on GitHub |
+| `y` | copy a link to the thing under the cursor |
+| `p` | pin or unpin the focused issue (Home unpins a Pinned Issue; Repository view, Search results, and Item page pin or unpin) |
+| `/` | open Search |
+| `R` | reload what is on screen from GitHub now (Item page and Diff reload that Item forced plus its repository listing; Repository view reloads that repository; Home reloads every repository Home shows; Search does nothing) |
+| `?` | open the help overlay with every key for the current screen (`?` or `esc` closes it) |
+| `q` | quit on Home; go back everywhere else |
+| `ctrl-c` | quit (in Search, close Search) |
+
+Footers show only the common keys plus `? help`, except Search and active overlays.
+
+The top-right corner always shows the data age, such as `updated 40s ago`. After `R` it reads `reloading…`, then `updated just now`. While GitHub's rate limit is spent it reads `GitHub rate limit: resumes HH:MM`.
+
+## Home
+
+| Key | Action |
+|---|---|
+| `r` | open the focused row's repository |
+| `enter`, `l` on a repository group header | open that repository |
+
+## Repository view
+
+| Key | Action |
+|---|---|
+| `1`/`2`, `tab`, `gp`/`gi` | switch between the PRs and Issues tabs |
+| `c` | toggle Open or Closed for the active tab only; the tab label shows which (`PRs · closed`) |
+| `x` | untrack the repository, after `Untrack owner/name? y/n` |
+
+## Item page
+
+| Key | Action |
+|---|---|
+| `1`/`2`/`3`, `go`/`gh`/`gd` | Overview, History, or Diff (Issues have no Diff tab; at 150 columns or wider, `1`/`go` and `2`/`gh` focus Overview and History side by side) |
+| `tab` | cycle tabs below 150 columns; switch focus between Overview and History at 150 columns or wider |
+| `<` / `>` / `=` | narrow Overview by 4 columns, widen it by 4 columns, or reset the split to 80 columns (only while the two panes show, at 150 columns or wider and outside the Diff) |
+| mouse drag on `│` | press the left button on the divider and drag to resize the split (only while the two panes show) |
+| `L` | open the Links list (every Item tab, Diff included) |
+| `U` | update the branch when behind its base, after `Update branch? y/n` |
+| `a` | reserved for the Agent Panel (layout pending; not yet active) |
+| History `enter`, `h`, `l` | fold or unfold the entry (a commit is one line) |
+| History `o`/`y` | open or copy the focused entry (commit, review, comment, or thread) on GitHub |
+| History `gd` on a thread | jump to the thread's file and line in the Diff |
+
+### Links list
+
+| Key | Action |
+|---|---|
+| `j`/`k`, down/up | move |
+| `enter`, `l` | open the Link, pushing the current Item onto the navigation stack |
+| `h`, `esc`, `L`, `q`, `?` | close the Links list |
+
+### Diff
+
+| Key | Action |
+|---|---|
+| `tab` | switch focus between the file tree and the diff |
+| tree `enter`, `l` | on a file, unfold it in the diff, jump to it, and focus the diff; on a folder, unfold it |
+| tree `h` | fold the folder; on a file, fold it in the diff |
+| diff `h`/`l` | scroll sideways (nothing to scroll when wrapping) |
+| diff `0` | return to the first column |
+| `space` | fold or unfold the file under the cursor |
+| `]`/`[` | next or previous file |
+| `}`/`{` | next or previous hunk |
+| `t` | show or hide the file tree (remembered) |
+| `s` | switch between Split and Stacked (remembered) |
+| `w` | turn line wrapping on or off (remembered) |
+| `o`/`y` | open or copy a link to the file at the cursor's line on GitHub |
+| `esc` | go back |
+
+## Search
+
+Letters type into the query.
+
+| Key | Action |
+|---|---|
+| `ctrl-n`/`ctrl-p`, down/up | move in the results while typing |
+| `enter` | open the result under the cursor (Item, repository, or Track) |
+| `tab` | switch focus between the query and the results; with results focused, `j`/`k`, `d`/`u`, `ctrl-d`/`ctrl-u`, `gg`/`G`, `enter`/`l`, `p`, `x`, `o`, and `y` work, and `/` returns to the query |
+| `ctrl-u` / `ctrl-w` | clear the query or delete the last word |
+| `esc`, `ctrl-c` | close Search and return to the screen it was opened from |
