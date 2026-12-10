@@ -12,7 +12,7 @@ import { cornerText } from "./chrome.ts";
 import { clampListTop, drawItem, inside, keyItemList } from "./item-list.ts";
 import { pageOf } from "./page.ts";
 import { palette } from "./palette.ts";
-import { PREVIEW_MIN_COLUMNS, drawPreview, keyPreview, markdownLines, previewSubject, type PreviewView } from "./preview.ts";
+import { PREVIEW_MIN_COLUMNS, drawPreview, drawRepoPreview, keyPreview, markdownLines, previewSubject, repoPreview, type PreviewView } from "./preview.ts";
 import { repoScreen } from "./repo-view.ts";
 import type { HelpEntry, Intent, ItemOpener, Screen, ScreenDeps } from "./screen.ts";
 
@@ -248,8 +248,12 @@ export function homeScreen(deps: HomeDeps): Screen {
     }
 
     if (preview) {
-      const focused = model.stops[focus]?.kind === "item" ? model.stops[focus] : null;
-      drawPreview(frame, preview, previewSubject(deps.store, focused), now, lines, state.preview);
+      // A repository's header has no Item to preview: the Preview says what the store already holds
+      // for it, and fetches nothing of its own.
+      const stop = model.stops[focus];
+      const repository = stop?.kind === "header" ? repoPreview(deps.store, stop.repo) : null;
+      if (repository) drawRepoPreview(frame, preview, repository, now, state.preview);
+      else drawPreview(frame, preview, previewSubject(deps.store, stop?.kind === "item" ? stop : null), now, lines, state.preview);
     }
 
     // Nothing on the screen still ages the store's listings; only an empty Allowlist has no age.

@@ -9,6 +9,7 @@ import { linkRows } from "../github/links.ts";
 import { ago } from "../home.ts";
 import type { Store } from "../store/index.ts";
 import { htmlToMarkdown } from "./body.ts";
+import { ageText } from "./chrome.ts";
 import { flagSlots, itemMark, type Mark } from "./icons.ts";
 import type { ItemRow } from "./item-list.ts";
 import { pageOf } from "./page.ts";
@@ -145,6 +146,22 @@ export interface PreviewSubject {
   links: number;
 }
 
+/** What the Preview shows for a repository a Home header has focused: the counts its listing holds,
+ * and when the store fetched it. Built from the store alone, so a header never fetches. */
+export interface RepoPreview {
+  /** `owner/name` as GitHub spells it, once the listing is cached. */
+  repo: string;
+  openPRs: number;
+  inFlight: number;
+  openIssues: number;
+  pins: number;
+  /** When the store last fetched the listing. */
+  fetchedAt: Date;
+}
+
+/** What the Preview says under a repository summary: the one key a Home header answers. */
+const REPO_HINT = "enter opens its pull requests";
+
 /** Where the Preview is scrolled, and how far it can go: the screen owns it, the Preview moves it. */
 export interface PreviewView {
   /** The body's first line on screen. */
@@ -208,6 +225,24 @@ export function previewSubject(store: Pick<Store, "incomingLinks">, row: ItemRow
 }
 
 /**
+ * What the store holds for a repository a Home header has focused, or null when nothing has fetched
+ * it: the counts the Preview summarises, and when they were fetched.
+ */
+export function repoPreview(store: Pick<Store, "getRepo" | "pins">, repo: string): RepoPreview | null {
+  const cached = store.getRepo(repo);
+  if (!cached) return null;
+  const { value, fetchedAt } = cached;
+  return {
+    repo: value.repo,
+    openPRs: value.openPRs.length,
+    inFlight: value.openPRs.filter((pr) => pr.inFlight).length,
+    openIssues: value.openIssues.length,
+    pins: store.pins().filter((pin) => pin.repo === repo).length,
+    fetchedAt,
+  };
+}
+
+/**
  * Applies the keys the Preview answers wherever it is drawn — `J`/`K` one line, `D`/`U` half a
  * page — and says whether the key was one of them.
  */
@@ -235,6 +270,42 @@ export function drawScrollMark(frame: Frame, row: Rect, arrow: "↑" | "↓", co
   const words = ` ${arrow} ${moreLines(count)} `;
   const x = row.x + Math.max(0, Math.floor((row.columns - widthOf(words)) / 2));
   text(frame, x, row.y, truncate(words, row.columns), frame.styles.style(frame.theme.muted), row);
+}
+
+/**
+ * Draws the focused repository's summary into `rect`: the repository, what its listing holds, when
+ * the store fetched it, and the one key its header answers. Nothing in it scrolls, so the Preview's
+ * own keys have nowhere to go.
+ */
+export function drawRepoPreview(frame: Frame, rect: Rect, summary: RepoPreview, now: number, view: PreviewView): void {
+  const { styles, theme } = frame;
+  const muted = styles.style(theme.muted);
+  const inner = drawBox(frame.cells, rect, {
+    style: styles.style(theme.border),
+    title: " Preview ",
+    titleStyle: muted,
+  });
+  view.max = 0;
+  if (inner.columns < 4 || inner.rows < 1) return;
+  let y = inner.y;
+  const line = (words: string, style: number): void => {
+    if (y >= inner.y + inner.rows) return;
+    text(frame, inner.x, y, truncate(words, inner.columns), style, inner);
+    y += 1;
+  };
+  // The repository's own name over its counts, as one plural each: what Home's group holds.
+  line(summary.repo, styles.style({ bold: true }));
+  const counts: ReadonlyArray<readonly [number, string, string]> = [
+    [summary.openPRs, "open PR", "open PRs"],
+    [summary.inFlight, "In-flight PR", "In-flight PRs"],
+    [summary.openIssues, "open Issue", "open Issues"],
+    [summary.pins, "Pinned Issue", "Pinned Issues"],
+  ];
+  for (const [count, one, many] of counts) line(`${count} ${count === 1 ? one : many}`, styles.style({}));
+  line(`fetched ${ageText(now - summary.fetchedAt.getTime())}`, muted);
+  // A blank row between the summary and the key it names.
+  y += 1;
+  line(REPO_HINT, muted);
 }
 
 /**

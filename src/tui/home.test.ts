@@ -431,6 +431,37 @@ test("the Preview counts one Link as one Link", () => {
   expect(screen.text()).toContain("1 Link");
 });
 
+test("the Preview summarises the repository a header has the focus on, from the store alone", () => {
+  const screen = busy(show({ columns: 120, rows: 24 }));
+  screen.draw();
+  // The keys start on the first In-flight PR; `k` puts them on its repository's header.
+  screen.app.press("k");
+
+  const lines = screen.screen();
+  const top = lines.findIndex((line) => line.includes("╭  Preview  "));
+  const text = lines.join("\n");
+
+  // The repository is the Preview's title, over what the store holds for it and what `enter` opens.
+  expect(lines[top + 1]).toContain("acme/busy");
+  expect(text).toContain("2 open PRs");
+  expect(text).toContain("1 In-flight PR");
+  expect(text).toContain("1 open Issue");
+  expect(text).toContain("1 Pinned Issue");
+  expect(text).toContain("fetched just now");
+  const hint = lines.findIndex((line) => line.includes("enter opens its pull requests"));
+  expect(hint).toBeGreaterThan(top);
+  expect(screen.app.cell(lines[hint]?.indexOf("enter") ?? 0, hint).dim).toBe(true);
+
+  // A header's summary is what the store already holds: the Preview fetches nothing of its own.
+  expect(screen.refreshed).toEqual([]);
+
+  // The group with nothing in flight gets the same summary: its counts say what it holds.
+  screen.app.press("G");
+  screen.app.press("j");
+  expect(screen.text()).toContain("0 In-flight PRs");
+  expect(screen.text()).toContain("0 Pinned Issues");
+});
+
 test("the Preview counts incoming Links an Item has no Links of its own to", () => {
   const screen = show({ columns: 120 });
   screen.store.track("acme/busy");
