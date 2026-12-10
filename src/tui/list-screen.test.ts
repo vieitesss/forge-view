@@ -100,9 +100,9 @@ const show = (rows: Row[], options: { columns?: number; rows?: number } & Parame
       return page(`#${number}`);
     },
   });
-  /** The Item the keys are on, as the skeleton's index into the stops names it. */
+  /** The Item the keys are on, as the skeleton's stop names it. */
   const focused = (): ItemRow | null => {
-    const stop = rows.filter((row) => row.kind === "item")[pane.index(rows)];
+    const stop = pane.focusedStop(rows).stop;
     return stop?.kind === "item" ? { item: stop.item, pr: null } : null;
   };
   const app = createTestApp({
@@ -132,7 +132,7 @@ const show = (rows: Row[], options: { columns?: number; rows?: number } & Parame
       app.settle();
     },
     lines,
-    at: () => pane.index(rows),
+    at: () => pane.focusedStop(rows).at,
   };
 };
 
@@ -204,7 +204,7 @@ test("gg and G go to the ends the screen names, and a held g waits for its secon
   shown.press("g");
   shown.press("j");
   expect(shown.at()).toBe(1);
-  expect(shown.pane.chord()).toBe(false);
+  expect(shown.pane.awaitingG()).toBe(false);
 });
 
 test("the list scrolls so the focused row shows whole, and no further than its rows", () => {

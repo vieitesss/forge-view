@@ -12,7 +12,7 @@ import type { Item, ListedPR } from "../github/index.ts";
 import { NOTHING as NO_ITEMS, NO_REPOSITORIES, homeSection } from "../home.ts";
 import { cornerText } from "./chrome.ts";
 import { drawItem, inside } from "./item-list.ts";
-import { createListScreen, listColumns, type ListSpec } from "./list-screen.ts";
+import { ITEM_ROWS, createListScreen, listColumns, type ListSpec } from "./list-screen.ts";
 import { palette } from "./palette.ts";
 import { drawPreview, drawRepoPreview, markdownLines, previewSubject, repoPreview } from "./preview.ts";
 import { repoScreen } from "./repo-view.ts";
@@ -26,13 +26,10 @@ import { EVERYWHERE } from "./screen.ts";
 const keysLine = (preview: boolean): string =>
   ["j/k move", "enter open", ...(preview ? ["J/K scroll preview"] : []), "p unpin", "r repository"].join(" · ");
 
-/** What Home holds for one draw: the rows top to bottom, the rows the keys stop on, and what the
- * corner and the keys need to know about them. */
+/** What Home holds for one draw: the rows top to bottom, and what the corner and the keys need to
+ * know about them. */
 interface Model {
   rows: HomeRow[];
-  /** The rows the keys stop on, top to bottom: each repository's header and its Items. */
-  stops: Array<Extract<HomeRow, { kind: "header" | "item" }>>;
-  items: Array<Extract<HomeRow, { kind: "item" }>>;
   /** When the oldest repository listing the store holds was fetched; null when it holds none. */
   oldest: Date | null;
   /** Tracked Repositories the store has never fetched: the screen asks for them once. */
@@ -109,7 +106,7 @@ function drawHomeRow(row: HomeRow, frame: Frame, list: Rect, y: number, focused:
  * was focusable; with no Items at all, they go to the ends of the stops: the first header and the
  * last. */
 const SPEC: Omit<ListSpec<HomeRow>, "beside"> = {
-  height: (row, columns) => (row.kind === "item" ? 2 : row.kind === "hint" ? wrap(row.message, Math.max(1, columns - 2)).length : 1),
+  height: (row, columns) => (row.kind === "item" ? ITEM_ROWS : row.kind === "hint" ? wrap(row.message, Math.max(1, columns - 2)).length : 1),
   stop: (row) => row.kind === "item" || row.kind === "header",
   start: (stops) => Math.max(0, stops.findIndex((row) => row.kind === "item")),
   end: (stops) => stops.flatMap((row, index) => (row.kind === "item" ? [index] : [])).at(-1) ?? Math.max(0, stops.length - 1),
@@ -151,8 +148,6 @@ export function homeScreen(deps: HomeDeps): Screen {
   /** Every row Home draws now, from the store and the poller as they stand. */
   function modelOf(): Model {
     const rows: HomeRow[] = [];
-    const stops: Model["stops"] = [];
-    const items: Model["items"] = [];
     const awaiting: string[] = [];
     const showing: string[] = [];
     let oldest: Date | null = null;
@@ -169,9 +164,7 @@ export function homeScreen(deps: HomeDeps): Screen {
       if (!cached) {
         awaiting.push(repo);
         showing.push(repo);
-        const pending: Model["stops"][number] = { kind: "header", repo, name: repo };
-        rows.push(pending);
-        stops.push(pending);
+        rows.push({ kind: "header", repo, name: repo });
         if (error) rows.push({ kind: "error", error });
         else {
           loading = true;
@@ -188,23 +181,11 @@ export function homeScreen(deps: HomeDeps): Screen {
       showing.push(repo);
       // A repository with nothing to group draws nothing: neither a header nor a line of its own.
       if (!section) continue;
-      const header: Model["stops"][number] = { kind: "header", repo, name: section.name };
-      rows.push(header);
-      stops.push(header);
-      for (const pr of section.inFlight) {
-        const row: Model["items"][number] = { kind: "item", item: pr, pr, pinned: false };
-        rows.push(row);
-        stops.push(row);
-        items.push(row);
-      }
+      rows.push({ kind: "header", repo, name: section.name });
+      for (const pr of section.inFlight) rows.push({ kind: "item", item: pr, pr, pinned: false });
       // The Pinned Issues of a group are told apart from its PRs by their own label, not by a glyph.
       if (section.pins.length) rows.push({ kind: "hint", message: PINNED });
-      for (const issue of section.pins) {
-        const row: Model["items"][number] = { kind: "item", item: issue, pr: null, pinned: true };
-        rows.push(row);
-        stops.push(row);
-        items.push(row);
-      }
+      for (const issue of section.pins) rows.push({ kind: "item", item: issue, pr: null, pinned: true });
       if (section.error) rows.push({ kind: "error", error: section.error });
     }
     // Only an empty Allowlist, or one whose every repository is hidden, has nothing to say: an
@@ -214,7 +195,7 @@ export function homeScreen(deps: HomeDeps): Screen {
     // A repository whose row says it is loading is what the corner says too; otherwise the corner
     // ages the store's listings, whether or not one had anything to group. A repository the poller
     // failed says so in the body, so it leaves the corner to age what is loaded.
-    return { rows, stops, items, oldest: oldest ?? (loading ? null : stored), awaiting, shown: showing, tracked: tracked.length };
+    return { rows, oldest: oldest ?? (loading ? null : stored), awaiting, shown: showing, tracked: tracked.length };
   }
 
   /** Asks the poller for every repository on screen that nothing has fetched yet. The poller
@@ -258,8 +239,7 @@ export function homeScreen(deps: HomeDeps): Screen {
   /** Applies Home's own keys: the ones every screen answers are the app's. */
   function key(input: Key, frame: Frame): boolean | Intent {
     const model = drawn ?? modelOf();
-    const focus = pane.index(model.rows);
-    const stop = model.stops[focus];
+    const { stop, at } = pane.focusedStop(model.rows);
     const focused = stop?.kind === "item" ? stop : null;
     const plain = !input.ctrl && !input.alt;
     // A paste is text, not keys: the keys that reach past the screen need a keystroke of its own.
@@ -275,7 +255,7 @@ export function homeScreen(deps: HomeDeps): Screen {
     if (plain && input.text === "p" && alone) {
       if (!focused?.pinned || !deps.store.unpin(focused.item.repo, focused.item.number)) return false;
       // The Item is gone, so the focus is on another one now: its Preview starts at its own top.
-      pane.move(focus);
+      pane.move(at);
       // The store changed under the model: the next key reads it again.
       drawn = null;
       deps.redraw();
@@ -285,8 +265,10 @@ export function homeScreen(deps: HomeDeps): Screen {
       void reload(model.shown);
       return true;
     }
-    if (plain && input.text === "r" && alone && stop) {
-      return { kind: "push", screen: repoView(stop.kind === "header" ? stop.repo : stop.item.repo) };
+    // `r` opens the focused row's repository: a header's, or the one its Item belongs to.
+    if (plain && input.text === "r" && alone) {
+      const repo = stop?.kind === "header" ? stop.repo : focused?.item.repo;
+      if (repo) return { kind: "push", screen: repoView(repo) };
     }
     return false;
   }

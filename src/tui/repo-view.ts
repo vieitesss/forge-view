@@ -13,7 +13,7 @@ import { togglePin, untrack, untrackPrompt } from "../track.ts";
 import { cornerText } from "./chrome.ts";
 import { drawItem, inside, type ItemRow } from "./item-list.ts";
 import { NOT_TRACKED } from "./item-view.ts";
-import { createListScreen, listColumns, type ListSpec } from "./list-screen.ts";
+import { createListScreen, ITEM_ROWS, listColumns, type ListSpec } from "./list-screen.ts";
 import { palette } from "./palette.ts";
 import { drawPreview, markdownLines, previewSubject } from "./preview.ts";
 import type { HelpEntry, HelpSection, Intent, ItemOpener, RefreshPoller, Screen, ScreenDeps } from "./screen.ts";
@@ -57,9 +57,8 @@ type RepoRow =
 
 /** What the screen draws for one frame: the active list, and the tab counts. */
 interface Model {
-  /** The active tab's list, top to bottom, and the rows the keys stop on among them. */
+  /** The active tab's list, top to bottom. */
   rows: RepoRow[];
-  items: ItemRow[];
   /** Each tab's count of the list it shows, or null while nothing is cached to count. */
   counts: Record<Tab, number> | null;
   /** When the listing was fetched; null when nothing has. */
@@ -122,7 +121,7 @@ const SPEC: Omit<ListSpec<RepoRow>, "beside"> = {
   // An Item is two rows, a wrapped empty message as many as it takes, and the closed window's line
   // carries a blank row over it.
   height: (row, columns) =>
-    row.kind === "item" ? 2 : row.kind === "empty" ? wrap(row.message, columns).length : row.kind === "window" ? 2 : 1,
+    row.kind === "item" ? ITEM_ROWS : row.kind === "empty" ? wrap(row.message, columns).length : row.kind === "window" ? 2 : 1,
   stop: (row) => row.kind === "item",
   start: () => 0,
   end: (stops) => Math.max(0, stops.length - 1),
@@ -170,7 +169,7 @@ export function repoScreen(deps: RepoDeps): Screen {
       const rows: RepoRow[] = [];
       if (error) rows.push({ kind: "error", error });
       if (!isTracked()) rows.push({ kind: "empty", message: NOT_TRACKED });
-      return { rows, items: [], counts: null, fetchedAt: null };
+      return { rows, counts: null, fetchedAt: null };
     }
     const value = cached.value;
     const shown = state.list[state.tab];
@@ -181,7 +180,6 @@ export function repoScreen(deps: RepoDeps): Screen {
     if (shown === "closed") rows.push({ kind: "window" });
     return {
       rows,
-      items,
       counts: { prs: countOf(value, "prs", state.list.prs), issues: countOf(value, "issues", state.list.issues) },
       fetchedAt: cached.fetchedAt,
     };
@@ -251,8 +249,8 @@ export function repoScreen(deps: RepoDeps): Screen {
   /** Applies the screen's own keys: the ones every screen answers are the app's. */
   function key(input: Key, frame: Frame): boolean | Intent {
     const model = modelOf();
-    const focus = pane.index(model.rows);
-    const focused = model.items[focus];
+    const stop = pane.focusedStop(model.rows).stop;
+    const focused = stop?.kind === "item" ? stop.row : null;
     const plain = !input.ctrl && !input.alt;
     // A paste is text, not keys: the keys that reach past the screen need a keystroke of its own.
     const alone = input.alone;
@@ -266,7 +264,7 @@ export function repoScreen(deps: RepoDeps): Screen {
     }
 
     // A held `g` waits for the key that finishes `gg`, `gp` or `gi`; anything else forgets it.
-    const half = pane.chord();
+    const half = pane.awaitingG();
     if (half && plain && input.text === "p") return showTab("prs");
     if (half && plain && input.text === "i") return showTab("issues");
 
@@ -280,7 +278,7 @@ export function repoScreen(deps: RepoDeps): Screen {
       return true;
     }
     // The keys every list answers: one Item, half a page, the focused Item's page or link.
-    const step = pane.key(input, frame, model.rows, focused ?? null);
+    const step = pane.key(input, frame, model.rows, focused);
     if (step !== false) return step;
     if (plain && input.text === "p" && alone) {
       const item = focused?.item;

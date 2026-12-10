@@ -6,13 +6,13 @@
 
 import { split, type Frame, type Key, type Rect } from "tui";
 
-import { clampListTop, keyItemList, type ItemRow } from "./item-list.ts";
+import { clampListTop, type ItemRow } from "./item-list.ts";
 import { pageOf } from "./page.ts";
 import { PREVIEW_MIN_COLUMNS, keyPreview, type PreviewView } from "./preview.ts";
 import type { Intent, ItemOpener } from "./screen.ts";
 
 /** How many rows an Item takes in every list: its number and title, then its author and age. */
-const ITEM_ROWS = 2;
+export const ITEM_ROWS = 2;
 
 /**
  * What a screen tells the skeleton about its rows: everything the skeleton cannot know. What the rows
@@ -56,6 +56,14 @@ export interface ListDeps {
   item: ItemOpener;
 }
 
+/** Where the keys are: the stop they are on, and its place among the stops. */
+export interface ListFocus<T> {
+  /** The stop the keys are on, or null when the rows have none to stop on. */
+  stop: T | null;
+  /** Where that stop sits among the stops, zero when there are none. */
+  at: number;
+}
+
 /** A list screen: where its rows sit, what the keys do to them, and where the Preview beside them is
  * scrolled. The screen passes its rows in, because a keystroke acts on what the store holds now. */
 export interface ListScreen<T> {
@@ -68,15 +76,15 @@ export interface ListScreen<T> {
    * them, or no Item is focused to open.
    */
   key(input: Key, frame: Frame, rows: readonly T[], focused: ItemRow | null): Intent | true | false;
-  /** The stop the keys are on now, as an index into the rows' stops. */
-  index(rows: readonly T[]): number;
+  /** The stop the keys are on now, and where it sits among the rows' stops. */
+  focusedStop(rows: readonly T[]): ListFocus<T>;
   /** Puts the keys on a stop, leaving the list where it is scrolled, and a Preview at its own top. */
   move(to: number): void;
   /** Puts the keys on the stop the list opens on, and the list back to its top: another list's rows
    * have another first Item. */
   reset(): void;
   /** Whether a `g` waits for the key that finishes its chord: a screen with more than `gg` asks. */
-  chord(): boolean;
+  awaitingG(): boolean;
   /** Whether the last draw put a Preview beside the list: the footer says its keys only then. */
   previewDrawn(): boolean;
 }
@@ -153,32 +161,49 @@ export function createListScreen<T>(spec: ListSpec<T>, deps: ListDeps): ListScre
     // A held `g` waits for its second, and anything else forgets it.
     if (!(plain && input.text === "g")) chord = false;
 
-    // The keys every list answers: one Item, half a page, the focused Item's link.
-    const step = keyItemList(input, frame, { focus: here, page, focused, open: deps.open });
-    if (typeof step === "number") {
-      move(step);
+    // The keys every list answers: one Item, half a page, and the ends.
+    const moved = (to: number): true => {
+      move(to);
       return true;
-    }
-    if (step !== null) return step;
-    if (plain && input.text === "G") {
-      move(spec.end(stops));
-      return true;
-    }
+    };
+    if (input.name === "down" || (plain && input.text === "j")) return moved(here + 1);
+    if (input.name === "up" || (plain && input.text === "k")) return moved(here - 1);
+    if ((input.ctrl && input.text === "d") || (plain && input.text === "d")) return moved(here + page);
+    if ((input.ctrl && input.text === "u") || (plain && input.text === "u")) return moved(here - page);
+    if (plain && input.text === "G") return moved(spec.end(stops));
     if (plain && input.text === "g") {
       if (!chord) {
         chord = true;
         return true;
       }
-      move(spec.start(stops));
-      return true;
+      return moved(spec.start(stops));
     }
     if (keyPreview(view, input)) return true;
+    // `o` opens the focused Item on GitHub and `y` copies its link: a keystroke of its own, on an Item.
+    if (plain && alone && focused) {
+      const url = focused.item.url;
+      if (input.text === "o") {
+        deps.open(url);
+        return true;
+      }
+      if (input.text === "y") {
+        // The app raises the popup and retires it on its redraw tick: the list keeps no state for it.
+        frame.copy(url);
+        return { kind: "copied", url };
+      }
+    }
     // `enter` and `l` open the focused Item's page: a screen with more to open checks that first.
     if (input.name === "enter" || (plain && input.text === "l" && alone)) {
       if (!focused) return false;
       return { kind: "push", screen: deps.item(focused.item.repo, focused.item.number) };
     }
     return false;
+  }
+
+  function focusedStop(rows: readonly T[]): ListFocus<T> {
+    const stops = stopsOf(rows);
+    const at = indexOf(stops);
+    return { stop: stops[at] ?? null, at };
   }
 
   function move(to: number): void {
@@ -198,10 +223,10 @@ export function createListScreen<T>(spec: ListSpec<T>, deps: ListDeps): ListScre
   return {
     draw,
     key,
-    index: (rows) => indexOf(stopsOf(rows)),
+    focusedStop,
     move,
     reset,
-    chord: () => chord,
+    awaitingG: () => chord,
     previewDrawn: () => besideDrawn,
   };
 }

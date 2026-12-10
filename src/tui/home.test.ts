@@ -104,8 +104,6 @@ interface Screen {
   refreshed: string[];
   /** Each ask for the repositories nothing has fetched yet, in order: the poller starts those. */
   missing: string[][];
-  /** Every URL `o` opened, in order. */
-  opened: string[];
   /** How many times Home asked to end the app. */
   quits: () => number;
   /** Holds `refreshRepo` open: `release` lets the reload land. */
@@ -125,7 +123,6 @@ const show = (options: { columns?: number; rows?: number; warning?: string | nul
   const store = openStore(":memory:", clock);
   const refreshed: string[] = [];
   const missing: string[][] = [];
-  const opened: string[] = [];
   let quits = 0;
   let release = (): void => {};
   const held = new Promise<void>((resolve) => {
@@ -152,7 +149,7 @@ const show = (options: { columns?: number; rows?: number; warning?: string | nul
     store: counted.store,
     poller,
     clock,
-    open: (url) => opened.push(url),
+    open: () => {},
     redraw: () => redraw(),
     // The Item page the app builds once, from what only it holds: Home just pushes it.
     item: () => ({ breadcrumb: () => [], draw: () => null, key: () => false, hints: () => "", helpTitle: () => "", help: () => [] }),
@@ -185,7 +182,6 @@ const show = (options: { columns?: number; rows?: number; warning?: string | nul
     clock,
     refreshed,
     missing,
-    opened,
     quits: () => quits,
     release,
     draw: () => {
@@ -490,14 +486,6 @@ test("a Pinned Issue has no flags, so its title runs on to the list's edge", asy
   expect(row).not.toContain(NF.dot);
 });
 
-test("the Preview hides under 100 columns and takes the right side at 100 and up", async () => {
-  const narrow = await busy(show({ columns: PREVIEW_MIN_COLUMNS - 1 }));
-  const wide = await busy(show({ columns: PREVIEW_MIN_COLUMNS }));
-
-  expect(narrow.text()).not.toContain("Preview");
-  expect(wide.text()).toContain("Preview");
-});
-
 test("the Preview says the focused Item's state, ref, title, age, flags in words, Links and body", async () => {
   const screen = show({ columns: 120 });
   screen.store.track("acme/busy");
@@ -641,24 +629,13 @@ test("the Preview counts incoming Links an Item has no Links of its own to", asy
   expect(screen.text()).toContain("1 Link");
 });
 
-test("j and k move between Items, and the Preview follows", async () => {
-  const screen = await busy(show({ columns: 120 }));
-  screen.draw();
-
-  screen.app.press("j");
-  expect(screen.text()).toContain("Pin me");
-
-  screen.app.press("k");
-  expect(screen.text()).toContain("acme/busy#7");
-});
-
 /** The focus is on `#number`: its row sits on the focus background. */
 const focused = (screen: Screen, number: number): boolean => {
   const y = screen.screen().findIndex((line) => line.includes(`${NF.pullRequest} #${number} `));
   return y >= 0 && screen.app.cell(0, y).bg === LIGHT.focusBg;
 };
 
-test("d and u move half a page, gg and G go to the ends, and the arrows move one", async () => {
+test("G and gg go to the ends of the Items, past the header over them", async () => {
   const screen = show({ columns: PREVIEW_MIN_COLUMNS - 1, rows: 24 });
   screen.store.track("acme/busy");
   await screen.store.putRepo("acme/busy", listing("acme/busy", Array.from({ length: 12 }, (_, i) => pr("acme/busy", i + 1, { title: `Item ${i + 1}` }))));
@@ -667,22 +644,9 @@ test("d and u move half a page, gg and G go to the ends, and the arrows move one
   screen.app.press("G");
   expect(focused(screen, 12)).toBe(true);
 
-  // An Item is two rows, so half of the list's 21 rows is ten rows: five Items.
-  screen.app.press("ctrl+u");
-  expect(focused(screen, 7)).toBe(true);
-
+  // The first stop is the repository's header; `gg` goes to the first Item, not to it.
   screen.app.press("g");
   screen.app.press("g");
-  expect(focused(screen, 1)).toBe(true);
-
-  screen.app.press("down");
-  expect(focused(screen, 2)).toBe(true);
-
-  screen.app.press("up");
-  screen.app.press("d");
-  expect(focused(screen, 6)).toBe(true);
-
-  screen.app.press("u");
   expect(focused(screen, 1)).toBe(true);
 });
 
@@ -742,25 +706,6 @@ test("the Preview says how many of its body's lines are above and below what sho
   expect(screen.text()).not.toContain("↓");
 });
 
-test("J and K scroll the Preview's body, and D and U by half a page", async () => {
-  const screen = show({ columns: 120 });
-  screen.store.track("acme/busy");
-  const body = Array.from({ length: 60 }, (_, i) => `Line ${i + 1} of the body.`).join("\n");
-  await screen.store.putRepo("acme/busy", listing("acme/busy", [pr("acme/busy", 7, { body })]));
-
-  expect(screen.text()).toContain("Line 1 of the body.");
-
-  screen.app.press("J");
-  expect(screen.text()).not.toContain("Line 1 of the body.");
-
-  screen.app.press("K");
-  expect(screen.text()).toContain("Line 1 of the body.");
-
-  screen.app.press("D");
-  screen.app.press("U");
-  expect(screen.text()).toContain("Line 1 of the body.");
-});
-
 test("p unpins the focused Pinned Issue, and a PR has nothing to unpin", async () => {
   const screen = await busy(show());
   screen.store.track("acme/quiet");
@@ -799,17 +744,6 @@ test("p starts the Item it lands on at its own top, as moving focus does", async
 
   expect(screen.text()).toContain("Issue 2 line 1");
   expect(screen.text()).not.toContain("↑");
-});
-
-test("o opens the focused Item on GitHub and y copies its link", async () => {
-  const screen = await busy(show());
-  screen.draw();
-
-  screen.app.press("o");
-  screen.app.press("y");
-
-  expect(screen.opened).toEqual(["https://github.com/acme/busy/pull/7"]);
-  expect(screen.app.copied()).toEqual(["https://github.com/acme/busy/pull/7"]);
 });
 
 test("y says so in a popup that clears itself", async () => {
