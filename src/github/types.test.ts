@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 
-import { isDraft } from "../github/index.ts";
+import { isDraft } from "./types.ts";
 
 test("a draft applies only while the PR is open, the one rule both front ends ask", () => {
   expect(isDraft({ kind: "pr", state: "OPEN", isDraft: true })).toBe(true);
