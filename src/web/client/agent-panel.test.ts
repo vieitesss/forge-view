@@ -46,6 +46,9 @@ const press = (key: string, overrides: Partial<FoldKeyContext> = {}) =>
     composing: false,
     repeat: false,
     typing: false,
+    composer: false,
+    empty: true,
+    open: true,
     ...overrides,
   });
 
@@ -87,6 +90,19 @@ test("another key does nothing", () => {
   expect(press("h", { metaKey: true, shiftKey: true })).toBe(false);
 });
 
+test("Escape folds the panel from its own empty composer", () => {
+  expect(press("Escape", { composer: true })).toBe(true);
+});
+
+test("Escape with text in the composer belongs to the text, and Escape elsewhere on the page is the page's", () => {
+  expect(press("Escape", { composer: true, empty: false })).toBe(false);
+  expect(press("Escape")).toBe(false);
+});
+
+test("Escape never opens a folded panel: there is nothing for it to fold", () => {
+  expect(press("Escape", { composer: true, open: false })).toBe(false);
+});
+
 /** The owner's answer to the ✕'s question, and every question it was asked. */
 const confirming = (said: boolean): string[] => {
   const asked: string[] = [];
@@ -110,6 +126,31 @@ const stopClicked = (path: string) => {
     : { agentStop: path } };
   return { closest: (selector: string) => (selector === "[data-thread-stop], [data-agent-stop]" ? button : null) };
 };
+
+test("Escape in an empty composer folds the panel and gives the page its focus back", async () => {
+  const item = staged(yields([]));
+  const shown = await shownOf(item.render());
+  const page = fakePage(shown, shown, { focused: true });
+  installAgentPanel();
+
+  page.listeners.get("keydown")?.({ key: "Escape", preventDefault: () => {} });
+
+  expect(page.folded()).toBe(true);
+  // The composer goes with the folded panel, so the caret cannot stay in it.
+  expect(page.pageFocused()).toBe(true);
+});
+
+test("Escape with text in the composer leaves the panel open, with the text where it was", async () => {
+  const item = staged(yields([]));
+  const shown = await shownOf(item.render());
+  const page = fakePage(shown, shown, { focused: true, text: "fix the flaky test" });
+  installAgentPanel();
+
+  page.listeners.get("keydown")?.({ key: "Escape", preventDefault: () => {} });
+
+  expect(page.folded()).toBe(false);
+  expect(page.pageFocused()).toBe(false);
+});
 
 test("a page rendered mid-run of a PR body run follows its turn without a click", async () => {
   jest.useFakeTimers();
