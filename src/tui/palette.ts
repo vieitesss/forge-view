@@ -135,14 +135,15 @@ const STEPS = 512;
  * `band` on the page `page` the terminal reported, as a colour blended onto it: every channel keeps
  * the whole step it stands away from the page `pickedOn` the band was chosen against, scaled until
  * the blend stands the same contrast ratio from the page as the band does today. A band stays on
- * the side of the page it was on — above a dark page, below a light one — and about as far off it.
+ * the side of the page it was on — above a dark page, below a light one — and about as far off it,
+ * or on the other side of the page when `side` is −1 and the page leaves no room on that one.
  */
-function bandOn(band: Color, pickedOn: Color, page: Rgb): Color {
+function bandOn(band: Color, pickedOn: Color, page: Rgb, side: 1 | -1 = 1): Color {
   const from = channelsOf(pickedOn);
   const target = channelsOf(band);
   const want = contrast(target, from);
   const mix = (step: number): Rgb => {
-    const part = step / STEPS;
+    const part = (side * step) / STEPS;
     return whole(page.map((channel, index) => channel + part * (target[index]! - from[index]!)));
   };
   // Every channel only ever moves toward the band, so the band's ratio to the page grows with the
@@ -157,41 +158,75 @@ function bandOn(band: Color, pickedOn: Color, page: Rgb): Color {
 }
 
 /**
- * `tone` kept where it already reads on `band`, else moved away from it until it has AA's 4.5:1 —
- * toward black under a light band, toward white under a dark one. Either way the mix keeps the
- * tone's hue, so a state stays the colour the website gives it.
+ * `tone` kept where it already reads on every ground, else moved away from them until it has AA's
+ * 4.5:1: toward black under light grounds, toward white under dark ones. A ground pair can leave
+ * neither way room (a mid-grey page, and the band blended off it), and the tone then takes the way
+ * that reads on the focused band, the row it is drawn on. Either way the mix keeps the tone's hue,
+ * so a state stays the colour the website gives it.
  */
-function readableOn(tone: Color, band: Color): Color {
+function readableOn(tone: Color, grounds: readonly Rgb[]): Color {
   const from = channelsOf(tone);
-  const ground = channelsOf(band);
-  const end = luminance(from) < luminance(ground) ? 0 : 255;
-  let blend = from;
-  for (let step = 0; step <= STEPS; step++) {
-    const part = step / STEPS;
-    blend = whole(from.map((channel) => channel + part * (end - channel)));
-    if (contrast(blend, ground) >= AA) break;
+  const blendAt = (end: number, step: number): Rgb =>
+    whole(from.map((channel) => channel + (step / STEPS) * (end - channel)));
+  const reads = (blend: Rgb): boolean => grounds.every((ground) => contrast(blend, ground) >= AA);
+  const away = luminance(from) < luminance(grounds[0]!) ? 0 : 255;
+  for (const end of [away, 255 - away]) {
+    // Whether the whole walk reaches AA, so a way that never does is not walked at all.
+    if (!reads(blendAt(end, STEPS))) continue;
+    for (let step = 0; step <= STEPS; step++) {
+      const blend = blendAt(end, step);
+      if (reads(blend)) return colourOf(blend);
+    }
   }
-  return colourOf(blend);
+  const end = contrast([255, 255, 255], grounds[0]!) >= contrast([0, 0, 0], grounds[0]!) ? 255 : 0;
+  for (let step = 0; step <= STEPS; step++) {
+    const blend = blendAt(end, step);
+    if (contrast(blend, grounds[0]!) >= AA) return colourOf(blend);
+  }
+  return colourOf(blendAt(end, STEPS));
 }
 
 /**
- * `set`'s colours for the page the terminal reported: its bands blended onto that page, and each
- * tone moved only as far as AA needs it to read on the focused band. The page a set was picked on
- * comes back as the set stands, which is what a terminal that never answers keeps.
+ * `set`'s colours for the page the terminal reported, with every band blended `side` of the page: the
+ * page a set was picked on comes back as the set stands, which is what a terminal that never answers
+ * keeps.
  */
-function onPage(set: Palette, pickedOn: Color, page: Rgb): Palette {
-  const focusBg = bandOn(set.focusBg, pickedOn, page);
+function onSide(set: Palette, pickedOn: Color, page: Rgb, side: 1 | -1): Palette {
+  const focusBg = bandOn(set.focusBg, pickedOn, page, side);
+  const grounds = [channelsOf(focusBg), page];
   const tone = Object.fromEntries(
-    Object.entries(set.tone).map(([role, colour]) => [role, readableOn(colour, focusBg)]),
+    Object.entries(set.tone).map(([role, colour]) => [role, readableOn(colour, grounds)]),
   ) as Record<Tone, Color>;
   return {
     tone,
     focusBg,
-    addBg: bandOn(set.addBg, pickedOn, page),
-    delBg: bandOn(set.delBg, pickedOn, page),
-    hunkBg: bandOn(set.hunkBg, pickedOn, page),
-    panelBg: bandOn(set.panelBg, pickedOn, page),
+    addBg: bandOn(set.addBg, pickedOn, page, side),
+    delBg: bandOn(set.delBg, pickedOn, page, side),
+    hunkBg: bandOn(set.hunkBg, pickedOn, page, side),
+    panelBg: bandOn(set.panelBg, pickedOn, page, side),
   };
+}
+
+/** Whether every tone reads on the focused band and on the page, and no two draw the same colour: the
+ * bar a page's set clears before it is the one to draw in. */
+function reads(set: Palette, page: Rgb): boolean {
+  const grounds = [channelsOf(set.focusBg), page];
+  const tones = Object.values(set.tone);
+  return (
+    new Set(tones).size === tones.length &&
+    tones.every((tone) => grounds.every((ground) => contrast(channelsOf(tone), ground) >= AA))
+  );
+}
+
+/**
+ * `set`'s colours for the page the terminal reported: its bands blended onto that page, and each tone
+ * moved only as far as AA needs it to read on the focused band and on the page. A page at mid-grey
+ * leaves the tones no room above it — white stops at 4.24:1 on that page's band, under AA and all
+ * one colour — so the bands blend to the other side of the page, where the tones read and stay apart.
+ */
+function onPage(set: Palette, pickedOn: Color, page: Rgb): Palette {
+  const own = onSide(set, pickedOn, page, 1);
+  return reads(own, page) ? own : onSide(set, pickedOn, page, -1);
 }
 
 /**
