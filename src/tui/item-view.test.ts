@@ -1287,12 +1287,12 @@ test("the History tab draws its entries newest first, each with its kind and its
   expect(thread).toBeLessThan(comment);
   expect(comment).toBeLessThan(resolved);
 
-  // The kind sits in a left column, the same one on every entry, and the title after it.
-  const kindColumn = lines[thread]!.indexOf("thread");
-  expect(lines[review]!.indexOf("review")).toBe(kindColumn);
-  expect(lines[commit]!.indexOf("commit")).toBe(kindColumn);
-  expect(lines[comment]!.indexOf("comment")).toBe(kindColumn);
-  expect(lines[thread]!.indexOf("src/github/app/auth.ts:42")).toBeGreaterThan(kindColumn);
+  // The kind's icon sits in a left column, the same one on every entry, two columns before the title.
+  const titleColumn = lines[thread]!.indexOf("src/github/app/auth.ts:42");
+  expect(lines[thread]![titleColumn - 2]).toBe(NF.thread);
+  expect(lines[review]!.indexOf(NF.changes)).toBe(titleColumn - 2);
+  expect(lines[commit]!.indexOf(NF.commit)).toBe(titleColumn - 2);
+  expect(lines[comment]!.indexOf(NF.comment)).toBe(titleColumn - 2);
 
   // The thread's summary, as the website writes it, and the age at the right edge.
   expect(lines[thread]).toContain("src/github/app/auth.ts:42   alambike · 2 comments · open");
@@ -1307,6 +1307,35 @@ test("the History tab draws its entries newest first, each with its kind and its
   // A resolved thread starts folded; an open one starts unfolded.
   expect(page.text()).toContain("Should this lock be per installation?");
   expect(page.text()).not.toContain("Is this still needed?");
+});
+
+test("each History kind leads with its icon and no kind word", () => {
+  const page = show({ rows: 40 });
+  page.store.track("acme/busy");
+  page.store.putItem("acme/busy", 7, withHistory());
+
+  page.app.press("2");
+  const lines = page.screen();
+  const row = (text: string): number => lines.findIndex((line) => line.includes(text));
+  const thread = row("src/github/app/auth.ts:42");
+  const kindColumn = lines[thread]!.indexOf(NF.thread);
+  // Each kind's own icon stands in the one kind column: the commit's, the comment's, the thread's,
+  // and the review's state's.
+  const heads: Array<readonly [number, string]> = [
+    [row("test(github): cover two installations refreshing at once"), NF.commit],
+    [row("alambike · changes requested"), NF.changes],
+    [thread, NF.thread],
+    [row("rgarcia-prefapp"), NF.comment],
+    [row("src/provisioner/client.ts:88"), NF.thread],
+  ];
+  for (const [at, glyph] of heads) expect(lines[at]![kindColumn]).toBe(glyph);
+
+  // The kind word is gone: left of the headline's own column sit the fold marker and the icon.
+  for (const [at] of heads) expect(lines[at]!.slice(0, kindColumn + 2)).not.toMatch(/\b(commit|comment|review|thread)/);
+
+  // A review wears its state's own tone; the kinds with no state of their own are drawn muted.
+  expect(page.app.cell(kindColumn, heads[1]![0]).fg).toBe(LIGHT.tone.bad);
+  expect(page.app.cell(kindColumn, heads[3]![0]).dim).toBe(true);
 });
 
 test("an Item with no History says nothing yet", () => {
