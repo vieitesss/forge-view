@@ -418,6 +418,128 @@ test("j, k, d, u, gg and G move the diff's cursor, and the draw keeps it on scre
   expect(screen.cursor()).toContain("pnpm-lock.yaml");
 });
 
+/** A Diff of `count` one-line files, so that even the tree is taller than a short pane. */
+const manyFiles = (count: number): ChangedFile[] =>
+  Array.from({ length: count }, (_unused, at) => ({
+    path: `src/f${String(at).padStart(2, "0")}.ts`,
+    additions: 1,
+    deletions: 0,
+    patch: "@@ -0,0 +1,1 @@\n+const f = 1;",
+  }));
+
+/** One file of `count` added lines, each long enough to take more than one row in a narrow pane: the
+ * keys have a long patch to scroll, and a wrapped line more than one row to be counted by. */
+const longPatch = (count: number): ChangedFile[] => [
+  {
+    path: "src/grid.ts",
+    additions: count,
+    deletions: 0,
+    patch: [`@@ -0,0 +1,${count} @@`, ...Array.from({ length: count }, (_unused, at) => `+line ${String(at).padStart(2, "0")} of the patch ${"x".repeat(120)}`)].join("\n"),
+  },
+];
+
+/** A short screen of the long patch, Stacked and without the tree, so the pane's rows are the whole
+ * screen's and the lines can be counted: the keys' own geometry. */
+const longScreen = (wrap: "on" | "off"): Screen =>
+  show({ rows: 14, area: 60, files: longPatch(60), first: "src/grid.ts", remembered: { tree: "hidden", view: "stacked", wrap } });
+
+/** The rows the patch pane draws its lines on: under its top border and above its bottom one, read
+ * off the frame the way the owner sees it. */
+const paneRows = (screen: Screen): { first: number; last: number } => {
+  const rows = screen.draw();
+  const inside = (line: string): boolean => /[┃│]/.test(line);
+  const first = rows.findIndex(inside);
+  let last = first;
+  rows.forEach((line, y) => {
+    if (y >= first && inside(line)) last = y;
+  });
+  return { first, last };
+};
+
+/** The screen rows the band runs down, top to bottom: the cursor's line, and every row a wrapped one
+ * of it takes. */
+const bandRows = (screen: Screen): number[] => {
+  const rows: number[] = [];
+  screen.draw().forEach((line, y) => {
+    for (let x = 0; x < line.length; x++) {
+      if (screen.app.cell(x, y).bg !== LIGHT.focusBg) continue;
+      rows.push(y);
+      return;
+    }
+  });
+  return rows;
+};
+
+for (const wrap of ["off", "on"] as const) {
+  for (const from of ["the middle", "the start", "the end"] as const) {
+    test(`zz, z space and z enter put the cursor's row at the centre, the bottom and the top of the pane, from ${from} of the patch, wrapping ${wrap}`, () => {
+      const screen = longScreen(wrap);
+      const pane = paneRows(screen);
+      const height = pane.last - pane.first + 1;
+      // Two pages into the patch for its middle, or its first line, or its last.
+      screen.press(...(from === "the middle" ? ["d", "d", "d"] : from === "the start" ? ["g", "g"] : ["G"]));
+      const cursor = screen.view.diff.cursor;
+      const line = screen.cursor();
+
+      // What each chord should leave: the cursor's block centred as whole lines allow, its first row
+      // at the pane's top, or its last at the pane's bottom. The clamps hold at the patch's ends —
+      // nothing scrolls above the first line, and no row is left empty under the last.
+      const chords: [string[], "centre" | "top" | "bottom"][] = [
+        [["z", "z"], from === "the middle" ? "centre" : from === "the start" ? "top" : "bottom"],
+        [["z", "space"], from === "the start" ? "top" : "bottom"],
+        [["z", "enter"], from === "the end" ? "bottom" : "top"],
+      ];
+      for (const [keys, where] of chords) {
+        screen.press(...keys);
+        // Only the scroll moved: the cursor's line is where it was, and the file is still open.
+        expect(screen.view.diff.cursor).toBe(cursor);
+        expect(screen.cursor()).toBe(line);
+        expect(screen.view.folded.size).toBe(0);
+        const band = bandRows(screen).map((row) => row - pane.first);
+        if (where === "centre") {
+          const above = Math.floor((height - band.length) / 2);
+          expect(band[0]).toBeLessThanOrEqual(above);
+          expect(band[0]! + band.length).toBeGreaterThan(above);
+        } else if (where === "top") expect(band[0]).toBe(0);
+        else expect(band.at(-1)).toBe(height - 1);
+      }
+    });
+  }
+}
+
+test("a lone z waits for its second, and another key moves and forgets it", () => {
+  const screen = longScreen("off");
+  screen.press("d", "d", "d");
+  const cursor = screen.view.diff.cursor;
+  const top = screen.view.diff.top;
+
+  // One `z` on its own moves nothing and scrolls nothing; the chord is still waiting.
+  screen.press("z");
+  expect(screen.view.diff.cursor).toBe(cursor);
+  expect(screen.view.diff.top).toBe(top);
+
+  // `j` moves a line down and forgets the `z`: `space` then folds the file under the cursor, as it
+  // does on its own, and the fold takes the cursor up to the header it folded.
+  screen.press("j");
+  expect(screen.view.diff.cursor).toBe(cursor + 1);
+  screen.press("space");
+  expect(screen.view.folded.size).toBe(1);
+  expect(screen.cursor()).toContain("src/grid.ts");
+});
+
+test("z works in the tree pane too, and a held z makes enter scroll instead of open", () => {
+  const screen = show({ files: manyFiles(40), rows: 14 });
+  screen.press("G");
+  const cursor = screen.view.tree.cursor;
+
+  // The tree's last row cannot be the pane's first: the pane fills from the bottom instead, and
+  // `enter` scrolled rather than opening the file the cursor is on.
+  screen.press("z", "enter");
+  expect(screen.view.focus).toBe("tree");
+  expect(screen.view.tree.cursor).toBe(cursor);
+  expect(bandRows(screen).at(-1)).toBe(paneRows(screen).last);
+});
+
 /** The two halves of a Split row: what sits left of the divider and what sits right of it. */
 const halves = (row: string): [string, string] => {
   const [left = "", right = ""] = row.split(DIVIDER);
