@@ -7,10 +7,7 @@
 import type { Color } from "tui";
 
 import { channelsOf as channelsIn, contrastOf, hexOf, luminanceOf, type Rgb } from "../colour.ts";
-
-/** The colours a state or a flag is drawn in: the roles the website's `--ok`, `--closing` (bad),
- * `--warn` (wait), `--merged` and `--muted` name. */
-export type Tone = "ok" | "bad" | "wait" | "merged" | "muted";
+import type { Tone } from "../marks.ts";
 
 /** Every colour the TUI takes from the website, as `#rrggbb`. */
 export interface Palette {

@@ -2,7 +2,8 @@
 // History. Pure HTML from an `ItemDetail`; the server decides when to send it (see server.ts).
 
 import { behindBase, groupOfCheck, type CheckGroup, type CheckRun, type Comment, type Commit, type Item, type ItemDetail, type MergeState, type Review, type ReviewDecision, type ReviewThread } from "../github/index.ts";
-import { historyOf, reviewState, type HistoryEvent } from "../history.ts";
+import { historyOf, type HistoryEvent } from "../history.ts";
+import { checksMark, reviewMark, reviewState, type Tone } from "../marks.ts";
 import type { AgentPanelParts } from "./agent-panel.ts";
 import { avatar } from "./avatar.ts";
 import { itemBadge, itemIcon, itemStateClass } from "./badge.ts";
@@ -11,11 +12,11 @@ import { diffPane } from "./diff.ts";
 import { GH_LINK_ATTRS } from "./gh-link.ts";
 import { graphSlot, type GraphData } from "./graph.ts";
 import { html, raw, type Child, type SafeHtml } from "./html.ts";
-import { CONFLICT_ICON, SYNC_ICON } from "./icons.ts";
+import { CONFLICT_ICON, MARK_ICON, SYNC_ICON } from "./icons.ts";
 import { inkOf } from "./ink.ts";
 import { trackAction } from "./layout.ts";
 import { localLinks } from "./markdown.ts";
-import { flag, reviewFlag } from "./review.ts";
+import { flag } from "./review.ts";
 
 // GitHub sends UTC instants, and pinning the zone keeps a stamp from drifting with the reader's.
 const dayFmt = new Intl.DateTimeFormat("en-US", { dateStyle: "medium", timeZone: "UTC" });
@@ -99,10 +100,10 @@ function reviewersOf(reviews: Review[], decision: ReviewDecision | null): string
  * names the reviewers whose verdict it reports.
  */
 function reviewChip(detail: ItemDetail): SafeHtml | null {
-  const marks = reviewFlag({ isDraft: detail.item.isDraft, reviewDecision: detail.reviewDecision });
-  if (marks === null) return null;
+  const mark = reviewMark({ isDraft: detail.item.isDraft, reviewDecision: detail.reviewDecision });
+  if (mark === null) return null;
   const named = reviewersOf(detail.reviews, detail.reviewDecision);
-  return flag(marks.tone, named.length ? `${marks.label} — ${named.join(", ")}` : marks.label, marks.icon);
+  return flag(mark.tone, named.length ? `${mark.label} — ${named.join(", ")}` : mark.label, MARK_ICON[mark.key]);
 }
 
 /** The Pin toggle: one click puts an open Issue on Home, or takes it off. Only an open Issue has one. */
@@ -213,15 +214,15 @@ function jobHtml(job: Job): SafeHtml {
   return html`<details class="check-group ${job.worst}"${job.worst !== "success" && html` open`}><summary><span class="dot"></span>${job.name} <span class="muted">· ${summary}</span></summary><ul>${job.checks.map(checkRow)}</ul></details>`;
 }
 
+/** The class the header's summary takes for a checks mark's tone: a checks mark only wears the three
+ * tones its groups give it, and the group names the class. */
+const checksClass = (tone: Tone): CheckGroup => (tone === "bad" ? "failing" : tone === "wait" ? "pending" : "success");
+
 /** The header's checks summary ("2/3 checks failing") and a popover of jobs, failing first. */
 function checksSummary(checks: CheckRun[]): SafeHtml {
-  if (checks.length === 0) return html`<span class="muted">no checks</span>`;
-  const counts = { failing: 0, pending: 0, success: 0 };
-  for (const check of checks) counts[groupOfCheck(check)]++;
-  const overall: CheckGroup = counts.failing ? "failing" : counts.pending ? "pending" : "success";
-  const label = overall === "success" ? "passing" : overall;
-  const n = overall === "success" ? checks.length : counts[overall];
-  return html`<details class="checks-pop ${overall}" id="checks-pop"><summary><span class="dot"></span>${n}/${checks.length} checks ${label}</summary><div class="checks">${jobsOf(checks).map(jobHtml)}</div></details>`;
+  const mark = checksMark(null, checks);
+  if (!mark) return html`<span class="muted">no checks</span>`;
+  return html`<details class="checks-pop ${checksClass(mark.tone)}" id="checks-pop"><summary><span class="dot"></span>${mark.label}</summary><div class="checks">${jobsOf(checks).map(jobHtml)}</div></details>`;
 }
 
 /* ---------- history ---------- */
@@ -254,8 +255,8 @@ const commitBlock = (commit: Commit): SafeHtml => {
  * after it, as GitHub shows them. A review GitHub lists only for its inline threads has nothing to
  * say, so it gets no body block: its first thread follows its header. */
 function reviewBlock(review: Review, threads: ReviewThread[]): SafeHtml {
-  const { className, words } = reviewState(review.state);
-  const who = html`<div class="who">${userLink(review.author)} <span class="review-state ${className}">${words}</span> <time datetime="${review.submittedAt}">${when(review.submittedAt)}</time> ${ghLink(review.url)}</div>`;
+  const words = reviewState(review.state);
+  const who = html`<div class="who">${userLink(review.author)} <span class="review-state ${review.state.toLowerCase()}">${words}</span> <time datetime="${review.submittedAt}">${when(review.submittedAt)}</time> ${ghLink(review.url)}</div>`;
   const body = review.body.trim() === "" ? null : bodyHtml(review.body, review.bodyHTML);
   return html`<div class="comment review">${who}${body}${threads.map(threadBlock)}</div>`;
 }

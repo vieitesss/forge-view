@@ -7,9 +7,10 @@
 import { drawLines, text, truncate, widthOf, type Frame, type Key, type Line, type Rect, type StyleInput } from "tui";
 
 import type { ReviewThread } from "../github/index.ts";
-import { historyOf, reviewState, type HistoryEvent, type HistorySource } from "../history.ts";
+import { historyOf, type HistoryEvent, type HistorySource } from "../history.ts";
 import { ago } from "../home.ts";
-import { FOLD, NF, reviewStateMark, type Tone } from "./icons.ts";
+import { reviewState, reviewStateMark, type Tone } from "../marks.ts";
+import { FOLD, NF, drawn } from "./icons.ts";
 import { clampListTop } from "./item-list.ts";
 import type { Lay } from "./markdown.ts";
 import { pageOf } from "./page.ts";
@@ -90,7 +91,7 @@ function historyHeadline(entry: HistoryEvent): Headline {
     case "comment":
       return { words: entry.comment.author ?? "ghost", note: null };
     case "review":
-      return { words: `${entry.review.author ?? "ghost"} · ${reviewState(entry.review.state).words}`, note: null };
+      return { words: `${entry.review.author ?? "ghost"} · ${reviewState(entry.review.state)}`, note: null };
     case "thread":
       return { words: threadWhere(entry.thread), note: threadState(entry.thread) };
   }
@@ -246,7 +247,7 @@ function historyMark(entry: HistoryEvent): { glyph: string; tone: Tone | null } 
     case "thread":
       return { glyph: NF.thread, tone: null };
     case "review": {
-      const mark = reviewStateMark(entry.review.state);
+      const mark = drawn(reviewStateMark(entry.review.state));
       return { glyph: mark.glyph, tone: mark.tone };
     }
   }

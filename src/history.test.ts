@@ -1,7 +1,8 @@
 import { expect, test } from "bun:test";
 
 import type { Comment, Commit, Review, ReviewThread } from "./github/index.ts";
-import { historyOf, reviewState } from "./history.ts";
+import { historyOf } from "./history.ts";
+import { reviewState } from "./marks.ts";
 
 /** What the History rule reads off a detail; both front ends hand it the whole of one. */
 type Detail = Parameters<typeof historyOf>[0];
@@ -117,10 +118,14 @@ test("two entries at the same instant keep the order the detail came in", () => 
 });
 
 test("a review's state reads in words, and an unknown one in its own", () => {
-  expect(
-    (["APPROVED", "CHANGES_REQUESTED", "COMMENTED", "DISMISSED", "PENDING"] as const).map((state) => reviewState(state).words),
-  ).toEqual(["approved", "changes requested", "commented", "dismissed", "pending"]);
+  expect((["APPROVED", "CHANGES_REQUESTED", "COMMENTED", "DISMISSED", "PENDING"] as const).map(reviewState)).toEqual([
+    "approved",
+    "changes requested",
+    "commented",
+    "dismissed",
+    "pending",
+  ]);
 
   // GitHub adds review states; one this build never heard of still prints words, never undefined.
-  expect(reviewState("SUMMONED_FOR_A_REVIEW" as Review["state"]).words).toBe("summoned for a review");
+  expect(reviewState("SUMMONED_FOR_A_REVIEW" as Review["state"])).toBe("summoned for a review");
 });

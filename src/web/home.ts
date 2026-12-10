@@ -2,27 +2,22 @@
 // rows from what src/home.ts says they hold. A repository without a cached listing gets a
 // skeleton that the server replaces once the poller has fetched it (see server.ts).
 
-import type { ChecksState, Item, ListedPR } from "../github/index.ts";
+import type { Item, ListedPR } from "../github/index.ts";
 import { NOTHING, TRACK_COMMAND, ago, type HomeSection } from "../home.ts";
+import { checksMark, reviewMark } from "../marks.ts";
 import { itemIcon, itemStateClass } from "./badge.ts";
 import { copilotSlot } from "./copilot.ts";
 import { itemHref, repoHref } from "./hrefs.ts";
 import { html, type Child, type SafeHtml } from "./html.ts";
-import { CHECKS_ICON } from "./icons.ts";
-import { flag, reviewFlag } from "./review.ts";
-
-const CHECKS_FLAG: Record<ChecksState, { tone: string; label: string }> = {
-  SUCCESS: { tone: "ok", label: "Checks: passing" },
-  FAILURE: { tone: "bad", label: "Checks: failing" },
-  PENDING: { tone: "wait", label: "Checks: running" },
-};
+import { MARK_ICON } from "./icons.ts";
+import { flag } from "./review.ts";
 
 const EMPTY_FLAG = html`<span class="pr-flag" aria-hidden="true"></span>`;
 
 /** Review decision, checks and Copilot in fixed slots, so the column keeps its width; an absent flag is an empty slot. */
 export function flags(pr: ListedPR): SafeHtml {
-  const review = reviewFlag(pr);
-  const checks = pr.checks && CHECKS_FLAG[pr.checks];
+  const review = reviewMark(pr);
+  const checks = checksMark(pr.checks);
   const copilot = copilotSlot({
     repo: pr.repo,
     number: pr.number,
@@ -32,8 +27,8 @@ export function flags(pr: ListedPR): SafeHtml {
     copilot: pr.copilot,
   });
   return html`<span class="pr-flags">${[
-    review ? flag(review.tone, review.label, review.icon) : EMPTY_FLAG,
-    checks ? flag(checks.tone, checks.label, CHECKS_ICON) : EMPTY_FLAG,
+    review ? flag(review.tone, review.label, MARK_ICON[review.key]) : EMPTY_FLAG,
+    checks ? flag(checks.tone, checks.label, MARK_ICON[checks.key]) : EMPTY_FLAG,
     copilot,
   ]}</span>`;
 }

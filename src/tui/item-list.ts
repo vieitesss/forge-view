@@ -7,7 +7,8 @@ import { text, truncate, widthOf, type Frame, type Rect, type StyleInput } from 
 
 import type { Item, ListedPR } from "../github/index.ts";
 import { ago } from "../home.ts";
-import { flagSlots, itemMark } from "./icons.ts";
+import { itemMark } from "../marks.ts";
+import { drawn, flagSlots } from "./icons.ts";
 import { palette } from "./palette.ts";
 
 /** The columns a PR's three flag slots take: a glyph and a space each. */
@@ -56,7 +57,7 @@ export function drawItem(frame: Frame, list: Rect, row: ItemRow, y: number, focu
   const { styles, theme } = frame;
   const { tone, focusBg } = palette();
   const { item, pr } = row;
-  const mark = itemMark(item);
+  const mark = drawn(itemMark(item));
   // Every style takes the focus background, so the band runs unbroken under the text.
   const paint = (input: StyleInput): number => styles.style(focused ? { ...input, bg: focusBg } : input);
   const muted = paint(theme.muted);
