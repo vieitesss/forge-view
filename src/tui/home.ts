@@ -279,10 +279,11 @@ export function homeScreen(deps: HomeDeps): Screen {
     const last = Math.max(0, model.stops.length - 1);
     const stop = model.stops[focus];
     const focused = stop?.kind === "item" ? stop : null;
-    // `gg` and `G` go to the ends of the Items, as they did before a header was focusable.
+    // `gg` and `G` go to the ends of the Items, as they did before a header was focusable; with no
+    // Items at all, they go to the ends of the stops: the first header and the last.
     const itemStops = model.stops.flatMap((row, index) => (row.kind === "item" ? [index] : []));
     const firstItem = itemStops[0] ?? 0;
-    const lastItem = itemStops.at(-1) ?? 0;
+    const lastItem = itemStops.at(-1) ?? last;
     const plain = !input.ctrl && !input.alt;
     // A paste is text, not keys: the keys that reach past the screen need a keystroke of its own.
     const alone = input.alone;

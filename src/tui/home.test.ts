@@ -457,6 +457,26 @@ test("d and u move half a page, gg and G go to the ends, and the arrows move one
   expect(focused(screen, 1)).toBe(true);
 });
 
+test("with no Items at all, G goes to the last repository's header and gg to the first", () => {
+  const screen = show({ columns: PREVIEW_MIN_COLUMNS - 1 });
+  for (const repo of ["acme/one", "acme/two", "acme/three"]) {
+    screen.store.track(repo);
+    screen.store.putRepo(repo, listing(repo, []));
+  }
+
+  // Nothing is in flight anywhere, so the stops are the three headers: `G` is the last of them.
+  const header = (repo: string): number => screen.screen().findIndex((line) => line.startsWith(repo));
+  expect(screen.app.cell(0, header("acme/one")).bg).toBe(LIGHT.focusBg);
+  screen.app.press("G");
+  expect(screen.app.cell(0, header("acme/three")).bg).toBe(LIGHT.focusBg);
+  expect(screen.app.cell(0, header("acme/one")).bg).not.toBe(LIGHT.focusBg);
+
+  screen.app.press("g");
+  screen.app.press("g");
+  expect(screen.app.cell(0, header("acme/one")).bg).toBe(LIGHT.focusBg);
+  expect(screen.app.cell(0, header("acme/three")).bg).not.toBe(LIGHT.focusBg);
+});
+
 test("the Preview says how many of its body's lines are above and below what shows", () => {
   const screen = show({ columns: 120 });
   screen.store.track("acme/busy");
