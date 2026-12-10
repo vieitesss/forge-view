@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { createTestApp, widthOf } from "tui";
 
 import type { ChangedFile } from "../github/index.ts";
-import { DIFF_HELP, DIFF_HINTS, createDiffView, diffKey, drawDiff, revealLine, type DiffIntent, type DiffRemembered } from "./diff-view.ts";
+import { DIFF_HELP, DIFF_HINTS, createDiffView, diffKey, drawDiff, measuredBreaks, revealLine, type DiffIntent, type DiffRemembered } from "./diff-view.ts";
 import { LIGHT } from "./palette.ts";
 
 /** The sketch's PR: a workflow file, a nested directory of two files, a second directory, a
@@ -843,26 +843,33 @@ test("a narrower pane re-wraps the cursor's line, and the band grows with it", (
   expect(screen.draw()[screen.bandRow() + 1]).toContain("↳");
 });
 
-test("a wrapped patch of 5,000 lines costs a fraction of a millisecond of wrap per frame", () => {
-  // The frame asks every line for its height, so a line wrapped again each frame would read the
-  // whole patch's cells again: the breaks are measured once per width, not once per draw.
+test("a wrapped patch measures its breaks once per width, not once per frame", () => {
+  // The frame asks every line for its height and again for what it draws, so a line wrapped again
+  // each frame would read the whole patch's cells again. The count of the lines measured is what
+  // says so: a clock would say how fast this machine is, which is not the claim.
   const lines = 5000;
   const patch = ["@@ -1,5000 +1,5000 @@", ...Array.from({ length: lines }, (_, i) => `+const value${i} = someFunction(argument${i}, "a longer tail ${i}");`)].join("\n");
   const screen = show({ columns: 80, rows: 40, files: [{ path: "src/big.ts", additions: lines, deletions: 0, patch }], first: "src/big.ts", remembered: { tree: "hidden", view: "stacked", wrap: "on" } });
   screen.view.folded.clear();
 
-  // Frames are what the keys redraw; the two presses are one frame each, and the first ones warm
-  // the draw up before anything is timed.
-  const frames = 30;
-  screen.press("j", "k", "j", "k", "j", "k");
-  const start = performance.now();
-  for (let i = 0; i < frames; i++) screen.press("j", "k");
-  const each = (performance.now() - start) / (frames * 2);
-
+  // The frames are what the keys redraw. These four have every line on screen measured at this
+  // width, so the frames after them have nothing left to measure.
+  screen.press("j", "k", "j", "k");
   expect(screen.view.wrap).toBe(true);
-  // Wrapping every line again each frame measured 8.6ms per frame here, and once per width
-  // measures 0.23ms: the bar sits far from both, so a slow machine is not a failure.
-  expect(each).toBeLessThan(2);
+  const measured = measuredBreaks();
+  expect(measured).toBeGreaterThan(0);
+
+  for (let i = 0; i < 30; i++) screen.press("j", "k");
+  expect(measuredBreaks()).toBe(measured);
+
+  // Another width is another set of breaks, measured once: the frame after the resize measures
+  // the lines it shows, and the one after it finds them kept.
+  screen.app.resize(200, 40);
+  screen.draw();
+  const wider = measuredBreaks();
+  expect(wider).toBeGreaterThan(measured);
+  screen.draw();
+  expect(measuredBreaks()).toBe(wider);
 });
 
 test("o and y encode the ref and the path they name, a segment at a time", () => {
