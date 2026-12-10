@@ -835,6 +835,36 @@ test("an Item that will not arrive says so instead of loading forever", async ()
   expect(missing.screen()[1]).toContain("not found");
 });
 
+test("an Item that is not there draws no age and offers only the keys that work", async () => {
+  const missing = show({ repo: "acme/busy", number: 999 });
+  missing.store.track("acme/busy");
+  missing.screen();
+  await flush();
+
+  const lines = missing.screen();
+
+  // The body says what is not there; the corner has no age to report, so it says nothing at all.
+  expect(lines[1]).toContain("not found");
+  expect(lines[0]).not.toContain("loading…");
+  expect(lines[0]).not.toContain("updated");
+  // The footer offers the keys this screen still answers, and no other: the tabs, the split and
+  // the Links list have nothing to act on.
+  expect(lines.at(-1)).toBe("R reload · ? help · q back");
+  expect(lines.at(-1)).not.toContain("1/2 tabs");
+  expect(lines.at(-1)).not.toContain("L Links");
+
+  // `R` still asks GitHub again, and is the one key it offers beyond the help and the way out.
+  missing.app.press("R");
+  await flush();
+  expect(missing.refreshed).toEqual([
+    "acme/busy#999 (pr)",
+    "acme/busy#999 (issue)",
+    "acme/busy#999 (pr)",
+    "acme/busy#999 (issue)",
+    "acme/busy",
+  ]);
+});
+
 /** A repository listing of one open PR: the row an Item page opens from before its detail lands. */
 const listedPage = (body: string): RepoItems => ({
   repo: "acme/busy",

@@ -201,6 +201,69 @@ test("Home groups In-flight PRs and then Pinned Issues under each repository, in
   expect(names.findIndex(([, seven]) => seven)).toBeLessThan(names.findIndex(([, , twelve]) => twelve));
 });
 
+test("the empty groups say it in one dim line after the groups with rows, and keep their headers", () => {
+  const screen = show({ columns: PREVIEW_MIN_COLUMNS - 1 });
+  screen.store.track("acme/busy");
+  screen.store.track("acme/quiet");
+  screen.store.track("acme/empty");
+  screen.store.putRepo("acme/busy", listing("acme/busy", [pr("acme/busy", 7, { title: "Fix the thing" })]));
+  screen.store.putRepo("acme/quiet", listing("acme/quiet", []));
+  screen.store.putRepo("acme/empty", listing("acme/empty", []));
+
+  const lines = screen.screen();
+  const text = lines.join("\n");
+  const headerOf = (repo: string): number => lines.findIndex((line) => line.startsWith(`${repo} ─`));
+  const rolled = lines.findIndex((line) => line.includes("no In-flight PRs in"));
+
+  // One line names every repository with nothing to group, after the group that has rows.
+  expect(text).toContain("no In-flight PRs in acme/quiet, acme/empty");
+  expect(text.match(/no In-flight PRs/g)).toHaveLength(1);
+  expect(rolled).toBeGreaterThan(lines.findIndex((line) => line.includes("#7 Fix the thing")));
+  expect(screen.app.cell(lines[rolled]?.indexOf("no") ?? 0, rolled).dim).toBe(true);
+
+  // Their headers stay, so the keys still reach each repository and `enter` opens it.
+  expect(headerOf("acme/quiet")).toBeGreaterThan(0);
+  expect(headerOf("acme/empty")).toBeGreaterThan(headerOf("acme/quiet"));
+  screen.app.press("j");
+  expect(screen.app.cell(0, headerOf("acme/quiet")).bg).toBe(LIGHT.focusBg);
+  screen.app.press("j");
+  expect(screen.app.cell(0, headerOf("acme/empty")).bg).toBe(LIGHT.focusBg);
+  screen.app.press("enter");
+  expect(screen.screen()[0]).toContain("Home › acme/empty");
+});
+
+test("a dim Pinned label stands before a group's Pinned Issue rows", () => {
+  const screen = busy(show({ columns: PREVIEW_MIN_COLUMNS - 1 }));
+
+  const lines = screen.screen();
+  const header = lines.findIndex((line) => line.startsWith("acme/busy ─"));
+  const label = lines.findIndex((line) => line.trimStart() === "Pinned");
+
+  // Under the repository's In-flight PR, over the Pinned Issue its header's group holds.
+  expect(label).toBeGreaterThan(header);
+  expect(label).toBeGreaterThan(lines.findIndex((line) => line.includes("#7 Fix the thing")));
+  expect(label).toBeLessThan(lines.findIndex((line) => line.includes("#12 Pin me")));
+  expect(screen.app.cell(2, label).dim).toBe(true);
+
+  // The label is no row the keys stop on: `j` goes from the PR to the Issue under it.
+  screen.app.press("j");
+  const issueRow = screen.screen().findIndex((line) => line.includes("#12 Pin me"));
+  expect(screen.app.cell(0, issueRow).bg).toBe(LIGHT.focusBg);
+});
+
+test("a blank column stands between the list, its rules included, and the Preview's box", () => {
+  const screen = busy(show({ columns: 120, rows: 24 }));
+
+  const lines = screen.screen();
+  const header = lines.findIndex((line) => line.startsWith("acme/busy ─"));
+  const box = (lines[header] ?? "").indexOf("╭");
+
+  // The repository's rule ends in a blank column, not against the Preview's corner.
+  expect(screen.app.cell(box, header).text).toBe("╭");
+  expect(screen.app.cell(box - 1, header).text).toBe(" ");
+  expect(screen.app.cell(box - 2, header).text).toBe("─");
+});
+
 test("a draw reads each repository's listing once, not once per section", () => {
   const screen = busy(show({ columns: PREVIEW_MIN_COLUMNS - 1 }));
 
@@ -429,6 +492,37 @@ test("the Preview counts one Link as one Link", () => {
   screen.store.putRepo("acme/busy", listing("acme/busy", [pr("acme/busy", 7, { links: [{ repo: "acme/busy", number: 12, kind: "mention" }] })]));
 
   expect(screen.text()).toContain("1 Link");
+});
+
+test("the Preview summarises the repository a header has the focus on, from the store alone", () => {
+  const screen = busy(show({ columns: 120, rows: 24 }));
+  screen.draw();
+  // The keys start on the first In-flight PR; `k` puts them on its repository's header.
+  screen.app.press("k");
+
+  const lines = screen.screen();
+  const top = lines.findIndex((line) => line.includes("╭  Preview  "));
+  const text = lines.join("\n");
+
+  // The repository is the Preview's title, over what the store holds for it and what `enter` opens.
+  expect(lines[top + 1]).toContain("acme/busy");
+  expect(text).toContain("2 open PRs");
+  expect(text).toContain("1 In-flight PR");
+  expect(text).toContain("1 open Issue");
+  expect(text).toContain("1 Pinned Issue");
+  expect(text).toContain("fetched just now");
+  const hint = lines.findIndex((line) => line.includes("enter opens its pull requests"));
+  expect(hint).toBeGreaterThan(top);
+  expect(screen.app.cell(lines[hint]?.indexOf("enter") ?? 0, hint).dim).toBe(true);
+
+  // A header's summary is what the store already holds: the Preview fetches nothing of its own.
+  expect(screen.refreshed).toEqual([]);
+
+  // The group with nothing in flight gets the same summary: its counts say what it holds.
+  screen.app.press("G");
+  screen.app.press("j");
+  expect(screen.text()).toContain("0 In-flight PRs");
+  expect(screen.text()).toContain("0 Pinned Issues");
 });
 
 test("the Preview counts incoming Links an Item has no Links of its own to", () => {
@@ -792,9 +886,10 @@ test("a repository with listings but nothing in flight draws its header and a di
   const lines = screen.screen();
   const header = lines.findIndex((line) => line.startsWith("prefapp/daggerverse"));
 
-  // The repository draws its header, and under it one dim line saying why it holds no Items.
+  // The repository draws its header, and the line that names the empty groups says why it holds no
+  // Items: it is the only group, so the line stands under its header.
   expect(lines[header]).toStartWith("prefapp/daggerverse ─");
-  expect(lines[header + 1]?.trimStart()).toBe("no In-flight PRs");
+  expect(lines[header + 1]?.trimStart()).toBe("no In-flight PRs in prefapp/daggerverse");
   expect(screen.app.cell(2, header + 1).dim).toBe(true);
 
   // Nothing is in flight, so the header is the row the keys are on: the hint is not a stop, and
@@ -977,14 +1072,14 @@ test("Home draws the whole screen", () => {
 
   expect(screen.screen().map((line) => line.trimEnd()).join("\n")).toMatchInlineSnapshot(`
     "Home                                                                                                    updated just now
-    acme/busy ────────────────────────────────────────────────────────╭  Preview  ─────────────────────────────────────────╮
-       #7 Fix the thing                                            │ open    acme/busy#7                               │
+    acme/busy ─────────────────────────────────────────────────────── ╭  Preview  ─────────────────────────────────────────╮
+       #7 Fix the thing                                            │ open    acme/busy#7                               │
         owner · 6m ago                                                │Fix the thing                                       │
-       #12 Pin me                                                    │owner · updated 6m ago                              │
-        owner · 2m ago                                                │ changes requested    checks failing              │
-    acme/quiet ───────────────────────────────────────────────────────│                                                    │
-      no In-flight PRs                                                │Why                                                 │
-                                                                      │                                                    │
+      Pinned                                                          │owner · updated 6m ago                              │
+       #12 Pin me                                                    │ changes requested    checks failing              │
+        owner · 2m ago                                                │                                                    │
+    acme/quiet ────────────────────────────────────────────────────── │Why                                                 │
+      no In-flight PRs in acme/quiet                                  │                                                    │
                                                                       │Because it is broken.                               │
                                                                       │                                                    │
                                                                       │                                                    │
@@ -1010,14 +1105,14 @@ test("the help overlay draws over Home", () => {
 
   expect(screen.screen().map((line) => line.trimEnd()).join("\n")).toMatchInlineSnapshot(`
     "Home                                                                                                    updated just now
-    acme/busy ────────────────────────────────────────────────────────╭  Preview  ─────────────────────────────────────────╮
-       #7 Fix the thing                                            │ open    acme/busy#7                               │
+    acme/busy ─────────────────────────────────────────────────────── ╭  Preview  ─────────────────────────────────────────╮
+       #7 Fix the thing                                            │ open    acme/busy#7                               │
         owner · 6m ago                                                │Fix the thing                                       │
-       #12 Pin me                   ╭  keys  ───────────────────────────────────────────╮ago                              │
-        owner · 2m ago               │j k, ↑ ↓            move between Items             │    checks failing              │
-    acme/quiet ──────────────────────│d u, ctrl-d ctrl-u  half a page                    │                                 │
-      no In-flight PRs               │gg / G              first Item / last Item         │                                 │
-                                     │enter l             open the Item or its repository│                                 │
+      Pinned                         ╭  keys  ───────────────────────────────────────────╮ago                              │
+       #12 Pin me                   │j k, ↑ ↓            move between Items             │    checks failing              │
+        owner · 2m ago               │d u, ctrl-d ctrl-u  half a page                    │                                 │
+    acme/quiet ──────────────────────│gg / G              first Item / last Item         │                                 │
+      no In-flight PRs in acme/quiet │enter l             open the Item or its repository│                                 │
                                      │r                   open the row's repository      │n.                               │
                                      │J K, D U            scroll the Preview             │                                 │
                                      │p                   unpin the Pinned Issue         │                                 │

@@ -467,6 +467,24 @@ test("an Item's number and state icon sit where Home puts them, and a closed PR 
 });
 
 // The whole screen, so a layout change shows in the diff as the screen it draws (as in home.test.ts).
+test("the Preview's box stands a blank column off the list, as Home's does", () => {
+  // An Issue row carries no flags, so its title runs on to the list's last column.
+  const screen = repoView(
+    { columns: 120, rows: 24 },
+    { openIssues: [issue("acme/busy", 12, { title: "Provisioner fails with 401 after the GitHub App token expires" })] },
+  );
+  screen.app.press("2");
+
+  const lines = screen.screen();
+  const box = (lines.find((line) => line.includes("╭  Preview  ")) ?? "").indexOf("╭");
+  const row = lines.findIndex((line) => line.includes("#12"));
+
+  // The title fills the list's own columns, and the column before the Preview's border stays blank.
+  expect(screen.app.cell(box, row).text).toBe("│");
+  expect(screen.app.cell(box - 2, row).text).not.toBe(" ");
+  expect(screen.app.cell(box - 1, row).text).toBe(" ");
+});
+
 test("a repository view draws the whole screen", () => {
   const screen = repoView(
     { columns: 120, rows: 24 },
@@ -476,7 +494,7 @@ test("a repository view draws the whole screen", () => {
   expect(screen.screen().map((line) => line.trimEnd()).join("\n")).toMatchInlineSnapshot(`
     "Home › acme/busy                                                                                        updated just now
       PRs · open (1) | Issues · open (1)                              ╭  Preview  ─────────────────────────────────────────╮
-       #7 Fix the thing                                             │ open    acme/busy#7                               │
+       #7 Fix the thing                                             │ open    acme/busy#7                               │
         owner · 6m ago                                                │Fix the thing                                       │
                                                                       │owner · updated 6m ago                              │
                                                                       │ review needed                                     │

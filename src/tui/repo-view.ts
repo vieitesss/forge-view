@@ -176,8 +176,8 @@ export function repoScreen(deps: RepoDeps): Screen {
 
     const muted = styles.style(theme.muted);
     // The Preview takes the body's whole height, as the sketch draws it: the tabs sit over the
-    // list alone.
-    const side = body.columns >= PREVIEW_MIN_COLUMNS ? (split(body, "columns", [-55, -45]) as [Rect, Rect]) : null;
+    // list alone, and one blank column holds the list's rows off the Preview's box.
+    const side = body.columns >= PREVIEW_MIN_COLUMNS ? (split(body, "columns", [-55, -45], 1) as [Rect, Rect]) : null;
     const [tabs, list] = split(side ? side[0] : body, "rows", [TABS_ROWS, -1]) as [Rect, Rect];
     const preview = side ? side[1] : null;
     state.previewDrawn = preview !== null;

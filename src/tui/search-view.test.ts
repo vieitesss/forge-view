@@ -166,7 +166,7 @@ test("the cursor moves down the rows and crosses from one group into the next", 
 
 test("the footer names what enter does for an Item row", () => {
   expect(footerOf("provisioner")).toBe(
-    "Search:  type to filter · ctrl-n/ctrl-p move · enter open firestartr#314 · tab focus results · esc close",
+    "Search: type to filter · ctrl-n/ctrl-p move · enter open firestartr#314 · tab focus results · esc close",
   );
 });
 
@@ -174,7 +174,7 @@ test("the footer names the offer to track, and says so on the query row", () => 
   const shown = overlay("firestartr-pro/cli");
 
   expect(footerOf("firestartr-pro/cli")).toBe(
-    "Search:  type to filter · enter track firestartr-pro/cli and open its repo view · tab focus results · esc close",
+    "Search: type to filter · enter track firestartr-pro/cli and open its repo view · tab focus results · esc close",
   );
   expect(shown.lines()[1]).toContain("not tracked");
   expect(shown.at("firestartr-pro/cli is not a Tracked Repository, so Search has no Items from it.")).toBeGreaterThan(1);
@@ -291,13 +291,19 @@ test("ctrl-n and ctrl-p move the cursor while the query still has the keys", () 
   expect(shown.state().cursor).toBe(0);
 });
 
-test("a query that finds nothing shows the count and the empty box", () => {
-  const shown = overlay("nothing matches this");
+test("a query that finds nothing says so where the rows would be, in the query as typed", () => {
+  const shown = overlay("zzz nothing here");
+  const lines = shown.lines();
 
   expect(shown.state().cursor).toBe(0);
-  expect(shown.lines()[1]).toContain("0 results");
+  expect(lines[1]).toContain("0 results");
+  // One muted line in the results area, holding the query exactly as it was typed.
+  const at = shown.at('nothing matches "zzz nothing here"');
+  expect(at).toBeGreaterThan(1);
+  expect(lines[at]).toContain('nothing matches "zzz nothing here"');
+  expect(shown.app.cell(lines[at]!.indexOf("nothing"), at).dim).toBe(true);
   expect(footer(shown.state(), search(index, shown.state().query))).toBe(
-    "Search:  type to filter · tab focus results · esc close",
+    "Search: type to filter · tab focus results · esc close",
   );
 });
 

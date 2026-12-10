@@ -141,7 +141,7 @@ function enterWords(row: SearchRow): string {
 /** The sentence along the bottom of the screen: what typing does, and what `enter` does here. */
 export function footer(state: SearchState, groups: SearchGroups): string {
   const rows = searchRows(groups);
-  const parts = ["Search:  type to filter"];
+  const parts = ["Search: type to filter"];
   if (rows.length > 1) parts.push("ctrl-n/ctrl-p move");
   const row = rows[state.cursor];
   if (row) parts.push(enterWords(row));
@@ -197,6 +197,13 @@ function drawResults(frame: Frame, inner: Rect, state: SearchState, groups: Sear
   const area = inner.rows - 2;
   // Half of what shows is one `d` or `u`, at least one row.
   state.page = Math.max(1, Math.floor(area / 2));
+
+  // A query that found nothing says so where the rows would be, holding the query as it was typed.
+  if (!lines.length) {
+    state.top = 0;
+    if (area > 0) text(frame, inner.x + 2, inner.y + 2, truncate(`nothing matches "${state.query}"`, inner.columns - 2), muted, inner);
+    return;
+  }
 
   const at = lines.findIndex((line) => line.kind === "row" && line.index === state.cursor);
   if (at >= 0) {
