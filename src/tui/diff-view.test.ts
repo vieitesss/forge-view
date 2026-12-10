@@ -3,9 +3,10 @@ import { createTestApp, widthOf } from "tui";
 
 import type { ChangedFile } from "../github/index.ts";
 import { whenHighlighted } from "../highlight.ts";
-import { DIFF_HINTS, DIFF_SECTIONS, builtLineLists, createDiffView, diffKey, drawDiff, measuredBreaks, measuredHeights, revealLine, truncateMiddle, type DiffIntent, type DiffRemembered } from "./diff-view.ts";
+import { DIFF_HINTS, DIFF_SECTIONS, builtLineLists, createDiffView, diffKey, drawDiff, measuredBreaks, measuredHeights, revealLine, truncateMiddle, type DiffRemembered } from "./diff-view.ts";
 import { FRAME_LINES, tokenisedLines } from "./diff-ink.ts";
 import { DARK, LIGHT, usePalette } from "./palette.ts";
+import type { PaneIntent } from "./screen.ts";
 
 /** The sketch's PR: a workflow file, a nested directory of two files, a second directory, a
  * binary file GitHub sends no patch for, and the lock file that starts folded. */
@@ -96,7 +97,7 @@ interface Screen {
   /** The screen row the band starts on. */
   bandRow: () => number;
   /** What `o` and `y` told the mount to do, in order. */
-  links: DiffIntent[];
+  links: PaneIntent[];
 }
 
 const show = (
@@ -117,7 +118,7 @@ const show = (
     first?: string;
   } = {},
 ): Screen => {
-  const links: DiffIntent[] = [];
+  const links: PaneIntent[] = [];
   const view = createDiffView(options.files ?? FILES, {
     remembered: options.remembered,
     remember: options.remember,

@@ -119,6 +119,8 @@ const show = (detail: HistorySource, options: { columns?: number; rows?: number 
     keys: (key) => {
       const answer = keyHistory(tab, key, detail);
       if (typeof answer !== "object") return answer;
+      // Nothing on the History puts an Item on the stack: `o` and `y` are its only answers.
+      if (answer.kind === "push") return true;
       if (answer.kind === "open") opened.push(answer.url);
       else app.frame.copy(answer.url);
       return true;

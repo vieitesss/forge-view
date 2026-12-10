@@ -14,6 +14,7 @@ import { clampListTop } from "./item-list.ts";
 import type { Lay } from "./markdown.ts";
 import { pageOf } from "./page.ts";
 import { palette } from "./palette.ts";
+import type { PaneIntent } from "./screen.ts";
 
 /** The History's keys, as its footer says them: on its tab the entry list answers more of the
  * page's keys than the page does, as the Diff does. */
@@ -39,10 +40,6 @@ export interface HistoryTab {
 
 /** The detail the tab lists: what `historyOf` reads of it, and nothing a body needs it for. */
 export type HistorySource = Pick<ItemDetail, "commits" | "comments" | "reviews" | "reviewThreads">;
-
-/** What `o` and `y` tell the page: the URL it opens on GitHub, or the one `y` copies. The page does
- * it, as it does for the Diff's own answer. */
-export type HistoryIntent = { kind: "open" | "copied"; url: string };
 
 /** A History tab with nothing on it, and its keys on the first entry a detail brings. */
 export const createHistoryTab = (): HistoryTab => ({
@@ -389,7 +386,7 @@ export function drawHistory(tab: HistoryTab, frame: Frame, pane: Rect, now: numb
  * is one line, so `enter`, `h` and `l` leave it as it is; so does a tab with nothing on it yet.
  * `o` and `y` say which URL the page opens or copies, and the page does it.
  */
-export function keyHistory(tab: HistoryTab, input: Key, detail: HistorySource | null): boolean | HistoryIntent {
+export function keyHistory(tab: HistoryTab, input: Key, detail: HistorySource | null): boolean | PaneIntent {
   const shown = detail === null ? null : refreshHistory(tab, detail);
   const entries = shown === null ? [] : historyStops(shown);
   const plain = !input.ctrl && !input.alt;

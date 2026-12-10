@@ -19,6 +19,15 @@ export type Intent =
   /** Says `y` copied this URL: the app draws the popup and retires it on its redraw tick. */
   | { kind: "copied"; url: string };
 
+/**
+ * What a tab's own key tells its page: it opens or copies the URL the cursor is on, or puts the Item
+ * the cursor names on the stack. The page does it, as it does every `Intent`.
+ */
+export type PaneIntent =
+  | { kind: "open" | "copied"; url: string }
+  /** The Item a Link, or any row that names one, puts on top of the page now. */
+  | { kind: "push"; repo: string; number: number };
+
 /** One line of the `?` overlay: the keys, and what they do on this screen. */
 export type HelpEntry = readonly [shortcut: string, meaning: string];
 

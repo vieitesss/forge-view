@@ -2,16 +2,16 @@
 // one body, and the Links list drawn over them. src/web/item.ts is where the wording and the data
 // come from; this module draws what a terminal can hold, and owns what the keys do to what is
 // drawn. The chrome, the paging, the Markdown layout and the Link rows are every screen's, and live
-// in the modules that own them; the History tab's body is history-tab.ts's.
+// in the modules that own them; the History tab's body is history-tab.ts's, and the Links list's is
+// links-tab.ts's.
 
-import { clusterAt, clusterEnd, clusterWidth, text, truncate, widthOf, wrap, type Frame, type Key, type Line, type Rect, type StyleInput } from "tui";
+import { clusterAt, clusterEnd, clusterWidth, text, truncate, widthOf, wrap, type Frame, type Key, type Line, type Rect } from "tui";
 
 import {
   behindBase,
   type BranchUpdateResult,
   type Item,
   type ItemDetail,
-  type LinkKind,
   type ListedPR,
   type MergeState,
   type ReviewThread,
@@ -20,7 +20,7 @@ import { linkRows, type LinkRow } from "../github/links.ts";
 import { historyOf } from "../history.ts";
 import { ago } from "../home.ts";
 import type { Poller } from "../poller/index.ts";
-import { cornerText, drawRule, drawScrollMark, overlay } from "./chrome.ts";
+import { cornerText, drawRule, drawScrollMark } from "./chrome.ts";
 import {
   DIFF_HINTS,
   DIFF_SECTIONS,
@@ -32,7 +32,6 @@ import {
   diffKey,
   drawDiff,
   revealLine,
-  type DiffIntent,
   type DiffRemembered,
   type DiffView,
 } from "./diff-view.ts";
@@ -44,20 +43,18 @@ import {
   historyToTop,
   keyHistory,
   refreshHistory,
-  type HistoryIntent,
   type HistoryTab,
 } from "./history-tab.ts";
-import { NF, flagSlots, flagWords, itemMark, type Mark, type Tone } from "./icons.ts";
-import { FLAGS_COLUMNS, clampListTop } from "./item-list.ts";
+import { NF, flagWords, itemMark, type Mark, type Tone } from "./icons.ts";
+import { createLinksTab, drawLinks, keyLinks, linksFooter, openLinks, type LinksCache } from "./links-tab.ts";
 import { markdownLines, type Lay } from "./markdown.ts";
 import { pageOf } from "./page.ts";
 import { palette, type Palette } from "./palette.ts";
-import type { HelpEntry, HelpSection, Intent, Screen, ScreenDeps } from "./screen.ts";
+import type { HelpEntry, HelpSection, Intent, PaneIntent, Screen, ScreenDeps } from "./screen.ts";
 import { EVERYWHERE } from "./screen.ts";
 
-/** The footer while the Links list is over the page and while `U`'s question waits: each holds the
- * page, so each says the whole footer and the app adds nothing to it. */
-const LINKS_KEYS = "Links: j k move · enter open · esc L close";
+/** What the footer says while `U`'s question waits: it holds the page, so it says the whole footer
+ * and the app adds nothing to it. */
 const CONFIRM_LINE = "Update branch? y/n";
 
 /** What the footer says to a `U` that arrived while the branch write it asked for still runs. */
@@ -277,42 +274,6 @@ function cutLeft(row: Line, columns: number): Line {
   return out;
 }
 
-/**
- * The Links list's groups, in the order the Relation Graph weighs them: what closes this Item,
- * then its parent and sub-issues, then what only mentions it. A Link that names a parent points
- * the other way, so a parent and a sub-issue are the one group.
- */
-type Group = "closing" | "sub-issue" | "mention";
-
-const GROUPS: ReadonlyArray<{ key: Group; title: string }> = [
-  { key: "closing", title: "Closing Links" },
-  { key: "sub-issue", title: "Parent and sub-issues" },
-  { key: "mention", title: "Relates to" },
-];
-
-const groupOf = (kind: LinkKind): Group => (kind === "parent" ? "sub-issue" : kind);
-
-/** How a Link reads from this Item, on the right of its row. */
-const RELATION: Record<LinkKind, string> = {
-  closing: "closes this issue",
-  "sub-issue": "sub-issue",
-  parent: "parent",
-  mention: "mentions",
-};
-
-/** How a Link reads from this Item, on the right of its row: each side of a Link says it its own
- * way, so a Link both sides record never reads the other Item's words. */
-const relationOf = (row: LinkRow, item: Item): string => {
-  if (row.kind === "closing") {
-    // On a PR, the other side's Closing Link names this PR, not the issue its own words suppose.
-    if (!row.own && item.kind === "pr") return `closes #${item.number}`;
-    return row.own ? "closed by this PR" : RELATION.closing;
-  }
-  // A Link that names a parent points the other way: the Item recording it is a sub-issue of this one.
-  if (row.kind === "parent") return row.own ? RELATION.parent : RELATION["sub-issue"];
-  return RELATION[row.kind];
-};
-
 /** What the header says about a PR's base branch: its octicon and the colour it is drawn in — the
  * terminal's own text colour for a branch to update, red for a conflict — and the words beside it. */
 interface Note {
@@ -345,45 +306,6 @@ const noteOf = (item: Item, merge: MergeState | null): Note | null => {
   return behindBase(item, merge) ? { glyph: NF.sync, ink: null, word: "behind base", tone: "muted" } : null;
 };
 
-/** The Links list's rows in the order it draws them: group by group, empty groups left out. */
-const ordered = (rows: readonly LinkRow[]): LinkRow[] =>
-  GROUPS.flatMap((group) => rows.filter((row) => groupOf(row.kind) === group.key));
-
-/** Where a Link's rows start inside the box, in its own columns, the same on every row: the state
- * icon's own column, then a PR's three flag slots, then the title — the ref under it in that one. */
-const ICON_COLUMN = 2;
-const SLOTS_COLUMN = ICON_COLUMN + 2;
-const TITLE_COLUMN = SLOTS_COLUMN + FLAGS_COLUMNS + 2;
-
-/** What stands between a Link's ref and how it reads from this Item, on the row under its title. */
-const REF_SEPARATOR = " · ";
-
-/** The narrowest the Links box draws: under this the page leaves no room for a Link, so it draws none. */
-const LEAST_COLUMNS = 24;
-
-/**
- * One drawn line of the Links list: a group's title, or one of the two rows a Link takes — the row
- * over it reads `second: false`, the row under it names the Link and how it reads from here.
- */
-type LinkLine = { row: LinkRow; at: number; second: boolean };
-type ListLine = { heading: string } | LinkLine;
-
-/** The Links list's lines as it draws them: each group's title over its Links, empty groups left out. */
-function linesOf(rows: readonly LinkRow[]): ListLine[] {
-  const lines: ListLine[] = [];
-  let at = 0;
-  for (const group of GROUPS) {
-    const members = rows.filter((row) => groupOf(row.kind) === group.key);
-    if (!members.length) continue;
-    lines.push({ heading: group.title });
-    for (const row of members) {
-      lines.push({ row, at, second: false }, { row, at, second: true });
-      at += 1;
-    }
-  }
-  return lines;
-}
-
 /** How much of a PR's History tab the detail already holds: the tab's label counts the entries and
  * the threads nested under their reviews. */
 const historyCount = (detail: ItemDetail): number =>
@@ -401,8 +323,6 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
     max: 0,
     /** How many rows of the body `d` or `u` move through: half of what shows, at least one. */
     page: 5,
-    /** The Links list: whether it is over the page, the Link its keys are on, and its first drawn line. */
-    links: { open: false, focus: 0, top: 0 },
     /** Whether `U`'s question waits for its answer. */
     confirming: false,
     /** What the last write said: the footer says it until the next key. */
@@ -610,6 +530,15 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
   /** The History tab: what it keeps between draws, between refreshes and between tabs. */
   const historyTab = createHistoryTab();
 
+  /** The Links list: whether it is over the page, the Link its keys are on, and its first drawn line. */
+  const linksTab = createLinksTab();
+
+  /** What the Links box reads of the cache: the Item each Link names, and its repository's PRs. */
+  const linksCache: LinksCache = {
+    item: (at, n) => deps.store.itemSummary(at, n),
+    openPRs: (at) => deps.store.getRepo(at)?.value.openPRs ?? [],
+  };
+
   /**
    * The History tab's entries for this detail: the adapter that carries the cursor onto the entry it
    * was on, and the folds and the scroll with it. A page with no detail yet leaves the tab as it
@@ -752,91 +681,10 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
     }
   }
 
-  /**
-   * The Links list, over the body pane, under the header and the tabs: one Link takes two rows — its
-   * title, then the row under it naming it and how it reads from here — under its group's heading.
-   * The box is as wide as the widest of those rows, its heading or its own title, never wider than
-   * the page leaves and never narrower than `LEAST_COLUMNS`: its left edge stays where it is. A box
-   * with no room for one whole Link — its two rows — does not draw at all.
-   */
-  function drawLinks(frame: Frame, pane: Rect, bottom: number, rows: readonly LinkRow[], item: Item): void {
-    const { styles, theme } = frame;
-    const muted = styles.style(theme.muted);
-    const lines = linesOf(rows);
-    const label = `Links of ${repo}#${number}`;
-    const count = `${rows.length} ${rows.length === 1 ? "Link" : "Links"}`;
-    // What the box is as wide as, past its borders: each Link's title row and the row under it, a
-    // group's heading, and its own title with the count at its right end.
-    const content = Math.max(
-      widthOf(` ${label} `) + widthOf(count) + 3,
-      ...GROUPS.map((group) => widthOf(group.title)),
-      ...rows.flatMap((row) => [
-        TITLE_COLUMN + widthOf(deps.store.itemSummary(row.repo, row.number)?.title ?? ""),
-        TITLE_COLUMN + widthOf(`${row.repo}#${row.number}`) + widthOf(REF_SEPARATOR) + widthOf(relationOf(row, item)),
-      ]),
-    );
-    const columns = Math.min(Math.max(content + 2, LEAST_COLUMNS), Math.max(0, pane.columns - 4));
-    const box: Rect = { x: pane.x + 2, y: pane.y, columns, rows: Math.min(lines.length + 2, Math.max(0, bottom - pane.y)) };
-    if (columns < LEAST_COLUMNS || box.rows < 4) return;
-    const inner = overlay(frame, box, { style: styles.style(theme.border) }, pane);
-    // The box's own title row says what it lists, and how many Links it holds.
-    text(frame, box.x + 2, box.y, truncate(` ${label} `, Math.max(0, box.columns - 4)), styles.style({ bold: true }), box);
-    text(frame, Math.max(box.x + 2, box.x + box.columns - 2 - widthOf(count)), box.y, count, muted, box);
-
-    // The cache can shrink under the open list: the focus follows the Links that remain.
-    const focus = Math.max(0, Math.min(state.links.focus, rows.length - 1));
-    state.links.focus = focus;
-    const at = Math.max(0, lines.findIndex((line) => "row" in line && line.at === focus && !line.second));
-    // The list scrolls so the whole focused Link — both of its rows — stays in the box.
-    state.links.top = clampListTop({ top: state.links.top, rows: inner.rows, total: lines.length }, at, 2);
-
-    const shown = lines.slice(state.links.top, state.links.top + inner.rows);
-    for (const [offset, line] of shown.entries()) {
-      const y = inner.y + offset;
-      if ("heading" in line) text(frame, inner.x, y, line.heading, styles.style(theme.heading), inner);
-      else drawLink(frame, inner, line, y, line.at === focus, item);
-    }
-  }
-
   /** The PR a Link names, as its repository's cached listing carries it: the fields its three flag
    * slots read. A Link to an Issue, or to a PR only its own page holds, has none. */
   const inListing = (at: string, n: number): ListedPR | null =>
     deps.store.getRepo(at)?.value.openPRs.find((pr) => pr.number === n) ?? null;
-  const listedPR = (row: LinkRow): ListedPR | null => inListing(row.repo, row.number);
-
-  /**
-   * One of a Link's two rows. The row over it carries the state of the Item it names when the cache
-   * knows it, a PR's three flag slots, and the title; the row under it names the Link and how it
-   * reads from here, its icon's column left blank. A focused Link paints both of its rows.
-   */
-  function drawLink(frame: Frame, inner: Rect, line: LinkLine, y: number, focused: boolean, item: Item): void {
-    const { styles, theme } = frame;
-    const { row, second } = line;
-    const { focusBg, tone: ink } = palette();
-    const known = deps.store.itemSummary(row.repo, row.number);
-    const mark = known ? itemMark(known) : null;
-    const tone = ink[mark?.tone ?? "muted"];
-    const paint = (input: StyleInput): number => styles.style(focused ? { ...input, bg: focusBg } : input);
-    if (focused) text(frame, inner.x, y, " ".repeat(inner.columns), paint({}), inner);
-    if (second) {
-      const x = text(frame, inner.x + TITLE_COLUMN, y, `${row.repo}#${row.number}`, paint({ fg: tone }), inner);
-      const relationX = text(frame, x, y, REF_SEPARATOR, paint(theme.muted), inner);
-      const room = Math.max(0, inner.x + inner.columns - relationX);
-      text(frame, relationX, y, truncate(relationOf(row, item), room), paint(theme.muted), inner);
-      return;
-    }
-    text(frame, inner.x + ICON_COLUMN, y, mark?.glyph ?? "·", paint({ fg: tone }), inner);
-    // Three slots every time, so every row leaves the same column for them and an empty one keeps
-    // its width.
-    const pr = listedPR(row);
-    if (pr) {
-      for (const [i, flag] of flagSlots(pr).entries()) {
-        if (flag) text(frame, inner.x + SLOTS_COLUMN + i * 2, y, flag.glyph, paint({ fg: ink[flag.tone] }), inner);
-      }
-    }
-    // A Link whose title the cache does not hold yet draws none: the row under it still names it.
-    text(frame, inner.x + TITLE_COLUMN, y, truncate(known?.title ?? "", Math.max(0, inner.columns - TITLE_COLUMN)), paint({}), inner);
-  }
 
   /** Draws the page and says how old the Item on it is. */
   function draw(frame: Frame, body: Rect): string | null {
@@ -919,44 +767,17 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
       else drawHistory(historyFor(detail), frame, history, now, panelLay());
     }
 
-    if (state.links.open && detail !== null) drawLinks(frame, content, bottom, ordered(links), detail.item);
+    if (linksTab.open && detail !== null) drawLinks(linksTab, frame, content, bottom, rowsOf(detail.item), detail.item, linksCache);
     return corner;
   }
 
-  /** The keys the Links list answers: it holds the page until it closes. */
-  function linksKey(input: Key, detail: ItemDetail): boolean | Intent {
-    const plain = !input.ctrl && !input.alt;
-    const rows = ordered(rowsOf(detail.item));
-    const last = rows.length - 1;
-    // The cache can shrink under the open list: the focus follows the Links that remain.
-    state.links.focus = Math.max(0, Math.min(state.links.focus, last));
-    // The list holds the page: the keys that would leave the page close the list instead.
-    if (input.name === "escape" || (plain && (input.text === "h" || input.text === "L" || input.text === "q" || input.text === "?"))) {
-      state.links.open = false;
-      return true;
-    }
-    if (input.name === "down" || (plain && input.text === "j")) {
-      state.links.focus = Math.max(0, Math.min(last, state.links.focus + 1));
-      return true;
-    }
-    if (input.name === "up" || (plain && input.text === "k")) {
-      state.links.focus = Math.max(0, state.links.focus - 1);
-      return true;
-    }
-    if (input.name === "enter" || (plain && input.text === "l")) {
-      const row = rows[state.links.focus];
-      if (row === undefined) return true;
-      state.links.open = false;
-      // The Item the Link names goes on top of this one: the breadcrumb shows the stack.
-      return { kind: "push", screen: itemScreen(deps, row.repo, row.number) };
-    }
-    return false;
-  }
-
-  /** The pane's answer as the page's: `o` opens the cursor's thing on GitHub, and `y` copies it the
-   * way the Overview's `y` copies the Item's link. The Diff and the History both answer so. */
-  function paneAnswer(answer: boolean | DiffIntent | HistoryIntent, frame: Frame): boolean | Intent {
+  /** The pane's answer as the page's: `o` opens the cursor's thing on GitHub, `y` copies it the way
+   * the Overview's `y` copies the Item's link, and `enter` on a Link puts its Item on the stack. The
+   * Diff, the History and the Links list all answer so. */
+  function paneAnswer(answer: boolean | PaneIntent, frame: Frame): boolean | Intent {
     if (typeof answer === "boolean") return answer;
+    // The Item the Link names goes on top of this one: the breadcrumb shows the stack.
+    if (answer.kind === "push") return { kind: "push", screen: itemScreen(deps, answer.repo, answer.number) };
     if (answer.kind === "open") {
       deps.open(answer.url);
       return true;
@@ -986,7 +807,7 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
       if (detail && plain && alone && input.text === "y") void update(detail.item);
       return true;
     }
-    if (state.links.open && detail) return linksKey(input, detail);
+    if (linksTab.open && detail) return paneAnswer(keyLinks(linksTab, input, rowsOf(detail.item)), frame);
     if (input.name === "mouse") {
       // The Diff's own tab hands the mouse to the Diff, which owns the edge between its panes as it
       // owns their keys; everywhere else the page's two panes take it.
@@ -1105,14 +926,7 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
       }
     }
 
-    if (plain && input.text === "L" && alone && detail) {
-      const rows = ordered(rowsOf(detail.item));
-      if (!rows.length) return false;
-      state.links.open = true;
-      state.links.focus = 0;
-      state.links.top = 0;
-      return true;
-    }
+    if (plain && input.text === "L" && alone && detail) return openLinks(linksTab, rowsOf(detail.item));
     if (plain && input.text === "U" && alone && detail) {
       // Nothing for the branch to catch up on, or no branch at all: the footer says why it wrote
       // nothing, so the key answers on every Item rather than only on the ones it can write.
@@ -1164,7 +978,7 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
     // the keys every screen answers.
     footer: () =>
       state.notice ??
-      (state.confirming ? CONFIRM_LINE : state.links.open ? LINKS_KEYS : state.missing ? MISSING_KEYS : null),
+      (state.confirming ? CONFIRM_LINE : (linksFooter(linksTab) ?? (state.missing ? MISSING_KEYS : null))),
     helpTitle: () => `Keys on the ${TAB_LABEL[state.tab]}`,
     help: () =>
       state.missing
