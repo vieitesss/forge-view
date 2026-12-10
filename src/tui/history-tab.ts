@@ -9,8 +9,8 @@ import { drawLines, text, truncate, widthOf, type Frame, type Key, type Line, ty
 import type { ReviewThread } from "../github/index.ts";
 import { historyOf, type HistoryEvent, type HistorySource } from "../history.ts";
 import { ago } from "../home.ts";
-import { reviewState, type Tone } from "../marks.ts";
-import { FOLD, NF, reviewStateMark } from "./icons.ts";
+import { reviewState, reviewStateMark, type Tone } from "../marks.ts";
+import { FOLD, NF, drawn } from "./icons.ts";
 import { clampListTop } from "./item-list.ts";
 import type { Lay } from "./markdown.ts";
 import { pageOf } from "./page.ts";
@@ -247,7 +247,7 @@ function historyMark(entry: HistoryEvent): { glyph: string; tone: Tone | null } 
     case "thread":
       return { glyph: NF.thread, tone: null };
     case "review": {
-      const mark = reviewStateMark(entry.review.state);
+      const mark = drawn(reviewStateMark(entry.review.state));
       return { glyph: mark.glyph, tone: mark.tone };
     }
   }

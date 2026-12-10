@@ -7,10 +7,10 @@ import { drawBox, drawLines, text, truncate, widthOf, wrap, type Frame, type Key
 import type { Item, ListedPR } from "../github/index.ts";
 import { linkRows } from "../github/links.ts";
 import { ago } from "../home.ts";
-import type { Tone } from "../marks.ts";
+import { itemMark, type Tone } from "../marks.ts";
 import type { Store } from "../store/index.ts";
 import { ageText, drawScrollMark } from "./chrome.ts";
-import { flagWords, itemMark, type Mark } from "./icons.ts";
+import { drawn, flagWords, type Drawn } from "./icons.ts";
 import type { ItemRow } from "./item-list.ts";
 import type { Lay } from "./markdown.ts";
 import { pageOf } from "./page.ts";
@@ -24,7 +24,7 @@ export interface PreviewSubject {
   item: Item;
   /** The PR's flags in the words the Item's header says them in, count included when its detail is
    * cached; empty for an Issue, which carries none. */
-  flags: Mark[];
+  flags: Drawn[];
   links: number;
 }
 
@@ -161,7 +161,7 @@ export function drawPreview(frame: Frame, rect: Rect, subject: PreviewSubject | 
     return;
   }
   const { item } = subject;
-  const mark = itemMark(item);
+  const mark = drawn(itemMark(item));
   const ink = styles.style({ fg: palette().tone[mark.tone] });
 
   let y = inner.y;

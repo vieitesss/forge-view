@@ -6,7 +6,7 @@
 
 import type { CopilotStatus, ItemState } from "../github/index.ts";
 import { copilotMark, type Tone } from "../marks.ts";
-import { COPILOT_ICON } from "./icons.ts";
+import { COPILOT_ICON, MARK_ICON } from "./icons.ts";
 import { html, type SafeHtml } from "./html.ts";
 
 /** The class a tone is drawn in: Copilot's colours are named after the Verdicts that wear them. */
@@ -35,8 +35,8 @@ export interface CopilotSubject {
 const EMPTY_SLOT = html`<span class="pr-copilot" aria-hidden="true"></span>`;
 
 /** The icon in its slot with no button: a status to show, nothing to ask for. */
-const iconSlot = (className: string, label: string): SafeHtml =>
-  html`<span class="pr-copilot"><span class="${className}" role="img" title="${label}" aria-label="${label}">${COPILOT_ICON}</span></span>`;
+const iconSlot = (className: string, label: string, icon: SafeHtml): SafeHtml =>
+  html`<span class="pr-copilot"><span class="${className}" role="img" title="${label}" aria-label="${label}">${icon}</span></span>`;
 
 /**
  * The icon in its fixed slot. A pending request outranks a Verdict: the newer review is the
@@ -48,13 +48,14 @@ const iconSlot = (className: string, label: string): SafeHtml =>
  */
 export function copilotSlot(subject: CopilotSubject): SafeHtml {
   const mark = copilotMark(subject.copilot);
+  const icon = mark ? MARK_ICON[mark.key] : COPILOT_ICON;
   const label = mark ? mark.label : REQUEST_LABEL;
   const className = mark ? `copilot ${TONE_CLASS[mark.tone]}` : "copilot";
 
   if (subject.state !== "OPEN" || (subject.own && subject.isDraft)) {
-    return mark ? iconSlot(className, label) : EMPTY_SLOT;
+    return mark ? iconSlot(className, label, icon) : EMPTY_SLOT;
   }
 
   const disabled = (subject.copilot?.pending ?? false) && html` disabled`;
-  return html`<span class="pr-copilot"><button class="${className}" type="button" data-copilot="${`${subject.repo}#${subject.number}`}" title="${label}" aria-label="${label}"${disabled}>${COPILOT_ICON}</button></span>`;
+  return html`<span class="pr-copilot"><button class="${className}" type="button" data-copilot="${`${subject.repo}#${subject.number}`}" title="${label}" aria-label="${label}"${disabled}>${icon}</button></span>`;
 }

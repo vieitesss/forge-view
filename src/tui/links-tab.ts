@@ -7,8 +7,9 @@ import { text, truncate, widthOf, type Frame, type Key, type Rect, type StyleInp
 
 import type { Item, LinkKind, ListedPR } from "../github/index.ts";
 import type { LinkRow } from "../github/links.ts";
+import { itemMark } from "../marks.ts";
 import { overlay } from "./chrome.ts";
-import { flagSlots, itemMark } from "./icons.ts";
+import { drawn, flagSlots } from "./icons.ts";
 import { FLAGS_COLUMNS, clampListTop } from "./item-list.ts";
 import { palette } from "./palette.ts";
 import type { PaneIntent } from "./screen.ts";
@@ -116,7 +117,7 @@ function drawLink(frame: Frame, inner: Rect, line: LinkLine, y: number, focused:
   const { row, second } = line;
   const { focusBg, tone: ink } = palette();
   const known = cache.item(row.repo, row.number);
-  const mark = known ? itemMark(known) : null;
+  const mark = drawn(known ? itemMark(known) : null);
   const tone = ink[mark?.tone ?? "muted"];
   const paint = (input: StyleInput): number => styles.style(focused ? { ...input, bg: focusBg } : input);
   if (focused) text(frame, inner.x, y, " ".repeat(inner.columns), paint({}), inner);

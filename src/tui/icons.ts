@@ -3,17 +3,8 @@
 // src/marks.ts's, which names a mark's octicon and its tone; this module draws it. Each is one Nerd
 // Font glyph, which a terminal with a Nerd Font shows in a single cell.
 
-import { type CheckRun, type ChecksState, type CopilotStatus, type Item, type ListedPR, type Review } from "../github/index.ts";
-import {
-  checksMark as checksMeaning,
-  copilotMark as copilotMeaning,
-  itemMark as itemMeaning,
-  reviewMark as reviewMeaning,
-  reviewStateMark as reviewStateMeaning,
-  type Mark as MarkMeaning,
-  type MarkKey,
-  type Tone,
-} from "../marks.ts";
+import type { CheckRun, ListedPR } from "../github/index.ts";
+import { checksMark, copilotMark, reviewMark, type Mark, type MarkKey, type Tone } from "../marks.ts";
 
 /**
  * The octicons' code points, as the Nerd Fonts project assigns them (`nf-oct-*`). Their glyphs
@@ -44,7 +35,7 @@ export const FOLD = { open: "▾", closed: "▸" } as const;
 
 /** A mark from src/marks.ts as the TUI draws it: the NF glyph its key names, the colour its tone
  * names, and the word the Preview says for it. */
-export interface Mark {
+export interface Drawn {
   glyph: string;
   tone: Tone;
   word: string;
@@ -65,35 +56,12 @@ const GLYPH: Record<MarkKey, string> = {
   copilot: NF.copilot,
 };
 
-/** A mark as this front end draws it. */
-const drawn = (mark: MarkMeaning): Mark => ({ glyph: GLYPH[mark.key], tone: mark.tone, word: mark.word });
-
-/** An Item's state as the icon it is drawn with, the colour, and its word: the list's row 1 and the Preview's head. */
-export const itemMark = (item: Pick<Item, "kind" | "state" | "isDraft">): Mark => drawn(itemMeaning(item));
-
-/** A PR's review flag, when it has one: a draft carries none, and an undecided PR needs a review. */
-export const reviewMark = (pr: Pick<ListedPR, "isDraft" | "reviewDecision">): Mark | null => {
-  const mark = reviewMeaning(pr);
-  return mark ? drawn(mark) : null;
-};
-
-/** A review's own state as the mark its History entry leads with. */
-export const reviewStateMark = (state: Review["state"]): Mark => drawn(reviewStateMeaning(state));
-
-/**
- * A PR's checks flag as this front end draws it, its word counting the runs the caller holds; null
- * when GitHub reported no checks at all.
- */
-export const checksMark = (checks: ChecksState | null, runs: readonly CheckRun[] | null = null): Mark | null => {
-  const mark = checksMeaning(checks, runs);
-  return mark ? drawn(mark) : null;
-};
-
-/** A PR's Copilot Verdict, or the review it is waiting for; null when GitHub was not asked. */
-export const copilotMark = (copilot: CopilotStatus | null): Mark | null => {
-  const mark = copilotMeaning(copilot);
-  return mark ? drawn(mark) : null;
-};
+/** A mark as this front end draws it, or null when the caller holds no mark to draw. */
+export function drawn(mark: Mark): Drawn;
+export function drawn(mark: Mark | null): Drawn | null;
+export function drawn(mark: Mark | null): Drawn | null {
+  return mark ? { glyph: GLYPH[mark.key], tone: mark.tone, word: mark.word } : null;
+}
 
 /**
  * A row's three flag slots, in their fixed order — review, checks, Copilot — with null where a PR
@@ -101,7 +69,7 @@ export const copilotMark = (copilot: CopilotStatus | null): Mark | null => {
  */
 export const flagSlots = (
   pr: Pick<ListedPR, "isDraft" | "reviewDecision" | "checks" | "copilot">,
-): Array<Mark | null> => [reviewMark(pr), checksMark(pr.checks), copilotMark(pr.copilot)];
+): Array<Drawn | null> => [reviewMark(pr), checksMark(pr.checks), copilotMark(pr.copilot)].map((mark) => drawn(mark));
 
 /**
  * A PR's flags in the words every screen says them in — the review, the checks, Copilot's Verdict —
@@ -111,5 +79,7 @@ export const flagSlots = (
 export const flagWords = (
   pr: Pick<ListedPR, "isDraft" | "reviewDecision" | "checks" | "copilot">,
   runs: readonly CheckRun[] | null = null,
-): Mark[] =>
-  [reviewMark(pr), checksMark(pr.checks, runs), copilotMark(pr.copilot)].filter((mark): mark is Mark => mark !== null);
+): Drawn[] =>
+  [reviewMark(pr), checksMark(pr.checks, runs), copilotMark(pr.copilot)]
+    .map((mark) => drawn(mark))
+    .filter((mark): mark is Drawn => mark !== null);

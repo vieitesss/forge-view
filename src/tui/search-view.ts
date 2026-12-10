@@ -6,10 +6,11 @@ import { text, truncate, widthOf, wrap, type Frame, type Key, type Rect, type St
 
 import type { ItemKind, ItemState } from "../github/types.ts";
 import { ago } from "../home.ts";
+import { itemMark } from "../marks.ts";
 import { repoShort } from "../repo-id.ts";
 import type { RepoCounts, SearchGroups, SearchHit, UntrackedRef } from "../search.ts";
 import { drawRule, drawScrollMark, overlay } from "./chrome.ts";
-import { NF, flagSlots, itemMark, type Mark } from "./icons.ts";
+import { NF, drawn, flagSlots, type Drawn } from "./icons.ts";
 import { palette } from "./palette.ts";
 
 /** A PR's three flags — review, checks, Copilot — in their fixed slots, each one cell wide with a
@@ -18,7 +19,7 @@ const FLAG_SLOTS = 3;
 const SLOT_WIDTH = 2;
 
 /** The open row's mark: an Item Forge View does not hold, so its state is unknown. */
-const OPEN_MARK: Mark = { glyph: NF.dot, tone: "muted", word: "not held" };
+const OPEN_MARK: Drawn = { glyph: NF.dot, tone: "muted", word: "not held" };
 
 /** The groups' headings, in the order the picker shows them, with the rows each one holds. */
 const GROUP_LABELS: ReadonlyArray<readonly [string, (groups: SearchGroups) => SearchHit[]]> = [
@@ -250,7 +251,7 @@ function drawResults(frame: Frame, rect: Rect, inner: Rect, state: SearchState, 
 
     if (row.kind === "untracked") continue;
     // The row's mark: an Item's own state, the open row's own, or the repository's octicon.
-    const mark = row.kind === "open" ? OPEN_MARK : isItemHit(row.hit) ? itemMark(row.hit) : null;
+    const mark = row.kind === "open" ? OPEN_MARK : isItemHit(row.hit) ? drawn(itemMark(row.hit)) : null;
     if (row.kind === "repo") text(frame, inner.x + 2, y, NF.repo, paint({}), inner);
     else if (mark) text(frame, inner.x + 2, y, mark.glyph, paint({ fg: tone[mark.tone] }), inner);
     const labelWidthHere = row.kind === "repo" ? Math.max(0, endX - labelX) : labelWidth;
