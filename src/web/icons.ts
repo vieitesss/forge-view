@@ -74,7 +74,8 @@ const CHECKS_ICON = spriteIcon("checks");
 /** Copilot's own octicon: the one mark a PR row carries for Copilot's review. */
 export const COPILOT_ICON = spriteIcon("copilot");
 
-/** A Pinned Issue: GitHub's pin octicon, the TUI's Repository view drawing it on the Issue's row. */
+/** A Pinned Issue: GitHub's pin octicon, here only so `MARK_ICON` stays exhaustive: no mark the
+ * website draws carries this key. */
 const PINNED_ICON = spriteIcon("pinned");
 
 /**
