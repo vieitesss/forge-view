@@ -226,6 +226,102 @@ test("pin of an Issue the cache does not hold reads that one Issue from GitHub, 
   expect(s.isPinned("acme/busy", 3)).toBe(true);
 });
 
+/** gh's answer when GitHub has no node of that field: a 200 whose payload carries the refusal. */
+const noSuchIssue = (number: number): GhResponse => ({
+  status: 200,
+  body: JSON.stringify({
+    data: { repository: { issue: null } },
+    errors: [{ type: "NOT_FOUND", message: `Could not resolve to an Issue with the number of ${number}.` }],
+  }),
+  stderr: "",
+  headers: {},
+});
+
+/** The same refusal for the PR read, which names a PullRequest rather than an Issue. */
+const noSuchPullRequest = (number: number): GhResponse => ({
+  status: 200,
+  body: JSON.stringify({
+    data: { repository: { pullRequest: null } },
+    errors: [{ type: "NOT_FOUND", message: `Could not resolve to a PullRequest with the number of ${number}.` }],
+  }),
+  stderr: "",
+  headers: {},
+});
+
+/** One PR as its own query answers it, with nothing beside it. */
+const rawPr = (number: number): unknown => ({
+  number,
+  title: `PR ${number}`,
+  state: "OPEN",
+  url: `https://github.com/Acme/Busy/pull/${number}`,
+  updatedAt: "2026-11-30T22:04:00Z",
+  body: "",
+  bodyHTML: "",
+  author: { login: "owner" },
+  isDraft: false,
+  headRefName: "feature/busy",
+  baseRefName: "main",
+  isCrossRepository: false,
+  viewerDidAuthor: false,
+  closingIssuesReferences: { nodes: [] },
+  comments: { pageInfo: { hasNextPage: false, endCursor: null }, nodes: [] },
+  reviews: { pageInfo: { hasNextPage: false, endCursor: null }, nodes: [] },
+  reviewThreads: { pageInfo: { hasNextPage: false, endCursor: null }, nodes: [] },
+  commits: { nodes: [] },
+});
+
+/** gh answering the Issue read and the PR read `fv pin` falls back to, and the REST file list a
+ * PR read asks for; `asked` says which of the two Item reads it was sent. */
+const kindRunner = (issue: GhResponse, pull: GhResponse): { runner: GhRunner; asked: string[] } => {
+  const asked: string[] = [];
+  return {
+    asked,
+    runner: async (args, input) => {
+      if (!args.includes("graphql")) return { status: 200, body: "[]", stderr: "", headers: {} };
+      if ((input ?? "").includes("pullRequest(number")) {
+        asked.push("pullRequest");
+        return pull;
+      }
+      asked.push("issue");
+      return issue;
+    },
+  };
+};
+
+test("pin of a PR the cache does not hold says only an Issue can be pinned, after reading the PR", async () => {
+  const s = open();
+  await trackedWith(s);
+  const gh = kindRunner(noSuchIssue(12), { status: 200, body: JSON.stringify({ data: { repository: { nameWithOwner: "Acme/Busy", pullRequest: rawPr(12) } } }), stderr: "", headers: {} });
+
+  await expect(pinsCommand(s, ["pin", "acme/busy#12"], gh.runner)).rejects.toThrow("Only an Issue can be pinned");
+  expect(gh.asked).toEqual(["issue", "pullRequest"]);
+  expect(s.pins()).toEqual([]);
+});
+
+test("pin of a number GitHub has no Item at says the Issue is not known yet", async () => {
+  const s = open();
+  await trackedWith(s);
+  const gh = kindRunner(noSuchIssue(99), noSuchPullRequest(99));
+
+  await expect(pinsCommand(s, ["pin", "acme/busy#99"], gh.runner)).rejects.toThrow("This Issue is not known yet");
+  expect(s.pins()).toEqual([]);
+});
+
+test("pin whose read fails for any other reason answers with the error, not a refusal", async () => {
+  const s = open();
+  await trackedWith(s);
+  const failing: GhRunner = async () => ({ status: 500, body: JSON.stringify({ message: "Server Error" }), stderr: "", headers: {} });
+  const unreachable: GhRunner = async () => {
+    throw new Error("gh: could not resolve host: api.github.com");
+  };
+
+  const failed = await pinsCommand(s, ["pin", "acme/busy#3"], failing).catch((error: unknown) => String(error));
+  expect(failed).toContain("failed (500)");
+  expect(failed).not.toContain("not known yet");
+  await expect(pinsCommand(s, ["pin", "acme/busy#3"], unreachable)).rejects.toThrow("could not resolve host");
+  expect(s.pins()).toEqual([]);
+});
+
 test("pin refuses an untracked repository, without reading GitHub for it", async () => {
   const s = open();
   const gh = issueRunner();
