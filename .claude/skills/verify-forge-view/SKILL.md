@@ -46,7 +46,7 @@ fvv sandbox --fresh prefapp/daggerverse   # empty store, track the repo, start t
 - **Usable** means the repository page lists Items. The first GitHub fetch takes several seconds, and skeletons (`.skel`) stand until it lands.
 - Without `--fresh`, `fvv sandbox` reuses the running sandbox and only tracks the repositories you name.
 - There is **one sandbox per checkout**. If doctor shows a sandbox that you did not start, another agent owns it. Do not use `--fresh` on it (`fvv sandbox` refuses) and do not stop it. Use the scripted lane instead, or work in a separate git worktree.
-- A worktree starts without a store. `fvv sandbox` (without `--fresh`) and `fvv tui start` copy the main checkout's `.sandbox/forge-view.db` into it once, through `sqlite3 -readonly … ".backup …"`, and print `copied .sandbox/forge-view.db from <main checkout>`. `--fresh` skips the copy. `~/.forge-view` is never read or copied.
+- A worktree starts without a store. `fvv sandbox` (without `--fresh`) and `fvv tui start` copy the main checkout's `.sandbox/forge-view.db` into it once, through SQLite's own `.backup`, and print `copied .sandbox/forge-view.db from <main checkout>`. `--fresh` skips the copy. `~/.forge-view` is never read or copied.
 - Inside Rex, the sandbox also opens a minimized floating pane that tails the log. `fvv cleanup` closes it.
 - Review overlay: `fvv sandbox --review owner/name`. Any flag restarts the sandbox.
 

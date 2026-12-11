@@ -57,7 +57,11 @@ ensure_store() {
   mkdir -p "$root/.sandbox"
   # A store that is gone leaves its write-ahead log behind; a mismatched one would spoil the copy.
   rm -f "$root/.sandbox/forge-view.db-wal" "$root/.sandbox/forge-view.db-shm"
-  sqlite3 -readonly "$main/.sandbox/forge-view.db" ".backup '$root/.sandbox/forge-view.db'"
+  # `-readonly` cannot open a WAL store whose last connection closed (SQLite: "unable to open
+  # database file (14)", because it would have to create the -shm), so a read-write connection is
+  # the fallback. It reads the store and lets SQLite keep that bookkeeping; it never writes data.
+  sqlite3 -readonly "$main/.sandbox/forge-view.db" ".backup '$root/.sandbox/forge-view.db'" ||
+    sqlite3 "$main/.sandbox/forge-view.db" ".backup '$root/.sandbox/forge-view.db'"
   echo "copied .sandbox/forge-view.db from $main"
 }
 
