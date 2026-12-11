@@ -1,7 +1,8 @@
 // The Markdown layout engine every screen with a body draws through: a body laid out the way the
 // renderer draws it, its fenced blocks read a frame at a time and coloured by their language, its
 // diffs in GitHub's colours, its code blocks laid one line to a row when wrapping is off, and — with
-// wrapping on — every row a code line goes on in opening with the Diff tab's continuation mark.
+// wrapping on — every row a code line goes on in opening with the Diff tab's continuation mark, where
+// the block has a column to give it.
 
 import { clusterAt, clusterEnd, clusterWidth, createMarkdown, mergeStyles, widthOf, type Color, type Frame, type Line } from "tui";
 
@@ -114,11 +115,10 @@ function blockCells(rows: readonly Line[], columns: number): number {
 }
 
 /**
- * `text` cut into the rows a code block gives a line: the first holds `cells` of it, and each row
- * after it one cell less, since the continuation mark sits in the block's first column of those. Cut
- * between characters, as the renderer cuts a block's line, never inside one.
+ * `text`, the rest of a code line, cut into the rows the block gives it: each holds `room` cells of
+ * it, cut between characters, as the renderer cuts a block's line, never inside one.
  */
-function cutRows(text: string, cells: number): string[] {
+function cutRows(text: string, room: number): string[] {
   const pieces: string[] = [];
   let start = 0;
   let used = 0;
@@ -126,8 +126,6 @@ function cutRows(text: string, cells: number): string[] {
   while (at < text.length) {
     const packed = clusterAt(text, at);
     const width = clusterWidth(packed);
-    // A line's first row is as wide as the block; every row under it starts with the mark.
-    const room = Math.max(1, cells - (pieces.length > 0 ? 1 : 0));
     if (used + width > room && used > 0) {
       pieces.push(text.slice(start, at));
       start = at;
@@ -140,10 +138,21 @@ function cutRows(text: string, cells: number): string[] {
   return pieces;
 }
 
+/** Whether a wrapped line's rows after the first carry the continuation mark: only a block with room
+ * for a mark and a character both, since a mark a block cannot hold would stand on a character of the
+ * line rather than in front of it. */
+const showsMark = (cells: number): boolean => cells > 1;
+
+/** How much of the line a row after a wrapped line's first holds: the block's `cells` less the mark's
+ * own cell, or the whole block where it carries no mark. */
+const restCells = (cells: number): number => Math.max(1, cells - (showsMark(cells) ? 1 : 0));
+
 /** One of a wrapped line's rows after the first: the block's prefix, the continuation mark in the
- * block's first column, and the stretch of the line the row holds after it. */
-function continuedRow(prefix: Line, piece: string, mark: number, text: number): Line {
-  return [...prefix, { text: CONTINUED, style: mark }, { text: piece, style: text }];
+ * block's first column, and the stretch of the line the row holds after it. A row of a block too
+ * narrow for a mark holds the stretch alone, with no character left out from under a mark. */
+function continuedRow(prefix: Line, piece: string, mark: number | null, text: number): Line {
+  const rest = { text: piece, style: text };
+  return mark === null ? [...prefix, rest] : [...prefix, { text: CONTINUED, style: mark }, rest];
 }
 
 /** A code block's own style with a token's colour over it: the token replaces the block's text colour
@@ -176,10 +185,12 @@ interface Run {
   rows: Line[];
 }
 
-/** What `row` says, the gaps a wrap puts between its pieces left out: the text two layouts of one body
- * hold in common, one a row of its own and the other the piece of a row. */
+/** What `row` says, the gaps a wrap puts between its pieces and the bar of a quote the renderer
+ * redraws on each of them left out: the text two layouts of one body hold in common, one a row of its
+ * own and the other the piece of a row. A quoted row's bars are drawn once on the wide layout's row
+ * and once on every piece the pane's layout makes of it, so neither layout says them. */
 function bareText(row: Line): string {
-  return rowText(row).replace(/\s+/gu, "");
+  return rowText(row).replace(/^[\s│]+/u, "").replace(/\s+/gu, "");
 }
 
 /**
@@ -346,10 +357,12 @@ function drawDiff(rows: readonly Line[], lines: readonly string[], frame: Frame,
     const colour = (spans: Line): Line => (ink === null ? spans : spans.map((span) => ({ text: span.text, style: ink })));
     out.push(ink === null ? head : banded(colour(head), ink, columns));
     if (mine.length === 1) continue;
-    // The mark stands where the line's own marker did, and the line's rest follows it one column in.
+    // The mark stands where the line's own marker did, and the line's rest follows it one column in —
+    // where the block has a column to give the mark at all.
     const text = ink ?? head[head.length - 1]?.style ?? 0;
-    for (const piece of cutRows(mine.slice(1).map(codeText).join(""), cells - 1)) {
-      const row = continuedRow(colour(head.slice(0, -1)), piece, diffMark(kind, frame), text);
+    const mark = showsMark(cells) ? diffMark(kind, frame) : null;
+    for (const piece of cutRows(mine.slice(1).map(codeText).join(""), restCells(cells))) {
+      const row = continuedRow(colour(head.slice(0, -1)), piece, mark, text);
       out.push(ink === null ? row : banded(row, ink, columns));
     }
   }
@@ -470,11 +483,12 @@ function inkedRows(rows: readonly Line[], written: readonly string[], tokens: Hi
     if (head === undefined) continue;
     out.push(codeText(head) && isCodeRow(head, code) ? inkedRow(head, ink, 0, frame, code) : head);
     if (mine.length === 1) continue;
-    // The line's rest, cut again one cell narrower for the mark, keeps the offsets its tokens are read
-    // from: a piece starts where the one before it ended.
+    // The line's rest, cut again for the mark, keeps the offsets its tokens are read from: a piece
+    // starts where the one before it ended. A block too narrow for a mark gives it no column.
     let from = codeText(head).length;
-    for (const piece of cutRows(mine.slice(1).map(codeText).join(""), cells - 1)) {
-      out.push(inkedRow(continuedRow(head.slice(0, -1), piece, mark, code), ink, from, frame, code));
+    const shows = showsMark(cells) ? mark : null;
+    for (const piece of cutRows(mine.slice(1).map(codeText).join(""), restCells(cells))) {
+      out.push(inkedRow(continuedRow(head.slice(0, -1), piece, shows, code), ink, from, frame, code));
       from += piece.length;
     }
   }
@@ -585,7 +599,7 @@ function absent(read: Reading, frame: Frame): "waiting" | null {
  * code block's lines taken from a layout wide enough to hold each of them on one row. A diff draws in
  * the colours GitHub gives it; with `wrap` off a block's lines are one row each, cut at the pane's
  * edge, and every row of them is marked so the pane can step them sideways; with `wrap` on every row
- * a block's line goes on in opens with the continuation mark.
+ * a block's line goes on in opens with the continuation mark, where the block has a column for it.
  */
 function layoutBody(renderer: ReturnType<typeof createMarkdown>, source: string, frame: Frame, columns: number, wrap: boolean, readings: Map<string, Readings>): Laid {
   const code = frame.styles.style(frame.theme.code);
