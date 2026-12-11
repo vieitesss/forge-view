@@ -233,8 +233,9 @@ test("`/` opens Search over Home, which stays drawn above and below the box", as
   expect(text).toContain(SEARCH_FOOTER);
   // The trail is still Home's, and the rows above Search's box are still Home's own.
   expect(text.split("\n")[0]).toContain("Home");
-  expect(text).toContain("acme/busy ─");
-  expect(text).toContain("╭  Preview");
+  expect(text).toContain("┌ Preview");
+  // Below the box, Home's list still closes with its own bottom border.
+  expect(text).toContain("┗");
 });
 
 test("`/` opens Search over the Repository view, and `esc` goes back to it", async () => {
@@ -540,7 +541,7 @@ test("Search draws the whole screen over Home", async () => {
 
   expect(text.split("\n").map((line) => line.trimEnd()).join("\n")).toMatchInlineSnapshot(`
     "Home                                                                                                                                            fetched just now
-    acme/busy ───────────────────────────────────────────────────────────────────────────── ╭  Preview  ───────────────────────────────────────────────────────────╮
+    ┏━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓ ┌ Preview ─────────────────────────────────────────────────────────────┐
                                   ╭  Search  ───────────────────────────────────────────────────────────────────────────── 1 results ╮
                                   │  / fix▉                                                                                          │
                                   │──────────────────────────────────────────────────────────────────────────────────────────────────│
@@ -558,15 +559,15 @@ test("Search draws the whole screen over Home", async () => {
                                   │                                                                                                  │
                                   │                                                                                                  │
                                   ╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
-                                                                                            │                                                                      │
-                                                                                            │                                                                      │
-                                                                                            │                                                                      │
-                                                                                            │                                                                      │
-                                                                                            │                                                                      │
-                                                                                            │                                                                      │
-                                                                                            │                                                                      │
-                                                                                            │                                                                      │
-                                                                                            ╰──────────────────────────────────────────────────────────────────────╯
+    ┃                                                                                     ┃ │                                                                      │
+    ┃                                                                                     ┃ │                                                                      │
+    ┃                                                                                     ┃ │                                                                      │
+    ┃                                                                                     ┃ │                                                                      │
+    ┃                                                                                     ┃ │                                                                      │
+    ┃                                                                                     ┃ │                                                                      │
+    ┃                                                                                     ┃ │                                                                      │
+    ┃                                                                                     ┃ │                                                                      │
+    ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛ └──────────────────────────────────────────────────────────────────────┘
     ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
     Search: type to filter · enter open busy#7 · tab focus results · esc close"
   `);
@@ -591,7 +592,7 @@ test("the box clears its rows across Home, so the Preview's frame never splices 
   expect(rows).toBeGreaterThan(3);
 
   // The screen `/` was pressed on is still drawn around the box, above and below it.
-  expect(lines.slice(0, top).join("\n")).toContain("╭  Preview");
+  expect(lines.slice(0, top).join("\n")).toContain("┌ Preview");
   expect(lines.slice(rows + top).join("\n")).toMatch(/[│╰]/);
 });
 

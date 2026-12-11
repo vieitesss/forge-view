@@ -9,12 +9,13 @@
 // line's characters take the colours its language gives them once `src/highlight.ts` has them; until
 // then — and where the tokens do not reach — the line keeps the ink its side of the patch gives it.
 
-import { clusterAt, clusterEnd, clusterWidth, drawBox, paint, split, text, truncate, widthOf, wrap, type Color, type Frame, type Key, type Rect, type StyleInput, type Theme } from "tui";
+import { clusterAt, clusterEnd, clusterWidth, paint, split, text, truncate, widthOf, wrap, type Color, type Frame, type Key, type Rect, type StyleInput, type Theme } from "tui";
 
 import { inkFor, type Ink } from "../diff-ink.ts";
 import { MARK, pairRows, parsePatch, startsOpen, type Row } from "../diff.ts";
 import type { ChangedFile } from "../github/index.ts";
 import { whenHighlighted, type Token } from "../highlight.ts";
+import { drawPane } from "./chrome.ts";
 import { dividerKey, dividerMouse, type Divider, type DividerRoom } from "./divider.ts";
 import { CONTINUED, FOLD } from "./icons.ts";
 import { pageOf } from "./page.ts";
@@ -457,7 +458,7 @@ export function drawDiff(frame: Frame, rect: Rect, view: DiffView, theme: Theme)
   const diffRect = panes?.[1] ?? rect;
   // A hidden tree has no edge: the drag that held it ends with the last frame that drew it.
   if (treeRect === null) view.dragging = false;
-  if (treeRect) drawTree(frame, treeRect, view, theme);
+  if (treeRect) drawTree(frame, treeRect, view);
   drawPatch(frame, diffRect, view, theme);
 }
 
@@ -529,23 +530,19 @@ function shortenChain(label: string, columns: number): string {
   return parts.length > 2 && widthOf(elided) <= columns ? elided : truncateMiddle(label, columns);
 }
 
-function drawTree(frame: Frame, rect: Rect, view: DiffView, theme: Theme): void {
+function drawTree(frame: Frame, rect: Rect, view: DiffView): void {
   const { styles } = frame;
   const focused = view.focus === "tree";
-  const inner = drawBox(frame.cells, rect, {
-    border: focused ? "heavy" : "single",
-    style: styles.style(focused ? theme.border : theme.muted),
-  });
+  const inner = drawPane(frame, rect, { title: "Files", focused });
   if (inner.columns <= 0 || inner.rows <= 0) return;
   const { focusBg, markBg } = palette();
   const band = styles.style({ bg: focusBg });
   const faint = styles.style({ bg: markBg });
 
-  // What the tree holds: the heading, and the whole Diff's counts at the right edge.
+  // The tree's name sits on the box's top border; the whole Diff's counts keep the row under it.
   const added = view.files.reduce((sum, entry) => sum + entry.file.additions, 0);
   const removed = view.files.reduce((sum, entry) => sum + entry.file.deletions, 0);
-  const countsX = drawCounts(frame, inner, inner.y, added, removed, (input) => styles.style(input));
-  text(frame, inner.x, inner.y, truncate("Files", Math.max(0, countsX - 1 - inner.x)), styles.style({ bold: true }), inner);
+  drawCounts(frame, inner, inner.y, added, removed, (input) => styles.style(input));
 
   const rows = treeRows(view);
   // While the patch has the keys, the tree marks the file the patch's cursor is in, so both panes
@@ -591,10 +588,7 @@ function drawTree(frame: Frame, rect: Rect, view: DiffView, theme: Theme): void 
 function drawPatch(frame: Frame, rect: Rect, view: DiffView, theme: Theme): void {
   const { styles } = frame;
   const focused = view.focus === "diff";
-  const inner = drawBox(frame.cells, rect, {
-    border: focused ? "heavy" : "single",
-    style: styles.style(focused ? theme.border : theme.muted),
-  });
+  const inner = drawPane(frame, rect, { focused });
   if (inner.columns <= 0 || inner.rows <= 0) return;
 
   // The owner's choice wins; with none, the pane's own width decides, and `s` then flips what the

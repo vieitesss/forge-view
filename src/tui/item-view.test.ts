@@ -1876,8 +1876,8 @@ test("a PR's Diff tab draws the whole screen", () => {
 
       1 Overview    2 History · 1    3 Diff · 3 files
      ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
-     ┏━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓ ┌────────────────────────────────────────────────────────────────────────────────┐
-     ┃Files                       +3 −3┃ │▾ src/app auth.ts                                                          +1 −1│
+     ┏ Files ━━━━━━━━━━━━━━━━━━━━━━━━━━┓ ┌────────────────────────────────────────────────────────────────────────────────┐
+     ┃                            +3 −3┃ │▾ src/app auth.ts                                                          +1 −1│
      ┃▾ src/                           ┃ │@@ -1,3 +1,4 @@                                                                 │
      ┃    app auth.ts             +1 −1┃ │   1   1  same line                                                             │
      ┃    other.ts                +1 −1┃ │   2     -old line                                                              │
@@ -1908,14 +1908,18 @@ const OVERLONG = `first ${"y".repeat(200)} tailmark`;
 /** The rows a wrapped code line broke over: the run of `y`s only the code body carries. */
 const codeRows = (lines: readonly string[]): string[] => lines.filter((line) => /y{20}/.test(line));
 
-/** The row of the two panes' titles, and the column the `│` divider stands in on it. */
+/** The row of the tab strip and the column the divider maps to: the blank column between the two
+ * titled boxes. Both are -1 when the page draws one pane. */
 const panesOf = (page: Page): { titles: number; divider: number } => {
   const lines = page.screen();
   const titles = lines.findIndex((line) => line.includes("1 Overview"));
-  return { titles, divider: (lines[titles + 1] ?? "").indexOf("│") };
+  const boxes = lines.findIndex((line) => line.includes("Overview") && /[┌┏]/.test(line));
+  const top = lines[boxes] ?? "";
+  const corners = [...top].flatMap((cell, at) => (cell === "┌" || cell === "┏" ? [at] : []));
+  return { titles, divider: boxes < 0 || corners.length < 2 ? -1 : corners[1]! - 1 };
 };
 
-test("at 160 columns the Overview and the History stand side by side, under a muted │", () => {
+test("at 160 columns the Overview and the History stand side by side in titled boxes", () => {
   const page = show({ columns: 160 });
   page.store.track("acme/busy");
   page.store.putItem("acme/busy", 7, withHistory());
@@ -1924,29 +1928,33 @@ test("at 160 columns the Overview and the History stand side by side, under a mu
   expect(titles).toBeGreaterThan(-1);
   expect(divider).toBeGreaterThan(0);
   const lines = page.screen();
-  // The rule under the titles runs on both sides of the divider, which breaks it.
-  const rule = lines[titles + 1]!;
-  expect(rule.slice(0, divider)).toMatch(/^ ─+$/);
-  expect(rule.slice(divider + 1)).toMatch(/^─+$/);
-  // The divider is one column down every row of the two panes' bodies.
-  for (const line of lines.slice(titles, titles + 6)) expect(line[divider]).toBe("│");
+  // The same tab row the narrow page draws, over one rule, then the boxes.
+  expect(lines[titles]).toContain("1 Overview");
+  expect(lines[titles]).toContain("2 History");
+  expect(lines[titles]).toContain("3 Diff");
+  expect(lines[titles + 1]!.slice(1, -1)).toMatch(/^─+$/);
 
-  // Both panes show on the same row: the Overview's body on the left, the History's on the right.
+  // Each pane is a square box with its name on the top border: the Overview has the keys, so it is
+  // heavy and in the accent tone while the History is single and dimmed.
+  const top = lines[titles + 2]!;
+  const overviewY = titles + 2;
+  expect(top[divider - 1]).toBe("┓");
+  expect(top[divider + 1]).toBe("┌");
+  expect(top).toContain("Overview");
+  expect(top).toContain("History");
+  expect(page.app.cell(top.indexOf("Overview"), overviewY).fg).toBe(defaultTheme.primary.fg ?? "default");
+  expect(page.app.cell(top.indexOf("History"), overviewY).dim).toBe(true);
+  expect(page.app.cell(divider - 1, overviewY).dim).toBe(false);
+  expect(page.app.cell(divider + 1, overviewY).dim).toBe(true);
+
+  // Both panes show their body on the same row, the blank column between the boxes' own borders.
   const shared = lines.findIndex((line) => line.includes("Body of 7"));
   expect(shared).toBeGreaterThan(titles);
   expect(lines[shared]!.indexOf("Body of 7")).toBeLessThan(divider);
   expect(lines[shared]!.indexOf(FIRST_ENTRY)).toBeGreaterThan(divider);
-  expect(page.app.cell(divider, shared).dim).toBe(true);
-
-  // Each pane carries its own title, the focused one in the accent tone and the other dimmed.
-  const overviewX = lines[titles]!.indexOf("1 Overview");
-  const historyX = lines[titles]!.indexOf("2 History");
-  expect(overviewX).toBeLessThan(divider);
-  expect(historyX).toBeGreaterThan(divider);
-  expect(page.app.cell(overviewX, titles).fg).toBe(defaultTheme.primary.fg ?? "default");
-  expect(page.app.cell(overviewX, titles).dim).toBe(false);
-  expect(page.app.cell(historyX, titles).dim).toBe(true);
-  expect(lines[titles]).toContain("3 Diff");
+  expect(lines[shared]![divider]).toBe(" ");
+  expect(lines[shared]![divider - 1]).toBe("┃");
+  expect(lines[shared]![divider + 1]).toBe("│");
 
   // `3` opens the Diff on the whole page again, the two panes and their divider gone.
   page.app.press("3");
@@ -1965,23 +1973,23 @@ test("at 200 columns the History's ages reach the pane's edge while its prose ke
   const { titles, divider } = panesOf(page);
   const head = lines.findIndex((line) => line.includes("rgarcia-prefapp"));
 
-  // The entry's age right-aligns to the pane's last column, where the History's own rule ends:
-  // the page's right margin, one column in from 200.
+  // The entry's age right-aligns to the History's last inner column, one column in from its box's
+  // right border.
   expect(head).toBeGreaterThan(0);
   const ruleEnd = lines[titles + 1]!.trimEnd().length;
   expect(ruleEnd).toBe(199);
-  expect(lines[head]!.trimEnd().length).toBe(ruleEnd);
-  expect(lines[head]!.trimEnd()).toEndWith("2d ago");
+  expect(lines[head]!.trimEnd()).toEndWith("2d ago┃");
+  expect(lines[head]!.indexOf("2d ago") + "2d ago".length).toBe(ruleEnd - 1);
 
   // The prose wraps at the 80-column measure the page keeps for it, not in the pane's 118: its
   // rows break over several lines and none of them runs past the measure.
-  const body = lines.filter((line) => line.slice(divider + 1).startsWith("    word"));
+  const body = lines.filter((line) => line.slice(divider + 2).startsWith("    word"));
   expect(body.length).toBeGreaterThan(1);
-  for (const line of body) expect(line.trimEnd().length).toBeLessThanOrEqual(divider + 1 + 80);
+  for (const line of body) expect(line.slice(divider + 2, ruleEnd - 1).trimEnd().length).toBeLessThanOrEqual(80);
 
   // The panel under the body reaches the pane's edge all the same, as the cursor's band does.
   const bodyRow = lines.indexOf(body[0]!);
-  expect(page.app.cell(ruleEnd - 1, bodyRow).bg).toBe(LIGHT.panelBg);
+  expect(page.app.cell(ruleEnd - 2, bodyRow).bg).toBe(LIGHT.panelBg);
 });
 
 test("at 149 columns the page draws one pane, as it always has", () => {
@@ -2090,11 +2098,11 @@ test("widening the split past 80 columns widens the Overview's text with it", ()
   const code = Array.from({ length: 15 }, (_, i) => `cell${i}`).join(" ");
   page.store.putItem("acme/busy", 7, detail(pr("acme/busy", 7, { body: `${body}\n\n\`\`\`\n${code}\n\`\`\`` }), { comments: notes(3) }));
 
-  // Four `>` take the split from 80 columns to 96: the divider moves on, and both the paragraph
+  // Five `>` take the split from 80 columns to 100: the divider moves on, and both the paragraph
   // and the code line take the columns the pane now has.
-  for (let i = 0; i < 4; i += 1) page.app.press(">");
+  for (let i = 0; i < 5; i += 1) page.app.press(">");
   const { titles, divider } = panesOf(page);
-  expect(divider).toBe(97);
+  expect(divider).toBe(101);
   const lines = page.screen().slice(titles + 2, titles + 12);
   // The prose runs on to the pane's edge, where the cap at 80 columns used to stop it.
   expect(lines.some((line) => line.slice(divider - 16, divider).trim() !== "")).toBe(true);
@@ -2285,11 +2293,11 @@ test("a page that never had the panes never asks for the mouse", () => {
   expect(page.mouse).toEqual([]);
 });
 
-/** The Diff's two boxes on the `Files` row: where the tree starts, and the column its edge is in. */
+/** The Diff's tree box on the border row titled `Files`: where it starts, and its right edge. */
 const treeBox = (page: Page): { left: number; edge: number } => {
   const row = page.screen().find((line) => line.includes("Files")) ?? "";
-  const borders = [...row].flatMap((cell, at) => (cell === "┃" || cell === "│" ? [at] : []));
-  return { left: borders[0] ?? 0, edge: borders[1] ?? 0 };
+  const corners = [...row].flatMap((cell, at) => (cell === "┏" || cell === "┌" || cell === "┓" || cell === "┐" ? [at] : []));
+  return { left: corners[0] ?? 0, edge: corners[1] ?? 0 };
 };
 
 test("the mouse is the terminal's while the Diff draws its tree, and no longer", () => {
@@ -2357,12 +2365,16 @@ test("2 and tab move the focus between the panes, and j scrolls only the focused
   page.text();
 
   page.app.press("2");
-  // The History title takes the accent tone and the Overview's is dimmed.
-  const { titles, divider } = panesOf(page);
-  const line = page.screen()[titles]!;
-  expect(page.app.cell(line.indexOf("2 History"), titles).fg).toBe(defaultTheme.primary.fg ?? "default");
-  expect(page.app.cell(line.indexOf("1 Overview"), titles).dim).toBe(true);
-  expect(divider).toBeGreaterThan(0);
+  // The History's box takes the keys: its title is in the accent tone and its border heavy, while
+  // the Overview's goes single and dimmed.
+  const { divider } = panesOf(page);
+  const lines = page.screen();
+  const boxes = lines.findIndex((line) => line.includes("Overview") && /[┌┏]/.test(line));
+  const top = lines[boxes]!;
+  expect(page.app.cell(top.indexOf("History"), boxes).fg).toBe(defaultTheme.primary.fg ?? "default");
+  expect(page.app.cell(top.indexOf("Overview"), boxes).dim).toBe(true);
+  expect(page.app.cell(divider - 1, boxes).dim).toBe(true);
+  expect(page.app.cell(divider + 1, boxes).dim).toBe(false);
 
   // `j` takes the History's cursor down, and leaves the Overview where it stood.
   expect(bandOf(page)).toContain("user01");
@@ -2453,7 +2465,7 @@ test("an Issue at 160 columns gets the two panes and no Diff tab", () => {
   expect(divider).toBeGreaterThan(0);
   expect(page.text()).toContain("Body of 12");
   // The History leads with its first entry: no row stands over the entries now.
-  expect(lines[titles + 2]!.slice(divider + 1)).toContain("user01");
+  expect(lines[titles + 3]!.slice(divider + 2)).toContain("user01");
 });
 
 test("a resize below 150 columns with the History focused shows the History tab", () => {

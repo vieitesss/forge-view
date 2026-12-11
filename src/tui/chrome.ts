@@ -71,6 +71,29 @@ export function footerHints(own: string, tail: string, columns: number): string 
   return [...kept, ...keptTail].join(SEPARATOR);
 }
 
+/** What a pane says around its border: its name on the top border (or none), and whether the keys
+ * are in it. */
+export interface Pane {
+  title?: string;
+  focused: boolean;
+}
+
+/**
+ * A pane in a split: square corners, its name on the top border, and the keys' pane told apart from
+ * the other. The focused pane's border is heavy and in the accent tone; the other's is single and
+ * muted. Every screen that splits its body draws each half through this, so a split reads the same
+ * everywhere, and a pane can never be mistaken for a floating box.
+ */
+export function drawPane(frame: Frame, rect: Rect, pane: Pane): Rect {
+  const { styles, theme } = frame;
+  return drawBox(frame.cells, rect, {
+    border: pane.focused ? "heavy" : "single",
+    style: styles.style(pane.focused ? theme.border : theme.muted),
+    title: pane.title ?? "",
+    titleStyle: styles.style(pane.focused ? theme.primary : theme.muted),
+  });
+}
+
 /** What a floating box says around its border: its title on the left of the top border, its note on
  * the right, and how many of its lines lie past it on each side. */
 export interface FloatingBox {

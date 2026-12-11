@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { createTestApp, widthOf, type Color } from "tui";
+import { createTestApp, defaultTheme, widthOf, type Color } from "tui";
 
 import type { ChangedFile } from "../github/index.ts";
 import { whenHighlighted } from "../highlight.ts";
@@ -141,12 +141,12 @@ const show = (
     app.settle();
     return app.screen();
   };
-  // Where the panes' text starts, read off the first draw: the tree's right edge, and the diff's
-  // inner left edge, which is where its first file header's fold marker sits. The first draw has
-  // the whole Diff on screen, so both are there to read.
+  // Where the panes' text starts, read off the first draw: the tree's right edge, read off the box
+  // titled `Files`, and the diff's inner left edge, which is where its first file header's fold
+  // marker sits. The first draw has the whole Diff on screen, so both are there to read.
   const first = draw();
+  const treeEdge = boxEdgeOf(first);
   const filesRow = first.find((line) => line.includes("Files")) ?? "";
-  const treeEdge = filesRow.lastIndexOf("┃");
   const diffX = (first.find((line) => line.includes(options.first ?? FIRST)) ?? "").indexOf("▾");
   /** The screen row the band starts on: the line the cursor's pane has under the keys. */
   const bandRow = (): number => {
@@ -193,13 +193,15 @@ const show = (
 /** Where the first row holding `text` is, or -1 when nothing holds it. */
 const at = (lines: string[], text: string): number => lines.findIndex((line) => line.includes(text));
 
-/** The tree's columns as the last draw made them: the row the Diff keeps for `Files` holds the two
- * panes' four borders, and the tree's right one is the second. */
-const widthOfTree = (screen: Screen): number => {
-  const row = screen.draw().find((line) => line.includes("Files")) ?? "";
-  const borders = [...row].flatMap((cell, at) => (cell === "┃" || cell === "│" ? [at] : []));
-  return (borders[1] ?? 0) + 1;
+/** The first box's right edge, as its top border's corner: the tree's, on the row titled `Files`. */
+const boxEdgeOf = (lines: string[]): number => {
+  const row = lines.find((line) => line.includes("Files")) ?? "";
+  const corner = [...row].findIndex((cell) => cell === "┓" || cell === "┐");
+  return corner < 0 ? 0 : corner + 1;
 };
+
+/** The tree's columns as the last draw made them, read off the box's own top border. */
+const widthOfTree = (screen: Screen): number => boxEdgeOf(screen.draw());
 
 test("the tree puts every file under its folders, folds a lone folder chain into one row, and sorts folders first", () => {
   const tree = show().tree();
@@ -217,14 +219,15 @@ test("the tree puts every file under its folders, folds a lone folder chain into
   expect(at(tree, "client.ts")).toBeLessThan(at(tree, "pnpm-lock.yaml"));
   // Each file's own counts sit on its row, inside the tree's right edge; a folder carries none.
   expect(tree[at(tree, "auth.ts")]).toContain("+85 −12");
-  expect(tree[at(tree, "auth.ts")]?.trimEnd()).toEndWith("−12");
+  expect(tree[at(tree, "auth.ts")]?.slice(0, -1).trimEnd()).toEndWith("−12");
   expect(tree[at(tree, "src/")]).not.toContain("+");
 });
 
-test("the tree's header carries the whole Diff's counts", () => {
+test("the tree's border carries its name and the row under it the whole Diff's counts", () => {
   const tree = show().tree();
 
-  expect(tree[at(tree, "Files")]).toContain(TOTAL);
+  expect(tree[at(tree, "Files")]).toContain("Files");
+  expect(tree[at(tree, "Files") + 1]).toContain(TOTAL);
 });
 
 /** The audit's PR: two test files whose names share their first four columns, as deep in the tree
@@ -336,6 +339,53 @@ test("a removed line is drawn on the removed band, its sign in plain ink", () =>
 
   expect(screen.app.cell(removed.x, removed.y).fg).toBe("default");
   expect(screen.app.cell(removed.x, removed.y).bg).toBe(LIGHT.delBg);
+});
+
+test("the panes are square boxes, the tree titled Files, the keys' border heavy and in the accent tone", () => {
+  const screen = show();
+  const lines = screen.draw();
+  const filesY = at(lines, "Files");
+  const row = lines[filesY]!;
+  const edge = boxEdgeOf(lines);
+  // Square corners, the name on the top border, and no floating box's rounded corner anywhere.
+  expect(row).toContain("Files");
+  expect(row).toContain("┏");
+  expect(lines.slice(filesY, filesY + 2).join("\n")).not.toContain("╭");
+  // The tree has the keys: its border is heavy, undimmed, and its title is the accent tone.
+  expect(row[0]).toBe("┏");
+  expect(screen.app.cell(0, filesY).dim).toBe(false);
+  const titleX = row.indexOf("Files");
+  expect(screen.app.cell(titleX, filesY).fg).toBe(defaultTheme.primary.fg ?? "default");
+  // The patch is boxed too, with no name of its own, and single while the tree has the keys.
+  const patchX = edge + 1;
+  expect(row[patchX]).toBe("┌");
+  expect(screen.app.cell(patchX, filesY).dim).toBe(true);
+
+  screen.press("tab");
+  const after = screen.draw();
+  const afterRow = after[at(after, "Files")]!;
+  // The keys went to the patch: the tree goes single and muted, the patch heavy and undimmed.
+  expect(afterRow[0]).toBe("┌");
+  expect(screen.app.cell(0, at(after, "Files")).dim).toBe(true);
+  expect(screen.app.cell(afterRow.indexOf("Files"), at(after, "Files")).dim).toBe(true);
+  expect(afterRow[patchX]).toBe("┏");
+  expect(screen.app.cell(patchX, at(after, "Files")).dim).toBe(false);
+});
+
+test("the panes draw the same look in the light and the dark palette", () => {
+  const look = (which: typeof LIGHT): string => {
+    usePalette(which);
+    try {
+      const screen = show();
+      const lines = screen.draw();
+      const y = at(lines, "Files");
+      const row = lines[y]!;
+      return `${row[0]}${row[boxEdgeOf(lines) - 1]}${String(screen.app.cell(row.indexOf("Files"), y).dim)}`;
+    } finally {
+      usePalette(LIGHT);
+    }
+  };
+  expect(look(DARK)).toBe(look(LIGHT));
 });
 
 test("tab moves the band from the tree to the diff", () => {
