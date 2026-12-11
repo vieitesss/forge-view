@@ -26,6 +26,7 @@ export const NF = {
   thread: "\uF442",
   dot: "\uF444",
   copilot: "\uF4B8",
+  pin: "\uF435",
   sync: "\uF46A",
   alert: "\uF421",
 } as const;
@@ -58,6 +59,7 @@ const GLYPH: Record<MarkKey, string> = {
   "review-required": NF.review,
   checks: NF.dot,
   copilot: NF.copilot,
+  pinned: NF.pin,
 };
 
 /** A mark as this front end draws it, or null when the caller holds no mark to draw. */

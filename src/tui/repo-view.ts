@@ -48,7 +48,8 @@ const keysLine = (preview: boolean): string =>
 
 /** What a tab's list draws, top to bottom: its Items, then the lines that stand under them. */
 type RepoRow =
-  | { kind: "item"; row: ItemRow }
+  /** An Item, and whether it is a Pinned Issue: this list is the one that draws the pin for it. */
+  | { kind: "item"; row: ItemRow; pinned: boolean }
   /** The poller's last failure for this repository. */
   | { kind: "error"; error: string }
   /** What the list says when it has no rows: the website's words, or that nothing tracks it. */
@@ -127,7 +128,7 @@ const SPEC: Omit<ListSpec<RepoRow>, "beside"> = {
   start: () => 0,
   end: (stops) => Math.max(0, stops.length - 1),
   draw: (row, frame, list, y, focused, now) => {
-    if (row.kind === "item") drawItem(frame, list, row.row, y, focused, now);
+    if (row.kind === "item") drawItem(frame, list, row.row, y, focused, now, row.pinned);
     else drawUnder(row, frame, list, y);
   },
 };
@@ -175,7 +176,10 @@ export function repoScreen(deps: RepoDeps): Screen {
     const value = cached.value;
     const shown = state.list[state.tab];
     const items = rowsOf(value, state.tab, shown);
-    const rows: RepoRow[] = items.map((row) => ({ kind: "item", row }) as const);
+    // Only an Issue is pinned, and the pin is this list's mark: Home names its Pinned Issues with a
+    // label instead, so nothing else draws it.
+    const isPinned = (row: ItemRow): boolean => row.item.kind === "issue" && deps.store.isPinned(deps.repo, row.item.number);
+    const rows: RepoRow[] = items.map((row) => ({ kind: "item", row, pinned: isPinned(row) }) as const);
     if (error) rows.push({ kind: "error", error });
     if (!items.length) rows.push({ kind: "empty", message: emptyOf(state.tab, shown) });
     if (shown === "closed") rows.push({ kind: "window" });

@@ -484,6 +484,8 @@ test("a Pinned Issue has no flags, so its title runs on to the list's edge", asy
   expect(row.length).toBe(80);
   expect(row.endsWith("…")).toBe(true);
   expect(row).not.toContain(NF.dot);
+  // Home says a Pinned Issue by its group's label, not a glyph: neither of its rows carries the pin.
+  expect(lines[lines.findIndex((line) => line.includes("#12")) + 1]).not.toContain(NF.pin);
 });
 
 test("the Preview says the focused Item's state, ref, title, age, flags in words, Links and body", async () => {

@@ -293,6 +293,60 @@ test("p pins the focused open Issue and unpins it again", async () => {
   expect(screen.store.pins()).toEqual([]);
 });
 
+test("a Pinned Issue's second row ends with a pin at the list's right edge, and `p` adds and removes it", async () => {
+  const screen = await repoView({ columns: 120, rows: 30 }, { openIssues: [issue("acme/busy", 12)] });
+  screen.app.press("2");
+
+  // The list's last column is the one before the blank column off the Preview's box.
+  const lines = screen.screen();
+  const box = (lines.find((line) => line.includes("╭  Preview  ")) ?? "").indexOf("╭");
+  const y = lines.findIndex((line) => line.includes("#12"));
+  expect(screen.app.cell(box - 2, y + 1).text).not.toBe(NF.pin);
+
+  screen.app.press("p");
+
+  expect(screen.app.cell(box - 2, y + 1).text).toBe(NF.pin);
+  // The pin sits on the row the keys are on, so the band runs under it too.
+  expect(screen.app.cell(box - 2, y + 1).bg).toBe(LIGHT.focusBg);
+
+  screen.app.press("p");
+
+  expect(screen.app.cell(box - 2, y + 1).text).toBe(" ");
+});
+
+test("a PR never carries the pin, though an Issue in its repository is pinned", async () => {
+  const screen = await repoView({ columns: 120, rows: 30 }, { openIssues: [issue("acme/busy", 12)] });
+  screen.app.press("2");
+  screen.app.press("p");
+  screen.app.press("1");
+
+  const lines = screen.screen();
+  const box = (lines.find((line) => line.includes("╭  Preview  ")) ?? "").indexOf("╭");
+  const y = lines.findIndex((line) => line.includes("#7 Fix the thing"));
+
+  // The Issue #12 is pinned; the PR on screen carries no pin of its own.
+  expect(screen.store.pins()).toEqual([{ repo: "acme/busy", number: 12 }]);
+  expect(screen.app.cell(box - 2, y + 1).text).not.toBe(NF.pin);
+  expect(lines[y + 1]?.slice(0, box - 1).trim()).toBe("owner · 6m ago");
+});
+
+test("a narrow list keeps the pin and cuts the author and age before it", async () => {
+  const author = "an-author-whose-name-runs-on-well-past-the-column-the-pin-takes-and-then-keeps-going-past-the-lists-edge";
+  const screen = await repoView({ columns: PREVIEW_MIN_COLUMNS - 1, rows: 30 }, { openIssues: [issue("acme/busy", 12, { author })] });
+  screen.app.press("2");
+  screen.app.press("p");
+
+  const lines = screen.screen();
+  const y = lines.findIndex((line) => line.includes("#12"));
+  const row = lines[y + 1] ?? "";
+
+  // The list's whole width, its last column the pin, one blank column before it and the words cut.
+  expect(row).toHaveLength(PREVIEW_MIN_COLUMNS - 1);
+  expect(row.endsWith(` ${NF.pin}`)).toBe(true);
+  expect(row.trimEnd()).toContain("…");
+  expect(row).not.toContain(author);
+});
+
 test("enter on an Item opens its page: the trail says which Item, and `esc` is the Repository view again", async () => {
   const screen = await repoView({ columns: 120, rows: 30 });
 

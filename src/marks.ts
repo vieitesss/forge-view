@@ -24,7 +24,8 @@ export type MarkKey =
   | "changes-requested"
   | "review-required"
   | "checks"
-  | "copilot";
+  | "copilot"
+  | "pinned";
 
 /** One domain fact as both front ends say it: the drawing its key names, the tone it is drawn in,
  * the word the TUI prints and the label the website titles it with. */
@@ -119,6 +120,10 @@ export function copilotMark(copilot: CopilotStatus | null): Mark | null {
   if (copilot.pending) return { key: "copilot", tone: "muted", word: "review pending", label: "Copilot: review pending" };
   return copilot.verdict ? (COPILOT_MARK[copilot.verdict] ?? null) : null;
 }
+
+/** A Pinned Issue as both front ends say it: the website groups the Issue under a `Pinned` label,
+ * and the TUI's Repository view closes its row with the pin. */
+export const PINNED_MARK: Mark = { key: "pinned", tone: "muted", word: "pinned", label: "Pinned" };
 
 /** The states GitHub reports, in the words both front ends print. A state GitHub adds later falls
  * back to its own words, so an unknown one never prints an empty line. */
