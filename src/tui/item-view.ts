@@ -20,7 +20,7 @@ import { linkRows, type LinkRow } from "../github/links.ts";
 import { ago } from "../home.ts";
 import { itemMark, type Tone } from "../marks.ts";
 import type { Poller } from "../poller/index.ts";
-import { cornerText, drawPane, drawRule, drawScrollMark, splitPanes } from "./chrome.ts";
+import { cornerText, drawPane, drawRule, drawScrollMark, drawTabRow, splitPanes } from "./chrome.ts";
 import { gChord } from "./chord.ts";
 import {
   DIFF_HINTS,
@@ -663,18 +663,11 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
     if (!item.body.trim() && pane.rows > 0) text(frame, pane.x, pane.y, "empty", muted, pane);
   }
 
-  /** The tabs, the active one boxed. A tab's label counts only what the detail carries, so a page
+  /** The tabs, the active one inverse. A tab's label counts only what the detail carries, so a page
    * without one draws the tab's name alone. */
   function drawTabs(frame: Frame, rect: Rect, item: Item, detail: ItemDetail | null, y: number): void {
-    const { styles, theme } = frame;
-    const row: Rect = { x: rect.x, y, columns: rect.columns, rows: 1 };
-    let x = rect.x;
-    for (const tab of TABS) {
-      if (tab === "diff" && item.kind !== "pr") continue;
-      const label = ` ${TABS.indexOf(tab) + 1} ${tabLabel(tab, detail)} `;
-      const style = tab === state.tab ? styles.style({ inverse: true }) : styles.style(theme.muted);
-      x = text(frame, x, y, truncate(label, Math.max(0, rect.x + rect.columns - x)), style, row) + 2;
-    }
+    const tabs = TABS.filter((tab) => tab !== "diff" || item.kind === "pr");
+    drawTabRow(frame, { x: rect.x, y, columns: rect.columns, rows: 1 }, tabs.map((tab) => tabLabel(tab, detail)), tabs.indexOf(state.tab));
   }
 
   /** The PR a Link names, as its repository's cached listing carries it: the fields its three flag

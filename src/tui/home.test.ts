@@ -1101,7 +1101,7 @@ test("r opens the repository of the Item the keys are on", async () => {
 
   expect(screen.screen()[0]).toContain("Home › acme/busy");
   // The repository's own screen: every open PR it holds, in-flight or not.
-  expect(screen.text()).toContain("PRs · open (2)");
+  expect(screen.text()).toContain(" 1 PRs · open · 2");
 });
 
 // The whole screen, so a layout change shows in the diff as the screen it draws: a blank line, a
