@@ -17,17 +17,7 @@ import { inkOf } from "./ink.ts";
 import { trackAction } from "./layout.ts";
 import { localLinks } from "./markdown.ts";
 import { flag } from "./review.ts";
-
-// GitHub sends UTC instants, and pinning the zone keeps a stamp from drifting with the reader's.
-const dayFmt = new Intl.DateTimeFormat("en-US", { dateStyle: "medium", timeZone: "UTC" });
-const stampFmt = new Intl.DateTimeFormat("en-US", { dateStyle: "medium", timeStyle: "short", hourCycle: "h23", timeZone: "UTC" });
-/** A timestamp Intl cannot read leaves its slot empty rather than failing the whole page. */
-const at = (fmt: Intl.DateTimeFormat, iso: string): string => {
-  const date = new Date(iso);
-  return Number.isNaN(date.getTime()) ? "" : fmt.format(date);
-};
-const when = (iso: string): string => at(stampFmt, iso);
-const updatedOn = (iso: string): string => at(dayFmt, iso);
+import { dayOf, stampOf } from "./stamp.ts";
 
 const userLink = (login: string | null): SafeHtml =>
   login
@@ -136,7 +126,7 @@ function headSlot(detail: ItemDetail, login: string | null, agents: SafeHtml, pi
   // merge note. An issue carries none of the four, so it has no row at all.
   const health = item.kind === "pr" ? [reviewChip(detail), checksSummary(detail.checks), copilot, mergeNote(detail)] : [];
   return html`<div class="item-head" data-part="head">
-  <div class="row" id="item-meta">${itemBadge(item)}<a class="gh-ref" href="${item.url}" target="_blank" rel="noreferrer" ${GH_LINK_ATTRS}>${item.repo}#${item.number}</a><span class="meta-small meta-end">${userLink(item.author)} <span class="muted">updated <time datetime="${item.updatedAt}">${updatedOn(item.updatedAt)}</time></span></span>${pinToggle(item, pinned)}<span class="item-agents">${agents}</span></div>
+  <div class="row" id="item-meta">${itemBadge(item)}<a class="gh-ref" href="${item.url}" target="_blank" rel="noreferrer" ${GH_LINK_ATTRS}>${item.repo}#${item.number}</a><span class="meta-small meta-end">${userLink(item.author)} <span class="muted">updated <time datetime="${item.updatedAt}">${dayOf(item.updatedAt)}</time></span></span>${pinToggle(item, pinned)}<span class="item-agents">${agents}</span></div>
   <h1 id="item-title">${item.title}</h1>
   ${health.some(Boolean) && html`<div class="row" id="item-health">${health}</div>`}
 </div>`;
@@ -229,7 +219,7 @@ function checksSummary(checks: CheckRun[]): SafeHtml {
 
 function commentBlock(comment: Comment): SafeHtml {
   const where = comment.path && html`<span>${comment.path}${comment.line ? `:${comment.line}` : null}</span>`;
-  const who = html`<div class="who">${userLink(comment.author)} <time datetime="${comment.createdAt}">${when(comment.createdAt)}</time>${where} ${ghLink(comment.url)}</div>`;
+  const who = html`<div class="who">${userLink(comment.author)} <time datetime="${comment.createdAt}">${stampOf(comment.createdAt)}</time>${where} ${ghLink(comment.url)}</div>`;
   return html`<div class="comment">${who}${bodyHtml(comment.body, comment.bodyHTML)}</div>`;
 }
 
@@ -247,7 +237,7 @@ const COMMIT_ICON = html`<svg class="commit-icon" viewBox="0 0 16 16" width="16"
 
 /** One line: icon (date on hover), sha, headline (truncates), author. */
 const commitBlock = (commit: Commit): SafeHtml => {
-  const date = when(commit.committedDate);
+  const date = stampOf(commit.committedDate);
   return html`<div class="commit"><span class="muted commit-mark" title="${date}" aria-label="${date}" role="img">${COMMIT_ICON}</span><a class="sha" href="${commit.url}" target="_blank" rel="noreferrer">${commit.abbreviatedOid}</a><span class="headline">${commit.headline}</span>${commit.author && html`<span class="muted author">${commit.author}</span>`}</div>`;
 };
 
@@ -256,7 +246,7 @@ const commitBlock = (commit: Commit): SafeHtml => {
  * say, so it gets no body block: its first thread follows its header. */
 function reviewBlock(review: Review, threads: ReviewThread[]): SafeHtml {
   const words = reviewState(review.state);
-  const who = html`<div class="who">${userLink(review.author)} <span class="review-state ${review.state.toLowerCase()}">${words}</span> <time datetime="${review.submittedAt}">${when(review.submittedAt)}</time> ${ghLink(review.url)}</div>`;
+  const who = html`<div class="who">${userLink(review.author)} <span class="review-state ${review.state.toLowerCase()}">${words}</span> <time datetime="${review.submittedAt}">${stampOf(review.submittedAt)}</time> ${ghLink(review.url)}</div>`;
   const body = review.body.trim() === "" ? null : bodyHtml(review.body, review.bodyHTML);
   return html`<div class="comment review">${who}${body}${threads.map(threadBlock)}</div>`;
 }
