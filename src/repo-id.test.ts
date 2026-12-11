@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 
-import { foldRepo, parseRepo, repoId } from "./repo-id.ts";
+import { foldRepo, parseItemText, parseRepo, repoId } from "./repo-id.ts";
 
 const longOwner = `${"a".repeat(39)}-b`;
 
@@ -57,4 +57,30 @@ test("repoId is the folded id, and throws where parseRepo returns null", () => {
 test("foldRepo folds any repository text the same way, valid or not", () => {
   expect(foldRepo("Prefapp/Claims")).toBe("prefapp/claims");
   expect(foldRepo("Some_Owner/Odd.Repo")).toBe("some_owner/odd.repo");
+});
+
+test("parseItemText reads an Item out of `owner/name#number`, the ownerless `name#number`, and a GitHub link", () => {
+  expect(parseItemText("prefapp/claims#12")).toEqual({ repo: "prefapp/claims", number: 12 });
+  expect(parseItemText("  PrefApp/Claims#12  ")).toEqual({ repo: "prefapp/claims", number: 12 });
+  // The ownerless form Search narrows a repository by: nothing to fold, and no owner to report.
+  expect(parseItemText("claims#12")).toEqual({ repo: "claims", number: 12 });
+  expect(parseItemText("https://github.com/PrefApp/Claims/issues/12")).toEqual({ repo: "prefapp/claims", number: 12 });
+  expect(parseItemText("http://github.com/prefapp/claims/pull/12/files?diff=split")).toEqual({ repo: "prefapp/claims", number: 12 });
+  // The number is whatever was written: only the caller knows what it can ask for.
+  expect(parseItemText("prefapp/claims#0")).toEqual({ repo: "prefapp/claims", number: 0 });
+});
+
+test("parseItemText returns null for text that names no Item", () => {
+  const invalid = [
+    "",
+    "prefapp/claims",
+    "prefapp/claims 12",
+    "#12",
+    "prefapp/claims#",
+    "prefapp#12#3",
+    "https://github.com/prefapp/claims",
+    "https://github.com/prefapp/claims/issues/x",
+    "https://gitlab.com/prefapp/claims/issues/12",
+  ];
+  for (const text of invalid) expect(parseItemText(text)).toBeNull();
 });

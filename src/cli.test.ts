@@ -1,7 +1,10 @@
 import { afterEach, expect, test } from "bun:test";
 
-import { allowlistCommand, parseInvocation } from "./cli.ts";
-import type { GhResponse, GhRunner } from "./github/index.ts";
+import { USAGE, allowlistCommand, homeCommand, parseInvocation, pinsCommand } from "./cli.ts";
+import type { Clock } from "./clock.ts";
+import { EPOCH, fakeClock } from "./fake-clock.ts";
+import type { GhResponse, GhRunner, Item, ListedPR, RepoItems } from "./github/index.ts";
+import { NOTHING, NO_REPOSITORIES } from "./home.ts";
 import { openStore, type Store } from "./store/index.ts";
 
 let store: Store | undefined;
@@ -10,7 +13,7 @@ afterEach(() => {
   store = undefined;
 });
 
-const open = (): Store => (store = openStore(":memory:"));
+const open = (clock?: Clock): Store => (store = openStore(":memory:", clock));
 
 /** A gh that answers every Track check with `response` and counts how often it was asked. */
 const github = (response: Partial<GhResponse> = {}): { runner: GhRunner; calls: () => number } => {
@@ -104,4 +107,236 @@ test("a word that is not a command is the command the usage names", () => {
   expect(parseInvocation(["bogus"])).toEqual({ kind: "unknown", command: "bogus" });
   expect(parseInvocation(["--bogus"])).toEqual({ kind: "unknown", command: "--bogus" });
   expect(parseInvocation(["tui", "--bogus"])).toEqual({ kind: "unknown", command: "--bogus" });
+});
+
+// A repository listing as the store caches it: `prs` are its open PRs, `extra` everything else.
+const listing = (repo: string, prs: ListedPR[] = [], extra: Partial<RepoItems> = {}): RepoItems => ({
+  repo,
+  url: `https://github.com/${repo}`,
+  openPRs: prs,
+  openIssues: [],
+  closedPRsLast30Days: [],
+  closedLast30Days: [],
+  ...extra,
+});
+
+// Ages the home tests read: two hours and two days before EPOCH, so `ago` says 2h and 2d.
+const pr = (repo: string, number: number, extra: Partial<ListedPR> = {}): ListedPR => ({
+  repo,
+  number,
+  kind: "pr",
+  title: `PR ${number}`,
+  state: "OPEN",
+  author: "owner",
+  url: `https://github.com/${repo}/pull/${number}`,
+  updatedAt: "2026-11-30T22:04:00Z",
+  body: "",
+  isDraft: false,
+  mergedAt: null,
+  closedAt: null,
+  links: [],
+  checks: null,
+  reviewDecision: null,
+  copilot: { verdict: null, pending: false },
+  inFlight: true,
+  ...extra,
+});
+
+const issue = (repo: string, number: number, extra: Partial<Item> = {}): Item => ({
+  repo,
+  number,
+  kind: "issue",
+  title: `Issue ${number}`,
+  state: "OPEN",
+  author: "owner",
+  url: `https://github.com/${repo}/issues/${number}`,
+  updatedAt: "2026-11-29T00:04:00Z",
+  body: "",
+  isDraft: false,
+  mergedAt: null,
+  closedAt: null,
+  links: [],
+  ...extra,
+});
+
+/** One Issue as the GitHub query answers it. */
+const rawIssue = (number: number): unknown => ({
+  number,
+  title: `Issue ${number}`,
+  state: "OPEN",
+  url: `https://github.com/Acme/Busy/issues/${number}`,
+  updatedAt: "2026-11-30T22:04:00Z",
+  body: "",
+  author: { login: "owner" },
+  comments: { pageInfo: { hasNextPage: false, endCursor: null }, nodes: [] },
+});
+
+/** gh answering the one Issue read `fv pin` makes, and counting every call it took. */
+const issueRunner = (read: unknown = rawIssue(3)): { runner: GhRunner; calls: () => number } => {
+  let calls = 0;
+  return {
+    calls: () => calls,
+    runner: async () => {
+      calls += 1;
+      return { status: 200, body: JSON.stringify({ data: { repository: { nameWithOwner: "Acme/Busy", issue: read } } }), stderr: "", headers: {} };
+    },
+  };
+};
+
+/** A Tracked Repository whose listing holds `prs` as open PRs and `extra` besides. */
+const trackedWith = async (s: Store, prs: ListedPR[] = [], extra: Partial<RepoItems> = {}): Promise<void> => {
+  s.track("acme/busy");
+  await s.putRepo("Acme/Busy", listing("Acme/Busy", prs, extra));
+};
+
+test("pin, unpin and home are the commands they name", () => {
+  expect(parseInvocation(["pin", "acme/busy#3"])).toEqual({ kind: "pins", args: ["pin", "acme/busy#3"] });
+  expect(parseInvocation(["unpin", "acme/busy#3"])).toEqual({ kind: "pins", args: ["unpin", "acme/busy#3"] });
+  expect(parseInvocation(["home"])).toEqual({ kind: "home", args: [], json: false });
+  expect(parseInvocation(["home", "acme/busy", "--json"])).toEqual({ kind: "home", args: ["acme/busy"], json: true });
+});
+
+test("--json belongs to home: anywhere else it is a word the usage names", () => {
+  for (const args of [["--json"], ["list", "--json"], ["tui", "--json"], ["pin", "acme/busy#3", "--json"]]) {
+    expect(parseInvocation(args)).toEqual({ kind: "unknown", command: "--json" });
+  }
+});
+
+test("the usage names the pin, unpin and home commands and home's flag", () => {
+  for (const told of ["pin REF", "owner/name#123", "unpin REF", "home", "--json"]) expect(USAGE).toContain(told);
+});
+
+test("pin of a cached open Issue pins it, and asks GitHub nothing", async () => {
+  const s = open();
+  await trackedWith(s, [], { openIssues: [issue("Acme/Busy", 3)] });
+  const gh = issueRunner();
+
+  expect(await pinsCommand(s, ["pin", "acme/busy#3"], gh.runner)).toEqual(["pinned acme/busy#3"]);
+  expect(s.isPinned("acme/busy", 3)).toBe(true);
+  expect(gh.calls()).toBe(0);
+});
+
+test("pin of an Issue the cache does not hold reads that one Issue from GitHub, then pins it", async () => {
+  const s = open();
+  await trackedWith(s);
+  const gh = issueRunner();
+
+  expect(await pinsCommand(s, ["pin", "https://github.com/Acme/Busy/issues/3"], gh.runner)).toEqual(["pinned acme/busy#3"]);
+  expect(gh.calls()).toBe(1);
+  expect(s.isPinned("acme/busy", 3)).toBe(true);
+});
+
+test("pin refuses an untracked repository, without reading GitHub for it", async () => {
+  const s = open();
+  const gh = issueRunner();
+
+  await expect(pinsCommand(s, ["pin", "acme/busy#3"], gh.runner)).rejects.toThrow("This is not a Tracked Repository");
+  expect(gh.calls()).toBe(0);
+  expect(s.pins()).toEqual([]);
+});
+
+test("pin refuses a PR", async () => {
+  const s = open();
+  await trackedWith(s, [pr("Acme/Busy", 12)]);
+  const gh = issueRunner();
+
+  await expect(pinsCommand(s, ["pin", "acme/busy#12"], gh.runner)).rejects.toThrow("Only an Issue can be pinned");
+  expect(gh.calls()).toBe(0);
+  expect(s.pins()).toEqual([]);
+});
+
+test("pin refuses a closed Issue", async () => {
+  const s = open();
+  await trackedWith(s, [], { closedLast30Days: [issue("Acme/Busy", 4, { state: "CLOSED" })] });
+  const gh = issueRunner();
+
+  await expect(pinsCommand(s, ["pin", "acme/busy#4"], gh.runner)).rejects.toThrow("A closed Issue cannot be pinned");
+  expect(gh.calls()).toBe(0);
+  expect(s.pins()).toEqual([]);
+});
+
+test("pin of a reference that names no Item is refused, and never reads GitHub", async () => {
+  const s = open();
+  await trackedWith(s);
+  const gh = issueRunner();
+
+  for (const bad of ["acme/busy 3", "acme/busy", "#3", "acme/busy#0", "https://github.com/acme/busy/issues/x"]) {
+    await expect(pinsCommand(s, ["pin", bad], gh.runner)).rejects.toThrow(/not an Item reference/);
+  }
+  await expect(pinsCommand(s, ["pin"], gh.runner)).rejects.toThrow(/usage: pin owner\/name#123/);
+  expect(gh.calls()).toBe(0);
+});
+
+test("unpin takes a Pinned Issue off Home, and a pin nothing holds is refused", async () => {
+  const s = open();
+  await trackedWith(s, [], { openIssues: [issue("Acme/Busy", 3)] });
+  expect(s.pin("acme/busy", 3)).toBe("pinned");
+
+  expect(await pinsCommand(s, ["unpin", "acme/busy#3"])).toEqual(["unpinned acme/busy#3"]);
+  expect(s.isPinned("acme/busy", 3)).toBe(false);
+  await expect(pinsCommand(s, ["unpin", "acme/busy#3"])).rejects.toThrow("no such pin: acme/busy#3");
+});
+
+test("home prints each repository's listing age, its poller error, then its In-flight PRs and Pinned Issues", async () => {
+  const clock = fakeClock(EPOCH);
+  const s = open(clock);
+  await trackedWith(s, [pr("Acme/Busy", 12)], { openIssues: [issue("Acme/Busy", 3)] });
+  expect(s.pin("acme/busy", 3)).toBe("pinned");
+  clock.advance(4 * 60_000);
+
+  expect(homeCommand(s, [], false, { clock, errorOf: (repo) => (repo === "acme/busy" ? "rate limited" : null) })).toEqual([
+    "Acme/Busy  (fetched 4m ago)",
+    "could not refresh: rate limited",
+    "Acme/Busy#12  Open pull request  PR 12  2h ago",
+    "Acme/Busy#3  Open issue  Issue 3  2d ago",
+  ]);
+});
+
+test("home --json prints the sections themselves, each with when its listing was fetched", async () => {
+  const clock = fakeClock(EPOCH);
+  const s = open(clock);
+  await trackedWith(s, [pr("Acme/Busy", 12)], { openIssues: [issue("Acme/Busy", 3)] });
+  expect(s.pin("acme/busy", 3)).toBe("pinned");
+
+  const printed = homeCommand(s, [], true, { clock });
+  expect(printed.length).toBe(1);
+  const [section] = JSON.parse(printed[0]!) as Array<Record<string, unknown> & { inFlight: ListedPR[]; pins: Item[] }>;
+  expect(section?.repo).toBe("acme/busy");
+  expect(section?.name).toBe("Acme/Busy");
+  expect(section?.url).toBe("https://github.com/Acme/Busy");
+  expect(section?.fetchedAt).toBe(new Date(EPOCH).toISOString());
+  expect(section?.error).toBeNull();
+  expect(section?.inFlight.map((each) => each.number)).toEqual([12]);
+  expect(section?.pins.map((each) => each.number)).toEqual([3]);
+});
+
+test("home shows only the repositories it is named, and refuses one that is not tracked", async () => {
+  const s = open();
+  s.track("acme/other");
+  await s.putRepo("Acme/Other", listing("Acme/Other", [pr("Acme/Other", 5)]));
+  await trackedWith(s, [pr("Acme/Busy", 12)]);
+
+  const named = homeCommand(s, ["acme/other"]);
+  expect(named.some((line) => line.includes("Acme/Other#5"))).toBe(true);
+  expect(named.some((line) => line.includes("Acme/Busy"))).toBe(false);
+  expect(() => homeCommand(s, ["acme/nowhere"])).toThrow("acme/nowhere is not a Tracked Repository");
+});
+
+test("home of a repository nothing has fetched says so, and takes the poller's error with it", () => {
+  const s = open();
+  s.track("acme/busy");
+
+  expect(homeCommand(s, [], false, { errorOf: () => "bad credentials" })).toEqual([
+    "acme/busy  (never fetched)",
+    "could not refresh: bad credentials",
+  ]);
+});
+
+test("home says what to do with no Tracked Repositories, and that there is nothing with no sections", () => {
+  const s = open();
+  expect(homeCommand(s, [])).toEqual([NO_REPOSITORIES]);
+  expect(homeCommand(s, [], true)).toEqual(["[]"]);
+
+  s.track("acme/busy");
+  expect(homeCommand(s, [])).toEqual([NOTHING]);
 });
