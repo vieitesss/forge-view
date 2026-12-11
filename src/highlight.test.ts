@@ -86,6 +86,27 @@ test("a block is coloured with the themes GitHub draws today, not the legacy pai
   expect(colourOf("export", "light")).toBe("#CF222E");
 });
 
+test("a line too long to read comes back plain, and the lines around it keep their colours", async () => {
+  // A minified bundle on one line, the shape a build puts in a Diff: 200 kB, and past the length a
+  // line is read for colours at all. Read, it holds the only thread there is for tens of seconds —
+  // every frame and every request behind it waits that long — so it is not read: its line has no
+  // tokens, and the draw keeps it in the code's own colour.
+  const minified = "var a=1,b=function(c){return c+1};".repeat(6_000);
+  const lines = ["export const first = 1; // note", minified, "export const last = 2; // note"];
+  highlight("src/bundle.js", "new", lines.join("\n")); // asks for the language this path is written in
+  await highlighted();
+  const block = highlight("src/bundle.js", "new", lines.join("\n"))!;
+
+  // One line of tokens per line of the text: the short lines put their own text back together, so the
+  // draw places what it reads the way it always does, and the long line holds no tokens at all.
+  expect(block).toHaveLength(3);
+  for (const at of [0, 2]) expect(block[at]!.map((token) => token.text).join("")).toBe(lines[at]!);
+  expect(block[1]).toEqual([]);
+  // The lines on either side of it are read as any block's are: the line before it asks Shiki first,
+  // the line after it picks up the grammar state the line before it left.
+  for (const line of [block[0]!, block[2]!]) expect(line.find((token) => token.text.includes("export"))!.light).toBe("#CF222E");
+});
+
 test("a fence's word names the language a body's block is written in", () => {
   // A fence writes an extension (`ts`, `yml`) or the language's name in full (`typescript`, `go`).
   expect(fenceLanguage("ts")).toBe("typescript");

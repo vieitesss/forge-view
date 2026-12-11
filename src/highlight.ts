@@ -373,10 +373,46 @@ async function drain(): Promise<void> {
   settle(ready);
 }
 
+/** A line of more than this many characters is drawn in the code's own colour, with no tokens read
+ * for it. What one line costs is its length, and the only thread there is draws every frame and
+ * answers every request: a 200 kB line of minified JS read for its colours holds it for twenty
+ * seconds, and a megabyte for minutes. GitHub stops highlighting long lines for the same reason, and
+ * no line this long is read for its colours anyway. */
+const LINE_LIMIT = 1000;
+
 /** `text` as tokens, read on from `state` when the block comes in pieces: the state the lines after
- * it start from, or — when Shiki cannot read the text — the state it was given, with no tokens. */
+ * it start from, or — when Shiki cannot read the text — the state it was given, with no tokens. A
+ * line past `LINE_LIMIT` is the one thing not read: it keeps the state the lines above it left, and
+ * the lines below it read on from there. */
 function tokenise(at: HighlighterCore, language: Language, text: string, state: GrammarState | null): Chunk {
-  const options = { lang: language, themes: THEME, ...(state === null ? {} : { grammarState: state }) };
+  const rows = text.split("\n");
+  if (!rows.some((row) => row.length > LINE_LIMIT)) return readRun(at, language, text, state);
+  // The runs of lines between the long ones are read as the block would have been read in one go, one
+  // run picking up the state the run above it left: the long line between them keeps that state for
+  // the run below it, so what follows a line nobody read is still read in the grammar the block is in.
+  const tokens: (readonly Token[])[] = rows.map(() => []);
+  let carried = state;
+  let from = 0;
+  for (let end = 0; end <= rows.length; end++) {
+    if (end < rows.length && rows[end]!.length <= LINE_LIMIT) continue;
+    if (end > from) {
+      const run = readRun(at, language, rows.slice(from, end).join("\n"), carried);
+      run.tokens.forEach((line, index) => (tokens[from + index] = line));
+      carried = run.state;
+    }
+    from = end + 1;
+  }
+  return { tokens, state: carried };
+}
+
+/** `text` as tokens, read from `state`: the state the lines after it start from, or — when Shiki cannot
+ * read the text — the state it was given, with no tokens. */
+function readRun(at: HighlighterCore, language: Language, text: string, state: GrammarState | null): Chunk {
+  // No clock in the reading: Shiki's own is half a second a line, and a machine busy enough to run out
+  // of it is handed the rest of that line as one token without a colour, so a row would be drawn
+  // plainly for asking how loaded the machine was. What a line costs is its length, not the time the
+  // machine happens to have.
+  const options = { lang: language, themes: THEME, tokenizeTimeLimit: 0, ...(state === null ? {} : { grammarState: state }) };
   let lines: ThemedTokenWithVariants[][];
   try {
     lines = at.codeToTokensWithThemes(text, options);

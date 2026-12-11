@@ -494,15 +494,27 @@ test("a block laid before its tokens land is drawn plainly, and laid again for t
 });
 
 test("a block too long for one frame is read a piece at a time, and every row ends coloured", async () => {
-  const rows = 1_000;
+  // Four frames' worth of lines: the first frame cannot have read the block out, and neither can the
+  // two more the assertions below draw while asking where a row is — a frame reads `FENCE_FRAME_LINES`
+  // and no more, whatever the machine's load — so the block's last line is still unread when it is
+  // asked about, and the coloured check at the end is of a line some frame has read.
+  const rows = 4 * FENCE_FRAME_LINES;
   const source = [
     "```ts",
     ...Array.from({ length: rows }, (_, line) => `export const v${line} = compute(${line}, "s") + other.call(a, b); // note`),
     "```",
   ].join("\n");
+  // The block's language is loaded before the screen's first frame is counted: a frame whose clock has
+  // already run out when it reaches a block asks for no language at all, and a wait on tokens nothing
+  // asked for is no wait — the frames drawn after it never leave a load the room to land.
+  await coloured(["```ts", "const a = 0;", "```"].join("\n"), 40);
+  await highlighted();
   const lay = markdownLines();
   /** Every layout the screen was drawn from: the last one is what the frame drew. */
   const drawn: Laid[] = [];
+  // Counted from before the block's first frame: how many lines it is read for, once every frame that
+  // reaches it has a language to read it in.
+  const before = fencedLinesRead();
   const app = createTestApp({
     columns: 80,
     rows: 26,
@@ -513,20 +525,28 @@ test("a block too long for one frame is read a piece at a time, and every row en
       drawLines(frame, frame.rect, laid.lines.slice(-25), 0);
     },
   });
-  await highlighted();
-  // The frame the first tokens land on reads its budget's lines and no more...
-  const before = fencedLinesRead();
-  app.settle();
-  const read = fencedLinesRead() - before;
-  expect(read).toBeGreaterThan(0);
-  expect(read).toBeLessThanOrEqual(FENCE_FRAME_LINES);
-  // ...so the block's last line is still the plain code it was, and no layout to keep.
+  // The first frame reads its budget's lines and no more, and they are not all of the block...
+  expect(fencedLinesRead() - before).toBeLessThanOrEqual(FENCE_FRAME_LINES);
+  // ...so the layout it drew is still waiting on the rest, and there is none to keep.
   expect(drawn.at(-1)!.pending).toBe(true);
+  // The block's last line is one of the rows no frame has read yet, and a row a frame has not read is
+  // the plain code it was: the block's own colour, not a keyword's.
   const plain = at(app, `export const v${rows - 1}`);
   expect(app.cell(plain.x, plain.y).fg).toBe(defaultTheme.code.fg ?? "default");
-  // The frames after it read on, and the last line takes the colour of its keyword.
-  for (let frame = 0; frame < 4 * Math.ceil(rows / FENCE_FRAME_LINES) && drawn.at(-1)!.pending; frame++) app.settle();
+  // The frames after it read on, until the block is read out and its last line takes the colour of
+  // its keyword. How many frames that takes is the machine's business — a frame reads what its budget
+  // and its clock allow — so what is counted is that no frame read past its budget, and the count
+  // itself is only what stops a run that would never finish: a line a frame, which is more than the
+  // four frames' worth of lines the block holds.
+  let frames = 0;
+  for (; drawn.at(-1)!.pending && frames < rows; frames++) {
+    const seen = fencedLinesRead();
+    app.settle();
+    expect(fencedLinesRead() - seen, `frame ${frames}`).toBeLessThanOrEqual(FENCE_FRAME_LINES);
+  }
   expect(drawn.at(-1)!.pending).toBe(false);
+  // Read once, a piece a frame: no line of the block was read again for a piece already read.
+  expect(fencedLinesRead() - before).toBe(rows);
   const inked = at(app, `export const v${rows - 1}`);
   expect(app.cell(inked.x, inked.y).fg).toBe(KEYWORD.light);
   // Every row read is the one layout the frames after it are drawn from.
