@@ -2336,18 +2336,19 @@ test("a drag on the Diff's edge moves its tree, and the store keeps the width", 
   page.text();
 
   const start = treeBox(page);
-  // The left button goes down on the tree's own last column: the edge is the mouse's until it lets go.
-  page.app.input(`\x1b[<0;${start.edge + 1};10M`);
-  page.app.input(`\x1b[<32;${start.edge + 5};10M`);
+  // The left button goes down on the blank column the divider stands in, one past the tree's last:
+  // the edge is the mouse's until it lets go.
+  page.app.input(`\x1b[<0;${start.edge + 2};10M`);
+  page.app.input(`\x1b[<32;${start.edge + 6};10M`);
   expect(treeBox(page).edge).toBe(start.edge + 4);
 
   // Letting go ends the drag, and the store keeps the columns the tree came to.
-  page.app.input(`\x1b[<0;${start.edge + 5};10m`);
+  page.app.input(`\x1b[<0;${start.edge + 6};10m`);
   const width = start.edge + 4 - start.left + 1;
   expect(page.store.setting("tui.diff.treeWidth")).toBe(String(width));
 
   // Leaving the tab ends the drag: a drag with no fresh press on the edge moves nothing.
-  page.app.input(`\x1b[<0;${start.edge + 5};10M`);
+  page.app.input(`\x1b[<0;${start.edge + 6};10M`);
   page.app.press("1");
   page.text();
   page.app.press("3");

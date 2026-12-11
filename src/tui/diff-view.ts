@@ -15,7 +15,7 @@ import { inkFor, type Ink } from "../diff-ink.ts";
 import { MARK, pairRows, parsePatch, startsOpen, type Row } from "../diff.ts";
 import type { ChangedFile } from "../github/index.ts";
 import { whenHighlighted, type Token } from "../highlight.ts";
-import { drawPane } from "./chrome.ts";
+import { drawPane, splitPanes } from "./chrome.ts";
 import { dividerKey, dividerMouse, type Divider, type DividerRoom } from "./divider.ts";
 import { CONTINUED, FOLD } from "./icons.ts";
 import { pageOf } from "./page.ts";
@@ -453,9 +453,9 @@ function drawCounts(frame: Frame, inner: Rect, y: number, added: number, removed
 export function drawDiff(frame: Frame, rect: Rect, view: DiffView, theme: Theme): void {
   // The keys and the mouse measure the tree against what this draw has room for.
   view.area = rect;
-  const panes = view.treeShown ? split(rect, "columns", [treeColumns(rect.columns, view.treeWidth), -100], 1) : null;
-  const treeRect = panes?.[0] ?? null;
-  const diffRect = panes?.[1] ?? rect;
+  const panes = view.treeShown ? splitPanes(rect, [treeColumns(rect.columns, view.treeWidth), -100]) : null;
+  const treeRect = panes?.first ?? null;
+  const diffRect = panes?.second ?? rect;
   // A hidden tree has no edge: the drag that held it ends with the last frame that drew it.
   if (treeRect === null) view.dragging = false;
   if (treeRect) drawTree(frame, treeRect, view);
@@ -1112,9 +1112,10 @@ function widthKey(view: DiffView, text: string): boolean {
 function mouseKey(view: DiffView, key: Key): boolean {
   const area = view.area;
   if (area === null || !view.treeShown) return false;
-  // The edge is the tree's own last column, where the last draw put it.
+  // The edge is the blank column the split leaves between the panes, where the last draw put it.
   const room = treeRoom(area, view.treeWidth);
-  const answer = dividerMouse(dividerOf(view), key, { ...room, edge: area.x + room.drawn - 1 }, (width) => rememberWidth(view, width));
+  const { edge } = splitPanes(area, [room.drawn, -100]);
+  const answer = dividerMouse(dividerOf(view), key, { ...room, edge }, (width) => rememberWidth(view, width));
   if (answer === null) return false;
   view.treeWidth = answer.state.width;
   view.dragging = answer.state.dragging;

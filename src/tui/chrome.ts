@@ -2,7 +2,7 @@
 // under the body, the footer, the box `y` raises, and the help box `?` opens. Every screen shares
 // these, so they live here rather than in each one.
 
-import { drawBox, text, truncate, widthOf, type Frame, type Key, type Rect } from "tui";
+import { drawBox, split, text, truncate, widthOf, type Frame, type Key, type Rect } from "tui";
 
 import type { PollerStatus } from "../poller/index.ts";
 import { palette } from "./palette.ts";
@@ -92,6 +92,25 @@ export function drawPane(frame: Frame, rect: Rect, pane: Pane): Rect {
     title: pane.title ?? "",
     titleStyle: styles.style(pane.focused ? theme.primary : theme.muted),
   });
+}
+
+/** The two panes a body splits into, one blank column between them, and the column that blank column
+ * is: the edge a press takes hold of, the same for every split. */
+export interface Panes {
+  first: Rect;
+  second: Rect;
+  edge: number;
+}
+
+/**
+ * Splits a rect into two panes side by side, one blank column apart, and says which column that blank
+ * one is: the edge between them that the divider's press, drag and drag's release take hold of. The
+ * blank column is left undrawn, so one pane's square corner never touches the other's, and it is the
+ * same column the divider stands in on every screen that splits its body.
+ */
+export function splitPanes(rect: Rect, sizes: readonly [number, number]): Panes {
+  const [first, second] = split(rect, "columns", sizes, 1) as [Rect, Rect];
+  return { first, second, edge: first.x + first.columns };
 }
 
 /** What a floating box says around its border: its title on the left of the top border, its note on

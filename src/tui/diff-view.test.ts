@@ -1645,15 +1645,15 @@ test("a press on the tree's edge takes its width, a drag moves it, and letting g
   const screen = show({ remember: (key, value) => written.push(`${key}=${value}`) });
   expect(widthOfTree(screen)).toBe(35);
 
-  // The left button goes down on the tree's own last column, 34: the wheel and a drag it did not
-  // start move nothing.
-  screen.app.input("\x1b[<0;35;10M");
+  // The left button goes down on the blank column between the tree and the patch, 35, where the
+  // divider stands: the wheel and a drag it did not start move nothing.
+  screen.app.input("\x1b[<0;36;10M");
   screen.app.input("\x1b[<64;60;10M");
-  screen.app.input("\x1b[<32;55;10M");
+  screen.app.input("\x1b[<32;56;10M");
   expect(widthOfTree(screen)).toBe(55);
 
   // Letting go ends the drag, and remembers where the edge went.
-  screen.app.input("\x1b[<0;55;10m");
+  screen.app.input("\x1b[<0;56;10m");
   expect(written).toEqual(["tui.diff.treeWidth=55"]);
 
   // A press off the edge, and a drag no button holds, move nothing.
@@ -1667,7 +1667,7 @@ test("a press on the tree's edge takes its width, a drag moves it, and letting g
 test("a drag with no fresh press on the edge moves nothing", () => {
   const written: string[] = [];
   const screen = show({ remember: (key, value) => written.push(`${key}=${value}`) });
-  screen.app.input("\x1b[<0;35;10M");
+  screen.app.input("\x1b[<0;36;10M");
   // Hiding the tree takes the drag with it: the second `t` brings back a tree no button holds.
   screen.press("t", "t");
   const kept = written.length;
