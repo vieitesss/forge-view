@@ -20,6 +20,10 @@ export interface Palette {
   /** Across the focused Item's two rows, and the focused line of a list or a diff: the accent tint
    * the website's rows take, which has no named counterpart there. */
   readonly focusBg: Color;
+  /** Where a pane marks its place while the keys are in another pane: the Diff's tree follows the
+   * patch's cursor with it. `focusBg` halfway back onto the page, so it says where the owner is
+   * reading at half the strength of the row the keys are on. */
+  readonly markBg: Color;
   /** A diff's added, removed and hunk lines, the bands the website's `--add-bg`, `--del-bg` and
    * `--hunk-bg` fill. */
   readonly addBg: Color;
@@ -34,6 +38,24 @@ export interface Palette {
   readonly panelBg: Color;
 }
 
+/** A colour the terminal named — `#rrggbb`, or a palette index — as its three channels, each
+ * 0–255. */
+const channelsOf = (colour: Color): Rgb => channelsIn(String(colour));
+
+/** Channels as a terminal draws a colour: whole numbers, each inside 0–255. */
+const whole = (channels: readonly number[]): Rgb => channelsIn(hexOf(channels));
+
+/** A colour as a terminal draws it, from its channels. */
+const colourOf = (channels: Rgb): Color => hexOf(channels) as Color;
+
+/** `band` blended halfway onto `page`: a band at half the strength it has on the page it was picked
+ * against, so a pane can mark its place without the band the keys are on. */
+const halfOn = (band: Color, page: Color): Color => {
+  const under = channelsOf(page);
+  const from = channelsOf(band);
+  return colourOf(whole([0, 1, 2].map((at) => ((from[at] ?? 0) + (under[at] ?? 0)) / 2)));
+};
+
 /** The website's light scheme, and the TUI's colours until the terminal says its background is
  * dark: the focused row's tint is the website's light accent band. `ok`, `wait` and `merged` are a
  * step darker than the website's `--ok`, `--warn` and `--merged`, the same hue shortened: on the
@@ -42,6 +64,7 @@ export const LIGHT: Palette = {
   scheme: "light",
   tone: { ok: "#197a35", bad: "#cf222e", wait: "#916100", merged: "#7d4dd6", muted: "#5c5c63" },
   focusBg: "#ddf4ff",
+  markBg: halfOn("#ddf4ff", "#ffffff"),
   addBg: "#e6ffec",
   delBg: "#ffebe9",
   hunkBg: "#ececee",
@@ -60,6 +83,7 @@ export const DARK: Palette = {
   scheme: "dark",
   tone: { ok: "#5fbf86", bad: "#e0705a", wait: "#d9a750", merged: "#b18ae0", muted: "#9a9aa1" },
   focusBg: "#14202b",
+  markBg: halfOn("#14202b", "#0e0e0f"),
   addBg: "#12281b",
   delBg: "#2b1614",
   hunkBg: "#121213",
@@ -100,16 +124,6 @@ function backgroundOf(reply: string): readonly [number, number, number] | null {
   };
   return [channel(1), channel(2), channel(3)];
 }
-
-/** A colour the terminal named — `#rrggbb`, or a palette index — as its three channels, each
- * 0–255. */
-const channelsOf = (colour: Color): Rgb => channelsIn(String(colour));
-
-/** Channels as a terminal draws a colour: whole numbers, each inside 0–255. */
-const whole = (channels: readonly number[]): Rgb => channelsIn(hexOf(channels));
-
-/** A colour as a terminal draws it, from its channels. */
-const colourOf = (channels: Rgb): Color => hexOf(channels) as Color;
 
 /** AA's 4.5:1 with a hair of room, so a channel rounded to a whole number never lands a drawn
  * colour just back under it. */
@@ -199,6 +213,7 @@ function onSide(set: Palette, pickedOn: Color, page: Rgb, side: 1 | -1, pageNeed
     scheme: set.scheme,
     tone,
     focusBg,
+    markBg: halfOn(focusBg, colourOf(page)),
     addBg: bandOn(set.addBg, pickedOn, page, side),
     delBg: bandOn(set.delBg, pickedOn, page, side),
     hunkBg: bandOn(set.hunkBg, pickedOn, page, side),

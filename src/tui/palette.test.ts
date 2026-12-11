@@ -21,6 +21,19 @@ const APART = 9;
  * both grounds: the focused row keeps AA, and the page gives way to this. */
 const PAGE_FLOOR = 3.8;
 
+test("the mark a pane keeps without the keys is fainter than the band, and not it", () => {
+  // The row that says "you are here" while the keys are elsewhere sits between the page and the band
+  // they take: nearer the page than the band is, so the two never read as one row.
+  const picked: readonly (readonly [Palette, Color])[] = [
+    [LIGHT, "#ffffff"],
+    [DARK, "#0e0e0f"],
+  ];
+  for (const [set, page] of picked) {
+    expect(set.markBg).not.toBe(set.focusBg);
+    expect(contrast(set.markBg, page)).toBeLessThan(contrast(set.focusBg, page));
+  }
+});
+
 test("every light tone reads on the focused row and on the page", () => {
   const under = Object.entries(LIGHT.tone)
     .flatMap(([role, tone]) => [
@@ -44,6 +57,7 @@ const paletteOn = (page: Color): Palette => {
 /** The palette's bands, by name. */
 const bands = (set: Palette): Record<string, Color> => ({
   focusBg: set.focusBg,
+  markBg: set.markBg,
   addBg: set.addBg,
   delBg: set.delBg,
   hunkBg: set.hunkBg,

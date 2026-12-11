@@ -537,8 +537,9 @@ function drawTree(frame: Frame, rect: Rect, view: DiffView, theme: Theme): void 
     style: styles.style(focused ? theme.border : theme.muted),
   });
   if (inner.columns <= 0 || inner.rows <= 0) return;
-  const { focusBg } = palette();
+  const { focusBg, markBg } = palette();
   const band = styles.style({ bg: focusBg });
+  const faint = styles.style({ bg: markBg });
 
   // What the tree holds: the heading, and the whole Diff's counts at the right edge.
   const added = view.files.reduce((sum, entry) => sum + entry.file.additions, 0);
@@ -547,15 +548,24 @@ function drawTree(frame: Frame, rect: Rect, view: DiffView, theme: Theme): void 
   text(frame, inner.x, inner.y, truncate("Files", Math.max(0, countsX - 1 - inner.x)), styles.style({ bold: true }), inner);
 
   const rows = treeRows(view);
+  // While the patch has the keys, the tree marks the file the patch's cursor is in, so both panes
+  // always name one file: the draw sets it, and the draw's own `settle` keeps it in sight.
+  if (!focused) followPatch(view, rows);
   const height = Math.max(0, inner.rows - 1);
   settle(view.tree, () => 1, rows.length, height);
 
   rows.slice(view.tree.top, view.tree.top + height).forEach((row, index) => {
     const y = inner.y + 1 + index;
-    const on = focused && view.tree.top + index === view.tree.cursor;
+    const here = view.tree.top + index === view.tree.cursor;
+    const on = focused && here;
+    // The tree's cursor is a band while the keys are in it, and the same row in a fainter tone while
+    // they are in the patch: "you are here" either way, without the band the keys are on.
+    const marked = !focused && here;
     if (on) paint(frame, { x: inner.x, y, columns: inner.columns, rows: 1 }, band);
+    else if (marked) paint(frame, { x: inner.x, y, columns: inner.columns, rows: 1 }, faint);
     // Every style carries the band, so the cursor runs unbroken under the counts it holds.
-    const tone = (input: StyleInput): number => styles.style(on ? { ...input, bg: focusBg } : input);
+    const under = (input: StyleInput): StyleInput => (marked ? { ...input, bg: markBg } : input);
+    const tone = (input: StyleInput): number => styles.style(on ? { ...input, bg: focusBg } : under(input));
     const x = inner.x + row.depth * 2;
     const node = row.node;
     // A folder leads with its fold marker; a file keeps that column blank, so both indent alike.
@@ -1128,15 +1138,31 @@ function jumpKey(view: DiffView, key: Key, plain: boolean): boolean {
   const to = seek(lines, view.diff.cursor, step, step > 0 ? lines.length - 1 : 0, file ? isFile : isHunk);
   if (to === null) return false;
   view.diff.cursor = to;
-  if (file && view.focus === "tree") follow(view, lines[to] as { kind: "file"; entry: DiffFile });
+  // The tree's cursor goes with the patch's, whichever pane the keys are in.
+  followPatch(view);
   return true;
 }
 
-/** Puts the tree's cursor on the row of the file the diff's cursor landed on. A file inside a
- * folded folder has no row to move to, so the cursor stays where it is. */
-function follow(view: DiffView, line: { entry: DiffFile }): void {
-  const at = treeRows(view).findIndex((row) => row.node.kind === "file" && row.node.entry === line.entry);
-  if (at >= 0) view.tree.cursor = at;
+/** Puts the tree's cursor where the patch's is: on the row of the file the patch's cursor is in, or
+ * on the nearest folder row still drawn above it when that file's folder is closed. */
+function followPatch(view: DiffView, rows = treeRows(view)): void {
+  const entry = fileAt(diffLines(view), view.diff.cursor);
+  if (!entry) return;
+  const at = markOf(rows, entry);
+  if (at !== null) view.tree.cursor = at;
+}
+
+/** The row that marks `entry` in the drawn `rows`: its own, or — a file inside a closed folder has no
+ * row of its own — the deepest folder row above it whose path still holds it. Null when no row of
+ * the tree holds the file at all. */
+function markOf(rows: TreeRow[], entry: DiffFile): number | null {
+  const own = rows.findIndex((row) => row.node.kind === "file" && row.node.entry === entry);
+  if (own >= 0) return own;
+  let held: number | null = null;
+  rows.forEach((row, at) => {
+    if (row.node.kind === "folder" && entry.file.path.startsWith(`${row.node.path}/`)) held = at;
+  });
+  return held;
 }
 
 /**

@@ -1,9 +1,9 @@
 import { expect, test } from "bun:test";
-import { createTestApp, widthOf } from "tui";
+import { createTestApp, widthOf, type Color } from "tui";
 
 import type { ChangedFile } from "../github/index.ts";
 import { whenHighlighted } from "../highlight.ts";
-import { DIFF_HINTS, DIFF_SECTIONS, builtLineLists, createDiffView, diffKey, drawDiff, measuredBreaks, measuredHeights, revealLine, truncateMiddle, type DiffRemembered } from "./diff-view.ts";
+import { DIFF_HINTS, DIFF_SECTIONS, builtLineLists, createDiffView, diffKey, diffTop, drawDiff, measuredBreaks, measuredHeights, revealLine, truncateMiddle, type DiffRemembered } from "./diff-view.ts";
 import { FRAME_LINES, tokenisedLines } from "../diff-ink.ts";
 import { DARK, LIGHT, usePalette } from "./palette.ts";
 import type { PaneIntent } from "./screen.ts";
@@ -94,6 +94,8 @@ interface Screen {
   cursor: () => string;
   /** The tree row the band is on. */
   treeCursor: () => string;
+  /** The tree row the faint mark is on: where the patch's cursor is, while the patch has the keys. */
+  treeMark: () => string;
   /** The screen row the band starts on. */
   bandRow: () => number;
   /** What `o` and `y` told the mount to do, in order. */
@@ -154,6 +156,15 @@ const show = (
     return 0;
   };
 
+  /** The tree's row that wears `bg`, the tree cut away from the rest of the screen: the row a cursor
+   * or the faint mark sits on, and "" when no row of the tree wears it. */
+  const treeRowOf = (bg: Color): string => {
+    const lines = draw();
+    for (let y = 0; y < lines.length; y++)
+      for (let x = 0; x < Math.min(treeEdge, lines[y]?.length ?? 0); x++) if (app.cell(x, y).bg === bg) return lines[y]!.slice(0, treeEdge);
+    return "";
+  };
+
   /** The row a band sits on, cut at the band's own column: the line the cursor is on. */
   const band = (): string => {
     const y = bandRow();
@@ -173,7 +184,8 @@ const show = (
     diff: () => draw().map((line) => line.slice(diffX).replace(/[│┃]$/, "")),
     tree: () => draw().map((line) => line.slice(0, treeEdge)),
     cursor: band,
-    treeCursor: band,
+    treeCursor: () => treeRowOf(LIGHT.focusBg),
+    treeMark: () => treeRowOf(LIGHT.markBg),
     bandRow,
   };
 };
@@ -336,6 +348,143 @@ test("tab moves the band from the tree to the diff", () => {
   expect(screen.cursor()).toContain(FIRST);
   // A file's header line is what `space` folds, so the band must reach the diff's first line.
   expect(screen.cursor()).toStartWith(`▾ ${FIRST}`);
+});
+
+/** One folder holding two files of a single line each, so one `j` in the patch walks the tree's mark
+ * from one file to the next. */
+const NEARBY: ChangedFile[] = [
+  { path: "src/a.ts", additions: 1, deletions: 0, patch: "@@ -0,0 +1,1 @@\n+a" },
+  { path: "src/b.ts", additions: 1, deletions: 0, patch: "@@ -0,0 +1,1 @@\n+b" },
+];
+
+/** Thirty one-line files in one folder, so the tree is taller than a short pane. */
+const MANY: ChangedFile[] = Array.from({ length: 30 }, (_unused, at) => ({
+  path: `src/file${String(at).padStart(2, "0")}.ts`,
+  additions: 1,
+  deletions: 0,
+  patch: "@@ -0,0 +1,1 @@\n+x",
+}));
+
+test("the tree marks the file the patch's cursor is in, faintly while the patch has the keys", () => {
+  const screen = show({ files: NEARBY });
+  // The tree has the keys on opening: its band is on its own cursor, and nothing is faint.
+  expect(screen.treeCursor()).toContain("src/");
+  expect(screen.treeMark()).toBe("");
+
+  screen.press("tab");
+  // The keys went to the patch: the same row stays marked, in the fainter tone the band is not.
+  expect(screen.cursor()).toContain("src/a.ts");
+  expect(screen.treeMark()).toContain("a.ts");
+  expect(screen.treeCursor()).toBe("");
+
+  // `j` walks the patch's own rows: the hunk header and its line are both inside `a.ts`, so the
+  // mark stays on that file's row.
+  screen.press("j", "j");
+  expect(screen.treeMark()).toContain("a.ts");
+  // The next one crosses into `b.ts`, and the mark walks to that file's row.
+  screen.press("j");
+  expect(screen.treeMark()).toContain("b.ts");
+  expect(screen.treeMark()).not.toContain("a.ts");
+
+  // A page down and up again: `d` reaches the patch's last line, `u` comes back to its first.
+  screen.press("d");
+  expect(screen.treeMark()).toContain("b.ts");
+  screen.press("u");
+  expect(screen.treeMark()).toContain("a.ts");
+});
+
+test("] [ } { and G move the patch's cursor with the tree's mark", () => {
+  const screen = show();
+  screen.press("tab");
+  expect(screen.treeMark()).toContain("test.yml");
+
+  // `]` and `[` step from file to file, and the mark goes to each file's own row.
+  screen.press("]");
+  expect(screen.treeMark()).toContain("auth.ts");
+  screen.press("]");
+  expect(screen.treeMark()).toContain("auth.test.ts");
+  screen.press("[");
+  expect(screen.treeMark()).toContain("auth.ts");
+  // `}` and `{` step from hunk to hunk: both hunks are the same file's, so the mark stays.
+  screen.press("}");
+  expect(screen.treeMark()).toContain("auth.ts");
+
+  // `G` and `gg`: the patch's last line, then its first. `0` is a key the Diff owns, which draws
+  // the state the test set by hand.
+  screen.press("G");
+  expect(screen.treeMark()).toContain("pnpm-lock.yaml");
+  diffTop(screen.view);
+  screen.press("0");
+  expect(screen.treeMark()).toContain("test.yml");
+});
+
+test("a file inside a closed folder marks the folder row that holds it", () => {
+  const screen = show();
+  // Into the patch and two files along: the cursor is on `auth.test.ts`, under `github/app`.
+  screen.press("tab", "]", "]");
+  expect(screen.treeMark()).toContain("auth.test.ts");
+
+  // Back in the tree on that file, `h` climbs to its folder and `h` again closes it.
+  screen.press("tab", "h", "h");
+  expect(screen.view.closed.has("src/github/app")).toBe(true);
+  expect(at(screen.tree(), "auth.test.ts")).toBe(-1);
+
+  // The patch still has its cursor in that file, so the mark is on the nearest row drawn above it:
+  // the closed folder, the only row of that file's path the tree still has.
+  screen.press("tab");
+  expect(screen.treeMark()).toContain("github/app");
+  expect(screen.treeMark()).not.toContain("auth.test.ts");
+
+  // A file whose own folder is open marks its own row again.
+  screen.press("]");
+  expect(screen.treeMark()).toContain("client.ts");
+});
+
+test("the tree scrolls to keep the marked file in sight", () => {
+  const screen = show({ files: MANY, rows: 12 });
+  expect(screen.view.tree.top).toBe(0);
+
+  screen.press("tab", "G");
+  expect(screen.treeMark()).toContain("file29.ts");
+  // The mark is on screen: the pane scrolled down to it, past the folder at the tree's top.
+  expect(screen.tree().join("\n")).toContain("file29.ts");
+  expect(at(screen.tree(), "src/")).toBe(-1);
+});
+
+test("tab back to the tree lands on the file the patch's cursor marked", () => {
+  const screen = show();
+  screen.press("tab", "]", "]");
+  expect(screen.treeMark()).toContain("auth.test.ts");
+
+  screen.press("tab");
+  expect(screen.view.focus).toBe("tree");
+  expect(screen.treeCursor()).toContain("auth.test.ts");
+  expect(screen.treeMark()).toBe("");
+});
+
+test("a hidden tree draws no mark, and the one that comes back marks the file the patch is in", () => {
+  const screen = show();
+  screen.press("t");
+  expect(screen.view.treeShown).toBe(false);
+  expect(screen.treeMark()).toBe("");
+
+  // The patch moves while the tree is away, and there is no row to mark.
+  screen.press("]", "]");
+  expect(screen.treeMark()).toBe("");
+
+  screen.press("t");
+  expect(screen.treeMark()).toContain("auth.test.ts");
+  screen.press("tab");
+  expect(screen.treeCursor()).toContain("auth.test.ts");
+});
+
+test("a jump from a review thread marks that file in the tree", () => {
+  const screen = show();
+  revealLine(screen.view, "src/provisioner/client.ts", 78);
+  // `0` is a key the Diff owns, which draws the state the test set by hand.
+  screen.press("0");
+  expect(screen.cursor()).toContain("fetch(url, init)");
+  expect(screen.treeMark()).toContain("client.ts");
 });
 
 test("t hides the tree and gives the diff the whole screen", () => {
@@ -543,8 +692,9 @@ test("} and { step from hunk to hunk with the tree focused too", () => {
   screen.press("}", "}", "tab");
   expect(screen.cursor()).toContain("@@ -112,6 +118,11 @@");
 
-  // Back in the tree, one hunk up: the keys still move the diff's cursor.
-  screen.press("tab", "tab", "{", "tab");
+  // Back in the diff, one hunk up: the keys still move its cursor, and the band goes with it.
+  screen.press("tab", "tab", "{");
+  expect(screen.view.focus).toBe("diff");
   expect(screen.cursor()).toContain("@@ -1,3 +1,5 @@");
 });
 
