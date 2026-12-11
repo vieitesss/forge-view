@@ -1,7 +1,7 @@
 // The TUI's colours: the website's own palette (src/web/styles.ts), one set per terminal background,
 // and the one the terminal's answer picked. The website follows the system's `prefers-color-scheme`;
-// a terminal has no such media query, so it is asked for its background, and for its own scheme when
-// it answers no background at all, and the freshest answer decides. The frame's own roles —
+// a terminal has no such media query, so it is asked for its background and, in the same write, for
+// its own scheme, and the freshest answer decides. The frame's own roles —
 // `frame.theme`'s borders, headings and muted text — already follow the terminal, so only the colours
 // the website names live here.
 

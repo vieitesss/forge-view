@@ -4,7 +4,7 @@
 // screen answers, the stack that `enter` pushes and `esc` pops — and the only place that talks to
 // the terminal.
 
-import { runApp, split, text, truncate, type Frame, type Key, type Rect } from "tui";
+import { matchesShortcut, runApp, split, text, truncate, type Frame, type Key, type Rect } from "tui";
 
 import type { Clock } from "../clock.ts";
 import type { GhRunner } from "../github/index.ts";
@@ -48,6 +48,10 @@ export interface TuiDeps extends Omit<HomeDeps, "open" | "redraw" | "item" | "po
   /** Asks the terminal for its background colour again, after a scheme notice: a notice names no
    * colour, so the set it picks is retinted by the answer. Defaults to writing the question. */
   ask?: () => void;
+  /** Writes the scheme mode's sequences to the terminal: the mode given back with the terminal on
+   * the ctrl-z that stops the app, and the mode and the question again on the frame that takes it
+   * back. Defaults to writing them to stdout when it is a TTY. */
+  scheme?: (bytes: string) => void;
   /** The gh the Search's Track check and the Item page's branch write run through; defaults to the
    * real one. */
   githubRunner?: GhRunner;
@@ -333,9 +337,18 @@ export function tuiParts(deps: TuiDeps): TuiParts {
   });
   /** The start of a notice the previous chunk left unfinished. */
   let carried = "";
+  /** Whether the app is stopped with the terminal's scheme mode given back, until a frame resumes. */
+  let suspended = false;
+  const scheme = deps.scheme ?? writeScheme;
   return {
     view: (frame) => {
       redraw = frame.redraw;
+      // A frame after a ctrl-z is the resume: the terminal is asked its scheme again, for a theme
+      // changed while the app was stopped, and the notice that answers draws in it.
+      if (suspended) {
+        suspended = false;
+        scheme(ASK_SCHEME_ON + ASK_SCHEME);
+      }
       stack.view(frame);
     },
     key: (key, frame) => {
@@ -346,7 +359,15 @@ export function tuiParts(deps: TuiDeps): TuiParts {
         frame.redraw();
         return true;
       }
-      return stack.key(key, frame);
+      const answered = stack.key(key, frame);
+      // `tui` stops the process on ctrl-z only when the key went unanswered. The scheme mode goes
+      // back with the terminal, so a theme change while the app is stopped is no notice typed into
+      // the shell that holds it; the frame after the resume asks the mode and the scheme again.
+      if (!answered && matchesShortcut(key, "ctrl+z")) {
+        suspended = true;
+        scheme(ASK_SCHEME_OFF);
+      }
+      return answered;
     },
     notice: (chunk) => {
       // The terminal changed its own scheme: drawn in that scheme's set at once, untinted because a
@@ -380,6 +401,12 @@ const ASK_SCHEME_OFF = "\x1b[?2031l";
  * behind a pipe has no answer to ask for. */
 const askBackground = (): void => {
   if (process.stdout.isTTY) process.stdout.write(ASK_BACKGROUND);
+};
+
+/** Writes the scheme mode's sequences, as `reportMouse` writes the mouse's: a terminal behind a pipe
+ * has no scheme to follow. */
+const writeScheme = (bytes: string): void => {
+  if (process.stdout.isTTY) process.stdout.write(bytes);
 };
 
 /** Runs the screens in the terminal until the owner quits, and reports the exit code. */

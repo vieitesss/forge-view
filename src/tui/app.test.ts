@@ -38,6 +38,7 @@ const parts = (options: { quit?: () => void; store?: Store; rows?: number; warni
   let tick = (): void => {};
   let cancelled = 0;
   let asked = 0;
+  const writes: string[] = [];
   const deps: TuiDeps = {
     store,
     poller: {
@@ -54,6 +55,7 @@ const parts = (options: { quit?: () => void; store?: Store; rows?: number; warni
     ask: () => {
       asked += 1;
     },
+    scheme: (bytes) => writes.push(bytes),
     setTimer: (each) => {
       tick = each;
       return () => {
@@ -67,8 +69,22 @@ const parts = (options: { quit?: () => void; store?: Store; rows?: number; warni
   const reply = (colour: string): void => app.input(`\x1b]11;${colour}\x1b\\`);
   /** Sends the terminal's own input, as DEC mode 2031's scheme notices arrive on it. */
   const notice = (chunk: string): void => built.notice(chunk);
-  return { ...built, app, store, clock, reply, notice, asked: () => asked, tick: () => tick(), cancelled: () => cancelled };
+  return {
+    ...built,
+    app,
+    store,
+    clock,
+    reply,
+    notice,
+    asked: () => asked,
+    written: () => writes,
+    tick: () => tick(),
+    cancelled: () => cancelled,
+  };
 };
+
+/** ctrl-z as `tui` hands it to the parts: the key it stops the process on when nothing answers it. */
+const ctrlZ: Key = { name: "char", text: "z", base: "z", event: "press", ctrl: true, alt: false, shift: false, alone: true };
 
 // A test that asks for the dark palette puts the light one back for the rest of the file.
 afterEach(() => usePalette(LIGHT));
@@ -270,6 +286,32 @@ test("the terminal's answer to the background question is not a key press", () =
   // screen's text stay as they were.
   expect(tui.app.screen().join("\n")).toBe(before);
   expect(before).toContain("the website is running on this store");
+});
+
+test("ctrl-z gives the scheme mode back, and leaves the stop itself to the app", () => {
+  const tui = parts();
+
+  // `tui` stops the process only when the app's key handler answers nothing: the mode goes back
+  // before the terminal leaves, so a theme that changes while the app is stopped never reaches the
+  // shell holding the terminal as a notice typed into it.
+  expect(tui.key(ctrlZ, tui.app.frame)).toBe(false);
+  expect(tui.written()).toEqual(["\x1b[?2031l"]);
+});
+
+test("the frame after a resume asks the terminal's scheme again, and only that frame does", () => {
+  const tui = parts();
+  tui.app.press("ctrl+z");
+  // Nothing is asked while the app is stopped: the mode is off and there is no frame to draw.
+  expect(tui.written()).toEqual(["\x1b[?2031l"]);
+
+  // The frame that takes the terminal back asks the scheme again, for a theme changed meanwhile.
+  tui.tick();
+  tui.app.settle();
+  expect(tui.written()).toEqual(["\x1b[?2031l", "\x1b[?2031h\x1b[?996n"]);
+
+  tui.tick();
+  tui.app.settle();
+  expect(tui.written()).toEqual(["\x1b[?2031l", "\x1b[?2031h\x1b[?996n"]);
 });
 
 /** A repository view standing in for the ones still to come: it draws, and the app draws around it. */
