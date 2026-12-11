@@ -490,6 +490,37 @@ test("a file inside a closed folder marks the folder row that holds it", () => {
   expect(screen.treeMark()).toContain("client.ts");
 });
 
+/** Two sibling folders whose names share an opening, one file each: a folder holds the file it
+ * holds by path segment, so `a/b` never holds `a/bc`'s file. */
+const SIBLINGS: ChangedFile[] = [
+  { path: "a/b/one.ts", additions: 1, deletions: 0, patch: "@@ -0,0 +1,1 @@\n+one" },
+  { path: "a/bc/two.ts", additions: 1, deletions: 0, patch: "@@ -0,0 +1,1 @@\n+two" },
+];
+
+test("a closed folder marks the row that holds its file, not the sibling its path opens like", () => {
+  const screen = show({ files: SIBLINGS });
+  // The tree draws `a`, then `b/` with its file and `bc/` with its own, in that order.
+  expect(at(screen.tree(), "b/")).toBeLessThan(at(screen.tree(), "bc/"));
+
+  // Into the patch and one file along: the cursor is on `a/bc/two.ts`, and its own row is marked.
+  screen.press("tab", "]");
+  expect(screen.cursor()).toContain("two.ts");
+  expect(screen.treeMark()).toContain("two.ts");
+
+  // `h` in the tree climbs from that file to the folder that holds it: `bc/`, not `b/`, whose path
+  // is `a/b` and merely opens like `a/bc`.
+  screen.press("tab", "h");
+  expect(screen.treeCursor()).toContain("bc/");
+  screen.press("h");
+  expect(screen.view.closed.has("a/bc")).toBe(true);
+  expect(at(screen.tree(), "two.ts")).toBe(-1);
+
+  // The file has no row of its own now, so the mark is on the closed folder that holds it.
+  screen.press("tab");
+  expect(screen.treeMark()).toContain("bc/");
+  expect(screen.treeMark()).not.toContain("two.ts");
+});
+
 test("the tree scrolls to keep the marked file in sight", () => {
   const screen = show({ files: MANY, rows: 12 });
   expect(screen.view.tree.top).toBe(0);
