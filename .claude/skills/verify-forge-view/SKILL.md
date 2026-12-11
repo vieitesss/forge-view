@@ -158,12 +158,15 @@ fvv tui keys -l "release firestartr-bootstrap 1.5.0"   # -l = literal text
 fvv tui keys Enter
 fvv tui wait "prefapp/daggerverse#" 30
 fvv tui snap "$E/03-item.txt"         # plain-text screen
+fvv tui snap --ansi "$E/04-item-ansi.txt"   # same screen with its colour
 fvv tui stop
 ```
 
 `--size COLSxROWS` (or `--size=COLSxROWS`) is validated; anything else exits 2. Start at 150 columns or wider to drive the Item page's two-pane layout: below that it is one tab at a time.
 
 Keys are sent one write each, and after `Escape` (or `C-[`) `fvv` waits 0.1 s before the next one, so the next key arrives on its own. Glued to the Escape it would be read as an alt chord: `Escape R` arrives as alt-R and closes nothing. Keys use tmux `send-keys` names: `Enter`, `Escape`, `C-c`, `Up`, `Down`, `-l '<literal>'`. To watch the TUI yourself, attach to the socket `fvv tui start` printed: `tmux -L <socket> attach -t <session>`. Detach with `C-b d`.
+
+`fvv tui snap <file>` writes plain text, which is what a diff wants. **Bands, focus marks, carets and faint tones need `--ansi`**: they exist only in the styled cells, so `fvv tui snap --ansi <file>` is the proof for a highlighted row, a focused pane or a dimmed label.
 
 Footers that mark each screen ready, from `src/tui/*.ts`. Each footer drops middle keys to fit the width and keeps `? help` and the way out (`q quit` on Home, `q back` elsewhere) at any width:
 
@@ -211,7 +214,7 @@ This stops the fvv TUI session `$FVV_SESSION` (`fvv-tui` unless you set it) — 
 ```
 fvv doctor | sandbox [--fresh] [owner/name ...] | evidence <slug>
 fvv web <spec.e2e.ts> <evidence-dir> [owner/name,...]
-fvv tui start [--size COLSxROWS] [owner/name ...] | keys <keys...> | wait <text> [secs] | snap <file> | stop
+fvv tui start [--size COLSxROWS] [owner/name ...] | keys <keys...> | wait <text> [secs] | snap [--ansi] <file> | stop
 fvv selftest
 fvv cleanup
 ```

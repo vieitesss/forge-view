@@ -17,7 +17,8 @@
 #                                      `fvv tui keys -l text`. After `Escape` (or `C-[`) it waits
 #                                      first, so the next key is not sent as an alt chord with it.
 #   fvv tui wait <text> [seconds]      Wait until <text> is on the TUI screen (default 60 s).
-#   fvv tui snap <file>                Write the visible TUI screen (plain text) to <file>.
+#   fvv tui snap [--ansi] <file>       Write the visible TUI screen to <file>; --ansi keeps colour
+#                                      (bands, focus, carets, faint tones).
 #   fvv tui stop                       Kill this session ($FVV_SESSION) and only it.
 #   fvv selftest                       Prove the skill still drives the app: doctor, one scripted web
 #                                      snap and one TUI snap, on repositories the store already
@@ -200,7 +201,19 @@ tui() {
       tmx capture-pane -p -t "$session" >&2
       return 1
       ;;
-    snap) tmx capture-pane -p -t "$session" > "${1:?file}"; echo "${1}" ;;
+    snap)
+      # -e carries the styles in every cell, so a band, a focus mark or a faint tone survives to
+      # the file; the plain snap stays the default, since ESC bytes clutter a diff.
+      local ansi="" file
+      while [ $# -gt 0 ]; do
+        case "$1" in
+          --ansi) ansi="-e"; shift ;;
+          *) break ;;
+        esac
+      done
+      file="${1:?usage: fvv tui snap [--ansi] <file>}"
+      tmx capture-pane -p $ansi -t "$session" > "$file"; echo "$file"
+      ;;
     stop)
       if tmx has-session -t "$session" 2>/dev/null; then
         tmx send-keys -t "$session" C-c
