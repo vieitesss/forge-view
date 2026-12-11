@@ -1147,14 +1147,20 @@ function followPatch(view: DiffView, rows = treeRows(view)): void {
 }
 
 /** The row that marks `entry` in the drawn `rows`: its own, or — a file inside a closed folder has no
- * row of its own — the deepest folder row above it whose path still holds it. Null when no row of
- * the tree holds the file at all. */
+ * row of its own — the row of the closed folder that holds it. Null when no row of the tree holds
+ * the file at all. */
 function markOf(rows: TreeRow[], entry: DiffFile): number | null {
   const own = rows.findIndex((row) => row.node.kind === "file" && row.node.entry === entry);
-  if (own >= 0) return own;
+  return own >= 0 ? own : holdingRow(rows, entry.file.path);
+}
+
+/** The drawn folder row that holds `path`: the deepest one whose own path is a prefix of it on a
+ * segment boundary, so `a/b` never holds `a/bc/x.ts`. A file inside a closed folder has no row of
+ * its own, so this is its row; null when no drawn folder holds it. */
+function holdingRow(rows: TreeRow[], path: string): number | null {
   let held: number | null = null;
   rows.forEach((row, at) => {
-    if (row.node.kind === "folder" && entry.file.path.startsWith(`${row.node.path}/`)) held = at;
+    if (row.node.kind === "folder" && path.startsWith(`${row.node.path}/`)) held = at;
   });
   return held;
 }
@@ -1182,15 +1188,6 @@ function moveKey(view: DiffView, scroll: Scroll, key: Key, plain: boolean, last:
 export function diffTop(view: DiffView): true {
   (view.focus === "tree" ? view.tree : view.diff).cursor = 0;
   return true;
-}
-
-/** The row of the folder that holds `at` in the drawn tree: the nearest row above it, one level
- * out. A merged chain like `skills/firestartr/firestartr/` is one row, so its parent is the row it
- * sits under and never a segment of its own path. */
-function holderOf(rows: TreeRow[], at: number): number | null {
-  const depth = rows[at]?.depth ?? 0;
-  for (let i = at - 1; i >= 0; i--) if (rows[i]!.depth < depth) return i;
-  return null;
 }
 
 /** Flips one name's fold in the set that holds it — a folder in `closed`, a file in `folded` — and
@@ -1234,13 +1231,15 @@ function treeKey(view: DiffView, key: Key, plain: boolean): boolean {
     return true;
   }
   // `h` climbs: an open folder closes, and a closed folder or a file goes to the folder that holds
-  // it, so a repeated `h` walks up the tree folding as it goes and stops at the top.
+  // it, so a repeated `h` walks up the tree folding as it goes and stops at the top. A merged chain
+  // like `skills/firestartr/firestartr/` is one row, and its own path never holds itself, so a closed
+  // folder lands on the row it sits under rather than on a segment of its path.
   if (plain && key.text === "h") {
     if (node.kind === "folder" && !view.closed.has(node.path)) {
       view.closed.add(node.path);
       return true;
     }
-    const above = holderOf(rows, at);
+    const above = holdingRow(rows, node.kind === "folder" ? node.path : node.entry.file.path);
     if (above !== null) view.tree.cursor = above;
     return true;
   }
