@@ -204,12 +204,13 @@ export function repoScreen(deps: RepoDeps): Screen {
     const model = modelOf();
     fetchMissing(model.fetchedAt);
 
-    // The Preview takes the body's whole height, as the sketch draws it: the tabs sit over the
-    // list alone, and one blank column holds the list's rows off the Preview's box.
+    // The tab row stands over the list alone: the Preview's box starts under it, level with the
+    // list's box, so the two panes line up as they do on Home. It loses exactly the tab row's height.
     const columns = listColumns(body);
     const [tabs, list] = split(columns.list, "rows", [TABS_ROWS, -1]) as [Rect, Rect];
     drawTabs(frame, tabs, model.counts);
-    pane.draw(frame, { list, preview: columns.preview }, model.rows, now);
+    const preview = columns.preview ? (split(columns.preview, "rows", [TABS_ROWS, -1])[1] as Rect) : null;
+    pane.draw(frame, { list, preview }, model.rows, now);
 
     // A repository outside the Allowlist has nothing coming: the corner does not say loading.
     return isTracked() ? cornerText(deps.poller.status(), model.fetchedAt, state.reloading, now) : null;

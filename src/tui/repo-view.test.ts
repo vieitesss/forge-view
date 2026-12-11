@@ -542,6 +542,41 @@ test("the Preview's box stands a blank column off the list, as Home's does", asy
   expect(screen.app.cell(box - 1, row).text).toBe(" ");
 });
 
+test("the Preview's box starts on the list's top border row, so the tab row stands over the list alone", async () => {
+  const screen = await repoView({ columns: 120, rows: 30 });
+  const lines = screen.screen();
+
+  const tabs = lines.findIndex((line) => line.includes("PRs · open"));
+  const list = lines.findIndex((line) => line.startsWith("┏"));
+  const preview = lines.findIndex((line) => line.includes("┌ Preview ─"));
+
+  // The two boxes line up as they do on Home: the tabs sit over the list, not over the Preview.
+  expect(preview).toBe(list);
+  expect(list).toBe(tabs + 1);
+  expect(lines[tabs]).not.toContain("┌");
+  expect(lines[tabs]).not.toContain("Preview");
+});
+
+test("the Preview's last body line is reachable with D and J in its shorter box", async () => {
+  const body = Array.from({ length: 60 }, (_, i) => `Line ${i + 1} of the body.`).join("\n\n");
+  const screen = await repoView({ columns: 120, rows: 24 }, { openIssues: [issue("acme/busy", 12, { body })] });
+  screen.app.press("2");
+
+  // Its last line starts past the box's foot, and the box says how many lines are below it.
+  expect(screen.text()).not.toContain("Line 60 of the body.");
+  expect(screen.text()).toContain("↓");
+
+  // Half a page at a time down to the end: the last line comes into view and nothing is below it.
+  for (let i = 0; i < 40 && screen.text().includes("↓"); i += 1) screen.app.press("D");
+  expect(screen.text()).not.toContain("↓");
+  expect(screen.text()).toContain("Line 60 of the body.");
+
+  // `J` walks it back after `K` pushed it out, so both keys reach the end of the shorter box.
+  screen.app.press("K");
+  screen.app.press("J");
+  expect(screen.text()).toContain("Line 60 of the body.");
+});
+
 test("a repository view draws the whole screen", async () => {
   const screen = await repoView(
     { columns: 120, rows: 24 },
@@ -550,14 +585,14 @@ test("a repository view draws the whole screen", async () => {
 
   expect(screen.screen().map((line) => line.trimEnd()).join("\n")).toMatchInlineSnapshot(`
     "Home › acme/busy                                                                                        fetched just now
-      PRs · open (1) | Issues · open (1)                              ┌ Preview ───────────────────────────────────────────┐
-    ┏━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓ │ open    acme/busy#7                               │
-    ┃   #7 Fix the thing                                          ┃ │Fix the thing                                       │
-    ┃    owner · 6m ago                                             ┃ │owner · updated 6m ago                              │
+      PRs · open (1) | Issues · open (1)
+    ┏━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓ ┌ Preview ───────────────────────────────────────────┐
+    ┃   #7 Fix the thing                                          ┃ │ open    acme/busy#7                               │
+    ┃    owner · 6m ago                                             ┃ │Fix the thing                                       │
+    ┃                                                               ┃ │owner · updated 6m ago                              │
     ┃                                                               ┃ │ review needed                                     │
     ┃                                                               ┃ │                                                    │
     ┃                                                               ┃ │Body of 7                                           │
-    ┃                                                               ┃ │                                                    │
     ┃                                                               ┃ │                                                    │
     ┃                                                               ┃ │                                                    │
     ┃                                                               ┃ │                                                    │
