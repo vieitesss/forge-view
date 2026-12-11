@@ -121,8 +121,9 @@ export function copilotMark(copilot: CopilotStatus | null): Mark | null {
   return copilot.verdict ? (COPILOT_MARK[copilot.verdict] ?? null) : null;
 }
 
-/** A Pinned Issue as both front ends say it: the website groups the Issue under a `Pinned` label,
- * and the TUI's Repository view closes its row with the pin. */
+/** A Pinned Issue's mark: the TUI's lists draw the pin from its `key` and `tone`
+ * (src/tui/item-list.ts). The website never reads this mark — its `PINNED_ICON` is there only to keep
+ * `MARK_ICON` exhaustive — and nothing prints this `word` or `label`. */
 export const PINNED_MARK: Mark = { key: "pinned", tone: "muted", word: "pinned", label: "Pinned" };
 
 /** The states GitHub reports, in the words both front ends print. A state GitHub adds later falls

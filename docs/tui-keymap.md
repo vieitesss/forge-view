@@ -15,7 +15,7 @@ Everywhere outside a text field. The overlay keeps the keys that reach past the 
 | `j`/`k`, down/up | move in a list; scroll on a text screen (Overview, Diff) |
 | `d`/`u`, `ctrl-d`/`ctrl-u` | move half a page, on the same target as `j`/`k` |
 | `gg` / `G` | first / last row or line |
-| `enter`, `l` | open the focused Item or repository header (lists); unfold (History, Diff tree) |
+| `enter`, `l` | open the focused Item or repository header (lists); `l` unfolds (History, Diff tree) |
 | `h`, `esc` | go back by popping the navigation stack (Home does nothing; in History and Diff, `h` acts inside the pane and `esc` goes back) |
 | `J`/`K` | scroll the Preview one line |
 | `D`/`U` | scroll the Preview half a page |
@@ -70,7 +70,8 @@ shows too. Each thread keeps its own fold and its own place under the cursor.
 
 | Key | Action |
 |---|---|
-| `enter`, `h`, `l` | fold or unfold the entry (a commit is one line; a review's fold hides the threads it started) |
+| `space` | toggle the entry's fold (a commit is one line; a review's fold hides the threads it started) |
+| `h`/`l` | fold / unfold the entry; `enter` does nothing |
 | `o`/`y` | open or copy the focused entry (commit, review, comment, or thread) on GitHub |
 | `gd` on a thread | jump to the thread's file and line in the Diff |
 
@@ -89,7 +90,7 @@ The keys that work whichever pane has the focus.
 | Key | Action |
 |---|---|
 | `tab` | switch focus between the file tree and the diff |
-| `space` | fold or unfold the file under the cursor |
+| `space` | fold or unfold: a folder or a file in the tree, the file under the patch's cursor |
 | `]`/`[` | next or previous file |
 | `}`/`{` | next or previous hunk |
 | `zz` / `z space` / `z enter` | scroll so the cursor's row sits at the centre, the bottom, or the top of the pane |
@@ -105,8 +106,9 @@ The keys that work whichever pane has the focus.
 
 | Key | Action |
 |---|---|
-| `enter`, `l` | on a file, unfold it in the diff, jump to it, and focus the diff; on a folder, unfold it |
-| `h` | fold the folder; on a file, fold it in the diff |
+| `l` | on a folder, unfold it; on a file, unfold it in the diff, jump to it, and focus the diff |
+| `enter` | on a file, unfold it in the diff, jump to it, and focus the diff; on a folder, nothing |
+| `h` | close an open folder; on a closed folder or a file, climb to the folder that holds it |
 
 #### Diff, diff focused
 
