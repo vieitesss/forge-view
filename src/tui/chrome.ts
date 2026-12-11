@@ -30,6 +30,22 @@ export function drawRule(frame: Frame, rule: Rect): void {
   text(frame, rule.x, rule.y, "─".repeat(Math.max(0, rule.columns)), frame.styles.style(frame.theme.muted), rule);
 }
 
+/**
+ * A row of tabs: each label with the number that opens it, the active one inverse and the others
+ * muted, two blank columns apart, cut to the row's width. Every screen with tabs draws through this,
+ * so the Item page's tabs and the Repository view's cannot say the same thing differently.
+ */
+export function drawTabRow(frame: Frame, row: Rect, labels: readonly string[], active: number): void {
+  const { styles, theme } = frame;
+  let x = row.x;
+  labels.forEach((label, index) => {
+    const room = row.x + row.columns - x;
+    if (room <= 0) return;
+    const style = index === active ? styles.style({ inverse: true }) : styles.style(theme.muted);
+    x = text(frame, x, row.y, truncate(` ${index + 1} ${label} `, room), style, row) + 2;
+  });
+}
+
 /** The footer: the warning a second front end earned until the first key, and the keys after. */
 export function drawFooter(frame: Frame, foot: Rect, hints: string, warning: string | null): void {
   const { styles, theme } = frame;
