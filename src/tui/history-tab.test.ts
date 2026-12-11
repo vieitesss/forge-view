@@ -512,10 +512,10 @@ test("a review that only left threads shows, and its resolved thread starts fold
   // The resolved one starts folded to its header line; the open one starts unfolded.
   expect(page.text()).not.toContain("Settled question");
   expect(page.text()).toContain("Still open");
-  // Its own fold still opens it.
+  // Its own fold still opens it: `space` is the one toggle, as it is in the Diff.
   page.app.press("j");
   expect(bandOf(page)).toContain("src/a.ts:4");
-  page.app.press("enter");
+  page.app.press("space");
   expect(page.text()).toContain("Settled question");
 });
 
@@ -548,6 +548,44 @@ test("folding a review folds its threads away, and the cursor leaves them", () =
   page.app.press("l");
   page.app.press("j");
   expect(bandOf(page)).toContain("src/github/app/auth.ts:42");
+});
+
+test("space toggles an entry's fold, h folds it and l unfolds it, and enter folds nothing", () => {
+  const page = show(withHistory(), { rows: 40 });
+  page.app.press("j");
+  expect(bandOf(page)).toContain(NF.changes);
+  expect(page.text()).toContain("A second 401 must not be swallowed.");
+
+  // `space` folds the entry under the cursor, and again unfolds it.
+  page.app.press("space");
+  expect(page.text()).not.toContain("A second 401 must not be swallowed.");
+  page.app.press("space");
+  expect(page.text()).toContain("A second 401 must not be swallowed.");
+
+  // `h` folds and `l` unfolds: neither flips the fold the other leaves it in.
+  page.app.press("l");
+  expect(page.text()).toContain("A second 401 must not be swallowed.");
+  page.app.press("h");
+  expect(page.text()).not.toContain("A second 401 must not be swallowed.");
+  page.app.press("h");
+  expect(page.text()).not.toContain("A second 401 must not be swallowed.");
+  page.app.press("l");
+  expect(page.text()).toContain("A second 401 must not be swallowed.");
+
+  // `enter` never folds: the entry stays as it was, band and body alike.
+  page.app.press("enter");
+  expect(page.text()).toContain("A second 401 must not be swallowed.");
+  expect(bandOf(page)).toContain(NF.changes);
+
+  // A commit is one line: all four leave it, and the tab, as it was.
+  page.app.press("k");
+  expect(bandOf(page)).toContain(NF.commit);
+  const before = page.screen();
+  page.app.press("space");
+  page.app.press("h");
+  page.app.press("l");
+  page.app.press("enter");
+  expect(page.screen()).toEqual(before);
 });
 
 test("a History frame drawn again converts and lays out nothing new", () => {

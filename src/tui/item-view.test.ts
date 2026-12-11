@@ -284,7 +284,7 @@ test("1, 2 and 3 switch tabs, and so do go, gh and gd", () => {
   expect(page.text()).toContain("Body of 7");
 
   page.app.press("2");
-  expect(page.text()).toContain("enter fold");
+  expect(page.text()).toContain("space fold");
   page.app.press("1");
   expect(page.text()).toContain("Body of 7");
   page.app.press("3");
@@ -293,7 +293,7 @@ test("1, 2 and 3 switch tabs, and so do go, gh and gd", () => {
 
   page.app.press("g");
   page.app.press("h");
-  expect(page.text()).toContain("enter fold");
+  expect(page.text()).toContain("space fold");
   page.app.press("g");
   page.app.press("d");
   expect(page.text()).toContain("same line");
@@ -308,7 +308,7 @@ test("tab cycles the tabs, and hands the keys to the Diff on its own tab", () =>
   page.store.putItem("acme/busy", 7, withFiles());
 
   page.app.press("tab");
-  expect(page.text()).toContain("enter fold");
+  expect(page.text()).toContain("space fold");
   page.app.press("tab");
   expect(page.text()).toContain("same line");
   // The Diff answers `tab` itself: the Item's cycle stops there, and comes back on its number.
@@ -321,7 +321,7 @@ test("tab cycles the tabs, and hands the keys to the Diff on its own tab", () =>
   issuePage.store.track("acme/busy");
   issuePage.store.putItem("acme/busy", 12, detail(issue("acme/busy", 12)));
   issuePage.app.press("tab");
-  expect(issuePage.text()).toContain("enter fold");
+  expect(issuePage.text()).toContain("space fold");
   issuePage.app.press("tab");
   expect(issuePage.text()).toContain("Body of 12");
 });
@@ -448,7 +448,7 @@ test("the Overview keeps its scroll across a visit to the History tab", () => {
   expect(scrolledTo(page)).toBe("↑ 10 more lines");
 
   page.app.press("2");
-  expect(page.text()).toContain("enter fold");
+  expect(page.text()).toContain("space fold");
   page.app.press("1");
 
   expect(scrolledTo(page)).toBe("↑ 10 more lines");
@@ -1116,15 +1116,16 @@ test("tab hands the keys from the tree to the diff, and switches no tab", () => 
   page.store.putItem("acme/busy", 7, withFiles());
 
   page.app.press("3");
-  // The tree has the keys: `j` to the first file, then `h` folds that file's patch where it stands.
+  // The tree has the keys: `j` to the first file, then `space` folds that file's patch where it
+  // stands, and the keys stay in the tree.
   page.app.press("j");
-  page.app.press("h");
+  page.app.press("space");
   expect(page.text()).not.toContain("same line");
   expect(page.text()).toContain("3 Diff");
 
   page.app.press("tab");
-  // And the diff has them now: `space` unfolds the file the diff's cursor is on, which the tree
-  // answers with nothing at all.
+  // And the diff has them now: `space` unfolds the file the diff's cursor is on, which the tree's
+  // own `space` folded without ever leaving the tree.
   page.app.press("space");
   expect(page.text()).toContain("same line");
   expect(page.text()).toContain("3 Diff");
@@ -1299,7 +1300,7 @@ test("a PR with no files draws the Diff's own panes and no other empty state", (
 
   expect(text).toContain("3 Diff");
   expect(text).toContain("Files");
-  expect(text).not.toContain("enter fold");
+  expect(text).not.toContain("gg G ends");
 });
 
 test("the Diff's footer fits 120 columns with its keys and the way out whole", () => {
@@ -1563,7 +1564,7 @@ test("a partly scrolled entry draws only inside the History pane, never over the
   expect(above().join("\n")).not.toContain("TOP_LINE_");
 });
 
-test("enter, h and l fold the entry under the cursor, and h never goes back", () => {
+test("space toggles the entry's fold, h folds it and l unfolds it, and enter never folds", () => {
   const page = show({ rows: 40 });
   page.store.track("acme/busy");
   page.store.putItem("acme/busy", 7, withHistory());
@@ -1572,6 +1573,7 @@ test("enter, h and l fold the entry under the cursor, and h never goes back", ()
   // The cursor starts on the newest entry, the commit: one line, so there is nothing to fold.
   expect(bandOf(page)).toContain(NF.commit);
   const before = page.screen();
+  page.app.press("space");
   page.app.press("enter");
   expect(page.screen()).toEqual(before);
   expect(page.text()).toContain("Home › acme/busy › #7");
@@ -1580,19 +1582,23 @@ test("enter, h and l fold the entry under the cursor, and h never goes back", ()
   page.app.press("j");
   expect(bandOf(page)).toContain(NF.changes);
   expect(page.text()).toContain("A second 401 must not be swallowed.");
-  page.app.press("h");
+  page.app.press("space");
   expect(page.text()).not.toContain("A second 401 must not be swallowed.");
   expect(bandOf(page)).toContain(NF.changes);
   expect(bandOf(page).trimStart()).toStartWith("▸");
   page.app.press("l");
   expect(page.text()).toContain("A second 401 must not be swallowed.");
   expect(bandOf(page).trimStart()).toStartWith("▾");
+  page.app.press("h");
+  expect(page.text()).not.toContain("A second 401 must not be swallowed.");
 
-  // A resolved thread starts folded; `enter` opens it, and `h` closes it again.
+  // A resolved thread starts folded; `space` opens it, `enter` leaves it as it is, `h` closes it.
   page.app.press("G");
   expect(bandOf(page)).toContain("resolved");
   expect(page.text()).not.toContain("Is this still needed?");
   page.app.press("enter");
+  expect(page.text()).not.toContain("Is this still needed?");
+  page.app.press("space");
   expect(page.text()).toContain("Is this still needed?");
   page.app.press("h");
   expect(page.text()).not.toContain("Is this still needed?");
@@ -1714,7 +1720,7 @@ test("the History tab says its own keys in the footer and in ?", () => {
   page.store.putItem("acme/busy", 7, withHistory());
 
   page.app.press("2");
-  const footer = page.screen().find((line) => line.includes("enter fold"))!;
+  const footer = page.screen().find((line) => line.includes("space fold"))!;
   expect(footer).toContain("j k move");
   expect(footer).toContain("o y link");
   expect(footer).toContain("gd thread in the Diff");
@@ -2450,7 +2456,7 @@ test("a resize below 150 columns with the History focused shows the History tab"
   expect(lines[tabs]).toContain("3 Diff");
   expect(page.text()).toContain("user01");
   expect(page.text()).not.toContain("Body of 7");
-  expect(page.text()).toContain("enter fold");
+  expect(page.text()).toContain("space fold");
 });
 
 test("`?` names the tab and groups the page's keys, and lists every key the page answers, at 80 and at 160 columns", () => {
@@ -2482,7 +2488,7 @@ test("`?` names the tab and groups the page's keys, and lists every key the page
     const history = page.text();
     expect(history).toContain("Keys on the History");
     for (const name of ["Everywhere", "Item page", "History"]) expect(history).toContain(name);
-    for (const key of ["j k, ↑ ↓", "d u, ctrl-d ctrl-u", "gg / G", "/", "R", "?", "q esc", "ctrl-c", "1 2 3", "go gh gd", "L", "U", "a", "tab", "< > =", "p", "enter, h l", "gd", "o / y"]) {
+    for (const key of ["j k, ↑ ↓", "d u, ctrl-d ctrl-u", "gg / G", "/", "R", "?", "q esc", "ctrl-c", "1 2 3", "go gh gd", "L", "U", "a", "tab", "< > =", "p", "space", "h l", "gd", "o / y"]) {
       expect(history).toContain(key);
     }
     expect(history).toContain("cycle tabs; at 150 columns or wider, switch panes");
@@ -2497,7 +2503,7 @@ test("`?` names the tab and groups the page's keys, and lists every key the page
     for (const name of ["Everywhere", "Item page", "Diff", "Diff, tree focused", "Diff, diff focused"]) {
       expect(diff).toContain(name);
     }
-    for (const key of ["j k, ↑ ↓", "d u, ctrl-d ctrl-u", "gg / G", "/", "R", "?", "q esc", "ctrl-c", "1 2 3", "go gh gd", "L", "U", "a", "tab", "] / [", "} / {", "space", "t", "< > =", "s", "w", "o / y", "enter, l", "h", "h l", "0"]) {
+    for (const key of ["j k, ↑ ↓", "d u, ctrl-d ctrl-u", "gg / G", "/", "R", "?", "q esc", "ctrl-c", "1 2 3", "go gh gd", "L", "U", "a", "tab", "] / [", "} / {", "space", "t", "< > =", "s", "w", "o / y", "l", "enter", "h", "h l", "0"]) {
       expect(diff).toContain(key);
     }
   }

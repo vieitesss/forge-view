@@ -19,7 +19,7 @@ import type { PaneIntent } from "./screen.ts";
 
 /** The History's keys, as its footer says them: on its tab the entry list answers more of the
  * page's keys than the page does, as the Diff does. */
-const HISTORY_HINTS = "j k move · d u page · gg G ends · enter fold · gd thread in the Diff";
+const HISTORY_HINTS = "j k move · d u page · gg G ends · space fold · h l fold/unfold · gd thread in the Diff";
 
 /** The columns the History's prose is laid out for, however much wider than that its pane runs. */
 const PROSE_COLUMNS = 80;
@@ -382,9 +382,10 @@ export function drawHistory(tab: HistoryTab, frame: Frame, pane: Rect, focused: 
 
 /**
  * The keys the History tab answers. The entry list holds them on its tab, as the Diff holds its
- * own, so `h` folds there instead of going back and `l` folds instead of opening an Item. A commit
- * is one line, so `enter`, `h` and `l` leave it as it is; so does a tab with nothing on it yet.
- * `o` and `y` say which URL the page opens or copies, and the page does it.
+ * own, so `h` folds there instead of going back and `l` folds instead of opening an Item. `space`
+ * is the one fold toggle; `enter` never folds, and on an entry it means nothing. A commit is one
+ * line, so all four leave it as it is; so does a tab with nothing on it yet. `o` and `y` say which
+ * URL the page opens or copies, and the page does it.
  */
 export function keyHistory(tab: HistoryTab, input: Key, detail: HistorySource | null): boolean | PaneIntent {
   const shown = detail === null ? null : refreshHistory(tab, detail);
@@ -402,12 +403,18 @@ export function keyHistory(tab: HistoryTab, input: Key, detail: HistorySource | 
   if ((input.ctrl && input.text === "u") || (plain && input.text === "u")) return to(tab.cursor - tab.page);
   if (plain && input.text === "G") return to(entries.length - 1);
 
-  // `enter`, `h` and `l` fold the entry under the cursor; on a commit, and on an empty tab, they
-  // are the tab's keys all the same, so none of them reaches the app.
-  if (input.name === "enter" || (plain && (input.text === "h" || input.text === "l"))) {
-    if (entry !== undefined && foldsAtAll(entry)) tab.folds.set(entry.key, !foldedIn(tab.folds, entry));
+  // `space` toggles the entry's fold, `h` folds it and `l` unfolds it; on a commit, and on an empty
+  // tab, they are the tab's keys all the same, so none of them reaches the app.
+  if (plain && (input.text === "h" || input.text === "l" || input.text === " ")) {
+    if (entry !== undefined && foldsAtAll(entry)) {
+      // `h` folds and `l` unfolds; `space` flips whichever fold the entry carries now.
+      const now = foldedIn(tab.folds, entry);
+      tab.folds.set(entry.key, input.text === " " ? !now : input.text === "h");
+    }
     return true;
   }
+  // `enter` never folds: the entry list has nowhere to go, so it is the tab's key all the same.
+  if (input.name === "enter") return true;
 
   if (plain && input.alone && (input.text === "o" || input.text === "y")) {
     const url = entry === undefined ? null : historyUrl(entry);
