@@ -10,4 +10,6 @@
 - Tests inject fakes for `gh` and the Clock: copy the setup in `src/web/server.test.ts`.
 - Browser checks (screenshots, DOM, console errors): `bun run test:e2e`, with `E2E_REPOS=owner/name`
   for real data (`e2e.config.ts`); read `.claude/skills/e2e/SKILL.md` before writing or running one.
+- Driving the app as proof (private instances, screenshots, TUI snaps): `.claude/skills/verify-forge-view/SKILL.md`;
+  start a session with `fvv selftest`.
 - Review rules beyond the gate: `CODING_STANDARDS.md`.
