@@ -58,7 +58,7 @@ fvv sandbox --fresh prefapp/daggerverse   # empty store, track the repo, start t
 fvv doctor
 ```
 
-This is read-only. It checks bun, tmux, `gh` sign-in (without it every fetch fails), the checkout revision and any uncommitted `src/` changes, and `node_modules`. If the sandbox is up, it also checks that the sandbox pid owns the URL's port, that `/api/boot` answers, that the server log has no startup error, and which repositories the sandbox store tracks. It reports the fvv TUI session and its socket, any spec left staged by a crash, and whether the owner's `:4747` instance is up. Any `FAIL` line means the instance is not worth driving: fix it or relaunch. Exit code 1 on any `FAIL`.
+This is read-only. It checks bun, tmux, `gh` sign-in (without it every fetch fails), the checkout revision and any uncommitted `src/` changes, and `node_modules`. If the sandbox is up, it also checks that the sandbox pid owns the URL's port, that `/api/boot` answers, that the server log has no startup error, and which repositories the sandbox store tracks. It reports the fvv TUI session and its socket — a session still up is a `WARN`, since it is a leftover unless you started it — any spec left staged by a crash, and whether the owner's `:4747` instance is up. Any `FAIL` line means the instance is not worth driving: fix it or relaunch. Exit code 1 on any `FAIL`.
 
 The app runs from source, so there is no build step. The "right version" is the checkout revision that doctor prints. A server started before your edit is still serving the old code: relaunch with `fvv sandbox --fresh …`.
 
@@ -75,7 +75,7 @@ Run it once per session, before the first verify Review, from the checkout or wo
 3. One TUI snap: `fvv tui start`, wait for Home, then `fvv tui snap`.
 4. Teardown: no fvv TUI session left.
 
-It drives only repositories the sandbox store already tracks, so it never tracks or fetches a new one and never grows the Allowlist. Evidence (the screenshot, the TUI screen, both logs) lands in `.verify/<stamp>-selftest/`. It exits 1 on any `FAIL`: the skill has drifted from the app, so report the failing step and open a `/maintain-verification-skill` item rather than driving with a recipe that no longer works.
+It drives only repositories the sandbox store already tracks, so it never tracks or fetches a new one and never grows the Allowlist. Evidence (the screenshot, the TUI screen, both logs) lands in `.verify/<stamp>-selftest/`. An interrupted run tears down what it started — the TUI session, the staged spec, and the sandbox only if it started one — so Ctrl-C leaves nothing behind. It exits 1 on any `FAIL`: the skill has drifted from the app, so report the failing step and open a `/maintain-verification-skill` item rather than driving with a recipe that no longer works.
 
 ## Drive
 
