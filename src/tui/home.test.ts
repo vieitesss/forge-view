@@ -772,7 +772,7 @@ test("R reloads every repository on screen, and the corner says reloading until 
   screen.release();
   await flush();
 
-  expect(screen.text()).toContain("updated just now");
+  expect(screen.text()).toContain("fetched just now");
 });
 
 test("the corner says how old the oldest listing on screen is, reloading, or a rate limit", async () => {
@@ -780,13 +780,13 @@ test("the corner says how old the oldest listing on screen is, reloading, or a r
   screen.store.track("acme/busy");
   await screen.store.putRepo("acme/busy", listing("acme/busy", [pr("acme/busy", 7)]));
 
-  expect(screen.text()).toContain("updated just now");
+  expect(screen.text()).toContain("fetched just now");
 
   screen.clock.advance(40_000);
-  expect(screen.text()).toContain("updated 40s ago");
+  expect(screen.text()).toContain("fetched 40s ago");
 
   screen.clock.advance(59_000);
-  expect(screen.text()).toContain("updated 1m ago");
+  expect(screen.text()).toContain("fetched 1m ago");
 });
 
 test("the corner ages only the repositories on screen", async () => {
@@ -798,7 +798,7 @@ test("the corner ages only the repositories on screen", async () => {
   screen.clock.advance(40_000);
   await screen.store.putRepo("acme/busy", listing("acme/busy", [pr("acme/busy", 7)]));
 
-  expect(screen.text()).toContain("updated just now");
+  expect(screen.text()).toContain("fetched just now");
 });
 
 test("a second front end's warning takes the footer until the first key, which does nothing else", async () => {
@@ -832,7 +832,7 @@ test("Home says which empty it is: no repositories, or no repository with anythi
   // with no group in it.
   expect(quiet.text()).toContain(NOTHING);
   expect(quiet.text()).not.toContain("acme/quiet ─");
-  expect(quiet.text()).toContain("updated just now");
+  expect(quiet.text()).toContain("fetched just now");
 });
 
 test("a store whose repositories have nothing to group says how old its data is, not that it is loading", async () => {
@@ -845,7 +845,7 @@ test("a store whose repositories have nothing to group says how old its data is,
   expect(lines.join("\n")).toContain(NOTHING);
   // The hint is why it holds no Items, but the store's listing is loaded: the corner ages it
   // rather than claiming a load that would never end.
-  expect(lines[0]).toContain("updated just now");
+  expect(lines[0]).toContain("fetched just now");
 });
 
 test("a repository still on its way keeps the corner loading, even with an empty one beside it", async () => {
@@ -857,7 +857,7 @@ test("a repository still on its way keeps the corner loading, even with an empty
   // The body says which repository is loading; the corner says the screen is still loading with it.
   expect(screen.text()).toContain("  loading…");
   expect(screen.screen()[0]).toContain("loading…");
-  expect(screen.screen()[0]).not.toContain("updated");
+  expect(screen.screen()[0]).not.toContain("fetched");
 });
 
 test("a repository the poller failed does not keep the corner loading beside a cached one", async () => {
@@ -869,7 +869,7 @@ test("a repository the poller failed does not keep the corner loading beside a c
   // The failed repository's row says it could not refresh rather than loading, so the corner ages
   // the listing the store holds instead of waiting on a load that is not on screen.
   expect(screen.text()).toContain("could not refresh: HTTP 502");
-  expect(screen.screen()[0]).toContain("updated just now");
+  expect(screen.screen()[0]).toContain("fetched just now");
 });
 
 test("a repository nothing has fetched says loading, and the poller is asked for it outside the frame's turn, once", () => {
@@ -933,7 +933,7 @@ test("a repository with listings but nothing in flight draws no group, and `ente
   expect(screen.app.cell(0, lines.findIndex((line) => line.includes(NOTHING))).dim).toBe(true);
 
   // The corner still ages the listing the store holds: the repository is loaded, not loading.
-  expect(lines[0]).toContain("updated just now");
+  expect(lines[0]).toContain("fetched just now");
 });
 
 test("r on a repository header opens its Repository view, as it does on an Item", async () => {
@@ -1102,7 +1102,7 @@ test("Home draws the whole screen", async () => {
   const screen = await busy(show({ columns: 120, rows: 24 }));
 
   expect(screen.screen().map((line) => line.trimEnd()).join("\n")).toMatchInlineSnapshot(`
-    "Home                                                                                                    updated just now
+    "Home                                                                                                    fetched just now
     acme/busy ─────────────────────────────────────────────────────── ╭  Preview  ─────────────────────────────────────────╮
        #7 Fix the thing                                            │ open    acme/busy#7                               │
         owner · 6m ago                                                │Fix the thing                                       │
@@ -1135,7 +1135,7 @@ test("the help overlay draws over Home", async () => {
   screen.app.press("?");
 
   expect(screen.screen().map((line) => line.trimEnd()).join("\n")).toMatchInlineSnapshot(`
-    "Home                                                                                                    updated just now
+    "Home                                                                                                    fetched just now
     acme/busy ─────────────────────────────────────────────────────── ╭  Preview  ─────────────────────────────────────────╮
        #7 Fix the thing                                            │ open    acme/busy#7                               │
         owner · 6m ago                                                │Fix the thing                                       │

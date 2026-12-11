@@ -266,10 +266,10 @@ test("the focused Item sits on the focus band, and the corner ages this reposito
   const y = screen.screen().findIndex((line) => line.includes(`${NF.pullRequest} #7`));
 
   expect(screen.app.cell(0, y).bg).toBe(LIGHT.focusBg);
-  expect(screen.text()).toContain("updated just now");
+  expect(screen.text()).toContain("fetched just now");
 
   screen.clock.advance(40_000);
-  expect(screen.text()).toContain("updated 40s ago");
+  expect(screen.text()).toContain("fetched 40s ago");
 });
 
 test("R reloads this repository, and the corner says so until it lands", async () => {
@@ -279,7 +279,7 @@ test("R reloads this repository, and the corner says so until it lands", async (
   expect(screen.refreshed).toEqual(["acme/busy"]);
 
   for (let i = 0; i < 20; i += 1) await Promise.resolve();
-  expect(screen.text()).toContain("updated just now");
+  expect(screen.text()).toContain("fetched just now");
 });
 
 test("p pins the focused open Issue and unpins it again", async () => {
@@ -501,7 +501,7 @@ test("a repository view draws the whole screen", async () => {
   );
 
   expect(screen.screen().map((line) => line.trimEnd()).join("\n")).toMatchInlineSnapshot(`
-    "Home › acme/busy                                                                                        updated just now
+    "Home › acme/busy                                                                                        fetched just now
       PRs · open (1) | Issues · open (1)                              ╭  Preview  ─────────────────────────────────────────╮
        #7 Fix the thing                                             │ open    acme/busy#7                               │
         owner · 6m ago                                                │Fix the thing                                       │

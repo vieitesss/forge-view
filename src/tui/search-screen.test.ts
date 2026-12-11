@@ -201,6 +201,29 @@ test("a tall terminal grows the box until every row a query finds shows, and a s
   expect(await short.press("G")).toContain("release issue 204");
 });
 
+test("`ctrl-t` and `ctrl-g` reach the first and last result while typing, and with the results focused", async () => {
+  const tui = await releasing({ rows: 30 });
+  await tui.text();
+  await tui.press("/");
+
+  const typed = await tui.type("release");
+  // The footer names the keys, and the query keeps what was typed.
+  expect(typed).toContain("ctrl-t/ctrl-g ends");
+
+  const last = await tui.press("ctrl+g");
+  expect(last).toContain("enter open busy#204");
+  expect(last).toContain("/ release▉");
+
+  const first = await tui.press("ctrl+t");
+  expect(first).toContain("enter open busy#101");
+  expect(first).toContain("/ release▉");
+
+  // The results answer the same two keys, beside `gg` and `G`.
+  await tui.press("tab");
+  expect(await tui.press("ctrl+g")).toContain("enter open busy#204");
+  expect(await tui.press("ctrl+t")).toContain("enter open busy#101");
+});
+
 test("`/` opens Search over Home, which stays drawn above and below the box", async () => {
   const tui = await busy();
   await tui.text();
@@ -420,10 +443,10 @@ test("`?` with the results focused shows the keys Search answers", async () => {
 
   expect(text).toContain("Keys on Search");
   expect(text).toContain("type in the query");
-  expect(text).toContain("gg / G");
+  expect(text).toContain("gg / G, ctrl-t ctrl-g");
   // The keys that reach past Search, under the section every screen's help opens with.
   expect(text).toContain("Everywhere");
-  expect(text).toContain("/                   back to the query");
+  expect(text).toMatch(/\/\s+back to the query/);
 });
 
 /** A screen under Search that draws nothing and reads nothing: a pass over Search alone then reads
@@ -510,7 +533,7 @@ test("Search draws the whole screen over Home", async () => {
   const text = await tui.type("fix");
 
   expect(text.split("\n").map((line) => line.trimEnd()).join("\n")).toMatchInlineSnapshot(`
-    "Home                                                                                                                                            updated just now
+    "Home                                                                                                                                            fetched just now
     acme/busy ───────────────────────────────────────────────────────────────────────────── ╭  Preview  ───────────────────────────────────────────────────────────╮
                                   ╭──────────────────────────────────────────────────────────────────────────────────────────────────╮
                                   │  / fix▉                                                                                 1 results│
@@ -591,7 +614,7 @@ test("`?` names the screen and groups its keys, and lists every key Search answe
       "ctrl-n ctrl-p, ↓ ↑",
       "j k",
       "d u, ctrl-d ctrl-u",
-      "gg / G",
+      "gg / G, ctrl-t ctrl-g",
       "enter l",
       "p",
       "x",

@@ -31,7 +31,7 @@ Everywhere outside a text field. The overlay keeps the keys that reach past the 
 
 Footers show only the common keys plus `? help`, except Search and active overlays.
 
-The top-right corner always shows the data age, such as `updated 40s ago`. After `R` it reads `reloading…`, then `updated just now`. While GitHub's rate limit is spent it reads `GitHub rate limit: resumes HH:MM`.
+The top-right corner always shows the data age, such as `fetched 40s ago`: it is when Forge View fetched what is on screen, not when an Item changed on GitHub. After `R` it reads `reloading…`, then `fetched just now`. While GitHub's rate limit is spent it reads `GitHub rate limit: resumes HH:MM`.
 
 ## Home
 
@@ -122,6 +122,7 @@ Letters type into the query.
 | Key | Action |
 |---|---|
 | `ctrl-n`/`ctrl-p`, down/up | move in the results while typing |
+| `ctrl-t` / `ctrl-g` | first / last result, while typing and with the results focused |
 | `enter` | open the result under the cursor (Item, repository, or Track) |
 | `tab` | switch focus between the query and the results; with results focused, `j`/`k`, `d`/`u`, `ctrl-d`/`ctrl-u`, `gg`/`G`, `enter`/`l`, `p`, `x`, `o`, and `y` work, and `/` returns to the query |
 | `ctrl-u` / `ctrl-w` | clear the query or delete the last word |
