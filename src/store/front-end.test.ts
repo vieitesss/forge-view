@@ -3,7 +3,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSyn
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { claimFrontEnd, frontEndWarning, frontEndsOn, warnFrontEnds } from "./front-end.ts";
+import { claimFrontEnd, frontEndWarning, frontEndsOn, warnFrontEnds, type FrontEnd } from "./front-end.ts";
 
 const scratch = mkdtempSync(join(tmpdir(), "forge-view-front-ends-"));
 afterEach(() => {
@@ -22,6 +22,11 @@ const deadPid = async (): Promise<number> => {
   await child.exited;
   return pid;
 };
+
+/** The order this test compares in: by pid. The store's list is in the order the directory reads,
+ * which no test can name and which is not the order the two front ends claimed in, so the pairs of
+ * pid and kind are sorted before they are compared. */
+const byPid = (first: { pid: number }, second: { pid: number }): number => first.pid - second.pid;
 
 /** Another front end already on the store: a live process, and the file it would have written. */
 const otherFrontEnd = (path: string, held: string): ReturnType<typeof Bun.spawn> => {
@@ -87,17 +92,18 @@ test("a file this app did not write names no front end, and is left alone", () =
 
 test("the front ends on a store are the live ones, and a crashed one's file goes, not the store's", async () => {
   const path = storePath();
-  const website = otherFrontEnd(path, "web");
   const tui = otherFrontEnd(path, "tui");
+  const website = otherFrontEnd(path, "web");
   const dead = await deadPid();
   writeFileSync(join(dirOf(path), String(dead)), "web");
 
-  const found = frontEndsOn(path).sort((first, second) => first.pid - second.pid);
-
-  expect(found).toEqual([
+  const found = frontEndsOn(path).sort(byPid);
+  const claimed: FrontEnd[] = [
     { pid: website.pid, kind: "web" },
     { pid: tui.pid, kind: "tui" },
-  ]);
+  ];
+
+  expect(found).toEqual(claimed.sort(byPid));
   expect(existsSync(join(dirOf(path), String(dead)))).toBe(false);
   // Reading who is there claims nothing: the process reading leaves no file of its own.
   expect(existsSync(join(dirOf(path), String(process.pid)))).toBe(false);
