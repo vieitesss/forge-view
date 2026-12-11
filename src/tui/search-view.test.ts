@@ -62,12 +62,13 @@ interface Overlay {
  * Search over the sketch's index on a test app: the screen's own loop, where a key and the frame
  * after it both read the groups of the query as it stands.
  */
-const overlay = (query = "", of: SearchIndex = index, rows = 16): Overlay => {
-  let state: SearchState = { ...EMPTY_SEARCH, query };
+const overlay = (query = "", of: SearchIndex = index, rows = 16, columns = 130): Overlay => {
+  // A query the search opens on was typed to its end, so its caret sits there.
+  let state: SearchState = { ...EMPTY_SEARCH, query, caret: query.length };
   let intent: SearchIntent | null = null;
   const groups = () => search(of, state.query);
   const app = createTestApp({
-    columns: 130,
+    columns,
     rows,
     view: (frame: Frame) => draw(frame, frame.rect, frame.rect, state, groups(), NOW),
     keys: (pressed: Key) => {
@@ -188,14 +189,106 @@ test("typing letters fills the query, and ctrl-w and ctrl-u take it back", () =>
   shown.app.type("token refresh");
   expect(shown.state().query).toBe("token refresh");
 
+  // A word at a time: the word goes, and the space it followed stays for the next press to take.
   shown.press("ctrl+w");
-  expect(shown.state().query).toBe("token");
+  expect(shown.state().query).toBe("token ");
   shown.press("ctrl+w");
   expect(shown.state().query).toBe("");
 
   shown.app.type("provisioner charts");
   shown.press("ctrl+u");
   expect(shown.state().query).toBe("");
+});
+
+test("left and right move the caret in the query, and a letter lands where it is", () => {
+  const shown = overlay("provisioner");
+
+  shown.press("left");
+  shown.press("left");
+  expect(shown.state().caret).toBe(9);
+
+  shown.app.type("x");
+  expect(shown.state().query).toBe("provisionxer");
+  expect(shown.state().caret).toBe(10);
+  // The block cursor sits on the cell the next letter goes in, the letter it stands in front of
+  // hidden by it, rather than after the last character as it did when the query only appended.
+  expect(shown.lines()[1]).toContain("/ provisionx▉r");
+
+  shown.press("right");
+  shown.press("right");
+  expect(shown.state().caret).toBe(12);
+  // The query's ends stop the caret: there is nothing before the first character or past the last.
+  shown.press("right");
+  expect(shown.state().caret).toBe(12);
+});
+
+test("alt with the arrows jumps a word at a time, and home and end go to the ends", () => {
+  const shown = overlay("token refresh on 401");
+
+  shown.press("alt+left");
+  expect(shown.state().caret).toBe(17);
+  shown.press("alt+left");
+  expect(shown.state().caret).toBe(14);
+  shown.press("alt+left");
+  expect(shown.state().caret).toBe(6);
+  shown.press("alt+right");
+  expect(shown.state().caret).toBe(13);
+
+  shown.press("home");
+  expect(shown.state().caret).toBe(0);
+  shown.press("end");
+  expect(shown.state().caret).toBe(20);
+});
+
+test("a query wider than the row keeps the caret's cell on screen, and home goes back to its start", () => {
+  const query = "alpha beta gamma delta epsilon zeta eta theta iota";
+  const shown = overlay(query, index, 16, 40);
+  const row = (): string => shown.lines()[1] ?? "";
+
+  // The caret is on the row, at its right end, with the query scrolled under it.
+  expect(row().indexOf("▉")).toBeGreaterThan(0);
+  expect(row()).toContain("theta iota▉");
+  // What the row scrolled past is not drawn: the caret never runs off the row's own edge.
+  expect(row()).not.toContain("alpha");
+  expect(shown.app.cell(row().indexOf("▉"), 1).text).toBe("▉");
+
+  // A caret moved one character left stays where the row shows it, over the letter it stands before.
+  shown.press("left");
+  expect(row()).toContain("theta iot▉");
+
+  // Home brings the query's start back, and the caret with it.
+  shown.press("home");
+  expect(row()).toContain("/ ▉lpha beta gamma");
+});
+
+test("the results keep their cursor while the caret moves, and a new value resets it", () => {
+  const shown = overlay("provisioner");
+  shown.press("ctrl+g");
+  expect(shown.state().cursor).toBe(5);
+
+  shown.press("left");
+  shown.press("alt+left");
+  shown.press("home");
+  expect(shown.state()).toMatchObject({ cursor: 5, caret: 0 });
+
+  // A letter is a new query: the results start again from their first row.
+  shown.app.type("f");
+  expect(shown.state()).toMatchObject({ cursor: 0, top: 0, query: "fprovisioner" });
+});
+
+test("backspace deletes before the caret, not at the end of the query", () => {
+  const shown = overlay("token refresh");
+  shown.press("alt+left");
+  expect(shown.state().caret).toBe(6);
+
+  shown.press("backspace");
+  expect(shown.state().query).toBe("tokenrefresh");
+  expect(shown.state().caret).toBe(5);
+
+  // A word at a time too: alt+backspace removes the word before the caret.
+  shown.press("alt+backspace");
+  expect(shown.state().query).toBe("refresh");
+  expect(shown.state().caret).toBe(0);
 });
 
 test("tab moves focus to the results, where j and k move and / returns to the query", () => {
@@ -510,7 +603,7 @@ test("the box clears what is drawn under it, so the screen beneath shows through
     view: (frame: Frame) => {
       const { rect } = frame;
       for (let y = rect.y; y < rect.y + rect.rows; y++) text(frame, rect.x, y, "~".repeat(columns), frame.styles.style({}), rect);
-      draw(frame, rect, rect, { ...EMPTY_SEARCH, query: "provisioner" }, search(index, "provisioner"), NOW);
+      draw(frame, rect, rect, { ...EMPTY_SEARCH, query: "provisioner", caret: 11 }, search(index, "provisioner"), NOW);
     },
     keys: () => true,
   });

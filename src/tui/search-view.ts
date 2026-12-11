@@ -2,7 +2,7 @@
 // what every key does to them. src/search.ts decides what matches; this module draws that and
 // turns the row under the cursor into the intent the screen performs.
 
-import { text, truncate, widthOf, wrap, type Frame, type Key, type Rect, type StyleInput } from "tui";
+import { clusterAt, clusterEnd, createTextEditing, text, truncate, widthOf, wrap, type Frame, type Key, type Rect, type StyleInput } from "tui";
 
 import type { ItemKind, ItemState } from "../github/types.ts";
 import { ago } from "../home.ts";
@@ -29,12 +29,18 @@ const GROUP_LABELS: ReadonlyArray<readonly [string, (groups: SearchGroups) => Se
   ["Tracked Repositories", (groups) => groups.repositories],
 ];
 
+/** The shell line's edits, which the query answers to: arrows, Home/End, a word at a time, and the
+ * ctrl and alt bindings `tui` names (see `docs/tui-keymap.md`). */
+const { edit: editText } = createTextEditing();
+
 /** What the keys are on: the query row, or the results under it. */
 export type SearchFocus = "query" | "results";
 
 /** Everything the overlay keeps between frames. */
 export interface SearchState {
   query: string;
+  /** Where the next letter goes in the query: an index between two characters, as `tui` counts it. */
+  caret: number;
   /** The row the keys are on: an index into `searchRows(groups)`. */
   cursor: number;
   focus: SearchFocus;
@@ -48,7 +54,7 @@ export interface SearchState {
 }
 
 /** Search with nothing typed and nothing focused: the state Search opens on. */
-export const EMPTY_SEARCH: SearchState = { query: "", cursor: 0, focus: "query", top: 0, halfG: false, page: 1 };
+export const EMPTY_SEARCH: SearchState = { query: "", caret: 0, cursor: 0, focus: "query", top: 0, halfG: false, page: 1 };
 
 /** One result row: an Item Forge View does not hold, an Item, a Tracked Repository, or the offer to track one. */
 export type SearchRow =
@@ -170,18 +176,20 @@ export function draw(frame: Frame, rect: Rect, over: Rect, state: SearchState, g
   const rows = searchRows(groups);
   state.cursor = Math.max(0, Math.min(state.cursor, Math.max(0, rows.length - 1)));
 
-  // The query row: the prompt, what is typed, the block cursor while the keys type, and the count.
+  // The query row: the prompt, what is typed, the block cursor where the caret is, and the count.
   text(frame, inner.x + 2, inner.y, "/", styles.style({ bold: true }), inner);
-  const typed = text(
-    frame,
-    inner.x + 4,
-    inner.y,
-    truncate(state.query, Math.max(0, inner.columns - 6)),
-    styles.style({}),
-    inner,
-  );
-  if (state.focus === "query") text(frame, typed, inner.y, "▉", muted, inner);
   const corner = groups.untracked ? "not tracked" : state.query.trim() === "" ? "" : `${rows.length} results`;
+  // The query and the corner share the row: the query keeps the corner's cells and one of its own
+  // for the block cursor, so neither hides the other.
+  const room = Math.max(0, inner.columns - 6 - widthOf(corner));
+  const caret = Math.max(0, Math.min(state.caret, state.query.length));
+  // The results keep the row still; the query scrolls sideways, so the caret is never the part the
+  // row cuts off.
+  const start = state.focus === "query" ? firstShown(state.query, caret, room) : 0;
+  text(frame, inner.x + 4, inner.y, truncate(state.query.slice(start), room), styles.style({}), inner);
+  if (state.focus === "query") {
+    text(frame, inner.x + 4 + widthOf(state.query.slice(start, caret)), inner.y, "▉", muted, inner);
+  }
   right(frame, inner, inner.y, corner, muted);
   drawRule(frame, { x: inner.x, y: inner.y + 1, columns: inner.columns, rows: 1 });
 
@@ -342,8 +350,14 @@ function rowIntent(row: SearchRow, typed: string): SearchIntent | null {
   }
 }
 
-/** The query without its last word, and the spaces after it. */
-const dropWord = (query: string): string => query.replace(/\s*\S*$/, "");
+/** Where the query row starts showing `query`: as far in as it must scroll for the caret and its own
+ * cell to fit in `room` columns. The caret's line is one line, so this only ever moves right. */
+function firstShown(query: string, caret: number, room: number): number {
+  const widest = Math.max(0, room - 1);
+  let start = 0;
+  while (start < caret && widthOf(query.slice(start, caret)) > widest) start = clusterEnd(clusterAt(query, start));
+  return start;
+}
 
 /**
  * Applies one key: the state it leaves, and what it asks the screen to do. `groups` is the same
@@ -360,7 +374,7 @@ export function key(state: SearchState, input: Key, groups: SearchGroups): { sta
   const base: SearchState = { ...state, halfG: false };
   const stay = { state: base, intent: null };
 
-  const typed = (query: string): SearchState => ({ ...base, query, cursor: 0, top: 0 });
+  const typed = (query: string, caret = query.length): SearchState => ({ ...base, query, caret, cursor: 0, top: 0 });
   const move = (to: number): SearchState => ({ ...base, cursor: Math.max(0, Math.min(last, to)) });
   const act = (intent: SearchIntent): { state: SearchState; intent: SearchIntent } => ({ state: base, intent });
 
@@ -368,17 +382,21 @@ export function key(state: SearchState, input: Key, groups: SearchGroups): { sta
   if (input.name === "tab") return { state: { ...base, focus: base.focus === "query" ? "results" : "query" }, intent: null };
   if (input.name === "down" || (input.ctrl && input.text === "n")) return { state: move(cursor + 1), intent: null };
   if (input.name === "up" || (input.ctrl && input.text === "p")) return { state: move(cursor - 1), intent: null };
-  if (input.ctrl && input.text === "w") return { state: typed(dropWord(base.query)), intent: null };
   // The ends of the results answer in both focus states: typing a query keeps its letters, and the
   // results keep their own chord for the same two rows.
   if (input.ctrl && input.text === "t") return { state: move(0), intent: null };
   if (input.ctrl && input.text === "g") return { state: move(last), intent: null };
 
   if (base.focus === "query") {
-    // The query has the keys: ctrl-u clears it, and a letter is a letter.
+    // The query has the keys: ctrl-u clears it, and every other key edits it the way a shell line
+    // is edited, at the caret rather than at its end.
     if (input.ctrl && input.text === "u") return { state: typed(""), intent: null };
-    if (input.name === "backspace") return { state: typed(base.query.slice(0, -1)), intent: null };
-    if (plain && input.name === "char" && input.text) return { state: typed(base.query + input.text), intent: null };
+    const edit = editText({ value: base.query, cursor: base.caret }, input);
+    if (edit) {
+      // A new value resets the results' cursor; a bare caret move leaves the row where it was.
+      const next = edit.reason === "input-change" ? typed(edit.value, edit.cursor) : { ...base, caret: edit.cursor };
+      return { state: next, intent: null };
+    }
   } else {
     // The chord first: `gg` goes to the first row, a lone `g` waits there for its second, and a `g`
     // before any other key is forgotten. The results have the list keys the keymap gives a list, and
