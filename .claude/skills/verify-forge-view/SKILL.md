@@ -58,7 +58,7 @@ fvv sandbox --fresh prefapp/daggerverse   # empty store, track the repo, start t
 fvv doctor
 ```
 
-This is read-only. It checks bun, tmux, `gh` sign-in (without it every fetch fails), the checkout revision and any uncommitted `src/` changes, and `node_modules`. If the sandbox is up, it also checks that the sandbox pid owns the URL's port, that `/api/boot` answers, that the server log has no startup error, and which repositories the sandbox store tracks. It reports the fvv TUI session and its socket — a session still up is a `WARN`, since it is a leftover unless you started it — any spec left staged by a crash, and whether the owner's `:4747` instance is up. Any `FAIL` line means the instance is not worth driving: fix it or relaunch. Exit code 1 on any `FAIL`.
+This is read-only. It checks bun, tmux, `gh` sign-in (without it every fetch fails), the checkout revision and any uncommitted `src/` changes, and `node_modules`. If the sandbox is up, it also checks that the sandbox pid owns the URL's port, that `/api/boot` answers, that the server log has no startup error, and which repositories the sandbox store tracks. It reports the fvv TUI session (`$FVV_SESSION`) and its socket — a session still up is a `WARN`, since it is a leftover unless you started it — any spec left staged by a crash, and whether the owner's `:4747` instance is up. Any `FAIL` line means the instance is not worth driving: fix it or relaunch. Exit code 1 on any `FAIL`.
 
 The app runs from source, so there is no build step. The "right version" is the checkout revision that doctor prints. A server started before your edit is still serving the old code: relaunch with `fvv sandbox --fresh …`.
 
@@ -145,6 +145,8 @@ Live poking is not proof by itself. Re-run the journey as a `fvv web` spec for t
 
 The TUI runs on the **sandbox store** through `bun run sandbox tui`, in this checkout's private tmux server and at 120x30 unless you ask for another size. The socket is derived from the checkout path and `fvv tui start` prints it, so two worktrees driven at once get two servers and never collide; it is never your own tmux server.
 
+The session in that server is named by `$FVV_SESSION`, `fvv-tui` by default. **Two Reviewers in one worktree** each set `FVV_SESSION=<its tag>` before `fvv tui start`. `start`, `keys`, `wait`, `snap`, `stop` and `doctor` act on that session only, and `fvv tui stop` leaves the server up while another session is still driving it.
+
 ```sh
 fvv tui start prefapp/daggerverse                # tracks the repo into the sandbox store, starts the TUI at 120x30
 fvv tui start --size 170x40 prefapp/daggerverse  # the wide Item page: both panes show from 150 columns
@@ -161,7 +163,7 @@ fvv tui stop
 
 `--size COLSxROWS` (or `--size=COLSxROWS`) is validated; anything else exits 2. Start at 150 columns or wider to drive the Item page's two-pane layout: below that it is one tab at a time.
 
-Keys use tmux `send-keys` names: `Enter`, `Escape`, `C-c`, `Up`, `Down`, `-l '<literal>'`. To watch the TUI yourself, attach to the socket `fvv tui start` printed: `tmux -L <socket> attach -t fvv-tui`. Detach with `C-b d`.
+Keys use tmux `send-keys` names: `Enter`, `Escape`, `C-c`, `Up`, `Down`, `-l '<literal>'`. To watch the TUI yourself, attach to the socket `fvv tui start` printed: `tmux -L <socket> attach -t <session>`. Detach with `C-b d`.
 
 Footers that mark each screen ready, from `src/tui/*.ts`. Each footer drops middle keys to fit the width and keeps `? help` and the way out (`q quit` on Home, `q back` elsewhere) at any width:
 
@@ -197,7 +199,7 @@ Proof standards:
 fvv cleanup
 ```
 
-This stops the fvv TUI and its private tmux server, and removes any spec left in `test/e2e/verify/`. It stops the sandbox **only if `fvv sandbox` started it in this run**; the marker is `.verify/.sandbox-started-by-fvv`. Otherwise it prints `sandbox left alone`. The e2e runner already stopped its own app. `.verify/` is never deleted: tell the user the evidence path.
+This stops the fvv TUI session `$FVV_SESSION` (`fvv-tui` unless you set it) — the private tmux server goes with its last session, so another Stage's session survives — and removes any spec left in `test/e2e/verify/`. It stops the sandbox **only if `fvv sandbox` started it in this run**; the marker is `.verify/.sandbox-started-by-fvv`. Otherwise it prints `sandbox left alone`. The e2e runner already stopped its own app. `.verify/` is never deleted: tell the user the evidence path.
 
 - Never kill by process name (`pkill bun`): the owner's `:4747` server is a `bun` process too.
 - After a failed iteration, run `fvv cleanup` before retrying. Then `fvv doctor` should show `sandbox not running` (when you started it) and `no fvv TUI session`.

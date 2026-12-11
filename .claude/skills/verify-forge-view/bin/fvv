@@ -16,7 +16,7 @@
 #   fvv tui keys <tmux key> ...        Send keys, e.g. `fvv tui keys j j Enter` or `fvv tui keys -l text`.
 #   fvv tui wait <text> [seconds]      Wait until <text> is on the TUI screen (default 60 s).
 #   fvv tui snap <file>                Write the visible TUI screen (plain text) to <file>.
-#   fvv tui stop                       Kill the TUI session this helper started, and only it.
+#   fvv tui stop                       Kill this session ($FVV_SESSION) and only it.
 #   fvv selftest                       Prove the skill still drives the app: doctor, one scripted web
 #                                      snap and one TUI snap, on repositories the store already
 #                                      tracks. Tears down what it started, even when interrupted;
@@ -29,6 +29,9 @@
 # attach with. Never the user's default tmux server. Never touches the owner's server on
 # 127.0.0.1:4747 or ~/.forge-view.
 #
+# Two Stages in one checkout share that server, so they take a session name each: FVV_SESSION,
+# default fvv-tui. start, keys, wait, snap, stop and doctor act on that name only.
+#
 # A worktree has no store of its own: `fvv sandbox` (without --fresh) and `fvv tui start` copy the
 # main checkout's `.sandbox/forge-view.db` first, once, and say so. Never ~/.forge-view.
 
@@ -38,7 +41,7 @@ root="$(git rev-parse --show-toplevel 2>/dev/null || git -C "$(dirname "$0")" re
 cd "$root"
 verify="$root/.verify"
 sock="fvv-$(printf %s "$root" | cksum | cut -d' ' -f1)"   # private tmux socket, one per checkout
-session="fvv-tui"
+session="${FVV_SESSION:-fvv-tui}"   # one session per Stage: two Reviewers in one worktree set this
 stage="$root/test/e2e/verify"   # where `fvv web` stages a spec for the length of one run
 mine="$verify/.sandbox-started-by-fvv"
 
@@ -114,9 +117,9 @@ doctor() {
   # A session that is still up is a leftover from an interrupted run, unless this is the one you
   # started on purpose and are still driving.
   if tmx has-session -t "$session" 2>/dev/null; then
-    warn "fvv TUI session still up (tmux -L $sock): a leftover unless you started it; fvv tui stop closes it"
+    warn "fvv TUI session $session still up (tmux -L $sock): a leftover unless you started it; fvv tui stop closes it"
   else
-    ok "no fvv TUI session"
+    ok "no fvv TUI session $session"
   fi
   if lsof -nP -iTCP:4747 -sTCP:LISTEN -t >/dev/null 2>&1; then
     warn "127.0.0.1:4747 is the owner's live instance: never drive, stop or restart it"
@@ -189,11 +192,16 @@ tui() {
         tmx send-keys -t "$session" C-c
         sleep 0.5
         tmx kill-session -t "$session" 2>/dev/null || true
-        echo "stopped fvv TUI"
+        echo "stopped fvv TUI session $session"
       else
-        echo "no fvv TUI session"
+        echo "no fvv TUI session $session"
       fi
-      tmx kill-server 2>/dev/null || true
+      # The private server goes with its last session: another Stage may still be driving its own.
+      if [ -z "$(tmx list-sessions -F '#{session_name}' 2>/dev/null || true)" ]; then
+        tmx kill-server 2>/dev/null || true
+      else
+        echo "tmux -L $sock left up: other sessions $(tmx list-sessions -F '#{session_name}' 2>/dev/null | tr '\n' ' ')"
+      fi
       ;;
     *) echo "unknown: fvv tui $sub" >&2; return 2 ;;
   esac
