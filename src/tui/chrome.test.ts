@@ -2,7 +2,7 @@ import { afterEach, expect, test } from "bun:test";
 import { createTestApp, widthOf, type Frame } from "tui";
 
 import type { PollerStatus } from "../poller/index.ts";
-import { commonHints, cornerText, drawCopied, drawHelp, footerHints, type HelpView } from "./chrome.ts";
+import { commonHints, cornerText, drawCopied, drawHelp, footerHints, splitPanes, type HelpView } from "./chrome.ts";
 import { DARK, LIGHT, usePalette } from "./palette.ts";
 
 /** Each test draws in the light scheme, whatever one it switched to. */
@@ -119,6 +119,15 @@ test("the tail gives way at its front below 48 columns: ? help and the way out s
   expect(footer(40)).toBe("R reload · / search · ? help · q quit");
   // At 30 the tail's `/ search` still fits, and nothing of the screen's own does.
   expect(footer(30)).toBe("/ search · ? help · q quit");
+});
+
+test("a split leaves one blank column between its panes, and says which column that is", () => {
+  const panes = splitPanes({ x: 0, y: 0, columns: 200, rows: 24 }, [80, -100]);
+
+  expect(panes.first).toEqual({ x: 0, y: 0, columns: 80, rows: 24 });
+  expect(panes.second).toEqual({ x: 81, y: 0, columns: 119, rows: 24 });
+  // The blank column between them: the edge a press takes hold of, here the first pane's own end.
+  expect(panes.edge).toBe(80);
 });
 
 test("the corner says the data was fetched, so `updated` means the Item's own change", () => {

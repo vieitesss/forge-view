@@ -20,7 +20,7 @@ import { linkRows, type LinkRow } from "../github/links.ts";
 import { ago } from "../home.ts";
 import { itemMark, type Tone } from "../marks.ts";
 import type { Poller } from "../poller/index.ts";
-import { cornerText, drawPane, drawRule, drawScrollMark } from "./chrome.ts";
+import { cornerText, drawPane, drawRule, drawScrollMark, splitPanes } from "./chrome.ts";
 import { gChord } from "./chord.ts";
 import {
   DIFF_HINTS,
@@ -428,6 +428,12 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
    * clamp still moves the divider the whole step. */
   const drawnSplit = (frame: Frame): number => splitWithin(state.split, splitPage(frame));
 
+  /** The blank column the split leaves between the page's two panes: the edge the divider stands in,
+   * asked of the same split that draws them. The split reads the rect's first column and its columns
+   * alone, so the rest of the page's own rect is the frame's. */
+  const splitEdge = (frame: Frame): number =>
+    splitPanes({ x: frame.rect.x + 1, y: frame.rect.y, columns: splitPage(frame), rows: frame.rect.rows }, [drawnSplit(frame), -100]).edge;
+
   /** What the divider is told of this frame: the Overview's columns as drawn, and what the page's
    * own columns let them be — never under `SPLIT_MIN`, never nearer the edge than `SPLIT_GAP`. */
   const splitRoom = (frame: Frame): DividerRoom => ({
@@ -456,10 +462,8 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
    */
   function mouseKey(input: Key, frame: Frame): boolean {
     if (!panes(frame.rect.columns)) return false;
-    // The page starts one column in from the frame on each side: the divider stands at the split's
-    // own column, which the last frame drew.
     const room = splitRoom(frame);
-    const answer = dividerMouse(splitNow(), input, { ...room, edge: frame.rect.x + 1 + room.drawn }, rememberSplit);
+    const answer = dividerMouse(splitNow(), input, { ...room, edge: splitEdge(frame) }, rememberSplit);
     if (answer === null) return false;
     takeSplit(answer.state);
     return answer.answered;
@@ -741,8 +745,7 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
       // column the divider maps to, and the History in what the page has left. Each pane is boxed and
       // titled, and the keys' pane says so with a heavy border.
       const columns = splitWithin(state.split, rect.columns);
-      const overviewBox: Rect = { ...content, columns };
-      const historyBox: Rect = { ...content, x: rect.x + columns + 1, columns: rect.columns - columns - 1 };
+      const { first: overviewBox, second: historyBox } = splitPanes(content, [columns, -100]);
       const rule: Rect = { x: rect.x, y: tabsY + 1, columns: rect.columns, rows: 1 };
       drawTabs(frame, rect, item, detail, tabsY);
       drawRule(frame, rule);

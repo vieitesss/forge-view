@@ -4,9 +4,9 @@
 // spec, so the bookkeeping and the keys are written once. How one Item row draws is item-list.ts's,
 // how far a `d` goes is page.ts's, and what stands beside the list is the screen's.
 
-import { split, type Frame, type Key, type Rect } from "tui";
+import { type Frame, type Key, type Rect } from "tui";
 
-import { drawPane } from "./chrome.ts";
+import { drawPane, splitPanes } from "./chrome.ts";
 import { gChord } from "./chord.ts";
 import { clampListTop, type ItemRow } from "./item-list.ts";
 import { pageOf } from "./page.ts";
@@ -48,7 +48,7 @@ export interface ListColumns {
  * list's rules end short of the Preview's box. */
 export function listColumns(body: Rect): ListColumns {
   if (body.columns < PREVIEW_MIN_COLUMNS) return { list: body, preview: null };
-  const [list, preview] = split(body, "columns", [-55, -45], 1) as [Rect, Rect];
+  const { first: list, second: preview } = splitPanes(body, [-55, -45]);
   return { list, preview };
 }
 
