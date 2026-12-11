@@ -8,7 +8,7 @@ import { text, truncate, widthOf, type Frame, type Key, type Rect, type StyleInp
 import type { Item, LinkKind, ListedPR } from "../github/index.ts";
 import type { LinkRow } from "../github/links.ts";
 import { itemMark } from "../marks.ts";
-import { overlay } from "./chrome.ts";
+import { drawFloatingBox } from "./chrome.ts";
 import { drawn, flagSlots } from "./icons.ts";
 import { FLAGS_COLUMNS, clampListTop } from "./item-list.ts";
 import { palette } from "./palette.ts";
@@ -65,14 +65,13 @@ type ListLine = { heading: string } | LinkLine;
  */
 export function drawLinks(tab: LinksTab, frame: Frame, pane: Rect, bottom: number, rows: readonly LinkRow[], item: Item, cache: LinksCache): void {
   const { styles, theme } = frame;
-  const muted = styles.style(theme.muted);
   const lines = linesOf(ordered(rows));
   const label = `Links of ${item.repo}#${item.number}`;
   const count = `${rows.length} ${rows.length === 1 ? "Link" : "Links"}`;
   // What the box is as wide as, past its borders: each Link's title row and the row under it, a
-  // group's heading, and its own title with the count at its right end.
+  // group's heading, and its own title with the count at its right end, a space either side of each.
   const content = Math.max(
-    widthOf(` ${label} `) + widthOf(count) + 3,
+    widthOf(` ${label} `) + widthOf(count) + 4,
     ...GROUPS.map((group) => widthOf(group.title)),
     ...rows.flatMap((row) => [
       TITLE_COLUMN + widthOf(cache.item(row.repo, row.number)?.title ?? ""),
@@ -82,10 +81,8 @@ export function drawLinks(tab: LinksTab, frame: Frame, pane: Rect, bottom: numbe
   const columns = Math.min(Math.max(content + 2, LEAST_COLUMNS), Math.max(0, pane.columns - 4));
   const box: Rect = { x: pane.x + 2, y: pane.y, columns, rows: Math.min(lines.length + 2, Math.max(0, bottom - pane.y)) };
   if (columns < LEAST_COLUMNS || box.rows < 4) return;
-  const inner = overlay(frame, box, { style: styles.style(theme.border) }, pane);
-  // The box's own title row says what it lists, and how many Links it holds.
-  text(frame, box.x + 2, box.y, truncate(` ${label} `, Math.max(0, box.columns - 4)), styles.style({ bold: true }), box);
-  text(frame, Math.max(box.x + 2, box.x + box.columns - 2 - widthOf(count)), box.y, count, muted, box);
+  // The border says what it lists on its left and how many Links it holds on its right.
+  const inner = drawFloatingBox(frame, box, { title: label, note: count }, pane);
 
   // The cache can shrink under the open list: the focus follows the Links that remain.
   const focus = Math.max(0, Math.min(tab.focus, rows.length - 1));

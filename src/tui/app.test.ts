@@ -126,7 +126,9 @@ test("y raises no timer of its own: the tick retires the popup, and stopping lea
     timers.mockClear();
 
     tui.app.press("y");
-    expect(tui.app.screen().join("\n")).toContain("Copied https://github.com/acme/busy/pull/7");
+    const popup = tui.app.screen().join("\n");
+    expect(popup).toContain("Copied");
+    expect(popup).toContain("https://github.com/acme/busy/pull/7");
 
     tui.clock.advance(COPIED_MS);
     tui.tick();

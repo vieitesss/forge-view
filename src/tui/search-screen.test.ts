@@ -419,7 +419,10 @@ test("`y` copies the result's GitHub link and raises the popup", async () => {
 
   const text = await tui.press("y");
 
-  expect(text).toContain("Copied https://github.com/acme/busy");
+  // The popup is the shared floating box: titled `Copied`, holding the link it copied.
+  expect(text).toContain("Copied");
+  expect(text).toContain("https://github.com/acme/busy");
+  expect(text).not.toContain("Copied https://github.com/acme/busy");
 });
 
 test("`o` opens the result on GitHub", async () => {
@@ -538,8 +541,8 @@ test("Search draws the whole screen over Home", async () => {
   expect(text.split("\n").map((line) => line.trimEnd()).join("\n")).toMatchInlineSnapshot(`
     "Home                                                                                                                                            fetched just now
     acme/busy ───────────────────────────────────────────────────────────────────────────── ╭  Preview  ───────────────────────────────────────────────────────────╮
-                                  ╭──────────────────────────────────────────────────────────────────────────────────────────────────╮
-                                  │  / fix▉                                                                                 1 results│
+                                  ╭  Search  ───────────────────────────────────────────────────────────────────────────── 1 results ╮
+                                  │  / fix▉                                                                                          │
                                   │──────────────────────────────────────────────────────────────────────────────────────────────────│
                                   │  Pull requests                                                                                  1│
                                   │   busy#7          Fix the thing                                                           6m ago│

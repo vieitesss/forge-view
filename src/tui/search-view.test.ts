@@ -98,12 +98,51 @@ const overlay = (query = "", of: SearchIndex = index, rows = 16, columns = 130):
 /** The footer the screen draws for the state Search is in now. */
 const footerOf = (query: string): string => footer({ ...EMPTY_SEARCH, query }, search(index, query));
 
+test("the box is a floating box: Search on the top border's left, the count on its right", () => {
+  const shown = overlay("provisioner");
+  const lines = shown.lines();
+  const row = lines[0] ?? "";
+  const left = row.indexOf("╭");
+  const right = row.lastIndexOf("╮");
+
+  // Rounded corners, and both of its border's ends named: the title in the accent tone, the count
+  // in the muted one, as the `?` box and the Links box say theirs.
+  expect(left).toBeGreaterThanOrEqual(0);
+  expect(row).toContain("╭  Search  ");
+  expect(row.slice(row.indexOf("6 results") + "6 results".length)).toBe(" ╮");
+  expect(row[right]).toBe("╮");
+  expect(shown.app.cell(row.indexOf("Search"), 0).fg).toBe(6);
+  expect(shown.app.cell(row.indexOf("Search"), 0).bold).toBe(true);
+  expect(shown.app.cell(row.indexOf("6 results"), 0).dim).toBe(true);
+  const bottom = lines.find((line, y) => y > 0 && line.includes("╰")) ?? "";
+  expect(bottom[left]).toBe("╰");
+  expect(bottom[right]).toBe("╯");
+  // The query row keeps the input and its caret; the count is not on it.
+  expect(lines[1]).toContain("/ provisioner▉");
+  expect(lines[1]).not.toContain("results");
+});
+
+test("a box too short for every result says what lies past it on its bottom border", () => {
+  const shown = overlay("provisioner", index, 9);
+  shown.press("tab");
+  shown.press("G");
+
+  const lines = shown.lines();
+  const bottom = lines.find((line, y) => y > 0 && line.includes("╰")) ?? "";
+  expect(bottom).toMatch(/↑ \d+ more lines/);
+  // The mark is muted, and sits inside the border's ends rather than over them.
+  expect(shown.app.cell(bottom.indexOf("↑"), lines.indexOf(bottom)).dim).toBe(true);
+  expect(bottom.trimEnd().endsWith("╯")).toBe(true);
+});
+
 test("the query's results are grouped, each group with its count", () => {
   const shown = overlay("provisioner");
   const lines = shown.lines();
 
   expect(shown.at("/ provisioner")).toBe(1);
-  expect(lines[1]).toContain("6 results");
+  // The count sits on the box's top border, not in the query row.
+  expect(lines[0]).toContain("6 results");
+  expect(lines[1]).not.toContain("results");
   expect(shown.at("Pull requests")).toBeGreaterThan(0);
   expect(lines[shown.at("Pull requests")]).toContain("3");
   expect(lines[shown.at("Issues")]).toContain("2");
@@ -178,7 +217,8 @@ test("the footer names the offer to track, and says so on the query row", () => 
   expect(footerOf("firestartr-pro/cli")).toBe(
     "Search: type to filter · enter track firestartr-pro/cli and open its repo view · tab focus results · esc close",
   );
-  expect(shown.lines()[1]).toContain("not tracked");
+  expect(shown.lines()[0]).toContain("not tracked");
+  expect(shown.lines()[1]).not.toContain("not tracked");
   expect(shown.at("firestartr-pro/cli is not a Tracked Repository, so Search has no Items from it.")).toBeGreaterThan(1);
   expect(shown.at("Track firestartr-pro/cli")).toBeGreaterThan(1);
   expect(shown.lines().join("\n")).toContain("Tracking adds it to the Allowlist, fetches its Items and opens its repo view.");
@@ -453,7 +493,7 @@ test("a query that finds nothing says so where the rows would be, in the query a
   const lines = shown.lines();
 
   expect(shown.state().cursor).toBe(0);
-  expect(lines[1]).toContain("0 results");
+  expect(lines[0]).toContain("0 results");
   // One muted line in the results area, holding the query exactly as it was typed.
   const at = shown.at('nothing matches "zzz nothing here"');
   expect(at).toBeGreaterThan(1);
@@ -472,11 +512,11 @@ test("an empty query asks for one, and counts nothing, instead of saying nothing
   expect(lines.join("\n")).not.toContain("nothing matches");
   expect(lines[empty.at("type to search")]).toContain("type to search");
   // The corner counts results only once there are some to count.
-  expect(lines[1]).not.toContain("results");
+  expect(lines[0]).not.toContain("results");
 
   // Typing finds rows again, and the corner counts them.
   empty.press("p");
-  expect(empty.lines()[1]).toContain("results");
+  expect(empty.lines()[0]).toContain("results");
 });
 
 test("a Tracked Repository row draws the shared octicon, and the shared index carries counts only", () => {
