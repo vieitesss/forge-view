@@ -1931,3 +1931,62 @@ test("jumping to the end of a huge hunk leaves the frame bounded, and the rest a
   expect(screen.app.cell(last.x - 16, last.y).fg).toBe(KEYWORD);
   expect(tokenisedLines() - before).toBeGreaterThan(FRAME_LINES);
 });
+
+/** One Markdown file GitHub sends as a single hunk of added lines: every row a heading, so which rows
+ * the frame read is the colour of any row's first cell. */
+const markdownHunk = (rows: number): ChangedFile[] => [
+  {
+    path: "notes/SKILL.md",
+    additions: rows,
+    deletions: 0,
+    patch: [`@@ -0,0 +1,${rows} @@`, ...Array.from({ length: rows }, (_unused, at) => `+## Step ${at + 1}`)].join("\n"),
+  },
+];
+
+/** github-light-default's heading colour: what `##` gives its line, and what the added-line tone is not. */
+const HEADING = "#0550ae";
+
+test("a heading past the first frame's reach is coloured by the redraws, with no further key", async () => {
+  const screen = show({ files: markdownHunk(400) });
+  await highlighted();
+  screen.press("tab");
+
+  // The cursor to the last row: the pane's bottom is far past what one frame may read.
+  screen.app.press("G");
+  expect(screen.app.find("## Step 400")).not.toBeNull();
+
+  // No key from here on: only the draws the frame asked for itself.
+  const last = () => screen.app.find("## Step 400")!;
+  for (let frame = 0; frame < FRAME_LINES && screen.app.cell(last().x, last().y).fg !== HEADING; frame++) {
+    screen.app.settle();
+  }
+  expect(screen.app.cell(last().x, last().y).fg).toBe(HEADING);
+});
+
+test("a pane taller than one frame's budget fills to its last row through the redraws alone", async () => {
+  const rows = 400;
+  // A screen tall enough that the pane's last row is past what one frame may read.
+  const screen = show({ files: markdownHunk(rows), rows: 203 });
+  await highlighted();
+  screen.draw();
+
+  /** The last heading the pane draws: its row, and the column of the `#` the heading's colour is on. */
+  const bottom = (): { at: number; row: number } => {
+    const lines = screen.app.screen();
+    for (let row = lines.length - 1; row >= 0; row--) {
+      const at = lines[row]!.indexOf("## Step");
+      if (at >= 0) return { at, row };
+    }
+    throw new Error(`no heading on this screen:\n${lines.join("\n")}`);
+  };
+  const first = bottom();
+  // The pane reaches past one frame's reading budget, which is what makes the last rows wait.
+  expect(first.row).toBeGreaterThan(FRAME_LINES);
+
+  for (let frame = 0; frame < FRAME_LINES && screen.app.cell(first.at, first.row).fg !== HEADING; frame++) {
+    screen.app.settle();
+  }
+  const filled = bottom();
+  expect(filled.row).toBe(first.row);
+  expect(screen.app.cell(filled.at, filled.row).fg).toBe(HEADING);
+});
