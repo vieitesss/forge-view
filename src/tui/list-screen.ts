@@ -177,9 +177,10 @@ export function createListScreen<T>(spec: ListSpec<T>, deps: ListDeps): ListScre
     // A paste is text, not keys: the keys that reach past the screen need a keystroke of its own.
     const alone = input.alone;
 
-    // `tab` moves the keys between the list and the Preview, in a screen that opts in and only while
-    // the Preview is drawn: the keys never go to a pane the terminal is too narrow to show.
-    if (spec.tabFocus && input.name === "tab" && besideDrawn) {
+    // `tab` moves the keys between the list and the Preview, in a screen that opts in. A draw that
+    // puts no Preview beside the list is what keeps the keys here: the keys never sit in a pane the
+    // terminal is too narrow to show.
+    if (spec.tabFocus && input.name === "tab") {
       where = where === "list" ? "preview" : "list";
       chord.forget();
       return true;
