@@ -7,7 +7,7 @@
 // Environment: PORT (default 4747), FORGE_VIEW_DB (store path, default ~/.forge-view/forge-view.db),
 // REVIEW, and FEEDBACK_DIR / FEEDBACK_TO for the overlay's send route.
 
-import { parseInvocation, storeCommand, USAGE } from "./cli.ts";
+import { isStoreInvocation, parseInvocation, storeCommand, USAGE } from "./cli.ts";
 import { sdkRunner } from "./agent/index.ts";
 import { systemClock } from "./clock.ts";
 import { requestCopilotReview, spawnRunner, updatePullRequestBranch } from "./github/index.ts";
@@ -59,7 +59,7 @@ if (invocation.kind === "tui") {
 }
 
 // The store commands manage the store and exit; `serve` is the rest.
-if (invocation.kind === "allowlist" || invocation.kind === "pins" || invocation.kind === "home") {
+if (isStoreInvocation(invocation)) {
   let lines: string[];
   try {
     lines = await storeCommand(store, invocation);

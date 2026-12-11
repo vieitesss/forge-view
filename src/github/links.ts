@@ -16,9 +16,6 @@ import type { Item, Link, LinkKind, LinkTarget } from "./types.ts";
 const SCAN =
   /```[\s\S]*?```|`[^`\n]*`|https?:\/\/[^\s<>()\[\]"']+|(?:^|[\s([{<*_"']|[\w.-])#(\d+)(?![\w;:])/g;
 
-/**
- * Which URL is a Link's: the pattern lives in src/repo-id.ts, with the rest of what names an Item.
- */
 const NAME = /[\w.-]/;
 
 const key = (repo: string, number: number): string => `${foldRepo(repo)}#${number}`;

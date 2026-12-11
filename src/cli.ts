@@ -8,7 +8,7 @@ import { systemClock, type Clock } from "./clock.ts";
 import { fetchItem, spawnRunner, unresolved, type GhRunner } from "./github/index.ts";
 import { NOTHING, NO_REPOSITORIES, ago, homeSection, type HomeSection } from "./home.ts";
 import { itemMark } from "./marks.ts";
-import { parseItemText, repoId } from "./repo-id.ts";
+import { parseItemRef, parseItemText, repoId } from "./repo-id.ts";
 import type { PinOutcome, Store } from "./store/index.ts";
 import { PIN_REFUSED, track } from "./track.ts";
 
@@ -46,6 +46,11 @@ export type Invocation =
   | StoreInvocation
   | { kind: "usage" }
   | { kind: "unknown"; command: string };
+
+/** Whether the command line asks for a store command, which runs and exits before either front end
+ * opens: the one place that knows which kinds those are. */
+export const isStoreInvocation = (invocation: Invocation): invocation is StoreInvocation =>
+  invocation.kind === "allowlist" || invocation.kind === "pins" || invocation.kind === "home";
 
 /**
  * Reads the arguments into what to run, so that a bad word is a message and an exit code rather
@@ -173,11 +178,10 @@ function absent(error: unknown): boolean {
   return unresolved(message) || (message !== null && /Could not resolve to a PullRequest\b/.test(message));
 }
 
-/** What `fv home` reads besides the store: the time its ages are read against, and the poller's
- * last failure per repository. A `fv` process runs no poller, so by default nothing failed. */
+/** What `fv home` reads besides the store: the time its ages are read against. A `fv` process
+ * runs no poller, so no repository has a failure to show. */
 export interface HomeDeps {
   clock?: Clock;
-  errorOf?: (repo: string) => string | null;
 }
 
 /** One Home section as `fv home --json` prints it: the website's own HomeSection, plus when the
@@ -190,25 +194,24 @@ export interface HomeRow extends HomeSection {
 /**
  * Home from the cache as it stands, with no GitHub call: one section per Tracked Repository, or
  * only the ones named, each built exactly as the website builds it (src/home.ts) and left out when
- * it holds nothing. Text prints the repository and its listing's age, the poller's error, then one
- * line per Item, the In-flight PRs before the Pinned Issues; `--json` prints the sections instead.
+ * it holds nothing. Text prints the repository and its listing's age, then one line per Item, the
+ * In-flight PRs before the Pinned Issues; `--json` prints the sections instead.
  */
 export function homeCommand(store: Store, args: string[], json = false, deps: HomeDeps = {}): string[] {
-  const { clock = systemClock, errorOf = () => null } = deps;
+  const { clock = systemClock } = deps;
   const tracked = store.trackedRepositories();
   const wanted = args.length ? args.map((text) => trackedOrThrow(text, tracked)) : tracked;
   const now = clock();
   const rows: HomeRow[] = [];
   for (const repo of wanted) {
     const listing = store.getRepo(repo);
-    const section = homeSection(store, repo, errorOf(repo), listing);
+    const section = homeSection(store, repo, null, listing);
     if (section !== null) rows.push({ ...section, fetchedAt: listing === null ? null : listing.fetchedAt.toISOString() });
   }
   if (json) return [JSON.stringify(rows, null, 2)];
   if (!rows.length) return [tracked.length ? NOTHING : NO_REPOSITORIES];
   return rows.flatMap((row) => [
     `${row.name}  (${row.fetchedAt === null ? "never fetched" : `fetched ${ago(row.fetchedAt, now)}`})`,
-    ...(row.error === null ? [] : [`could not refresh: ${row.error}`]),
     ...[...row.inFlight, ...row.pins].map((item) => `${item.repo}#${item.number}  ${itemMark(item).label}  ${item.title}  ${ago(item.updatedAt, now)}`),
   ]);
 }
@@ -217,11 +220,10 @@ export function homeCommand(store: Store, args: string[], json = false, deps: Ho
  * repository to pin in. Anything else is no Item reference at all. */
 function requireItemText(text: string): { repo: string; number: number } {
   const ref = parseItemText(text);
-  const number = ref?.number ?? NaN;
-  if (ref === null || !ref.repo.includes("/") || !Number.isSafeInteger(number) || number < 1) {
-    throw new Error(`not an Item reference: ${JSON.stringify(text)}`);
-  }
-  return { repo: repoId(ref.repo), number };
+  const [owner, name] = ref?.repo.split("/") ?? [];
+  const item = ref === null || owner === undefined || name === undefined ? null : parseItemRef(owner, name, `${ref.number}`);
+  if (item === null) throw new Error(`not an Item reference: ${JSON.stringify(text)}`);
+  return item;
 }
 
 /** The Allowlist identity of a repository named on the command line: Home can show no repository

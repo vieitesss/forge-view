@@ -1,9 +1,9 @@
 import { afterEach, expect, test } from "bun:test";
 
-import { USAGE, allowlistCommand, homeCommand, parseInvocation, pinsCommand } from "./cli.ts";
+import { USAGE, allowlistCommand, homeCommand, isStoreInvocation, parseInvocation, pinsCommand } from "./cli.ts";
 import type { Clock } from "./clock.ts";
 import { EPOCH, fakeClock } from "./fake-clock.ts";
-import type { GhResponse, GhRunner, Item, ListedPR, RepoItems } from "./github/index.ts";
+import type { GhResponse, GhRunner, Item, ItemDetail, ListedPR, RepoItems } from "./github/index.ts";
 import { NOTHING, NO_REPOSITORIES } from "./home.ts";
 import { openStore, type Store } from "./store/index.ts";
 
@@ -202,6 +202,13 @@ test("--json belongs to home: anywhere else it is a word the usage names", () =>
   }
 });
 
+test("every store command the command line parses is one that runs before either front end", () => {
+  for (const args of [["list"], ["track", "acme/busy"], ["untrack", "acme/busy"], ["pin", "acme/busy#3"], ["unpin", "acme/busy#3"], ["home"]]) {
+    expect(isStoreInvocation(parseInvocation(args))).toBe(true);
+  }
+  for (const args of [[], ["tui"], ["help"], ["bogus"]]) expect(isStoreInvocation(parseInvocation(args))).toBe(false);
+});
+
 test("the usage names the pin, unpin and home commands and home's flag", () => {
   for (const told of ["pin REF", "owner/name#123", "unpin REF", "home", "--json"]) expect(USAGE).toContain(told);
 });
@@ -374,16 +381,15 @@ test("unpin takes a Pinned Issue off Home, and a repository the Allowlist has lo
   await expect(pinsCommand(s, ["unpin", "acme/elsewhere#3"])).rejects.toThrow("acme/elsewhere#3 is not a Pinned Issue");
 });
 
-test("home prints each repository's listing age, its poller error, then its In-flight PRs and Pinned Issues", async () => {
+test("home prints each repository's listing age, then its In-flight PRs and Pinned Issues", async () => {
   const clock = fakeClock(EPOCH);
   const s = open(clock);
   await trackedWith(s, [pr("Acme/Busy", 12)], { openIssues: [issue("Acme/Busy", 3)] });
   expect(s.pin("acme/busy", 3)).toBe("pinned");
   clock.advance(4 * 60_000);
 
-  expect(homeCommand(s, [], false, { clock, errorOf: (repo) => (repo === "acme/busy" ? "rate limited" : null) })).toEqual([
+  expect(homeCommand(s, [], false, { clock })).toEqual([
     "Acme/Busy  (fetched 4m ago)",
-    "could not refresh: rate limited",
     "Acme/Busy#12  Open pull request  PR 12  2h ago",
     "Acme/Busy#3  Open issue  Issue 3  2d ago",
   ]);
@@ -419,14 +425,32 @@ test("home shows only the repositories it is named, and refuses one that is not 
   expect(() => homeCommand(s, ["acme/nowhere"])).toThrow("acme/nowhere is not a Tracked Repository");
 });
 
-test("home of a repository nothing has fetched says so, and takes the poller's error with it", () => {
-  const s = open();
-  s.track("acme/busy");
+/** One cached Item detail, as the poller stores it: enough to pin, with nothing around it. */
+const detailOf = (item: Item): ItemDetail => ({
+  item: { ...item, bodyHTML: "" },
+  headRefName: null,
+  baseRefName: null,
+  isCrossRepository: false,
+  viewerDidAuthor: false,
+  copilot: null,
+  reviewDecision: null,
+  merge: null,
+  comments: [],
+  reviewThreads: [],
+  reviews: [],
+  checks: [],
+  files: [],
+  commits: [],
+});
 
-  expect(homeCommand(s, [], false, { errorOf: () => "bad credentials" })).toEqual([
-    "acme/busy  (never fetched)",
-    "could not refresh: bad credentials",
-  ]);
+test("home of a repository nothing has fetched says so, and draws the pin the cache holds", () => {
+  const clock = fakeClock(EPOCH);
+  const s = open(clock);
+  s.track("acme/busy");
+  s.putItem("acme/busy", 3, detailOf(issue("Acme/Busy", 3)));
+  expect(s.pin("acme/busy", 3)).toBe("pinned");
+
+  expect(homeCommand(s, [], false, { clock })).toEqual(["acme/busy  (never fetched)", "Acme/Busy#3  Open issue  Issue 3  2d ago"]);
 });
 
 test("home says what to do with no Tracked Repositories, and that there is nothing with no sections", () => {

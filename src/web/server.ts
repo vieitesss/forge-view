@@ -97,9 +97,6 @@ const ICONS = new Map([
  * how often it reads the Item while it waits: a few reads, ten seconds at the outside.
  */
 const BRANCH_UPDATE_SETTLE_MS = 9 * 1000;
-
-/** What `store.pin` refused a pin for, once `pinned` has gone through; the sentences are
- * PIN_REFUSED's, shared with the command line. */
 const BRANCH_UPDATE_READ_EVERY_MS = 2500;
 
 const defaultSleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
