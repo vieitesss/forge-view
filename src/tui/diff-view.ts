@@ -18,7 +18,7 @@ import { whenHighlighted, type Token } from "../highlight.ts";
 import { drawPane } from "./chrome.ts";
 import { dividerKey, dividerMouse, type Divider, type DividerRoom } from "./divider.ts";
 import { CONTINUED, FOLD } from "./icons.ts";
-import { pageOf } from "./page.ts";
+import { movedTo, pageOf } from "./page.ts";
 import { palette } from "./palette.ts";
 import type { HelpSection, PaneIntent } from "./screen.ts";
 
@@ -1169,18 +1169,11 @@ function holdingRow(rows: TreeRow[], path: string): number | null {
  * The vertical motions, the same in both panes: `j`/`k`, `d`/`u` and their `ctrl` forms, a page of
  * half, and `G` for the last. True when the key moved the cursor, which the draw then shows.
  */
-function moveKey(view: DiffView, scroll: Scroll, key: Key, plain: boolean, last: number): boolean {
-  const move = (to: number): true => {
-    scroll.cursor = clamp(to, last);
-    return true;
-  };
-
-  if (key.name === "down" || (plain && key.text === "j")) return move(scroll.cursor + 1);
-  if (key.name === "up" || (plain && key.text === "k")) return move(scroll.cursor - 1);
-  if ((key.ctrl && key.text === "d") || (plain && key.text === "d")) return move(scroll.cursor + scroll.page);
-  if ((key.ctrl && key.text === "u") || (plain && key.text === "u")) return move(scroll.cursor - scroll.page);
-  if (plain && key.text === "G") return move(last);
-  return false;
+function moveKey(scroll: Scroll, key: Key, last: number): boolean {
+  const to = movedTo(scroll.cursor, scroll.page, key, last);
+  if (to === null) return false;
+  scroll.cursor = clamp(to === "last" ? last : to, last);
+  return true;
 }
 
 /** `gg`: the cursor to the top of the pane the keys are on: the line above the patch's first, or the
@@ -1201,7 +1194,7 @@ function flip(set: Set<string>, name: string): boolean {
 function treeKey(view: DiffView, key: Key, plain: boolean): boolean {
   const rows = treeRows(view);
   const last = rows.length - 1;
-  if (moveKey(view, view.tree, key, plain, last)) return true;
+  if (moveKey(view.tree, key, last)) return true;
 
   const at = clamp(view.tree.cursor, last);
   const row = rows[at];
@@ -1249,7 +1242,7 @@ function treeKey(view: DiffView, key: Key, plain: boolean): boolean {
 function patchKey(view: DiffView, key: Key, plain: boolean): boolean {
   const lines = diffLines(view);
   const last = lines.length - 1;
-  if (moveKey(view, view.diff, key, plain, last)) return true;
+  if (moveKey(view.diff, key, last)) return true;
 
   // `0` is the first column; `h`/`l` step the code sideways, leaving the gutter where it is. A
   // wrapped line shows every column it has, so there is nothing to step.

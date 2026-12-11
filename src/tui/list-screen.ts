@@ -9,7 +9,7 @@ import { split, type Frame, type Key, type Rect } from "tui";
 import { drawPane } from "./chrome.ts";
 import { gChord } from "./chord.ts";
 import { clampListTop, type ItemRow } from "./item-list.ts";
-import { pageOf } from "./page.ts";
+import { movedTo, pageOf } from "./page.ts";
 import { PREVIEW_MIN_COLUMNS, keyPreview, type PreviewView } from "./preview.ts";
 import type { Intent, ItemOpener } from "./screen.ts";
 
@@ -172,11 +172,9 @@ export function createListScreen<T>(spec: ListSpec<T>, deps: ListDeps): ListScre
     const answer = chord.feed(input);
     if (answer === "held") return true;
     if (answer === "gg") return moved(spec.start(stops));
-    if (input.name === "down" || (plain && input.text === "j")) return moved(here + 1);
-    if (input.name === "up" || (plain && input.text === "k")) return moved(here - 1);
-    if ((input.ctrl && input.text === "d") || (plain && input.text === "d")) return moved(here + page);
-    if ((input.ctrl && input.text === "u") || (plain && input.text === "u")) return moved(here - page);
-    if (plain && input.text === "G") return moved(spec.end(stops));
+    const to = movedTo(here, page, input, last);
+    if (to === "last") return moved(spec.end(stops));
+    if (to !== null) return moved(to);
     if (keyPreview(view, input)) return true;
     // `o` opens the focused Item on GitHub and `y` copies its link: a keystroke of its own, on an Item.
     if (plain && alone && focused) {

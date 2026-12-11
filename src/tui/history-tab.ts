@@ -13,7 +13,7 @@ import { reviewState, reviewStateMark, type Tone } from "../marks.ts";
 import { FOLD, NF, drawn } from "./icons.ts";
 import { clampListTop } from "./item-list.ts";
 import type { Lay } from "./markdown.ts";
-import { pageOf } from "./page.ts";
+import { movedTo, pageOf } from "./page.ts";
 import { palette } from "./palette.ts";
 import type { PaneIntent } from "./screen.ts";
 
@@ -397,11 +397,9 @@ export function keyHistory(tab: HistoryTab, input: Key, detail: HistorySource | 
     return true;
   };
 
-  if (input.name === "down" || (plain && input.text === "j")) return to(tab.cursor + 1);
-  if (input.name === "up" || (plain && input.text === "k")) return to(tab.cursor - 1);
-  if ((input.ctrl && input.text === "d") || (plain && input.text === "d")) return to(tab.cursor + tab.page);
-  if ((input.ctrl && input.text === "u") || (plain && input.text === "u")) return to(tab.cursor - tab.page);
-  if (plain && input.text === "G") return to(entries.length - 1);
+  const moved = movedTo(tab.cursor, tab.page, input, Math.max(0, entries.length - 1));
+  if (moved === "last") return to(entries.length - 1);
+  if (moved !== null) return to(moved);
 
   // `space` toggles the entry's fold, `h` folds it and `l` unfolds it; on a commit, and on an empty
   // tab, they are the tab's keys all the same, so none of them reaches the app.
