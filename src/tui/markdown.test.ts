@@ -178,6 +178,64 @@ test("a code line that fits its block gets no continuation mark", () => {
   expect(screen.filter((row) => row.includes("↳"))).toHaveLength(0);
 });
 
+/** A body whose quoted block sits above a quoted paragraph that wraps onto an inline code span: the
+ * pane's layout reads that span's row as a block's, so the two layouts have to be read back together. */
+const NESTED = [
+  "> > ```",
+  "> > controller:",
+  "> >     githubAppId: /firestartr/<CUSTOMER>/fs-<CUSTOMER>-admin/app-id # NOTE ADMIN APP",
+  "> > ```",
+  ">",
+  "> see the `/firestartr/<CUSTOMER>/fs-<CUSTOMER>/app-id` parameter right?",
+].join("\n");
+
+test("a nested quote's block carries the mark under a quoted paragraph that wraps onto a code span", () => {
+  // At 45 columns the block is narrower than its line, and the paragraph under it wraps so that one of
+  // its rows holds nothing but the inline code span.
+  const { rows } = laidOut(NESTED, 45, true);
+  const LINE = "    githubAppId: /firestartr/<CUSTOMER>/fs-<CUSTOMER>-admin/app-id # NOTE ADMIN APP";
+  const at = rows.findIndex((row) => row.includes("githubAppId"));
+  expect(at, "the block's line on screen").toBeGreaterThanOrEqual(0);
+  // The bars and the block's indent the line's first row opens with: every row the line goes on in
+  // opens with them too, and the mark stands where the line's own first character sat.
+  const head = rows[at]!;
+  const furniture = head.slice(0, head.indexOf("githubAppId") - 4);
+  const mine = [head];
+  for (let y = at + 1; rows[y]?.startsWith(furniture); y++) mine.push(rows[y]!);
+  expect(mine.length, "the line wrapped").toBeGreaterThan(1);
+  for (const row of mine.slice(1)) expect(row[furniture.length], row).toBe("↳");
+  // Nothing of the line is hidden under the mark: its rows, read back, are the line the body wrote.
+  const read = [mine[0]!.slice(furniture.length), ...mine.slice(1).map((row) => row.slice(furniture.length + 1))].join("");
+  expect(read).toBe(LINE);
+});
+
+test("every row a wrapped line goes on in holds the block's width", () => {
+  const { rows } = laidOut(["```", COUNTED, "```"].join("\n"), 12, true);
+  const at = rows.findIndex((row) => row.startsWith("  0123456789"));
+  expect(at, "the line's first row").toBeGreaterThanOrEqual(0);
+  const mine = rows.slice(at).filter((row) => row.trim() !== "");
+  expect(mine.length, "the line wrapped").toBeGreaterThan(3);
+  // The block is ten cells wide beside its two-space indent: every row holds all ten, the mark in the
+  // first of them and nine of the line in the rest — not eight, which leaves the pane's last cell empty.
+  for (const row of mine.slice(0, -1)) expect(row.length, row).toBe(12);
+  expect(mine[mine.length - 1]!.length, "the row the line ends on").toBe(5);
+  const read = [mine[0]!.slice(2), ...mine.slice(1).map((row) => row.slice(3))].join("");
+  expect(read).toBe(COUNTED);
+});
+
+test("a block too narrow for a mark and a character keeps every character", () => {
+  // A three-cell pane leaves the block one cell beside its indent: a mark there would hide the one
+  // character the row holds, so the rows carry none and are cut at the block's own width.
+  const { rows } = laidOut(["```", "abcdefghij", "```"].join("\n"), 3, true);
+  expect(rows.join("\n")).not.toContain("↳");
+  expect(
+    rows
+      .filter((row) => row.trim() !== "")
+      .map((row) => row.slice(2))
+      .join(""),
+  ).toBe("abcdefghij");
+});
+
 test("a prose paragraph that wraps gets no continuation mark", () => {
   const prose = "A paragraph long enough for the pane it is drawn in to break it over several rows, none of which is code.";
   const { screen } = show(prose, 40);
