@@ -1148,7 +1148,7 @@ test("Home's footer is its own keys and the ones every screen answers: p unpins"
   // Home is the whole stack, so the app closes the line with quit, and Home only unpins: its
   // footer promises no pin.
   expect(screen.screen().at(-1)?.trimEnd()).toBe(
-    "j/k move · enter open · tab preview · J/K scroll · p unpin · r repo · o y link · R reload · / search · ? help · q quit",
+    "j/k move · enter open · L Links · tab preview · J/K scroll · p unpin · r repo · o y link · R reload · / search · ? help · q quit",
   );
 
   // At 80 columns the line gives up Home's own keys from the last, and never the help or the way
@@ -1233,7 +1233,7 @@ test("Home draws the whole screen", async () => {
     ┃                                                               ┃ │                                                    │
     ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛ └────────────────────────────────────────────────────┘
     ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
-    j/k move · enter open · tab preview · J/K scroll · p unpin · r repo · o y link · R reload · / search · ? help · q quit"
+    j/k move · enter open · L Links · tab preview · J/K scroll · p unpin · o y link · R reload · / search · ? help · q quit"
   `);
 });
 
@@ -1249,17 +1249,17 @@ test("the help overlay draws over Home", async () => {
     ┃   #7 Fix the thing                                         ┃ │Fix the thing                                       │
     ┃    owner · 6m ago                                             ┃ │owner · updated 6m ago                              │
     ┃  Pinned                                                       ┃ │ changes requested    checks failing              │
-        ╭  Keys on Home  ───────────────────────────────────────────────────────────────────────────── ? or esc close ╮
-        │Everywhere                                              Home                                                 │
-        │j k, ↑ ↓            move between Items                  enter l             open the Item or its repository  │
-        │d u, ctrl-d ctrl-u  half a page                         r                   open the focused row's repository│
-        │gg / G              first Item / last Item              tab                 switch to the Preview and back   │
-        │/                   open Search                         J K, D U            scroll the Preview               │
-        │R                   reload every repository             p                   unpin the Pinned Issue           │
-        │?                   this help (? or esc closes it)      o                   open on GitHub                   │
-        │q ctrl-c            quit                                y                   copy the link                    │
-        ╰─────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
-    ┃                                                               ┃ │                                                    │
+       ╭  Keys on Home  ─────────────────────────────────────────────────────────────────────────────── ? or esc close ╮
+       │Everywhere                                               Home                                                  │
+       │j k, ↑ ↓            move between Items                   enter l             open the Item or its repository   │
+       │d u, ctrl-d ctrl-u  half a page                          r                   open the focused row's repository │
+       │gg / G              first Item / last Item               L                   open the focused Item's Links list│
+       │/                   open Search                          tab                 switch to the Preview and back    │
+       │R                   reload every repository              J K, D U            scroll the Preview                │
+       │?                   this help (? or esc closes it)       p                   unpin the Pinned Issue            │
+       │q ctrl-c            quit                                 o                   open on GitHub                    │
+       │                                                         y                   copy the link                     │
+       ╰───────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
     ┃                                                               ┃ │                                                    │
     ┃                                                               ┃ │                                                    │
     ┃                                                               ┃ │                                                    │
@@ -1492,7 +1492,7 @@ test("the footer follows the pane the keys are in, and `?` names tab", async () 
   const screen = await scrolling(140, 30);
   const footer = (): string => screen.screen().at(-1) ?? "";
 
-  expect(footer()).toContain("j/k move · enter open · tab preview");
+  expect(footer()).toContain("j/k move · enter open · L Links · tab preview");
 
   screen.app.press("tab");
   expect(footer()).toContain("j/k scroll preview");
@@ -1508,4 +1508,145 @@ test("the footer follows the pane the keys are in, and `?` names tab", async () 
   screen.app.press("tab");
   expect(footer()).toContain("tab list");
   expect(footer()).not.toContain("scroll preview");
+});
+
+/** A Home whose first PR has two Links, the ones its own body records: a Closing Link and a mention,
+ * both to Issues the same listing holds, so the box knows their titles. */
+const linked = async (columns = 140, rows = 24): Promise<Screen> => {
+  const screen = show({ columns, rows });
+  screen.store.track("acme/busy");
+  await screen.store.putRepo(
+    "acme/busy",
+    listing(
+      "acme/busy",
+      [
+        pr("acme/busy", 7, {
+          title: "Fix the thing",
+          links: [
+            { repo: "acme/busy", number: 12, kind: "closing" },
+            { repo: "acme/busy", number: 30, kind: "mention" },
+          ],
+        }),
+        pr("acme/busy", 8, { title: "Another thing" }),
+      ],
+      { openIssues: [issue("acme/busy", 12, { title: "The thing it closes" }), issue("acme/busy", 30, { title: "An issue it mentions" })] },
+    ),
+  );
+  screen.draw();
+  return screen;
+};
+
+test("`L` on Home draws the focused Item's Links list, grouped as the Item page groups it", async () => {
+  const screen = await linked();
+  expect(screen.text()).not.toContain("Links of acme/busy#7");
+
+  screen.app.press("L");
+  const lines = screen.screen();
+  const text = lines.join("\n");
+
+  expect(text).toContain("Links of acme/busy#7");
+  expect(text).toContain("2 Links");
+  expect(text).toContain("Closing Links");
+  expect(text).toContain("Relates to");
+  expect(text).toContain("The thing it closes");
+  expect(text).toContain("acme/busy#30");
+  // It holds Home's keys, so the footer is the list's own line.
+  expect(lines.at(-1)).toContain("Links: j k move · enter open · esc L close");
+});
+
+test("enter on a Link pushes that Item's page over Home, and esc brings Home back with its focus kept", async () => {
+  const screen = await linked();
+
+  screen.app.press("L");
+  // The list's keys start on the first Link, the Closing one.
+  screen.app.press("enter");
+  expect(screen.pushed).toEqual(["acme/busy#12"]);
+  expect(screen.screen()[0]).toContain("Home › acme/busy#12");
+
+  screen.app.press("escape");
+  expect(screen.screen()[0]).toContain("Home");
+  expect(screen.screen()[0]).not.toContain("acme/busy#12");
+  expect(focused(screen, 7)).toBe(true);
+});
+
+test("o and y on a Link open and copy the Item it names, without leaving Home", async () => {
+  const screen = await linked();
+
+  screen.app.press("L");
+  screen.app.press("j");
+  screen.app.press("o");
+  expect(screen.opened).toEqual(["https://github.com/acme/busy/issues/30"]);
+  screen.app.press("y");
+  expect(screen.text()).toContain("https://github.com/acme/busy/issues/30");
+  expect(screen.pushed).toEqual([]);
+  expect(screen.screen()[0]).toContain("Home");
+});
+
+test("esc, h, L, q and ? close Home's Links list without leaving Home", async () => {
+  for (const close of ["escape", "h", "L", "q", "?"]) {
+    const screen = await linked();
+    screen.app.press("L");
+    expect(screen.text()).toContain("Links of acme/busy#7");
+
+    screen.app.press(close);
+    const lines = screen.screen();
+    expect(lines.join("\n")).not.toContain("Links of acme/busy#7");
+    // The list held Home: the key closed it, and neither the help box nor the app came first.
+    expect(screen.quits()).toBe(0);
+    expect(lines[0]).toContain("Home");
+    expect(focused(screen, 7)).toBe(true);
+    expect(lines.at(-1)).not.toContain("Links:");
+  }
+});
+
+test("L on an Item without Links, and on a repository group header, draws nothing", async () => {
+  const screen = show();
+  screen.store.track("acme/busy");
+  await screen.store.putRepo("acme/busy", listing("acme/busy", [pr("acme/busy", 7, { title: "Fix the thing" }), pr("acme/busy", 8, { title: "Another thing" })]));
+  screen.draw();
+
+  screen.app.press("L");
+  expect(screen.text()).not.toContain("Links of");
+  expect(screen.screen().at(-1)).not.toContain("Links:");
+
+  // The keys start on the first PR; `k` puts them on the repository's header, which has no Links.
+  screen.app.press("k");
+  screen.app.press("L");
+  expect(screen.text()).not.toContain("Links of");
+  expect(screen.screen().at(-1)).not.toContain("Links:");
+});
+
+// The Links list over Home as a whole screen, for the same reason Home has one: it stands over the
+// Preview's box, and a cut-off column or a row of the list bleeding out of it changes a line here.
+test("the Links list draws over Home", async () => {
+  const screen = await linked(120, 24);
+
+  screen.app.press("L");
+
+  expect(screen.screen().map((line) => line.trimEnd()).join("\n")).toMatchInlineSnapshot(`
+    "Home                                                                                                    fetched just now
+    ┏━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓   ╭  Links of acme/busy#7  ─────────── 2 Links ╮
+    ┃acme/busy  ────────────────────────────────────────────────────┃   │Closing Links                               │
+    ┃   #7 Fix the thing                                          ┃   │           The thing it closes             │
+    ┃    owner · 6m ago                                             ┃   │            acme/busy#12 · closed by this PR│
+    ┃   #8 Another thing                                          ┃   │Relates to                                  │
+    ┃    owner · 6m ago                                             ┃   │           An issue it mentions            │
+    ┃                                                               ┃   │            acme/busy#30 · mentions         │
+    ┃                                                               ┃   ╰────────────────────────────────────────────╯
+    ┃                                                               ┃ │                                                    │
+    ┃                                                               ┃ │                                                    │
+    ┃                                                               ┃ │                                                    │
+    ┃                                                               ┃ │                                                    │
+    ┃                                                               ┃ │                                                    │
+    ┃                                                               ┃ │                                                    │
+    ┃                                                               ┃ │                                                    │
+    ┃                                                               ┃ │                                                    │
+    ┃                                                               ┃ │                                                    │
+    ┃                                                               ┃ │                                                    │
+    ┃                                                               ┃ │                                                    │
+    ┃                                                               ┃ │                                                    │
+    ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛ └────────────────────────────────────────────────────┘
+    ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+    Links: j k move · enter open · esc L close"
+  `);
 });
