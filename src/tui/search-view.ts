@@ -12,6 +12,7 @@ import type { RepoCounts, SearchGroups, SearchHit, UntrackedRef } from "../searc
 import { drawFloatingBox, drawRule } from "./chrome.ts";
 import { feedChord } from "./chord.ts";
 import { NF, drawn, flagSlots, type Drawn } from "./icons.ts";
+import { movedTo } from "./page.ts";
 import { palette } from "./palette.ts";
 
 /** A PR's three flags — review, checks, Copilot — in their fixed slots, each one cell wide with a
@@ -439,13 +440,8 @@ export function key(state: SearchState, input: Key, groups: SearchGroups): { sta
     if (chord.answer === "held") return { state: { ...base, halfG: true }, intent: null };
     if (chord.answer === "gg") return { state: move(0), intent: null };
     if (plain && input.text === "/") return { state: { ...base, focus: "query" }, intent: null };
-    if (plain && input.text === "j") return { state: move(cursor + 1), intent: null };
-    if (plain && input.text === "k") return { state: move(cursor - 1), intent: null };
-    if (plain && input.text === "d") return { state: move(cursor + base.page), intent: null };
-    if (plain && input.text === "u") return { state: move(cursor - base.page), intent: null };
-    if (input.ctrl && input.text === "d") return { state: move(cursor + base.page), intent: null };
-    if (input.ctrl && input.text === "u") return { state: move(cursor - base.page), intent: null };
-    if (plain && input.text === "G") return { state: move(last), intent: null };
+    const moved = movedTo(cursor, base.page, input, last);
+    if (moved !== null) return { state: move(moved === "last" ? last : moved), intent: null };
     if (plain && input.text === "l") return { state: base, intent: row ? enterIntent(row) : null };
   }
 
