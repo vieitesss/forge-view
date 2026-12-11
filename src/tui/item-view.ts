@@ -421,18 +421,21 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
 
   /** The columns the split is measured and clamped in: the frame's own, less the margin on each
    * side. */
-  const splitPage = (frame: Frame): number => frame.rect.columns - 2;
+  const splitPage = (frame: Frame): number => Math.max(0, frame.rect.columns - 2);
 
   /** The Overview's columns as this frame draws them: the split clamped to what the page's own
    * columns allow. The keys and the drag go by these, so the first key on a split the page had to
    * clamp still moves the divider the whole step. */
   const drawnSplit = (frame: Frame): number => splitWithin(state.split, splitPage(frame));
 
+  /** The page's own rect: the body's, one column of margin in from each side, and the frame's rows.
+   * The draw takes its columns and where they start from here, and the keys measure the split in
+   * this same rect, so the divider a press takes hold of is the column the frame draws. */
+  const pageRect = (frame: Frame): Rect => ({ x: frame.rect.x + 1, y: frame.rect.y, columns: splitPage(frame), rows: frame.rect.rows });
+
   /** The blank column the split leaves between the page's two panes: the edge the divider stands in,
-   * asked of the same split that draws them. The split reads the rect's first column and its columns
-   * alone, so the rest of the page's own rect is the frame's. */
-  const splitEdge = (frame: Frame): number =>
-    splitPanes({ x: frame.rect.x + 1, y: frame.rect.y, columns: splitPage(frame), rows: frame.rect.rows }, [drawnSplit(frame), -100]).edge;
+   * asked of the same page rect the draw splits. */
+  const splitEdge = (frame: Frame): number => splitPanes(pageRect(frame), [drawnSplit(frame), -100]).edge;
 
   /** What the divider is told of this frame: the Overview's columns as drawn, and what the page's
    * own columns let them be — never under `SPLIT_MIN`, never nearer the edge than `SPLIT_GAP`. */
@@ -700,7 +703,7 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
     // The Diff's tree holds its own drag, and its edge stops drawing with the tree — `t`, or another
     // tab — so that drag ends where the edge does, the same way.
     if (diffView !== null && !(state.tab === "diff" && diffView.treeShown && detail !== null)) diffView.dragging = false;
-    const rect: Rect = { x: body.x + 1, y: body.y, columns: Math.max(0, body.columns - 2), rows: body.rows };
+    const rect: Rect = { ...pageRect(frame), y: body.y, rows: body.rows };
     // An Item the page has said is not there has no age to report: the corner ages data, and there is none.
     const corner = state.missing ? null : cornerText(deps.poller.status(), cached?.fetchedAt ?? null, state.reloading, now);
     const item = itemNow();

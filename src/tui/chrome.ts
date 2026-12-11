@@ -94,8 +94,8 @@ export function drawPane(frame: Frame, rect: Rect, pane: Pane): Rect {
   });
 }
 
-/** The two panes a body splits into, one blank column between them, and the column that blank column
- * is: the edge a press takes hold of, the same for every split. */
+/** The two panes a body splits into, the one blank column between them, and that column's number:
+ * the edge a press takes hold of, the same for every split. */
 export interface Panes {
   first: Rect;
   second: Rect;
