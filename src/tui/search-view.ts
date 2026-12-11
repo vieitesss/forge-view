@@ -84,6 +84,15 @@ export type SearchIntent =
   | { copy: SearchRef }
   | { close: true };
 
+/** What a key leaves behind: the state it hands the screen, whether the overlay used the key at all,
+ * and what it asks the screen to do. */
+export interface SearchKeyAnswer {
+  state: SearchState;
+  /** Whether the overlay used the key: one it leaves alone is the app's to answer. */
+  handled: boolean;
+  intent: SearchIntent | null;
+}
+
 /** A blank line between groups, a heading, or a row with the cursor's index into the rows. */
 type SearchLine =
   | { kind: "blank" }
@@ -392,10 +401,11 @@ const wordDelete = (input: Key): boolean =>
   (input.ctrl && input.text === "w") || (input.alt && input.name === "backspace");
 
 /**
- * Applies one key: the state it leaves, and what it asks the screen to do. `groups` is the same
- * answer `draw` was given, so a row is the one the owner sees under the cursor.
+ * Applies one key: the state it leaves, whether the overlay used the key at all, and what it asks
+ * the screen to do. `groups` is the same answer `draw` was given, so a row is the one the owner
+ * sees under the cursor.
  */
-export function key(state: SearchState, input: Key, groups: SearchGroups): { state: SearchState; intent: SearchIntent | null } {
+export function key(state: SearchState, input: Key, groups: SearchGroups): SearchKeyAnswer {
   const rows = searchRows(groups);
   const last = Math.max(0, rows.length - 1);
   const cursor = Math.max(0, Math.min(state.cursor, last));
@@ -403,52 +413,69 @@ export function key(state: SearchState, input: Key, groups: SearchGroups): { sta
   const plain = !input.ctrl && !input.alt;
   // A key that is not the chord's second forgets a half `g`; what a `g` itself is, the results ask
   // the chord's rule, since this state is immutable and holds the `g` rather than a chord object.
-  const base: SearchState = { ...state, halfG: false };
-  const stay = { state: base, intent: null };
+  // Forgetting it is no frame of its own, so the state a key found is the state it hands back.
+  const base: SearchState = state.halfG ? { ...state, halfG: false } : state;
+  /**
+   * The state a key's changes leave: the very state it was given when every field it names already
+   * says that, so a key that changes nothing answers with it and stays the app's to answer, whatever
+   * fields `SearchState` grows. Naming the fields is the only thing a new field asks of a branch.
+   */
+  const change = (fields: Partial<SearchState>): SearchState => {
+    const names = Object.keys(fields) as (keyof SearchState)[];
+    return names.every((field) => base[field] === fields[field]) ? base : { ...base, ...fields };
+  };
+  /**
+   * The answer to a key: a key that leaves the state it found is the app's to answer, as it is on
+   * every other screen, so the overlay says which rather than the screen comparing the fields.
+   */
+  const answer = (next: SearchState, intent: SearchIntent | null = null): SearchKeyAnswer => ({
+    state: next,
+    handled: next !== base || intent !== null,
+    intent,
+  });
 
-  const typed = (query: string, caret = query.length): SearchState => ({ ...base, query, caret, cursor: 0, top: 0 });
-  const move = (to: number): SearchState => ({ ...base, cursor: Math.max(0, Math.min(last, to)) });
-  const act = (intent: SearchIntent): { state: SearchState; intent: SearchIntent } => ({ state: base, intent });
+  const typed = (query: string, caret = query.length): SearchState => change({ query, caret, cursor: 0, top: 0 });
+  const move = (to: number): SearchState => change({ cursor: Math.max(0, Math.min(last, to)) });
   /** The state an edit of the query leaves: a new value starts the results again, a bare caret move
    * leaves the row where it was. */
   const edited = (edit: Edit): SearchState =>
-    edit.reason === "input-change" ? typed(edit.value, edit.cursor) : { ...base, caret: edit.cursor };
+    edit.reason === "input-change" ? typed(edit.value, edit.cursor) : change({ caret: edit.cursor });
 
-  if (input.name === "escape" || (input.ctrl && input.text === "c")) return act({ close: true });
-  if (input.name === "tab") return { state: { ...base, focus: base.focus === "query" ? "results" : "query" }, intent: null };
-  if (input.name === "down" || (input.ctrl && input.text === "n")) return { state: move(cursor + 1), intent: null };
-  if (input.name === "up" || (input.ctrl && input.text === "p")) return { state: move(cursor - 1), intent: null };
+  if (input.name === "escape" || (input.ctrl && input.text === "c")) return answer(base, { close: true });
+  if (input.name === "tab") return answer({ ...base, focus: base.focus === "query" ? "results" : "query" });
+  if (input.name === "down" || (input.ctrl && input.text === "n")) return answer(move(cursor + 1));
+  if (input.name === "up" || (input.ctrl && input.text === "p")) return answer(move(cursor - 1));
   // The ends of the results answer in both focus states: typing a query keeps its letters, and the
   // results keep their own chord for the same two rows.
-  if (input.ctrl && input.text === "t") return { state: move(0), intent: null };
-  if (input.ctrl && input.text === "g") return { state: move(last), intent: null };
+  if (input.ctrl && input.text === "t") return answer(move(0));
+  if (input.ctrl && input.text === "g") return answer(move(last));
 
   if (base.focus === "query") {
     // The query has the keys: ctrl-u clears it, and every other key edits it the way a shell line
     // is edited, at the caret rather than at its end.
-    if (input.ctrl && input.text === "u") return { state: typed(""), intent: null };
+    if (input.ctrl && input.text === "u") return answer(typed(""));
     const edit = editText({ value: base.query, cursor: base.caret }, input);
-    if (edit) return { state: edited(edit), intent: null };
+    if (edit) return answer(edited(edit));
   } else {
     // The word-delete keys reach the query from the results too: the results have nothing else for
     // them, and the keymap gives them the query in either focus.
     if (wordDelete(input)) {
       const edit = editText({ value: base.query, cursor: base.caret }, input);
-      if (edit) return { state: edited(edit), intent: null };
+      if (edit) return answer(edited(edit));
     }
     // The chord first: `gg` goes to the first row, a lone `g` waits there for its second, and a `g`
     // before any other key is forgotten. The results have the list keys the keymap gives a list, and
     // `/` back to the query.
     const chord = feedChord(state.halfG, input);
-    if (chord.answer === "held") return { state: { ...base, halfG: true }, intent: null };
-    if (chord.answer === "gg") return { state: move(0), intent: null };
-    if (plain && input.text === "/") return { state: { ...base, focus: "query" }, intent: null };
+    if (chord.answer === "held") return answer({ ...base, halfG: true });
+    if (chord.answer === "gg") return answer(move(0));
+    if (plain && input.text === "/") return answer({ ...base, focus: "query" });
     const moved = movedTo(cursor, base.page, input, last);
-    if (moved !== null) return { state: move(moved === "last" ? last : moved), intent: null };
-    if (plain && input.text === "l") return { state: base, intent: row ? enterIntent(row) : null };
+    if (moved !== null) return answer(move(moved === "last" ? last : moved));
+    if (plain && input.text === "l") return answer(base, row ? enterIntent(row) : null);
   }
 
-  if (input.name === "enter") return { state: base, intent: row ? enterIntent(row) : null };
-  if (base.focus === "results" && plainAlone(input) && row) return { state: base, intent: rowIntent(row, input.text) };
-  return stay;
+  if (input.name === "enter") return answer(base, row ? enterIntent(row) : null);
+  if (base.focus === "results" && plainAlone(input) && row) return answer(base, rowIntent(row, input.text));
+  return answer(base);
 }

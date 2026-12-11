@@ -186,18 +186,12 @@ export function searchScreen(deps: SearchDeps, under: Screen): Screen {
       deps.redraw();
       return true;
     }
-    const before = state;
     const next = searchKey(state, input, groups());
     state = next.state;
     if (next.intent !== null) return apply(next.intent, frame);
-    // A key the overlay left alone is the app's to answer, as it is on every other screen. A key
-    // that only moved the caret is the overlay's own: the query row redraws it where it stands.
-    return (
-      before.query !== state.query ||
-      before.caret !== state.caret ||
-      before.cursor !== state.cursor ||
-      before.focus !== state.focus
-    );
+    // A key the overlay left alone is the app's to answer, as it is on every other screen: the
+    // overlay says which key it used, so a field added to its state needs no edit here.
+    return next.handled;
   }
 
   function draw(frame: Frame, body: Rect): string | null {
