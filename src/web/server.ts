@@ -15,7 +15,7 @@ import { homeSection, type HomeSection } from "../home.ts";
 import type { Implementation, RexRunner } from "../implement/index.ts";
 import { sendFeedback } from "../review/server.ts";
 import type { Poller } from "../poller/index.ts";
-import { parseItemRef, parseRepo } from "../repo-id.ts";
+import { parseItemRef, parseRepo, repoShort } from "../repo-id.ts";
 import { searchIndex } from "../search-index.ts";
 import type { Cached, Store } from "../store/index.ts";
 import { track, untrack, untrackLoss } from "../track.ts";
@@ -25,7 +25,7 @@ import { HOME_TITLE, emptyMessage, homeContent, repoSection, skeletonSection } f
 import { graphData } from "./graph.ts";
 import { html, type Child, type SafeHtml } from "./html.ts";
 import { ITEM_PARTS, itemPage, itemParts, itemSkeleton, itemStreamedParts, untrackedItem, type ItemPart } from "./item.ts";
-import { STYLES_VERSION, page, pageEnd, repoShort, sectionChunk } from "./layout.ts";
+import { STYLES_VERSION, page, pageEnd, sectionChunk } from "./layout.ts";
 import { repoPage, repoSkeleton, repoStreamedLists, untrackedRepo } from "./repo.ts";
 import { search } from "./search.ts";
 import { STYLES } from "./styles.ts";

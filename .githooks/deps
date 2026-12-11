@@ -1,0 +1,23 @@
+#!/bin/sh
+# Installs dependencies when a checkout or a merge leaves node_modules missing (a new worktree) or
+# changes bun.lock. Both hooks call this with the old and the new HEAD. Git runs a hook from the top
+# of the working tree, so node_modules is the worktree's own. It never fails the git command: a failed
+# install is one line on stderr and exit 0, because the checkout itself already succeeded.
+
+old=${1:-}
+new=${2:-}
+null=0000000000000000000000000000000000000000
+
+need=0
+# `git worktree add` fires post-checkout with the null sha, which no diff can be taken from.
+if [ ! -d node_modules ] || [ "$old" = "$null" ]; then
+  need=1
+elif [ -n "$old" ] && ! git diff --quiet "$old" "$new" -- bun.lock 2>/dev/null; then
+  need=1
+fi
+[ "$need" = 1 ] || exit 0
+
+if ! out=$(bun install --frozen-lockfile 2>&1); then
+  echo "deps: bun install --frozen-lockfile failed, run it yourself: $(printf '%s' "$out" | tail -n 1)" >&2
+fi
+exit 0

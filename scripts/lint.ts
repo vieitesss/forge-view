@@ -3,6 +3,7 @@
 // Output: one `path:line: message` per violation; exit code 1 when there is any.
 
 import { Glob } from "bun";
+import ts from "typescript";
 
 export type Rule = {
   /** Files the rule reads, as globs relative to the repo root. */
@@ -12,7 +13,9 @@ export type Rule = {
   /** A line the rule lets through on purpose; the entry names the file and the line it allows. */
   allow?: (path: string, line: string) => boolean;
   /** Returns a message for a violating line, or null. */
-  check: (line: string) => string | null;
+  check?: (line: string) => string | null;
+  /** For a rule that reads a whole file: each violation, and the line its statement starts on. */
+  scan?: (text: string) => Array<{ line: number; message: string }>;
 };
 
 const SPACE_TOKENS: Record<string, string> = {
@@ -52,7 +55,18 @@ const calledDelay = (line: string): string | undefined =>
 
 /** The message one line of one file gets, or null: a line the rule allows is no violation. */
 export const messageFor = (rule: Rule, path: string, line: string): string | null =>
-  rule.allow?.(path, line) === true ? null : rule.check(line);
+  rule.allow?.(path, line) === true ? null : (rule.check?.(line) ?? null);
+
+/** Every violation one file has: a line rule reads it a line at a time, a whole-file rule in one pass. */
+export const violationsFor = (rule: Rule, path: string, text: string): Array<{ line: number; message: string }> =>
+  rule.skip?.(path) === true
+    ? []
+    : rule.scan
+      ? rule.scan(text)
+      : text.split("\n").flatMap((line, index) => {
+          const message = messageFor(rule, path, line);
+          return message === null ? [] : [{ line: index + 1, message }];
+        });
 
 /**
  * A timer a test cannot replace with an awaited event, kept on purpose. An entry names the file and
@@ -105,9 +119,66 @@ export const seamRule: Rule = {
       : null,
 };
 
+/**
+ * A re-export hands a name on without owning it, so a caller imports a name from a module that does
+ * not define it and the two drift apart. A folder's `index.ts` is the one file that may, because it
+ * is the module callers import the folder through; every other file exports what it declares.
+ */
+const RE_EXPORT = "a re-export belongs in the folder's index.ts: import the name from the module that owns it";
+
+// Modules whose re-exports are the point, kept on purpose: each one's callers cannot reach the owner.
+// An entry names the file and carries its reason; a file goes here instead of being fixed.
+const RE_EXPORT_ALLOWED: Record<string, string> = {};
+
+/** The name a binding of an import clause gives it: `A`, `A as B`, `* as B`, `type A` all bind one. */
+const importedBindings = (file: ts.SourceFile): Set<string> => {
+  const names = new Set<string>();
+  for (const statement of file.statements) {
+    if (!ts.isImportDeclaration(statement) || statement.importClause === undefined) continue;
+    const clause = statement.importClause;
+    if (clause.name !== undefined) names.add(clause.name.text);
+    const bindings = clause.namedBindings;
+    if (bindings === undefined) continue;
+    if (ts.isNamespaceImport(bindings)) names.add(bindings.name.text);
+    else for (const element of bindings.elements) names.add(element.name.text);
+  }
+  return names;
+};
+
+/**
+ * The lines a module re-exports on: `export … from`, and `export { name }` of a name it imports.
+ * The TypeScript parser reads the module, so a backtick or a `/*` inside a string or a comment is
+ * the literal or the prose it is, and hides nothing after it.
+ */
+export const reExportedLines = (text: string): number[] => {
+  const file = ts.createSourceFile("module.ts", text, ts.ScriptTarget.Latest, true);
+  const imported = importedBindings(file);
+  const lines: number[] = [];
+  for (const statement of file.statements) {
+    if (!ts.isExportDeclaration(statement)) continue;
+    const clause = statement.exportClause;
+    const handsOn =
+      statement.moduleSpecifier !== undefined ||
+      (clause !== undefined &&
+        ts.isNamedExports(clause) &&
+        // The name handed on is the one before `as`, which is the one that was imported.
+        clause.elements.some((element) => imported.has((element.propertyName ?? element.name).text)));
+    if (handsOn) lines.push(file.getLineAndCharacterOfPosition(statement.getStart(file)).line + 1);
+  }
+  return lines;
+};
+
+/** `src/search-index.ts` is not an index.ts: the name is the whole file name of a folder's barrel. */
+export const reExportRule: Rule = {
+  files: ["src/**/*.ts", "scripts/**/*.ts"],
+  skip: (path) => /(?:^|\/)index\.ts$/.test(path) || path in RE_EXPORT_ALLOWED,
+  scan: (text) => reExportedLines(text).map((line) => ({ line, message: RE_EXPORT })),
+};
+
 const rules: Rule[] = [
   timingRule,
   seamRule,
+  reExportRule,
   {
     // Server code reads time through the injected Clock so tests can fake it.
     // Browser bundles (src/web/client, the review overlay) have no Clock.
@@ -182,15 +253,11 @@ if (import.meta.main) {
   for (const rule of rules) {
     for (const pattern of rule.files) {
       for await (const path of new Glob(pattern).scan(".")) {
-        if (rule.skip?.(path)) continue;
-        const lines = (await Bun.file(path).text()).split("\n");
-        lines.forEach((line, index) => {
-          const message = messageFor(rule, path, line);
-          if (message) {
-            console.log(`${path}:${index + 1}: ${message}`);
-            violations++;
-          }
-        });
+        const text = await Bun.file(path).text();
+        for (const found of violationsFor(rule, path, text)) {
+          console.log(`${path}:${found.line}: ${found.message}`);
+          violations++;
+        }
       }
     }
   }

@@ -8,8 +8,6 @@ import { html, raw, type Child, type SafeHtml } from "./html.ts";
 import { BRAND_ICON, HOME_ICON, SEARCH_ICON, SIDEBAR_COLLAPSE_ICON, SIDEBAR_EXPAND_ICON, SPRITE } from "./icons.ts";
 import { STYLES, THEME_COLOR } from "./styles.ts";
 
-export { repoShort };
-
 /**
  * The Track button and the note beside it that says why GitHub would not: what both untracked
  * stubs carry, and what its client module (src/web/client/track.ts) answers through.
