@@ -1108,9 +1108,13 @@ test("G on a long patch asks for a pane of heights, not one per line it crossed"
   // The frame the key itself draws: what the ink read after it lands is another frame, counted after.
   screen.app.press("G");
   const measured = measuredHeights() - before;
+  const inked = tokenisedLines();
 
   // The cursor's line is the patch's last one, on screen at the bottom of the pane.
   expect(screen.cursor()).toContain(`value${lines - 1}`);
+  // This test counts heights, never colours: the frames it draws read no ink, so the highlighter a
+  // test file before it left loaded does not read the whole hunk a pane at a time for them.
+  expect(tokenisedLines()).toBe(inked);
   // A few panes, not a few patches: the wrapper draws again when the ink is still arriving, so the
   // bound is a handful of pane measurements rather than one.
   expect(measured).toBeGreaterThan(0);

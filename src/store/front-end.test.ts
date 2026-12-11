@@ -87,8 +87,12 @@ test("a file this app did not write names no front end, and is left alone", () =
 
 test("the front ends on a store are the live ones, and a crashed one's file goes, not the store's", async () => {
   const path = storePath();
-  const website = otherFrontEnd(path, "web");
+  // Which front end holds the lower pid is not the order they claimed in: the pid counter wraps at
+  // 99999, so the one that claimed first can hold it. What the store says is the live front ends by
+  // pid, and the pairs of pid and kind are the test's.
   const tui = otherFrontEnd(path, "tui");
+  const website = otherFrontEnd(path, "web");
+  expect(tui.pid).toBeLessThan(website.pid);
   const dead = await deadPid();
   writeFileSync(join(dirOf(path), String(dead)), "web");
 

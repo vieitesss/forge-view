@@ -120,6 +120,20 @@ test("a hunk's added line is drawn in the file's language's colours, both scheme
   expect(html).toContain("&amp;&amp;");
 });
 
+test("a patch longer than one frame's ink is drawn whole, not one frame's worth", async () => {
+  // A page is drawn once, and the colours it is drawn with are read before it, a chunk a turn
+  // (`inkDiffs`), because there is no script in the browser to colour it afterwards. A patch larger
+  // than one frame's budget would otherwise come back with its last lines plain, and the poll that
+  // draws it again would read the rest.
+  const lines = 200;
+  const patch = [`@@ -0,0 +1,${lines} @@`, ...Array.from({ length: lines }, (_, i) => `+const a${i} = ${i};`)].join("\n");
+  const html = await drawn("src/long.ts", patch);
+
+  expect(html.match(/class="dl add"/g)).toHaveLength(lines);
+  // Every added line carries its tokens: not one of them is left drawn plain.
+  expect(html).not.toContain('<span class="tx">+const');
+});
+
 test("a file whose extension nothing highlights keeps the stacked lines it had", async () => {
   const html = await drawn("src/data.unknownext", "@@ -1 +1 @@\n-old\n+new");
 
