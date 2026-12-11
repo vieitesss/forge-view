@@ -381,9 +381,9 @@ async function drain(): Promise<void> {
 const LINE_LIMIT = 1000;
 
 /** `text` as tokens, read on from `state` when the block comes in pieces: the state the lines after
- * it start from, or — when Shiki cannot read the text — the state it was given, with no tokens. A
- * line past `LINE_LIMIT` is the one thing not read: it keeps the state the lines above it left, and
- * the lines below it read on from there. */
+ * it start from, or — when Shiki cannot read the text — no tokens and no state. A line past
+ * `LINE_LIMIT` is the one thing not read: it keeps the state the lines above it left, and the lines
+ * below it read on from there. */
 function tokenise(at: HighlighterCore, language: Language, text: string, state: GrammarState | null): Chunk {
   const rows = text.split("\n");
   if (!rows.some((row) => row.length > LINE_LIMIT)) return readRun(at, language, text, state);
@@ -406,7 +406,8 @@ function tokenise(at: HighlighterCore, language: Language, text: string, state: 
 }
 
 /** `text` as tokens, read from `state`: the state the lines after it start from, or — when Shiki cannot
- * read the text — the state it was given, with no tokens. */
+ * read the text — no tokens and no state, so the piece after it is read from the start of the grammar
+ * rather than from a state that no longer describes the lines below it. */
 function readRun(at: HighlighterCore, language: Language, text: string, state: GrammarState | null): Chunk {
   // No clock in the reading: Shiki's own is half a second a line, and a machine busy enough to run out
   // of it is handed the rest of that line as one token without a colour, so a row would be drawn
@@ -417,8 +418,9 @@ function readRun(at: HighlighterCore, language: Language, text: string, state: G
   try {
     lines = at.codeToTokensWithThemes(text, options);
   } catch {
-    // Shiki cannot read this text: leave it as it was, and let the block read on after it.
-    return { tokens: [], state };
+    // Shiki cannot read this text: no tokens, and no state to carry — one reading that fails must not
+    // decide how every line below it is read.
+    return { tokens: [], state: null };
   }
   // A token no rule gave a colour takes its theme's own: the page's text colour.
   const plain = plainColours() ?? { light: "", dark: "" };
