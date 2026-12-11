@@ -494,9 +494,11 @@ test("a block laid before its tokens land is drawn plainly, and laid again for t
 });
 
 test("a block too long for one frame is read a piece at a time, and every row ends coloured", async () => {
-  // Two frames' worth of lines, and a frame reads one frame's worth at most: the first frame cannot
-  // have read the block out, so the layout it drew is still waiting on the rest.
-  const rows = 2 * FENCE_FRAME_LINES;
+  // Four frames' worth of lines: the first frame cannot have read the block out, and neither can the
+  // two more the assertions below draw while asking where a row is — a frame reads `FENCE_FRAME_LINES`
+  // and no more, whatever the machine's load — so the block's last line is still unread when it is
+  // asked about, and the coloured check at the end is of a line some frame has read.
+  const rows = 4 * FENCE_FRAME_LINES;
   const source = [
     "```ts",
     ...Array.from({ length: rows }, (_, line) => `export const v${line} = compute(${line}, "s") + other.call(a, b); // note`),
@@ -527,11 +529,15 @@ test("a block too long for one frame is read a piece at a time, and every row en
   expect(fencedLinesRead() - before).toBeLessThanOrEqual(FENCE_FRAME_LINES);
   // ...so the layout it drew is still waiting on the rest, and there is none to keep.
   expect(drawn.at(-1)!.pending).toBe(true);
+  // The block's last line is one of the rows no frame has read yet, and a row a frame has not read is
+  // the plain code it was: the block's own colour, not a keyword's.
+  const plain = at(app, `export const v${rows - 1}`);
+  expect(app.cell(plain.x, plain.y).fg).toBe(defaultTheme.code.fg ?? "default");
   // The frames after it read on, until the block is read out and its last line takes the colour of
   // its keyword. How many frames that takes is the machine's business — a frame reads what its budget
   // and its clock allow — so what is counted is that no frame read past its budget, and the count
   // itself is only what stops a run that would never finish: a line a frame, which is more than the
-  // two frames' worth of lines it takes at one frame's budget.
+  // four frames' worth of lines the block holds.
   let frames = 0;
   for (; drawn.at(-1)!.pending && frames < rows; frames++) {
     const seen = fencedLinesRead();
