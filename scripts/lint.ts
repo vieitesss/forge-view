@@ -138,6 +138,17 @@ const boundName = (entry: string): string => {
   return (/\bas\s+([A-Za-z_$][\w$]*)$/.exec(bare)?.[1] ?? bare).trim();
 };
 
+/** The local name an export entry hands on: the one before `as`, which is the one that was imported. */
+const exportedLocal = (entry: string): string =>
+  /^\s*(?:type\s+)?([A-Za-z_$][\w$]*)/.exec(entry)?.[1] ?? "";
+
+/**
+ * The text with block comments and template strings blanked, their newlines kept so lines still
+ * count. Export text a comment or a template holds is prose, not a statement the module makes.
+ */
+const codeOnly = (text: string): string =>
+  text.replace(/\/\*[\s\S]*?\*\/|`(?:\\[\s\S]|[^`\\])*`/g, (found) => found.replace(/[^\n]/g, " "));
+
 /** The names a module imports, which `export { name }` would hand straight on. */
 const importedNames = (text: string): Set<string> => {
   const names = new Set<string>();
@@ -156,14 +167,15 @@ const importedNames = (text: string): Set<string> => {
 /** The lines a module re-exports on: `export … from`, and `export { name }` of a name it imports. */
 export const reExportedLines = (text: string): number[] => {
   const imported = importedNames(text);
+  const code = codeOnly(text);
   const lines: number[] = [];
-  for (const match of text.matchAll(/^[ \t]*export\s+([^;]*);/gm)) {
+  for (const match of code.matchAll(/^[ \t]*export\s+([^;]*);/gm)) {
     const clause = (match[1] ?? "").trim();
     const braced = /^(?:type\s+)?\{([^}]*)\}/.exec(clause)?.[1];
     const reExports =
       RE_EXPORTS_FROM.test(clause) ||
-      (braced !== undefined && braced.split(",").some((entry) => imported.has(boundName(entry))));
-    if (reExports) lines.push(text.slice(0, match.index).split("\n").length);
+      (braced !== undefined && braced.split(",").some((entry) => imported.has(exportedLocal(entry))));
+    if (reExports) lines.push(code.slice(0, match.index).split("\n").length);
   }
   return lines;
 };
