@@ -1082,9 +1082,12 @@ test("a wrapped patch measures its breaks once per width, not once per frame", (
 
 /** One file of `lines` added lines, each long enough that a narrow pane wraps it and a wide one
  * does not: a patch much longer than the pane that shows it. */
-const longFile = (lines: number): ChangedFile[] => [
+/** One file whose patch is `lines` added lines: a patch longer than any pane takes. The path is the
+ * caller's, so a test that counts rows draws a file no highlighter reads, and one that counts ink
+ * draws a file it does. */
+const longFile = (lines: number, path = "src/big.ts"): ChangedFile[] => [
   {
-    path: "src/big.ts",
+    path,
     additions: lines,
     deletions: 0,
     patch: [
@@ -1100,7 +1103,12 @@ test("G on a long patch asks for a pane of heights, not one per line it crossed"
   // count of the heights asked for is what says so, one per line the draw measured.
   const lines = 5000;
   const pane = 40;
-  const screen = show({ columns: 100, rows: pane, files: longFile(lines), first: "src/big.ts", remembered: { tree: "hidden", view: "stacked" } });
+  // The path names no language. This test counts the heights a frame asks for and never looks at its
+  // colours, and a file a highlighter can colour would make every frame after the jump read on
+  // through the whole hunk, a pane at a time — 4,760 lines over 41 frames — once a test file before
+  // this one has left the highlighter loaded.
+  const big = "src/big.unknownext";
+  const screen = show({ columns: 100, rows: pane, files: longFile(lines, big), first: big, remembered: { tree: "hidden", view: "stacked" } });
   screen.view.folded.clear();
   screen.draw();
   const before = measuredHeights();

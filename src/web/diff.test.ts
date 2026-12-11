@@ -4,7 +4,7 @@ import { tokenisedLines } from "../diff-ink.ts";
 import { coloured, warmHighlighter, whenHighlighted } from "../highlight.ts";
 import { tokenStyles } from "./code.ts";
 import { diffPane, turn } from "./diff.ts";
-import { inkOf } from "./ink.ts";
+import { inkOf, inkDiffs } from "./ink.ts";
 
 test("the Diff pane sends one rendering per file, and the stacked line carries what split needs", async () => {
   const patch = ["@@ -1,3 +1,3 @@ fn a", " keep", "-old", "+new", "\\ No newline at end of file"].join("\n");
@@ -65,10 +65,17 @@ const warmed = async (): Promise<void> => {
   });
 };
 
-/** A one-file pane drawn with every colour the highlighter can give it. */
+/** A one-file pane drawn with every colour the highlighter can give it, the way the server draws a
+ * page: its ink is read to the end first — a chunk a turn (`inkDiffs`) — and the page is then drawn
+ * once, whole. A page is never served plain for the browser to colour, so a test that draws one
+ * reads its colours the same way, or it reads a frame of them and calls the rest missing. */
 const drawn = async (path: string, patch: string): Promise<string> => {
   await warmed();
-  return coloured(async () => String(await diffPane([{ path, additions: 1, deletions: 1, patch }], inkOf)));
+  const files = [{ path, additions: 1, deletions: 1, patch }];
+  return coloured(async () => {
+    await inkDiffs(files);
+    return String(await diffPane(files, inkOf));
+  });
 };
 
 /** The palette's class for a colour pair, read off the page's token stylesheet. */
