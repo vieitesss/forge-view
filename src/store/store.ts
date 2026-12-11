@@ -26,8 +26,9 @@ export interface Store {
   /** The Allowlist, in the order the owner added each Tracked Repository. */
   trackedRepositories(): string[];
   track(repo: string): void;
-  /** Removes a Tracked Repository together with every cached row about it, and its Pinned Issues. */
-  untrack(repo: string): void;
+  /** Removes a Tracked Repository together with every cached row about it, and its Pinned Issues.
+   * Answers false, and changes nothing, for a name the Allowlist does not hold. */
+  untrack(repo: string): boolean;
   /** The owner's Pinned Issues, as the repository and number each was pinned by. */
   pins(): Array<{ repo: string; number: number }>;
   /** Whether this Item is one of the owner's Pinned Issues. */
@@ -310,8 +311,11 @@ export function openStore(
     }
   };
 
-  const untrack = db.transaction((repo: string): void => {
+  const untrack = db.transaction((repo: string): boolean => {
     const id = repoId(repo);
+    // The name has to be the Allowlist's own, checked here so nothing is reported untracked that
+    // was not: GitHub redirects a name it renamed, and track stored the name it answered with.
+    if (selectTracked.get(id) === null) return false;
     const prefix = `item:${id}:`;
     deleteRepo.run(id);
     deleteKey(repoKey(id));
@@ -321,6 +325,7 @@ export function openStore(
     deleteLinksPrefix.run(prefix, prefix);
     // The rows that went by prefix are nobody's listing now, and neither is what they decoded to.
     decoded.clear();
+    return true;
   });
 
   // The Allowlist check and the delete share one transaction, as putRepo's do: an untrack racing an

@@ -101,7 +101,7 @@ export async function allowlistCommand(store: Store, args: string[], runner: GhR
     case "untrack": {
       if (!name || extra.length) throw new Error("usage: untrack owner/name");
       const id = repoId(name);
-      store.untrack(id);
+      if (!store.untrack(id)) throw new Error(`${id} is not a Tracked Repository`);
       return [`untracked ${id}`];
     }
     case "list":
