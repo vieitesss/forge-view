@@ -1,11 +1,14 @@
 // The Markdown layout engine every screen with a body draws through: a body laid out the way the
 // renderer draws it, its fenced blocks read a frame at a time and coloured by their language, its
-// diffs in GitHub's colours, and its code blocks laid one line to a row when wrapping is off.
+// diffs in GitHub's colours, its code blocks laid one line to a row when wrapping is off, and — with
+// wrapping on — every row a code line goes on in opening with the Diff tab's continuation mark, where
+// the block has a column to give it.
 
-import { createMarkdown, mergeStyles, widthOf, type Color, type Frame, type Line } from "tui";
+import { clusterAt, clusterEnd, clusterWidth, createMarkdown, mergeStyles, widthOf, type Color, type Frame, type Line } from "tui";
 
-import { fenceLanguage, highlightFence, highlightFenceChunk, whenHighlighted, type Highlighted, type Token } from "../highlight.ts";
+import { highlightFence, highlightFenceChunk, whenHighlighted, type Highlighted, type Token } from "../highlight.ts";
 import { htmlToMarkdown } from "./body.ts";
+import { CONTINUED } from "./icons.ts";
 import { palette, type Palette } from "./palette.ts";
 
 /** How many lines of a fenced block one frame reads at most: a block longer than this — a generated
@@ -100,6 +103,58 @@ function codeText(row: Line): string {
   return row[row.length - 1]?.text ?? "";
 }
 
+/** How many cells of its own text a code block's row holds: the pane's `columns` less the indent, the
+ * bullet or the bar the renderer draws before the block's line. */
+function blockCells(rows: readonly Line[], columns: number): number {
+  for (const row of rows) {
+    const head = row.slice(0, -1);
+    if (head.length === 0) continue;
+    return Math.max(1, columns - head.reduce((cells, span) => cells + widthOf(span.text), 0));
+  }
+  return Math.max(1, columns);
+}
+
+/**
+ * `text`, the rest of a code line, cut into the rows the block gives it: each holds `room` cells of
+ * it, cut between characters, as the renderer cuts a block's line, never inside one.
+ */
+function cutRows(text: string, room: number): string[] {
+  const pieces: string[] = [];
+  let start = 0;
+  let used = 0;
+  let at = 0;
+  while (at < text.length) {
+    const packed = clusterAt(text, at);
+    const width = clusterWidth(packed);
+    if (used + width > room && used > 0) {
+      pieces.push(text.slice(start, at));
+      start = at;
+      used = 0;
+    }
+    used += width;
+    at = clusterEnd(packed);
+  }
+  pieces.push(text.slice(start));
+  return pieces;
+}
+
+/** Whether a wrapped line's rows after the first carry the continuation mark: only a block with room
+ * for a mark and a character both, since a mark a block cannot hold would stand on a character of the
+ * line rather than in front of it. */
+const showsMark = (cells: number): boolean => cells > 1;
+
+/** How much of the line a row after a wrapped line's first holds: the block's `cells` less the mark's
+ * own cell, or the whole block where it carries no mark. */
+const restCells = (cells: number): number => Math.max(1, cells - (showsMark(cells) ? 1 : 0));
+
+/** One of a wrapped line's rows after the first: the block's prefix, the continuation mark in the
+ * block's first column, and the stretch of the line the row holds after it. A row of a block too
+ * narrow for a mark holds the stretch alone, with no character left out from under a mark. */
+function continuedRow(prefix: Line, piece: string, mark: number | null, text: number): Line {
+  const rest = { text: piece, style: text };
+  return mark === null ? [...prefix, rest] : [...prefix, { text: CONTINUED, style: mark }, rest];
+}
+
 /** A code block's own style with a token's colour over it: the token replaces the block's text colour
  * and nothing else, so the block's background and weight stay where they were. */
 const tokenStyle = (frame: Frame, token: Token): number =>
@@ -130,10 +185,12 @@ interface Run {
   rows: Line[];
 }
 
-/** What `row` says, the gaps a wrap puts between its pieces left out: the text two layouts of one body
- * hold in common, one a row of its own and the other the piece of a row. */
+/** What `row` says, the gaps a wrap puts between its pieces and the bar of a quote the renderer
+ * redraws on each of them left out: the text two layouts of one body hold in common, one a row of its
+ * own and the other the piece of a row. A quoted row's bars are drawn once on the wide layout's row
+ * and once on every piece the pane's layout makes of it, so neither layout says them. */
 function bareText(row: Line): string {
-  return rowText(row).replace(/\s+/gu, "");
+  return rowText(row).replace(/^[\s│]+/u, "").replace(/\s+/gu, "");
 }
 
 /**
@@ -258,9 +315,28 @@ function diffRow(row: Line, line: string, frame: Frame, columns: number): Line {
   return [...row.slice(0, -1), { text: line, style: ink }, ...band];
 }
 
-/** A diff block's rows as the renderer wrapped them, each line's rows in the colour of what the line
- * is, a coloured line banded out to `columns`: the block's width, as GitHub and the website band it. */
-function drawDiff(rows: readonly Line[], lines: readonly string[], frame: Frame, columns: number): Line[] {
+/** What a diff line's continuation mark is drawn in: the muted ink the Diff tab draws it in, on the
+ * band the line itself is banded with. */
+function diffMark(kind: DiffLine, frame: Frame): number {
+  const { addBg, delBg, hunkBg } = palette();
+  const band = kind === "add" ? addBg : kind === "del" ? delBg : kind === "hunk" ? hunkBg : null;
+  return frame.styles.style(mergeStyles(frame.theme.muted, band === null ? {} : { bg: band }));
+}
+
+/** `row` banded out to `columns` in `ink`: a coloured diff line's band runs to the pane's edge, and a
+ * row that already fills it takes none. */
+function banded(row: Line, ink: number, columns: number): Line {
+  const used = widthOf(rowText(row));
+  return used < columns ? [...row, { text: " ".repeat(columns - used), style: ink }] : row;
+}
+
+/**
+ * A diff block's rows as the renderer wrapped them, each line's rows in the colour of what the line
+ * is, a coloured line banded out to `columns`: the block's width, as GitHub and the website band it.
+ * A line's rows after the first open with the continuation mark in the marker's column, as the Diff
+ * tab draws them, and hold one cell less of the line so the mark hides no character.
+ */
+function drawDiff(rows: readonly Line[], lines: readonly string[], frame: Frame, columns: number, cells: number): Line[] {
   const out: Line[] = [];
   let at = 0;
   for (const line of lines) {
@@ -272,16 +348,22 @@ function drawDiff(rows: readonly Line[], lines: readonly string[], frame: Frame,
       taken += codeText(rows[at]!);
       at++;
     }
-    const ink = diffInk(diffLineOf(line), frame);
-    for (const spans of rows.slice(first, at)) {
-      // Code text is the renderer's own; a coloured line is one style, banded to the pane's edge.
-      if (ink === null) {
-        out.push(spans);
-        continue;
-      }
-      const used = widthOf(rowText(spans));
-      const band = used < columns ? [{ text: " ".repeat(columns - used), style: ink }] : [];
-      out.push([...spans.map((span) => ({ text: span.text, style: ink })), ...band]);
+    const kind = diffLineOf(line);
+    const ink = diffInk(kind, frame);
+    const mine = rows.slice(first, at);
+    const head = mine[0];
+    if (head === undefined) continue;
+    // Code text is the renderer's own; a coloured line is one style, banded to the pane's edge.
+    const colour = (spans: Line): Line => (ink === null ? spans : spans.map((span) => ({ text: span.text, style: ink })));
+    out.push(ink === null ? head : banded(colour(head), ink, columns));
+    if (mine.length === 1) continue;
+    // The mark stands where the line's own marker did, and the line's rest follows it one column in —
+    // where the block has a column to give the mark at all.
+    const text = ink ?? head[head.length - 1]?.style ?? 0;
+    const mark = showsMark(cells) ? diffMark(kind, frame) : null;
+    for (const piece of cutRows(mine.slice(1).map(codeText).join(""), restCells(cells))) {
+      const row = continuedRow(colour(head.slice(0, -1)), piece, mark, text);
+      out.push(ink === null ? row : banded(row, ink, columns));
     }
   }
   return out;
@@ -377,10 +459,13 @@ function inkedRow(row: Line, tokens: readonly Token[], from: number, frame: Fram
  * `rows` — a code block's rows as the renderer laid them out at this width, one row a line or the
  * pieces the wrap cut a line into — with each character in the colour its token gives it, read from
  * character `from` of the line it took. A line's tokens follow the pieces it was broken into, and a
- * line the rows do not hold keeps the renderer's own.
+ * line the rows do not hold keeps the renderer's own. The rows a line goes on in open with the
+ * continuation mark in the block's first column, and hold one cell less of the line, so what the mark
+ * stands in front of is the line's own text, cut where it fits under it.
  */
-function inkedRows(rows: readonly Line[], written: readonly string[], tokens: Highlighted, frame: Frame, code: number): Line[] {
+function inkedRows(rows: readonly Line[], written: readonly string[], tokens: Highlighted, frame: Frame, code: number, cells: number): Line[] {
   const out: Line[] = [];
+  const mark = frame.styles.style(frame.theme.muted);
   let at = 0;
   for (let line = 0; line < written.length; line++) {
     const text = written[line] ?? "";
@@ -393,10 +478,17 @@ function inkedRows(rows: readonly Line[], written: readonly string[], tokens: Hi
       at++;
     }
     const ink = tokens[line] ?? [];
-    let from = 0;
-    for (const row of rows.slice(first, at)) {
-      const piece = codeText(row);
-      out.push(piece && isCodeRow(row, code) ? inkedRow(row, ink, from, frame, code) : row);
+    const mine = rows.slice(first, at);
+    const head = mine[0];
+    if (head === undefined) continue;
+    out.push(codeText(head) && isCodeRow(head, code) ? inkedRow(head, ink, 0, frame, code) : head);
+    if (mine.length === 1) continue;
+    // The line's rest, cut again for the mark, keeps the offsets its tokens are read from: a piece
+    // starts where the one before it ended. A block too narrow for a mark gives it no column.
+    let from = codeText(head).length;
+    const shows = showsMark(cells) ? mark : null;
+    for (const piece of cutRows(mine.slice(1).map(codeText).join(""), restCells(cells))) {
+      out.push(inkedRow(continuedRow(head.slice(0, -1), piece, shows, code), ink, from, frame, code));
       from += piece.length;
     }
   }
@@ -506,7 +598,8 @@ function absent(read: Reading, frame: Frame): "waiting" | null {
  * `source`, a body, laid out for `columns` and the owner's `wrap`: the rows the renderer drew, with a
  * code block's lines taken from a layout wide enough to hold each of them on one row. A diff draws in
  * the colours GitHub gives it; with `wrap` off a block's lines are one row each, cut at the pane's
- * edge, and every row of them is marked so the pane can step them sideways.
+ * edge, and every row of them is marked so the pane can step them sideways; with `wrap` on every row
+ * a block's line goes on in opens with the continuation mark, where the block has a column for it.
  */
 function layoutBody(renderer: ReturnType<typeof createMarkdown>, source: string, frame: Frame, columns: number, wrap: boolean, readings: Map<string, Readings>): Laid {
   const code = frame.styles.style(frame.theme.code);
@@ -520,12 +613,11 @@ function layoutBody(renderer: ReturnType<typeof createMarkdown>, source: string,
   // A body the renderer reads no code in has nothing to cut, and nothing to look for: not scanning it
   // is what keeps a page's History, which always wraps, as cheap as it was.
   if (!drawn.some((run) => run.code)) return { lines, code: wrap ? [] : unmarked, wide: 0, pending: false };
-  // The renderer reads no language either: a block's fence is what names it. A block whose lines are
-  // drawn apart from the rest — a diff in GitHub's colours, code in a language the highlighter reads —
-  // is what makes a wrapped body worth laying out again at a width no line overruns.
+  // The renderer reads no language either: a block's fence is what names it, and a wrapped block's
+  // rows carry the continuation mark on every row a line goes on in. Where a block's lines start and
+  // end is what says which of them is a line's first row, and only a layout where no line overruns
+  // says it, so a wrapped body is laid out again at a width no line overruns.
   const fences = fencedBlocks(body);
-  const apart = (language: string): boolean => DIFF_LANGUAGES.has(language) || fenceLanguage(language) !== null;
-  if (wrap && !fences.some((block) => apart(block.language))) return { lines, code: [], wide: 0, pending: false };
   // The same body laid out where no line overruns: there a block's line is one row, so those rows say
   // how many lines a block has, and what each of them says.
   const wideLines = renderer.lines(body, wideEnough(body, columns));
@@ -574,9 +666,12 @@ function layoutBody(renderer: ReturnType<typeof createMarkdown>, source: string,
     const found = fenceAt(fences, written, fence);
     const language = found === -1 ? "" : fences[found]!.language;
     if (found !== -1) fence = found + 1;
+    const cells = blockCells(run.rows, columns);
     let rows: Line[];
     if (DIFF_LANGUAGES.has(language)) {
-      rows = wrap ? drawDiff(run.rows, written, frame, columns) : block.map((row, line) => diffRow(row, written[line] ?? "", frame, columns));
+      rows = wrap
+        ? drawDiff(run.rows, written, frame, columns, cells)
+        : block.map((row, line) => diffRow(row, written[line] ?? "", frame, columns));
     } else {
       // The block's lines as the renderer drew them — a tab already the two spaces it widens one to,
       // the indent of a list or a quote already taken out — are what the highlighter reads, so a token
@@ -591,11 +686,13 @@ function layoutBody(renderer: ReturnType<typeof createMarkdown>, source: string,
         pending = true;
         frame.redraw();
       } else if (more === "waiting") pending = true;
-      const drawnRows = wrap ? run.rows : block;
-      rows =
-        read.tokens.length === 0
-          ? drawnRows
-          : inkedRows(drawnRows, written.slice(0, read.tokens.length), read.tokens, frame, code);
+      // A block's rows are the layout's whether its tokens have landed or not: a frame that waits for
+      // them draws the same rows, in the block's own ink.
+      rows = wrap
+        ? inkedRows(run.rows, written, read.tokens, frame, code, cells)
+        : read.tokens.length === 0
+          ? block
+          : inkedRows(block, written.slice(0, read.tokens.length), read.tokens, frame, code, cells);
     }
     for (const row of rows) add(row, true);
   }
