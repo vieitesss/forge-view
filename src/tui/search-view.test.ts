@@ -551,6 +551,45 @@ test("a jump to an end keeps the cursor's row in sight in a box too short for ev
   expect(atTop.join("\n")).not.toContain(repoRow);
 });
 
+test("the cursor on a group's first row keeps that group's heading on screen above it", () => {
+  const shown = overlay("provisioner", index, 9);
+  const firstRow = "firestartr#314";
+  /** Where the heading and its group's first row are drawn: the heading sits one line above it. */
+  const shownPair = (): { heading: number; row: number } => {
+    const lines = shown.lines();
+    return {
+      heading: lines.findIndex((line) => line.includes("Pull requests")),
+      row: lines.findIndex((line) => line.includes(firstRow)),
+    };
+  };
+
+  shown.press("tab");
+  // Every route to the first row scrolls the same way: `gg`, `ctrl-t`, and plain up from the row
+  // under it. The box shows five lines of the eleven, so the heading is the line that goes missing.
+  const routes = [["G", "g", "g"], ["G", "ctrl+t"], ["G", "k", "k", "k", "k", "k"]];
+  for (const route of routes) {
+    for (const shortcut of route) shown.press(shortcut);
+    expect(shown.state().cursor).toBe(0);
+    const { heading, row } = shownPair();
+    expect(heading).toBeGreaterThan(0);
+    expect(heading).toBe(row - 1);
+    expect(shown.app.cell(shown.lines()[row]!.indexOf(firstRow), row).bg).toBe(LIGHT.focusBg);
+  }
+});
+
+test("walking up onto a later group's first row brings that group's heading back into view", () => {
+  const shown = overlay("provisioner", index, 9);
+  shown.press("tab");
+  // The last row is the repository, and two rows up from it is the first issue: scrolled down to
+  // the end, its heading is the line just above the fold, which the scroll has to bring back.
+  for (const shortcut of ["G", "k", "k"]) shown.press(shortcut);
+  expect(shown.state().cursor).toBe(3);
+  const lines = shown.lines();
+  const heading = lines.findIndex((line) => line.includes("Issues"));
+  expect(heading).toBeGreaterThan(0);
+  expect(heading).toBe(lines.findIndex((line) => line.includes("firestartr#298")) - 1);
+});
+
 test("a query that finds nothing says so where the rows would be, in the query as typed", () => {
   const shown = overlay("zzz nothing here");
   const lines = shown.lines();
