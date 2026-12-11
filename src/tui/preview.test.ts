@@ -48,6 +48,7 @@ function tailAt(subject: PreviewSubject, columns: number): string {
         Date.parse("2026-12-10T12:00:00Z"),
         markdownLines(),
         { top: 0, max: 0, page: 5 },
+        false,
       ),
   });
   const line = app.screen().find((row) => row.includes("review needed"));
@@ -94,6 +95,7 @@ test("the Preview draws a body's ```ts block in its language's colours", async (
         Date.parse("2026-12-10T12:00:00Z"),
         markdownLines(),
         { top: 0, max: 0, page: 5 },
+        false,
       ),
   });
   const rows = app.screen();

@@ -30,7 +30,8 @@ Everywhere outside a text field. The overlay keeps the keys that reach past the 
 | `q` | quit on Home; go back everywhere else |
 | `ctrl-c` | quit (in Search, close Search) |
 
-Footers show only the common keys plus `? help`, except Search and active overlays.
+Footers show only the common keys plus `? help`, except Search and active overlays, and except an
+empty Home: with no rows it says only the keys it answers, so `o y link` is not among them.
 
 The top-right corner always shows the data age, such as `fetched 40s ago`: it is when Forge View fetched what is on screen, not when an Item changed on GitHub. After `R` it reads `reloading…`, then `fetched just now`. While GitHub's rate limit is spent it reads `GitHub rate limit: resumes HH:MM`.
 
@@ -40,9 +41,17 @@ The top-right corner always shows the data age, such as `fetched 40s ago`: it is
 |---|---|
 | `enter`, `l` on a repository group header | open that repository |
 | `r` | open the focused row's repository |
+| `L` | open the focused Item's Links list, over the Preview |
+| `J`/`K`, `D`/`U` | scroll the Preview one line, or half a page |
+| `tab` | switch focus between the list and the Preview; with the Preview focused, the list keys scroll it |
 | `p` | unpin the Pinned Issue |
 | `o` | open on GitHub |
 | `y` | copy the link |
+
+With no rows to draw — an empty Allowlist, or Tracked Repositories that hold nothing — Home says so
+in the middle of the body, and the keys above need a row that is not there. `?` then draws one
+`Everywhere` section of the keys that still work — `/`, `?`, `q`/`ctrl-c`, and `R` while a Tracked
+Repository is watched — and the footer says the same.
 
 ## Repository view
 
@@ -50,6 +59,7 @@ The top-right corner always shows the data age, such as `fetched 40s ago`: it is
 |---|---|
 | `enter`, `l` | open the Item |
 | `1`/`2`, `tab`, `gp`/`gi` | switch between the PRs and Issues tabs |
+| `J`/`K`, `D`/`U` | scroll the Preview one line, or half a page |
 | `c` | toggle Open or Closed for the active tab only; the tab label shows which (`PRs · closed`) |
 | `p` | pin or unpin the Issue |
 | `x` | untrack the repository, after `Untrack owner/name? y/n` |
@@ -141,7 +151,7 @@ caret leaves the results' cursor where it was.
 | `alt-←`/`alt-→`, `ctrl-←`/`ctrl-→` | move it a word at a time |
 | `home`/`end`, `ctrl-a`/`ctrl-e` | the query's start / end |
 | `backspace` / `delete` | delete before / at the caret |
-| `ctrl-d`, `alt-d` / `ctrl-k` | delete at the caret, a word after, or to the end |
+| `ctrl-d`, `alt-d` / `ctrl-k` | in the query: delete at the caret, a word after, or to the end |
 | `tab` | switch focus between the query and the results; with results focused, `/` returns to the query |
 | `ctrl-n`/`ctrl-p`, `↓`/`↑` | move in the results while typing |
 | `j`/`k` | move in the results |

@@ -13,9 +13,13 @@
 #                                      Start the TUI (sandbox store) in this checkout's private tmux,
 #                                      120x30 unless --size says otherwise (the wide Item page needs
 #                                      150 columns or more).
-#   fvv tui keys <tmux key> ...        Send keys, one write each, e.g. `fvv tui keys j j Enter` or
-#                                      `fvv tui keys -l text`. After `Escape` (or `C-[`) it waits
-#                                      first, so the next key is not sent as an alt chord with it.
+#   fvv tui keys [-l|-H] [--] <key> ...
+#                                      Send keys, one write each, e.g. `fvv tui keys j j Enter` or
+#                                      `fvv tui keys -l text`. -l (literal text) and -H (hex) are
+#                                      the only flags; `--` ends them, so `fvv tui keys -- -x` sends
+#                                      `-x` and a lone `-` is a key. After `Escape` (or `C-[`) it
+#                                      waits first, so the next key is not sent as an alt chord
+#                                      with it (-l text reading "Escape" is not that key).
 #   fvv tui wait <text> [seconds]      Wait until <text> is on the TUI screen (default 60 s).
 #   fvv tui snap [--ansi] <file>       Write the visible TUI screen to <file>; --ansi keeps colour
 #                                      (bands, focus, carets, faint tones).
@@ -33,7 +37,10 @@
 # 127.0.0.1:4747 or ~/.forge-view.
 #
 # Two Stages in one checkout share that server, so they take a session name each: FVV_SESSION,
-# default fvv-tui. start, keys, wait, snap, stop and doctor act on that name only.
+# default fvv-tui. start, keys, wait, snap, stop and doctor act on that name only, and reach it by
+# exact target (`=name:`), never by the prefix match tmux falls back to. A name holds letters,
+# digits, `_` and `-` only: tmux reads `.` and `:` in a name as window and pane separators, so fvv
+# refuses such a name up front instead of starting a session it could never target again.
 #
 # A worktree has no store of its own: `fvv sandbox` (without --fresh) and `fvv tui start` copy the
 # main checkout's `.sandbox/forge-view.db` first, once, and say so. Never ~/.forge-view.
@@ -45,6 +52,11 @@ cd "$root"
 verify="$root/.verify"
 sock="fvv-$(printf %s "$root" | cksum | cut -d' ' -f1)"   # private tmux socket, one per checkout
 session="${FVV_SESSION:-fvv-tui}"   # one session per Stage: two Reviewers in one worktree set this
+case "$session" in
+  *[!A-Za-z0-9_-]*)
+    echo "fvv: FVV_SESSION '$session' may hold only letters, digits, _ and - (. and : are tmux separators, so fvv could never target it again)" >&2
+    exit 2 ;;
+esac
 # `Escape` and the key after it must not land in one read: the tui key reader turns ESC plus a
 # following character into an alt chord. A separate write plus this gap is a separate read.
 esc_gap=0.1
@@ -52,6 +64,11 @@ stage="$root/test/e2e/verify"   # where `fvv web` stages a spec for the length o
 mine="$verify/.sandbox-started-by-fvv"
 
 tmx() { tmux -L "$sock" "$@"; }
+
+## An exact target. `=` stops tmux prefix-matching another Stage's session (that is how `stop` could
+## kill `rv-breakzz` while it was asked for `rv-break`), and the trailing `:` lets a pane-level
+## command (send-keys, capture-pane) resolve the session's active pane.
+target="=$session:"
 
 ## The main checkout is the first `worktree` line of `git worktree list --porcelain`.
 main_checkout() { git worktree list --porcelain | sed -n 's/^worktree //p' | head -1; }
@@ -122,7 +139,7 @@ doctor() {
   fi
   # A session that is still up is a leftover from an interrupted run, unless this is the one you
   # started on purpose and are still driving.
-  if tmx has-session -t "$session" 2>/dev/null; then
+  if tmx has-session -t "$target" 2>/dev/null; then
     warn "fvv TUI session $session still up (tmux -L $sock): a leftover unless you started it; fvv tui stop closes it"
   else
     ok "no fvv TUI session $session"
@@ -161,7 +178,7 @@ tui() {
   local sub="${1:?usage: fvv tui start [--size COLSxROWS]|keys|wait|snap|stop}"; shift
   case "$sub" in
     start)
-      if tmx has-session -t "$session" 2>/dev/null; then echo "fvv TUI already running; fvv tui stop first" >&2; return 1; fi
+      if tmx has-session -t "$target" 2>/dev/null; then echo "fvv TUI already running; fvv tui stop first" >&2; return 1; fi
       local size="120x30" cols rows
       while [ $# -gt 0 ]; do
         case "$1" in
@@ -178,27 +195,37 @@ tui() {
       local cmd="cd $(printf %q "$root") && bun scripts/sandbox.ts tui"
       for repo in "$@"; do cmd+=" $(printf %q "$repo")"; done
       tmx new-session -d -s "$session" -x "$cols" -y "$rows" "$cmd; echo '[fvv: TUI exited '\$?']'; sleep 600"
-      tmx set-option -t "$session" remain-on-exit on >/dev/null
-      echo "TUI starting at ${cols}x${rows} in tmux -L $sock session $session (attach to watch: tmux -L $sock attach -t $session)"
+      tmx set-option -t "$target" remain-on-exit on >/dev/null
+      echo "TUI starting at ${cols}x${rows} in tmux -L $sock session $session (attach to watch: tmux -L $sock attach -t $target)"
       ;;
     keys)
-      # tmux's own flags (-l for literal text, -H for hex) go first and apply to every key below;
-      # the keys themselves are sent one write each, so a lone Escape reaches the app as Escape.
-      local flags="" key
-      while [ $# -gt 0 ] && [[ "$1" == -* ]]; do flags="$flags $1"; shift; done
+      # tmux's own two flags (-l for literal text, -H for hex) go first and apply to every key
+      # below; `--` ends them, so a key that starts with `-` still reaches the app. The keys
+      # themselves are sent one write each, so a lone Escape reaches the app as Escape.
+      local flags="" literal=0 key
+      while [ $# -gt 0 ]; do
+        case "$1" in
+          -l) flags="$flags -l"; literal=1; shift ;;
+          -H) flags="$flags -H"; shift ;;
+          --) shift; break ;;
+          *) break ;;
+        esac
+      done
       for key in "$@"; do
-        tmx send-keys -t "$session" $flags "$key"
-        case "$key" in Escape | 'C-[') sleep "$esc_gap" ;; esac
+        # `--` ends tmux's own options too, so the key itself may start with `-`.
+        tmx send-keys -t "$target" $flags -- "$key"
+        # Literal text that reads "Escape" is five characters, not the key: nothing to space out.
+        case "$key" in Escape | 'C-[') [ "$literal" = 1 ] || sleep "$esc_gap" ;; esac
       done
       ;;
     wait)
       local text="${1:?text}" secs="${2:-60}" i
       for ((i = 0; i < secs * 5; i++)); do
-        if tmx capture-pane -p -t "$session" | grep -qF -- "$text"; then return 0; fi
+        if tmx capture-pane -p -t "$target" | grep -qF -- "$text"; then return 0; fi
         sleep 0.2
       done
       echo "timed out after ${secs}s waiting for: $text" >&2
-      tmx capture-pane -p -t "$session" >&2
+      tmx capture-pane -p -t "$target" >&2
       return 1
       ;;
     snap)
@@ -212,22 +239,24 @@ tui() {
         esac
       done
       file="${1:?usage: fvv tui snap [--ansi] <file>}"
-      tmx capture-pane -p $ansi -t "$session" > "$file"; echo "$file"
+      tmx capture-pane -p $ansi -t "$target" > "$file"; echo "$file"
       ;;
     stop)
-      if tmx has-session -t "$session" 2>/dev/null; then
-        tmx send-keys -t "$session" C-c
+      if tmx has-session -t "$target" 2>/dev/null; then
+        tmx send-keys -t "$target" C-c
         sleep 0.5
-        tmx kill-session -t "$session" 2>/dev/null || true
+        tmx kill-session -t "$target" 2>/dev/null || true
         echo "stopped fvv TUI session $session"
       else
         echo "no fvv TUI session $session"
       fi
       # The private server goes with its last session: another Stage may still be driving its own.
-      if [ -z "$(tmx list-sessions -F '#{session_name}' 2>/dev/null || true)" ]; then
+      local left
+      left="$(tmx list-sessions -F '#{session_name}' 2>/dev/null || true)"
+      if [ -z "$left" ]; then
         tmx kill-server 2>/dev/null || true
       else
-        echo "tmux -L $sock left up: other sessions $(tmx list-sessions -F '#{session_name}' 2>/dev/null | tr '\n' ' ')"
+        echo "tmux -L $sock left up: other sessions $(printf '%s\n' "$left" | tr '\n' ' ')"
       fi
       ;;
     *) echo "unknown: fvv tui $sub" >&2; return 2 ;;
@@ -300,7 +329,7 @@ selftest() {
   fi
 
   tui stop >/dev/null 2>&1 || true
-  if tmx has-session -t "$session" 2>/dev/null; then
+  if tmx has-session -t "$target" 2>/dev/null; then
     echo "FAIL  teardown: fvv TUI session still up"
     bad=1
   else

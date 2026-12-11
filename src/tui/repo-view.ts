@@ -5,12 +5,12 @@
 // lives in list-screen.ts; the chrome, the Item rows and the Preview live in chrome.ts,
 // item-list.ts and preview.ts; the app keeps the keys every screen answers.
 
-import { split, text, widthOf, wrap, type Frame, type Key, type Rect } from "tui";
+import { split, text, wrap, type Frame, type Key, type Rect } from "tui";
 
 import type { RepoItems } from "../github/index.ts";
 import { CLOSED_WINDOW, NO_CLOSED_ISSUES, NO_CLOSED_PRS, NO_OPEN_ISSUES, NO_OPEN_PRS } from "../repo.ts";
 import { togglePin, untrack, untrackPrompt } from "../track.ts";
-import { cornerText } from "./chrome.ts";
+import { cornerText, drawTabRow } from "./chrome.ts";
 import { drawItem, inside, type ItemRow } from "./item-list.ts";
 import { NOT_TRACKED } from "./item-view.ts";
 import { createListScreen, ITEM_ROWS, listColumns, type ListSpec } from "./list-screen.ts";
@@ -97,7 +97,7 @@ function emptyOf(tab: Tab, list: List): string {
 
 /** A tab's label: its name, the list it shows, and how many Items that list holds. */
 function labelOf(tab: Tab, list: List, count: number | null): string {
-  return `${TAB_NAME[tab]} · ${list}${count === null ? "" : ` (${count})`}`;
+  return `${TAB_NAME[tab]} · ${list}${count === null ? "" : ` · ${count}`}`;
 }
 
 /** The lines that stand under a tab's Items: the poller's failure, then what an empty list says —
@@ -154,8 +154,8 @@ export function repoScreen(deps: RepoDeps): Screen {
   const pane = createListScreen<RepoRow>(
     {
       ...SPEC,
-      beside: (frame, box, stop, now, view) =>
-        drawPreview(frame, box, previewSubject(deps.store, stop?.kind === "item" ? stop.row : null), now, lines, view),
+      beside: (frame, box, stop, now, view, focused) =>
+        drawPreview(frame, box, previewSubject(deps.store, stop?.kind === "item" ? stop.row : null), now, lines, view, focused),
     },
     deps,
   );
@@ -216,24 +216,10 @@ export function repoScreen(deps: RepoDeps): Screen {
     return isTracked() ? cornerText(deps.poller.status(), model.fetchedAt, state.reloading, now) : null;
   }
 
-  /** The tab strip: each tab's name, its list and its count, `|` apart, the active one bold. */
+  /** The tab strip: each tab's number, name, list and count, the active one inverse, drawn as the
+   * Item page draws its tabs. */
   function drawTabs(frame: Frame, strip: Rect, counts: Record<Tab, number> | null): void {
-    const { styles, theme } = frame;
-    const muted = styles.style(theme.muted);
-    // The labels sit in the Items' glyph column, as the box's border and its padding left them.
-    let x = strip.x + 2;
-    for (const tab of TABS) {
-      // A `|` between the tabs, as the sketch draws them: a column of air on either side.
-      if (tab !== TABS[0]) {
-        text(frame, x + 1, strip.y, "|", muted, strip);
-        x += 3;
-      }
-      const label = labelOf(tab, state.list[tab], counts ? counts[tab] : null);
-      const columns = widthOf(label);
-      const style = tab === state.tab ? styles.style({ bold: true }) : muted;
-      text(frame, x, strip.y, label, style, strip);
-      x += columns;
-    }
+    drawTabRow(frame, strip, TABS.map((tab) => labelOf(tab, state.list[tab], counts ? counts[tab] : null)), TABS.indexOf(state.tab));
   }
 
   /** Reloads this repository, saying so in the corner until it lands. */

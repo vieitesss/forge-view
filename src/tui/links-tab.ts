@@ -138,6 +138,10 @@ function drawLink(frame: Frame, inner: Rect, line: LinkLine, y: number, focused:
   text(frame, inner.x + TITLE_COLUMN, y, truncate(known?.title ?? "", Math.max(0, inner.columns - TITLE_COLUMN)), paint({}), inner);
 }
 
+/** The Link the list's keys are on, in the order the box draws it: what a screen outside the list
+ * answers `o` and `y` with, without having to know how the list groups its rows. */
+export const focusedLink = (tab: LinksTab, rows: readonly LinkRow[]): LinkRow | null => ordered(rows)[tab.focus] ?? null;
+
 /**
  * The keys the Links list answers. It holds the page until it closes: the keys that would leave the
  * page close it instead. `enter` and `l` say which Item the page puts on top of this one, and the

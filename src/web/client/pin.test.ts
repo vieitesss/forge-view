@@ -165,7 +165,7 @@ const page = (options: { pin?: Button; answers?: Answer[] } = {}) => {
   const answers = [...(options.answers ?? [{ ok: true }])];
   const writes: string[] = [];
   const sections: Section[] = [];
-  const empty = { textContent: "", dataset: { empty: "" } as Record<string, string> };
+  const empty = { hidden: true, removeAttribute: (name: string) => { if (name === "hidden") empty.hidden = false; } };
   const search = { open: false };
   /** The page's toast, once `showToast` has made one: its message is what the owner saw. */
   const toasts: Array<{ role: string; textContent: string }> = [];
@@ -304,12 +304,10 @@ test("a page with no Pin toggle has nothing for the p key to press", async () =>
 
 /* ---------- Home's Unpin button ---------- */
 
-test("unpinning takes the row, then its emptied section, then Home's own line of words", async () => {
+test("unpinning takes the row, then its emptied section, then shows Home's own empty block", async () => {
   const made = page();
   const home = section();
   made.sections.push(home);
-  // What the server writes on Home's empty line, which the client reads off the page.
-  made.empty.dataset["empty"] = "No In-flight PRs or Pinned Issues in any Tracked Repository.";
   const older = rowIn(home, 11);
   const newer = rowIn(home, 12);
 
@@ -320,14 +318,15 @@ test("unpinning takes the row, then its emptied section, then Home's own line of
   expect(older.row.removed).toBe(true);
   // One row is left, so the section stays and Home still has something to show.
   expect(home.removed).toBe(false);
-  expect(made.empty.textContent).toBe("");
+  expect(made.empty.hidden).toBe(true);
 
   made.click(clicking("button[data-unpin]", newer.unpin));
   await settle();
 
   expect(newer.row.removed).toBe(true);
   expect(home.removed).toBe(true);
-  expect(made.empty.textContent).toBe("No In-flight PRs or Pinned Issues in any Tracked Repository.");
+  // The page carried the block all along, hidden: nothing writes its words again (server.ts).
+  expect(made.empty.hidden).toBe(false);
 });
 
 test("unpinning a group's last Pinned Issue takes its label and leaves the In-flight rows", async () => {
@@ -346,7 +345,7 @@ test("unpinning a group's last Pinned Issue takes its label and leaves the In-fl
   // The In-flight PR row is still there, and so is the section that holds it.
   expect(pr.removed).toBe(false);
   expect(home.removed).toBe(false);
-  expect(made.empty.textContent).toBe("");
+  expect(made.empty.hidden).toBe(true);
 });
 
 test("a refused unpin keeps the row and section and says the route's sentence", async () => {

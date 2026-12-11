@@ -191,6 +191,16 @@ h2 { font-size: 15px; text-wrap: balance; }
    glossary's names for In-flight PRs and Pinned Issues. */
 .repo-group .group-label { margin: var(--space-3) 0 var(--space-1); font-size: 12px; font-weight: 400; text-transform: uppercase; letter-spacing: .07em; }
 .repo-error { margin: var(--space-1) var(--space-2) 0; font-size: 12px; color: var(--muted); }
+/* Home with nothing on it: a title, the sentence that says how an Item gets there, and the one
+   control this front end adds — centred in the body instead of left under the heading, the way the
+   Agent Panel's empty Thread sits in its conversation. The block is in the page from the start and
+   hidden while a section or a skeleton is drawn, so a live update only takes the attribute off
+   (client/pin.ts, client/sections.ts). */
+#home-empty:not([hidden]) { min-height: 60vh; display: flex; align-items: center; justify-content: center; }
+#home-empty .empty-block { display: flex; flex-direction: column; align-items: center; gap: var(--space-3);
+  text-align: center; color: var(--muted); }
+#home-empty .empty-block h2 { margin: 0; font-size: 18px; font-weight: 600; color: var(--text); }
+#home-empty .empty-block p { margin: 0; max-width: 48ch; }
 /* Dense GitHub-style rows: state icon, #n, title, status icons, updated time at the right. */
 .pr-row { display: flex; align-items: center; gap: var(--space-3); padding: var(--space-2); border-top: 1px solid var(--line); }
 /* The row's fixed columns take what the title leaves: above the rail's breakpoint the title is the

@@ -29,6 +29,9 @@ function byOwner(repos: string[]): Map<string, string[]> {
  * The left navigation every screen shares: Home, then the Tracked Repositories under their
  * owner. The collapse button leaves a narrow rail; the state lives in `localStorage` and is
  * applied by the inline script in <head>, so a collapsed page never flashes open.
+ *
+ * With no Tracked Repository the nav has no heading at all, in the expanded rail and the collapsed
+ * one: Home's empty state is where the owner learns to track the first one.
  */
 function sidebar(repos: string[], login: string | null, active: string): SafeHtml {
   const groups = [...byOwner(repos)].map(
@@ -37,6 +40,7 @@ function sidebar(repos: string[], login: string | null, active: string): SafeHtm
         html`<li><a href="${repoHref(repo)}" data-sidebar-repo="${repo}"${active === repo && html` class="active"`} title="${repo}"><span class="label">${repoShort(repo)}</span></a></li>`,
     )}</ul></div>`,
   );
+  const label = repos.length ? html`<p class="nav-label">Tracked Repositories</p>` : null;
   const who = login && html`<span class="who"><a href="https://github.com/${login}" target="_blank" rel="noreferrer">${login}</a></span>`;
   return html`<aside class="sidebar" id="sidebar">
   <div class="sidebar-top">
@@ -52,7 +56,7 @@ function sidebar(repos: string[], login: string | null, active: string): SafeHtm
     <a class="home-link${active === "home" && " active"}" href="/" title="Home (⌘⇧H)" aria-keyshortcuts="Meta+Shift+H Control+Shift+H">
       <span class="icon">${HOME_ICON}</span><span class="label">Home</span><span class="hint">⌘⇧H</span>
     </a>
-    <p class="nav-label">Tracked Repositories</p>
+    ${label}
     ${groups}
   </nav>
   <div class="sidebar-foot">${who}</div>
@@ -73,11 +77,18 @@ export interface PageOptions {
 }
 
 /**
+ * What a query finds, and what typing a name does while the Allowlist is empty: tracking is then
+ * the one thing Search is for, and Home's empty state sends the owner here to do it.
+ */
+const SEARCH_PLACEHOLDER = "Search Items and Tracked Repositories";
+const TRACK_PLACEHOLDER = "owner/name to track";
+
+/**
  * The Search picker's shell. Every page carries it, so ⌘K opens it from anywhere; the client
  * fills the listbox from `/api/search`, and a closed dialog is display: none.
  */
-const searchDialog = html`<dialog class="search-modal" id="search-modal" role="dialog" aria-modal="true" aria-label="Search">
-<input class="search-input" id="search-input" name="q" type="text" role="combobox" aria-label="Search" placeholder="Search Items and Tracked Repositories"
+const searchDialog = (empty: boolean): SafeHtml => html`<dialog class="search-modal" id="search-modal" role="dialog" aria-modal="true" aria-label="Search">
+<input class="search-input" id="search-input" name="q" type="text" role="combobox" aria-label="Search" placeholder="${empty ? TRACK_PLACEHOLDER : SEARCH_PLACEHOLDER}"
   autocomplete="off" spellcheck="false" aria-autocomplete="list" aria-expanded="false" aria-controls="search-results" aria-describedby="search-hint">
 <p class="search-hint" id="search-hint">Type a number like <code>#123</code>, a title, <code>repo#123</code>, or paste a GitHub link. ⌘Enter opens a new tab.</p>
 <div class="search-results" id="search-results" role="listbox" aria-label="Search results"></div>
@@ -129,7 +140,7 @@ ${BOOT}
 <body>
 <a class="skip-link" href="#main">Skip to content</a>
 ${SPRITE}
-${searchDialog}
+${searchDialog(repos.length === 0)}
 <div class="layout">
 ${sidebar(repos, login, active)}
 <script src="/assets/app.js"></script>

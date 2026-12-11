@@ -148,16 +148,16 @@ test("a repository view draws its breadcrumb, its two tabs with their counts, an
   const text = screen.text();
 
   expect(trail(screen)).toContain("Home › acme/busy");
-  // Each tab shows its own list and that list's count: PRs open, Issues open.
-  expect(text).toContain("PRs · open (1)");
-  expect(text).toContain("Issues · open (1)");
+  // Each tab shows its number, its own list and that list's count: PRs open, Issues open.
+  expect(text).toContain(" 1 PRs · open · 1");
+  expect(text).toContain(" 2 Issues · open · 1");
   // The title, whole, and its flags at the list's right edge.
   expect(text).toContain("#7 Fix the thing");
   // The Preview beside the list is the focused Item's.
   expect(text).toContain("acme/busy#7");
 });
 
-test("the tab strip is one row: the active tab bold, the other dim, and the list a box under it", async () => {
+test("the tab row draws each tab's number, the active one inverse, and the list a box under it", async () => {
   const screen = await repoView({ columns: 120, rows: 30 });
 
   /** Where the label starts: its row, and the column it begins at. */
@@ -166,12 +166,16 @@ test("the tab strip is one row: the active tab bold, the other dim, and the list
     const y = lines.findIndex((line) => line.includes(label));
     return { x: (lines[y] ?? "").indexOf(label), y };
   };
-  expect(screen.screen()[at("PRs · open").y]).toStartWith("  PRs · open (1) | Issues · open (0)");
-  // The labels keep the column the box's border gave them: the Item glyphs' column, two in.
-  expect(at("PRs · open").x).toBe(2);
+  // The tabs as the Item page draws them: each with the number that opens it, two blank columns
+  // apart, the row starting at the list's left edge rather than the Items' glyph column.
+  const first = " 1 PRs · open · 1 ";
+  const second = " 2 Issues · open · 0 ";
+  expect(screen.screen()[at("PRs · open").y]?.trimEnd()).toBe(`${first}  ${second}`.trimEnd());
+  expect(at("1 PRs").x).toBe(1);
   // The strip stands over the list's box, not inside it: the box's top border is the row below.
   expect(screen.app.cell(0, at("PRs · open").y + 1).text).toBe("┏");
-  expect(screen.app.cell(at("PRs · open").x, at("PRs · open").y).bold).toBe(true);
+  // The active tab is drawn inverse, the other muted.
+  expect(screen.app.cell(at("PRs · open").x, at("PRs · open").y).inverse).toBe(true);
   expect(screen.app.cell(at("Issues · open").x, at("Issues · open").y).dim).toBe(true);
   // The list's first Item sits under the box's border, two columns in.
   expect(screen.screen()[at("PRs · open").y + 2]).toContain("#7 Fix the thing");
@@ -180,33 +184,43 @@ test("the tab strip is one row: the active tab bold, the other dim, and the list
 
   expect(at("Issues · open").x).toBeGreaterThan(at("PRs · open").x);
   expect(screen.app.cell(at("PRs · open").x, at("PRs · open").y).dim).toBe(true);
-  expect(screen.app.cell(at("Issues · open").x, at("Issues · open").y).bold).toBe(true);
+  expect(screen.app.cell(at("Issues · open").x, at("Issues · open").y).inverse).toBe(true);
+});
+
+test("a tab whose list is not cached says its name and list, with no count to be wrong", async () => {
+  const screen = await repoView({ columns: 120, rows: 30 });
+  // Untracking forgets the listing, so there is nothing left to count.
+  screen.store.untrack("acme/busy");
+
+  const row = screen.screen().find((line) => line.includes("PRs · open")) ?? "";
+
+  expect(row.trimEnd()).toBe([" 1 PRs · open ", " 2 Issues · open "].join("  ").trimEnd());
 });
 
 test("1 and 2 and gp and gi switch tabs, and c toggles only the tab on screen", async () => {
   const screen = await repoView({ columns: 120, rows: 30 }, { openIssues: [issue("acme/busy", 12)], closedPRsLast30Days: [pr("acme/busy", 5, { state: "MERGED" }), pr("acme/busy", 6, { state: "CLOSED" })] });
 
   screen.app.press("2");
-  expect(screen.text()).toContain("Issues · open (1)");
+  expect(screen.text()).toContain(" 2 Issues · open · 1");
 
   screen.app.press("c");
-  expect(screen.text()).toContain("Issues · closed (0)");
+  expect(screen.text()).toContain(" 2 Issues · closed · 0");
 
   // The PRs tab kept its own list: `c` changed only the tab that was on screen.
   screen.app.press("1");
-  expect(screen.text()).toContain("PRs · open (1)");
+  expect(screen.text()).toContain(" 1 PRs · open · 1");
 
   screen.app.press("c");
-  expect(screen.text()).toContain("PRs · closed (2)");
+  expect(screen.text()).toContain(" 1 PRs · closed · 2");
   expect(screen.text()).toContain("#5 PR 5");
 
   screen.app.press("g");
   screen.app.press("i");
-  expect(screen.text()).toContain("Issues · closed (0)");
+  expect(screen.text()).toContain(" 2 Issues · closed · 0");
 
   screen.app.press("g");
   screen.app.press("p");
-  expect(screen.text()).toContain("PRs · closed (2)");
+  expect(screen.text()).toContain(" 1 PRs · closed · 2");
 });
 
 test("an empty list says what the website says, and the closed ones say how far back they go", async () => {
@@ -353,7 +367,7 @@ test("enter on an Item opens its page: the trail says which Item, and `esc` is t
 
   expect(trail(screen)).toContain("Home › acme/busy");
   expect(trail(screen)).not.toContain("#7");
-  expect(screen.text()).toContain("PRs · open (1)");
+  expect(screen.text()).toContain(" 1 PRs · open · 1");
 });
 
 test("x asks before untracking, and y untracks the repository and goes back to Home", async () => {
@@ -366,7 +380,7 @@ test("x asks before untracking, and y untracks the repository and goes back to H
 
   expect(screen.store.trackedRepositories()).toEqual([]);
   expect(trail(screen)).not.toContain("acme/busy");
-  expect(screen.text()).toContain("No Tracked Repositories yet.");
+  expect(screen.text()).toContain("No Tracked Repositories yet");
 });
 
 test("a repository untracked underneath the view says not tracked, not loading forever", async () => {
@@ -435,39 +449,39 @@ test("the repository view fits 200x40", async () => {
   const wide = await repoView({ columns: 200, rows: 40 }, { openIssues: [issue("acme/busy", 12)] });
 
   for (const line of wide.screen()) expect([...line].length).toBeLessThanOrEqual(200);
-  expect(wide.text()).toContain("PRs · open (1)");
+  expect(wide.text()).toContain(" 1 PRs · open · 1");
 });
 
-test("a `|` sits between the PRs and Issues tabs, as the sketch draws them", async () => {
-  const screen = await repoView({ columns: 120, rows: 30 });
-  /** The row the tabs are on, and the one `|` the tabs are `|` apart on. */
-  const strip = (): string => screen.screen().find((line) => line.includes("· open")) ?? "";
+test("a narrow terminal cuts the tab row cleanly, as the Item page's tabs are", async () => {
+  const screen = await repoView({ columns: 30, rows: 30 });
+  /** The row the two tabs are on. */
+  const strip = (): string => screen.screen().find((line) => line.includes("PRs · open")) ?? "";
 
-  expect(strip()).toContain("PRs · open (1) | Issues · open (0)");
-  expect(strip().split("|")).toHaveLength(2);
-
-  screen.app.press("2");
-  expect(strip()).toContain("PRs · open (1) | Issues · open (0)");
-  expect(strip().split("|")).toHaveLength(2);
+  // The first tab fits whole; the second is cut at the row's edge with an ellipsis, never past it.
+  expect(strip()).toStartWith(" 1 PRs · open · 1");
+  expect(strip()).toContain(" 2 Iss");
+  expect(strip()).toEndWith("…");
+  expect([...strip()].length).toBeLessThanOrEqual(30);
+  for (const line of screen.screen()) expect([...line].length).toBeLessThanOrEqual(30);
 });
 
 test("tab cycles the tabs, as the keymap says it does everywhere", async () => {
   const screen = await repoView({ columns: 120, rows: 30 });
-  /** Whether the tab's label is drawn bold, as the active tab is. */
+  /** Whether the tab's label is drawn inverse, as the active tab is. */
   const active = (label: string): boolean => {
     const lines = screen.screen();
     const y = lines.findIndex((line) => line.includes(label));
-    return screen.app.cell((lines[y] ?? "").indexOf(label), y).bold;
+    return screen.app.cell((lines[y] ?? "").indexOf(label), y).inverse;
   };
 
-  expect(active("PRs · open (1)")).toBe(true);
+  expect(active("PRs · open · 1")).toBe(true);
 
   screen.app.press("tab");
-  expect(active("Issues · open (0)")).toBe(true);
-  expect(active("PRs · open (1)")).toBe(false);
+  expect(active("Issues · open · 0")).toBe(true);
+  expect(active("PRs · open · 1")).toBe(false);
 
   screen.app.press("tab");
-  expect(active("PRs · open (1)")).toBe(true);
+  expect(active("PRs · open · 1")).toBe(true);
 });
 
 test("the footer is the screen's own keys, then the ones every screen answers", async () => {
@@ -585,7 +599,7 @@ test("a repository view draws the whole screen", async () => {
 
   expect(screen.screen().map((line) => line.trimEnd()).join("\n")).toMatchInlineSnapshot(`
     "Home › acme/busy                                                                                        fetched just now
-      PRs · open (1) | Issues · open (1)
+     1 PRs · open · 1    2 Issues · open · 1
     ┏━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓ ┌ Preview ───────────────────────────────────────────┐
     ┃   #7 Fix the thing                                          ┃ │ open    acme/busy#7                               │
     ┃    owner · 6m ago                                             ┃ │Fix the thing                                       │
