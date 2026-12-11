@@ -78,6 +78,17 @@ test("untrack removes a repository", async () => {
   expect(s.trackedRepositories()).toEqual([]);
 });
 
+test("untrack of the name GitHub redirected says it is not tracked, and the repository it stored stays", async () => {
+  const s = open();
+  const { runner } = github();
+
+  expect(await allowlistCommand(s, ["track", "acme/busy-old"], runner)).toEqual(["Acme/Busy"]);
+  await expect(allowlistCommand(s, ["untrack", "acme/busy-old"])).rejects.toThrow("acme/busy-old is not a Tracked Repository");
+  expect(await allowlistCommand(s, ["list"])).toEqual(["acme/busy"]);
+  expect(await allowlistCommand(s, ["untrack", "acme/busy"])).toEqual(["untracked acme/busy"]);
+  expect(await allowlistCommand(s, ["list"])).toEqual([]);
+});
+
 test("track without a name is a usage error", async () => {
   const s = open();
 
