@@ -376,7 +376,11 @@ async function drain(): Promise<void> {
 /** `text` as tokens, read on from `state` when the block comes in pieces: the state the lines after
  * it start from, or — when Shiki cannot read the text — the state it was given, with no tokens. */
 function tokenise(at: HighlighterCore, language: Language, text: string, state: GrammarState | null): Chunk {
-  const options = { lang: language, themes: THEME, ...(state === null ? {} : { grammarState: state }) };
+  // No clock in the reading: Shiki's own is half a second a line, and a machine busy enough to run out
+  // of it is handed the rest of that line as one token without a colour, so a row would be drawn
+  // plainly for asking how loaded the machine was. What a line costs is its length, not the time the
+  // machine happens to have.
+  const options = { lang: language, themes: THEME, tokenizeTimeLimit: 0, ...(state === null ? {} : { grammarState: state }) };
   let lines: ThemedTokenWithVariants[][];
   try {
     lines = at.codeToTokensWithThemes(text, options);
