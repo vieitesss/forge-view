@@ -442,7 +442,7 @@ export function key(state: SearchState, input: Key, groups: SearchGroups): Searc
     edit.reason === "input-change" ? typed(edit.value, edit.cursor) : change({ caret: edit.cursor });
 
   if (input.name === "escape" || (input.ctrl && input.text === "c")) return answer(base, { close: true });
-  if (input.name === "tab") return answer({ ...base, focus: base.focus === "query" ? "results" : "query" });
+  if (input.name === "tab") return answer(change({ focus: base.focus === "query" ? "results" : "query" }));
   if (input.name === "down" || (input.ctrl && input.text === "n")) return answer(move(cursor + 1));
   if (input.name === "up" || (input.ctrl && input.text === "p")) return answer(move(cursor - 1));
   // The ends of the results answer in both focus states: typing a query keeps its letters, and the
@@ -467,9 +467,9 @@ export function key(state: SearchState, input: Key, groups: SearchGroups): Searc
     // before any other key is forgotten. The results have the list keys the keymap gives a list, and
     // `/` back to the query.
     const chord = feedChord(state.halfG, input);
-    if (chord.answer === "held") return answer({ ...base, halfG: true });
+    if (chord.answer === "held") return answer(change({ halfG: true }));
     if (chord.answer === "gg") return answer(move(0));
-    if (plain && input.text === "/") return answer({ ...base, focus: "query" });
+    if (plain && input.text === "/") return answer(change({ focus: "query" }));
     const moved = movedTo(cursor, base.page, input, last);
     if (moved !== null) return answer(move(moved === "last" ? last : moved));
     if (plain && input.text === "l") return answer(base, row ? enterIntent(row) : null);
