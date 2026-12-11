@@ -1,0 +1,3 @@
+#!/bin/sh
+# Git runs this after a merge: a pull that brings in a new bun.lock needs the install to follow.
+exec "$(cd "$(dirname "$0")" && pwd)/deps" "${ORIG_HEAD:-}" HEAD

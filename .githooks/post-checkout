@@ -1,0 +1,5 @@
+#!/bin/sh
+# Git runs this after a checkout and after `git worktree add`. $1 is the old HEAD, $2 the new one and
+# $3 is 1 for a branch checkout and 0 for one that only swaps files, which changes no dependency.
+[ "${3:-0}" = "0" ] && exit 0
+exec "$(cd "$(dirname "$0")" && pwd)/deps" "${1:-}" "${2:-}"
