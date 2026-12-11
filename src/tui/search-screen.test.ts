@@ -437,6 +437,18 @@ test("`o` opens the result on GitHub", async () => {
   expect(tui.opened).toEqual(["https://github.com/acme/busy"]);
 });
 
+test("`?` after a half `g` is still the app's, though the chord's `g` was put away", async () => {
+  const tui = await busy();
+  await tui.press("/");
+  await tui.type("acme/busy");
+  await tui.press("tab");
+
+  // `g` waits for its second, so this `?` forgets the half chord: forgetting it is no frame Search
+  // can draw, so the key is the app's, and the app opens the keys as it does on every screen.
+  await tui.press("g");
+  expect(await tui.press("?")).toContain("Keys on Search");
+});
+
 test("`?` with the results focused shows the keys Search answers", async () => {
   const tui = await busy();
   await tui.press("/");
@@ -485,13 +497,20 @@ const typed = (text: string): Key => ({
   alone: true,
 });
 
-test("a key that only moves the caret redraws it, and is the overlay's to answer", () => {
+/** Search alone over an empty store, drawn on a frame the test reads as lines: the app is what
+ * answers a key the screen leaves alone, so what the screen says of a key is what happens to it. */
+const onlySearch = (): {
+  app: ReturnType<typeof createTestApp>;
+  /** Whether the screen took the last key pressed. */
+  took: () => boolean;
+  /** The screen as lines, once the frame the key asked for is drawn. */
+  lines: () => string[];
+} => {
   const clock = fakeClock();
-  const store = openStore(":memory:", clock);
   const body: Rect = { x: 0, y: 1, columns: 120, rows: 28 };
   const screen = searchScreen(
     {
-      store,
+      store: openStore(":memory:", clock),
       poller: {
         status: () => ({ repos: [], backedOffUntil: null }),
         refreshRepo: async () => {},
@@ -504,6 +523,7 @@ test("a key that only moves the caret redraws it, and is the overlay's to answer
     },
     bareScreen(),
   );
+  let took = false;
   const app = createTestApp({
     columns: 120,
     rows: 30,
@@ -511,8 +531,20 @@ test("a key that only moves the caret redraws it, and is the overlay's to answer
       screen.draw(frame, body);
     },
     // The screen's own answer, as the app reads it: a `false` keeps the old frame on screen.
-    keys: (pressed: Key, frame: Frame) => screen.key(pressed, frame) === true,
+    keys: (pressed: Key, frame: Frame) => (took = screen.key(pressed, frame) === true),
   });
+  return {
+    app,
+    took: () => took,
+    lines: () => {
+      app.settle();
+      return app.screen();
+    },
+  };
+};
+
+test("a key that only moves the caret redraws it, and is the overlay's to answer", () => {
+  const { app } = onlySearch();
   /** The query row. */
   const row = (): string => app.screen().find((line) => line.includes("/ ")) ?? "";
   /** What the caret drew in inverse video: the character it stands on, or nothing past the end. */
@@ -557,6 +589,44 @@ test("a key that only moves the caret redraws it, and is the overlay's to answer
   app.settle();
   expect(caret()).toBe("");
   expect(row()).toContain("/ abc▉");
+});
+
+test("every key that edits the query is the overlay's own, and draws the frame again", () => {
+  const { app, took, lines } = onlySearch();
+  /** Presses one key, and answers what the app made of it: taken, and drawn again. */
+  const edit = (shortcut: string): void => {
+    const before = lines().join("\n");
+    app.press(shortcut);
+    expect(took(), `${shortcut} is the overlay's`).toBe(true);
+    expect(lines().join("\n"), `${shortcut} draws the query again`).not.toBe(before);
+  };
+
+  app.type("abc");
+  // The caret's keys, then the query's own: each one leaves the row drawn where it now stands.
+  edit("left");
+  edit("right");
+  edit("alt+left");
+  edit("alt+right");
+  edit("home");
+  edit("end");
+  edit("backspace");
+  edit("ctrl+w");
+  // A typed character, which starts the results again.
+  edit("x");
+});
+
+test("a key Search has nothing for is the app's to answer", () => {
+  const { app, took } = onlySearch();
+  app.type("x");
+  app.press("backspace");
+  expect(took(), "backspace empties the query").toBe(true);
+
+  // Nothing to move through, so nothing moves: the overlay leaves these to the app, which does not
+  // answer them either, rather than claiming a frame of its own for a state it did not change.
+  for (const shortcut of ["down", "up", "ctrl+t", "ctrl+g"]) {
+    app.press(shortcut);
+    expect(took(), `${shortcut} is the app's`).toBe(false);
+  }
 });
 
 test("Search builds its index once a pass, and a keystroke matches the query in the one it built", async () => {
