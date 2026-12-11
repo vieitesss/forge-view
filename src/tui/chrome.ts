@@ -262,7 +262,7 @@ export function cornerText(status: PollerStatus, oldest: Date | null, reloading:
   }
   if (reloading) return "reloading…";
   if (oldest === null) return "loading…";
-  return `updated ${ageText(now - oldest.getTime())}`;
+  return `fetched ${ageText(now - oldest.getTime())}`;
 }
 
 /** Milliseconds as the corner says them: seconds up close, so a reload shows as it lands. */

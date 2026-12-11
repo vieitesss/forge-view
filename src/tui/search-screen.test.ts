@@ -510,7 +510,7 @@ test("Search draws the whole screen over Home", async () => {
   const text = await tui.type("fix");
 
   expect(text.split("\n").map((line) => line.trimEnd()).join("\n")).toMatchInlineSnapshot(`
-    "Home                                                                                                                                            updated just now
+    "Home                                                                                                                                            fetched just now
     acme/busy ───────────────────────────────────────────────────────────────────────────── ╭  Preview  ───────────────────────────────────────────────────────────╮
                                   ╭──────────────────────────────────────────────────────────────────────────────────────────────────╮
                                   │  / fix▉                                                                                 1 results│

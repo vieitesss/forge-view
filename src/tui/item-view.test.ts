@@ -247,6 +247,21 @@ test("a PR's page draws the header, its tabs and its body", () => {
   expect(text).toContain("Because it is broken.");
 });
 
+test("the corner says when the page was fetched, and the Item's own line when it changed on GitHub", async () => {
+  const page = show();
+  page.store.track("acme/busy");
+  page.store.putItem("acme/busy", 7, detail(pr("acme/busy", 7)));
+
+  // The page's own reload lands, so the corner ages the listing instead of saying it is reloading.
+  page.screen();
+  await flush();
+  const lines = page.screen();
+
+  expect(lines[0]).toContain("fetched just now");
+  expect(lines[0]).not.toContain("updated");
+  expect(lines.join("\n")).toContain("owner · updated 6m ago");
+});
+
 test("at 200 columns the same page draws inside the frame", () => {
   const page = show({ columns: 200, rows: 40 });
   page.store.track("acme/busy");
@@ -835,7 +850,7 @@ test("an Item that is not there draws no age and offers only the keys that work"
   // The body says what is not there; the corner has no age to report, so it says nothing at all.
   expect(lines[1]).toContain("not found");
   expect(lines[0]).not.toContain("loading…");
-  expect(lines[0]).not.toContain("updated");
+  expect(lines[0]).not.toContain("fetched");
   // The footer offers the keys this screen still answers, and no other: the tabs, the split and
   // the Links list have nothing to act on.
   expect(lines.at(-1)).toBe("R reload · ? help · q back");
