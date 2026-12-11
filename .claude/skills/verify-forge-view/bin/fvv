@@ -13,7 +13,9 @@
 #                                      Start the TUI (sandbox store) in this checkout's private tmux,
 #                                      120x30 unless --size says otherwise (the wide Item page needs
 #                                      150 columns or more).
-#   fvv tui keys <tmux key> ...        Send keys, e.g. `fvv tui keys j j Enter` or `fvv tui keys -l text`.
+#   fvv tui keys <tmux key> ...        Send keys, one write each, e.g. `fvv tui keys j j Enter` or
+#                                      `fvv tui keys -l text`. After `Escape` (or `C-[`) it waits
+#                                      first, so the next key is not sent as an alt chord with it.
 #   fvv tui wait <text> [seconds]      Wait until <text> is on the TUI screen (default 60 s).
 #   fvv tui snap <file>                Write the visible TUI screen (plain text) to <file>.
 #   fvv tui stop                       Kill this session ($FVV_SESSION) and only it.
@@ -42,6 +44,9 @@ cd "$root"
 verify="$root/.verify"
 sock="fvv-$(printf %s "$root" | cksum | cut -d' ' -f1)"   # private tmux socket, one per checkout
 session="${FVV_SESSION:-fvv-tui}"   # one session per Stage: two Reviewers in one worktree set this
+# `Escape` and the key after it must not land in one read: the tui key reader turns ESC plus a
+# following character into an alt chord. A separate write plus this gap is a separate read.
+esc_gap=0.1
 stage="$root/test/e2e/verify"   # where `fvv web` stages a spec for the length of one run
 mine="$verify/.sandbox-started-by-fvv"
 
@@ -175,7 +180,16 @@ tui() {
       tmx set-option -t "$session" remain-on-exit on >/dev/null
       echo "TUI starting at ${cols}x${rows} in tmux -L $sock session $session (attach to watch: tmux -L $sock attach -t $session)"
       ;;
-    keys) tmx send-keys -t "$session" "$@" ;;
+    keys)
+      # tmux's own flags (-l for literal text, -H for hex) go first and apply to every key below;
+      # the keys themselves are sent one write each, so a lone Escape reaches the app as Escape.
+      local flags="" key
+      while [ $# -gt 0 ] && [[ "$1" == -* ]]; do flags="$flags $1"; shift; done
+      for key in "$@"; do
+        tmx send-keys -t "$session" $flags "$key"
+        case "$key" in Escape | 'C-[') sleep "$esc_gap" ;; esac
+      done
+      ;;
     wait)
       local text="${1:?text}" secs="${2:-60}" i
       for ((i = 0; i < secs * 5; i++)); do

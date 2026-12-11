@@ -163,7 +163,7 @@ fvv tui stop
 
 `--size COLSxROWS` (or `--size=COLSxROWS`) is validated; anything else exits 2. Start at 150 columns or wider to drive the Item page's two-pane layout: below that it is one tab at a time.
 
-Keys use tmux `send-keys` names: `Enter`, `Escape`, `C-c`, `Up`, `Down`, `-l '<literal>'`. To watch the TUI yourself, attach to the socket `fvv tui start` printed: `tmux -L <socket> attach -t <session>`. Detach with `C-b d`.
+Keys are sent one write each, and after `Escape` (or `C-[`) `fvv` waits 0.1 s before the next one, so the next key arrives on its own. Glued to the Escape it would be read as an alt chord: `Escape R` arrives as alt-R and closes nothing. Keys use tmux `send-keys` names: `Enter`, `Escape`, `C-c`, `Up`, `Down`, `-l '<literal>'`. To watch the TUI yourself, attach to the socket `fvv tui start` printed: `tmux -L <socket> attach -t <session>`. Detach with `C-b d`.
 
 Footers that mark each screen ready, from `src/tui/*.ts`. Each footer drops middle keys to fit the width and keeps `? help` and the way out (`q quit` on Home, `q back` elsewhere) at any width:
 
