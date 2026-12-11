@@ -145,7 +145,7 @@ Live poking is not proof by itself. Re-run the journey as a `fvv web` spec for t
 
 The TUI runs on the **sandbox store** through `bun run sandbox tui`, in this checkout's private tmux server and at 120x30 unless you ask for another size. The socket is derived from the checkout path and `fvv tui start` prints it, so two worktrees driven at once get two servers and never collide; it is never your own tmux server.
 
-The session in that server is named by `$FVV_SESSION`, `fvv-tui` by default. **Two Reviewers in one worktree** each set `FVV_SESSION=<its tag>` before `fvv tui start`. `start`, `keys`, `wait`, `snap`, `stop` and `doctor` act on that session only, and `fvv tui stop` leaves the server up while another session is still driving it.
+The session in that server is named by `$FVV_SESSION`, `fvv-tui` by default. **Two Reviewers in one worktree** each set `FVV_SESSION=<its tag>` before `fvv tui start`. `start`, `keys`, `wait`, `snap`, `stop` and `doctor` act on that session only, and `fvv tui stop` leaves the server up while another session is still driving it. The name holds **letters, digits, `_` and `-` only**: tmux reads `.` and `:` in a target as window and pane separators, so a session named with one could start and never be targeted again — `fvv` exits 2 on such a name instead. Every command targets that session exactly (`=name:`), so a name that is a prefix of another Stage's session never reaches it.
 
 ```sh
 fvv tui start prefapp/daggerverse                # tracks the repo into the sandbox store, starts the TUI at 120x30
@@ -164,7 +164,7 @@ fvv tui stop
 
 `--size COLSxROWS` (or `--size=COLSxROWS`) is validated; anything else exits 2. Start at 150 columns or wider to drive the Item page's two-pane layout: below that it is one tab at a time.
 
-Keys are sent one write each, and after `Escape` (or `C-[`) `fvv` waits 0.1 s before the next one, so the next key arrives on its own. Glued to the Escape it would be read as an alt chord: `Escape R` arrives as alt-R and closes nothing. Keys use tmux `send-keys` names: `Enter`, `Escape`, `C-c`, `Up`, `Down`, `-l '<literal>'`. To watch the TUI yourself, attach to the socket `fvv tui start` printed: `tmux -L <socket> attach -t <session>`. Detach with `C-b d`.
+Keys are sent one write each, and after `Escape` (or `C-[`) `fvv` waits 0.1 s before the next one, so the next key arrives on its own. Glued to the Escape it would be read as an alt chord: `Escape R` arrives as alt-R and closes nothing. Flags go before the keys and are `-l` (literal text) and `-H` (hex) only; `--` ends them, so a key starting with `-` still arrives (`fvv tui keys -- -x`, and a lone `-` is a key), and `fvv tui keys -l Escape` sends those six characters with no wait, because it is not the Escape key. To watch the TUI yourself, attach to the socket `fvv tui start` printed: `tmux -L <socket> attach -t "=<session>:"`. Detach with `C-b d`.
 
 `fvv tui snap <file>` writes plain text, which is what a diff wants. **Bands, focus marks, carets and faint tones need `--ansi`**: they exist only in the styled cells, so `fvv tui snap --ansi <file>` is the proof for a highlighted row, a focused pane or a dimmed label.
 
@@ -214,7 +214,7 @@ This stops the fvv TUI session `$FVV_SESSION` (`fvv-tui` unless you set it) — 
 ```
 fvv doctor | sandbox [--fresh] [owner/name ...] | evidence <slug>
 fvv web <spec.e2e.ts> <evidence-dir> [owner/name,...]
-fvv tui start [--size COLSxROWS] [owner/name ...] | keys <keys...> | wait <text> [secs] | snap [--ansi] <file> | stop
+fvv tui start [--size COLSxROWS] [owner/name ...] | keys [-l|-H] [--] <key> ... | wait <text> [secs] | snap [--ansi] <file> | stop
 fvv selftest
 fvv cleanup
 ```
