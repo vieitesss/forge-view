@@ -3,8 +3,7 @@
 // renders anything.
 
 import type { ChecksState, CopilotStatus, ItemKind, ItemState, ReviewDecision } from "./github/types.ts";
-import { GITHUB_URL } from "./github/links.ts";
-import { repoShort } from "./repo-id.ts";
+import { parseItemText, repoShort } from "./repo-id.ts";
 
 /** A PR's review, checks and Copilot flags, when the front end holds them: its row's three slots. */
 export interface SearchFlags {
@@ -81,7 +80,6 @@ export interface SearchGroups {
 const LIMIT = 10;
 
 const NUMBER_ONLY = /^#?(\d+)$/;
-const QUALIFIED = /^([A-Za-z0-9._-]+(?:\/[A-Za-z0-9._-]+)?)#(\d+)$/;
 /** A query that is nothing but a full `owner/name`. */
 const BARE_NAME = /^[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+$/;
 
@@ -108,11 +106,10 @@ function parse(raw: string): Query {
   const query = raw.trim().toLowerCase();
   const number = NUMBER_ONLY.exec(query);
   if (number) return { words: [number[1]!], names: [number[1]!], number: Number(number[1]), repo: null };
-  const qualified = QUALIFIED.exec(query);
-  if (qualified) return qualifiedQuery(qualified[1]!, qualified[2]!);
-  // A pasted Item link is the reference it names: its number, in that repository.
-  const link = GITHUB_URL.exec(query);
-  if (link) return qualifiedQuery(`${link[1]}/${link[2]}`, link[3]!);
+  // A reference to one Item — `owner/name#123`, the ownerless `name#123`, or a pasted GitHub link
+  // — is that number, in that repository.
+  const ref = parseItemText(query);
+  if (ref) return qualifiedQuery(ref.repo, String(ref.number));
   const words = query.split(/\s+/).filter(Boolean);
   return { words, names: words, number: null, repo: null };
 }

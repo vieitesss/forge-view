@@ -1,12 +1,13 @@
 #!/usr/bin/env bun
 // Forge View's entry point: `bun src/main.ts` serves the app; `bun src/main.ts tui` runs the
-// terminal front end on the same store; `track`, `untrack` and `list` manage the Allowlist and
-// exit; `help` prints the usage. `--review` (or REVIEW=1) mounts the feedback overlay.
+// terminal front end on the same store; `track` and `untrack` and `list` manage the Allowlist,
+// `pin` and `unpin` keep Pinned Issues, `home` prints Home from the cache, and all of them exit;
+// `help` prints the usage. `--review` (or REVIEW=1) mounts the feedback overlay.
 //
 // Environment: PORT (default 4747), FORGE_VIEW_DB (store path, default ~/.forge-view/forge-view.db),
 // REVIEW, and FEEDBACK_DIR / FEEDBACK_TO for the overlay's send route.
 
-import { allowlistCommand, parseInvocation, USAGE } from "./cli.ts";
+import { isStoreInvocation, parseInvocation, storeCommand, USAGE } from "./cli.ts";
 import { sdkRunner } from "./agent/index.ts";
 import { systemClock } from "./clock.ts";
 import { requestCopilotReview, spawnRunner, updatePullRequestBranch } from "./github/index.ts";
@@ -57,11 +58,11 @@ if (invocation.kind === "tui") {
   process.exit(code);
 }
 
-// The Allowlist commands manage the store and exit; `serve` is the rest.
-if (invocation.kind === "allowlist") {
+// The store commands manage the store and exit; `serve` is the rest.
+if (isStoreInvocation(invocation)) {
   let lines: string[];
   try {
-    lines = await allowlistCommand(store, invocation.args);
+    lines = await storeCommand(store, invocation);
   } catch (error) {
     console.error(error instanceof Error ? error.message : String(error));
     store.close();
