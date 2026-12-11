@@ -154,8 +154,8 @@ export function repoScreen(deps: RepoDeps): Screen {
   const pane = createListScreen<RepoRow>(
     {
       ...SPEC,
-      beside: (frame, box, stop, now, view) =>
-        drawPreview(frame, box, previewSubject(deps.store, stop?.kind === "item" ? stop.row : null), now, lines, view),
+      beside: (frame, box, stop, now, view, focused) =>
+        drawPreview(frame, box, previewSubject(deps.store, stop?.kind === "item" ? stop.row : null), now, lines, view, focused),
     },
     deps,
   );

@@ -12,7 +12,7 @@ import type { Item, ListedPR } from "../github/index.ts";
 import { NOTHING_TITLE, NO_REPOSITORIES_LINE, NO_REPOSITORIES_TITLE, homeSection, nothingLine } from "../home.ts";
 import { cornerText } from "./chrome.ts";
 import { drawItem, inside } from "./item-list.ts";
-import { ITEM_ROWS, createListScreen, listColumns, type ListSpec } from "./list-screen.ts";
+import { ITEM_ROWS, createListScreen, listColumns, type ListSpec, type PaneFocus } from "./list-screen.ts";
 import { markdownLines } from "./markdown.ts";
 import { palette } from "./palette.ts";
 import { drawPreview, drawRepoPreview, previewSubject, repoPreview } from "./preview.ts";
@@ -22,10 +22,20 @@ import { EVERYWHERE } from "./screen.ts";
 
 /** What the footer says Home's own keys do: the ones every screen answers are the app's, Home has
  * no pin to offer so `p` says unpin, and the Preview's keys are said only while a Preview the keys
- * can scroll is drawn, because a key this frame cannot take is noise. `?` says the same in full
- * sentences. */
-const keysLine = (preview: boolean): string =>
-  ["j/k move", "enter open", ...(preview ? ["J/K scroll preview"] : []), "p unpin", "r repository"].join(" · ");
+ * can scroll is drawn, because a key this frame cannot take is noise. The entries follow the pane
+ * the keys are in: with the Preview focused they scroll it, and `tab` says which pane comes next.
+ * `?` says the same in full sentences. */
+const keysLine = (drawn: boolean, scrolls: boolean, focus: PaneFocus): string => {
+  const preview = drawn && focus === "preview";
+  return [
+    ...(preview ? (scrolls ? ["j/k scroll preview"] : []) : ["j/k move"]),
+    "enter open",
+    ...(drawn ? [preview ? "tab list" : "tab preview"] : []),
+    ...(scrolls && !preview ? ["J/K scroll"] : []),
+    "p unpin",
+    "r repo",
+  ].join(" · ");
+};
 
 /** The key this front end opens Search with, as the words Home shares name it here. */
 const SEARCH_KEY = "/";
@@ -173,13 +183,15 @@ export function homeScreen(deps: HomeDeps): Screen {
   const pane = createListScreen<HomeRow>(
     {
       ...SPEC,
+      // `tab` moves the keys into the Preview beside the list and back.
+      tabFocus: true,
       // A repository's header has no Item to preview: the Preview says what the store already holds
       // for it, and fetches nothing of its own.
-      beside: (frame, box, stop, now, view) => {
+      beside: (frame, box, stop, now, view, focused) => {
         const repository = stop?.kind === "header" ? repoPreview(deps.store, stop.repo) : null;
         state.repoPreview = repository !== null;
-        if (repository) drawRepoPreview(frame, box, repository, now, view);
-        else drawPreview(frame, box, previewSubject(deps.store, stop?.kind === "item" ? stop : null), now, lines, view);
+        if (repository) drawRepoPreview(frame, box, repository, now, view, focused);
+        else drawPreview(frame, box, previewSubject(deps.store, stop?.kind === "item" ? stop : null), now, lines, view, focused);
       },
     },
     deps,
@@ -357,6 +369,7 @@ export function homeScreen(deps: HomeDeps): Screen {
         entries: [
           ["enter l", "open the Item or its repository"],
           ["r", "open the focused row's repository"],
+          ...(pane.previewDrawn() ? [["tab", "switch to the Preview and back"] as HelpEntry] : []),
           ...(scroll ? [["J K, D U", "scroll the Preview"] as HelpEntry] : []),
           ["p", "unpin the Pinned Issue"],
           ["o", "open on GitHub"],
@@ -370,7 +383,11 @@ export function homeScreen(deps: HomeDeps): Screen {
     breadcrumb: () => ["Home"],
     draw,
     key,
-    hints: () => keysLine(pane.previewDrawn() && !state.repoPreview),
+    hints: () => {
+      // A Preview drawn beside the list is the only one the keys can reach, and the footer says so.
+      const drawn = pane.previewDrawn();
+      return keysLine(drawn, drawn && !state.repoPreview, pane.focus());
+    },
     // An empty Home says its whole footer: the app's keys include ones no row here can take.
     footer: () => {
       const model = current();

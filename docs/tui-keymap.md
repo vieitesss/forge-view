@@ -41,6 +41,7 @@ The top-right corner always shows the data age, such as `fetched 40s ago`: it is
 |---|---|
 | `enter`, `l` on a repository group header | open that repository |
 | `r` | open the focused row's repository |
+| `tab` | switch focus between the list and the Preview; with the Preview focused, the list keys scroll it |
 | `p` | unpin the Pinned Issue |
 | `o` | open on GitHub |
 | `y` | copy the link |

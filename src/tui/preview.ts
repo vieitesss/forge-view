@@ -109,14 +109,14 @@ export function keyPreview(view: PreviewView, input: Key): boolean {
 }
 
 /**
- * Draws the focused repository's summary into `rect`: the repository, what its listing holds, when
- * the store fetched it, and the one key its header answers. Nothing in it scrolls, so the Preview's
- * own keys have nowhere to go.
+ * Draws the focused repository's summary into `rect`, its box heavy while `focused`: the repository,
+ * what its listing holds, when the store fetched it, and the one key its header answers. Nothing in
+ * it scrolls, so the Preview's own keys have nowhere to go.
  */
-export function drawRepoPreview(frame: Frame, rect: Rect, summary: RepoPreview, now: number, view: PreviewView): void {
+export function drawRepoPreview(frame: Frame, rect: Rect, summary: RepoPreview, now: number, view: PreviewView, focused: boolean): void {
   const { styles, theme } = frame;
   const muted = styles.style(theme.muted);
-  const inner = drawPane(frame, rect, { title: "Preview", focused: false });
+  const inner = drawPane(frame, rect, { title: "Preview", focused });
   view.max = 0;
   if (inner.columns < 4 || inner.rows < 1) return;
   let y = inner.y;
@@ -141,13 +141,21 @@ export function drawRepoPreview(frame: Frame, rect: Rect, summary: RepoPreview, 
 }
 
 /**
- * Draws the focused Item's Preview into `rect` from `view`'s scroll, and moves `view` to fit: the
- * clamped top, and the page and the maximum the body turned out to have.
+ * Draws the focused Item's Preview into `rect` from `view`'s scroll, its box heavy while `focused`,
+ * and moves `view` to fit: the clamped top, and the page and the maximum the body turned out to have.
  */
-export function drawPreview(frame: Frame, rect: Rect, subject: PreviewSubject | null, now: number, lay: Lay, view: PreviewView): void {
+export function drawPreview(
+  frame: Frame,
+  rect: Rect,
+  subject: PreviewSubject | null,
+  now: number,
+  lay: Lay,
+  view: PreviewView,
+  focused: boolean,
+): void {
   const { styles, theme } = frame;
   const muted = styles.style(theme.muted);
-  const inner = drawPane(frame, rect, { title: "Preview", focused: false });
+  const inner = drawPane(frame, rect, { title: "Preview", focused });
   if (inner.columns < 4 || inner.rows < 1 || !subject) {
     view.max = 0;
     return;

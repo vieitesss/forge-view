@@ -41,7 +41,7 @@ A picker, opened from any screen, that finds Items by number, title or GitHub li
 _Avoid_: Command palette (it runs no commands), quick open, finder
 
 **Preview**:
-A summary of the Item focused in a list, shown beside that list: its state, title, flags, Link count and its body. Moving the focus changes the Preview; opening the Item leaves the list.
+A summary of the Item focused in a list, shown beside that list: its state, title, flags, Link count and its body. Moving the focus changes the Preview; opening the Item leaves the list. On Home `tab` moves the keys into the Preview, so the list keys scroll its body.
 _Avoid_: Detail pane, peek, inspector, quick look
 
 **Mark**:

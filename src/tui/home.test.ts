@@ -104,6 +104,10 @@ interface Screen {
   refreshed: string[];
   /** Each ask for the repositories nothing has fetched yet, in order: the poller starts those. */
   missing: string[][];
+  /** Every Item page Home pushed, as `repo#number`, in order. */
+  pushed: string[];
+  /** Every URL `o` opened on GitHub, in order. */
+  opened: string[];
   /** How many times Home asked to end the app. */
   quits: () => number;
   /** Holds `refreshRepo` open: `release` lets the reload land. */
@@ -123,6 +127,8 @@ const show = (options: { columns?: number; rows?: number; warning?: string | nul
   const store = openStore(":memory:", clock);
   const refreshed: string[] = [];
   const missing: string[][] = [];
+  const pushed: string[] = [];
+  const opened: string[] = [];
   let quits = 0;
   let release = (): void => {};
   const held = new Promise<void>((resolve) => {
@@ -149,10 +155,23 @@ const show = (options: { columns?: number; rows?: number; warning?: string | nul
     store: counted.store,
     poller,
     clock,
-    open: () => {},
+    open: (url: string) => {
+      opened.push(url);
+    },
     redraw: () => redraw(),
-    // The Item page the app builds once, from what only it holds: Home just pushes it.
-    item: () => ({ breadcrumb: () => [], draw: () => null, key: () => false, hints: () => "", helpTitle: () => "", help: () => [] }),
+    // The Item page the app builds once, from what only it holds: Home just pushes it, and what it
+    // pushed is how a test sees which Item a key opened.
+    item: (repo: string, number: number) => {
+      pushed.push(`${repo}#${number}`);
+      return {
+        breadcrumb: () => [`${repo}#${number}`],
+        draw: () => null,
+        key: () => false,
+        hints: () => "",
+        helpTitle: () => "",
+        help: () => [],
+      };
+    },
   });
   // The app's frame around Home: the chrome, and the keys every screen answers.
   const stack = screenStack(home, {
@@ -182,6 +201,8 @@ const show = (options: { columns?: number; rows?: number; warning?: string | nul
     clock,
     refreshed,
     missing,
+    pushed,
+    opened,
     quits: () => quits,
     release,
     draw: () => {
@@ -1127,7 +1148,7 @@ test("Home's footer is its own keys and the ones every screen answers: p unpins"
   // Home is the whole stack, so the app closes the line with quit, and Home only unpins: its
   // footer promises no pin.
   expect(screen.screen().at(-1)?.trimEnd()).toBe(
-    "j/k move · enter open · J/K scroll preview · p unpin · r repository · o y link · R reload · / search · ? help · q quit",
+    "j/k move · enter open · tab preview · J/K scroll · p unpin · r repo · o y link · R reload · / search · ? help · q quit",
   );
 
   // At 80 columns the line gives up Home's own keys from the last, and never the help or the way
@@ -1139,10 +1160,12 @@ test("Home's footer is its own keys and the ones every screen answers: p unpins"
 
 test("the Preview's keys are in the footer only while a Preview is drawn", async () => {
   const narrow = await busy(show({ columns: 95, rows: 30 }));
-  expect(narrow.screen().at(-1)).not.toContain("J/K scroll preview");
+  expect(narrow.screen().at(-1)).not.toContain("J/K scroll");
+  expect(narrow.screen().at(-1)).not.toContain("tab preview");
 
   const wide = await busy(show({ columns: 120, rows: 30 }));
-  expect(wide.screen().at(-1)).toContain("J/K scroll preview");
+  expect(wide.screen().at(-1)).toContain("J/K scroll");
+  expect(wide.screen().at(-1)).toContain("tab preview");
 });
 
 test("? lists the header's key and the repository's key with the rest of Home's", async () => {
@@ -1210,7 +1233,7 @@ test("Home draws the whole screen", async () => {
     ┃                                                               ┃ │                                                    │
     ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛ └────────────────────────────────────────────────────┘
     ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
-    j/k move · enter open · J/K scroll preview · p unpin · r repository · o y link · R reload · / search · ? help · q quit"
+    j/k move · enter open · tab preview · J/K scroll · p unpin · r repo · o y link · R reload · / search · ? help · q quit"
   `);
 });
 
@@ -1230,11 +1253,11 @@ test("the help overlay draws over Home", async () => {
         │Everywhere                                              Home                                                 │
         │j k, ↑ ↓            move between Items                  enter l             open the Item or its repository  │
         │d u, ctrl-d ctrl-u  half a page                         r                   open the focused row's repository│
-        │gg / G              first Item / last Item              J K, D U            scroll the Preview               │
-        │/                   open Search                         p                   unpin the Pinned Issue           │
-        │R                   reload every repository             o                   open on GitHub                   │
-        │?                   this help (? or esc closes it)      y                   copy the link                    │
-        │q ctrl-c            quit                                                                                     │
+        │gg / G              first Item / last Item              tab                 switch to the Preview and back   │
+        │/                   open Search                         J K, D U            scroll the Preview               │
+        │R                   reload every repository             p                   unpin the Pinned Issue           │
+        │?                   this help (? or esc closes it)      o                   open on GitHub                   │
+        │q ctrl-c            quit                                y                   copy the link                    │
         ╰─────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
     ┃                                                               ┃ │                                                    │
     ┃                                                               ┃ │                                                    │
@@ -1290,6 +1313,7 @@ test("`?` names the screen and groups Home's keys, and lists every key Home answ
     }
     // The Preview's keys only while a Preview is beside the list: 80 columns leaves it out.
     expect(box.includes("J K, D U")).toBe(columns >= PREVIEW_MIN_COLUMNS);
+    expect(box.includes("switch to the Preview and back")).toBe(columns >= PREVIEW_MIN_COLUMNS);
   }
 });
 
@@ -1320,14 +1344,168 @@ test("on a repository's header the footer and ? leave out the Preview's keys, wh
 
   // `k` from the first Item lands on acme/busy's own row, whose Preview is the repository's summary.
   screen.app.press("k");
-  expect(screen.screen().at(-1)).not.toContain("J/K scroll preview");
+  expect(screen.screen().at(-1)).not.toContain("J/K scroll");
   screen.app.press("?");
   expect(screen.text()).not.toContain("J K, D U");
 
   // One row down is an Item with a body of its own: its keys are back, in the footer and in `?`.
   screen.app.press("?");
   screen.app.press("j");
-  expect(screen.screen().at(-1)).toContain("J/K scroll preview");
+  expect(screen.screen().at(-1)).toContain("J/K scroll");
   screen.app.press("?");
   expect(screen.text()).toContain("J K, D U");
+});
+
+/** The corner each pane's box opens with: heavy while the keys are in it, single otherwise. */
+const frames = (screen: Screen): { list: string; preview: string } => {
+  const lines = screen.screen();
+  const row = lines[lines.findIndex((line) => line.includes("Preview"))] ?? "";
+  let preview = "";
+  for (let x = row.indexOf("Preview"); x >= 0 && preview === ""; x -= 1) if ("┌┏".includes(row[x]!)) preview = row[x]!;
+  return { list: row[0] ?? "", preview };
+};
+
+test("tab moves the keys to the Preview, whose border goes heavy while the list's goes single", async () => {
+  const screen = await busy(show({ columns: 120, rows: 24 }));
+  expect(frames(screen)).toEqual({ list: "┏", preview: "┌" });
+
+  screen.app.press("tab");
+  expect(frames(screen)).toEqual({ list: "┌", preview: "┏" });
+
+  screen.app.press("tab");
+  expect(frames(screen)).toEqual({ list: "┏", preview: "┌" });
+});
+
+/** A Home with one repository whose first PR has a body long enough to scroll, and a second PR. */
+const scrolling = async (columns = 120, rows = 24): Promise<Screen> => {
+  const screen = show({ columns, rows });
+  screen.store.track("acme/busy");
+  const body = Array.from({ length: 60 }, (_, i) => `Line ${i + 1} of the body.`).join("\n\n");
+  await screen.store.putRepo("acme/busy", listing("acme/busy", [pr("acme/busy", 7, { title: "Fix the thing", body }), pr("acme/busy", 8, { title: "Another thing" })]));
+  screen.draw();
+  return screen;
+};
+
+/** How many of the Preview's body's lines a scroll mark says are past each end. */
+const marks = (screen: Screen): { above: number; below: number } => {
+  const text = screen.text();
+  return { above: Number(/↑ (\d+) more line/.exec(text)?.[1] ?? 0), below: Number(/↓ (\d+) more line/.exec(text)?.[1] ?? 0) };
+};
+
+test("with the Preview focused, j and G scroll its body and leave the list's focus where it was", async () => {
+  const screen = await scrolling();
+  expect(marks(screen)).toEqual({ above: 0, below: expect.any(Number) });
+  expect(marks(screen).below).toBeGreaterThan(1);
+
+  screen.app.press("tab");
+  screen.app.press("j");
+  expect(marks(screen).above).toBe(1);
+  // The keys are the Preview's, so the Item the list has the focus on has not changed.
+  expect(focused(screen, 7)).toBe(true);
+  expect(focused(screen, 8)).toBe(false);
+
+  screen.app.press("G");
+  expect(marks(screen).below).toBe(0);
+  expect(marks(screen).above).toBeGreaterThan(1);
+  expect(focused(screen, 7)).toBe(true);
+
+  screen.app.press("g");
+  screen.app.press("g");
+  expect(marks(screen).above).toBe(0);
+  expect(focused(screen, 7)).toBe(true);
+});
+
+test("with the Preview focused, d, u and their ctrl twins scroll it half a page", async () => {
+  const screen = await scrolling();
+
+  // Half a page of the Preview's body, by `d` or by `ctrl-d`, is the same distance as `D`.
+  const half = (key: string): number => {
+    screen.app.press("g");
+    screen.app.press("g");
+    screen.app.press(key);
+    return marks(screen).above;
+  };
+  screen.app.press("tab");
+  const byD = half("d");
+  expect(byD).toBeGreaterThan(1);
+  expect(half("ctrl+d")).toBe(byD);
+  expect(half("D")).toBe(byD);
+  expect(marks(screen).above).toBe(byD);
+
+  // Back up: `u` and `ctrl-u` move the same distance down.
+  screen.app.press("u");
+  expect(marks(screen).above).toBe(0);
+  screen.app.press("ctrl+d");
+  screen.app.press("ctrl+u");
+  expect(marks(screen).above).toBe(0);
+});
+
+test("tab again puts the keys back on the list, on the Item it kept", async () => {
+  const screen = await scrolling();
+  screen.app.press("j");
+  expect(focused(screen, 8)).toBe(true);
+
+  screen.app.press("tab");
+  screen.app.press("j");
+  expect(focused(screen, 8)).toBe(true);
+
+  // Back on the list, `k` moves the focus again, and the Item it left starts its Preview at its top.
+  screen.app.press("tab");
+  expect(frames(screen)).toEqual({ list: "┏", preview: "┌" });
+  screen.app.press("k");
+  expect(focused(screen, 7)).toBe(true);
+  screen.app.press("tab");
+  expect(marks(screen).above).toBe(0);
+});
+
+test("with the Preview focused, enter and o and y act on the Item the list has the focus on", async () => {
+  const screen = await scrolling();
+  screen.app.press("tab");
+
+  // `o` and `y` mean here what they mean in the list: the Item the Preview shows.
+  screen.app.press("o");
+  expect(screen.opened).toEqual(["https://github.com/acme/busy/pull/7"]);
+  screen.app.press("y");
+  expect(screen.text()).toContain("https://github.com/acme/busy/pull/7");
+
+  screen.app.press("enter");
+  expect(screen.pushed).toEqual(["acme/busy#7"]);
+  expect(screen.screen()[0]).toContain("Home › acme/busy#7");
+});
+
+test("a terminal too narrow for the Preview leaves tab doing nothing", async () => {
+  const screen = await scrolling(PREVIEW_MIN_COLUMNS - 1);
+  /** The corner the list's box opens with: heavy while the keys are in it. */
+  const corner = (): string => screen.screen().find((line) => /^[┏┌]/.test(line))?.[0] ?? "";
+
+  expect(corner()).toBe("┏");
+  screen.app.press("tab");
+  expect(corner()).toBe("┏");
+  expect(screen.text()).not.toContain("Preview");
+
+  // The list keys still move the list's focus.
+  screen.app.press("j");
+  expect(focused(screen, 8)).toBe(true);
+});
+
+test("the footer follows the pane the keys are in, and `?` names tab", async () => {
+  const screen = await scrolling(140, 30);
+  const footer = (): string => screen.screen().at(-1) ?? "";
+
+  expect(footer()).toContain("j/k move · enter open · tab preview");
+
+  screen.app.press("tab");
+  expect(footer()).toContain("j/k scroll preview");
+  expect(footer()).toContain("tab list");
+
+  screen.app.press("?");
+  expect(screen.text()).toContain("switch to the Preview and back");
+  screen.app.press("?");
+
+  // A repository's summary has nothing to scroll, so the focused Preview promises no scroll keys.
+  screen.app.press("tab");
+  screen.app.press("k");
+  screen.app.press("tab");
+  expect(footer()).toContain("tab list");
+  expect(footer()).not.toContain("scroll preview");
 });
