@@ -3,6 +3,7 @@
 // Output: one `path:line: message` per violation; exit code 1 when there is any.
 
 import { Glob } from "bun";
+import ts from "typescript";
 
 export type Rule = {
   /** Files the rule reads, as globs relative to the repo root. */
@@ -129,53 +130,40 @@ const RE_EXPORT = "a re-export belongs in the folder's index.ts: import the name
 // An entry names the file and carries its reason; a file goes here instead of being fixed.
 const RE_EXPORT_ALLOWED: Record<string, string> = {};
 
-/** The module specifier a re-export reads from: `export * from`, `export * as ns from`, `export type {…} from`. */
-const RE_EXPORTS_FROM = /^(?:type\s+)?(?:\*(?:\s+as\s+[A-Za-z_$][\w$]*)?|\{[^}]*\})\s+from\s*["']/;
-
-/** The name a binding of an import clause gives the module: `A`, `A as B`, `* as B`, `type A`. */
-const boundName = (entry: string): string => {
-  const bare = entry.replace(/^\s*type\s+/, "").trim();
-  return (/\bas\s+([A-Za-z_$][\w$]*)$/.exec(bare)?.[1] ?? bare).trim();
-};
-
-/** The local name an export entry hands on: the one before `as`, which is the one that was imported. */
-const exportedLocal = (entry: string): string =>
-  /^\s*(?:type\s+)?([A-Za-z_$][\w$]*)/.exec(entry)?.[1] ?? "";
-
-/**
- * The text with block comments and template strings blanked, their newlines kept so lines still
- * count. Export text a comment or a template holds is prose, not a statement the module makes.
- */
-const codeOnly = (text: string): string =>
-  text.replace(/\/\*[\s\S]*?\*\/|`(?:\\[\s\S]|[^`\\])*`/g, (found) => found.replace(/[^\n]/g, " "));
-
-/** The names a module imports, which `export { name }` would hand straight on. */
-const importedNames = (text: string): Set<string> => {
+/** The name a binding of an import clause gives it: `A`, `A as B`, `* as B`, `type A` all bind one. */
+const importedBindings = (file: ts.SourceFile): Set<string> => {
   const names = new Set<string>();
-  // A clause carries no quote before its specifier, so a side-effect `import "./x.ts"` matches none.
-  for (const match of text.matchAll(/^[ \t]*import\s+(?!\()([^;"']*?)\s+from\s+["'][^"']+["']/gm)) {
-    const clause = (match[1] ?? "").replace(/^\s*type\s+/, "");
-    // The braces and the default binding are both bindings; `* as B` keeps the name after its `as`.
-    for (const entry of clause.replace(/\{([^}]*)\}/g, ",$1,").split(",")) {
-      const name = boundName(entry);
-      if (/^[A-Za-z_$][\w$]*$/.test(name)) names.add(name);
-    }
+  for (const statement of file.statements) {
+    if (!ts.isImportDeclaration(statement) || statement.importClause === undefined) continue;
+    const clause = statement.importClause;
+    if (clause.name !== undefined) names.add(clause.name.text);
+    const bindings = clause.namedBindings;
+    if (bindings === undefined) continue;
+    if (ts.isNamespaceImport(bindings)) names.add(bindings.name.text);
+    else for (const element of bindings.elements) names.add(element.name.text);
   }
   return names;
 };
 
-/** The lines a module re-exports on: `export … from`, and `export { name }` of a name it imports. */
+/**
+ * The lines a module re-exports on: `export … from`, and `export { name }` of a name it imports.
+ * The TypeScript parser reads the module, so a backtick or a `/*` inside a string or a comment is
+ * the literal or the prose it is, and hides nothing after it.
+ */
 export const reExportedLines = (text: string): number[] => {
-  const imported = importedNames(text);
-  const code = codeOnly(text);
+  const file = ts.createSourceFile("module.ts", text, ts.ScriptTarget.Latest, true);
+  const imported = importedBindings(file);
   const lines: number[] = [];
-  for (const match of code.matchAll(/^[ \t]*export\s+([^;]*);/gm)) {
-    const clause = (match[1] ?? "").trim();
-    const braced = /^(?:type\s+)?\{([^}]*)\}/.exec(clause)?.[1];
-    const reExports =
-      RE_EXPORTS_FROM.test(clause) ||
-      (braced !== undefined && braced.split(",").some((entry) => imported.has(exportedLocal(entry))));
-    if (reExports) lines.push(code.slice(0, match.index).split("\n").length);
+  for (const statement of file.statements) {
+    if (!ts.isExportDeclaration(statement)) continue;
+    const clause = statement.exportClause;
+    const handsOn =
+      statement.moduleSpecifier !== undefined ||
+      (clause !== undefined &&
+        ts.isNamedExports(clause) &&
+        // The name handed on is the one before `as`, which is the one that was imported.
+        clause.elements.some((element) => imported.has((element.propertyName ?? element.name).text)));
+    if (handsOn) lines.push(file.getLineAndCharacterOfPosition(statement.getStart(file)).line + 1);
   }
   return lines;
 };
