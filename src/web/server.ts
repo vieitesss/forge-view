@@ -18,7 +18,7 @@ import type { Poller } from "../poller/index.ts";
 import { parseItemRef, parseRepo, repoShort } from "../repo-id.ts";
 import { searchIndex } from "../search-index.ts";
 import type { Cached, Store } from "../store/index.ts";
-import { track, untrack, untrackLoss } from "../track.ts";
+import { PIN_REFUSED, track, untrack, untrackLoss } from "../track.ts";
 import { createAgentPanel } from "./agent-panel.ts";
 import { writeItem, writeRepo, writeRequest } from "./gate.ts";
 import { HOME_TITLE, emptyMessage, homeContent, repoSection, skeletonSection } from "./home.ts";
@@ -98,17 +98,8 @@ const ICONS = new Map([
  */
 const BRANCH_UPDATE_SETTLE_MS = 9 * 1000;
 
-/** What `store.pin` refused a pin for, once `pinned` has gone through. */
-type PinRefusal = Exclude<ReturnType<Store["pin"]>, "pinned">;
-
-/** What a refused pin tells the owner. The route answers with the sentence itself, and the client
- * shows the body as it stands: the words live here and nowhere else. */
-const PIN_REFUSED: Record<PinRefusal, string> = {
-  untracked: "This is not a Tracked Repository",
-  missing: "This Issue is not known yet",
-  "not-an-issue": "Only an Issue can be pinned",
-  closed: "A closed Issue cannot be pinned",
-};
+/** What `store.pin` refused a pin for, once `pinned` has gone through; the sentences are
+ * PIN_REFUSED's, shared with the command line. */
 const BRANCH_UPDATE_READ_EVERY_MS = 2500;
 
 const defaultSleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));

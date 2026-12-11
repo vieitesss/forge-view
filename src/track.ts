@@ -7,7 +7,7 @@
 
 import { checkRepo, spawnRunner, type GhRunner, type RepoCheck } from "./github/index.ts";
 import { requireRepo } from "./repo-id.ts";
-import type { Store } from "./store/index.ts";
+import type { PinOutcome, Store } from "./store/index.ts";
 
 /**
  * What a Track did: the repository as it now stands in the Allowlist, or the words to show.
@@ -81,6 +81,17 @@ export function untrackPrompt(store: Store, repo: string): string {
   const lost = untrackLoss(store, repo);
   return lost === null ? `Untrack ${repo}? y/n` : `Untrack ${repo}? ${lost} y/n`;
 }
+
+/**
+ * What a refused pin tells the owner. The web route answers with the sentence itself and the
+ * command line prints it: the words live here and nowhere else.
+ */
+export const PIN_REFUSED: Record<Exclude<PinOutcome, "pinned">, string> = {
+  untracked: "This is not a Tracked Repository",
+  missing: "This Issue is not known yet",
+  "not-an-issue": "Only an Issue can be pinned",
+  closed: "A closed Issue cannot be pinned",
+};
 
 /** Pins or unpins an Issue, and says whether the store changed anything: a pin the cache has no
  * copy of is refused, which is no change. Both screens that offer `p` toggle the same way. */

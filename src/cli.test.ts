@@ -267,14 +267,15 @@ test("pin of a reference that names no Item is refused, and never reads GitHub",
   expect(gh.calls()).toBe(0);
 });
 
-test("unpin takes a Pinned Issue off Home, and a pin nothing holds is refused", async () => {
+test("unpin takes a Pinned Issue off Home, and a repository the Allowlist has lost holds no pin to unpin", async () => {
   const s = open();
   await trackedWith(s, [], { openIssues: [issue("Acme/Busy", 3)] });
   expect(s.pin("acme/busy", 3)).toBe("pinned");
 
   expect(await pinsCommand(s, ["unpin", "acme/busy#3"])).toEqual(["unpinned acme/busy#3"]);
   expect(s.isPinned("acme/busy", 3)).toBe(false);
-  await expect(pinsCommand(s, ["unpin", "acme/busy#3"])).rejects.toThrow("no such pin: acme/busy#3");
+  // A pin of a repository outside the Allowlist is refused, so no pin outlives its repository.
+  await expect(pinsCommand(s, ["unpin", "acme/elsewhere#3"])).rejects.toThrow("acme/elsewhere#3 is not a Pinned Issue");
 });
 
 test("home prints each repository's listing age, its poller error, then its In-flight PRs and Pinned Issues", async () => {

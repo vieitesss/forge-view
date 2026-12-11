@@ -1,12 +1,16 @@
 // The command line: `fv` with no command serves the website, `tui` runs the terminal front end
-// on the same store, `track`, `untrack` and `list` manage the Allowlist, and `help` prints the
-// usage. Tracking is also on the website, from Search and from a repository's "not tracked"
-// page, and untracking from a repository's sidebar entry; only listing is here, for now.
+// on the same store, `track`, `untrack` and `list` manage the Allowlist, `pin` and `unpin` keep
+// Pinned Issues, `home` prints what Home shows from the cache, and `help` prints the usage.
+// Tracking, pinning and Home are all on the website and the TUI as well; the command line is what
+// an agent reads instead of drawing a page.
 
-import { spawnRunner, type GhRunner } from "./github/index.ts";
-import { repoId } from "./repo-id.ts";
+import { systemClock, type Clock } from "./clock.ts";
+import { fetchItem, spawnRunner, type GhRunner } from "./github/index.ts";
+import { NOTHING, NO_REPOSITORIES, ago, homeSection, type HomeSection } from "./home.ts";
+import { itemMark } from "./marks.ts";
+import { parseItemText, repoId } from "./repo-id.ts";
 import type { Store } from "./store/index.ts";
-import { track } from "./track.ts";
+import { PIN_REFUSED, track } from "./track.ts";
 
 export const USAGE = `usage: fv [command] [--review]
 
@@ -16,8 +20,12 @@ Commands:
   track owner/name    add a repository to the Allowlist
   untrack owner/name  remove a repository from the Allowlist
   list                print the Tracked Repositories
+  pin REF             pin an open Issue: owner/name#123 or its GitHub URL
+  unpin REF           unpin a Pinned Issue, named the same way
+  home [owner/name]   print Home from the cache: every Tracked Repository, or the named ones
 
 Flags:
+  --json              print home as JSON, one section per repository
   --review            mount the review feedback overlay
   -h, --help          print this usage
 
@@ -25,27 +33,50 @@ Environment:
   PORT                port for the website (default 4747)
   FORGE_VIEW_DB       store path (default ~/.forge-view/forge-view.db)`;
 
+/** The commands that read or change the store and exit, before either front end opens. */
+export type StoreInvocation =
+  | { kind: "allowlist"; args: string[] }
+  | { kind: "pins"; args: string[] }
+  | { kind: "home"; args: string[]; json: boolean };
+
 /** What the command line asked for, read before any of it runs. */
 export type Invocation =
   | { kind: "serve"; review: boolean }
   | { kind: "tui" }
-  | { kind: "allowlist"; args: string[] }
+  | StoreInvocation
   | { kind: "usage" }
   | { kind: "unknown"; command: string };
 
 /**
  * Reads the arguments into what to run, so that a bad word is a message and an exit code rather
- * than a server on the port. `--review` is a flag wherever it appears, never a command.
+ * than a server on the port. `--review` is a flag wherever it appears, never a command; `--json`
+ * is Home's alone, and with any other command it is a word the usage does not know.
  */
 export function parseInvocation(args: string[]): Invocation {
   const review = args.includes("--review");
-  const rest = args.filter((arg) => arg !== "--review");
-  const [command, ...extra] = rest;
+  const json = args.includes("--json");
+  const words = args.filter((arg) => arg !== "--review" && arg !== "--json");
+  const [command, ...extra] = words;
+  if (json && command !== "home") return { kind: "unknown", command: "--json" };
   if (command === undefined) return { kind: "serve", review };
   if (command === "help" || command === "-h" || command === "--help") return { kind: "usage" };
   if (command === "tui") return extra[0] === undefined ? { kind: "tui" } : { kind: "unknown", command: extra[0] };
-  if (command === "track" || command === "untrack" || command === "list") return { kind: "allowlist", args };
+  if (command === "track" || command === "untrack" || command === "list") return { kind: "allowlist", args: words };
+  if (command === "pin" || command === "unpin") return { kind: "pins", args: words };
+  if (command === "home") return { kind: "home", args: extra, json };
   return { kind: "unknown", command };
+}
+
+/** The lines a store command prints, whichever one the command line asked for. */
+export function storeCommand(store: Store, invocation: StoreInvocation, runner: GhRunner = spawnRunner): Promise<string[]> {
+  switch (invocation.kind) {
+    case "allowlist":
+      return allowlistCommand(store, invocation.args, runner);
+    case "pins":
+      return pinsCommand(store, invocation.args, runner);
+    case "home":
+      return Promise.resolve(homeCommand(store, invocation.args, invocation.json));
+  }
 }
 
 /**
@@ -73,4 +104,93 @@ export async function allowlistCommand(store: Store, args: string[], runner: GhR
     default:
       throw new Error(`unknown command: ${command}`);
   }
+}
+
+/**
+ * Runs `pin REF` or `unpin REF`, where REF is `owner/name#123` or a GitHub Issue URL, and returns
+ * the line to print. Throws on a reference that names no Item, on a pin the store refuses, and on
+ * an unpin the store does not hold.
+ *
+ * A pin is the store's own: it refuses a repository outside the Allowlist, a PR and an Issue known
+ * closed, in the words every front end shows. A missing Item is the one refusal read again from
+ * GitHub — that one Issue, fetched and cached — and then pinned. The store checks the Allowlist
+ * before it looks the Item up, so no read here is for a repository outside it.
+ */
+export async function pinsCommand(store: Store, args: string[], runner: GhRunner = spawnRunner): Promise<string[]> {
+  const [command, ref, ...extra] = args;
+  if (command !== "pin" && command !== "unpin") throw new Error(`unknown command: ${command}`);
+  if (ref === undefined || extra.length) throw new Error(`usage: ${command} owner/name#123`);
+  const { repo, number } = requireItemText(ref);
+  const pinned = `${repo}#${number}`;
+  if (command === "unpin") {
+    // A pin that is not there is still an unpin; a repository outside the Allowlist holds none.
+    if (!store.unpin(repo, number)) throw new Error(`${pinned} is not a Pinned Issue`);
+    return [`unpinned ${pinned}`];
+  }
+  let outcome = store.pin(repo, number);
+  if (outcome === "missing") {
+    store.putItem(repo, number, await fetchItem(repo, "issue", number, runner));
+    outcome = store.pin(repo, number);
+  }
+  if (outcome !== "pinned") throw new Error(PIN_REFUSED[outcome]);
+  return [`pinned ${pinned}`];
+}
+
+/** What `fv home` reads besides the store: the time its ages are read against, and the poller's
+ * last failure per repository. A `fv` process runs no poller, so by default nothing failed. */
+export interface HomeDeps {
+  clock?: Clock;
+  errorOf?: (repo: string) => string | null;
+}
+
+/** One Home section as `fv home --json` prints it: the website's own HomeSection, plus when the
+ * listing behind it was fetched. */
+export interface HomeRow extends HomeSection {
+  /** When the repository's listing was fetched, ISO; null when nothing has fetched it. */
+  fetchedAt: string | null;
+}
+
+/**
+ * Home from the cache as it stands, with no GitHub call: one section per Tracked Repository, or
+ * only the ones named, each built exactly as the website builds it (src/home.ts) and left out when
+ * it holds nothing. Text prints the repository and its listing's age, the poller's error, then one
+ * line per Item, the In-flight PRs before the Pinned Issues; `--json` prints the sections instead.
+ */
+export function homeCommand(store: Store, args: string[], json = false, deps: HomeDeps = {}): string[] {
+  const { clock = systemClock, errorOf = () => null } = deps;
+  const tracked = store.trackedRepositories();
+  const wanted = args.length ? args.map((text) => trackedOrThrow(text, tracked)) : tracked;
+  const now = clock();
+  const rows: HomeRow[] = [];
+  for (const repo of wanted) {
+    const listing = store.getRepo(repo);
+    const section = homeSection(store, repo, errorOf(repo), listing);
+    if (section !== null) rows.push({ ...section, fetchedAt: listing === null ? null : listing.fetchedAt.toISOString() });
+  }
+  if (json) return [JSON.stringify(rows, null, 2)];
+  if (!rows.length) return [tracked.length ? NOTHING : NO_REPOSITORIES];
+  return rows.flatMap((row) => [
+    `${row.name}  (${row.fetchedAt === null ? "never fetched" : `fetched ${ago(row.fetchedAt, now)}`})`,
+    ...(row.error === null ? [] : [`could not refresh: ${row.error}`]),
+    ...[...row.inFlight, ...row.pins].map((item) => `${item.repo}#${item.number}  ${itemMark(item).label}  ${item.title}  ${ago(item.updatedAt, now)}`),
+  ]);
+}
+
+/** The Allowlist identity of `name#number`: the full form only, since the ownerless one names no
+ * repository to pin in. Anything else is no Item reference at all. */
+function requireItemText(text: string): { repo: string; number: number } {
+  const ref = parseItemText(text);
+  const number = ref?.number ?? NaN;
+  if (ref === null || !ref.repo.includes("/") || !Number.isSafeInteger(number) || number < 1) {
+    throw new Error(`not an Item reference: ${JSON.stringify(text)}`);
+  }
+  return { repo: repoId(ref.repo), number };
+}
+
+/** The Allowlist identity of a repository named on the command line: Home can show no repository
+ * the Allowlist does not hold, so one it does not hold is an error rather than an empty section. */
+function trackedOrThrow(text: string, tracked: string[]): string {
+  const repo = repoId(text);
+  if (!tracked.includes(repo)) throw new Error(`${text} is not a Tracked Repository`);
+  return repo;
 }
