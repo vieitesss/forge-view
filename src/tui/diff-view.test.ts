@@ -1081,10 +1081,8 @@ test("a wrapped patch measures its breaks once per width, not once per frame", (
 });
 
 /** One file of `lines` added lines, each long enough that a narrow pane wraps it and a wide one
- * does not: a patch much longer than the pane that shows it. */
-/** One file whose patch is `lines` added lines: a patch longer than any pane takes. The path is the
- * caller's, so a test that counts rows draws a file no highlighter reads, and one that counts ink
- * draws a file it does. */
+ * does not: a patch longer than any pane takes. The path is the caller's, so a test that counts rows
+ * draws a file no highlighter reads, and one that counts ink draws a file it does. */
 const longFile = (lines: number, path = "src/big.ts"): ChangedFile[] => [
   {
     path,
