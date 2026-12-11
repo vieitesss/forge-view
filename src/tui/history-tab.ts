@@ -326,11 +326,11 @@ function drawEntryBody(frame: Frame, pane: Rect, tab: HistoryTab, stop: HistoryS
 
 /**
  * Draws the History tab: the `newest first` line, then the entries top to bottom, the cursor's entry
- * banded and every body under its own header. The pane is scrolled so the cursor's whole entry shows
- * while it fits, as the other lists scroll to their focus. `panel` is the lay its bodies are built in:
- * they sit on the panel's colour, so each palette has a lay of its own.
+ * banded while the tab has the keys and every body under its own header. The pane is scrolled so the
+ * cursor's whole entry shows while it fits, as the other lists scroll to their focus. `panel` is the
+ * lay its bodies are built in: they sit on the panel's colour, so each palette has a lay of its own.
  */
-export function drawHistory(tab: HistoryTab, frame: Frame, pane: Rect, now: number, panel: Lay): void {
+export function drawHistory(tab: HistoryTab, frame: Frame, pane: Rect, focused: boolean, now: number, panel: Lay): void {
   const muted = frame.styles.style(frame.theme.muted);
   if (pane.rows < 1) return;
   if (!tab.entries.length) {
@@ -379,7 +379,7 @@ export function drawHistory(tab: HistoryTab, frame: Frame, pane: Rect, now: numb
     const y = content.y + start - tab.top;
     if (y + heights[i]! <= content.y) continue;
     if (y >= content.y + content.rows) break;
-    drawEntryHead(frame, content, stop, foldedIn(tab.folds, stop.entry), i === tab.cursor, y, now);
+    drawEntryHead(frame, content, stop, foldedIn(tab.folds, stop.entry), focused && i === tab.cursor, y, now);
     drawEntryBody(frame, content, tab, stop, y + 1, panel, now);
   }
 }

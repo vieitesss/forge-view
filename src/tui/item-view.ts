@@ -744,8 +744,9 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
         if (detail === null) loading(content);
         else if (content.rows > 0) drawDiff(frame, content, diffFor(detail), theme);
       } else if (state.tab === "history") {
+        // The narrow page draws the History only on its own tab, so there it always has the keys.
         if (detail === null) loading(content);
-        else drawHistory(historyFor(detail), frame, content, now, panelLay());
+        else drawHistory(historyFor(detail), frame, content, true, now, panelLay());
       }
     } else {
       // The split's Overview columns, a muted `│` divider, and the History in what the page has left.
@@ -763,9 +764,10 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
       for (let at = divider.y; at < bottom; at += 1) text(frame, divider.x, at, "│", between, divider);
       drawOverview(frame, rule, overview, item, columns);
       // The History draws in the whole pane: its ages and its bands reach the page's edge, and its
-      // prose keeps the readable measure `drawHistory` caps it to.
+      // prose keeps the readable measure `drawHistory` caps it to. Only the pane with the keys bands
+      // its cursor: the Overview is on screen beside it, and only one row may look selected.
       if (detail === null) loading(history);
-      else drawHistory(historyFor(detail), frame, history, now, panelLay());
+      else drawHistory(historyFor(detail), frame, history, state.tab === "history", now, panelLay());
     }
 
     if (linksTab.open && detail !== null) drawLinks(linksTab, frame, content, bottom, rowsOf(detail.item), detail.item, linksCache);

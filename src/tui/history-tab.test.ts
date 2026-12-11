@@ -102,7 +102,7 @@ interface Screen {
  * rows the page would draw. The keys are the tab's own; the `now` the ages are measured from is the
  * fake clock's, as the page reads it.
  */
-const show = (detail: HistorySource, options: { columns?: number; rows?: number } = {}): Screen => {
+const show = (detail: HistorySource, options: { columns?: number; rows?: number; focused?: boolean } = {}): Screen => {
   const tab = refreshHistory(createHistoryTab(), detail);
   const opened: string[] = [];
   // The History's bodies sit on the panel, in a lay of its own: a laid-out Markdown keeps the styles
@@ -116,7 +116,8 @@ const show = (detail: HistorySource, options: { columns?: number; rows?: number 
   const app = createTestApp({
     columns: options.columns ?? 120,
     rows: options.rows ?? 30,
-    view: (frame) => drawHistory(tab, frame, { ...frame.rect, x: frame.rect.x + 1, columns: Math.max(0, frame.rect.columns - 2) }, EPOCH, panelLay()),
+    view: (frame) =>
+      drawHistory(tab, frame, { ...frame.rect, x: frame.rect.x + 1, columns: Math.max(0, frame.rect.columns - 2) }, options.focused ?? true, EPOCH, panelLay()),
     keys: (key) => {
       const answer = keyHistory(tab, key, detail);
       if (typeof answer !== "object") return answer;
@@ -178,6 +179,16 @@ function proseWork() {
     },
   };
 }
+
+test("an unfocused History draws its entries without the cursor's band, where it stood", () => {
+  const focused = show(withHistory(), { rows: 40 });
+  expect(bandOf(focused)).toContain(NF.commit);
+
+  const unfocused = show(withHistory(), { rows: 40, focused: false });
+  // No row carries the band, and the entries stand exactly where the focused draw puts them.
+  expect(bandOf(unfocused)).toBe("");
+  expect(unfocused.screen()).toEqual(focused.screen());
+});
 
 test("the History tab draws its entries newest first, each with its kind and its age", () => {
   const page = show(withHistory(), { rows: 40 });

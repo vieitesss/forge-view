@@ -1477,6 +1477,21 @@ const bandOf = (page: Page): string => {
   return "";
 };
 
+/** The rows of the page that wear the focus band: the cursor's row in whichever pane has the keys. */
+const bandedRows = (page: Page): number[] => {
+  const lines = page.screen();
+  const at: number[] = [];
+  for (let y = 0; y < lines.length; y += 1) {
+    for (let x = 0; x < (lines[y]?.length ?? 0); x += 1) {
+      if (page.app.cell(x, y).bg === LIGHT.focusBg) {
+        at.push(y);
+        break;
+      }
+    }
+  }
+  return at;
+};
+
 /** `count` comments, newest first, each by its own author so a test can name the cursor's entry. */
 const notes = (count: number): Comment[] =>
   Array.from({ length: count }, (_, i) => {
@@ -2331,11 +2346,75 @@ test("2 and tab move the focus between the panes, and j scrolls only the focused
   expect(bandOf(page)).toContain("user02");
   expect(scrolledTo(page)).toBe("");
 
-  // `tab` hands the keys back to the Overview: `j` scrolls it, and the History's cursor stays.
+  // `tab` hands the keys back to the Overview: `j` scrolls it, and the History's cursor stays on
+  // its entry, which no longer wears the band — only the pane with the keys shows a selection.
   page.app.press("tab");
   page.app.press("j");
   expect(scrolledTo(page)).toBe("↑ 1 more line");
+  expect(bandOf(page)).toBe("");
+  expect(page.text()).toContain("user02");
+  // `tab` back: the band is on the entry the cursor held, not on the one the keys passed.
+  page.app.press("tab");
   expect(bandOf(page)).toContain("user02");
+});
+
+test("the wide page bands the History's cursor only while the History has the keys", () => {
+  const page = show({ columns: 160, rows: 24 });
+  page.store.track("acme/busy");
+  page.store.putItem("acme/busy", 7, detail(pr("acme/busy", 7), { comments: notes(12) }));
+
+  // The Overview has the keys when the page opens: the History's cursor is drawn as no selection, so
+  // only the pane the keys go to shows one.
+  expect(page.text()).toContain("Body of 7");
+  expect(page.text()).toContain("user01");
+  expect(bandedRows(page)).toEqual([]);
+
+  // `tab` to the History: the cursor stands where it did, on its first entry, and there it bands.
+  page.app.press("tab");
+  expect(bandOf(page)).toContain("user01");
+  expect(bandedRows(page)).toHaveLength(1);
+  page.app.press("j");
+  page.app.press("j");
+  expect(bandOf(page)).toContain("user03");
+
+  // The Overview again: the band is gone, and the cursor stays on its entry for the next `tab`.
+  page.app.press("1");
+  expect(bandedRows(page)).toEqual([]);
+  page.app.press("tab");
+  expect(bandOf(page)).toContain("user03");
+});
+
+test("a refresh under the Overview leaves the History's cursor on its entry", () => {
+  const page = show({ columns: 160, rows: 24 });
+  page.store.track("acme/busy");
+  page.store.putItem("acme/busy", 7, detail(pr("acme/busy", 7), { comments: notes(12) }));
+  page.app.press("2");
+  page.app.press("j");
+  page.app.press("j");
+  expect(bandOf(page)).toContain("user03");
+  page.app.press("1");
+  expect(bandedRows(page)).toEqual([]);
+
+  // A poll lands with a newer entry above the cursor: the band stays off while the Overview has the
+  // keys, and the cursor is on its own entry when the History gets them back.
+  const refreshed = [...notes(12), said("issuecomment-00", ago(30 * MINUTE), "Note 00", { author: "user00" })];
+  page.store.putItem("acme/busy", 7, detail(pr("acme/busy", 7), { comments: refreshed }));
+  expect(page.text()).toContain("user00");
+  expect(bandedRows(page)).toEqual([]);
+  page.app.press("2");
+  expect(bandOf(page)).toContain("user03");
+});
+
+test("the narrow page's History tab keeps the cursor's band", () => {
+  const page = show({ columns: 120, rows: 24 });
+  page.store.track("acme/busy");
+  page.store.putItem("acme/busy", 7, detail(pr("acme/busy", 7), { comments: notes(3) }));
+
+  // Below the two panes the History draws only on its own tab, so its cursor always has the band.
+  expect(page.text()).not.toContain("user01");
+  page.app.press("2");
+  expect(bandOf(page)).toContain("user01");
+  expect(bandedRows(page)).toHaveLength(1);
 });
 
 test("an Issue at 160 columns gets the two panes and no Diff tab", () => {
