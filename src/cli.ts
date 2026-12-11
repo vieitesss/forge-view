@@ -5,11 +5,11 @@
 // an agent reads instead of drawing a page.
 
 import { systemClock, type Clock } from "./clock.ts";
-import { fetchItem, spawnRunner, type GhRunner } from "./github/index.ts";
+import { fetchItem, spawnRunner, unresolved, type GhRunner } from "./github/index.ts";
 import { NOTHING, NO_REPOSITORIES, ago, homeSection, type HomeSection } from "./home.ts";
 import { itemMark } from "./marks.ts";
 import { parseItemText, repoId } from "./repo-id.ts";
-import type { Store } from "./store/index.ts";
+import type { PinOutcome, Store } from "./store/index.ts";
 import { PIN_REFUSED, track } from "./track.ts";
 
 export const USAGE = `usage: fv [command] [--review]
@@ -113,7 +113,7 @@ export async function allowlistCommand(store: Store, args: string[], runner: GhR
  *
  * A pin is the store's own: it refuses a repository outside the Allowlist, a PR and an Issue known
  * closed, in the words every front end shows. A missing Item is the one refusal read again from
- * GitHub — that one Issue, fetched and cached — and then pinned. The store checks the Allowlist
+ * GitHub — that one Item, fetched and cached — and then pinned. The store checks the Allowlist
  * before it looks the Item up, so no read here is for a repository outside it.
  */
 export async function pinsCommand(store: Store, args: string[], runner: GhRunner = spawnRunner): Promise<string[]> {
@@ -128,12 +128,49 @@ export async function pinsCommand(store: Store, args: string[], runner: GhRunner
     return [`unpinned ${pinned}`];
   }
   let outcome = store.pin(repo, number);
-  if (outcome === "missing") {
-    store.putItem(repo, number, await fetchItem(repo, "issue", number, runner));
-    outcome = store.pin(repo, number);
-  }
+  if (outcome === "missing") outcome = await pinFromGitHub(store, repo, number, runner);
   if (outcome !== "pinned") throw new Error(PIN_REFUSED[outcome]);
   return [`pinned ${pinned}`];
+}
+
+/**
+ * Pins an Item the cache does not hold, by reading that one Item from GitHub and caching it. GitHub
+ * refusing the Issue read because it has no such Issue is no failed read: the number names a PR or
+ * nothing at all, which is what the PR read tells apart. Any other refusal, and any read that never
+ * reached GitHub, is GitHub's to answer for.
+ */
+async function pinFromGitHub(store: Store, repo: string, number: number, runner: GhRunner): Promise<PinOutcome> {
+  try {
+    store.putItem(repo, number, await fetchItem(repo, "issue", number, runner));
+  } catch (error) {
+    if (!absent(error)) throw error;
+    return (await isPullRequest(repo, number, runner)) ? "not-an-issue" : "missing";
+  }
+  return store.pin(repo, number);
+}
+
+/**
+ * Whether GitHub has a PR at `repo#number`. A read that never reached GitHub still throws: the only
+ * answer a caller can act on here is GitHub's own word for a node it has not got.
+ */
+async function isPullRequest(repo: string, number: number, runner: GhRunner): Promise<boolean> {
+  try {
+    await fetchItem(repo, "pr", number, runner);
+    return true;
+  } catch (error) {
+    if (absent(error)) return false;
+    throw error;
+  }
+}
+
+/**
+ * Whether a failed read is GitHub's word for an Item the account has not got. `unresolved` reads the
+ * words the Issue query gets; the PR query names a `PullRequest` instead, which those words do not
+ * cover, and the web route's not-found choice stays with the Issue query's alone.
+ */
+function absent(error: unknown): boolean {
+  const message = error instanceof Error ? error.message : null;
+  return unresolved(message) || (message !== null && /Could not resolve to a PullRequest\b/.test(message));
 }
 
 /** What `fv home` reads besides the store: the time its ages are read against, and the poller's
