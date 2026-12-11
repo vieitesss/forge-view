@@ -47,22 +47,33 @@ tmx() { tmux -L "$sock" "$@"; }
 ## The main checkout is the first `worktree` line of `git worktree list --porcelain`.
 main_checkout() { git worktree list --porcelain | sed -n 's/^worktree //p' | head -1; }
 
+## A path as one sqlite dot-command word. `.backup` ends a single-quoted word at the first `'`, so a
+## checkout path holding one would arrive as two words and the copy would fail: the path goes in
+## double quotes, which pass any `'` through, and only `\` and `"` need escaping inside them.
+sqlite_word() { local p="${1//\\/\\\\}"; printf '"%s"' "${p//\"/\\\"}"; }
+
 ## A worktree starts from the main checkout's store, through SQLite's own backup, so the TUI and
 ## the sandbox have data to draw. Skipped when this checkout has a store, when the main checkout is
 ## this one, and when the main checkout has none; `--fresh` wants an empty store and skips it too.
 ensure_store() {
-  local main
+  local main target out
   [ -f "$root/.sandbox/forge-view.db" ] && return 0
   main="$(main_checkout)"
   if [ -z "$main" ] || [ "$main" = "$root" ] || [ ! -f "$main/.sandbox/forge-view.db" ]; then return 0; fi
   mkdir -p "$root/.sandbox"
   # A store that is gone leaves its write-ahead log behind; a mismatched one would spoil the copy.
   rm -f "$root/.sandbox/forge-view.db-wal" "$root/.sandbox/forge-view.db-shm"
-  # `-readonly` cannot open a WAL store whose last connection closed (SQLite: "unable to open
-  # database file (14)", because it would have to create the -shm), so a read-write connection is
-  # the fallback. It reads the store and lets SQLite keep that bookkeeping; it never writes data.
-  sqlite3 -readonly "$main/.sandbox/forge-view.db" ".backup '$root/.sandbox/forge-view.db'" ||
-    sqlite3 "$main/.sandbox/forge-view.db" ".backup '$root/.sandbox/forge-view.db'"
+  target="$(sqlite_word "$root/.sandbox/forge-view.db")"
+  if ! out="$(sqlite3 -readonly "$main/.sandbox/forge-view.db" ".backup $target" 2>&1)"; then
+    case "$out" in
+      # The one failure the fallback is for: `-readonly` cannot open a WAL store whose last
+      # connection closed (SQLite: "unable to open database file (14)", because it would have to
+      # create the -shm). That connection reads the store and lets SQLite keep the bookkeeping; it
+      # never writes data. Any other failure is a real one, and gets no read-write connection.
+      *"unable to open database file"*) sqlite3 "$main/.sandbox/forge-view.db" ".backup $target" ;;
+      *) printf '%s\n' "$out" >&2; return 1 ;;
+    esac
+  fi
   echo "copied .sandbox/forge-view.db from $main"
 }
 
