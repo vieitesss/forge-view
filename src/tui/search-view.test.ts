@@ -250,9 +250,11 @@ test("left and right move the caret in the query, and a letter lands where it is
   shown.app.type("x");
   expect(shown.state().query).toBe("provisionxer");
   expect(shown.state().caret).toBe(10);
-  // The block cursor sits on the cell the next letter goes in, the letter it stands in front of
-  // hidden by it, rather than after the last character as it did when the query only appended.
-  expect(shown.lines()[1]).toContain("/ provisionx▉r");
+  // The caret sits on the cell the next letter goes in, and the letter it stands before keeps its
+  // own cell, in inverse video: the query shows every character it holds.
+  expect(shown.lines()[1]).toContain("/ provisionxer");
+  const row = shown.lines()[1] ?? "";
+  expect(shown.app.cell(row.indexOf("/ provisionxer") + 12, 1).inverse).toBe(true);
 
   shown.press("right");
   shown.press("right");
@@ -284,21 +286,30 @@ test("a query wider than the row keeps the caret's cell on screen, and home goes
   const query = "alpha beta gamma delta epsilon zeta eta theta iota";
   const shown = overlay(query, index, 16, 40);
   const row = (): string => shown.lines()[1] ?? "";
+  /** Whether the cell `text` starts at on the query row is the one the caret drew. */
+  const inversed = (text: string): boolean => {
+    const at = shown.app.find(text);
+    return at !== null && shown.app.cell(at.x, at.y).inverse;
+  };
 
-  // The caret is on the row, at its right end, with the query scrolled under it.
+  // The caret is on the row, past the query's last character, with the query scrolled under it.
   expect(row().indexOf("▉")).toBeGreaterThan(0);
   expect(row()).toContain("theta iota▉");
   // What the row scrolled past is not drawn: the caret never runs off the row's own edge.
   expect(row()).not.toContain("alpha");
   expect(shown.app.cell(row().indexOf("▉"), 1).text).toBe("▉");
 
-  // A caret moved one character left stays where the row shows it, over the letter it stands before.
+  // A caret moved one character left stays where the row shows it, on the letter it stands before.
   shown.press("left");
-  expect(row()).toContain("theta iot▉");
+  expect(row()).toContain("theta iota");
+  expect(row()).not.toContain("▉");
+  expect(inversed("iota")).toBe(false);
+  expect(shown.app.cell((shown.app.find("theta iota")?.x ?? 0) + 9, 1).inverse).toBe(true);
 
   // Home brings the query's start back, and the caret with it.
   shown.press("home");
-  expect(row()).toContain("/ ▉lpha beta gamma");
+  expect(row()).toContain("/ alpha beta gamma");
+  expect(inversed("alpha")).toBe(true);
 });
 
 test("the results keep their cursor while the caret moves, and a new value resets it", () => {
@@ -314,6 +325,58 @@ test("the results keep their cursor while the caret moves, and a new value reset
   // A letter is a new query: the results start again from their first row.
   shown.app.type("f");
   expect(shown.state()).toMatchObject({ cursor: 0, top: 0, query: "fprovisioner" });
+});
+
+test("the caret draws the character under it in inverse video, and the block only past the end", () => {
+  const shown = overlay("abc界d", index, 16, 60);
+  const row = (): string => shown.lines()[1] ?? "";
+  /** The query row's cells from the query's first character on, as each is drawn. */
+  const drawn = (): { text: string; inverse: boolean }[] => {
+    const at = shown.app.find("/ abc界d");
+    if (at === null) throw new Error("the query row does not draw the whole query");
+    return Array.from({ length: 6 }, (_, step) => shown.app.cell(at.x + 2 + step, at.y)).map((cell) => ({
+      text: cell.text,
+      inverse: cell.inverse,
+    }));
+  };
+
+  // Past the end of the query the caret has a cell of its own: the block, after the last character.
+  expect(row()).toContain("/ abc界d▉");
+
+  // One left: the caret stands on `d`, which keeps its cell, drawn in inverse video.
+  shown.press("left");
+  expect(row()).toContain("/ abc界d");
+  expect(row()).not.toContain("▉");
+  expect(drawn()[5]).toEqual({ text: "d", inverse: true });
+
+  // One more: the caret stands on the wide `界`, which keeps both of its cells, in inverse video.
+  shown.press("left");
+  expect(drawn()[3]).toEqual({ text: "界", inverse: true });
+  expect(drawn()[4]).toEqual({ text: "", inverse: true });
+
+  // One more: the caret stands on `c`, and nothing else on the row is inverse.
+  shown.press("left");
+  expect(row()).toContain("/ abc界d");
+  expect(drawn().filter((cell) => cell.inverse)).toEqual([{ text: "c", inverse: true }]);
+});
+
+test("ctrl-w deletes the word before the caret while the results have the keys", () => {
+  const shown = overlay("token refresh");
+  shown.press("tab");
+  expect(shown.state().focus).toBe("results");
+
+  // The word before the caret goes in either focus, as it did before the caret moved into the
+  // query: the results have no key of their own for it.
+  shown.press("ctrl+w");
+  expect(shown.state()).toMatchObject({ query: "token ", caret: 6 });
+
+  // `alt-backspace` is the same word-delete, as the keymap names the two together.
+  shown.press("alt+backspace");
+  expect(shown.state()).toMatchObject({ query: "", caret: 0 });
+
+  // The rest of the results' keys are the results': a letter is still a key, not a letter.
+  shown.app.type("j");
+  expect(shown.state().query).toBe("");
 });
 
 test("backspace deletes before the caret, not at the end of the query", () => {

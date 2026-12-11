@@ -449,7 +449,7 @@ test("`?` with the results focused shows the keys Search answers", async () => {
   expect(text).toContain("type at the query's caret");
   // The query edits like a shell line, and the help says which keys do it.
   expect(text).toContain("← →, alt-← alt-→");
-  expect(text).toContain("home end");
+  expect(text).toContain("home end, ctrl-a ctrl-e");
   expect(text).toContain("gg / G, ctrl-t ctrl-g");
   // The keys that reach past Search, under the section every screen's help opens with.
   expect(text).toContain("Everywhere");
@@ -483,6 +483,80 @@ const typed = (text: string): Key => ({
   alt: false,
   shift: false,
   alone: true,
+});
+
+test("a key that only moves the caret redraws it, and is the overlay's to answer", () => {
+  const clock = fakeClock();
+  const store = openStore(":memory:", clock);
+  const body: Rect = { x: 0, y: 1, columns: 120, rows: 28 };
+  const screen = searchScreen(
+    {
+      store,
+      poller: {
+        status: () => ({ repos: [], backedOffUntil: null }),
+        refreshRepo: async () => {},
+        refreshMissing: () => {},
+      },
+      clock,
+      open: () => {},
+      redraw: () => {},
+      item: bareScreen,
+    },
+    bareScreen(),
+  );
+  const app = createTestApp({
+    columns: 120,
+    rows: 30,
+    view: (frame: Frame) => {
+      screen.draw(frame, body);
+    },
+    // The screen's own answer, as the app reads it: a `false` keeps the old frame on screen.
+    keys: (pressed: Key, frame: Frame) => screen.key(pressed, frame) === true,
+  });
+  /** The query row. */
+  const row = (): string => app.screen().find((line) => line.includes("/ ")) ?? "";
+  /** What the caret drew in inverse video: the character it stands on, or nothing past the end. */
+  const caret = (): string => {
+    const y = app.screen().indexOf(row());
+    const at = row().indexOf("/ abc") + 2;
+    return Array.from({ length: 4 }, (_, step) => app.cell(at + step, y))
+      .filter((cell) => cell.inverse)
+      .map((cell) => cell.text)
+      .join("");
+  };
+
+  app.type("abc");
+  app.settle();
+  expect(row()).toContain("/ abc▉");
+
+  // Every key that only moves the caret draws it where it left it: the screen answers the key
+  // itself, instead of leaving it to the app to answer and the frame where it was.
+  app.press("left");
+  app.settle();
+  expect(caret()).toBe("c");
+
+  app.press("right");
+  app.settle();
+  expect(caret()).toBe("");
+  expect(row()).toContain("/ abc▉");
+
+  app.press("home");
+  app.settle();
+  expect(caret()).toBe("a");
+
+  app.press("end");
+  app.settle();
+  expect(caret()).toBe("");
+  expect(row()).toContain("/ abc▉");
+
+  app.press("alt+left");
+  app.settle();
+  expect(caret()).toBe("a");
+
+  app.press("alt+right");
+  app.settle();
+  expect(caret()).toBe("");
+  expect(row()).toContain("/ abc▉");
 });
 
 test("Search builds its index once a pass, and a keystroke matches the query in the one it built", async () => {
@@ -617,6 +691,12 @@ test("`?` names the screen and groups its keys, and lists every key Search answe
       "q",
       "esc ctrl-c",
       "letters",
+      "← →, alt-← alt-→",
+      "home end, ctrl-a ctrl-e",
+      "ctrl-← ctrl-→",
+      "backspace delete",
+      "ctrl-d alt-d, ctrl-k",
+      "ctrl-u ctrl-w, alt-backspace",
       "tab",
       "ctrl-n ctrl-p, ↓ ↑",
       "j k",

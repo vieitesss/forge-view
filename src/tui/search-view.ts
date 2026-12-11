@@ -2,7 +2,7 @@
 // what every key does to them. src/search.ts decides what matches; this module draws that and
 // turns the row under the cursor into the intent the screen performs.
 
-import { clusterAt, clusterEnd, createTextEditing, text, truncate, widthOf, wrap, type Frame, type Key, type Rect, type StyleInput } from "tui";
+import { clusterAt, clusterEnd, clusterWidth, createTextEditing, text, truncate, widthOf, wrap, type Frame, type Key, type Rect, type StyleInput } from "tui";
 
 import type { ItemKind, ItemState } from "../github/types.ts";
 import { ago } from "../home.ts";
@@ -32,6 +32,9 @@ const GROUP_LABELS: ReadonlyArray<readonly [string, (groups: SearchGroups) => Se
 /** The shell line's edits, which the query answers to: arrows, Home/End, a word at a time, and the
  * ctrl and alt bindings `tui` names (see `docs/tui-keymap.md`). */
 const { edit: editText } = createTextEditing();
+
+/** What one edit of the query leaves: its value, where the caret sits in it, and why it changed. */
+type Edit = NonNullable<ReturnType<typeof editText>>;
 
 /** What the keys are on: the query row, or the results under it. */
 export type SearchFocus = "query" | "results";
@@ -205,17 +208,26 @@ export function draw(frame: Frame, rect: Rect, over: Rect, state: SearchState, g
   }, over);
   if (inner.columns < 12 || inner.rows < 3) return;
 
-  // The query row: the prompt, what is typed, and the block cursor where the caret is.
+  // The query row: the prompt, what is typed, and the caret where it stands.
   text(frame, inner.x + 2, inner.y, "/", styles.style({ bold: true }), inner);
-  // The query keeps the row, scrolling sideways under the caret, with a cell either side of it.
+  // The query scrolls sideways so the caret is never the part the row cuts off; the results keep the
+  // row still.
   const room = Math.max(0, inner.columns - 6);
   const caret = Math.max(0, Math.min(state.caret, state.query.length));
-  // The results keep the row still; the query scrolls sideways, so the caret is never the part the
-  // row cuts off.
   const start = state.focus === "query" ? firstShown(state.query, caret, room) : 0;
-  text(frame, inner.x + 4, inner.y, truncate(state.query.slice(start), room), styles.style({}), inner);
+  const queryX = inner.x + 4;
+  text(frame, queryX, inner.y, truncate(state.query.slice(start), room), styles.style({}), inner);
   if (state.focus === "query") {
-    text(frame, inner.x + 4 + widthOf(state.query.slice(start, caret)), inner.y, "▉", muted, inner);
+    // The caret is drawn where it stands: the character under it, in inverse video, keeps its own
+    // cells — both of them, for a wide one — and past the query's end the block stands in the cell
+    // the next letter goes in.
+    const caretX = queryX + widthOf(state.query.slice(start, caret));
+    if (caret < state.query.length) {
+      const end = clusterEnd(clusterAt(state.query, caret));
+      text(frame, caretX, inner.y, state.query.slice(caret, end), styles.style({ inverse: true }), inner);
+    } else {
+      text(frame, caretX, inner.y, "▉", muted, inner);
+    }
   }
   drawRule(frame, { x: inner.x, y: inner.y + 1, columns: inner.columns, rows: 1 });
 
@@ -358,14 +370,22 @@ function rowIntent(row: SearchRow, typed: string): SearchIntent | null {
   }
 }
 
-/** Where the query row starts showing `query`: as far in as it must scroll for the caret and its own
- * cell to fit in `room` columns. The caret's line is one line, so this only ever moves right. */
+/** Where the query row starts showing `query`: as far in as it must scroll for what is before the
+ * caret and the caret's own cells — the character under it, or the block past its end — to fit in
+ * `room` columns, so the row never cuts the caret's character in half. The caret's line is one line,
+ * so this only ever moves right. */
 function firstShown(query: string, caret: number, room: number): number {
-  const widest = Math.max(0, room - 1);
+  const caretWidth = caret < query.length ? clusterWidth(clusterAt(query, caret)) : 1;
+  const widest = Math.max(0, room - caretWidth);
   let start = 0;
   while (start < caret && widthOf(query.slice(start, caret)) > widest) start = clusterEnd(clusterAt(query, start));
   return start;
 }
+
+/** The keys that delete the word before the caret: the query's in either focus, since the results
+ * have no key of their own for them. */
+const wordDelete = (input: Key): boolean =>
+  (input.ctrl && input.text === "w") || (input.alt && input.name === "backspace");
 
 /**
  * Applies one key: the state it leaves, and what it asks the screen to do. `groups` is the same
@@ -385,6 +405,10 @@ export function key(state: SearchState, input: Key, groups: SearchGroups): { sta
   const typed = (query: string, caret = query.length): SearchState => ({ ...base, query, caret, cursor: 0, top: 0 });
   const move = (to: number): SearchState => ({ ...base, cursor: Math.max(0, Math.min(last, to)) });
   const act = (intent: SearchIntent): { state: SearchState; intent: SearchIntent } => ({ state: base, intent });
+  /** The state an edit of the query leaves: a new value starts the results again, a bare caret move
+   * leaves the row where it was. */
+  const edited = (edit: Edit): SearchState =>
+    edit.reason === "input-change" ? typed(edit.value, edit.cursor) : { ...base, caret: edit.cursor };
 
   if (input.name === "escape" || (input.ctrl && input.text === "c")) return act({ close: true });
   if (input.name === "tab") return { state: { ...base, focus: base.focus === "query" ? "results" : "query" }, intent: null };
@@ -400,12 +424,14 @@ export function key(state: SearchState, input: Key, groups: SearchGroups): { sta
     // is edited, at the caret rather than at its end.
     if (input.ctrl && input.text === "u") return { state: typed(""), intent: null };
     const edit = editText({ value: base.query, cursor: base.caret }, input);
-    if (edit) {
-      // A new value resets the results' cursor; a bare caret move leaves the row where it was.
-      const next = edit.reason === "input-change" ? typed(edit.value, edit.cursor) : { ...base, caret: edit.cursor };
-      return { state: next, intent: null };
-    }
+    if (edit) return { state: edited(edit), intent: null };
   } else {
+    // The word-delete keys reach the query from the results too: the results have nothing else for
+    // them, and the keymap gives them the query in either focus.
+    if (wordDelete(input)) {
+      const edit = editText({ value: base.query, cursor: base.caret }, input);
+      if (edit) return { state: edited(edit), intent: null };
+    }
     // The chord first: `gg` goes to the first row, a lone `g` waits there for its second, and a `g`
     // before any other key is forgotten. The results have the list keys the keymap gives a list, and
     // `/` back to the query.

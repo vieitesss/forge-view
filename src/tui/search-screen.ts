@@ -51,18 +51,21 @@ const HELP: readonly HelpSection[] = [
     entries: [
       ["letters", "type at the query's caret"],
       ["← →, alt-← alt-→", "move in the query, a character or a word at a time"],
-      ["home end", "the query's start / end"],
+      ["ctrl-← ctrl-→", "move it a word at a time"],
+      ["home end, ctrl-a ctrl-e", "the query's start / end"],
+      ["backspace delete", "delete before / at the caret"],
+      ["ctrl-d alt-d, ctrl-k", "delete at the caret, a word after, to the end"],
       ["tab", "switch between the query and the results"],
       ["ctrl-n ctrl-p, ↓ ↑", "move in the results"],
       ["j k", "move in the results"],
-      ["d u, ctrl-d ctrl-u", "half a page"],
+      ["d u, ctrl-d ctrl-u", "half a page of results"],
       ["gg / G, ctrl-t ctrl-g", "first result / last result"],
       ["enter l", "open the result under the cursor"],
       ["p", "pin or unpin the Issue"],
       ["x", "untrack the repository"],
       ["o", "open on GitHub"],
       ["y", "copy the link"],
-      ["ctrl-u ctrl-w", "clear the query / delete the word before the caret"],
+      ["ctrl-u ctrl-w, alt-backspace", "clear the query / delete the word before the caret"],
     ],
   },
 ];
@@ -187,8 +190,14 @@ export function searchScreen(deps: SearchDeps, under: Screen): Screen {
     const next = searchKey(state, input, groups());
     state = next.state;
     if (next.intent !== null) return apply(next.intent, frame);
-    // A key the overlay left alone is the app's to answer, as it is on every other screen.
-    return before.query !== state.query || before.cursor !== state.cursor || before.focus !== state.focus;
+    // A key the overlay left alone is the app's to answer, as it is on every other screen. A key
+    // that only moved the caret is the overlay's own: the query row redraws it where it stands.
+    return (
+      before.query !== state.query ||
+      before.caret !== state.caret ||
+      before.cursor !== state.cursor ||
+      before.focus !== state.focus
+    );
   }
 
   function draw(frame: Frame, body: Rect): string | null {
