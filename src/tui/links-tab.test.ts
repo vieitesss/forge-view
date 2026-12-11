@@ -8,7 +8,7 @@ import { openStore } from "../store/index.ts";
 import type { Store } from "../store/index.ts";
 import { NF } from "./icons.ts";
 import { createLinksTab, drawLinks, keyLinks, linksFooter, openLinks, type LinksCache, type LinksTab } from "./links-tab.ts";
-import { LIGHT, DARK, usePalette } from "./palette.ts";
+import { LIGHT, DARK, palette, usePalette } from "./palette.ts";
 
 /** Each test draws in the light scheme, whatever one it switched to. */
 afterEach(() => usePalette(LIGHT));
@@ -90,7 +90,7 @@ const focused = (page: Screen, ref: string): boolean => {
   const lines = page.screen();
   const y = lines.findIndex((line) => line.includes(ref));
   if (y < 0) return false;
-  return page.app.cell(lines[y]!.indexOf(ref), y).bg === LIGHT.focusBg;
+  return page.app.cell(lines[y]!.indexOf(ref), y).bg === palette().focusBg;
 };
 
 interface Screen {

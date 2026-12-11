@@ -10,7 +10,7 @@ import { screenStack } from "./app.ts";
 import * as proseBody from "./body.ts";
 import { homeScreen } from "./home.ts";
 import { NF } from "./icons.ts";
-import { DARK, LIGHT, usePalette, type Palette } from "./palette.ts";
+import { DARK, LIGHT, palette, usePalette, type Palette } from "./palette.ts";
 import { itemScreen } from "./item-view.ts";
 import type { Screen } from "./screen.ts";
 
@@ -1490,7 +1490,7 @@ const bandOf = (page: Page): string => {
   const lines = page.screen();
   for (let y = 0; y < lines.length; y += 1) {
     for (let x = 0; x < (lines[y]?.length ?? 0); x += 1) {
-      if (page.app.cell(x, y).bg === LIGHT.focusBg) return lines[y]!.trimStart();
+      if (page.app.cell(x, y).bg === palette().focusBg) return lines[y]!.trimStart();
     }
   }
   return "";
@@ -1502,7 +1502,7 @@ const bandedRows = (page: Page): number[] => {
   const at: number[] = [];
   for (let y = 0; y < lines.length; y += 1) {
     for (let x = 0; x < (lines[y]?.length ?? 0); x += 1) {
-      if (page.app.cell(x, y).bg === LIGHT.focusBg) {
+      if (page.app.cell(x, y).bg === palette().focusBg) {
         at.push(y);
         break;
       }

@@ -5,7 +5,7 @@ import type { ChangedFile } from "../github/index.ts";
 import { whenHighlighted } from "../highlight.ts";
 import { DIFF_HINTS, DIFF_SECTIONS, builtLineLists, createDiffView, diffKey, diffTop, drawDiff, measuredBreaks, measuredHeights, revealLine, truncateMiddle, type DiffRemembered } from "./diff-view.ts";
 import { FRAME_LINES, tokenisedLines } from "../diff-ink.ts";
-import { DARK, LIGHT, usePalette } from "./palette.ts";
+import { DARK, LIGHT, palette, usePalette } from "./palette.ts";
 import type { PaneIntent } from "./screen.ts";
 
 /** The sketch's PR: a workflow file, a nested directory of two files, a second directory, a
@@ -152,7 +152,7 @@ const show = (
   const bandRow = (): number => {
     const lines = draw();
     for (let y = 0; y < lines.length; y++)
-      for (let x = 0; x < (lines[y]?.length ?? 0); x++) if (app.cell(x, y).bg === LIGHT.focusBg) return y;
+      for (let x = 0; x < (lines[y]?.length ?? 0); x++) if (app.cell(x, y).bg === palette().focusBg) return y;
     return 0;
   };
 
@@ -169,7 +169,7 @@ const show = (
   const band = (): string => {
     const y = bandRow();
     const line = draw()[y] ?? "";
-    for (let x = 0; x < line.length; x++) if (app.cell(x, y).bg === LIGHT.focusBg) return line.slice(x);
+    for (let x = 0; x < line.length; x++) if (app.cell(x, y).bg === palette().focusBg) return line.slice(x);
     return "";
   };
   return {
@@ -184,8 +184,8 @@ const show = (
     diff: () => draw().map((line) => line.slice(diffX).replace(/[│┃]$/, "")),
     tree: () => draw().map((line) => line.slice(0, treeEdge)),
     cursor: band,
-    treeCursor: () => treeRowOf(LIGHT.focusBg),
-    treeMark: () => treeRowOf(LIGHT.markBg),
+    treeCursor: () => treeRowOf(palette().focusBg),
+    treeMark: () => treeRowOf(palette().markBg),
     bandRow,
   };
 };
@@ -879,7 +879,7 @@ const bandRows = (screen: Screen): number[] => {
   const rows: number[] = [];
   screen.draw().forEach((line, y) => {
     for (let x = 0; x < line.length; x++) {
-      if (screen.app.cell(x, y).bg !== LIGHT.focusBg) continue;
+      if (screen.app.cell(x, y).bg !== palette().focusBg) continue;
       rows.push(y);
       return;
     }
@@ -1367,7 +1367,7 @@ test("a narrower pane re-wraps the cursor's line, and the band grows with it", (
     let rows = 0;
     for (let y = 0; y < lines.length; y++) {
       for (let x = 0; x < 200; x++) {
-        if (screen.app.cell(x, y).bg !== LIGHT.focusBg) continue;
+        if (screen.app.cell(x, y).bg !== palette().focusBg) continue;
         rows++;
         break;
       }

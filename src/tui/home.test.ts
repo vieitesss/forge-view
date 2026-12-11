@@ -10,7 +10,7 @@ import type { Store } from "../store/index.ts";
 import { screenStack } from "./app.ts";
 import { COPIED_MS } from "./chrome.ts";
 import { homeScreen } from "./home.ts";
-import { DARK, LIGHT, usePalette } from "./palette.ts";
+import { DARK, LIGHT, palette, usePalette } from "./palette.ts";
 import { PREVIEW_MIN_COLUMNS } from "./preview.ts";
 import { NF } from "./icons.ts";
 
@@ -635,7 +635,7 @@ test("the Preview counts incoming Links an Item has no Links of its own to", asy
 /** The focus is on `#number`: its row sits on the focus background. */
 const focused = (screen: Screen, number: number): boolean => {
   const y = screen.screen().findIndex((line) => line.includes(`${NF.pullRequest} #${number} `));
-  return y >= 0 && screen.app.cell(1, y).bg === LIGHT.focusBg;
+  return y >= 0 && screen.app.cell(1, y).bg === palette().focusBg;
 };
 
 test("G and gg go to the ends of the Items, past the header over them", async () => {

@@ -146,7 +146,7 @@ const bandOf = (page: Screen): string => {
   const lines = page.screen();
   for (let y = 0; y < lines.length; y += 1) {
     for (let x = 0; x < (lines[y]?.length ?? 0); x += 1) {
-      if (page.app.cell(x, y).bg === LIGHT.focusBg) return lines[y]!.trimStart();
+      if (page.app.cell(x, y).bg === palette().focusBg) return lines[y]!.trimStart();
     }
   }
   return "";
@@ -309,6 +309,8 @@ test("a comment's body sits on the panel, in either palette", () => {
   onPanel(LIGHT);
   usePalette(DARK);
   onPanel(DARK);
+  // The band the dark set draws is the one the helper finds, so it names the row the tab bands.
+  expect(bandOf(page)).toContain("rgarcia-prefapp");
 });
 
 test("a review with no body draws no body row, its first thread follows its header", () => {
