@@ -2,14 +2,14 @@
 // its flags in words, its Link count, and its body from wherever the owner has scrolled it, with
 // the scroll markers that say how much is above and below. Every list screen shows one.
 
-import { drawBox, drawLines, text, truncate, widthOf, wrap, type Frame, type Key, type Rect } from "tui";
+import { drawLines, text, truncate, widthOf, wrap, type Frame, type Key, type Rect } from "tui";
 
 import type { Item, ListedPR } from "../github/index.ts";
 import { linkRows } from "../github/links.ts";
 import { ago } from "../home.ts";
 import { itemMark, type Tone } from "../marks.ts";
 import type { Store } from "../store/index.ts";
-import { ageText, drawScrollMark } from "./chrome.ts";
+import { ageText, drawPane, drawScrollMark } from "./chrome.ts";
 import { drawn, flagWords, type Drawn } from "./icons.ts";
 import type { ItemRow } from "./item-list.ts";
 import type { Lay } from "./markdown.ts";
@@ -116,11 +116,7 @@ export function keyPreview(view: PreviewView, input: Key): boolean {
 export function drawRepoPreview(frame: Frame, rect: Rect, summary: RepoPreview, now: number, view: PreviewView): void {
   const { styles, theme } = frame;
   const muted = styles.style(theme.muted);
-  const inner = drawBox(frame.cells, rect, {
-    style: styles.style(theme.border),
-    title: " Preview ",
-    titleStyle: muted,
-  });
+  const inner = drawPane(frame, rect, { title: "Preview", focused: false });
   view.max = 0;
   if (inner.columns < 4 || inner.rows < 1) return;
   let y = inner.y;
@@ -151,11 +147,7 @@ export function drawRepoPreview(frame: Frame, rect: Rect, summary: RepoPreview, 
 export function drawPreview(frame: Frame, rect: Rect, subject: PreviewSubject | null, now: number, lay: Lay, view: PreviewView): void {
   const { styles, theme } = frame;
   const muted = styles.style(theme.muted);
-  const inner = drawBox(frame.cells, rect, {
-    style: styles.style(theme.border),
-    title: " Preview ",
-    titleStyle: styles.style(theme.muted),
-  });
+  const inner = drawPane(frame, rect, { title: "Preview", focused: false });
   if (inner.columns < 4 || inner.rows < 1 || !subject) {
     view.max = 0;
     return;

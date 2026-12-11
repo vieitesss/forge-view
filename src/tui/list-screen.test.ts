@@ -174,14 +174,14 @@ test("j and k move one Item, the arrows with them, and d and u half a page of ro
 
 test("d and u move half of what the list shows, counted in rows, not in Items", () => {
   const shown = show(items(12), { columns: 99, rows: 24 });
-  // Twenty-four rows of a two-row list: `pageOf`'s half page is six Items.
+  // Twenty-four rows, less the box's two borders: `pageOf`'s half page is five Items.
   shown.press("d");
-  expect(shown.at()).toBe(6);
+  expect(shown.at()).toBe(5);
   shown.press("u");
   expect(shown.at()).toBe(0);
   shown.press("ctrl+d");
   shown.press("ctrl+d");
-  expect(shown.at()).toBe(11);
+  expect(shown.at()).toBe(10);
 });
 
 test("gg and G go to the ends the screen names", () => {
@@ -203,18 +203,18 @@ test("gg and G go to the ends the screen names", () => {
 
 test("the list scrolls so the focused row shows whole, and no further than its rows", () => {
   const shown = show(items(12), { columns: 99, rows: 9 });
-  expect(shown.lines()[0]).toContain("#1 Issue 1");
+  expect(shown.lines()[1]).toContain("#1 Issue 1");
 
   // The last Item's two rows show whole at the bottom, and the list stops there.
   shown.press("G");
   const lines = shown.lines();
   expect(lines.join("\n")).not.toContain("#1 Issue 1");
-  expect(lines[7]).toContain("#12 Issue 12");
-  expect(lines[8]).toContain("owner");
+  expect(lines[6]).toContain("#12 Issue 12");
+  expect(lines[7]).toContain("owner");
 
   shown.press("g");
   shown.press("g");
-  expect(shown.lines()[0]).toContain("#1 Issue 1");
+  expect(shown.lines()[1]).toContain("#1 Issue 1");
 });
 
 test("J and K scroll the Preview, D and U by half a page, and moving the focus starts the next Item at its top", () => {

@@ -6,6 +6,7 @@
 
 import { split, type Frame, type Key, type Rect } from "tui";
 
+import { drawPane } from "./chrome.ts";
 import { gChord } from "./chord.ts";
 import { clampListTop, type ItemRow } from "./item-list.ts";
 import { pageOf } from "./page.ts";
@@ -120,7 +121,9 @@ export function createListScreen<T>(spec: ListSpec<T>, deps: ListDeps): ListScre
   }
 
   function draw(frame: Frame, columns: ListColumns, rows: readonly T[], now: number): void {
-    const { list } = columns;
+    // The list is a pane of its own: untitled, and heavy while its rows have the keys, which every
+    // list screen gives them. The Preview beside it draws its own box, titled and unfocused.
+    const list = drawPane(frame, columns.list, { focused: true });
     const stops = stopsOf(rows);
     const focus = indexOf(stops);
     page = pageOf(list.rows, ITEM_ROWS);

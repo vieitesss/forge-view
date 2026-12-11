@@ -157,7 +157,7 @@ test("a repository view draws its breadcrumb, its two tabs with their counts, an
   expect(text).toContain("acme/busy#7");
 });
 
-test("the tab strip is one row: the active tab bold, the other dim, and no box", async () => {
+test("the tab strip is one row: the active tab bold, the other dim, and the list a box under it", async () => {
   const screen = await repoView({ columns: 120, rows: 30 });
 
   /** Where the label starts: its row, and the column it begins at. */
@@ -166,21 +166,15 @@ test("the tab strip is one row: the active tab bold, the other dim, and no box",
     const y = lines.findIndex((line) => line.includes(label));
     return { x: (lines[y] ?? "").indexOf(label), y };
   };
-  /** Whether the label is boxed: a border on its left, and one above its top left corner. */
-  const boxed = (label: string): boolean => {
-    const { x, y } = at(label);
-    return screen.app.cell(x - 1, y).text === "│" || screen.app.cell(x - 1, y - 1).text === "╭";
-  };
-
   expect(screen.screen()[at("PRs · open").y]).toStartWith("  PRs · open (1) | Issues · open (0)");
   // The labels keep the column the box's border gave them: the Item glyphs' column, two in.
   expect(at("PRs · open").x).toBe(2);
-  expect(boxed("PRs · open")).toBe(false);
-  expect(boxed("Issues · open")).toBe(false);
+  // The strip stands over the list's box, not inside it: the box's top border is the row below.
+  expect(screen.app.cell(0, at("PRs · open").y + 1).text).toBe("┏");
   expect(screen.app.cell(at("PRs · open").x, at("PRs · open").y).bold).toBe(true);
   expect(screen.app.cell(at("Issues · open").x, at("Issues · open").y).dim).toBe(true);
-  // The rows the box freed are the list's: its first Item sits right under the strip.
-  expect(screen.screen()[at("PRs · open").y + 1]).toContain("#7 Fix the thing");
+  // The list's first Item sits under the box's border, two columns in.
+  expect(screen.screen()[at("PRs · open").y + 2]).toContain("#7 Fix the thing");
 
   screen.app.press("2");
 
@@ -265,7 +259,7 @@ test("the focused Item sits on the focus band, and the corner ages this reposito
   const screen = await repoView({ columns: 120, rows: 30 });
   const y = screen.screen().findIndex((line) => line.includes(`${NF.pullRequest} #7`));
 
-  expect(screen.app.cell(0, y).bg).toBe(LIGHT.focusBg);
+  expect(screen.app.cell(1, y).bg).toBe(LIGHT.focusBg);
   expect(screen.text()).toContain("fetched just now");
 
   screen.clock.advance(40_000);
@@ -297,21 +291,21 @@ test("a Pinned Issue's second row ends with a pin at the list's right edge, and 
   const screen = await repoView({ columns: 120, rows: 30 }, { openIssues: [issue("acme/busy", 12)] });
   screen.app.press("2");
 
-  // The list's last column is the one before the blank column off the Preview's box.
+  // The list's last inner column is two before the blank column off the Preview's box.
   const lines = screen.screen();
-  const box = (lines.find((line) => line.includes("╭  Preview  ")) ?? "").indexOf("╭");
-  const y = lines.findIndex((line) => line.includes("#12"));
-  expect(screen.app.cell(box - 2, y + 1).text).not.toBe(NF.pin);
+  const box = (lines.find((line) => line.includes("┌ Preview ─")) ?? "").indexOf("┌");
+  const y = lines.findIndex((line) => line.includes("#12 Issue 12"));
+  expect(screen.app.cell(box - 3, y + 1).text).not.toBe(NF.pin);
 
   screen.app.press("p");
 
-  expect(screen.app.cell(box - 2, y + 1).text).toBe(NF.pin);
+  expect(screen.app.cell(box - 3, y + 1).text).toBe(NF.pin);
   // The pin sits on the row the keys are on, so the band runs under it too.
-  expect(screen.app.cell(box - 2, y + 1).bg).toBe(LIGHT.focusBg);
+  expect(screen.app.cell(box - 3, y + 1).bg).toBe(LIGHT.focusBg);
 
   screen.app.press("p");
 
-  expect(screen.app.cell(box - 2, y + 1).text).toBe(" ");
+  expect(screen.app.cell(box - 3, y + 1).text).toBe(" ");
 });
 
 test("a PR never carries the pin, though an Issue in its repository is pinned", async () => {
@@ -321,13 +315,13 @@ test("a PR never carries the pin, though an Issue in its repository is pinned", 
   screen.app.press("1");
 
   const lines = screen.screen();
-  const box = (lines.find((line) => line.includes("╭  Preview  ")) ?? "").indexOf("╭");
+  const box = (lines.find((line) => line.includes("┌ Preview ─")) ?? "").indexOf("┌");
   const y = lines.findIndex((line) => line.includes("#7 Fix the thing"));
 
   // The Issue #12 is pinned; the PR on screen carries no pin of its own.
   expect(screen.store.pins()).toEqual([{ repo: "acme/busy", number: 12 }]);
-  expect(screen.app.cell(box - 2, y + 1).text).not.toBe(NF.pin);
-  expect(lines[y + 1]?.slice(0, box - 1).trim()).toBe("owner · 6m ago");
+  expect(screen.app.cell(box - 3, y + 1).text).not.toBe(NF.pin);
+  expect(lines[y + 1]?.slice(1, box - 2).trim()).toBe("owner · 6m ago");
 });
 
 test("a narrow list keeps the pin and cuts the author and age before it", async () => {
@@ -342,7 +336,7 @@ test("a narrow list keeps the pin and cuts the author and age before it", async 
 
   // The list's whole width, its last column the pin, one blank column before it and the words cut.
   expect(row).toHaveLength(PREVIEW_MIN_COLUMNS - 1);
-  expect(row.endsWith(` ${NF.pin}`)).toBe(true);
+  expect(row.endsWith(`${NF.pin}┃`)).toBe(true);
   expect(row.trimEnd()).toContain("…");
   expect(row).not.toContain(author);
 });
@@ -525,8 +519,8 @@ test("an Item's number and state icon sit where Home puts them, and a closed PR 
   const lines = screen.screen();
   const y = lines.findIndex((line) => line.includes("#5"));
 
-  expect(lines[y]).toBe(`  ${NF.merged} #5 PR 5`);
-  expect(lines[y + 1]?.trim()).toBe("owner · 6m ago");
+  expect(lines[y]?.slice(1, -1).trimEnd()).toBe(`  ${NF.merged} #5 PR 5`);
+  expect(lines[y + 1]?.slice(1, -1).trim()).toBe("owner · 6m ago");
 });
 
 // The whole screen, so a layout change shows in the diff as the screen it draws (as in home.test.ts).
@@ -539,7 +533,7 @@ test("the Preview's box stands a blank column off the list, as Home's does", asy
   screen.app.press("2");
 
   const lines = screen.screen();
-  const box = (lines.find((line) => line.includes("╭  Preview  ")) ?? "").indexOf("╭");
+  const box = (lines.find((line) => line.includes("┌ Preview ─")) ?? "").indexOf("┌");
   const row = lines.findIndex((line) => line.includes("#12"));
 
   // The title fills the list's own columns, and the column before the Preview's border stays blank.
@@ -556,30 +550,50 @@ test("a repository view draws the whole screen", async () => {
 
   expect(screen.screen().map((line) => line.trimEnd()).join("\n")).toMatchInlineSnapshot(`
     "Home › acme/busy                                                                                        fetched just now
-      PRs · open (1) | Issues · open (1)                              ╭  Preview  ─────────────────────────────────────────╮
-       #7 Fix the thing                                             │ open    acme/busy#7                               │
-        owner · 6m ago                                                │Fix the thing                                       │
-                                                                      │owner · updated 6m ago                              │
-                                                                      │ review needed                                     │
-                                                                      │                                                    │
-                                                                      │Body of 7                                           │
-                                                                      │                                                    │
-                                                                      │                                                    │
-                                                                      │                                                    │
-                                                                      │                                                    │
-                                                                      │                                                    │
-                                                                      │                                                    │
-                                                                      │                                                    │
-                                                                      │                                                    │
-                                                                      │                                                    │
-                                                                      │                                                    │
-                                                                      │                                                    │
-                                                                      │                                                    │
-                                                                      │                                                    │
-                                                                      ╰────────────────────────────────────────────────────╯
+      PRs · open (1) | Issues · open (1)                              ┌ Preview ───────────────────────────────────────────┐
+    ┏━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓ │ open    acme/busy#7                               │
+    ┃   #7 Fix the thing                                          ┃ │Fix the thing                                       │
+    ┃    owner · 6m ago                                             ┃ │owner · updated 6m ago                              │
+    ┃                                                               ┃ │ review needed                                     │
+    ┃                                                               ┃ │                                                    │
+    ┃                                                               ┃ │Body of 7                                           │
+    ┃                                                               ┃ │                                                    │
+    ┃                                                               ┃ │                                                    │
+    ┃                                                               ┃ │                                                    │
+    ┃                                                               ┃ │                                                    │
+    ┃                                                               ┃ │                                                    │
+    ┃                                                               ┃ │                                                    │
+    ┃                                                               ┃ │                                                    │
+    ┃                                                               ┃ │                                                    │
+    ┃                                                               ┃ │                                                    │
+    ┃                                                               ┃ │                                                    │
+    ┃                                                               ┃ │                                                    │
+    ┃                                                               ┃ │                                                    │
+    ┃                                                               ┃ │                                                    │
+    ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛ └────────────────────────────────────────────────────┘
     ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
     j/k move · enter open · 1/2 PRs/Issues · c open/closed · x untrack · o y link · R reload · / search · ? help · q back"
   `);
+});
+
+test("the list is an untitled square box and the Preview is titled, single and muted", async () => {
+  const screen = await repoView({ columns: 120, rows: 24 });
+  const lines = screen.screen();
+
+  // The list takes the keys: heavy square corners, undimmed, its top border carrying no name.
+  const top = lines.findIndex((line) => line.startsWith("┏"));
+  const row = lines[top]!;
+  expect(row[0]).toBe("┏");
+  expect(screen.app.cell(0, top).dim).toBe(false);
+  expect(row.slice(1, row.indexOf("┓")).replace(/━/g, "")).toBe("");
+
+  // The Preview is single and muted, its name on the border.
+  const previewY = lines.findIndex((line) => line.includes("┌ Preview ─"));
+  const preview = lines[previewY]!;
+  expect(screen.app.cell(preview.indexOf("┌"), previewY).dim).toBe(true);
+  expect(screen.app.cell(preview.indexOf("Preview"), previewY).dim).toBe(true);
+  // No rounded corner in the split: only floating boxes are rounded.
+  expect(lines.join("\n")).not.toContain("╭");
 });
 
 test("`?` names the screen and groups its keys, and lists every key the repository answers, at 80 and at 160 columns", async () => {

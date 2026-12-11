@@ -194,7 +194,7 @@ test("a dark terminal draws the focused row and a body's diff in the dark palett
   const lines = tui.app.screen();
   const y = itemRow(lines);
   // The focused Item's two rows sit on the dark tint, from edge to edge.
-  for (const row of [y, y + 1]) expect(tui.app.cell(0, row).bg).toBe(DARK.focusBg);
+  for (const row of [y, y + 1]) expect(tui.app.cell(1, row).bg).toBe(DARK.focusBg);
   // The checks dot keeps its state colour, in the dark set.
   expect(tui.app.cell(lines[y]!.indexOf(NF.dot), y).fg).toBe(DARK.tone.ok);
   // A diff in the Preview's body bands its lines the way the website's dark scheme does.
@@ -211,13 +211,13 @@ test("a light answer, or none, keeps the light palette", async () => {
   tui.app.settle();
 
   // No answer: the light palette the TUI has always drawn in.
-  expect(tui.app.cell(0, itemRow(tui.app.screen())).bg).toBe(LIGHT.focusBg);
+  expect(tui.app.cell(1, itemRow(tui.app.screen())).bg).toBe(LIGHT.focusBg);
 
   tui.reply("rgb:0e0e/0e0e/0f0f");
-  expect(tui.app.cell(0, itemRow(tui.app.screen())).bg).toBe(DARK.focusBg);
+  expect(tui.app.cell(1, itemRow(tui.app.screen())).bg).toBe(DARK.focusBg);
 
   tui.reply("rgb:ffff/ffff/ffff");
-  expect(tui.app.cell(0, itemRow(tui.app.screen())).bg).toBe(LIGHT.focusBg);
+  expect(tui.app.cell(1, itemRow(tui.app.screen())).bg).toBe(LIGHT.focusBg);
 });
 
 test("only the background's answer picks the palette, not another question's", async () => {
@@ -227,12 +227,12 @@ test("only the background's answer picks the palette, not another question's", a
   tui.app.settle();
 
   tui.reply("rgb:0e0e/0e0e/0f0f");
-  expect(tui.app.cell(0, itemRow(tui.app.screen())).bg).toBe(DARK.focusBg);
+  expect(tui.app.cell(1, itemRow(tui.app.screen())).bg).toBe(DARK.focusBg);
 
   // The terminal also answers an OSC 10 foreground question, which is not the background's: the
   // reply's text is `10;rgb:ffff/ffff/ffff` with its own query number in front.
   tui.app.input("\x1b]10;rgb:ffff/ffff/ffff\x1b\\");
-  expect(tui.app.cell(0, itemRow(tui.app.screen())).bg).toBe(DARK.focusBg);
+  expect(tui.app.cell(1, itemRow(tui.app.screen())).bg).toBe(DARK.focusBg);
 });
 
 test("a dark scheme notice draws at once in the dark palette, and a light one draws back", async () => {
@@ -240,22 +240,22 @@ test("a dark scheme notice draws at once in the dark palette, and a light one dr
   await homeWithDiff(tui);
   tui.tick();
   tui.app.settle();
-  expect(tui.app.cell(0, itemRow(tui.app.screen())).bg).toBe(LIGHT.focusBg);
+  expect(tui.app.cell(1, itemRow(tui.app.screen())).bg).toBe(LIGHT.focusBg);
 
   // The terminal changed to its dark scheme and said so, as DEC mode 2031 reports it.
   tui.notice("\x1b[?997;1n");
   tui.app.settle();
-  expect(tui.app.cell(0, itemRow(tui.app.screen())).bg).toBe(DARK.focusBg);
+  expect(tui.app.cell(1, itemRow(tui.app.screen())).bg).toBe(DARK.focusBg);
   // A notice names no colour: the background is asked again for the page to retint the set on.
   expect(tui.asked()).toBe(1);
 
   // Back to the light scheme, the notice split across two chunks as a terminal may send it.
   tui.notice("\x1b[?99");
   tui.app.settle();
-  expect(tui.app.cell(0, itemRow(tui.app.screen())).bg).toBe(DARK.focusBg);
+  expect(tui.app.cell(1, itemRow(tui.app.screen())).bg).toBe(DARK.focusBg);
   tui.notice("7;2n");
   tui.app.settle();
-  expect(tui.app.cell(0, itemRow(tui.app.screen())).bg).toBe(LIGHT.focusBg);
+  expect(tui.app.cell(1, itemRow(tui.app.screen())).bg).toBe(LIGHT.focusBg);
   expect(tui.asked()).toBe(2);
 });
 
@@ -267,13 +267,13 @@ test("the background asked again after a notice retints the set that notice pick
 
   tui.notice("\x1b[?997;1n");
   tui.app.settle();
-  const untinted = tui.app.cell(0, itemRow(tui.app.screen())).bg;
+  const untinted = tui.app.cell(1, itemRow(tui.app.screen())).bg;
   expect(untinted).toBe(DARK.focusBg);
 
   // The terminal answers that question: its page is not the one the dark set was picked on, so the
   // focused row takes the band blended onto it instead of the set's own tint.
   tui.reply("rgb:1e1e/1e1e/1e1e");
-  const retinted = tui.app.cell(0, itemRow(tui.app.screen())).bg;
+  const retinted = tui.app.cell(1, itemRow(tui.app.screen())).bg;
   expect(retinted).not.toBe(untinted);
   expect(retinted).not.toBe(LIGHT.focusBg);
 });

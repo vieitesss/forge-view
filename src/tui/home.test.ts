@@ -10,7 +10,7 @@ import type { Store } from "../store/index.ts";
 import { screenStack } from "./app.ts";
 import { COPIED_MS } from "./chrome.ts";
 import { homeScreen } from "./home.ts";
-import { LIGHT } from "./palette.ts";
+import { DARK, LIGHT, usePalette } from "./palette.ts";
 import { PREVIEW_MIN_COLUMNS } from "./preview.ts";
 import { NF } from "./icons.ts";
 
@@ -223,7 +223,7 @@ test("Home groups In-flight PRs and then Pinned Issues under each repository, in
   expect(text).not.toContain("acme/quiet");
   expect(text).not.toContain("Someone else's");
   // The repository's name, then its In-flight PR, then its Pinned Issue.
-  const names = lines.map((line) => [line.includes("acme/busy"), line.includes("#7"), line.includes("#12")]);
+  const names = lines.map((line) => [line.includes("acme/busy"), line.includes("#7 Fix the thing"), line.includes("#12")]);
   expect(names.findIndex(([header]) => header)).toBeLessThan(names.findIndex(([, seven]) => seven));
   expect(names.findIndex(([, seven]) => seven)).toBeLessThan(names.findIndex(([, , twelve]) => twelve));
 });
@@ -239,7 +239,7 @@ test("a repository with neither an In-flight PR nor a Pinned Issue draws nothing
   const text = lines.join("\n");
 
   // The busy group is all Home shows: no header for the quiet repository, and no line saying so.
-  expect(text).toContain("acme/busy ─");
+  expect(text).toContain("acme/busy");
   expect(text).toContain("#7 Fix the thing");
   expect(text).not.toContain("acme/quiet");
   expect(text).not.toContain("no In-flight PRs");
@@ -248,7 +248,7 @@ test("a repository with neither an In-flight PR nor a Pinned Issue draws nothing
   screen.app.press("R");
   expect(screen.refreshed).toEqual(["acme/quiet", "acme/busy"]);
   await screen.store.putRepo("acme/quiet", listing("acme/quiet", [pr("acme/quiet", 9, { title: "Now in flight" })]));
-  expect(screen.text()).toContain("acme/quiet ─");
+  expect(screen.text()).toContain("acme/quiet");
 });
 
 test("a Home whose every repository is hidden says so in one muted line, as the website's empty Home does", async () => {
@@ -263,7 +263,7 @@ test("a Home whose every repository is hidden says so in one muted line, as the 
 
   // One muted line, in the words both front ends share, and no group over it.
   expect(line).toBeGreaterThan(0);
-  expect(screen.app.cell(0, line).dim).toBe(true);
+  expect(screen.app.cell(1, line).dim).toBe(true);
   expect(lines.join("\n")).not.toContain("acme/quiet");
   expect(lines.join("\n")).not.toContain("no In-flight PRs");
   // The footer keeps the way off an empty Home: `/` search.
@@ -274,32 +274,32 @@ test("a dim Pinned label stands before a group's Pinned Issue rows", async () =>
   const screen = await busy(show({ columns: PREVIEW_MIN_COLUMNS - 1 }));
 
   const lines = screen.screen();
-  const header = lines.findIndex((line) => line.startsWith("acme/busy ─"));
-  const label = lines.findIndex((line) => line.trimStart() === "Pinned");
+  const header = lines.findIndex((line) => line.includes("acme/busy"));
+  const label = lines.findIndex((line) => line.includes("Pinned"));
 
   // Under the repository's In-flight PR, over the Pinned Issue its header's group holds.
   expect(label).toBeGreaterThan(header);
   expect(label).toBeGreaterThan(lines.findIndex((line) => line.includes("#7 Fix the thing")));
   expect(label).toBeLessThan(lines.findIndex((line) => line.includes("#12 Pin me")));
-  expect(screen.app.cell(2, label).dim).toBe(true);
+  expect(screen.app.cell(3, label).dim).toBe(true);
 
   // The label is no row the keys stop on: `j` goes from the PR to the Issue under it.
   screen.app.press("j");
   const issueRow = screen.screen().findIndex((line) => line.includes("#12 Pin me"));
-  expect(screen.app.cell(0, issueRow).bg).toBe(LIGHT.focusBg);
+  expect(screen.app.cell(1, issueRow).bg).toBe(LIGHT.focusBg);
 });
 
 test("a blank column stands between the list, its rules included, and the Preview's box", async () => {
   const screen = await busy(show({ columns: 120, rows: 24 }));
 
   const lines = screen.screen();
-  const header = lines.findIndex((line) => line.startsWith("acme/busy ─"));
-  const box = (lines[header] ?? "").indexOf("╭");
+  const top = lines.findIndex((line) => line.includes("Preview"));
+  const box = (lines[top] ?? "").indexOf("┌");
 
-  // The repository's rule ends in a blank column, not against the Preview's corner.
-  expect(screen.app.cell(box, header).text).toBe("╭");
-  expect(screen.app.cell(box - 1, header).text).toBe(" ");
-  expect(screen.app.cell(box - 2, header).text).toBe("─");
+  // The list's box ends in a blank column, not against the Preview's corner.
+  expect(screen.app.cell(box, top).text).toBe("┌");
+  expect(screen.app.cell(box - 1, top).text).toBe(" ");
+  expect(screen.app.cell(box - 2, top).text).toBe("┓");
 });
 
 test("a draw reads each repository's listing once, not once per section", async () => {
@@ -335,11 +335,12 @@ test("an Item is two rows: the number, the title and the PR's flags; then the au
 
   // The state icon beside the number and the title, whole and just past it; then the flags closing
   // the row in their three slots at the list's right edge, which is ninety-nine columns wide.
-  expect(lines[first]?.slice(0, 20)).toBe(`  ${NF.pullRequest} #7 Fix the thing`);
-  expect(lines[first]?.indexOf(NF.changes)).toBe(93);
-  expect(lines[first]?.slice(93, 96)).toBe(`${NF.changes} ${NF.dot}`);
+  expect(lines[first]?.slice(0, 21)).toBe(`┃  ${NF.pullRequest} #7 Fix the thing`);
+  const slots = PREVIEW_MIN_COLUMNS - 1 - 1 - 6;
+  expect(lines[first]?.indexOf(NF.changes)).toBe(slots);
+  expect(lines[first]?.slice(slots, slots + 3)).toBe(`${NF.changes} ${NF.dot}`);
   // Four spaces under the number, then who opened it and when, and no flags.
-  expect(lines[first + 1]).toBe("    owner · 6m ago");
+  expect(lines[first + 1]?.slice(1, -1).trimEnd()).toBe("    owner · 6m ago");
 });
 
 test("the focused Item's two rows sit on a background from edge to edge, and the others do not", async () => {
@@ -349,13 +350,13 @@ test("the focused Item's two rows sit on a background from edge to edge, and the
 
   const lines = screen.screen();
   const y = lines.findIndex((line) => line.includes("#7"));
-  const last = PREVIEW_MIN_COLUMNS - 2;
+  const last = PREVIEW_MIN_COLUMNS - 3;
 
   expect(lines.join("\n")).not.toContain(">");
-  for (const row of [y, y + 1]) for (const x of [0, lines[y]!.indexOf(NF.dot), last]) expect(screen.app.cell(x, row).bg).toBe(LIGHT.focusBg);
+  for (const row of [y, y + 1]) for (const x of [1, lines[y]!.indexOf(NF.dot), last]) expect(screen.app.cell(x, row).bg).toBe(LIGHT.focusBg);
   // The icons keep their colours on it.
   expect(screen.app.cell(lines[y]!.indexOf(NF.dot), y).fg).toBe(LIGHT.tone.ok);
-  expect(screen.app.cell(0, y + 2).bg).not.toBe(LIGHT.focusBg);
+  expect(screen.app.cell(1, y + 2).bg).not.toBe(LIGHT.focusBg);
 
   screen.app.press("j");
   expect(focused(screen, 8)).toBe(true);
@@ -414,9 +415,9 @@ test("a PR's title stops with an ellipsis one blank column before its flags, whi
   expect(flags).toBeGreaterThan(0);
   // The cut title, then a blank column, then the review and checks slots to the list's edge.
   expect(lines[y]?.slice(flags - 2, flags)).toBe("… ");
-  expect(lines[y]?.slice(flags)).toBe(`${NF.changes} ${NF.dot}`);
+  expect(lines[y]?.slice(flags, flags + 3)).toBe(`${NF.changes} ${NF.dot}`);
   // The second row is who opened it and when, with no flag on it.
-  expect(lines[y + 1]).toBe("    owner · 6m ago");
+  expect(lines[y + 1]?.slice(1, -1).trimEnd()).toBe("    owner · 6m ago");
 });
 
 test("a long PR title on a wide list runs to the blank column before the flags at the list's edge", async () => {
@@ -437,13 +438,13 @@ test("a long PR title on a wide list runs to the blank column before the flags a
   const lines = screen.screen();
   const y = lines.findIndex((line) => line.includes("#7"));
   // The three slots close the row: a glyph and a space each, so six columns at the list's right edge.
-  const flags = columns - 6;
+  const flags = columns - 7;
 
   expect(lines[y]?.indexOf(NF.changes)).toBe(flags);
   // The title fills every column up to a blank one before them.
   expect(lines[y]?.slice(flags - 2, flags)).toBe("… ");
   expect(lines[y]?.slice(flags, flags + 3)).toBe(`${NF.changes} ${NF.dot}`);
-  expect(lines[y]?.slice(flags + 3).trimEnd()).toBe("");
+  expect(lines[y]?.slice(flags + 3, columns - 1).trimEnd()).toBe("");
 });
 
 test("a list too narrow to hold the flags past its number draws none, so the number stays whole", async () => {
@@ -459,7 +460,7 @@ test("a list too narrow to hold the flags past its number draws none, so the num
 
   // Fourteen columns leave the flags no room past the number, so they are skipped rather than
   // overwriting it: the state icon, the number and the cut title.
-  expect(row).toBe(`  ${NF.pullRequest} #12345 Fi…`);
+  expect(row).toBe(`┃  ${NF.pullRequest} #12345 …┃`);
   expect(row).not.toContain(NF.changes);
   expect(row).not.toContain(NF.dot);
 });
@@ -482,7 +483,7 @@ test("a Pinned Issue has no flags, so its title runs on to the list's edge", asy
   // Every column to the list's edge is the title's, cut there and carrying no flags.
   expect(flags).toBeGreaterThan(0);
   expect(row.length).toBe(80);
-  expect(row.endsWith("…")).toBe(true);
+  expect(row.endsWith("…┃")).toBe(true);
   expect(row).not.toContain(NF.dot);
   // Home says a Pinned Issue by its group's label, not a glyph: neither of its rows carries the pin.
   expect(lines[lines.findIndex((line) => line.includes("#12")) + 1]).not.toContain(NF.pin);
@@ -565,7 +566,7 @@ test("the Preview summarises the repository a header has the focus on, from the 
   screen.app.press("k");
 
   const lines = screen.screen();
-  const top = lines.findIndex((line) => line.includes("╭  Preview  "));
+  const top = lines.findIndex((line) => line.includes("┌ Preview ─"));
   const text = lines.join("\n");
 
   // The repository is the Preview's title, over what the store holds for it and what `enter` opens.
@@ -634,7 +635,7 @@ test("the Preview counts incoming Links an Item has no Links of its own to", asy
 /** The focus is on `#number`: its row sits on the focus background. */
 const focused = (screen: Screen, number: number): boolean => {
   const y = screen.screen().findIndex((line) => line.includes(`${NF.pullRequest} #${number} `));
-  return y >= 0 && screen.app.cell(0, y).bg === LIGHT.focusBg;
+  return y >= 0 && screen.app.cell(1, y).bg === LIGHT.focusBg;
 };
 
 test("G and gg go to the ends of the Items, past the header over them", async () => {
@@ -662,16 +663,16 @@ test("with no Items at all, G goes to the last repository's header and gg to the
   }
 
   // Nothing is in flight anywhere, so the stops are the three headers: `G` is the last of them.
-  const header = (repo: string): number => screen.screen().findIndex((line) => line.startsWith(repo));
-  expect(screen.app.cell(0, header("acme/one")).bg).toBe(LIGHT.focusBg);
+  const header = (repo: string): number => screen.screen().findIndex((line) => line.includes(repo));
+  expect(screen.app.cell(1, header("acme/one")).bg).toBe(LIGHT.focusBg);
   screen.app.press("G");
-  expect(screen.app.cell(0, header("acme/three")).bg).toBe(LIGHT.focusBg);
-  expect(screen.app.cell(0, header("acme/one")).bg).not.toBe(LIGHT.focusBg);
+  expect(screen.app.cell(1, header("acme/three")).bg).toBe(LIGHT.focusBg);
+  expect(screen.app.cell(1, header("acme/one")).bg).not.toBe(LIGHT.focusBg);
 
   screen.app.press("g");
   screen.app.press("g");
-  expect(screen.app.cell(0, header("acme/one")).bg).toBe(LIGHT.focusBg);
-  expect(screen.app.cell(0, header("acme/three")).bg).not.toBe(LIGHT.focusBg);
+  expect(screen.app.cell(1, header("acme/one")).bg).toBe(LIGHT.focusBg);
+  expect(screen.app.cell(1, header("acme/three")).bg).not.toBe(LIGHT.focusBg);
 });
 
 test("the Preview says how many of its body's lines are above and below what shows", async () => {
@@ -829,7 +830,8 @@ test("the footer says the warning's key dismisses it", async () => {
 test("Home says which empty it is: no repositories, or no repository with anything to show", async () => {
   const none = show();
   expect(none.text()).toContain("No Tracked Repositories yet.");
-  expect(none.text()).toContain("bun src/main.ts track owner/name");
+  expect(none.text()).toContain("bun src/main.ts track");
+  expect(none.text()).toContain("owner/name.");
 
   const quiet = show();
   quiet.store.track("acme/quiet");
@@ -901,11 +903,11 @@ test("each repository nothing has fetched still says which one it is, with loadi
   screen.store.track("other/tool");
 
   const lines = screen.screen();
-  const at = (repo: string): number => lines.findIndex((line) => line.startsWith(repo));
+  const at = (repo: string): number => lines.findIndex((line) => line.includes(repo));
 
   // Each pending repository draws its group header as a cached one does: the name, then the rule.
-  expect(lines[at("acme/new")]).toStartWith("acme/new ─");
-  expect(lines[at("other/tool")]).toStartWith("other/tool ─");
+  expect(lines[at("acme/new")]).toContain("acme/new");
+  expect(lines[at("other/tool")]).toContain("other/tool");
   // Its loading row is its own: under its header, two columns in, as a cached group's rows are.
   expect(lines[at("acme/new") + 1]).toContain("  loading…");
   expect(lines[at("other/tool") + 1]).toContain("  loading…");
@@ -916,10 +918,10 @@ test("enter on a header nothing has fetched yet opens its Repository view, as on
   screen.store.track("acme/new");
 
   const lines = screen.screen();
-  const header = lines.findIndex((line) => line.startsWith("acme/new"));
+  const header = lines.findIndex((line) => line.includes("acme/new"));
 
   // With nothing to list, the header is the row the keys are on, so `enter` opens it.
-  expect(screen.app.cell(0, header).bg).toBe(LIGHT.focusBg);
+  expect(screen.app.cell(1, header).bg).toBe(LIGHT.focusBg);
   screen.app.press("enter");
   expect(screen.screen()[0]).toContain("Home › acme/new");
 });
@@ -936,7 +938,7 @@ test("a repository with listings but nothing in flight draws no group, and `ente
   expect(lines.join("\n")).not.toContain("prefapp/daggerverse");
   expect(lines.join("\n")).not.toContain("no In-flight PRs");
   expect(lines.join("\n")).toContain(NOTHING);
-  expect(screen.app.cell(0, lines.findIndex((line) => line.includes(NOTHING))).dim).toBe(true);
+  expect(screen.app.cell(1, lines.findIndex((line) => line.includes(NOTHING))).dim).toBe(true);
 
   // The corner still ages the listing the store holds: the repository is loaded, not loading.
   expect(lines[0]).toContain("fetched just now");
@@ -949,8 +951,8 @@ test("r on a repository header opens its Repository view, as it does on an Item"
 
   // The keys start on the first Item: `k` goes up to the header that names its repository.
   screen.app.press("k");
-  const header = screen.screen().findIndex((line) => line.startsWith("acme/quiet ─"));
-  expect(screen.app.cell(0, header).bg).toBe(LIGHT.focusBg);
+  const header = screen.screen().findIndex((line) => line.includes("acme/quiet"));
+  expect(screen.app.cell(1, header).bg).toBe(LIGHT.focusBg);
   screen.app.press("r");
   expect(screen.screen()[0]).toContain("Home › acme/quiet");
 });
@@ -960,7 +962,7 @@ test("a repository the poller failed before anything was fetched shows the error
   screen.store.track("acme/new");
 
   const lines = screen.screen();
-  const header = lines.findIndex((line) => line.startsWith("acme/new"));
+  const header = lines.findIndex((line) => line.includes("acme/new"));
 
   // The row under the header is the failure, not a loading that would never end.
   expect(lines[header + 1]).toContain("could not refresh: HTTP 502");
@@ -1030,16 +1032,16 @@ test("a pasted q only dismisses the warning it finds: a paste is text, not keys"
 
 test("a repository's group header takes the focus band, and Home looks as it did before one could", async () => {
   const screen = await busy(show());
-  const header = (): number => screen.screen().findIndex((line) => line.startsWith("acme/busy"));
+  const header = (): number => screen.screen().findIndex((line) => line.includes("acme/busy"));
 
   // The first Item holds the focus until a key moves it: the header stays plain.
-  expect(screen.app.cell(0, header()).bg).not.toBe(LIGHT.focusBg);
+  expect(screen.app.cell(1, header()).bg).not.toBe(LIGHT.focusBg);
 
   screen.app.press("k");
-  expect(screen.app.cell(0, header()).bg).toBe(LIGHT.focusBg);
+  expect(screen.app.cell(1, header()).bg).toBe(LIGHT.focusBg);
 
   screen.app.press("j");
-  expect(screen.app.cell(0, header()).bg).not.toBe(LIGHT.focusBg);
+  expect(screen.app.cell(1, header()).bg).not.toBe(LIGHT.focusBg);
 });
 
 test("Home's footer is its own keys and the ones every screen answers: p unpins", async () => {
@@ -1109,27 +1111,27 @@ test("Home draws the whole screen", async () => {
 
   expect(screen.screen().map((line) => line.trimEnd()).join("\n")).toMatchInlineSnapshot(`
     "Home                                                                                                    fetched just now
-    acme/busy ─────────────────────────────────────────────────────── ╭  Preview  ─────────────────────────────────────────╮
-       #7 Fix the thing                                            │ open    acme/busy#7                               │
-        owner · 6m ago                                                │Fix the thing                                       │
-      Pinned                                                          │owner · updated 6m ago                              │
-       #12 Pin me                                                    │ changes requested    checks failing              │
-        owner · 2m ago                                                │                                                    │
-                                                                      │Why                                                 │
-                                                                      │                                                    │
-                                                                      │Because it is broken.                               │
-                                                                      │                                                    │
-                                                                      │                                                    │
-                                                                      │                                                    │
-                                                                      │                                                    │
-                                                                      │                                                    │
-                                                                      │                                                    │
-                                                                      │                                                    │
-                                                                      │                                                    │
-                                                                      │                                                    │
-                                                                      │                                                    │
-                                                                      │                                                    │
-                                                                      ╰────────────────────────────────────────────────────╯
+    ┏━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓ ┌ Preview ───────────────────────────────────────────┐
+    ┃acme/busy  ────────────────────────────────────────────────────┃ │ open    acme/busy#7                               │
+    ┃   #7 Fix the thing                                         ┃ │Fix the thing                                       │
+    ┃    owner · 6m ago                                             ┃ │owner · updated 6m ago                              │
+    ┃  Pinned                                                       ┃ │ changes requested    checks failing              │
+    ┃   #12 Pin me                                                 ┃ │                                                    │
+    ┃    owner · 2m ago                                             ┃ │Why                                                 │
+    ┃                                                               ┃ │                                                    │
+    ┃                                                               ┃ │Because it is broken.                               │
+    ┃                                                               ┃ │                                                    │
+    ┃                                                               ┃ │                                                    │
+    ┃                                                               ┃ │                                                    │
+    ┃                                                               ┃ │                                                    │
+    ┃                                                               ┃ │                                                    │
+    ┃                                                               ┃ │                                                    │
+    ┃                                                               ┃ │                                                    │
+    ┃                                                               ┃ │                                                    │
+    ┃                                                               ┃ │                                                    │
+    ┃                                                               ┃ │                                                    │
+    ┃                                                               ┃ │                                                    │
+    ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛ └────────────────────────────────────────────────────┘
     ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
     j/k move · enter open · J/K scroll preview · p unpin · r repository · o y link · R reload · / search · ? help · q quit"
   `);
@@ -1142,11 +1144,11 @@ test("the help overlay draws over Home", async () => {
 
   expect(screen.screen().map((line) => line.trimEnd()).join("\n")).toMatchInlineSnapshot(`
     "Home                                                                                                    fetched just now
-    acme/busy ─────────────────────────────────────────────────────── ╭  Preview  ─────────────────────────────────────────╮
-       #7 Fix the thing                                            │ open    acme/busy#7                               │
-        owner · 6m ago                                                │Fix the thing                                       │
-      Pinned                                                          │owner · updated 6m ago                              │
-       #12 Pin me                                                    │ changes requested    checks failing              │
+    ┏━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓ ┌ Preview ───────────────────────────────────────────┐
+    ┃acme/busy  ────────────────────────────────────────────────────┃ │ open    acme/busy#7                               │
+    ┃   #7 Fix the thing                                         ┃ │Fix the thing                                       │
+    ┃    owner · 6m ago                                             ┃ │owner · updated 6m ago                              │
+    ┃  Pinned                                                       ┃ │ changes requested    checks failing              │
         ╭  Keys on Home  ───────────────────────────────────────────────────────────────────────────── ? or esc close ╮
         │Everywhere                                              Home                                                 │
         │j k, ↑ ↓            move between Items                  enter l             open the Item or its repository  │
@@ -1157,12 +1159,12 @@ test("the help overlay draws over Home", async () => {
         │?                   this help (? or esc closes it)      y                   copy the link                    │
         │q ctrl-c            quit                                                                                     │
         ╰─────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
-                                                                      │                                                    │
-                                                                      │                                                    │
-                                                                      │                                                    │
-                                                                      │                                                    │
-                                                                      │                                                    │
-                                                                      ╰────────────────────────────────────────────────────╯
+    ┃                                                               ┃ │                                                    │
+    ┃                                                               ┃ │                                                    │
+    ┃                                                               ┃ │                                                    │
+    ┃                                                               ┃ │                                                    │
+    ┃                                                               ┃ │                                                    │
+    ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛ └────────────────────────────────────────────────────┘
     ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
     Help: ? or esc close"
   `);
@@ -1193,7 +1195,7 @@ test("the `?` box clears its rows across Home, so the Preview's frame never spli
   expect(rows).toBeGreaterThan(3);
 
   // The page above the box is still Home: the list's Items and the Preview's own frame.
-  expect(lines.slice(0, top).join("\n")).toContain("╭  Preview");
+  expect(lines.slice(0, top).join("\n")).toContain("┌ Preview");
   expect(lines.slice(0, top).join("\n")).toContain("#7 Fix the thing");
 });
 
@@ -1212,6 +1214,28 @@ test("`?` names the screen and groups Home's keys, and lists every key Home answ
     // The Preview's keys only while a Preview is beside the list: 80 columns leaves it out.
     expect(box.includes("J K, D U")).toBe(columns >= PREVIEW_MIN_COLUMNS);
   }
+});
+
+test("the list is a square box with no title and the Preview is titled and muted, in either palette", async () => {
+  const look = async (which: typeof LIGHT): Promise<string> => {
+    usePalette(which);
+    try {
+      const screen = await busy(show({ columns: 120, rows: 24 }));
+      const lines = screen.screen();
+      const y = lines.findIndex((line) => line.includes("┌ Preview ─"));
+      const row = lines[y]!;
+      const previewX = row.indexOf("┌");
+      // The list takes the keys: heavy square corners, undimmed, its top border carrying no name.
+      const name = row.slice(1, row.indexOf("┓")).replace(/━/g, "");
+      // The Preview is single and muted, its name on the border.
+      return [row[0], String(screen.app.cell(0, y).dim), name, row[previewX], String(screen.app.cell(previewX, y).dim), String(screen.app.cell(row.indexOf("Preview"), y).dim), lines.join("\n").includes("╭")].join("|");
+    } finally {
+      usePalette(LIGHT);
+    }
+  };
+  const light = await look(LIGHT);
+  expect(light).toBe("┏|false||┌|true|true|false");
+  expect(await look(DARK)).toBe(light);
 });
 
 test("on a repository's header the footer and ? leave out the Preview's keys, which cannot scroll", async () => {
