@@ -279,12 +279,16 @@ const rawPr = (number: number): unknown => ({
 
 /** gh answering the Issue read and the PR read `fv pin` falls back to, and the REST file list a
  * PR read asks for; `asked` says which of the two Item reads it was sent. */
-const kindRunner = (issue: GhResponse, pull: GhResponse): { runner: GhRunner; asked: string[] } => {
+const kindRunner = (
+  issue: GhResponse,
+  pull: GhResponse,
+  files: GhResponse = { status: 200, body: "[]", stderr: "", headers: {} },
+): { runner: GhRunner; asked: string[] } => {
   const asked: string[] = [];
   return {
     asked,
     runner: async (args, input) => {
-      if (!args.includes("graphql")) return { status: 200, body: "[]", stderr: "", headers: {} };
+      if (!args.includes("graphql")) return files;
       if ((input ?? "").includes("pullRequest(number")) {
         asked.push("pullRequest");
         return pull;
@@ -308,7 +312,9 @@ test("pin of a PR the cache does not hold says only an Issue can be pinned, afte
 test("pin of a number GitHub has no Item at says the Issue is not known yet", async () => {
   const s = open();
   await trackedWith(s);
-  const gh = kindRunner(noSuchIssue(99), noSuchPullRequest(99));
+  // As GitHub answers it: the PR query refuses to resolve, and the PR's files read is a 404.
+  const notFound: GhResponse = { status: 404, body: JSON.stringify({ message: "Not Found" }), stderr: "", headers: {} };
+  const gh = kindRunner(noSuchIssue(99), noSuchPullRequest(99), notFound);
 
   await expect(pinsCommand(s, ["pin", "acme/busy#99"], gh.runner)).rejects.toThrow("This Issue is not known yet");
   expect(s.pins()).toEqual([]);

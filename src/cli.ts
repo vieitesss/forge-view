@@ -169,13 +169,14 @@ async function isPullRequest(repo: string, number: number, runner: GhRunner): Pr
 }
 
 /**
- * Whether a failed read is GitHub's word for an Item the account has not got. `unresolved` reads the
- * words the Issue query gets; the PR query names a `PullRequest` instead, which those words do not
- * cover, and the web route's not-found choice stays with the Issue query's alone.
+ * Whether a failed read is GitHub's word for an Item the account has not got. The Issue and PR
+ * queries say `Could not resolve to …` — `unresolved` reads the Issue query's form, the PR query
+ * names a `PullRequest` instead — and a PR's changed files answer 404. Any other refusal, and any
+ * read that never reached GitHub, is GitHub's to answer for.
  */
 function absent(error: unknown): boolean {
-  const message = error instanceof Error ? error.message : null;
-  return unresolved(message) || (message !== null && /Could not resolve to a PullRequest\b/.test(message));
+  const message = error instanceof Error ? error.message : "";
+  return unresolved(message) || /Could not resolve to a PullRequest\b|failed \(404\)/.test(message);
 }
 
 /** What `fv home` reads besides the store: the time its ages are read against. A `fv` process
