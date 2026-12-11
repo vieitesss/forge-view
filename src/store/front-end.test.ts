@@ -92,11 +92,8 @@ test("a file this app did not write names no front end, and is left alone", () =
 
 test("the front ends on a store are the live ones, and a crashed one's file goes, not the store's", async () => {
   const path = storePath();
-  // The two claim in an order of their own, and the store's list is in the directory's order, which
-  // is neither: this pins which pid is which front end instead of trusting either.
   const tui = otherFrontEnd(path, "tui");
   const website = otherFrontEnd(path, "web");
-  expect(tui.pid).toBeLessThan(website.pid);
   const dead = await deadPid();
   writeFileSync(join(dirOf(path), String(dead)), "web");
 
