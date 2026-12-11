@@ -1,8 +1,102 @@
-import { expect, test } from "bun:test";
-import { widthOf } from "tui";
+import { afterEach, expect, test } from "bun:test";
+import { createTestApp, widthOf, type Frame } from "tui";
 
 import type { PollerStatus } from "../poller/index.ts";
-import { commonHints, cornerText, footerHints } from "./chrome.ts";
+import { commonHints, cornerText, drawCopied, drawHelp, footerHints, type HelpView } from "./chrome.ts";
+import { DARK, LIGHT, usePalette } from "./palette.ts";
+
+/** Each test draws in the light scheme, whatever one it switched to. */
+afterEach(() => usePalette(LIGHT));
+
+/** The `?` box on a test app, drawn where a screen's own overlay draws it: a couple of keys, so a
+ * narrow box still has a title and a way out to fit on its border. */
+const helpApp = (columns: number): ReturnType<typeof createTestApp> => {
+  const sections = [{ name: "Diff", entries: [["s", "Split / Stacked"]] as const }];
+  const view: HelpView = { top: 0, max: 0, page: 1 };
+  return createTestApp({
+    columns,
+    rows: 12,
+    view: (frame: Frame) => drawHelp(frame, frame.rect, "Keys on the Diff", sections, view),
+    keys: () => false,
+  });
+};
+
+/** The row under `top` that opens with the box's bottom-left corner. */
+const bottomOf = (lines: string[], top: number): string => lines.find((line, y) => y > top && line.includes("╰")) ?? "";
+
+test("the `?` box is a floating box: rounded corners, an accent title and a muted way out on the border", () => {
+  const app = helpApp(80);
+  app.settle();
+  const lines = app.screen();
+  const top = lines.findIndex((line) => line.includes("Keys on the Diff"));
+  const row = lines[top] ?? "";
+  const left = row.indexOf("╭");
+  const right = row.lastIndexOf("╮");
+
+  // Rounded corners, never square ones: a floating box cannot read as a pane.
+  expect(left).toBeGreaterThanOrEqual(0);
+  expect(row[right]).toBe("╮");
+  const bottom = bottomOf(lines, top);
+  expect(bottom[left]).toBe("╰");
+  expect(bottom[right]).toBe("╯");
+  // The title opens the border in the accent tone, the way out closes it in the muted one.
+  expect(row).toContain("? or esc close ╮");
+  expect(app.cell(row.indexOf("Keys on the Diff"), top).fg).toBe(6);
+  expect(app.cell(row.indexOf("Keys on the Diff"), top).bold).toBe(true);
+  expect(app.cell(row.indexOf("? or esc close"), top).dim).toBe(true);
+});
+
+test("a box too narrow for its title and its way out keeps the way out whole and cuts the title", () => {
+  const app = helpApp(34);
+  app.settle();
+  const row = app.screen().find((line) => line.includes("? or esc close")) ?? "";
+
+  expect(row).toContain("…");
+  expect(row).not.toContain("Keys on the Diff");
+  expect(row.slice(row.indexOf("? or esc close") + "? or esc close".length)).toBe(" ╮");
+});
+
+test("a floating box draws the same in the light and the dark palette", () => {
+  const shot = (): { top: string; title: string; note: string } => {
+    const app = helpApp(60);
+    app.settle();
+    const lines = app.screen();
+    const top = lines.findIndex((line) => line.includes("Keys on the Diff"));
+    const row = lines[top] ?? "";
+    return {
+      top: row,
+      title: `${String(app.cell(row.indexOf("Keys on the Diff"), top).fg)} ${String(app.cell(row.indexOf("Keys on the Diff"), top).bold)}`,
+      note: `${String(app.cell(row.indexOf("? or esc close"), top).fg)} ${String(app.cell(row.indexOf("? or esc close"), top).dim)}`,
+    };
+  };
+
+  const light = shot();
+  usePalette(DARK);
+  const dark = shot();
+
+  expect(dark).toEqual(light);
+});
+
+test("the `y` popup is a floating box titled Copied, holding the link it copied", () => {
+  const url = "https://github.com/acme/busy/pull/7";
+  const app = createTestApp({
+    columns: 60,
+    rows: 8,
+    view: (frame: Frame) => drawCopied(frame, frame.rect, url),
+    keys: () => false,
+  });
+  app.settle();
+  const lines = app.screen();
+  const top = lines.findIndex((line) => line.includes("Copied"));
+  const row = lines[top] ?? "";
+
+  expect(row).toContain("╭  Copied  ");
+  expect(row.endsWith("╮")).toBe(true);
+  expect(lines[top + 1]).toContain(`│ ${url} │`);
+  expect(bottomOf(lines, top).endsWith("╯")).toBe(true);
+  // The link keeps the ok tone it had inside the old popup.
+  expect(app.cell((lines[top + 1] ?? "").indexOf(url), top + 1).fg).toBe(LIGHT.tone.ok);
+});
 
 /** A poller with no repository of its own and nothing backed off: the corner's own state here. */
 const quiet: PollerStatus = { repos: [], backedOffUntil: null };

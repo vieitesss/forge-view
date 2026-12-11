@@ -753,9 +753,13 @@ test("y says so in a popup that clears itself", async () => {
   expect(screen.text()).not.toContain("Copied");
 
   screen.app.press("y");
-  // The popup's row holds only its own words between its borders: nothing drawn under it shows.
-  const line = screen.text().split("\n").find((row) => row.includes("Copied"));
-  expect(line?.slice(line.lastIndexOf("│", line.indexOf("Copied")))).toBe("│ Copied https://github.com/acme/busy/pull/7 │");
+  // The popup is a floating box titled `Copied`, holding the link on its one inside row; nothing
+  // drawn under it shows.
+  const rows = screen.text().split("\n");
+  const top = rows.findIndex((row) => row.includes("Copied"));
+  expect(rows[top]).toContain("╭  Copied  ");
+  expect(rows[top]).toContain("╮");
+  expect(rows[top + 1]).toContain("│ https://github.com/acme/busy/pull/7 │");
 
   screen.clock.advance(COPIED_MS);
   expect(screen.text()).not.toContain("Copied");

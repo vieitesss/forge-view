@@ -1775,7 +1775,7 @@ test("the Links box over the page draws the whole screen", () => {
 
       1 Overview    2 History    3 Diff
      ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
-       ╭─ Links of acme/busy#7 ─────────────2 Links─╮
+       ╭  Links of acme/busy#7  ─────────── 2 Links ╮
        │Closing Links                               │
        │           Pin me                          │
        │            acme/busy#12 · closed by this PR│

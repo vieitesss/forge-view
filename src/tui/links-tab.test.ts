@@ -8,7 +8,7 @@ import { openStore } from "../store/index.ts";
 import type { Store } from "../store/index.ts";
 import { NF } from "./icons.ts";
 import { createLinksTab, drawLinks, keyLinks, linksFooter, openLinks, type LinksCache, type LinksTab } from "./links-tab.ts";
-import { LIGHT, usePalette } from "./palette.ts";
+import { LIGHT, DARK, usePalette } from "./palette.ts";
 
 /** Each test draws in the light scheme, whatever one it switched to. */
 afterEach(() => usePalette(LIGHT));
@@ -307,6 +307,54 @@ test("each Link takes two rows: its title, then the ref and how it reads from he
   expect(second).toBe(titleRow + 3);
   expect(lines[second + 1]).toContain("acme/busy#20 · mentions");
   expect(lines[second + 2]).toContain("Mentions it");
+});
+
+test("a Links box is a floating box: an accent title on the left of the top border, a muted count on the right", () => {
+  const page = linked();
+  page.app.press("L");
+  const lines = page.screen();
+  const top = lines.findIndex((line) => line.includes("Links of acme/busy#7"));
+  const row = lines[top] ?? "";
+  const left = row.indexOf("╭");
+  const right = row.lastIndexOf("╮");
+
+  // Rounded corners, never square ones; the title opens the border in the accent tone, and the
+  // count closes it in the muted one, as Search's and the `?` box's do.
+  expect(left).toBeGreaterThanOrEqual(0);
+  expect(row).toContain("╭  Links of acme/busy#7 ");
+  expect(row.slice(row.indexOf("3 Links") + "3 Links".length)).toBe(" ╮");
+  expect(page.app.cell(row.indexOf("Links of"), top).fg).toBe(6);
+  expect(page.app.cell(row.indexOf("Links of"), top).bold).toBe(true);
+  expect(page.app.cell(row.indexOf("3 Links"), top).dim).toBe(true);
+  const bottom = lines.find((line, y) => y > top && line.includes("╰")) ?? "";
+  expect(bottom[left]).toBe("╰");
+  expect(bottom[right]).toBe("╯");
+});
+
+test("a box too narrow for its title and its count keeps the count whole and cuts the title", () => {
+  const page = linked();
+  page.app.press("L");
+  page.app.resize(30, 30);
+  const lines = page.screen();
+  const row = lines.find((line) => line.includes("3 Links")) ?? "";
+
+  expect(row).toContain("Links of…");
+  expect(row).not.toContain("acme/busy#7");
+  expect(row.slice(row.indexOf("3 Links") + "3 Links".length)).toBe(" ╮");
+});
+
+test("a Links box draws the same in the light and the dark palette", () => {
+  const shot = (): string[] => {
+    const page = linked();
+    page.app.press("L");
+    return page.screen();
+  };
+
+  const light = shot();
+  usePalette(DARK);
+  const dark = shot();
+
+  expect(dark).toEqual(light);
 });
 
 test("a short Links list draws a box only as wide as its content", () => {

@@ -71,22 +71,56 @@ export function footerHints(own: string, tail: string, columns: number): string 
   return [...kept, ...keptTail].join(SEPARATOR);
 }
 
-/** A box over what is already drawn: its border, and nothing of what was under it. Its rows are
- * cleared across the body it stands over before the border goes down, so a frame the page drew under
- * the box never splices with the box's own; the page above and below the box stays visible. */
-export function overlay(frame: Frame, box: Rect, options: Parameters<typeof drawBox>[2], over: Rect = box): Rect {
-  for (let y = box.y; y < box.y + box.rows; y++) text(frame, over.x, y, " ".repeat(Math.max(0, over.columns)), 0, over);
-  return drawBox(frame.cells, box, options);
+/** What a floating box says around its border: its title on the left of the top border, its note on
+ * the right, and how many of its lines lie past it on each side. */
+export interface FloatingBox {
+  title?: string;
+  note?: string;
+  above?: number;
+  below?: number;
 }
 
-/** The popup `y` raises: a small box at the bottom right of the screen's body. */
+/**
+ * A floating box over what is already drawn: rounded corners, its title on the left of the top
+ * border in the accent tone, its note on the right of it in the muted one, and a scroll mark on the
+ * bottom border for each side that has lines past the box. Its rows are cleared across the body it
+ * stands over before the border goes down, so a frame the page drew under the box never splices with
+ * the box's own; the page above and below the box stays visible. A box too narrow for both keeps
+ * the note whole and cuts the title: the way out and the count never disappear.
+ */
+export function drawFloatingBox(frame: Frame, box: Rect, options: FloatingBox = {}, over: Rect = box): Rect {
+  for (let y = box.y; y < box.y + box.rows; y++) text(frame, over.x, y, " ".repeat(Math.max(0, over.columns)), 0, over);
+  const { styles, theme } = frame;
+  const note = options.note ? ` ${truncate(options.note, Math.max(0, box.columns - 6))} ` : "";
+  const title = options.title ? truncate(options.title, Math.max(0, box.columns - widthOf(note) - 6)) : "";
+  const inner = drawBox(frame.cells, box, {
+    border: "rounded",
+    style: styles.style(theme.border),
+    title: title ? ` ${title} ` : "",
+    titleStyle: styles.style(theme.primary),
+  });
+  // The note sits at the border's right end with a space either side of it, and one cell left for
+  // the corner, as the title has on the left.
+  if (note && box.columns >= 2) {
+    text(frame, box.x + Math.max(1, box.columns - 1 - widthOf(note)), box.y, note, styles.style(theme.muted), box);
+  }
+  if (inner.columns <= 0 || inner.rows <= 0) return inner;
+  const left: Rect = { x: box.x + 1, y: box.y + box.rows - 1, columns: Math.floor((box.columns - 2) / 2), rows: 1 };
+  const right: Rect = { ...left, x: left.x + left.columns, columns: Math.max(0, box.columns - 2 - left.columns) };
+  if (options.above) drawScrollMark(frame, left, "↑", options.above);
+  if (options.below) drawScrollMark(frame, right, "↓", options.below);
+  return inner;
+}
+
+/** The popup `y` raises: a small floating box at the bottom right of the screen's body, titled
+ * `Copied` and holding the link it copied. */
 export function drawCopied(frame: Frame, body: Rect, url: string): void {
   const { styles, theme } = frame;
-  const columns = Math.min(widthOf(`Copied ${url}`) + 4, body.columns);
-  if (columns < 6 || body.rows < 3) return;
+  const columns = Math.min(Math.max(widthOf(url) + 4, widthOf("Copied") + 8), body.columns);
+  if (columns < 8 || body.rows < 3) return;
   const box: Rect = { x: body.x + body.columns - columns, y: body.y + body.rows - 3, columns, rows: 3 };
-  const inner = overlay(frame, box, { style: styles.style(theme.border) });
-  text(frame, inner.x + 1, inner.y, truncate(`Copied ${url}`, inner.columns - 2), styles.style({ fg: palette().tone.ok }), inner);
+  const inner = drawFloatingBox(frame, box, { title: "Copied" });
+  text(frame, inner.x + 1, inner.y, truncate(url, inner.columns - 2), styles.style({ fg: palette().tone.ok }), inner);
 }
 
 /** A scroll marker's words: how many of the body's lines lie past the row it sits on. */
@@ -188,27 +222,23 @@ export function drawHelp(frame: Frame, body: Rect, title: string, sections: read
   if (body.rows < 3 || columns < 8) return;
   const content = Math.max(...laid.map((each) => each.length), 0);
   const rows = Math.min(content + 2, body.rows);
-  const heading = truncate(title, Math.max(0, columns - widthOf(HELP_CLOSE) - 8));
   const box: Rect = {
     x: body.x + Math.max(0, Math.floor((body.columns - columns) / 2)),
     y: body.y + Math.max(0, Math.floor((body.rows - rows) / 2)),
     columns,
     rows,
   };
-  const inner = overlay(frame, box, {
-    style: styles.style(theme.border),
-    // The border holds the title on its left and the way out on its right: a box too narrow for both
-    // keeps the way out whole and cuts the title, which the footer names in full.
-    title: heading ? ` ${heading} ` : "",
-    titleStyle: styles.style(theme.primary),
-  }, body);
-  // The box's own key at its top right, on the border as the title is, with a space either side of
-  // it, and one cell left for the corner.
-  const close = ` ${truncate(HELP_CLOSE, Math.max(0, box.columns - 6))} `;
-  text(frame, box.x + Math.max(1, box.columns - 1 - widthOf(close)), box.y, close, styles.style(theme.muted), box);
-  view.page = Math.max(1, inner.rows);
-  view.max = Math.max(0, content - inner.rows);
+  view.page = Math.max(1, rows - 2);
+  view.max = Math.max(0, content - (rows - 2));
   if (view.top > view.max) view.top = view.max;
+  // The border holds the title on its left and the way out on its right: a box too narrow for both
+  // keeps the way out whole and cuts the title, which the footer names in full.
+  const inner = drawFloatingBox(frame, box, {
+    title,
+    note: HELP_CLOSE,
+    above: view.top,
+    below: Math.max(0, content - view.top - (rows - 2)),
+  }, body);
   if (inner.columns < 4 || inner.rows < 1) return;
 
   const columnWidth = split ? Math.max(0, Math.floor((inner.columns - HELP_GUTTER) / 2)) : inner.columns;
@@ -225,15 +255,6 @@ export function drawHelp(frame: Frame, body: Rect, title: string, sections: read
       }
     }
   });
-
-  // Where the box stands, the lines above it on the bottom border's left and the ones below it on
-  // its right: a box that fits says nothing.
-  const above = view.top;
-  const below = Math.max(0, content - view.top - inner.rows);
-  const left: Rect = { x: box.x + 1, y: box.y + box.rows - 1, columns: Math.floor((box.columns - 2) / 2), rows: 1 };
-  const right: Rect = { ...left, x: left.x + left.columns, columns: box.columns - 2 - left.columns };
-  if (above) drawScrollMark(frame, left, "↑", above);
-  if (below) drawScrollMark(frame, right, "↓", below);
 }
 
 /** Applies the keys the `?` box answers when it is taller than the body: `j`/`k` a line, `d`/`u`

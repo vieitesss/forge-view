@@ -9,7 +9,7 @@ import { ago } from "../home.ts";
 import { itemMark } from "../marks.ts";
 import { repoShort } from "../repo-id.ts";
 import type { RepoCounts, SearchGroups, SearchHit, UntrackedRef } from "../search.ts";
-import { drawRule, drawScrollMark, overlay } from "./chrome.ts";
+import { drawFloatingBox, drawRule } from "./chrome.ts";
 import { feedChord } from "./chord.ts";
 import { NF, drawn, flagSlots, type Drawn } from "./icons.ts";
 import { palette } from "./palette.ts";
@@ -165,23 +165,50 @@ export function footer(state: SearchState, groups: SearchGroups): string {
   return parts.join(" · ");
 }
 
+/** Where the results start: scrolled so the cursor's row stays in the box, and never past what the
+ * box can show. The box reads it to say how many lines lie past it on either side. */
+function settleResults(state: SearchState, lines: readonly SearchLine[], area: number): void {
+  // Half of what shows is one `d` or `u`, at least one row.
+  state.page = Math.max(1, Math.floor(area / 2));
+  if (!lines.length) {
+    state.top = 0;
+    return;
+  }
+  const at = lines.findIndex((line) => line.kind === "row" && line.index === state.cursor);
+  if (at >= 0) {
+    if (at < state.top) state.top = at;
+    if (at >= state.top + area) state.top = at - area + 1;
+  }
+  state.top = Math.max(0, Math.min(state.top, Math.max(0, lines.length - area)));
+}
+
 /** Draws the overlay inside `rect`, over the body `over` the screen it stands on drew: its box, the
  * query row, and what the query found. */
 export function draw(frame: Frame, rect: Rect, over: Rect, state: SearchState, groups: SearchGroups, now: number): void {
   const { styles, theme } = frame;
   const muted = styles.style(theme.muted);
-  const inner = overlay(frame, rect, { style: styles.style(theme.border) }, over);
-  if (inner.columns < 12 || inner.rows < 3) return;
 
   const rows = searchRows(groups);
   state.cursor = Math.max(0, Math.min(state.cursor, Math.max(0, rows.length - 1)));
+  const lines = searchLines(groups);
+  // The query row and the rule under it sit inside the box's two borders.
+  const area = Math.max(0, rect.rows - 4);
+  settleResults(state, lines, area);
 
-  // The query row: the prompt, what is typed, the block cursor where the caret is, and the count.
+  // The box's own title sits on the left of its top border, and the count on the right of it.
+  const note = groups.untracked ? "not tracked" : state.query.trim() === "" ? "" : `${rows.length} results`;
+  const inner = drawFloatingBox(frame, rect, {
+    title: "Search",
+    note,
+    // The offer to track is not a list: it has nothing past it to scroll to.
+    ...(groups.untracked ? {} : { above: state.top, below: Math.max(0, lines.length - state.top - area) }),
+  }, over);
+  if (inner.columns < 12 || inner.rows < 3) return;
+
+  // The query row: the prompt, what is typed, and the block cursor where the caret is.
   text(frame, inner.x + 2, inner.y, "/", styles.style({ bold: true }), inner);
-  const corner = groups.untracked ? "not tracked" : state.query.trim() === "" ? "" : `${rows.length} results`;
-  // The query and the corner share the row: the query keeps the corner's cells and one of its own
-  // for the block cursor, so neither hides the other.
-  const room = Math.max(0, inner.columns - 6 - widthOf(corner));
+  // The query keeps the row, scrolling sideways under the caret, with a cell either side of it.
+  const room = Math.max(0, inner.columns - 6);
   const caret = Math.max(0, Math.min(state.caret, state.query.length));
   // The results keep the row still; the query scrolls sideways, so the caret is never the part the
   // row cuts off.
@@ -190,14 +217,13 @@ export function draw(frame: Frame, rect: Rect, over: Rect, state: SearchState, g
   if (state.focus === "query") {
     text(frame, inner.x + 4 + widthOf(state.query.slice(start, caret)), inner.y, "▉", muted, inner);
   }
-  right(frame, inner, inner.y, corner, muted);
   drawRule(frame, { x: inner.x, y: inner.y + 1, columns: inner.columns, rows: 1 });
 
   if (groups.untracked) {
     drawUntracked(frame, inner, groups.untracked);
     return;
   }
-  drawResults(frame, rect, inner, state, groups, now);
+  drawResults(frame, inner, state, lines, now);
 }
 
 /** A line right-aligned against the box's right edge. */
@@ -206,31 +232,20 @@ function right(frame: Frame, box: Rect, y: number, words: string, style: number)
   text(frame, Math.max(box.x, box.x + box.columns - widthOf(words)), y, truncate(words, box.columns), style, box);
 }
 
-/** The groups, from `state.top` down, scrolled so the cursor's row stays in the box. */
-function drawResults(frame: Frame, rect: Rect, inner: Rect, state: SearchState, groups: SearchGroups, now: number): void {
+/** The groups, from `state.top` down: `state` is already settled to the box's height. */
+function drawResults(frame: Frame, inner: Rect, state: SearchState, lines: readonly SearchLine[], now: number): void {
   const { styles, theme } = frame;
   const { tone, focusBg } = palette();
   const muted = styles.style(theme.muted);
-  const lines = searchLines(groups);
   const area = inner.rows - 2;
-  // Half of what shows is one `d` or `u`, at least one row.
-  state.page = Math.max(1, Math.floor(area / 2));
 
   // A query that found nothing says so where the rows would be, holding the query as it was typed.
   if (!lines.length) {
-    state.top = 0;
     // Nothing typed is no failure to match: the box asks for a query, in the words these rows hold.
     const words = state.query.trim() === "" ? "type to search" : `nothing matches "${state.query}"`;
     if (area > 0) text(frame, inner.x + 2, inner.y + 2, truncate(words, inner.columns - 2), muted, inner);
     return;
   }
-
-  const at = lines.findIndex((line) => line.kind === "row" && line.index === state.cursor);
-  if (at >= 0) {
-    if (at < state.top) state.top = at;
-    if (at >= state.top + area) state.top = at - area + 1;
-  }
-  state.top = Math.max(0, Math.min(state.top, Math.max(0, lines.length - area)));
 
   // One column for every Item's label and one for the rows' right-hand words, so titles line up.
   // A repository's name is longer and has no title beside it: it runs into the title's columns.
@@ -279,13 +294,6 @@ function drawResults(frame: Frame, rect: Rect, inner: Rect, state: SearchState, 
       text(frame, titleAt, y, truncate(row.hit.title, Math.max(0, endX - titleAt)), paint({ bold: focused }), inner);
     }
     right(frame, inner, y, rightOf(row, now), paint(theme.muted));
-  }
-
-  // What lies past the box's last row says so in its bottom border, as the Preview says it in its own.
-  const below = Math.max(0, lines.length - state.top - area);
-  if (below > 0) {
-    const marker: Rect = { x: rect.x + 1, y: rect.y + rect.rows - 1, columns: Math.max(0, rect.columns - 2), rows: 1 };
-    drawScrollMark(frame, marker, "↓", below);
   }
 }
 
