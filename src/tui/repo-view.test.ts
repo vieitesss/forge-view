@@ -380,7 +380,7 @@ test("x asks before untracking, and y untracks the repository and goes back to H
 
   expect(screen.store.trackedRepositories()).toEqual([]);
   expect(trail(screen)).not.toContain("acme/busy");
-  expect(screen.text()).toContain("No Tracked Repositories yet.");
+  expect(screen.text()).toContain("No Tracked Repositories yet");
 });
 
 test("a repository untracked underneath the view says not tracked, not loading forever", async () => {

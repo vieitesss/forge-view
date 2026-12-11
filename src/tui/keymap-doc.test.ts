@@ -142,8 +142,15 @@ const drawnHelp = async (): Promise<Drawn[]> => {
   press(page, "2");
   const history = page.help();
 
+  // Home's `?` says only the keys an empty Home answers, which is `Everywhere` cut down to what
+  // still works there. The doc's `Home` table is Home's own keys, so the check reads both: the Home
+  // above, whose In-flight PR gives it a row to draw, and a Home with nothing tracked at all.
   return [
     { drawnOn: "Home's `?`", sections: home.help() },
+    {
+      drawnOn: "an empty Home's `?`",
+      sections: homeScreen({ ...deps, store: openStore(":memory:", clock), item: () => under }).help(),
+    },
     { drawnOn: "the Repository view's `?`", sections: repo.help() },
     { drawnOn: "the Item page's `?`", sections: overview },
     { drawnOn: "the Item page's History tab `?`", sections: history },
