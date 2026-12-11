@@ -1466,6 +1466,9 @@ test("on the wide page the Overview body is laid out once across frames", () => 
   }
 });
 
+/** The History's newest entry's headline: the row its pane leads with, which only it draws. */
+const FIRST_ENTRY = "test(github): cover two installations";
+
 /** The row the History tab bands: the cursor's entry header, found by the band's own colour. */
 const bandOf = (page: Page): string => {
   const lines = page.screen();
@@ -1475,6 +1478,21 @@ const bandOf = (page: Page): string => {
     }
   }
   return "";
+};
+
+/** The rows of the page that wear the focus band: the cursor's row in whichever pane has the keys. */
+const bandedRows = (page: Page): number[] => {
+  const lines = page.screen();
+  const at: number[] = [];
+  for (let y = 0; y < lines.length; y += 1) {
+    for (let x = 0; x < (lines[y]?.length ?? 0); x += 1) {
+      if (page.app.cell(x, y).bg === LIGHT.focusBg) {
+        at.push(y);
+        break;
+      }
+    }
+  }
+  return at;
 };
 
 /** `count` comments, newest first, each by its own author so a test can name the cursor's entry. */
@@ -1528,9 +1546,9 @@ test("a partly scrolled entry draws only inside the History pane, never over the
   );
 
   page.app.press("2");
-  // What the page draws above the pane's first row: the header, the tabs and `newest first`.
+  // What the page draws above the pane's first row: the header, the tabs and the rule under them.
   const before = page.screen();
-  const pane = before.findIndex((line) => line.includes("newest first")) + 1;
+  const pane = before.findIndex((line) => line.includes("1 Overview")) + 2;
   const above = (): string[] => page.screen().slice(0, pane);
 
   expect(above()).toEqual(before.slice(0, pane));
@@ -1632,7 +1650,7 @@ test("gd takes a thread to its line in the Diff, unfolded, and any other entry t
   page.app.press("g");
   page.app.press("d");
   expect(page.text()).toContain("Files");
-  expect(page.text()).not.toContain("newest first");
+  expect(page.text()).not.toContain(FIRST_ENTRY);
 });
 
 test("gd goes to the top of the Diff when the thread's file is not in it", () => {
@@ -1670,7 +1688,7 @@ test("the History keeps its cursor, its folds and its scroll across tabs and ref
 
   // Another tab and back: the same screen, entry for entry.
   page.app.press("1");
-  expect(page.text()).not.toContain("newest first");
+  expect(page.text()).not.toContain("Note 04");
   page.app.press("2");
   expect(page.screen()).toEqual(kept);
 
@@ -1896,7 +1914,7 @@ test("at 160 columns the Overview and the History stand side by side, under a mu
   const shared = lines.findIndex((line) => line.includes("Body of 7"));
   expect(shared).toBeGreaterThan(titles);
   expect(lines[shared]!.indexOf("Body of 7")).toBeLessThan(divider);
-  expect(lines[shared]!.indexOf("newest first")).toBeGreaterThan(divider);
+  expect(lines[shared]!.indexOf(FIRST_ENTRY)).toBeGreaterThan(divider);
   expect(page.app.cell(divider, shared).dim).toBe(true);
 
   // Each pane carries its own title, the focused one in the accent tone and the other dimmed.
@@ -1911,7 +1929,7 @@ test("at 160 columns the Overview and the History stand side by side, under a mu
 
   // `3` opens the Diff on the whole page again, the two panes and their divider gone.
   page.app.press("3");
-  expect(page.text()).not.toContain("newest first");
+  expect(page.text()).not.toContain(FIRST_ENTRY);
   expect(panesOf(page).divider).toBe(-1);
 });
 
@@ -1958,10 +1976,10 @@ test("at 149 columns the page draws one pane, as it always has", () => {
   expect(lines[tabs]).not.toContain("│");
   expect(lines[tabs + 1]?.trim()).toMatch(/^─+$/);
   expect(page.text()).toContain("Body of 7");
-  expect(page.text()).not.toContain("newest first");
+  expect(page.text()).not.toContain(FIRST_ENTRY);
 
   page.app.press("2");
-  expect(page.text()).toContain("newest first");
+  expect(page.text()).toContain(FIRST_ENTRY);
   expect(page.text()).not.toContain("Body of 7");
 });
 
@@ -2004,7 +2022,7 @@ test("the split stops at 60 columns, and where the History still has 39", () => 
   expect(panesOf(page).divider).toBe(61);
   page.app.press("<");
   expect(panesOf(page).divider).toBe(61);
-  expect(page.text()).toContain("newest first");
+  expect(page.text()).toContain(FIRST_ENTRY);
 
   // A remembered 500 leaves the History 39 of the page's 198 columns, and the divider its one.
   const roomy = openStore(":memory:", fakeClock());
@@ -2015,7 +2033,7 @@ test("the split stops at 60 columns, and where the History still has 39", () => 
   expect(panesOf(wide).divider).toBe(159);
   wide.app.press(">");
   expect(panesOf(wide).divider).toBe(159);
-  expect(wide.text()).toContain("newest first");
+  expect(wide.text()).toContain("a1b2c3d");
 });
 
 test("< and > start from the split the page draws, so the first key moves the divider", () => {
@@ -2331,11 +2349,75 @@ test("2 and tab move the focus between the panes, and j scrolls only the focused
   expect(bandOf(page)).toContain("user02");
   expect(scrolledTo(page)).toBe("");
 
-  // `tab` hands the keys back to the Overview: `j` scrolls it, and the History's cursor stays.
+  // `tab` hands the keys back to the Overview: `j` scrolls it, and the History's cursor stays on
+  // its entry, which no longer wears the band — only the pane with the keys shows a selection.
   page.app.press("tab");
   page.app.press("j");
   expect(scrolledTo(page)).toBe("↑ 1 more line");
+  expect(bandOf(page)).toBe("");
+  expect(page.text()).toContain("user02");
+  // `tab` back: the band is on the entry the cursor held, not on the one the keys passed.
+  page.app.press("tab");
   expect(bandOf(page)).toContain("user02");
+});
+
+test("the wide page bands the History's cursor only while the History has the keys", () => {
+  const page = show({ columns: 160, rows: 24 });
+  page.store.track("acme/busy");
+  page.store.putItem("acme/busy", 7, detail(pr("acme/busy", 7), { comments: notes(12) }));
+
+  // The Overview has the keys when the page opens: the History's cursor is drawn as no selection, so
+  // only the pane the keys go to shows one.
+  expect(page.text()).toContain("Body of 7");
+  expect(page.text()).toContain("user01");
+  expect(bandedRows(page)).toEqual([]);
+
+  // `tab` to the History: the cursor stands where it did, on its first entry, and there it bands.
+  page.app.press("tab");
+  expect(bandOf(page)).toContain("user01");
+  expect(bandedRows(page)).toHaveLength(1);
+  page.app.press("j");
+  page.app.press("j");
+  expect(bandOf(page)).toContain("user03");
+
+  // The Overview again: the band is gone, and the cursor stays on its entry for the next `tab`.
+  page.app.press("1");
+  expect(bandedRows(page)).toEqual([]);
+  page.app.press("tab");
+  expect(bandOf(page)).toContain("user03");
+});
+
+test("a refresh under the Overview leaves the History's cursor on its entry", () => {
+  const page = show({ columns: 160, rows: 24 });
+  page.store.track("acme/busy");
+  page.store.putItem("acme/busy", 7, detail(pr("acme/busy", 7), { comments: notes(12) }));
+  page.app.press("2");
+  page.app.press("j");
+  page.app.press("j");
+  expect(bandOf(page)).toContain("user03");
+  page.app.press("1");
+  expect(bandedRows(page)).toEqual([]);
+
+  // A poll lands with a newer entry above the cursor: the band stays off while the Overview has the
+  // keys, and the cursor is on its own entry when the History gets them back.
+  const refreshed = [...notes(12), said("issuecomment-00", ago(30 * MINUTE), "Note 00", { author: "user00" })];
+  page.store.putItem("acme/busy", 7, detail(pr("acme/busy", 7), { comments: refreshed }));
+  expect(page.text()).toContain("user00");
+  expect(bandedRows(page)).toEqual([]);
+  page.app.press("2");
+  expect(bandOf(page)).toContain("user03");
+});
+
+test("the narrow page's History tab keeps the cursor's band", () => {
+  const page = show({ columns: 120, rows: 24 });
+  page.store.track("acme/busy");
+  page.store.putItem("acme/busy", 7, detail(pr("acme/busy", 7), { comments: notes(3) }));
+
+  // Below the two panes the History draws only on its own tab, so its cursor always has the band.
+  expect(page.text()).not.toContain("user01");
+  page.app.press("2");
+  expect(bandOf(page)).toContain("user01");
+  expect(bandedRows(page)).toHaveLength(1);
 });
 
 test("an Issue at 160 columns gets the two panes and no Diff tab", () => {
@@ -2349,8 +2431,8 @@ test("an Issue at 160 columns gets the two panes and no Diff tab", () => {
   expect(lines[titles]).not.toContain("Diff");
   expect(divider).toBeGreaterThan(0);
   expect(page.text()).toContain("Body of 12");
-  expect(page.text()).toContain("newest first");
-  expect(page.text()).toContain("user01");
+  // The History leads with its first entry: no row stands over the entries now.
+  expect(lines[titles + 2]!.slice(divider + 1)).toContain("user01");
 });
 
 test("a resize below 150 columns with the History focused shows the History tab", () => {
@@ -2360,13 +2442,13 @@ test("a resize below 150 columns with the History focused shows the History tab"
 
   page.app.press("2");
   expect(page.text()).toContain("Body of 7");
-  expect(page.text()).toContain("newest first");
+  expect(page.text()).toContain("user01");
 
   page.app.resize(120, 30);
   const lines = page.screen();
   const tabs = lines.findIndex((line) => line.includes("1 Overview"));
   expect(lines[tabs]).toContain("3 Diff");
-  expect(page.text()).toContain("newest first");
+  expect(page.text()).toContain("user01");
   expect(page.text()).not.toContain("Body of 7");
   expect(page.text()).toContain("enter fold");
 });

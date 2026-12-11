@@ -102,7 +102,7 @@ interface Screen {
  * rows the page would draw. The keys are the tab's own; the `now` the ages are measured from is the
  * fake clock's, as the page reads it.
  */
-const show = (detail: HistorySource, options: { columns?: number; rows?: number } = {}): Screen => {
+const show = (detail: HistorySource, options: { columns?: number; rows?: number; focused?: boolean } = {}): Screen => {
   const tab = refreshHistory(createHistoryTab(), detail);
   const opened: string[] = [];
   // The History's bodies sit on the panel, in a lay of its own: a laid-out Markdown keeps the styles
@@ -116,7 +116,8 @@ const show = (detail: HistorySource, options: { columns?: number; rows?: number 
   const app = createTestApp({
     columns: options.columns ?? 120,
     rows: options.rows ?? 30,
-    view: (frame) => drawHistory(tab, frame, { ...frame.rect, x: frame.rect.x + 1, columns: Math.max(0, frame.rect.columns - 2) }, EPOCH, panelLay()),
+    view: (frame) =>
+      drawHistory(tab, frame, { ...frame.rect, x: frame.rect.x + 1, columns: Math.max(0, frame.rect.columns - 2) }, options.focused ?? true, EPOCH, panelLay()),
     keys: (key) => {
       const answer = keyHistory(tab, key, detail);
       if (typeof answer !== "object") return answer;
@@ -179,22 +180,29 @@ function proseWork() {
   };
 }
 
+test("an unfocused History draws its entries without the cursor's band, where it stood", () => {
+  const focused = show(withHistory(), { rows: 40 });
+  expect(bandOf(focused)).toContain(NF.commit);
+
+  const unfocused = show(withHistory(), { rows: 40, focused: false });
+  // No row carries the band, and the entries stand exactly where the focused draw puts them.
+  expect(bandOf(unfocused)).toBe("");
+  expect(unfocused.screen()).toEqual(focused.screen());
+});
+
 test("the History tab draws its entries newest first, each with its kind and its age", () => {
   const page = show(withHistory(), { rows: 40 });
   const lines = page.screen();
 
   const at = (text: string): number => lines.findIndex((line) => line.includes(text));
-  // The `newest first` line stands over the entries, which follow it.
-  expect(lines[at("newest first")]).toContain("newest first");
-
   // Newest first: the commit at 2h, the review at 5h, the thread under that review at its first
-  // comment's 6h, the comment at 2d, and the resolved thread at 3d.
+  // comment's 6h, the comment at 2d, and the resolved thread at 3d. The commit is the first row.
   const commit = at("test(github): cover two installations refreshing at once");
   const review = at("alambike · changes requested");
   const thread = at("src/github/app/auth.ts:42");
   const comment = at("rgarcia-prefapp");
   const resolved = at("src/provisioner/client.ts:88");
-  expect(commit).toBeGreaterThan(at("newest first"));
+  expect(commit).toBe(0);
   expect(commit).toBeLessThan(review);
   expect(review).toBeLessThan(thread);
   expect(thread).toBeLessThan(comment);
@@ -339,7 +347,6 @@ test("an Item with no History says nothing yet", () => {
   const page = show({ commits: [], comments: [], reviews: [], reviewThreads: [] });
 
   expect(page.text()).toContain("nothing yet");
-  expect(page.text()).not.toContain("newest first");
 });
 
 test("a body is laid out through the Overview's Markdown, indented under its header", () => {

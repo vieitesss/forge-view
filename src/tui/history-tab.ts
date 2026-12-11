@@ -325,27 +325,23 @@ function drawEntryBody(frame: Frame, pane: Rect, tab: HistoryTab, stop: HistoryS
 }
 
 /**
- * Draws the History tab: the `newest first` line, then the entries top to bottom, the cursor's entry
- * banded and every body under its own header. The pane is scrolled so the cursor's whole entry shows
- * while it fits, as the other lists scroll to their focus. `panel` is the lay its bodies are built in:
- * they sit on the panel's colour, so each palette has a lay of its own.
+ * Draws the History tab: the entries top to bottom, the cursor's entry banded while the tab has the
+ * keys and every body under its own header. No row stands over the entries, so the first entry takes
+ * the pane's first row. The pane is scrolled so the cursor's whole entry shows while it fits, as the
+ * other lists scroll to their focus. `panel` is the lay its bodies are built in: they sit on the
+ * panel's colour, so each palette has a lay of its own.
  */
-export function drawHistory(tab: HistoryTab, frame: Frame, pane: Rect, now: number, panel: Lay): void {
+export function drawHistory(tab: HistoryTab, frame: Frame, pane: Rect, focused: boolean, now: number, panel: Lay): void {
   const muted = frame.styles.style(frame.theme.muted);
   if (pane.rows < 1) return;
   if (!tab.entries.length) {
     text(frame, pane.x, pane.y, "nothing yet", muted, pane);
     return;
   }
-  const words = "newest first";
-  text(frame, pane.x + Math.max(0, pane.columns - widthOf(words)), pane.y, words, muted, pane);
-  const content: Rect = { x: pane.x, y: pane.y + 1, columns: pane.columns, rows: pane.rows - 1 };
-  if (content.rows < 1) return;
-
   const stops = historyStops(tab);
   // The heights are the bodies' own, laid out on the panel frame the bodies draw with: measured and
   // drawn from one cache, so a frame drawn again lays and converts nothing.
-  const heights = stops.map((stop) => entryHeight(stop, tab, panelFrame(frame), content, panel, now));
+  const heights = stops.map((stop) => entryHeight(stop, tab, panelFrame(frame), pane, panel, now));
   const offsets: number[] = [];
   let lines = 0;
   for (const height of heights) {
@@ -354,9 +350,9 @@ export function drawHistory(tab: HistoryTab, frame: Frame, pane: Rect, now: numb
   }
 
   cursorTo(tab, tab.cursor);
-  tab.page = pageOf(content.rows);
-  const height = Math.min(heights[tab.cursor] ?? 1, content.rows);
-  tab.top = clampListTop({ top: tab.top, rows: content.rows, total: lines }, offsets[tab.cursor] ?? 0, height);
+  tab.page = pageOf(pane.rows);
+  const height = Math.min(heights[tab.cursor] ?? 1, pane.rows);
+  tab.top = clampListTop({ top: tab.top, rows: pane.rows, total: lines }, offsets[tab.cursor] ?? 0, height);
 
   // The timeline: one muted line down the icons' column, from the first entry's icon to the last
   // one's, through the bodies and the blank rows between them. It scrolls with the entries, and
@@ -370,17 +366,17 @@ export function drawHistory(tab: HistoryTab, frame: Frame, pane: Rect, now: numb
   const timeline = frame.styles.style(frame.theme.muted);
   for (let at = offsets[0] ?? 0; at <= (offsets.at(-1) ?? 0); at += 1) {
     if (nested.has(at)) continue;
-    const y = content.y + at - tab.top;
-    if (y >= content.y && y < content.y + content.rows) text(frame, iconX(content), y, "│", timeline, content);
+    const y = pane.y + at - tab.top;
+    if (y >= pane.y && y < pane.y + pane.rows) text(frame, iconX(pane), y, "│", timeline, pane);
   }
 
   for (const [i, stop] of stops.entries()) {
     const start = offsets[i]!;
-    const y = content.y + start - tab.top;
-    if (y + heights[i]! <= content.y) continue;
-    if (y >= content.y + content.rows) break;
-    drawEntryHead(frame, content, stop, foldedIn(tab.folds, stop.entry), i === tab.cursor, y, now);
-    drawEntryBody(frame, content, tab, stop, y + 1, panel, now);
+    const y = pane.y + start - tab.top;
+    if (y + heights[i]! <= pane.y) continue;
+    if (y >= pane.y + pane.rows) break;
+    drawEntryHead(frame, pane, stop, foldedIn(tab.folds, stop.entry), focused && i === tab.cursor, y, now);
+    drawEntryBody(frame, pane, tab, stop, y + 1, panel, now);
   }
 }
 
