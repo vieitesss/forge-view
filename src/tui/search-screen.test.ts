@@ -442,7 +442,10 @@ test("`?` with the results focused shows the keys Search answers", async () => {
   const text = await tui.press("?");
 
   expect(text).toContain("Keys on Search");
-  expect(text).toContain("type in the query");
+  expect(text).toContain("type at the query's caret");
+  // The query edits like a shell line, and the help says which keys do it.
+  expect(text).toContain("← →, alt-← alt-→");
+  expect(text).toContain("home end");
   expect(text).toContain("gg / G, ctrl-t ctrl-g");
   // The keys that reach past Search, under the section every screen's help opens with.
   expect(text).toContain("Everywhere");

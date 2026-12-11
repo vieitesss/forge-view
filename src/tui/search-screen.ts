@@ -49,7 +49,9 @@ const HELP: readonly HelpSection[] = [
   {
     name: "Search",
     entries: [
-      ["letters", "type in the query"],
+      ["letters", "type at the query's caret"],
+      ["← →, alt-← alt-→", "move in the query, a character or a word at a time"],
+      ["home end", "the query's start / end"],
       ["tab", "switch between the query and the results"],
       ["ctrl-n ctrl-p, ↓ ↑", "move in the results"],
       ["j k", "move in the results"],
@@ -60,7 +62,7 @@ const HELP: readonly HelpSection[] = [
       ["x", "untrack the repository"],
       ["o", "open on GitHub"],
       ["y", "copy the link"],
-      ["ctrl-u ctrl-w", "clear the query / delete the last word"],
+      ["ctrl-u ctrl-w", "clear the query / delete the word before the caret"],
     ],
   },
 ];

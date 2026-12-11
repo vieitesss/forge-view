@@ -117,13 +117,18 @@ The keys that work whichever pane has the focus.
 
 ## Search
 
-Letters type into the query.
+The query edits like a shell line: letters land at the caret, and `backspace`, `delete`, `ctrl-d`,
+`alt-d`, `ctrl-k` and a paste edit around it. A change of text starts the results again; moving the
+caret leaves the results' cursor where it was.
 
 | Key | Action |
 |---|---|
+| `←`/`→` | move the caret in the query |
+| `alt-←`/`alt-→`, `ctrl-←`/`ctrl-→` | move it a word at a time |
+| `home`/`end`, `ctrl-a`/`ctrl-e` | the query's start / end |
 | `ctrl-n`/`ctrl-p`, down/up | move in the results while typing |
 | `ctrl-t` / `ctrl-g` | first / last result, while typing and with the results focused |
 | `enter` | open the result under the cursor (Item, repository, or Track) |
 | `tab` | switch focus between the query and the results; with results focused, `j`/`k`, `d`/`u`, `ctrl-d`/`ctrl-u`, `gg`/`G`, `enter`/`l`, `p`, `x`, `o`, and `y` work, and `/` returns to the query |
-| `ctrl-u` / `ctrl-w` | clear the query or delete the last word |
+| `ctrl-u` / `ctrl-w`, `alt-backspace` | clear the query or delete the word before the caret |
 | `esc`, `ctrl-c` | close Search and return to the screen it was opened from |
