@@ -397,7 +397,7 @@ export function keyHistory(tab: HistoryTab, input: Key, detail: HistorySource | 
     return true;
   };
 
-  const moved = movedTo(tab.cursor, tab.page, input, Math.max(0, entries.length - 1));
+  const moved = movedTo(tab.cursor, tab.page, input, entries.length - 1);
   if (moved === "last") return to(entries.length - 1);
   if (moved !== null) return to(moved);
 

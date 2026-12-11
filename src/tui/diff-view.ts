@@ -1173,7 +1173,9 @@ function holdingRow(rows: TreeRow[], path: string): number | null {
 function moveKey(scroll: Scroll, key: Key, last: number): boolean {
   const to = movedTo(scroll.cursor, scroll.page, key, last);
   if (to === null) return false;
-  scroll.cursor = clamp(to === "last" ? last : to, last);
+  // `movedTo` clamps what it moves; only `"last"` is left to clamp, and to the floor an empty list
+  // needs, since its last row is -1.
+  scroll.cursor = to === "last" ? Math.max(0, last) : to;
   return true;
 }
 
