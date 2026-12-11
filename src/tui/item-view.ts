@@ -20,7 +20,7 @@ import { linkRows, type LinkRow } from "../github/links.ts";
 import { ago } from "../home.ts";
 import { itemMark, type Tone } from "../marks.ts";
 import type { Poller } from "../poller/index.ts";
-import { cornerText, drawRule, drawScrollMark } from "./chrome.ts";
+import { cornerText, drawPane, drawRule, drawScrollMark } from "./chrome.ts";
 import { gChord } from "./chord.ts";
 import {
   DIFF_HINTS,
@@ -656,19 +656,6 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
     if (!item.body.trim() && pane.rows > 0) text(frame, pane.x, pane.y, "empty", muted, pane);
   }
 
-  /** The two panes' titles, where the tabs stand under `WIDE_COLUMNS`: each pane's own name, the
-   * focused one in the accent tone and the other dimmed, and the Diff's tab at the page's right. */
-  function drawPaneTitles(frame: Frame, rect: Rect, item: Item, overview: Rect, history: Rect, y: number): void {
-    const { styles, theme } = frame;
-    const row: Rect = { x: rect.x, y, columns: rect.columns, rows: 1 };
-    const title = (tab: Tab): number => styles.style(tab === state.tab ? theme.primary : theme.muted);
-    text(frame, overview.x, y, truncate(` 1 ${TAB_LABEL.overview} `, overview.columns), title("overview"), row);
-    text(frame, history.x, y, truncate(` 2 ${TAB_LABEL.history} `, history.columns), title("history"), row);
-    if (item.kind !== "pr") return;
-    const label = ` 3 ${TAB_LABEL.diff} `;
-    text(frame, Math.max(rect.x, rect.x + rect.columns - widthOf(label)), y, label, styles.style(theme.muted), row);
-  }
-
   /** The tabs, the active one boxed. A tab's label counts only what the detail carries, so a page
    * without one draws the tab's name alone. */
   function drawTabs(frame: Frame, rect: Rect, item: Item, detail: ItemDetail | null, y: number): void {
@@ -750,21 +737,20 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
         else drawHistory(historyFor(detail), frame, content, true, now, panelLay());
       }
     } else {
-      // The split's Overview columns, a muted `│` divider, and the History in what the page has left.
+      // The same tab row the narrow page draws, then the split: the Overview's columns, a blank
+      // column the divider maps to, and the History in what the page has left. Each pane is boxed and
+      // titled, and the keys' pane says so with a heavy border.
       const columns = splitWithin(state.split, rect.columns);
-      const overview: Rect = { ...content, columns };
-      const history: Rect = { ...content, x: rect.x + columns + 1, columns: rect.columns - columns - 1 };
-      const divider: Rect = { x: rect.x + columns, y: tabsY, columns: 1, rows: bottom - tabsY };
-      drawPaneTitles(frame, rect, item, overview, history, tabsY);
-      const rule: Rect = { ...overview, y: tabsY + 1, rows: 1 };
+      const overviewBox: Rect = { ...content, columns };
+      const historyBox: Rect = { ...content, x: rect.x + columns + 1, columns: rect.columns - columns - 1 };
+      const rule: Rect = { x: rect.x, y: tabsY + 1, columns: rect.columns, rows: 1 };
+      drawTabs(frame, rect, item, detail, tabsY);
       drawRule(frame, rule);
-      drawRule(frame, { ...history, y: tabsY + 1, rows: 1 });
-      // The divider runs from the titles down past the rules to the page's last row; each pane clips
-      // its own drawing to its rect, so nothing of either covers it.
-      const between = styles.style(theme.muted);
-      for (let at = divider.y; at < bottom; at += 1) text(frame, divider.x, at, "│", between, divider);
-      drawOverview(frame, rule, overview, item, columns);
-      // The History draws in the whole pane: its ages and its bands reach the page's edge, and its
+      const overview = drawPane(frame, overviewBox, { title: TAB_LABEL.overview, focused: state.tab === "overview" });
+      const history = drawPane(frame, historyBox, { title: TAB_LABEL.history, focused: state.tab === "history" });
+      // The Overview's scroll mark is centred over its own box, on the rule above the two.
+      drawOverview(frame, { ...overviewBox, y: tabsY + 1, rows: 1 }, overview, item, overview.columns);
+      // The History draws in the whole pane: its ages and its bands reach the pane's edge, and its
       // prose keeps the readable measure `drawHistory` caps it to. Only the pane with the keys bands
       // its cursor: the Overview is on screen beside it, and only one row may look selected.
       if (detail === null) loading(history);
