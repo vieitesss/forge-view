@@ -40,4 +40,8 @@ it cannot make. Each rule names the review finding that produced it.
 - One implementation per behaviour: import or export the existing helper instead of writing a
   second copy (three `esc` copies once lived side by side). jscpd catches the large copies; a
   copied closure or table under its threshold is this rule's.
+- A rule is asserted in the test file of the module that owns it. A caller's test proves the
+  wiring with one case, and does not re-prove the rule's table. (A draft's review flag was
+  asserted in `src/marks.test.ts` as well as in the module that owns it, and 11 per-route
+  refusals were repeated until one wiring test per route was left.)
 - Names follow `GLOSSARY.md`. A new domain concept gets a glossary entry in the same change.
