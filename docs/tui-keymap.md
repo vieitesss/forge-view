@@ -57,7 +57,7 @@ The top-right corner always shows the data age, such as `fetched 40s ago`: it is
 | `<` / `>` / `=` | narrow Overview by 4 columns, widen it by 4 columns, or reset the split to 80 columns (only while the two panes show, at 150 columns or wider and outside the Diff) |
 | `w` | wrap the Overview's code lines, or cut each at the pane's edge (`tui.overview.wrap`, remembered between runs; on by default) |
 | `←` / `→` | step the Overview's code sideways by 4 columns while wrapping is off; the prose around it stays put |
-| mouse drag on `│` | press the left button on the divider and drag to resize the split (only while the two panes show) |
+| mouse drag on the divider | press the left button on the divider — the blank column between the two panes — and drag to resize the split (only while the two panes show) |
 | `L` | open the Links list (every Item tab, Diff included) |
 | `U` | update the branch when behind its base, after `Update branch? y/n` |
 | `a` | reserved for the Agent Panel (layout pending; not yet active) |
