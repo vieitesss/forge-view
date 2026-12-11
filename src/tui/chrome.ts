@@ -254,8 +254,6 @@ export function drawHelp(frame: Frame, body: Rect, title: string, sections: read
   view.page = Math.max(1, rows - 2);
   view.max = Math.max(0, content - (rows - 2));
   if (view.top > view.max) view.top = view.max;
-  // The border holds the title on its left and the way out on its right: a box too narrow for both
-  // keeps the way out whole and cuts the title, which the footer names in full.
   const inner = drawFloatingBox(frame, box, {
     title,
     note: HELP_CLOSE,

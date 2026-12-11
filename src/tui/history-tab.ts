@@ -382,7 +382,7 @@ export function drawHistory(tab: HistoryTab, frame: Frame, pane: Rect, focused: 
 
 /**
  * The keys the History tab answers. The entry list holds them on its tab, as the Diff holds its
- * own, so `h` folds there instead of going back and `l` folds instead of opening an Item. `space`
+ * own, so `h` folds there instead of going back and `l` unfolds instead of opening an Item. `space`
  * is the one fold toggle; `enter` never folds, and on an entry it means nothing. A commit is one
  * line, so all four leave it as it is; so does a tab with nothing on it yet. `o` and `y` say which
  * URL the page opens or copies, and the page does it.
