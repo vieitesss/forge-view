@@ -19,7 +19,8 @@
 #   fvv tui stop                       Kill the TUI session this helper started, and only it.
 #   fvv selftest                       Prove the skill still drives the app: doctor, one scripted web
 #                                      snap and one TUI snap, on repositories the store already
-#                                      tracks. Tears down what it started; exit 1 on any FAIL.
+#                                      tracks. Tears down what it started, even when interrupted;
+#                                      exit 1 on any FAIL.
 #   fvv cleanup                        Stop fvv's TUI, and the sandbox only if fvv sandbox started
 #                                      it; keep .verify/.
 #
@@ -99,7 +100,13 @@ doctor() {
   else
     warn "no sandbox store yet (.sandbox/forge-view.db): the first start or tui creates it"
   fi
-  if tmx has-session -t "$session" 2>/dev/null; then ok "fvv TUI session running (tmux -L $sock)"; else ok "no fvv TUI session"; fi
+  # A session that is still up is a leftover from an interrupted run, unless this is the one you
+  # started on purpose and are still driving.
+  if tmx has-session -t "$session" 2>/dev/null; then
+    warn "fvv TUI session still up (tmux -L $sock): a leftover unless you started it; fvv tui stop closes it"
+  else
+    ok "no fvv TUI session"
+  fi
   if lsof -nP -iTCP:4747 -sTCP:LISTEN -t >/dev/null 2>&1; then
     warn "127.0.0.1:4747 is the owner's live instance: never drive, stop or restart it"
   fi
@@ -193,11 +200,25 @@ sandbox() {
   bun scripts/sandbox.ts start "$@"
 }
 
+## Undoes what selftest started, on the way out and on a signal: its TUI session and the staged spec,
+## plus the sandbox only when this run started it, so a sandbox someone else drives survives.
+selftest_teardown() {
+  local status=$?
+  trap - EXIT INT TERM
+  tui stop >/dev/null 2>&1 || true
+  rm -rf "$stage"
+  if [ "$pre_mine" = 0 ] && [ -f "$mine" ]; then bun scripts/sandbox.ts stop >/dev/null 2>&1 || true; rm -f "$mine"; fi
+  exit "$status"
+}
+
 ## Proves the skill still drives the app, in one pass and on repositories the store already tracks:
 ## doctor, one scripted website snap, one TUI snap, then teardown. Never tracks or fetches a new
 ## repository, so it cannot grow the Allowlist or wait on a repository the owner did not choose.
 selftest() {
   local bad=0 e out repo drew=0 spec="$root/.claude/skills/verify-forge-view/specs/app-renders.e2e.ts"
+  pre_mine=0   # a sandbox fvv started before this run is the caller's, and teardown leaves it alone
+  if [ -f "$mine" ]; then pre_mine=1; fi
+  trap selftest_teardown EXIT INT TERM
   e="$(evidence selftest)"
   echo "selftest: evidence $e"
 
