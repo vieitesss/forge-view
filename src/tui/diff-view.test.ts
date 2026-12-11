@@ -398,6 +398,108 @@ test("h folds a folder in the tree, and space folds the file under the cursor in
   expect(screen.diff().join("\n")).not.toContain("-a");
 });
 
+test("space toggles the tree's folder, l unfolds it back, and enter leaves it alone", () => {
+  const screen = show();
+  expect(at(screen.tree(), "test.yml")).toBeGreaterThan(-1);
+
+  // The cursor starts on `.github/workflows/`, which `space` folds and unfolds.
+  screen.press("space");
+  expect(at(screen.tree(), "test.yml")).toBe(-1);
+  expect(screen.tree()[at(screen.tree(), ".github/workflows")]).toContain("▸");
+  screen.press("space");
+  expect(at(screen.tree(), "test.yml")).toBeGreaterThan(-1);
+
+  // `l` unfolds what `h` closed; `enter` on a folder folds nothing.
+  screen.press("h");
+  expect(at(screen.tree(), "test.yml")).toBe(-1);
+  screen.press("enter");
+  expect(at(screen.tree(), "test.yml")).toBe(-1);
+  screen.press("l");
+  expect(at(screen.tree(), "test.yml")).toBeGreaterThan(-1);
+  // Neither one left the tree.
+  expect(screen.view.focus).toBe("tree");
+});
+
+test("space on a tree file folds its patch in place and the keys stay in the tree", () => {
+  const screen = show();
+  // `.github/workflows`, `test.yml`, `assets`, `logo.png`, `src`, `github/app`, then `auth.test.ts`
+  // and `auth.ts`.
+  for (let i = 0; i < 7; i++) screen.press("j");
+  expect(screen.treeCursor()).toContain("auth.ts");
+  expect(screen.diff().join("\n")).toContain("if (!pending) {");
+
+  screen.press("space");
+  expect(screen.view.folded.has("src/github/app/auth.ts")).toBe(true);
+  expect(screen.diff().join("\n")).not.toContain("if (!pending) {");
+  expect(screen.view.focus).toBe("tree");
+  expect(screen.treeCursor()).toContain("auth.ts");
+
+  screen.press("space");
+  expect(screen.view.folded.has("src/github/app/auth.ts")).toBe(false);
+  expect(screen.diff().join("\n")).toContain("if (!pending) {");
+  expect(screen.view.focus).toBe("tree");
+});
+
+test("h from a tree file goes to its folder, and a merged folder row to the row it sits under", () => {
+  const screen = show();
+  for (let i = 0; i < 7; i++) screen.press("j");
+  expect(screen.treeCursor()).toContain("auth.ts");
+
+  // The folder that holds the file is the merged `github/app` row, one row of the drawn tree.
+  screen.press("h");
+  expect(screen.treeCursor()).toContain("github/app");
+  // That row is open, so `h` closes the whole chain as one folder; one more `h` climbs to the row
+  // above it, `src/`, rather than to the `github` segment of its path.
+  screen.press("h");
+  expect(screen.view.closed.has("src/github/app")).toBe(true);
+  expect(screen.treeCursor()).toContain("github/app");
+  screen.press("h");
+  expect(screen.treeCursor()).toContain("src/");
+  expect(screen.treeCursor()).not.toContain("github");
+});
+
+test("repeated h from a deep file climbs and folds to the root, then stops", () => {
+  const screen = show();
+  for (let i = 0; i < 7; i++) screen.press("j");
+  expect(screen.treeCursor()).toContain("auth.ts");
+
+  // The file's folder: open, so `h` climbs to it and the next closes it where it stands.
+  screen.press("h");
+  expect(screen.treeCursor()).toContain("github/app");
+  expect(screen.view.closed.has("src/github/app")).toBe(false);
+  screen.press("h");
+  expect(screen.treeCursor()).toContain("github/app");
+  expect(screen.view.closed.has("src/github/app")).toBe(true);
+  expect(at(screen.tree(), "auth.ts")).toBe(-1);
+
+  // A closed folder's `h` climbs to the folder that holds it, and the next one closes that.
+  screen.press("h");
+  expect(screen.treeCursor()).toContain("src/");
+  screen.press("h");
+  expect(screen.view.closed.has("src")).toBe(true);
+  expect(at(screen.tree(), "github/app")).toBe(-1);
+  expect(at(screen.tree(), "provisioner")).toBe(-1);
+
+  // `src/` is top level: one more `h` folds and moves nothing.
+  const top = screen.view.tree.cursor;
+  screen.press("h");
+  expect(screen.view.tree.cursor).toBe(top);
+  expect(screen.treeCursor()).toContain("src/");
+  expect(screen.view.focus).toBe("tree");
+});
+
+test("enter on the patch does nothing: it never folds a file", () => {
+  const screen = show();
+  screen.press("tab");
+  const before = screen.draw();
+
+  screen.press("enter");
+  // Only the lock file is folded, as it started; the keys stayed in the patch and nothing moved.
+  expect([...screen.view.folded]).toEqual(["pnpm-lock.yaml"]);
+  expect(screen.view.focus).toBe("diff");
+  expect(screen.draw()).toEqual(before);
+});
+
 test("] and [ step from file to file, and } and { from hunk to hunk", () => {
   const screen = show();
   screen.press("tab");
@@ -1206,9 +1308,18 @@ test("the hints and the help both list the Diff's keys", () => {
   const help = DIFF_SECTIONS.flatMap((section) => section.entries);
   expect(help).toContainEqual(["s", "Split / Stacked (remembered)"]);
   expect(help).toContainEqual(["w", "wrap on/off (remembered)"]);
+  expect(help).toContainEqual(["space", "fold/unfold: a folder or a file in the tree, the file under the patch's cursor"]);
+  expect(help).toContainEqual(["l", "folder: unfold it; file: jump to its patch, focus the diff"]);
+  expect(help).toContainEqual(["enter", "file: jump to its patch"]);
+  expect(help).toContainEqual(["h", "open folder: close it; a closed one or a file: go to the folder that holds it"]);
   expect(help).toContainEqual(["h l", "scroll sideways (nothing to scroll when wrapping)"]);
   expect(help).toContainEqual(["0", "back to the first column"]);
   expect(help).toContainEqual(["o / y", "open / copy the file at the cursor's line on GitHub"]);
+  // The tree's own section says the whole table: `enter` never folds, `space` does.
+  const tree = DIFF_SECTIONS.find((section) => section.name === "Diff, tree focused")!;
+  expect(tree.entries.map(([keys]) => keys)).toEqual(["l", "enter", "h"]);
+  expect(help.some(([keys]) => keys.includes("enter, l"))).toBe(false);
+  expect(DIFF_HINTS).toContain("h l scroll");
 });
 
 test("revealLine unfolds the file and puts the cursor on the line a thread names", () => {

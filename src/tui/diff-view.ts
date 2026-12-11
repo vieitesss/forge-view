@@ -1164,21 +1164,48 @@ export function diffTop(view: DiffView): true {
   return true;
 }
 
+/** The row of the folder that holds `at` in the drawn tree: the nearest row above it, one level
+ * out. A merged chain like `skills/firestartr/firestartr/` is one row, so its parent is the row it
+ * sits under and never a segment of its own path. */
+function holderOf(rows: TreeRow[], at: number): number | null {
+  const depth = rows[at]?.depth ?? 0;
+  for (let i = at - 1; i >= 0; i--) if (rows[i]!.depth < depth) return i;
+  return null;
+}
+
+/** Flips one name's fold in the set that holds it — a folder in `closed`, a file in `folded` — and
+ * says what it is now: true folded, false open again. */
+function flip(set: Set<string>, name: string): boolean {
+  const folded = !set.delete(name);
+  if (folded) set.add(name);
+  return folded;
+}
+
 function treeKey(view: DiffView, key: Key, plain: boolean): boolean {
   const rows = treeRows(view);
   const last = rows.length - 1;
   if (moveKey(view, view.tree, key, plain, last)) return true;
 
-  const row = rows[clamp(view.tree.cursor, last)];
+  const at = clamp(view.tree.cursor, last);
+  const row = rows[at];
   if (!row) return false;
-  // `enter` and `l` open: a folder unfolds in place, a file's patch unfolds in the diff, where
-  // the keys then are and the cursor sits on its header.
+  const node = row.node;
+
+  // `space` is the one fold toggle: the folder's open state, or the file's patch in the diff, which
+  // the keys do not leave the tree for.
+  if (plain && key.text === " ") {
+    if (node.kind === "folder") flip(view.closed, node.path);
+    else flip(view.folded, node.entry.file.path);
+    return true;
+  }
+  // `enter` and `l` never fold a folder back: `l` unfolds it, and `enter` is nothing there. On a
+  // file both go to its patch, where the keys then are and the cursor sits on its header.
   if (key.name === "enter" || (plain && key.text === "l")) {
-    if (row.node.kind === "folder") {
-      view.closed.delete(row.node.path);
+    if (node.kind === "folder") {
+      if (plain && key.text === "l") view.closed.delete(node.path);
       return true;
     }
-    const entry = row.node.entry;
+    const entry = node.entry;
     view.folded.delete(entry.file.path);
     view.focus = "diff";
     const header = diffLines(view).findIndex((line) => line.kind === "file" && line.entry === entry);
@@ -1186,10 +1213,15 @@ function treeKey(view: DiffView, key: Key, plain: boolean): boolean {
     view.diff.top = view.diff.cursor;
     return true;
   }
-  // `h` folds: the folder it is on, or the file's patch in the diff.
+  // `h` climbs: an open folder closes, and a closed folder or a file goes to the folder that holds
+  // it, so a repeated `h` walks up the tree folding as it goes and stops at the top.
   if (plain && key.text === "h") {
-    if (row.node.kind === "folder") view.closed.add(row.node.path);
-    else view.folded.add(row.node.entry.file.path);
+    if (node.kind === "folder" && !view.closed.has(node.path)) {
+      view.closed.add(node.path);
+      return true;
+    }
+    const above = holderOf(rows, at);
+    if (above !== null) view.tree.cursor = above;
     return true;
   }
   return false;
@@ -1216,10 +1248,10 @@ function patchKey(view: DiffView, key: Key, plain: boolean): boolean {
     // The file the cursor's line belongs to, folded or unfolded where it stands.
     const entry = fileAt(lines, view.diff.cursor);
     if (!entry) return false;
-    if (view.folded.delete(entry.file.path)) return true;
-    view.folded.add(entry.file.path);
     // Folding hides the lines under the cursor, which goes back up to the header it folded.
-    view.diff.cursor = clamp(lines.findIndex((line) => line.kind === "file" && line.entry === entry), last);
+    if (flip(view.folded, entry.file.path)) {
+      view.diff.cursor = clamp(lines.findIndex((line) => line.kind === "file" && line.entry === entry), last);
+    }
     return true;
   }
   return false;
@@ -1272,7 +1304,7 @@ function linkAt(view: DiffView): string | null {
 /** What the footer says the Diff's keys do, in the order they matter: the app fits them to the
  * footer and adds the ones every screen answers, so the last entries are the first to give way. */
 export const DIFF_HINTS =
-  "j k scroll · space fold · ] [ file · } { hunk · s split · w wrap · t tree";
+  "j k scroll · space fold · ] [ file · } { hunk · s split · w wrap · h l scroll · t tree";
 
 /** Every key the Diff answers, for `?`, in the sections the keymap names: the keys that work
  * wherever the Diff has the focus, and the ones each pane answers on its own. The keys every screen
@@ -1285,7 +1317,7 @@ export const DIFF_SECTIONS: readonly HelpSection[] = [
       ["] / [", "next / previous file"],
       ["} / {", "next / previous hunk"],
       ["zz / z space / z enter", "scroll so the cursor's row is centred, at the bottom, or at the top of the pane"],
-      ["space", "fold/unfold the file under the cursor"],
+      ["space", "fold/unfold: a folder or a file in the tree, the file under the patch's cursor"],
       ["t", "show/hide the tree (remembered)"],
       ["< > =", "narrow, widen or reset the tree (remembered)"],
       ["s", "Split / Stacked (remembered)"],
@@ -1296,8 +1328,9 @@ export const DIFF_SECTIONS: readonly HelpSection[] = [
   {
     name: "Diff, tree focused",
     entries: [
-      ["enter, l", "file: unfold it in the diff, jump to it, focus the diff; folder: unfold"],
-      ["h", "fold the folder; on a file, fold it in the diff"],
+      ["l", "folder: unfold it; file: jump to its patch, focus the diff"],
+      ["enter", "file: jump to its patch"],
+      ["h", "open folder: close it; a closed one or a file: go to the folder that holds it"],
     ],
   },
   {

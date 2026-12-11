@@ -151,7 +151,8 @@ const HISTORY_TAB_HELP: readonly HelpSection[] = [
   {
     name: "History",
     entries: [
-      ["enter, h l", "fold or unfold the entry (a commit is one line)"],
+      ["space", "fold or unfold the entry (a commit is one line)"],
+      ["h l", "fold / unfold the entry"],
       ["gd", "a thread: its line in the Diff"],
       ["o / y", "open / copy the entry on GitHub"],
     ],
@@ -871,7 +872,7 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
     }
 
     // On its tab the History list answers its own keys, and keeps the ones it does nothing with —
-    // `h`, `l` and `enter` — out of the app's hands, as the Diff does.
+    // `h`, `l`, `space` and `enter` — out of the app's hands, as the Diff does.
     if (state.tab === "history") {
       const answer = keyHistory(historyTab, input, detail);
       if (answer !== false) return paneAnswer(answer, frame);
