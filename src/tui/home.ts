@@ -6,10 +6,10 @@
 // Preview are chrome.ts's, item-list.ts's and preview.ts's; the app keeps the keys every screen
 // answers.
 
-import { text, wrap, type Frame, type Key, type Rect, type StyleInput } from "tui";
+import { center, text, widthOf, wrap, type Frame, type Key, type Rect, type StyleInput } from "tui";
 
 import type { Item, ListedPR } from "../github/index.ts";
-import { NOTHING as NO_ITEMS, NO_REPOSITORIES, homeSection } from "../home.ts";
+import { NOTHING_TITLE, NO_REPOSITORIES_LINE, NO_REPOSITORIES_TITLE, homeSection, nothingLine } from "../home.ts";
 import { cornerText } from "./chrome.ts";
 import { drawItem, inside } from "./item-list.ts";
 import { ITEM_ROWS, createListScreen, listColumns, type ListSpec } from "./list-screen.ts";
@@ -27,10 +27,35 @@ import { EVERYWHERE } from "./screen.ts";
 const keysLine = (preview: boolean): string =>
   ["j/k move", "enter open", ...(preview ? ["J/K scroll preview"] : []), "p unpin", "r repository"].join(" · ");
 
-/** What Home holds for one draw: the rows top to bottom, and what the corner and the keys need to
- * know about them. */
+/** The key this front end opens Search with, as the words Home shares name it here. */
+const SEARCH_KEY = "/";
+
+/** What an empty Allowlist adds under the sentence: the TUI's own way to track the first one, in
+ * place of the CLI's command and the website's button. */
+const TRACK_ACTION = "Press / and type owner/name to track one.";
+
+/** What an empty Home's footer says: only the keys this frame answers, so nothing it cannot take is
+ * promised. `R` reloads the Tracked Repositories the Allowlist holds, so it is said only when it
+ * holds one. */
+const emptyKeys = (tracked: number): string => ["/ search", ...(tracked > 0 ? ["R reload"] : []), "? help", "q quit"].join(" · ");
+
+/** What an empty Home says: the title and the sentence saying how an Item reaches Home, which
+ * src/home.ts owns, and the step this front end adds under them. */
+interface EmptyHome {
+  title: string;
+  line: string;
+  /** The next step, for the empty Allowlist only: with nothing on Home, the sentence already names
+   * the key that searches, and there is nothing else to add. */
+  action: string | null;
+}
+
+/** What Home holds for one draw: the rows top to bottom, what stands in their place when it holds
+ * none, and what the corner and the keys need to know about them. */
 interface Model {
+  /** The rows top to bottom: empty only when `empty` says what stands in the body instead. */
   rows: HomeRow[];
+  /** What an empty Home says, or null when it has rows to draw. */
+  empty: EmptyHome | null;
   /** When the oldest repository listing the store holds was fetched; null when it holds none. */
   oldest: Date | null;
   /** Tracked Repositories the store has never fetched: the screen asks for them once. */
@@ -48,8 +73,7 @@ type HomeRow =
   /** A dim line between a group's rows: the label over its Pinned Issues. */
   | { kind: "hint"; message: string }
   | { kind: "loading" }
-  | { kind: "error"; error: string }
-  | { kind: "empty"; message: string };
+  | { kind: "error"; error: string };
 
 /** What stands over a group's Pinned Issue rows, so an Issue row reads as one. */
 const PINNED = "Pinned";
@@ -75,8 +99,8 @@ function drawHeader(frame: Frame, list: Rect, row: Extract<HomeRow, { kind: "hea
 }
 
 /** One of Home's rows: an Item's two rows, its repository's header, the label over its Pinned Issues,
- * its loading line, its error or Home's empty words — the Item's rows on the focus band when the keys
- * are on them. */
+ * its loading line or its error — the Item's rows on the focus band when the keys are on them — and
+ * nothing else: what an empty Home says is drawn in the middle of the body, not as a row. */
 function drawHomeRow(row: HomeRow, frame: Frame, list: Rect, y: number, focused: boolean, now: number): void {
   const { styles, theme } = frame;
   const muted = styles.style(theme.muted);
@@ -90,22 +114,37 @@ function drawHomeRow(row: HomeRow, frame: Frame, list: Rect, y: number, focused:
     });
   } else if (row.kind === "loading") {
     if (inside(list, y)) text(frame, list.x + 2, y, "loading…", muted, list);
-  } else if (row.kind === "error") {
-    if (inside(list, y)) {
-      text(frame, list.x + 4, y, `could not refresh: ${row.error}`, styles.style({ fg: palette().tone.bad }), list);
-    }
-  } else {
-    wrap(row.message, list.columns).forEach((line, i) => {
-      if (inside(list, y + i)) text(frame, list.x, y + i, line, muted, list);
-    });
+  } else if (row.kind === "error" && inside(list, y)) {
+    text(frame, list.x + 4, y, `could not refresh: ${row.error}`, styles.style({ fg: palette().tone.bad }), list);
   }
 }
 
+/** An empty Home's words in the middle of the body, between the top bar and the rule: the title, the
+ * sentence, and the step this front end adds, a blank line apart and each line centred. With no rows
+ * there is no list pane and no Preview, so the block takes the whole body, and it wraps only when
+ * the window is too narrow to hold it. */
+function drawEmpty(frame: Frame, body: Rect, empty: EmptyHome): void {
+  const { styles, theme } = frame;
+  const width = Math.max(1, body.columns - 2);
+  const wrapped = (words: string): [string, StyleInput][] => wrap(words, width).map((each) => [each, theme.muted]);
+  const lines: [string, StyleInput][] = [
+    ...wrap(empty.title, width).map((each): [string, StyleInput] => [each, theme.heading]),
+    ["", theme.muted],
+    ...wrapped(empty.line),
+  ];
+  if (empty.action !== null) lines.push(["", theme.muted], ...wrapped(empty.action));
+  const widest = Math.max(...lines.map(([words]) => widthOf(words)));
+  // `center` puts the block's box in the middle of the body; each line goes in the middle of it.
+  const box = center(body, widest, lines.length);
+  lines.forEach(([words, style], at) => {
+    if (words !== "") text(frame, box.x + Math.floor((widest - widthOf(words)) / 2), box.y + at, words, styles.style(style), body);
+  });
+}
+
 /** What Home tells the list skeleton: a repository's header and its Items are the stops, and the rows
- * between them — a Pinned label, a loading line, an error, Home's empty words — are drawn and
- * scrolled past, never focused. `gg` and `G` go to the ends of the Items, as they did before a header
- * was focusable; with no Items at all, they go to the ends of the stops: the first header and the
- * last. */
+ * between them — a Pinned label, a loading line, an error — are drawn and scrolled past, never
+ * focused. `gg` and `G` go to the ends of the Items, as they did before a header was focusable; with
+ * no Items at all, they go to the ends of the stops: the first header and the last. */
 const SPEC: Omit<ListSpec<HomeRow>, "beside"> = {
   height: (row, columns) => (row.kind === "item" ? ITEM_ROWS : row.kind === "hint" ? wrap(row.message, Math.max(1, columns - 2)).length : 1),
   stop: (row) => row.kind === "item" || row.kind === "header",
@@ -145,6 +184,10 @@ export function homeScreen(deps: HomeDeps): Screen {
     },
     deps,
   );
+
+  /** The model the keys, the footer and `?` read: the last draw's, because a keystroke acts on what
+   * is on screen, or one built now when nothing has drawn yet. */
+  const current = (): Model => drawn ?? modelOf();
 
   /** Every row Home draws now, from the store and the poller as they stand. */
   function modelOf(): Model {
@@ -189,14 +232,15 @@ export function homeScreen(deps: HomeDeps): Screen {
       for (const issue of section.pins) rows.push({ kind: "item", item: issue, pr: null, pinned: true });
       if (section.error) rows.push({ kind: "error", error: section.error });
     }
-    // Only an empty Allowlist, or one whose every repository is hidden, has nothing to say: an
-    // empty Allowlist says how to add one, the other the words every front end shares.
-    if (!tracked.length) rows.push({ kind: "empty", message: NO_REPOSITORIES });
-    else if (!rows.length) rows.push({ kind: "empty", message: NO_ITEMS });
+    // Only an empty Allowlist, or one whose every repository is hidden, has nothing to draw: the
+    // empty Allowlist says how to track one, the other says nothing is on Home yet.
+    let empty: EmptyHome | null = null;
+    if (!tracked.length) empty = { title: NO_REPOSITORIES_TITLE, line: NO_REPOSITORIES_LINE, action: TRACK_ACTION };
+    else if (!rows.length) empty = { title: NOTHING_TITLE, line: nothingLine(SEARCH_KEY), action: null };
     // A repository whose row says it is loading is what the corner says too; otherwise the corner
     // ages the store's listings, whether or not one had anything to group. A repository the poller
     // failed says so in the body, so it leaves the corner to age what is loaded.
-    return { rows, oldest: oldest ?? (loading ? null : stored), awaiting, shown: showing, tracked: tracked.length };
+    return { rows, empty, oldest: oldest ?? (loading ? null : stored), awaiting, shown: showing, tracked: tracked.length };
   }
 
   /** Asks the poller for every repository on screen that nothing has fetched yet. The poller
@@ -219,7 +263,8 @@ export function homeScreen(deps: HomeDeps): Screen {
     fetchMissing(model.awaiting);
     // Until the Preview says otherwise, what stands beside the list is one the keys can scroll.
     state.repoPreview = false;
-    pane.draw(frame, listColumns(body), model.rows, now);
+    if (model.empty) drawEmpty(frame, body, model.empty);
+    else pane.draw(frame, listColumns(body), model.rows, now);
     // Nothing on the screen still ages the store's listings; only an empty Allowlist has no age.
     return model.tracked ? cornerText(deps.poller.status(), model.oldest, state.reloading, now) : null;
   }
@@ -239,7 +284,7 @@ export function homeScreen(deps: HomeDeps): Screen {
 
   /** Applies Home's own keys: the ones every screen answers are the app's. */
   function key(input: Key, frame: Frame): boolean | Intent {
-    const model = drawn ?? modelOf();
+    const model = current();
     const { stop, at } = pane.focusedStop(model.rows);
     const focused = stop?.kind === "item" ? stop : null;
     const plain = !input.ctrl && !input.alt;
@@ -276,8 +321,23 @@ export function homeScreen(deps: HomeDeps): Screen {
 
   /** Home's keys, grouped as the keymap groups them: the ones every screen answers, then Home's own.
    * `J`/`K` are said only while a Preview stands beside the list that they can scroll: a
-   * repository's summary has nothing to scroll, and a key the screen cannot take is noise. */
+   * repository's summary has nothing to scroll, and a key the screen cannot take is noise. An empty
+   * Home says only the keys it answers: the ones that need a row are not offered. */
   const help = (): readonly HelpSection[] => {
+    const model = current();
+    if (model.empty) {
+      return [
+        {
+          name: EVERYWHERE,
+          entries: [
+            ["/", "open Search"],
+            ...(model.tracked > 0 ? [["R", "reload every repository"] as HelpEntry] : []),
+            ["?", "this help (? or esc closes it)"],
+            ["q ctrl-c", "quit"],
+          ],
+        },
+      ];
+    }
     const scroll = pane.previewDrawn() && !state.repoPreview;
     return [
       {
@@ -311,6 +371,11 @@ export function homeScreen(deps: HomeDeps): Screen {
     draw,
     key,
     hints: () => keysLine(pane.previewDrawn() && !state.repoPreview),
+    // An empty Home says its whole footer: the app's keys include ones no row here can take.
+    footer: () => {
+      const model = current();
+      return model.empty ? emptyKeys(model.tracked) : null;
+    },
     helpTitle: () => "Keys on Home",
     help,
   };

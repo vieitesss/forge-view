@@ -78,8 +78,8 @@ export const nothingLine = (search: string): string =>
 
 /**
  * The same two states as the one plain line each front end printed before them, and what the CLI's
- * `home` still prints: scripts and habits read it. The TUI prints `NOTHING` too until its own empty
- * states land, when its Home takes the title and sentence above.
+ * `home` still prints: scripts and habits read it, the `track` command included. Both graphical
+ * front ends draw the title and sentence above instead.
  */
 export const NOTHING = "No In-flight PRs or Pinned Issues in any Tracked Repository.";
 

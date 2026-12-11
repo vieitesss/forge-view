@@ -102,8 +102,15 @@ const drawnHelp = (): Drawn[] => {
   press(page, "2");
   const history = page.help();
 
+  // Home's `?` says only the keys an empty Home answers, which is `Everywhere` cut down to what
+  // still works there. The doc's `Home` table is Home's own keys, so the check needs a Home with a
+  // row to draw: a Tracked Repository nothing has fetched draws its header and its loading line.
+  const watched = openStore(":memory:", clock);
+  watched.track("acme/busy");
+
   return [
-    { drawnOn: "Home's `?`", sections: homeScreen({ ...deps, item: () => under }).help() },
+    { drawnOn: "Home's `?`", sections: homeScreen({ ...deps, store: watched, item: () => under }).help() },
+    { drawnOn: "an empty Home's `?`", sections: homeScreen({ ...deps, item: () => under }).help() },
     { drawnOn: "the Repository view's `?`", sections: repoScreen({ ...deps, item: () => under, repo: "acme/busy" }).help() },
     { drawnOn: "the Item page's `?`", sections: overview },
     { drawnOn: "the Item page's History tab `?`", sections: history },

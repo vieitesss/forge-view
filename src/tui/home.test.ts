@@ -4,7 +4,7 @@ import { createTestApp } from "tui";
 import { EPOCH, fakeClock } from "../fake-clock.ts";
 import { countingStore, type CountingStore } from "../counting-store.ts";
 import type { CheckRun, Item, ItemDetail, ListedPR, RepoItems } from "../github/index.ts";
-import { NOTHING } from "../home.ts";
+import { NOTHING_TITLE, NO_REPOSITORIES_LINE, NO_REPOSITORIES_TITLE, nothingLine } from "../home.ts";
 import { openStore } from "../store/index.ts";
 import type { Store } from "../store/index.ts";
 import { screenStack } from "./app.ts";
@@ -251,23 +251,48 @@ test("a repository with neither an In-flight PR nor a Pinned Issue draws nothing
   expect(screen.text()).toContain("acme/quiet");
 });
 
-test("a Home whose every repository is hidden says so in one muted line, as the website's empty Home does", async () => {
-  const screen = show({ columns: PREVIEW_MIN_COLUMNS - 1 });
+/** Where a block of words stands in a body of blank rows: the blank rows above and below it, and
+ * each written row's blank columns left and right of it. The screen's lines carry no trailing
+ * spaces, so a row's right edge is what the body's width leaves after it. */
+const standing = (lines: readonly string[], columns: number, rows: number): { above: number; below: number; edges: [number, number][] } => {
+  // The body sits between the top bar and the rule over the footer.
+  const body = lines.slice(1, rows - 2);
+  const written = body.flatMap((line, y) => (line === "" ? [] : [{ y, edge: [line.length - line.trimStart().length, columns - line.length] as [number, number] }]));
+  return { above: written[0]!.y, below: body.length - 1 - written.at(-1)!.y, edges: written.map(({ edge }) => edge) };
+};
+
+/** What every empty Home promises about where its words stand: in the middle, both ways. */
+const expectCentred = (lines: readonly string[], columns: number, rows: number): void => {
+  const block = standing(lines, columns, rows);
+  expect(Math.abs(block.above - block.below)).toBeLessThanOrEqual(1);
+  for (const [left, right] of block.edges) expect(Math.abs(left - right)).toBeLessThanOrEqual(1);
+};
+
+test("a Home with nothing on it says so in the middle of the body, with no Preview beside it", async () => {
+  const rows = 24;
+  const screen = show({ columns: 120, rows });
   screen.store.track("acme/quiet");
   screen.store.track("other/empty");
   await screen.store.putRepo("acme/quiet", listing("acme/quiet", []));
   await screen.store.putRepo("other/empty", listing("other/empty", []));
 
   const lines = screen.screen();
-  const line = lines.findIndex((each) => each.includes(NOTHING));
+  const text = lines.join("\n");
 
-  // One muted line, in the words both front ends share, and no group over it.
-  expect(line).toBeGreaterThan(0);
-  expect(screen.app.cell(1, line).dim).toBe(true);
-  expect(lines.join("\n")).not.toContain("acme/quiet");
-  expect(lines.join("\n")).not.toContain("no In-flight PRs");
-  // The footer keeps the way off an empty Home: `/` search.
-  expect(lines.at(-1)).toContain("/ search");
+  // The title and the sentence both front ends share, naming the key this one searches with, and
+  // no group over them: every repository is loaded and every one of them is hidden.
+  expect(text).toContain(NOTHING_TITLE);
+  expect(text).toContain(nothingLine("/"));
+  expect(text).not.toContain("⌘K");
+  expect(text).not.toContain("acme/quiet");
+  expect(text).not.toContain("no In-flight PRs");
+  // With no rows there is no list pane and no Preview: the block takes the whole body.
+  expect(text).not.toContain("┏");
+  expect(text).not.toContain("Preview");
+  expectCentred(lines, 120, rows);
+
+  // The corner still ages the listings the store holds.
+  expect(lines[0]).toContain("fetched just now");
 });
 
 test("a dim Pinned label stands before a group's Pinned Issue rows", async () => {
@@ -827,20 +852,70 @@ test("the footer says the warning's key dismisses it", async () => {
   expect(screen.screen().at(-1)?.trimEnd()).toBe("The website (pid 4821) also uses this store: both poll GitHub · any key dismisses");
 });
 
-test("Home says which empty it is: no repositories, or no repository with anything to show", async () => {
-  const none = show();
-  expect(none.text()).toContain("No Tracked Repositories yet.");
-  expect(none.text()).toContain("bun src/main.ts track");
-  expect(none.text()).toContain("owner/name.");
+test("an empty Allowlist says how to track one in the middle of the body, without a Preview", () => {
+  const rows = 24;
+  const screen = show({ columns: 120, rows });
 
+  const lines = screen.screen();
+  const text = lines.join("\n");
+
+  // The words both front ends share, and the step this one adds: `/`, not the CLI's command, which
+  // this front end does not answer.
+  expect(text).toContain(NO_REPOSITORIES_TITLE);
+  expect(text).toContain(NO_REPOSITORIES_LINE);
+  expect(text).toContain("Press / and type owner/name to track one.");
+  expect(text).not.toContain("bun src/main.ts track");
+  expect(text).not.toContain("┏");
+  expect(text).not.toContain("Preview");
+  expectCentred(lines, 120, rows);
+});
+
+test("an empty Home's footer and `?` name only the keys it answers", async () => {
+  // With no Tracked Repository there is nothing to reload: `R` is not promised, and no key that
+  // needs a row is either.
+  const none = show();
+  expect(none.screen().at(-1)).toBe("/ search · ? help · q quit");
+
+  none.app.press("?");
+  const noRows = none.text();
+  expect(noRows).toContain("open Search");
+  expect(noRows).toContain("quit");
+  expect(noRows).not.toContain("reload every repository");
+  expect(noRows).not.toContain("move between Items");
+  expect(noRows).not.toContain("unpin the Pinned Issue");
+
+  // A Tracked Repository is watched, so `R` reloads it; nothing else changes.
   const quiet = show();
   quiet.store.track("acme/quiet");
   await quiet.store.putRepo("acme/quiet", listing("acme/quiet", []));
-  // A repository is tracked but every one of them is hidden: the shared sentence, under a body
-  // with no group in it.
-  expect(quiet.text()).toContain(NOTHING);
-  expect(quiet.text()).not.toContain("acme/quiet ─");
-  expect(quiet.text()).toContain("fetched just now");
+  expect(quiet.screen().at(-1)).toBe("/ search · R reload · ? help · q quit");
+
+  quiet.app.press("?");
+  const nothing = quiet.text();
+  expect(nothing).toContain("reload every repository");
+  expect(nothing).not.toContain("move between Items");
+  expect(nothing).not.toContain("open the focused row's repository");
+});
+
+test("unpinning the last Pinned Issue leaves Home saying nothing is on it yet", async () => {
+  const screen = show({ columns: 120, rows: 24 });
+  screen.store.track("acme/quiet");
+  await screen.store.putRepo("acme/quiet", listing("acme/quiet", [], { openIssues: [issue("acme/quiet", 3, { title: "Pin me" })] }));
+  screen.store.pin("acme/quiet", 3);
+
+  // The group's one Item is the Pinned Issue, and the keys open on it.
+  expect(screen.text()).toContain("#3 Pin me");
+  screen.app.press("p");
+
+  const lines = screen.screen();
+  const text = lines.join("\n");
+
+  // The Issue is off Home and the group with it: what is left is the empty block, not a blank page.
+  expect(text).not.toContain("#3 Pin me");
+  expect(text).not.toContain("acme/quiet");
+  expect(text).toContain(NOTHING_TITLE);
+  expect(text).not.toContain("┏");
+  expectCentred(lines, 120, 24);
 });
 
 test("a store whose repositories have nothing to group says how old its data is, not that it is loading", async () => {
@@ -850,7 +925,7 @@ test("a store whose repositories have nothing to group says how old its data is,
 
   const lines = screen.screen();
 
-  expect(lines.join("\n")).toContain(NOTHING);
+  expect(lines.join("\n")).toContain(NOTHING_TITLE);
   // The hint is why it holds no Items, but the store's listing is loaded: the corner ages it
   // rather than claiming a load that would never end.
   expect(lines[0]).toContain("fetched just now");
@@ -937,8 +1012,10 @@ test("a repository with listings but nothing in flight draws no group, and `ente
   // The repository is hidden, so no group header, no line of its own, and no PR nobody asked for.
   expect(lines.join("\n")).not.toContain("prefapp/daggerverse");
   expect(lines.join("\n")).not.toContain("no In-flight PRs");
-  expect(lines.join("\n")).toContain(NOTHING);
-  expect(screen.app.cell(1, lines.findIndex((line) => line.includes(NOTHING))).dim).toBe(true);
+  const title = lines.findIndex((line) => line.includes(NOTHING_TITLE));
+  expect(title).toBeGreaterThan(0);
+  // The sentence under the title is muted, as the website's block is.
+  expect(screen.app.cell(lines[title + 2]!.length - lines[title + 2]!.trimStart().length, title + 2).dim).toBe(true);
 
   // The corner still ages the listing the store holds: the repository is loaded, not loading.
   expect(lines[0]).toContain("fetched just now");
