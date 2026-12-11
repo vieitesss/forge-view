@@ -66,6 +66,18 @@ test("a module that hands a name it imports straight on is pointed at the folder
   expect(reExportsAt("src/web/rows.ts", 'import { repoHref } from "./hrefs.ts";\nexport {\n  repoHref,\n};\n')).toEqual([
     2,
   ]);
+  // The alias is the exported name; the name handed on is the one that was imported.
+  expect(reExportsAt("src/web/layout.ts", 'import { a } from "./hrefs.ts";\nexport { a as b };\n')).toEqual([2]);
+  expect(
+    reExportsAt("src/web/layout.ts", 'import { a as localA } from "./hrefs.ts";\nexport { localA as b };\n'),
+  ).toEqual([2]);
+});
+
+test("export text a comment or a template string carries is no re-export", () => {
+  expect(reExportsAt("src/web/notes.ts", '/*\nexport { x } from "./y.ts";\n*/\n')).toEqual([]);
+  expect(reExportsAt("src/web/notes.ts", 'const s = `\nexport { x } from "./y.ts";\n`;\n')).toEqual([]);
+  // What a comment or a template holds masks its own lines, and nothing after them.
+  expect(reExportsAt("src/web/notes.ts", '/* note */\nconst s = `x`;\nexport { x } from "./y.ts";\n')).toEqual([3]);
 });
 
 test("a module that exports the names it declares is no re-export", () => {
