@@ -7,7 +7,7 @@ import { text, truncate, widthOf, type Frame, type Rect, type StyleInput } from 
 
 import type { Item, ListedPR } from "../github/index.ts";
 import { ago } from "../home.ts";
-import { itemMark } from "../marks.ts";
+import { itemMark, PINNED_MARK } from "../marks.ts";
 import { drawn, flagSlots } from "./icons.ts";
 import { palette } from "./palette.ts";
 
@@ -53,8 +53,9 @@ export function metaOf(item: { author?: string | null; updatedAt: string }, now:
 /** One Item's two rows, on the focus background when focused: its state icon, its number and its title
  * and, for a PR, its review, checks and Copilot flags closing the first row at the list's right
  * edge, or not drawn at all when the list is too narrow to hold them past the number; then its
- * author and its age. */
-export function drawItem(frame: Frame, list: Rect, row: ItemRow, y: number, focused: boolean, now: number): void {
+ * author and its age, and, `pinned`, the pin a Pinned Issue earns closing the second row there. A
+ * screen that says a Pinned Issue another way, as Home's `Pinned` label does, leaves it off. */
+export function drawItem(frame: Frame, list: Rect, row: ItemRow, y: number, focused: boolean, now: number, pinned = false): void {
   const { styles, theme } = frame;
   const { tone, focusBg } = palette();
   const { item, pr } = row;
@@ -89,5 +90,9 @@ export function drawItem(frame: Frame, list: Rect, row: ItemRow, y: number, focu
     }
   }
   if (!inside(list, y + 1)) return;
-  text(frame, list.x + 4, y + 1, truncate(metaOf(item, now), Math.max(0, list.columns - 4)), muted, list);
+  // The pin takes the second row's last column and a blank one before it, so the author and age stop
+  // there and are cut there: a narrow list keeps the pin and loses the words instead.
+  const pin = pinned ? drawn(PINNED_MARK) : null;
+  text(frame, list.x + 4, y + 1, truncate(metaOf(item, now), Math.max(0, list.columns - (pin === null ? 4 : 6))), muted, list);
+  if (pin !== null) text(frame, list.x + list.columns - 1, y + 1, pin.glyph, paint({ fg: tone[pin.tone] }), list);
 }
