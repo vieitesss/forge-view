@@ -1,3 +1,6 @@
 #!/bin/sh
 # Git runs this after a merge: a pull that brings in a new bun.lock needs the install to follow.
-exec "$(cd "$(dirname "$0")" && pwd)/deps" "${ORIG_HEAD:-}" HEAD
+# Git exports no ORIG_HEAD to a hook (it is only a ref), so read the ref the merge left behind. No
+# ref is an unknown old HEAD, which leaves `deps` to its node_modules check.
+old=$(git rev-parse -q --verify ORIG_HEAD 2>/dev/null)
+exec "$(cd "$(dirname "$0")" && pwd)/deps" "$old" HEAD
