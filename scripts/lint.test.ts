@@ -80,6 +80,28 @@ test("export text a comment or a template string carries is no re-export", () =>
   expect(reExportsAt("src/web/notes.ts", '/* note */\nconst s = `x`;\nexport { x } from "./y.ts";\n')).toEqual([3]);
 });
 
+test("a backtick in a double-quoted string hides no re-export after it", () => {
+  expect(
+    reExportsAt("src/web/notes.ts", 'import { a } from "./x.ts";\nconst s = "`";\nexport { a };\nconst u = "`";\n'),
+  ).toEqual([3]);
+});
+
+test("a backtick in a single-quoted string hides no re-export after it", () => {
+  expect(
+    reExportsAt("src/web/notes.ts", "import { a } from './x.ts';\nconst s = '`';\nexport { a };\nconst u = '`';\n"),
+  ).toEqual([3]);
+});
+
+test("a backtick after // hides no re-export after it", () => {
+  expect(reExportsAt("src/web/notes.ts", 'import { a } from "./x.ts";\n// use `\nexport { a };\n// `\n')).toEqual([3]);
+});
+
+test("/* inside a string hides no re-export after it", () => {
+  expect(
+    reExportsAt("src/web/notes.ts", 'import { a } from "./x.ts";\nconst s = "/*";\nexport { a };\nconst u = "*/";\n'),
+  ).toEqual([3]);
+});
+
 test("a module that exports the names it declares is no re-export", () => {
   expect(reExportsAt("src/web/hrefs.ts", "export const repoHref = (repo: string): string => repo;\n")).toEqual([]);
   expect(reExportsAt("src/web/hrefs.ts", "const repoHref = 1;\nexport { repoHref };\n")).toEqual([]);
