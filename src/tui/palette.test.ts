@@ -2,7 +2,7 @@ import { afterEach, expect, test } from "bun:test";
 import type { Color } from "tui";
 
 import { channelsOf, contrastOf, luminanceOf } from "../colour.ts";
-import { DARK, followBackground, LIGHT, palette, usePalette, type Palette } from "./palette.ts";
+import { DARK, followBackground, followScheme, LIGHT, palette, schemeNotices, usePalette, type Palette } from "./palette.ts";
 
 // A test that asks for another palette puts the light one back for the rest of the file.
 afterEach(() => usePalette(LIGHT));
@@ -177,4 +177,32 @@ test("a followed background keeps the scheme the set was picked for", () => {
   expect(palette().scheme).toBe("dark");
   followBackground("11;rgb:ffff/ffff/ffff");
   expect(palette().scheme).toBe("light");
+});
+
+test("a scheme notice is read whole, in pieces, and among the terminal's other traffic", () => {
+  // What DEC mode 2031 sends on a theme change: `1` for dark, `2` for light.
+  expect(schemeNotices("\x1b[?997;1n")).toEqual({ schemes: ["dark"], carry: "" });
+  expect(schemeNotices("\x1b[?997;2n")).toEqual({ schemes: ["light"], carry: "" });
+
+  // A terminal may split a notice anywhere, so the start is held until the chunk that finishes it.
+  const split = ["\x1b[?99", "7;2", "n"].reduce(
+    (read, chunk) => {
+      const { schemes, carry } = schemeNotices(chunk, read.carry);
+      return { schemes: [...read.schemes, ...schemes], carry };
+    },
+    { schemes: [] as string[], carry: "" },
+  );
+  expect(split).toEqual({ schemes: ["light"], carry: "" });
+
+  // Keys, a mouse report and another question's answer around it change nothing.
+  expect(schemeNotices("j\x1b[?997;1n\x1b[<0;3;4M\x1b[?1;2c\x1b[?997;2n").schemes).toEqual(["dark", "light"]);
+  // A chunk with no notice in it, and an escape that begins something else, are held back by neither.
+  expect(schemeNotices("j\x1b[A\x1b[?997;3n")).toEqual({ schemes: [], carry: "" });
+});
+
+test("a scheme notice picks its set untinted, on the page that set was picked on", () => {
+  followScheme("dark");
+  expect(palette()).toEqual(DARK);
+  followScheme("light");
+  expect(palette()).toEqual(LIGHT);
 });

@@ -37,6 +37,7 @@ const parts = (options: { quit?: () => void; store?: Store; rows?: number; warni
   const store = options.store ?? openStore(":memory:", clock);
   let tick = (): void => {};
   let cancelled = 0;
+  let asked = 0;
   const deps: TuiDeps = {
     store,
     poller: {
@@ -50,6 +51,9 @@ const parts = (options: { quit?: () => void; store?: Store; rows?: number; warni
     open: () => {},
     quit: options.quit ?? (() => {}),
     warning: options.warning ?? null,
+    ask: () => {
+      asked += 1;
+    },
     setTimer: (each) => {
       tick = each;
       return () => {
@@ -61,7 +65,9 @@ const parts = (options: { quit?: () => void; store?: Store; rows?: number; warni
   const app = createTestApp({ columns: 120, rows: options.rows ?? 16, view: built.view, keys: built.key });
   /** Answers the app's background question as the terminal does: an OSC 11 reply on stdin. */
   const reply = (colour: string): void => app.input(`\x1b]11;${colour}\x1b\\`);
-  return { ...built, app, store, clock, reply, tick: () => tick(), cancelled: () => cancelled };
+  /** Sends the terminal's own input, as DEC mode 2031's scheme notices arrive on it. */
+  const notice = (chunk: string): void => built.notice(chunk);
+  return { ...built, app, store, clock, reply, notice, asked: () => asked, tick: () => tick(), cancelled: () => cancelled };
 };
 
 // A test that asks for the dark palette puts the light one back for the rest of the file.
@@ -209,6 +215,49 @@ test("only the background's answer picks the palette, not another question's", a
   // reply's text is `10;rgb:ffff/ffff/ffff` with its own query number in front.
   tui.app.input("\x1b]10;rgb:ffff/ffff/ffff\x1b\\");
   expect(tui.app.cell(0, itemRow(tui.app.screen())).bg).toBe(DARK.focusBg);
+});
+
+test("a dark scheme notice draws at once in the dark palette, and a light one draws back", async () => {
+  const tui = parts();
+  await homeWithDiff(tui);
+  tui.tick();
+  tui.app.settle();
+  expect(tui.app.cell(0, itemRow(tui.app.screen())).bg).toBe(LIGHT.focusBg);
+
+  // The terminal changed to its dark scheme and said so, as DEC mode 2031 reports it.
+  tui.notice("\x1b[?997;1n");
+  tui.app.settle();
+  expect(tui.app.cell(0, itemRow(tui.app.screen())).bg).toBe(DARK.focusBg);
+  // A notice names no colour: the background is asked again for the page to retint the set on.
+  expect(tui.asked()).toBe(1);
+
+  // Back to the light scheme, the notice split across two chunks as a terminal may send it.
+  tui.notice("\x1b[?99");
+  tui.app.settle();
+  expect(tui.app.cell(0, itemRow(tui.app.screen())).bg).toBe(DARK.focusBg);
+  tui.notice("7;2n");
+  tui.app.settle();
+  expect(tui.app.cell(0, itemRow(tui.app.screen())).bg).toBe(LIGHT.focusBg);
+  expect(tui.asked()).toBe(2);
+});
+
+test("the background asked again after a notice retints the set that notice picked", async () => {
+  const tui = parts();
+  await homeWithDiff(tui);
+  tui.tick();
+  tui.app.settle();
+
+  tui.notice("\x1b[?997;1n");
+  tui.app.settle();
+  const untinted = tui.app.cell(0, itemRow(tui.app.screen())).bg;
+  expect(untinted).toBe(DARK.focusBg);
+
+  // The terminal answers that question: its page is not the one the dark set was picked on, so the
+  // focused row takes the band blended onto it instead of the set's own tint.
+  tui.reply("rgb:1e1e/1e1e/1e1e");
+  const retinted = tui.app.cell(0, itemRow(tui.app.screen())).bg;
+  expect(retinted).not.toBe(untinted);
+  expect(retinted).not.toBe(LIGHT.focusBg);
 });
 
 test("the terminal's answer to the background question is not a key press", () => {

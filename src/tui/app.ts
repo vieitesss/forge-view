@@ -13,7 +13,7 @@ import type { Poller } from "../poller/index.ts";
 import { COPIED_MS, HELP_FOOTER, commonHints, drawCopied, drawFooter, drawHelp, drawRule, drawTopBar, footerHints, keyHelp, type HelpView } from "./chrome.ts";
 import { homeScreen, type HomeDeps } from "./home.ts";
 import { itemScreen } from "./item-view.ts";
-import { followBackground, palette } from "./palette.ts";
+import { followBackground, followScheme, palette, schemeNotices } from "./palette.ts";
 import type { Intent, ItemOpener, RefreshPoller, Screen, ScreenDeps } from "./screen.ts";
 import { searchScreen } from "./search-screen.ts";
 
@@ -45,6 +45,9 @@ export interface TuiDeps extends Omit<HomeDeps, "open" | "redraw" | "item" | "po
   setTimer?: SetTimer;
   /** The sentence a second front end on this store earned, until the first key dismisses it. */
   warning?: string | null;
+  /** Asks the terminal for its background colour again, after a scheme notice: a notice names no
+   * colour, so the set it picks is retinted by the answer. Defaults to writing the question. */
+  ask?: () => void;
   /** The gh the Search's Track check and the Item page's branch write run through; defaults to the
    * real one. */
   githubRunner?: GhRunner;
@@ -70,6 +73,9 @@ const reportMouse: MouseReporting = (on) => {
 export interface TuiParts {
   view(frame: Frame): void;
   key(key: Key, frame: Frame): boolean;
+  /** One chunk of what the terminal sends besides keys: DEC mode 2031's scheme notices arrive
+   * here, since `tui` drops the private sequence that carries one. */
+  notice(chunk: string): void;
   /** Stops the redraw. The terminal is the caller's. */
   stop(): void;
 }
@@ -325,6 +331,8 @@ export function tuiParts(deps: TuiDeps): TuiParts {
     search: (under) => searchScreen({ ...common, item, githubRunner: deps.githubRunner }, under),
     redraw: redrawNow,
   });
+  /** The start of a notice the previous chunk left unfinished. */
+  let carried = "";
   return {
     view: (frame) => {
       redraw = frame.redraw;
@@ -340,6 +348,18 @@ export function tuiParts(deps: TuiDeps): TuiParts {
       }
       return stack.key(key, frame);
     },
+    notice: (chunk) => {
+      // The terminal changed its own scheme: drawn in that scheme's set at once, untinted because a
+      // notice names no colour, then the background is asked again for the page to retint it on. A
+      // chunk that carries two notices is read as the newer one, the last it names.
+      const read = schemeNotices(chunk, carried);
+      carried = read.carry;
+      const scheme = read.schemes.at(-1);
+      if (!scheme) return;
+      followScheme(scheme);
+      (deps.ask ?? askBackground)();
+      redrawNow();
+    },
     stop: halt,
   };
 }
@@ -347,6 +367,20 @@ export function tuiParts(deps: TuiDeps): TuiParts {
 /** The one question the TUI asks the terminal: its background colour, as OSC 11. The answer comes
  * back as a `reply` key, which the parts read for the palette (src/tui/palette.ts). */
 const ASK_BACKGROUND = "\x1b]11;?\x1b\\";
+
+/** Asks the terminal to say when its scheme changes, as DEC mode 2031, and asks it once itself: a
+ * terminal that only ever answers this reports `dark` or `light` without a background colour. */
+const ASK_SCHEME_ON = "\x1b[?2031h";
+const ASK_SCHEME = "\x1b[?996n";
+/** Gives the mode back when the TUI stops, so the terminal sends no notices into the shell it hands
+ * back. */
+const ASK_SCHEME_OFF = "\x1b[?2031l";
+
+/** Writes the background question to the terminal, as `reportMouse` writes its modes: a terminal
+ * behind a pipe has no answer to ask for. */
+const askBackground = (): void => {
+  if (process.stdout.isTTY) process.stdout.write(ASK_BACKGROUND);
+};
 
 /** Runs the screens in the terminal until the owner quits, and reports the exit code. */
 export async function runTui(deps: TuiDeps): Promise<number> {
@@ -358,10 +392,20 @@ export async function runTui(deps: TuiDeps): Promise<number> {
   // after the frame the owner is waiting for: no `gh` spawn lands inside it.
   deps.poller.start();
   // Asked once the terminal is taken over, so its answer is read as a key instead of sitting until
-  // a newline. `runApp` keeps `tui`'s terminal to itself, so the query is written here; a terminal
-  // that never answers, or one behind a pipe, leaves the light palette in place.
-  if (process.stdout.isTTY) process.stdout.write(ASK_BACKGROUND);
+  // a newline. `runApp` keeps `tui`'s terminal to itself, so the queries are written here; a
+  // terminal behind a pipe has no answer to ask for, and keeps the light palette. The scheme mode
+  // comes first, so a terminal that only reports its scheme answers before it moves.
+  const terminal = process.stdout.isTTY === true;
+  if (terminal) process.stdout.write(ASK_SCHEME_ON + ASK_SCHEME + ASK_BACKGROUND);
+  // Those notices are private CSI sequences, which `tui`'s key reader drops: the app reads them off
+  // the same chunks stdin hands `tui`.
+  const onNotice = (chunk: Uint8Array | string): void => parts.notice(String(chunk));
+  if (terminal) process.stdin.on("data", onNotice);
   const code = await app.done();
+  if (terminal) {
+    process.stdin.off("data", onNotice);
+    process.stdout.write(ASK_SCHEME_OFF);
+  }
   parts.stop();
   return code;
 }
