@@ -180,7 +180,10 @@ function settleResults(state: SearchState, lines: readonly SearchLine[], area: n
   }
   const at = lines.findIndex((line) => line.kind === "row" && line.index === state.cursor);
   if (at >= 0) {
-    if (at < state.top) state.top = at;
+    // A group's heading belongs to its first row: scrolling to that row scrolls to the heading, so a
+    // heading never goes off screen while the cursor is on the first row under it.
+    const start = lines[at - 1]?.kind === "heading" ? at - 1 : at;
+    if (start < state.top) state.top = start;
     if (at >= state.top + area) state.top = at - area + 1;
   }
   state.top = Math.max(0, Math.min(state.top, Math.max(0, lines.length - area)));
