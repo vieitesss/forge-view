@@ -17,7 +17,16 @@ const run = async (
   argv: string[],
   env: Record<string, string> = {},
 ): Promise<{ code: number; out: string }> => {
-  const child = Bun.spawn(argv, { cwd, env: { ...process.env, ...env }, stdout: "pipe", stderr: "pipe" });
+  // A git hook exports GIT_DIR and friends, which would point these commands at the real repository.
+  const inherited = Object.entries(process.env).filter(
+    (entry): entry is [string, string] => typeof entry[1] === "string" && !entry[0].startsWith("GIT_"),
+  );
+  const child = Bun.spawn(argv, {
+    cwd,
+    env: Object.fromEntries([...inherited, ...Object.entries(env)]),
+    stdout: "pipe",
+    stderr: "pipe",
+  });
   const [out, err] = await Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text()]);
   return { code: await child.exited, out: `${out}${err}` };
 };
