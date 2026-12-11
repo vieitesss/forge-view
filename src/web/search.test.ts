@@ -2,7 +2,8 @@ import { expect, test } from "bun:test";
 
 import { itemIcon, itemStateClass } from "./badge.ts";
 import { MERGED_ICON, PR_CLOSED_ICON, PR_DRAFT_ICON } from "./icons.ts";
-import { search, type SearchHit, type SearchIndex, type SearchItem } from "./search.ts";
+import { search, type SearchHit } from "./search.ts";
+import type { SearchIndex, SearchItem } from "../search.ts";
 
 const pr = (repo: string, number: number, title: string, extra: Partial<SearchItem> = {}): SearchItem => ({
   repo,

@@ -12,7 +12,9 @@ export type Rule = {
   /** A line the rule lets through on purpose; the entry names the file and the line it allows. */
   allow?: (path: string, line: string) => boolean;
   /** Returns a message for a violating line, or null. */
-  check: (line: string) => string | null;
+  check?: (line: string) => string | null;
+  /** For a rule that reads a whole file: each violation, and the line its statement starts on. */
+  scan?: (text: string) => Array<{ line: number; message: string }>;
 };
 
 const SPACE_TOKENS: Record<string, string> = {
@@ -52,7 +54,18 @@ const calledDelay = (line: string): string | undefined =>
 
 /** The message one line of one file gets, or null: a line the rule allows is no violation. */
 export const messageFor = (rule: Rule, path: string, line: string): string | null =>
-  rule.allow?.(path, line) === true ? null : rule.check(line);
+  rule.allow?.(path, line) === true ? null : (rule.check?.(line) ?? null);
+
+/** Every violation one file has: a line rule reads it a line at a time, a whole-file rule in one pass. */
+export const violationsFor = (rule: Rule, path: string, text: string): Array<{ line: number; message: string }> =>
+  rule.skip?.(path) === true
+    ? []
+    : rule.scan
+      ? rule.scan(text)
+      : text.split("\n").flatMap((line, index) => {
+          const message = messageFor(rule, path, line);
+          return message === null ? [] : [{ line: index + 1, message }];
+        });
 
 /**
  * A timer a test cannot replace with an awaited event, kept on purpose. An entry names the file and
@@ -105,9 +118,67 @@ export const seamRule: Rule = {
       : null,
 };
 
+/**
+ * A re-export hands a name on without owning it, so a caller imports a name from a module that does
+ * not define it and the two drift apart. A folder's `index.ts` is the one file that may, because it
+ * is the module callers import the folder through; every other file exports what it declares.
+ */
+const RE_EXPORT = "a re-export belongs in the folder's index.ts: import the name from the module that owns it";
+
+// Modules whose re-exports are the point, kept on purpose: each one's callers cannot reach the owner.
+// An entry names the file and carries its reason; a file goes here instead of being fixed.
+const RE_EXPORT_ALLOWED: Record<string, string> = {};
+
+/** The module specifier a re-export reads from: `export * from`, `export * as ns from`, `export type {…} from`. */
+const RE_EXPORTS_FROM = /^(?:type\s+)?(?:\*(?:\s+as\s+[A-Za-z_$][\w$]*)?|\{[^}]*\})\s+from\s*["']/;
+
+/** The name a binding of an import clause gives the module: `A`, `A as B`, `* as B`, `type A`. */
+const boundName = (entry: string): string => {
+  const bare = entry.replace(/^\s*type\s+/, "").trim();
+  return (/\bas\s+([A-Za-z_$][\w$]*)$/.exec(bare)?.[1] ?? bare).trim();
+};
+
+/** The names a module imports, which `export { name }` would hand straight on. */
+const importedNames = (text: string): Set<string> => {
+  const names = new Set<string>();
+  // A clause carries no quote before its specifier, so a side-effect `import "./x.ts"` matches none.
+  for (const match of text.matchAll(/^[ \t]*import\s+(?!\()([^;"']*?)\s+from\s+["'][^"']+["']/gm)) {
+    const clause = (match[1] ?? "").replace(/^\s*type\s+/, "");
+    // The braces and the default binding are both bindings; `* as B` keeps the name after its `as`.
+    for (const entry of clause.replace(/\{([^}]*)\}/g, ",$1,").split(",")) {
+      const name = boundName(entry);
+      if (/^[A-Za-z_$][\w$]*$/.test(name)) names.add(name);
+    }
+  }
+  return names;
+};
+
+/** The lines a module re-exports on: `export … from`, and `export { name }` of a name it imports. */
+export const reExportedLines = (text: string): number[] => {
+  const imported = importedNames(text);
+  const lines: number[] = [];
+  for (const match of text.matchAll(/^[ \t]*export\s+([^;]*);/gm)) {
+    const clause = (match[1] ?? "").trim();
+    const braced = /^(?:type\s+)?\{([^}]*)\}/.exec(clause)?.[1];
+    const reExports =
+      RE_EXPORTS_FROM.test(clause) ||
+      (braced !== undefined && braced.split(",").some((entry) => imported.has(boundName(entry))));
+    if (reExports) lines.push(text.slice(0, match.index).split("\n").length);
+  }
+  return lines;
+};
+
+/** `src/search-index.ts` is not an index.ts: the name is the whole file name of a folder's barrel. */
+export const reExportRule: Rule = {
+  files: ["src/**/*.ts", "scripts/**/*.ts"],
+  skip: (path) => /(?:^|\/)index\.ts$/.test(path) || path in RE_EXPORT_ALLOWED,
+  scan: (text) => reExportedLines(text).map((line) => ({ line, message: RE_EXPORT })),
+};
+
 const rules: Rule[] = [
   timingRule,
   seamRule,
+  reExportRule,
   {
     // Server code reads time through the injected Clock so tests can fake it.
     // Browser bundles (src/web/client, the review overlay) have no Clock.
@@ -182,15 +253,11 @@ if (import.meta.main) {
   for (const rule of rules) {
     for (const pattern of rule.files) {
       for await (const path of new Glob(pattern).scan(".")) {
-        if (rule.skip?.(path)) continue;
-        const lines = (await Bun.file(path).text()).split("\n");
-        lines.forEach((line, index) => {
-          const message = messageFor(rule, path, line);
-          if (message) {
-            console.log(`${path}:${index + 1}: ${message}`);
-            violations++;
-          }
-        });
+        const text = await Bun.file(path).text();
+        for (const found of violationsFor(rule, path, text)) {
+          console.log(`${path}:${found.line}: ${found.message}`);
+          violations++;
+        }
       }
     }
   }

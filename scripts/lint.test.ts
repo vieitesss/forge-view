@@ -1,9 +1,9 @@
 import { expect, test } from "bun:test";
 
-import { messageFor, seamRule, timingRule } from "./lint.ts";
+import { messageFor, reExportRule, seamRule, timingRule, violationsFor } from "./lint.ts";
 
 /** The timing rule's message for one line of a test file, or null when the line is allowed. */
-const flagged = (line: string): string | null => timingRule.check(line);
+const flagged = (line: string): string | null => messageFor(timingRule, "src/test.test.ts", line);
 
 test("a test that times its own work is pointed at the counters", () => {
   expect(flagged("const started = performance.now();")).toContain("measuredBreaks()");
@@ -30,7 +30,7 @@ test("the rule reads the test files, not the code they drive", () => {
 });
 
 /** The seam rule's message for one line of a web module, or null when the line is allowed. */
-const reachesTui = (line: string): string | null => seamRule.check(line);
+const reachesTui = (line: string): string | null => messageFor(seamRule, "src/web/page.ts", line);
 
 test("a website module that imports from the TUI is pointed at the core", () => {
   expect(reachesTui('import { PIECE, inkFor } from "../tui/diff-ink.ts";')).toContain("src/diff.ts");
@@ -50,6 +50,39 @@ test("the core and the module beside it are not the TUI", () => {
 
 test("the seam rule reads the website, not the TUI", () => {
   expect(seamRule.files).toEqual(["src/web/**/*.ts"]);
+});
+
+/** The lines of one module's text the re-export rule reports, as the gate numbers them. */
+const reExportsAt = (path: string, text: string): number[] =>
+  violationsFor(reExportRule, path, text).map((violation) => violation.line);
+
+test("a module that hands a name it imports straight on is pointed at the folder's index.ts", () => {
+  expect(reExportsAt("src/web/search.ts", 'export type { SearchIndex } from "../search.ts";\n')).toEqual([1]);
+  expect(reExportsAt("src/web/rows.ts", 'export * from "./hrefs.ts";\n')).toEqual([1]);
+  // `export { name }` of an imported name, and the same statement split over lines.
+  expect(
+    reExportsAt("src/web/layout.ts", 'import { repoShort } from "../repo-id.ts";\nexport { repoShort };\n'),
+  ).toEqual([2]);
+  expect(reExportsAt("src/web/rows.ts", 'import { repoHref } from "./hrefs.ts";\nexport {\n  repoHref,\n};\n')).toEqual([
+    2,
+  ]);
+});
+
+test("a module that exports the names it declares is no re-export", () => {
+  expect(reExportsAt("src/web/hrefs.ts", "export const repoHref = (repo: string): string => repo;\n")).toEqual([]);
+  expect(reExportsAt("src/web/hrefs.ts", "const repoHref = 1;\nexport { repoHref };\n")).toEqual([]);
+});
+
+test("a re-export belongs in the folder's index.ts, and a name that only ends in index.ts is no index", () => {
+  expect(reExportsAt("src/store/index.ts", 'export { openStore } from "./store.ts";\n')).toEqual([]);
+  expect(reExportsAt("src/search-index.ts", 'export { search } from "./search.ts";\n')).toEqual([1]);
+});
+
+test("an allowlisted module keeps its re-exports, and the entry covers no other file", () => {
+  const allowlisted = { ...reExportRule, skip: (path: string): boolean => path === "src/web/shim.ts" };
+
+  expect(violationsFor(allowlisted, "src/web/shim.ts", 'export * from "./hrefs.ts";\n')).toEqual([]);
+  expect(violationsFor(allowlisted, "src/web/other.ts", 'export * from "./hrefs.ts";\n')).toHaveLength(1);
 });
 
 test("the one lock hold a message cannot order is allowed, and only that line", () => {

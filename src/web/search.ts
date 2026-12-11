@@ -4,8 +4,6 @@
 import { search as find, type SearchGroups as Found, type SearchHit as FoundHit, type SearchIndex } from "../search.ts";
 import { itemHref, repoHref } from "./hrefs.ts";
 
-export type { RepoCounts, SearchIndex, SearchItem, UntrackedRef } from "../search.ts";
-
 export interface SearchHit extends FoundHit {
   /** Forge View's own page for the hit; never GitHub. */
   href: string;
