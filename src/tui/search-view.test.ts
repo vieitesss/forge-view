@@ -4,6 +4,7 @@ import { createTestApp, text, type Frame, type Key } from "tui";
 import { EPOCH } from "../fake-clock.ts";
 import { search, type SearchIndex, type SearchItem } from "../search.ts";
 import { NF } from "./icons.ts";
+import { LIGHT } from "./palette.ts";
 import { EMPTY_SEARCH, draw, footer, key, type SearchIntent, type SearchState } from "./search-view.ts";
 
 const MINUTE = 60_000;
@@ -164,9 +165,9 @@ test("the cursor moves down the rows and crosses from one group into the next", 
   expect(shown.state().cursor).toBe(0);
 });
 
-test("the footer names what enter does for an Item row", () => {
+test("the footer names what enter does for an Item row, and the keys that reach the ends", () => {
   expect(footerOf("provisioner")).toBe(
-    "Search: type to filter · ctrl-n/ctrl-p move · enter open firestartr#314 · tab focus results · esc close",
+    "Search: type to filter · ctrl-n/ctrl-p move · ctrl-t/ctrl-g ends · enter open firestartr#314 · tab focus results · esc close",
   );
 });
 
@@ -289,6 +290,69 @@ test("ctrl-n and ctrl-p move the cursor while the query still has the keys", () 
   expect(shown.state().query).toBe("provisioner");
   shown.press("ctrl+p");
   expect(shown.state().cursor).toBe(0);
+});
+
+test("ctrl-t and ctrl-g go to the first and last result while the query still has the keys", () => {
+  const shown = overlay("provisioner");
+  expect(shown.state().focus).toBe("query");
+
+  shown.press("ctrl+g");
+  expect(shown.state().cursor).toBe(5);
+  expect(shown.state().query).toBe("provisioner");
+
+  shown.press("ctrl+t");
+  expect(shown.state().cursor).toBe(0);
+  expect(shown.state().query).toBe("provisioner");
+});
+
+test("ctrl-t and ctrl-g jump in the results too, and ctrl-g is no half of `gg`", () => {
+  const shown = overlay("provisioner", index, 9);
+  shown.press("tab");
+  expect(shown.state().focus).toBe("results");
+
+  shown.press("ctrl+g");
+  expect(shown.state().cursor).toBe(5);
+  shown.press("ctrl+t");
+  expect(shown.state().cursor).toBe(0);
+
+  // The modifier makes another key: after ctrl-g a plain `g` starts the chord rather than jumping.
+  shown.press("ctrl+g");
+  shown.press("g");
+  expect(shown.state().cursor).toBe(5);
+  shown.press("g");
+  expect(shown.state().cursor).toBe(0);
+});
+
+test("ctrl-t and ctrl-g do nothing when the query found nothing, and keep what was typed", () => {
+  const shown = overlay("zzz nothing here");
+
+  shown.press("ctrl+g");
+  expect(shown.state()).toMatchObject({ cursor: 0, query: "zzz nothing here" });
+  shown.press("ctrl+t");
+  expect(shown.state()).toMatchObject({ cursor: 0, query: "zzz nothing here" });
+});
+
+test("a jump to an end keeps the cursor's row in sight in a box too short for every result", () => {
+  const shown = overlay("provisioner", index, 9);
+  const repoRow = "firestartr-pro/provisioner-charts";
+  const topRow = "firestartr#314";
+
+  // The box shows five result lines: the repository at the end is below the fold.
+  expect(shown.lines().join("\n")).not.toContain(repoRow);
+  shown.press("ctrl+g");
+  const atEnd = shown.lines();
+  const end = atEnd.findIndex((line) => line.includes(repoRow));
+  expect(end).toBeGreaterThan(0);
+  // The band is on that row, and the box says nothing is past it.
+  expect(shown.app.cell(atEnd[end]!.indexOf(repoRow), end).bg).toBe(LIGHT.focusBg);
+  expect(atEnd.at(-1)).not.toContain("↓");
+
+  shown.press("ctrl+t");
+  const atTop = shown.lines();
+  const top = atTop.findIndex((line) => line.includes(topRow));
+  expect(top).toBeGreaterThan(0);
+  expect(shown.app.cell(atTop[top]!.indexOf(topRow), top).bg).toBe(LIGHT.focusBg);
+  expect(atTop.join("\n")).not.toContain(repoRow);
 });
 
 test("a query that finds nothing says so where the rows would be, in the query as typed", () => {

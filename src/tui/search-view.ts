@@ -151,7 +151,7 @@ function enterWords(row: SearchRow): string {
 export function footer(state: SearchState, groups: SearchGroups): string {
   const rows = searchRows(groups);
   const parts = ["Search: type to filter"];
-  if (rows.length > 1) parts.push("ctrl-n/ctrl-p move");
+  if (rows.length > 1) parts.push("ctrl-n/ctrl-p move · ctrl-t/ctrl-g ends");
   const row = rows[state.cursor];
   if (row) parts.push(enterWords(row));
   parts.push(state.focus === "results" ? "tab focus query" : "tab focus results");
@@ -369,6 +369,10 @@ export function key(state: SearchState, input: Key, groups: SearchGroups): { sta
   if (input.name === "down" || (input.ctrl && input.text === "n")) return { state: move(cursor + 1), intent: null };
   if (input.name === "up" || (input.ctrl && input.text === "p")) return { state: move(cursor - 1), intent: null };
   if (input.ctrl && input.text === "w") return { state: typed(dropWord(base.query)), intent: null };
+  // The ends of the results answer in both focus states: typing a query keeps its letters, and the
+  // results keep their own chord for the same two rows.
+  if (input.ctrl && input.text === "t") return { state: move(0), intent: null };
+  if (input.ctrl && input.text === "g") return { state: move(last), intent: null };
 
   if (base.focus === "query") {
     // The query has the keys: ctrl-u clears it, and a letter is a letter.
