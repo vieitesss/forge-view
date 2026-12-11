@@ -40,6 +40,7 @@ The top-right corner always shows the data age, such as `fetched 40s ago`: it is
 |---|---|
 | `enter`, `l` on a repository group header | open that repository |
 | `r` | open the focused row's repository |
+| `J`/`K`, `D`/`U` | scroll the Preview one line, or half a page |
 | `p` | unpin the Pinned Issue |
 | `o` | open on GitHub |
 | `y` | copy the link |
@@ -50,6 +51,7 @@ The top-right corner always shows the data age, such as `fetched 40s ago`: it is
 |---|---|
 | `enter`, `l` | open the Item |
 | `1`/`2`, `tab`, `gp`/`gi` | switch between the PRs and Issues tabs |
+| `J`/`K`, `D`/`U` | scroll the Preview one line, or half a page |
 | `c` | toggle Open or Closed for the active tab only; the tab label shows which (`PRs · closed`) |
 | `p` | pin or unpin the Issue |
 | `x` | untrack the repository, after `Untrack owner/name? y/n` |
@@ -141,7 +143,7 @@ caret leaves the results' cursor where it was.
 | `alt-←`/`alt-→`, `ctrl-←`/`ctrl-→` | move it a word at a time |
 | `home`/`end`, `ctrl-a`/`ctrl-e` | the query's start / end |
 | `backspace` / `delete` | delete before / at the caret |
-| `ctrl-d`, `alt-d` / `ctrl-k` | delete at the caret, a word after, or to the end |
+| `ctrl-d`, `alt-d` / `ctrl-k` | in the query: delete at the caret, a word after, or to the end |
 | `tab` | switch focus between the query and the results; with results focused, `/` returns to the query |
 | `ctrl-n`/`ctrl-p`, `↓`/`↑` | move in the results while typing |
 | `j`/`k` | move in the results |
