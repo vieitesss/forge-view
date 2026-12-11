@@ -32,6 +32,10 @@ _Avoid_: Watched issue, bookmark, starred issue, followed issue
 A reference from one Item to another, found in an Item's body or comments, or recorded by GitHub as a closing reference or as the sub-issue relation between an issue and its parent. A **Closing Link** means the pull request closes the issue; a sub-issue Link means one issue is the other's parent; any other Link means "relates to".
 _Avoid_: Connection, edge (that word is for the drawing)
 
+**Home**:
+The screen the app opens on: one section per Tracked Repository that has something to show, its **In-flight PRs** then its **Pinned Issues**. A Tracked Repository holding neither is left off. Empty, Home says which of its two empty states it is in — no Tracked Repository yet, or nothing on Home yet — and names how an Item gets there and the way to **Search** for one.
+_Avoid_: Dashboard, feed, start page, landing page
+
 **Search**:
 A picker, opened from any screen, that finds Items by number, title or GitHub link and Tracked Repositories by name, among what Forge View already holds. Pull requests come first, then issues, then repositories. Older closed Items it does not hold are not found by title or bare number. A reference that names one repository, written as `repo#123` or pasted as a GitHub link, always offers its Item when that repository is a Tracked Repository, and otherwise says the repository is not tracked and offers to track it.
 _Avoid_: Command palette (it runs no commands), quick open, finder

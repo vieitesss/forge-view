@@ -272,16 +272,57 @@ test("Home labels each repository's In-flight PRs and Pinned Issues, and leaves 
   expect(group("acme/pins")).not.toContain("In-flight PRs");
 });
 
-test("Home's empty line names both kinds it would show, and hands the client its own words", async () => {
+test("Home whose Tracked Repositories hold nothing says so, and names ⌘K as the way to Search", async () => {
   const { store, handler } = app();
   store.track("acme/quiet");
   await store.putRepo("acme/quiet", listing("acme/quiet", []));
 
   const html = await (await get(handler, "/")).text();
 
-  expect(html).toContain("No In-flight PRs or Pinned Issues in any Tracked Repository.");
-  // The sentence the client writes there once the owner unpins Home's last row: it holds no copy.
-  expect(html).toContain(`data-empty="No In-flight PRs or Pinned Issues in any Tracked Repository."`);
+  // The block is the page's own, shown because nothing was drawn over it.
+  expect(html).toContain(`<div id="home-empty">`);
+  expect(html).toContain(`<h2>Nothing on Home yet</h2>`);
+  expect(html).toContain("Open a PR or pin an Issue in a Tracked Repository to see it here. Use ⌘K to search.");
+  // The website's words name no command: tracking happens in Search, from the empty Allowlist.
+  expect(html).not.toContain("Track a repository");
+});
+
+test("Home with rows drawn keeps its empty block hidden, and shown while nothing is drawn", async () => {
+  const { store, handler } = app();
+  store.track("acme/busy");
+  await store.putRepo("acme/busy", listing("acme/busy", [pr("acme/busy", 7)]));
+
+  const rows = await (await get(handler, "/")).text();
+
+  // A live update takes the attribute off instead of writing the words again (client/pin.ts).
+  expect(rows).toContain(`<div id="home-empty" hidden>`);
+});
+
+test("Home with an empty Allowlist centres the empty state, and offers the Search that tracks one", async () => {
+  const { handler } = app();
+
+  const html = await (await get(handler, "/")).text();
+  const empty = html.slice(html.indexOf(`<div id="home-empty"`), html.indexOf(`</main>`));
+
+  expect(empty).toContain(`<h2>No Tracked Repositories yet</h2>`);
+  expect(empty).toContain("Track a GitHub repository to see your PRs and pinned Issues here.");
+  // The button is Search's own door, so Enter on it opens the picker the sidebar opens (client/search.ts).
+  expect(empty).toContain(`<button class="branch-update" type="button" data-search-open>Track a repository</button>`);
+  // Nothing is drawn, so nothing hides the block, and no heading sits over an empty list.
+  expect(empty.startsWith(`<div id="home-empty">`)).toBe(true);
+  expect(html).not.toContain(`class="nav-label"`);
+});
+
+test("Search says what typing a name does only while the Allowlist is empty", async () => {
+  const { store, handler } = app();
+  const placeholder = (html: string): string | undefined => /id="search-input"[\s\S]*?placeholder="([^"]*)"/.exec(html)?.[1];
+
+  const untracked = await (await get(handler, "/")).text();
+  expect(placeholder(untracked)).toBe("owner/name to track");
+
+  store.track("acme/app");
+  const tracked = await (await get(handler, "/")).text();
+  expect(placeholder(tracked)).toBe("Search Items and Tracked Repositories");
 });
 
 test("Home shows a repository's Pinned Issues below its In-flight PRs, newest first, in the PR row's shape", async () => {
@@ -388,6 +429,10 @@ test("a streamed Home section drops a Pinned Issue its own refresh found closed"
   expect(s.pins()).toEqual([]);
   expect(settled(html)).not.toContain("Closing pin");
   expect(sections(html).find((section) => section.name === "repo")?.payload.html).toBe("");
+  // Nothing is left to draw, so the page's own block is what Home says, and the stream only shows it:
+  // the words were in the document, hidden under the skeleton (client/sections.ts).
+  expect(documentOf(html)).toContain(`<div id="home-empty" hidden>`);
+  expect(sections(html).map((section) => section.name)).toContain("empty");
 });
 
 test("a repository whose Pins are all Home shows streams its section in once its refresh cached the listing", async () => {

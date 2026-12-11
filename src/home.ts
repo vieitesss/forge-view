@@ -62,11 +62,28 @@ export function homeSection(store: Store, repo: string, error: string | null, li
   };
 }
 
-/** What Home says when no repository has anything to show. Its own words, both front ends. */
+/**
+ * Home with nothing to show: a title and one sentence saying how an Item reaches Home. The Home
+ * module owns the words, and each front end adds its own next step — the website's button and ⌘K,
+ * the TUI's `/`, the CLI's `track` command — so no front end names another front end's action.
+ */
+export const NO_REPOSITORIES_TITLE = "No Tracked Repositories yet";
+export const NO_REPOSITORIES_LINE = "Track a GitHub repository to see your PRs and pinned Issues here.";
+
+export const NOTHING_TITLE = "Nothing on Home yet";
+
+/** The sentence under `NOTHING_TITLE`, naming the key this front end opens Search with. */
+export const nothingLine = (search: string): string =>
+  `Open a PR or pin an Issue in a Tracked Repository to see it here. Use ${search} to search.`;
+
+/**
+ * The same two states as the one plain line each front end printed before them, and what the CLI's
+ * `home` still prints: scripts and habits read it. The TUI prints `NOTHING` too until its own empty
+ * states land, when its Home takes the title and sentence above.
+ */
 export const NOTHING = "No In-flight PRs or Pinned Issues in any Tracked Repository.";
 
-/** The command that adds the first Tracked Repository. */
+/** The command that adds the first Tracked Repository, as `NO_REPOSITORIES` names it. */
 export const TRACK_COMMAND = "bun src/main.ts track owner/name";
 
-/** What Home says when the Allowlist is empty. */
 export const NO_REPOSITORIES = `No Tracked Repositories yet. Add one with ${TRACK_COMMAND}.`;

@@ -194,6 +194,12 @@ export function installSearch(): void {
   };
 
   trigger.addEventListener("click", openPicker);
+  // Home's empty state offers the same door, and it is parsed after this script: a click on any
+  // control that names the picker opens it, empty, exactly as the sidebar's Search entry does.
+  document.addEventListener("click", (event) => {
+    const target = event.target;
+    if (target instanceof Element && target.closest("[data-search-open]")) openPicker();
+  });
 
   // ⌘K toggles from anywhere, including while another field has focus. A modal dialog gives
   // the dimmed backdrop, Esc to close, and focus back to the previous element on close.
