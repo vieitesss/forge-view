@@ -16,7 +16,7 @@ import { MARK, pairRows, parsePatch, startsOpen, type Row } from "../diff.ts";
 import type { ChangedFile } from "../github/index.ts";
 import { whenHighlighted, type Token } from "../highlight.ts";
 import { dividerKey, dividerMouse, type Divider, type DividerRoom } from "./divider.ts";
-import { FOLD } from "./icons.ts";
+import { CONTINUED, FOLD } from "./icons.ts";
 import { pageOf } from "./page.ts";
 import { palette } from "./palette.ts";
 import type { HelpSection, PaneIntent } from "./screen.ts";
@@ -40,9 +40,6 @@ const SCROLL_STEP = 8;
 /** What a line says when it goes on past the pane's edge, on the left and on the right. */
 const MORE_LEFT = "«";
 const MORE_RIGHT = "»";
-
-/** Where a wrapped line's next stretch starts: under its code column, in the marker's column. */
-const CONTINUED = "↳";
 
 // Where the store keeps the Diff's choices between runs.
 /** The owner's view: `split` or `stacked`. */

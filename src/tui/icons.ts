@@ -33,6 +33,10 @@ export const NF = {
 /** The two fold markers a list draws before a line that opens or closes, on every screen that folds. */
 export const FOLD = { open: "▾", closed: "▸" } as const;
 
+/** What a line that wraps onto the row under it opens that row with, in the block's first column:
+ * the Diff's marker column and a body's fenced blocks draw the same mark. */
+export const CONTINUED = "↳";
+
 /** A mark from src/marks.ts as the TUI draws it: the NF glyph its key names, the colour its tone
  * names, and the word the Preview says for it. */
 export interface Drawn {
