@@ -1,8 +1,9 @@
-// The TUI's colours: the website's own palette (src/web/styles.ts), one set per terminal
-// background, and the one the terminal's answer picked. The website follows the system's
-// `prefers-color-scheme`; a terminal has no such media query, so it is asked for its background
-// once and the answer decides. The frame's own roles — `frame.theme`'s borders, headings and muted
-// text — already follow the terminal, so only the colours the website names live here.
+// The TUI's colours: the website's own palette (src/web/styles.ts), one set per terminal background,
+// and the one the terminal's answer picked. The website follows the system's `prefers-color-scheme`;
+// a terminal has no such media query, so it is asked for its background and, in the same write, for
+// its own scheme, and the freshest answer decides. The frame's own roles —
+// `frame.theme`'s borders, headings and muted text — already follow the terminal, so only the colours
+// the website names live here.
 
 import type { Color } from "tui";
 
@@ -275,4 +276,49 @@ export function followBackground(reply: string): void {
   const [red, green, blue] = background;
   const dark = (0.2126 * red + 0.7152 * green + 0.0722 * blue) / 255 < 0.5;
   usePalette(onPage(dark ? DARK : LIGHT, dark ? DARK_PAGE : LIGHT_PAGE, background));
+}
+
+/** The scheme a terminal runs in, as the two sets name it. */
+export type Scheme = Palette["scheme"];
+
+/** DEC mode 2031 (`\e[?2031h`) makes a terminal say when its scheme changes, as
+ * `\e[?997;1n` for dark and `\e[?997;2n` for light: a private CSI sequence, which `tui`'s key
+ * reader drops, so the app reads it off the chunks stdin hands `tui` instead. */
+const NOTICE_START = "\x1b[?997;";
+const NOTICE_DARK = `${NOTICE_START}1n`;
+const NOTICE_LIGHT = `${NOTICE_START}2n`;
+const NOTICE = /\x1b\[\?997;([12])n/g;
+
+/** The tail of `text` a notice may start in and the next chunk finish: from its last escape, when
+ * what follows is the beginning of one of the two notices. */
+function carryOf(text: string): string {
+  const at = text.lastIndexOf("\x1b");
+  if (at < 0) return "";
+  const tail = text.slice(at);
+  return NOTICE_DARK.startsWith(tail) || NOTICE_LIGHT.startsWith(tail) ? tail : "";
+}
+
+/**
+ * The schemes one chunk of the terminal's input names, and the tail a notice may have begun in and
+ * the next chunk finish: a terminal may split a notice anywhere, and may send it among keys, mouse
+ * reports and the answers to other questions.
+ */
+export function schemeNotices(chunk: string, carried = ""): { schemes: Scheme[]; carry: string } {
+  const text = carried + chunk;
+  const schemes: Scheme[] = [];
+  let end = 0;
+  for (const match of text.matchAll(NOTICE)) {
+    schemes.push(match[1] === "1" ? "dark" : "light");
+    end = (match.index ?? 0) + match[0].length;
+  }
+  return { schemes, carry: carryOf(text.slice(end)) };
+}
+
+/**
+ * Follows the terminal's own scheme notice: the set that scheme is drawn in, on the page it was
+ * picked on and untinted, since a notice names no colour. The background question is asked again
+ * after one, and its answer retints the set onto the page `followBackground` reads.
+ */
+export function followScheme(scheme: Scheme): void {
+  usePalette(scheme === "dark" ? DARK : LIGHT);
 }
