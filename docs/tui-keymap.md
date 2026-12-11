@@ -3,7 +3,8 @@
 Key bindings for the TUI front end, matching the `help()` entries in `src/tui/`. `?` draws them as
 the named sections this file's headings name — `Everywhere`, `Home`, `Repository view`, `Item page`,
 `History`, `Diff`, `Diff, tree focused`, `Diff, diff focused`, `Search` — under a title that names
-the screen (`Keys on the Diff`).
+the screen (`Keys on the Diff`). Each heading's table names every key its help section draws, so a
+key every screen answers is in `Everywhere` and in the section of the screen that answers it.
 
 ## Everywhere
 
@@ -12,7 +13,7 @@ Everywhere outside a text field. The overlay keeps the keys that reach past the 
 
 | Key | Action |
 |---|---|
-| `j`/`k`, down/up | move in a list; scroll on a text screen (Overview, Diff) |
+| `j`/`k`, `↑`/`↓` | move in a list; scroll on a text screen (Overview, Diff) |
 | `d`/`u`, `ctrl-d`/`ctrl-u` | move half a page, on the same target as `j`/`k` |
 | `gg` / `G` | first / last row or line |
 | `enter`, `l` | open the focused Item or repository header (lists); `l` unfolds (History, Diff tree) |
@@ -37,16 +38,23 @@ The top-right corner always shows the data age, such as `fetched 40s ago`: it is
 
 | Key | Action |
 |---|---|
-| `r` | open the focused row's repository |
 | `enter`, `l` on a repository group header | open that repository |
+| `r` | open the focused row's repository |
+| `p` | unpin the Pinned Issue |
+| `o` | open on GitHub |
+| `y` | copy the link |
 
 ## Repository view
 
 | Key | Action |
 |---|---|
+| `enter`, `l` | open the Item |
 | `1`/`2`, `tab`, `gp`/`gi` | switch between the PRs and Issues tabs |
 | `c` | toggle Open or Closed for the active tab only; the tab label shows which (`PRs · closed`) |
+| `p` | pin or unpin the Issue |
 | `x` | untrack the repository, after `Untrack owner/name? y/n` |
+| `o` | open on GitHub |
+| `y` | copy the link |
 
 ## Item page
 
@@ -61,6 +69,9 @@ The top-right corner always shows the data age, such as `fetched 40s ago`: it is
 | `L` | open the Links list (every Item tab, Diff included) |
 | `U` | update the branch when behind its base, after `Update branch? y/n` |
 | `a` | reserved for the Agent Panel (layout pending; not yet active) |
+| `p` | pin or unpin the Issue |
+| `o` | open on GitHub |
+| `y` | copy the link |
 
 ### History
 
@@ -125,12 +136,20 @@ caret leaves the results' cursor where it was.
 
 | Key | Action |
 |---|---|
+| `letters` | type at the caret |
 | `←`/`→` | move the caret in the query |
 | `alt-←`/`alt-→`, `ctrl-←`/`ctrl-→` | move it a word at a time |
 | `home`/`end`, `ctrl-a`/`ctrl-e` | the query's start / end |
-| `ctrl-n`/`ctrl-p`, down/up | move in the results while typing |
-| `ctrl-t` / `ctrl-g` | first / last result, while typing and with the results focused |
-| `enter` | open the result under the cursor (Item, repository, or Track) |
-| `tab` | switch focus between the query and the results; with results focused, `j`/`k`, `d`/`u`, `ctrl-d`/`ctrl-u`, `gg`/`G`, `enter`/`l`, `p`, `x`, `o`, and `y` work, and `/` returns to the query |
+| `backspace` / `delete` | delete before / at the caret |
+| `ctrl-d`, `alt-d` / `ctrl-k` | delete at the caret, a word after, or to the end |
+| `tab` | switch focus between the query and the results; with results focused, `/` returns to the query |
+| `ctrl-n`/`ctrl-p`, `↓`/`↑` | move in the results while typing |
+| `j`/`k` | move in the results |
+| `d`/`u`, `ctrl-d`/`ctrl-u` | move half a page of results |
+| `gg` / `G`, `ctrl-t` / `ctrl-g` | first / last result, while typing and with the results focused |
+| `enter`, `l` | open the result under the cursor (Item, repository, or Track) |
+| `p` | pin or unpin the Issue |
+| `x` | untrack the repository |
+| `o`/`y` | open or copy the link |
 | `ctrl-u` / `ctrl-w`, `alt-backspace` | clear the query or delete the word before the caret |
 | `esc`, `ctrl-c` | close Search and return to the screen it was opened from |
