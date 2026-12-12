@@ -889,6 +889,33 @@ test("an empty Allowlist says how to track one in the middle of the body, withou
   expect(text).not.toContain("┏");
   expect(text).not.toContain("Preview");
   expectCentred(lines, 120, rows);
+  // The whole screen, so a layout change in the centred block shows as the screen it draws.
+  expect(lines.join("\n")).toMatchInlineSnapshot(`
+    "Home
+
+
+
+
+
+
+
+
+                                                  No Tracked Repositories yet
+
+                               Track a GitHub repository to see your PRs and pinned Issues here.
+
+                                           Press / and type owner/name to track one.
+
+
+
+
+
+
+
+
+    ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+    / search · ? help · q quit"
+  `);
 });
 
 test("an empty Home's footer and `?` name only the keys it answers", async () => {
@@ -952,6 +979,33 @@ test("unpinning the last Pinned Issue leaves Home saying nothing is on it yet", 
   expect(text).toContain(NOTHING_TITLE);
   expect(text).not.toContain("┏");
   expectCentred(lines, 120, 24);
+  // The whole screen, so a layout change in the centred block shows as the screen it draws.
+  expect(lines.join("\n")).toMatchInlineSnapshot(`
+    "Home                                                                                                    fetched just now
+
+
+
+
+
+
+
+
+
+                                                      Nothing on Home yet
+
+                       Open a PR or pin an Issue in a Tracked Repository to see it here. Use / to search.
+
+
+
+
+
+
+
+
+
+    ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+    / search · R reload · ? help · q quit"
+  `);
 });
 
 test("a store whose repositories have nothing to group says how old its data is, not that it is loading", async () => {
