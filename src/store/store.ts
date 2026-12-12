@@ -38,7 +38,11 @@ export interface Store {
    * a repository outside the Allowlist, a PR, or an Issue known closed.
    */
   pin(repo: string, number: number): PinOutcome;
-  /** Unpins; refused (false) for a repository outside the Allowlist, so no pin outlives untrack either. */
+  /**
+   * Unpins, answering whether it removed a pin: false for an Issue that is not a Pinned Issue, and
+   * for a repository outside the Allowlist, so an unpin that changed nothing is told apart from one
+   * that did, and no pin outlives untrack either.
+   */
   unpin(repo: string, number: number): boolean;
   getRepo(repo: string): Cached<RepoItems> | null;
   /**
@@ -274,12 +278,11 @@ export function openStore(
   });
 
   // The Allowlist check and the delete share one transaction, as putRepo's do: an untrack racing an
-  // unpin leaves no pin behind either way. Nothing to unpin is still a success — a pin is the
-  // owner's to remove, and removing what is gone is what they asked for.
+  // unpin leaves no pin behind either way. An Issue the store holds no pin for is no unpin: the
+  // owner asked to take off a pin that is not there, and only a delete that took one says so.
   const removePin = db.transaction((repo: string, number: number): boolean => {
     if (selectTracked.get(repo) === null) return false;
-    deletePin.run(repo, number);
-    return true;
+    return deletePin.run(repo, number).changes > 0;
   });
 
   /** A cached listing already decoded, so one repository's items are read once for many lookups. */

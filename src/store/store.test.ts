@@ -465,7 +465,7 @@ test("an Item summary is the fresher of its cached detail and its cached listing
   store.close();
 });
 
-test("the owner pins an Issue and unpins it, and both are idempotent", () => {
+test("the owner pins an Issue and unpins it: pinning again changes nothing, and an unpin says whether it took a pin off", () => {
   const store = openStore(":memory:");
   store.track("prefapp/claims");
   store.putItem("prefapp/claims", 12, issueDetail("prefapp/claims", 12));
@@ -474,8 +474,9 @@ test("the owner pins an Issue and unpins it, and both are idempotent", () => {
   expect(store.pin("PREFAPP/Claims", 12)).toBe("pinned");
   expect(store.pins()).toEqual([{ repo: "prefapp/claims", number: 12 }]);
 
-  store.unpin("prefapp/claims", 12);
-  store.unpin("prefapp/claims", 12);
+  expect(store.unpin("prefapp/claims", 12)).toBe(true);
+  // The pin is gone, so a second unpin took nothing off.
+  expect(store.unpin("prefapp/claims", 12)).toBe(false);
   expect(store.pins()).toEqual([]);
   store.close();
 });
@@ -512,7 +513,7 @@ test("a pin is refused for a repository outside the Allowlist, a PR, and an Issu
   store.close();
 });
 
-test("unpinning a repository outside the Allowlist changes nothing and says so", () => {
+test("unpinning an Issue that is not pinned, or a repository outside the Allowlist, changes nothing and says so", () => {
   const store = openStore(":memory:");
   store.track("prefapp/claims");
   store.putItem("prefapp/claims", 12, issueDetail("prefapp/claims", 12));
@@ -521,9 +522,12 @@ test("unpinning a repository outside the Allowlist changes nothing and says so",
   expect(store.unpin("prefapp/other", 12)).toBe(false);
   expect(store.pins()).toEqual([{ repo: "prefapp/claims", number: 12 }]);
 
+  // Outside the Allowlist no Issue is a Pinned Issue, whatever number it names.
+  expect(store.unpin("prefapp/other", 13)).toBe(false);
+
   expect(store.unpin("PREFAPP/claims", 12)).toBe(true);
-  // Nothing left to unpin is still the owner's repository: nothing to refuse.
-  expect(store.unpin("prefapp/claims", 12)).toBe(true);
+  // Nothing left to unpin is no change: an unpin the owner did not have to make.
+  expect(store.unpin("prefapp/claims", 12)).toBe(false);
   expect(store.pins()).toEqual([]);
   store.close();
 });
