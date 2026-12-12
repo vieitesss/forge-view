@@ -2,7 +2,7 @@ import { afterEach, expect, test } from "bun:test";
 import { createTestApp, text, widthOf, type Frame, type Rect } from "tui";
 
 import type { PollerStatus } from "../poller/index.ts";
-import { commonHints, cornerText, coverPanes, drawCopied, drawFloatingBox, drawHelp, drawPane, footerHints, splitPanes, type HelpView } from "./chrome.ts";
+import { commonHints, cornerText, coverPanes, drawCopied, drawFloatingBox, drawHelp, drawPane, footerHints, resetPanes, splitPanes, type HelpView } from "./chrome.ts";
 import { DARK, LIGHT, usePalette } from "./palette.ts";
 
 /** Each test draws in the light scheme, whatever one it switched to. */
@@ -18,7 +18,8 @@ const helpApp = (columns: number): ReturnType<typeof createTestApp> => {
     columns,
     rows: 12,
     view: (frame: Frame) => {
-      coverPanes(frame, true);
+      resetPanes(frame);
+      coverPanes(frame);
       drawHelp(frame, frame.rect, "Keys on the Diff", sections, view);
     },
     keys: () => false,
@@ -34,7 +35,8 @@ test("a pane under a box that takes the keys draws single and muted, though the 
       columns: 24,
       rows: 5,
       view: (frame: Frame) => {
-        coverPanes(frame, covered);
+        resetPanes(frame);
+        if (covered) coverPanes(frame);
         drawPane(frame, frame.rect, { title: "List", focused: true });
       },
       keys: () => false,
@@ -67,7 +69,7 @@ test("a box that takes the keys refuses panes nothing told the keys had left the
       // `y`'s popup takes no keys, so it draws over panes nothing told.
       drawFloatingBox(frame, box, { title: "Copied", keys: false });
       // Told first, the box draws.
-      coverPanes(frame, true);
+      coverPanes(frame);
       drawFloatingBox(frame, box, { title: "Links" });
     },
     keys: () => false,
@@ -115,7 +117,7 @@ const borderOf = (columns: number, above: number, below: number): string => {
     columns: columns + 4,
     rows: 8,
     view: (frame: Frame) => {
-      coverPanes(frame, true);
+      coverPanes(frame);
       drawFloatingBox(frame, { x: 2, y: 2, columns, rows: 4 }, { title: "Links", above, below });
     },
     keys: () => false,

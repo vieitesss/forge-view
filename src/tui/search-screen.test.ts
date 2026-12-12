@@ -8,7 +8,7 @@ import { settle } from "../settle.ts";
 import { openStore } from "../store/index.ts";
 import type { Store } from "../store/index.ts";
 import { tuiParts } from "./app.ts";
-import { coverPanes } from "./chrome.ts";
+import { resetPanes } from "./chrome.ts";
 import { searchScreen } from "./search-screen.ts";
 import type { Screen } from "./screen.ts";
 
@@ -552,10 +552,10 @@ const drawable = (): { frame: Frame; body: Rect } => {
   return { frame: app.frame, body: { x: 0, y: 1, columns: 120, rows: 28 } };
 };
 
-/** One pass of a screen, as the app draws it: the frame's panes are told what the screen answers
- * about a box of its own, then the screen draws its body. */
+/** One pass of a screen, as the app draws it: the pass starts with no box over the frame's panes,
+ * and the screen says when one takes them, then draws its body. */
 const pass = (screen: Screen, frame: Frame, body: Rect): void => {
-  coverPanes(frame, screen.coversPanes?.() ?? false);
+  resetPanes(frame);
   screen.draw(frame, body);
 };
 

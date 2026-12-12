@@ -102,7 +102,7 @@ shows too. Each thread keeps its own fold and its own place under the cursor.
 | `j`/`k`, down/up | move |
 | `o`/`y` | open or copy the Link's Item on GitHub |
 | `enter`, `l` | open the Link, pushing the current Item onto the navigation stack |
-| `h`, `esc`, `L`, `q`, `?` | close the Links list |
+| `h`, `esc`, `L`, `q` | close the Links list |
 
 ### Diff
 
