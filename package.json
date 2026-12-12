@@ -5,8 +5,8 @@
   "scripts": {
     "start": "bun scripts/watch.ts",
     "sandbox": "bun scripts/sandbox.ts",
-    "check": "bunx tsc --noEmit && bun scripts/lint.ts && jscpd && bun test",
-    "test": "bun test",
+    "check": "bunx tsc --noEmit && bun scripts/lint.ts && jscpd && bun scripts/test.ts",
+    "test": "bun scripts/test.ts",
     "typecheck": "bunx tsc --noEmit",
     "lint": "bun scripts/lint.ts",
     "dupes": "jscpd",

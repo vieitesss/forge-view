@@ -2,6 +2,9 @@
 
 - Domain terms: `GLOSSARY.md`. Decisions and their reasons: `docs/adr/`.
 - Gate: `bun run check` (typecheck, `scripts/lint.ts`, jscpd, tests). The pre-commit hook and CI run it.
+- Run tests as `bun run test [files]`, not bare `bun test`: it kills a run stuck past 120s.
+  Throwaway probe tests go in `.verify/probes/` (gitignored, outside the suite, resolves `tui` and
+  `src/`): `bun run test ./.verify/probes/x.test.ts`.
 - Run the app only through `bun run sandbox [owner/name ...] [--review]`, which prints a private URL
   (OS-picked port, server log in `.sandbox/server.log`), or `bun run sandbox tui [owner/name ...]`,
   which runs the TUI in this terminal. Both use the store in `.sandbox/`; `owner/name` is a real
