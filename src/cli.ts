@@ -1,8 +1,7 @@
-// The command line: `fv` with no command serves the website, `tui` runs the terminal front end
-// on the same store, `track`, `untrack` and `list` manage the Allowlist, `pin` and `unpin` keep
-// Pinned Issues, `home` prints what Home shows from the cache, and `help` prints the usage.
-// Tracking, pinning and Home are all on the website and the TUI as well; the command line is what
-// an agent reads instead of drawing a page.
+// The command line: `fv` with no command runs the terminal front end, `track`, `untrack` and `list`
+// manage the Allowlist, `pin` and `unpin` keep Pinned Issues, `home` prints what Home shows from the
+// cache, and `help` prints the usage. The command line is what an agent reads instead of drawing a
+// screen.
 
 import { systemClock, type Clock } from "./clock.ts";
 import { fetchItem, spawnRunner, unresolved, type GhRunner } from "./github/index.ts";
@@ -12,11 +11,10 @@ import { parseItemRef, parseItemText, repoId } from "./repo-id.ts";
 import type { PinOutcome, Store } from "./store/index.ts";
 import { PIN_REFUSED, track } from "./track.ts";
 
-export const USAGE = `usage: fv [command] [--review]
+export const USAGE = `usage: fv [command]
 
 Commands:
-  (none)              serve the website on 127.0.0.1:PORT
-  tui                 run the terminal front end on the same store
+  (none)              run the terminal front end on the store
   track owner/name    add a repository to the Allowlist
   untrack owner/name  remove a repository from the Allowlist
   list                print the Tracked Repositories
@@ -26,46 +24,37 @@ Commands:
 
 Flags:
   --json              print home as JSON, one section per repository
-  --review            mount the review feedback overlay
   -h, --help          print this usage
 
 Environment:
-  PORT                port for the website (default 4747)
   FORGE_VIEW_DB       store path (default ~/.forge-view/forge-view.db)`;
 
-/** The commands that read or change the store and exit, before either front end opens. */
+/** The commands that read or change the store and exit, before the front end opens. */
 export type StoreInvocation =
   | { kind: "allowlist"; args: string[] }
   | { kind: "pins"; args: string[] }
   | { kind: "home"; args: string[]; json: boolean };
 
 /** What the command line asked for, read before any of it runs. */
-export type Invocation =
-  | { kind: "serve"; review: boolean }
-  | { kind: "tui" }
-  | StoreInvocation
-  | { kind: "usage" }
-  | { kind: "unknown"; command: string };
+export type Invocation = { kind: "tui" } | StoreInvocation | { kind: "usage" } | { kind: "unknown"; command: string };
 
-/** Whether the command line asks for a store command, which runs and exits before either front end
+/** Whether the command line asks for a store command, which runs and exits before the front end
  * opens: the one place that knows which kinds those are. */
 export const isStoreInvocation = (invocation: Invocation): invocation is StoreInvocation =>
   invocation.kind === "allowlist" || invocation.kind === "pins" || invocation.kind === "home";
 
 /**
  * Reads the arguments into what to run, so that a bad word is a message and an exit code rather
- * than a server on the port. `--review` is a flag wherever it appears, never a command; `--json`
- * is Home's alone, and with any other command it is a word the usage does not know.
+ * than a terminal taken over. `--json` is Home's alone, and with any other command it is a word the
+ * usage does not know.
  */
 export function parseInvocation(args: string[]): Invocation {
-  const review = args.includes("--review");
   const json = args.includes("--json");
-  const words = args.filter((arg) => arg !== "--review" && arg !== "--json");
+  const words = args.filter((arg) => arg !== "--json");
   const [command, ...extra] = words;
   if (json && command !== "home") return { kind: "unknown", command: "--json" };
-  if (command === undefined) return { kind: "serve", review };
+  if (command === undefined) return { kind: "tui" };
   if (command === "help" || command === "-h" || command === "--help") return { kind: "usage" };
-  if (command === "tui") return extra[0] === undefined ? { kind: "tui" } : { kind: "unknown", command: extra[0] };
   if (command === "track" || command === "untrack" || command === "list") return { kind: "allowlist", args: words };
   if (command === "pin" || command === "unpin") return { kind: "pins", args: words };
   if (command === "home") return { kind: "home", args: extra, json };

@@ -1,17 +1,13 @@
 // One live front end per store is the usual case, and a second one is worth a warning, never a
 // refusal (ADR 0006). Each front end leaves one file per process under `<store path>.front-ends/`,
-// named by its pid and holding what it is, so one that starts can say who was already there and one
-// that exits removes only its own file.
+// named by its pid, so one that starts can say who was already there and one that exits removes only
+// its own file.
 
 import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-
-/** Which front end runs against a store: the website, or the TUI. */
-export type FrontEndKind = "web" | "tui";
 
 /** A front end running against a store. */
 export interface FrontEnd {
   pid: number;
-  kind: FrontEndKind;
 }
 
 /** What one front end holds on a store, from just after it starts until it exits. */
@@ -21,8 +17,6 @@ export interface FrontEndClaim {
   /** Removes this process's file, leaving the front ends that are still running. */
   release(): void;
 }
-
-const KINDS: readonly string[] = ["web", "tui"];
 
 /** Whether the process is still there. A pid nobody may signal counts as gone. */
 export const live = (pid: number): boolean => {
@@ -34,15 +28,16 @@ export const live = (pid: number): boolean => {
   }
 };
 
-/** What a live front end's file says it is, or null for a file this app did not write. */
-const kindOf = (path: string): FrontEndKind | null => {
-  let held: string;
+/** What a claim's file holds: a file holding anything else is not one this app wrote. */
+const CLAIMED = "tui";
+
+/** What a live front end's file holds, or false for a file this app did not write. */
+const claimed = (path: string): boolean => {
   try {
-    held = readFileSync(path, "utf8").trim();
+    return readFileSync(path, "utf8").trim() === CLAIMED;
   } catch {
-    return null;
+    return false;
   }
-  return KINDS.includes(held) ? (held as FrontEndKind) : null;
 };
 
 /**
@@ -59,8 +54,7 @@ const claimsIn = (dir: string): FrontEnd[] => {
       rmSync(path, { force: true });
       continue;
     }
-    const held = kindOf(path);
-    if (held !== null) frontEnds.push({ pid, kind: held });
+    if (claimed(path)) frontEnds.push({ pid });
   }
   return frontEnds;
 };
@@ -79,11 +73,11 @@ export function frontEndsOn(storePath: string): FrontEnd[] {
 }
 
 /**
- * Claims a store for this process as the front end `kind`, and reports the other live front ends
- * that already had it. The file of a process that is gone is dropped on the way, so a store that
- * outlived a crash says nothing. `:memory:` is one process's own database: nothing to claim.
+ * Claims a store for this process, and reports the other live front ends that already had it. The
+ * file of a process that is gone is dropped on the way, so a store that outlived a crash says
+ * nothing. `:memory:` is one process's own database: nothing to claim.
  */
-export function claimFrontEnd(storePath: string, kind: FrontEndKind): FrontEndClaim {
+export function claimFrontEnd(storePath: string): FrontEndClaim {
   // Presence is advisory (ADR 0006), so a store whose directory cannot be made or written still runs.
   const alone = (): FrontEndClaim => ({ others: [], release: () => {} });
   if (storePath === ":memory:") return alone();
@@ -92,7 +86,7 @@ export function claimFrontEnd(storePath: string, kind: FrontEndKind): FrontEndCl
     mkdirSync(dir, { recursive: true });
     const mine = `${dir}/${process.pid}`;
     const others = claimsIn(dir).filter((frontEnd) => frontEnd.pid !== process.pid);
-    writeFileSync(mine, kind);
+    writeFileSync(mine, CLAIMED);
     return { others, release: () => rmSync(mine, { force: true }) };
   } catch {
     return alone();
@@ -101,9 +95,4 @@ export function claimFrontEnd(storePath: string, kind: FrontEndKind): FrontEndCl
 
 /** The words a front end says when another one already has the store. */
 export const frontEndWarning = (other: FrontEnd): string =>
-  `The ${other.kind === "web" ? "website" : "TUI"} (pid ${other.pid}) also uses this store: both poll GitHub`;
-
-/** Says, on the console, what a claim found: the website's way of warning (the TUI has a footer). */
-export function warnFrontEnds(claim: FrontEndClaim): void {
-  for (const other of claim.others) console.log("warning: " + frontEndWarning(other));
-}
+  `The TUI (pid ${other.pid}) also uses this store: both poll GitHub`;
