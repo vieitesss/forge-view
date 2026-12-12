@@ -2,8 +2,7 @@ import { afterEach, expect, test } from "bun:test";
 import { createTestApp } from "tui";
 
 import { EPOCH, fakeClock } from "../fake-clock.ts";
-import type { FullItem, Item, ItemDetail, Link, ListedPR } from "../github/index.ts";
-import { linkRows, type LinkRow } from "../github/links.ts";
+import { linkRows, type FullItem, type Item, type ItemDetail, type Link, type LinkRow, type ListedPR } from "../github/index.ts";
 import { openStore } from "../store/index.ts";
 import type { Store } from "../store/index.ts";
 import { NF } from "./icons.ts";

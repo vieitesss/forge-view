@@ -1,9 +1,7 @@
 import { afterEach, expect, test } from "bun:test";
 
 import { fakeClock, type FakeClock } from "../fake-clock.ts";
-import { RateLimited } from "../github/gh.ts";
-import type { RepoProbe } from "../github/repo.ts";
-import type { Item, ItemDetail, ItemKind, ItemState, ListedPR, PullRequest, RepoItems } from "../github/types.ts";
+import { RateLimited, type Item, type ItemDetail, type ItemKind, type ItemState, type ListedPR, type PullRequest, type RepoItems, type RepoProbe } from "../github/index.ts";
 import { openStore, type Compress, type Store } from "../store/index.ts";
 import {
   BACKOFF_WITHOUT_RESET_MS,

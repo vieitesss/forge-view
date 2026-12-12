@@ -6,7 +6,7 @@ import { dirname, join } from "node:path";
 import { Worker } from "node:worker_threads";
 
 import { fakeClock } from "../fake-clock.ts";
-import { CACHE_SCHEMA_VERSION, type Item, type ItemDetail, type RepoItems } from "../github/types.ts";
+import { CACHE_SCHEMA_VERSION, type Item, type ItemDetail, type RepoItems } from "../github/index.ts";
 import { openStore } from "./store.ts";
 
 const temporary = (): { dir: string; path: string } => {

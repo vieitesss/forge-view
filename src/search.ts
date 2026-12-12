@@ -1,7 +1,7 @@
 // Search's matching: pure, over what Forge View already holds. The TUI builds the index from the
 // store and opens a row its own way; nothing here calls GitHub or renders anything.
 
-import type { ChecksState, CopilotStatus, ItemKind, ItemState, ReviewDecision } from "./github/types.ts";
+import type { ChecksState, CopilotStatus, ItemKind, ItemState, ReviewDecision } from "./github/index.ts";
 import { parseItemText, repoShort } from "./repo-id.ts";
 
 /** A PR's review, checks and Copilot flags, when the store holds them: its row's three slots. */

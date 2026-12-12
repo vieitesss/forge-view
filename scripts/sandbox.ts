@@ -11,7 +11,7 @@ import { spawn, spawnSync } from "node:child_process";
 import { mkdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 
-import { type FrontEnd, frontEndsOn } from "../src/store/front-end.ts";
+import { type FrontEnd, frontEndsOn } from "../src/store/index.ts";
 
 const root = join(import.meta.dir, "..");
 const dir = join(root, ".sandbox");
