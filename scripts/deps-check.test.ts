@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -47,4 +47,15 @@ test("orphans names a package directory neither the lock nor a nested lock key l
   );
 
   expect(orphans(root)).toEqual(["@scope/gone", "left-behind"]);
+});
+
+test("orphans names a symlinked package directory too, top-level and under a scope", () => {
+  const root = checkout(["kept"], `{ "lockfileVersion": 1, "packages": { "kept": ["kept@1.0.0", "", {}, "sha512-a"] } }`);
+  // tsc resolves an import through a link as through a directory, so a link orphan is an orphan.
+  const target = mkdtempSync(join(scratch, "target-"));
+  symlinkSync(target, join(root, "node_modules", "fvlink"));
+  mkdirSync(join(root, "node_modules", "@zz"));
+  symlinkSync(target, join(root, "node_modules", "@zz", "linked"));
+
+  expect(orphans(root)).toEqual(["@zz/linked", "fvlink"]);
 });
