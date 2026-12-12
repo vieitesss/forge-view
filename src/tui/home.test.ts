@@ -918,6 +918,21 @@ test("an empty Home's footer and `?` name only the keys it answers", async () =>
   expect(nothing).not.toContain("open the focused row's repository");
 });
 
+test("`tab` on an empty Home does nothing, so the first repository opens with the keys on the list", async () => {
+  const screen = show();
+  screen.draw();
+  screen.app.press("tab");
+
+  // A Tracked Repository lands under the keys the empty Home left where they were: the list's.
+  screen.store.track("acme/busy");
+  await screen.store.putRepo("acme/busy", listing("acme/busy", [pr("acme/busy", 7)]));
+  screen.app.frame.redraw();
+  const footer = screen.screen().at(-1) ?? "";
+
+  expect(footer).toContain("j/k move");
+  expect(footer).not.toContain("scroll preview");
+});
+
 test("unpinning the last Pinned Issue leaves Home saying nothing is on it yet", async () => {
   const screen = show({ columns: 120, rows: 24 });
   screen.store.track("acme/quiet");
