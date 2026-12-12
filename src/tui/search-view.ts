@@ -178,6 +178,13 @@ export function footer(state: SearchState, groups: SearchGroups): string {
   return parts.join(" · ");
 }
 
+/** The rows the box spends above its list: its two borders, the query row and the rule under them. */
+const ROWS_ABOVE_LIST = 4;
+
+/** The lines the box's list shows. `draw` reads it once for the scroll and for the draw, so the two
+ * cannot disagree when the box's layout changes. */
+const listRows = (box: Rect): number => Math.max(0, box.rows - ROWS_ABOVE_LIST);
+
 /** Where the results start: scrolled so the cursor's row stays in the box, and never past what the
  * box can show. The box reads it to say how many lines lie past it on either side. */
 function settleResults(state: SearchState, lines: readonly SearchLine[], area: number): void {
@@ -208,7 +215,7 @@ export function draw(frame: Frame, rect: Rect, over: Rect, state: SearchState, g
   state.cursor = Math.max(0, Math.min(state.cursor, Math.max(0, rows.length - 1)));
   const lines = searchLines(groups);
   // The query row and the rule under it sit inside the box's two borders.
-  const area = Math.max(0, rect.rows - 4);
+  const area = listRows(rect);
   settleResults(state, lines, area);
 
   // The box's own title sits on the left of its top border, and the count on the right of it.
@@ -248,7 +255,7 @@ export function draw(frame: Frame, rect: Rect, over: Rect, state: SearchState, g
     drawUntracked(frame, inner, groups.untracked);
     return;
   }
-  drawResults(frame, inner, state, lines, now);
+  drawResults(frame, inner, state, lines, area, now);
 }
 
 /** A line right-aligned against the box's right edge. */
@@ -257,12 +264,18 @@ function right(frame: Frame, box: Rect, y: number, words: string, style: number)
   text(frame, Math.max(box.x, box.x + box.columns - widthOf(words)), y, truncate(words, box.columns), style, box);
 }
 
-/** The groups, from `state.top` down: `state` is already settled to the box's height. */
-function drawResults(frame: Frame, inner: Rect, state: SearchState, lines: readonly SearchLine[], now: number): void {
+/** The groups, from `state.top` down, in the `area` lines the scroll settled them for. */
+function drawResults(
+  frame: Frame,
+  inner: Rect,
+  state: SearchState,
+  lines: readonly SearchLine[],
+  area: number,
+  now: number,
+): void {
   const { styles, theme } = frame;
   const { tone, focusBg } = palette();
   const muted = styles.style(theme.muted);
-  const area = inner.rows - 2;
 
   // A query that found nothing says so where the rows would be, holding the query as it was typed.
   if (!lines.length) {
