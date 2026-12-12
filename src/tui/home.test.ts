@@ -1443,7 +1443,8 @@ const frames = (screen: Screen): { list: string; preview: string } => {
 };
 
 test("tab moves the keys to the Preview, whose border goes heavy while the list's goes single", async () => {
-  const screen = await busy(show({ columns: 120, rows: 24 }));
+  // A Preview the keys can move in: an Item's body too long for its box.
+  const screen = await scrolling(120, 24);
   expect(frames(screen)).toEqual({ list: "┏", preview: "┌" });
 
   screen.app.press("tab");
@@ -1602,11 +1603,13 @@ test("the footer follows the pane the keys are in, and `?` names tab", async () 
   expect(screen.text()).toContain("switch to the Preview and back");
   screen.app.press("?");
 
-  // A repository's summary has nothing to scroll, so the focused Preview promises no scroll keys.
+  // A repository's summary has nothing to scroll: `tab` leaves the keys in the list, and the footer
+  // drops the scroll keys and `tab` with them.
   screen.app.press("tab");
   screen.app.press("k");
   screen.app.press("tab");
-  expect(footer()).toContain("tab list");
+  expect(footer()).toContain("j/k move · enter open · L Links · p unpin");
+  expect(footer()).not.toContain("tab");
   expect(footer()).not.toContain("scroll preview");
 });
 

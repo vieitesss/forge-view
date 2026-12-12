@@ -111,7 +111,7 @@ export function keyPreview(view: PreviewView, input: Key): boolean {
 /**
  * Draws the focused repository's summary into `rect`, its box heavy while `focused`: the repository,
  * what its listing holds, when the store fetched it, and the one key its header answers. Nothing in
- * it scrolls, so the Preview's own keys have nowhere to go.
+ * it scrolls, so the Preview's own keys have nowhere to go and `tab` leaves the keys in the list.
  */
 export function drawRepoPreview(frame: Frame, rect: Rect, summary: RepoPreview, now: number, view: PreviewView, focused: boolean): void {
   const { styles, theme } = frame;

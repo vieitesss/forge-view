@@ -36,7 +36,8 @@ export interface ListSpec<T> {
    * where the skeleton's keys left it, its box heavy while the keys are in it. */
   beside(frame: Frame, box: Rect, stop: T | null, now: number, view: PreviewView, focused: boolean): void;
   /** Whether `tab` moves the keys between the list and the Preview beside it. A screen whose `tab`
-   * already does something else — the Repository view's switches tabs — leaves it out. */
+   * already does something else — the Repository view's switches tabs — leaves it out. A Preview
+   * with nothing to scroll takes no key, so `tab` stays in the list while one is drawn. */
   tabFocus?: boolean;
 }
 
@@ -82,8 +83,8 @@ export interface ListScreen<T> {
    * their ctrl twins half a page, `gg`/`G` the ends, the Preview's own keys, `o` and `y` on the focused
    * Item, and `enter`/`l` opening its page. With the keys in the Preview, the list keys scroll its
    * body instead, a line where an Item was, and `tab` moves them between the two panes in a screen
-   * that opts in. Says what it did, or false when the key is not one of them, or no Item is focused
-   * to open.
+   * that opts in — only into a Preview that scrolls, and always back out. Says what it did, or false
+   * when the key is not one of them, or no Item is focused to open.
    */
   key(input: Key, frame: Frame, rows: readonly T[], focused: ItemRow | null): Intent | true | false;
   /** The stop the keys are on now, and where it sits among the rows' stops. */
@@ -179,9 +180,11 @@ export function createListScreen<T>(spec: ListSpec<T>, deps: ListDeps): ListScre
 
     // `tab` moves the keys between the list and the Preview, in a screen that opts in. A draw that
     // puts no Preview beside the list is what keeps the keys here: the keys never sit in a pane the
-    // terminal is too narrow to show.
+    // terminal is too narrow to show. A Preview with nothing to scroll — a repository's summary —
+    // takes no key either, so `tab` into one leaves the keys in the list; out of one it still
+    // brings them back, because that is the way out of a Preview a refresh emptied.
     if (spec.tabFocus && input.name === "tab") {
-      where = where === "list" ? "preview" : "list";
+      if (where === "preview" || view.max > 0) where = where === "list" ? "preview" : "list";
       chord.forget();
       return true;
     }

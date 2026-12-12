@@ -25,15 +25,16 @@ import { EVERYWHERE } from "./screen.ts";
 /** What the footer says Home's own keys do: the ones every screen answers are the app's, Home has
  * no pin to offer so `p` says unpin, and the Preview's keys are said only while a Preview the keys
  * can scroll is drawn, because a key this frame cannot take is noise. The entries follow the pane
- * the keys are in: with the Preview focused they scroll it, and `tab` says which pane comes next.
- * `?` says the same in full sentences. */
+ * the keys are in: with the Preview focused they scroll it, and `tab` says which pane comes next,
+ * while it moves the keys there — into a Preview that scrolls, or back out of one. `?` says the same
+ * in full sentences. */
 const keysLine = (drawn: boolean, scrolls: boolean, focus: PaneFocus): string => {
   const preview = drawn && focus === "preview";
   return [
     ...(preview ? (scrolls ? ["j/k scroll preview"] : []) : ["j/k move"]),
     "enter open",
     "L Links",
-    ...(drawn ? [preview ? "tab list" : "tab preview"] : []),
+    ...(preview || (drawn && scrolls) ? [preview ? "tab list" : "tab preview"] : []),
     ...(scrolls && !preview ? ["J/K scroll"] : []),
     "p unpin",
     "r repo",
@@ -403,44 +404,38 @@ export function homeScreen(deps: HomeDeps): Screen {
 
   /** Home's keys, grouped as the keymap groups them: the ones every screen answers, then Home's own.
    * `J`/`K` are said only while a Preview stands beside the list that they can scroll: a
-   * repository's summary has nothing to scroll, and a key the screen cannot take is noise. An empty
-   * Home says only the keys it answers: the ones that need a row are not offered. */
+   * repository's summary has nothing to scroll, and a key the screen cannot take is noise. So is
+   * `tab`, which stays in the list while such a Preview stands there. An empty Home says only the
+   * keys it answers: the ones that need a row are not offered. */
   const help = (): readonly HelpSection[] => {
     const model = current();
-    if (model.empty) {
-      return [
-        {
-          name: EVERYWHERE,
-          entries: [
-            ["/", "open Search"],
-            ...(model.tracked > 0 ? [["R", "reload every repository"] as HelpEntry] : []),
-            ["?", "this help (? or esc closes it)"],
-            ["q ctrl-c", "quit"],
-          ],
-        },
-      ];
-    }
     const scroll = pane.previewDrawn() && !state.repoPreview;
+    // The rows that move need a row to move on, and `R` reloads the Tracked Repositories the
+    // Allowlist holds: an empty Home or an empty Allowlist says the keys it answers and no more.
+    const everywhere: HelpEntry[] = [
+      ...(model.empty
+        ? []
+        : ([
+            ["j k, ↑ ↓", "move between Items"],
+            ["d u, ctrl-d ctrl-u", "half a page"],
+            ["gg / G", "first Item / last Item"],
+          ] as HelpEntry[])),
+      ["/", "open Search"],
+      ...(model.tracked > 0 ? [["R", "reload every repository"] as HelpEntry] : []),
+      ["?", "this help (? or esc closes it)"],
+      ["q ctrl-c", "quit"],
+    ];
+    // An empty Home draws no list and no Preview beside it: there is nothing for Home's own keys.
+    if (model.empty) return [{ name: EVERYWHERE, entries: everywhere }];
     return [
-      {
-        name: EVERYWHERE,
-        entries: [
-          ["j k, ↑ ↓", "move between Items"],
-          ["d u, ctrl-d ctrl-u", "half a page"],
-          ["gg / G", "first Item / last Item"],
-          ["/", "open Search"],
-          ["R", "reload every repository"],
-          ["?", "this help (? or esc closes it)"],
-          ["q ctrl-c", "quit"],
-        ],
-      },
+      { name: EVERYWHERE, entries: everywhere },
       {
         name: "Home",
         entries: [
           ["enter l", "open the Item or its repository"],
           ["r", "open the focused row's repository"],
           ["L", "open the focused Item's Links list"],
-          ...(pane.previewDrawn() ? [["tab", "switch to the Preview and back"] as HelpEntry] : []),
+          ...(scroll || pane.focus() === "preview" ? [["tab", "switch to the Preview and back"] as HelpEntry] : []),
           ...(scroll ? [["J K, D U", "scroll the Preview"] as HelpEntry] : []),
           ["p", "unpin the Pinned Issue"],
           ["o", "open on GitHub"],
