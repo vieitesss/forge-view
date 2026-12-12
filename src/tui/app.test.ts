@@ -761,7 +761,7 @@ test("the box names the screen, groups its keys under the keymap's headings, and
   expect(top).toContain("Keys on the Diff");
   expect(top).toContain("? or esc close");
   // The way out is padded like the title: a space either side of it on the border.
-  expect(top).toContain("─ ? or esc close ╮");
+  expect(top).toContain("━ ? or esc close ┓");
   const inside = lines.join("\n");
   expect(inside).toContain("Everywhere");
   expect(inside).toContain("Split / Stacked (remembered)");
@@ -776,7 +776,7 @@ test("the sections run into two columns when the body is wide, and stack when it
   ];
   // The first section's heading sits against the box's left border; the second is either beside it,
   // mid-row, or under the first section's keys, at the border again.
-  const top = (lines: string[]): number => lines.findIndex((line) => line.includes("│Everywhere"));
+  const top = (lines: string[]): number => lines.findIndex((line) => line.includes("┃Everywhere"));
 
   // 160 columns hold a meaning beside each shortcut in both columns: the two headings share the
   // box's first row, so neither column starts a row lower than the other.
@@ -792,7 +792,7 @@ test("the sections run into two columns when the body is wide, and stack when it
   const narrow = boxApp(boxed("Keys on the Diff", sections), 80, 20).open();
   expect(narrow[top(narrow) + 1]).toContain("d u, ctrl-d ctrl-u");
   expect(narrow[top(narrow) + 1]).not.toContain("Diff");
-  expect(narrow.findIndex((line) => line.includes("│Diff"))).toBeGreaterThan(top(narrow) + 1);
+  expect(narrow.findIndex((line) => line.includes("┃Diff"))).toBeGreaterThan(top(narrow) + 1);
 });
 
 test("a box taller than the body scrolls to its last key, and its border says how far it has left", () => {
@@ -838,7 +838,7 @@ test("the box blanks every column it covers, so the screen beneath shows through
 
   const lines = boxApp(screen, columns, 12).open();
   const top = lines.findIndex((line) => line.includes("Keys on the Diff"));
-  const bottom = lines.findIndex((line, index) => index > top && line.includes("╰"));
+  const bottom = lines.findIndex((line, index) => index > top && line.includes("┗"));
   expect(top).toBeGreaterThanOrEqual(0);
   expect(bottom).toBeGreaterThan(top);
   expect(lines.slice(top, bottom + 1).join("\n")).not.toContain("~");

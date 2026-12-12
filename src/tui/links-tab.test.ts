@@ -315,20 +315,21 @@ test("a Links box is a floating box: an accent title on the left of the top bord
   const lines = page.screen();
   const top = lines.findIndex((line) => line.includes("Links of acme/busy#7"));
   const row = lines[top] ?? "";
-  const left = row.indexOf("╭");
-  const right = row.lastIndexOf("╮");
+  const left = row.indexOf("┏");
+  const right = row.lastIndexOf("┓");
 
-  // Rounded corners, never square ones; the title opens the border in the accent tone, and the
-  // count closes it in the muted one, as Search's and the `?` box's do.
+  // Heavy corners and sides, as the box that holds the keys draws, never another border; the title
+  // opens the border in the accent tone, and the count closes it in the muted one, as Search's and
+  // the `?` box's do.
   expect(left).toBeGreaterThanOrEqual(0);
-  expect(row).toContain("╭  Links of acme/busy#7 ");
-  expect(row.slice(row.indexOf("3 Links") + "3 Links".length)).toBe(" ╮");
+  expect(row).toContain("┏  Links of acme/busy#7 ");
+  expect(row.slice(row.indexOf("3 Links") + "3 Links".length)).toBe(" ┓");
   expect(page.app.cell(row.indexOf("Links of"), top).fg).toBe(6);
   expect(page.app.cell(row.indexOf("Links of"), top).bold).toBe(true);
   expect(page.app.cell(row.indexOf("3 Links"), top).dim).toBe(true);
-  const bottom = lines.find((line, y) => y > top && line.includes("╰")) ?? "";
-  expect(bottom[left]).toBe("╰");
-  expect(bottom[right]).toBe("╯");
+  const bottom = lines.find((line, y) => y > top && line.includes("┗")) ?? "";
+  expect(bottom[left]).toBe("┗");
+  expect(bottom[right]).toBe("┛");
 });
 
 test("a box too narrow for its title and its count keeps the count whole and cuts the title", () => {
@@ -340,7 +341,7 @@ test("a box too narrow for its title and its count keeps the count whole and cut
 
   expect(row).toContain("Links of…");
   expect(row).not.toContain("acme/busy#7");
-  expect(row.slice(row.indexOf("3 Links") + "3 Links".length)).toBe(" ╮");
+  expect(row.slice(row.indexOf("3 Links") + "3 Links".length)).toBe(" ┓");
 });
 
 test("a Links box draws the same in the light and the dark palette", () => {
@@ -362,8 +363,8 @@ test("a short Links list draws a box only as wide as its content", () => {
   page.app.press("L");
   const lines = page.screen();
   const top = lines.findIndex((line) => line.includes("Links of acme/busy#7"));
-  const left = lines[top]!.indexOf("╭");
-  const right = lines[top]!.lastIndexOf("╮");
+  const left = lines[top]!.indexOf("┏");
+  const right = lines[top]!.lastIndexOf("┓");
 
   // The widest row is `acme/busy#12 · closed by this PR` under the title's column: 12 + 12 + 3 + 17,
   // plus the box's own borders. The pane leaves 116, so the box stops well short of it.
@@ -381,8 +382,8 @@ test("a long Link title truncates with … inside the page's edge", () => {
   const lines = page.screen();
   const row = lines.find((line) => line.includes("A title far too"))!;
   const top = lines.findIndex((line) => line.includes("Links of acme/busy#7"));
-  const left = lines[top]!.indexOf("╭");
-  const right = lines[top]!.lastIndexOf("╮");
+  const left = lines[top]!.indexOf("┏");
+  const right = lines[top]!.lastIndexOf("┓");
 
   expect(row).toContain("…");
   expect(row).not.toContain("the page leaves");
@@ -408,7 +409,7 @@ test("j and k move by Link, and the focused Link keeps both its rows in the box"
   const lines = page.screen();
   const refY = lines.findIndex((line) => line.includes("acme/busy#110"));
   expect(lines[refY - 1]).toContain("Needs a look 110");
-  expect(lines[refY + 1]!.trim().startsWith("╰")).toBe(true);
+  expect(lines[refY + 1]!.trim().startsWith("┗")).toBe(true);
 
   page.app.press("k");
   expect(focused(page, "acme/busy#109")).toBe(true);

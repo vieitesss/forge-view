@@ -11,7 +11,7 @@ import { center, inset, text, widthOf, wrap, type Frame, type Key, type Rect, ty
 import type { Item, ListedPR } from "../github/index.ts";
 import { linkRows, type LinkRow } from "../github/links.ts";
 import { NOTHING_TITLE, NO_REPOSITORIES_LINE, NO_REPOSITORIES_TITLE, homeSection, nothingLine } from "../home.ts";
-import { cornerText } from "./chrome.ts";
+import { cornerText, coverPanes } from "./chrome.ts";
 import { drawItem, inside } from "./item-list.ts";
 import { answerLink, createLinksTab, drawLinks, focusedLink, keyLinks, linksFooter, openLinks, type LinksCache } from "./links-tab.ts";
 import { ITEM_ROWS, createListScreen, listColumns, type ListSpec, type PaneFocus } from "./list-screen.ts";
@@ -308,14 +308,17 @@ export function homeScreen(deps: HomeDeps): Screen {
     if (model.empty) drawEmpty(frame, body, model.empty);
     else {
       const columns = listColumns(body);
-      pane.draw(frame, columns, model.rows, now);
       // `L`'s list stands over the Preview, or over the list when the terminal draws no Preview,
       // inside that pane's border: the box blanks a gap in the pane's own lines and never splices
-      // the pieces of its border with the box's.
+      // the pieces of its border with the box's. It takes the keys, so the panes under it give the
+      // heavy border up.
       const stop = pane.focusedStop(model.rows).stop;
-      if (linksTab.open && stop?.kind === "item") {
+      const links = linksTab.open && stop?.kind === "item" ? stop : null;
+      if (links) coverPanes(frame, true);
+      pane.draw(frame, columns, model.rows, now);
+      if (links) {
         const over = inset(columns.preview ?? columns.list, 1);
-        drawLinks(linksTab, frame, over, over.y + over.rows, rowsOf(stop.item), stop.item, linksCache);
+        drawLinks(linksTab, frame, over, over.y + over.rows, rowsOf(links.item), links.item, linksCache);
       }
     }
     // Nothing on the screen still ages the store's listings; only an empty Allowlist has no age.

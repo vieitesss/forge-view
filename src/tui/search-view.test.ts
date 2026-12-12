@@ -102,21 +102,22 @@ test("the box is a floating box: Search on the top border's left, the count on i
   const shown = overlay("provisioner");
   const lines = shown.lines();
   const row = lines[0] ?? "";
-  const left = row.indexOf("╭");
-  const right = row.lastIndexOf("╮");
+  const left = row.indexOf("┏");
+  const right = row.lastIndexOf("┓");
 
-  // Rounded corners, and both of its border's ends named: the title in the accent tone, the count
-  // in the muted one, as the `?` box and the Links box say theirs.
+  // Heavy corners and sides, as the box that holds the keys draws, and both of its border's ends
+  // named: the title in the accent tone, the count in the muted one, as the `?` box and the Links
+  // box say theirs.
   expect(left).toBeGreaterThanOrEqual(0);
-  expect(row).toContain("╭  Search  ");
-  expect(row.slice(row.indexOf("6 results") + "6 results".length)).toBe(" ╮");
-  expect(row[right]).toBe("╮");
+  expect(row).toContain("┏  Search  ");
+  expect(row.slice(row.indexOf("6 results") + "6 results".length)).toBe(" ┓");
+  expect(row[right]).toBe("┓");
   expect(shown.app.cell(row.indexOf("Search"), 0).fg).toBe(6);
   expect(shown.app.cell(row.indexOf("Search"), 0).bold).toBe(true);
   expect(shown.app.cell(row.indexOf("6 results"), 0).dim).toBe(true);
-  const bottom = lines.find((line, y) => y > 0 && line.includes("╰")) ?? "";
-  expect(bottom[left]).toBe("╰");
-  expect(bottom[right]).toBe("╯");
+  const bottom = lines.find((line, y) => y > 0 && line.includes("┗")) ?? "";
+  expect(bottom[left]).toBe("┗");
+  expect(bottom[right]).toBe("┛");
   // The query row keeps the input and its caret; the count is not on it.
   expect(lines[1]).toContain("/ provisioner▉");
   expect(lines[1]).not.toContain("results");
@@ -128,11 +129,11 @@ test("a box too short for every result says what lies past it on its bottom bord
   shown.press("G");
 
   const lines = shown.lines();
-  const bottom = lines.find((line, y) => y > 0 && line.includes("╰")) ?? "";
+  const bottom = lines.find((line, y) => y > 0 && line.includes("┗")) ?? "";
   expect(bottom).toMatch(/↑ \d+ more lines/);
   // The mark is muted, and sits inside the border's ends rather than over them.
   expect(shown.app.cell(bottom.indexOf("↑"), lines.indexOf(bottom)).dim).toBe(true);
-  expect(bottom.trimEnd().endsWith("╯")).toBe(true);
+  expect(bottom.trimEnd().endsWith("┛")).toBe(true);
 });
 
 test("the query's results are grouped, each group with its count", () => {

@@ -10,7 +10,7 @@ import type { Clock } from "../clock.ts";
 import type { GhRunner } from "../github/index.ts";
 import { spawnRunner, updatePullRequestBranch } from "../github/index.ts";
 import type { Poller } from "../poller/index.ts";
-import { COPIED_MS, HELP_FOOTER, commonHints, drawCopied, drawFooter, drawHelp, drawRule, drawTopBar, footerHints, keyHelp, type HelpView } from "./chrome.ts";
+import { COPIED_MS, HELP_FOOTER, commonHints, coverPanes, drawCopied, drawFooter, drawHelp, drawRule, drawTopBar, footerHints, keyHelp, type HelpView } from "./chrome.ts";
 import { homeScreen, type HomeDeps } from "./home.ts";
 import { itemScreen } from "./item-view.ts";
 import { followBackground, followScheme, palette, schemeNotices } from "./palette.ts";
@@ -181,6 +181,9 @@ export function screenStack(home: Screen, deps: StackDeps): ScreenStack {
 
   return {
     view: (frame) => {
+      // A box that takes the keys covers this frame's panes: the `?` box here, and the screens' own
+      // boxes as they draw. Every frame starts uncovered, so a closed box gives the panes their look.
+      coverPanes(frame, help);
       const [bar, body, rule, foot] = split(frame.rect, "rows", [1, -1, 1, 1]) as [Rect, Rect, Rect, Rect];
       const screen = top();
       // The body says how old the data it drew is; the corner is about what is on screen. A screen

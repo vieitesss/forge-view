@@ -2,7 +2,7 @@ import { afterEach, expect, test } from "bun:test";
 import { createTestApp, text, widthOf, type Frame, type Rect } from "tui";
 
 import type { PollerStatus } from "../poller/index.ts";
-import { commonHints, cornerText, drawCopied, drawHelp, footerHints, splitPanes, type HelpView } from "./chrome.ts";
+import { commonHints, cornerText, coverPanes, drawCopied, drawHelp, drawPane, footerHints, splitPanes, type HelpView } from "./chrome.ts";
 import { DARK, LIGHT, usePalette } from "./palette.ts";
 
 /** Each test draws in the light scheme, whatever one it switched to. */
@@ -21,26 +21,53 @@ const helpApp = (columns: number): ReturnType<typeof createTestApp> => {
   });
 };
 
-/** The row under `top` that opens with the box's bottom-left corner. */
-const bottomOf = (lines: string[], top: number): string => lines.find((line, y) => y > top && line.includes("╰")) ?? "";
+/** The row under `top` that opens with the box's own bottom-left corner. */
+const bottomOf = (lines: string[], top: number, corner: string): string => lines.find((line, y) => y > top && line.includes(corner)) ?? "";
 
-test("the `?` box is a floating box: rounded corners, an accent title and a muted way out on the border", () => {
+test("a pane under a box that takes the keys draws single and muted, though the keys were in it", () => {
+  const drawn = (covered: boolean): ReturnType<typeof createTestApp> => {
+    const app = createTestApp({
+      columns: 24,
+      rows: 5,
+      view: (frame: Frame) => {
+        coverPanes(frame, covered);
+        drawPane(frame, frame.rect, { title: "List", focused: true });
+      },
+      keys: () => false,
+    });
+    app.settle();
+    return app;
+  };
+  const keys = drawn(false);
+  expect(keys.screen()[0]![0]).toBe("┏");
+  expect(keys.cell(0, 0).dim).toBe(false);
+
+  // Under the box the pane is the one without the keys: single corners, its name and border muted.
+  const behind = drawn(true);
+  const row = behind.screen()[0]!;
+  expect(row[0]).toBe("┌");
+  expect(row).toContain("┌ List ");
+  expect(behind.cell(0, 0).dim).toBe(true);
+  expect(behind.cell(row.indexOf("List"), 0).dim).toBe(true);
+});
+
+test("the `?` box takes the keys: heavy square corners, an accent title and a muted way out on the border", () => {
   const app = helpApp(80);
   app.settle();
   const lines = app.screen();
   const top = lines.findIndex((line) => line.includes("Keys on the Diff"));
   const row = lines[top] ?? "";
-  const left = row.indexOf("╭");
-  const right = row.lastIndexOf("╮");
+  const left = row.indexOf("┏");
+  const right = row.lastIndexOf("┓");
 
-  // Rounded corners, never square ones: a floating box cannot read as a pane.
+  // The box that takes the keys draws heavy and square, as the pane it covers did.
   expect(left).toBeGreaterThanOrEqual(0);
-  expect(row[right]).toBe("╮");
-  const bottom = bottomOf(lines, top);
-  expect(bottom[left]).toBe("╰");
-  expect(bottom[right]).toBe("╯");
+  expect(row[right]).toBe("┓");
+  const bottom = bottomOf(lines, top, "┗");
+  expect(bottom[left]).toBe("┗");
+  expect(bottom[right]).toBe("┛");
   // The title opens the border in the accent tone, the way out closes it in the muted one.
-  expect(row).toContain("? or esc close ╮");
+  expect(row).toContain("? or esc close ┓");
   expect(app.cell(row.indexOf("Keys on the Diff"), top).fg).toBe(6);
   expect(app.cell(row.indexOf("Keys on the Diff"), top).bold).toBe(true);
   expect(app.cell(row.indexOf("? or esc close"), top).dim).toBe(true);
@@ -53,7 +80,7 @@ test("a box too narrow for its title and its way out keeps the way out whole and
 
   expect(row).toContain("…");
   expect(row).not.toContain("Keys on the Diff");
-  expect(row.slice(row.indexOf("? or esc close") + "? or esc close".length)).toBe(" ╮");
+  expect(row.slice(row.indexOf("? or esc close") + "? or esc close".length)).toBe(" ┓");
 });
 
 test("a floating box draws the same in the light and the dark palette", () => {
@@ -93,7 +120,7 @@ test("the `y` popup is a floating box titled Copied, holding the link it copied"
   expect(row).toContain("╭  Copied  ");
   expect(row.endsWith("╮")).toBe(true);
   expect(lines[top + 1]).toContain(`│ ${url} │`);
-  expect(bottomOf(lines, top).endsWith("╯")).toBe(true);
+  expect(bottomOf(lines, top, "╰").endsWith("╯")).toBe(true);
   // The link keeps the ok tone it had inside the old popup.
   expect(app.cell((lines[top + 1] ?? "").indexOf(url), top + 1).fg).toBe(LIGHT.tone.ok);
 });

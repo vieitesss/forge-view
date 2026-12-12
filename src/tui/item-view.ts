@@ -20,7 +20,7 @@ import { linkRows, type LinkRow } from "../github/links.ts";
 import { ago } from "../home.ts";
 import { itemMark, type Tone } from "../marks.ts";
 import type { Poller } from "../poller/index.ts";
-import { cornerText, drawPane, drawRule, drawScrollMark, drawTabRow, splitPanes } from "./chrome.ts";
+import { cornerText, coverPanes, drawPane, drawRule, drawScrollMark, drawTabRow, splitPanes } from "./chrome.ts";
 import { gChord } from "./chord.ts";
 import {
   DIFF_HINTS,
@@ -720,6 +720,9 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
     const loading = (pane: Rect): void => {
       if (pane.rows > 0) text(frame, pane.x, pane.y, LOADING, muted, pane);
     };
+    // The Links box stands over the panes the tab draws, wherever the page splits them: it takes the
+    // keys, so none of them keeps the heavy border that marks where they are.
+    if (linksTab.open && detail !== null) coverPanes(frame, true);
 
     if (!panes(body.columns)) {
       const rule: Rect = { x: rect.x, y: tabsY + 1, columns: rect.columns, rows: 1 };

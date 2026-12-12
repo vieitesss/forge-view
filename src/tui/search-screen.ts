@@ -9,6 +9,7 @@ import type { GhRunner } from "../github/index.ts";
 import { search as find, type SearchGroups, type SearchIndex } from "../search.ts";
 import { searchIndex } from "../search-index.ts";
 import { togglePin, track, untrack, untrackPrompt } from "../track.ts";
+import { coverPanes } from "./chrome.ts";
 import { repoScreen } from "./repo-view.ts";
 import type { HelpSection, Intent, ItemOpener, RefreshPoller, Screen, ScreenDeps } from "./screen.ts";
 import { EVERYWHERE } from "./screen.ts";
@@ -200,7 +201,9 @@ export function searchScreen(deps: SearchDeps, under: Screen): Screen {
     // what this pass built, and the next draw builds it again.
     index = null;
     // The screen `/` was pressed on stays behind Search: its own draw, then the box over it, and the
-    // corner says how old what is behind the box is.
+    // corner says how old what is behind the box is. The box takes the keys, so the panes behind it
+    // draw as the unfocused pane does.
+    coverPanes(frame, true);
     const corner = under.draw(frame, body);
     const found = groups();
     drawOverlay(frame, boxOf(body, searchLineCount(found)), body, state, found, deps.clock());
