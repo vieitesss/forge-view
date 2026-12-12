@@ -9,10 +9,12 @@
 #                                      Run one scratch browser spec on a private app with a fresh
 #                                      store (the e2e runner launches and stops it); results,
 #                                      screenshots, the app log and the spec land in <evidence-dir>.
-#   fvv tui start [--size COLSxROWS] [owner/name ...]
+#   fvv tui start [--size COLSxROWS] [--fresh] [owner/name ...]
 #                                      Start the TUI (sandbox store) in this checkout's private tmux,
 #                                      120x30 unless --size says otherwise (the wide Item page needs
-#                                      150 columns or more).
+#                                      150 columns or more). --fresh starts on a new store of this
+#                                      session's own (.verify/stores/<session>.db) tracking only the
+#                                      owner/name given: none is an empty Allowlist.
 #   fvv tui keys [-l|-H] [--] <key> ...
 #                                      Send keys, one write each, e.g. `fvv tui keys j j Enter` or
 #                                      `fvv tui keys -l text`. -l (literal text) and -H (hex) are
@@ -179,11 +181,12 @@ tui() {
   case "$sub" in
     start)
       if tmx has-session -t "$target" 2>/dev/null; then echo "fvv TUI already running; fvv tui stop first" >&2; return 1; fi
-      local size="120x30" cols rows
+      local size="120x30" cols rows fresh=0
       while [ $# -gt 0 ]; do
         case "$1" in
           --size) size="${2:?--size takes COLSxROWS, e.g. 170x40}"; shift 2 ;;
           --size=*) size="${1#--size=}"; shift ;;
+          --fresh) fresh=1; shift ;;
           *) break ;;
         esac
       done
@@ -191,9 +194,22 @@ tui() {
         echo "fvv tui start: --size takes COLSxROWS, e.g. 170x40" >&2; return 2
       fi
       cols="${BASH_REMATCH[1]}" rows="${BASH_REMATCH[2]}"
-      ensure_store
-      local cmd="cd $(printf %q "$root") && bun scripts/sandbox.ts tui"
-      for repo in "$@"; do cmd+=" $(printf %q "$repo")"; done
+      local cmd="cd $(printf %q "$root") && "
+      if [ "$fresh" = 1 ]; then
+        # A store of this session's own, so an empty Allowlist or a quiet Home never needs the
+        # sandbox store emptied: the next --fresh start of the same session replaces it.
+        local db="$verify/stores/$session.db"
+        mkdir -p "$verify/stores"
+        rm -f "$db" "$db-wal" "$db-shm"
+        cmd+="export FORGE_VIEW_DB=$(printf %q "$db") && "
+        for repo in "$@"; do cmd+="bun src/main.ts track $(printf %q "$repo") && "; done
+        cmd+="bun src/main.ts tui"
+        echo "fresh store $db"
+      else
+        ensure_store
+        cmd+="bun scripts/sandbox.ts tui"
+        for repo in "$@"; do cmd+=" $(printf %q "$repo")"; done
+      fi
       tmx new-session -d -s "$session" -x "$cols" -y "$rows" "$cmd; echo '[fvv: TUI exited '\$?']'; sleep 600"
       tmx set-option -t "$target" remain-on-exit on >/dev/null
       echo "TUI starting at ${cols}x${rows} in tmux -L $sock session $session (attach to watch: tmux -L $sock attach -t $target)"

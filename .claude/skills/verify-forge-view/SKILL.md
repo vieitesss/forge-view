@@ -46,7 +46,7 @@ fvv sandbox --fresh prefapp/daggerverse   # empty store, track the repo, start t
 - **Usable** means the repository page lists Items. The first GitHub fetch takes several seconds, and skeletons (`.skel`) stand until it lands.
 - Without `--fresh`, `fvv sandbox` reuses the running sandbox and only tracks the repositories you name.
 - There is **one sandbox per checkout**. If doctor shows a sandbox that you did not start, another agent owns it. Do not use `--fresh` on it (`fvv sandbox` refuses) and do not stop it. Use the scripted lane instead, or work in a separate git worktree.
-- A worktree starts without a store. `fvv sandbox` (without `--fresh`) and `fvv tui start` copy the main checkout's `.sandbox/forge-view.db` into it once, through SQLite's own `.backup`, and print `copied .sandbox/forge-view.db from <main checkout>`. `--fresh` skips the copy. `~/.forge-view` is never read or copied.
+- A worktree starts without a store. `fvv sandbox` (without `--fresh`) and `fvv tui start` copy the main checkout's `.sandbox/forge-view.db` into it once, through SQLite's own `.backup`, and print `copied .sandbox/forge-view.db from <main checkout>`. `--fresh` skips the copy; `fvv tui start --fresh` runs on `.verify/stores/<session>.db`, recreated on each start. `~/.forge-view` is never read or copied.
 - Inside Rex, the sandbox also opens a minimized floating pane that tails the log. `fvv cleanup` closes it.
 - Review overlay: `fvv sandbox --review owner/name`. Any flag restarts the sandbox.
 
@@ -150,6 +150,7 @@ The session in that server is named by `$FVV_SESSION`, `fvv-tui` by default. **T
 ```sh
 fvv tui start prefapp/daggerverse                # tracks the repo into the sandbox store, starts the TUI at 120x30
 fvv tui start --size 170x40 prefapp/daggerverse  # the wide Item page: both panes show from 150 columns
+fvv tui start --fresh                            # a new, empty store of this session's own: the empty Allowlist and a quiet Home
 fvv tui wait "Home" 60                # first screen drawn
 fvv tui keys j                        # FIRST KEY: dismisses the "website also uses this store" warning if shown
 fvv tui wait "j/k move" 10            # Home footer: ready for input
@@ -214,7 +215,7 @@ This stops the fvv TUI session `$FVV_SESSION` (`fvv-tui` unless you set it) — 
 ```
 fvv doctor | sandbox [--fresh] [owner/name ...] | evidence <slug>
 fvv web <spec.e2e.ts> <evidence-dir> [owner/name,...]
-fvv tui start [--size COLSxROWS] [owner/name ...] | keys [-l|-H] [--] <key> ... | wait <text> [secs] | snap [--ansi] <file> | stop
+fvv tui start [--size COLSxROWS] [--fresh] [owner/name ...] | keys [-l|-H] [--] <key> ... | wait <text> [secs] | snap [--ansi] <file> | stop
 fvv selftest
 fvv cleanup
 ```
