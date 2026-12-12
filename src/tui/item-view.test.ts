@@ -1800,7 +1800,7 @@ test("the Links box over the page draws the whole screen", () => {
 
 
     ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
-    Links: j k move · enter open · esc L close"
+    Links: j k move · enter open · o y link · esc L close"
   `);
 });
 

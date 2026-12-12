@@ -16,7 +16,7 @@ import type { PaneIntent } from "./screen.ts";
 
 /** The footer while the Links list is over the page: it holds the page, so it says the whole footer
  * and the app adds nothing to it. */
-const LINKS_KEYS = "Links: j k move · enter open · esc L close";
+const LINKS_KEYS = "Links: j k move · enter open · o y link · esc L close";
 
 /** Where the Links list stands: whether it is over the page, the Link its keys are on, and its first
  * drawn line. */

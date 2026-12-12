@@ -43,7 +43,7 @@ The top-right corner always shows the data age, such as `fetched 40s ago`: it is
 | `r` | open the focused row's repository |
 | `L` | open the focused Item's Links list, over the Preview |
 | `J`/`K`, `D`/`U` | scroll the Preview one line, or half a page |
-| `tab` | switch focus between the list and the Preview; with the Preview focused, the list keys scroll it |
+| `tab` | switch focus between the list and the Preview; with the Preview focused, the list keys scroll it. A repository header's Preview is a summary nothing scrolls, so `tab` leaves the keys in the list |
 | `p` | unpin the Pinned Issue |
 | `o` | open on GitHub |
 | `y` | copy the link |
@@ -101,6 +101,7 @@ shows too. Each thread keeps its own fold and its own place under the cursor.
 | Key | Action |
 |---|---|
 | `j`/`k`, down/up | move |
+| `o`/`y` | open or copy the Link's Item on GitHub |
 | `enter`, `l` | open the Link, pushing the current Item onto the navigation stack |
 | `h`, `esc`, `L`, `q`, `?` | close the Links list |
 
