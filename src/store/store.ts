@@ -62,7 +62,7 @@ export interface Store {
    */
   incomingLinks(repo: string, number: number): Item[];
   /**
-   * One of the owner's front-end settings, by the `key` the front end names it with; null when it
+   * One of the owner's TUI settings, by the `key` the TUI names it with; null when it
    * has never been set. A setting belongs to no repository, so untrack leaves it alone.
    */
   setting(key: string): string | null;

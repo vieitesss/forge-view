@@ -223,7 +223,7 @@ test("1 and 2 and gp and gi switch tabs, and c toggles only the tab on screen", 
   expect(screen.text()).toContain(" 1 PRs · closed · 2");
 });
 
-test("an empty list says what the website says, and the closed ones say how far back they go", async () => {
+test("an empty list says src/repo.ts's words, and the closed ones say how far back they go", async () => {
   const screen = await repoView({ columns: 120, rows: 30 });
   // The poller lands nothing: every list is empty now.
   await screen.store.putRepo("acme/busy", listing("acme/busy", []));
@@ -436,7 +436,7 @@ test("x and any other key cancels: nothing is untracked and the footer goes back
   expect(screen.screen().at(-1)).toContain("x untrack");
 });
 
-test("the untrack prompt says what the repository would lose, in the website's words", async () => {
+test("the untrack prompt says what the repository would lose, in src/track.ts's words", async () => {
   const screen = await repoView({ columns: 120, rows: 30 }, { openIssues: [issue("acme/busy", 12)] });
   screen.store.pin("acme/busy", 12);
 

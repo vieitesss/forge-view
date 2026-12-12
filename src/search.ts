@@ -1,6 +1,5 @@
-// Search's matching: pure, over what Forge View already holds. A front end builds the index from
-// the store and adds its own way out of a row (the website's hrefs); nothing here calls GitHub or
-// renders anything.
+// Search's matching: pure, over what Forge View already holds. The TUI builds the index from the
+// store and opens a row its own way; nothing here calls GitHub or renders anything.
 
 import type { ChecksState, CopilotStatus, ItemKind, ItemState, ReviewDecision } from "./github/types.ts";
 import { parseItemText, repoShort } from "./repo-id.ts";

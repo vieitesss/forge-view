@@ -1,7 +1,7 @@
-// The Search picker's index, built from the store both front ends share: every Tracked
+// The Search picker's index, built from the store: every Tracked
 // Repository, plus the Items of the ones the store has a listing for. A repository never fetched
-// contributes only its name. src/search.ts decides what matches; this is the one place a front end
-// turns the store into what it matches against, so the website and the terminal find the same rows.
+// contributes only its name. src/search.ts decides what matches; this is the one place the store
+// becomes what it matches against.
 
 import type { RepoCounts, SearchIndex, SearchItem } from "./search.ts";
 import type { Store } from "./store/index.ts";

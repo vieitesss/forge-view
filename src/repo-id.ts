@@ -1,6 +1,6 @@
 // The one place that says what a repository is called. GitHub's `owner/name` is
 // case-insensitive, so identity is the lowercase form: that is what the Allowlist, every
-// cache key, the poller's bookkeeping and the web routes hold. The GitHub casing stays on
+// cache key, and the poller's bookkeeping hold. The GitHub casing stays on
 // the data (`Item.repo`, `RepoItems.repo`) and is what the pages show. An Item is also
 // written down as text — `owner/name#123` or its GitHub URL — and that reference is read here
 // too, by the Search picker, the Links in a body and the command line.

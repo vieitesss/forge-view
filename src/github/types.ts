@@ -176,7 +176,7 @@ export interface CheckRun {
   url: string | null;
 }
 
-/** Which way a check counts: the website's three groups, and the TUI's one flag. */
+/** Which of three groups a check counts in. */
 export type CheckGroup = "failing" | "pending" | "success";
 
 /** The checks GitHub counts as failing and as passing; anything else has yet to report. */

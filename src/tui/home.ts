@@ -48,7 +48,7 @@ const SEARCH_KEY = "/";
 const LIST_TITLE = "Your PRs and Issues";
 
 /** What an empty Allowlist adds under the sentence: the TUI's own way to track the first one, in
- * place of the CLI's command and the website's button. */
+ * place of the CLI's command. */
 const TRACK_ACTION = `Press ${SEARCH_KEY} and type owner/name to track one.`;
 
 /** What an empty Home's footer says: only the keys this frame answers, so nothing it cannot take is

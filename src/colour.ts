@@ -1,7 +1,6 @@
 // WCAG's colour maths in one place: how light a `#rrggbb` reads, how far apart two of them are, and a
-// shade of the way from one to another. The website's code palette (src/web/code.ts) lifts a token
-// colour that would read under AA on a surface it is drawn on, and the TUI's palette
-// (src/tui/palette.ts) picks its tones by the same measure, so the formula lives here and nowhere else.
+// shade of the way from one to another. The TUI's palette (src/tui/palette.ts) picks its tones by
+// this measure.
 
 /** A colour's three channels, each 0–255. */
 export type Rgb = readonly [number, number, number];

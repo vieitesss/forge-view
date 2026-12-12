@@ -174,8 +174,8 @@ export interface HomeDeps {
   clock?: Clock;
 }
 
-/** One Home section as `fv home --json` prints it: the website's own HomeSection, plus when the
- * listing behind it was fetched. */
+/** One Home section as `fv home --json` prints it: a HomeSection, plus when the listing behind it
+ * was fetched. */
 export interface HomeRow extends HomeSection {
   /** When the repository's listing was fetched, ISO; null when nothing has fetched it. */
   fetchedAt: string | null;
@@ -183,7 +183,7 @@ export interface HomeRow extends HomeSection {
 
 /**
  * Home from the cache as it stands, with no GitHub call: one section per Tracked Repository, or
- * only the ones named, each built exactly as the website builds it (src/home.ts) and left out when
+ * only the ones named, each built as the TUI builds it (src/home.ts) and left out when
  * it holds nothing. Text prints the repository and its listing's age, then one line per Item, the
  * In-flight PRs before the Pinned Issues; `--json` prints the sections instead.
  */

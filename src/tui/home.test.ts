@@ -868,9 +868,9 @@ test("the corner ages only the repositories on screen", async () => {
 });
 
 test("a second front end's warning takes the footer until the first key, which does nothing else", async () => {
-  const screen = await busy(show({ warning: "The website (pid 4821) also uses this store: both poll GitHub" }));
+  const screen = await busy(show({ warning: "The TUI (pid 4821) also uses this store: both poll GitHub" }));
 
-  expect(screen.text()).toContain("The website (pid 4821) also uses this store: both poll GitHub");
+  expect(screen.text()).toContain("The TUI (pid 4821) also uses this store: both poll GitHub");
 
   screen.app.press("j");
 
@@ -880,10 +880,10 @@ test("a second front end's warning takes the footer until the first key, which d
 });
 
 test("the footer says the warning's key dismisses it", async () => {
-  const screen = await busy(show({ warning: "The website (pid 4821) also uses this store: both poll GitHub" }));
+  const screen = await busy(show({ warning: "The TUI (pid 4821) also uses this store: both poll GitHub" }));
 
   // The footer is the screen's last line, edge to edge.
-  expect(screen.screen().at(-1)?.trimEnd()).toBe("The website (pid 4821) also uses this store: both poll GitHub · any key dismisses");
+  expect(screen.screen().at(-1)?.trimEnd()).toBe("The TUI (pid 4821) also uses this store: both poll GitHub · any key dismisses");
 });
 
 test("an empty Allowlist says how to track one in the middle of the body, without a Preview", () => {
@@ -1117,7 +1117,7 @@ test("a repository with listings but nothing in flight draws no group, and `ente
   expect(lines.join("\n")).not.toContain("no In-flight PRs");
   const title = lines.findIndex((line) => line.includes(NOTHING_TITLE));
   expect(title).toBeGreaterThan(0);
-  // The sentence under the title is muted, as the website's block is.
+  // The sentence under the title is muted.
   expect(screen.app.cell(lines[title + 2]!.length - lines[title + 2]!.trimStart().length, title + 2).dim).toBe(true);
 
   // The corner still ages the listing the store holds: the repository is loaded, not loading.
@@ -1155,7 +1155,7 @@ test("a repository the poller failed says so under its rows", async () => {
   expect(screen.text()).toContain("could not refresh: HTTP 502");
 });
 
-test("each state and flag is the website's octicon in the website's colour", async () => {
+test("each state and flag is its octicon in its tone's colour", async () => {
   const screen = show();
   screen.store.track("acme/busy");
   await screen.store.putRepo("acme/busy", listing("acme/busy", [pr("acme/busy", 7, { checks: "FAILURE", reviewDecision: "APPROVED" })]));
@@ -1201,7 +1201,7 @@ test("q and ctrl-c ask to end the app", async () => {
 });
 
 test("a pasted q only dismisses the warning it finds: a paste is text, not keys", async () => {
-  const screen = await busy(show({ warning: "The website (pid 4821) also uses this store: both poll GitHub" }));
+  const screen = await busy(show({ warning: "The TUI (pid 4821) also uses this store: both poll GitHub" }));
 
   // Both characters arrive in one read, so neither is a keystroke of its own.
   screen.app.input("qq");

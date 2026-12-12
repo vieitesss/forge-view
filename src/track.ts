@@ -1,7 +1,7 @@
 // Tracking, untracking and pinning a repository: the one GitHub call the Allowlist asks before it
 // holds a name (ADR 0002, 2026-12-07), the sentence for what leaving the Allowlist would delete,
-// and the pin toggle both terminal screens offer. The command line, the web route and the TUI all go
-// through here, so a typo is refused with the same words in both places, and the store gains
+// and the pin toggle both terminal screens offer. The command line and the TUI both go through here,
+// so a typo is refused with the same words in both places, and the store gains
 // GitHub's spelling of the name only once GitHub has said the repository exists and the owner can
 // read it.
 
@@ -18,7 +18,7 @@ export type TrackResult =
   | { status: "not-found"; message: string }
   | { status: "unreachable"; message: string };
 
-/** What a Track says when GitHub could not be asked: the website's words, and the terminal's. */
+/** What a Track says when GitHub could not be asked. */
 const UNREACHABLE = "Couldn't reach GitHub, try again";
 
 /**
@@ -65,8 +65,8 @@ export function untrackPrompt(store: Store, repo: string): string {
 }
 
 /**
- * What a refused pin tells the owner. The web route answers with the sentence itself and the
- * command line prints it: the words live here and nowhere else.
+ * What a refused pin tells the owner. The TUI and the command line print it: the words live here and
+ * nowhere else.
  */
 export const PIN_REFUSED: Record<Exclude<PinOutcome, "pinned">, string> = {
   untracked: "This is not a Tracked Repository",

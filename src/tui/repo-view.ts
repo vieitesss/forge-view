@@ -55,7 +55,7 @@ type RepoRow =
   | { kind: "item"; row: ItemRow; pinned: boolean }
   /** The poller's last failure for this repository. */
   | { kind: "error"; error: string }
-  /** What the list says when it has no rows: the website's words, or that nothing tracks it. */
+  /** What the list says when it has no rows: src/repo.ts's words, or that nothing tracks it. */
   | { kind: "empty"; message: string }
   /** How far back the cache goes: both closed lists say it, one blank row under the Items. */
   | { kind: "window" };
@@ -92,7 +92,7 @@ function countOf(value: RepoItems, tab: Tab, list: List): number {
   return rowsOf(value, tab, list).length;
 }
 
-/** What a tab's list says when it is empty: the website's words, from src/repo.ts. */
+/** What a tab's list says when it is empty: the words from src/repo.ts. */
 function emptyOf(tab: Tab, list: List): string {
   if (tab === "prs") return list === "open" ? NO_OPEN_PRS : NO_CLOSED_PRS;
   return list === "open" ? NO_OPEN_ISSUES : NO_CLOSED_ISSUES;
@@ -104,7 +104,7 @@ function labelOf(tab: Tab, list: List, count: number | null): string {
 }
 
 /** The lines that stand under a tab's Items: the poller's failure, then what an empty list says —
- * the website's words — then, one blank row below both, how far back the closed window goes. */
+ * src/repo.ts's words — then, one blank row below both, how far back the closed window goes. */
 function drawUnder(row: Exclude<RepoRow, { kind: "item" }>, frame: Frame, list: Rect, y: number): void {
   const { styles, theme } = frame;
   const muted = styles.style(theme.muted);

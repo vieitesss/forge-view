@@ -1,17 +1,15 @@
 // The domain's states and flags as one vocabulary, with no drawing: an Item's state, the review
-// decision, the checks state, Copilot's Verdict and a review's own state, each one a Mark. A front
-// end draws a Mark's key and colours its tone; the TUI says its word (src/tui/icons.ts) and the
-// website its label (src/web/). Neither one decides what a mark means.
+// decision, the checks state, Copilot's Verdict and a review's own state, each one a Mark. The TUI
+// draws a Mark's key, colours its tone and says its word (src/tui/icons.ts); the CLI prints its
+// label. Neither one decides what a mark means.
 
 import { groupOfCheck, isDraft, type CheckGroup, type CheckRun, type ChecksState, type CopilotStatus, type CopilotVerdict, type Item, type ListedPR, type Review, type ReviewDecision } from "./github/index.ts";
 
-/** The colours a state or a flag is drawn in: the roles the website's `--ok`, `--closing` (bad),
- * `--warn` (wait), `--merged` and `--muted` name, and the ones the TUI's palette names. */
+/** The colours a state or a flag is drawn in: the roles the TUI's palette names. */
 export type Tone = "ok" | "bad" | "wait" | "merged" | "muted";
 
 /**
- * Which drawing a front end gives a mark: the octicon's name, the same shape in both (the TUI's
- * `NF` glyph in src/tui/icons.ts, the website's sprite icon in src/web/icons.ts).
+ * Which drawing the TUI gives a mark: the octicon's name, drawn as its `NF` glyph (src/tui/icons.ts).
  */
 export type MarkKey =
   | "pull-request"
@@ -27,8 +25,8 @@ export type MarkKey =
   | "copilot"
   | "pinned";
 
-/** One domain fact as both front ends say it: the drawing its key names, the tone it is drawn in,
- * the word the TUI prints and the label the website titles it with. */
+/** One domain fact as it is said: the drawing its key names, the tone it is drawn in, the word the
+ * TUI prints and the label the CLI and the Item's header print. */
 export interface Mark {
   key: MarkKey;
   tone: Tone;
@@ -51,7 +49,7 @@ export function reviewMark(pr: Pick<ListedPR, "isDraft" | "reviewDecision">): Ma
 }
 
 /** An Item's state as its mark: an issue's open or closed dot, or the PR's draft, merged, closed or
- * open octicon. The TUI's word is the website's badge text, and its label names the kind too, so a
+ * open octicon. Its word is the badge text, and its label names the kind too, so a
  * bare state never has to stand for the kind. */
 export function itemMark(item: Pick<Item, "kind" | "state" | "isDraft">): Mark {
   const kind = item.kind === "pr" ? "pull request" : "issue";
@@ -87,8 +85,8 @@ const CHECKS_MARK: Record<ChecksState, Mark> = {
  * caller holds them, as the Item's page does and a Preview does once the store has cached its
  * detail: the runs that fail outrank the ones still running, and the word counts the group that wins
  * over the runs it counted, as `1/4 checks failing`. That counted mark carries both wordings: the
- * TUI's word (`1/4 checks running`) and the website's label (`1/4 checks pending`), which is the one
- * the Item's header prints. Null when the caller holds none of the runs.
+ * TUI's word (`1/4 checks running`) and the label (`1/4 checks pending`), which is the one the
+ * Item's header prints. Null when the caller holds none of the runs.
  */
 export function checksMark(checks: ChecksState | null, runs: readonly CheckRun[] | null = null): Mark | null {
   if (runs === null) return checks ? (CHECKS_MARK[checks] ?? null) : null;
@@ -101,7 +99,7 @@ export function checksMark(checks: ChecksState | null, runs: readonly CheckRun[]
   return { ...base, word: `${wins}/${runs.length} ${base.word}`, label: `${wins}/${runs.length} checks ${GROUP_WORD[overall]}` };
 }
 
-/** The website's word for a counted group: the Item's header says `1/4 checks pending`, where the
+/** The label's word for a counted group: the Item's header says `1/4 checks pending`, where the
  * TUI's word for the same count says the checks are running. */
 const GROUP_WORD: Record<CheckGroup, string> = { failing: "failing", pending: "pending", success: "passing" };
 
@@ -122,11 +120,10 @@ export function copilotMark(copilot: CopilotStatus | null): Mark | null {
 }
 
 /** A Pinned Issue's mark: the TUI's lists draw the pin from its `key` and `tone`
- * (src/tui/item-list.ts). The website never reads this mark — its `PINNED_ICON` is there only to keep
- * `MARK_ICON` exhaustive — and nothing prints this `word` or `label`. */
+ * (src/tui/item-list.ts); nothing prints this `word` or `label`. */
 export const PINNED_MARK: Mark = { key: "pinned", tone: "muted", word: "pinned", label: "Pinned" };
 
-/** The states GitHub reports, in the words both front ends print. A state GitHub adds later falls
+/** The states GitHub reports, in the words the TUI and the CLI print. A state GitHub adds later falls
  * back to its own words, so an unknown one never prints an empty line. */
 const REVIEW_STATE: Record<string, string> = {
   approved: "approved",

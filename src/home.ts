@@ -1,6 +1,5 @@
-// Home, both front ends' one answer: which of a Tracked Repository's Items Home shows, in which
-// order, and how old they are. The website renders these as HTML (src/web/home.ts) and the TUI
-// draws them (src/tui/home.ts); neither one decides what Home holds.
+// Home: which of a Tracked Repository's Items Home shows, in which order, and how old they are. The
+// TUI draws them (src/tui/home.ts) and the CLI prints them; neither one decides what Home holds.
 
 import type { Item, ListedPR, RepoItems } from "./github/index.ts";
 import type { Cached, Store } from "./store/index.ts";
@@ -64,22 +63,21 @@ export function homeSection(store: Store, repo: string, error: string | null, li
 
 /**
  * Home with nothing to show: a title and one sentence saying how an Item reaches Home. The Home
- * module owns the words, and each front end adds its own next step — the website's button and ⌘K,
- * the TUI's `/`, the CLI's `track` command — so no front end names another front end's action.
+ * module owns the words, and the TUI and the CLI each add their own next step — the TUI's `/`, the
+ * CLI's `track` command — so neither names the other's action.
  */
 export const NO_REPOSITORIES_TITLE = "No Tracked Repositories yet";
 export const NO_REPOSITORIES_LINE = "Track a GitHub repository to see your PRs and pinned Issues here.";
 
 export const NOTHING_TITLE = "Nothing on Home yet";
 
-/** The sentence under `NOTHING_TITLE`, naming the key this front end opens Search with. */
+/** The sentence under `NOTHING_TITLE`, naming the key the TUI opens Search with. */
 export const nothingLine = (search: string): string =>
   `Open a PR or pin an Issue in a Tracked Repository to see it here. Use ${search} to search.`;
 
 /**
- * The same two states as the one plain line each front end printed before them, and what the CLI's
- * `home` still prints: scripts and habits read it, the `track` command included. Both graphical
- * front ends draw the title and sentence above instead.
+ * The same two states as one plain line each, as the CLI's `home` prints them: scripts and habits
+ * read it, the `track` command included. The TUI draws the title and sentence above instead.
  */
 export const NOTHING = "No In-flight PRs or Pinned Issues in any Tracked Repository.";
 

@@ -1,6 +1,5 @@
 // The Item page in the terminal: a header with the state, the flags and the Links, the tabs over
-// one body, and the Links list drawn over them. src/web/item.ts is where the wording and the data
-// come from; this module draws what a terminal can hold, and owns what the keys do to what is
+// one body, and the Links list drawn over them. This module draws what a terminal can hold, and owns what the keys do to what is
 // drawn. The chrome, the paging, the Markdown layout and the Link rows are every screen's, and live
 // in the modules that own them; the History tab's body is history-tab.ts's, and the Links list's is
 // links-tab.ts's.
@@ -298,7 +297,7 @@ interface Part {
 export interface ItemDeps extends ScreenDeps {
   /** The poller, with the per-Item refresh this page asks for on its first draw and on `R`. */
   poller: Pick<Poller, "status" | "refreshItem" | "refreshRepo">;
-  /** Merges the PR's base branch into it: the write the website's Update branch button makes. */
+  /** Merges the PR's base branch into it: GitHub's Update branch. */
   updateBranch: (repo: string, number: number) => Promise<BranchUpdateResult>;
 }
 
@@ -311,7 +310,7 @@ const noteOf = (item: Item, merge: MergeState | null): Note | null => {
 
 /**
  * The Item page: `repo#number` as one screen of the stack. It shows the cached detail at once and
- * asks GitHub for a fresher one as the website's route does, so a cold Item fills in on its own.
+ * asks GitHub for a fresher one, so a cold Item fills in on its own.
  */
 export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen {
   const state = {
@@ -489,7 +488,7 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
     return parts.join(" · ");
   };
 
-  /** Asks GitHub for this Item as the website's route does; `listing` adds the repository listing `R` reloads. */
+  /** Asks GitHub for this Item; `listing` adds the repository listing `R` reloads. */
   async function refresh(force: boolean, listing: boolean): Promise<void> {
     state.reloading = true;
     // A retry of an Item that did not arrive: the body says loading until the answer lands.
@@ -510,7 +509,7 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
     deps.redraw();
   }
 
-  /** `U`'s answer: the same write the website's button makes, and its result in the footer. */
+  /** `U`'s answer: GitHub's Update branch, and its result in the footer. */
   async function update(item: Item): Promise<void> {
     state.updating = true;
     let result: BranchUpdateResult;

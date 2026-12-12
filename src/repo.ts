@@ -1,7 +1,6 @@
-// What a Repository view says, both front ends' one answer: the message each of its four lists
+// What a Repository view says: the message each of its four lists
 // shows when it is empty, and the line under the two closed ones that says how far back the cache
-// goes. The website renders these as HTML (src/web/repo.ts) and the TUI draws them
-// (src/tui/repo-view.ts); neither one decides them.
+// goes. The TUI draws them (src/tui/repo-view.ts) and decides none of them.
 
 /** The PRs tab's Open list. */
 export const NO_OPEN_PRS = "No open pull requests.";
