@@ -263,7 +263,6 @@ export function repoScreen(deps: RepoDeps): Screen {
       return { kind: "pop" };
     }
 
-    // A held `g` waits for the key that finishes `gg`; anything else forgets it.
     if (plain && input.text === "1") return showTab("prs");
     if (plain && input.text === "2") return showTab("issues");
     if (plain && input.text === "c") {

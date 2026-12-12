@@ -37,8 +37,8 @@ export interface ListSpec<T> {
    * Preview takes the keys: an Item's does, even when its body fits; a repository's summary does not. */
   beside(frame: Frame, box: Rect, stop: T | null, now: number, view: PreviewView, focused: boolean): boolean;
   /** Whether `tab` moves the keys between the list and the Preview beside it. A screen whose `tab`
-   * already does something else — the Repository view's switches tabs — leaves it out. A Preview
-   * that `beside` says takes no keys keeps `tab` in the list while it is drawn. */
+   * does something else leaves it out. A Preview that `beside` says takes no keys keeps `tab` in
+   * the list while it is drawn. */
   tabFocus?: boolean;
 }
 
