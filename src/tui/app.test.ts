@@ -300,6 +300,37 @@ test("ctrl-z gives the scheme mode back, and leaves the stop itself to the app",
   expect(tui.written()).toEqual(["\x1b[?2031l"]);
 });
 
+test("ctrl-z suspends with the help box open, and the box is still open after the resume", () => {
+  const tui = parts();
+  tui.app.press("?");
+  expect(tui.app.screen().join("\n")).toContain("Keys on Home");
+
+  // The box answers every key, but `tui` stops the process only on a `ctrl-z` nothing answers: an
+  // open box must not keep the owner in the terminal.
+  expect(tui.key(ctrlZ, tui.app.frame)).toBe(false);
+  expect(tui.written()).toEqual(["\x1b[?2031l"]);
+
+  // The frame that takes the terminal back asks the scheme again, and the box the owner was
+  // reading is still there.
+  tui.tick();
+  tui.app.settle();
+  expect(tui.written()).toEqual(["\x1b[?2031l", "\x1b[?2031h\x1b[?996n"]);
+  expect(tui.app.screen().join("\n")).toContain("Keys on Home");
+});
+
+test("ctrl-z suspends from the startup warning, and the warning survives the resume", () => {
+  const tui = parts({ warning: "another TUI is running on this store" });
+  expect(tui.app.screen().join("\n")).toContain("another TUI is running on this store");
+
+  expect(tui.key(ctrlZ, tui.app.frame)).toBe(false);
+  expect(tui.written()).toEqual(["\x1b[?2031l"]);
+
+  // The warning is still true, and it is the owner's to dismiss when they are back in the app.
+  tui.tick();
+  tui.app.settle();
+  expect(tui.app.screen().join("\n")).toContain("another TUI is running on this store");
+});
+
 test("the frame after a resume asks the terminal's scheme again, and only that frame does", () => {
   const tui = parts();
   tui.app.press("ctrl+z");
