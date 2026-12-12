@@ -189,9 +189,10 @@ const show = (
         return { status: "updated" };
       }),
   }, repo, number);
-  // Home under the page: `enter` puts the Item on the stack, and the breadcrumb shows both.
+  // Home under the page, as the real Home names itself: `enter` puts the Item on the stack, and the
+  // breadcrumb shows both.
   const home: Screen = {
-    breadcrumb: () => ["Home", repo],
+    breadcrumb: () => ["Home"],
     draw: () => null,
     key: () => ({ kind: "push", screen: page }),
     hints: () => "",
@@ -245,6 +246,15 @@ test("a PR's page draws the header, its tabs and its body", () => {
   expect(text).toContain("2 History");
   expect(text).toContain("3 Diff");
   expect(text).toContain("Because it is broken.");
+});
+
+test("the bar names the repository the Item is in, as the bar's own example does", () => {
+  const page = show({ number: 34 });
+  page.store.track("acme/busy");
+  page.store.putItem("acme/busy", 34, detail(issue("acme/busy", 34, { title: "Pin me" })));
+
+  // Home names no repository, so the page names its own: `Home › #34` would not say where it is.
+  expect(page.screen()[0]).toContain("Home › acme/busy › #34");
 });
 
 test("the corner says when the page was fetched, and the Item's own line when it changed on GitHub", async () => {
@@ -1204,7 +1214,8 @@ test("h on the Diff tab never goes back, and esc does", () => {
   expect(page.screen()[0]).toContain("Home › acme/busy › #7");
 
   page.app.press("escape");
-  expect(page.screen()[0]).toContain("Home › acme/busy");
+  expect(page.screen()[0]).toContain("Home");
+  expect(page.screen()[0]).not.toContain("acme/busy");
   expect(page.screen()[0]).not.toContain("#7");
 });
 

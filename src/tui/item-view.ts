@@ -873,7 +873,9 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
   }
 
   return {
-    breadcrumb: () => [`#${number}`],
+    // The page names the repository it is in, since Home names none and a Link can leave it: the
+    // bar says which repository `#314` is in.
+    breadcrumb: () => [repo, `#${number}`],
     draw,
     // The Links box stands over the panes the page splits, and it takes the keys: none of them keeps
     // the border that marks where they are while it is open.
