@@ -373,7 +373,9 @@ export function homeScreen(deps: HomeDeps): Screen {
     const alone = input.alone;
     // The Links list holds Home's keys while it is over the Preview, as it holds the Item page's.
     if (linksTab.open && focused) return linksKey(input, frame, focused.item);
-    const step = pane.key(input, frame, model.rows, focused);
+    // An empty Home draws no list and no Preview beside it: `tab` would move the keys into a pane
+    // that is not there, and the rows that land later would open with the keys in it.
+    const step = input.name === "tab" && model.empty ? false : pane.key(input, frame, model.rows, focused);
     if (step !== false) return step;
     // A group header opens its repository, as `r` opens the focused Item's. The list's keys ran
     // first, so the key that opens it forgets a half `g` chord, as it did before a header could be
