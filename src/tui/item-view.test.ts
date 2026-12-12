@@ -248,6 +248,26 @@ test("a PR's page draws the header, its tabs and its body", () => {
   expect(text).toContain("Because it is broken.");
 });
 
+test("a body drawn in a pane narrower than the renderer's floor keeps every character", () => {
+  // tui's Markdown lays no line narrower than four columns: asked for a three-column pane it still gave
+  // four, and the Overview's edge ate the last character of each row — the code block's first row read
+  // `  co` in a three-column pane, and the `n` it lost was gone from the page.
+  const body = ["Before the block.", "", "```ts", "const a = 1;", "```"].join("\n");
+  for (let columns = 3; columns <= 10; columns += 1) {
+    const page = show({ columns, rows: 200 });
+    page.store.track("acme/busy");
+    page.store.putItem("acme/busy", 7, detail(pr("acme/busy", 7, { body })));
+    // The page's own columns: the body's, one column of margin in from each side.
+    const shown = page
+      .screen()
+      .map((row) => row.slice(1, columns - 1))
+      .join("")
+      .replace(/[\s↳]+/gu, "");
+    expect(shown, `${columns} columns`).toContain("Beforetheblock.");
+    expect(shown, `${columns} columns`).toContain("consta=1;");
+  }
+});
+
 test("the bar names the repository the Item is in, as the bar's own example does", () => {
   const page = show({ number: 34 });
   page.store.track("acme/busy");

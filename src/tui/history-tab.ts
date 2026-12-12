@@ -174,8 +174,10 @@ const panelFrame = (frame: Frame): Frame => ({
 function bodyBlocks(entry: HistoryEvent, frame: Frame, columns: number, lay: Lay, now: number): BodyBlock[] {
   const block = (head: string | null, body: string, width: number): BodyBlock => ({
     head,
-    columns: Math.max(4, width),
-    lines: lay(frame, body.trim(), Math.max(4, width)).lines,
+    // The lay cuts a body to the pane it is given, however narrow: a block laid for a wider one would
+    // be drawn past its own edge.
+    columns: width,
+    lines: lay(frame, body.trim(), width).lines,
   });
   if (entry.kind === "comment") return [block(null, entry.comment.body, columns)];
   if (entry.kind === "review") return entry.review.body.trim() === "" ? [] : [block(null, entry.review.body, columns)];
