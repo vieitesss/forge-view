@@ -73,7 +73,7 @@ const overlay = (query = "", of: SearchIndex = index, rows = 16, columns = 130):
     rows,
     // The overlay's box takes the keys, and the pass says so before the panes under it draw.
     view: (frame: Frame) => {
-      coverPanes(frame, true);
+      coverPanes(frame);
       draw(frame, frame.rect, frame.rect, state, groups(), NOW);
     },
     keys: (pressed: Key) => {
@@ -751,7 +751,7 @@ test("the box clears what is drawn under it, so the screen beneath shows through
     view: (frame: Frame) => {
       const { rect } = frame;
       for (let y = rect.y; y < rect.y + rect.rows; y++) text(frame, rect.x, y, "~".repeat(columns), frame.styles.style({}), rect);
-      coverPanes(frame, true);
+      coverPanes(frame);
       draw(frame, rect, rect, { ...EMPTY_SEARCH, query: "provisioner", caret: 11 }, search(index, "provisioner"), NOW);
     },
     keys: () => true,

@@ -625,6 +625,44 @@ test("the Links list sits over the body pane, below the header and the tabs", ()
   expect(text).toContain("3 Diff");
 });
 
+test("`?` over the Links list opens the help box, and the list is still there when it closes", () => {
+  const page = show({ rows: 60 });
+  page.store.track("acme/busy");
+  page.store.putItem("acme/busy", 12, detail(issue("acme/busy", 12, { title: "Pin me" })));
+  page.store.putItem("acme/busy", 7, detail(pr("acme/busy", 7, { links: [link(12, "closing")] })));
+
+  page.app.press("L");
+  expect(page.text()).toContain("Links of acme/busy#7");
+
+  page.app.press("?");
+  const box = page.text();
+  expect(box).toContain("Keys on the Overview");
+  expect(box).toContain("Help: ? or esc close");
+
+  // The box closes on `?` as on every other screen, and the list it stood over was never closed.
+  page.app.press("?");
+  const back = page.text();
+  expect(back).not.toContain("Keys on the Overview");
+  expect(back).toContain("Links of acme/busy#7");
+  expect(back).toContain("Links: j k move");
+});
+
+test("o and y on the Item page's Links list open and copy the Item a Link names", () => {
+  const page = show({ rows: 40 });
+  page.store.track("acme/busy");
+  // The Item the Link names is in no page's cache: its URL comes from the ref alone.
+  page.store.putItem("acme/busy", 7, detail(pr("acme/busy", 7, { links: [link(12, "mention")] })));
+
+  page.app.press("L");
+  page.app.press("o");
+  expect(page.opened).toEqual(["https://github.com/acme/busy/issues/12"]);
+
+  page.app.press("y");
+  expect(page.text()).toContain("https://github.com/acme/busy/issues/12");
+  // Neither key left the page: the list is still what the keys reach.
+  expect(page.text()).toContain("Links of acme/busy#7");
+});
+
 test("the Links box clears its rows across the page, so the Diff's tree box never splices with it", () => {
   const page = show({ columns: 120, rows: 30 });
   page.store.track("acme/busy");
@@ -1995,7 +2033,25 @@ test("at 160 columns the Overview and the History stand side by side in titled b
   expect(panesOf(page).divider).toBe(-1);
 });
 
-test("the Links box over the split page takes the heavy border, and the panes under it go single", () => {
+test("the Links list dims the panes only where its box has room: no room, no box, the keys stay marked", () => {
+  // Twelve rows leave the split page one row under its panes' top border: no room for one whole Link.
+  const page = show({ columns: 160, rows: 12 });
+  page.store.track("acme/busy");
+  page.store.putItem("acme/busy", 7, detail(pr("acme/busy", 7, { links: [link(12, "closing")] })));
+
+  const { titles } = panesOf(page);
+  expect(page.screen()[titles + 2]![1]).toBe("┏");
+
+  page.app.press("L");
+
+  const lines = page.screen();
+  expect(lines.join("\n")).not.toContain("Links of");
+  // Nothing is drawn, so nothing is called over: the Overview keeps the border that marks the keys.
+  expect(lines[titles + 2]![1]).toBe("┏");
+  expect(page.app.cell(1, titles + 2).dim).toBe(false);
+});
+
+test("the Links box over the split page stands inside the panes' border and takes the heavy border", () => {
   const page = show({ columns: 160 });
   page.store.track("acme/busy");
   page.store.putItem("acme/busy", 7, detail(pr("acme/busy", 7, { links: [link(12, "closing")] })));
@@ -2008,30 +2064,40 @@ test("the Links box over the split page takes the heavy border, and the panes un
   page.app.press("L");
 
   const lines = page.screen();
-  // The Overview and the History keep their boxes, single and muted, as the unfocused pane draws.
+  // The row the panes' top border is on stays whole: the Links box stands under it, inside them, as
+  // it stands inside the Preview's box on Home.
   const top = lines[titles + 2]!;
   expect(top[1]).toBe("┌");
   expect(top[divider - 1]).toBe("┐");
   expect(top[divider + 1]).toBe("┌");
+  expect(top).toContain("Overview");
+  expect(top).toContain("History");
+  expect(top).not.toContain("┏");
+  // The Overview and the History keep their boxes, single and muted, as the unfocused pane draws.
   expect(page.app.cell(1, titles + 2).dim).toBe(true);
-  // Their sides, past the box and its gap, are the unfocused pane's too.
-  const inside = lines[titles + 4]!;
-  expect(inside[1]).toBe("│");
-  expect(inside[divider - 1]).toBe("│");
-  expect(inside[divider + 1]).toBe("│");
-  const bottom = lines.findIndex((line, y) => y > titles && line.includes("└") && line.includes("┘"));
-  expect(lines[bottom]![1]).toBe("└");
-  expect(lines[bottom]![divider - 1]).toBe("┘");
-  expect(lines[bottom]![divider + 1]).toBe("└");
-  expect(lines[bottom]!.endsWith("┘")).toBe(true);
 
-  // The box is what the keys went to: heavy and square, as the Overview's border was.
-  const box = lines[titles + 2]!;
+  // The box is what the keys went to: heavy and square, on the first row the panes leave inside
+  // their border, as the Overview's border was.
+  const box = lines[titles + 3]!;
   const left = box.indexOf("┏");
   expect(left).toBeGreaterThan(0);
   expect(box).toContain("┏  Links of acme/busy#7");
   expect(box).toContain("1 Link ┓");
-  expect(lines.find((line, y) => y > titles && line.includes("┗"))![left]).toBe("┗");
+  const bottom = lines.findIndex((line, y) => y > titles + 3 && line.includes("┗"));
+  expect(lines[bottom]![left]).toBe("┗");
+
+  // Their sides past the box and its gap, and the blank column between them, are the unfocused
+  // pane's too, down to their own bottom border.
+  const beside = lines[bottom + 2]!;
+  expect(beside[1]).toBe("│");
+  expect(beside[divider - 1]).toBe("│");
+  expect(beside[divider + 1]).toBe("│");
+  expect(beside[divider]).toBe(" ");
+  const last = lines.findIndex((line, y) => y > titles && line.includes("└") && line.includes("┘"));
+  expect(lines[last]![1]).toBe("└");
+  expect(lines[last]![divider - 1]).toBe("┘");
+  expect(lines[last]![divider + 1]).toBe("└");
+  expect(lines[last]!.endsWith("┘")).toBe(true);
 });
 
 test("at 200 columns the History's ages reach the pane's edge while its prose keeps to its measure", () => {

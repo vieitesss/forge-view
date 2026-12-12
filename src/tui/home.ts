@@ -10,9 +10,9 @@ import { center, inset, text, widthOf, wrap, type Frame, type Key, type Rect, ty
 
 import { linkRows, type Item, type LinkRow, type ListedPR } from "../github/index.ts";
 import { NOTHING_TITLE, NO_REPOSITORIES_LINE, NO_REPOSITORIES_TITLE, homeSection, nothingLine } from "../home.ts";
-import { cornerText } from "./chrome.ts";
+import { cornerText, coverPanes } from "./chrome.ts";
 import { drawItem, inside } from "./item-list.ts";
-import { answerLink, createLinksTab, drawLinks, focusedLink, keyLinks, linksFooter, openLinks, type LinksCache } from "./links-tab.ts";
+import { answerLink, createLinksTab, drawLinks, keyLinks, linkKey, linksBox, linksFooter, openLinks, type LinksCache } from "./links-tab.ts";
 import { ITEM_ROWS, createListScreen, listColumns, type ListSpec, type PaneFocus } from "./list-screen.ts";
 import { markdownLines } from "./markdown.ts";
 import { palette } from "./palette.ts";
@@ -322,11 +322,16 @@ export function homeScreen(deps: HomeDeps): Screen {
       // the pieces of its border with the box's.
       const stop = pane.focusedStop(model.rows).stop;
       const links = linksOver(stop);
+      // `L`'s list stands over the Preview, or over the list when the terminal draws no Preview,
+      // inside that pane's border: the box blanks a gap in the pane's own lines and never splices
+      // the pieces of its border with the box's. It takes the keys where it draws, and only where it
+      // draws: a terminal with no room for one whole Link leaves the panes the border that marks them.
+      const over = inset(columns.preview ?? columns.list, 1);
+      const linkRows = links ? rowsOf(links) : [];
+      const boxed = links ? linksBox(over, over.y + over.rows, linkRows, links, linksCache) : null;
+      if (boxed) coverPanes(frame);
       pane.draw(frame, columns, model.rows, now, LIST_TITLE);
-      if (links) {
-        const over = inset(columns.preview ?? columns.list, 1);
-        drawLinks(linksTab, frame, over, over.y + over.rows, rowsOf(links), links, linksCache);
-      }
+      if (links && boxed) drawLinks(linksTab, frame, boxed, linkRows, links, linksCache);
     }
     // Nothing on the screen still ages the store's listings; only an empty Allowlist has no age.
     return model.tracked ? cornerText(deps.poller.status(), model.oldest, state.reloading, now) : null;
@@ -345,9 +350,6 @@ export function homeScreen(deps: HomeDeps): Screen {
    * header, `r` on one of its Items. */
   const repoView = (repo: string): Screen => repoScreen({ ...deps, repo });
 
-  /** The URL of the Item a Link names, when the store holds it: what `o` and `y` act on. */
-  const linkUrl = (link: LinkRow | null): string | null => (link === null ? null : (deps.store.itemSummary(link.repo, link.number)?.url ?? null));
-
   /** Applies the keys the Links list answers while it is over Home. It holds Home, as it holds the
    * Item page: the keys that would leave the screen close it instead, and a key it does not answer
    * does nothing. */
@@ -357,11 +359,8 @@ export function homeScreen(deps: HomeDeps): Screen {
     if (typeof answer === "object") return answerLink(answer, frame, deps.open, deps.item);
     if (answer) return true;
     // `o` and `y` on the Link the keys are on open and copy the Item it names, as they do on a row.
-    const url = !input.ctrl && !input.alt && input.alone ? linkUrl(focusedLink(linksTab, rows)) : null;
-    if (url === null) return false;
-    if (input.text === "o") return answerLink({ kind: "open", url }, frame, deps.open, deps.item);
-    if (input.text === "y") return answerLink({ kind: "copied", url }, frame, deps.open, deps.item);
-    return false;
+    const link = linkKey(linksTab, input, rows, linksCache);
+    return link === false ? false : answerLink(link, frame, deps.open, deps.item);
   }
 
   /** Applies Home's own keys: the ones every screen answers are the app's. */
@@ -459,9 +458,6 @@ export function homeScreen(deps: HomeDeps): Screen {
   return {
     breadcrumb: () => ["Home"],
     draw,
-    // The answer the draw reads, asked before it: a closed list builds nothing, so the rows are built
-    // twice only while the box holds the keys.
-    coversPanes: () => linksTab.open && linksOver(pane.focusedStop(modelOf().rows).stop) !== null,
     key,
     hints: () => {
       // A Preview drawn beside the list is the only one the keys can reach, and the footer says so.
