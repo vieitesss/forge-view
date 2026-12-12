@@ -9,7 +9,6 @@ import type { GhRunner } from "../github/index.ts";
 import { search as find, type SearchGroups, type SearchIndex } from "../search.ts";
 import { searchIndex } from "../search-index.ts";
 import { togglePin, track, untrack, untrackPrompt } from "../track.ts";
-import { coverPanes } from "./chrome.ts";
 import { repoScreen } from "./repo-view.ts";
 import type { HelpSection, Intent, ItemOpener, RefreshPoller, Screen, ScreenDeps } from "./screen.ts";
 import { EVERYWHERE } from "./screen.ts";
@@ -201,9 +200,7 @@ export function searchScreen(deps: SearchDeps, under: Screen): Screen {
     // what this pass built, and the next draw builds it again.
     index = null;
     // The screen `/` was pressed on stays behind Search: its own draw, then the box over it, and the
-    // corner says how old what is behind the box is. The box takes the keys, so the panes behind it
-    // draw as the unfocused pane does.
-    coverPanes(frame, true);
+    // corner says how old what is behind the box is.
     const corner = under.draw(frame, body);
     const found = groups();
     drawOverlay(frame, boxOf(body, searchLineCount(found)), body, state, found, deps.clock());
@@ -214,6 +211,9 @@ export function searchScreen(deps: SearchDeps, under: Screen): Screen {
     // Search adds no segment: the trail is the opener's, and the box says the rest.
     breadcrumb: () => [],
     draw,
+    // The box stands over the screen it was opened on, and it takes the keys: the panes behind it
+    // never keep the border that marks them.
+    coversPanes: () => true,
     key,
     // The sketch's whole footer, which the app draws as it wrote it and adds nothing to. While `x`
     // waits for its answer the footer is the question and nothing else, and a refused Track says

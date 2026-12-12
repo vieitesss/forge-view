@@ -98,9 +98,10 @@ export interface Pane {
 const covered = new WeakSet<Frame>();
 
 /**
- * Says whether a floating box that takes the keys is drawn over this frame's panes. A screen says so
- * before it draws the panes under such a box, and the app clears it as it starts each frame, so a
- * closed box gives the panes their focus look back. `drawPane` reads it.
+ * Says whether this pass draws a box that takes the keys over the frame's panes, before any of them
+ * draws: the app says so once per pass, from the `?` box and from what the screen on top answers
+ * `coversPanes`. `drawPane` reads it, so no pane under such a box keeps the border that marks the
+ * keys, and `drawFloatingBox` refuses a box that takes them on a frame nothing said had lost them.
  */
 export function coverPanes(frame: Frame, coveredNow: boolean): void {
   if (coveredNow) covered.add(frame);
@@ -153,8 +154,10 @@ export interface FloatingBox {
   above?: number;
   below?: number;
   /** Whether the box takes the keys, as Search, the Links list and the `?` box do: its border is heavy
-   * and square, and the panes under it give theirs up. `y`'s popup does not, and keeps the rounded
-   * corners that say it does not. Defaults to true, so a new box takes the keys unless it says so. */
+   * and square, and the panes under it give theirs up. A screen whose box takes them must answer
+   * `coversPanes` before its panes draw, or drawing this box is an error. `y`'s popup does not, and
+   * keeps the rounded corners that say it does not. Defaults to true, so a new box takes the keys
+   * unless it says so. */
   keys?: boolean;
 }
 
@@ -166,10 +169,14 @@ export interface FloatingBox {
  * inside `over` — so a frame the page drew under the box never splices with the box's own, and the
  * page past the gap stays drawn. A double-width glyph straddling the gap's outer edge goes too, whole,
  * so no half glyph is left. A box too narrow for both keeps the note whole and cuts the title: the way
- * out and the count never disappear. A box that takes the keys draws heavy, and the caller says
- * `coverPanes` before drawing the panes under it, so none of them keeps the border that marks them.
+ * out and the count never disappear. A box that takes the keys draws heavy, and the panes under it
+ * were told so before they drew, from the screen's `coversPanes`: drawing one on a frame nothing told
+ * is an error, so no box can be added that leaves a pane heavy beneath it.
  */
 export function drawFloatingBox(frame: Frame, box: Rect, options: FloatingBox = {}, over: Rect = box): Rect {
+  if (options.keys !== false && !covered.has(frame)) {
+    throw new Error("this box takes the keys, and the panes under it were never told so: the screen must answer `coversPanes` before it draws them");
+  }
   const gapLeft = Math.max(over.x, box.x - 1);
   const gapRight = Math.min(over.x + over.columns, box.x + box.columns + 1);
   const gapTop = Math.max(over.y, box.y - 1);

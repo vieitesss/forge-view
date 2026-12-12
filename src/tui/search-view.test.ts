@@ -4,6 +4,7 @@ import { createTestApp, text, type Frame, type Key } from "tui";
 import { EPOCH } from "../fake-clock.ts";
 import { search, type SearchIndex, type SearchItem } from "../search.ts";
 import { NF } from "./icons.ts";
+import { coverPanes } from "./chrome.ts";
 import { LIGHT } from "./palette.ts";
 import { EMPTY_SEARCH, draw, footer, key, type SearchIntent, type SearchState } from "./search-view.ts";
 
@@ -70,7 +71,11 @@ const overlay = (query = "", of: SearchIndex = index, rows = 16, columns = 130):
   const app = createTestApp({
     columns,
     rows,
-    view: (frame: Frame) => draw(frame, frame.rect, frame.rect, state, groups(), NOW),
+    // The overlay's box takes the keys, and the pass says so before the panes under it draw.
+    view: (frame: Frame) => {
+      coverPanes(frame, true);
+      draw(frame, frame.rect, frame.rect, state, groups(), NOW);
+    },
     keys: (pressed: Key) => {
       const next = key(state, pressed, groups());
       state = next.state;
@@ -746,6 +751,7 @@ test("the box clears what is drawn under it, so the screen beneath shows through
     view: (frame: Frame) => {
       const { rect } = frame;
       for (let y = rect.y; y < rect.y + rect.rows; y++) text(frame, rect.x, y, "~".repeat(columns), frame.styles.style({}), rect);
+      coverPanes(frame, true);
       draw(frame, rect, rect, { ...EMPTY_SEARCH, query: "provisioner", caret: 11 }, search(index, "provisioner"), NOW);
     },
     keys: () => true,

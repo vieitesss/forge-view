@@ -20,7 +20,7 @@ import { linkRows, type LinkRow } from "../github/links.ts";
 import { ago } from "../home.ts";
 import { itemMark, type Tone } from "../marks.ts";
 import type { Poller } from "../poller/index.ts";
-import { cornerText, coverPanes, drawPane, drawRule, drawScrollMark, drawTabRow, splitPanes } from "./chrome.ts";
+import { cornerText, drawPane, drawRule, drawScrollMark, drawTabRow, splitPanes } from "./chrome.ts";
 import { gChord } from "./chord.ts";
 import {
   DIFF_HINTS,
@@ -542,6 +542,11 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
   /** The Links list: whether it is over the page, the Link its keys are on, and its first drawn line. */
   const linksTab = createLinksTab();
 
+  /** The detail the Links box stands over this pass, or null when it draws no box: the box takes the
+   * keys, so the panes under it give up the border that marks them. Its draw and this screen's answer
+   * to `coversPanes` read this one answer, so the box and the panes cannot disagree. */
+  const linksOver = (detail: ItemDetail | null): ItemDetail | null => (linksTab.open && detail !== null ? detail : null);
+
   /** What the Links box reads of the cache: the Item each Link names, and its repository's PRs. */
   const linksCache: LinksCache = {
     item: (at, n) => deps.store.itemSummary(at, n),
@@ -720,9 +725,6 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
     const loading = (pane: Rect): void => {
       if (pane.rows > 0) text(frame, pane.x, pane.y, LOADING, muted, pane);
     };
-    // The Links box stands over the panes the tab draws, wherever the page splits them: it takes the
-    // keys, so none of them keeps the heavy border that marks where they are.
-    if (linksTab.open && detail !== null) coverPanes(frame, true);
 
     if (!panes(body.columns)) {
       const rule: Rect = { x: rect.x, y: tabsY + 1, columns: rect.columns, rows: 1 };
@@ -759,7 +761,8 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
       else drawHistory(historyFor(detail), frame, history, state.tab === "history", now, panelLay());
     }
 
-    if (linksTab.open && detail !== null) drawLinks(linksTab, frame, content, bottom, rowsOf(detail.item), detail.item, linksCache);
+    const boxed = linksOver(detail);
+    if (boxed) drawLinks(linksTab, frame, content, bottom, rowsOf(boxed.item), boxed.item, linksCache);
     return corner;
   }
 
@@ -949,6 +952,9 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
   return {
     breadcrumb: () => [`#${number}`],
     draw,
+    // The Links box stands over the panes the page splits, and it takes the keys: none of them keeps
+    // the border that marks where they are while it is open.
+    coversPanes: () => linksOver(detailNow()) !== null,
     key,
     hints: () => keysLine(),
     // While the Links list or `U`'s question holds the page the footer is that line alone, and an

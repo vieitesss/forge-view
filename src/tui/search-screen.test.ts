@@ -8,6 +8,7 @@ import type { GhRunner, Item, ListedPR, RepoItems } from "../github/index.ts";
 import { openStore } from "../store/index.ts";
 import type { Store } from "../store/index.ts";
 import { tuiParts } from "./app.ts";
+import { coverPanes } from "./chrome.ts";
 import { searchScreen } from "./search-screen.ts";
 import type { Screen } from "./screen.ts";
 
@@ -504,6 +505,13 @@ const drawable = (): { frame: Frame; body: Rect } => {
   return { frame: app.frame, body: { x: 0, y: 1, columns: 120, rows: 28 } };
 };
 
+/** One pass of a screen, as the app draws it: the frame's panes are told what the screen answers
+ * about a box of its own, then the screen draws its body. */
+const pass = (screen: Screen, frame: Frame, body: Rect): void => {
+  coverPanes(frame, screen.coversPanes?.() ?? false);
+  screen.draw(frame, body);
+};
+
 /** A typed character, as the terminal sends one. */
 const typed = (text: string): Key => ({
   name: "char",
@@ -547,7 +555,7 @@ const onlySearch = (): {
     columns: 120,
     rows: 30,
     view: (frame: Frame) => {
-      screen.draw(frame, body);
+      pass(screen, frame, body);
     },
     // The screen's own answer, as the app reads it: a `false` keeps the old frame on screen.
     keys: (pressed: Key, frame: Frame) => (took = screen.key(pressed, frame) === true),
@@ -672,7 +680,7 @@ test("Search builds its index once a pass, and a keystroke matches the query in 
 
   // One pass is the body, then the footer and the hints the app draws after it: one index for all
   // three, so the store is read once.
-  screen.draw(frame, body);
+  pass(screen, frame, body);
   screen.footer?.();
   screen.hints();
   expect(counted.calls("trackedRepositories")).toBe(1);
@@ -689,7 +697,7 @@ test("Search builds its index once a pass, and a keystroke matches the query in 
   // The draw after a store change builds the index again, so the pass reads what it holds now.
   counted.reset();
   store.track("acme/new");
-  screen.draw(frame, body);
+  pass(screen, frame, body);
   expect(counted.calls("trackedRepositories")).toBe(1);
   expect(counted.calls("getRepo")).toBe(2);
 });

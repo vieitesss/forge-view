@@ -9,14 +9,18 @@ import { DARK, LIGHT, usePalette } from "./palette.ts";
 afterEach(() => usePalette(LIGHT));
 
 /** The `?` box on a test app, drawn where a screen's own overlay draws it: a couple of keys, so a
- * narrow box still has a title and a way out to fit on its border. */
+ * narrow box still has a title and a way out to fit on its border. The app says a pass is covered
+ * before the box draws, as it does for the screens that raise one. */
 const helpApp = (columns: number): ReturnType<typeof createTestApp> => {
   const sections = [{ name: "Diff", entries: [["s", "Split / Stacked"]] as const }];
   const view: HelpView = { top: 0, max: 0, page: 1 };
   return createTestApp({
     columns,
     rows: 12,
-    view: (frame: Frame) => drawHelp(frame, frame.rect, "Keys on the Diff", sections, view),
+    view: (frame: Frame) => {
+      coverPanes(frame, true);
+      drawHelp(frame, frame.rect, "Keys on the Diff", sections, view);
+    },
     keys: () => false,
   });
 };
@@ -69,7 +73,7 @@ test("a box that takes the keys refuses panes nothing told the keys had left the
     keys: () => false,
   });
   app.settle();
-  expect(app.screen().join("\n")).toContain("┏ Links ");
+  expect(app.screen().join("\n")).toContain("┏  Links  ");
 });
 
 test("the `?` box takes the keys: heavy square corners, an accent title and a muted way out on the border", () => {
