@@ -50,7 +50,7 @@ import {
   type HistoryTab,
 } from "./history-tab.ts";
 import { NF, drawn, flagWords } from "./icons.ts";
-import { createLinksTab, drawLinks, keyLinks, linksFooter, openLinks, type LinksCache } from "./links-tab.ts";
+import { answerLink, createLinksTab, drawLinks, keyLinks, linksFooter, openLinks, type LinksCache } from "./links-tab.ts";
 import { markdownLines, type Lay } from "./markdown.ts";
 import { pageOf } from "./page.ts";
 import { palette, type Palette } from "./palette.ts";
@@ -765,14 +765,7 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
    * Diff, the History and the Links list all answer so. */
   function paneAnswer(answer: boolean | PaneIntent, frame: Frame): boolean | Intent {
     if (typeof answer === "boolean") return answer;
-    // The Item the Link names goes on top of this one: the breadcrumb shows the stack.
-    if (answer.kind === "push") return { kind: "push", screen: itemScreen(deps, answer.repo, answer.number) };
-    if (answer.kind === "open") {
-      deps.open(answer.url);
-      return true;
-    }
-    frame.copy(answer.url);
-    return { kind: "copied", url: answer.url };
+    return answerLink(answer, frame, deps.open, (repo, number) => itemScreen(deps, repo, number));
   }
 
   /** Takes the Diff to the file and the line the thread under the History's cursor hangs on. */

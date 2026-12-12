@@ -12,7 +12,7 @@ import { drawFloatingBox } from "./chrome.ts";
 import { drawn, flagSlots } from "./icons.ts";
 import { FLAGS_COLUMNS, clampListTop } from "./item-list.ts";
 import { palette } from "./palette.ts";
-import type { PaneIntent } from "./screen.ts";
+import type { Intent, ItemOpener, PaneIntent } from "./screen.ts";
 
 /** The footer while the Links list is over the page: it holds the page, so it says the whole footer
  * and the app adds nothing to it. */
@@ -141,6 +141,22 @@ function drawLink(frame: Frame, inner: Rect, line: LinkLine, y: number, focused:
 /** The Link the list's keys are on, in the order the box draws it: what a screen outside the list
  * answers `o` and `y` with, without having to know how the list groups its rows. */
 export const focusedLink = (tab: LinksTab, rows: readonly LinkRow[]): LinkRow | null => ordered(rows)[tab.focus] ?? null;
+
+/**
+ * What a Links answer means to the page or the screen around the list: the Item a Link names goes on
+ * top of the stack through that screen's own Item opener — so the breadcrumb shows it — `o` opens
+ * the Item it names on GitHub and `y` copies it. The Item page and Home answer the list the same
+ * way, and neither owns it: this is the one implementation.
+ */
+export function answerLink(answer: PaneIntent, frame: Frame, open: (url: string) => void, item: ItemOpener): Intent | true {
+  if (answer.kind === "push") return { kind: "push", screen: item(answer.repo, answer.number) };
+  if (answer.kind === "open") {
+    open(answer.url);
+    return true;
+  }
+  frame.copy(answer.url);
+  return { kind: "copied", url: answer.url };
+}
 
 /**
  * The keys the Links list answers. It holds the page until it closes: the keys that would leave the

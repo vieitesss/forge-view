@@ -13,13 +13,13 @@ import { linkRows, type LinkRow } from "../github/links.ts";
 import { NOTHING_TITLE, NO_REPOSITORIES_LINE, NO_REPOSITORIES_TITLE, homeSection, nothingLine } from "../home.ts";
 import { cornerText } from "./chrome.ts";
 import { drawItem, inside } from "./item-list.ts";
-import { createLinksTab, drawLinks, focusedLink, keyLinks, linksFooter, openLinks, type LinksCache } from "./links-tab.ts";
+import { answerLink, createLinksTab, drawLinks, focusedLink, keyLinks, linksFooter, openLinks, type LinksCache } from "./links-tab.ts";
 import { ITEM_ROWS, createListScreen, listColumns, type ListSpec, type PaneFocus } from "./list-screen.ts";
 import { markdownLines } from "./markdown.ts";
 import { palette } from "./palette.ts";
 import { drawPreview, drawRepoPreview, previewSubject, repoPreview } from "./preview.ts";
 import { repoScreen } from "./repo-view.ts";
-import type { HelpEntry, HelpSection, Intent, ItemOpener, PaneIntent, RefreshPoller, Screen, ScreenDeps } from "./screen.ts";
+import type { HelpEntry, HelpSection, Intent, ItemOpener, RefreshPoller, Screen, ScreenDeps } from "./screen.ts";
 import { EVERYWHERE } from "./screen.ts";
 
 /** What the footer says Home's own keys do: the ones every screen answers are the app's, Home has
@@ -333,18 +333,6 @@ export function homeScreen(deps: HomeDeps): Screen {
    * header, `r` on one of its Items. */
   const repoView = (repo: string): Screen => repoScreen({ ...deps, repo });
 
-  /** What a Links answer means on Home: the Item a Link names goes on top of the stack through the
-   * Item opener Home pushes every Item with, `o` opens the Item it names on GitHub and `y` copies it. */
-  function linksAnswer(answer: PaneIntent, frame: Frame): Intent | true {
-    if (answer.kind === "push") return { kind: "push", screen: deps.item(answer.repo, answer.number) };
-    if (answer.kind === "open") {
-      deps.open(answer.url);
-      return true;
-    }
-    frame.copy(answer.url);
-    return { kind: "copied", url: answer.url };
-  }
-
   /** The URL of the Item a Link names, when the store holds it: what `o` and `y` act on. */
   const linkUrl = (link: LinkRow | null): string | null => (link === null ? null : (deps.store.itemSummary(link.repo, link.number)?.url ?? null));
 
@@ -354,13 +342,13 @@ export function homeScreen(deps: HomeDeps): Screen {
   function linksKey(input: Key, frame: Frame, item: Item): boolean | Intent {
     const rows = rowsOf(item);
     const answer = keyLinks(linksTab, input, rows);
-    if (typeof answer === "object") return linksAnswer(answer, frame);
+    if (typeof answer === "object") return answerLink(answer, frame, deps.open, deps.item);
     if (answer) return true;
     // `o` and `y` on the Link the keys are on open and copy the Item it names, as they do on a row.
     const url = !input.ctrl && !input.alt && input.alone ? linkUrl(focusedLink(linksTab, rows)) : null;
     if (url === null) return false;
-    if (input.text === "o") return linksAnswer({ kind: "open", url }, frame);
-    if (input.text === "y") return linksAnswer({ kind: "copied", url }, frame);
+    if (input.text === "o") return answerLink({ kind: "open", url }, frame, deps.open, deps.item);
+    if (input.text === "y") return answerLink({ kind: "copied", url }, frame, deps.open, deps.item);
     return false;
   }
 
