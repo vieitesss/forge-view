@@ -127,6 +127,19 @@ function drawFailure(frame: Frame, body: Rect, message: string): void {
 const wordsOf = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 
 /**
+ * The trail the top bar draws: every screen's crumbs in order, less a segment the one before it
+ * already named. The Repository view names its repository and so does the Item page opened over it,
+ * so the bar reads `Home › owner/name › #314` rather than naming the repository twice.
+ */
+function crumbTrail(screens: readonly Screen[]): string[] {
+  const trail: string[] = [];
+  for (const crumb of screens.flatMap((each) => each.breadcrumb())) {
+    if (trail.at(-1) !== crumb) trail.push(crumb);
+  }
+  return trail;
+}
+
+/**
  * The frame around a stack of screens: Home at the bottom, whatever `enter` pushed on top. The
  * chrome it draws and the popup it raises belong to no screen, and so do the keys every screen
  * answers: `?`, `q`, `h`, `esc` and `ctrl-c`, the warning a second front end earned — which the
@@ -205,7 +218,7 @@ export function screenStack(home: Screen, deps: StackDeps): ScreenStack {
       const now = deps.clock();
       if (copied && now >= copied.until) copied = null;
       if (copied) drawCopied(frame, body, copied.url);
-      drawTopBar(frame, bar, stack.flatMap((each) => each.breadcrumb()), corner);
+      drawTopBar(frame, bar, crumbTrail(stack), corner);
       drawRule(frame, rule);
       // A screen that says its whole footer is drawn as it wrote it: the app adds nothing to it.
       // While the `?` box is open the footer is the box's own keys: the screen behind it is not
@@ -365,15 +378,18 @@ export function tuiParts(deps: TuiDeps): TuiParts {
         frame.redraw();
         return true;
       }
-      const answered = stack.key(key, frame);
-      // `tui` stops the process on ctrl-z only when the key went unanswered. The scheme mode goes
-      // back with the terminal, so a theme change while the app is stopped is no notice typed into
-      // the shell that holds it; the frame after the resume asks the mode and the scheme again.
-      if (!answered && matchesShortcut(key, "ctrl+z")) {
+      // `tui` stops the process on ctrl-z only when the key goes unanswered, so the app answers it
+      // here, before any screen, popup or overlay hears it: ctrl-z suspends from every screen, the
+      // `?` box and the warning included, and leaving them up is the owner's business on the way
+      // back. The scheme mode goes back with the terminal, so a theme change while the app is
+      // stopped is no notice typed into the shell that holds it; the frame after the resume asks the
+      // mode and the scheme again.
+      if (matchesShortcut(key, "ctrl+z")) {
         suspended = true;
         scheme(ASK_SCHEME_OFF);
+        return false;
       }
-      return answered;
+      return stack.key(key, frame);
     },
     notice: (chunk) => {
       // The terminal changed its own scheme: drawn in that scheme's set at once, untinted because a

@@ -300,6 +300,37 @@ test("ctrl-z gives the scheme mode back, and leaves the stop itself to the app",
   expect(tui.written()).toEqual(["\x1b[?2031l"]);
 });
 
+test("ctrl-z suspends with the help box open, and the box is still open after the resume", () => {
+  const tui = parts();
+  tui.app.press("?");
+  expect(tui.app.screen().join("\n")).toContain("Keys on Home");
+
+  // The box answers every key, but `tui` stops the process only on a `ctrl-z` nothing answers: an
+  // open box must not keep the owner in the terminal.
+  expect(tui.key(ctrlZ, tui.app.frame)).toBe(false);
+  expect(tui.written()).toEqual(["\x1b[?2031l"]);
+
+  // The frame that takes the terminal back asks the scheme again, and the box the owner was
+  // reading is still there.
+  tui.tick();
+  tui.app.settle();
+  expect(tui.written()).toEqual(["\x1b[?2031l", "\x1b[?2031h\x1b[?996n"]);
+  expect(tui.app.screen().join("\n")).toContain("Keys on Home");
+});
+
+test("ctrl-z suspends from the startup warning, and the warning survives the resume", () => {
+  const tui = parts({ warning: "another TUI is running on this store" });
+  expect(tui.app.screen().join("\n")).toContain("another TUI is running on this store");
+
+  expect(tui.key(ctrlZ, tui.app.frame)).toBe(false);
+  expect(tui.written()).toEqual(["\x1b[?2031l"]);
+
+  // The warning is still true, and it is the owner's to dismiss when they are back in the app.
+  tui.tick();
+  tui.app.settle();
+  expect(tui.app.screen().join("\n")).toContain("another TUI is running on this store");
+});
+
 test("the frame after a resume asks the terminal's scheme again, and only that frame does", () => {
   const tui = parts();
   tui.app.press("ctrl+z");
@@ -327,6 +358,13 @@ const repository = (name: string, body: string): Screen => ({
   hints: () => "1 2 tabs",
   helpTitle: () => "Keys on the Repository",
   help: () => [{ name: "Everywhere", entries: [["1 2", "PRs / Issues"]] }],
+});
+
+/** An Item page standing in for the real one: its repository, then its number, as the page says. */
+const itemPage = (repo: string, number: number, link?: Screen): Screen => ({
+  ...repository(`#${number}`, `Item ${number}`),
+  breadcrumb: () => [repo, `#${number}`],
+  key: (input) => (input.name === "enter" && link ? { kind: "push", screen: link } : false),
 });
 
 /** A stack over a Home that remembers its focus, and pushes a Repository view on `enter`. */
@@ -592,6 +630,43 @@ test("esc on Home has nowhere to go, and leaves the screen as it was", () => {
 
   expect(stack.screens()).toHaveLength(1);
   expect(app.screen().join("\n")).toContain("focused Item 0");
+});
+
+test("the bar names a repository once when the Repository view under the Item named it", () => {
+  const item = itemPage("acme/busy", 34);
+  const repoView: Screen = {
+    ...repository("acme/busy", "the repository's PRs"),
+    key: (input) => (input.name === "enter" ? { kind: "push", screen: item } : false),
+  };
+  const { app } = pushing(repoView);
+
+  app.press("enter");
+  app.settle();
+  app.press("enter");
+  app.settle();
+
+  expect(app.screen()[0]).toContain("Home › acme/busy › #34");
+  expect(app.screen().join("\n")).toContain("Item 34");
+});
+
+test("the bar names a Link's repository, once for each Item that named it", () => {
+  /** The trail from Home down two Item pages, the second being the first's Link. */
+  const trailTo = (link: Screen): string => {
+    const { app } = pushing(itemPage("acme/busy", 1, link));
+    app.press("enter");
+    app.settle();
+    app.press("enter");
+    app.settle();
+    return app.screen()[0]!;
+  };
+
+  // A Link into another repository says which repository its Item is in: nothing under it named
+  // that one.
+  expect(trailTo(itemPage("other/repo", 34))).toContain("Home › acme/busy › #1 › other/repo › #34");
+
+  // A Link inside the same repository names that repository again: each Item page says where it is,
+  // and only a repository named twice in a row is collapsed.
+  expect(trailTo(itemPage("acme/busy", 34))).toContain("Home › acme/busy › #1 › acme/busy › #34");
 });
 
 test("the keys every screen answers work over a pushed screen: help, q back, ctrl-c quit", () => {
