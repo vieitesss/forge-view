@@ -2,7 +2,7 @@
 // under the body, the footer, the box `y` raises, and the help box `?` opens. Every screen shares
 // these, so they live here rather than in each one.
 
-import { drawBox, split, text, truncate, widthOf, type Frame, type Key, type Rect } from "tui";
+import { drawBox, paint, split, text, truncate, widthOf, type Frame, type Key, type Rect } from "tui";
 
 import type { PollerStatus } from "../poller/index.ts";
 import { palette } from "./palette.ts";
@@ -141,13 +141,21 @@ export interface FloatingBox {
 /**
  * A floating box over what is already drawn: rounded corners, its title on the left of the top
  * border in the accent tone, its note on the right of it in the muted one, and a scroll mark on the
- * bottom border for each side that has lines past the box. Its rows are cleared across the body it
- * stands over before the border goes down, so a frame the page drew under the box never splices with
- * the box's own; the page above and below the box stays visible. A box too narrow for both keeps
- * the note whole and cuts the title: the way out and the count never disappear.
+ * bottom border for each side that has lines past the box. A one-cell gap around the box is cleared
+ * first — one row above and below it, one column left and right, kept inside `over` — so a frame the
+ * page drew under the box never splices with the box's own, and the page past the gap stays drawn.
+ * A double-width glyph straddling the gap's outer edge goes too, whole, so no half glyph is left. A
+ * box too narrow for both keeps the note whole and cuts the title: the way out and the count never
+ * disappear.
  */
 export function drawFloatingBox(frame: Frame, box: Rect, options: FloatingBox = {}, over: Rect = box): Rect {
-  for (let y = box.y; y < box.y + box.rows; y++) text(frame, over.x, y, " ".repeat(Math.max(0, over.columns)), 0, over);
+  const gapLeft = Math.max(over.x, box.x - 1);
+  const gapRight = Math.min(over.x + over.columns, box.x + box.columns + 1);
+  const gapTop = Math.max(over.y, box.y - 1);
+  const gapBottom = Math.min(over.y + over.rows, box.y + box.rows + 1);
+  if (gapRight > gapLeft && gapBottom > gapTop) {
+    paint(frame, { x: gapLeft, y: gapTop, columns: gapRight - gapLeft, rows: gapBottom - gapTop }, 0);
+  }
   const { styles, theme } = frame;
   const note = options.note ? ` ${truncate(options.note, Math.max(0, box.columns - 6))} ` : "";
   const title = options.title ? truncate(options.title, Math.max(0, box.columns - widthOf(note) - 6)) : "";
@@ -177,7 +185,7 @@ export function drawCopied(frame: Frame, body: Rect, url: string): void {
   const columns = Math.min(Math.max(widthOf(url) + 4, widthOf("Copied") + 8), body.columns);
   if (columns < 8 || body.rows < 3) return;
   const box: Rect = { x: body.x + body.columns - columns, y: body.y + body.rows - 3, columns, rows: 3 };
-  const inner = drawFloatingBox(frame, box, { title: "Copied" });
+  const inner = drawFloatingBox(frame, box, { title: "Copied" }, body);
   text(frame, inner.x + 1, inner.y, truncate(url, inner.columns - 2), styles.style({ fg: palette().tone.ok }), inner);
 }
 

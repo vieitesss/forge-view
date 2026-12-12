@@ -610,19 +610,22 @@ test("the Links box clears its rows across the page, so the Diff's tree box neve
   const right = lines[top]!.lastIndexOf("╮");
   expect(left).toBeGreaterThan(0);
 
-  // Nothing of the page shows on the box's own rows, on either side of it: the tree's `┏━` top
-  // border and its `┃` side would splice with the Links box's border.
-  let rows = 0;
-  for (let y = top; y < lines.length && "╭│╰".includes(lines[y]![left] ?? ""); y += 1) {
-    expect(lines[y]!.slice(0, left).trim()).toBe("");
-    expect(lines[y]!.slice(right + 1).trim()).toBe("");
-    rows += 1;
-  }
-  expect(rows).toBeGreaterThan(3);
+  // The row beside the box keeps the page's Diff past the gap: the tree's border on the left, and
+  // the patch's own text past the one blank column on the right.
+  const beside = lines[top + 1]!;
+  expect(beside.slice(0, left - 1)).toContain("┃");
+  expect(beside[left - 1]).toBe(" ");
+  expect(beside[right + 1]).toBe(" ");
+  expect(beside.slice(right + 2)).toContain("rc/app auth.ts");
+
+  // The rows directly below the box are blank across its width plus one column a side. Above it
+  // the box starts at the pane's own top, so the gap is clamped and the page's rule stays whole.
+  const bottom = lines.findIndex((line, y) => y > top && line.includes("╰"));
+  expect(lines[bottom + 1]!.slice(left - 1, right + 2).trim()).toBe("");
 
   // The page above the box stays drawn: the Diff's tab row and its rule.
   expect(lines[top - 2]).toContain("3 Diff");
-  expect(lines[top - 1]).toContain("───");
+  expect(lines[top - 1]!.slice(left - 1, right + 2).trim()).toBe("─".repeat(right - left + 3));
 });
 
 test("at 40x12 the Links box has no room for a whole Link, and at 40x13 it draws one", () => {
@@ -1775,7 +1778,7 @@ test("the Links box over the page draws the whole screen", () => {
 
       1 Overview    2 History    3 Diff
      ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
-       ╭  Links of acme/busy#7  ─────────── 2 Links ╮
+     B ╭  Links of acme/busy#7  ─────────── 2 Links ╮
        │Closing Links                               │
        │           Pin me                          │
        │            acme/busy#12 · closed by this PR│

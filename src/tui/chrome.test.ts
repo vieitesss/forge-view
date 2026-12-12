@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
-import { createTestApp, widthOf, type Frame } from "tui";
+import { createTestApp, text, widthOf, type Frame, type Rect } from "tui";
 
 import type { PollerStatus } from "../poller/index.ts";
 import { commonHints, cornerText, drawCopied, drawHelp, footerHints, splitPanes, type HelpView } from "./chrome.ts";
@@ -96,6 +96,36 @@ test("the `y` popup is a floating box titled Copied, holding the link it copied"
   expect(bottomOf(lines, top).endsWith("╯")).toBe(true);
   // The link keeps the ok tone it had inside the old popup.
   expect(app.cell((lines[top + 1] ?? "").indexOf(url), top + 1).fg).toBe(LIGHT.tone.ok);
+});
+
+test("the Copied popup's gap stops at the body, never blanking the bar or the footer", () => {
+  const url = "https://github.com/acme/busy/pull/7";
+  const page = "x".repeat(60);
+  const app = createTestApp({
+    columns: 60,
+    rows: 10,
+    view: (frame: Frame) => {
+      // A drawn page behind the popup, and a bar and a footer outside the body it stands in.
+      const body: Rect = { x: 0, y: 1, columns: 60, rows: 8 };
+      text(frame, 0, 0, "top bar", 0, frame.rect);
+      for (let y = body.y; y < body.y + body.rows; y++) text(frame, 0, y, page, 0, frame.rect);
+      text(frame, 0, 9, "footer", 0, frame.rect);
+      drawCopied(frame, body, url);
+    },
+    keys: () => false,
+  });
+  app.settle();
+  const lines = app.screen();
+
+  // The body is 60x8, so the popup's 39 columns start at 21 and its 3 rows end at the body's own
+  // bottom row; the gap reaches one cell left and up from it and no further.
+  expect(lines[4]).toBe(page);
+  expect(lines[5]).toBe("x".repeat(20));
+  expect(lines[6]!.slice(0, 21)).toBe(`${page.slice(0, 20)} `);
+  expect(lines[6]![21]).toBe("╭");
+  // The bar above the body and the footer below it keep their text: the gap is clamped to it.
+  expect(lines[0]).toContain("top bar");
+  expect(lines[9]).toContain("footer");
 });
 
 /** A poller with no repository of its own and nothing backed off: the corner's own state here. */

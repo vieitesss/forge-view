@@ -231,10 +231,11 @@ test("`/` opens Search over Home, which stays drawn above and below the box", as
   const text = await tui.press("/");
 
   expect(text).toContain(SEARCH_FOOTER);
-  // The trail is still Home's, and the rows above Search's box are still Home's own.
+  // The trail is still Home's; the row above Search's box keeps Home's list top border on the left
+  // and the Preview's top-right corner on the right, and the list closes with its own bottom border.
   expect(text.split("\n")[0]).toContain("Home");
-  expect(text).toContain("┌ Preview");
-  // Below the box, Home's list still closes with its own bottom border.
+  expect(text).toContain("┏");
+  expect(text).toContain("┐");
   expect(text).toContain("┗");
 });
 
@@ -685,25 +686,25 @@ test("Search draws the whole screen over Home", async () => {
 
   expect(text.split("\n").map((line) => line.trimEnd()).join("\n")).toMatchInlineSnapshot(`
     "Home                                                                                                                                            fetched just now
-    ┏━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓ ┌ Preview ─────────────────────────────────────────────────────────────┐
-                                  ╭  Search  ───────────────────────────────────────────────────────────────────────────── 1 results ╮
-                                  │  / fix▉                                                                                          │
-                                  │──────────────────────────────────────────────────────────────────────────────────────────────────│
-                                  │  Pull requests                                                                                  1│
-                                  │   busy#7          Fix the thing                                                           6m ago│
-                                  │                                                                                                  │
-                                  │                                                                                                  │
-                                  │                                                                                                  │
-                                  │                                                                                                  │
-                                  │                                                                                                  │
-                                  │                                                                                                  │
-                                  │                                                                                                  │
-                                  │                                                                                                  │
-                                  │                                                                                                  │
-                                  │                                                                                                  │
-                                  │                                                                                                  │
-                                  ╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
-    ┃                                                                                     ┃ │                                                                      │
+    ┏━━━━━━━━━━━━━━━━━━━━━━━━━━━━                                                                                                      ────────────────────────────┐
+    ┃acme/busy  ───────────────── ╭  Search  ───────────────────────────────────────────────────────────────────────────── 1 results ╮                             │
+    ┃   #7 Fix the thing         │  / fix▉                                                                                          │                             │
+    ┃    owner · 6m ago           │──────────────────────────────────────────────────────────────────────────────────────────────────│                             │
+    ┃                             │  Pull requests                                                                                  1│                             │
+    ┃                             │   busy#7          Fix the thing                                                           6m ago│                             │
+    ┃                             │                                                                                                  │                             │
+    ┃                             │                                                                                                  │                             │
+    ┃                             │                                                                                                  │                             │
+    ┃                             │                                                                                                  │                             │
+    ┃                             │                                                                                                  │                             │
+    ┃                             │                                                                                                  │                             │
+    ┃                             │                                                                                                  │                             │
+    ┃                             │                                                                                                  │                             │
+    ┃                             │                                                                                                  │                             │
+    ┃                             │                                                                                                  │                             │
+    ┃                             │                                                                                                  │                             │
+    ┃                             ╰──────────────────────────────────────────────────────────────────────────────────────────────────╯                             │
+    ┃                                                                                                                                                              │
     ┃                                                                                     ┃ │                                                                      │
     ┃                                                                                     ┃ │                                                                      │
     ┃                                                                                     ┃ │                                                                      │
@@ -717,7 +718,7 @@ test("Search draws the whole screen over Home", async () => {
   `);
 });
 
-test("the box clears its rows across Home, so the Preview's frame never splices with it", async () => {
+test("the box blanks a one-cell gap around itself, so Home stays drawn beside Search", async () => {
   const tui = await busy();
   await tui.text();
   await tui.press("/");
@@ -727,17 +728,42 @@ test("the box clears its rows across Home, so the Preview's frame never splices 
   expect(top).toBeGreaterThan(0);
   const left = lines[top]!.indexOf("╭");
   const right = lines[top]!.lastIndexOf("╮");
-  let rows = 0;
-  for (let y = top; y < lines.length && "╭│╰".includes(lines[y]![left] ?? ""); y += 1) {
-    expect(lines[y]!.slice(0, left).trim()).toBe("");
-    expect(lines[y]!.slice(right + 1).trim()).toBe("");
-    rows += 1;
-  }
-  expect(rows).toBeGreaterThan(3);
+  const bottom = lines.findIndex((line, y) => y > top && line.includes("╰"));
+  expect(bottom - top).toBeGreaterThan(3);
 
-  // The screen `/` was pressed on is still drawn around the box, above and below it.
-  expect(lines.slice(0, top).join("\n")).toContain("┌ Preview");
-  expect(lines.slice(rows + top).join("\n")).toMatch(/[│╰]/);
+  // The row beside the box keeps Home's list text past the gap: one blank column before the box,
+  // one past it, and the Preview's frame still drawn to the right of that.
+  const beside = lines[top + 1]!;
+  expect(beside.slice(0, left - 1)).toContain("Fix the thing");
+  expect(beside[left - 1]).toBe(" ");
+  expect(beside[right + 1]).toBe(" ");
+  expect(beside.endsWith("│")).toBe(true);
+
+  // The rows directly above and below the box are blank across its width plus one column a side,
+  // and the screen `/` was pressed on is still drawn past the gap.
+  for (const y of [top - 1, bottom + 1]) {
+    expect(lines[y]!.slice(left - 1, right + 2).trim()).toBe("");
+  }
+  expect(lines[0]).toContain("Home");
+  expect(lines[top - 1]!.slice(0, left - 1)).toContain("━");
+  expect(lines[top - 1]!.endsWith("┐")).toBe(true);
+  expect(lines[bottom + 1]!.startsWith("┃")).toBe(true);
+  expect(lines[bottom + 1]!.endsWith("│")).toBe(true);
+});
+
+test("a double-width glyph at the gap's edge is blanked whole, so no half glyph is left", async () => {
+  // A terminal set for CJK draws a Nerd Font icon two cells wide. At 110 columns Search's box
+  // starts at 5, so the gap's outer edge is 4 and Home's first item row (row 3, under the box) has
+  // its icon across both: blanking must take the icon's cell to the left of the gap too.
+  const tui = await busy({ columns: 110 });
+  tui.app.frame.cells.ambiguousWidth = 2;
+  await tui.text();
+  await tui.press("/");
+  await tui.type("fix");
+
+  expect(tui.app.cell(3, 3).text).toBe(" ");
+  expect(tui.app.cell(4, 3).text).toBe(" ");
+  expect(tui.app.cell(5, 3).text).toBe("│");
 });
 
 test("`?` names the screen and groups its keys, and lists every key Search answers, at 80 and at 160 columns", async () => {
