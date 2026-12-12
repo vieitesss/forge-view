@@ -33,11 +33,12 @@ export interface ListSpec<T> {
   /** Draws one row at `y`, `focused` when the keys are on it. */
   draw(row: T, frame: Frame, box: Rect, y: number, focused: boolean, now: number): void;
   /** Draws what stands beside the list in `box`: the Preview of the stop the keys are on, scrolled
-   * where the skeleton's keys left it, its box heavy while the keys are in it. */
-  beside(frame: Frame, box: Rect, stop: T | null, now: number, view: PreviewView, focused: boolean): void;
+   * where the skeleton's keys left it, its box heavy while the keys are in it. Says whether that
+   * Preview takes the keys: an Item's does, even when its body fits; a repository's summary does not. */
+  beside(frame: Frame, box: Rect, stop: T | null, now: number, view: PreviewView, focused: boolean): boolean;
   /** Whether `tab` moves the keys between the list and the Preview beside it. A screen whose `tab`
    * already does something else — the Repository view's switches tabs — leaves it out. A Preview
-   * with nothing to scroll takes no key, so `tab` stays in the list while one is drawn. */
+   * that `beside` says takes no keys keeps `tab` in the list while it is drawn. */
   tabFocus?: boolean;
 }
 
@@ -83,7 +84,7 @@ export interface ListScreen<T> {
    * their ctrl twins half a page, `gg`/`G` the ends, the Preview's own keys, `o` and `y` on the focused
    * Item, and `enter`/`l` opening its page. With the keys in the Preview, the list keys scroll its
    * body instead, a line where an Item was, and `tab` moves them between the two panes in a screen
-   * that opts in — only into a Preview that scrolls, and always back out. Says what it did, or false
+   * that opts in — only into a Preview that takes the keys, and always back out. Says what it did, or false
    * when the key is not one of them, or no Item is focused to open.
    */
   key(input: Key, frame: Frame, rows: readonly T[], focused: ItemRow | null): Intent | true | false;
@@ -118,6 +119,8 @@ export function createListScreen<T>(spec: ListSpec<T>, deps: ListDeps): ListScre
   const chord = gChord();
   /** Whether the last draw put a Preview beside the list. */
   let besideDrawn = false;
+  /** Whether the Preview the last draw put beside the list takes the keys. */
+  let besideTakesKeys = false;
   /** The pane the keys are in: the list's rows until a screen that opts in presses `tab`. */
   let where: PaneFocus = "list";
 
@@ -168,7 +171,7 @@ export function createListScreen<T>(spec: ListSpec<T>, deps: ListDeps): ListScre
     });
 
     besideDrawn = columns.preview !== null;
-    if (columns.preview) spec.beside(frame, columns.preview, stops[focus] ?? null, now, view, where === "preview");
+    besideTakesKeys = columns.preview !== null && spec.beside(frame, columns.preview, stops[focus] ?? null, now, view, where === "preview");
   }
 
   function key(input: Key, frame: Frame, rows: readonly T[], focused: ItemRow | null): Intent | true | false {
@@ -180,11 +183,12 @@ export function createListScreen<T>(spec: ListSpec<T>, deps: ListDeps): ListScre
 
     // `tab` moves the keys between the list and the Preview, in a screen that opts in. A draw that
     // puts no Preview beside the list is what keeps the keys here: the keys never sit in a pane the
-    // terminal is too narrow to show. A Preview with nothing to scroll — a repository's summary —
-    // takes no key either, so `tab` into one leaves the keys in the list; out of one it still
-    // brings them back, because that is the way out of a Preview a refresh emptied.
+    // terminal is too narrow to show. A Preview that takes no keys — a repository's summary —
+    // keeps them here too, so `tab` into one leaves the keys in the list; out of one it still
+    // brings them back, because that is the way out of a Preview a refresh emptied. An Item's
+    // Preview takes them even when its body fits: the footer offers `tab` on every Item.
     if (spec.tabFocus && input.name === "tab") {
-      if (where === "preview" || view.max > 0) where = where === "list" ? "preview" : "list";
+      if (where === "preview" || besideTakesKeys) where = where === "list" ? "preview" : "list";
       chord.forget();
       return true;
     }

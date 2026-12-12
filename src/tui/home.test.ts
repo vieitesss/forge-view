@@ -1454,6 +1454,20 @@ test("tab moves the keys to the Preview, whose border goes heavy while the list'
   expect(frames(screen)).toEqual({ list: "┏", preview: "┌" });
 });
 
+test("tab moves the keys into an Item's Preview whose body fits its box, as the footer offers", async () => {
+  const screen = await scrolling(120, 24);
+  // `j` puts the keys on the second PR, whose short body leaves its Preview nothing to scroll.
+  screen.app.press("j");
+  expect(screen.screen().at(-1)).toContain("tab preview");
+
+  screen.app.press("tab");
+  expect(frames(screen)).toEqual({ list: "┌", preview: "┏" });
+  expect(screen.screen().at(-1)).toContain("tab list");
+
+  screen.app.press("tab");
+  expect(frames(screen)).toEqual({ list: "┏", preview: "┌" });
+});
+
 /** A Home with one repository whose first PR has a body long enough to scroll, and a second PR. */
 const scrolling = async (columns = 120, rows = 24): Promise<Screen> => {
   const screen = show({ columns, rows });

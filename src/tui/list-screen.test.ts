@@ -66,6 +66,7 @@ const spec = (ends: Partial<Pick<ListSpec<Row>, "start" | "end">> = {}): ListSpe
     view.max = 20;
     view.page = 5;
     text(frame, box.x, box.y, `preview ${focused?.kind === "item" ? `#${focused.item.number}` : "-"} at ${view.top}`, undefined, box);
+    return true;
   },
 });
 

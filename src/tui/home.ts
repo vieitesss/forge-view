@@ -196,6 +196,7 @@ export function homeScreen(deps: HomeDeps): Screen {
         state.repoPreview = repository !== null;
         if (repository) drawRepoPreview(frame, box, repository, now, view, focused);
         else drawPreview(frame, box, previewSubject(deps.store, stop?.kind === "item" ? stop : null), now, lines, view, focused);
+        return !repository;
       },
     },
     deps,
