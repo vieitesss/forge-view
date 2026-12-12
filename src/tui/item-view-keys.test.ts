@@ -7,8 +7,7 @@ import { expect, test } from "bun:test";
 import { createTestApp, text } from "tui";
 
 import { EPOCH, fakeClock } from "../fake-clock.ts";
-import type { FullItem, ItemDetail } from "../github/index.ts";
-import type { LinkRow } from "../github/links.ts";
+import type { FullItem, ItemDetail, LinkRow } from "../github/index.ts";
 import { openStore } from "../store/index.ts";
 import { keyOverview, keyPage, type OverviewScroll, type PageActions } from "./item-view.ts";
 import { createLinksTab } from "./links-tab.ts";
