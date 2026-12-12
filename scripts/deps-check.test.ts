@@ -3,20 +3,32 @@ import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { lockNames, orphans } from "./deps-check.ts";
+import { orphans, unlisted } from "./deps-check.ts";
 
 const scratch = mkdtempSync(join(tmpdir(), "forge-view-deps-check-"));
 afterEach(() => {
   for (const name of readdirSync(scratch)) rmSync(join(scratch, name), { recursive: true, force: true });
 });
 
-/** A checkout-shaped directory: the package directories named, and the bun.lock text. */
+/**
+ * A checkout-shaped directory: the package directories named, and the bun.lock text. Each call gets a
+ * directory of its own, because `require` caches a lock by its path.
+ */
 const checkout = (names: string[], lock: string): string => {
-  const root = join(scratch, `checkout-${readdirSync(scratch).length + 1}`);
+  const root = mkdtempSync(join(scratch, "checkout-"));
   for (const name of names) mkdirSync(join(root, "node_modules", name), { recursive: true });
   writeFileSync(join(root, "bun.lock"), lock);
   return root;
 };
+
+test("unlisted names the directories the lock does not, sorted", () => {
+  const listed = new Set(["kept", "@scope/kept"]);
+
+  expect(unlisted(["left-behind", "@scope/gone", "kept", "@scope/kept"], listed)).toEqual([
+    "@scope/gone",
+    "left-behind",
+  ]);
+});
 
 test("orphans names a package directory neither the lock nor a nested lock key lists", () => {
   const root = checkout(
@@ -35,17 +47,4 @@ test("orphans names a package directory neither the lock nor a nested lock key l
   );
 
   expect(orphans(root)).toEqual(["@scope/gone", "left-behind"]);
-});
-
-test("lockNames reads a key's package: one segment, or two for a scope, whatever the path below it", () => {
-  const names = lockNames(`{
-  "packages": {
-    "bun-types": ["bun-types@1.4.5", "", { "bin": { "bun-types": "cli\\"x,}" } }, "sha512-a"],
-    "debug4/ms": ["ms@2.1.3", "", {}, "sha512-b"],
-    "@babel/traverse/debug": ["debug@4.4.3", "", {}, "sha512-c"],
-  },
-}
-`);
-
-  expect(names).toEqual(new Set(["bun-types", "debug4", "@babel/traverse"]));
 });

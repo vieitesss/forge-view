@@ -5,7 +5,7 @@
 //   bun scripts/deps-check.ts
 //       One line per orphan directory under node_modules, exit 1; silent and exit 0 when the two agree.
 
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 
 const root = join(import.meta.dir, "..");
@@ -23,48 +23,16 @@ const topLevel = (key: string): string => {
   return key.startsWith("@") && second !== undefined ? `${first}/${second}` : first;
 };
 
-/** Whether the first structural character at or after `from` closes an object or an array. */
-const closesNext = (text: string, from: number): boolean => {
-  for (let index = from; index < text.length; index++) {
-    const char = text.charAt(index);
-    if (char === " " || char === "\n" || char === "\t" || char === "\r") continue;
-    return char === "}" || char === "]";
-  }
-  return false;
-};
-
 /**
- * bun.lock is JSONC: bun writes a trailing comma before every closing brace and bracket, which JSON
- * rejects. bun 1.3.4 offers no reader for it (`Bun.JSONC` is undefined and `Bun.file().json()`
- * refuses the file), so the commas come out here. Characters inside a string stay as they are.
+ * The lock at `path`, parsed. bun.lock is JSONC, with a trailing comma before every closing brace and
+ * bracket and no reader of its own in bun 1.3.4 (`Bun.JSONC` is undefined, `Bun.file().json()`
+ * refuses it), but bun's loader reads the file as its lockfile, so requiring it returns the lock.
+ * `require` caches by path, so a rewritten lock needs a path of its own.
  */
-const withoutTrailingCommas = (text: string): string => {
-  let out = "";
-  let quoted = false;
-  for (let index = 0; index < text.length; index++) {
-    const char = text.charAt(index);
-    if (quoted) {
-      if (char === "\\") {
-        out += char + text.charAt(index + 1);
-        index++;
-      } else {
-        if (char === '"') quoted = false;
-        out += char;
-      }
-      continue;
-    }
-    if (char === '"') quoted = true;
-    else if (char === "," && closesNext(text, index + 1)) continue;
-    out += char;
-  }
-  return out;
-};
+const readLock = (path: string): Lock => require(path) as Lock;
 
 /** The top-level package names `lock` lists. */
-export const lockNames = (lock: string): Set<string> => {
-  const { packages = {} } = JSON.parse(withoutTrailingCommas(lock)) as Lock;
-  return new Set(Object.keys(packages).map(topLevel));
-};
+const lockNames = (lock: Lock): Set<string> => new Set(Object.keys(lock.packages ?? {}).map(topLevel));
 
 /** The directories `node_modules` holds that `listed` does not: a package the lock covers is not an orphan. */
 export const unlisted = (directories: string[], listed: Set<string>): string[] =>
@@ -72,7 +40,7 @@ export const unlisted = (directories: string[], listed: Set<string>): string[] =
 
 /**
  * The package directories under `root/node_modules`, scoped ones as `@scope/name`. Dot-directories
- * are bun's own (`.bin` holds links, `.cache` holds downloads), and a symlink is no directory here.
+ * are bun's own (`.bin` holds links, `.cache` holds downloads).
  */
 const installed = (root: string): string[] => {
   const directory = join(root, "node_modules");
@@ -92,7 +60,7 @@ const installed = (root: string): string[] => {
 
 /** Every package directory in `root/node_modules` that `root/bun.lock` does not list, sorted. */
 export const orphans = (root: string): string[] =>
-  unlisted(installed(root), lockNames(readFileSync(join(root, "bun.lock"), "utf8")));
+  unlisted(installed(root), lockNames(readLock(join(root, "bun.lock"))));
 
 if (import.meta.main) {
   const found = orphans(root);
