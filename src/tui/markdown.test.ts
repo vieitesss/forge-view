@@ -261,6 +261,36 @@ test("a body laid for a pane under the renderer's floor has every row fit it, an
   }
 });
 
+test("an indented row's wide character fits a pane under four columns, and the cut ends", () => {
+  // The indent is narrower than the pane and the character beside it wider than what the pane has
+  // left: the row opened holding its indent alone, and the cut pushed it and opened the same row
+  // again, so the text was never consumed. The character takes the row without the indent instead,
+  // and one wider than the pane is dropped whole, as any cut drops one it cannot fit — either way
+  // the cut moves on. A cut that stops consuming never returns, so the run's own guard is what
+  // reports it; the timeout is the bound this test asks for.
+  const sources = [
+    ["- a", "  - 漢字漢字"].join("\n"),
+    "> 中文中文",
+    ["1. a", "   - 🙂🙂🙂", "     > 漢🙂字"].join("\n"),
+    ["    code:", "    漢字🙂漢字"].join("\n"),
+  ];
+  for (const source of sources) {
+    for (let columns = 1; columns <= 4; columns += 1) {
+      for (const wrap of [true, false]) {
+        const { laid, rows } = laidOut(source, columns, wrap);
+        // Only under the renderer's floor does the cut own the rows: at four columns the renderer lays
+        // them, and a nested list's row comes back wider than the pane there, as it does on the base.
+        if (columns >= 4) continue;
+        for (const [at, row] of rows.entries()) {
+          // A row marked for the sideways step is one row on purpose: the pane cuts it and `←`/`→` step it.
+          if (laid.code[at]) continue;
+          expect(widthOf(row), `${JSON.stringify(source)} at ${columns}, wrap ${wrap}: ${JSON.stringify(row)}`).toBeLessThanOrEqual(columns);
+        }
+      }
+    }
+  }
+}, 5_000);
+
 test("a prose paragraph that wraps gets no continuation mark", () => {
   const prose = "A paragraph long enough for the pane it is drawn in to break it over several rows, none of which is code.";
   const { screen } = show(prose, 40);
