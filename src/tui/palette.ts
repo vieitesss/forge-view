@@ -1,31 +1,28 @@
-// The TUI's colours: the website's own palette (src/web/styles.ts), one set per terminal background,
-// and the one the terminal's answer picked. The website follows the system's `prefers-color-scheme`;
-// a terminal has no such media query, so it is asked for its background and, in the same write, for
+// The TUI's colours: one set per terminal background, and the one the terminal's answer picked. A
+// terminal has no `prefers-color-scheme`, so it is asked for its background and, in the same write, for
 // its own scheme, and the freshest answer decides. The frame's own roles —
 // `frame.theme`'s borders, headings and muted text — already follow the terminal, so only the colours
-// the website names live here.
+// they do not name live here.
 
 import type { Color } from "tui";
 
 import { channelsOf as channelsIn, contrastOf, hexOf, luminanceOf, type Rgb } from "../colour.ts";
 import type { Tone } from "../marks.ts";
 
-/** Every colour the TUI takes from the website, as `#rrggbb`. */
+/** Every colour the TUI names itself, as `#rrggbb`. */
 export interface Palette {
   /** Which of the two sets this one is: what tells a code token which of its two colours the terminal
    * takes, since the highlighter hands back one per scheme. */
   readonly scheme: "light" | "dark";
   /** A state or a flag's colour, by role. */
   readonly tone: Readonly<Record<Tone, Color>>;
-  /** Across the focused Item's two rows, and the focused line of a list or a diff: the accent tint
-   * the website's rows take, which has no named counterpart there. */
+  /** Across the focused Item's two rows, and the focused line of a list or a diff: the accent tint. */
   readonly focusBg: Color;
   /** Where a pane marks its place while the keys are in another pane: the Diff's tree follows the
    * patch's cursor with it. `focusBg` halfway back onto the page, so it says where the owner is
    * reading at half the strength of the row the keys are on. */
   readonly markBg: Color;
-  /** A diff's added, removed and hunk lines, the bands the website's `--add-bg`, `--del-bg` and
-   * `--hunk-bg` fill. */
+  /** A diff's added, removed and hunk lines, as bands. */
   readonly addBg: Color;
   readonly delBg: Color;
   readonly hunkBg: Color;
@@ -33,8 +30,7 @@ export interface Palette {
    * GitHub's diff draws it. */
   readonly addNumberBg: Color;
   readonly delNumberBg: Color;
-  /** The panel a comment's or a review's body sits on, as the website's `.comment` takes the
-   * `--panel` its page's edges sit on. */
+  /** The panel a comment's or a review's body sits on, a step off the page. */
   readonly panelBg: Color;
 }
 
@@ -56,10 +52,9 @@ const halfOn = (band: Color, page: Color): Color => {
   return colourOf(whole([0, 1, 2].map((at) => ((from[at] ?? 0) + (under[at] ?? 0)) / 2)));
 };
 
-/** The website's light scheme, and the TUI's colours until the terminal says its background is
- * dark: the focused row's tint is the website's light accent band. `ok`, `wait` and `merged` are a
- * step darker than the website's `--ok`, `--warn` and `--merged`, the same hue shortened: on the
- * focused row's tint the website's own three come out at 4.46, 4.28 and 4.43:1, under AA's 4.5. */
+/** The light scheme, and the TUI's colours until the terminal says its background is dark: the
+ * focused row's tint is a light accent band. `ok`, `wait` and `merged` are a step darker than their
+ * plain hues, so each keeps AA's 4.5:1 on the focused row's tint. */
 export const LIGHT: Palette = {
   scheme: "light",
   tone: { ok: "#197a35", bad: "#cf222e", wait: "#916100", merged: "#7d4dd6", muted: "#5c5c63" },
@@ -74,8 +69,7 @@ export const LIGHT: Palette = {
 };
 
 /**
- * The website's dark scheme, picked on the website's own dark page. Its accent band has no dark
- * counterpart to borrow, so the focused row takes a dark blue tint of its own: 1.2:1 against that
+ * The dark scheme, picked on a `#0e0e0f` page. The focused row takes a dark blue tint: 1.2:1 against that
  * page, as the light band is against white, and every dark tone keeps at least 5:1 on it, as the
  * light tones keep on theirs. A terminal whose page is not this one gets the bands `onPage` derives.
  */
@@ -94,8 +88,8 @@ export const DARK: Palette = {
 
 let current: Palette = LIGHT;
 
-/** The page colour `LIGHT` was picked on, and the one `DARK` was picked on: the website's own light
- * and dark pages. A band's distance from the page it was picked on is what a terminal's own page
+/** The page colour `LIGHT` was picked on, and the one `DARK` was picked on: white, and
+ * `#0e0e0f`. A band's distance from the page it was picked on is what a terminal's own page
  * keeps, in whatever scheme it is. */
 const LIGHT_PAGE = "#ffffff";
 const DARK_PAGE = "#0e0e0f";
@@ -173,7 +167,7 @@ function bandOn(band: Color, pickedOn: Color, page: Rgb, side: 1 | -1 = 1): Colo
  * ground's need: toward black under light grounds, toward white under dark ones. A ground pair can
  * leave neither way room (a mid-grey page, and the band blended off it), and the tone then takes the
  * way that reads on the focused band, the row it is drawn on. Either way the mix keeps the tone's
- * hue, so a state stays the colour the website gives it.
+ * hue, so a state stays its own colour.
  */
 function readableOn(tone: Color, grounds: readonly Rgb[], needs: readonly number[]): Color {
   const from = channelsOf(tone);
@@ -283,7 +277,7 @@ function onPage(set: Palette, pickedOn: Color, page: Rgb): Palette {
  * mid-grey, the light set when it is lighter or says nothing this reads. Luminance is the eye's
  * weighting of the three channels, as Rec. 709 measures it, so a saturated blue reads as dark.
  * Either set's bands are then blended onto the page the terminal reported, so a page that is not
- * the website's own keeps the bands as far off it as it has them today.
+ * the one a set was picked on keeps the bands as far off it as it has them today.
  */
 export function followBackground(reply: string): void {
   const background = backgroundOf(reply);

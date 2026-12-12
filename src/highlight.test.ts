@@ -17,7 +17,7 @@ const SNIPPET = ['// the token colours', 'export const greeting = "hello";', "",
 
 test("a path's language is its extension's, and nothing else", () => {
   expect(languageOf("src/tui/diff-view.ts")).toBe("typescript");
-  expect(languageOf("src/web/styles.CSS")).toBe("css");
+  expect(languageOf("src/styles.CSS")).toBe("css");
   expect(languageOf(".github/workflows/check.yml")).toBe("yaml");
   // A path nothing here knows, a name with no extension, and a dotfile have no language.
   expect(languageOf("src/data.unknownext")).toBeNull();

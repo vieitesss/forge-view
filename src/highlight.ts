@@ -1,4 +1,4 @@
-// Code colours, for both front ends: a Diff's code lines and a Markdown body's fenced blocks. One
+// Code colours: a Diff's code lines and a Markdown body's fenced blocks. One
 // Shiki highlighter is built the first time something asks for tokens, never at startup: Shiki is
 // reached through `import()`, so a run that draws no code pays nothing for it, and a language is
 // loaded when it is first on screen, so a TypeScript Diff never pays for Rust. A path whose
@@ -225,14 +225,14 @@ let builds = 0;
 export const highlighterBuilds = (): number => builds;
 
 /**
- * The colour both themes give text no rule coloured: what a code block's own text is drawn in, and
- * so the colour a run of it needs no span for. Kept once read, because every run of every block asks
+ * The colour both themes give text no rule coloured: what a code block's own text is drawn in. Kept
+ * once read, because every run of every block asks
  * for it. Null until the highlighter is built, and for good if it could not be.
  */
 let plainInk: { light: string; dark: string } | null = null;
 
 /** Both themes' colours for uncoloured code text, or null while there is no highlighter to say. */
-export function plainColours(): { light: string; dark: string } | null {
+function plainColours(): { light: string; dark: string } | null {
   const at = highlighter;
   if (plainInk !== null || at === null) return plainInk;
   plainInk = { light: at.getTheme(THEME.light).fg ?? "", dark: at.getTheme(THEME.dark).fg ?? "" };
@@ -263,45 +263,6 @@ function settle(ready: boolean): void {
   const told = waiting;
   waiting = [];
   if (ready) for (const listener of told) listener();
-}
-
-/**
- * `build`'s result, made again once the highlighter has the build and the languages `build` asked
- * for: a page the server renders is served with its code coloured, rather than plain and never
- * upgraded, since the browser has no highlighter to colour it with. The TUI cannot wait for one, so
- * a frame asks to be told instead (`whenHighlighted`).
- *
- * A highlighter that cannot be built at all leaves `building` null, so the page is served plain and
- * never waits for what will not come.
- */
-export async function coloured<T>(build: () => T | Promise<T>): Promise<T> {
-  let drawn = await build();
-  while (building !== null) {
-    await building;
-    drawn = await build();
-  }
-  return drawn;
-}
-
-/**
- * A promise of what is loading now — the highlighter, or a language asked for — settled when there is
- * nothing loading any more. A page that must read every file it colours waits on this the moment a
- * read comes back empty, so it is drawn whole coloured or whole plain, never with its first files
- * coloured and its last ones not.
- */
-export async function whenHighlighterReady(): Promise<void> {
-  while (building !== null) await building;
-}
-
-/**
- * Starts building the highlighter now, without waiting for it: the server calls this as it begins to
- * listen, so the build overlaps the first request's own work instead of starting inside it. A
- * language is still loaded the first time a block of it is drawn (`block`, `highlightChunk`), and the
- * page that asked for it is drawn again once it lands.
- */
-export function warmHighlighter(): void {
-  if (unusable || highlighter !== null || building !== null) return;
-  building = drain();
 }
 
 /** Remembers `tokens` under `key`, dropping the oldest block once the cache is full: the newest is

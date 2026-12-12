@@ -138,7 +138,7 @@ const refOf = (row: SearchRow): SearchRef =>
 /** An Item row's hit: the kind and state an Item has and a Repository row has not. */
 type ItemHit = SearchHit & { kind: ItemKind; state: ItemState };
 
-/** Whether a row's hit is an Item's, the way the website tells its rows apart (`isItemHit`). */
+/** Whether a row's hit is an Item's. */
 const isItemHit = (hit: SearchHit): hit is ItemHit => hit.kind === "pr" || hit.kind === "issue";
 
 /** The row's label: an Item's short repository and number, or a repository's name. */

@@ -27,7 +27,7 @@ const FENCE_FRAME_MS = 20;
 /** A fenced block's opening fence: its marker, and the language written after it. */
 const FENCE = /^ {0,3}(`{3,}|~{3,})(.*)$/;
 
-/** The languages a fenced block is drawn as a diff in: the two the website colours line by line. */
+/** The languages a fenced block is drawn as a diff in, line by line. */
 const DIFF_LANGUAGES = new Set(["diff", "patch"]);
 
 /** A line that starts a list item, and one that starts a quote, as the renderer reads them: the two
@@ -332,7 +332,7 @@ function banded(row: Line, ink: number, columns: number): Line {
 
 /**
  * A diff block's rows as the renderer wrapped them, each line's rows in the colour of what the line
- * is, a coloured line banded out to `columns`: the block's width, as GitHub and the website band it.
+ * is, a coloured line banded out to `columns`: the block's width, as GitHub bands it.
  * A line's rows after the first open with the continuation mark in the marker's column, as the Diff
  * tab draws them, and hold one cell less of the line so the mark hides no character.
  */

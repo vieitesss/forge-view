@@ -1,6 +1,5 @@
-// The History tab, both front ends' one answer: the events an Item's History lists, in the order it
-// lists them. The website renders these as HTML (src/web/item.ts) and the TUI draws them
-// (src/tui/history-tab.ts); neither one decides them. A review's state names itself in src/marks.ts.
+// The History tab's events: what an Item's History lists, in the order it lists them. The TUI draws
+// them (src/tui/history-tab.ts) and decides none of them. A review's state names itself in src/marks.ts.
 
 import type { Comment, Commit, ItemDetail, Review, ReviewThread } from "./github/index.ts";
 

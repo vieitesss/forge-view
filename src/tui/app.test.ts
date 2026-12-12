@@ -188,7 +188,7 @@ test("a dark terminal draws the focused row and a body's diff in the dark palett
   tui.tick();
   tui.app.settle();
 
-  // The terminal answers the app's OSC 11 question: its background is #0e0e0f, the website's page.
+  // The terminal answers the app's OSC 11 question: its background is #0e0e0f, the page DARK was picked on.
   tui.reply("rgb:0e0e/0e0e/0f0f");
 
   const lines = tui.app.screen();
@@ -197,7 +197,7 @@ test("a dark terminal draws the focused row and a body's diff in the dark palett
   for (const row of [y, y + 1]) expect(tui.app.cell(1, row).bg).toBe(DARK.focusBg);
   // The checks dot keeps its state colour, in the dark set.
   expect(tui.app.cell(lines[y]!.indexOf(NF.dot), y).fg).toBe(DARK.tone.ok);
-  // A diff in the Preview's body bands its lines the way the website's dark scheme does.
+  // A diff in the Preview's body bands its lines the way the dark scheme does.
   const added = lines.findIndex((line) => line.includes("+const b = 3;"));
   const removed = lines.findIndex((line) => line.includes("-const b = 2;"));
   expect(tui.app.cell(lines[added]!.indexOf("+const b = 3;"), added).bg).toBe(DARK.addBg);
@@ -279,7 +279,7 @@ test("the background asked again after a notice retints the set that notice pick
 });
 
 test("the terminal's answer to the background question is not a key press", () => {
-  const tui = parts({ warning: "the website is running on this store" });
+  const tui = parts({ warning: "another TUI is running on this store" });
   const before = tui.app.screen().join("\n");
 
   tui.reply("rgb:0e0e/0e0e/0f0f");
@@ -287,7 +287,7 @@ test("the terminal's answer to the background question is not a key press", () =
   // Every key dismisses the warning; the reply is not a key, so the warning and the rest of the
   // screen's text stay as they were.
   expect(tui.app.screen().join("\n")).toBe(before);
-  expect(before).toContain("the website is running on this store");
+  expect(before).toContain("another TUI is running on this store");
 });
 
 test("ctrl-z gives the scheme mode back, and leaves the stop itself to the app", () => {

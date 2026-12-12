@@ -51,8 +51,6 @@ test("--help, -h and help print the usage, exit 0, and leave the store alone", (
     ]) {
       expect(ran.stdout).toContain(told);
     }
-    // No website is left to name, and no flag that only it took.
-    for (const gone of ["website", "tui", "--review", "PORT"]) expect(ran.stdout).not.toContain(gone);
     // Nothing opened the store, so the store's directory is still empty.
     expect(readdirSync(dirname(path))).toEqual([]);
   }

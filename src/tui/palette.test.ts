@@ -122,7 +122,7 @@ test("the bands sit below a light background that is not white", () => {
   expect(unreadable(set, page)).toEqual([]);
 });
 
-/** The pages the TUI is drawn on: white, the website's own light and dark pages, the terminal themes
+/** The pages the TUI is drawn on: white, the `#0e0e0f` page DARK was picked on, the terminal themes
  * the owner uses, and the mid-grey a terminal is most likely to answer with. */
 const NAMED_PAGES: Color[] = [
   "#ffffff",

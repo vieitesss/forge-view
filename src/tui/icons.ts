@@ -1,5 +1,4 @@
-// The octicons and colours the TUI draws, the same ones the website draws (src/web/icons.ts,
-// src/web/styles.ts): a state or a flag looks the same in either front end. What each one means is
+// The octicons and colours the TUI draws for a state or a flag. What each one means is
 // src/marks.ts's, which names a mark's octicon and its tone; this module draws it. Each is one Nerd
 // Font glyph, which a terminal with a Nerd Font shows in a single cell.
 
@@ -46,7 +45,7 @@ export interface Drawn {
   word: string;
 }
 
-/** The NF glyph each mark key draws: the octicon the website's sprite draws for the same key. */
+/** The NF glyph each mark key draws: the octicon GitHub draws for the same key. */
 const GLYPH: Record<MarkKey, string> = {
   "pull-request": NF.pullRequest,
   "pull-request-draft": NF.pullRequestDraft,

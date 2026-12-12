@@ -1,7 +1,7 @@
 // The History tab of the Item page: the events the timeline lists, newest first, each in its kind's
 // column with its header and, when it is unfolded, its body, the fold marker, and the timeline that
 // runs down the icons' column — and what the keys do to them. src/history.ts decides which events
-// there are and src/web/item.ts words them for the website; this module owns where they stand in a
+// there are; this module owns where they stand in a
 // terminal, what folds, and where the cursor and the scroll are.
 
 import { drawLines, text, truncate, widthOf, type Frame, type Key, type Line, type Rect, type StyleInput } from "tui";
@@ -116,7 +116,7 @@ const historyUrl = (entry: HistoryEvent): string | null =>
 /** Whether an entry folds at all: a commit is one line, so it does not. */
 const foldsAtAll = (entry: HistoryEvent): boolean => entry.kind !== "commit";
 
-/** Whether an entry starts folded: a resolved thread does, as the website starts it. */
+/** Whether an entry starts folded: a resolved thread does. */
 const startsFolded = (entry: HistoryEvent): boolean => entry.kind === "thread" && entry.thread.resolved;
 
 /** The columns the kind takes: its icon, and the space after it. */
@@ -287,7 +287,7 @@ function drawEntryHead(frame: Frame, pane: Rect, stop: HistoryStop, folded: bool
 
 /**
  * One entry's body, indented under its header, from the top of the row below it; the pane clips it.
- * A comment's or a review's body sits on the panel, as the website's `.comment` card does, and so does
+ * A comment's or a review's body sits on the panel, and so does
  * every comment of a thread under its own `author · age` line.
  */
 function drawEntryBody(frame: Frame, pane: Rect, tab: HistoryTab, stop: HistoryStop, y: number, panel: Lay, now: number): void {

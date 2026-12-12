@@ -111,7 +111,7 @@ test("a link whose text is only whitespace draws its address, so it still shows 
   }
 });
 
-test("a ```diff block draws each line the way the website and GitHub do", () => {
+test("a ```diff block draws each line the way GitHub does", () => {
   for (const columns of [60, 30]) {
     const { app, screen, rowOf, band } = show(DIFF, columns);
     // Added and removed lines: the line's own colour across the whole width of the block.

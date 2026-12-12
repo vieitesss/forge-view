@@ -123,7 +123,7 @@ export function searchScreen(deps: SearchDeps, under: Screen): Screen {
     if (togglePin(deps.store, repo, number)) deps.redraw();
   }
 
-  /** Tracks the name the offer names the way the website's Track route does: GitHub's check first,
+  /** Tracks the name the offer names through src/track.ts: GitHub's check first,
    * then the Allowlist, and the poller asked for the listing the Repository view opens on. */
   async function trackRepo(repo: string): Promise<Intent | boolean> {
     if (tracking.has(repo)) return true;
@@ -131,7 +131,7 @@ export function searchScreen(deps: SearchDeps, under: Screen): Screen {
     try {
       const result = await track(deps.store, repo, deps.githubRunner);
       if (result.status !== "tracked") {
-        // The website's own words for a Track GitHub would not make, until the owner's next key.
+        // src/track.ts's words for a Track GitHub would not make, until the owner's next key.
         notice = result.message;
         return true;
       }
@@ -217,7 +217,7 @@ export function searchScreen(deps: SearchDeps, under: Screen): Screen {
     key,
     // The sketch's whole footer, which the app draws as it wrote it and adds nothing to. While `x`
     // waits for its answer the footer is the question and nothing else, and a refused Track says
-    // the website's words until the next key.
+    // why until the next key.
     hints: () => searchFooter(state, groups()),
     footer: () => asking?.words ?? notice ?? searchFooter(state, groups()),
     helpTitle: () => "Keys on Search",

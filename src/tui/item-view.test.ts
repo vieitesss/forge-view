@@ -1387,7 +1387,7 @@ test("the Diff tab says the Diff's keys in the footer and in ?", () => {
 const HOUR = 60 * MINUTE;
 const DAY = 24 * HOUR;
 
-/** One comment, on the Item or in a thread: the website's History lists both the same way. */
+/** One comment, on the Item or in a thread: the History lists both the same way. */
 const said = (url: string, at: string, body: string, extra: Partial<Comment> = {}): Comment => ({
   author: "alambike",
   body,

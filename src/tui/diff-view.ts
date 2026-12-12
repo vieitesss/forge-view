@@ -177,7 +177,7 @@ export interface DiffOptions {
 export function createDiffView(files: readonly ChangedFile[], options: DiffOptions = {}): DiffView {
   const folded = new Set<string>();
   const entries = files.map((file): DiffFile => {
-    // A file that does not start open is folded, as the website starts it.
+    // A file that does not start open is folded.
     if (!startsOpen(file)) folded.add(file.path);
     return { file, rows: file.patch ? parsePatch(file.patch) : [] };
   });

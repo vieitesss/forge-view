@@ -1,4 +1,4 @@
-// The TUI's process: a navigation stack of screens over the store the website uses, redrawn on the
+// The TUI's process: a navigation stack of screens over the store, redrawn on the
 // clock so ages and the poller's work show without a key. src/tui/screen.ts is what a screen is,
 // src/tui/home.ts the first one; this module is the frame around them — the chrome, the keys every
 // screen answers, the stack that `enter` pushes and `esc` pops — and the only place that talks to
@@ -326,7 +326,7 @@ export function tuiParts(deps: TuiDeps): TuiParts {
   };
   const common: ScreenDeps & { poller: RefreshPoller } = { store, poller, clock, open: deps.open ?? openInBrowser, redraw: redrawNow };
   // The Item page every list pushes, built once: it reads the poller's per-Item refresh and writes
-  // the branch through the same core function the website's Update branch route calls.
+  // the branch through src/github's Update branch.
   const runner = deps.githubRunner ?? spawnRunner;
   const itemDeps = { ...common, poller, updateBranch: (repo: string, number: number) => updatePullRequestBranch(runner, repo, number) };
   const item: ItemOpener = (repo, number) => itemScreen(itemDeps, repo, number);
