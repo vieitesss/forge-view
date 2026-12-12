@@ -7,7 +7,7 @@ it cannot make. Each rule names the review finding that produced it.
 ## Data from GitHub
 
 - Every GitHub request is for a Tracked Repository. A code path that could reach `gh` for a
-  repository outside the Allowlist (a URL parameter, a cross-reference, a search hit) checks
+  repository outside the Allowlist (a pasted link, a cross-reference, a search hit) checks
   the Allowlist first.
 - A value GitHub leaves out is `null`, never `""` or a placeholder, and every enum from GitHub
   has a rendered fallback for values the code does not know. (An empty author became `""`; an
@@ -15,19 +15,9 @@ it cannot make. Each rule names the review finding that produced it.
 - Parsers of GitHub text match on boundaries: `#12` inside `abc#123` or a URL is not a
   reference. Handle CRLF wherever text is split into lines.
 
-## Web layer
+## Product rules
 
-- Input from the URL or a request body is untrusted: malformed input (bad percent-encoding, an
-  unknown method, a path with `..`) answers 4xx, never 500 and never a filesystem access.
-- Markup goes through the escaping helper; an opt-out wraps only HTML the code built itself or
-  rendered from trusted markdown, and the diff says why.
-- A new CSS rule wins over the rules it is meant to override: check the cascade against the
-  existing selectors for the same elements (`.panel h2` beat `.panel-head h2`).
-- Spacing uses the `--space-*` scale. A value off the scale needs a reason in the diff.
-- Prose stays at 16px with 1.5 line height. UI text uses Geist and code uses Helix Mono, with
-  no font switch.
-- An Item's body and its comments render at full height, with no scrollbar of their own inside
-  the page, and Home's In-flight PRs carry no Ready-to-merge Mark (ADR 0007).
+- Home's In-flight PRs carry no Ready-to-merge Mark (ADR 0007).
 
 ## TUI
 
