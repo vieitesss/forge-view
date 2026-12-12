@@ -3,8 +3,8 @@ import { createTestApp, text, type Key } from "tui";
 
 import { EPOCH, fakeClock } from "../fake-clock.ts";
 import type { ListedPR } from "../github/index.ts";
+import { settle } from "../settle.ts";
 import { openStore, type Store } from "../store/index.ts";
-import { settle } from "../agent/fake-runner.ts";
 import { screenStack, tuiParts, type TuiDeps } from "./app.ts";
 import { COPIED_MS, drawPane } from "./chrome.ts";
 import { NF } from "./icons.ts";

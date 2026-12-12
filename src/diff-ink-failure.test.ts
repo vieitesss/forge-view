@@ -6,7 +6,7 @@
 //
 // The highlighter is faked because Shiki will not refuse text on demand; what the reader does with a
 // refusal is the subject, not the refusal. The fake runs in a process of its own, as `mock.module`
-// leaves an entry in the registry for the whole process (`src/agent/sdk-load.test.ts` says the same).
+// leaves an entry in the registry for the whole process.
 
 import { expect, test } from "bun:test";
 
