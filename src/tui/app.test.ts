@@ -360,6 +360,13 @@ const repository = (name: string, body: string): Screen => ({
   help: () => [{ name: "Everywhere", entries: [["1 2", "PRs / Issues"]] }],
 });
 
+/** An Item page standing in for the real one: its repository, then its number, as the page says. */
+const itemPage = (repo: string, number: number, link?: Screen): Screen => ({
+  ...repository(`#${number}`, `Item ${number}`),
+  breadcrumb: () => [repo, `#${number}`],
+  key: (input) => (input.name === "enter" && link ? { kind: "push", screen: link } : false),
+});
+
 /** A stack over a Home that remembers its focus, and pushes a Repository view on `enter`. */
 const stackOf = () => {
   const repo = repository("acme/busy", "the repository's PRs");
@@ -598,6 +605,42 @@ test("esc on Home has nowhere to go, and leaves the screen as it was", () => {
 
   expect(stack.screens()).toHaveLength(1);
   expect(app.screen().join("\n")).toContain("focused Item 0");
+});
+
+test("the bar names a repository once when the Repository view under the Item named it", () => {
+  const item = itemPage("acme/busy", 34);
+  const repoView: Screen = {
+    ...repository("acme/busy", "the repository's PRs"),
+    key: (input) => (input.name === "enter" ? { kind: "push", screen: item } : false),
+  };
+  const { app } = pushing(repoView);
+
+  app.press("enter");
+  app.settle();
+  app.press("enter");
+  app.settle();
+
+  expect(app.screen()[0]).toContain("Home › acme/busy › #34");
+  expect(app.screen().join("\n")).toContain("Item 34");
+});
+
+test("the bar names a Link's repository, and keeps one the Item under it already named", () => {
+  /** The trail from Home down two Item pages, the second being the first's Link. */
+  const trailTo = (link: Screen): string => {
+    const { app } = pushing(itemPage("acme/busy", 1, link));
+    app.press("enter");
+    app.settle();
+    app.press("enter");
+    app.settle();
+    return app.screen()[0]!;
+  };
+
+  // A Link into another repository says which repository its Item is in: nothing under it named
+  // that one.
+  expect(trailTo(itemPage("other/repo", 34))).toContain("Home › acme/busy › #1 › other/repo › #34");
+
+  // A Link inside the same repository reads as the trail of its Items: the repository, named once.
+  expect(trailTo(itemPage("acme/busy", 34))).toContain("Home › acme/busy › #1 › #34");
 });
 
 test("the keys every screen answers work over a pushed screen: help, q back, ctrl-c quit", () => {
