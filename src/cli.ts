@@ -106,7 +106,8 @@ export async function allowlistCommand(store: Store, args: string[], runner: GhR
  * an unpin the store does not hold.
  *
  * A pin is the store's own: it refuses a repository outside the Allowlist, a PR and an Issue known
- * closed, in the words every front end shows. A missing Item is the one refusal read again from
+ * closed, in the words `PIN_REFUSED` holds: the TUI shows them and so does this command. A missing
+ * Item is the one refusal read again from
  * GitHub — that one Item, fetched and cached — and then pinned. The store checks the Allowlist
  * before it looks the Item up, so no read here is for a repository outside it.
  */

@@ -1,6 +1,6 @@
 // One Tracked Repository in the terminal: its PRs and its Issues, each with an Open and a Closed
 // list, two-row Items with the focused one's Preview beside them. src/repo.ts holds the lists'
-// empty messages and the closed window both front ends say; this module draws the repository's
+// empty messages and the closed window this screen shows; this module draws the repository's
 // tabs and owns what the keys do to what is drawn. What every list screen does with its rows
 // lives in list-screen.ts; the chrome, the Item rows and the Preview live in chrome.ts,
 // item-list.ts and preview.ts; the app keeps the keys every screen answers.

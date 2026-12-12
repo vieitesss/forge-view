@@ -4,7 +4,7 @@ import type { Comment, Commit, Review, ReviewThread } from "./github/index.ts";
 import { historyOf } from "./history.ts";
 import { reviewState } from "./marks.ts";
 
-/** What the History rule reads off a detail; both front ends hand it the whole of one. */
+/** What the History rule reads off a detail; the TUI hands it the whole of one. */
 type Detail = Parameters<typeof historyOf>[0];
 
 const seed = (detail: Partial<Detail> = {}): Detail => ({ commits: [], comments: [], reviews: [], reviewThreads: [], ...detail });

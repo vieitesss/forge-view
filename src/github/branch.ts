@@ -1,5 +1,5 @@
-// Updating a PR's branch from its base branch: the app's second write, beside Copilot's. A
-// conflict or a refusal is an answer, not a crash, so the result says which one happened.
+// Updating a PR's branch from its base branch: the app's one write to GitHub. A conflict or a
+// refusal is an answer, not a crash, so the result says which one happened.
 
 import { systemClock, type Clock } from "../clock.ts";
 import { requireRepo } from "../repo-id.ts";

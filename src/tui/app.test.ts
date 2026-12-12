@@ -704,7 +704,7 @@ test("a late intent that lands after the app stopped is dropped, and draws nothi
 });
 
 test("a store that fails under a draw draws its error, and the app lives on", async () => {
-  // A store, as both front ends keep it, with Home drawing from it. Nothing here touches the disk,
+  // A store, as the TUI keeps it, with Home drawing from it. Nothing here touches the disk,
   // so the read that fails fails every time rather than when SQLite's page cache misses.
   const real = openStore(":memory:", fakeClock());
   real.track("acme/busy");

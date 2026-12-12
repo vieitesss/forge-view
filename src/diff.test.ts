@@ -1,6 +1,5 @@
-// The core's reading of a patch, as both front ends read it: the rows a unified diff parses to, and
-// how those rows pair into the side-by-side view. What a front end draws from the rows is that front
-// end's own test.
+// The core's reading of a patch, as the TUI reads it: the rows a unified diff parses to, and how
+// those rows pair into the side-by-side view. What the TUI draws from the rows is the TUI's own test.
 
 import { expect, test } from "bun:test";
 
