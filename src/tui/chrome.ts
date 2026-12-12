@@ -164,7 +164,8 @@ export interface FloatingBox {
 /**
  * A floating box over what is already drawn: heavy square corners for the box the keys are in, its
  * title on the left of the top border in the accent tone, its note on the right of it in the muted
- * one, and a scroll mark on the bottom border for each side that has lines past the box. A one-cell
+ * one, and one scroll mark in the middle of the bottom border saying how many lines lie past the box
+ * on each side that has them — both counts in one label, as `scrollMarkWords` words it. A one-cell
  * gap around the box is cleared first — one row above and below it, one column left and right, kept
  * inside `over` — so a frame the page drew under the box never splices with the box's own, and the
  * page past the gap stays drawn. A double-width glyph straddling the gap's outer edge goes too, whole,
@@ -199,10 +200,14 @@ export function drawFloatingBox(frame: Frame, box: Rect, options: FloatingBox = 
     text(frame, box.x + Math.max(1, box.columns - 1 - widthOf(note)), box.y, note, styles.style(theme.muted), box);
   }
   if (inner.columns <= 0 || inner.rows <= 0) return inner;
-  const left: Rect = { x: box.x + 1, y: box.y + box.rows - 1, columns: Math.floor((box.columns - 2) / 2), rows: 1 };
-  const right: Rect = { ...left, x: left.x + left.columns, columns: Math.max(0, box.columns - 2 - left.columns) };
-  if (options.above) drawScrollMark(frame, left, "↑", options.above);
-  if (options.below) drawScrollMark(frame, right, "↓", options.below);
+  // One mark for the box, in the middle of the whole bottom border, carrying both counts when both
+  // sides have lines past it: the box says how far its scroll stands in one label, not one mark in
+  // each half of its border.
+  const sides: ScrollSide[] = [];
+  if (options.above) sides.push({ arrow: "↑", count: options.above });
+  if (options.below) sides.push({ arrow: "↓", count: options.below });
+  const border: Rect = { x: box.x + 1, y: box.y + box.rows - 1, columns: Math.max(0, box.columns - 2), rows: 1 };
+  if (sides.length > 0) drawMarkWords(frame, border, scrollMarkWords(sides, border.columns));
   return inner;
 }
 
@@ -223,14 +228,35 @@ export function moreLines(count: number): string {
   return `${count} more ${count === 1 ? "line" : "lines"}`;
 }
 
-/** A scroll marker, centred over `row` and muted: `↑ 3 more lines`. The Preview puts the lines
- * above its body on the row over it, and the ones below it in the box's bottom border; the `?` box
- * puts both in its bottom border. One helper, so the two cannot say it differently. */
-export function drawScrollMark(frame: Frame, row: Rect, arrow: "↑" | "↓", count: number): void {
+/** One side of a scroll mark: which way the lines it counts lie, and how many of them there are. */
+interface ScrollSide {
+  arrow: "↑" | "↓";
+  count: number;
+}
+
+/** A scroll mark's words: ` ↑ 3 more lines ` for a side on its own, and both sides of a box in one
+ * label, ` ↑ 3 more lines · ↓ 4 more lines `. A box too narrow for that label says its counts bare —
+ * ` ↑ 3 · ↓ 4 ` — so both survive, and is cut only past that; a lone count always survives the cut,
+ * since it is the words after it that go. One helper, so no two marks can say the same differently. */
+function scrollMarkWords(sides: readonly ScrollSide[], columns: number): string {
+  const long = sides.map(({ arrow, count }) => `${arrow} ${moreLines(count)}`).join(" · ");
+  const short = sides.map(({ arrow, count }) => `${arrow} ${count}`).join(" · ");
+  return ` ${sides.length > 1 && widthOf(long) + 2 > columns ? short : long} `;
+}
+
+/** `words` on `row`, centred on it and muted, and cut to the cells the row holds. */
+function drawMarkWords(frame: Frame, row: Rect, words: string): void {
   if (row.columns <= 0) return;
-  const words = ` ${arrow} ${moreLines(count)} `;
   const x = row.x + Math.max(0, Math.floor((row.columns - widthOf(words)) / 2));
   text(frame, x, row.y, truncate(words, row.columns), frame.styles.style(frame.theme.muted), row);
+}
+
+/** A scroll marker, centred over `row` and muted: `↑ 3 more lines`. The Preview puts the lines
+ * above its body on the row over it, and the ones below it in the box's bottom border; the Overview
+ * puts them on the rules over and under its pane. A box `drawFloatingBox` draws says both of its
+ * counts in one label, centred on its whole bottom border, when it has lines past it either way. */
+export function drawScrollMark(frame: Frame, row: Rect, arrow: "↑" | "↓", count: number): void {
+  drawMarkWords(frame, row, scrollMarkWords([{ arrow, count }], row.columns));
 }
 
 /** How the `?` box is scrolled: its top line, the most it has to scroll, and how many lines a key

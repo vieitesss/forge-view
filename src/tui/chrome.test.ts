@@ -108,6 +108,31 @@ test("a box too narrow for its title and its way out keeps the way out whole and
   expect(row.slice(row.indexOf("? or esc close") + "? or esc close".length)).toBe(" ┓");
 });
 
+/** What runs between the corners of the bottom border of a box `columns` wide that has `above` and
+ * `below` lines past it, as the box `Links` draws. */
+const borderOf = (columns: number, above: number, below: number): string => {
+  const app = createTestApp({
+    columns: columns + 4,
+    rows: 8,
+    view: (frame: Frame) => {
+      coverPanes(frame, true);
+      drawFloatingBox(frame, { x: 2, y: 2, columns, rows: 4 }, { title: "Links", above, below });
+    },
+    keys: () => false,
+  });
+  app.settle();
+  const bottom = app.screen().find((line) => line.includes("┗")) ?? "";
+  return bottom.slice(bottom.indexOf("┗") + 1, bottom.lastIndexOf("┛"));
+};
+
+test("a box with lines past it both ways says both counts in one label, in the middle of its border", () => {
+  expect(borderOf(39, 2, 5)).toBe("━━ ↑ 2 more lines · ↓ 5 more lines ━━");
+});
+
+test("a box too narrow for both counts in words says them bare, still in the middle of its border", () => {
+  expect(borderOf(19, 2, 5)).toBe("━━━ ↑ 2 · ↓ 5 ━━━");
+});
+
 test("a floating box draws the same in the light and the dark palette", () => {
   const shot = (): { top: string; title: string; note: string } => {
     const app = helpApp(60);
