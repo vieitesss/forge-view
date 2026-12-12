@@ -171,14 +171,15 @@ test("a tab row draws its number as a key hint: bold, the count in the label bes
   expect(app.cell(1, 1).bold).toBe(true);
   expect(app.cell(row.indexOf("PRs"), 1).bold).toBe(false);
   expect(app.cell(row.indexOf("· 1") + 2, 1).bold).toBe(false);
+  expect(app.cell(row.indexOf("Issues"), 1).dim).toBe(true);
 
-  // The tab that has the keys stays inverse across its number and its label; the other is muted,
-  // its number bold all the same.
+  // The tab that has the keys stays inverse across its number and its label; the other one is muted,
+  // its number bold in the text's own colour, as the `?` box draws a shortcut.
   expect(app.cell(1, 1).inverse).toBe(true);
   expect(app.cell(row.indexOf("PRs"), 1).inverse).toBe(true);
   const second = row.indexOf("2 Issues");
   expect(app.cell(second, 1).bold).toBe(true);
-  expect(app.cell(second, 1).dim).toBe(true);
+  expect(app.cell(second, 1).dim).toBe(false);
   expect(app.cell(second, 1).inverse).toBe(false);
 });
 

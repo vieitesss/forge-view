@@ -2,7 +2,7 @@
 // under the body, the footer, the box `y` raises, and the help box `?` opens. Every screen shares
 // these, so they live here rather than in each one.
 
-import { drawBox, mergeStyles, paint, split, text, truncate, widthOf, type Frame, type Key, type Rect } from "tui";
+import { drawBox, paint, split, text, truncate, widthOf, type Frame, type Key, type Rect } from "tui";
 
 import type { PollerStatus } from "../poller/index.ts";
 import { palette } from "./palette.ts";
@@ -52,7 +52,7 @@ export function drawTabRow(frame: Frame, row: Rect, labels: readonly string[], a
       x = text(frame, x, row.y, wide, base, row) + 2;
       return;
     }
-    const hint = on ? styles.style({ inverse: true, bold: true }) : styles.style(mergeStyles(theme.muted, { bold: true }));
+    const hint = on ? styles.style({ inverse: true, bold: true }) : styles.style({ bold: true });
     text(frame, x, row.y, number, hint, row);
     text(frame, x + widthOf(number), row.y, wide.slice(number.length), base, row);
     x += widthOf(wide) + 2;
