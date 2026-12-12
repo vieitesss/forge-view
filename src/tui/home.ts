@@ -46,7 +46,7 @@ const SEARCH_KEY = "/";
 
 /** What an empty Allowlist adds under the sentence: the TUI's own way to track the first one, in
  * place of the CLI's command and the website's button. */
-const TRACK_ACTION = "Press / and type owner/name to track one.";
+const TRACK_ACTION = `Press ${SEARCH_KEY} and type owner/name to track one.`;
 
 /** What an empty Home's footer says: only the keys this frame answers, so nothing it cannot take is
  * promised. `R` reloads the Tracked Repositories the Allowlist holds, so it is said only when it
