@@ -32,7 +32,7 @@ test("unlisted names the directories the lock does not, sorted", () => {
 
 test("orphans names a package directory neither the lock nor a nested lock key lists", () => {
   const root = checkout(
-    ["kept", "@scope/listed", "@scope/nested-only", "left-behind", "@scope/gone", ".bin", ".cache"],
+    ["kept", "@scope/listed", "@scope/nested-only", "left-behind", "@scope/gone", "debug4", ".bin", ".cache"],
     // bun writes a trailing comma before every closing brace and bracket, and its integrity strings
     // carry characters JSON has to keep as they are.
     `{
@@ -40,6 +40,7 @@ test("orphans names a package directory neither the lock nor a nested lock key l
   "packages": {
     "kept": ["kept@1.0.0", "", {}, "sha512-a,}b"],
     "@scope/listed": ["@scope/listed@2.0.0", "", {}, "sha512-c"],
+    "debug4/ms": ["ms@2.1.3", "", {}, "sha512-e"],
     "@scope/nested-only/inner": ["inner@3.0.0", "", {}, "sha512-d"],
   },
 }
@@ -50,7 +51,10 @@ test("orphans names a package directory neither the lock nor a nested lock key l
 });
 
 test("orphans names a symlinked package directory too, top-level and under a scope", () => {
-  const root = checkout(["kept"], `{ "lockfileVersion": 1, "packages": { "kept": ["kept@1.0.0", "", {}, "sha512-a"] } }`);
+  const root = checkout(
+    ["kept"],
+    `{ "lockfileVersion": 1, "packages": { "kept": ["kept@1.0.0", "", {}, "sha512-a"] } }`,
+  );
   // tsc resolves an import through a link as through a directory, so a link orphan is an orphan.
   const target = mkdtempSync(join(scratch, "target-"));
   symlinkSync(target, join(root, "node_modules", "fvlink"));
