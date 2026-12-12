@@ -121,7 +121,7 @@ function drawUnder(row: Exclude<RepoRow, { kind: "item" }>, frame: Frame, list: 
 
 /** What the Repository view tells the list skeleton: every Item of a tab's list is a stop, and the
  * lines under them are drawn and scrolled past, never focused. A tab's list opens on its first Item,
- * and `gg` and `G` go to the ends of the Items. */
+ * and `gg` and `G` go to the ends of the Items. `tab` is the panes' key here, as it is on Home. */
 const SPEC: Omit<ListSpec<RepoRow>, "beside"> = {
   // An Item is two rows, a wrapped empty message as many as it takes, and the closed window's line
   // carries a blank row over it.
@@ -134,6 +134,7 @@ const SPEC: Omit<ListSpec<RepoRow>, "beside"> = {
     if (row.kind === "item") drawItem(frame, list, row.row, y, focused, now, row.pinned);
     else drawUnder(row, frame, list, y);
   },
+  tabFocus: true,
 };
 
 export function repoScreen(deps: RepoDeps): Screen {
@@ -262,15 +263,9 @@ export function repoScreen(deps: RepoDeps): Screen {
       return { kind: "pop" };
     }
 
-    // A held `g` waits for the key that finishes `gg`, `gp` or `gi`; anything else forgets it.
-    const half = pane.awaitingG();
-    if (half && plain && input.text === "p") return showTab("prs");
-    if (half && plain && input.text === "i") return showTab("issues");
-
+    // A held `g` waits for the key that finishes `gg`; anything else forgets it.
     if (plain && input.text === "1") return showTab("prs");
     if (plain && input.text === "2") return showTab("issues");
-    // `tab` cycles the tabs the way `1` and `2` pick them, as the keymap says everywhere.
-    if (input.name === "tab") return showTab(state.tab === "prs" ? "issues" : "prs");
     if (plain && input.text === "c") {
       state.list[state.tab] = state.list[state.tab] === "open" ? "closed" : "open";
       pane.move(0);
@@ -319,7 +314,8 @@ export function repoScreen(deps: RepoDeps): Screen {
       name: "Repository view",
       entries: [
         ["enter l", "open the Item"],
-        ["1 2, tab, gp gi", "PRs / Issues"],
+        ["1 2", "PRs / Issues"],
+        ...(pane.previewDrawn() ? [["tab", "switch to the Preview and back"] as HelpEntry] : []),
         ["c", "open or closed, this tab only"],
         ...(pane.previewDrawn() ? [["J K, D U", "scroll the Preview"] as HelpEntry] : []),
         ["p", "pin or unpin the Issue"],

@@ -98,8 +98,6 @@ export interface ListScreen<T> {
   /** Puts the keys on the stop the list opens on, and the list back to its top: another list's rows
    * have another first Item. */
   reset(): void;
-  /** Whether a `g` waits for the key that finishes its chord: a screen with more than `gg` asks. */
-  awaitingG(): boolean;
   /** Whether the last draw put a Preview beside the list: the footer says its keys only then. */
   previewDrawn(): boolean;
 }
@@ -262,7 +260,6 @@ export function createListScreen<T>(spec: ListSpec<T>, deps: ListDeps): ListScre
     focus: () => where,
     move,
     reset,
-    awaitingG: () => chord.waiting(),
     previewDrawn: () => besideDrawn,
   };
 }
