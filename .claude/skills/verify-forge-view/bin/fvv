@@ -3,30 +3,30 @@
 #
 #   fvv doctor                         Read-only: is this checkout's TUI worth driving?
 #   fvv evidence <slug>                Make .verify/<UTC stamp>-<slug>/ and print its path.
-#   fvv tui start [--size COLSxROWS] [--fresh] [owner/name ...]
+#   fvv start [--size COLSxROWS] [--fresh] [owner/name ...]
 #                                      Start the TUI (`bun run sandbox`) in this checkout's private tmux,
 #                                      120x30 unless --size says otherwise (the wide Item page needs
 #                                      150 columns or more). --fresh runs on a new store of this
 #                                      session's own (.verify/stores/<session>.db) tracking only the
 #                                      owner/name given: none is an empty Allowlist.
-#   fvv tui keys [-l|-H] [--] <key> ...
-#                                      Send keys, one write each, e.g. `fvv tui keys j j Enter` or
-#                                      `fvv tui keys -l text`. -l (literal text) and -H (hex) are
-#                                      the only flags; `--` ends them, so `fvv tui keys -- -x` sends
+#   fvv keys [-l|-H] [--] <key> ...
+#                                      Send keys, one write each, e.g. `fvv keys j j Enter` or
+#                                      `fvv keys -l text`. -l (literal text) and -H (hex) are
+#                                      the only flags; `--` ends them, so `fvv keys -- -x` sends
 #                                      `-x` and a lone `-` is a key. After `Escape` (or `C-[`) it
 #                                      waits first, so the next key is not sent as an alt chord
 #                                      with it (-l text reading "Escape" is not that key).
-#   fvv tui wait <text> [seconds]      Wait until <text> is on the TUI screen (default 60 s).
-#   fvv tui snap [--ansi] <file>       Write the visible TUI screen to <file>; --ansi keeps colour
+#   fvv wait <text> [seconds]          Wait until <text> is on the TUI screen (default 60 s).
+#   fvv snap [--ansi] <file>           Write the visible TUI screen to <file>; --ansi keeps colour
 #                                      (bands, focus, carets, faint tones).
-#   fvv tui stop                       Kill this session ($FVV_SESSION) and only it.
+#   fvv stop                           Kill this session ($FVV_SESSION) and only it.
 #   fvv selftest                       Prove the skill still drives the app: doctor and one TUI snap,
 #                                      on repositories the store already tracks. Tears down what it
 #                                      started, even when interrupted; exit 1 on any FAIL.
 #   fvv cleanup                        Stop fvv's TUI; keep .verify/.
 #
 # Each checkout gets its own private tmux server: the socket name is derived from the checkout
-# path, so two worktrees driven at once never collide, and `fvv tui start` prints the socket to
+# path, so two worktrees driven at once never collide, and `fvv start` prints the socket to
 # attach with. Never the user's default tmux server. Never touches the owner's live store,
 # ~/.forge-view.
 #
@@ -36,7 +36,7 @@
 # digits, `_` and `-` only: tmux reads `.` and `:` in a name as window and pane separators, so fvv
 # refuses such a name up front instead of starting a session it could never target again.
 #
-# A worktree has no store of its own: `fvv tui start` (without --fresh) copies the main checkout's
+# A worktree has no store of its own: `fvv start` (without --fresh) copies the main checkout's
 # `.sandbox/forge-view.db` first, once, and says so. Never ~/.forge-view.
 
 set -euo pipefail
@@ -120,7 +120,7 @@ doctor() {
   # A session that is still up is a leftover from an interrupted run, unless this is the one you
   # started on purpose and are still driving.
   if tmx has-session -t "$target" 2>/dev/null; then
-    warn "fvv TUI session $session still up (tmux -L $sock): a leftover unless you started it; fvv tui stop closes it"
+    warn "fvv TUI session $session still up (tmux -L $sock): a leftover unless you started it; fvv stop closes it"
   else
     ok "no fvv TUI session $session"
   fi
@@ -135,10 +135,10 @@ evidence() {
 }
 
 tui() {
-  local sub="${1:?usage: fvv tui start [--size COLSxROWS]|keys|wait|snap|stop}"; shift
+  local sub="${1:?usage: fvv start [--size COLSxROWS]|keys|wait|snap|stop}"; shift
   case "$sub" in
     start)
-      if tmx has-session -t "$target" 2>/dev/null; then echo "fvv TUI already running; fvv tui stop first" >&2; return 1; fi
+      if tmx has-session -t "$target" 2>/dev/null; then echo "fvv TUI already running; fvv stop first" >&2; return 1; fi
       local size="120x30" cols rows fresh=0
       while [ $# -gt 0 ]; do
         case "$1" in
@@ -149,7 +149,7 @@ tui() {
         esac
       done
       if [[ ! "$size" =~ ^([0-9]{1,4})x([0-9]{1,4})$ ]]; then
-        echo "fvv tui start: --size takes COLSxROWS, e.g. 170x40" >&2; return 2
+        echo "fvv start: --size takes COLSxROWS, e.g. 170x40" >&2; return 2
       fi
       cols="${BASH_REMATCH[1]}" rows="${BASH_REMATCH[2]}"
       local cmd="cd $(printf %q "$root") && "
@@ -212,7 +212,7 @@ tui() {
           *) break ;;
         esac
       done
-      file="${1:?usage: fvv tui snap [--ansi] <file>}"
+      file="${1:?usage: fvv snap [--ansi] <file>}"
       tmx capture-pane -p $ansi -t "$target" > "$file"; echo "$file"
       ;;
     stop)
@@ -233,7 +233,7 @@ tui() {
         echo "tmux -L $sock left up: other sessions $(printf '%s\n' "$left" | tr '\n' ' ')"
       fi
       ;;
-    *) echo "unknown: fvv tui $sub" >&2; return 2 ;;
+    *) echo "unknown: fvv $sub" >&2; return 2 ;;
   esac
 }
 
@@ -291,7 +291,7 @@ cmd="${1:-}"; [ $# -gt 0 ] && shift
 case "$cmd" in
   doctor) doctor ;;
   evidence) evidence "$@" ;;
-  tui) tui "$@" ;;
+  start | keys | wait | snap | stop) tui "$cmd" "$@" ;;
   selftest) selftest ;;
   cleanup)
     tui stop

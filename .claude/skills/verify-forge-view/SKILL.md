@@ -21,20 +21,20 @@ The helper is the `fvv` package script, the tracked file `.claude/skills/verify-
 
 ## Launch
 
-There is one private instance, driven in this checkout's own private tmux server. `fvv tui start` launches it:
+There is one private instance, driven in this checkout's own private tmux server. `fvv start` launches it:
 
 ```sh
-bun run fvv tui start prefapp/daggerverse  # bun run sandbox prefapp/daggerverse, at 120x30
-bun run fvv tui start --size 170x40 prefapp/daggerverse  # the wide Item page: both panes from 150 columns
-bun run fvv tui start --fresh  # a new, empty store of this session's own: the empty Allowlist and a quiet Home
+bun run fvv start prefapp/daggerverse  # bun run sandbox prefapp/daggerverse, at 120x30
+bun run fvv start --size 170x40 prefapp/daggerverse  # the wide Item page: both panes from 150 columns
+bun run fvv start --fresh  # a new, empty store of this session's own: the empty Allowlist and a quiet Home
 ```
 
-- **Ready** when Home draws: `bun run fvv tui wait Home 90`, then `bun run fvv tui keys j` (the first key dismisses a front-end warning if one is up) and `bun run fvv tui wait "? help" 30`. Run `fvv doctor` before the first drive: it must show no `FAIL`.
+- **Ready** when Home draws: `bun run fvv wait Home 90`, then `bun run fvv keys j` (the first key dismisses a front-end warning if one is up) and `bun run fvv wait "? help" 30`. Run `fvv doctor` before the first drive: it must show no `FAIL`.
 - **Usable** when the screen says what it is about to show. The first GitHub fetch takes several seconds: the corner shows `loading…`, a caught-up screen shows `fetched … ago`.
-- A worktree starts without a store. `fvv tui start` (without `--fresh`) copies the main checkout's `.sandbox/forge-view.db` into it once, through SQLite's own `.backup`, and prints `copied .sandbox/forge-view.db from <main checkout>`. `--fresh` skips the copy: it runs on `.verify/stores/<session>.db`, recreated on each start. `~/.forge-view` is never read or copied.
-- `fvv tui start owner/name` adds a repository to the sandbox store first, through the command line's own `track`. That is the launch path, not proof of tracking.
+- A worktree starts without a store. `fvv start` (without `--fresh`) copies the main checkout's `.sandbox/forge-view.db` into it once, through SQLite's own `.backup`, and prints `copied .sandbox/forge-view.db from <main checkout>`. `--fresh` skips the copy: it runs on `.verify/stores/<session>.db`, recreated on each start. `~/.forge-view` is never read or copied.
+- `fvv start owner/name` adds a repository to the sandbox store first, through the command line's own `track`. That is the launch path, not proof of tracking.
 
-There is one session per checkout, named by `$FVV_SESSION`, `fvv-tui` by default. **Two Reviewers in one worktree** each set `FVV_SESSION=<its tag>` before `fvv tui start`. `start`, `keys`, `wait`, `snap`, `stop` and `doctor` act on that session only, and `fvv tui stop` leaves the private tmux server up while another session is still driving it. The name holds **letters, digits, `_` and `-` only**: tmux reads `.` and `:` in a target as window and pane separators, so a session named with one could start and never be targeted again — `fvv` exits 2 on such a name instead. Every command targets that session exactly (`=name:`), so a name that is a prefix of another Stage's session never reaches it.
+There is one session per checkout, named by `$FVV_SESSION`, `fvv-tui` by default. **Two Reviewers in one worktree** each set `FVV_SESSION=<its tag>` before `fvv start`. `start`, `keys`, `wait`, `snap`, `stop` and `doctor` act on that session only, and `fvv stop` leaves the private tmux server up while another session is still driving it. The name holds **letters, digits, `_` and `-` only**: tmux reads `.` and `:` in a target as window and pane separators, so a session named with one could start and never be targeted again — `fvv` exits 2 on such a name instead. Every command targets that session exactly (`=name:`), so a name that is a prefix of another Stage's session never reaches it.
 
 **Teardown:** `fvv cleanup`. See Cleanup.
 
@@ -46,7 +46,7 @@ bun run fvv doctor
 
 This is read-only. It checks bun, tmux, `gh` sign-in (without it every fetch fails), the checkout revision and any uncommitted `src/` changes, `node_modules`, which repositories the sandbox store tracks, and whether the fvv TUI session is still up (a `WARN`: a leftover unless you started it). Any `FAIL` line means the instance is not worth driving: fix it or relaunch. Exit code 1 on any `FAIL`.
 
-The app runs from source, so there is no build step. The "right version" is the checkout revision that doctor prints. A TUI started before your edit is still running the old code: relaunch with `fvv tui stop` then `fvv tui start`.
+The app runs from source, so there is no build step. The "right version" is the checkout revision that doctor prints. A TUI started before your edit is still running the old code: relaunch with `fvv stop` then `fvv start`.
 
 ## Selftest
 
@@ -57,36 +57,36 @@ bun run fvv selftest
 Run it once per session, before the first verify Review, from the checkout or worktree under review. It proves this skill still drives the app, in three steps that each print `PASS` or `FAIL`:
 
 1. `fvv doctor` with no `FAIL`.
-2. One TUI snap: `fvv tui start`, wait for Home, then `fvv tui snap <evidence-dir>/tui-home.txt`.
+2. One TUI snap: `fvv start`, wait for Home, then `fvv snap <evidence-dir>/tui-home.txt`.
 3. Teardown: no fvv TUI session left.
 
 It drives only repositories the sandbox store already tracks, so it never tracks or fetches a new one and never grows the Allowlist. Evidence (the TUI screen and its log) lands in `.verify/<stamp>-selftest/`. An interrupted run tears down what it started, so Ctrl-C leaves nothing behind. It exits 1 on any `FAIL`: the skill has drifted from the app, so report the failing step and open a `/maintain-verification-skill` item rather than driving with a recipe that no longer works.
 
 ## Drive
 
-The TUI runs on the **sandbox store** while another Stage may be driving its own screens, in this checkout's private tmux server and at 120x30 unless you ask for another size. The socket is derived from the checkout path and `fvv tui start` prints it, so two worktrees driven at once get two servers and never collide; it is never your own tmux server.
+The TUI runs on the **sandbox store** while another Stage may be driving its own screens, in this checkout's private tmux server and at 120x30 unless you ask for another size. The socket is derived from the checkout path and `fvv start` prints it, so two worktrees driven at once get two servers and never collide; it is never your own tmux server.
 
 ```sh
-bun run fvv tui start prefapp/daggerverse  # tracks the repo into the sandbox store, starts the TUI at 120x30
-bun run fvv tui start --size 170x40 prefapp/daggerverse  # the wide Item page: both panes show from 150 columns
-bun run fvv tui start --fresh  # a new, empty store of this session's own: the empty Allowlist and a quiet Home
-bun run fvv tui wait "Home" 60  # first screen drawn
-bun run fvv tui keys j  # FIRST KEY: dismisses the "also uses this store" warning if shown
-bun run fvv tui wait "j/k move" 10  # Home footer: ready for input
-bun run fvv tui keys /  # open Search
-bun run fvv tui keys -l "release firestartr-bootstrap 1.5.0"  # -l = literal text
-bun run fvv tui keys Enter
-bun run fvv tui wait "prefapp/daggerverse#" 30
-bun run fvv tui snap "$E/03-item.txt"  # plain-text screen
-bun run fvv tui snap --ansi "$E/04-item-ansi.txt"  # same screen with its colour
-bun run fvv tui stop
+bun run fvv start prefapp/daggerverse  # tracks the repo into the sandbox store, starts the TUI at 120x30
+bun run fvv start --size 170x40 prefapp/daggerverse  # the wide Item page: both panes show from 150 columns
+bun run fvv start --fresh  # a new, empty store of this session's own: the empty Allowlist and a quiet Home
+bun run fvv wait "Home" 60  # first screen drawn
+bun run fvv keys j  # FIRST KEY: dismisses the "also uses this store" warning if shown
+bun run fvv wait "j/k move" 10  # Home footer: ready for input
+bun run fvv keys /  # open Search
+bun run fvv keys -l "release firestartr-bootstrap 1.5.0"  # -l = literal text
+bun run fvv keys Enter
+bun run fvv wait "prefapp/daggerverse#" 30
+bun run fvv snap "$E/03-item.txt"  # plain-text screen
+bun run fvv snap --ansi "$E/04-item-ansi.txt"  # same screen with its colour
+bun run fvv stop
 ```
 
 `--size COLSxROWS` (or `--size=COLSxROWS`) is validated; anything else exits 2. Start at 150 columns or wider to drive the Item page's two-pane layout: below that it is one tab at a time, the list's Preview is a tab (`tab preview`), and the Item page drops `< > = split`.
 
-Keys are sent one write each, and after `Escape` (or `C-[`) `fvv` waits 0.1 s before the next one, so the next key arrives on its own. Glued to the Escape it would be read as an alt chord: `Escape R` arrives as alt-R and closes nothing. Flags go before the keys and are `-l` (literal text) and `-H` (hex) only; `--` ends them, so a key starting with `-` still arrives (`fvv tui keys -- -x`, and a lone `-` is a key), and `fvv tui keys -l Escape` sends those six characters with no wait, because it is not the Escape key. To watch the TUI yourself, attach to the socket `fvv tui start` printed: `tmux -L <socket> attach -t "=<session>:"`. Detach with `C-b d`.
+Keys are sent one write each, and after `Escape` (or `C-[`) `fvv` waits 0.1 s before the next one, so the next key arrives on its own. Glued to the Escape it would be read as an alt chord: `Escape R` arrives as alt-R and closes nothing. Flags go before the keys and are `-l` (literal text) and `-H` (hex) only; `--` ends them, so a key starting with `-` still arrives (`fvv keys -- -x`, and a lone `-` is a key), and `fvv keys -l Escape` sends those six characters with no wait, because it is not the Escape key. To watch the TUI yourself, attach to the socket `fvv start` printed: `tmux -L <socket> attach -t "=<session>:"`. Detach with `C-b d`.
 
-`fvv tui snap <file>` writes plain text, which is what a diff wants. **Bands, focus marks, carets and faint tones need `--ansi`**: they exist only in the styled cells, so `fvv tui snap --ansi <file>` is the proof for a highlighted row, a focused pane or a dimmed label.
+`fvv snap <file>` writes plain text, which is what a diff wants. **Bands, focus marks, carets and faint tones need `--ansi`**: they exist only in the styled cells, so `fvv snap --ansi <file>` is the proof for a highlighted row, a focused pane or a dimmed label.
 
 Footers that mark each screen ready, from `src/tui/*.ts` and a live drive at 120x30 and 170x40. Each footer drops middle keys to fit the width and keeps `? help` and the way out (`q quit` on Home, `q back` elsewhere) at any width:
 
@@ -102,7 +102,7 @@ Everything goes under `.verify/<UTC stamp>-<slug>/`, created by `fvv evidence <s
 
 | Lane | Artifacts in `$E` |
 | --- | --- |
-| TUI | `NN-<step>.txt` from `fvv tui snap`, one per step (`--ansi` for anything the colour proves), plus the store reads below |
+| TUI | `NN-<step>.txt` from `fvv snap`, one per step (`--ansi` for anything the colour proves), plus the store reads below |
 
 Proof standards:
 
@@ -130,7 +130,7 @@ This stops the fvv TUI session `$FVV_SESSION` (`fvv-tui` unless you set it) — 
 
 ```
 fvv doctor | evidence <slug>
-fvv tui start [--size COLSxROWS] [--fresh] [owner/name ...] | keys [-l|-H] [--] <key> ... | wait <text> [secs] | snap [--ansi] <file> | stop
+fvv start [--size COLSxROWS] [--fresh] [owner/name ...] | keys [-l|-H] [--] <key> ... | wait <text> [secs] | snap [--ansi] <file> | stop
 fvv selftest
 fvv cleanup
 ```

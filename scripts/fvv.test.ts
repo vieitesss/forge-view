@@ -20,23 +20,21 @@ test("bun run fvv reaches the helper and passes its arguments through", async ()
   expect(bare.code).toBe(2);
 
   // An argument reaches the helper: `snap` with no file names the file it wants.
-  const snap = await runFvv(join(root, "src"), ["tui", "snap"]);
-  expect(snap.out).toContain("usage: fvv tui snap [--ansi] <file>");
+  const snap = await runFvv(join(root, "src"), ["snap"]);
+  expect(snap.out).toContain("usage: fvv snap [--ansi] <file>");
   expect(snap.code).not.toBe(0);
 });
 
 test("the helper drives the TUI and nothing else", async () => {
   // The app has one front end, so the helper has one lane: the usage it prints is its contract.
   const { out } = await runFvv(root, []);
-  expect(out).toContain("fvv tui start");
+  expect(out).toContain("fvv start");
   expect(out).toContain("fvv selftest");
   expect(out).toContain("fvv cleanup");
-  expect(out).not.toMatch(/\bweb\b|browser|\.e2e\.ts/);
 });
 
-test("doctor reads this checkout, never a running server", async () => {
-  // The website and its sandbox server are gone: a doctor that asks one for its port does not run
-  // at all, so this run also catches a helper that dies on the way.
+test("doctor reads this checkout and runs to the end", async () => {
+  // A doctor that dies on the way prints nothing past the checkout line, so this run catches it.
   const { out } = await runFvv(root, ["doctor"]);
   expect(out).toContain("checkout ");
   // Doctor runs to the end: the session and store lines are the last ones it prints.

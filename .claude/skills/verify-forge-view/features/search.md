@@ -19,10 +19,10 @@ Search is a picker, opened from any screen, that finds Items by number, title or
 
 Preconditions: the store tracks `prefapp/daggerverse`, and its Items have been fetched (the Repository view lists rows).
 
-- **By title:** `bun run fvv tui keys /`, `bun run fvv tui keys -l "release firestartr-bootstrap 1.5.0"`, `bun run fvv tui wait "results" 60`. Snap: the box says `2 results`, under `Pull requests`, `daggerverse#508` and `daggerverse#488`. `bun run fvv tui keys Enter` opens the first, selected hit; `bun run fvv tui wait "prefapp/daggerverse#" 30`.
-- **By number:** `bun run fvv tui keys -l "prefapp/daggerverse#517"` gives `1 result`, the PR, plus the repository hit; `Enter` opens #517.
-- **By repository:** `bun run fvv tui keys -l "prefapp/daggerverse"` gives the `Tracked Repositories` hit with `10 open PRs · 26 open issues`; `Enter` opens the Repository view.
-- **Untracked reference:** with the repository untracked, `bun run fvv tui keys -l "prefapp/daggerverse#517"` shows the `not tracked` note and the Track offer; `Enter` tracks it and opens its Repository view.
+- **By title:** `bun run fvv keys /`, `bun run fvv keys -l "release firestartr-bootstrap 1.5.0"`, `bun run fvv wait "results" 60`. Snap: the box says `2 results`, under `Pull requests`, `daggerverse#508` and `daggerverse#488`. `bun run fvv keys Enter` opens the first, selected hit; `bun run fvv wait "prefapp/daggerverse#" 30`.
+- **By number:** `bun run fvv keys -l "prefapp/daggerverse#517"` gives `1 result`, the PR, plus the repository hit; `Enter` opens #517.
+- **By repository:** `bun run fvv keys -l "prefapp/daggerverse"` gives the `Tracked Repositories` hit with `10 open PRs · 26 open issues`; `Enter` opens the Repository view.
+- **Untracked reference:** with the repository untracked, `bun run fvv keys -l "prefapp/daggerverse#517"` shows the `not tracked` note and the Track offer; `Enter` tracks it and opens its Repository view.
 - **Missing Item:** `prefapp/daggerverse#99999` offers `Open prefapp/daggerverse#99999`; `Enter` opens the page, which says `not found`.
 
 ## Gotchas

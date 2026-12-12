@@ -20,10 +20,10 @@ The Repository view lists one Tracked Repository's pull requests and issues, spl
 
 Preconditions: `prefapp/daggerverse` is tracked. As of 2026-12-12 it has 10 open PRs, 9 closed PRs and 26 open issues.
 
-1. `bun run fvv tui start --size 170x40 prefapp/daggerverse`, dismiss the first key, then `/`, `bun run fvv tui keys -l "prefapp/daggerverse"`, and `bun run fvv tui keys Enter` on the `Tracked Repositories` hit.
-2. `bun run fvv tui wait "1/2 PRs/Issues" 60` and snap: the tab counts, the list and the Preview.
-3. `bun run fvv tui keys 2` and snap (issues); `c` and snap (closed); `c` back.
-4. `bun run fvv tui keys Enter` on a row: the Item page opens with the repository in its header trail.
+1. `bun run fvv start --size 170x40 prefapp/daggerverse`, dismiss the first key, then `/`, `bun run fvv keys -l "prefapp/daggerverse"`, and `bun run fvv keys Enter` on the `Tracked Repositories` hit.
+2. `bun run fvv wait "1/2 PRs/Issues" 60` and snap: the tab counts, the list and the Preview.
+3. `bun run fvv keys 2` and snap (issues); `c` and snap (closed); `c` back.
+4. `bun run fvv keys Enter` on a row: the Item page opens with the repository in its header trail.
 
 ## Gotchas
 

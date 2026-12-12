@@ -24,10 +24,10 @@ The Item page shows one issue or PR: state badge, reference, title, its flags (r
 
 Preconditions: `prefapp/daggerverse` is tracked. PR #517 is open with 35 files and 3 Links, and Issue #518 is open, as of 2026-12-12. PR #508 has no changed files, so it draws an empty Diff.
 
-- **Read-only walk, from Search:** `bun run fvv tui start --size 170x40 prefapp/daggerverse`, then `/`, `bun run fvv tui keys -l "prefapp/daggerverse#517"`, `bun run fvv tui keys Enter`. Wait for `Home › ` and snap the Overview: header, flags, tabs and both panes.
-- **Diff:** `bun run fvv tui keys 3`, `bun run fvv tui wait "s split" 60`, snap the Files tree and the diff; `bun run fvv tui keys s`, snap the split view; `bun run fvv tui keys w` and snap.
-- **History:** `bun run fvv tui keys 2`, `bun run fvv tui wait "j k move · d u page" 60`, snap.
-- **Links:** `bun run fvv tui keys 1`, then `L`; `bun run fvv tui wait "Links: j k move" 60`, snap, `Escape`.
+- **Read-only walk, from Search:** `bun run fvv start --size 170x40 prefapp/daggerverse`, then `/`, `bun run fvv keys -l "prefapp/daggerverse#517"`, `bun run fvv keys Enter`. Wait for `Home › ` and snap the Overview: header, flags, tabs and both panes.
+- **Diff:** `bun run fvv keys 3`, `bun run fvv wait "s split" 60`, snap the Files tree and the diff; `bun run fvv keys s`, snap the split view; `bun run fvv keys w` and snap.
+- **History:** `bun run fvv keys 2`, `bun run fvv wait "j k move · d u page" 60`, snap.
+- **Links:** `bun run fvv keys 1`, then `L`; `bun run fvv wait "Links: j k move" 60`, snap, `Escape`.
 - **Pin:** from an Issue (an Issue of the Repository view, see [repository-view](./repository-view.md)), `p`, snap the flags saying `pinned on Home`, then `FORGE_VIEW_DB=<store> bun src/main.ts home` lists it.
 - **Missing Item:** `/`, `prefapp/daggerverse#99999`, `Enter`: the page says `not found` with footer `R reload · ? help · q back`.
 
