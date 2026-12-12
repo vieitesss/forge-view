@@ -2543,7 +2543,7 @@ test("`?` names the tab and groups the page's keys, and lists every key the page
     expect(overview).toContain("? or esc close");
     expect(overview).toContain("Help: ? or esc close");
     for (const name of ["Everywhere", "Item page"]) expect(overview).toContain(name);
-    for (const key of ["j k, ↑ ↓", "d u, ctrl-d ctrl-u", "gg / G", "/", "R", "?", "q h esc", "ctrl-c", "1 2 3", "go gh gd", "L", "U", "a", "tab", "< > =", "p", "o", "y"]) {
+    for (const key of ["j k, ↑ ↓", "d u, ctrl-d ctrl-u", "gg / G", "/", "R", "?", "q h esc", "ctrl-c", "1 2 3", "go gh gd", "L", "U", "tab", "< > =", "p", "o", "y"]) {
       expect(overview).toContain(key);
     }
     // `tab` cycles the tabs and, with the two panes drawn, goes between them: the keymap's one
@@ -2558,7 +2558,7 @@ test("`?` names the tab and groups the page's keys, and lists every key the page
     const history = page.text();
     expect(history).toContain("Keys on the History");
     for (const name of ["Everywhere", "Item page", "History"]) expect(history).toContain(name);
-    for (const key of ["j k, ↑ ↓", "d u, ctrl-d ctrl-u", "gg / G", "/", "R", "?", "q esc", "ctrl-c", "1 2 3", "go gh gd", "L", "U", "a", "tab", "< > =", "p", "space", "h l", "gd", "o / y"]) {
+    for (const key of ["j k, ↑ ↓", "d u, ctrl-d ctrl-u", "gg / G", "/", "R", "?", "q esc", "ctrl-c", "1 2 3", "go gh gd", "L", "U", "tab", "< > =", "p", "space", "h l", "gd", "o / y"]) {
       expect(history).toContain(key);
     }
     expect(history).toContain("cycle tabs; at 150 columns or wider, switch panes");
@@ -2573,7 +2573,7 @@ test("`?` names the tab and groups the page's keys, and lists every key the page
     for (const name of ["Everywhere", "Item page", "Diff", "Diff, tree focused", "Diff, diff focused"]) {
       expect(diff).toContain(name);
     }
-    for (const key of ["j k, ↑ ↓", "d u, ctrl-d ctrl-u", "gg / G", "/", "R", "?", "q esc", "ctrl-c", "1 2 3", "go gh gd", "L", "U", "a", "tab", "] / [", "} / {", "space", "t", "< > =", "s", "w", "o / y", "l", "enter", "h", "h l", "0"]) {
+    for (const key of ["j k, ↑ ↓", "d u, ctrl-d ctrl-u", "gg / G", "/", "R", "?", "q esc", "ctrl-c", "1 2 3", "go gh gd", "L", "U", "tab", "] / [", "} / {", "space", "t", "< > =", "s", "w", "o / y", "l", "enter", "h", "h l", "0"]) {
       expect(diff).toContain(key);
     }
   }

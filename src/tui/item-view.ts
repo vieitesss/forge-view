@@ -88,14 +88,13 @@ const NOT_FOUND = "not found";
 /** What a region says while the Item's own read, which only it needs, is in flight. */
 const LOADING = "loading…";
 
-/** The keys the page keeps on every tab: the tabs themselves, the Links list, the branch write and
- * the Agent Panel's reserved key. The Diff and the History list these under the rest. */
+/** The keys the page keeps on every tab: the tabs themselves, the Links list and the branch write.
+ * The Diff and the History list these under the rest. */
 const TAB_KEYS: readonly HelpEntry[] = [
   ["1 2 3", "Overview / History / Diff"],
   ["go gh gd", "the same tabs"],
   ["L", "the Links list"],
   ["U", "update the branch when it is behind its base"],
-  ["a", "the Agent Panel (not yet active)"],
 ];
 
 /** `tab` on the page's own tabs: it cycles them, and with the two panes drawn it goes between them.
@@ -945,7 +944,6 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
       void refresh(true, true);
       return true;
     }
-    // TODO: `a` opens the Agent Panel, whose TUI layout waits for the owner's (ADR 0006).
     return false;
   }
 

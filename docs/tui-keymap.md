@@ -78,7 +78,6 @@ Repository is watched — and the footer says the same.
 | mouse drag on the divider | press the left button on the divider — the blank column between the two panes — and drag to resize the split (only while the two panes show) |
 | `L` | open the Links list (every Item tab, Diff included) |
 | `U` | update the branch when behind its base, after `Update branch? y/n` |
-| `a` | reserved for the Agent Panel (layout pending; not yet active) |
 | `p` | pin or unpin the Issue |
 | `o` | open on GitHub |
 | `y` | copy the link |
