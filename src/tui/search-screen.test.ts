@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { createTestApp, type Frame, type Key, type Rect } from "tui";
+import { createTestApp, widthOf, type Frame, type Key, type Rect } from "tui";
 
 import { settle } from "../agent/fake-runner.ts";
 import { countingStore } from "../counting-store.ts";
@@ -177,6 +177,26 @@ const releasing = async (options: { rows: number }): Promise<Tui> => {
   return tui;
 };
 
+/** The Search box's bottom border, and the border cells its scroll mark leaves either side of it:
+ * the corners are left out, as the mark sits between them. */
+const markOnBottom = (lines: string[]): { before: number; after: number; words: string } => {
+  const row = lines.find((line) => line.includes("┗") && line.includes("┛")) ?? "";
+  const inner = row.slice(row.indexOf("┗") + 1, row.lastIndexOf("┛"));
+  const [, before = "", words = "", after = ""] = /^(━*)(.*?)(━*)$/.exec(inner) ?? [];
+  return { before: widthOf(before), after: widthOf(after), words };
+};
+
+/** The Search box over the `release` rows, its results focused and scrolled to their end, and the
+ * screen that shows. */
+const released = async (): Promise<{ tui: Tui; end: string }> => {
+  const tui = await releasing({ rows: 24 });
+  await tui.text();
+  await tui.press("/");
+  await tui.type("release");
+  await tui.press("tab");
+  return { tui, end: await tui.press("G") };
+};
+
 test("a tall terminal grows the box until every row a query finds shows, and a short one counts those past it", async () => {
   const tall = await releasing({ rows: 60 });
   await tall.text();
@@ -200,6 +220,32 @@ test("a tall terminal grows the box until every row a query finds shows, and a s
   // A row the keys move to comes into view, whole: `G` reaches the last one the box marked.
   await short.press("tab");
   expect(await short.press("G")).toContain("release issue 204");
+});
+
+test("a box scrolled to its end puts its one scroll mark in the middle of the bottom border", async () => {
+  const { end } = await released();
+  const mark = markOnBottom(end.split("\n"));
+
+  // What lies above the box is the only thing past it, so the mark says that alone — centred on the
+  // whole border between the corners, not in the left half of it.
+  expect(mark.words).toMatch(/^ ↑ \d+ more lines? $/);
+  expect(Math.abs(mark.before - mark.after)).toBeLessThanOrEqual(1);
+});
+
+test("a box scrolled partway says both counts in one label in the middle of the bottom border", async () => {
+  const { tui } = await released();
+  // Back up a row at a time until the box has lines on both sides of what it shows: the first step
+  // back from its end that leaves it in the middle of its scroll.
+  let middle = "";
+  for (let step = 0; step < 20; step++) {
+    middle = await tui.press("k");
+    if (middle.includes("↓")) break;
+  }
+  const mark = markOnBottom(middle.split("\n"));
+
+  // One label, both counts, and it is the whole border it is centred on.
+  expect(mark.words).toMatch(/^ ↑ \d+ more lines? · ↓ \d+ more lines? $/);
+  expect(Math.abs(mark.before - mark.after)).toBeLessThanOrEqual(1);
 });
 
 test("`ctrl-t` and `ctrl-g` reach the first and last result while typing, and with the results focused", async () => {
