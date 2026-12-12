@@ -4,7 +4,7 @@
 
 import { clusterAt, clusterEnd, clusterWidth, createTextEditing, text, truncate, widthOf, wrap, type Frame, type Key, type Rect, type StyleInput } from "tui";
 
-import type { ItemKind, ItemState } from "../github/types.ts";
+import type { ItemKind, ItemState } from "../github/index.ts";
 import { ago } from "../home.ts";
 import { itemMark } from "../marks.ts";
 import { repoShort } from "../repo-id.ts";

@@ -1,12 +1,11 @@
 // The Links overlay of the Item page: the Items a Link names, drawn over the body pane — one Link to
-// two rows, under its group's heading — and what its keys do to them. src/github/links.ts decides
+// two rows, under its group's heading — and what its keys do to them. src/github decides
 // which Links an Item has, and the page passes them in, with what the cache knows of the Items they
 // name; this module owns where they stand in a terminal and which one the keys are on.
 
 import { text, truncate, widthOf, type Frame, type Key, type Rect, type StyleInput } from "tui";
 
-import type { Item, LinkKind, ListedPR } from "../github/index.ts";
-import type { LinkRow } from "../github/links.ts";
+import type { Item, LinkKind, LinkRow, ListedPR } from "../github/index.ts";
 import { itemMark } from "../marks.ts";
 import { drawFloatingBox } from "./chrome.ts";
 import { drawn, flagSlots } from "./icons.ts";

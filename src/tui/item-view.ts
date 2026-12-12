@@ -15,7 +15,7 @@ import {
   type MergeState,
   type ReviewThread,
 } from "../github/index.ts";
-import { linkRows, type LinkRow } from "../github/links.ts";
+import { linkRows, type LinkRow } from "../github/index.ts";
 import { ago } from "../home.ts";
 import { itemMark, type Tone } from "../marks.ts";
 import type { Poller } from "../poller/index.ts";

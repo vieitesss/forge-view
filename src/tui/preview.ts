@@ -4,8 +4,7 @@
 
 import { drawLines, text, truncate, widthOf, wrap, type Frame, type Key, type Rect } from "tui";
 
-import type { Item, ListedPR } from "../github/index.ts";
-import { linkRows } from "../github/links.ts";
+import { linkRows, type Item, type ListedPR } from "../github/index.ts";
 import { ago } from "../home.ts";
 import { itemMark, type Tone } from "../marks.ts";
 import type { Store } from "../store/index.ts";
