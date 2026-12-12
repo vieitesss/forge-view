@@ -1780,6 +1780,8 @@ test("the Links list dims the panes only where its box has room: no room, no box
   // Nothing is drawn, so nothing is called over: the panes keep the border that marks where the keys are.
   expect(screen.text()).not.toContain("Links of");
   expect(frames(screen)).toEqual({ list: "┏", preview: "┌" });
+  // No box, no list: the footer is Home's own, not the keys of a list nobody can see.
+  expect(screen.screen().at(-1)).not.toContain("Links:");
 
   // The same terminal one row taller leaves room for the box, and the panes give their border up to it.
   const taller = show({ columns: 140, rows: 9 });
