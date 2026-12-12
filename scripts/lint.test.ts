@@ -136,10 +136,15 @@ test("an import through the folder's index.ts, or from a module outside it, is n
   expect(reachedPastEntry('import type { Item } from "../github/index.ts";')).toBeNull();
   expect(reachedPastEntry('import { openStore } from "./store/index.ts";')).toBeNull();
   expect(reachedPastEntry('import { ago } from "../home.ts";')).toBeNull();
+  // A package path that holds a folder's name names no file in this repo.
+  expect(reachedPastEntry('import { x } from "@x/store/y";')).toBeNull();
+  expect(reachedPastEntry('import { x } from "@x/github/y";')).toBeNull();
   // A path in a string that is not an import names no module.
   expect(reachedPastEntry('expect(columnOf("src/github/app/auth.ts")).toBe(2);')).toBeNull();
 });
 
-test("the rule reads every module in the repo, not only the production ones", () => {
-  expect(entryImportRule.files).toEqual(["src/**/*.ts", "scripts/**/*.ts"]);
+test("the rule reads the scripts, not only the modules under src", () => {
+  const line = 'import { openStore } from "../src/store/store.ts";\n';
+
+  expect(violationsFor(entryImportRule, "scripts/x.ts", line)).toHaveLength(1);
 });

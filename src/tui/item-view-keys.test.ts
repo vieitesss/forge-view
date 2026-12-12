@@ -95,7 +95,8 @@ const overviewOn = (scroll: OverviewScroll) => {
 
 /**
  * The page's own actions on a test app: a real store for the pin, records of what `o`, `y` and `R`
- * told the app, and the footer's line drawn where `U` puts its words.
+ * told the app, and the frame's two lines: the footer's words `U` writes, and the two flags it reads
+ * and sets, drawn where the owner draws them.
  */
 const pageOn = (item: ItemDetail | null, options: { tracked?: boolean; rows?: LinkRow[] } = {}) => {
   const store = openStore(":memory:", fakeClock());
@@ -121,7 +122,10 @@ const pageOn = (item: ItemDetail | null, options: { tracked?: boolean; rows?: Li
   const app = createTestApp({
     columns: 80,
     rows: 2,
-    view: (frame) => text(frame, 0, 0, state.notice ?? "-"),
+    view: (frame) => {
+      text(frame, 0, 0, `notice: ${state.notice ?? "-"}`);
+      text(frame, 0, 1, `confirming ${state.confirming ? "yes" : "no"} updating ${state.updating ? "yes" : "no"}`);
+    },
     keys: (key, frame) => {
       const answer = keyPage(key, frame, page);
       answers.push(answer);
@@ -236,8 +240,10 @@ test("`U` asks before it writes the branch behind the PR's base", () => {
   const page = pageOn(behind());
 
   page.app.press("U");
-  expect(page.state.confirming).toBe(true);
-  expect(page.state.notice).toBe(null);
+  expect(page.line()).toContain("confirming yes");
+  // The question is up and nothing was written: the footer's line is not one of `U`'s notices.
+  expect(page.line()).toContain("notice: -");
+  expect(page.line()).toContain("updating no");
 });
 
 test("`U` says why it writes no branch, rather than that there is one to write", () => {
@@ -253,11 +259,14 @@ test("`U` says why it writes no branch, rather than that there is one to write",
 
 test("a second U while the write runs is answered with the footer's line, and asks nothing", () => {
   const page = pageOn(behind());
+  // No key on this page sets the flag: the write runs in the page's own async `update`, so the test
+  // seeds it and reads the two lines the frame draws.
   page.state.updating = true;
 
   page.app.press("U");
   expect(page.line()).toContain("Update already running");
-  expect(page.state.confirming).toBe(false);
+  // A notice, not a question: the next key does not write the branch.
+  expect(page.line()).toContain("confirming no");
 });
 
 test("`p` pins the Issue, unpins it, and is no PR's key", () => {

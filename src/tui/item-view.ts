@@ -11,11 +11,12 @@ import {
   type BranchUpdateResult,
   type Item,
   type ItemDetail,
+  linkRows,
+  type LinkRow,
   type ListedPR,
   type MergeState,
   type ReviewThread,
 } from "../github/index.ts";
-import { linkRows, type LinkRow } from "../github/index.ts";
 import { ago } from "../home.ts";
 import { itemMark, type Tone } from "../marks.ts";
 import type { Poller } from "../poller/index.ts";
@@ -759,7 +760,7 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
     detail,
     state,
     links: linksTab,
-    rows: (item) => rowsOf(item),
+    rows: rowsOf,
     pins: deps.store,
     open: deps.open,
     redraw: deps.redraw,
