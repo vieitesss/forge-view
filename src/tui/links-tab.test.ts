@@ -227,8 +227,8 @@ test("j and k move in the Links list, and enter names the Link's Item for the pa
   expect(page.text()).not.toContain("Links of acme/busy#7");
 });
 
-test("h, escape, L, q and ? close the Links list and send the page nowhere", () => {
-  for (const key of ["h", "escape", "L", "q", "?"]) {
+test("h, escape, L and q close the Links list and send the page nowhere", () => {
+  for (const key of ["h", "escape", "L", "q"]) {
     const page = linked();
     page.app.press("L");
     expect(page.text()).toContain("Links of acme/busy#7");
@@ -239,6 +239,18 @@ test("h, escape, L, q and ? close the Links list and send the page nowhere", () 
     expect(text).not.toContain("Links of acme/busy#7");
     expect(page.pushed).toEqual([]);
   }
+});
+
+// `?` is the app's key on every screen and over every box: the list leaves it alone, so the help the
+// app draws over the page is what it reaches (item-view.test.ts and home.test.ts prove the frame).
+test("`?` is not the list's key: it closes nothing", () => {
+  const page = linked();
+  page.app.press("L");
+
+  page.app.press("?");
+
+  expect(page.tab.open).toBe(true);
+  expect(page.text()).toContain("Links of acme/busy#7");
 });
 
 test("the Links list scrolls to keep the focused Link in view", () => {

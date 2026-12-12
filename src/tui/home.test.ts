@@ -1748,8 +1748,26 @@ test("o and y on a Link open and copy the Item it names, without leaving Home", 
   expect(screen.screen()[0]).toContain("Home");
 });
 
-test("esc, h, L, q and ? close Home's Links list without leaving Home", async () => {
-  for (const close of ["escape", "h", "L", "q", "?"]) {
+test("`?` over Home's Links list opens the help box, and the list is still there when it closes", async () => {
+  const screen = await linked();
+
+  screen.app.press("L");
+  expect(screen.text()).toContain("Links of acme/busy#7");
+
+  screen.app.press("?");
+  const box = screen.text();
+  expect(box).toContain("Keys on Home");
+  expect(box).toContain("Help: ? or esc close");
+
+  screen.app.press("?");
+  const back = screen.text();
+  expect(back).not.toContain("Keys on Home");
+  expect(back).toContain("Links of acme/busy#7");
+  expect(back).toContain("Links: j k move");
+});
+
+test("esc, h, L and q close Home's Links list without leaving Home", async () => {
+  for (const close of ["escape", "h", "L", "q"]) {
     const screen = await linked();
     screen.app.press("L");
     expect(screen.text()).toContain("Links of acme/busy#7");

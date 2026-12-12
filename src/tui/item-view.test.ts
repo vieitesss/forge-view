@@ -596,6 +596,28 @@ test("the Links list sits over the body pane, below the header and the tabs", ()
   expect(text).toContain("3 Diff");
 });
 
+test("`?` over the Links list opens the help box, and the list is still there when it closes", () => {
+  const page = show({ rows: 60 });
+  page.store.track("acme/busy");
+  page.store.putItem("acme/busy", 12, detail(issue("acme/busy", 12, { title: "Pin me" })));
+  page.store.putItem("acme/busy", 7, detail(pr("acme/busy", 7, { links: [link(12, "closing")] })));
+
+  page.app.press("L");
+  expect(page.text()).toContain("Links of acme/busy#7");
+
+  page.app.press("?");
+  const box = page.text();
+  expect(box).toContain("Keys on the Overview");
+  expect(box).toContain("Help: ? or esc close");
+
+  // The box closes on `?` as on every other screen, and the list it stood over was never closed.
+  page.app.press("?");
+  const back = page.text();
+  expect(back).not.toContain("Keys on the Overview");
+  expect(back).toContain("Links of acme/busy#7");
+  expect(back).toContain("Links: j k move");
+});
+
 test("the Links box clears its rows across the page, so the Diff's tree box never splices with it", () => {
   const page = show({ columns: 120, rows: 30 });
   page.store.track("acme/busy");

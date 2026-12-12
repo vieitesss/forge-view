@@ -159,7 +159,8 @@ export function answerLink(answer: PaneIntent, frame: Frame, open: (url: string)
 
 /**
  * The keys the Links list answers. It holds the page until it closes: the keys that would leave the
- * page close it instead. `enter` and `l` say which Item the page puts on top of this one, and the
+ * page close it instead — but `?`, which opens the help over any screen and any box, reaches the app
+ * as it does everywhere else. `enter` and `l` say which Item the page puts on top of this one, and the
  * page does it, as it does the Diff's and the History's own answers.
  */
 export function keyLinks(tab: LinksTab, input: Key, rows: readonly LinkRow[]): boolean | PaneIntent {
@@ -169,7 +170,7 @@ export function keyLinks(tab: LinksTab, input: Key, rows: readonly LinkRow[]): b
   // The cache can shrink under the open list: the focus follows the Links that remain.
   tab.focus = Math.max(0, Math.min(tab.focus, last));
   // The list holds the page: the keys that would leave the page close the list instead.
-  if (input.name === "escape" || (plain && (input.text === "h" || input.text === "L" || input.text === "q" || input.text === "?"))) {
+  if (input.name === "escape" || (plain && (input.text === "h" || input.text === "L" || input.text === "q"))) {
     tab.open = false;
     return true;
   }
