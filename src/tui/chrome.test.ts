@@ -2,7 +2,7 @@ import { afterEach, expect, test } from "bun:test";
 import { createTestApp, text, widthOf, type Frame, type Rect } from "tui";
 
 import type { PollerStatus } from "../poller/index.ts";
-import { commonHints, cornerText, coverPanes, drawCopied, drawFloatingBox, drawHelp, drawPane, footerHints, splitPanes, type HelpView } from "./chrome.ts";
+import { commonHints, cornerText, coverPanes, drawCopied, drawFloatingBox, drawHelp, drawPane, drawTabRow, footerHints, splitPanes, type HelpView } from "./chrome.ts";
 import { DARK, LIGHT, usePalette } from "./palette.ts";
 
 /** Each test draws in the light scheme, whatever one it switched to. */
@@ -152,6 +152,46 @@ test("a floating box draws the same in the light and the dark palette", () => {
   const dark = shot();
 
   expect(dark).toEqual(light);
+});
+
+test("a tab row draws its number as a key hint: bold, the count in the label beside it plain", () => {
+  const app = createTestApp({
+    columns: 44,
+    rows: 4,
+    view: (frame: Frame) => drawTabRow(frame, { x: 0, y: 1, columns: frame.rect.columns, rows: 1 }, ["PRs · open · 1", "Issues · open · 18"], 0),
+    keys: () => false,
+  });
+  app.settle();
+  const row = app.screen()[1] ?? "";
+
+  // The number that opens the tab is drawn bold, as the `?` box draws its shortcuts: the count the
+  // label carries is not, so `1` and `· 1` never read alike.
+  expect(row).toStartWith(" 1 PRs · open · 1    2 Issues · open · 18");
+  expect(app.cell(1, 1).text).toBe("1");
+  expect(app.cell(1, 1).bold).toBe(true);
+  expect(app.cell(row.indexOf("PRs"), 1).bold).toBe(false);
+  expect(app.cell(row.indexOf("· 1") + 2, 1).bold).toBe(false);
+
+  // The tab that has the keys stays inverse across its number and its label; the other is muted,
+  // its number bold all the same.
+  expect(app.cell(1, 1).inverse).toBe(true);
+  expect(app.cell(row.indexOf("PRs"), 1).inverse).toBe(true);
+  const second = row.indexOf("2 Issues");
+  expect(app.cell(second, 1).bold).toBe(true);
+  expect(app.cell(second, 1).dim).toBe(true);
+  expect(app.cell(second, 1).inverse).toBe(false);
+});
+
+test("a tab row cut at the row's edge goes on drawing its label to the last column", () => {
+  const app = createTestApp({
+    columns: 12,
+    rows: 3,
+    view: (frame: Frame) => drawTabRow(frame, { x: 0, y: 1, columns: frame.rect.columns, rows: 1 }, ["PRs · open · 1", "Issues · open · 18"], 0),
+    keys: () => false,
+  });
+  app.settle();
+
+  expect(app.screen()[1]).toBe(" 1 PRs · op…");
 });
 
 test("the `y` popup is a floating box titled Copied, holding the link it copied", () => {

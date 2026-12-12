@@ -2,7 +2,7 @@
 // under the body, the footer, the box `y` raises, and the help box `?` opens. Every screen shares
 // these, so they live here rather than in each one.
 
-import { drawBox, paint, split, text, truncate, widthOf, type Frame, type Key, type Rect } from "tui";
+import { drawBox, mergeStyles, paint, split, text, truncate, widthOf, type Frame, type Key, type Rect } from "tui";
 
 import type { PollerStatus } from "../poller/index.ts";
 import { palette } from "./palette.ts";
@@ -32,8 +32,10 @@ export function drawRule(frame: Frame, rule: Rect): void {
 
 /**
  * A row of tabs: each label with the number that opens it, the active one inverse and the others
- * muted, two blank columns apart, cut to the row's width. Every screen with tabs draws through this,
- * so the Item page's tabs and the Repository view's cannot say the same thing differently.
+ * muted, two blank columns apart, cut to the row's width. The number is a key hint, bold as the `?`
+ * box draws its shortcuts, so it never reads as the count the label carries beside it. Every screen
+ * with tabs draws through this, so the Item page's tabs and the Repository view's cannot say the
+ * same thing differently.
  */
 export function drawTabRow(frame: Frame, row: Rect, labels: readonly string[], active: number): void {
   const { styles, theme } = frame;
@@ -41,8 +43,19 @@ export function drawTabRow(frame: Frame, row: Rect, labels: readonly string[], a
   labels.forEach((label, index) => {
     const room = row.x + row.columns - x;
     if (room <= 0) return;
-    const style = index === active ? styles.style({ inverse: true }) : styles.style(theme.muted);
-    x = text(frame, x, row.y, truncate(` ${index + 1} ${label} `, room), style, row) + 2;
+    const on = index === active;
+    const wide = truncate(` ${index + 1} ${label} `, room);
+    const number = ` ${index + 1} `;
+    const base = on ? styles.style({ inverse: true }) : styles.style(theme.muted);
+    // A tab too narrow for its number draws what fits as one, number and all.
+    if (widthOf(number) > room) {
+      x = text(frame, x, row.y, wide, base, row) + 2;
+      return;
+    }
+    const hint = on ? styles.style({ inverse: true, bold: true }) : styles.style(mergeStyles(theme.muted, { bold: true }));
+    text(frame, x, row.y, number, hint, row);
+    text(frame, x + widthOf(number), row.y, wide.slice(number.length), base, row);
+    x += widthOf(wide) + 2;
   });
 }
 
