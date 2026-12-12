@@ -1,35 +1,33 @@
 # Tracking
 
-The Allowlist is the owner's set of Tracked Repositories. Only those are fetched or shown. The owner tracks a repository from Search or from its not-tracked page, and untracks one from its sidebar entry (website) or with `x` (TUI). Untracking stops its Agent Sessions and forgets everything held about it. The CLI does the same from the shell.
+The Allowlist is the owner's set of Tracked Repositories. Only those are fetched or shown. The owner tracks a repository from Search or the CLI, and untracks one with `x` in the Repository view or from the CLI. Untracking forgets everything Forge View holds about that repository: its cached Items, its Pinned Issues, its Links and its fetch errors. The CLI does the same from the shell.
 
 ## Sub-features
 
-- `track.search`: a `repo#N` reference or GitHub link to an untracked repository offers Track in Search. Enter tracks it and opens the page.
-- `track.page`: `/repo/owner/name` for an untracked repository shows `button[data-track="owner/name"]`. `/item/owner/name/N` also carries `data-track-number`.
-- `untrack.sidebar`: right-click a sidebar entry (`a[data-sidebar-repo]`) to get a one-item menu, **Untrack**. A repository with Pinned Issues or Agent Sessions asks first in a dialog (`Untrack owner/name?`, with **Untrack** and **Cancel**).
-- `untrack.tui`: `x` in the Repository view, then answer `y`.
-- `allowlist.cli`: `bun src/main.ts track owner/name`, `untrack owner/name` and `list`. These print and exit. Track fails on a repository GitHub does not have.
+- `track.search`: a `repo#N` reference or GitHub link to an untracked repository offers `Track owner/name` in Search. `enter` tracks it, fetches its Items and opens its Repository view.
+- `track.cli`: `bun src/main.ts track owner/name` adds a repository and prints it. It fails with `owner/name not found, or you have no access` and exit 1 on a repository GitHub does not have.
+- `untrack.tui`: `x` in the Repository view asks `Untrack owner/name? y/n`; with Pinned Issues it says what they lose first: `Untrack owner/name? Its 1 Pinned Issue will be deleted. y/n`. `y` untracks, `n` cancels.
+- `untrack.cli`: `bun src/main.ts untrack owner/name` removes it and prints `untracked owner/name`.
+- `allowlist.cli`: `bun src/main.ts list` prints the Tracked Repositories, one per line and nothing when the Allowlist is empty; `bun src/main.ts home` prints what Home shows from the cache.
 
 ## How to get to it (user POV)
 
-- Website: Search, the not-tracked page, or the sidebar's right-click menu.
-- TUI: Search's Track offer, or `x` in the Repository view.
-- Shell: `just track owner/name` or `bun src/main.ts track owner/name`.
+- Search's Track offer, with an untracked `owner/name` or `repo#N` reference.
+- `x` in the Repository view.
+- Shell: `bun src/main.ts track owner/name`, `untrack owner/name`, `list`.
 
 ## Driving it with fvv
 
-Preconditions: a store you own (the sandbox started by `fvv sandbox`, or the `fvv web` store), and a second public repository to add, such as `firestartr-pro/firestartr`.
+Preconditions: a store you own — the sandbox store the TUI runs on, or the `--fresh` session store — and a second public repository to add, such as `firestartr-pro/firestartr`. Never run a mutating command without `FORGE_VIEW_DB`.
 
-- **Website, track from the page:** in a `fvv web` spec started with `prefapp/daggerverse`:
-  1. Open `/repo/firestartr-pro/firestartr` and screenshot the not-tracked page.
-  2. Tap `button[data-track="firestartr-pro/firestartr"]`.
-  3. Expect `a[data-sidebar-repo="firestartr-pro/firestartr"]` and `a.item-ref` rows, then screenshot.
-- **Website, untrack:** right-click the sidebar entry with `browser.mouse` or a `contextmenu` dispatch, screenshot the menu, and tap **Untrack**. Expect the entry to be gone. Add a second repository first and untrack that one, not the first. Check the first is still there.
-- **Side effect:** after a sandbox run, `FORGE_VIEW_DB=.sandbox/forge-view.db bun src/main.ts list` must list exactly the expected set. Save that output into `$E`.
-- **CLI:** `FORGE_VIEW_DB=.sandbox/forge-view.db bun src/main.ts track nope/does-not-exist; echo "exit $?"` must fail with exit 1 and a message. Capture stdout, stderr and the exit code.
+- **Track from Search:** `bun run fvv tui start --fresh`, then `/`, `bun run fvv tui keys -l "prefapp/daggerverse#517"`, `bun run fvv tui wait "not tracked" 30`. Snap the offer, `bun run fvv tui keys Enter`, and `bun run fvv tui wait "1/2 PRs/Issues" 90`: the Repository view opens, `loading…` first, then its counts.
+- **Untrack:** in the Repository view, `bun run fvv tui keys x`, `bun run fvv tui wait "Untrack" 20`; snap the question. Pin an Issue first to see the count: `Untrack prefapp/daggerverse? Its 1 Pinned Issue will be deleted. y/n`. `y` untracks and Home draws `No Tracked Repositories yet` when it was the last one.
+- **Side effect:** after a `--fresh` session, read the session's store: `FORGE_VIEW_DB=.verify/stores/<session>.db bun src/main.ts list` must print exactly the expected set, and `home` must show no trace of what was untracked. Save both outputs into `$E`.
+- **CLI:** `FORGE_VIEW_DB=<a store of your own> bun src/main.ts track nope/does-not-exist; echo "exit $?"` must print `nope/does-not-exist not found, or you have no access` and exit 1. Capture stdout, stderr and the exit code.
 
 ## Gotchas
 
 - Never run the CLI without `FORGE_VIEW_DB`. The default is the owner's `~/.forge-view/forge-view.db`.
-- `bun run fvv sandbox owner/name` and `bun run fvv tui start owner/name` track into the sandbox store. That is the launch path, not proof of `track.*`. Prove tracking through the UI paths above.
-- Untracking a repository with Pinned Issues or Agent Sessions shows a confirm dialog, and without them it does not. Know which case your store is in.
+- `bun run fvv tui start owner/name` and `bun run sandbox owner/name` track into the sandbox store. That is the launch path, not proof of `track.*`. Prove tracking through the UI or CLI paths above.
+- Untracking asks with the count of Pinned Issues and not otherwise: a repository without pins untracks on one keypress with the plain question.
+- Untracking the last Tracked Repository leaves Home on `No Tracked Repositories yet`; the screens opened from it are gone with it.

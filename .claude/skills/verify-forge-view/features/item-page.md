@@ -1,39 +1,39 @@
 # Item page
 
-The Item page shows one issue or PR: state badge, reference, title, health (checks, review, branch), the body, its History, its Diff (PRs only) and its Links drawn as a Relation Graph. It also offers pin (issues), Update branch (PRs behind their base), Request Copilot review and the Agent Panel. The TUI has the same page, with tabs `1 Overview  2 History  3 Diff` and a Links list.
+The Item page shows one issue or PR: state badge, reference, title, its flags (review, checks, Copilot's verdict, pin), the body, its History, its Diff (PRs only) and its Links list. It also offers pin (issues) and Update branch (PRs behind their base).
 
 ## Sub-features
 
-- `item.header`: a state badge (`open`, `closed` or `merged`), `owner/name#N`, and `#item-title`. TUI header: `Home › #N`.
-- `item.tabs`: Overview, History and Diff (`a[data-tab=…]`; Diff only on PRs). TUI: `1`, `2`, `3`, with `tab` cycling.
-- `item.diff`: stacked or split view (`[data-diff-view="stacked"|"split"]`). TUI: `s` and `t` toggle split and wrap, remembered in the store's settings.
-- `item.links`: the Relation Graph (`#graph`) on the website. TUI: `L` opens the Links list.
-- `item.pin`: `button[data-pin]` on issues toggles `aria-pressed` and Home's Pinned Issues. TUI: `p`.
-- `item.update-branch`: `button[data-update-branch]` merges base into a PR that is behind. TUI: `U`, then `Update branch? y/n`. **Writes to GitHub.**
-- `item.copilot`: the `[data-copilot]` control requests a Copilot review. **Writes to GitHub.**
-- `item.agent`: the Agent Panel (`#agent-panel`), opened by the Agent button, `\` or ⌘⇧K: a Thread, PR Body Update, Conflict Resolution. Implement opens a Rex terminal. **Runs the real `claude` CLI, and some commands write to GitHub.**
-- `item.missing`: an Item that never arrives says `not found`, or `not tracked` for an untracked repository.
+- `item.header`: a state badge (`open`, `closed` or `merged`), `owner/name#N`, the title, and the trail of screens the page was opened from: `Home › #N`, `Home › owner/name › #N`, or `Home › #508 › #517` when it was opened from another Item.
+- `item.flags`: the review decision, the checks (`1/1 checks failing`), Copilot's verdict on a PR, and the Link count (`3 Links`); an Issue adds `pinned on Home` once pinned, and `sub-issue of #N` when its parent is known.
+- `item.tabs`: `1 Overview`, `2 History` and `3 Diff` (PRs only), each tab labelled with what it holds (`2 History · 1`, `3 Diff · 35 files`). At 150 columns or wider the Overview draws both panes and `tab` moves between them; below that it is one tab at a time.
+- `item.diff`: the Files tree with each file's `+N −M` and the total, and the diff beside it. `s` toggles split and stacked and remembers it in the store's settings; `w` toggles wrap; `t` toggles the tree; `] [` step files, `} {` hunks, `space` folds.
+- `item.history`: the timeline's events, newest first, as a commit with its sha, author and age; `space` folds, `gd` opens a thread in the Diff.
+- `item.links`: `L` opens the Links list, titled `Links of owner/name#N` with its count, grouped (`Closing Links`, `Relates to`); `enter` follows one, `esc` or `L` closes.
+- `item.pin`: `p` pins or unpins an Issue; the flags gain `pinned on Home` and Home's Pinned Issues follow.
+- `item.update-branch`: `U` on a PR behind its base asks `Update branch? y/n`; `y` merges the base into it. **Writes to GitHub.**
+- `item.missing`: an Item GitHub does not have says `not found`, with footer `R reload · ? help · q back`.
 
 ## How to get to it (user POV)
 
-- Website: an `a.item-ref` row on Home or the Repository view, a Search hit, a Link in the graph, or the URL `/item/owner/name/N`.
-- TUI: `enter` on a Home or Repository row, Enter on a Search hit, or `enter` in the Links list.
+- `enter` on a Home or Repository row.
+- `enter` on a Search hit.
+- `enter` in the Links list.
 
 ## Driving it with fvv
 
-Preconditions: `prefapp/daggerverse` is tracked. PR #508 is open, with 5 Links, as of 2026-12-09.
+Preconditions: `prefapp/daggerverse` is tracked. PR #517 is open with 35 files and 3 Links, and Issue #518 is open, as of 2026-12-12. PR #508 has no changed files, so it draws an empty Diff.
 
-- **Website read-only:** in a `fvv web` spec, open `/item/prefapp/daggerverse/508`. Wait for `#item-title` and for `.skel` to reach a count of 0, then screenshot. Tap `a[data-tab="diff"]`, wait for `[data-pane="diff"]`, then screenshot. Tap `a[data-tab="history"]` and screenshot.
-- **Website pin:** use an issue of `prefapp/daggerverse`, never a PR. Tap `button[data-pin]` and expect `aria-pressed="true"`. Open `/` and expect the issue there. Unpin afterwards inside the same spec, or let the fresh store discard it.
-- **TUI:**
-  1. Start at 150 columns or wider (`bun run fvv tui start --size 170x40 prefapp/daggerverse`), reach `#508` through Search (see [search](./search.md)) and snap the Overview: both panes show.
-  2. Press `3` and snap the Diff. Press `s` and snap the split view.
-  3. Press `L` and run `bun run fvv tui wait "Links: j k move"`. Snap, then press `Escape`.
-- **Agent Panel views without running an agent:** seed a Thread state with `bun scripts/try-thread.ts <db> owner/name N empty|open|waiting|failed`, as `test/e2e/thread-composer.e2e.ts` does, then open the page.
+- **Read-only walk, from Search:** `bun run fvv tui start --size 170x40 prefapp/daggerverse`, then `/`, `bun run fvv tui keys -l "prefapp/daggerverse#517"`, `bun run fvv tui keys Enter`. Wait for `Home › ` and snap the Overview: header, flags, tabs and both panes.
+- **Diff:** `bun run fvv tui keys 3`, `bun run fvv tui wait "s split" 60`, snap the Files tree and the diff; `bun run fvv tui keys s`, snap the split view; `bun run fvv tui keys w` and snap.
+- **History:** `bun run fvv tui keys 2`, `bun run fvv tui wait "j k move · d u page" 60`, snap.
+- **Links:** `bun run fvv tui keys 1`, then `L`; `bun run fvv tui wait "Links: j k move" 60`, snap, `Escape`.
+- **Pin:** from an Issue (an Issue of the Repository view, see [repository-view](./repository-view.md)), `p`, snap the flags saying `pinned on Home`, then `FORGE_VIEW_DB=<store> bun src/main.ts home` lists it.
+- **Missing Item:** `/`, `prefapp/daggerverse#99999`, `Enter`: the page says `not found` with footer `R reload · ? help · q back`.
 
 ## Gotchas
 
-- The Item page's body loads after the header: a screenshot right after `#item-title` shows grey skeleton bars. Wait for `.skel` to reach a count of 0 first.
-- Update branch, Copilot review and every Agent Panel command act on real GitHub or run a real agent. Only drive them on a PR the owner names for the run, and record the GitHub-side result with `gh pr view`.
-- Diff split needs room: it shows at a diff area of 120 columns or more, so the default 120x30 TUI is too narrow for it. Start the TUI wider (`bun run fvv tui start --size 170x40 prefapp/daggerverse`) before you judge split; at 170x40 the tree and the split diff both show.
-- The History tab in the TUI is still a placeholder (`History: tui-history draws this tab.`).
+- The body loads after the header: a snap right after the trail appears may still show `loading…` in the corner. Wait for `fetched … ago` before you judge the body.
+- Update branch writes to GitHub. Only drive it on a PR the owner names for the run, and record the GitHub-side result with `gh pr view`.
+- Split needs room: the diff area must be 120 columns or more, and the tree takes some of them, so at 170 columns the diff starts stacked and `s` splits it. Below 150 columns the page drops `< > = split` altogether.
+- An untracked repository never reaches this page: Search says `not tracked` and offers Track instead. So `not found` is the only missing state the TUI draws.

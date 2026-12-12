@@ -1,34 +1,33 @@
 # Repository view
 
-The Repository view lists one Tracked Repository's pull requests and issues, split into open and closed, with counts. Each row opens its Item page. On the website it is `/repo/owner/name`. In the TUI it is a screen with a PRs tab, an Issues tab and a Preview.
+The Repository view lists one Tracked Repository's pull requests and issues, split into open and closed, with counts per tab and a Preview of the focused Item.
 
 ## Sub-features
 
-- `repo.tabs`: **Pull requests (N)** and **Issues (N)** tabs (`a[data-tab="prs"]`, `a[data-tab="issues"]`). TUI: `1` and `2`.
-- `repo.state`: **N Open** and **N Closed** toggles within a tab (`[data-list="open"]`, `[data-list="closed"]`). TUI: `c`.
-- `repo.open-item`: a row (`a.item-ref`) opens `/item/owner/name/N`. TUI: `enter`.
-- `repo.pin`: TUI `p` pins or unpins the focused issue.
-- `repo.untrack`: TUI `x` asks, then untracks. On the website, untracking is in the sidebar's right-click menu. See [tracking](./tracking.md).
-- `repo.not-tracked`: an untracked `owner/name` shows a not-tracked page with **Track**.
+- `repo.tabs`: `1 PRs` and `2 Issues`, each tab labelled with its count and the state it shows (`1 PRs · open · 10`). Below 150 columns the Preview is a tab and `tab` switches to it.
+- `repo.state`: `c` toggles open and closed within the tab (`2 Issues · closed · 4`).
+- `repo.open-item`: `enter` opens the focused Item.
+- `repo.pin`: `p` pins or unpins the focused Issue; the row gains a pin mark.
+- `repo.untrack`: `x` asks `Untrack owner/name? y/n`, or `Untrack owner/name? Its N Pinned Issue(s) will be deleted. y/n`; `y` untracks and Home takes over. See [tracking](./tracking.md).
+- `repo.stack`: `q` backs out to the screen the repository was opened from.
 
 ## How to get to it (user POV)
 
-- Website: a sidebar entry (`a[data-sidebar-repo="owner/name"]`), a repository hit in Search, or the URL.
-- TUI: `r` on a Home row, or a repository hit in `/` Search.
+- `r` on a Home row.
+- The `Tracked Repositories` hit in `/` Search, and `enter` on a `not tracked` reference, which tracks the repository and opens this view.
 
 ## Driving it with fvv
 
-Preconditions: `prefapp/daggerverse` is tracked. As of 2026-12-09 it has 9 open PRs, 9 closed PRs and 25 issues.
+Preconditions: `prefapp/daggerverse` is tracked. As of 2026-12-12 it has 10 open PRs, 9 closed PRs and 26 open issues.
 
-- **Website lists:** in a `fvv web` spec, open `/repo/prefapp/daggerverse` and wait for `a.item-ref` (attached, up to 60 s). Screenshot. Tap `a[data-tab="issues"]` and screenshot. Tap the Closed toggle and screenshot. Assert that the tab labels' counts match the rows shown.
-- **Website open:** tap a non-first `a.item-ref`, then expect `#item-title` to equal that row's text.
-- **TUI:**
-  1. From Home, press `/`, type `daggerverse`, and press Enter on the repository hit. Or press `r` on a Home row.
-  2. Run `bun run fvv tui wait "1/2 PRs/Issues"` and snap.
-  3. Press `2` and snap (issues). Press `c` and snap (closed).
+1. `bun run fvv tui start --size 170x40 prefapp/daggerverse`, dismiss the first key, then `/`, `bun run fvv tui keys -l "prefapp/daggerverse"`, and `bun run fvv tui keys Enter` on the `Tracked Repositories` hit.
+2. `bun run fvv tui wait "1/2 PRs/Issues" 60` and snap: the tab counts, the list and the Preview.
+3. `bun run fvv tui keys 2` and snap (issues); `c` and snap (closed); `c` back.
+4. `bun run fvv tui keys Enter` on a row: the Item page opens with the repository in its header trail.
 
 ## Gotchas
 
-- Panes not shown are still in the DOM. Wait for `state: 'attached'`, or scope to the visible `[data-pane]`.
-- The tab counts come from GitHub at fetch time. Re-read them rather than hard-coding them in a spec.
-- In the TUI, `p` is pin/unpin. Its help says `p` also switches to PRs in a half chord. Prefer `1`/`2` for tabs.
+- The tab counts come from GitHub at fetch time and the list follows them. Re-read them rather than hard-coding them in a drive.
+- A repository nothing has fetched yet draws `loading…` in the corner and empty tab counts; wait for `fetched … ago` before judging the list.
+- Below 150 columns the Preview is a tab, not a pane, and `J/K scroll preview` still shows in the footer.
+- `p` pins only an Issue; on a PR row the footer says `p unpin` but there is nothing to pin.
