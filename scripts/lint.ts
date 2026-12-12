@@ -133,19 +133,24 @@ export const reExportRule: Rule = {
 };
 
 /**
- * A folder's `index.ts` is the one module every caller imports the folder through, so an import that
- * names a file inside `src/github/` or `src/store/` reaches past it and pins the folder's own shape.
+ * The folders whose `index.ts` every caller imports them through: an import that names a file inside
+ * one of them reaches past it and pins the folder's own shape.
  */
-const ENTRY = "import the folder's index.ts (src/github/index.ts or src/store/index.ts), not a file inside it";
+const FOLDERS = ["github", "store"];
+
+/** What such an import is told, with the entries it should have named. */
+const ENTRY = `import the folder's index.ts (${FOLDERS.map((folder) => `src/${folder}/index.ts`).join(" or ")}), not a file inside it`;
 
 /** The module one import line names, when it names one: `from "…"` or a dynamic `import("…")`. */
 const specifierOf = (line: string): string | undefined =>
   /\bfrom\s*["']([^"']+)["']/.exec(line)?.[1] ?? /\bimport\s*\(\s*["']([^"']+)["']/.exec(line)?.[1];
 
-/** Whether a specifier names a file inside one of the two folders, rather than that folder's entry. */
+/** Whether a relative specifier names a file inside one of the folders, rather than that folder's
+ * entry. A package path that happens to hold a folder's name names no file in this repo. */
 const reachesInside = (specifier: string): boolean => {
+  if (!specifier.startsWith(".")) return false;
   const parts = specifier.split("/");
-  const at = parts.findIndex((part) => part === "github" || part === "store");
+  const at = parts.findIndex((part) => FOLDERS.includes(part));
   return at >= 0 && parts.length > at + 1 && parts[at + 1] !== "index.ts";
 };
 
