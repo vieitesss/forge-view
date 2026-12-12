@@ -5,7 +5,7 @@
 //   bun scripts/deps-check.ts
 //       One line per orphan directory under node_modules, exit 1; silent and exit 0 when the two agree.
 
-import { existsSync, readdirSync } from "node:fs";
+import { existsSync, readdirSync, type Dirent } from "node:fs";
 import { join } from "node:path";
 
 const root = join(import.meta.dir, "..");
@@ -31,6 +31,12 @@ const topLevel = (key: string): string => {
  */
 const readLock = (path: string): Lock => require(path) as Lock;
 
+/**
+ * Whether `entry` is a package. A symlink is one: tsc resolves an import through the link, and a
+ * clean install has no symlink under node_modules but `.bin`, which the dot-directories below skip.
+ */
+const isPackage = (entry: Dirent): boolean => entry.isDirectory() || entry.isSymbolicLink();
+
 /** The top-level package names `lock` lists. */
 const lockNames = (lock: Lock): Set<string> => new Set(Object.keys(lock.packages ?? {}).map(topLevel));
 
@@ -47,13 +53,13 @@ const installed = (root: string): string[] => {
   if (!existsSync(directory)) return [];
   const names: string[] = [];
   for (const entry of readdirSync(directory, { withFileTypes: true })) {
-    if (!entry.isDirectory() || entry.name.startsWith(".")) continue;
+    if (!isPackage(entry) || entry.name.startsWith(".")) continue;
     if (!entry.name.startsWith("@")) {
       names.push(entry.name);
       continue;
     }
     for (const scoped of readdirSync(join(directory, entry.name), { withFileTypes: true }))
-      if (scoped.isDirectory()) names.push(`${entry.name}/${scoped.name}`);
+      if (isPackage(scoped)) names.push(`${entry.name}/${scoped.name}`);
   }
   return names;
 };
