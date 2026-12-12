@@ -37,8 +37,8 @@ export interface ListSpec<T> {
    * Preview takes the keys: an Item's does, even when its body fits; a repository's summary does not. */
   beside(frame: Frame, box: Rect, stop: T | null, now: number, view: PreviewView, focused: boolean): boolean;
   /** Whether `tab` moves the keys between the list and the Preview beside it. A screen whose `tab`
-   * already does something else — the Repository view's switches tabs — leaves it out. A Preview
-   * that `beside` says takes no keys keeps `tab` in the list while it is drawn. */
+   * does something else leaves it out. A Preview that `beside` says takes no keys keeps `tab` in
+   * the list while it is drawn. */
   tabFocus?: boolean;
 }
 
@@ -98,8 +98,6 @@ export interface ListScreen<T> {
   /** Puts the keys on the stop the list opens on, and the list back to its top: another list's rows
    * have another first Item. */
   reset(): void;
-  /** Whether a `g` waits for the key that finishes its chord: a screen with more than `gg` asks. */
-  awaitingG(): boolean;
   /** Whether the last draw put a Preview beside the list: the footer says its keys only then. */
   previewDrawn(): boolean;
 }
@@ -262,7 +260,6 @@ export function createListScreen<T>(spec: ListSpec<T>, deps: ListDeps): ListScre
     focus: () => where,
     move,
     reset,
-    awaitingG: () => chord.waiting(),
     previewDrawn: () => besideDrawn,
   };
 }

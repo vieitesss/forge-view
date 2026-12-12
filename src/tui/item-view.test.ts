@@ -327,28 +327,47 @@ test("1, 2 and 3 switch tabs, and so do go, gh and gd", () => {
   expect(page.text()).toContain("Body of 7");
 });
 
-test("tab cycles the tabs, and hands the keys to the Diff on its own tab", () => {
-  const page = show();
+test("below 150 columns tab does nothing: 1 and 2 and go/gh/gd are the Item's tab keys", () => {
+  const page = show({ columns: 120, rows: 30 });
   page.store.track("acme/busy");
   page.store.putItem("acme/busy", 7, withFiles());
 
+  // One pane is the page: `tab` has no second pane to move the keys to, so it leaves the Overview
+  // where it is, and no number of presses reaches the Diff.
   page.app.press("tab");
+  expect(page.text()).toContain("Body of 7");
+  page.app.press("tab");
+  expect(page.text()).toContain("Body of 7");
+  expect(page.text()).not.toContain("same line");
+
+  // The numbers and the chords are the tabs' own keys.
+  page.app.press("2");
   expect(page.text()).toContain("space fold");
   page.app.press("tab");
-  expect(page.text()).toContain("same line");
-  // The Diff answers `tab` itself: the Item's cycle stops there, and comes back on its number.
-  page.app.press("tab");
-  expect(page.text()).toContain("same line");
-  page.app.press("1");
+  expect(page.text()).toContain("space fold");
+  page.app.press("g");
+  page.app.press("o");
   expect(page.text()).toContain("Body of 7");
+  page.app.press("g");
+  page.app.press("h");
+  expect(page.text()).toContain("space fold");
+  page.app.press("3");
+  expect(page.text()).toContain("same line");
+});
 
-  const issuePage = show({ number: 12 });
-  issuePage.store.track("acme/busy");
-  issuePage.store.putItem("acme/busy", 12, detail(issue("acme/busy", 12)));
-  issuePage.app.press("tab");
-  expect(issuePage.text()).toContain("space fold");
-  issuePage.app.press("tab");
-  expect(issuePage.text()).toContain("Body of 12");
+test("at 150 columns or wider tab moves the keys between the Overview and the History, switching no tab", () => {
+  const page = show({ columns: 160, rows: 30 });
+  page.store.track("acme/busy");
+  page.store.putItem("acme/busy", 7, detail(pr("acme/busy", 7), { comments: notes(12) }));
+
+  // The Overview has the keys, so the History's cursor wears no band.
+  expect(bandedRows(page)).toEqual([]);
+  page.app.press("tab");
+  expect(bandOf(page)).toContain("user01");
+  // The tab on screen is still the Overview.
+  expect(page.text()).toContain("Body of 7");
+  page.app.press("tab");
+  expect(bandedRows(page)).toEqual([]);
 });
 
 test("j and k scroll the Overview, d and u half a page, gg and G the ends", () => {
@@ -2620,13 +2639,12 @@ test("`?` names the tab and groups the page's keys, and lists every key the page
     expect(overview).toContain("? or esc close");
     expect(overview).toContain("Help: ? or esc close");
     for (const name of ["Everywhere", "Item page"]) expect(overview).toContain(name);
-    for (const key of ["j k, ↑ ↓", "d u, ctrl-d ctrl-u", "gg / G", "/", "R", "?", "q h esc", "ctrl-c", "1 2 3", "go gh gd", "L", "U", "tab", "< > =", "p", "o", "y"]) {
+    for (const key of ["j k, ↑ ↓", "d u, ctrl-d ctrl-u", "gg / G", "/", "R", "?", "q h esc", "ctrl-c", "1 2 3", "go gh gd", "L", "U", "< > =", "p", "o", "y"]) {
       expect(overview).toContain(key);
     }
-    // `tab` cycles the tabs and, with the two panes drawn, goes between them: the keymap's one
-    // meaning, told once.
-    expect(overview).toContain("cycle tabs; at 150 columns or wider, switch panes");
-    expect(overview.match(/cycle tabs/g)).toHaveLength(1);
+    // `tab` is offered only where it does something: the two panes, at 150 columns or wider.
+    expect(overview.includes("switch between the Overview and the History")).toBe(columns >= 150);
+    expect(overview).not.toContain("cycle tabs");
     page.app.press("?");
 
     // The History: its own entry list words the movement, and owns the keys the entries answer.
@@ -2635,11 +2653,11 @@ test("`?` names the tab and groups the page's keys, and lists every key the page
     const history = page.text();
     expect(history).toContain("Keys on the History");
     for (const name of ["Everywhere", "Item page", "History"]) expect(history).toContain(name);
-    for (const key of ["j k, ↑ ↓", "d u, ctrl-d ctrl-u", "gg / G", "/", "R", "?", "q esc", "ctrl-c", "1 2 3", "go gh gd", "L", "U", "tab", "< > =", "p", "space", "h l", "gd", "o / y"]) {
+    for (const key of ["j k, ↑ ↓", "d u, ctrl-d ctrl-u", "gg / G", "/", "R", "?", "q esc", "ctrl-c", "1 2 3", "go gh gd", "L", "U", "< > =", "p", "space", "h l", "gd", "o / y"]) {
       expect(history).toContain(key);
     }
-    expect(history).toContain("cycle tabs; at 150 columns or wider, switch panes");
-    expect(history.match(/cycle tabs/g)).toHaveLength(1);
+    expect(history.includes("switch between the Overview and the History")).toBe(columns >= 150);
+    expect(history).not.toContain("cycle tabs");
     page.app.press("?");
 
     // The Diff: every key the Diff answers, under the sections the keymap gives them.

@@ -99,9 +99,9 @@ const TAB_KEYS: readonly HelpEntry[] = [
   ["U", "update the branch when it is behind its base"],
 ];
 
-/** `tab` on the page's own tabs: it cycles them, and with the two panes drawn it goes between them.
- * The Diff lists the `tab` its tree answers instead. */
-const TAB_CYCLES: HelpEntry = ["tab", "cycle tabs; at 150 columns or wider, switch panes"];
+/** `tab` on the page's own tabs: with the two panes drawn it goes between them, and the page offers
+ * it only there. The Diff lists the `tab` its tree answers instead. */
+const TAB_PANES: HelpEntry = ["tab", "switch between the Overview and the History"];
 
 /** The keys every tab answers, in the app's words and the tab's: what `j`/`k` and `gg`/`G` move
  * here, and how the owner gets back out — `h` acts inside the History and the Diff. */
@@ -116,22 +116,28 @@ const everywhere = (scroll: string, ends: string, back = "q h esc"): readonly He
   ["ctrl-c", "quit"],
 ];
 
+/** The page's own keys on a tab of its own: the tabs themselves, `tab` where the two panes are drawn
+ * — everywhere else it does nothing, so the page does not offer it — and that tab's other keys. */
+const pageKeys = (panes: boolean, rest: readonly HelpEntry[]): readonly HelpEntry[] => [
+  ...TAB_KEYS,
+  ...(panes ? [TAB_PANES] : []),
+  ...rest,
+];
+
 /** The keys, and what each does on the Overview: the ones every tab answers, then the tabs, the split
  * and the keys the body's own links answer. */
-const HELP: readonly HelpSection[] = [
+const overviewHelp = (panes: boolean): readonly HelpSection[] => [
   { name: EVERYWHERE, entries: everywhere("scroll the body", "first line / last line") },
   {
     name: "Item page",
-    entries: [
-      ...TAB_KEYS,
-      TAB_CYCLES,
+    entries: pageKeys(panes, [
       ["< > =", "narrow, widen or reset the split"],
       ["w", "wrap the code's long lines, or cut them at the pane's edge"],
       ["← →", "step the code sideways, with wrapping off"],
       ["p", "pin or unpin the Issue"],
       ["o", "open on GitHub"],
       ["y", "copy the link"],
-    ],
+    ]),
   },
 ];
 
@@ -143,11 +149,14 @@ const DIFF_TAB_HELP: readonly HelpSection[] = [
 ];
 
 /** The History's overlay: the keys every tab answers, the page's own, then every key the list does. */
-const HISTORY_TAB_HELP: readonly HelpSection[] = [
+const historyHelp = (panes: boolean): readonly HelpSection[] => [
   { name: EVERYWHERE, entries: everywhere("move between entries", "first / last entry", "q esc") },
   {
     name: "Item page",
-    entries: [...TAB_KEYS, TAB_CYCLES, ["< > =", "narrow, widen or reset the split"], ["p", "pin or unpin the Issue"]],
+    entries: pageKeys(panes, [
+      ["< > =", "narrow, widen or reset the split"],
+      ["p", "pin or unpin the Issue"],
+    ]),
   },
   {
     name: "History",
@@ -865,12 +874,11 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
       if (answer !== false) return paneAnswer(answer, frame);
     }
 
-    // `tab` cycles the tabs this Item has — so an Issue never lands on the Diff it has no tab for —
-    // except that with the two panes drawn it goes between them: they are the page.
+    // `tab` moves the keys between the two panes the wide page draws, and does nothing where it
+    // draws one: the tabs are the numbers' and `go`/`gh`/`gd`'s. The Diff answers its own `tab`.
     if (input.name === "tab") {
-      if (isWide(frame.rect.columns) && state.tab !== "diff") return tab(state.tab === "overview" ? "history" : "overview");
-      const cycle = TABS.filter((to) => to !== "diff" || detail?.item.kind === "pr");
-      return tab(cycle[(cycle.indexOf(state.tab) + 1) % cycle.length]!);
+      if (panes(frame.rect.columns)) return tab(state.tab === "overview" ? "history" : "overview");
+      return true;
     }
 
     // With the two panes drawn, `<` and `>` move the split and `=` puts it back to its default. They
@@ -909,8 +917,8 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
         : state.tab === "diff" && hasDiff()
           ? DIFF_TAB_HELP
           : state.tab === "history"
-            ? HISTORY_TAB_HELP
-            : HELP,
+            ? historyHelp(panes(state.columns))
+            : overviewHelp(panes(state.columns)),
     // Only a screen with an edge to drag takes the mouse: the page's two panes from `WIDE_COLUMNS`
     // up on every tab but the Diff's, and the Diff's own tree, which `t` hides.
     wantsMouse: () => (state.tab === "diff" ? diffView?.treeShown === true : panes(state.columns)),

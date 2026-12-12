@@ -34,8 +34,6 @@ export function feedChord(held: boolean, key: Key): FedChord {
 export interface GChord {
   /** Feeds one key: what it was to the chord. Every key that is not a plain `g` forgets a half one. */
   feed(key: Key): ChordAnswer;
-  /** Whether a `g` waits for its second: what the footer says the keys are on. */
-  waiting(): boolean;
   /** Forgets a half `g`, for a key a screen answers without feeding the chord, and for a move. */
   forget(): void;
 }
@@ -49,7 +47,6 @@ export function gChord(): GChord {
       held = fed.held;
       return fed.answer;
     },
-    waiting: () => held,
     forget: () => {
       held = false;
     },

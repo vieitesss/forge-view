@@ -197,7 +197,7 @@ test("a tab whose list is not cached says its name and list, with no count to be
   expect(row.trimEnd()).toBe([" 1 PRs · open ", " 2 Issues · open "].join("  ").trimEnd());
 });
 
-test("1 and 2 and gp and gi switch tabs, and c toggles only the tab on screen", async () => {
+test("1 and 2 switch tabs, and c toggles only the tab on screen", async () => {
   const screen = await repoView({ columns: 120, rows: 30 }, { openIssues: [issue("acme/busy", 12)], closedPRsLast30Days: [pr("acme/busy", 5, { state: "MERGED" }), pr("acme/busy", 6, { state: "CLOSED" })] });
 
   screen.app.press("2");
@@ -213,14 +213,6 @@ test("1 and 2 and gp and gi switch tabs, and c toggles only the tab on screen", 
   screen.app.press("c");
   expect(screen.text()).toContain(" 1 PRs · closed · 2");
   expect(screen.text()).toContain("#5 PR 5");
-
-  screen.app.press("g");
-  screen.app.press("i");
-  expect(screen.text()).toContain(" 2 Issues · closed · 0");
-
-  screen.app.press("g");
-  screen.app.press("p");
-  expect(screen.text()).toContain(" 1 PRs · closed · 2");
 });
 
 test("an empty list says src/repo.ts's words, and the closed ones say how far back they go", async () => {
@@ -484,8 +476,17 @@ test("a narrow terminal cuts the tab row cleanly, as the Item page's tabs are", 
   for (const line of screen.screen()) expect([...line].length).toBeLessThanOrEqual(30);
 });
 
-test("tab cycles the tabs, as the keymap says it does everywhere", async () => {
-  const screen = await repoView({ columns: 120, rows: 30 });
+test("tab switches the keys between the list and the Preview, and switches no tab", async () => {
+  const screen = await repoView({ columns: 120, rows: 30 }, { openIssues: [issue("acme/busy", 12)] });
+  /** The corner each box opens with: the list's, then the Preview's, heavy while the keys are in it. */
+  const corners = (): { list: string; preview: string } => {
+    const lines = screen.screen();
+    const preview = lines.find((line) => line.includes(" Preview ")) ?? "";
+    return {
+      list: (lines.find((line) => /^[┏┌]/.test(line)) ?? "")[0] ?? "",
+      preview: preview[preview.indexOf(" Preview ") - 1] ?? "",
+    };
+  };
   /** Whether the tab's label is drawn inverse, as the active tab is. */
   const active = (label: string): boolean => {
     const lines = screen.screen();
@@ -493,15 +494,24 @@ test("tab cycles the tabs, as the keymap says it does everywhere", async () => {
     return screen.app.cell((lines[y] ?? "").indexOf(label), y).inverse;
   };
 
-  expect(active("PRs · open · 1")).toBe(true);
+  expect(corners()).toEqual({ list: "┏", preview: "┌" });
 
   screen.app.press("tab");
-  expect(active("Issues · open · 0")).toBe(true);
-  expect(active("PRs · open · 1")).toBe(false);
+  expect(corners()).toEqual({ list: "┌", preview: "┏" });
 
   screen.app.press("tab");
+  expect(corners()).toEqual({ list: "┏", preview: "┌" });
+
+  // `gp` and `gi` are gone with the `tab` that cycled: the numbers are the tab keys, and a chord
+  // that used to switch tabs leaves the tab on screen where it is.
+  screen.app.press("g");
+  screen.app.press("i");
+  screen.app.press("g");
+  screen.app.press("p");
   expect(active("PRs · open · 1")).toBe(true);
+  expect(active("Issues · open · 0")).toBe(false);
 });
+
 
 test("the footer is the screen's own keys, then the ones every screen answers", async () => {
   const screen = await repoView({ columns: 140, rows: 30 });
@@ -526,15 +536,14 @@ test("the Preview's keys are in the footer only while a Preview is drawn", async
   expect(wide.screen().at(-1)).toContain("J/K scroll preview");
 });
 
-test("`?` shows the keys the repository answers, its chords written as they are typed", async () => {
+test("`?` shows the keys the repository answers, its chord written as it is typed", async () => {
   const screen = await repoView();
 
   screen.app.press("?");
   const text = screen.text();
 
-  expect(text).toContain("gp gi");
-  expect(text).not.toContain("g p g i");
   expect(text).toContain("gg / G");
+  expect(text).not.toContain("g g");
 });
 
 test("while x waits for its answer the footer is only the question", async () => {
@@ -671,10 +680,6 @@ test("the list's border names the list the tab shows, and the Preview beside it 
   expect(title()).toBe("Open PRs");
   screen.app.press("c");
   expect(title()).toBe("Closed PRs");
-  // The other way into a tab renames it too.
-  screen.app.press("g");
-  screen.app.press("i");
-  expect(title()).toBe("Closed Issues");
 
   // The Preview is single and muted, its own name on the border.
   const previewY = screen.screen().findIndex((line) => line.includes("┌ Preview ─"));
@@ -696,10 +701,13 @@ test("`?` names the screen and groups its keys, and lists every key the reposito
     expect(box).toContain("Help: ? or esc close");
     for (const name of ["Everywhere", "Repository view"]) expect(box).toContain(name);
     // Every key this screen answers, once: the ones the app keeps on every screen, then its own.
-    for (const key of ["j k, ↑ ↓", "d u, ctrl-d ctrl-u", "gg / G", "/", "R", "?", "q h esc", "ctrl-c", "enter l", "1 2, tab, gp gi", "c", "p", "x", "o", "y"]) {
+    for (const key of ["j k, ↑ ↓", "d u, ctrl-d ctrl-u", "gg / G", "/", "R", "?", "q h esc", "ctrl-c", "enter l", "1 2", "c", "p", "x", "o", "y"]) {
       expect(box).toContain(key);
     }
-    // The Preview's keys only while a Preview is beside the list: 80 columns leaves it out.
+    // The Preview's keys only while a Preview is beside the list: 80 columns leaves it out, and
+    // `tab` with it, since there is no second pane to move the keys into.
     expect(box.includes("J K, D U")).toBe(columns >= PREVIEW_MIN_COLUMNS);
+    expect(box.includes("switch to the Preview and back")).toBe(columns >= PREVIEW_MIN_COLUMNS);
+    expect(box).not.toContain("gp gi");
   }
 });
