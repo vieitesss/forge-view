@@ -1255,6 +1255,22 @@ test("in Split, o and y name the side the cursor's line has on GitHub", () => {
   expect(screen.links.at(-1)).toEqual({ kind: "open", url: `https://github.com/${REPO}/blob/${HEAD}/src/github/app/auth.ts#L119` });
 });
 
+test("a pane narrower than the numbers' gutter keeps its edge on the rows it tints", () => {
+  // Six columns hold the pane's two borders and four more: the numbers' tint ran eight columns from the
+  // pane's left edge, past the edge the pane draws around them, so an added or removed row lost its
+  // right border while the rows that were never tinted kept theirs.
+  const screen = show({ columns: 6, rows: 10, remembered: { tree: "hidden", view: "stacked" } });
+  const lines = screen.draw();
+  // The file's own row is the one under the pane's top border, and nothing tints it: its edge is the
+  // edge every row inside the box wears.
+  const edge = lines[1]!.at(-1);
+  expect(edge, "the pane's right edge").toBe("┃");
+  expect(at(lines, "@@"), "a hunk header").toBeGreaterThan(0);
+  for (let y = 1; y < lines.length - 1; y += 1) {
+    expect(lines[y]!.at(-1), `row ${y} ${JSON.stringify(lines[y])}`).toBe(edge);
+  }
+});
+
 test("a wide character takes two cells, scrolled and wrapped alike", () => {
   // 30 columns of pane, less a border each side, less the gutter and its marker: 18 of code. The
   // line is 16 CJK characters, which take 32 cells.

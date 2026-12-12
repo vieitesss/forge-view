@@ -908,9 +908,12 @@ function drawCode(frame: Frame, inner: Rect, codes: readonly Code[], line: Line,
       const base = rowInk(row);
       const numbers = numberInk(row);
       // The band runs under the whole row, gutter to the pane's edge, and the numbers sit on a
-      // stronger tint of it; the focused line's band still wins over both, under its tokens.
+      // stronger tint of it; the focused line's band still wins over both, under its tokens. The
+      // gutter's tint stops at the pane too: under the numbers' own columns, it would paint over the
+      // edge the pane draws around them in a pane narrower than the gutter.
+      const gutter = line.kind === "pair" ? NUMBER_COLUMNS : 2 * NUMBER_COLUMNS;
       if (base.bg) paint(frame, { x: clip.x, y: at, columns: clip.columns, rows: 1 }, tone({ bg: base.bg }));
-      if (numbers) paint(frame, { x: clip.x, y: at, columns: line.kind === "pair" ? NUMBER_COLUMNS : 2 * NUMBER_COLUMNS, rows: 1 }, tone({ bg: numbers }));
+      if (numbers) paint(frame, { x: clip.x, y: at, columns: Math.min(gutter, clip.columns), rows: 1 }, tone({ bg: numbers }));
       if (k > 0) {
         text(frame, code.x - 1, at, CONTINUED, tone({ ...muted, bg: base.bg }), clip);
       } else {
