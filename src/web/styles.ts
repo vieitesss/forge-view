@@ -191,15 +191,15 @@ h2 { font-size: 15px; text-wrap: balance; }
    glossary's names for In-flight PRs and Pinned Issues. */
 .repo-group .group-label { margin: var(--space-3) 0 var(--space-1); font-size: 12px; font-weight: 400; text-transform: uppercase; letter-spacing: .07em; }
 .repo-error { margin: var(--space-1) var(--space-2) 0; font-size: 12px; color: var(--muted); }
-/* Home with nothing on it: a title, the sentence that says how an Item gets there, and the one
-   control this front end adds — centred in the body instead of left under the heading, the way the
-   Agent Panel's empty Thread sits in its conversation. The block is in the page from the start and
-   hidden while a section or a skeleton is drawn, so a live update only takes the attribute off
-   (client/pin.ts, client/sections.ts). */
+/* A page's empty state: a title, the sentence under it and the controls it offers, centred both
+   ways and dimmed so it reads as an invitation rather than as content. Home draws it where its
+   sections would be; the Agent Panel draws it in an Item's empty Thread (.thread-empty). */
+.empty-block { display: flex; flex-direction: column; align-items: center; justify-content: center;
+  gap: var(--space-3); text-align: center; color: var(--muted); }
+/* Home's block is in the page from the start and hidden while a section or a skeleton is drawn, so
+   a live update only takes the attribute off (client/pin.ts, client/sections.ts). */
 #home-empty:not([hidden]) { min-height: 60vh; display: flex; align-items: center; justify-content: center; }
-#home-empty .empty-block { display: flex; flex-direction: column; align-items: center; gap: var(--space-3);
-  text-align: center; color: var(--muted); }
-#home-empty .empty-block h2 { margin: 0; font-size: 18px; font-weight: 600; color: var(--text); }
+#home-empty .empty-block h2 { margin: 0; font-weight: 600; color: var(--text); }
 #home-empty .empty-block p { margin: 0; max-width: 48ch; }
 /* Dense GitHub-style rows: state icon, #n, title, status icons, updated time at the right. */
 .pr-row { display: flex; align-items: center; gap: var(--space-3); padding: var(--space-2); border-top: 1px solid var(--line); }
@@ -301,12 +301,13 @@ html[data-compact] .item-compact { opacity: 1; visibility: visible; transition: 
 .meta-small { display: inline-flex; gap: var(--space-3); align-items: baseline; flex-wrap: wrap; font-size: 12px; }
 .meta-end { margin-left: auto; }
 .gh-ref { font-size: 12px; color: var(--muted); }
-/* The writes: GitHub's "Update branch". */
-.branch-update { display: inline-flex; align-items: center; gap: var(--space-2); padding: var(--space-1) var(--space-3);
+/* A page's one secondary button: GitHub's "Update branch", a repository's Track, and the empty
+   Home's door to Search. */
+.button { display: inline-flex; align-items: center; gap: var(--space-2); padding: var(--space-1) var(--space-3);
   border: 1px solid var(--line); border-radius: 6px; background: none; color: var(--text); font: inherit; font-size: 12px; cursor: pointer; }
-.branch-update svg { width: 12px; height: 12px; fill: currentColor; }
-.branch-update:hover { background: var(--hover); }
-.branch-update[disabled] { color: var(--muted); cursor: default; }
+.button svg { width: 12px; height: 12px; fill: currentColor; }
+.button:hover { background: var(--hover); }
+.button[disabled] { color: var(--muted); cursor: default; }
 /* The Issue page's Pin toggle: one click puts the Issue on Home, or takes it off. The word says
    which, and aria-pressed says the same to a screen reader. */
 .pin-toggle { padding: var(--space-1) var(--space-3); border: 1px solid var(--line); border-radius: 6px;
@@ -358,9 +359,9 @@ body:has(#item-page:not([data-thread-folded])) main.shell { margin-right: var(--
   border: 1px solid color-mix(in srgb, var(--agent) 35%, var(--line)); border-radius: 10px; padding: var(--space-4); }
 #agent-panel .thread-agent .thread-bubble { padding: 0; }
 /* An Item with no message yet: what the Thread is about and what the Item offers, in the middle of
-   the conversation area, dimmed so it reads as an invitation rather than as a message. */
-#agent-panel .thread-empty { height: 100%; display: flex; flex-direction: column; align-items: center;
-  justify-content: center; gap: var(--space-3); text-align: center; color: var(--muted); }
+   the conversation area, dimmed so it reads as an invitation rather than as a message. The centring
+   and the dimming are the shared empty block's (.empty-block); this only fills the area. */
+#agent-panel .thread-empty { height: 100%; }
 #agent-panel .thread-empty p { margin: 0; }
 #agent-panel .thread-empty ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--space-2); }
 /* An Agent Session's turn: the owner's command in their bubble, then the run's one line of news,

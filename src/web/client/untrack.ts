@@ -141,11 +141,11 @@ export function installUntrack(): void {
     actions.className = "confirm-actions";
     const yes = document.createElement("button");
     yes.type = "button";
-    yes.className = "branch-update";
+    yes.className = "button";
     yes.textContent = "Untrack";
     const no = document.createElement("button");
     no.type = "button";
-    no.className = "branch-update";
+    no.className = "button";
     no.textContent = "Cancel";
     yes.addEventListener("click", () => void askAgain(entry, dialog, yes, error));
     no.addEventListener("click", () => dialog.close());

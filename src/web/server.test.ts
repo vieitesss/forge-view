@@ -294,8 +294,11 @@ test("Home with rows drawn keeps its empty block hidden, and shown while nothing
 
   const rows = await (await get(handler, "/")).text();
 
-  // A live update takes the attribute off instead of writing the words again (client/pin.ts).
-  expect(rows).toContain(`<div id="home-empty" hidden>`);
+  // A live update takes the attribute off instead of writing the words again (client/pin.ts), so
+  // the words have to be in the page already: revealing it must not leave a bare Home heading.
+  expect(rows).toContain(
+    `<div id="home-empty" hidden><div class="empty-block"><h2>Nothing on Home yet</h2><p>Open a PR or pin an Issue in a Tracked Repository to see it here. Use ⌘K to search.</p>`,
+  );
 });
 
 test("Home with an empty Allowlist centres the empty state, and offers the Search that tracks one", async () => {
@@ -307,7 +310,7 @@ test("Home with an empty Allowlist centres the empty state, and offers the Searc
   expect(empty).toContain(`<h2>No Tracked Repositories yet</h2>`);
   expect(empty).toContain("Track a GitHub repository to see your PRs and pinned Issues here.");
   // The button is Search's own door, so Enter on it opens the picker the sidebar opens (client/search.ts).
-  expect(empty).toContain(`<button class="branch-update" type="button" data-search-open>Track a repository</button>`);
+  expect(empty).toContain(`<button class="button" type="button" data-search-open>Track a repository</button>`);
   // Nothing is drawn, so nothing hides the block, and no heading sits over an empty list.
   expect(empty.startsWith(`<div id="home-empty">`)).toBe(true);
   expect(html).not.toContain(`class="nav-label"`);
@@ -431,7 +434,7 @@ test("a streamed Home section drops a Pinned Issue its own refresh found closed"
   expect(sections(html).find((section) => section.name === "repo")?.payload.html).toBe("");
   // Nothing is left to draw, so the page's own block is what Home says, and the stream only shows it:
   // the words were in the document, hidden under the skeleton (client/sections.ts).
-  expect(documentOf(html)).toContain(`<div id="home-empty" hidden>`);
+  expect(documentOf(html)).toContain(`<div id="home-empty" hidden><div class="empty-block"><h2>Nothing on Home yet</h2>`);
   expect(sections(html).map((section) => section.name)).toContain("empty");
 });
 
@@ -1945,11 +1948,11 @@ test("an untracked stub offers to track the repository, and the Item it named", 
   const { handler } = app();
 
   const item = await (await get(handler, "/item/other/thing/3")).text();
-  expect(item).toContain(`<button class="branch-update" type="button" data-track="other/thing" data-track-number="3">Track</button>`);
+  expect(item).toContain(`<button class="button" type="button" data-track="other/thing" data-track-number="3">Track</button>`);
   expect(item).toContain(`<span class="track-error" role="status" data-track-error></span>`);
 
   const repo = await (await get(handler, "/repo/other/thing")).text();
-  expect(repo).toContain(`<button class="branch-update" type="button" data-track="other/thing">Track</button>`);
+  expect(repo).toContain(`<button class="button" type="button" data-track="other/thing">Track</button>`);
   expect(repo).toContain(`<span class="track-error" role="status" data-track-error></span>`);
 });
 
@@ -3002,7 +3005,7 @@ test("a PR that is behind its base, and whose branch the owner may update, shows
   const page = await (await get(handler, "/item/acme/busy/7")).text();
   const button = tagOf(page, `data-update-branch="acme/busy#7"`);
 
-  expect(button).toContain(`<button class="branch-update" type="button"`);
+  expect(button).toContain(`<button class="button" type="button"`);
   expect(button).toContain(`title="Update branch"`);
   expect(button).toContain(`aria-label="Update branch"`);
   expect(page).toContain("Update branch</button>");
@@ -3450,10 +3453,12 @@ test("the panel is a viewport-tall column whose header heads it with the Agent b
   expect(styleRule("#agent-panel .thread-head")).not.toContain("100vw");
   // A space of air between the button and the divider, below the button and not around it.
   expect(styleRule("#agent-panel .thread-head")).toContain("padding: var(--space-4) 0 calc(var(--space-1) + var(--space-4))");
-  // The empty Thread is dim, and centred both ways in the conversation area.
-  expect(styleRule("#agent-panel .thread-empty")).toContain("justify-content: center");
-  expect(styleRule("#agent-panel .thread-empty")).toContain("align-items: center");
-  expect(styleRule("#agent-panel .thread-empty")).toContain("color: var(--muted)");
+  // The empty Thread and Home's empty block are the one shared empty state: dim, and centred both
+  // ways in the area it stands in. The Thread's own rule is only the height it fills there.
+  expect(styleRule(".empty-block")).toContain("justify-content: center");
+  expect(styleRule(".empty-block")).toContain("align-items: center");
+  expect(styleRule(".empty-block")).toContain("color: var(--muted)");
+  expect(styleRule("#agent-panel .thread-empty")).toContain("height: 100%");
   // The composer: one prompt box, the send button inside it, the note under it.
   expect(styleRule("#agent-panel .thread-prompt")).toContain("border-radius: 6px");
   // The face leaves more room under a line than over its ink, so the line's padding is heavier

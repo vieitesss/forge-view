@@ -1125,7 +1125,7 @@ test("an Item with no message shows its Thread folded, named, and the commands i
 
   const rendered = render(panel, s, "acme/app", 5);
   const page = rendered.panel;
-  const empty = page.slice(page.indexOf(`class="thread-empty"`), page.indexOf(`class="thread-composer"`));
+  const empty = page.slice(page.indexOf(`<div class="thread-empty`), page.indexOf(`class="thread-composer"`));
 
   // The page starts folded around a Thread with nothing in it, and says where its routes are.
   expect(rendered.folded).toBe(true);
@@ -1455,7 +1455,7 @@ test("the command list is the Item's own, and an Item that offers none says so",
 
   /** The commands one page lists, in the order it lists them. */
   const commandsOf = (page: string): string[] =>
-    [...page.slice(page.indexOf(`class="thread-empty"`), page.indexOf(`class="thread-composer"`)).matchAll(/<li><code>(\/[\w-]+)<\/code><\/li>/g)].map(
+    [...page.slice(page.indexOf(`<div class="thread-empty`), page.indexOf(`class="thread-composer"`)).matchAll(/<li><code>(\/[\w-]+)<\/code><\/li>/g)].map(
       (match) => match[1] ?? "",
     );
   const conflicting = commandsOf(render(panel, s, "acme/app", 1).panel);

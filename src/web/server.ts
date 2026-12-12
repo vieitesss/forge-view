@@ -298,8 +298,10 @@ export function createHandler(deps: AppDeps): (request: Request) => Promise<Resp
       if (shown) visible++;
       return shown?.html ?? null;
     });
-    const empty = pending.length || visible ? null : emptyHome(tracked.length);
-    return streamedPage(request, shell(HOME_TITLE, "home", homeContent(sections, empty), true), pageEnd(review), async (send) => {
+    // The block is in the page either way: hidden while a section or a skeleton is drawn over it,
+    // so the live update that empties Home only takes the attribute off (client/pin.ts).
+    const drawn = pending.length > 0 || visible > 0;
+    return streamedPage(request, shell(HOME_TITLE, "home", homeContent(sections, emptyHome(tracked.length), !drawn), true), pageEnd(review), async (send) => {
       await Promise.all(
         pending.map(async (repo) => {
           let thrown: string | null = null;

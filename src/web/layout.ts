@@ -13,7 +13,7 @@ import { STYLES, THEME_COLOR } from "./styles.ts";
  * stubs carry, and what its client module (src/web/client/track.ts) answers through.
  */
 export const trackAction = (repo: string, number: number | null): SafeHtml =>
-  html`<button class="branch-update" type="button" data-track="${repo}"${number !== null && html` data-track-number="${number}"`}>Track</button><span class="track-error" role="status" data-track-error></span>`;
+  html`<button class="button" type="button" data-track="${repo}"${number !== null && html` data-track-number="${number}"`}>Track</button><span class="track-error" role="status" data-track-error></span>`;
 
 /** Tracked Repositories in the order the sidebar shows them: grouped by owner, first added first. */
 function byOwner(repos: string[]): Map<string, string[]> {
