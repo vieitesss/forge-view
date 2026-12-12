@@ -42,6 +42,18 @@ untrack repo:
 list:
     bun src/main.ts list
 
+# Pin an open issue (owner/name#123, or its GitHub URL).
+pin ref:
+    bun src/main.ts pin {{ref}}
+
+# Unpin a pinned issue (owner/name#123, or its GitHub URL).
+unpin ref:
+    bun src/main.ts unpin {{ref}}
+
+# Print home from the cache: every tracked repository, or the named ones. --json prints the sections.
+home *args:
+    bun src/main.ts home {{args}}
+
 # Run typecheck, lint, and tests.
 check:
     bun run check
