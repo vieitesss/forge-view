@@ -8,6 +8,7 @@ import { clusterAt, clusterEnd, clusterWidth, createMarkdown, mergeStyles, width
 
 import { highlightFence, highlightFenceChunk, whenHighlighted, type Highlighted, type Token } from "../highlight.ts";
 import { htmlToMarkdown } from "./body.ts";
+import { cutCells } from "./cells.ts";
 import { CONTINUED } from "./icons.ts";
 import { palette, type Palette } from "./palette.ts";
 
@@ -607,12 +608,17 @@ function layoutBody(renderer: ReturnType<typeof createMarkdown>, source: string,
   // it is laid out as the code it is rather than as prose.
   const body = wrap ? source : fenceIndented(source);
   const lines = renderer.lines(body, columns);
+  /** The rows as the pane holds them: tui's renderer lays no line narrower than its own floor, so
+   * under it the rows come back wider than the pane and are cut here — every row the pane draws fits,
+   * and what a row held past its edge lands on the row under it rather than under the pane's cut. */
+  const fit = (rows: readonly Line[], marks: readonly boolean[]): { lines: Line[]; code: boolean[] } =>
+    columns < RENDER_FLOOR ? fitted(rows, marks, columns) : { lines: [...rows], code: [...marks] };
   let drawn = runs(lines, code);
   /** The mark on each row: with wrapping on, no row is cut or stepped, and none is marked. */
   const unmarked = lines.map(() => false);
   // A body the renderer reads no code in has nothing to cut, and nothing to look for: not scanning it
   // is what keeps a page's History, which always wraps, as cheap as it was.
-  if (!drawn.some((run) => run.code)) return { lines, code: wrap ? [] : unmarked, wide: 0, pending: false };
+  if (!drawn.some((run) => run.code)) return { ...fit(lines, unmarked), wide: 0, pending: false };
   // The renderer reads no language either: a block's fence is what names it, and a wrapped block's
   // rows carry the continuation mark on every row a line goes on in. Where a block's lines start and
   // end is what says which of them is a line's first row, and only a layout where no line overruns
@@ -633,7 +639,7 @@ function layoutBody(renderer: ReturnType<typeof createMarkdown>, source: string,
     const again = kinds === null ? null : runs(lines, code, kinds);
     // Two layouts that read the code apart leave nothing here to cut: the body keeps the rows the
     // renderer gave it, as a wrapped one does.
-    if (again === null || !paired(again)) return { lines, code: wrap ? [] : unmarked, wide: 0, pending: false };
+    if (again === null || !paired(again)) return { ...fit(lines, unmarked), wide: 0, pending: false };
     drawn = again;
   }
   const out: Line[] = [];
@@ -696,10 +702,87 @@ function layoutBody(renderer: ReturnType<typeof createMarkdown>, source: string,
     }
     for (const row of rows) add(row, true);
   }
+  const rows = fit(out, marked);
   // How far the preformatted rows run, in cells: what `←`/`→` can step, no further.
   let wide = 0;
-  for (let row = 0; row < out.length; row++) if (marked[row]) wide = Math.max(wide, widthOf(rowText(out[row]!)));
-  return { lines: out, code: wrap ? [] : marked, wide, pending };
+  for (let row = 0; row < rows.lines.length; row++) if (rows.code[row]) wide = Math.max(wide, widthOf(rowText(rows.lines[row]!)));
+  return { lines: rows.lines, code: wrap ? [] : rows.code, wide, pending };
+}
+
+/** The cells tui's Markdown renderer leaves a line at least: asked for less, it lays out at this, and
+ * a row wider than the pane it was asked for comes back from it. */
+const RENDER_FLOOR = 4;
+
+/** `rows` — and the marks that say which of them are preformatted — cut to what a pane `columns` wide
+ * holds: each row split into the pieces it takes, cut on a character's edge. A marked row is stepped
+ * sideways rather than wrapped, so it stays the one row the renderer drew. */
+function fitted(rows: readonly Line[], marks: readonly boolean[], columns: number): { lines: Line[]; code: boolean[] } {
+  const lines: Line[] = [];
+  const code: boolean[] = [];
+  for (const [at, row] of rows.entries()) {
+    const pieces = marks[at] ? [row] : piecesOf(row, columns);
+    for (const piece of pieces) {
+      lines.push(piece);
+      code.push(marks[at] === true);
+    }
+  }
+  return { lines, code };
+}
+
+/** `row` split into the rows a pane `columns` wide holds, in the order it says them, cut only between
+ * characters, the rows after the first opening with the row's own indent where the pane has room for
+ * it and a character both. A pane with no columns holds no row, and a character wider than a whole
+ * row is dropped whole, as any cut drops one it cannot fit. */
+function piecesOf(row: Line, columns: number): Line[] {
+  if (columns <= 0) return [];
+  if (widthOf(rowText(row)) === 0) return [row];
+  // A block's indent, or a quote's bar: the rows a row is cut into say it again on the row under it,
+  // as a wrapped line's rows do, unless the pane is too narrow to hold the indent and a character.
+  const indent = indentOf(row);
+  const pad = widthOf(rowText(indent)) < columns ? indent : [];
+  const out: Line[] = [];
+  let piece: Line = [];
+  let used = 0;
+  for (const span of row) {
+    let text = span.text;
+    while (text !== "") {
+      if (out.length > 0 && piece.length === 0) {
+        piece = [...pad];
+        used = widthOf(rowText(pad));
+      }
+      const cut = cutCells(text, 0, columns - used);
+      if (cut.text === "") {
+        // The row is full, or the character is wider than a whole one: the next row takes what is
+        // left of the span, and a character no row holds is dropped whole.
+        if (used > 0) {
+          out.push(piece);
+          piece = [];
+          used = 0;
+          continue;
+        }
+        text = text.slice(clusterEnd(clusterAt(text, 0)));
+        continue;
+      }
+      piece.push({ text: cut.text, style: span.style });
+      used += widthOf(cut.text);
+      text = text.slice(cut.text.length);
+    }
+  }
+  if (piece.length > 0) out.push(piece);
+  return out;
+}
+
+/** The whitespace `row` opens with — a code block's indent, a quote's bar — in the spans it is drawn
+ * with, and nothing of the line beside it. */
+function indentOf(row: Line): Line {
+  const out: Line = [];
+  for (const span of row) {
+    const rest = span.text.trimStart();
+    if (rest === span.text) break;
+    out.push({ text: span.text.slice(0, span.text.length - rest.length), style: span.style });
+    if (rest !== "") break;
+  }
+  return out;
 }
 
 /** A body laid out: its rows, which of them are preformatted — a fenced block's or a diff's lines,

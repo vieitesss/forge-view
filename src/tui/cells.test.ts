@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import type { Line } from "tui";
 
-import { cutCells, cutLeft } from "./cells.ts";
+import { cutCells, cutLeft, tailOf } from "./cells.ts";
 
 describe("cutCells", () => {
   test("takes the cells it is asked for from where it is told, one cell a character", () => {
@@ -44,6 +44,31 @@ describe("cutCells", () => {
   test("gives nothing when there are no columns to fill", () => {
     expect(cutCells("abc", 0, 0)).toEqual({ text: "", from: 0, more: true });
     expect(cutCells("", 0, 0)).toEqual({ text: "", from: 0, more: false });
+  });
+});
+
+describe("tailOf", () => {
+  test("keeps the last cells of a text, one cell a character", () => {
+    expect(tailOf("abcdef", 3)).toBe("def");
+    expect(tailOf("abcdef", 6)).toBe("abcdef");
+    // Nothing fits in no columns, and a text narrower than the ask is kept whole.
+    expect(tailOf("abcdef", 0)).toBe("");
+    expect(tailOf("abc", 8)).toBe("abc");
+    expect(tailOf("", 3)).toBe("");
+  });
+
+  test("stops before a wide character the left edge falls inside", () => {
+    // 本 would start a cell before the edge: the tail gives 語 alone rather than half of 本.
+    expect(tailOf("日本語", 3)).toBe("語");
+    expect(tailOf("日本語", 4)).toBe("本語");
+    expect(tailOf("a日b", 2)).toBe("b");
+  });
+
+  test("cuts an emoji on its own edge, two code units at a time", () => {
+    expect(tailOf("👍👍", 3)).toBe("👍");
+    expect(tailOf("a👍b", 2)).toBe("b");
+    // A family is one character of eight code units and two cells: it is kept or dropped whole.
+    expect(tailOf("👨‍👩‍👧x", 2)).toBe("x");
   });
 });
 

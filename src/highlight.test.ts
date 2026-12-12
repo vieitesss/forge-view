@@ -107,6 +107,63 @@ test("a line too long to read comes back plain, and the lines around it keep the
   for (const line of [block[0]!, block[2]!]) expect(line.find((token) => token.text.includes("export"))!.light).toBe("#CF222E");
 });
 
+/** A generics chain written the way a Diff's lines are: `depth` lines that open a level, a line that
+ * closes them all, and nothing else on any line — every line short, so no length limit covers it. */
+const nested = (depth: number): string[] => [
+  "type Deep =",
+  ...Array.from({ length: depth }, () => "Array<"),
+  "string",
+  ...Array.from({ length: depth }, () => ">"),
+  ";",
+];
+
+test("a block that nests generics across thousands of lines is read no further, however long it is", async () => {
+  // What a line costs is not only its own length: it is also the depth of the grammar the block sits in
+  // when the line is read, and a generics chain opens a level with every line. Read whole, a block of
+  // this shape costs the square of its size — thousands of short lines held the only thread there is
+  // for minutes. How many lines were read is what says so, counted rather than timed: a clock would
+  // only say how fast the machine is.
+  const read = async (depth: number): Promise<number> => {
+    const rows = nested(depth);
+    const text = rows.join("\n");
+    highlight(`src/deep-${depth}.ts`, "new", text); // asks for the language this path is written in
+    await highlighted();
+    const block = highlight(`src/deep-${depth}.ts`, "new", text)!;
+
+    // Every line is still one array of tokens, and the lines it read put their own text back together.
+    expect(block).toHaveLength(rows.length);
+    block.forEach((line, index) => {
+      if (line.length > 0) expect(line.map((token) => token.text).join("")).toBe(rows[index]!);
+    });
+    // Nested deeper than a line is read at, the block is not read for colours — and no line below the
+    // one it stops at is read either: the rest of it is drawn plainly, as a line past its length is.
+    const stops = block.findIndex((line) => line.length === 0);
+    expect(stops).toBeGreaterThan(100);
+    for (const line of block.slice(stops)) expect(line).toEqual([]);
+    return stops;
+  };
+
+  const short = await read(1_000);
+  const long = await read(8_000);
+
+  // Eight times the lines is not eight times the reading, and not sixty-four: the reading stops where
+  // the grammar sits too deep for a line to cost a line, whatever the block's length.
+  expect(long).toBe(short);
+  expect(long).toBeLessThan(1_000);
+});
+
+test("a block nested no deeper than a line is read at comes back coloured whole", async () => {
+  // Nesting is what a hunk of real code does: a chain this deep is read for every line it has.
+  const lines = nested(40);
+  const text = lines.join("\n");
+  highlight("src/shallow.ts", "new", text); // asks for the language this path is written in
+  await highlighted();
+  const block = highlight("src/shallow.ts", "new", text)!;
+
+  expect(block).toHaveLength(lines.length);
+  for (const line of block) expect(line.length).toBeGreaterThan(0);
+});
+
 test("a fence's word names the language a body's block is written in", () => {
   // A fence writes an extension (`ts`, `yml`) or the language's name in full (`typescript`, `go`).
   expect(fenceLanguage("ts")).toBe("typescript");

@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { createTestApp, defaultTheme, drawLines } from "tui";
+import { createTestApp, defaultTheme, drawLines, widthOf } from "tui";
 
 import { whenHighlighted } from "../highlight.ts";
 import { FENCE_FRAME_LINES, fencedLinesRead, markdownLines, type Laid } from "./markdown.ts";
@@ -234,6 +234,31 @@ test("a block too narrow for a mark and a character keeps every character", () =
       .map((row) => row.slice(2))
       .join(""),
   ).toBe("abcdefghij");
+});
+
+test("a body laid for a pane under the renderer's floor has every row fit it, and says it all", () => {
+  // tui's renderer lays no line narrower than four columns: asked for three, it still gives four, and
+  // the pane's edge ate the last character of the row — the first code row of a three-column pane read
+  // `  co`, one cell wider than the pane. The lay cuts those rows itself, on a character's edge.
+  const source = ["Before the block.", "", "```ts", "const a = 1;", "```"].join("\n");
+  for (const wrap of [true, false]) {
+    for (let columns = 1; columns <= 8; columns += 1) {
+      const { laid, rows } = laidOut(source, columns, wrap);
+      for (const [at, row] of rows.entries()) {
+        // A row marked for the sideways step is one row on purpose: the pane cuts it and `←`/`→` step it.
+        if (laid.code[at]) continue;
+        expect(widthOf(row), `${columns} columns, wrap ${wrap}: ${JSON.stringify(row)}`).toBeLessThanOrEqual(columns);
+      }
+      // The pane is too narrow for the renderer, not for the body: every word of it still lands on a
+      // row the pane holds, in the order it was written, the continuation mark the rows carry or not.
+      const read = rows
+        .filter((_, at) => !laid.code[at])
+        .join("")
+        .replace(/[\s↳]+/gu, "");
+      expect(read, `${columns} columns, wrap ${wrap}`).toContain("Beforetheblock.");
+      if (wrap) expect(read, `${columns} columns`).toContain("consta=1;");
+    }
+  }
 });
 
 test("a prose paragraph that wraps gets no continuation mark", () => {
