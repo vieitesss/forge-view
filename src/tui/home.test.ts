@@ -1624,6 +1624,25 @@ test("L on an Item without Links, and on a repository group header, draws nothin
   expect(screen.screen().at(-1)).not.toContain("Links:");
 });
 
+test("the Links list closes when a refresh moves the focus off the Item it was opened on", async () => {
+  const screen = await linked();
+
+  screen.app.press("L");
+  expect(screen.text()).toContain("Links of acme/busy#7");
+
+  // The refresh drops #7: the keys stay on Home's first row, which is another Item now, and the
+  // list it holds is not that Item's.
+  await screen.store.putRepo("acme/busy", listing("acme/busy", [pr("acme/busy", 8, { title: "Another thing" })]));
+  const lines = screen.screen();
+
+  expect(lines.join("\n")).not.toContain("Links of");
+  expect(lines.at(-1)).not.toContain("Links:");
+  expect(lines.at(-1)).toContain("j/k move");
+  // Home's keys are back: `enter` opens the Item on the row, not the Link the list was on.
+  screen.app.press("enter");
+  expect(screen.pushed).toEqual(["acme/busy#8"]);
+});
+
 // The Links list over Home as a whole screen, for the same reason Home has one: it stands over the
 // Preview's box, and a cut-off column or a row of the list bleeding out of it changes a line here.
 test("the Links list draws over Home", async () => {
