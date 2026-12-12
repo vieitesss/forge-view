@@ -402,7 +402,7 @@ function working(thread: Thread, sessions: readonly AgentSession[]): SafeHtml | 
 
 /** The first question the panel asks: what it is about, and the commands the Item offers. */
 const emptyThread = (repo: string, number: number, commands: readonly ThreadCommand[]): SafeHtml =>
-  html`<div class="thread-empty">
+  html`<div class="thread-empty empty-block">
   <p>Thread about ${repo}#${number}.</p>
   ${commands.length
     ? html`<p>Ask anything or use a command:</p><ul>${commands.map((one) => html`<li><code>${one.command}</code></li>`)}</ul>`

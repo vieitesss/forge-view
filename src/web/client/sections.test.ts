@@ -4,7 +4,8 @@ import type { Thread } from "../../agent/index.ts";
 import type { FullItem, ItemDetail, RepoItems } from "../../github/index.ts";
 import type { Cached } from "../../store/index.ts";
 import type { HomeSection } from "../../home.ts";
-import { homeContent, repoSection, skeletonSection } from "../home.ts";
+import { NOTHING_TITLE } from "../../home.ts";
+import { emptyHome, homeContent, repoSection, skeletonSection } from "../home.ts";
 import { html, type SafeHtml } from "../html.ts";
 import { itemPage, itemParts, itemSkeleton } from "../item.ts";
 import { repoPage } from "../repo.ts";
@@ -409,7 +410,7 @@ test("a part that names a colour pair the page was not drawn with brings its pal
  */
 const homePageNodes = () => {
   const section: HomeSection = { repo: "acme/app", name: "acme/app", url: "https://github.com/acme/app", inFlight: [], pins: [], error: null };
-  const root = treeOf(String(homeContent([repoSection(section, 0), skeletonSection("acme/waiting")], null)));
+  const root = treeOf(String(homeContent([repoSection(section, 0), skeletonSection("acme/waiting")], emptyHome(1), false)));
   globals["document"] = { querySelectorAll: (selector: string) => root.querySelectorAll(selector) };
   globals["window"] = { __pending: [] };
   return { root };
@@ -487,8 +488,25 @@ test("a section the stream never sent says it did not load, and offers the way b
   expect(root.querySelectorAll("[data-repo]").map((node) => node.dataset["repo"])).toEqual(["acme/app", "acme/waiting"]);
 });
 
-test("a list whose own section landed keeps its rows, and only the lists left waiting say they did not load", () => {
-  const { root, paneOf } = repoPageNodes();
+test("Home's block keeps its words when the stream reveals it", () => {
+  // Home drew a section, so the page's block is hidden, and the update that leaves Home empty only
+  // takes that attribute off (client/sections.ts): the words have to be in the page already.
+  const section: HomeSection = { repo: "acme/app", name: "acme/app", url: "https://github.com/acme/app", inFlight: [], pins: [], error: null };
+  const root = treeOf(String(homeContent([repoSection(section, 0)], emptyHome(1), false)));
+  const block = root.querySelectorAll("div").find((node) => node.id === "home-empty") as FakeElement;
+  globals["document"] = {
+    getElementById: (id: string) => (id === "home-empty" ? block : undefined),
+    querySelectorAll: (selector: string) => root.querySelectorAll(selector),
+  };
+  globals["window"] = { __pending: [["empty", {}]] };
+
+  installSections();
+
+  expect(block.hasAttribute("hidden")).toBe(false);
+  expect(textOf(block)).toContain(NOTHING_TITLE);
+});
+
+test("a list whose own section landed keeps its rows, and only the lists left waiting say they did not load", () => {  const { root, paneOf } = repoPageNodes();
   // The document carries prs/open: its other three lists wait for a section each.
   expect(root.querySelectorAll("[data-waiting]").length).toBe(3);
 

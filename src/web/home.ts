@@ -99,14 +99,15 @@ export const HOME_TITLE = "Home";
 const SEARCH_KEY = "⌘K";
 
 /**
- * Home's empty state: the same centred, dimmed block the Agent Panel's empty Thread draws, in
- * Home's column (styles.ts). `action` is the control this front end adds under the sentence.
+ * Home's empty state: the shared empty block (`.empty-block`, styles.ts), the same one the Agent
+ * Panel's empty Thread draws, in Home's column. `action` is the control this front end adds under
+ * the sentence.
  */
 const emptyBlock = (title: string, line: string, action: Child = null): SafeHtml =>
   html`<div class="empty-block"><h2>${title}</h2><p>${line}</p>${action}</div>`;
 
 /** Search's own door, so the picker opens the way the sidebar's Search opens it. */
-const TRACK_ACTION = html`<button class="branch-update" type="button" data-search-open>Track a repository</button>`;
+const TRACK_ACTION = html`<button class="button" type="button" data-search-open>Track a repository</button>`;
 
 /**
  * What Home says with nothing on it, and the one control this front end adds: the search key, or —
@@ -119,9 +120,10 @@ export function emptyHome(tracked: number): SafeHtml {
 }
 
 /**
- * Home's body: its sections, and the block that stands where they would be. `empty` is null while
- * anything is drawn — a section or a skeleton — and the block stays in the page from the start,
- * hidden, so a live update takes that attribute off rather than writing the words again.
+ * Home's body: its sections, and the block that stands where they would be. The block carries its
+ * words whether or not it is up, hidden while a section or a skeleton is drawn, so a live update
+ * takes that attribute off rather than writing the words again (client/pin.ts, client/sections.ts).
+ * `shown` says whether it stands, which is when nothing is drawn and nothing is waiting.
  */
-export const homeContent = (sections: Child, empty: SafeHtml | null): SafeHtml =>
-  html`<h1>${HOME_TITLE}</h1>\n<section id="inflight">${sections}</section>\n<div id="home-empty"${empty === null && html` hidden`}>${empty}</div>`;
+export const homeContent = (sections: Child, empty: SafeHtml, shown: boolean): SafeHtml =>
+  html`<h1>${HOME_TITLE}</h1>\n<section id="inflight">${sections}</section>\n<div id="home-empty"${!shown && html` hidden`}>${empty}</div>`;

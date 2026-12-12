@@ -16,7 +16,7 @@ const FAILED_NOTE = "Couldn't reach GitHub, try again";
 /** The button, and the note beside it that says why GitHub would not track the repository. */
 export const trackButton = (repo: string, number: number | null): HTMLButtonElement => {
   const button = document.createElement("button");
-  button.className = "branch-update";
+  button.className = "button";
   button.type = "button";
   button.textContent = "Track";
   button.dataset["track"] = repo;

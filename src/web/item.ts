@@ -56,7 +56,7 @@ const conflictNote = (url: string): SafeHtml =>
 
 /** One click merges the base branch in, as GitHub's own "Update branch" does: no menu, no confirm. */
 const updateButton = (repo: string, number: number): SafeHtml =>
-  html`<button class="branch-update" type="button" data-update-branch="${`${repo}#${number}`}" title="Update branch" aria-label="Update branch">${SYNC_ICON}Update branch</button><span class="branch-error" role="status"></span>`;
+  html`<button class="button" type="button" data-update-branch="${`${repo}#${number}`}" title="Update branch" aria-label="Update branch">${SYNC_ICON}Update branch</button><span class="branch-error" role="status"></span>`;
 
 /**
  * The merge state's slot: GitHub's page for a conflict a person resolves by hand, and the
