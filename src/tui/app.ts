@@ -201,7 +201,13 @@ export function screenStack(home: Screen, deps: StackDeps): ScreenStack {
       // The pass starts with no box over them, so a box no room lets draw never leaves the panes
       // behind it without the border that marks where the keys are.
       resetPanes(frame);
-      if (help && helpBox(body, screen.helpTitle(), screen.help()) !== null) coverPanes(frame);
+      // The title and sections are read once for the whole pass — here, before the screen draws, for
+      // the cover, and later, for the box itself — so the two agree: a screen's `help()` can follow
+      // what its own draw found (the Item page's panes are the columns its draw gave them), and a
+      // second read would draw a box the panes were not made to give way to.
+      const title = help ? screen.helpTitle() : "";
+      const sections = help ? screen.help() : [];
+      if (help && helpBox(body, title, sections) !== null) coverPanes(frame);
       // The body says how old the data it drew is; the corner is about what is on screen. A screen
       // that throws while drawing — the store's file gone from under its connection is how that
       // happens — leaves its error on the frame instead of ending the loop that draws it: the
@@ -228,7 +234,7 @@ export function screenStack(home: Screen, deps: StackDeps): ScreenStack {
         ? HELP_FOOTER
         : (own ?? footerHints(screen.hints(), commonHints(stack.length > 1 ? "q back" : "q quit"), foot.columns));
       drawFooter(frame, foot, hints, warning);
-      if (help) drawHelp(frame, body, screen.helpTitle(), screen.help(), helpView);
+      if (help) drawHelp(frame, body, title, sections, helpView);
       // The screen on top just drew itself: the mouse is the terminal's until it asks for it.
       follow();
     },
