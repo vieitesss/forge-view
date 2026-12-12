@@ -13,7 +13,7 @@ import { togglePin, untrack, untrackPrompt } from "../track.ts";
 import { cornerText, drawTabRow } from "./chrome.ts";
 import { drawItem, inside, type ItemRow } from "./item-list.ts";
 import { NOT_TRACKED } from "./item-view.ts";
-import { createListScreen, ITEM_ROWS, listColumns, type ListSpec } from "./list-screen.ts";
+import { createListScreen, ITEM_ROWS, listColumns, tabHint, type ListSpec, type PaneFocus } from "./list-screen.ts";
 import { markdownLines } from "./markdown.ts";
 import { palette } from "./palette.ts";
 import { drawPreview, previewSubject } from "./preview.ts";
@@ -38,16 +38,20 @@ const LIST_NAME: Record<List, string> = { open: "Open", closed: "Closed" };
 
 /** What the footer says this screen's own keys do: the ones every screen answers are the app's, and
  * the Preview's keys are said only while a Preview is drawn, because a key this frame cannot take is
- * noise. An open confirm is the question and nothing else, so it says the whole footer. */
-const keysLine = (preview: boolean): string =>
-  [
+ * noise. `tab` names the pane the keys move to, as it does on Home. An open confirm is the question
+ * and nothing else, so it says the whole footer. */
+const keysLine = (drawn: boolean, focus: PaneFocus): string => {
+  const tab = tabHint(drawn, focus);
+  return [
     "j/k move",
     "enter open",
     "1/2 PRs/Issues",
     "c open/closed",
     "x untrack",
-    ...(preview ? ["J/K scroll preview"] : []),
+    ...(tab === null ? [] : [tab]),
+    ...(drawn ? ["J/K scroll preview"] : []),
   ].join(" · ");
+};
 
 /** What a tab's list draws, top to bottom: its Items, then the lines that stand under them. */
 type RepoRow =
@@ -332,7 +336,7 @@ export function repoScreen(deps: RepoDeps): Screen {
     key,
     // While `x` waits for its answer the footer is the question and nothing else: this screen says
     // the whole footer, so the app appends none of its keys to it.
-    hints: () => keysLine(pane.previewDrawn()),
+    hints: () => keysLine(pane.previewDrawn(), pane.focus()),
     footer: () => state.confirm,
     helpTitle: () => "Keys on the Repository view",
     help,

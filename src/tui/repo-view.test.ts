@@ -514,10 +514,10 @@ test("tab switches the keys between the list and the Preview, and switches no ta
 
 
 test("the footer is the screen's own keys, then the ones every screen answers", async () => {
-  const screen = await repoView({ columns: 140, rows: 30 });
+  const screen = await repoView({ columns: 160, rows: 30 });
 
   expect(screen.screen().at(-1)).toBe(
-    "j/k move · enter open · 1/2 PRs/Issues · c open/closed · x untrack · J/K scroll preview · o y link · R reload · / search · ? help · q back",
+    "j/k move · enter open · 1/2 PRs/Issues · c open/closed · x untrack · tab preview · J/K scroll preview · o y link · R reload · / search · ? help · q back",
   );
 });
 
@@ -528,12 +528,18 @@ test("the footer keeps its first keys, the help and the way out at 80 columns", 
   expect([...footer].length).toBeLessThanOrEqual(80);
 });
 
-test("the Preview's keys are in the footer only while a Preview is drawn", async () => {
+test("the Preview's keys are in the footer only while a Preview is drawn, and `tab` names the pane it moves to", async () => {
   const narrow = await repoView({ columns: 95, rows: 30 });
   expect(narrow.screen().at(-1)).not.toContain("J/K scroll preview");
+  expect(narrow.screen().at(-1)).not.toContain("tab");
 
-  const wide = await repoView({ columns: 140, rows: 30 });
+  const wide = await repoView({ columns: 160, rows: 30 });
   expect(wide.screen().at(-1)).toContain("J/K scroll preview");
+  expect(wide.screen().at(-1)).toContain("tab preview");
+
+  wide.app.press("tab");
+  expect(wide.screen().at(-1)).toContain("tab list");
+  expect(wide.screen().at(-1)).not.toContain("tab preview");
 });
 
 test("`?` shows the keys the repository answers, its chord written as it is typed", async () => {
