@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
-import { createTestApp } from "tui";
+import { createTestApp, type Frame } from "tui";
 
 import { EPOCH, fakeClock } from "../fake-clock.ts";
 import { linkRows, type FullItem, type Item, type ItemDetail, type Link, type LinkRow, type ListedPR } from "../github/index.ts";
@@ -7,7 +7,7 @@ import { openStore } from "../store/index.ts";
 import type { Store } from "../store/index.ts";
 import { NF } from "./icons.ts";
 import { coverPanes } from "./chrome.ts";
-import { createLinksTab, drawLinks, keyLinks, linksBox, linksFooter, openLinks, type LinksCache, type LinksTab } from "./links-tab.ts";
+import { createLinksTab, drawLinks, keyLinks, linksBox, linksFooter, openLinks, type LinksBox, type LinksCache, type LinksTab } from "./links-tab.ts";
 import { LIGHT, DARK, palette, usePalette } from "./palette.ts";
 
 /** Each test draws in the light scheme, whatever one it switched to. */
@@ -123,18 +123,24 @@ const show = (options: { columns?: number; rows?: number; repo?: string; number?
     return self === null ? [] : linkRows(self, store.incomingLinks(repo, number));
   };
   const cache: LinksCache = { item: (at, n) => store.itemSummary(at, n), openPRs: (at) => store.getRepo(at)?.value.openPRs ?? [] };
+  /** The box the list stands over this frame: as wide as the pane the harness gives it, one column
+   * in from the page's edge on each side, as tall as the frame's rows. */
+  const fit = (frame: Frame): LinksBox | null => {
+    const self = item();
+    if (self === null) return null;
+    const pane = { ...frame.rect, x: frame.rect.x + 1, columns: Math.max(0, frame.rect.columns - 2) };
+    return linksBox(pane, pane.y + pane.rows, rows(), self, cache);
+  };
   const app = createTestApp({
     columns: options.columns ?? 120,
     rows: options.rows ?? 30,
     view: (frame) => {
-      const self = item();
-      if (self === null || !tab.open) return;
-      const pane = { ...frame.rect, x: frame.rect.x + 1, columns: Math.max(0, frame.rect.columns - 2) };
-      // The box takes the keys, so the pass says the panes under it gave their border up first.
-      const boxed = linksBox(pane, pane.y + pane.rows, rows(), self, cache);
+      if (!tab.open) return;
+      const boxed = fit(frame);
       if (boxed === null) return;
+      // The box takes the keys, so the pass says the panes under it gave their border up first.
       coverPanes(frame);
-      drawLinks(tab, frame, boxed, rows(), self, cache);
+      drawLinks(tab, frame, boxed, cache);
     },
     keys: (key) => {
       // `L` opens the list, as the page's own key does; once it is over the page it answers every key.
@@ -251,7 +257,6 @@ test("`?` is not the list's key: it closes nothing", () => {
 
   page.app.press("?");
 
-  expect(page.tab.open).toBe(true);
   expect(page.text()).toContain("Links of acme/busy#7");
 });
 

@@ -524,10 +524,6 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
   /** The Links list: whether it is over the page, the Link its keys are on, and its first drawn line. */
   const linksTab = createLinksTab();
 
-  /** The detail the Links box stands over this pass, or null when it draws no box: only the page's
-   * own Item, so the list is the Item's Links and nothing else. */
-  const linksOver = (detail: ItemDetail | null): ItemDetail | null => (linksTab.open && detail !== null ? detail : null);
-
   /** What the Links box reads of the cache: the Item each Link names, and its repository's PRs. */
   const linksCache: LinksCache = {
     item: (at, n) => deps.store.itemSummary(at, n),
@@ -712,14 +708,17 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
     const paned = panes(body.columns);
     // The Links box is where the keys go while it is open, so the panes it stands over give up the
     // border that marks them — where it draws: a page with no room for one whole Link draws no box,
-    // and leaves them the border.
-    const boxed = linksOver(detail);
-    const linkRows = boxed ? rowsOf(boxed.item) : [];
+    // and leaves them the border. Only an open list draws, and only over the page's own Item.
+    const listed = linksTab.open && detail !== null;
     // Over the split page the two panes' boxes frame the Links box, as the Preview's box frames it on
     // Home: it stands on the first row they leave inside their border, never on the row it is on.
     const over: Rect = paned ? { ...content, y: content.y + 1, rows: Math.max(0, content.rows - 1) } : content;
-    const linksBoxed = boxed ? linksBox(over, bottom, linkRows, boxed.item, linksCache) : null;
-    if (linksBoxed) coverPanes(frame);
+    const boxed = listed ? linksBox(over, bottom, links, item, linksCache) : null;
+    // No room, no list: a list that has lost its box — the page resized under it — closes here, before
+    // the footer says what its keys do, so it never holds the keys or shows its footer while it cannot
+    // draw.
+    if (linksTab.open && boxed === null) linksTab.open = false;
+    if (boxed) coverPanes(frame);
     if (!paned) {
       const rule: Rect = { x: rect.x, y: tabsY + 1, columns: rect.columns, rows: 1 };
       drawTabs(frame, rect, item, detail, tabsY);
@@ -755,7 +754,7 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
       else drawHistory(historyFor(detail), frame, history, state.tab === "history", now, panelLay());
     }
 
-    if (boxed && linksBoxed) drawLinks(linksTab, frame, linksBoxed, linkRows, boxed.item, linksCache);
+    if (boxed) drawLinks(linksTab, frame, boxed, linksCache);
     return corner;
   }
 

@@ -737,6 +737,40 @@ test("at 12 rows the Links box never shows a Link's ref row without its title ro
   }
 });
 
+test("at 160x13 the wide page has no room for the Links box, so `L` opens no list and `o` opens no Link", () => {
+  const page = show({ columns: 160, rows: 13 });
+  page.store.track("acme/busy");
+  page.store.putItem("acme/busy", 7, detail(pr("acme/busy", 7, { links: [link(12, "closing")] })));
+
+  // The split page's panes and the tab strip leave the box no room for one whole Link at 13 rows.
+  page.app.press("L");
+  const lines = page.screen();
+  expect(lines.join("\n")).not.toContain("Links of acme/busy#7");
+  // No list holds the keys, and none says it does: the footer is the page's own.
+  expect(lines.at(-1)).not.toContain("Links:");
+
+  // `o` is the page's own key, not a list's over a Link no one can see.
+  page.app.press("o");
+  expect(page.opened).toEqual(["https://github.com/acme/busy/pull/7"]);
+});
+
+test("a Links list that loses its room to a resize hands the keys and the footer back to the page", () => {
+  const page = show({ columns: 160, rows: 40 });
+  page.store.track("acme/busy");
+  page.store.putItem("acme/busy", 7, detail(pr("acme/busy", 7, { links: [link(12, "closing")] })));
+
+  page.app.press("L");
+  expect(page.screen().join("\n")).toContain("Links of acme/busy#7");
+
+  page.app.resize(160, 13);
+  const lines = page.screen();
+  expect(lines.join("\n")).not.toContain("Links of acme/busy#7");
+  expect(lines.at(-1)).not.toContain("Links:");
+
+  page.app.press("o");
+  expect(page.opened).toEqual(["https://github.com/acme/busy/pull/7"]);
+});
+
 test("at 40 columns the tab strip keeps its labels", () => {
   const page = show({ columns: 40, rows: 12 });
   page.store.track("acme/busy");

@@ -320,19 +320,22 @@ export function homeScreen(deps: HomeDeps): Screen {
       const columns = listColumns(body);
       // `L`'s list stands over the Preview, or over the list when the terminal draws no Preview,
       // inside that pane's border: the box blanks a gap in the pane's own lines and never splices
-      // the pieces of its border with the box's.
-      const stop = pane.focusedStop(model.rows).stop;
-      const links = linksOver(stop);
-      // `L`'s list stands over the Preview, or over the list when the terminal draws no Preview,
-      // inside that pane's border: the box blanks a gap in the pane's own lines and never splices
       // the pieces of its border with the box's. It takes the keys where it draws, and only where it
       // draws: a terminal with no room for one whole Link leaves the panes the border that marks them.
+      const stop = pane.focusedStop(model.rows).stop;
+      const links = linksOver(stop);
       const over = inset(columns.preview ?? columns.list, 1);
-      const linkRows = links ? rowsOf(links) : [];
-      const boxed = links ? linksBox(over, over.y + over.rows, linkRows, links, linksCache) : null;
+      const boxed = links === null ? null : linksBox(over, over.y + over.rows, rowsOf(links), links, linksCache);
+      // No room, no list: a list that has lost its box — the terminal resized under it — closes here,
+      // before the footer says what its keys do, so it never holds the keys or shows its footer while
+      // it cannot draw.
+      if (linksTab.open && boxed === null) {
+        linksTab.open = false;
+        linksOn = null;
+      }
       if (boxed) coverPanes(frame);
       pane.draw(frame, columns, model.rows, now, LIST_TITLE);
-      if (links && boxed) drawLinks(linksTab, frame, boxed, linkRows, links, linksCache);
+      if (boxed) drawLinks(linksTab, frame, boxed, linksCache);
     }
     // Nothing on the screen still ages the store's listings; only an empty Allowlist has no age.
     return model.tracked ? cornerText(deps.poller.status(), model.oldest, state.reloading, now) : null;
