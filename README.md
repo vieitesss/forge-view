@@ -52,15 +52,20 @@ bun src/main.ts
 
 ## Usage
 
-Manage your allowlist from the command line. Each command updates the SQLite store and exits.
+Manage your allowlist and your pinned issues from the command line. Each command updates the SQLite store and exits.
 
 | Action | With `just` | With `bun` |
 | --- | --- | --- |
 | Track a repository | `just track owner/name` | `bun src/main.ts track owner/name` |
 | Untrack a repository | `just untrack owner/name` | `bun src/main.ts untrack owner/name` |
 | List tracked repositories | `just list` | `bun src/main.ts list` |
+| Pin an issue | `just pin owner/name#123` | `bun src/main.ts pin owner/name#123` |
+| Unpin an issue | `just unpin owner/name#123` | `bun src/main.ts unpin owner/name#123` |
+| Print home from the cache | `just home` | `bun src/main.ts home` |
 
-Run `fv help` for the other commands.
+`pin` and `unpin` take an Issue as `owner/name#123` or as its GitHub URL, and print the Issue they pinned or unpinned. `home` prints each tracked repository with its listing's age, then its in-flight PRs and pinned issues; `home owner/name` prints only the named repositories, and `--json` prints the sections as JSON: `just home --json`, `bun src/main.ts home owner/name --json`.
+
+Run `fv help` for the usage.
 
 Set `FORGE_VIEW_DB` to change the path of the SQLite database file. It defaults to `~/.forge-view/forge-view.db`.
 

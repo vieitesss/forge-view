@@ -395,6 +395,24 @@ test("a body is laid out through the Overview's Markdown, indented under its hea
   expect(lines[row("• one")]!.indexOf("• one")).toBe(titleColumn);
 });
 
+test("a body's rows fit a pane narrower than the renderer's floor, and keep every character", () => {
+  // The History lays a body a kind's mark and the panel's margin short of its pane: at eight columns
+  // of pane the comment has four, and at seven three — under the width tui's renderer lays at least,
+  // so it gives a row wider than the pane and the pane's edge would eat the last character.
+  for (let columns = 7; columns <= 11; columns += 1) {
+    const page = show(
+      { commits: [], reviews: [], reviewThreads: [], comments: [said("issuecomment-1", ago(2 * DAY), "Before the block.")] },
+      { columns, rows: 40 },
+    );
+    const shown = page
+      .screen()
+      .map((row) => row.slice(1, columns - 1))
+      .join("")
+      .replace(/[\s…]+/gu, "");
+    expect(shown, `${columns} columns`).toContain("Beforetheblock.");
+  }
+});
+
 test("a thread nests under the review that started it, indented, and is a stop of its own", () => {
   const page = show(withHistory(), { columns: 120, rows: 40 });
 
