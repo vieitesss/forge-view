@@ -9,13 +9,13 @@
 // line's characters take the colours its language gives them once `src/highlight.ts` has them; until
 // then — and where the tokens do not reach — the line keeps the ink its side of the patch gives it.
 
-import { clusterAt, clusterEnd, clusterWidth, paint, split, text, truncate, widthOf, wrap, type Color, type Frame, type Key, type Rect, type StyleInput, type Theme } from "tui";
+import { paint, split, text, truncate, widthOf, wrap, type Color, type Frame, type Key, type Rect, type StyleInput, type Theme } from "tui";
 
 import { inkFor, type Ink } from "../diff-ink.ts";
 import { MARK, pairRows, parsePatch, startsOpen, type Row } from "../diff.ts";
 import type { ChangedFile } from "../github/index.ts";
 import { whenHighlighted, type Token } from "../highlight.ts";
-import { cutCells } from "./cells.ts";
+import { cutCells, tailOf } from "./cells.ts";
 import { drawPane, splitPanes } from "./chrome.ts";
 import { dividerKey, dividerMouse, type Divider, type DividerRoom } from "./divider.ts";
 import { CONTINUED, FOLD } from "./icons.ts";
@@ -472,23 +472,6 @@ function extensionAt(name: string): number {
   return dot > segment ? dot : -1;
 }
 
-/** The last `columns` cells of `text`, cut on a character's edge, so a wide character is never cut in
- * half and a name's tail never starts inside one. */
-function tailOf(text: string, columns: number): string {
-  const starts: number[] = [];
-  const widths: number[] = [];
-  for (let at = 0; at < text.length; ) {
-    const packed = clusterAt(text, at);
-    starts.push(at);
-    widths.push(clusterWidth(packed));
-    at = clusterEnd(packed);
-  }
-  let taken = 0;
-  let kept = starts.length;
-  while (kept > 0 && taken + widths[kept - 1]! <= columns) taken += widths[--kept]!;
-  return text.slice(starts[kept] ?? text.length);
-}
-
 /**
  * `name` cut to `columns` cells in the middle: its start, an ellipsis, its tail and, while there is
  * room for it, its extension. A tree that cut the tail alone drew two files of one folder alike
@@ -925,9 +908,12 @@ function drawCode(frame: Frame, inner: Rect, codes: readonly Code[], line: Line,
       const base = rowInk(row);
       const numbers = numberInk(row);
       // The band runs under the whole row, gutter to the pane's edge, and the numbers sit on a
-      // stronger tint of it; the focused line's band still wins over both, under its tokens.
+      // stronger tint of it; the focused line's band still wins over both, under its tokens. The
+      // gutter's tint stops at the pane too: under the numbers' own columns, it would paint over the
+      // edge the pane draws around them in a pane narrower than the gutter.
+      const gutter = line.kind === "pair" ? NUMBER_COLUMNS : 2 * NUMBER_COLUMNS;
       if (base.bg) paint(frame, { x: clip.x, y: at, columns: clip.columns, rows: 1 }, tone({ bg: base.bg }));
-      if (numbers) paint(frame, { x: clip.x, y: at, columns: line.kind === "pair" ? NUMBER_COLUMNS : 2 * NUMBER_COLUMNS, rows: 1 }, tone({ bg: numbers }));
+      if (numbers) paint(frame, { x: clip.x, y: at, columns: Math.min(gutter, clip.columns), rows: 1 }, tone({ bg: numbers }));
       if (k > 0) {
         text(frame, code.x - 1, at, CONTINUED, tone({ ...muted, bg: base.bg }), clip);
       } else {
