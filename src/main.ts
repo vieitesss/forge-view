@@ -9,8 +9,7 @@ import { isStoreInvocation, parseInvocation, storeCommand, USAGE } from "./cli.t
 import { systemClock } from "./clock.ts";
 import { createLogin } from "./login.ts";
 import { createPoller } from "./poller/index.ts";
-import { claimFrontEnd, frontEndWarning } from "./store/front-end.ts";
-import { defaultStorePath, openStore } from "./store/index.ts";
+import { claimFrontEnd, defaultStorePath, frontEndWarning, openStore } from "./store/index.ts";
 import { runTui } from "./tui/app.ts";
 
 const args = process.argv.slice(2);

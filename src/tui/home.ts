@@ -8,8 +8,7 @@
 
 import { center, inset, text, widthOf, wrap, type Frame, type Key, type Rect, type StyleInput } from "tui";
 
-import type { Item, ListedPR } from "../github/index.ts";
-import { linkRows, type LinkRow } from "../github/links.ts";
+import { linkRows, type Item, type LinkRow, type ListedPR } from "../github/index.ts";
 import { NOTHING_TITLE, NO_REPOSITORIES_LINE, NO_REPOSITORIES_TITLE, homeSection, nothingLine } from "../home.ts";
 import { cornerText } from "./chrome.ts";
 import { drawItem, inside } from "./item-list.ts";

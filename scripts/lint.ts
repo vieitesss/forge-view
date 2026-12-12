@@ -132,9 +132,38 @@ export const reExportRule: Rule = {
   scan: (text) => reExportedLines(text).map((line) => ({ line, message: RE_EXPORT })),
 };
 
+/**
+ * A folder's `index.ts` is the one module every caller imports the folder through, so an import that
+ * names a file inside `src/github/` or `src/store/` reaches past it and pins the folder's own shape.
+ */
+const ENTRY = "import the folder's index.ts (src/github/index.ts or src/store/index.ts), not a file inside it";
+
+/** The module one import line names, when it names one: `from "…"` or a dynamic `import("…")`. */
+const specifierOf = (line: string): string | undefined =>
+  /\bfrom\s*["']([^"']+)["']/.exec(line)?.[1] ?? /\bimport\s*\(\s*["']([^"']+)["']/.exec(line)?.[1];
+
+/** Whether a specifier names a file inside one of the two folders, rather than that folder's entry. */
+const reachesInside = (specifier: string): boolean => {
+  const parts = specifier.split("/");
+  const at = parts.findIndex((part) => part === "github" || part === "store");
+  return at >= 0 && parts.length > at + 1 && parts[at + 1] !== "index.ts";
+};
+
+export const entryImportRule: Rule = {
+  files: ["src/**/*.ts", "scripts/**/*.ts"],
+  // The rule's own samples are the strings it rejects. A folder's own files name each other by the
+  // short path (`./links.ts`, `./store.ts`), which names no folder, so the rule lets them through.
+  skip: (path) => path === "scripts/lint.test.ts",
+  check: (line) => {
+    const specifier = specifierOf(line);
+    return specifier !== undefined && reachesInside(specifier) ? ENTRY : null;
+  },
+};
+
 const rules: Rule[] = [
   timingRule,
   reExportRule,
+  entryImportRule,
   {
     // Code reads time through the injected Clock so tests can fake it.
     files: ["src/**/*.ts"],

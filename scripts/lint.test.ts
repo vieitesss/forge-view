@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 
-import { messageFor, reExportRule, timingRule, violationsFor } from "./lint.ts";
+import { entryImportRule, messageFor, reExportRule, timingRule, violationsFor } from "./lint.ts";
 
 /** The timing rule's message for one line of a test file, or null when the line is allowed. */
 const flagged = (line: string): string | null => messageFor(timingRule, "src/test.test.ts", line);
@@ -103,4 +103,43 @@ test("the one lock hold a message cannot order is allowed, and only that line", 
   // Another timer in the same file, and the same timer in another file, are still violations.
   expect(messageFor(timingRule, store, "await new Promise((r) => setTimeout(r, 5));")).toContain("fake Clock");
   expect(messageFor(timingRule, "src/store/other.test.ts", lock)).toContain("fake Clock");
+});
+
+/** The entry rule's message for one line of one module, or null when the line is allowed. */
+const reachedPastEntry = (line: string, path = "src/sample/page.ts"): string | null =>
+  messageFor(entryImportRule, path, line);
+
+test("an import that reaches past a folder's index.ts is pointed at it", () => {
+  expect(reachedPastEntry('import type { Item } from "../github/items.ts";')).toContain("index.ts");
+  expect(reachedPastEntry('import { claimFrontEnd } from "./store/session.ts";')).toContain("index.ts");
+  expect(reachedPastEntry('import { type FrontEnd, frontEndsOn } from "../src/store/session.ts";')).toContain(
+    "index.ts",
+  );
+  // A dynamic import names a module the same way `from` does.
+  expect(reachedPastEntry('const { linkRows } = await import("../github/rows.ts");')).toContain("index.ts");
+});
+
+test("the folders' own files import each other by path, and the gate reads no sample of its own", () => {
+  const violations = (path: string, line: string): number =>
+    violationsFor(entryImportRule, path, `${line}\n`).length;
+
+  expect(violations("src/github/index.ts", 'import { linkRows } from "./links.ts";')).toBe(0);
+  expect(violations("src/store/index.ts", 'import { openStore } from "./store.ts";')).toBe(0);
+  // The rule's samples are the strings it rejects.
+  expect(violations("scripts/lint.test.ts", 'import type { Item } from "../github/items.ts";')).toBe(0);
+  expect(violations("src/sample/page.ts", 'import type { Item } from "../github/items.ts";')).toBe(1);
+  // A file in one folder still imports the other through its index.ts.
+  expect(violations("src/store/store.ts", 'import { CACHE_SCHEMA_VERSION } from "../github/schema.ts";')).toBe(1);
+});
+
+test("an import through the folder's index.ts, or from a module outside it, is no violation", () => {
+  expect(reachedPastEntry('import type { Item } from "../github/index.ts";')).toBeNull();
+  expect(reachedPastEntry('import { openStore } from "./store/index.ts";')).toBeNull();
+  expect(reachedPastEntry('import { ago } from "../home.ts";')).toBeNull();
+  // A path in a string that is not an import names no module.
+  expect(reachedPastEntry('expect(columnOf("src/github/app/auth.ts")).toBe(2);')).toBeNull();
+});
+
+test("the rule reads every module in the repo, not only the production ones", () => {
+  expect(entryImportRule.files).toEqual(["src/**/*.ts", "scripts/**/*.ts"]);
 });
