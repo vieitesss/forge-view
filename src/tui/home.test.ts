@@ -1767,6 +1767,30 @@ test("o and y on a Link whose Item the store does not hold still open and copy i
   expect(screen.text()).toContain("https://github.com/acme/busy/issues/99");
 });
 
+test("the Links list dims the panes only where its box has room: no room, no box, the keys stay marked", async () => {
+  // Five body rows leave the box under one Link's two rows and its border: it draws nothing at all.
+  const screen = show({ columns: 140, rows: 8 });
+  screen.store.track("acme/busy");
+  await screen.store.putRepo("acme/busy", listing("acme/busy", [pr("acme/busy", 7, { links: [{ repo: "acme/busy", number: 99, kind: "mention" }] })]));
+  screen.draw();
+  expect(frames(screen)).toEqual({ list: "┏", preview: "┌" });
+
+  screen.app.press("L");
+
+  // Nothing is drawn, so nothing is called over: the panes keep the border that marks where the keys are.
+  expect(screen.text()).not.toContain("Links of");
+  expect(frames(screen)).toEqual({ list: "┏", preview: "┌" });
+
+  // The same terminal one row taller leaves room for the box, and the panes give their border up to it.
+  const taller = show({ columns: 140, rows: 9 });
+  taller.store.track("acme/busy");
+  await taller.store.putRepo("acme/busy", listing("acme/busy", [pr("acme/busy", 7, { links: [{ repo: "acme/busy", number: 99, kind: "mention" }] })]));
+  taller.draw();
+  taller.app.press("L");
+  expect(taller.text()).toContain("Links of acme/busy#7");
+  expect(frames(taller)).toEqual({ list: "┌", preview: "┌" });
+});
+
 test("`?` over Home's Links list opens the help box, and the list is still there when it closes", async () => {
   const screen = await linked();
 

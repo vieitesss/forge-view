@@ -7,7 +7,7 @@ import { openStore } from "../store/index.ts";
 import type { Store } from "../store/index.ts";
 import { NF } from "./icons.ts";
 import { coverPanes } from "./chrome.ts";
-import { createLinksTab, drawLinks, keyLinks, linksFooter, openLinks, type LinksCache, type LinksTab } from "./links-tab.ts";
+import { createLinksTab, drawLinks, keyLinks, linksBox, linksFooter, openLinks, type LinksCache, type LinksTab } from "./links-tab.ts";
 import { LIGHT, DARK, palette, usePalette } from "./palette.ts";
 
 /** Each test draws in the light scheme, whatever one it switched to. */
@@ -131,8 +131,10 @@ const show = (options: { columns?: number; rows?: number; repo?: string; number?
       if (self === null || !tab.open) return;
       const pane = { ...frame.rect, x: frame.rect.x + 1, columns: Math.max(0, frame.rect.columns - 2) };
       // The box takes the keys, so the pass says the panes under it gave their border up first.
-      coverPanes(frame, true);
-      drawLinks(tab, frame, pane, pane.y + pane.rows, rows(), self, cache);
+      const boxed = linksBox(pane, pane.y + pane.rows, rows(), self, cache);
+      if (boxed === null) return;
+      coverPanes(frame);
+      drawLinks(tab, frame, boxed, rows(), self, cache);
     },
     keys: (key) => {
       // `L` opens the list, as the page's own key does; once it is over the page it answers every key.

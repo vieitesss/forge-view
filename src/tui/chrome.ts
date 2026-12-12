@@ -98,14 +98,24 @@ export interface Pane {
 const covered = new WeakSet<Frame>();
 
 /**
- * Says whether this pass draws a box that takes the keys over the frame's panes, before any of them
- * draws: the app says so once per pass, from the `?` box and from what the screen on top answers
- * `coversPanes`. `drawPane` reads it, so no pane under such a box keeps the border that marks the
- * keys, and `drawFloatingBox` refuses a box that takes them on a frame nothing said had lost them.
+ * Says this pass draws no box that takes the keys over the frame's panes yet. The app says so once,
+ * at the top of every pass, so a frame drawn again — or a frame object a test reuses — cannot keep
+ * the pass before's answer.
  */
-export function coverPanes(frame: Frame, coveredNow: boolean): void {
-  if (coveredNow) covered.add(frame);
-  else covered.delete(frame);
+export function resetPanes(frame: Frame): void {
+  covered.delete(frame);
+}
+
+/**
+ * Says this pass draws a box that takes the keys over the frame's panes. The app says so for the `?`
+ * box it draws itself, before the screen behind it draws, and each screen for its own, before its
+ * panes do — and only where the one function that lays the box out says it has room: a box no room
+ * lets draw is never declared, so the panes behind it keep the border that marks the keys. `drawPane`
+ * reads it, so no pane under such a box keeps that border, and `drawFloatingBox` refuses a box that
+ * takes them on a frame nothing said had lost them.
+ */
+export function coverPanes(frame: Frame): void {
+  covered.add(frame);
 }
 
 /**
@@ -154,10 +164,10 @@ export interface FloatingBox {
   above?: number;
   below?: number;
   /** Whether the box takes the keys, as Search, the Links list and the `?` box do: its border is heavy
-   * and square, and the panes under it give theirs up. A screen whose box takes them must answer
-   * `coversPanes` before its panes draw, or drawing this box is an error. `y`'s popup does not, and
-   * keeps the rounded corners that say it does not. Defaults to true, so a new box takes the keys
-   * unless it says so. */
+   * and square, and the panes under it give theirs up. Whoever draws such a box says so with
+   * `coverPanes`, before the panes under it draw, or drawing this box is an error. `y`'s popup does
+   * not, and keeps the rounded corners that say it does not. Defaults to true, so a new box takes the
+   * keys unless it says so. */
   keys?: boolean;
 }
 
@@ -171,12 +181,12 @@ export interface FloatingBox {
  * page past the gap stays drawn. A double-width glyph straddling the gap's outer edge goes too, whole,
  * so no half glyph is left. A box too narrow for both keeps the note whole and cuts the title: the way
  * out and the count never disappear. A box that takes the keys draws heavy, and the panes under it
- * were told so before they drew, from the screen's `coversPanes`: drawing one on a frame nothing told
- * is an error, so no box can be added that leaves a pane heavy beneath it.
+ * were told so before they drew, with `coverPanes`: drawing one on a frame nothing told is an error,
+ * so no box can be added that leaves a pane heavy beneath it.
  */
 export function drawFloatingBox(frame: Frame, box: Rect, options: FloatingBox = {}, over: Rect = box): Rect {
   if (options.keys !== false && !covered.has(frame)) {
-    throw new Error("this box takes the keys, and the panes under it were never told so: the screen must answer `coversPanes` before it draws them");
+    throw new Error("this box takes the keys, and the panes under it were never told so: say it with `coverPanes` before they draw");
   }
   const gapLeft = Math.max(over.x, box.x - 1);
   const gapRight = Math.min(over.x + over.columns, box.x + box.columns + 1);
@@ -314,14 +324,17 @@ function helpColumns(blocks: readonly HelpLine[][], two: boolean): HelpLine[][] 
 }
 
 /**
- * The keys as a box over the screen's body: `?` opens it, `?` or `escape` closes it. The box says
- * whose keys it holds (`Keys on the Diff`), groups them under the keymap's headings, and flows the
- * groups into two columns when the screen has room for a meaning beside each shortcut in both, one
- * when it does not. A box taller than the body scrolls — `view` says where it stands — so the
- * narrowest terminal still reaches every key.
+ * The `?` box as it stands over the body: its rect, the key groups as it lays them out — in two
+ * columns when it has room for a meaning beside each shortcut in both, one when it has not — and how
+ * many lines they are. Null when the body leaves no room for the box at all: under three rows, or
+ * under eight columns for its border, its way out and one key. The one answer both the draw and the
+ * app's `coverPanes` for it read, so a box too small to draw never dims the panes behind it.
  */
-export function drawHelp(frame: Frame, body: Rect, title: string, sections: readonly HelpSection[], view: HelpView): void {
-  const { styles, theme } = frame;
+export function helpBox(
+  body: Rect,
+  title: string,
+  sections: readonly HelpSection[],
+): { box: Rect; laid: HelpLine[][]; content: number; shortcuts: number } | null {
   const entries = sections.flatMap((section) => section.entries);
   const shortcuts = Math.max(1, ...entries.map(([shortcut]) => widthOf(shortcut)));
   const meanings = Math.max(0, ...entries.map(([, meaning]) => widthOf(meaning)));
@@ -340,7 +353,7 @@ export function drawHelp(frame: Frame, body: Rect, title: string, sections: read
     widthOf(title) + widthOf(HELP_CLOSE) + 8,
   );
   const columns = Math.min(wanted, body.columns);
-  if (body.rows < 3 || columns < 8) return;
+  if (body.rows < 3 || columns < 8) return null;
   const content = Math.max(...laid.map((each) => each.length), 0);
   const rows = Math.min(content + 2, body.rows);
   const box: Rect = {
@@ -349,6 +362,23 @@ export function drawHelp(frame: Frame, body: Rect, title: string, sections: read
     columns,
     rows,
   };
+  return { box, laid, content, shortcuts };
+}
+
+/**
+ * The keys as a box over the screen's body: `?` opens it, `?` or `escape` closes it. The box says
+ * whose keys it holds (`Keys on the Diff`), groups them under the keymap's headings, and flows the
+ * groups into two columns when the screen has room for a meaning beside each shortcut in both, one
+ * when it does not. A box taller than the body scrolls — `view` says where it stands — so the
+ * narrowest terminal still reaches every key.
+ */
+export function drawHelp(frame: Frame, body: Rect, title: string, sections: readonly HelpSection[], view: HelpView): void {
+  const boxed = helpBox(body, title, sections);
+  if (boxed === null) return;
+  const { box, laid, content, shortcuts } = boxed;
+  const { styles, theme } = frame;
+  const rows = box.rows;
+  const split = laid.length === 2;
   view.page = Math.max(1, rows - 2);
   view.max = Math.max(0, content - (rows - 2));
   if (view.top > view.max) view.top = view.max;

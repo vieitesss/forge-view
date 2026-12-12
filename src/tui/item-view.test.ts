@@ -2003,6 +2003,24 @@ test("at 160 columns the Overview and the History stand side by side in titled b
   expect(panesOf(page).divider).toBe(-1);
 });
 
+test("the Links list dims the panes only where its box has room: no room, no box, the keys stay marked", () => {
+  // Twelve rows leave the split page one row under its panes' top border: no room for one whole Link.
+  const page = show({ columns: 160, rows: 12 });
+  page.store.track("acme/busy");
+  page.store.putItem("acme/busy", 7, detail(pr("acme/busy", 7, { links: [link(12, "closing")] })));
+
+  const { titles } = panesOf(page);
+  expect(page.screen()[titles + 2]![1]).toBe("┏");
+
+  page.app.press("L");
+
+  const lines = page.screen();
+  expect(lines.join("\n")).not.toContain("Links of");
+  // Nothing is drawn, so nothing is called over: the Overview keeps the border that marks the keys.
+  expect(lines[titles + 2]![1]).toBe("┏");
+  expect(page.app.cell(1, titles + 2).dim).toBe(false);
+});
+
 test("the Links box over the split page stands inside the panes' border and takes the heavy border", () => {
   const page = show({ columns: 160 });
   page.store.track("acme/busy");

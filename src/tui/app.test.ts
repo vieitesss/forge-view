@@ -6,7 +6,7 @@ import type { ListedPR } from "../github/index.ts";
 import { settle } from "../settle.ts";
 import { openStore, type Store } from "../store/index.ts";
 import { screenStack, tuiParts, type TuiDeps } from "./app.ts";
-import { COPIED_MS, drawPane } from "./chrome.ts";
+import { COPIED_MS, coverPanes, drawPane } from "./chrome.ts";
 import { NF } from "./icons.ts";
 import { DARK, LIGHT, usePalette } from "./palette.ts";
 import type { HelpEntry, HelpSection, Intent, Screen } from "./screen.ts";
@@ -360,14 +360,18 @@ const stackOf = () => {
 /** A screen drawing one pane with the keys in it, which says whether a box of its own takes them. */
 const paned = (covers: boolean): Screen => ({
   ...repository("Home", "the body"),
+  // A box narrow enough to leave the pane's own corner in view at 40 columns, so a test can read it.
+  helpTitle: () => "Keys on Home",
+  help: () => [{ name: "Everywhere", entries: [["j k", "move"]] }],
   draw: (frame, rect) => {
+    // A screen whose box takes the keys says so before its panes draw, as Search and the Links list do.
+    if (covers) coverPanes(frame);
     drawPane(frame, rect, { title: "List", focused: true });
     return null;
   },
-  ...(covers ? { coversPanes: () => true } : {}),
 });
 
-test("the panes are told a box took the keys from the screen's own answer, before they draw", () => {
+test("the panes hear a box takes the keys from the screen that draws it, before they draw", () => {
   const drawn = (covers: boolean): string[] => {
     const stack = screenStack(paned(covers), { quit: () => {}, clock: fakeClock() });
     const app = createTestApp({ columns: 40, rows: 8, view: stack.view, keys: stack.key });
@@ -379,6 +383,27 @@ test("the panes are told a box took the keys from the screen's own answer, befor
   expect(drawn(false)[1]![0]).toBe("┏");
   // A box that takes the keys stands over it: the pane draws as the one without the keys does.
   expect(drawn(true)[1]![0]).toBe("┌");
+});
+
+test("the `?` box dims the panes only where it draws: a body with no room for it leaves their border", () => {
+  const drawn = (columns: number, rows: number): string[] => {
+    const stack = screenStack(paned(false), { quit: () => {}, clock: fakeClock() });
+    const app = createTestApp({ columns, rows, view: stack.view, keys: stack.key });
+    app.press("?");
+    return app.screen();
+  };
+
+  // A body with room for the box: it draws over the pane, which draws as the one without the keys.
+  const over = drawn(40, 8);
+  expect(over.some((line) => line.includes("Keys on Home"))).toBe(true);
+  expect(over[1]![0]).toBe("┌");
+  // Under three body rows and under eight columns the box draws nothing, and nothing is called over:
+  // the pane keeps the border that marks the keys, as it does with no box at all.
+  for (const [columns, rows] of [[40, 5], [7, 8]] as const) {
+    const nothing = drawn(columns, rows);
+    expect(nothing.some((line) => line.includes("Keys on Home"))).toBe(false);
+    expect(nothing[1]![0]).toBe("┏");
+  }
 });
 
 /** How a key reads in a screen's record of what it was given: `q`, `escape`, `ctrl+c`. */
