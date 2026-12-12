@@ -397,6 +397,17 @@ test("unpin takes a Pinned Issue off Home, and a repository the Allowlist has lo
   await expect(pinsCommand(s, ["unpin", "acme/elsewhere#3"])).rejects.toThrow("acme/elsewhere#3 is not a Pinned Issue");
 });
 
+test("unpin of an Issue that is not pinned says it is not a Pinned Issue, as an untracked repository does", async () => {
+  const s = open();
+  await trackedWith(s, [], { openIssues: [issue("Acme/Busy", 3)] });
+
+  await expect(pinsCommand(s, ["unpin", "acme/busy#3"])).rejects.toThrow("acme/busy#3 is not a Pinned Issue");
+  // The second unpin of the same Issue is no change either, and says the same thing.
+  expect(s.pin("acme/busy", 3)).toBe("pinned");
+  expect(await pinsCommand(s, ["unpin", "acme/busy#3"])).toEqual(["unpinned acme/busy#3"]);
+  await expect(pinsCommand(s, ["unpin", "acme/busy#3"])).rejects.toThrow("acme/busy#3 is not a Pinned Issue");
+});
+
 test("home prints each repository's listing age, then its In-flight PRs and Pinned Issues", async () => {
   const clock = fakeClock(EPOCH);
   const s = open(clock);

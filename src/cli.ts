@@ -118,7 +118,8 @@ export async function pinsCommand(store: Store, args: string[], runner: GhRunner
   const { repo, number } = requireItemText(ref);
   const pinned = `${repo}#${number}`;
   if (command === "unpin") {
-    // A pin that is not there is still an unpin; a repository outside the Allowlist holds none.
+    // An Issue that is not a Pinned Issue is refused the same way wherever it is: the store removes
+    // a pin and answers, and a repository outside the Allowlist holds no pin to remove.
     if (!store.unpin(repo, number)) throw new Error(`${pinned} is not a Pinned Issue`);
     return [`unpinned ${pinned}`];
   }
