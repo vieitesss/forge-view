@@ -7,7 +7,7 @@ import { systemClock, type Clock } from "./clock.ts";
 import { fetchItem, spawnRunner, unresolved, type GhRunner } from "./github/index.ts";
 import { NOTHING, NO_REPOSITORIES, ago, homeSection, type HomeSection } from "./home.ts";
 import { itemMark } from "./marks.ts";
-import { parseItemRef, parseItemText, repoId } from "./repo-id.ts";
+import { parseItemText, parseRepo, repoId } from "./repo-id.ts";
 import type { PinOutcome, Store } from "./store/index.ts";
 import { PIN_REFUSED, track } from "./track.ts";
 
@@ -208,13 +208,15 @@ export function homeCommand(store: Store, args: string[], json = false, deps: Ho
 }
 
 /** The Allowlist identity of `name#number`: the full form only, since the ownerless one names no
- * repository to pin in. Anything else is no Item reference at all. */
+ * repository to pin in, and a number only as one the store counts. Anything else is no Item
+ * reference at all. */
 function requireItemText(text: string): { repo: string; number: number } {
   const ref = parseItemText(text);
-  const [owner, name] = ref?.repo.split("/") ?? [];
-  const item = ref === null || owner === undefined || name === undefined ? null : parseItemRef(owner, name, `${ref.number}`);
-  if (item === null) throw new Error(`not an Item reference: ${JSON.stringify(text)}`);
-  return item;
+  const repo = ref === null ? null : parseRepo(ref.repo);
+  if (ref === null || repo === null || !Number.isSafeInteger(ref.number) || ref.number <= 0) {
+    throw new Error(`not an Item reference: ${JSON.stringify(text)}`);
+  }
+  return { repo: repo.id, number: ref.number };
 }
 
 /** The Allowlist identity of a repository named on the command line: Home can show no repository

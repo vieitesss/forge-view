@@ -144,8 +144,9 @@ const named = (repo: string, query: Query): boolean =>
   query.repo !== null && (repo.toLowerCase() === query.repo || repoShort(repo).toLowerCase() === query.repo);
 
 /**
- * The Item number the query names, when it is one an Item page can be asked for: the store's
- * own rule for a number (`parseItemRef`), so a reference to nothing still offers the repository.
+ * The Item number the query names, when it is one an Item page can be asked for: a positive safe
+ * integer, the rule a pin's reference is held to too, so a reference to nothing still offers the
+ * repository.
  */
 const itemNumber = (query: Query): number | null =>
   query.number !== null && Number.isSafeInteger(query.number) && query.number > 0 ? query.number : null;
