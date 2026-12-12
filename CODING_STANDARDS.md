@@ -26,9 +26,13 @@ it cannot make. Each rule names the review finding that produced it.
 - Spacing uses the `--space-*` scale. A value off the scale needs a reason in the diff.
 - Prose stays at 16px with 1.5 line height. UI text uses Geist and code uses Helix Mono, with
   no font switch.
+- An Item's body and its comments render at full height, with no scrollbar of their own inside
+  the page, and Home's In-flight PRs carry no Ready-to-merge Mark (ADR 0007).
 
 ## TUI
 
+- The Preview header shows `updated` and no checks or behind-base count, and Home keeps its
+  `Pinned` label (ADR 0007).
 - A change to a screen's layout updates that screen's whole-screen test (the inline snapshot,
   refreshed with `bun test -u`), and a new screen gets one. Review reads the snapshot's diff as
   the screen it draws: a blank row, a cut-off column, or an overlay bleeding into the list is a
