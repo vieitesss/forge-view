@@ -63,3 +63,11 @@ _Avoid_: Item view, detail page
 **Links list**:
 The box, opened over the Item page or Home's Preview, that lists the focused Item's Links grouped by Link type.
 _Avoid_: Links tab
+
+**Note**:
+A comment the owner or an agent writes in Forge View on a range of lines in a pull request's Diff, with the replies under it. A Note never reaches GitHub. It is open until the owner or an agent resolves it, and outdated once the lines it was written on change.
+_Avoid_: Comment (that is GitHub's), annotation, remark, review
+
+**GitHub Comment**:
+A comment on an Item as GitHub holds it, written on its conversation or inline on a pull request's diff, Copilot's included. Forge View only reads GitHub Comments; the Diff shows the inline ones beside the Notes.
+_Avoid_: Review comment, Copilot comment
