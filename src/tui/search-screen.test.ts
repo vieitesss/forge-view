@@ -8,6 +8,7 @@ import type { GhRunner, Item, ListedPR, RepoItems } from "../github/index.ts";
 import { openStore } from "../store/index.ts";
 import type { Store } from "../store/index.ts";
 import { tuiParts } from "./app.ts";
+import { coverPanes } from "./chrome.ts";
 import { searchScreen } from "./search-screen.ts";
 import type { Screen } from "./screen.ts";
 
@@ -224,19 +225,37 @@ test("`ctrl-t` and `ctrl-g` reach the first and last result while typing, and wi
   expect(await tui.press("ctrl+t")).toContain("enter open busy#101");
 });
 
-test("`/` opens Search over Home, which stays drawn above and below the box", async () => {
+test("`/` opens Search over Home, whose panes give the heavy border up to the box", async () => {
   const tui = await busy();
   await tui.text();
 
   const text = await tui.press("/");
+  const lines = text.split("\n");
 
   expect(text).toContain(SEARCH_FOOTER);
-  // The trail is still Home's; the row above Search's box keeps Home's list top border on the left
-  // and the Preview's top-right corner on the right, and the list closes with its own bottom border.
-  expect(text.split("\n")[0]).toContain("Home");
-  expect(text).toContain("┏");
-  expect(text).toContain("┐");
-  expect(text).toContain("┗");
+  // The trail is still Home's.
+  expect(lines[0]).toContain("Home");
+  // The box is where the keys went: heavy and square.
+  const top = lines.findIndex((line) => line.includes(" Search "));
+  const row = lines[top]!;
+  const left = row.indexOf("┏");
+  expect(left).toBeGreaterThan(0);
+  expect(row.slice(left, left + 10)).toBe("┏  Search ");
+  const bottom = lines.findIndex((line, y) => y > top && line.includes("┗"));
+  expect(lines[bottom]![left]).toBe("┗");
+  // Home stays drawn above, below and beside it, as it is without the keys: the list and the
+  // Preview keep their single corners and muted sides, and no pane border under the box is heavy.
+  const right = row.lastIndexOf("┓");
+  const stray = lines.flatMap((line, y) =>
+    [...line].flatMap((cell, x) => ("━┃┏┓┗┛".includes(cell) && !(x >= left && x <= right && y >= top && y <= bottom) ? [`${x},${y}`] : [])),
+  );
+  expect(stray).toEqual([]);
+  expect(lines[1]![0]).toBe("┌");
+  expect(lines[1]!.endsWith("┐")).toBe(true);
+  for (const y of [1, 20, 27]) {
+    expect(lines[y]![0]).toBe(y === 1 ? "┌" : y === 27 ? "└" : "│");
+    expect(lines[y]![159]).toBe(y === 1 ? "┐" : y === 27 ? "┘" : "│");
+  }
 });
 
 test("`/` opens Search over the Repository view, and `esc` goes back to it", async () => {
@@ -486,6 +505,13 @@ const drawable = (): { frame: Frame; body: Rect } => {
   return { frame: app.frame, body: { x: 0, y: 1, columns: 120, rows: 28 } };
 };
 
+/** One pass of a screen, as the app draws it: the frame's panes are told what the screen answers
+ * about a box of its own, then the screen draws its body. */
+const pass = (screen: Screen, frame: Frame, body: Rect): void => {
+  coverPanes(frame, screen.coversPanes?.() ?? false);
+  screen.draw(frame, body);
+};
+
 /** A typed character, as the terminal sends one. */
 const typed = (text: string): Key => ({
   name: "char",
@@ -529,7 +555,7 @@ const onlySearch = (): {
     columns: 120,
     rows: 30,
     view: (frame: Frame) => {
-      screen.draw(frame, body);
+      pass(screen, frame, body);
     },
     // The screen's own answer, as the app reads it: a `false` keeps the old frame on screen.
     keys: (pressed: Key, frame: Frame) => (took = screen.key(pressed, frame) === true),
@@ -654,7 +680,7 @@ test("Search builds its index once a pass, and a keystroke matches the query in 
 
   // One pass is the body, then the footer and the hints the app draws after it: one index for all
   // three, so the store is read once.
-  screen.draw(frame, body);
+  pass(screen, frame, body);
   screen.footer?.();
   screen.hints();
   expect(counted.calls("trackedRepositories")).toBe(1);
@@ -671,7 +697,7 @@ test("Search builds its index once a pass, and a keystroke matches the query in 
   // The draw after a store change builds the index again, so the pass reads what it holds now.
   counted.reset();
   store.track("acme/new");
-  screen.draw(frame, body);
+  pass(screen, frame, body);
   expect(counted.calls("trackedRepositories")).toBe(1);
   expect(counted.calls("getRepo")).toBe(2);
 });
@@ -686,33 +712,33 @@ test("Search draws the whole screen over Home", async () => {
 
   expect(text.split("\n").map((line) => line.trimEnd()).join("\n")).toMatchInlineSnapshot(`
     "Home                                                                                                                                            fetched just now
-    ┏━━━━━━━━━━━━━━━━━━━━━━━━━━━━                                                                                                      ────────────────────────────┐
-    ┃acme/busy  ───────────────── ╭  Search  ───────────────────────────────────────────────────────────────────────────── 1 results ╮                             │
-    ┃   #7 Fix the thing         │  / fix▉                                                                                          │                             │
-    ┃    owner · 6m ago           │──────────────────────────────────────────────────────────────────────────────────────────────────│                             │
-    ┃                             │  Pull requests                                                                                  1│                             │
-    ┃                             │   busy#7          Fix the thing                                                           6m ago│                             │
-    ┃                             │                                                                                                  │                             │
-    ┃                             │                                                                                                  │                             │
-    ┃                             │                                                                                                  │                             │
-    ┃                             │                                                                                                  │                             │
-    ┃                             │                                                                                                  │                             │
-    ┃                             │                                                                                                  │                             │
-    ┃                             │                                                                                                  │                             │
-    ┃                             │                                                                                                  │                             │
-    ┃                             │                                                                                                  │                             │
-    ┃                             │                                                                                                  │                             │
-    ┃                             │                                                                                                  │                             │
-    ┃                             ╰──────────────────────────────────────────────────────────────────────────────────────────────────╯                             │
-    ┃                                                                                                                                                              │
-    ┃                                                                                     ┃ │                                                                      │
-    ┃                                                                                     ┃ │                                                                      │
-    ┃                                                                                     ┃ │                                                                      │
-    ┃                                                                                     ┃ │                                                                      │
-    ┃                                                                                     ┃ │                                                                      │
-    ┃                                                                                     ┃ │                                                                      │
-    ┃                                                                                     ┃ │                                                                      │
-    ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛ └──────────────────────────────────────────────────────────────────────┘
+    ┌────────────────────────────                                                                                                      ────────────────────────────┐
+    │acme/busy  ───────────────── ┏  Search  ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 1 results ┓                             │
+    │   #7 Fix the thing         ┃  / fix▉                                                                                          ┃                             │
+    │    owner · 6m ago           ┃──────────────────────────────────────────────────────────────────────────────────────────────────┃                             │
+    │                             ┃  Pull requests                                                                                  1┃                             │
+    │                             ┃   busy#7          Fix the thing                                                           6m ago┃                             │
+    │                             ┃                                                                                                  ┃                             │
+    │                             ┃                                                                                                  ┃                             │
+    │                             ┃                                                                                                  ┃                             │
+    │                             ┃                                                                                                  ┃                             │
+    │                             ┃                                                                                                  ┃                             │
+    │                             ┃                                                                                                  ┃                             │
+    │                             ┃                                                                                                  ┃                             │
+    │                             ┃                                                                                                  ┃                             │
+    │                             ┃                                                                                                  ┃                             │
+    │                             ┃                                                                                                  ┃                             │
+    │                             ┃                                                                                                  ┃                             │
+    │                             ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛                             │
+    │                                                                                                                                                              │
+    │                                                                                     │ │                                                                      │
+    │                                                                                     │ │                                                                      │
+    │                                                                                     │ │                                                                      │
+    │                                                                                     │ │                                                                      │
+    │                                                                                     │ │                                                                      │
+    │                                                                                     │ │                                                                      │
+    │                                                                                     │ │                                                                      │
+    └─────────────────────────────────────────────────────────────────────────────────────┘ └──────────────────────────────────────────────────────────────────────┘
     ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
     Search: type to filter · enter open busy#7 · tab focus results · esc close"
   `);
@@ -726,9 +752,9 @@ test("the box blanks a one-cell gap around itself, so Home stays drawn beside Se
   const lines = (await tui.type("fix")).split("\n");
   const top = lines.findIndex((line) => line.includes("/ fix")) - 1;
   expect(top).toBeGreaterThan(0);
-  const left = lines[top]!.indexOf("╭");
-  const right = lines[top]!.lastIndexOf("╮");
-  const bottom = lines.findIndex((line, y) => y > top && line.includes("╰"));
+  const left = lines[top]!.indexOf("┏");
+  const right = lines[top]!.lastIndexOf("┓");
+  const bottom = lines.findIndex((line, y) => y > top && line.includes("┗"));
   expect(bottom - top).toBeGreaterThan(3);
 
   // The row beside the box keeps Home's list text past the gap: one blank column before the box,
@@ -745,9 +771,9 @@ test("the box blanks a one-cell gap around itself, so Home stays drawn beside Se
     expect(lines[y]!.slice(left - 1, right + 2).trim()).toBe("");
   }
   expect(lines[0]).toContain("Home");
-  expect(lines[top - 1]!.slice(0, left - 1)).toContain("━");
+  expect(lines[top - 1]!.slice(0, left - 1)).toContain("─");
   expect(lines[top - 1]!.endsWith("┐")).toBe(true);
-  expect(lines[bottom + 1]!.startsWith("┃")).toBe(true);
+  expect(lines[bottom + 1]!.startsWith("│")).toBe(true);
   expect(lines[bottom + 1]!.endsWith("│")).toBe(true);
 });
 
@@ -763,7 +789,7 @@ test("a double-width glyph at the gap's edge is blanked whole, so no half glyph 
 
   expect(tui.app.cell(3, 3).text).toBe(" ");
   expect(tui.app.cell(4, 3).text).toBe(" ");
-  expect(tui.app.cell(5, 3).text).toBe("│");
+  expect(tui.app.cell(5, 3).text).toBe("┃");
 });
 
 test("`?` names the screen and groups its keys, and lists every key Search answers, at 80 and at 160 columns", async () => {

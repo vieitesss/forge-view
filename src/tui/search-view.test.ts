@@ -4,6 +4,7 @@ import { createTestApp, text, type Frame, type Key } from "tui";
 import { EPOCH } from "../fake-clock.ts";
 import { search, type SearchIndex, type SearchItem } from "../search.ts";
 import { NF } from "./icons.ts";
+import { coverPanes } from "./chrome.ts";
 import { LIGHT } from "./palette.ts";
 import { EMPTY_SEARCH, draw, footer, key, type SearchIntent, type SearchState } from "./search-view.ts";
 
@@ -70,7 +71,11 @@ const overlay = (query = "", of: SearchIndex = index, rows = 16, columns = 130):
   const app = createTestApp({
     columns,
     rows,
-    view: (frame: Frame) => draw(frame, frame.rect, frame.rect, state, groups(), NOW),
+    // The overlay's box takes the keys, and the pass says so before the panes under it draw.
+    view: (frame: Frame) => {
+      coverPanes(frame, true);
+      draw(frame, frame.rect, frame.rect, state, groups(), NOW);
+    },
     keys: (pressed: Key) => {
       const next = key(state, pressed, groups());
       state = next.state;
@@ -102,21 +107,22 @@ test("the box is a floating box: Search on the top border's left, the count on i
   const shown = overlay("provisioner");
   const lines = shown.lines();
   const row = lines[0] ?? "";
-  const left = row.indexOf("╭");
-  const right = row.lastIndexOf("╮");
+  const left = row.indexOf("┏");
+  const right = row.lastIndexOf("┓");
 
-  // Rounded corners, and both of its border's ends named: the title in the accent tone, the count
-  // in the muted one, as the `?` box and the Links box say theirs.
+  // Heavy corners and sides, as the box that holds the keys draws, and both of its border's ends
+  // named: the title in the accent tone, the count in the muted one, as the `?` box and the Links
+  // box say theirs.
   expect(left).toBeGreaterThanOrEqual(0);
-  expect(row).toContain("╭  Search  ");
-  expect(row.slice(row.indexOf("6 results") + "6 results".length)).toBe(" ╮");
-  expect(row[right]).toBe("╮");
+  expect(row).toContain("┏  Search  ");
+  expect(row.slice(row.indexOf("6 results") + "6 results".length)).toBe(" ┓");
+  expect(row[right]).toBe("┓");
   expect(shown.app.cell(row.indexOf("Search"), 0).fg).toBe(6);
   expect(shown.app.cell(row.indexOf("Search"), 0).bold).toBe(true);
   expect(shown.app.cell(row.indexOf("6 results"), 0).dim).toBe(true);
-  const bottom = lines.find((line, y) => y > 0 && line.includes("╰")) ?? "";
-  expect(bottom[left]).toBe("╰");
-  expect(bottom[right]).toBe("╯");
+  const bottom = lines.find((line, y) => y > 0 && line.includes("┗")) ?? "";
+  expect(bottom[left]).toBe("┗");
+  expect(bottom[right]).toBe("┛");
   // The query row keeps the input and its caret; the count is not on it.
   expect(lines[1]).toContain("/ provisioner▉");
   expect(lines[1]).not.toContain("results");
@@ -128,11 +134,11 @@ test("a box too short for every result says what lies past it on its bottom bord
   shown.press("G");
 
   const lines = shown.lines();
-  const bottom = lines.find((line, y) => y > 0 && line.includes("╰")) ?? "";
+  const bottom = lines.find((line, y) => y > 0 && line.includes("┗")) ?? "";
   expect(bottom).toMatch(/↑ \d+ more lines/);
   // The mark is muted, and sits inside the border's ends rather than over them.
   expect(shown.app.cell(bottom.indexOf("↑"), lines.indexOf(bottom)).dim).toBe(true);
-  expect(bottom.trimEnd().endsWith("╯")).toBe(true);
+  expect(bottom.trimEnd().endsWith("┛")).toBe(true);
 });
 
 test("the query's results are grouped, each group with its count", () => {
@@ -745,6 +751,7 @@ test("the box clears what is drawn under it, so the screen beneath shows through
     view: (frame: Frame) => {
       const { rect } = frame;
       for (let y = rect.y; y < rect.y + rect.rows; y++) text(frame, rect.x, y, "~".repeat(columns), frame.styles.style({}), rect);
+      coverPanes(frame, true);
       draw(frame, rect, rect, { ...EMPTY_SEARCH, query: "provisioner", caret: 11 }, search(index, "provisioner"), NOW);
     },
     keys: () => true,

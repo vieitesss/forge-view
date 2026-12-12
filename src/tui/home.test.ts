@@ -1313,27 +1313,27 @@ test("the help overlay draws over Home", async () => {
 
   expect(screen.screen().map((line) => line.trimEnd()).join("\n")).toMatchInlineSnapshot(`
     "Home                                                                                                    fetched just now
-    ┏━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓ ┌ Preview ───────────────────────────────────────────┐
-    ┃acme/busy  ────────────────────────────────────────────────────┃ │ open    acme/busy#7                               │
-    ┃   #7 Fix the thing                                         ┃ │Fix the thing                                       │
-    ┃    owner · 6m ago                                             ┃ │owner · updated 6m ago                              │
-    ┃                                                                                                                      │
-    ┃  ╭  Keys on Home  ─────────────────────────────────────────────────────────────────────────────── ? or esc close ╮   │
-    ┃  │Everywhere                                               Home                                                  │   │
-    ┃  │j k, ↑ ↓            move between Items                   enter l             open the Item or its repository   │   │
-    ┃  │d u, ctrl-d ctrl-u  half a page                          r                   open the focused row's repository │   │
-    ┃  │gg / G              first Item / last Item               L                   open the focused Item's Links list│   │
-    ┃  │/                   open Search                          tab                 switch to the Preview and back    │   │
-    ┃  │R                   reload every repository              J K, D U            scroll the Preview                │   │
-    ┃  │?                   this help (? or esc closes it)       p                   unpin the Pinned Issue            │   │
-    ┃  │q ctrl-c            quit                                 o                   open on GitHub                    │   │
-    ┃  │                                                         y                   copy the link                     │   │
-    ┃  ╰───────────────────────────────────────────────────────────────────────────────────────────────────────────────╯   │
-    ┃                                                                                                                      │
-    ┃                                                               ┃ │                                                    │
-    ┃                                                               ┃ │                                                    │
-    ┃                                                               ┃ │                                                    │
-    ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛ └────────────────────────────────────────────────────┘
+    ┌───────────────────────────────────────────────────────────────┐ ┌ Preview ───────────────────────────────────────────┐
+    │acme/busy  ────────────────────────────────────────────────────│ │ open    acme/busy#7                               │
+    │   #7 Fix the thing                                         │ │Fix the thing                                       │
+    │    owner · 6m ago                                             │ │owner · updated 6m ago                              │
+    │                                                                                                                      │
+    │  ┏  Keys on Home  ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ ? or esc close ┓   │
+    │  ┃Everywhere                                               Home                                                  ┃   │
+    │  ┃j k, ↑ ↓            move between Items                   enter l             open the Item or its repository   ┃   │
+    │  ┃d u, ctrl-d ctrl-u  half a page                          r                   open the focused row's repository ┃   │
+    │  ┃gg / G              first Item / last Item               L                   open the focused Item's Links list┃   │
+    │  ┃/                   open Search                          tab                 switch to the Preview and back    ┃   │
+    │  ┃R                   reload every repository              J K, D U            scroll the Preview                ┃   │
+    │  ┃?                   this help (? or esc closes it)       p                   unpin the Pinned Issue            ┃   │
+    │  ┃q ctrl-c            quit                                 o                   open on GitHub                    ┃   │
+    │  ┃                                                         y                   copy the link                     ┃   │
+    │  ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛   │
+    │                                                                                                                      │
+    │                                                               │ │                                                    │
+    │                                                               │ │                                                    │
+    │                                                               │ │                                                    │
+    └───────────────────────────────────────────────────────────────┘ └────────────────────────────────────────────────────┘
     ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
     Help: ? or esc close"
   `);
@@ -1353,15 +1353,15 @@ test("the `?` box blanks a one-cell gap around itself, so Home stays drawn besid
   const lines = screen.screen();
   const top = lines.findIndex((line) => line.includes("Keys on Home"));
   expect(top).toBeGreaterThan(0);
-  const left = lines[top]!.indexOf("╭");
-  const right = lines[top]!.lastIndexOf("╮");
-  const bottom = lines.findIndex((line, y) => y > top && line.includes("╰"));
+  const left = lines[top]!.indexOf("┏");
+  const right = lines[top]!.lastIndexOf("┓");
+  const bottom = lines.findIndex((line, y) => y > top && line.includes("┗"));
   expect(bottom - top).toBeGreaterThan(3);
 
   // The row beside the box keeps Home's list border outside the one-cell gap, and the Preview's
   // own frame past it.
   const beside = lines[top + 1]!;
-  expect(beside.slice(0, left - 1).trim()).toBe("┃");
+  expect(beside.slice(0, left - 1).trim()).toBe("│");
   expect(beside[left - 1]).toBe(" ");
   expect(beside[right + 1]).toBe(" ");
   expect(beside.endsWith("│")).toBe(true);
@@ -1373,7 +1373,7 @@ test("the `?` box blanks a one-cell gap around itself, so Home stays drawn besid
 
   // The page above the box is still Home: the list's Items and the Preview's own frame.
   expect(lines.slice(0, top).join("\n")).toContain("#7 Fix the thing");
-  expect(lines.slice(bottom + 1).join("\n")).toMatch(/[│╰]/);
+  expect(lines.slice(bottom + 1).join("\n")).toMatch(/[│└]/);
 });
 
 test("`?` names the screen and groups Home's keys, and lists every key Home answers, at 80 and at 160 columns", async () => {
@@ -1406,13 +1406,14 @@ test("the list is a square box with no title and the Preview is titled and muted
       // The list takes the keys: heavy square corners, undimmed, its top border carrying no name.
       const name = row.slice(1, row.indexOf("┓")).replace(/━/g, "");
       // The Preview is single and muted, its name on the border.
-      return [row[0], String(screen.app.cell(0, y).dim), name, row[previewX], String(screen.app.cell(previewX, y).dim), String(screen.app.cell(row.indexOf("Preview"), y).dim), lines.join("\n").includes("╭")].join("|");
+      return [row[0], String(screen.app.cell(0, y).dim), name, row[previewX], String(screen.app.cell(previewX, y).dim), String(screen.app.cell(row.indexOf("Preview"), y).dim), String(lines.filter((line) => line.includes("┏")).length)].join("|");
     } finally {
       usePalette(LIGHT);
     }
   };
   const light = await look(LIGHT);
-  expect(light).toBe("┏|false||┌|true|true|false");
+  // The list is the only box with the keys: one heavy border on the screen, and no floating box.
+  expect(light).toBe("┏|false||┌|true|true|1");
   expect(await look(DARK)).toBe(light);
 });
 
@@ -1441,6 +1442,41 @@ const frames = (screen: Screen): { list: string; preview: string } => {
   for (let x = row.indexOf("Preview"); x >= 0 && preview === ""; x -= 1) if ("┌┏".includes(row[x]!)) preview = row[x]!;
   return { list: row[0] ?? "", preview };
 };
+
+test("the `?` box takes the heavy border while it is open, and the panes under it go single", async () => {
+  const screen = await busy(show({ columns: 120, rows: 24 }));
+  expect(frames(screen)).toEqual({ list: "┏", preview: "┌" });
+
+  screen.app.press("?");
+
+  // The box is where the keys went: heavy and square, as the focused pane it covers was.
+  const lines = screen.screen();
+  const top = lines.findIndex((line) => line.includes("Keys on Home"));
+  const row = lines[top]!;
+  const left = row.indexOf("┏");
+  expect(left).toBeGreaterThan(0);
+  expect(row).toContain("┏  Keys on Home");
+  expect(lines.find((line, y) => y > top && line.includes("┗"))![left]).toBe("┗");
+
+  // The list and the Preview are drawn as the unfocused pane is: single, and their borders muted.
+  expect(frames(screen)).toEqual({ list: "┌", preview: "┌" });
+  expect(screen.app.cell(0, 1).dim).toBe(true);
+  for (let y = 2; y < 21; y++) expect(lines[y]![0]).toBe("│");
+
+  // Closing it gives the keys back to the list, and the heavy border with them.
+  screen.app.press("?");
+  expect(frames(screen)).toEqual({ list: "┏", preview: "┌" });
+});
+
+test("the `y` popup takes no keys, so the pane the keys are in keeps the heavy border while it shows", async () => {
+  const screen = await busy(show());
+  expect(frames(screen)).toEqual({ list: "┏", preview: "┌" });
+
+  screen.app.press("y");
+
+  expect(screen.text()).toContain("Copied");
+  expect(frames(screen)).toEqual({ list: "┏", preview: "┌" });
+});
 
 test("tab moves the keys to the Preview, whose border goes heavy while the list's goes single", async () => {
   // A Preview the keys can move in: an Item's body too long for its box.
@@ -1761,27 +1797,27 @@ test("the Links list draws over Home", async () => {
 
   expect(screen.screen().map((line) => line.trimEnd()).join("\n")).toMatchInlineSnapshot(`
     "Home                                                                                                    fetched just now
-    ┏━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓ ┌ Preview ───────────────────────────────────────────┐
-    ┃acme/busy  ────────────────────────────────────────────────────┃ │ ╭  Links of acme/busy#7  ─────────── 2 Links ╮    │
-    ┃   #7 Fix the thing                                          ┃ │F │Closing Links                               │    │
-    ┃    owner · 6m ago                                             ┃ │o │           The thing it closes             │    │
-    ┃   #8 Another thing                                          ┃ │ │            acme/busy#12 · closed by this PR│    │
-    ┃    owner · 6m ago                                             ┃ │  │Relates to                                  │    │
-    ┃                                                               ┃ │B │           An issue it mentions            │    │
-    ┃                                                               ┃ │  │            acme/busy#30 · mentions         │    │
-    ┃                                                               ┃ │  ╰────────────────────────────────────────────╯    │
-    ┃                                                               ┃ │                                                    │
-    ┃                                                               ┃ │                                                    │
-    ┃                                                               ┃ │                                                    │
-    ┃                                                               ┃ │                                                    │
-    ┃                                                               ┃ │                                                    │
-    ┃                                                               ┃ │                                                    │
-    ┃                                                               ┃ │                                                    │
-    ┃                                                               ┃ │                                                    │
-    ┃                                                               ┃ │                                                    │
-    ┃                                                               ┃ │                                                    │
-    ┃                                                               ┃ │                                                    │
-    ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛ └────────────────────────────────────────────────────┘
+    ┌───────────────────────────────────────────────────────────────┐ ┌ Preview ───────────────────────────────────────────┐
+    │acme/busy  ────────────────────────────────────────────────────│ │ ┏  Links of acme/busy#7  ━━━━━━━━━━━ 2 Links ┓    │
+    │   #7 Fix the thing                                          │ │F ┃Closing Links                               ┃    │
+    │    owner · 6m ago                                             │ │o ┃           The thing it closes             ┃    │
+    │   #8 Another thing                                          │ │ ┃            acme/busy#12 · closed by this PR┃    │
+    │    owner · 6m ago                                             │ │  ┃Relates to                                  ┃    │
+    │                                                               │ │B ┃           An issue it mentions            ┃    │
+    │                                                               │ │  ┃            acme/busy#30 · mentions         ┃    │
+    │                                                               │ │  ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛    │
+    │                                                               │ │                                                    │
+    │                                                               │ │                                                    │
+    │                                                               │ │                                                    │
+    │                                                               │ │                                                    │
+    │                                                               │ │                                                    │
+    │                                                               │ │                                                    │
+    │                                                               │ │                                                    │
+    │                                                               │ │                                                    │
+    │                                                               │ │                                                    │
+    │                                                               │ │                                                    │
+    │                                                               │ │                                                    │
+    └───────────────────────────────────────────────────────────────┘ └────────────────────────────────────────────────────┘
     ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
     Links: j k move · enter open · o y link · esc L close"
   `);

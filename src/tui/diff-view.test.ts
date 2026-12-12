@@ -347,7 +347,7 @@ test("the panes are square boxes, the tree titled Files, the keys' border heavy 
   const filesY = at(lines, "Files");
   const row = lines[filesY]!;
   const edge = boxEdgeOf(lines);
-  // Square corners, the name on the top border, and no floating box's rounded corner anywhere.
+  // Square corners, the name on the top border, and no rounded corner anywhere.
   expect(row).toContain("Files");
   expect(row).toContain("┏");
   expect(lines.slice(filesY, filesY + 2).join("\n")).not.toContain("╭");

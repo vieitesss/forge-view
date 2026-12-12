@@ -641,7 +641,7 @@ test("the list is an untitled square box and the Preview is titled, single and m
   const preview = lines[previewY]!;
   expect(screen.app.cell(preview.indexOf("┌"), previewY).dim).toBe(true);
   expect(screen.app.cell(preview.indexOf("Preview"), previewY).dim).toBe(true);
-  // No rounded corner in the split: only floating boxes are rounded.
+  // No rounded corner in the split: every box on it is square.
   expect(lines.join("\n")).not.toContain("╭");
 });
 

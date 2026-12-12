@@ -6,7 +6,7 @@ import type { ListedPR } from "../github/index.ts";
 import { openStore, type Store } from "../store/index.ts";
 import { settle } from "../agent/fake-runner.ts";
 import { screenStack, tuiParts, type TuiDeps } from "./app.ts";
-import { COPIED_MS } from "./chrome.ts";
+import { COPIED_MS, drawPane } from "./chrome.ts";
 import { NF } from "./icons.ts";
 import { DARK, LIGHT, usePalette } from "./palette.ts";
 import type { HelpEntry, HelpSection, Intent, Screen } from "./screen.ts";
@@ -357,10 +357,32 @@ const stackOf = () => {
   return { app, stack, quits: () => quits };
 };
 
-/** How a key reads in a screen's record of what it was given: `q`, `escape`, `ctrl+c`. */
-const label = (input: Key): string => `${input.ctrl ? "ctrl+" : ""}${input.name === "char" ? input.text : input.name}`;
+/** A screen drawing one pane with the keys in it, which says whether a box of its own takes them. */
+const paned = (covers: boolean): Screen => ({
+  ...repository("Home", "the body"),
+  draw: (frame, rect) => {
+    drawPane(frame, rect, { title: "List", focused: true });
+    return null;
+  },
+  ...(covers ? { coversPanes: () => true } : {}),
+});
 
-/** A screen on top of Home that takes every key it is given, and remembers which. */
+test("the panes are told a box took the keys from the screen's own answer, before they draw", () => {
+  const drawn = (covers: boolean): string[] => {
+    const stack = screenStack(paned(covers), { quit: () => {}, clock: fakeClock() });
+    const app = createTestApp({ columns: 40, rows: 8, view: stack.view, keys: stack.key });
+    app.settle();
+    return app.screen();
+  };
+
+  // No box over them: the pane is the one the keys are in, heavy and in the accent tone.
+  expect(drawn(false)[1]![0]).toBe("┏");
+  // A box that takes the keys stands over it: the pane draws as the one without the keys does.
+  expect(drawn(true)[1]![0]).toBe("┌");
+});
+
+/** How a key reads in a screen's record of what it was given: `q`, `escape`, `ctrl+c`. */
+const label = (input: Key): string => `${input.ctrl ? "ctrl+" : ""}${input.name === "char" ? input.text : input.name}`;/** A screen on top of Home that takes every key it is given, and remembers which. */
 const claiming = (seen: string[]): Screen => ({
   ...repository("acme/busy", "the claiming screen"),
   key: (input) => {
@@ -761,7 +783,7 @@ test("the box names the screen, groups its keys under the keymap's headings, and
   expect(top).toContain("Keys on the Diff");
   expect(top).toContain("? or esc close");
   // The way out is padded like the title: a space either side of it on the border.
-  expect(top).toContain("─ ? or esc close ╮");
+  expect(top).toContain("━ ? or esc close ┓");
   const inside = lines.join("\n");
   expect(inside).toContain("Everywhere");
   expect(inside).toContain("Split / Stacked (remembered)");
@@ -776,7 +798,7 @@ test("the sections run into two columns when the body is wide, and stack when it
   ];
   // The first section's heading sits against the box's left border; the second is either beside it,
   // mid-row, or under the first section's keys, at the border again.
-  const top = (lines: string[]): number => lines.findIndex((line) => line.includes("│Everywhere"));
+  const top = (lines: string[]): number => lines.findIndex((line) => line.includes("┃Everywhere"));
 
   // 160 columns hold a meaning beside each shortcut in both columns: the two headings share the
   // box's first row, so neither column starts a row lower than the other.
@@ -792,7 +814,7 @@ test("the sections run into two columns when the body is wide, and stack when it
   const narrow = boxApp(boxed("Keys on the Diff", sections), 80, 20).open();
   expect(narrow[top(narrow) + 1]).toContain("d u, ctrl-d ctrl-u");
   expect(narrow[top(narrow) + 1]).not.toContain("Diff");
-  expect(narrow.findIndex((line) => line.includes("│Diff"))).toBeGreaterThan(top(narrow) + 1);
+  expect(narrow.findIndex((line) => line.includes("┃Diff"))).toBeGreaterThan(top(narrow) + 1);
 });
 
 test("a box taller than the body scrolls to its last key, and its border says how far it has left", () => {
@@ -838,7 +860,7 @@ test("the box blanks every column it covers, so the screen beneath shows through
 
   const lines = boxApp(screen, columns, 12).open();
   const top = lines.findIndex((line) => line.includes("Keys on the Diff"));
-  const bottom = lines.findIndex((line, index) => index > top && line.includes("╰"));
+  const bottom = lines.findIndex((line, index) => index > top && line.includes("┗"));
   expect(top).toBeGreaterThanOrEqual(0);
   expect(bottom).toBeGreaterThan(top);
   expect(lines.slice(top, bottom + 1).join("\n")).not.toContain("~");

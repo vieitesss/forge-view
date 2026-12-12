@@ -211,6 +211,9 @@ export function searchScreen(deps: SearchDeps, under: Screen): Screen {
     // Search adds no segment: the trail is the opener's, and the box says the rest.
     breadcrumb: () => [],
     draw,
+    // The box stands over the screen it was opened on, and it takes the keys: the panes behind it
+    // never keep the border that marks them.
+    coversPanes: () => true,
     key,
     // The sketch's whole footer, which the app draws as it wrote it and adds nothing to. While `x`
     // waits for its answer the footer is the question and nothing else, and a refused Track says

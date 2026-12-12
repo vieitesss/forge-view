@@ -10,7 +10,7 @@ import type { Clock } from "../clock.ts";
 import type { GhRunner } from "../github/index.ts";
 import { spawnRunner, updatePullRequestBranch } from "../github/index.ts";
 import type { Poller } from "../poller/index.ts";
-import { COPIED_MS, HELP_FOOTER, commonHints, drawCopied, drawFooter, drawHelp, drawRule, drawTopBar, footerHints, keyHelp, type HelpView } from "./chrome.ts";
+import { COPIED_MS, HELP_FOOTER, commonHints, coverPanes, drawCopied, drawFooter, drawHelp, drawRule, drawTopBar, footerHints, keyHelp, type HelpView } from "./chrome.ts";
 import { homeScreen, type HomeDeps } from "./home.ts";
 import { itemScreen } from "./item-view.ts";
 import { followBackground, followScheme, palette, schemeNotices } from "./palette.ts";
@@ -181,8 +181,12 @@ export function screenStack(home: Screen, deps: StackDeps): ScreenStack {
 
   return {
     view: (frame) => {
-      const [bar, body, rule, foot] = split(frame.rect, "rows", [1, -1, 1, 1]) as [Rect, Rect, Rect, Rect];
       const screen = top();
+      // A box that takes the keys covers this frame's panes: the `?` box here, and the screen's own
+      // when it says so. The pass is told once, before any pane draws, so no pane is left heavy under
+      // a box, and none is left pale without one.
+      coverPanes(frame, help || (screen.coversPanes?.() ?? false));
+      const [bar, body, rule, foot] = split(frame.rect, "rows", [1, -1, 1, 1]) as [Rect, Rect, Rect, Rect];
       // The body says how old the data it drew is; the corner is about what is on screen. A screen
       // that throws while drawing — the store's file gone from under its connection is how that
       // happens — leaves its error on the frame instead of ending the loop that draws it: the

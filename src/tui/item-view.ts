@@ -542,6 +542,11 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
   /** The Links list: whether it is over the page, the Link its keys are on, and its first drawn line. */
   const linksTab = createLinksTab();
 
+  /** The detail the Links box stands over this pass, or null when it draws no box: the box takes the
+   * keys, so the panes under it give up the border that marks them. Its draw and this screen's answer
+   * to `coversPanes` read this one answer, so the box and the panes cannot disagree. */
+  const linksOver = (detail: ItemDetail | null): ItemDetail | null => (linksTab.open && detail !== null ? detail : null);
+
   /** What the Links box reads of the cache: the Item each Link names, and its repository's PRs. */
   const linksCache: LinksCache = {
     item: (at, n) => deps.store.itemSummary(at, n),
@@ -756,7 +761,8 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
       else drawHistory(historyFor(detail), frame, history, state.tab === "history", now, panelLay());
     }
 
-    if (linksTab.open && detail !== null) drawLinks(linksTab, frame, content, bottom, rowsOf(detail.item), detail.item, linksCache);
+    const boxed = linksOver(detail);
+    if (boxed) drawLinks(linksTab, frame, content, bottom, rowsOf(boxed.item), boxed.item, linksCache);
     return corner;
   }
 
@@ -946,6 +952,9 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
   return {
     breadcrumb: () => [`#${number}`],
     draw,
+    // The Links box stands over the panes the page splits, and it takes the keys: none of them keeps
+    // the border that marks where they are while it is open.
+    coversPanes: () => linksOver(detailNow()) !== null,
     key,
     hints: () => keysLine(),
     // While the Links list or `U`'s question holds the page the footer is that line alone, and an

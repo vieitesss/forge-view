@@ -118,6 +118,14 @@ export interface Screen {
    * terminal's own text selection is the owner's everywhere else.
    */
   wantsMouse?(): boolean;
+  /**
+   * Whether this pass draws a box that takes the keys over the screen's panes, as Search, the `?`
+   * box and the Links list do. The app tells the panes before it draws them, so none under the box
+   * keeps the border that marks the keys, and the box draws heavy in their place. A screen with no
+   * box, or whose box is closed, says nothing; a box that takes the keys drawn on panes nothing told
+   * is an error.
+   */
+  coversPanes?(): boolean;
   /** Stops what the screen holds, if anything. */
   stop?(): void;
 }

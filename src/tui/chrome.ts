@@ -94,19 +94,36 @@ export interface Pane {
   focused: boolean;
 }
 
+/** The frames a box that takes the keys is drawn over, in the pass being drawn. */
+const covered = new WeakSet<Frame>();
+
+/**
+ * Says whether this pass draws a box that takes the keys over the frame's panes, before any of them
+ * draws: the app says so once per pass, from the `?` box and from what the screen on top answers
+ * `coversPanes`. `drawPane` reads it, so no pane under such a box keeps the border that marks the
+ * keys, and `drawFloatingBox` refuses a box that takes them on a frame nothing said had lost them.
+ */
+export function coverPanes(frame: Frame, coveredNow: boolean): void {
+  if (coveredNow) covered.add(frame);
+  else covered.delete(frame);
+}
+
 /**
  * A pane in a split: square corners, its name on the top border, and the keys' pane told apart from
  * the other. The focused pane's border is heavy and in the accent tone; the other's is single and
- * muted. Every screen that splits its body draws each half through this, so a split reads the same
- * everywhere, and a pane can never be mistaken for a floating box.
+ * muted. No pane has the keys while a box that takes them is open over it, so each one draws as the
+ * unfocused pane does and the box is what the heavy border marks. Every screen that splits its body
+ * draws each half through this, so a split reads the same everywhere.
  */
 export function drawPane(frame: Frame, rect: Rect, pane: Pane): Rect {
   const { styles, theme } = frame;
+  // The box over the panes is where the keys went: no pane draws as though it had them.
+  const focused = pane.focused && !covered.has(frame);
   return drawBox(frame.cells, rect, {
-    border: pane.focused ? "heavy" : "single",
-    style: styles.style(pane.focused ? theme.border : theme.muted),
+    border: focused ? "heavy" : "single",
+    style: styles.style(focused ? theme.border : theme.muted),
     title: pane.title ?? "",
-    titleStyle: styles.style(pane.focused ? theme.primary : theme.muted),
+    titleStyle: styles.style(focused ? theme.primary : theme.muted),
   });
 }
 
@@ -130,25 +147,36 @@ export function splitPanes(rect: Rect, sizes: readonly [number, number]): Panes 
 }
 
 /** What a floating box says around its border: its title on the left of the top border, its note on
- * the right, and how many of its lines lie past it on each side. */
+ * the right, how many of its lines lie past it on each side, and whether it takes the keys. */
 export interface FloatingBox {
   title?: string;
   note?: string;
   above?: number;
   below?: number;
+  /** Whether the box takes the keys, as Search, the Links list and the `?` box do: its border is heavy
+   * and square, and the panes under it give theirs up. A screen whose box takes them must answer
+   * `coversPanes` before its panes draw, or drawing this box is an error. `y`'s popup does not, and
+   * keeps the rounded corners that say it does not. Defaults to true, so a new box takes the keys
+   * unless it says so. */
+  keys?: boolean;
 }
 
 /**
- * A floating box over what is already drawn: rounded corners, its title on the left of the top
- * border in the accent tone, its note on the right of it in the muted one, and a scroll mark on the
- * bottom border for each side that has lines past the box. A one-cell gap around the box is cleared
- * first — one row above and below it, one column left and right, kept inside `over` — so a frame the
- * page drew under the box never splices with the box's own, and the page past the gap stays drawn.
- * A double-width glyph straddling the gap's outer edge goes too, whole, so no half glyph is left. A
- * box too narrow for both keeps the note whole and cuts the title: the way out and the count never
- * disappear.
+ * A floating box over what is already drawn: heavy square corners for the box the keys are in, its
+ * title on the left of the top border in the accent tone, its note on the right of it in the muted
+ * one, and a scroll mark on the bottom border for each side that has lines past the box. A one-cell
+ * gap around the box is cleared first — one row above and below it, one column left and right, kept
+ * inside `over` — so a frame the page drew under the box never splices with the box's own, and the
+ * page past the gap stays drawn. A double-width glyph straddling the gap's outer edge goes too, whole,
+ * so no half glyph is left. A box too narrow for both keeps the note whole and cuts the title: the way
+ * out and the count never disappear. A box that takes the keys draws heavy, and the panes under it
+ * were told so before they drew, from the screen's `coversPanes`: drawing one on a frame nothing told
+ * is an error, so no box can be added that leaves a pane heavy beneath it.
  */
 export function drawFloatingBox(frame: Frame, box: Rect, options: FloatingBox = {}, over: Rect = box): Rect {
+  if (options.keys !== false && !covered.has(frame)) {
+    throw new Error("this box takes the keys, and the panes under it were never told so: the screen must answer `coversPanes` before it draws them");
+  }
   const gapLeft = Math.max(over.x, box.x - 1);
   const gapRight = Math.min(over.x + over.columns, box.x + box.columns + 1);
   const gapTop = Math.max(over.y, box.y - 1);
@@ -160,7 +188,7 @@ export function drawFloatingBox(frame: Frame, box: Rect, options: FloatingBox = 
   const note = options.note ? ` ${truncate(options.note, Math.max(0, box.columns - 6))} ` : "";
   const title = options.title ? truncate(options.title, Math.max(0, box.columns - widthOf(note) - 6)) : "";
   const inner = drawBox(frame.cells, box, {
-    border: "rounded",
+    border: options.keys === false ? "rounded" : "heavy",
     style: styles.style(theme.border),
     title: title ? ` ${title} ` : "",
     titleStyle: styles.style(theme.primary),
@@ -179,13 +207,14 @@ export function drawFloatingBox(frame: Frame, box: Rect, options: FloatingBox = 
 }
 
 /** The popup `y` raises: a small floating box at the bottom right of the screen's body, titled
- * `Copied` and holding the link it copied. */
+ * `Copied` and holding the link it copied. It does not take the keys, so its corners stay rounded and
+ * the panes keep their focus look while it shows. */
 export function drawCopied(frame: Frame, body: Rect, url: string): void {
   const { styles, theme } = frame;
   const columns = Math.min(Math.max(widthOf(url) + 4, widthOf("Copied") + 8), body.columns);
   if (columns < 8 || body.rows < 3) return;
   const box: Rect = { x: body.x + body.columns - columns, y: body.y + body.rows - 3, columns, rows: 3 };
-  const inner = drawFloatingBox(frame, box, { title: "Copied" }, body);
+  const inner = drawFloatingBox(frame, box, { title: "Copied", keys: false }, body);
   text(frame, inner.x + 1, inner.y, truncate(url, inner.columns - 2), styles.style({ fg: palette().tone.ok }), inner);
 }
 
