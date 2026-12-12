@@ -15,15 +15,11 @@ All data comes from GitHub through the signed-in `gh` CLI. There are no fixtures
 
 **Never touch the owner's live instance**: the server on `127.0.0.1:4747` and the store `~/.forge-view/`. Do not drive it, restart it, or point `FORGE_VIEW_DB` at it. `just preview` kills whatever holds `$PORT`, so never run it.
 
-Run every command below from the checkout or worktree under review. `fvv` resolves the git work tree root from `$PWD` and drives that worktree's code, sandbox, and `.verify/` directory. When `$PWD` is outside a git work tree, `fvv` falls back to the main checkout.
+Run every command below from the checkout or worktree under review: the helper resolves the git work tree root from `$PWD` and drives that worktree's code, sandbox, and `.verify/` directory. When `$PWD` is outside a git work tree, it falls back to the main checkout.
 
-Plain `fv` on PATH is the owner's live app. Never run it; use `fvv` below.
+Plain `fv` on PATH is the owner's live app. Never run it; use `bun run fvv`.
 
-The helper lives at `.claude/skills/verify-forge-view/bin/fvv`, tracked in git, so every checkout and worktree carries it. Define this function at the start of every shell call, since agent tool shells do not keep functions between calls:
-
-```sh
-fvv() { "$(git rev-parse --show-toplevel)/.claude/skills/verify-forge-view/bin/fvv" "$@"; }
-```
+The helper is the `fvv` package script, the tracked file `.claude/skills/verify-forge-view/bin/fvv`, so every checkout and worktree carries it. Run it as `bun run fvv <args>`, from any directory in the checkout; this skill writes `fvv` for short, and its copyable blocks spell out `bun run fvv`.
 
 ## Launch
 
@@ -39,7 +35,7 @@ There are two private instances. Pick by lane:
 **Sandbox (live and TUI lanes).**
 
 ```sh
-fvv sandbox --fresh prefapp/daggerverse   # empty store, track the repo, start the server, print URL
+bun run fvv sandbox --fresh prefapp/daggerverse  # empty store, track the repo, start the server, print URL
 ```
 
 - **Ready** when it prints `http://127.0.0.1:<port>`. The launcher waits for `Forge View on http://…` in `.sandbox/server.log`. Then run `fvv doctor`: it must show `sandbox pid … owns …` and `answers …/api/boot`.
@@ -55,7 +51,7 @@ fvv sandbox --fresh prefapp/daggerverse   # empty store, track the repo, start t
 ## Doctor
 
 ```sh
-fvv doctor
+bun run fvv doctor
 ```
 
 This is read-only. It checks bun, tmux, `gh` sign-in (without it every fetch fails), the checkout revision and any uncommitted `src/` changes, and `node_modules`. If the sandbox is up, it also checks that the sandbox pid owns the URL's port, that `/api/boot` answers, that the server log has no startup error, and which repositories the sandbox store tracks. It reports the fvv TUI session (`$FVV_SESSION`) and its socket — a session still up is a `WARN`, since it is a leftover unless you started it — any spec left staged by a crash, and whether the owner's `:4747` instance is up. Any `FAIL` line means the instance is not worth driving: fix it or relaunch. Exit code 1 on any `FAIL`.
@@ -65,14 +61,14 @@ The app runs from source, so there is no build step. The "right version" is the 
 ## Selftest
 
 ```sh
-fvv selftest
+bun run fvv selftest
 ```
 
 Run it once per session, before the first verify Review, from the checkout or worktree under review. It proves this skill still drives the app, in four steps that each print `PASS` or `FAIL`:
 
 1. `fvv doctor` with no `FAIL`.
 2. One scripted website snap: `fvv web` with `specs/app-renders.e2e.ts`.
-3. One TUI snap: `fvv tui start`, wait for Home, then `fvv tui snap`.
+3. One TUI snap: `fvv tui start`, wait for Home, then `fvv tui snap <evidence-dir>/tui-home.txt`.
 4. Teardown: no fvv TUI session left.
 
 It drives only repositories the sandbox store already tracks, so it never tracks or fetches a new one and never grows the Allowlist. Evidence (the screenshot, the TUI screen, both logs) lands in `.verify/<stamp>-selftest/`. An interrupted run tears down what it started — the TUI session, the staged spec, and the sandbox only if it started one — so Ctrl-C leaves nothing behind. It exits 1 on any `FAIL`: the skill has drifted from the app, so report the failing step and open a `/maintain-verification-skill` item rather than driving with a recipe that no longer works.
@@ -85,8 +81,8 @@ It drives only repositories the sandbox store already tracks, so it never tracks
 2. Make an evidence dir, then run the spec:
 
    ```sh
-   E=$(fvv evidence <slug>)
-   fvv web .verify/specs/<name>.e2e.ts "$E" prefapp/daggerverse
+   E=$(bun run fvv evidence <slug>)
+   bun run fvv web .verify/specs/<name>.e2e.ts "$E" prefapp/daggerverse
    ```
 
 `fvv web` copies the spec into `test/e2e/verify/` (gitignored) only for the run, so it can use the repo's `e2e.config.ts`. It runs `bunx e2e run` with `--retries 0` and writes results to `$E/e2e`. Afterwards it removes the staged copy and copies the spec and the app log into `$E`. It exits with the run's exit code.
@@ -148,19 +144,19 @@ The TUI runs on the **sandbox store** through `bun run sandbox tui`, in this che
 The session in that server is named by `$FVV_SESSION`, `fvv-tui` by default. **Two Reviewers in one worktree** each set `FVV_SESSION=<its tag>` before `fvv tui start`. `start`, `keys`, `wait`, `snap`, `stop` and `doctor` act on that session only, and `fvv tui stop` leaves the server up while another session is still driving it. The name holds **letters, digits, `_` and `-` only**: tmux reads `.` and `:` in a target as window and pane separators, so a session named with one could start and never be targeted again — `fvv` exits 2 on such a name instead. Every command targets that session exactly (`=name:`), so a name that is a prefix of another Stage's session never reaches it.
 
 ```sh
-fvv tui start prefapp/daggerverse                # tracks the repo into the sandbox store, starts the TUI at 120x30
-fvv tui start --size 170x40 prefapp/daggerverse  # the wide Item page: both panes show from 150 columns
-fvv tui start --fresh                            # a new, empty store of this session's own: the empty Allowlist and a quiet Home
-fvv tui wait "Home" 60                # first screen drawn
-fvv tui keys j                        # FIRST KEY: dismisses the "website also uses this store" warning if shown
-fvv tui wait "j/k move" 10            # Home footer: ready for input
-fvv tui keys /                        # open Search
-fvv tui keys -l "release firestartr-bootstrap 1.5.0"   # -l = literal text
-fvv tui keys Enter
-fvv tui wait "prefapp/daggerverse#" 30
-fvv tui snap "$E/03-item.txt"         # plain-text screen
-fvv tui snap --ansi "$E/04-item-ansi.txt"   # same screen with its colour
-fvv tui stop
+bun run fvv tui start prefapp/daggerverse  # tracks the repo into the sandbox store, starts the TUI at 120x30
+bun run fvv tui start --size 170x40 prefapp/daggerverse  # the wide Item page: both panes show from 150 columns
+bun run fvv tui start --fresh  # a new, empty store of this session's own: the empty Allowlist and a quiet Home
+bun run fvv tui wait "Home" 60  # first screen drawn
+bun run fvv tui keys j  # FIRST KEY: dismisses the "website also uses this store" warning if shown
+bun run fvv tui wait "j/k move" 10  # Home footer: ready for input
+bun run fvv tui keys /  # open Search
+bun run fvv tui keys -l "release firestartr-bootstrap 1.5.0"  # -l = literal text
+bun run fvv tui keys Enter
+bun run fvv tui wait "prefapp/daggerverse#" 30
+bun run fvv tui snap "$E/03-item.txt"  # plain-text screen
+bun run fvv tui snap --ansi "$E/04-item-ansi.txt"  # same screen with its colour
+bun run fvv tui stop
 ```
 
 `--size COLSxROWS` (or `--size=COLSxROWS`) is validated; anything else exits 2. Start at 150 columns or wider to drive the Item page's two-pane layout: below that it is one tab at a time.
@@ -200,7 +196,7 @@ Proof standards:
 ## Cleanup
 
 ```sh
-fvv cleanup
+bun run fvv cleanup
 ```
 
 This stops the fvv TUI session `$FVV_SESSION` (`fvv-tui` unless you set it) — the private tmux server goes with its last session, so another Stage's session survives — and removes any spec left in `test/e2e/verify/`. It stops the sandbox **only if `fvv sandbox` started it in this run**; the marker is `.verify/.sandbox-started-by-fvv`. Otherwise it prints `sandbox left alone`. The e2e runner already stopped its own app. `.verify/` is never deleted: tell the user the evidence path.
