@@ -77,8 +77,9 @@ export type PaneFocus = "list" | "preview";
 /** A list screen: where its rows sit, what the keys do to them, and where the Preview beside them is
  * scrolled. The screen passes its rows in, because a keystroke acts on what the store holds now. */
 export interface ListScreen<T> {
-  /** Draws the rows, and the Preview of the stop the keys are on, inside the body's columns. */
-  draw(frame: Frame, columns: ListColumns, rows: readonly T[], now: number): void;
+  /** Draws the rows, under `title` on the list's top border, and the Preview of the stop the keys
+   * are on, inside the body's columns. */
+  draw(frame: Frame, columns: ListColumns, rows: readonly T[], now: number, title: string): void;
   /**
    * Applies the keys every list answers the same way: the arrows and `j`/`k` one stop, `d`/`u` and
    * their ctrl twins half a page, `gg`/`G` the ends, the Preview's own keys, `o` and `y` on the focused
@@ -136,12 +137,12 @@ export function createListScreen<T>(spec: ListSpec<T>, deps: ListDeps): ListScre
     return focus;
   }
 
-  function draw(frame: Frame, columns: ListColumns, rows: readonly T[], now: number): void {
-    // The list is a pane of its own: untitled, and heavy while its rows have the keys, which every
-    // list screen gives them until one that opts in presses `tab`. The Preview beside it draws its
-    // own box, titled, and heavy while the keys are in it.
+  function draw(frame: Frame, columns: ListColumns, rows: readonly T[], now: number, title: string): void {
+    // The list is a pane of its own, named for what its rows are, and heavy while they have the keys,
+    // which every list screen gives them until one that opts in presses `tab`. The Preview beside it
+    // draws its own box, titled, and heavy while the keys are in it.
     if (!columns.preview) where = "list";
-    const list = drawPane(frame, columns.list, { focused: where === "list" });
+    const list = drawPane(frame, columns.list, { title, focused: where === "list" });
     const stops = stopsOf(rows);
     const focus = indexOf(stops);
     page = pageOf(list.rows, ITEM_ROWS);

@@ -44,6 +44,9 @@ const keysLine = (drawn: boolean, scrolls: boolean, focus: PaneFocus): string =>
 /** The key this front end opens Search with, as the words Home shares name it here. */
 const SEARCH_KEY = "/";
 
+/** What Home's list pane is called on its top border: everything it holds, in one name. */
+const LIST_TITLE = "Your PRs and Issues";
+
 /** What an empty Allowlist adds under the sentence: the TUI's own way to track the first one, in
  * place of the CLI's command and the website's button. */
 const TRACK_ACTION = `Press ${SEARCH_KEY} and type owner/name to track one.`;
@@ -320,7 +323,7 @@ export function homeScreen(deps: HomeDeps): Screen {
       // the pieces of its border with the box's.
       const stop = pane.focusedStop(model.rows).stop;
       const links = linksOver(stop);
-      pane.draw(frame, columns, model.rows, now);
+      pane.draw(frame, columns, model.rows, now, LIST_TITLE);
       if (links) {
         const over = inset(columns.preview ?? columns.list, 1);
         drawLinks(linksTab, frame, over, over.y + over.rows, rowsOf(links), links, linksCache);

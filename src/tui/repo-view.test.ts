@@ -600,7 +600,7 @@ test("a repository view draws the whole screen", async () => {
   expect(screen.screen().map((line) => line.trimEnd()).join("\n")).toMatchInlineSnapshot(`
     "Home › acme/busy                                                                                        fetched just now
      1 PRs · open · 1    2 Issues · open · 1
-    ┏━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓ ┌ Preview ───────────────────────────────────────────┐
+    ┏ Open PRs ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓ ┌ Preview ───────────────────────────────────────────┐
     ┃   #7 Fix the thing                                          ┃ │ open    acme/busy#7                               │
     ┃    owner · 6m ago                                             ┃ │Fix the thing                                       │
     ┃                                                               ┃ │owner · updated 6m ago                              │
@@ -625,24 +625,45 @@ test("a repository view draws the whole screen", async () => {
   `);
 });
 
-test("the list is an untitled square box and the Preview is titled, single and muted", async () => {
-  const screen = await repoView({ columns: 120, rows: 24 });
-  const lines = screen.screen();
+test("the list's border names the list the tab shows, and the Preview beside it is titled, single and muted", async () => {
+  const screen = await repoView(
+    { columns: 120, rows: 24 },
+    { openIssues: [issue("acme/busy", 12)], closedPRsLast30Days: [pr("acme/busy", 5, { state: "MERGED" })], closedLast30Days: [issue("acme/busy", 9, { state: "CLOSED" })] },
+  );
 
-  // The list takes the keys: heavy square corners, undimmed, its top border carrying no name.
-  const top = lines.findIndex((line) => line.startsWith("┏"));
-  const row = lines[top]!;
-  expect(row[0]).toBe("┏");
+  /** The name on the list's top border: the words between its heavy left corner and its rule. */
+  const title = (): string => {
+    const row = screen.screen().find((line) => line.startsWith("┏")) ?? "";
+    return row.slice(1, row.indexOf("━")).trim();
+  };
+
+  // The list takes the keys: heavy square corners, undimmed, its name on the top border build from
+  // the tab and the list it shows.
+  const top = screen.screen().findIndex((line) => line.startsWith("┏"));
   expect(screen.app.cell(0, top).dim).toBe(false);
-  expect(row.slice(1, row.indexOf("┓")).replace(/━/g, "")).toBe("");
+  expect(title()).toBe("Open PRs");
 
-  // The Preview is single and muted, its name on the border.
-  const previewY = lines.findIndex((line) => line.includes("┌ Preview ─"));
-  const preview = lines[previewY]!;
+  // Another tab, and the other list of the tab on screen, each rename the pane.
+  screen.app.press("2");
+  expect(title()).toBe("Open Issues");
+  screen.app.press("c");
+  expect(title()).toBe("Closed Issues");
+  screen.app.press("1");
+  expect(title()).toBe("Open PRs");
+  screen.app.press("c");
+  expect(title()).toBe("Closed PRs");
+  // The other way into a tab renames it too.
+  screen.app.press("g");
+  screen.app.press("i");
+  expect(title()).toBe("Closed Issues");
+
+  // The Preview is single and muted, its own name on the border.
+  const previewY = screen.screen().findIndex((line) => line.includes("┌ Preview ─"));
+  const preview = screen.screen()[previewY]!;
   expect(screen.app.cell(preview.indexOf("┌"), previewY).dim).toBe(true);
   expect(screen.app.cell(preview.indexOf("Preview"), previewY).dim).toBe(true);
   // No rounded corner in the split: every box on it is square.
-  expect(lines.join("\n")).not.toContain("╭");
+  expect(screen.text()).not.toContain("╭");
 });
 
 test("`?` names the screen and groups its keys, and lists every key the repository answers, at 80 and at 160 columns", async () => {

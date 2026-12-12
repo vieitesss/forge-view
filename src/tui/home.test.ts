@@ -249,6 +249,19 @@ test("Home groups In-flight PRs and then Pinned Issues under each repository, in
   expect(names.findIndex(([, seven]) => seven)).toBeLessThan(names.findIndex(([, , twelve]) => twelve));
 });
 
+test("Home's list pane is titled `Your PRs and Issues`, as the Preview beside it is titled `Preview`", async () => {
+  const screen = await busy(show({ columns: 120 }));
+
+  const lines = screen.screen();
+  const top = lines.findIndex((line) => line.startsWith("┏"));
+
+  // The name is on the list's top border, and the list takes the keys there.
+  expect(lines[top]).toContain("┏ Your PRs and Issues ━");
+  expect(screen.app.cell(0, top).dim).toBe(false);
+  // The Preview beside it keeps its own name, single and muted.
+  expect(lines[top]).toContain("┌ Preview ─");
+});
+
 test("a repository with neither an In-flight PR nor a Pinned Issue draws nothing, and `R` still reloads it", async () => {
   const screen = show({ columns: PREVIEW_MIN_COLUMNS - 1 });
   screen.store.track("acme/quiet");
@@ -1280,7 +1293,7 @@ test("Home draws the whole screen", async () => {
 
   expect(screen.screen().map((line) => line.trimEnd()).join("\n")).toMatchInlineSnapshot(`
     "Home                                                                                                    fetched just now
-    ┏━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓ ┌ Preview ───────────────────────────────────────────┐
+    ┏ Your PRs and Issues ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓ ┌ Preview ───────────────────────────────────────────┐
     ┃acme/busy  ────────────────────────────────────────────────────┃ │ open    acme/busy#7                               │
     ┃   #7 Fix the thing                                         ┃ │Fix the thing                                       │
     ┃    owner · 6m ago                                             ┃ │owner · updated 6m ago                              │
@@ -1313,7 +1326,7 @@ test("the help overlay draws over Home", async () => {
 
   expect(screen.screen().map((line) => line.trimEnd()).join("\n")).toMatchInlineSnapshot(`
     "Home                                                                                                    fetched just now
-    ┌───────────────────────────────────────────────────────────────┐ ┌ Preview ───────────────────────────────────────────┐
+    ┌ Your PRs and Issues ──────────────────────────────────────────┐ ┌ Preview ───────────────────────────────────────────┐
     │acme/busy  ────────────────────────────────────────────────────│ │ open    acme/busy#7                               │
     │   #7 Fix the thing                                         │ │Fix the thing                                       │
     │    owner · 6m ago                                             │ │owner · updated 6m ago                              │
@@ -1394,7 +1407,7 @@ test("`?` names the screen and groups Home's keys, and lists every key Home answ
   }
 });
 
-test("the list is a square box with no title and the Preview is titled and muted, in either palette", async () => {
+test("the list is a square box named for what it holds and the Preview is titled and muted, in either palette", async () => {
   const look = async (which: typeof LIGHT): Promise<string> => {
     usePalette(which);
     try {
@@ -1403,7 +1416,7 @@ test("the list is a square box with no title and the Preview is titled and muted
       const y = lines.findIndex((line) => line.includes("┌ Preview ─"));
       const row = lines[y]!;
       const previewX = row.indexOf("┌");
-      // The list takes the keys: heavy square corners, undimmed, its top border carrying no name.
+      // The list takes the keys: heavy square corners, undimmed, its top border naming the list.
       const name = row.slice(1, row.indexOf("┓")).replace(/━/g, "");
       // The Preview is single and muted, its name on the border.
       return [row[0], String(screen.app.cell(0, y).dim), name, row[previewX], String(screen.app.cell(previewX, y).dim), String(screen.app.cell(row.indexOf("Preview"), y).dim), String(lines.filter((line) => line.includes("┏")).length)].join("|");
@@ -1413,7 +1426,7 @@ test("the list is a square box with no title and the Preview is titled and muted
   };
   const light = await look(LIGHT);
   // The list is the only box with the keys: one heavy border on the screen, and no floating box.
-  expect(light).toBe("┏|false||┌|true|true|1");
+  expect(light).toBe("┏|false| Your PRs and Issues |┌|true|true|1");
   expect(await look(DARK)).toBe(light);
 });
 
@@ -1797,7 +1810,7 @@ test("the Links list draws over Home", async () => {
 
   expect(screen.screen().map((line) => line.trimEnd()).join("\n")).toMatchInlineSnapshot(`
     "Home                                                                                                    fetched just now
-    ┌───────────────────────────────────────────────────────────────┐ ┌ Preview ───────────────────────────────────────────┐
+    ┌ Your PRs and Issues ──────────────────────────────────────────┐ ┌ Preview ───────────────────────────────────────────┐
     │acme/busy  ────────────────────────────────────────────────────│ │ ┏  Links of acme/busy#7  ━━━━━━━━━━━ 2 Links ┓    │
     │   #7 Fix the thing                                          │ │F ┃Closing Links                               ┃    │
     │    owner · 6m ago                                             │ │o ┃           The thing it closes             ┃    │
