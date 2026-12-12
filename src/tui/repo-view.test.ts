@@ -445,6 +445,25 @@ test("the untrack prompt says what the repository would lose, in the website's w
   expect(screen.screen().at(-1)).toContain("Untrack acme/busy? Its 1 Pinned Issue will be deleted. y/n");
 });
 
+test("the untrack prompt counts its Pinned Issues in the plural, and only this repository's", async () => {
+  const screen = await repoView(
+    { columns: 120, rows: 30 },
+    { openIssues: [issue("acme/busy", 12), issue("acme/busy", 13), issue("acme/idle", 7)] },
+  );
+  screen.store.track("acme/idle");
+  for (const [repo, number] of [
+    ["acme/busy", 12],
+    ["acme/busy", 13],
+    ["acme/idle", 7],
+  ] as const) {
+    screen.store.pin(repo, number);
+  }
+
+  screen.app.press("x");
+
+  expect(screen.screen().at(-1)).toContain("Untrack acme/busy? Its 2 Pinned Issues will be deleted. y/n");
+});
+
 test("the repository view fits 200x40", async () => {
   const wide = await repoView({ columns: 200, rows: 40 }, { openIssues: [issue("acme/busy", 12)] });
 

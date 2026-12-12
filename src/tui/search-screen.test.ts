@@ -1,10 +1,10 @@
 import { expect, test } from "bun:test";
 import { createTestApp, widthOf, type Frame, type Key, type Rect } from "tui";
 
-import { settle } from "../agent/fake-runner.ts";
 import { countingStore } from "../counting-store.ts";
 import { EPOCH, fakeClock } from "../fake-clock.ts";
 import type { GhRunner, Item, ListedPR, RepoItems } from "../github/index.ts";
+import { settle } from "../settle.ts";
 import { openStore } from "../store/index.ts";
 import type { Store } from "../store/index.ts";
 import { tuiParts } from "./app.ts";

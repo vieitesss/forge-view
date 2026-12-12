@@ -5,9 +5,9 @@
 import { expect, test } from "bun:test";
 import { createTestApp } from "tui";
 
-import { settle } from "../agent/fake-runner.ts";
 import { EPOCH, fakeClock } from "../fake-clock.ts";
 import type { FullItem, Item, ItemDetail, ListedPR, RepoItems } from "../github/index.ts";
+import { settle } from "../settle.ts";
 import { openStore } from "../store/index.ts";
 import type { Store } from "../store/index.ts";
 import { tuiParts } from "./app.ts";

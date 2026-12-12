@@ -123,16 +123,13 @@ test("untrack drops that repository's cache rows and no others", async () => {
   store.track("prefapp/claims-v2");
   await store.putRepo("prefapp/claims", repoItems("prefapp/claims"));
   store.putItem("prefapp/claims", 1, itemDetail("prefapp/claims", 1));
-  store.putAgentSession("prefapp/claims", "prefapp/claims:1:pr-body", { id: "claims" });
   await store.putRepo("prefapp/claims-v2", repoItems("prefapp/claims-v2"));
   store.putItem("prefapp/claims-v2", 3, itemDetail("prefapp/claims-v2", 3));
-  store.putAgentSession("prefapp/claims-v2", "prefapp/claims-v2:3:pr-body", { id: "claims-v2" });
 
   store.untrack("prefapp/claims");
 
   expect(store.getRepo("prefapp/claims")).toBeNull();
   expect(store.getItem("prefapp/claims", 1)).toBeNull();
-  expect(store.agentSessions()).toEqual([{ key: "prefapp/claims-v2:3:pr-body", value: { id: "claims-v2" } }]);
   expect(store.getRepo("prefapp/claims-v2")).not.toBeNull();
   expect(store.getItem("prefapp/claims-v2", 3)).not.toBeNull();
 });
@@ -142,26 +139,20 @@ test("a repository that is not tracked gets no row, and an untrack between fetch
 
   expect(await store.putRepo("prefapp/claims", repoItems("prefapp/claims"))).toBe(false);
   expect(store.putItem("prefapp/claims", 1, itemDetail("prefapp/claims", 1))).toBe(false);
-  expect(store.putAgentSession("prefapp/claims", "prefapp/claims:1:pr-body", { state: "done" })).toBe(false);
   expect(store.getRepo("prefapp/claims")).toBeNull();
   expect(store.getItem("prefapp/claims", 1)).toBeNull();
-  expect(store.agentSessions()).toEqual([]);
 
   store.track("prefapp/claims");
   store.untrack("prefapp/claims");
 
   expect(await store.putRepo("Prefapp/Claims", repoItems("prefapp/claims"))).toBe(false);
   expect(store.putItem("Prefapp/Claims", 1, itemDetail("prefapp/claims", 1))).toBe(false);
-  expect(store.putAgentSession("Prefapp/Claims", "prefapp/claims:1:pr-body", { state: "done" })).toBe(false);
   expect(store.getRepo("prefapp/claims")).toBeNull();
   expect(store.getItem("prefapp/claims", 1)).toBeNull();
-  expect(store.agentSessions()).toEqual([]);
 
   store.track("prefapp/claims");
   expect(await store.putRepo("prefapp/claims", repoItems("prefapp/claims"))).toBe(true);
-  expect(store.putAgentSession("prefapp/claims", "prefapp/claims:1:pr-body", { state: "done" })).toBe(true);
   expect(store.getRepo("prefapp/claims")).not.toBeNull();
-  expect(store.agentSessions()).toEqual([{ key: "prefapp/claims:1:pr-body", value: { state: "done" } }]);
 });
 
 test("put then get round-trips the value and its fetched-at time", async () => {

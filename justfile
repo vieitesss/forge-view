@@ -30,22 +30,6 @@ install dir=(BIN_DIR):
         echo "warning: $bin_dir is not on PATH; add it to run fv" >&2
     fi
 
-# Start the Forge View server.
-start:
-    bun run start
-
-# Stop whatever listens on $PORT (default 4747), then start the server with the review feedback overlay.
-preview:
-    #!/usr/bin/env bash
-    set -euo pipefail
-    port="${PORT:-4747}"
-    pids=$(lsof -ti "tcp:$port" -sTCP:LISTEN || true)
-    if [ -n "$pids" ]; then
-        kill $pids
-        while lsof -ti "tcp:$port" -sTCP:LISTEN >/dev/null; do sleep 0.1; done
-    fi
-    exec bun run start --review
-
 # Add a repository (owner/name) to the allowlist.
 track repo:
     bun src/main.ts track {{repo}}
@@ -62,6 +46,6 @@ list:
 check:
     bun run check
 
-# Manage a private sandbox instance.
+# Run the TUI in this terminal on a private sandbox store.
 sandbox *args:
     bun run sandbox {{args}}

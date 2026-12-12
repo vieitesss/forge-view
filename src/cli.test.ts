@@ -95,17 +95,17 @@ test("track without a name is a usage error", async () => {
   await expect(allowlistCommand(s, ["track"])).rejects.toThrow(/usage/);
 });
 
-test("no command serves the website, and --review only adds the overlay", () => {
-  expect(parseInvocation([])).toEqual({ kind: "serve", review: false });
-  expect(parseInvocation(["--review"])).toEqual({ kind: "serve", review: true });
+test("no command runs the terminal front end", () => {
+  expect(parseInvocation([])).toEqual({ kind: "tui" });
 });
 
 test("help, --help and -h all ask for the usage", () => {
   for (const word of ["help", "--help", "-h"]) expect(parseInvocation([word])).toEqual({ kind: "usage" });
 });
 
-test("tui alone is the terminal front end", () => {
-  expect(parseInvocation(["tui"])).toEqual({ kind: "tui" });
+test("the tui word and --review are words the usage does not know", () => {
+  expect(parseInvocation(["tui"])).toEqual({ kind: "unknown", command: "tui" });
+  expect(parseInvocation(["--review"])).toEqual({ kind: "unknown", command: "--review" });
 });
 
 test("Allowlist commands keep their arguments for allowlistCommand to read", () => {
@@ -117,7 +117,6 @@ test("Allowlist commands keep their arguments for allowlistCommand to read", () 
 test("a word that is not a command is the command the usage names", () => {
   expect(parseInvocation(["bogus"])).toEqual({ kind: "unknown", command: "bogus" });
   expect(parseInvocation(["--bogus"])).toEqual({ kind: "unknown", command: "--bogus" });
-  expect(parseInvocation(["tui", "--bogus"])).toEqual({ kind: "unknown", command: "--bogus" });
 });
 
 // A repository listing as the store caches it: `prs` are its open PRs, `extra` everything else.
@@ -208,16 +207,16 @@ test("pin, unpin and home are the commands they name", () => {
 });
 
 test("--json belongs to home: anywhere else it is a word the usage names", () => {
-  for (const args of [["--json"], ["list", "--json"], ["tui", "--json"], ["pin", "acme/busy#3", "--json"]]) {
+  for (const args of [["--json"], ["list", "--json"], ["pin", "acme/busy#3", "--json"]]) {
     expect(parseInvocation(args)).toEqual({ kind: "unknown", command: "--json" });
   }
 });
 
-test("every store command the command line parses is one that runs before either front end", () => {
+test("every store command the command line parses is one that runs before the front end", () => {
   for (const args of [["list"], ["track", "acme/busy"], ["untrack", "acme/busy"], ["pin", "acme/busy#3"], ["unpin", "acme/busy#3"], ["home"]]) {
     expect(isStoreInvocation(parseInvocation(args))).toBe(true);
   }
-  for (const args of [[], ["tui"], ["help"], ["bogus"]]) expect(isStoreInvocation(parseInvocation(args))).toBe(false);
+  for (const args of [[], ["help"], ["bogus"]]) expect(isStoreInvocation(parseInvocation(args))).toBe(false);
 });
 
 test("the usage names the pin, unpin and home commands and home's flag", () => {

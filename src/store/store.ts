@@ -1,8 +1,8 @@
-// The Allowlist, the Agent Session records and the disposable cache in one SQLite file. The
-// Allowlist and the Agent Session records are the owner's data; every cached row can be
+// The Allowlist, the Pinned Issues, the owner's settings and the disposable cache in one SQLite
+// file. The Allowlist, the pins and the settings are the owner's data; every cached row can be
 // refetched from GitHub, so the cache is shaped for small size, not for reading by eye: JSON
 // compressed with zstd, one row per RepoItems or ItemDetail. No polling here — this module only
-// stores what `src/github` fetched and what `src/agent` ran.
+// stores what `src/github` fetched.
 
 import { Database } from "bun:sqlite";
 import { mkdirSync } from "node:fs";
@@ -13,8 +13,8 @@ import { systemClock, type Clock } from "../clock.ts";
 import { CACHE_SCHEMA_VERSION, type Item, type ItemDetail, type RepoItems } from "../github/types.ts";
 import { foldRepo, repoId } from "../repo-id.ts";
 
-// On a `CACHE_SCHEMA_VERSION` mismatch the cache tables are dropped and recreated; the
-// Allowlist and the Agent Session records survive, because neither is cache.
+// On a `CACHE_SCHEMA_VERSION` mismatch the cache tables are dropped and recreated; the Allowlist,
+// the pins and the settings survive, because none of them is cache.
 
 /** What `src/github` fetched, and when. `fetchedAt` is what the polling loop ages out. */
 export interface Cached<T> {
@@ -61,24 +61,6 @@ export interface Store {
    * Link wins over an older listing that still has it.
    */
   incomingLinks(repo: string, number: number): Item[];
-  /**
-   * Every saved Agent Session record, as the `key` it was saved under and the value written there
-   * — exactly what `src/agent` wrote, since GitHub cannot refetch one. Undecodable is skipped, not
-   * an error. What a value means, and whether it is still one this server wrote, is the business of
-   * the kind that owns its key.
-   */
-  agentSessions(): Array<{ key: string; value: unknown }>;
-  /** One saved Agent Session record, by the `key` it was saved under; null when there is none. */
-  agentSession(key: string): unknown | null;
-  /** Saves an Agent Session record under `key`; refused (false) for a repository outside the Allowlist. */
-  putAgentSession(repo: string, key: string, value: unknown): boolean;
-  /**
-   * Replaces the Agent Session record already under `key`; refused (false) when there is none, so a
-   * run cannot bring back a record an untrack or a dismissal removed.
-   */
-  updateAgentSession(repo: string, key: string, value: unknown): boolean;
-  /** Forgets one Agent Session record, by the `key` it was saved under. */
-  deleteAgentSession(key: string): void;
   /**
    * One of the owner's front-end settings, by the `key` the front end names it with; null when it
    * has never been set. A setting belongs to no repository, so untrack leaves it alone.
@@ -133,11 +115,8 @@ export function openStore(
 
   // The Allowlist is always created first: a schema change must never cost the owner their list.
   db.exec("CREATE TABLE IF NOT EXISTS allowlist (repo TEXT PRIMARY KEY)");
-  // Agent Session records are the app's own state, not cache: GitHub cannot refetch them and the
-  // owner dismisses them by hand, so they outlive a cache schema change in their own table.
-  db.exec("CREATE TABLE IF NOT EXISTS agent_session (key TEXT PRIMARY KEY, repo TEXT NOT NULL, value BLOB NOT NULL)");
   // Pinned Issues are the owner's own choice, not cache: a cache schema change drops what GitHub
-  // can refetch, and a pin is not that. They live here, next to the Allowlist and Agent Sessions.
+  // can refetch, and a pin is not that. They live here, next to the Allowlist.
   db.exec("CREATE TABLE IF NOT EXISTS pin (repo TEXT NOT NULL, number INTEGER NOT NULL, PRIMARY KEY (repo, number))");
   // A front end's settings are the owner's own choices too, and a small table holds them all: what
   // a key means is the front end's business, not the store's.
@@ -186,11 +165,6 @@ export function openStore(
   const upsertValue = db.query<unknown, [string, number, Uint8Array]>(
     "INSERT OR REPLACE INTO cache (key, fetched_at, value) VALUES (?, ?, ?)",
   );
-  const selectSessionValues = db.query<{ key: string; value: Uint8Array }, []>("SELECT key, value FROM agent_session");
-  const selectSessionValue = db.query<{ value: Uint8Array }, [string]>("SELECT value FROM agent_session WHERE key = ?");
-  const selectSessionKey = db.query<unknown, [string]>("SELECT 1 FROM agent_session WHERE key = ?");
-  const deleteSessionKey = db.query<unknown, [string]>("DELETE FROM agent_session WHERE key = ?");
-  const deleteSessionRepo = db.query<unknown, [string]>("DELETE FROM agent_session WHERE repo = ?");
   const selectPins = db.query<{ repo: string; number: number }, []>("SELECT repo, number FROM pin ORDER BY rowid");
   const selectPin = db.query<unknown, [string, number]>("SELECT 1 FROM pin WHERE repo = ? AND number = ?");
   const insertPin = db.query<unknown, [string, number]>("INSERT OR IGNORE INTO pin (repo, number) VALUES (?, ?)");
@@ -198,9 +172,6 @@ export function openStore(
   const deletePinsRepo = db.query<unknown, [string]>("DELETE FROM pin WHERE repo = ?");
   const selectSetting = db.query<{ value: string }, [string]>("SELECT value FROM setting WHERE key = ?");
   const upsertSetting = db.query<unknown, [string, string]>("INSERT OR REPLACE INTO setting (key, value) VALUES (?, ?)");
-  const upsertSession = db.query<unknown, [string, string, Uint8Array]>(
-    "INSERT OR REPLACE INTO agent_session (key, repo, value) VALUES (?, ?, ?)",
-  );
 
   // What a key's bytes decoded to, by key. A drawing front end reads the same listing many times a
   // frame, and decoding it is what that frame pays for; the bytes stored are compared with the ones
@@ -286,31 +257,6 @@ export function openStore(
     return next;
   };
 
-  // Same tracked check, same transaction: an untrack between a run's start and its finish leaves
-  // no session record behind.
-  const writeSession = db.transaction((repo: string, key: string, value: unknown): boolean => {
-    if (selectTracked.get(repo) === null) return false;
-    upsertSession.run(key, repo, encode(value));
-    return true;
-  });
-
-  // An update, not a write: the record has to be there already. So a run that outlives an untrack
-  // cannot put its record back, not even once the repository is tracked again.
-  const updateSession = db.transaction((repo: string, key: string, value: unknown): boolean => {
-    if (selectSessionKey.get(key) === null) return false;
-    upsertSession.run(key, repo, encode(value));
-    return true;
-  });
-
-  /** A record read from a row: an undecodable one is a miss, never a crash. */
-  const decodeRow = (value: Uint8Array): unknown | null => {
-    try {
-      return decode<unknown>(value);
-    } catch {
-      return null;
-    }
-  };
-
   const untrack = db.transaction((repo: string): boolean => {
     const id = repoId(repo);
     // The name has to be the Allowlist's own, checked here so nothing is reported untracked that
@@ -320,7 +266,6 @@ export function openStore(
     deleteRepo.run(id);
     deleteKey(repoKey(id));
     deletePrefix.run(prefix, prefix);
-    deleteSessionRepo.run(id);
     deletePinsRepo.run(id);
     deleteLinksPrefix.run(prefix, prefix);
     // The rows that went by prefix are nobody's listing now, and neither is what they decoded to.
@@ -448,23 +393,6 @@ export function openStore(
     putItem: (repo, number, detail) => writeCache(repoId(repo), itemKey(repoId(repo), number), detail, encode(detail), [detail.item]),
     itemSummary,
     incomingLinks,
-    agentSessions: () => {
-      const rows: Array<{ key: string; value: unknown }> = [];
-      for (const row of selectSessionValues.all()) {
-        const value = decodeRow(row.value);
-        if (value !== null) rows.push({ key: row.key, value });
-      }
-      return rows;
-    },
-    agentSession: (key) => {
-      const row = selectSessionValue.get(key);
-      return row === null ? null : decodeRow(row.value);
-    },
-    putAgentSession: (repo, key, value) => writeSession.immediate(repoId(repo), key, value),
-    updateAgentSession: (repo, key, value) => updateSession.immediate(repoId(repo), key, value),
-    deleteAgentSession: (key) => {
-      deleteSessionKey.run(key);
-    },
     setting: (key) => selectSetting.get(key)?.value ?? null,
     putSetting: (key, value) => {
       upsertSetting.run(key, value);
