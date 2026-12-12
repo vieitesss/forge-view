@@ -363,15 +363,18 @@ export function tuiParts(deps: TuiDeps): TuiParts {
         frame.redraw();
         return true;
       }
-      const answered = stack.key(key, frame);
-      // `tui` stops the process on ctrl-z only when the key went unanswered. The scheme mode goes
-      // back with the terminal, so a theme change while the app is stopped is no notice typed into
-      // the shell that holds it; the frame after the resume asks the mode and the scheme again.
-      if (!answered && matchesShortcut(key, "ctrl+z")) {
+      // `tui` stops the process on ctrl-z only when the key goes unanswered, so the app answers it
+      // here, before any screen, popup or overlay hears it: ctrl-z suspends from every screen, the
+      // `?` box and the warning included, and leaving them up is the owner's business on the way
+      // back. The scheme mode goes back with the terminal, so a theme change while the app is
+      // stopped is no notice typed into the shell that holds it; the frame after the resume asks the
+      // mode and the scheme again.
+      if (matchesShortcut(key, "ctrl+z")) {
         suspended = true;
         scheme(ASK_SCHEME_OFF);
+        return false;
       }
-      return answered;
+      return stack.key(key, frame);
     },
     notice: (chunk) => {
       // The terminal changed its own scheme: drawn in that scheme's set at once, untinted because a
