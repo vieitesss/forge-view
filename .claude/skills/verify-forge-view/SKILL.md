@@ -86,6 +86,20 @@ bun run fvv stop
 
 Keys are sent one write each, and after `Escape` (or `C-[`) `fvv` waits 0.1 s before the next one, so the next key arrives on its own. Glued to the Escape it would be read as an alt chord: `Escape R` arrives as alt-R and closes nothing. Flags go before the keys and are `-l` (literal text) and `-H` (hex) only; `--` ends them, so a key starting with `-` still arrives (`fvv keys -- -x`, and a lone `-` is a key), and `fvv keys -l Escape` sends those six characters with no wait, because it is not the Escape key. To watch the TUI yourself, attach to the socket `fvv start` printed: `tmux -L <socket> attach -t "=<session>:"`. Detach with `C-b d`.
 
+**Suspend and resume.** `bun run fvv keys C-z` gives the terminal back and leaves the TUI waiting to
+be continued: the pane runs the TUI as its own command, so no shell job holds it and `fg` would have
+nothing to continue. Continue it, and the screen draws again:
+
+```sh
+sock=fvv-$(printf %s "$(git rev-parse --show-toplevel)" | cksum | cut -d' ' -f1)  # the socket fvv start printed
+kill -CONT -"$(tmux -L "$sock" list-panes -t "=${FVV_SESSION:-fvv-tui}:" -F '#{pane_pid}')"
+```
+
+A TUI started by hand with `bun run sandbox` needs the same signal: `bun run` keeps a wrapper of its
+own inside the job the shell would continue, so `C-z` leaves the shell with no prompt to type `fg`
+at. Run alone (`bun src/main.ts`), the TUI is the whole job: `C-z` stops it, the shell takes the
+terminal back, and `fg` continues it.
+
 `fvv snap <file>` writes plain text, which is what a diff wants. **Bands, focus marks, carets and faint tones need `--ansi`**: they exist only in the styled cells, so `fvv snap --ansi <file>` is the proof for a highlighted row, a focused pane or a dimmed label.
 
 Footers that mark each screen ready, from `src/tui/*.ts` and a live drive at 120x30 and 170x40. Each footer drops middle keys to fit the width and keeps `? help` and the way out (`q quit` on Home, `q back` elsewhere) at any width:
