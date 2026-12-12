@@ -60,6 +60,18 @@ _Avoid_: Copilot status, AI score
 Forge View's interactive terminal front end, an alternative to the website for browsing Tracked Repositories and their Items.
 _Avoid_: CLI, console, terminal app, terminal client
 
+**Repository view**:
+The TUI screen for one Tracked Repository, with PRs and Issues tabs, each with an Open and a Closed list and a Preview.
+_Avoid_: Repo view, repo page
+
+**Item page**:
+The TUI screen for one Item, with Overview, History and Diff tabs.
+_Avoid_: Item view, detail page
+
+**Links list**:
+The box, opened over the Item page or Home's Preview, that lists the focused Item's Links grouped by Link type.
+_Avoid_: Links tab
+
 ## Agent work
 
 **Agent Session**:

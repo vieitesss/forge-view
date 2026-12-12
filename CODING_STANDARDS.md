@@ -38,6 +38,10 @@ it cannot make. Each rule names the review finding that produced it.
   the screen it draws: a blank row, a cut-off column, or an overlay bleeding into the list is a
   finding. (Blank Preview rows, help-overlay bleed and a truncated Preview all passed substring
   tests.)
+- A test proves a TUI key through the app's key path and the drawn frame, never by calling a
+  screen's `key()` directly or reading its state fields (`.caret`, `.folded`, `.tree.cursor`).
+- A change that adds, removes or rewords a key updates the footer, the `?` help and
+  `docs/tui-keymap.md` in the same change, including keys only some states show.
 
 ## Shape
 
