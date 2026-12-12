@@ -36,6 +36,12 @@ it cannot make. Each rule names the review finding that produced it.
   keys or footer, so no key acts on something the owner cannot see (`helpBox`, `linksBox`).
 - `tab` only switches panes, on every screen; the number keys switch tabs. Where a screen draws one
   pane, `tab` does nothing (the Item page below 150 columns).
+- Every row fits its pane at every width the layout allows, below the renderer's 4-cell floor
+  too: `markdown.ts` cuts what the renderer lays wider than the pane, and a paint (a tint, a
+  gutter) is clipped to the pane. A cut always advances through the text. Tests for a cut sweep
+  narrow widths (1 to 8) with an indent beside a wide character. (A code row overflowed a 3-column
+  pane, the Diff's number tint blanked the border below 10 columns, and the first narrow cut hung on
+  a nested list holding CJK at 3 columns.)
 - A test proves a TUI key through the app's key path and the drawn frame, never by calling a
   screen's `key()` directly or reading its state fields (`.caret`, `.folded`, `.tree.cursor`).
 - A change that adds, removes or rewords a key updates the footer, the `?` help and
@@ -50,4 +56,6 @@ it cannot make. Each rule names the review finding that produced it.
   wiring with one case, and does not re-prove the rule's table. (A draft's review flag was
   asserted in `src/marks.test.ts` as well as in the module that owns it, and 11 per-route
   refusals were repeated until one wiring test per route was left.)
+- Every commit passes `bun run check`: a red test is committed together with its fix, never alone
+  with `--no-verify`. (Two group 3 Builds committed a red test on its own.)
 - Names follow `GLOSSARY.md`. A new domain concept gets a glossary entry in the same change.
