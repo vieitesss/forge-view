@@ -75,9 +75,9 @@ async function toggle(button: HTMLButtonElement, { repo, number }: ItemRef): Pro
 
 /**
  * After an unpin: the row goes, then the group that holds the `Pinned Issues` label with its rows
- * once it names none, then a section left with no rows and no error, then Home's empty line when no
- * section is left at all. Neither the empty line nor the sections are Home's alone, so each is
- * asked for before it is touched; the sentence is the server's, read off the page.
+ * once it names none, then a section left with no rows and no error, then Home's empty block when no
+ * section is left at all. Neither the block nor the sections are Home's alone, so each is asked for
+ * before it is touched; the block is the page's own, hidden while anything was drawn over it.
  */
 function dropRow(row: HTMLElement): void {
   const pins = row.closest<HTMLElement>("[data-pin-group]");
@@ -86,9 +86,7 @@ function dropRow(row: HTMLElement): void {
   if (pins && !pins.querySelector(".pr-row")) pins.remove();
   if (section && !section.querySelector(".pr-row") && !section.querySelector(".repo-error")) section.remove();
   if (document.querySelector("[data-repo]")) return;
-  const empty = document.getElementById("home-empty");
-  const said = empty?.dataset["empty"];
-  if (empty && said) empty.textContent = said;
+  document.getElementById("home-empty")?.removeAttribute("hidden");
 }
 
 /** Home's Unpin button: one DELETE, no confirmation, and the row leaves with it. */

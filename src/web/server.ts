@@ -21,7 +21,7 @@ import type { Cached, Store } from "../store/index.ts";
 import { PIN_REFUSED, track, untrack, untrackLoss } from "../track.ts";
 import { createAgentPanel } from "./agent-panel.ts";
 import { writeItem, writeRepo, writeRequest } from "./gate.ts";
-import { HOME_TITLE, emptyMessage, homeContent, repoSection, skeletonSection } from "./home.ts";
+import { HOME_TITLE, emptyHome, homeContent, repoSection, skeletonSection } from "./home.ts";
 import { graphData } from "./graph.ts";
 import { html, type Child, type SafeHtml } from "./html.ts";
 import { ITEM_PARTS, itemPage, itemParts, itemSkeleton, itemStreamedParts, untrackedItem, type ItemPart } from "./item.ts";
@@ -298,7 +298,7 @@ export function createHandler(deps: AppDeps): (request: Request) => Promise<Resp
       if (shown) visible++;
       return shown?.html ?? null;
     });
-    const empty = pending.length || visible ? "" : emptyMessage(tracked.length);
+    const empty = pending.length || visible ? null : emptyHome(tracked.length);
     return streamedPage(request, shell(HOME_TITLE, "home", homeContent(sections, empty), true), pageEnd(review), async (send) => {
       await Promise.all(
         pending.map(async (repo) => {
@@ -316,7 +316,7 @@ export function createHandler(deps: AppDeps): (request: Request) => Promise<Resp
           send("repo", { repo, html: shown?.html ?? "" });
         }),
       );
-      if (pending.length && !visible) send("empty", { html: emptyMessage(tracked.length) });
+      if (pending.length && !visible) send("empty", {});
     });
   }
 

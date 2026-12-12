@@ -71,8 +71,9 @@ function handle(section: string, payload: SectionPayload): void {
       return;
     }
     case "empty": {
-      const empty = document.getElementById("home-empty");
-      if (empty) empty.innerHTML = payload.html ?? "";
+      // Home drew nothing once every repository had answered: the block the page kept hidden is
+      // what it says, in the words the server wrote there.
+      document.getElementById("home-empty")?.removeAttribute("hidden");
       return;
     }
     case "error": {

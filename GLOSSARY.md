@@ -20,6 +20,10 @@ _Avoid_: Ticket, thread (reserved for agent conversations), card
 A Tracked Repository that Repo Mapping records as related to another Tracked Repository.
 _Avoid_: Dependency, sibling repo
 
+**Home**:
+The first screen: every In-flight PR and Pinned Issue, grouped by Tracked Repository. A Tracked Repository with neither is left off Home.
+_Avoid_: Dashboard, inbox, landing page
+
 **In-flight PR**:
 An open pull request the owner authored in a Tracked Repository. Home shows every In-flight PR.
 _Avoid_: My PRs, active work, WIP
@@ -37,7 +41,7 @@ A picker, opened from any screen, that finds Items by number, title or GitHub li
 _Avoid_: Command palette (it runs no commands), quick open, finder
 
 **Preview**:
-A summary of the Item focused in a list, shown beside that list: its state, title, flags, Link count and its body. Moving the focus changes the Preview; opening the Item leaves the list.
+A summary of the Item focused in a list, shown beside that list: its state, title, flags, Link count and its body. Moving the focus changes the Preview; opening the Item leaves the list. On Home `tab` moves the keys into the Preview, so the list keys scroll its body.
 _Avoid_: Detail pane, peek, inspector, quick look
 
 **Mark**:

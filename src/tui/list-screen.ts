@@ -33,8 +33,11 @@ export interface ListSpec<T> {
   /** Draws one row at `y`, `focused` when the keys are on it. */
   draw(row: T, frame: Frame, box: Rect, y: number, focused: boolean, now: number): void;
   /** Draws what stands beside the list in `box`: the Preview of the stop the keys are on, scrolled
-   * where the skeleton's keys left it. */
-  beside(frame: Frame, box: Rect, focused: T | null, now: number, view: PreviewView): void;
+   * where the skeleton's keys left it, its box heavy while the keys are in it. */
+  beside(frame: Frame, box: Rect, stop: T | null, now: number, view: PreviewView, focused: boolean): void;
+  /** Whether `tab` moves the keys between the list and the Preview beside it. A screen whose `tab`
+   * already does something else — the Repository view's switches tabs — leaves it out. */
+  tabFocus?: boolean;
 }
 
 /** The body's two columns: the list, and the Preview beside it, or null when the body is too narrow
@@ -66,6 +69,9 @@ export interface ListFocus<T> {
   at: number;
 }
 
+/** The pane a list screen's keys are in: the list's rows, or the Preview that stands beside them. */
+export type PaneFocus = "list" | "preview";
+
 /** A list screen: where its rows sit, what the keys do to them, and where the Preview beside them is
  * scrolled. The screen passes its rows in, because a keystroke acts on what the store holds now. */
 export interface ListScreen<T> {
@@ -74,12 +80,16 @@ export interface ListScreen<T> {
   /**
    * Applies the keys every list answers the same way: the arrows and `j`/`k` one stop, `d`/`u` and
    * their ctrl twins half a page, `gg`/`G` the ends, the Preview's own keys, `o` and `y` on the focused
-   * Item, and `enter`/`l` opening its page. Says what it did, or false when the key is not one of
-   * them, or no Item is focused to open.
+   * Item, and `enter`/`l` opening its page. With the keys in the Preview, the list keys scroll its
+   * body instead, a line where an Item was, and `tab` moves them between the two panes in a screen
+   * that opts in. Says what it did, or false when the key is not one of them, or no Item is focused
+   * to open.
    */
   key(input: Key, frame: Frame, rows: readonly T[], focused: ItemRow | null): Intent | true | false;
   /** The stop the keys are on now, and where it sits among the rows' stops. */
   focusedStop(rows: readonly T[]): ListFocus<T>;
+  /** The pane the keys are in: the list's rows, or the Preview beside them. */
+  focus(): PaneFocus;
   /** Puts the keys on a stop, leaving the list where it is scrolled, and a Preview at its own top. */
   move(to: number): void;
   /** Puts the keys on the stop the list opens on, and the list back to its top: another list's rows
@@ -107,6 +117,8 @@ export function createListScreen<T>(spec: ListSpec<T>, deps: ListDeps): ListScre
   const chord = gChord();
   /** Whether the last draw put a Preview beside the list. */
   let besideDrawn = false;
+  /** The pane the keys are in: the list's rows until a screen that opts in presses `tab`. */
+  let where: PaneFocus = "list";
 
   /** The rows the keys stop on, top to bottom, in the order they are drawn. */
   const stopsOf = (rows: readonly T[]): T[] => rows.filter((row) => spec.stop(row));
@@ -122,8 +134,10 @@ export function createListScreen<T>(spec: ListSpec<T>, deps: ListDeps): ListScre
 
   function draw(frame: Frame, columns: ListColumns, rows: readonly T[], now: number): void {
     // The list is a pane of its own: untitled, and heavy while its rows have the keys, which every
-    // list screen gives them. The Preview beside it draws its own box, titled and unfocused.
-    const list = drawPane(frame, columns.list, { focused: true });
+    // list screen gives them until one that opts in presses `tab`. The Preview beside it draws its
+    // own box, titled, and heavy while the keys are in it.
+    if (!columns.preview) where = "list";
+    const list = drawPane(frame, columns.list, { focused: where === "list" });
     const stops = stopsOf(rows);
     const focus = indexOf(stops);
     page = pageOf(list.rows, ITEM_ROWS);
@@ -153,7 +167,7 @@ export function createListScreen<T>(spec: ListSpec<T>, deps: ListDeps): ListScre
     });
 
     besideDrawn = columns.preview !== null;
-    if (columns.preview) spec.beside(frame, columns.preview, stops[focus] ?? null, now, view);
+    if (columns.preview) spec.beside(frame, columns.preview, stops[focus] ?? null, now, view, where === "preview");
   }
 
   function key(input: Key, frame: Frame, rows: readonly T[], focused: ItemRow | null): Intent | true | false {
@@ -163,18 +177,33 @@ export function createListScreen<T>(spec: ListSpec<T>, deps: ListDeps): ListScre
     // A paste is text, not keys: the keys that reach past the screen need a keystroke of its own.
     const alone = input.alone;
 
+    // `tab` moves the keys between the list and the Preview, in a screen that opts in. A draw that
+    // puts no Preview beside the list is what keeps the keys here: the keys never sit in a pane the
+    // terminal is too narrow to show.
+    if (spec.tabFocus && input.name === "tab") {
+      where = where === "list" ? "preview" : "list";
+      chord.forget();
+      return true;
+    }
+
     // The keys every list answers: one Item, half a page, and the ends.
     const moved = (to: number): true => {
       move(to);
       return true;
     };
+    // With the keys in the Preview, those same keys scroll its body, a line where an Item was.
+    const scroll = (to: number): true => {
+      view.top = Math.max(0, Math.min(view.max, to));
+      return true;
+    };
+    const preview = where === "preview";
     // A held `g` waits for its second, and anything else forgets it: the second is the list's start.
     const answer = chord.feed(input);
     if (answer === "held") return true;
-    if (answer === "gg") return moved(spec.start(stops));
-    const to = movedTo(here, page, input, last);
-    if (to === "last") return moved(spec.end(stops));
-    if (to !== null) return moved(to);
+    if (answer === "gg") return preview ? scroll(0) : moved(spec.start(stops));
+    const to = movedTo(preview ? view.top : here, preview ? view.page : page, input, preview ? view.max : last);
+    if (to === "last") return preview ? scroll(view.max) : moved(spec.end(stops));
+    if (to !== null) return preview ? scroll(to) : moved(to);
     if (keyPreview(view, input)) return true;
     // `o` opens the focused Item on GitHub and `y` copies its link: a keystroke of its own, on an Item.
     if (plain && alone && focused) {
@@ -215,12 +244,14 @@ export function createListScreen<T>(spec: ListSpec<T>, deps: ListDeps): ListScre
     top = 0;
     chord.forget();
     view.top = 0;
+    where = "list";
   }
 
   return {
     draw,
     key,
     focusedStop,
+    focus: () => where,
     move,
     reset,
     awaitingG: () => chord.waiting(),

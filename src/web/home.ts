@@ -3,7 +3,7 @@
 // skeleton that the server replaces once the poller has fetched it (see server.ts).
 
 import type { Item, ListedPR } from "../github/index.ts";
-import { NOTHING, TRACK_COMMAND, ago, type HomeSection } from "../home.ts";
+import { NOTHING_TITLE, NO_REPOSITORIES_LINE, NO_REPOSITORIES_TITLE, ago, nothingLine, type HomeSection } from "../home.ts";
 import { checksMark, reviewMark } from "../marks.ts";
 import { itemIcon, itemStateClass } from "./badge.ts";
 import { copilotSlot } from "./copilot.ts";
@@ -95,9 +95,33 @@ export function repoSection(section: HomeSection, now: number): SafeHtml {
 /** What Home is called: its `<title>` and its heading. */
 export const HOME_TITLE = "Home";
 
-export function emptyMessage(tracked: number): SafeHtml {
-  return tracked ? html`${NOTHING}` : html`No Tracked Repositories yet. Add one with <code>${TRACK_COMMAND}</code>.`;
+/** The key this front end opens Search with, named in Home's words. */
+const SEARCH_KEY = "⌘K";
+
+/**
+ * Home's empty state: the same centred, dimmed block the Agent Panel's empty Thread draws, in
+ * Home's column (styles.ts). `action` is the control this front end adds under the sentence.
+ */
+const emptyBlock = (title: string, line: string, action: Child = null): SafeHtml =>
+  html`<div class="empty-block"><h2>${title}</h2><p>${line}</p>${action}</div>`;
+
+/** Search's own door, so the picker opens the way the sidebar's Search opens it. */
+const TRACK_ACTION = html`<button class="branch-update" type="button" data-search-open>Track a repository</button>`;
+
+/**
+ * What Home says with nothing on it, and the one control this front end adds: the search key, or —
+ * with no Tracked Repository — the button that opens Search to track the first one.
+ */
+export function emptyHome(tracked: number): SafeHtml {
+  return tracked
+    ? emptyBlock(NOTHING_TITLE, nothingLine(SEARCH_KEY))
+    : emptyBlock(NO_REPOSITORIES_TITLE, NO_REPOSITORIES_LINE, TRACK_ACTION);
 }
 
-export const homeContent = (sections: Child, empty: Child): SafeHtml =>
-  html`<h1>${HOME_TITLE}</h1>\n<section id="inflight">${sections}</section>\n<p class="muted" id="home-empty" data-empty="${NOTHING}">${empty}</p>`;
+/**
+ * Home's body: its sections, and the block that stands where they would be. `empty` is null while
+ * anything is drawn — a section or a skeleton — and the block stays in the page from the start,
+ * hidden, so a live update takes that attribute off rather than writing the words again.
+ */
+export const homeContent = (sections: Child, empty: SafeHtml | null): SafeHtml =>
+  html`<h1>${HOME_TITLE}</h1>\n<section id="inflight">${sections}</section>\n<div id="home-empty"${empty === null && html` hidden`}>${empty}</div>`;

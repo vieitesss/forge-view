@@ -409,7 +409,7 @@ test("a part that names a colour pair the page was not drawn with brings its pal
  */
 const homePageNodes = () => {
   const section: HomeSection = { repo: "acme/app", name: "acme/app", url: "https://github.com/acme/app", inFlight: [], pins: [], error: null };
-  const root = treeOf(String(homeContent([repoSection(section, 0), skeletonSection("acme/waiting")], "")));
+  const root = treeOf(String(homeContent([repoSection(section, 0), skeletonSection("acme/waiting")], null)));
   globals["document"] = { querySelectorAll: (selector: string) => root.querySelectorAll(selector) };
   globals["window"] = { __pending: [] };
   return { root };
