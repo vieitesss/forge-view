@@ -21,9 +21,9 @@ Home is the first screen: every In-flight PR (an open PR the owner authored) and
 
 Preconditions: a store with at least one Tracked Repository. For `home.inflight`, a repository where the signed-in `gh` user has an open PR; `firestartr-pro/docs-private` has two as of 2026-12-12, and `prefapp/daggerverse` has none, so there Home shows `Nothing on Home yet`. For `home.pinned`, an Issue pinned first from its Item page. See [item-page](./item-page.md).
 
-- **Empty Allowlist:** `bun run fvv tui start --fresh`, then `bun run fvv tui wait "No Tracked Repositories yet" 30`. Snap it.
-- **Empty items:** `bun run fvv tui start --fresh prefapp/daggerverse`, then `bun run fvv tui wait "Nothing on Home yet" 90` (the first fetch goes to GitHub), then `bun run fvv tui keys j` and `bun run fvv tui wait "? help" 30`. Snap it.
-- **In-flight PRs:** from a store that tracks such a repository — the sandbox store does, when it holds `firestartr-pro/docs-private` — `bun run fvv tui start`, then `bun run fvv tui wait "In-flight" 90` is not enough: wait for the repository's header, or snap Home once the corner says `fetched`. Snap the list and the Preview.
+- **Empty Allowlist:** `bun run fvv start --fresh`, then `bun run fvv wait "No Tracked Repositories yet" 30`. Snap it.
+- **Empty items:** `bun run fvv start --fresh prefapp/daggerverse`, then `bun run fvv wait "Nothing on Home yet" 90` (the first fetch goes to GitHub), then `bun run fvv keys j` and `bun run fvv wait "? help" 30`. Snap it.
+- **In-flight PRs:** from a store that tracks such a repository — the sandbox store does, when it holds `firestartr-pro/docs-private` — `bun run fvv start`, then `bun run fvv wait "In-flight" 90` is not enough: wait for the repository's header, or snap Home once the corner says `fetched`. Snap the list and the Preview.
 - **Pinned round trip:**
   1. Reach an Issue (see [repository-view](./repository-view.md)), press `p`: the Item's flags gain `pinned on Home`, and the store's `pin` table gains the row.
   2. `q` back to Home and wait for the `Pinned` heading; `FORGE_VIEW_DB=<store> bun src/main.ts home` lists the Issue too.

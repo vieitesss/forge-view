@@ -7,7 +7,7 @@ import { systemClock, type Clock } from "./clock.ts";
 import { fetchItem, spawnRunner, unresolved, type GhRunner } from "./github/index.ts";
 import { NOTHING, NO_REPOSITORIES, ago, homeSection, type HomeSection } from "./home.ts";
 import { itemMark } from "./marks.ts";
-import { parseItemRef, parseItemText, repoId } from "./repo-id.ts";
+import { parseItemText, parseRepo, repoId } from "./repo-id.ts";
 import type { PinOutcome, Store } from "./store/index.ts";
 import { PIN_REFUSED, track } from "./track.ts";
 
@@ -106,7 +106,8 @@ export async function allowlistCommand(store: Store, args: string[], runner: GhR
  * an unpin the store does not hold.
  *
  * A pin is the store's own: it refuses a repository outside the Allowlist, a PR and an Issue known
- * closed, in the words every front end shows. A missing Item is the one refusal read again from
+ * closed, in the words `PIN_REFUSED` holds: the TUI shows them and so does this command. A missing
+ * Item is the one refusal read again from
  * GitHub — that one Item, fetched and cached — and then pinned. The store checks the Allowlist
  * before it looks the Item up, so no read here is for a repository outside it.
  */
@@ -207,13 +208,15 @@ export function homeCommand(store: Store, args: string[], json = false, deps: Ho
 }
 
 /** The Allowlist identity of `name#number`: the full form only, since the ownerless one names no
- * repository to pin in. Anything else is no Item reference at all. */
+ * repository to pin in, and a number only as one the store counts. Anything else is no Item
+ * reference at all. */
 function requireItemText(text: string): { repo: string; number: number } {
   const ref = parseItemText(text);
-  const [owner, name] = ref?.repo.split("/") ?? [];
-  const item = ref === null || owner === undefined || name === undefined ? null : parseItemRef(owner, name, `${ref.number}`);
-  if (item === null) throw new Error(`not an Item reference: ${JSON.stringify(text)}`);
-  return item;
+  const repo = ref === null ? null : parseRepo(ref.repo);
+  if (ref === null || repo === null || !Number.isSafeInteger(ref.number) || ref.number <= 0) {
+    throw new Error(`not an Item reference: ${JSON.stringify(text)}`);
+  }
+  return { repo: repo.id, number: ref.number };
 }
 
 /** The Allowlist identity of a repository named on the command line: Home can show no repository

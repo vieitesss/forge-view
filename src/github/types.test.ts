@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 
 import { isDraft } from "./types.ts";
 
-test("a draft applies only while the PR is open, the one rule both front ends ask", () => {
+test("a draft applies only while the PR is open, the one rule the TUI asks", () => {
   expect(isDraft({ kind: "pr", state: "OPEN", isDraft: true })).toBe(true);
   expect(isDraft({ kind: "pr", state: "CLOSED", isDraft: true })).toBe(false);
   expect(isDraft({ kind: "pr", state: "OPEN", isDraft: false })).toBe(false);

@@ -379,7 +379,7 @@ test("pin of a reference that names no Item is refused, and never reads GitHub",
   await trackedWith(s);
   const gh = issueRunner();
 
-  for (const bad of ["acme/busy 3", "acme/busy", "#3", "acme/busy#0", "https://github.com/acme/busy/issues/x"]) {
+  for (const bad of ["acme/busy 3", "acme/busy", "#3", "acme/busy#0", "acme/..#3", "https://github.com/acme/busy/issues/x"]) {
     await expect(pinsCommand(s, ["pin", bad], gh.runner)).rejects.toThrow(/not an Item reference/);
   }
   await expect(pinsCommand(s, ["pin"], gh.runner)).rejects.toThrow(/usage: pin owner\/name#123/);

@@ -87,10 +87,6 @@ export const timingRule: Rule = {
  */
 const RE_EXPORT = "a re-export belongs in the folder's index.ts: import the name from the module that owns it";
 
-// Modules whose re-exports are the point, kept on purpose: each one's callers cannot reach the owner.
-// An entry names the file and carries its reason; a file goes here instead of being fixed.
-const RE_EXPORT_ALLOWED: Record<string, string> = {};
-
 /** The name a binding of an import clause gives it: `A`, `A as B`, `* as B`, `type A` all bind one. */
 const importedBindings = (file: ts.SourceFile): Set<string> => {
   const names = new Set<string>();
@@ -132,7 +128,7 @@ export const reExportedLines = (text: string): number[] => {
 /** `src/search-index.ts` is not an index.ts: the name is the whole file name of a folder's barrel. */
 export const reExportRule: Rule = {
   files: ["src/**/*.ts", "scripts/**/*.ts"],
-  skip: (path) => /(?:^|\/)index\.ts$/.test(path) || path in RE_EXPORT_ALLOWED,
+  skip: (path) => /(?:^|\/)index\.ts$/.test(path),
   scan: (text) => reExportedLines(text).map((line) => ({ line, message: RE_EXPORT })),
 };
 

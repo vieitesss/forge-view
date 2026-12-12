@@ -93,7 +93,7 @@ export interface MergeState {
 }
 
 /** Whether GitHub can merge the base branch into this PR's head, and says it is behind it: the one
- * branch write both front ends offer. A detail cached before the merge state was fetched has none. */
+ * branch write the TUI offers. A detail cached before the merge state was fetched has none. */
 export const behindBase = (item: Pick<Item, "kind" | "state">, merge: MergeState | null): boolean =>
   item.kind === "pr" &&
   item.state === "OPEN" &&

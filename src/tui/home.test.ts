@@ -313,7 +313,7 @@ test("a Home with nothing on it says so in the middle of the body, with no Previ
   const lines = screen.screen();
   const text = lines.join("\n");
 
-  // The title and the sentence both front ends share, naming the key this one searches with, and
+  // The title and the sentence the Home module owns, naming the key the TUI searches with, and
   // no group over them: every repository is loaded and every one of them is hidden.
   expect(text).toContain(NOTHING_TITLE);
   expect(text).toContain(nothingLine("/"));
@@ -893,8 +893,8 @@ test("an empty Allowlist says how to track one in the middle of the body, withou
   const lines = screen.screen();
   const text = lines.join("\n");
 
-  // The words both front ends share, and the step this one adds: `/`, not the CLI's command, which
-  // this front end does not answer.
+  // The words the Home module owns, and the step the TUI adds: `/`, not the CLI's command, which
+  // this screen does not answer.
   expect(text).toContain(NO_REPOSITORIES_TITLE);
   expect(text).toContain(NO_REPOSITORIES_LINE);
   expect(text).toContain("Press / and type owner/name to track one.");

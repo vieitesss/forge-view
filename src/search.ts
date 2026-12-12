@@ -4,7 +4,7 @@
 import type { ChecksState, CopilotStatus, ItemKind, ItemState, ReviewDecision } from "./github/types.ts";
 import { parseItemText, repoShort } from "./repo-id.ts";
 
-/** A PR's review, checks and Copilot flags, when the front end holds them: its row's three slots. */
+/** A PR's review, checks and Copilot flags, when the store holds them: its row's three slots. */
 export interface SearchFlags {
   reviewDecision: ReviewDecision | null;
   checks: ChecksState | null;
@@ -21,7 +21,7 @@ export interface SearchItem {
   /** A PR opened as a draft: its row's mark is the draft one. */
   isDraft: boolean;
   updatedAt: string;
-  /** A PR's flags, where the front end has them: a row without them draws no flags. */
+  /** A PR's flags, where the store has them: a row without them draws no flags. */
   flags?: SearchFlags;
 }
 /** What a Tracked Repository holds as open work, for its row's right-hand words. */
@@ -34,7 +34,7 @@ export interface RepoCounts {
 export interface SearchIndex {
   repos: string[];
   items: SearchItem[];
-  /** Each Tracked Repository's open work, where the front end has a listing for it. */
+  /** Each Tracked Repository's open work, where the store has a listing for it. */
   counts?: Readonly<Record<string, RepoCounts>>;
 }
 
@@ -51,7 +51,7 @@ export interface SearchHit {
   isDraft: boolean;
   /** A PR's flags, in the same order as its Item's: a row without them draws no flags. */
   flags?: SearchFlags;
-  /** A Repository row's open work, where the index knows it: the front end words it. */
+  /** A Repository row's open work, where the index knows it: the TUI words it. */
   counts?: RepoCounts;
   /** When the Item last changed, for a row's age: absent on a Repository row and on an open one. */
   updatedAt?: string;
@@ -144,8 +144,9 @@ const named = (repo: string, query: Query): boolean =>
   query.repo !== null && (repo.toLowerCase() === query.repo || repoShort(repo).toLowerCase() === query.repo);
 
 /**
- * The Item number the query names, when it is one an Item page can be asked for: the store's
- * own rule for a number (`parseItemRef`), so a reference to nothing still offers the repository.
+ * The Item number the query names, when it is one an Item page can be asked for: a positive safe
+ * integer, the rule a pin's reference is held to too, so a reference to nothing still offers the
+ * repository.
  */
 const itemNumber = (query: Query): number | null =>
   query.number !== null && Number.isSafeInteger(query.number) && query.number > 0 ? query.number : null;

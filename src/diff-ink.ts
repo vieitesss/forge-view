@@ -69,7 +69,7 @@ const built = new WeakMap<readonly Row[], Map<string, FileInk>>();
  * says the pane's number, and the first frame of a 10,000-line file used to say ten thousand. */
 let tokenised = 0;
 
-/** The lines tokenised so far, which the front ends' tests count to tell a frame bounded by its budget
+/** The lines tokenised so far, which the TUI's Diff tests count to tell a frame bounded by its budget
  * from one that reads the whole hunk: a clock would only say how fast the machine is. */
 export const tokenisedLines = (): number => tokenised;
 

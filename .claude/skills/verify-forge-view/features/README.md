@@ -6,7 +6,7 @@ This directory is the maintained source for verifying Forge View's user-facing b
 
 - `bun run fvv doctor` shows no `FAIL`, and `gh` is signed in. Every Item comes from GitHub through `gh`.
 - Default seed repository: `prefapp/daggerverse`. It is public, with open and closed PRs and issues, and the owner can read it. As of 2026-12-12, PR #508 is titled `chore(main): release firestartr-bootstrap 1.5.0` and has no changed files, so it cannot seed the Diff tab; PR #517 has 35 files and does.
-- Launch: `bun run fvv tui start [--size COLSxROWS] [--fresh] [owner/name ...]`, then `bun run fvv tui wait "? help" 30`. `--fresh` runs on a store of the session's own, recreated at each start; without it the TUI runs on the checkout's `.sandbox/` store.
+- Launch: `bun run fvv start [--size COLSxROWS] [--fresh] [owner/name ...]`, then `bun run fvv wait "? help" 30`. `--fresh` runs on a store of the session's own, recreated at each start; without it the TUI runs on the checkout's `.sandbox/` store.
 - Never drive `~/.forge-view`. That is the owner's live store.
 
 ## Driving conventions
@@ -20,7 +20,7 @@ This directory is the maintained source for verifying Forge View's user-facing b
 
 ## Proof and skip reporting
 
-- Capture before, during and after: `fvv tui snap` for the screen, `fvv tui snap --ansi` for anything the colour proves (a focused pane, a band, a pin mark).
+- Capture before, during and after: `fvv snap` for the screen, `fvv snap --ansi` for anything the colour proves (a focused pane, a band, a pin mark).
 - Prove a store mutation through a second read-only view: `FORGE_VIEW_DB=<store> bun src/main.ts list` for the Allowlist, `FORGE_VIEW_DB=<store> bun src/main.ts home` for what Home shows, Pinned Issues included.
 - Record which entry point each artifact proves: the key you pressed and the screen it reached.
 - If an entry point was not driven, report it as not verified, with the reason. Do not count it as verified through a different path.
