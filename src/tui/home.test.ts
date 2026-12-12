@@ -1748,6 +1748,25 @@ test("o and y on a Link open and copy the Item it names, without leaving Home", 
   expect(screen.screen()[0]).toContain("Home");
 });
 
+test("o and y on a Link whose Item the store does not hold still open and copy it", async () => {
+  const screen = show({ columns: 140, rows: 24 });
+  screen.store.track("acme/busy");
+  await screen.store.putRepo(
+    "acme/busy",
+    listing("acme/busy", [pr("acme/busy", 7, { title: "Fix the thing", links: [{ repo: "acme/busy", number: 99, kind: "mention" }] })]),
+  );
+  screen.draw();
+  // Nothing on screen or in the cache knows #99: its URL is the ref's, not a cached Item's.
+  expect(screen.store.itemSummary("acme/busy", 99)).toBeNull();
+
+  screen.app.press("L");
+  screen.app.press("o");
+  screen.app.press("y");
+
+  expect(screen.opened).toEqual(["https://github.com/acme/busy/issues/99"]);
+  expect(screen.text()).toContain("https://github.com/acme/busy/issues/99");
+});
+
 test("`?` over Home's Links list opens the help box, and the list is still there when it closes", async () => {
   const screen = await linked();
 

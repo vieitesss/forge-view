@@ -137,9 +137,24 @@ function drawLink(frame: Frame, inner: Rect, line: LinkLine, y: number, focused:
   text(frame, inner.x + TITLE_COLUMN, y, truncate(known?.title ?? "", Math.max(0, inner.columns - TITLE_COLUMN)), paint({}), inner);
 }
 
-/** The Link the list's keys are on, in the order the box draws it: what a screen outside the list
- * answers `o` and `y` with, without having to know how the list groups its rows. */
-export const focusedLink = (tab: LinksTab, rows: readonly LinkRow[]): LinkRow | null => ordered(rows)[tab.focus] ?? null;
+/** The Link the list's keys are on, in the order the box draws it, so `o` and `y` act on the Link
+ * the owner sees under the band. */
+const focusedLink = (tab: LinksTab, rows: readonly LinkRow[]): LinkRow | null => ordered(rows)[tab.focus] ?? null;
+
+/**
+ * What `o` and `y` mean on the Links list: the Item the keys are on, opened on GitHub or copied. Its
+ * URL is the store's when the cache holds the Item, and the fixed `…/issues/N` when it does not —
+ * GitHub redirects that to the pull request a PR's number names — so the keys act on a Link whose
+ * Item no page has ever fetched. False for any other key, and with no Link under the keys.
+ */
+export function linkKey(tab: LinksTab, input: Key, rows: readonly LinkRow[], cache: LinksCache): PaneIntent | false {
+  const plain = !input.ctrl && !input.alt && input.alone;
+  if (!plain || (input.text !== "o" && input.text !== "y")) return false;
+  const row = focusedLink(tab, rows);
+  if (row === null) return false;
+  const url = cache.item(row.repo, row.number)?.url ?? `https://github.com/${row.repo}/issues/${row.number}`;
+  return input.text === "o" ? { kind: "open", url } : { kind: "copied", url };
+}
 
 /**
  * What a Links answer means to the page or the screen around the list: the Item a Link names goes on

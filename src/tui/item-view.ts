@@ -52,7 +52,7 @@ import {
   type HistoryTab,
 } from "./history-tab.ts";
 import { NF, drawn, flagWords } from "./icons.ts";
-import { answerLink, createLinksTab, drawLinks, keyLinks, linksFooter, openLinks, type LinksCache, type LinksTab } from "./links-tab.ts";
+import { answerLink, createLinksTab, drawLinks, keyLinks, linkKey, linksFooter, openLinks, type LinksCache, type LinksTab } from "./links-tab.ts";
 import { markdownLines, type Lay } from "./markdown.ts";
 import { pageOf } from "./page.ts";
 import { palette, type Palette } from "./palette.ts";
@@ -781,7 +781,13 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
       if (detail && plain && alone && input.text === "y") void update(detail.item);
       return true;
     }
-    if (linksTab.open && detail) return paneAnswer(keyLinks(linksTab, input, rowsOf(detail.item)), frame);
+    // The list holds the page while it is open: its own keys first, then `o` and `y` on the Link the
+    // keys are on, as they answer on Home's list.
+    if (linksTab.open && detail) {
+      const rows = rowsOf(detail.item);
+      const answer = keyLinks(linksTab, input, rows);
+      return paneAnswer(answer === false ? linkKey(linksTab, input, rows, linksCache) : answer, frame);
+    }
     if (input.name === "mouse") {
       // The Diff's own tab hands the mouse to the Diff, which owns the edge between its panes as it
       // owns their keys; everywhere else the page's two panes take it.

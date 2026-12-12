@@ -12,7 +12,7 @@ import { linkRows, type Item, type LinkRow, type ListedPR } from "../github/inde
 import { NOTHING_TITLE, NO_REPOSITORIES_LINE, NO_REPOSITORIES_TITLE, homeSection, nothingLine } from "../home.ts";
 import { cornerText } from "./chrome.ts";
 import { drawItem, inside } from "./item-list.ts";
-import { answerLink, createLinksTab, drawLinks, focusedLink, keyLinks, linksFooter, openLinks, type LinksCache } from "./links-tab.ts";
+import { answerLink, createLinksTab, drawLinks, keyLinks, linkKey, linksFooter, openLinks, type LinksCache } from "./links-tab.ts";
 import { ITEM_ROWS, createListScreen, listColumns, type ListSpec, type PaneFocus } from "./list-screen.ts";
 import { markdownLines } from "./markdown.ts";
 import { palette } from "./palette.ts";
@@ -345,9 +345,6 @@ export function homeScreen(deps: HomeDeps): Screen {
    * header, `r` on one of its Items. */
   const repoView = (repo: string): Screen => repoScreen({ ...deps, repo });
 
-  /** The URL of the Item a Link names, when the store holds it: what `o` and `y` act on. */
-  const linkUrl = (link: LinkRow | null): string | null => (link === null ? null : (deps.store.itemSummary(link.repo, link.number)?.url ?? null));
-
   /** Applies the keys the Links list answers while it is over Home. It holds Home, as it holds the
    * Item page: the keys that would leave the screen close it instead, and a key it does not answer
    * does nothing. */
@@ -357,11 +354,8 @@ export function homeScreen(deps: HomeDeps): Screen {
     if (typeof answer === "object") return answerLink(answer, frame, deps.open, deps.item);
     if (answer) return true;
     // `o` and `y` on the Link the keys are on open and copy the Item it names, as they do on a row.
-    const url = !input.ctrl && !input.alt && input.alone ? linkUrl(focusedLink(linksTab, rows)) : null;
-    if (url === null) return false;
-    if (input.text === "o") return answerLink({ kind: "open", url }, frame, deps.open, deps.item);
-    if (input.text === "y") return answerLink({ kind: "copied", url }, frame, deps.open, deps.item);
-    return false;
+    const link = linkKey(linksTab, input, rows, linksCache);
+    return link === false ? false : answerLink(link, frame, deps.open, deps.item);
   }
 
   /** Applies Home's own keys: the ones every screen answers are the app's. */

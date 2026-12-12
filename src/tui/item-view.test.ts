@@ -618,6 +618,22 @@ test("`?` over the Links list opens the help box, and the list is still there wh
   expect(back).toContain("Links: j k move");
 });
 
+test("o and y on the Item page's Links list open and copy the Item a Link names", () => {
+  const page = show({ rows: 40 });
+  page.store.track("acme/busy");
+  // The Item the Link names is in no page's cache: its URL comes from the ref alone.
+  page.store.putItem("acme/busy", 7, detail(pr("acme/busy", 7, { links: [link(12, "mention")] })));
+
+  page.app.press("L");
+  page.app.press("o");
+  expect(page.opened).toEqual(["https://github.com/acme/busy/issues/12"]);
+
+  page.app.press("y");
+  expect(page.text()).toContain("https://github.com/acme/busy/issues/12");
+  // Neither key left the page: the list is still what the keys reach.
+  expect(page.text()).toContain("Links of acme/busy#7");
+});
+
 test("the Links box clears its rows across the page, so the Diff's tree box never splices with it", () => {
   const page = show({ columns: 120, rows: 30 });
   page.store.track("acme/busy");
