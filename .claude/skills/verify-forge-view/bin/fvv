@@ -32,7 +32,9 @@
 #
 # Two Stages in one checkout share that server, so they take a session name each: FVV_SESSION,
 # default fvv-tui. start, keys, wait, snap, stop and doctor act on that name only, and reach it by
-# exact target (`=name:`), never by the prefix match tmux falls back to. A name holds letters,
+# exact target (`=name:`), never by the prefix match tmux falls back to. A subcommand that drives the
+# session with none up names it and the way to start it instead of passing tmux's message through,
+# and a missing argument is a usage error: the usage line, exit 2. A name holds letters,
 # digits, `_` and `-` only: tmux reads `.` and `:` in a name as window and pane separators, so fvv
 # refuses such a name up front instead of starting a session it could never target again.
 #
@@ -61,6 +63,21 @@ tmx() { tmux -L "$sock" "$@"; }
 ## kill `rv-breakzz` while it was asked for `rv-break`), and the trailing `:` lets a pane-level
 ## command (send-keys, capture-pane) resolve the session's active pane.
 target="=$session:"
+
+## A subcommand that needs an argument: a missing one is a usage error, so it prints the usage line
+## and exits 2, as a bad `--size` and an unknown subcommand do. bash's own `${1:?}` exits 1, which a
+## drive reads as a failure of the thing it was driving.
+usage_error() { echo "usage: fvv $1" >&2; exit 2; }
+
+## The TUI session start, keys, wait and snap drive. With none up, tmux names only the socket it could
+## not reach, which reads as a broken tmux rather than a session that was never started: name the
+## session and the way to start it. `stop` and `doctor` ask `has-session` themselves, because stopping
+## a session that is not up is not an error.
+need_session() {
+  tmx has-session -t "$target" 2>/dev/null && return 0
+  echo "fvv: no TUI session $session in tmux -L $sock (start one: fvv start)" >&2
+  exit 1
+}
 
 ## The main checkout is the first `worktree` line of `git worktree list --porcelain`.
 main_checkout() { git worktree list --porcelain | sed -n 's/^worktree //p' | head -1; }
@@ -128,7 +145,8 @@ doctor() {
 }
 
 evidence() {
-  local slug="${1:?usage: fvv evidence <slug>}" dir
+  [ $# -ge 1 ] || usage_error "evidence <slug>"
+  local slug="$1" dir
   dir="$verify/$(date -u +%Y%m%dT%H%M%SZ)-$slug"
   mkdir -p "$dir"
   echo "$dir"
@@ -185,6 +203,7 @@ tui() {
           *) break ;;
         esac
       done
+      need_session
       for key in "$@"; do
         # `--` ends tmux's own options too, so the key itself may start with `-`.
         tmx send-keys -t "$target" $flags -- "$key"
@@ -193,7 +212,9 @@ tui() {
       done
       ;;
     wait)
-      local text="${1:?text}" secs="${2:-60}" i
+      [ $# -ge 1 ] || usage_error "wait <text> [seconds]"
+      need_session
+      local text="$1" secs="${2:-60}" i
       for ((i = 0; i < secs * 5; i++)); do
         if tmx capture-pane -p -t "$target" | grep -qF -- "$text"; then return 0; fi
         sleep 0.2
@@ -212,7 +233,9 @@ tui() {
           *) break ;;
         esac
       done
-      file="${1:?usage: fvv snap [--ansi] <file>}"
+      [ $# -ge 1 ] || usage_error "snap [--ansi] <file>"
+      need_session
+      file="$1"
       tmx capture-pane -p $ansi -t "$target" > "$file"; echo "$file"
       ;;
     stop)
