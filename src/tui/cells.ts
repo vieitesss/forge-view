@@ -1,4 +1,4 @@
-// The cut both panes take at their left edge: the Item page's code and the Diff's code lines scroll
+// The cuts on a cell edge both panes take: the Item page's code and the Diff's code lines scroll
 // sideways, and a cell that lands inside a character — a CJK character takes two cells, an emoji two
 // code units — is dropped whole rather than drawn as half of itself.
 
@@ -56,4 +56,21 @@ export function cutLeft(row: Line, columns: number): Line {
     skipped = columns;
   }
   return out;
+}
+
+/** The last `columns` cells of `text`, cut on a character's edge, so a wide character is never cut in
+ * half and a tail never starts inside one. */
+export function tailOf(text: string, columns: number): string {
+  const starts: number[] = [];
+  const widths: number[] = [];
+  for (let at = 0; at < text.length; ) {
+    const packed = clusterAt(text, at);
+    starts.push(at);
+    widths.push(clusterWidth(packed));
+    at = clusterEnd(packed);
+  }
+  let taken = 0;
+  let kept = starts.length;
+  while (kept > 0 && taken + widths[kept - 1]! <= columns) taken += widths[--kept]!;
+  return text.slice(starts[kept] ?? text.length);
 }

@@ -9,13 +9,13 @@
 // line's characters take the colours its language gives them once `src/highlight.ts` has them; until
 // then — and where the tokens do not reach — the line keeps the ink its side of the patch gives it.
 
-import { clusterAt, clusterEnd, clusterWidth, paint, split, text, truncate, widthOf, wrap, type Color, type Frame, type Key, type Rect, type StyleInput, type Theme } from "tui";
+import { paint, split, text, truncate, widthOf, wrap, type Color, type Frame, type Key, type Rect, type StyleInput, type Theme } from "tui";
 
 import { inkFor, type Ink } from "../diff-ink.ts";
 import { MARK, pairRows, parsePatch, startsOpen, type Row } from "../diff.ts";
 import type { ChangedFile } from "../github/index.ts";
 import { whenHighlighted, type Token } from "../highlight.ts";
-import { cutCells } from "./cells.ts";
+import { cutCells, tailOf } from "./cells.ts";
 import { drawPane, splitPanes } from "./chrome.ts";
 import { dividerKey, dividerMouse, type Divider, type DividerRoom } from "./divider.ts";
 import { CONTINUED, FOLD } from "./icons.ts";
@@ -470,23 +470,6 @@ function extensionAt(name: string): number {
   const segment = name.lastIndexOf("/") + 1;
   const dot = name.indexOf(".", segment);
   return dot > segment ? dot : -1;
-}
-
-/** The last `columns` cells of `text`, cut on a character's edge, so a wide character is never cut in
- * half and a name's tail never starts inside one. */
-function tailOf(text: string, columns: number): string {
-  const starts: number[] = [];
-  const widths: number[] = [];
-  for (let at = 0; at < text.length; ) {
-    const packed = clusterAt(text, at);
-    starts.push(at);
-    widths.push(clusterWidth(packed));
-    at = clusterEnd(packed);
-  }
-  let taken = 0;
-  let kept = starts.length;
-  while (kept > 0 && taken + widths[kept - 1]! <= columns) taken += widths[--kept]!;
-  return text.slice(starts[kept] ?? text.length);
 }
 
 /**
