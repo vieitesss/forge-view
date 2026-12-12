@@ -54,16 +54,11 @@ export function lostSentence(counts: ReadonlyArray<{ name: string; count: number
 
 /**
  * What untracking a repository would delete, in the glossary's names: the store's Pinned Issues,
- * and whatever records the caller keeps for it — the website's Agent Sessions, nothing for a
- * front end that keeps none. Null when it has nothing to lose. The caller asks before untracking,
- * since only it knows how to ask.
+ * the one kind a front end keeps. Null when it has nothing to lose. The caller asks before
+ * untracking, since only it knows how to ask.
  */
-export function untrackLoss(
-  store: Store,
-  repo: string,
-  records: ReadonlyArray<{ name: string; count: number }> = [],
-): string | null {
-  return lostSentence([{ name: "Pinned Issue", count: store.pins().filter((pin) => pin.repo === repo).length }, ...records]);
+export function untrackLoss(store: Store, repo: string): string | null {
+  return lostSentence([{ name: "Pinned Issue", count: store.pins().filter((pin) => pin.repo === repo).length }]);
 }
 
 /**

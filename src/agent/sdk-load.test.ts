@@ -1,5 +1,5 @@
 // The Agent SDK is loaded by the first run that needs it, and by nothing a launch does: parsing it
-// costs ~1.5 s, and both front ends draw Home before anyone runs an Agent Session (first-seconds lag
+// costs ~1.5 s, and the TUI draws Home before anyone runs an Agent Session (first-seconds lag
 // research, S2). Each test below drives a process of its own, because the two things worth saying
 // about a borrowed load — "nobody loaded it" and "loading it failed" — are stated by the module
 // registry for the whole process: a test file that mocks the SDK leaves an entry for it here, and a
@@ -8,8 +8,8 @@
 
 import { expect, test } from "bun:test";
 
-/** The modules a launch parses before either front end can draw: the entry point's own imports. */
-const LAUNCH = ["./src/agent/index.ts", "./src/web/server.ts", "./src/tui/app.ts"];
+/** The modules a launch parses before the front end can draw: the entry point's own imports. */
+const LAUNCH = ["./src/agent/index.ts", "./src/tui/app.ts"];
 
 /** What "no module a launch imports loads the SDK" asks: the SDK modules the registry holds. */
 const LOADED = `
@@ -71,7 +71,6 @@ const probe = (script: string): unknown => {
 test("no module a launch imports loads the Agent SDK", () => {
   expect(probe(LOADED)).toEqual({
     "./src/agent/index.ts": [],
-    "./src/web/server.ts": [],
     "./src/tui/app.ts": [],
   });
 });
