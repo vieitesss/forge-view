@@ -4,39 +4,30 @@ Search is a picker, opened from any screen, that finds Items by number, title or
 
 ## Sub-features
 
-- `search.open`: the Search button, ⌘K or Ctrl+K on the website, and `/` in the TUI, open the picker. ⌘K again closes it.
-- `search.title`: typing part of a title lists the matching Items. Each row shows the state icon, `#N`, the title and the repository.
-- `search.number`: `repo#123` or a GitHub URL offers that exact Item.
-- `search.repo`: a repository name offers the repository page.
-- `search.untracked`: a reference to an untracked repository offers Track. See [tracking](./tracking.md).
-- `search.go`: Enter or a click opens the selected hit. ⌘ or Ctrl with Enter or click opens it in a new tab. Arrow keys move the selection.
+- `search.open`: `/` on Home, the Repository view or an Item page opens the picker; `esc` closes it.
+- `search.title`: typing part of a title lists the matching Items, with the results count in the box's corner. Each row shows the state icon, `#N`, the title and the age.
+- `search.number`: `repo#123` or a GitHub URL offers that exact Item, even one GitHub does not have.
+- `search.repo`: a repository name offers the repository under `Tracked Repositories`, with its open PR and issue counts.
+- `search.untracked`: a reference to an untracked repository says `owner/name is not a Tracked Repository, so Search has no Items from it.` and offers `Track owner/name` with `enter`. See [tracking](./tracking.md).
+- `search.go`: `enter` opens the selected hit; `tab` moves between the query and the results; `↓`/`↑` (or `ctrl-n`/`ctrl-p`) move the selection.
 
 ## How to get to it (user POV)
 
-- Website: the sidebar's **Search ⌘K** button (`#search-open`), or ⌘K / Ctrl+K anywhere.
-- TUI: `/` on Home, the Repository view or an Item page.
+- `/` on any screen.
 
 ## Driving it with fvv
 
-Preconditions: the store tracks `prefapp/daggerverse`, and its Items have been fetched (the repository page lists `a.item-ref`).
+Preconditions: the store tracks `prefapp/daggerverse`, and its Items have been fetched (the Repository view lists rows).
 
-- **Website (proven):** `E=$(bun run fvv evidence search-opens-item); bun run fvv web .claude/skills/verify-forge-view/specs/search-opens-item.e2e.ts "$E" prefapp/daggerverse`. The spec:
-  1. Opens `/repo/prefapp/daggerverse` and reads the first `a.item-ref` title and href.
-  2. Taps `#search-open` and fills `#search-input` with that title.
-  3. Waits for `#search-results .title` and presses Enter.
-  4. Expects the URL to contain the href and `#item-title` to contain the title.
-
-  Screenshots: `01-repo-page`, `02-search-results` (the modal with PR hits), `03-item-page`.
-- **Website keyboard:** the same journey with `browser.keyboard.press('Control+k')` in place of the tap. It must open `#search-modal`.
-- **TUI (proven):**
-  1. Run `bun run fvv tui start prefapp/daggerverse`, `bun run fvv tui wait Home`, `bun run fvv tui keys j`, then `bun run fvv tui wait "j/k move"`.
-  2. Run `bun run fvv tui keys /`, then `bun run fvv tui keys -l "release firestartr-bootstrap 1.5.0"`. Snap: the box shows `2 results`, under `Pull requests`, `daggerverse#508`.
-  3. Run `bun run fvv tui keys Enter`, then `bun run fvv tui wait "prefapp/daggerverse#"`. Snap: header `Home › #508`.
-- **Not found:** type nonsense. `#search-results` stays empty and `#search-hint` explains why.
+- **By title:** `bun run fvv tui keys /`, `bun run fvv tui keys -l "release firestartr-bootstrap 1.5.0"`, `bun run fvv tui wait "results" 60`. Snap: the box says `2 results`, under `Pull requests`, `daggerverse#508` and `daggerverse#488`. `bun run fvv tui keys Enter` opens the first, selected hit; `bun run fvv tui wait "prefapp/daggerverse#" 30`.
+- **By number:** `bun run fvv tui keys -l "prefapp/daggerverse#517"` gives `1 result`, the PR, plus the repository hit; `Enter` opens #517.
+- **By repository:** `bun run fvv tui keys -l "prefapp/daggerverse"` gives the `Tracked Repositories` hit with `10 open PRs · 26 open issues`; `Enter` opens the Repository view.
+- **Untracked reference:** with the repository untracked, `bun run fvv tui keys -l "prefapp/daggerverse#517"` shows the `not tracked` note and the Track offer; `Enter` tracks it and opens its Repository view.
+- **Missing Item:** `prefapp/daggerverse#99999` offers `Open prefapp/daggerverse#99999`; `Enter` opens the page, which says `not found`.
 
 ## Gotchas
 
-- `getByRole('button', 'Search')` matches nothing. The accessible name is `Search ⌘K`.
-- Search only knows what the store holds. On a fresh store, open the repository page (or wait for the poller) before searching, or the results are empty.
-- A title can match several Items: #508 and the merged #488 share a title. Read `.num` before you assert which one Enter opened. Enter opens the first, selected hit.
+- Search only knows what the store holds. On a fresh store, wait for the repository's first fetch (the corner says `fetched … ago`) before searching, or the results are empty.
+- A title can match several Items: #508 and the merged #488 share a title. Read `.num`/`#N` before you assert which one Enter opened. Enter opens the first, selected hit.
+- `Enter` on an untracked reference tracks the repository and opens its Repository view, not the Item the reference named.
 - `vieitesss/forge-view` has 0 PRs and 0 issues on GitHub, so it cannot seed this journey.
