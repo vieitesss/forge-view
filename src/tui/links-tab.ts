@@ -39,7 +39,8 @@ export const createLinksTab = (): LinksTab => ({ open: false, focus: 0, top: 0 }
 /** What the footer says while the list holds the page, and nothing while it does not. */
 export const linksFooter = (tab: LinksTab): string | null => (tab.open ? LINKS_KEYS : null);
 
-/** Puts the list over the page, its keys on the first Link: says whether there was one to open. */
+/** Puts the list over the page, its keys on the first Link: says whether there was one to open. The
+ * box it needs is the frame's to draw: a list that has no room for one closes on the next frame. */
 export function openLinks(tab: LinksTab, rows: readonly LinkRow[]): boolean {
   if (!rows.length) return false;
   tab.open = true;
@@ -56,31 +57,36 @@ type LinkLine = { row: LinkRow; at: number; second: boolean };
 type ListLine = { heading: string } | LinkLine;
 
 /**
- * The Links list as it stands over `pane`: the box's rect, the pane whose border it blanks — the
- * keys go to the box, so the pane under it gives its border up — and the lines it draws. Null when
- * the box has no room for one whole Link — its two rows — and so does not draw at all. The one
- * answer both the draw and the screen's `coverPanes` read, so a box no room lets draw never dims
- * the pane behind it.
+ * The Links list as a frame lays it out: the Item whose Links it lists, the box's rect, the pane
+ * whose border it blanks — the keys go to the box, so the pane under it gives its border up — the
+ * rows it lists in the order it lists them, the lines it draws of them, and what its border says of
+ * them, its title and its count. The one answer both the draw and the screen's `coverPanes` read, so
+ * a box no room lets draw never dims the pane behind it.
  */
 export interface LinksBox {
+  item: Item;
   box: Rect;
   over: Rect;
+  rows: readonly LinkRow[];
   lines: ListLine[];
   label: string;
   count: string;
 }
 
 /**
- * The Links list's box over `pane`, under the header and the tabs: one Link takes two rows — its
- * title, then the row under it naming it and how it reads from here — under its group's heading.
- * The box is as wide as the widest of those rows, its heading or its own title, never wider than
- * the page leaves and never narrower than `LEAST_COLUMNS`: its left edge stays where it is. Null
- * with no room for one whole Link — its two rows — so the page draws no box at all.
+ * The Item's Links list as its box stands over `pane`, under the header and the tabs: one Link takes
+ * two rows — its title, then the row under it naming it and how it reads from here — under its
+ * group's heading. The box is as wide as the widest of those rows, its heading or its own title,
+ * never wider than the page leaves and never narrower than `LEAST_COLUMNS`: its left edge stays
+ * where it is. Null with no Link to list, or no room for one whole Link — its two rows — so the page
+ * draws no box at all.
  */
 export function linksBox(pane: Rect, bottom: number, rows: readonly LinkRow[], item: Item, cache: LinksCache): LinksBox | null {
-  const lines = linesOf(ordered(rows));
+  if (!rows.length) return null;
+  const listed = ordered(rows);
+  const lines = linesOf(listed);
   const label = `Links of ${item.repo}#${item.number}`;
-  const count = `${rows.length} ${rows.length === 1 ? "Link" : "Links"}`;
+  const count = `${listed.length} ${listed.length === 1 ? "Link" : "Links"}`;
   // What the box is as wide as, past its borders: each Link's title row and the row under it, a
   // group's heading, and its own title with the count at its right end, a space either side of each.
   const content = Math.max(
@@ -94,14 +100,14 @@ export function linksBox(pane: Rect, bottom: number, rows: readonly LinkRow[], i
   const columns = Math.min(Math.max(content + 2, LEAST_COLUMNS), Math.max(0, pane.columns - 4));
   const box: Rect = { x: pane.x + 2, y: pane.y, columns, rows: Math.min(lines.length + 2, Math.max(0, bottom - pane.y)) };
   if (columns < LEAST_COLUMNS || box.rows < 4) return null;
-  return { box, over: pane, lines, label, count };
+  return { item, box, over: pane, rows: listed, lines, label, count };
 }
 
-/** Draws the Links list `linksBox` laid out: the box's border with its title and count, and the
- * lines it holds, scrolled so the whole focused Link stays in it. */
-export function drawLinks(tab: LinksTab, frame: Frame, boxed: LinksBox, rows: readonly LinkRow[], item: Item, cache: LinksCache): void {
+/** Draws the Links list `boxed` laid out: the box's border with its title and count, and the lines it
+ * holds, scrolled so the whole focused Link stays in it. */
+export function drawLinks(tab: LinksTab, frame: Frame, boxed: LinksBox, cache: LinksCache): void {
   const { styles, theme } = frame;
-  const { box, over, lines, label, count } = boxed;
+  const { item, box, over, rows, lines, label, count } = boxed;
   // The border says what it lists on its left and how many Links it holds on its right.
   const inner = drawFloatingBox(frame, box, { title: label, note: count }, over);
 
