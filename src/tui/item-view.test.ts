@@ -2003,7 +2003,7 @@ test("at 160 columns the Overview and the History stand side by side in titled b
   expect(panesOf(page).divider).toBe(-1);
 });
 
-test("the Links box over the split page takes the heavy border, and the panes under it go single", () => {
+test("the Links box over the split page stands inside the panes' border and takes the heavy border", () => {
   const page = show({ columns: 160 });
   page.store.track("acme/busy");
   page.store.putItem("acme/busy", 7, detail(pr("acme/busy", 7, { links: [link(12, "closing")] })));
@@ -2016,30 +2016,40 @@ test("the Links box over the split page takes the heavy border, and the panes un
   page.app.press("L");
 
   const lines = page.screen();
-  // The Overview and the History keep their boxes, single and muted, as the unfocused pane draws.
+  // The row the panes' top border is on stays whole: the Links box stands under it, inside them, as
+  // it stands inside the Preview's box on Home.
   const top = lines[titles + 2]!;
   expect(top[1]).toBe("┌");
   expect(top[divider - 1]).toBe("┐");
   expect(top[divider + 1]).toBe("┌");
+  expect(top).toContain("Overview");
+  expect(top).toContain("History");
+  expect(top).not.toContain("┏");
+  // The Overview and the History keep their boxes, single and muted, as the unfocused pane draws.
   expect(page.app.cell(1, titles + 2).dim).toBe(true);
-  // Their sides, past the box and its gap, are the unfocused pane's too.
-  const inside = lines[titles + 4]!;
-  expect(inside[1]).toBe("│");
-  expect(inside[divider - 1]).toBe("│");
-  expect(inside[divider + 1]).toBe("│");
-  const bottom = lines.findIndex((line, y) => y > titles && line.includes("└") && line.includes("┘"));
-  expect(lines[bottom]![1]).toBe("└");
-  expect(lines[bottom]![divider - 1]).toBe("┘");
-  expect(lines[bottom]![divider + 1]).toBe("└");
-  expect(lines[bottom]!.endsWith("┘")).toBe(true);
 
-  // The box is what the keys went to: heavy and square, as the Overview's border was.
-  const box = lines[titles + 2]!;
+  // The box is what the keys went to: heavy and square, on the first row the panes leave inside
+  // their border, as the Overview's border was.
+  const box = lines[titles + 3]!;
   const left = box.indexOf("┏");
   expect(left).toBeGreaterThan(0);
   expect(box).toContain("┏  Links of acme/busy#7");
   expect(box).toContain("1 Link ┓");
-  expect(lines.find((line, y) => y > titles && line.includes("┗"))![left]).toBe("┗");
+  const bottom = lines.findIndex((line, y) => y > titles + 3 && line.includes("┗"));
+  expect(lines[bottom]![left]).toBe("┗");
+
+  // Their sides past the box and its gap, and the blank column between them, are the unfocused
+  // pane's too, down to their own bottom border.
+  const beside = lines[bottom + 2]!;
+  expect(beside[1]).toBe("│");
+  expect(beside[divider - 1]).toBe("│");
+  expect(beside[divider + 1]).toBe("│");
+  expect(beside[divider]).toBe(" ");
+  const last = lines.findIndex((line, y) => y > titles && line.includes("└") && line.includes("┘"));
+  expect(lines[last]![1]).toBe("└");
+  expect(lines[last]![divider - 1]).toBe("┘");
+  expect(lines[last]![divider + 1]).toBe("└");
+  expect(lines[last]!.endsWith("┘")).toBe(true);
 });
 
 test("at 200 columns the History's ages reach the pane's edge while its prose keeps to its measure", () => {

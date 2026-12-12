@@ -699,7 +699,10 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
       if (pane.rows > 0) text(frame, pane.x, pane.y, LOADING, muted, pane);
     };
 
-    if (!panes(body.columns)) {
+    // The two panes are the page above `WIDE_COLUMNS`, and their boxes are what the Links box stands
+    // inside when it is open.
+    const paned = panes(body.columns);
+    if (!paned) {
       const rule: Rect = { x: rect.x, y: tabsY + 1, columns: rect.columns, rows: 1 };
       drawTabs(frame, rect, item, detail, tabsY);
       drawRule(frame, rule);
@@ -735,7 +738,12 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
     }
 
     const boxed = linksOver(detail);
-    if (boxed) drawLinks(linksTab, frame, content, bottom, rowsOf(boxed.item), boxed.item, linksCache);
+    if (boxed) {
+      // Over the split page the two panes' boxes frame the Links box, as the Preview's box frames it on
+      // Home: it stands on the first row they leave inside their border, never on the row it is on.
+      const over: Rect = paned ? { ...content, y: content.y + 1, rows: Math.max(0, content.rows - 1) } : content;
+      drawLinks(linksTab, frame, over, bottom, rowsOf(boxed.item), boxed.item, linksCache);
+    }
     return corner;
   }
 
