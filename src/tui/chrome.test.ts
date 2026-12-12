@@ -2,7 +2,7 @@ import { afterEach, expect, test } from "bun:test";
 import { createTestApp, text, widthOf, type Frame, type Rect } from "tui";
 
 import type { PollerStatus } from "../poller/index.ts";
-import { commonHints, cornerText, coverPanes, drawCopied, drawHelp, drawPane, footerHints, splitPanes, type HelpView } from "./chrome.ts";
+import { commonHints, cornerText, coverPanes, drawCopied, drawFloatingBox, drawHelp, drawPane, footerHints, splitPanes, type HelpView } from "./chrome.ts";
 import { DARK, LIGHT, usePalette } from "./palette.ts";
 
 /** Each test draws in the light scheme, whatever one it switched to. */
@@ -49,6 +49,27 @@ test("a pane under a box that takes the keys draws single and muted, though the 
   expect(row).toContain("┌ List ");
   expect(behind.cell(0, 0).dim).toBe(true);
   expect(behind.cell(row.indexOf("List"), 0).dim).toBe(true);
+});
+
+test("a box that takes the keys refuses panes nothing told the keys had left them", () => {
+  const app = createTestApp({
+    columns: 30,
+    rows: 8,
+    view: (frame: Frame) => {
+      const box: Rect = { x: 2, y: 2, columns: 14, rows: 3 };
+      // The box takes the keys, and the panes were told nothing: an error, not a pane left marking keys
+      // the box took.
+      expect(() => drawFloatingBox(frame, box, { title: "Links" })).toThrow();
+      // `y`'s popup takes no keys, so it draws over panes nothing told.
+      drawFloatingBox(frame, box, { title: "Copied", keys: false });
+      // Told first, the box draws.
+      coverPanes(frame, true);
+      drawFloatingBox(frame, box, { title: "Links" });
+    },
+    keys: () => false,
+  });
+  app.settle();
+  expect(app.screen().join("\n")).toContain("┏ Links ");
 });
 
 test("the `?` box takes the keys: heavy square corners, an accent title and a muted way out on the border", () => {

@@ -6,7 +6,7 @@ import type { ListedPR } from "../github/index.ts";
 import { openStore, type Store } from "../store/index.ts";
 import { settle } from "../agent/fake-runner.ts";
 import { screenStack, tuiParts, type TuiDeps } from "./app.ts";
-import { COPIED_MS } from "./chrome.ts";
+import { COPIED_MS, drawPane } from "./chrome.ts";
 import { NF } from "./icons.ts";
 import { DARK, LIGHT, usePalette } from "./palette.ts";
 import type { HelpEntry, HelpSection, Intent, Screen } from "./screen.ts";
@@ -357,10 +357,32 @@ const stackOf = () => {
   return { app, stack, quits: () => quits };
 };
 
-/** How a key reads in a screen's record of what it was given: `q`, `escape`, `ctrl+c`. */
-const label = (input: Key): string => `${input.ctrl ? "ctrl+" : ""}${input.name === "char" ? input.text : input.name}`;
+/** A screen drawing one pane with the keys in it, which says whether a box of its own takes them. */
+const paned = (covers: boolean): Screen => ({
+  ...repository("Home", "the body"),
+  draw: (frame, rect) => {
+    drawPane(frame, rect, { title: "List", focused: true });
+    return null;
+  },
+  ...(covers ? { coversPanes: () => true } : {}),
+});
 
-/** A screen on top of Home that takes every key it is given, and remembers which. */
+test("the panes are told a box took the keys from the screen's own answer, before they draw", () => {
+  const drawn = (covers: boolean): string[] => {
+    const stack = screenStack(paned(covers), { quit: () => {}, clock: fakeClock() });
+    const app = createTestApp({ columns: 40, rows: 8, view: stack.view, keys: stack.key });
+    app.settle();
+    return app.screen();
+  };
+
+  // No box over them: the pane is the one the keys are in, heavy and in the accent tone.
+  expect(drawn(false)[1]![0]).toBe("┏");
+  // A box that takes the keys stands over it: the pane draws as the one without the keys does.
+  expect(drawn(true)[1]![0]).toBe("┌");
+});
+
+/** How a key reads in a screen's record of what it was given: `q`, `escape`, `ctrl+c`. */
+const label = (input: Key): string => `${input.ctrl ? "ctrl+" : ""}${input.name === "char" ? input.text : input.name}`;/** A screen on top of Home that takes every key it is given, and remembers which. */
 const claiming = (seen: string[]): Screen => ({
   ...repository("acme/busy", "the claiming screen"),
   key: (input) => {
