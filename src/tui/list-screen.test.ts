@@ -109,7 +109,7 @@ const show = (rows: Row[], options: { columns?: number; rows?: number } & Parame
   const app = createTestApp({
     columns: options.columns ?? 120,
     rows: options.rows ?? 24,
-    view: (frame: Frame) => pane.draw(frame, listColumns(frame.rect), rows, EPOCH),
+    view: (frame: Frame) => pane.draw(frame, listColumns(frame.rect), rows, EPOCH, "List"),
     keys: (pressed: Key, frame: Frame) => {
       const step = pane.key(pressed, frame, rows, focused());
       taken = step !== false;

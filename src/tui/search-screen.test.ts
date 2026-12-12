@@ -758,7 +758,7 @@ test("Search draws the whole screen over Home", async () => {
 
   expect(text.split("\n").map((line) => line.trimEnd()).join("\n")).toMatchInlineSnapshot(`
     "Home                                                                                                                                            fetched just now
-    ┌────────────────────────────                                                                                                      ────────────────────────────┐
+    ┌ Your PRs and Issues ───────                                                                                                      ────────────────────────────┐
     │acme/busy  ───────────────── ┏  Search  ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 1 results ┓                             │
     │   #7 Fix the thing         ┃  / fix▉                                                                                          ┃                             │
     │    owner · 6m ago           ┃──────────────────────────────────────────────────────────────────────────────────────────────────┃                             │

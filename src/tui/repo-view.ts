@@ -33,6 +33,9 @@ const TABS_ROWS = 1;
 /** What a tab is called on its label. */
 const TAB_NAME: Record<Tab, string> = { prs: "PRs", issues: "Issues" };
 
+/** What a tab's list is called on the list pane's top border, ahead of the tab's name. */
+const LIST_NAME: Record<List, string> = { open: "Open", closed: "Closed" };
+
 /** What the footer says this screen's own keys do: the ones every screen answers are the app's, and
  * the Preview's keys are said only while a Preview is drawn, because a key this frame cannot take is
  * noise. An open confirm is the question and nothing else, so it says the whole footer. */
@@ -212,7 +215,9 @@ export function repoScreen(deps: RepoDeps): Screen {
     const [tabs, list] = split(columns.list, "rows", [TABS_ROWS, -1]) as [Rect, Rect];
     drawTabs(frame, tabs, model.counts);
     const preview = columns.preview ? (split(columns.preview, "rows", [TABS_ROWS, -1])[1] as Rect) : null;
-    pane.draw(frame, { list, preview }, model.rows, now);
+    // The pane names the list the tab on screen shows, in the same words the tab strip uses: `Open
+    // PRs` over a `PRs · open` tab. Another tab, or the other list of this one, renames the pane.
+    pane.draw(frame, { list, preview }, model.rows, now, `${LIST_NAME[state.list[state.tab]]} ${TAB_NAME[state.tab]}`);
 
     // A repository outside the Allowlist has nothing coming: the corner does not say loading.
     return isTracked() ? cornerText(deps.poller.status(), model.fetchedAt, state.reloading, now) : null;
