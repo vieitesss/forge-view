@@ -1,7 +1,6 @@
 // The cut both panes take at their left edge: the Item page's code and the Diff's code lines scroll
 // sideways, and a cell that lands inside a character — a CJK character takes two cells, an emoji two
-// code units — is dropped whole rather than drawn as half of itself. Both used to keep their own
-// copy, which is why it lives here.
+// code units — is dropped whole rather than drawn as half of itself.
 
 import { clusterAt, clusterEnd, clusterWidth, widthOf, type Line } from "tui";
 

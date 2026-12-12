@@ -214,7 +214,6 @@ export function draw(frame: Frame, rect: Rect, over: Rect, state: SearchState, g
   const rows = searchRows(groups);
   state.cursor = Math.max(0, Math.min(state.cursor, Math.max(0, rows.length - 1)));
   const lines = searchLines(groups);
-  // The query row and the rule under it sit inside the box's two borders.
   const area = listRows(rect);
   settleResults(state, lines, area);
 
