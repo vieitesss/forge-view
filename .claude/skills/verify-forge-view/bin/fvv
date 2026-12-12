@@ -1,18 +1,12 @@
 #!/usr/bin/env bash
 # Verification helper for Forge View. Run from anywhere inside the checkout or worktree.
 #
-#   fvv doctor                         Read-only: is this checkout's sandbox / TUI worth driving?
-#   fvv sandbox [--fresh] [owner/name ...]
-#                                      bun run sandbox, remembering whether this run started it.
+#   fvv doctor                         Read-only: is this checkout's TUI worth driving?
 #   fvv evidence <slug>                Make .verify/<UTC stamp>-<slug>/ and print its path.
-#   fvv web <spec.e2e.ts> <evidence-dir> [owner/name,...]
-#                                      Run one scratch browser spec on a private app with a fresh
-#                                      store (the e2e runner launches and stops it); results,
-#                                      screenshots, the app log and the spec land in <evidence-dir>.
 #   fvv tui start [--size COLSxROWS] [--fresh] [owner/name ...]
-#                                      Start the TUI (sandbox store) in this checkout's private tmux,
+#                                      Start the TUI (`bun run sandbox`) in this checkout's private tmux,
 #                                      120x30 unless --size says otherwise (the wide Item page needs
-#                                      150 columns or more). --fresh starts on a new store of this
+#                                      150 columns or more). --fresh runs on a new store of this
 #                                      session's own (.verify/stores/<session>.db) tracking only the
 #                                      owner/name given: none is an empty Allowlist.
 #   fvv tui keys [-l|-H] [--] <key> ...
@@ -26,17 +20,15 @@
 #   fvv tui snap [--ansi] <file>       Write the visible TUI screen to <file>; --ansi keeps colour
 #                                      (bands, focus, carets, faint tones).
 #   fvv tui stop                       Kill this session ($FVV_SESSION) and only it.
-#   fvv selftest                       Prove the skill still drives the app: doctor, one scripted web
-#                                      snap and one TUI snap, on repositories the store already
-#                                      tracks. Tears down what it started, even when interrupted;
-#                                      exit 1 on any FAIL.
-#   fvv cleanup                        Stop fvv's TUI, and the sandbox only if fvv sandbox started
-#                                      it; keep .verify/.
+#   fvv selftest                       Prove the skill still drives the app: doctor and one TUI snap,
+#                                      on repositories the store already tracks. Tears down what it
+#                                      started, even when interrupted; exit 1 on any FAIL.
+#   fvv cleanup                        Stop fvv's TUI; keep .verify/.
 #
 # Each checkout gets its own private tmux server: the socket name is derived from the checkout
 # path, so two worktrees driven at once never collide, and `fvv tui start` prints the socket to
-# attach with. Never the user's default tmux server. Never touches the owner's server on
-# 127.0.0.1:4747 or ~/.forge-view.
+# attach with. Never the user's default tmux server. Never touches the owner's live store,
+# ~/.forge-view.
 #
 # Two Stages in one checkout share that server, so they take a session name each: FVV_SESSION,
 # default fvv-tui. start, keys, wait, snap, stop and doctor act on that name only, and reach it by
@@ -44,8 +36,8 @@
 # digits, `_` and `-` only: tmux reads `.` and `:` in a name as window and pane separators, so fvv
 # refuses such a name up front instead of starting a session it could never target again.
 #
-# A worktree has no store of its own: `fvv sandbox` (without --fresh) and `fvv tui start` copy the
-# main checkout's `.sandbox/forge-view.db` first, once, and say so. Never ~/.forge-view.
+# A worktree has no store of its own: `fvv tui start` (without --fresh) copies the main checkout's
+# `.sandbox/forge-view.db` first, once, and says so. Never ~/.forge-view.
 
 set -euo pipefail
 
@@ -62,8 +54,6 @@ esac
 # `Escape` and the key after it must not land in one read: the tui key reader turns ESC plus a
 # following character into an alt chord. A separate write plus this gap is a separate read.
 esc_gap=0.1
-stage="$root/test/e2e/verify"   # where `fvv web` stages a spec for the length of one run
-mine="$verify/.sandbox-started-by-fvv"
 
 tmx() { tmux -L "$sock" "$@"; }
 
@@ -80,9 +70,9 @@ main_checkout() { git worktree list --porcelain | sed -n 's/^worktree //p' | hea
 ## double quotes, which pass any `'` through, and only `\` and `"` need escaping inside them.
 sqlite_word() { local p="${1//\\/\\\\}"; printf '"%s"' "${p//\"/\\\"}"; }
 
-## A worktree starts from the main checkout's store, through SQLite's own backup, so the TUI and
-## the sandbox have data to draw. Skipped when this checkout has a store, when the main checkout is
-## this one, and when the main checkout has none; `--fresh` wants an empty store and skips it too.
+## A worktree starts from the main checkout's store, through SQLite's own backup, so the TUI has
+## data to draw. Skipped when this checkout has a store, when the main checkout is this one, and
+## when the main checkout has none; `--fresh` wants an empty store and skips it too.
 ensure_store() {
   local main target out
   [ -f "$root/.sandbox/forge-view.db" ] && return 0
@@ -120,18 +110,6 @@ doctor() {
   ok "checkout $(git rev-parse --short HEAD)$(git diff --quiet HEAD -- src || echo ' + uncommitted src changes')"
   [ -d node_modules ] && ok "node_modules present" || fail "node_modules missing: run bun install"
 
-  local status url port pid listener
-  status="$(bun scripts/sandbox.ts status)"
-  if [ "$status" = "not running" ]; then
-    warn "sandbox not running (start: bun run sandbox --fresh owner/name)"
-  else
-    url="$status"; port="${url##*:}"; pid="$(cat .sandbox/pid)"
-    if [ "$port" = "4747" ]; then fail "sandbox URL is on 4747, the owner's port: do not drive it"; fi
-    listener="$(lsof -nP -iTCP:"$port" -sTCP:LISTEN -t 2>/dev/null | head -1 || true)"
-    if [ "$listener" = "$pid" ]; then ok "sandbox pid $pid owns $url"; else fail "port $port is held by pid '${listener:-none}', not sandbox pid $pid"; fi
-    if curl -fsS --max-time 5 "$url/api/boot" | grep -q bootId; then ok "sandbox answers $url/api/boot"; else fail "sandbox at $url does not answer /api/boot"; fi
-    grep -qE '^(Error|error:)|EADDRINUSE' .sandbox/server.log && warn "errors in .sandbox/server.log" || ok "server.log has no startup error"
-  fi
   if [ -f .sandbox/forge-view.db ]; then
     local tracked
     tracked="$(FORGE_VIEW_DB=.sandbox/forge-view.db bun src/main.ts list | tr '\n' ' ')"
@@ -146,10 +124,6 @@ doctor() {
   else
     ok "no fvv TUI session $session"
   fi
-  if lsof -nP -iTCP:4747 -sTCP:LISTEN -t >/dev/null 2>&1; then
-    warn "127.0.0.1:4747 is the owner's live instance: never drive, stop or restart it"
-  fi
-  if [ -d "$stage" ]; then warn "$stage exists: a crashed fvv web left a staged spec; fvv cleanup removes it"; fi
   return "$bad"
 }
 
@@ -158,22 +132,6 @@ evidence() {
   dir="$verify/$(date -u +%Y%m%dT%H%M%SZ)-$slug"
   mkdir -p "$dir"
   echo "$dir"
-}
-
-web() {
-  local spec="${1:?usage: fvv web <spec.e2e.ts> <evidence-dir> [owner/name,...]}" out="${2:?evidence dir}" repos="${3:-}"
-  local name status=0
-  name="$(basename "$spec")"
-  case "$name" in *.e2e.ts) ;; *) echo "spec must end in .e2e.ts" >&2; return 2 ;; esac
-  mkdir -p "$stage" "$out"
-  cp "$spec" "$out/$name"
-  cp "$spec" "$stage/$name"
-  E2E_TELEMETRY_DISABLED=1 E2E_REPOS="$repos" bunx e2e run "test/e2e/verify/$name" \
-    --output "${out#"$root"/}/e2e" --retries 0 --reporter list || status=$?
-  rm -rf "$stage"
-  [ -f .e2e/logs/app.log ] && cp .e2e/logs/app.log "$out/app.log"
-  echo "evidence: $out (exit $status)"
-  return "$status"
 }
 
 tui() {
@@ -203,11 +161,11 @@ tui() {
         rm -f "$db" "$db-wal" "$db-shm"
         cmd+="export FORGE_VIEW_DB=$(printf %q "$db") && "
         for repo in "$@"; do cmd+="bun src/main.ts track $(printf %q "$repo") && "; done
-        cmd+="bun src/main.ts tui"
+        cmd+="bun src/main.ts"
         echo "fresh store $db"
       else
         ensure_store
-        cmd+="bun scripts/sandbox.ts tui"
+        cmd+="bun run sandbox"
         for repo in "$@"; do cmd+=" $(printf %q "$repo")"; done
       fi
       tmx new-session -d -s "$session" -x "$cols" -y "$rows" "$cmd; echo '[fvv: TUI exited '\$?']'; sleep 600"
@@ -279,36 +237,19 @@ tui() {
   esac
 }
 
-sandbox() {
-  mkdir -p "$verify"
-  if [ "$(bun scripts/sandbox.ts status)" = "not running" ]; then
-    touch "$mine"
-    [[ " $* " == *" --fresh "* ]] || ensure_store
-  elif [[ " $* " == *" --fresh "* ]] && [ ! -f "$mine" ]; then
-    echo "a sandbox fvv did not start is running here (another agent's?): --fresh would wipe its store" >&2
-    return 1
-  fi
-  bun scripts/sandbox.ts start "$@"
-}
-
-## Undoes what selftest started, on the way out and on a signal: its TUI session and the staged spec,
-## plus the sandbox only when this run started it, so a sandbox someone else drives survives.
+## Undoes what selftest started, on the way out and on a signal: its TUI session.
 selftest_teardown() {
   local status=$?
   trap - EXIT INT TERM
   tui stop >/dev/null 2>&1 || true
-  rm -rf "$stage"
-  if [ "$pre_mine" = 0 ] && [ -f "$mine" ]; then bun scripts/sandbox.ts stop >/dev/null 2>&1 || true; rm -f "$mine"; fi
   exit "$status"
 }
 
 ## Proves the skill still drives the app, in one pass and on repositories the store already tracks:
-## doctor, one scripted website snap, one TUI snap, then teardown. Never tracks or fetches a new
-## repository, so it cannot grow the Allowlist or wait on a repository the owner did not choose.
+## doctor, one TUI snap, then teardown. Never tracks or fetches a new repository, so it cannot grow
+## the Allowlist or wait on a repository the owner did not choose.
 selftest() {
-  local bad=0 e out repo drew=0 spec="$root/.claude/skills/verify-forge-view/specs/app-renders.e2e.ts"
-  pre_mine=0   # a sandbox fvv started before this run is the caller's, and teardown leaves it alone
-  if [ -f "$mine" ]; then pre_mine=1; fi
+  local bad=0 e out drew=0
   trap selftest_teardown EXIT INT TERM
   e="$(evidence selftest)"
   echo "selftest: evidence $e"
@@ -322,16 +263,6 @@ selftest() {
   fi
 
   ensure_store
-  repo=""
-  [ -f "$root/.sandbox/forge-view.db" ] && repo="$(tracked | head -1)"
-  if out="$(web "$spec" "$e/web" "$repo" 2>&1)"; then
-    echo "PASS  web: $spec${repo:+ on $repo}"
-  else
-    echo "FAIL  web: see $e/web.log"
-    printf '%s\n' "$out" > "$e/web.log"
-    bad=1
-  fi
-
   if tui start > "$e/tui.log" 2>&1 && tui wait "Home" 90 >> "$e/tui.log" 2>&1; then
     tui keys j || true            # the first key dismisses a front-end warning, if one is up
     if tui wait "? help" 30 >> "$e/tui.log" 2>&1 && tui snap "$e/tui-home.txt" >/dev/null; then drew=1; fi
@@ -360,15 +291,10 @@ cmd="${1:-}"; [ $# -gt 0 ] && shift
 case "$cmd" in
   doctor) doctor ;;
   evidence) evidence "$@" ;;
-  sandbox) sandbox "$@" ;;
-  web) web "$@" ;;
   tui) tui "$@" ;;
   selftest) selftest ;;
   cleanup)
     tui stop
-    rm -rf "$stage"
-    if [ -f "$mine" ]; then bun scripts/sandbox.ts stop; rm -f "$mine"
-    else echo "sandbox left alone: fvv did not start it"; fi
     echo "kept evidence in $verify"
     ;;
   *) sed -n '2,/^$/p' "$0"; exit 2 ;;
