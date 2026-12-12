@@ -4,7 +4,7 @@
 // in the modules that own them; the History tab's body is history-tab.ts's, and the Links list's is
 // links-tab.ts's.
 
-import { clusterAt, clusterEnd, clusterWidth, text, truncate, widthOf, wrap, type Frame, type Key, type Line, type Rect } from "tui";
+import { text, truncate, widthOf, wrap, type Frame, type Key, type Rect } from "tui";
 
 import {
   behindBase,
@@ -19,6 +19,7 @@ import { linkRows, type LinkRow } from "../github/index.ts";
 import { ago } from "../home.ts";
 import { itemMark, type Tone } from "../marks.ts";
 import type { Poller } from "../poller/index.ts";
+import { cutLeft } from "./cells.ts";
 import { cornerText, drawPane, drawRule, drawScrollMark, drawTabRow, splitPanes } from "./chrome.ts";
 import { gChord } from "./chord.ts";
 import {
@@ -244,37 +245,6 @@ const splitWithin = (columns: number, page: number): number => Math.max(SPLIT_MI
 /** Whether the page draws the Overview and the History side by side: at `WIDE_COLUMNS` or more.
  * Below that, and on the Diff's own full-width tab, it draws one pane as it always has. */
 const isWide = (columns: number): boolean => columns >= WIDE_COLUMNS;
-
-/** `text` without its first `columns` cells, cut on a character's edge: a character wider than a
- * cell is kept or dropped whole. */
-function dropLeft(text: string, columns: number): string {
-  let at = 0;
-  let used = 0;
-  while (at < text.length && used < columns) {
-    const cluster = clusterAt(text, at);
-    used += clusterWidth(cluster);
-    at = clusterEnd(cluster);
-  }
-  return text.slice(at);
-}
-
-/** `row` without its first `columns` cells: what a preformatted row shows once `←`/`→` have stepped
- * the code under the pane. */
-function cutLeft(row: Line, columns: number): Line {
-  if (columns <= 0) return row;
-  const out: Line = [];
-  let skipped = 0;
-  for (const span of row) {
-    const width = widthOf(span.text);
-    if (skipped + width <= columns) {
-      skipped += width;
-      continue;
-    }
-    out.push({ text: dropLeft(span.text, columns - skipped), style: span.style });
-    skipped = columns;
-  }
-  return out;
-}
 
 /** What the header says about a PR's base branch: its octicon and the colour it is drawn in — the
  * terminal's own text colour for a branch to update, red for a conflict — and the words beside it. */

@@ -15,6 +15,7 @@ import { inkFor, type Ink } from "../diff-ink.ts";
 import { MARK, pairRows, parsePatch, startsOpen, type Row } from "../diff.ts";
 import type { ChangedFile } from "../github/index.ts";
 import { whenHighlighted, type Token } from "../highlight.ts";
+import { cutCells } from "./cells.ts";
 import { drawPane, splitPanes } from "./chrome.ts";
 import { dividerKey, dividerMouse, type Divider, type DividerRoom } from "./divider.ts";
 import { CONTINUED, FOLD } from "./icons.ts";
@@ -815,41 +816,6 @@ function leftLimit(lines: readonly Line[], heightOf: (index: number) => number, 
     seen += heightOf(i);
   }
   return widest <= columns ? 0 : widest - columns + 1;
-}
-
-/** A code line cut for the pane: the cells that fit, where they start in the line, and whether any
- * of it is left over. */
-interface Cut {
-  text: string;
-  /** Where `text` starts in the line it was cut from, in characters: where its tokens start too. */
-  from: number;
-  more: boolean;
-}
-
-/**
- * `line` from the cell at column `from` on, kept to at most `columns` cells: cut on a character's
- * edge, never inside one, since a CJK character takes two cells and an emoji two code units.
- * `more` says a cell is left over, which the right mark then stands for.
- */
-function cutCells(line: string, from: number, columns: number): Cut {
-  let start = -1;
-  let skipped = 0;
-  let taken = 0;
-  let at = 0;
-  while (at < line.length) {
-    const packed = clusterAt(line, at);
-    const width = clusterWidth(packed);
-    if (skipped < from) {
-      skipped += width;
-      at = clusterEnd(packed);
-      continue;
-    }
-    if (start < 0) start = at;
-    if (taken + width > columns) break;
-    taken += width;
-    at = clusterEnd(packed);
-  }
-  return { text: start < 0 ? "" : line.slice(start, at), from: Math.max(0, start), more: at < line.length };
 }
 
 /** The colour a token is drawn in, in the scheme the terminal chose: the highlighter hands back one
