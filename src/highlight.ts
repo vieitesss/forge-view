@@ -341,25 +341,52 @@ async function drain(): Promise<void> {
  * no line this long is read for its colours anyway. */
 const LINE_LIMIT = 1000;
 
+/** A line read while the grammar sits deeper than this many levels is drawn in the code's own colour,
+ * and so is every line below it. Its length is not all a line costs: the state it is read from is
+ * walked as it is read, so a line costs more the deeper the block sits, and a block that opens a
+ * level with every line — generics nested across short lines, none of them long enough for
+ * `LINE_LIMIT` — costs the square of its size: 16 000 lines of `Array<` and `>` took four seconds,
+ * and a hunk of a generated file takes minutes. Up to some hundreds of levels a line costs what a
+ * line costs; a block past this one is not code anyone writes, and what it is read at is the depth it
+ * reached when the reading stopped. */
+const DEPTH_LIMIT = 512;
+
+/** How many lines are read before the depth the grammar has reached is weighed again: a piece stays
+ * small enough that the one read past the limit still costs a frame its own time. */
+const DEPTH_PIECE = 64;
+
+/** How deep the grammar sits in `state`: what a line read from it costs more than a line read from the
+ * start of the grammar. Zero for a block read from the start, as every block starts. */
+function depthOf(state: GrammarState | null): number {
+  return state?.getInternalStack()?.depth ?? 0;
+}
+
 /** `text` as tokens, read on from `state` when the block comes in pieces: the state the lines after
  * it start from, or — when Shiki cannot read the text — no tokens and no state. A line past
- * `LINE_LIMIT` is the one thing not read: it keeps the state the lines above it left, and the lines
- * below it read on from there. */
+ * `LINE_LIMIT` is one thing not read: it keeps the state the lines above it left, and the lines below
+ * it read on from there. A block nested past `DEPTH_LIMIT` is the other: it is read as far as that, and
+ * the lines below it keep no tokens, so the draw gives them the code's own colour. */
 function tokenise(at: HighlighterCore, language: Language, text: string, state: GrammarState | null): Chunk {
   const rows = text.split("\n");
-  if (!rows.some((row) => row.length > LINE_LIMIT)) return readRun(at, language, text, state);
+  const tokens: (readonly Token[])[] = rows.map(() => []);
   // The runs of lines between the long ones are read as the block would have been read in one go, one
   // run picking up the state the run above it left: the long line between them keeps that state for
   // the run below it, so what follows a line nobody read is still read in the grammar the block is in.
-  const tokens: (readonly Token[])[] = rows.map(() => []);
+  // Each run is read a piece at a time, because the depth the block has reached is what decides how
+  // much the lines after it cost, and only the grammar says what that depth is.
   let carried = state;
   let from = 0;
   for (let end = 0; end <= rows.length; end++) {
     if (end < rows.length && rows[end]!.length <= LINE_LIMIT) continue;
-    if (end > from) {
-      const run = readRun(at, language, rows.slice(from, end).join("\n"), carried);
+    while (from < end && depthOf(carried) <= DEPTH_LIMIT) {
+      const to = Math.min(from + DEPTH_PIECE, end);
+      const run = readRun(at, language, rows.slice(from, to).join("\n"), carried);
+      // Nothing read at all: the piece is plain, and the lines after it are read from the grammar's
+      // start rather than from a state that no longer describes them.
+      if (run.tokens.length === 0) return { tokens: [], state: null };
       run.tokens.forEach((line, index) => (tokens[from + index] = line));
       carried = run.state;
+      from = to;
     }
     from = end + 1;
   }
