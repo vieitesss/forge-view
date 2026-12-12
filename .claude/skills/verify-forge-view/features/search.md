@@ -20,7 +20,7 @@ Search is a picker, opened from any screen, that finds Items by number, title or
 
 Preconditions: the store tracks `prefapp/daggerverse`, and its Items have been fetched (the repository page lists `a.item-ref`).
 
-- **Website (proven):** `E=$(fvv evidence search-opens-item); fvv web .claude/skills/verify-forge-view/specs/search-opens-item.e2e.ts "$E" prefapp/daggerverse`. The spec:
+- **Website (proven):** `E=$(bun run fvv evidence search-opens-item); bun run fvv web .claude/skills/verify-forge-view/specs/search-opens-item.e2e.ts "$E" prefapp/daggerverse`. The spec:
   1. Opens `/repo/prefapp/daggerverse` and reads the first `a.item-ref` title and href.
   2. Taps `#search-open` and fills `#search-input` with that title.
   3. Waits for `#search-results .title` and presses Enter.
@@ -29,9 +29,9 @@ Preconditions: the store tracks `prefapp/daggerverse`, and its Items have been f
   Screenshots: `01-repo-page`, `02-search-results` (the modal with PR hits), `03-item-page`.
 - **Website keyboard:** the same journey with `browser.keyboard.press('Control+k')` in place of the tap. It must open `#search-modal`.
 - **TUI (proven):**
-  1. Run `fvv tui start prefapp/daggerverse`, `fvv tui wait Home`, `fvv tui keys j`, then `fvv tui wait "j/k move"`.
-  2. Run `fvv tui keys /`, then `fvv tui keys -l "release firestartr-bootstrap 1.5.0"`. Snap: the box shows `2 results`, under `Pull requests`, `daggerverse#508`.
-  3. Run `fvv tui keys Enter`, then `fvv tui wait "prefapp/daggerverse#"`. Snap: header `Home › #508`.
+  1. Run `bun run fvv tui start prefapp/daggerverse`, `bun run fvv tui wait Home`, `bun run fvv tui keys j`, then `bun run fvv tui wait "j/k move"`.
+  2. Run `bun run fvv tui keys /`, then `bun run fvv tui keys -l "release firestartr-bootstrap 1.5.0"`. Snap: the box shows `2 results`, under `Pull requests`, `daggerverse#508`.
+  3. Run `bun run fvv tui keys Enter`, then `bun run fvv tui wait "prefapp/daggerverse#"`. Snap: header `Home › #508`.
 - **Not found:** type nonsense. `#search-results` stays empty and `#search-hint` explains why.
 
 ## Gotchas

@@ -4,10 +4,10 @@ This directory is the maintained source for verifying Forge View's user-facing b
 
 ## Baseline preconditions
 
-- `fvv doctor` shows no `FAIL`, and `gh` is signed in. Every Item comes from GitHub through `gh`.
+- `bun run fvv doctor` shows no `FAIL`, and `gh` is signed in. Every Item comes from GitHub through `gh`.
 - Default seed repository: `prefapp/daggerverse`. It is public, with open and closed PRs and issues, and the owner can read it. As of 2026-12-09, PR #508 is titled `chore(main): release firestartr-bootstrap 1.5.0`.
-- Website, scripted: `fvv web <spec> "$E" prefapp/daggerverse` starts an app on a fresh store that tracks the repository.
-- Website live and TUI: `fvv sandbox --fresh prefapp/daggerverse`, then drive the printed URL or run `fvv tui start`.
+- Website, scripted: `bun run fvv web <spec> "$E" prefapp/daggerverse` starts an app on a fresh store that tracks the repository.
+- Website live and TUI: `bun run fvv sandbox --fresh prefapp/daggerverse`, then drive the printed URL or run `bun run fvv tui start`.
 - Never drive `127.0.0.1:4747` or `~/.forge-view`. That is the owner's instance.
 
 ## Driving conventions
