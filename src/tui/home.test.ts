@@ -1667,15 +1667,15 @@ test("the Links list draws over Home", async () => {
 
   expect(screen.screen().map((line) => line.trimEnd()).join("\n")).toMatchInlineSnapshot(`
     "Home                                                                                                    fetched just now
-    ┏━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓ ┌ ╭  Links of acme/busy#7  ─────────── 2 Links ╮ ────┐
-    ┃acme/busy  ────────────────────────────────────────────────────┃ │ │Closing Links                               │     │
-    ┃   #7 Fix the thing                                          ┃ │ │           The thing it closes             │     │
-    ┃    owner · 6m ago                                             ┃ │ │            acme/busy#12 · closed by this PR│     │
-    ┃   #8 Another thing                                          ┃ │ │Relates to                                  │     │
-    ┃    owner · 6m ago                                             ┃ │ │           An issue it mentions            │     │
-    ┃                                                               ┃ │ │            acme/busy#30 · mentions         │     │
-    ┃                                                               ┃ │ ╰────────────────────────────────────────────╯     │
-    ┃                                                               ┃ │                                                    │
+    ┏━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓ ┌ Preview ───────────────────────────────────────────┐
+    ┃acme/busy  ────────────────────────────────────────────────────┃ │ ╭  Links of acme/busy#7  ─────────── 2 Links ╮    │
+    ┃   #7 Fix the thing                                          ┃ │F │Closing Links                               │    │
+    ┃    owner · 6m ago                                             ┃ │o │           The thing it closes             │    │
+    ┃   #8 Another thing                                          ┃ │ │            acme/busy#12 · closed by this PR│    │
+    ┃    owner · 6m ago                                             ┃ │  │Relates to                                  │    │
+    ┃                                                               ┃ │B │           An issue it mentions            │    │
+    ┃                                                               ┃ │  │            acme/busy#30 · mentions         │    │
+    ┃                                                               ┃ │  ╰────────────────────────────────────────────╯    │
     ┃                                                               ┃ │                                                    │
     ┃                                                               ┃ │                                                    │
     ┃                                                               ┃ │                                                    │

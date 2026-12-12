@@ -6,7 +6,7 @@
 // Preview are chrome.ts's, item-list.ts's and preview.ts's; the app keeps the keys every screen
 // answers.
 
-import { center, text, widthOf, wrap, type Frame, type Key, type Rect, type StyleInput } from "tui";
+import { center, inset, text, widthOf, wrap, type Frame, type Key, type Rect, type StyleInput } from "tui";
 
 import type { Item, ListedPR } from "../github/index.ts";
 import { linkRows, type LinkRow } from "../github/links.ts";
@@ -307,10 +307,12 @@ export function homeScreen(deps: HomeDeps): Screen {
     else {
       const columns = listColumns(body);
       pane.draw(frame, columns, model.rows, now);
-      // `L`'s list stands over the Preview, or over the list when the terminal draws no Preview.
+      // `L`'s list stands over the Preview, or over the list when the terminal draws no Preview,
+      // inside that pane's border: the box blanks a gap in the pane's own lines and never splices
+      // the pieces of its border with the box's.
       const stop = pane.focusedStop(model.rows).stop;
       if (linksTab.open && stop?.kind === "item") {
-        const over = columns.preview ?? columns.list;
+        const over = inset(columns.preview ?? columns.list, 1);
         drawLinks(linksTab, frame, over, over.y + over.rows, rowsOf(stop.item), stop.item, linksCache);
       }
     }
