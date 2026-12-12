@@ -624,7 +624,7 @@ test("the bar names a repository once when the Repository view under the Item na
   expect(app.screen().join("\n")).toContain("Item 34");
 });
 
-test("the bar names a Link's repository, and keeps one the Item under it already named", () => {
+test("the bar names a Link's repository, once for each Item that named it", () => {
   /** The trail from Home down two Item pages, the second being the first's Link. */
   const trailTo = (link: Screen): string => {
     const { app } = pushing(itemPage("acme/busy", 1, link));
@@ -639,8 +639,9 @@ test("the bar names a Link's repository, and keeps one the Item under it already
   // that one.
   expect(trailTo(itemPage("other/repo", 34))).toContain("Home › acme/busy › #1 › other/repo › #34");
 
-  // A Link inside the same repository reads as the trail of its Items: the repository, named once.
-  expect(trailTo(itemPage("acme/busy", 34))).toContain("Home › acme/busy › #1 › #34");
+  // A Link inside the same repository names that repository again: each Item page says where it is,
+  // and only a repository named twice in a row is collapsed.
+  expect(trailTo(itemPage("acme/busy", 34))).toContain("Home › acme/busy › #1 › acme/busy › #34");
 });
 
 test("the keys every screen answers work over a pushed screen: help, q back, ctrl-c quit", () => {
