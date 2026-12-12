@@ -74,6 +74,11 @@ export interface ListFocus<T> {
 /** The pane a list screen's keys are in: the list's rows, or the Preview that stands beside them. */
 export type PaneFocus = "list" | "preview";
 
+/** What a list screen's footer says `tab` does, or null when it moves nothing: only a Preview drawn
+ * beside the list that takes the keys offers it, and it names the pane the keys move to. */
+export const tabHint = (takesKeys: boolean, focus: PaneFocus): string | null =>
+  takesKeys ? (focus === "preview" ? "tab list" : "tab preview") : null;
+
 /** A list screen: where its rows sit, what the keys do to them, and where the Preview beside them is
  * scrolled. The screen passes its rows in, because a keystroke acts on what the store holds now. */
 export interface ListScreen<T> {

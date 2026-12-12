@@ -13,7 +13,7 @@ import { NOTHING_TITLE, NO_REPOSITORIES_LINE, NO_REPOSITORIES_TITLE, homeSection
 import { cornerText, coverPanes } from "./chrome.ts";
 import { drawItem, inside } from "./item-list.ts";
 import { answerLink, createLinksTab, drawLinks, keyLinks, linkKey, linksBox, linksFooter, openLinks, type LinksCache } from "./links-tab.ts";
-import { ITEM_ROWS, createListScreen, listColumns, type ListSpec, type PaneFocus } from "./list-screen.ts";
+import { ITEM_ROWS, createListScreen, listColumns, tabHint, type ListSpec, type PaneFocus } from "./list-screen.ts";
 import { markdownLines } from "./markdown.ts";
 import { palette } from "./palette.ts";
 import { drawPreview, drawRepoPreview, previewSubject, repoPreview } from "./preview.ts";
@@ -29,11 +29,12 @@ import { EVERYWHERE } from "./screen.ts";
  * in full sentences. */
 const keysLine = (drawn: boolean, scrolls: boolean, focus: PaneFocus): string => {
   const preview = drawn && focus === "preview";
+  const tab = tabHint(scrolls, focus);
   return [
     ...(preview ? (scrolls ? ["j/k scroll preview"] : []) : ["j/k move"]),
     "enter open",
     "L Links",
-    ...(preview || (drawn && scrolls) ? [preview ? "tab list" : "tab preview"] : []),
+    ...(tab === null ? [] : [tab]),
     ...(scrolls && !preview ? ["J/K scroll"] : []),
     "p unpin",
     "r repo",
