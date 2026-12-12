@@ -14,25 +14,15 @@
     "try": "bun scripts/try-github.ts",
     "try-store": "bun scripts/try-store.ts",
     "try-poller": "bun scripts/try-poller.ts",
-    "prepare": "git config core.hooksPath .githooks",
-    "test:e2e": "E2E_TELEMETRY_DISABLED=1 e2e run"
+    "prepare": "git config core.hooksPath .githooks"
   },
   "devDependencies": {
-    "@e2e-dev/core": "^0.26.0",
-    "@e2e-dev/web": "^0.17.1",
     "@types/bun": "^1.3.4",
-    "@types/d3-drag": "^3.0.7",
-    "@types/d3-force": "^3.0.10",
-    "@types/d3-selection": "^3.0.13",
-    "e2e": "0.26.0",
     "jscpd": "4",
     "typescript": "^5.9.3"
   },
   "dependencies": {
     "@anthropic-ai/claude-agent-sdk": "0.3.333",
-    "d3-drag": "^3.0.1",
-    "d3-force": "^3.0.1",
-    "d3-selection": "^3.0.1",
     "shiki": "4.6.1",
     "tui": "0.2.1"
   },
