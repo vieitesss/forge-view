@@ -1565,6 +1565,29 @@ test("a terminal too narrow for the Preview leaves tab doing nothing", async () 
   expect(focused(screen, 8)).toBe(true);
 });
 
+test("a Preview with nothing to scroll keeps the keys in the list: tab does nothing", async () => {
+  const screen = await scrolling();
+  // `k` puts the keys on the repository's header, whose Preview is a summary nothing scrolls.
+  screen.app.press("k");
+  expect(frames(screen)).toEqual({ list: "┏", preview: "┌" });
+
+  screen.app.press("tab");
+
+  // The keys stayed in the list, where they still move: a heavy border and no key to use is worse
+  // than a `tab` that does nothing. Neither the footer nor `?` promises the key that Preview cannot
+  // take.
+  expect(frames(screen)).toEqual({ list: "┏", preview: "┌" });
+  expect(screen.screen().at(-1)).toContain("j/k move · enter open · L Links · p unpin");
+  expect(screen.screen().at(-1)).not.toContain("tab");
+  screen.app.press("?");
+  expect(screen.text()).not.toContain("switch to the Preview and back");
+  screen.app.press("?");
+
+  // The keys are the list's, and `j` moves them.
+  screen.app.press("j");
+  expect(focused(screen, 7)).toBe(true);
+});
+
 test("the footer follows the pane the keys are in, and `?` names tab", async () => {
   const screen = await scrolling(140, 30);
   const footer = (): string => screen.screen().at(-1) ?? "";
