@@ -19,6 +19,7 @@ import { linkRows, type LinkRow } from "../github/index.ts";
 import { ago } from "../home.ts";
 import { itemMark, type Tone } from "../marks.ts";
 import type { Poller } from "../poller/index.ts";
+import type { Store } from "../store/index.ts";
 import { cornerText, drawPane, drawRule, drawScrollMark, drawTabRow, splitPanes } from "./chrome.ts";
 import { gChord } from "./chord.ts";
 import {
@@ -49,7 +50,7 @@ import {
   type HistoryTab,
 } from "./history-tab.ts";
 import { NF, drawn, flagWords } from "./icons.ts";
-import { answerLink, createLinksTab, drawLinks, keyLinks, linksFooter, openLinks, type LinksCache } from "./links-tab.ts";
+import { answerLink, createLinksTab, drawLinks, keyLinks, linksFooter, openLinks, type LinksCache, type LinksTab } from "./links-tab.ts";
 import { markdownLines, type Lay } from "./markdown.ts";
 import { pageOf } from "./page.ts";
 import { palette, type Palette } from "./palette.ts";
@@ -456,6 +457,9 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
    * start. */
   const rememberSplit = (width: number | null): void => deps.store.putSetting(SPLIT_SETTING, String(width ?? SPLIT_DEFAULT));
 
+  /** What the store keeps of the wrap: on or off, for the next Item and the next start. */
+  const rememberWrap = (wrap: boolean): void => deps.store.putSetting(OVERVIEW_WRAP_SETTING, wrap ? "on" : "off");
+
   /**
    * The mouse on the wide page: the left button on the divider's column takes the split, a drag
    * moves it, and letting go ends the drag and remembers where it went. The wheel and a click
@@ -779,6 +783,19 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
     if (first?.path) revealLine(diffFor(detail), first.path, first.line ?? 0);
   }
 
+  /** What the page's own actions act on this key: the Item the page has, the Links it lists, and
+   * what the page and the store do for `o`, `y`, `p` and `R`. */
+  const pageActions = (detail: ItemDetail | null): PageActions => ({
+    detail,
+    state,
+    links: linksTab,
+    rows: (item) => rowsOf(item),
+    pins: deps.store,
+    open: deps.open,
+    redraw: deps.redraw,
+    refresh: () => void refresh(true, true),
+  });
+
   /** Applies the page's own keys: the ones every screen answers are the app's. */
   function key(input: Key, frame: Frame): boolean | Intent {
     const plain = !input.ctrl && !input.alt;
@@ -878,72 +895,10 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
       }
     }
 
-    if (state.tab === "overview") {
-      const scroll = (to: number): true => {
-        state.top = Math.max(0, Math.min(state.max, to));
-        return true;
-      };
-      if (input.name === "down" || (plain && input.text === "j")) return scroll(state.top + 1);
-      if (input.name === "up" || (plain && input.text === "k")) return scroll(state.top - 1);
-      if ((input.ctrl && input.text === "d") || (plain && input.text === "d")) return scroll(state.top + state.page);
-      if ((input.ctrl && input.text === "u") || (plain && input.text === "u")) return scroll(state.top - state.page);
-      if (plain && input.text === "G") return scroll(state.max);
-      // `w` is the Overview's own choice, as the Diff's is: preformatted lines wrap, or are one row
-      // each cut at the pane's edge, from then on. Nothing is off to the side while they wrap.
-      if (plain && alone && input.text === "w") {
-        state.wrap = !state.wrap;
-        state.left = 0;
-        deps.store.putSetting(OVERVIEW_WRAP_SETTING, state.wrap ? "on" : "off");
-        return true;
-      }
-      // `←`/`→` step the code sideways while it does not wrap: the prose beside it stays where it is,
-      // and a wrapped body has nothing off to the side to show.
-      if (input.name === "left" || input.name === "right") {
-        if (state.wrap) return true;
-        state.left = Math.max(0, Math.min(state.leftmost, state.left + (input.name === "right" ? LEFT_STEP : -LEFT_STEP)));
-        return true;
-      }
-    }
-
-    if (plain && input.text === "L" && alone && detail) return openLinks(linksTab, rowsOf(detail.item));
-    if (plain && input.text === "U" && alone && detail) {
-      // Nothing for the branch to catch up on, or no branch at all: the footer says why it wrote
-      // nothing, so the key answers on every Item rather than only on the ones it can write.
-      if (!behindBase(detail.item, detail.merge)) {
-        state.notice = noBranchWrite(detail.item, detail.merge);
-        return true;
-      }
-      // A second `U` while the write runs would write the same branch twice: the footer says so.
-      if (state.updating) {
-        state.notice = UPDATING_LINE;
-        return true;
-      }
-      state.confirming = true;
-      return true;
-    }
-    if (plain && input.text === "o" && alone && detail) {
-      deps.open(detail.item.url);
-      return true;
-    }
-    if (plain && input.text === "y" && alone && detail) {
-      frame.copy(detail.item.url);
-      // The app raises the popup and retires it on its redraw tick: the page keeps no state for it.
-      return { kind: "copied", url: detail.item.url };
-    }
-    if (plain && input.text === "p" && alone && detail && detail.item.kind === "issue") {
-      const { item } = detail;
-      const done = deps.store.isPinned(item.repo, item.number)
-        ? deps.store.unpin(item.repo, item.number)
-        : deps.store.pin(item.repo, item.number) === "pinned";
-      if (!done) return false;
-      deps.redraw();
-      return true;
-    }
-    if (plain && input.text === "R" && alone) {
-      void refresh(true, true);
-      return true;
-    }
-    return false;
+    // The Overview's own keys hear a key on their tab alone; below them the page's actions answer on
+    // every tab, so the Diff's `L`, `U` and `R` reach them after it has passed on them.
+    if (state.tab === "overview" && keyOverview(state, input, rememberWrap)) return true;
+    return keyPage(input, frame, pageActions(detail));
   }
 
   return {
@@ -973,6 +928,122 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
     // up on every tab but the Diff's, and the Diff's own tree, which `t` hides.
     wantsMouse: () => (state.tab === "diff" ? diffView?.treeShown === true : panes(state.columns)),
   };
+}
+
+/** What the Overview's keys move: the body's first line on screen and how far it can go, how many
+ * rows a half page is, whether preformatted lines wrap, and how far the code is stepped sideways
+ * while they do not. */
+export interface OverviewScroll {
+  top: number;
+  max: number;
+  page: number;
+  wrap: boolean;
+  left: number;
+  leftmost: number;
+}
+
+/**
+ * The Overview's own keys: `j`/`k`, `d`/`u` and `G` scroll the body, `w` turns its wrapping, and
+ * `←`/`→` step its code sideways while it does not wrap. False when the key is none of them, so the
+ * page goes on to the actions every tab answers.
+ */
+export function keyOverview(overview: OverviewScroll, input: Key, rememberWrap: (wrap: boolean) => void): boolean {
+  const plain = !input.ctrl && !input.alt;
+  const scroll = (to: number): true => {
+    overview.top = Math.max(0, Math.min(overview.max, to));
+    return true;
+  };
+  if (input.name === "down" || (plain && input.text === "j")) return scroll(overview.top + 1);
+  if (input.name === "up" || (plain && input.text === "k")) return scroll(overview.top - 1);
+  if ((input.ctrl && input.text === "d") || (plain && input.text === "d")) return scroll(overview.top + overview.page);
+  if ((input.ctrl && input.text === "u") || (plain && input.text === "u")) return scroll(overview.top - overview.page);
+  if (plain && input.text === "G") return scroll(overview.max);
+  // `w` is the Overview's own choice, as the Diff's is: preformatted lines wrap, or are one row
+  // each cut at the pane's edge, from then on. Nothing is off to the side while they wrap.
+  if (plain && input.alone && input.text === "w") {
+    overview.wrap = !overview.wrap;
+    overview.left = 0;
+    rememberWrap(overview.wrap);
+    return true;
+  }
+  // `←`/`→` step the code sideways while it does not wrap: the prose beside it stays where it is,
+  // and a wrapped body has nothing off to the side to show.
+  if (input.name === "left" || input.name === "right") {
+    if (overview.wrap) return true;
+    overview.left = Math.max(0, Math.min(overview.leftmost, overview.left + (input.name === "right" ? LEFT_STEP : -LEFT_STEP)));
+    return true;
+  }
+  return false;
+}
+
+/** What the page's own actions act on: the Item the page draws, the footer's last words and the two
+ * flags `U` guards and sets, the Links list `L` opens and the rows it lists, and what `o`, `y`, `p`
+ * and `R` do. */
+export interface PageActions {
+  /** The Item the page draws: every action but `R` needs one. */
+  detail: ItemDetail | null;
+  /** The footer's last words, and the two flags `U` reads and sets. */
+  state: { notice: string | null; updating: boolean; confirming: boolean };
+  /** The Links list, and the rows of an Item's Links it opens on. */
+  links: LinksTab;
+  /** The rows `L` lists: read when `L` opens the list, not on every key the page answers. */
+  rows: (item: Item) => readonly LinkRow[];
+  /** The Item's pin, as the store keeps it. */
+  pins: Pick<Store, "isPinned" | "pin" | "unpin">;
+  /** GitHub's page for the Item, on `o`; the page's redraw after `p` wrote the pin; and its `R`. */
+  open: (url: string) => void;
+  redraw: () => void;
+  refresh: () => void;
+}
+
+/**
+ * The page's own actions, which every tab answers: `L` opens the Links list, `U` asks before it
+ * writes the branch behind the PR's base, `o` opens the Item on GitHub, `y` copies it, `p` pins the
+ * Issue and `R` reloads the page. False when the key is none of them.
+ */
+export function keyPage(input: Key, frame: Frame, page: PageActions): boolean | Intent {
+  const plain = !input.ctrl && !input.alt;
+  const alone = input.alone;
+  const { detail } = page;
+  if (plain && input.text === "L" && alone && detail) return openLinks(page.links, page.rows(detail.item));
+  if (plain && input.text === "U" && alone && detail) {
+    // Nothing for the branch to catch up on, or no branch at all: the footer says why it wrote
+    // nothing, so the key answers on every Item rather than only on the ones it can write.
+    if (!behindBase(detail.item, detail.merge)) {
+      page.state.notice = noBranchWrite(detail.item, detail.merge);
+      return true;
+    }
+    // A second `U` while the write runs would write the same branch twice: the footer says so.
+    if (page.state.updating) {
+      page.state.notice = UPDATING_LINE;
+      return true;
+    }
+    page.state.confirming = true;
+    return true;
+  }
+  if (plain && input.text === "o" && alone && detail) {
+    page.open(detail.item.url);
+    return true;
+  }
+  if (plain && input.text === "y" && alone && detail) {
+    frame.copy(detail.item.url);
+    // The app raises the popup and retires it on its redraw tick: the page keeps no state for it.
+    return { kind: "copied", url: detail.item.url };
+  }
+  if (plain && input.text === "p" && alone && detail && detail.item.kind === "issue") {
+    const { item } = detail;
+    const done = page.pins.isPinned(item.repo, item.number)
+      ? page.pins.unpin(item.repo, item.number)
+      : page.pins.pin(item.repo, item.number) === "pinned";
+    if (!done) return false;
+    page.redraw();
+    return true;
+  }
+  if (plain && input.text === "R" && alone) {
+    page.refresh();
+    return true;
+  }
+  return false;
 }
 
 /** A tab's label: the number that opens it, its name, and what the detail already holds for it. */
