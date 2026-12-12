@@ -210,6 +210,9 @@ export function homeScreen(deps: HomeDeps): Screen {
 
   /** The Links list `L` opens over the Preview, and what its box reads of the store. */
   const linksTab = createLinksTab();
+  /** The Item the Links list was opened on: a refresh can move the keys to another row, or take
+   * this one off Home, and the list it holds belongs to that Item and no other. */
+  let linksOn: Item | null = null;
   const linksCache: LinksCache = {
     item: (repo, number) => deps.store.itemSummary(repo, number),
     openPRs: (repo) => deps.store.getRepo(repo)?.value.openPRs ?? [],
@@ -281,11 +284,22 @@ export function homeScreen(deps: HomeDeps): Screen {
     if (ask.length) deps.poller.refreshMissing(ask, () => deps.redraw());
   }
 
+  /** Keeps the Links list on the Item it was opened on: once the keys are on another row, or the
+   * Item is off Home, the list closes rather than holding Home's keys for an Item it does not show. */
+  function syncLinks(model: Model): void {
+    if (!linksTab.open) return;
+    const stop = pane.focusedStop(model.rows).stop;
+    if (stop?.kind === "item" && linksOn !== null && stop.item.repo === linksOn.repo && stop.item.number === linksOn.number) return;
+    linksTab.open = false;
+    linksOn = null;
+  }
+
   /** Draws Home's body and says how old the data the corner ages is. */
   function draw(frame: Frame, body: Rect): string | null {
     const now = deps.clock();
     const model = modelOf();
     drawn = model;
+    syncLinks(model);
     fetchMissing(model.awaiting);
     // Until the Preview says otherwise, what stands beside the list is one the keys can scroll.
     state.repoPreview = false;
@@ -351,6 +365,7 @@ export function homeScreen(deps: HomeDeps): Screen {
   /** Applies Home's own keys: the ones every screen answers are the app's. */
   function key(input: Key, frame: Frame): boolean | Intent {
     const model = current();
+    syncLinks(model);
     const { stop, at } = pane.focusedStop(model.rows);
     const focused = stop?.kind === "item" ? stop : null;
     const plain = !input.ctrl && !input.alt;
@@ -368,7 +383,11 @@ export function homeScreen(deps: HomeDeps): Screen {
     }
     // `L` opens the focused Item's Links list, as it does on the Item page: an Item with no Links
     // opens nothing, and a group header is not an Item.
-    if (plain && input.text === "L" && alone && focused) return openLinks(linksTab, rowsOf(focused.item));
+    if (plain && input.text === "L" && alone && focused) {
+      if (!openLinks(linksTab, rowsOf(focused.item))) return false;
+      linksOn = focused.item;
+      return true;
+    }
     if (plain && input.text === "p" && alone) {
       if (!focused?.pinned || !deps.store.unpin(focused.item.repo, focused.item.number)) return false;
       // The Item is gone, so the focus is on another one now: its Preview starts at its own top.
@@ -452,6 +471,7 @@ export function homeScreen(deps: HomeDeps): Screen {
     // Links list says its own while it is over Home, as it does on the Item page.
     footer: () => {
       const model = current();
+      syncLinks(model);
       return model.empty ? emptyKeys(model.tracked) : linksFooter(linksTab);
     },
     helpTitle: () => "Keys on Home",
