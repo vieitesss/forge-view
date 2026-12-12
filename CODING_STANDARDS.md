@@ -31,6 +31,11 @@ it cannot make. Each rule names the review finding that produced it.
 - The heavy border marks the box that holds the keys: a floating box that takes the keys (Search,
   the `?` help, the Links list) draws it, and no pane under it does. A new floating box goes
   through the same path, so it cannot leave a pane heavy beneath it.
+- A floating box that takes the keys draws itself, dims the panes and holds the keys from one
+  answer: its layout function's fit. A box with no room draws nothing, dims nothing and holds no
+  keys or footer, so no key acts on something the owner cannot see (`helpBox`, `linksBox`).
+- `tab` only switches panes, on every screen; the number keys switch tabs. Where a screen draws one
+  pane, `tab` does nothing (the Item page below 150 columns).
 - A test proves a TUI key through the app's key path and the drawn frame, never by calling a
   screen's `key()` directly or reading its state fields (`.caret`, `.folded`, `.tree.cursor`).
 - A change that adds, removes or rewords a key updates the footer, the `?` help and
