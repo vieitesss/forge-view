@@ -20,7 +20,8 @@ Everywhere outside a text field. The overlay keeps the keys that reach past the 
 | `h`, `esc` | go back by popping the navigation stack (Home does nothing; in History and Diff, `h` acts inside the pane and `esc` goes back) |
 | `J`/`K` | scroll the Preview one line |
 | `D`/`U` | scroll the Preview half a page |
-| `1`/`2`/`3`, `tab` | switch tabs; `tab` cycles tabs, switches panes on the wide Item page, or switches focus between tree and diff in the Diff |
+| `1`/`2`/`3` | switch tabs: `1`/`2` on the Repository view and the Item page, `3` for the Item's Diff |
+| `tab` | switch focus between the panes: the list and the Preview, the Overview and the History at 150 columns or wider, or the Diff's tree and diff |
 | `o` | open the thing under the cursor on GitHub |
 | `y` | copy a link to the thing under the cursor |
 | `p` | pin or unpin the focused issue (Home unpins a Pinned Issue; Repository view, Search results, and Item page pin or unpin) |
@@ -58,7 +59,8 @@ Repository is watched — and the footer says the same.
 | Key | Action |
 |---|---|
 | `enter`, `l` | open the Item |
-| `1`/`2`, `tab`, `gp`/`gi` | switch between the PRs and Issues tabs |
+| `1`/`2` | switch between the PRs and Issues tabs |
+| `tab` | switch focus between the list and the Preview |
 | `J`/`K`, `D`/`U` | scroll the Preview one line, or half a page |
 | `c` | toggle Open or Closed for the active tab only; the tab label shows which (`PRs · closed`) |
 | `p` | pin or unpin the Issue |
@@ -71,7 +73,7 @@ Repository is watched — and the footer says the same.
 | Key | Action |
 |---|---|
 | `1`/`2`/`3`, `go`/`gh`/`gd` | Overview, History, or Diff (Issues have no Diff tab; at 150 columns or wider, `1`/`go` and `2`/`gh` focus Overview and History side by side) |
-| `tab` | cycle tabs below 150 columns; switch focus between Overview and History at 150 columns or wider |
+| `tab` | at 150 columns or wider, switch focus between Overview and History; below that it does nothing |
 | `<` / `>` / `=` | narrow Overview by 4 columns, widen it by 4 columns, or reset the split to 80 columns (only while the two panes show, at 150 columns or wider and outside the Diff) |
 | `w` | wrap the Overview's code lines, or cut each at the pane's edge (`tui.overview.wrap`, remembered between runs; on by default) |
 | `←` / `→` | step the Overview's code sideways by 4 columns while wrapping is off; the prose around it stays put |
