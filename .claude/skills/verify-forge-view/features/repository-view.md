@@ -24,7 +24,7 @@ Preconditions: `prefapp/daggerverse` is tracked. As of 2026-12-09 it has 9 open 
 - **Website open:** tap a non-first `a.item-ref`, then expect `#item-title` to equal that row's text.
 - **TUI:**
   1. From Home, press `/`, type `daggerverse`, and press Enter on the repository hit. Or press `r` on a Home row.
-  2. Run `fvv tui wait "1/2 PRs/Issues"` and snap.
+  2. Run `bun run fvv tui wait "1/2 PRs/Issues"` and snap.
   3. Press `2` and snap (issues). Press `c` and snap (closed).
 
 ## Gotchas

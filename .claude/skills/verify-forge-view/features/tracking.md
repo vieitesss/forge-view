@@ -31,5 +31,5 @@ Preconditions: a store you own (the sandbox started by `fvv sandbox`, or the `fv
 ## Gotchas
 
 - Never run the CLI without `FORGE_VIEW_DB`. The default is the owner's `~/.forge-view/forge-view.db`.
-- `fvv sandbox owner/name` and `fvv tui start owner/name` track into the sandbox store. That is the launch path, not proof of `track.*`. Prove tracking through the UI paths above.
+- `bun run fvv sandbox owner/name` and `bun run fvv tui start owner/name` track into the sandbox store. That is the launch path, not proof of `track.*`. Prove tracking through the UI paths above.
 - Untracking a repository with Pinned Issues or Agent Sessions shows a confirm dialog, and without them it does not. Know which case your store is in.

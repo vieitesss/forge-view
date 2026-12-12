@@ -28,7 +28,7 @@ Preconditions: for `home.inflight`, a tracked repository where the signed-in `gh
   3. Tap `button[data-unpin="owner/name#N"]` and expect the row to be gone.
 
   Screenshot each step.
-- **TUI:** run `fvv tui start …`, then `fvv tui wait Home`. The empty-items sentence or the list is the proof. Snap it.
+- **TUI:** run `bun run fvv tui start …`, then `bun run fvv tui wait Home`. The empty-items sentence or the list is the proof. Snap it.
 
 ## Gotchas
 
