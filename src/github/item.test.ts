@@ -16,7 +16,7 @@ const longBody = `Closes #3 and relates to other/tools#4.\n\n${"context ".repeat
 test("a PR page carries the full body, comments, threads, checks, commits and file patches (author: login, else git name, else null)", async () => {
   const calls: string[] = [];
 
-  const runner: GhTransport = async (request) => {
+  const transport: GhTransport = async (request) => {
     const path = request.path;
     calls.push(path);
 
@@ -213,7 +213,7 @@ test("a PR page carries the full body, comments, threads, checks, commits and fi
     return json([{ filename: "src/a.ts", additions: 2, deletions: 1, patch: "@@ -1 +1 @@" }]);
   };
 
-  const detail = await fetchItem("acme/widgets", "pr", 7, runner);
+  const detail = await fetchItem("acme/widgets", "pr", 7, transport);
 
   expect(detail.item.body).toBe(longBody);
   expect(detail.item.bodyHTML).toBe("<p>rendered gizmo</p>");
@@ -406,7 +406,7 @@ test("an Item's page asks GitHub for each body's HTML, and a listing does not", 
 test("an issue page carries comments and nothing a PR alone has", async () => {
   const calls: string[] = [];
 
-  const runner: GhTransport = async (request) => {
+  const transport: GhTransport = async (request) => {
     calls.push(request.path);
     return json({
       data: {
@@ -430,7 +430,7 @@ test("an issue page carries comments and nothing a PR alone has", async () => {
     });
   };
 
-  const detail = await fetchItem("acme/widgets", "issue", 3, runner);
+  const detail = await fetchItem("acme/widgets", "issue", 3, transport);
 
   expect(calls.length).toBe(1);
   expect(detail.item.kind).toBe("issue");
@@ -451,7 +451,7 @@ test("an issue page carries comments and nothing a PR alone has", async () => {
 test("the body is the raw markdown, so a markdown link is a Link too", async () => {
   const markdown = "Fixes [the gizmo bug](https://github.com/other/tools/issues/12).";
 
-  const runner: GhTransport = async (request) => {
+  const transport: GhTransport = async (request) => {
     if (request.path === "graphql") {
       return json({
         data: {
@@ -478,7 +478,7 @@ test("the body is the raw markdown, so a markdown link is a Link too", async () 
     return json([]);
   };
 
-  const detail = await fetchItem("acme/widgets", "pr", 7, runner);
+  const detail = await fetchItem("acme/widgets", "pr", 7, transport);
 
   expect(detail.item.body).toBe(markdown);
   expect(detail.item.links).toEqual([{ repo: "other/tools", number: 12, kind: "mention" }]);
@@ -487,7 +487,7 @@ test("the body is the raw markdown, so a markdown link is a Link too", async () 
 test("a PR's Links also come from its comments, reviews and review-thread comments: deduplicated, no self-reference, none from code", async () => {
   const comment = (body: string) => ({ author: { login: "rev" }, body, createdAt: at, url: "https://github.com/acme/widgets/pull/7#c" });
 
-  const runner: GhTransport = async (request) => {
+  const transport: GhTransport = async (request) => {
     if (request.path !== "graphql") return json([]);
     return json({
       data: {
@@ -522,7 +522,7 @@ test("a PR's Links also come from its comments, reviews and review-thread commen
     });
   };
 
-  const detail = await fetchItem("acme/widgets", "pr", 7, runner);
+  const detail = await fetchItem("acme/widgets", "pr", 7, transport);
 
   expect(detail.item.links).toEqual([
     { repo: "acme/widgets", number: 3, kind: "closing" },
@@ -535,7 +535,7 @@ test("a PR's Links also come from its comments, reviews and review-thread commen
 });
 
 test("a comment's Link names the Item's own repository, whatever spelling the caller asked with", async () => {
-  const runner: GhTransport = async (request) => {
+  const transport: GhTransport = async (request) => {
     if (request.path !== "graphql") return json([]);
     return json({
       data: {
@@ -559,7 +559,7 @@ test("a comment's Link names the Item's own repository, whatever spelling the ca
     });
   };
 
-  const detail = await fetchItem("ACME/Widgets", "issue", 7, runner);
+  const detail = await fetchItem("ACME/Widgets", "issue", 7, transport);
 
   expect(detail.item.links).toEqual([
     { repo: "acme/widgets", number: 1, kind: "mention" },
@@ -579,7 +579,7 @@ test("a PR's reviews are fetched with the PR, paginated, and mapped (author, bod
   });
   const requested: Array<{ query: string; after?: string }> = [];
 
-  const runner: GhTransport = async (request) => {
+  const transport: GhTransport = async (request) => {
     if (request.path !== "graphql") return json([]);
     const { query, variables } = JSON.parse(request.body ?? "{}") as { query: string; variables: { after?: string } };
     requested.push({ query, after: variables.after });
@@ -620,7 +620,7 @@ test("a PR's reviews are fetched with the PR, paginated, and mapped (author, bod
     });
   };
 
-  const detail = await fetchItem("acme/widgets", "pr", 7, runner);
+  const detail = await fetchItem("acme/widgets", "pr", 7, transport);
 
   expect(requested.filter((call) => call.query === PR_REVIEWS_PAGE).map((call) => call.after)).toEqual(["r-1"]);
   expect(detail.reviews).toEqual([
@@ -646,7 +646,7 @@ test("a PR's reviews are fetched with the PR, paginated, and mapped (author, bod
 });
 
 test("a PR page carries Copilot's status, and an issue page has none", async () => {
-  const prRunner: GhTransport = async (request) => {
+  const prTransport: GhTransport = async (request) => {
     if (request.path !== "graphql") return json([]);
     return json({
       data: {
@@ -674,7 +674,7 @@ test("a PR page carries Copilot's status, and an issue page has none", async () 
       },
     });
   };
-  const issueRunner: GhTransport = async () =>
+  const issueTransport: GhTransport = async () =>
     json({
       data: {
         repository: {
@@ -693,8 +693,8 @@ test("a PR page carries Copilot's status, and an issue page has none", async () 
       },
     });
 
-  expect((await fetchItem("acme/widgets", "pr", 7, prRunner)).copilot).toEqual({ verdict: "green", pending: true });
-  expect((await fetchItem("acme/widgets", "issue", 3, issueRunner)).copilot).toBeNull();
+  expect((await fetchItem("acme/widgets", "pr", 7, prTransport)).copilot).toEqual({ verdict: "green", pending: true });
+  expect((await fetchItem("acme/widgets", "issue", 3, issueTransport)).copilot).toBeNull();
 });
 
 test("a PR page carries its merge state and whether the owner may update its branch; an issue page has none", async () => {
@@ -723,7 +723,7 @@ test("a PR page carries its merge state and whether the owner may update its bra
       },
     });
   };
-  const issueRunner: GhTransport = async () =>
+  const issueTransport: GhTransport = async () =>
     json({
       data: {
         repository: {
@@ -757,7 +757,7 @@ test("a PR page carries its merge state and whether the owner may update its bra
     viewerCanUpdateBranch: true,
   });
 
-  expect((await fetchItem("acme/widgets", "issue", 3, issueRunner)).merge).toBeNull();
+  expect((await fetchItem("acme/widgets", "issue", 3, issueTransport)).merge).toBeNull();
   // The listing's query stays as it is: its cost limit is tight on big repositories.
   expect(PR_QUERY).toContain("mergeable");
   expect(PR_QUERY).toContain("mergeStateStatus");
