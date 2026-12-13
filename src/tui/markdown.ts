@@ -36,9 +36,21 @@ const DIFF_LANGUAGES = new Set(["diff", "patch"]);
 const ITEM_LINE = /^ {0,12}(?:[-*+]|\d{1,9}[.)])(?:\s|$)/;
 const QUOTE_LINE = /^ {0,3}>/;
 
+/** The bar the renderer draws before a line held in a quote, and repeats on every row the quote's
+ * line is cut across: the one character its opener and its table's cell bar are made of. */
+const QUOTE_BAR = "│";
+
+/** What the renderer draws a row's padding with, as it opens a row or a span: the spaces of an
+ * indent, and the quote's bar. A span holding nothing else is padding — a quote's bar, a table's cell
+ * bar — and no text of the row's. */
+const PADDING = new RegExp(`^[\\s${QUOTE_BAR}]+`, "u");
+
+/** Whether `text` is a run of that padding and nothing beside it. */
+const paddingOnly = (text: string): boolean => text.replace(PADDING, "") === "";
+
 /** What the renderer draws before a code block's line: the block's two-column indent, and the
  * bullet, number or bar of the list or quote it sits in. Nothing else sits before a block's line. */
-const CODE_PREFIX = /^(?:[ •◦▪☐☑│]|\d{1,9}[.)]\s)*$/u;
+const CODE_PREFIX = new RegExp(`^(?:[ •◦▪☐☑${QUOTE_BAR}]|\\d{1,9}[.)]\\s)*$`, "u");
 
 /** How a diff's line reads: an added line, a removed one, a hunk's header, a file's header, which
  * `+++`/`---` open, or the code around them. */
@@ -191,7 +203,7 @@ interface Run {
  * own and the other the piece of a row. A quoted row's bars are drawn once on the wide layout's row
  * and once on every piece the pane's layout makes of it, so neither layout says them. */
 function bareText(row: Line): string {
-  return rowText(row).replace(/^[\s│]+/u, "").replace(/\s+/gu, "");
+  return rowText(opened(row).rest).replace(/\s+/gu, "");
 }
 
 /**
@@ -704,52 +716,77 @@ function layoutBody(renderer: ReturnType<typeof createMarkdown>, source: string,
   return { lines: rows.lines, code: rows.code, wide, pending };
 }
 
-/** The cells tui's Markdown renderer leaves a line at least: asked for less, it lays out at this, and
- * a row wider than the pane it was asked for comes back from it. */
-const RENDER_FLOOR = 4;
-
 /** `rows` — and the marks that say which of them are preformatted — as a pane `columns` wide holds
- * them: each row split into the pieces it takes, cut on a character's edge. tui's renderer lays no
- * line narrower than its own floor, so under it the rows come back wider than the pane and are cut
- * here — every row the pane draws fits, and what a row held past its edge lands on the row under it
- * rather than under the pane's cut. A marked row is stepped sideways rather than wrapped, so it stays
- * the one row the renderer drew. */
+ * them: each row wider than the pane split into the pieces it takes, cut on a character's edge, and
+ * every other row the one the renderer drew. tui's renderer holds a line to four cells at least, so
+ * under that the rows come back wider than the pane it was asked for, and a nested list's row comes
+ * back wider than the pane at any width: both are cut here, so every row the pane draws fits, and
+ * what a row held past its edge lands on the row under it rather than under the pane's cut. A marked
+ * row is stepped sideways rather than wrapped, so it stays the one row the renderer drew. */
 function fitted(rows: Line[], marks: boolean[], columns: number): { lines: Line[]; code: boolean[] } {
-  if (columns >= RENDER_FLOOR) return { lines: rows, code: marks };
   const lines: Line[] = [];
   const code: boolean[] = [];
+  /** The opener the run of rows being cut began with, and the opener of the row cut before this one:
+   * a row whose opener is that one, or that one and the spaces the renderer set beyond it, says a
+   * line of the same item as the row before it and is cut with the run's opener. The renderer gives
+   * an item's first row its indent and the rows its line wraps onto two cells more, so at a width
+   * that holds the one beside a wide character and not the other the rows of one item would carry the
+   * indent on some and not on the rest: with the run's opener they carry it on all of them or none. */
+  let run: Line | null = null;
+  let before: Line | null = null;
   for (const [at, row] of rows.entries()) {
-    const pieces = marks[at] ? [row] : piecesOf(row, columns);
-    for (const piece of pieces) {
+    const marked = marks[at] === true;
+    if (marked || widthOf(rowText(row)) <= columns) {
+      // A row the pane already holds is the row the renderer drew, and the row after it begins again.
+      run = null;
+      before = null;
+      lines.push(row);
+      code.push(marked);
+      continue;
+    }
+    const { opener, rest } = opened(row);
+    const said = rowText(opener);
+    const above = before === null ? "" : rowText(before);
+    const continues = above !== "" && said.startsWith(above) && /^\s*$/u.test(said.slice(above.length));
+    run = continues && run !== null ? run : opener;
+    before = opener;
+    for (const piece of piecesOf(rest, run, columns)) {
       lines.push(piece);
-      code.push(marks[at] === true);
+      code.push(marked);
     }
   }
   return { lines, code };
 }
 
-/** `row` split into the rows a pane `columns` wide holds, in the order it says them, cut only between
- * characters, every row opening with the row's own opener — its indent, or its quote's bar — where the
- * pane has room for that and a character beside it. A row holding the opener and nothing beside it is
- * no row, and a row is never opened with a space: a pane too narrow for both draws the characters
- * alone rather than a row of padding. A pane with no columns holds no row, and a character wider than
- * a whole row is dropped whole, as any cut drops one it cannot fit. */
-function piecesOf(row: Line, columns: number): Line[] {
+/** `rest` — a row's own text, past the opener it was drawn with — split into the rows a pane
+ * `columns` wide holds, in the order it says them, cut only between characters, every row opening
+ * with `opener` — its indent, or its quote's bar — where the pane has room for that and a character
+ * beside it. A row holding none of the text — its opener, and the bars the renderer draws as padding,
+ * and nothing beside them — is no row, while a bar the text itself holds is text and is drawn. A row
+ * is never opened with a space: a pane too narrow for both draws the characters alone rather than a
+ * row of padding. A pane with no columns holds no row, and a character wider than a whole row is
+ * dropped whole, as any cut drops one it cannot fit. */
+function piecesOf(rest: Line, opener: Line, columns: number): Line[] {
   if (columns <= 0) return [];
-  if (widthOf(rowText(row)) === 0) return [row];
-  const { opener, rest } = opened(row);
   const openWidth = widthOf(rowText(opener));
   const out: Line[] = [];
   let piece: Line = [];
   let used = 0;
-  /** Ends the row being filled: a row holding nothing but the opener and the spaces cut with it is no
-   * row the pane draws. */
+  /** The cells of the row being filled it holds of the row's own text: its opener, and the renderer's
+   * padding beside it, are neither. */
+  let held = 0;
+  /** Ends the row being filled: a row holding none of the text is no row the pane draws, and one
+   * holding a bar the text itself holds holds text. The spaces a cut leaves at a row's edge are the
+   * cut's own — the row under it drops the same spaces from its front — so the row does not end in
+   * them, and a row holding its opener and nothing beside it holds no trailing padding either. */
   const end = (): void => {
-    if (/[^\s│]/u.test(rowText(piece))) out.push(piece);
+    if (held > 0) out.push(trimmedTail(piece));
     piece = [];
     used = 0;
+    held = 0;
   };
   for (const span of rest) {
+    const padding = paddingOnly(span.text);
     let text = span.text;
     while (text !== "") {
       const next = clusterAt(text, 0);
@@ -777,11 +814,31 @@ function piecesOf(row: Line, columns: number): Line[] {
         continue;
       }
       piece.push({ text: cut.text, style: span.style });
-      used += widthOf(cut.text);
+      const cells = widthOf(cut.text);
+      used += cells;
+      if (!padding) held += cells;
       text = text.slice(cut.text.length);
     }
   }
-  if (piece.length > 0) end();
+  end();
+  return out;
+}
+
+/** `piece` without the spaces it ends with: what a cut leaves at a row's edge is the cut's own
+ * padding, no text of the row's, and no row is drawn holding it at its end. */
+function trimmedTail(piece: Line): Line {
+  const out = piece.map((span) => ({ text: span.text, style: span.style }));
+  while (out.length > 0) {
+    const last = out[out.length - 1]!;
+    const text = last.text.replace(/\s+$/u, "");
+    if (text === last.text) break;
+    if (text === "") {
+      out.pop();
+      continue;
+    }
+    out[out.length - 1] = { text, style: last.style };
+    break;
+  }
   return out;
 }
 
@@ -795,7 +852,7 @@ function opened(row: Line): { opener: Line; rest: Line } {
       rest.push(span);
       continue;
     }
-    const beside = span.text.replace(/^[\s│]+/u, "");
+    const beside = span.text.replace(PADDING, "");
     if (beside !== span.text) opener.push({ text: span.text.slice(0, span.text.length - beside.length), style: span.style });
     if (beside !== "") rest.push({ text: beside, style: span.style });
   }
