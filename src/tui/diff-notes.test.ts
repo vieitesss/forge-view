@@ -685,6 +685,20 @@ test("esc cancels the selection, and the esc after it is the Diff's way out", ()
   expect(page.screen()[0]).not.toContain("#7");
 });
 
+test("a key the Diff answers ends the selection it was pressed under", () => {
+  const page = show();
+  page.press("j", "j", "V");
+  page.press("j", "j");
+
+  // `s` is the Diff's own: the rows the selection held are not the rows it holds now, so `c` writes the
+  // cursor's row alone. No list of cursor keys says which keys these are, so a key added to the Diff is
+  // one of them the moment it answers.
+  page.press("s");
+  page.press("c");
+  expect(at(page.screen(), "Note on src/claims.ts lines")).toBe(-1);
+  expect(at(page.screen(), "Note on src/claims.ts line ")).toBeGreaterThan(0);
+});
+
 test("in Split a range of removals alone is written on the old side, and one with an addition on the new", () => {
   // Two removals and one addition: the second removal is a pair whose right cell is the blank one.
   const REMOVED = ["@@ -1,3 +1,2 @@", " same line", "-gone one", "-gone two", "+added"].join("\n");

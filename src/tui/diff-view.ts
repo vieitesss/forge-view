@@ -1174,16 +1174,28 @@ export function diffKey(view: DiffView, key: Key): boolean | PaneIntent {
     return true;
   }
   // A selection is the Diff's while it lasts: `esc` cancels it and never goes back, `j` and `k` take it
-  // further, and the keys that move the cursor elsewhere leave it behind.
-  if (view.selection !== null) {
+  // further, and `c` writes what it holds. Every other key the Diff answers ends it, whatever the key
+  // is: one rule for the whole keymap, so a key added to the Diff cannot leave a stale range behind.
+  const selected = view.selection;
+  if (selected !== null) {
     if (key.name === "escape") {
       view.selection = null;
       return true;
     }
     if (plain && (key.text === "j" || key.text === "k")) return extendSelection(view, key.text === "j" ? 1 : -1);
     if (plain && key.text === "c") return startCompose(view);
-    if (movesCursor(key, plain)) view.selection = null;
   }
+  const answer = diffOwnKey(view, key, plain);
+  // A key the Diff answered moved the cursor, changed what the patch shows, or acted on a box: the rows
+  // the selection holds are not the rows it held. A key that started a selection of its own (`V`) keeps
+  // the one it just made.
+  if (selected !== null && view.selection === selected && answer !== false) view.selection = null;
+  return answer;
+}
+
+/** The keys the Diff answers once a selection is out of the way: its `V` and `c`, its view choices, the
+ * chord and the jumps, the boxes', and the pane that has the keys. */
+function diffOwnKey(view: DiffView, key: Key, plain: boolean): boolean | PaneIntent {
   // A held `z`, whose second may be `z`, `space` or `enter`: those three are the chord's here, never
   // the pane's, so `z space` does not fold and `z enter` does not open.
   if (view.halfZ) {
@@ -1495,17 +1507,6 @@ const isDeletion = (line: CodeLine): boolean => (line.kind === "pair" ? line.rig
 /** The number a code row carries on `side`, or null when that side has none there. */
 const numberOn = (line: CodeLine, side: NoteSide): number | null =>
   line.kind === "pair" ? (side === "old" ? (line.left?.old ?? null) : (line.right?.new ?? null)) : side === "old" ? line.row.old : line.row.new;
-
-/**
- * The keys that move the Diff's cursor or the lines under it: a selection does not survive one, since
- * the rows it held are not the rows it would hold. A `z` chord's second key is one of them, so the
- * chord leaves the selection behind as well.
- */
-const movesCursor = (key: Key, plain: boolean): boolean => {
-  if (key.name === "mouse" || key.name === "tab" || key.name === "down" || key.name === "up" || key.name === "enter") return true;
-  if (key.ctrl) return key.text === "d" || key.text === "u";
-  return plain && ["j", "k", "d", "u", "G", "g", "z", "]", "[", "}", "{", "n", "N", "t", "s", "w", "<", ">", "=", " "].includes(key.text);
-};
 
 /** Starts a selection at the cursor's code row, if it is on one and the keys are in the patch. */
 function startSelection(view: DiffView): boolean {
