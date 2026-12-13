@@ -729,42 +729,51 @@ function fitted(rows: Line[], marks: boolean[], columns: number): { lines: Line[
 }
 
 /** `row` split into the rows a pane `columns` wide holds, in the order it says them, cut only between
- * characters, the rows after the first opening with the row's own indent where the pane has room for
- * it and a character both. A pane with no columns holds no row, and a character wider than a whole
- * row is dropped whole, as any cut drops one it cannot fit. */
+ * characters, every row opening with the row's own opener — its indent, or its quote's bar — where the
+ * pane has room for that and a character beside it. A row holding the opener and nothing beside it is
+ * no row, and a row is never opened with a space: a pane too narrow for both draws the characters
+ * alone rather than a row of padding. A pane with no columns holds no row, and a character wider than
+ * a whole row is dropped whole, as any cut drops one it cannot fit. */
 function piecesOf(row: Line, columns: number): Line[] {
   if (columns <= 0) return [];
   if (widthOf(rowText(row)) === 0) return [row];
-  // A block's indent: the rows a row is cut into say it again on the row under it, as a wrapped
-  // line's rows do, unless the pane is too narrow to hold the indent and a character beside it.
-  const indent = indentOf(row);
-  const pad = widthOf(rowText(indent)) < columns ? indent : [];
-  const padWidth = widthOf(rowText(pad));
+  const { opener, rest } = opened(row);
+  const openWidth = widthOf(rowText(opener));
   const out: Line[] = [];
   let piece: Line = [];
   let used = 0;
-  for (const span of row) {
+  /** Ends the row being filled: a row holding nothing but the opener and the spaces cut with it is no
+   * row the pane draws. */
+  const end = (): void => {
+    if (/[^\s│]/u.test(rowText(piece))) out.push(piece);
+    piece = [];
+    used = 0;
+  };
+  for (const span of rest) {
     let text = span.text;
     while (text !== "") {
-      if (out.length > 0 && piece.length === 0) {
-        // The row opens with the indent only where the character under it fits beside the indent: a
-        // row holding nothing but the indent could never take that character, and the text would
-        // never be consumed.
-        const room = padWidth + clusterWidth(clusterAt(text, 0)) <= columns;
-        piece = room ? [...pad] : [];
-        used = room ? padWidth : 0;
+      const next = clusterAt(text, 0);
+      // A row opens with the opener only where the character under it fits beside the opener; the
+      // space a cut left at the front of a row is no character of its own, and is cut away.
+      if (piece.length === 0) {
+        if (/^\s/u.test(text)) {
+          text = text.slice(clusterEnd(next));
+          continue;
+        }
+        if (openWidth + clusterWidth(next) <= columns) {
+          piece = [...opener];
+          used = openWidth;
+        }
       }
       const cut = cutCells(text, 0, columns - used);
       if (cut.text === "") {
         // The row is full, or the character is wider than a whole one: the next row takes what is
         // left of the span, and a character no row holds is dropped whole.
         if (used > 0) {
-          out.push(piece);
-          piece = [];
-          used = 0;
+          end();
           continue;
         }
-        text = text.slice(clusterEnd(clusterAt(text, 0)));
+        text = text.slice(clusterEnd(next));
         continue;
       }
       piece.push({ text: cut.text, style: span.style });
@@ -772,21 +781,25 @@ function piecesOf(row: Line, columns: number): Line[] {
       text = text.slice(cut.text.length);
     }
   }
-  if (piece.length > 0) out.push(piece);
+  if (piece.length > 0) end();
   return out;
 }
 
-/** The whitespace `row` opens with — a code block's indent, a list's — in the spans it is drawn
- * with, and nothing of the line beside it. A quote's bar is no whitespace, and is none of this. */
-function indentOf(row: Line): Line {
-  const out: Line = [];
+/** `row` split in two: the opener it is drawn with — a code block's indent, a list's, a quote's bar
+ * and the spaces around it, in the spans it is drawn with — and the line beside it. */
+function opened(row: Line): { opener: Line; rest: Line } {
+  const opener: Line = [];
+  const rest: Line = [];
   for (const span of row) {
-    const rest = span.text.trimStart();
-    if (rest === span.text) break;
-    out.push({ text: span.text.slice(0, span.text.length - rest.length), style: span.style });
-    if (rest !== "") break;
+    if (rest.length > 0) {
+      rest.push(span);
+      continue;
+    }
+    const beside = span.text.replace(/^[\s│]+/u, "");
+    if (beside !== span.text) opener.push({ text: span.text.slice(0, span.text.length - beside.length), style: span.style });
+    if (beside !== "") rest.push({ text: beside, style: span.style });
   }
-  return out;
+  return { opener, rest };
 }
 
 /** A body laid out: its rows, which of them are preformatted — a fenced block's or a diff's lines,
