@@ -699,6 +699,50 @@ test("a key the Diff answers ends the selection it was pressed under", () => {
   expect(at(page.screen(), "Note on src/claims.ts line ")).toBeGreaterThan(0);
 });
 
+// `y` names the cursor's line and `h`/`l` look along the same rows from another column: none of them
+// moves the cursor or re-lays the rows, so the selection they were pressed under still holds them.
+for (const key of ["y", "o", "h", "l"]) {
+  test(`${key} moves no row, so the selection it was pressed under stands`, () => {
+    const page = show();
+    page.press("j", "j", "V");
+    page.press("j", "j");
+    page.press(key);
+    page.press("c");
+
+    // The range the cursor took the selection to, not the cursor's row alone.
+    expect(at(page.screen(), "Note on src/claims.ts lines 1–2")).toBeGreaterThan(0);
+  });
+}
+
+test("a read that gives a box above the selection another row ends it", () => {
+  // Five patch rows under a box that stands above them, so a row added to that box moves every picked
+  // row down one: the indexes the selection holds would name its neighbours.
+  const FIVE = ["@@ -1,4 +1,5 @@", " one", "-two", "+TWO", "+three", "+four"].join("\n");
+  const path = storePath();
+  const page = show({ detail: detail([changed("src/claims.ts", FIVE)]), path });
+  const note = page.note({ anchor: { head: HEAD, path: "src/claims.ts", side: "new", firstLine: 1, lastLine: 1, lines: ["one"] } });
+  page.screen();
+
+  // The last two rows are picked, and `c` says so: the range is lines 3–4, not the cursor's row alone.
+  page.press("G", "V", "k");
+  page.press("c");
+  expect(at(page.screen(), "Note on src/claims.ts lines 3–4")).toBeGreaterThan(0);
+  page.press("escape");
+
+  // A second process replies to the Note above them: the next draw reads the boxes again and the box
+  // takes one more row, so the rows the selection was made on are not the rows it would hold now.
+  const elsewhere = openStore(path);
+  expect(reply(elsewhere, note.id, "One more.", "agent").outcome).toBe("written");
+  elsewhere.close();
+  page.screen();
+
+  // No selection names the rows now: `c` writes the cursor's row alone, never the range the reply
+  // shifted under it.
+  page.press("c");
+  expect(at(page.screen(), "Note on src/claims.ts line 2")).toBeGreaterThan(0);
+  expect(at(page.screen(), "Note on src/claims.ts lines")).toBe(-1);
+});
+
 test("in Split a range of removals alone is written on the old side, and one with an addition on the new", () => {
   // Two removals and one addition: the second removal is a pair whose right cell is the blank one.
   const REMOVED = ["@@ -1,3 +1,2 @@", " same line", "-gone one", "-gone two", "+added"].join("\n");
