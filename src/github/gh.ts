@@ -68,8 +68,8 @@ export class GraphQLRefused extends Error {
 
 /**
  * Whether a failure's words are GitHub's for a node the account has not got — `Could not resolve to
- * an Issue or PullRequest with the number of 9` — rather than a read that went wrong. The command's
- * words are the only place this is said, so reading them is this module's job too.
+ * an Issue or PullRequest with the number of 9` — rather than a read that went wrong. GitHub's error
+ * message is the only place this is said, so reading it is this module's job too.
  */
 export const unresolved = (message: string | null): boolean => message !== null && /Could not resolve to an (?:Issue|PullRequest)\b/.test(message);
 
@@ -101,7 +101,7 @@ export async function collect<T>(
 }
 
 /** `gh` with `--include`: stdout is the response head, a blank line, then the body. */
-export const spawnRunner: GhRunner = async (args, input) => {
+const spawnRunner: GhRunner = async (args, input) => {
   const proc = Bun.spawn(["gh", ...args], {
     stdin: input === undefined ? "ignore" : new Blob([input]),
     stdout: "pipe",
