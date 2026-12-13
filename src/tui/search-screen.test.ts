@@ -426,7 +426,7 @@ test("a second `enter` while the offer's Track is in flight tracks it once", asy
   expect(text.split("\n")[0]).toContain("Home › acme/new");
 });
 
-test("a Track the runner threw out of says why in the footer, until the next key", async () => {
+test("a Track the transport threw out of says why in the footer, until the next key", async () => {
   const tui = await busy({
     githubTransport: async () => {
       throw new Error("gh threw");
