@@ -261,6 +261,21 @@ test("selftest drives a session of its own, so a Stage's TUI left up does not fa
   expect(code).toBe(0);
 });
 
+test("selftest reclaims the leftover session of the name it reserves", async () => {
+  // fvv-selftest is selftest's own name, so a session under it is an interrupted run's leftover: the
+  // run stops it and drives a fresh one, instead of refusing for a reason that is not the app's.
+  const { run, upFile, sessionsUp } = await selftestCheckout();
+  await writeFile(upFile, "fvv-selftest\n");
+
+  const { code, out, launched } = await run(["selftest"]);
+  expect(out).toContain("selftest: stopping the leftover session fvv-selftest");
+  expect(out).toContain("PASS  tui");
+  expect(out).toContain("selftest: PASS");
+  expect(launched).toContain("kill-session -t =fvv-selftest:");
+  expect(await sessionsUp()).toEqual([]);
+  expect(code).toBe(0);
+});
+
 test("doctor reads this checkout and runs to the end", async () => {
   // A doctor that dies on the way prints nothing past the checkout line, so this run catches it.
   const { out } = await runFvv(root, ["doctor"]);

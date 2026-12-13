@@ -36,7 +36,7 @@ FVV_SESSION=fvv-tui-2 bun run fvv start --store-of fvv-tui  # a second TUI on th
 - `--store-of SESSION` runs this session on another session's store, `.verify/stores/<SESSION>.db`, and draws it as it is: two TUIs on one store, which is what a proof that needs both screens wants. It recreates nothing and takes no `owner/name` (that store is the other session's); a store that session never made is an error naming the file and the command that makes it.
 - `fvv start owner/name` adds a repository to the sandbox store first, through the command line's own `track`. That is the launch path, not proof of tracking.
 
-There is one session per checkout, named by `$FVV_SESSION`, `fvv-tui` by default. **Two Reviewers in one worktree** each set `FVV_SESSION=<its tag>` before `fvv start`. `start`, `keys`, `wait`, `snap`, `stop` and `doctor` act on that session only, and `fvv stop` leaves the private tmux server up while another session is still driving it. The name holds **letters, digits, `_` and `-` only**: tmux reads `.` and `:` in a target as window and pane separators, so a session named with one could start and never be targeted again — `fvv` exits 2 on such a name instead. Every command targets that session exactly (`=name:`), so a name that is a prefix of another Stage's session never reaches it.
+There is one session per checkout, named by `$FVV_SESSION`, `fvv-tui` by default. **Two Reviewers in one worktree** each set `FVV_SESSION=<its tag>` before `fvv start`. `start`, `keys`, `wait`, `snap`, `stop` and `doctor` act on that session only, and `fvv stop` leaves the private tmux server up while another session is still driving it. Only `fvv selftest` drives a name of its own (`fvv-selftest`, see Selftest), so a Stage's TUI left up never fails it. The name holds **letters, digits, `_` and `-` only**: tmux reads `.` and `:` in a target as window and pane separators, so a session named with one could start and never be targeted again — `fvv` exits 2 on such a name instead. Every command targets that session exactly (`=name:`), so a name that is a prefix of another Stage's session never reaches it.
 
 **Teardown:** `fvv cleanup`. See Cleanup.
 
@@ -60,7 +60,9 @@ Run it once per session, before the first verify Review, from the checkout or wo
 
 1. `fvv doctor` with no `FAIL`.
 2. One TUI snap: `fvv start`, wait for Home, then `fvv snap <evidence-dir>/tui-home.txt`.
-3. Teardown: no fvv TUI session left.
+3. Teardown: no fvv TUI session of its own left.
+
+It drives a session of its own, `fvv-selftest`, and not `FVV_SESSION`: a TUI your Stage left up under `FVV_SESSION` is neither a reason for it to fail nor something it stops, and teardown takes down only what selftest started. A session already under `fvv-selftest` is an interrupted selftest's leftover, and the run stops it before starting. So `FVV_SESSION` reaches every subcommand except selftest.
 
 It drives only repositories the sandbox store already tracks, so it never tracks or fetches a new one and never grows the Allowlist. Evidence (the TUI screen and its log) lands in `.verify/<stamp>-selftest/`. An interrupted run tears down what it started, so Ctrl-C leaves nothing behind. A run stuck past 180 s stops itself and tears down the same way, so run it bare: macOS has no `timeout`. A step that dies before printing its own verdict — a bare command failing under `set -e`, such as the store copy — still ends the run with `selftest: FAIL, <step>` naming it. It exits 1 on any `FAIL`: the skill has drifted from the app, so report the failing step and open a `/maintain-verification-skill` item rather than driving with a recipe that no longer works.
 
