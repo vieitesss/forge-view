@@ -165,10 +165,20 @@ export const entryImportRule: Rule = {
   },
 };
 
+/** The author GitHub names for a deleted account lives in one constant, GHOST_AUTHOR in
+ * src/github/types.ts: seven screens once each spelled their own `?? "ghost"`. */
+export const ghostRule: Rule = {
+  files: ["src/**/*.ts"],
+  skip: (path) => path === "src/github/types.ts" || path.endsWith(".test.ts"),
+  check: (line) =>
+    /(["'])ghost\1/.test(line) ? "name a deleted account's author with GHOST_AUTHOR (src/github/types.ts), not a \"ghost\" literal" : null,
+};
+
 const rules: Rule[] = [
   timingRule,
   reExportRule,
   entryImportRule,
+  ghostRule,
   {
     // Code reads time through the injected Clock so tests can fake it.
     files: ["src/**/*.ts"],
