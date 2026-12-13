@@ -1,4 +1,7 @@
 import { afterEach, expect, test } from "bun:test";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { createTestApp } from "tui";
 
 import { EPOCH, fakeClock, type FakeClock } from "../fake-clock.ts";
@@ -13,6 +16,20 @@ import type { Screen } from "./screen.ts";
 
 /** Each test draws in the light scheme, whatever one it switched to. */
 afterEach(() => usePalette(LIGHT));
+
+/** The store files the tests below open, each removed with the directory it sits in. */
+const scratch: string[] = [];
+afterEach(() => {
+  for (const dir of scratch.splice(0)) rmSync(dir, { recursive: true, force: true });
+});
+
+/** A store path no other test holds, in a directory of its own: a second open store on it is the
+ * other process `fv` is. */
+const storePath = (): string => {
+  const dir = mkdtempSync(join(tmpdir(), "forge-view-diff-notes-"));
+  scratch.push(dir);
+  return join(dir, "forge-view.db");
+};
 
 const REPO = "acme/busy";
 const NUMBER = 7;
@@ -112,10 +129,18 @@ interface Page {
  * store on a fake clock, a poller that never reaches GitHub, and keys driven through the app.
  */
 const show = (
-  options: { columns?: number; rows?: number; view?: "split" | "stacked"; tree?: "shown" | "hidden"; detail?: ItemDetail } = {},
+  options: {
+    columns?: number;
+    rows?: number;
+    view?: "split" | "stacked";
+    tree?: "shown" | "hidden";
+    detail?: ItemDetail;
+    /** Where the store is kept: a file, so a second store can be another process on it. */
+    path?: string;
+  } = {},
 ): Page => {
   const clock = fakeClock();
-  const store = openStore(":memory:", clock);
+  const store = openStore(options.path ?? ":memory:", clock);
   store.track(REPO);
   store.putSetting(DIFF_VIEW_SETTING, options.view ?? "stacked");
   store.putSetting(DIFF_TREE_SETTING, options.tree ?? "hidden");
@@ -360,6 +385,22 @@ test("a reply an agent wrote appears on the next draw, leaving the cursor where 
   // The box grew under the cursor instead of the view being built again, so space still folds it.
   page.press(" ");
   expect(page.screen().join("\n")).not.toContain("Twice, when the first is slow.");
+});
+
+test("a reply another process wrote shows on the next draw", () => {
+  const path = storePath();
+  const page = show({ path });
+  const note = page.note();
+  page.press("G");
+
+  // `fv note reply` writes through a store of its own, as a second process does: the draw that follows
+  // reads the Notes the store holds now, not the ones it read when it built the view.
+  const elsewhere = openStore(path);
+  expect(reply(elsewhere, note.id, "Twice, when the first is slow.", "agent").outcome).toBe("written");
+  elsewhere.close();
+
+  const lines = page.screen();
+  expect(at(lines, "Twice, when the first is slow.")).toBeGreaterThan(at(lines, "agent ·"));
 });
 
 test("a Note a later push made outdated moves to its file's Outdated section, with the code it was written on", () => {

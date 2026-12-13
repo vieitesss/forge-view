@@ -74,6 +74,14 @@ export interface Store {
   /** Stores a setting under `key`, replacing what was there: the owner's last choice is the one that counts. */
   putSetting(key: string, value: string): void;
   /**
+   * A revision of what the store holds: it moves on every write this front end makes, and whenever
+   * another process sharing the file commits one. A caller that draws the same rows many times a
+   * frame compares it to know whether what it read is still what is stored, without reading it again.
+   * It is the file's, not one row's: a write anywhere moves it, so a caller drawing something narrower
+   * reads its rows again a little more often than it must.
+   */
+  revision(): string;
+  /**
    * One pull request's Notes, oldest first, each with the replies under it oldest first. A Note is
    * not cache, so a cache schema change keeps it; untracking its repository deletes it.
    */
@@ -228,6 +236,12 @@ export function openStore(
   const deletePin = db.query<unknown, [string, number]>("DELETE FROM pin WHERE repo = ? AND number = ?");
   const deletePinsRepo = db.query<unknown, [string]>("DELETE FROM pin WHERE repo = ?");
   const selectSetting = db.query<{ value: string }, [string]>("SELECT value FROM setting WHERE key = ?");
+  // The rows this connection has changed, which SQLite counts itself, and the version of the file that
+  // another connection's commit moves. Together they say what a draw compares: no write path has to
+  // remember to count itself, and a write from the other front end counts as much as this one's.
+  const selectChanges = db.query<{ changes: number }, []>("SELECT total_changes() AS changes");
+  const selectDataVersion = db.query<{ data_version: number }, []>("PRAGMA data_version");
+  const revision = (): string => `${selectChanges.get()?.changes ?? 0}:${selectDataVersion.get()?.data_version ?? 0}`;
   const upsertSetting = db.query<unknown, [string, string]>("INSERT OR REPLACE INTO setting (key, value) VALUES (?, ?)");
 
   /** A Note row as SQLite keeps it: the anchor's columns, the flag as 0 or 1, the times in ms. */
@@ -630,6 +644,7 @@ export function openStore(
     putSetting: (key, value) => {
       upsertSetting.run(key, value);
     },
+    revision,
     notesOn: (repo, number) =>
       selectNotes.all(repoId(repo), number).map((row) => toNote(row, selectReplies.all(row.id))),
     note: (id) => readNote(selectNote.get(id)),
