@@ -11,7 +11,7 @@ This directory is the maintained source for verifying Forge View's user-facing b
 
 ## Driving conventions
 
-- Wait for a screen's footer text before you send keys. The first key after start may only dismiss the front-end warning.
+- Wait for a screen's footer text before you send keys. The first key after start puts the front-end warning away if one is up, and moves as it always does.
 - Start at `--size 170x40` to drive the two-pane layouts; at 120x30 the Item page is one tab at a time, while a list still draws its Preview beside it from 100 columns up and `tab` moves the keys between the two.
 - A caught-up screen says `fetched … ago` in the corner; `loading…` means the poller is still on GitHub. The first fetch of a repository or Item takes seconds.
 - Mutations (track, untrack, pin) change the store. Run them on the sandbox store or the `--fresh` session store, never anywhere else.

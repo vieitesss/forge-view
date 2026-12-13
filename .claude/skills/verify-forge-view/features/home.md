@@ -32,7 +32,7 @@ Preconditions: a store with at least one Tracked Repository. For `home.inflight`
 ## Gotchas
 
 - `prefapp/daggerverse` has no PR authored by the owner, so `home.inflight` shows the empty-items sentence there. To prove In-flight PRs, track a repository where the owner has an open PR (`gh pr list --author @me -R owner/name`), or report the precondition as unmet.
-- The TUI shows `The TUI (pid …) also uses this store: both poll GitHub · any key dismisses` while another TUI runs on the same store. The first key only dismisses it.
+- The TUI shows `The TUI (pid …) also uses this store: both poll GitHub · any key dismisses` while another TUI runs on the same store. The first key dismisses it and still does its job.
 - The top-right `loading…` means the poller is still fetching. Wait it out before you judge an empty list.
 - Home's first focus is a repository header, not a row: `p` there does nothing. Move with `j` to the Item you mean.
 - Below 100 columns the Preview is not drawn and the list takes the screen, so `tab preview` and `J/K scroll preview` leave the footer with it.
