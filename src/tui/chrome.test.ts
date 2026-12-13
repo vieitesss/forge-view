@@ -1,8 +1,9 @@
 import { afterEach, expect, test } from "bun:test";
 import { createTestApp, text, widthOf, type Frame, type Rect } from "tui";
 
+import type { Clock } from "../clock.ts";
 import type { PollerStatus } from "../poller/index.ts";
-import { commonHints, cornerText, coverPanes, drawCopied, drawFloatingBox, drawHelp, drawPane, drawPaneMarks, drawTabRow, footerHints, resetPanes, splitPanes, type HelpView } from "./chrome.ts";
+import { commonHints, cornerText, coverPanes, drawCopied, drawFloatingBox, drawHelp, drawPane, drawPaneMarks, drawTabRow, footerHints, heldNotice, NOTICE_MS, noticeOf, noticeWords, resetPanes, splitPanes, type HelpView } from "./chrome.ts";
 import { DARK, LIGHT, usePalette } from "./palette.ts";
 
 /** Each test draws in the light scheme, whatever one it switched to. */
@@ -75,6 +76,23 @@ test("a boxed pane says the lines past it in its own borders, clear of its title
   expect(lines[0]).toBe("┏ Overview ↑ 3 more lines ━━━┓");
   // Nothing on the bottom border but the corners to keep, so its mark is centred there.
   expect(lines[4]).toBe("┗━━━━━━ ↓ 4 more lines ━━━━━━┛");
+});
+
+test("a mark the title pushes right keeps its `…` rather than running into the corner", () => {
+  const app = createTestApp({
+    columns: 20,
+    rows: 5,
+    view: (frame: Frame) => {
+      resetPanes(frame);
+      drawPane(frame, frame.rect, { title: "Overview", focused: true });
+      drawPaneMarks(frame, frame.rect, { title: "Overview", above: 3 });
+    },
+    keys: () => false,
+  });
+  app.settle();
+  // The title holds the border's left cells, so the mark starts past it with nine cells left: it is
+  // cut to those, and says so, instead of running under the corner and losing the words' own cut.
+  expect(app.screen()[0]).toBe("┏ Overview ↑ 3 mor…┓");
 });
 
 test("a box that takes the keys refuses panes nothing told the keys had left them", () => {
@@ -316,4 +334,21 @@ test("the corner's other states keep their own words", () => {
   expect(cornerText(limited, fetched, true, now).startsWith("GitHub rate limit: resumes ")).toBe(true);
   expect(cornerText(quiet, fetched, true, now)).toBe("reloading…");
   expect(cornerText(quiet, null, false, now)).toBe("loading…");
+});
+
+test("a notice keeps its words up to its deadline, and no draw reads them past it", () => {
+  let now = 1_000;
+  const clock: Clock = () => now;
+  const notice = noticeOf(clock, "Branch updated");
+
+  expect(noticeWords(notice, now + NOTICE_MS - 1)).toBe("Branch updated");
+  expect(noticeWords(notice, now + NOTICE_MS)).toBeNull();
+  expect(noticeWords(notice, now + NOTICE_MS + 1)).toBeNull();
+  expect(noticeWords(null, now)).toBeNull();
+});
+
+test("a line for work still in flight carries no deadline, so no draw takes it", () => {
+  const notice = heldNotice("Update already running");
+
+  expect(noticeWords(notice, NOTICE_MS * 2)).toBe("Update already running");
 });

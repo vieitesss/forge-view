@@ -840,30 +840,11 @@ test("a notice leaves the footer on its own once its time is up, with no key pre
   await flush();
   expect(page.screen().at(-1)).toContain("Branch updated");
 
-  // A frame drawn just before the notice's time keeps it: the footer is not in a hurry.
-  page.clock.advance(NOTICE_MS - 1);
-  expect(page.screen().at(-1)).toContain("Branch updated");
-
-  // The frame after it drops the sentence, and the page's keys are back, with no key pressed.
-  page.clock.advance(1);
+  // Where the deadline falls is chrome.ts's rule: here the screen just reads it on a draw, and the
+  // frame past it drops the sentence and has the page's keys back, with no key pressed.
+  page.clock.advance(NOTICE_MS * 2);
   expect(page.screen().at(-1)).not.toContain("Branch updated");
   expect(page.screen().at(-1)).toContain("1/2/3 tabs");
-});
-
-test("the line that says an update is already running stays past the notice's time", async () => {
-  const page = show({ updateBranch: () => new Promise(() => {}) });
-  page.store.track("acme/busy");
-  page.store.putItem("acme/busy", 7, behind("acme/busy", 7));
-
-  page.app.press("U");
-  page.app.press("y");
-  await flush();
-  page.app.press("U");
-  expect(page.screen().at(-1)).toContain("Update already running");
-
-  // It reports work still in flight, not a sentence the key earned: it waits for the write.
-  page.clock.advance(NOTICE_MS * 2);
-  expect(page.screen().at(-1)).toContain("Update already running");
 });
 
 test("any other key cancels U's question", async () => {
