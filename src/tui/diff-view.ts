@@ -601,7 +601,7 @@ function drawTree(frame: Frame, rect: Rect, view: DiffView): void {
   const focused = view.focus === "tree";
   const inner = drawPane(frame, rect, { title: "Files", focused });
   if (inner.columns <= 0 || inner.rows <= 0) return;
-  const { focusBg, markBg } = palette();
+  const { focusBg, markBg, tone: tones } = palette();
   const band = styles.style({ bg: focusBg });
   const faint = styles.style({ bg: markBg });
 
@@ -609,6 +609,14 @@ function drawTree(frame: Frame, rect: Rect, view: DiffView): void {
   const added = view.files.reduce((sum, entry) => sum + entry.file.additions, 0);
   const removed = view.files.reduce((sum, entry) => sum + entry.file.deletions, 0);
   drawCounts(frame, inner, inner.y, added, removed, (input) => styles.style(input));
+
+  // The Notes each file still has open, which its row counts beside the name: a resolved Note is
+  // handled, and a GitHub Comment is GitHub's to answer, so neither is counted.
+  const open = new Map<string, number>();
+  for (const box of view.boxes) {
+    if (box.kind !== "note" || box.resolved) continue;
+    open.set(box.path, (open.get(box.path) ?? 0) + 1);
+  }
 
   const rows = treeRows(view);
   // While the patch has the keys, the tree marks the file the patch's cursor is in, so both panes
@@ -646,8 +654,12 @@ function drawTree(frame: Frame, rect: Rect, view: DiffView): void {
     // and its whole siblings start in one column; those two cells come out of the name instead.
     const room = Math.max(0, countsX - 1 - x);
     const pad = Math.min(2, room);
-    const name = truncateMiddle(node.name, room - pad);
-    text(frame, x, y, `${" ".repeat(pad)}${name}`, tone({ bold: on }), inner);
+    // A file's open Notes follow its name, in what the counts on the right leave of the row.
+    const noted = open.get(node.entry.file.path) ?? 0;
+    const mark = noted > 0 ? " · " + noted : "";
+    const name = truncateMiddle(node.name, Math.max(0, room - pad - widthOf(mark)));
+    text(frame, x, y, " ".repeat(pad) + name, tone({ bold: on }), inner);
+    if (mark !== "") text(frame, x + pad + widthOf(name), y, mark, tone({ fg: tones.muted }), inner);
   });
 }
 
@@ -1139,6 +1151,8 @@ export function diffKey(view: DiffView, key: Key): boolean | PaneIntent {
   }
   // `]`/`[` and `}`/`{` name a place in the diff, not a pane: they move its cursor from either.
   if (jumpKey(view, key, plain)) return true;
+  // `n`/`N` walk the pull request's feedback the same way, inline boxes and Outdated ones alike.
+  if (boxKey(view, key, plain)) return true;
   // `z` waits for the second key of a chord, as the page's `g` waits for its second.
   if (plain && key.text === "z") {
     view.halfZ = true;
@@ -1225,6 +1239,57 @@ function jumpKey(view: DiffView, key: Key, plain: boolean): boolean {
   // The tree's cursor goes with the patch's, whichever pane the keys are in.
   followPatch(view);
   return true;
+}
+
+/**
+ * `n`/`N` on the next or previous box of the pull request's feedback, inline or outdated, whatever the
+ * focus. A folded file draws none of its boxes, so the file that holds the next one is unfolded to
+ * reach it: a walk from the top of a long Diff opens the files it walks into.
+ */
+function boxKey(view: DiffView, key: Key, plain: boolean): boolean {
+  if (!plain || (key.text !== "n" && key.text !== "N")) return false;
+  const step: 1 | -1 = key.text === "n" ? 1 : -1;
+  let lines = diffLines(view);
+  // The box the cursor stands in, whose other stops are not somewhere else to go.
+  const here = lines[view.diff.cursor];
+  const standing = here?.kind === "box" ? here.box : null;
+  const next = (list: Line): boolean => list.kind === "box" && list.box !== standing;
+  // The box at either end of the list is where the walk stops, so `n` past the last and `N` before the
+  // first answer nothing.
+  const nearest = (list: Line[]): number | null =>
+    seek(list, view.diff.cursor, step, step > 0 ? list.length - 1 : 0, next);
+  let at = nearest(lines);
+  if (at === null) {
+    const folded = foldedFile(lines, view, step);
+    if (folded === null) return false;
+    view.folded.delete(folded);
+    // The rows the fold gives back sit above the cursor, which keeps its own line by moving down as
+    // many as appeared.
+    const before = lines.length;
+    lines = diffLines(view);
+    if (step < 0) view.diff.cursor += lines.length - before;
+    at = nearest(lines);
+  }
+  if (at === null) return false;
+  view.diff.cursor = at;
+  // The tree's cursor goes with the patch's, whichever pane the keys are in.
+  followPatch(view);
+  return true;
+}
+
+/** The nearest folded file on `step`'s side that holds a box: the first whose header is the cursor's own
+ * line or below it, or the last above it. Null when no folded file holds one that way. */
+function foldedFile(lines: readonly Line[], view: DiffView, step: 1 | -1): string | null {
+  let pick: { at: number; path: string } | null = null;
+  for (let at = 0; at < lines.length; at++) {
+    const line = lines[at]!;
+    if (line.kind !== "file") continue;
+    const path = line.entry.file.path;
+    if (!view.folded.has(path) || !view.boxes.some((box) => box.path === path)) continue;
+    if (step > 0 ? at < view.diff.cursor : at >= view.diff.cursor) continue;
+    if (pick === null || (step > 0 ? at < pick.at : at > pick.at)) pick = { at, path };
+  }
+  return pick === null ? null : pick.path;
 }
 
 /** Puts the tree's cursor where the patch's is: on the row of the file the patch's cursor is in, or
@@ -1417,7 +1482,7 @@ function linkAt(view: DiffView): string | null {
 /** What the footer says the Diff's keys do, in the order they matter: the app fits them to the
  * footer and adds the ones every screen answers, so the last entries are the first to give way. */
 export const DIFF_HINTS =
-  "j k scroll · space fold · ] [ file · } { hunk · s split · w wrap · h l scroll · t tree";
+  "j k scroll · space fold · n N box · ] [ file · } { hunk · s split · w wrap · h l scroll · t tree";
 
 /** Every key the Diff answers, for `?`, in the sections the keymap names: the keys that work
  * wherever the Diff has the focus, and the ones each pane answers on its own. The keys every screen
@@ -1429,6 +1494,7 @@ export const DIFF_SECTIONS: readonly HelpSection[] = [
       ["tab", "focus tree / diff"],
       ["] / [", "next / previous file"],
       ["} / {", "next / previous hunk"],
+      ["n / N", "next / previous Note or GitHub Comment, inline or outdated, opening the file that holds it"],
       ["zz / z space / z enter", "scroll so the cursor's row is centred, at the bottom, or at the top of the pane"],
       ["space", "fold/unfold: a folder or a file in the tree, the file under the patch's cursor, or a Note's box"],
       ["t", "show/hide the tree (remembered)"],

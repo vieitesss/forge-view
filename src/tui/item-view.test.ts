@@ -1246,7 +1246,7 @@ test("the Diff tab draws the PR's changed files", () => {
   expect(text).toContain("app auth.ts");
   expect(text).toContain("same line");
   expect(text).toContain("new line");
-  expect(text).toContain("3 files");
+  expect(text).toContain("3 Diff");
   expect(text).toContain("pnpm-lock.yaml");
 });
 
@@ -1455,10 +1455,10 @@ test("the Diff's footer fits 120 columns with its keys and the way out whole", (
   expect([...footer].length).toBeLessThanOrEqual(120);
   expect(footer).toContain("j k scroll");
   expect(footer).toContain("space fold");
+  expect(footer).toContain("n N box");
   expect(footer).toContain("] [ file");
   expect(footer).toContain("} { hunk");
   expect(footer).toContain("s split");
-  expect(footer).toContain("w wrap");
   expect(footer).toContain("? help");
   expect(footer).toEndWith("q back");
 });
@@ -2014,7 +2014,7 @@ test("a PR's Diff tab draws the whole screen", () => {
      PR 7
       review needed
 
-      1 Overview    2 History · 1    3 Diff · 3 files
+      1 Overview    2 History · 1    3 Diff
      ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
      ┏ Files ━━━━━━━━━━━━━━━━━━━━━━━━━━┓ ┌────────────────────────────────────────────────────────────────────────────────┐
      ┃                            +3 −3┃ │▾ src/app auth.ts                                                          +1 −1│
@@ -2038,7 +2038,7 @@ test("a PR's Diff tab draws the whole screen", () => {
      ┃                                 ┃ │  10  10  line 10                                                               │
      ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛ └────────────────────────────────────────────────────────────────────────────────┘
     ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
-    j k scroll · space fold · ] [ file · } { hunk · s split · w wrap · o y link · R reload · / search · ? help · q back"
+    j k scroll · space fold · n N box · ] [ file · } { hunk · s split · o y link · R reload · / search · ? help · q back"
   `);
 });
 

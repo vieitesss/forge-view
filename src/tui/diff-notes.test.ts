@@ -410,3 +410,133 @@ test("outdated feedback on a file the PR no longer changes gets the Diff's own s
   expect(quoted).toBeGreaterThan(at(lines, "src/claims.ts · line 3"));
   expect(at(lines, "Does this retry twice?")).toBeGreaterThan(quoted);
 });
+
+/** A Note on one of the patch's rows, and the body the test reads it by. */
+const on = (firstLine: number, lines: string[], body: string): Partial<NewNote> => ({
+  anchor: { head: HEAD, path: "src/claims.ts", side: "new", firstLine, lastLine: firstLine + lines.length - 1, lines },
+  body,
+});
+
+/** A GitHub Comment whose first comment says `body`, as a test writes one over the fixture thread. */
+const saying = (body: string, extra: Partial<ReviewThread> = {}): ReviewThread => {
+  const base = thread(extra);
+  return { ...base, comments: [{ ...base.comments[0]!, body }, ...base.comments.slice(1)] };
+};
+
+test("n and N walk every box of the Diff, inline and outdated, and stop at the ends", () => {
+  const page = show({
+    detail: detail(undefined, {
+      // One GitHub Comment the head still shows, and one GitHub no longer places on the Diff.
+      reviewThreads: [thread(), saying("Read this again.", { outdated: true, line: null, originalLine: 4 })],
+    }),
+  });
+  page.note(on(2, ["new line"], "On the second row"));
+  page.note(on(3, ["extra line"], "On the third row"));
+  page.note(on(3, ["a line the head replaced"], "On code long gone"));
+
+  /** The one box the frame draws folded, which is the box the cursor is on. */
+  const folded = (): string => page.screen().find((line) => /▸ (you|rev) ·/.test(line)) ?? "";
+
+  // From the top, n reaches the boxes in the Diff's own order: two inline, then the Outdated
+  // section's. Space proves which one the cursor is on by folding it.
+  page.press("n", " ");
+  expect(folded()).toContain("On the second row");
+  page.press(" ", "n", " ");
+  expect(folded()).toContain("On the third row");
+  page.press(" ", "n", " ");
+  expect(folded()).toContain("This drops the retry.");
+  page.press(" ", "n", " ");
+  expect(folded()).toContain("On code long gone");
+  page.press(" ", "n", " ");
+  expect(folded()).toContain("Read this again.");
+
+  // The last box is the end of the walk: n stays on it.
+  page.press(" ", "n", " ");
+  expect(folded()).toContain("Read this again.");
+
+  // N walks the same boxes back, and the first is the end of the walk that way.
+  page.press(" ", "N", " ");
+  expect(folded()).toContain("On code long gone");
+  page.press(" ", "N", " ");
+  expect(folded()).toContain("This drops the retry.");
+  page.press(" ", "N", " ");
+  expect(folded()).toContain("On the third row");
+  page.press(" ", "N", " ");
+  expect(folded()).toContain("On the second row");
+  page.press(" ", "N", " ");
+  expect(folded()).toContain("On the second row");
+});
+
+test("n unfolds the file that holds the next box", () => {
+  const page = show({ detail: detail([changed("src/claims.ts", PATCH), changed("src/other.ts", PATCH)]) });
+  page.note({ ...on(3, ["extra line"], "On the other file"), anchor: { head: HEAD, path: "src/other.ts", side: "new", firstLine: 3, lastLine: 3, lines: ["extra line"] } });
+
+  // Folded from its header, the file's patch and the box under it are off the frame.
+  page.press("]", " ");
+  expect(page.screen().join("\n")).not.toContain("On the other file");
+
+  // n opens the file it has to open to reach the box, and puts the cursor on it.
+  page.press("n");
+  expect(page.screen().join("\n")).toContain("On the other file");
+  page.press(" ");
+  expect(page.screen().join("\n")).toContain("▸ you · 0m ago · On the other file");
+});
+
+test("the tree counts each file's open Notes beside its name, and only the Notes", () => {
+  const page = show({ tree: "shown", detail: detail(undefined, { reviewThreads: [thread()] }) });
+  // One Note the head still shows and one it made outdated: both are open.
+  page.note(on(2, ["new line"], "On the second row"));
+  page.note(on(3, ["a line the head replaced"], "On code long gone"));
+  expect(at(page.screen(), "claims.ts · 2")).toBeGreaterThan(-1);
+
+  const [first, second] = page.store.notesOn(REPO, NUMBER);
+  resolveNote(page.store, first!.id);
+  expect(at(page.screen(), "claims.ts · 1")).toBeGreaterThan(-1);
+
+  // A resolved Note and a GitHub Comment, open or not, are not what the count counts.
+  resolveNote(page.store, second!.id);
+  const lines = page.screen();
+  expect(at(lines, "claims.ts")).toBeGreaterThan(-1);
+  expect(at(lines, "claims.ts ·")).toBe(-1);
+});
+
+test("the Diff's tab counts the PR's open Notes, and says just Diff when there are none", () => {
+  const page = show({ detail: detail(undefined, { reviewThreads: [thread()] }) });
+  expect(at(page.screen(), "3 Diff")).toBeGreaterThan(-1);
+  expect(at(page.screen(), "3 Diff ·")).toBe(-1);
+
+  page.note(on(2, ["new line"], "On the second row"));
+  page.note(on(3, ["extra line"], "On the third row"));
+  expect(at(page.screen(), "3 Diff · 2")).toBeGreaterThan(-1);
+
+  resolveNote(page.store, page.store.notesOn(REPO, NUMBER)[0]!.id);
+  expect(at(page.screen(), "3 Diff · 1")).toBeGreaterThan(-1);
+});
+
+test("n walks the boxes from the tree too, and leaves the tree on the file the box is in", () => {
+  const page = show({
+    tree: "shown",
+    detail: detail([changed("src/claims.ts", PATCH), changed("src/other.ts", PATCH)]),
+  });
+  page.note({
+    ...on(3, ["extra line"], "On the other file"),
+    anchor: { head: HEAD, path: "src/other.ts", side: "new", firstLine: 3, lastLine: 3, lines: ["extra line"] },
+  });
+
+  // The tree has the keys when the Diff draws it, and `n` reaches the box from there.
+  page.press("n");
+  expect(page.screen().join("\n")).toContain("On the other file");
+
+  // And the tree's cursor went with it: still the tree's keys, `space` folds the file the box is in.
+  page.press(" ");
+  expect(page.screen().join("\n")).toContain("▸ src/other.ts");
+  expect(page.screen().join("\n")).not.toContain("On the other file");
+});
+
+test("a Note resolved after it went outdated starts folded in its Outdated section", () => {
+  const page = show();
+  page.note(on(3, ["a line the head replaced"], "On code long gone"));
+  resolveNote(page.store, page.store.notesOn(REPO, NUMBER)[0]!.id);
+
+  expect(page.screen().find((line) => /▸ you ·/.test(line)) ?? "").toContain("On code long gone");
+});
