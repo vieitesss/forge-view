@@ -291,6 +291,36 @@ test("an indented row's wide character fits a pane under four columns, and the c
   }
 }, 5_000);
 
+test("a nested list under the renderer's floor reads a character a row, and no row is its padding alone", () => {
+  // The renderer lays the item's row wider than three columns, and the cut splits it. The pane holds
+  // no row that is only the item's indent: the characters take a row each instead of alternating with
+  // rows holding nothing but the spaces beside them.
+  const { rows } = laidOut(["- a", "  - 漢字漢字"].join("\n"), 3);
+  expect(rows).toEqual(["• a", "  ◦", "漢", "字", "漢", "字"]);
+});
+
+test("a quote under the renderer's floor keeps its bar where the pane holds it and a character both", () => {
+  // The bar and a character two cells wide need four columns between them: at three the bar would be
+  // a row of its own, so the characters take the row without it.
+  expect(laidOut("> 漢字漢字漢字", 3).rows).toEqual(["漢", "字", "漢", "字", "漢", "字"]);
+  // Where the bar and the character do fit, every row the quote takes opens with the bar, not a bar
+  // on the first row and the characters alone on the ones after it.
+  expect(laidOut("> bcdef", 3).rows).toEqual(["│ b", "│ c", "│ d", "│ e", "│ f"]);
+});
+
+test("a character wider than a whole row is dropped, so a paragraph of them is no row at all", () => {
+  // The cut moves on past a character no row holds, as `piecesOf` says it does: a pane one column
+  // wide draws nothing of a paragraph written in characters two cells wide.
+  expect(laidOut("漢字", 1).rows).toEqual([]);
+});
+
+test("a row under the renderer's floor holding only its padding is no row the pane draws", () => {
+  // A table's cell bars fall where the cut ends a row: the row that would hold the bar and nothing
+  // beside it is dropped rather than drawn as a bar with nothing behind it.
+  const { rows } = laidOut(["| a | b |", "|---|---|", "| 漢 | 字 |"].join("\n"), 3);
+  expect(rows.filter((row) => row !== "" && !/[^\s│]/u.test(row))).toEqual([]);
+});
+
 test("a prose paragraph that wraps gets no continuation mark", () => {
   const prose = "A paragraph long enough for the pane it is drawn in to break it over several rows, none of which is code.";
   const { screen } = show(prose, 40);
