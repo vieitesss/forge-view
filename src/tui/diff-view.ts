@@ -18,7 +18,7 @@ import { whenHighlighted, type Token } from "../highlight.ts";
 import { linesOn, noteId, ownerWrote, type Feedback, type NoteAnchor, type NoteAnswer, type NoteSide, type NoteWrite } from "../notes.ts";
 import { cutCells, spacesForTabs, stretchStarts, tailOf } from "./cells.ts";
 import { drawPane, splitPanes } from "./chrome.ts";
-import { NEEDS_BODY, composeKey, composerBox, linesNamed, startComposer, type ComposeAnswer, type ComposeSave, type Composer } from "./composer.ts";
+import { NEEDS_BODY, composeKey, composerBox, startComposer, type ComposeAnswer, type ComposeSave, type ComposeTitle, type Composer } from "./composer.ts";
 import { NOTE_MARK, boxHeight, boxesOf, covers, drawBox, type Box } from "./diff-notes.ts";
 import { dividerKey, dividerMouse, type Divider, type DividerRoom } from "./divider.ts";
 import { CONTINUED, FOLD } from "./icons.ts";
@@ -122,6 +122,9 @@ export type NoteWriter = (anchor: NoteAnchor, body: string) => NoteWrite;
  * store itself.
  */
 export interface NoteActions {
+  /** Whether the page's repository is still one of the owner's Tracked Repositories: a box left open
+   * across an untrack has no row left to write, and says so rather than asking the store. */
+  tracked: () => boolean;
   write: NoteWriter;
   /** Answers a Note, as the owner at the keyboard: `fv` writes the agent's replies. */
   reply: (note: number, body: string) => NoteAnswer;
@@ -1443,6 +1446,15 @@ function composeAnswer(view: DiffView, answer: ComposeAnswer): boolean {
  * any other refusal closes the box, since nothing the owner types next would be written either.
  */
 function saveNote(view: DiffView, composer: Composer, notes: NoteActions): void {
+  // The repository can leave the Allowlist while the box is open — another shell's untrack — and then
+  // there is no row of it left to write, a reply or an edit as much as a Note. The store's answer for
+  // one is a Note the store has not got, which says nothing of the reason.
+  if (!notes.tracked()) {
+    view.composer = null;
+    view.selection = null;
+    view.notice = NOT_TRACKED(view.repo);
+    return;
+  }
   const answer = written(notes, composer);
   if (answer.outcome === "empty-body") {
     composer.error = NEEDS_BODY;
@@ -1562,8 +1574,8 @@ function startCompose(view: DiffView): boolean {
   const picked = pickedRows(view, lines).filter((at) => isCode(lines[at]!));
   const anchor = picked.length === 0 ? null : noteAnchor(view, head, lines, picked);
   if (anchor === null) return false;
-  const named = linesNamed(anchor.path, anchor.firstLine, anchor.lastLine);
-  return openComposer(view, `Note on ${named}`, { kind: "note", anchor });
+  const { path, firstLine, lastLine } = anchor;
+  return openComposer(view, { lead: "Note on", path, firstLine, lastLine }, { kind: "note", anchor });
 }
 
 /**
@@ -1653,15 +1665,15 @@ function boxAction(view: DiffView, act: BoxAct, box: Box, at: number): boolean {
 
 /** Opens the composer on a reply to `note`, about the lines `box` sits on. */
 const replyTo = (view: DiffView, box: Box, note: number): boolean =>
-  openComposer(view, `Reply on ${linesNamed(box.path, box.firstLine, box.lastLine)}`, { kind: "reply", note });
+  openComposer(view, { lead: "Reply on", path: box.path, firstLine: box.firstLine, lastLine: box.lastLine }, { kind: "reply", note });
 
 /** Opens the composer on the body of the entry `at`, so the owner can change what it says. */
 function editEntry(view: DiffView, box: Box, note: number, at: number): boolean {
   const entry = box.entries[at] ?? box.entries[0]!;
-  const named = linesNamed(box.path, box.firstLine, box.lastLine);
-  if (at === 0) return openComposer(view, `Edit Note on ${named}`, { kind: "editNote", note }, entry.body);
+  const { path, firstLine, lastLine } = box;
+  if (at === 0) return openComposer(view, { lead: "Edit Note on", path, firstLine, lastLine }, { kind: "editNote", note }, entry.body);
   if (entry.id === null) return false;
-  return openComposer(view, `Edit reply on ${named}`, { kind: "editReply", reply: entry.id }, entry.body);
+  return openComposer(view, { lead: "Edit reply on", path, firstLine, lastLine }, { kind: "editReply", reply: entry.id }, entry.body);
 }
 
 /** Deletes the row `d` asked about: the Note and the replies under it, or one reply alone. */
@@ -1680,10 +1692,13 @@ function setResolved(view: DiffView, answer: NoteAnswer): boolean {
   return true;
 }
 
+/** What a write says when the repository left the Allowlist: nothing it holds would be kept. */
+const NOT_TRACKED = (repo: string | null): string => `Note not saved: ${repo ?? "the repository"} is not tracked`;
+
 /** What a write that did not go through says on the page's short-message line: null when it did, and
  * null for a body the composer has refused already, which is the composer's to say. */
 function refusal(view: DiffView, outcome: NoteWrite["outcome"]): string | null {
-  if (outcome === "untracked") return `Note not saved: ${view.repo ?? "the repository"} is not tracked`;
+  if (outcome === "untracked") return NOT_TRACKED(view.repo);
   if (outcome === "not-yours") return NOT_YOURS;
   if (outcome === "unknown") return GONE;
   return null;
@@ -1693,7 +1708,7 @@ function refusal(view: DiffView, outcome: NoteWrite["outcome"]): string | null {
  * Puts a composer over the Diff, if it has room for one and the page has given the Diff what a save
  * writes through: a pane too small for the box opens nothing, as a box with no room draws nothing.
  */
-function openComposer(view: DiffView, title: string, save: ComposeSave, body = ""): boolean {
+function openComposer(view: DiffView, title: ComposeTitle, save: ComposeSave, body = ""): boolean {
   const area = view.area;
   if (area === null || view.notes === null || composerBox(area) === null) return false;
   view.composer = startComposer(title, save, body);

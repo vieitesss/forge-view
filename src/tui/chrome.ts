@@ -185,6 +185,16 @@ export interface FloatingBox {
 }
 
 /**
+ * What a floating box's top border carries: the note at its right end, spaced as the border draws it,
+ * and the columns its title has left once the box's two borders, the title's own space either side and
+ * the note are paid for. A title that says something width-dependent asks for this before it is cut.
+ */
+export function borderRoom(box: Rect, note: string | undefined): { note: string; title: number } {
+  const said = note ? ` ${truncate(note, Math.max(0, box.columns - 6))} ` : "";
+  return { note: said, title: Math.max(0, box.columns - widthOf(said) - 6) };
+}
+
+/**
  * A floating box over what is already drawn: heavy square corners for the box the keys are in, its
  * title on the left of the top border in the accent tone, its note on the right of it in the muted
  * one, and one scroll mark in the middle of the bottom border saying how many lines lie past the box
@@ -209,8 +219,9 @@ export function drawFloatingBox(frame: Frame, box: Rect, options: FloatingBox = 
     paint(frame, { x: gapLeft, y: gapTop, columns: gapRight - gapLeft, rows: gapBottom - gapTop }, 0);
   }
   const { styles, theme } = frame;
-  const note = options.note ? ` ${truncate(options.note, Math.max(0, box.columns - 6))} ` : "";
-  const title = options.title ? truncate(options.title, Math.max(0, box.columns - widthOf(note) - 6)) : "";
+  const room = borderRoom(box, options.note);
+  const note = room.note;
+  const title = options.title ? truncate(options.title, room.title) : "";
   const inner = drawBox(frame.cells, box, {
     border: options.keys === false ? "rounded" : "heavy",
     style: styles.style(theme.border),
