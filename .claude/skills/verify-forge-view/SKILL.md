@@ -29,7 +29,7 @@ bun run fvv start --size 170x40 prefapp/daggerverse  # the wide Item page: both 
 bun run fvv start --fresh  # a new, empty store of this session's own: the empty Allowlist and a quiet Home
 ```
 
-- **Ready** when Home draws: `bun run fvv wait Home 90`, then `bun run fvv keys j` (the first key dismisses a front-end warning if one is up) and `bun run fvv wait "? help" 30`. Run `fvv doctor` before the first drive: it must show no `FAIL`.
+- **Ready** when Home draws: `bun run fvv wait Home 90`, then `bun run fvv keys j` (the first key puts a front-end warning away if one is up, and moves as it always does) and `bun run fvv wait "? help" 30`. Run `fvv doctor` before the first drive: it must show no `FAIL`.
 - **Usable** when the screen says what it is about to show. The first GitHub fetch takes several seconds: the corner shows `loading…`, a caught-up screen shows `fetched … ago`.
 - A worktree starts without a store. `fvv start` (without `--fresh`) copies the main checkout's `.sandbox/forge-view.db` into it once, through SQLite's own `.backup`, and prints `copied .sandbox/forge-view.db from <main checkout>`. `--fresh` skips the copy: it runs on `.verify/stores/<session>.db`, recreated on each start. `~/.forge-view` is never read or copied.
 - `fvv start owner/name` adds a repository to the sandbox store first, through the command line's own `track`. That is the launch path, not proof of tracking.
@@ -71,7 +71,7 @@ bun run fvv start prefapp/daggerverse  # tracks the repo into the sandbox store,
 bun run fvv start --size 170x40 prefapp/daggerverse  # the wide Item page: both panes show from 150 columns
 bun run fvv start --fresh  # a new, empty store of this session's own: the empty Allowlist and a quiet Home
 bun run fvv wait "Home" 60  # first screen drawn
-bun run fvv keys j  # FIRST KEY: dismisses the "also uses this store" warning if shown
+bun run fvv keys j  # FIRST KEY: dismisses the "also uses this store" warning if shown, and moves too
 bun run fvv wait "j/k move" 10  # Home footer: ready for input
 bun run fvv keys /  # open Search
 bun run fvv keys -l "release firestartr-bootstrap 1.5.0"  # -l = literal text
@@ -108,7 +108,7 @@ Footers that mark each screen ready, from `src/tui/*.ts` and a live drive at 120
 - Repository view at 120 and 170 columns: `j/k move · enter open · 1/2 PRs/Issues · c open/closed · x untrack · J/K scroll preview · o y link · R reload · / search · ? help · q back`. Stable wait substrings: `1/2 PRs/Issues`, `? help · q back`.
 - Item page: header is the trail you came by, `Home › #N`, `Home › owner/name › #N`, or `Home › #508 › #517` when the Item was opened from another; tabs `1 Overview`, `2 History`, `3 Diff` (PRs only). Footer starts `1/2/3 tabs · j k scroll` (PR Overview) or `1/2 tabs · j k scroll` (issue Overview) and adds `< > = split · w wrap · L Links (N) · o y link` at 170 columns; at 120 columns it is `1/2/3 tabs · j k scroll · w wrap · L Links (N) · o y link · R reload · / search · ? help · q back`. Per-tab footers: History `j k move · d u page · gg G ends · space fold · h l fold/unfold · gd thread in the Diff · …`, Diff `j k scroll · space fold · ] [ file · } { hunk · s split · w wrap · h l scroll · t tree · …`. Whole-footer overrides: Links list `Links: j k move · enter open · o y link · esc L close`, `U` confirm `Update branch? y/n`, missing item `R reload · ? help · q back`.
 - `?` opens help on any screen, with footer `Help: ? or esc close`. `q` backs out or quits. `C-c` always quits.
-- Two TUIs on one store: the later one starts with `The TUI (pid …) also uses this store: both poll GitHub · any key dismisses`, and the first key dismisses it.
+- Two TUIs on one store: the later one starts with `The TUI (pid …) also uses this store: both poll GitHub · any key dismisses`, and the first key dismisses it and still does its job.
 
 ## Evidence
 

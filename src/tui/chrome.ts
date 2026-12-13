@@ -12,7 +12,7 @@ import type { HelpEntry, HelpSection } from "./screen.ts";
 /** How long the popup that `y` raises stays on screen. */
 export const COPIED_MS = 2000;
 
-/** The warning's suffix: the sentence is the footer until the first key, and this says so. */
+/** The warning's suffix: the sentence is the footer for one key press, and this says so. */
 const WARNING_DISMISSES = " · any key dismisses";
 
 /** What the footer puts between its keys. Every screen joins its own entries with it too. */
@@ -60,7 +60,7 @@ export function drawTabRow(frame: Frame, row: Rect, labels: readonly string[], a
   });
 }
 
-/** The footer: the warning a second front end earned until the first key, and the keys after. */
+/** The footer: the warning a second front end earned until a key takes it away, and the keys after. */
 export function drawFooter(frame: Frame, foot: Rect, hints: string, warning: string | null): void {
   const { styles, theme } = frame;
   const words = warning ? `${warning}${WARNING_DISMISSES}` : hints;
