@@ -17,7 +17,7 @@ All data comes from GitHub through the signed-in `gh` CLI. There are no fixtures
 
 Run every command below from the checkout or worktree under review: the helper resolves the git work tree root from `$PWD` and drives that worktree's code, sandbox store, and `.verify/` directory. When `$PWD` is outside a git work tree, it falls back to the main checkout.
 
-The helper is the `fvv` package script, the tracked file `.claude/skills/verify-forge-view/bin/fvv`, so every checkout and worktree carries it. Run it as `bun run fvv <args>`, from any directory in the checkout; this skill writes `fvv` for short, and its copyable blocks spell out `bun run fvv`.
+The helper is the `fvv` package script, the tracked file `.claude/skills/verify-forge-view/bin/fvv`, so every checkout and worktree carries it. Run it as `bun run fvv <args>`, from any directory in the checkout; this skill writes `fvv` for short, and its copyable blocks spell out `bun run fvv`. When only fvv's own output should print (`bun run` echoes its `$ …` line, and takes no `-s`), run `.claude/skills/verify-forge-view/bin/fvv <args>` from the checkout root.
 
 ## Launch
 
@@ -60,7 +60,7 @@ Run it once per session, before the first verify Review, from the checkout or wo
 2. One TUI snap: `fvv start`, wait for Home, then `fvv snap <evidence-dir>/tui-home.txt`.
 3. Teardown: no fvv TUI session left.
 
-It drives only repositories the sandbox store already tracks, so it never tracks or fetches a new one and never grows the Allowlist. Evidence (the TUI screen and its log) lands in `.verify/<stamp>-selftest/`. An interrupted run tears down what it started, so Ctrl-C leaves nothing behind. It exits 1 on any `FAIL`: the skill has drifted from the app, so report the failing step and open a `/maintain-verification-skill` item rather than driving with a recipe that no longer works.
+It drives only repositories the sandbox store already tracks, so it never tracks or fetches a new one and never grows the Allowlist. Evidence (the TUI screen and its log) lands in `.verify/<stamp>-selftest/`. An interrupted run tears down what it started, so Ctrl-C leaves nothing behind. A run stuck past 180 s stops itself and tears down the same way, so run it bare: macOS has no `timeout`. It exits 1 on any `FAIL`: the skill has drifted from the app, so report the failing step and open a `/maintain-verification-skill` item rather than driving with a recipe that no longer works.
 
 ## Drive
 

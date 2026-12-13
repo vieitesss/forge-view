@@ -22,7 +22,8 @@
 #   fvv stop                           Kill this session ($FVV_SESSION) and only it.
 #   fvv selftest                       Prove the skill still drives the app: doctor and one TUI snap,
 #                                      on repositories the store already tracks. Tears down what it
-#                                      started, even when interrupted; exit 1 on any FAIL.
+#                                      started, even when interrupted; exit 1 on any FAIL. Ends itself
+#                                      after 180 s, so it needs no wrapper (macOS has no `timeout`).
 #   fvv cleanup                        Stop fvv's TUI; keep .verify/.
 #
 # Each checkout gets its own private tmux server: the socket name is derived from the checkout
@@ -261,12 +262,45 @@ tui() {
   esac
 }
 
-## Undoes what selftest started, on the way out and on a signal: its TUI session.
+## A selftest past this is stuck, not slow: its waits add up to 120 s, and a passing run takes seconds.
+selftest_limit=180
+watchdog=""
+
+## Undoes what selftest started, on the way out and on a signal: its watchdog and its TUI session.
 selftest_teardown() {
   local status=$?
   trap - EXIT INT TERM
+  if [ -n "$watchdog" ]; then
+    pkill -P "$watchdog" 2>/dev/null || true
+    kill "$watchdog" 2>/dev/null || true
+  fi
   tui stop >/dev/null 2>&1 || true
   exit "$status"
+}
+
+## Ends every process under `$1` except `$2`, deepest first: a hung command can sit inside a `$( )`.
+end_tree() {
+  local child
+  for child in $(pgrep -P "$1"); do
+    [ "$child" = "$2" ] || end_tree "$child" "$2"
+  done
+  [ "$1" = "$2" ] || kill -TERM "$1" 2>/dev/null || true
+}
+
+## Ends selftest at the limit. bash runs its TERM trap only once the command in front of it returns,
+## so the watchdog also ends that command and whatever it started (a `gh` or `bun` that hangs), and
+## teardown runs.
+start_watchdog() {
+  local fvv=$$
+  # The watchdog's own stderr is closed: teardown ends its `sleep`, and bash would report that. Its
+  # one message goes to fvv's stderr through fd 3.
+  exec 3>&2
+  (
+    sleep "$selftest_limit"
+    echo "selftest: FAIL, ran past ${selftest_limit}s and was stopped" >&3
+    end_tree "$fvv" "$BASHPID"
+  ) 2>/dev/null &
+  watchdog=$!
 }
 
 ## Proves the skill still drives the app, in one pass and on repositories the store already tracks:
@@ -275,6 +309,7 @@ selftest_teardown() {
 selftest() {
   local bad=0 e out drew=0
   trap selftest_teardown EXIT INT TERM
+  start_watchdog
   e="$(evidence selftest)"
   echo "selftest: evidence $e"
 
