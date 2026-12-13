@@ -175,6 +175,24 @@ test("start --store-of refuses a store it cannot share", async () => {
   expect(tracked.launched).not.toContain("new-session");
 });
 
+test("start refuses a flag whose value is missing", async () => {
+  // A missing value is a usage error like the other ones here: exit 2 and a line naming what the flag
+  // takes. bash's own `${2:?}` answered 1, and an empty `--store-of=` fell through to the sandbox
+  // store, so a drive read either one as a TUI it had pointed at the session it named.
+  const { run } = await fakeCheckout();
+  const cases = [
+    { args: ["start", "--store-of"], usage: "--store-of takes a session name" },
+    { args: ["start", "--store-of="], usage: "--store-of takes a session name" },
+    { args: ["start", "--size"], usage: "--size takes COLSxROWS" },
+  ];
+  for (const { args, usage } of cases) {
+    const { code, out, launched } = await run(args, { FVV_SESSION: fvvSession });
+    expect(out).toContain(usage);
+    expect(code).toBe(2);
+    expect(launched).not.toContain("new-session");
+  }
+});
+
 test("a selftest step that dies still prints its FAIL line", async () => {
   // A step that dies under `set -e` (a bare `ensure_store` whose copy fails) used to end the run
   // with exit 1 and no FAIL line: the drive read that as a broken helper, not as a failed step.

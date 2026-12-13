@@ -28,12 +28,12 @@ afterEach(() => {
 
 const open = (clock?: Clock): Store => (store = openStore(":memory:", clock));
 
-/** A gh that answers every Track check with `response` and counts how often it was asked. */
-const github = (response: Partial<GhResponse> = {}): { runner: GhTransport; calls: () => number } => {
+/** A transport that answers every Track check with `response` and counts how often it was asked. */
+const github = (response: Partial<GhResponse> = {}): { transport: GhTransport; calls: () => number } => {
   let calls = 0;
   return {
     calls: () => calls,
-    runner: async () => {
+    transport: async () => {
       calls += 1;
       return { status: 200, body: JSON.stringify({ full_name: "Acme/Busy" }), stderr: "", headers: {}, ...response };
     },
@@ -42,43 +42,43 @@ const github = (response: Partial<GhResponse> = {}): { runner: GhTransport; call
 
 test("track adds a repository to the Allowlist, answers GitHub's spelling of it, and list shows it", async () => {
   const s = open();
-  const { runner } = github();
+  const { transport } = github();
 
-  expect(await allowlistCommand(s, ["track", "acme/busy"], runner)).toEqual(["Acme/Busy"]);
+  expect(await allowlistCommand(s, ["track", "acme/busy"], transport)).toEqual(["Acme/Busy"]);
   expect(await allowlistCommand(s, ["list"])).toEqual(["acme/busy"]);
   expect(s.trackedRepositories()).toEqual(["acme/busy"]);
 });
 
 test("track of a repository GitHub does not know says so, and leaves the Allowlist alone", async () => {
   const s = open();
-  const { runner } = github({ status: 404, body: JSON.stringify({ message: "Not Found" }) });
+  const { transport } = github({ status: 404, body: JSON.stringify({ message: "Not Found" }) });
 
-  await expect(allowlistCommand(s, ["track", "acme/buz"], runner)).rejects.toThrow("acme/buz not found, or you have no access");
+  await expect(allowlistCommand(s, ["track", "acme/buz"], transport)).rejects.toThrow("acme/buz not found, or you have no access");
   expect(s.trackedRepositories()).toEqual([]);
 });
 
 test("track that cannot reach GitHub says so instead of guessing a name", async () => {
   const s = open();
-  const { runner } = github({ status: 403, body: JSON.stringify({ message: "API rate limit exceeded" }) });
+  const { transport } = github({ status: 403, body: JSON.stringify({ message: "API rate limit exceeded" }) });
 
-  await expect(allowlistCommand(s, ["track", "acme/busy"], runner)).rejects.toThrow("Couldn't reach GitHub, try again");
+  await expect(allowlistCommand(s, ["track", "acme/busy"], transport)).rejects.toThrow("Couldn't reach GitHub, try again");
   expect(s.trackedRepositories()).toEqual([]);
 });
 
 test("track of a repository already on the Allowlist answers it without asking GitHub again", async () => {
   const s = open();
   s.track("acme/busy");
-  const { runner, calls } = github();
+  const { transport, calls } = github();
 
-  expect(await allowlistCommand(s, ["track", "ACME/Busy"], runner)).toEqual(["acme/busy"]);
+  expect(await allowlistCommand(s, ["track", "ACME/Busy"], transport)).toEqual(["acme/busy"]);
   expect(calls()).toBe(0);
 });
 
 test("track rejects an invalid name and leaves the Allowlist alone", async () => {
   const s = open();
-  const { runner, calls } = github();
+  const { transport, calls } = github();
 
-  await expect(allowlistCommand(s, ["track", "not-a-repo"], runner)).rejects.toThrow(/not an owner\/name pair/);
+  await expect(allowlistCommand(s, ["track", "not-a-repo"], transport)).rejects.toThrow(/not an owner\/name pair/);
   expect(calls()).toBe(0);
   expect(s.trackedRepositories()).toEqual([]);
 });
@@ -93,9 +93,9 @@ test("untrack removes a repository", async () => {
 
 test("untrack of the name GitHub redirected says it is not tracked, and the repository it stored stays", async () => {
   const s = open();
-  const { runner } = github();
+  const { transport } = github();
 
-  expect(await allowlistCommand(s, ["track", "acme/busy-old"], runner)).toEqual(["Acme/Busy"]);
+  expect(await allowlistCommand(s, ["track", "acme/busy-old"], transport)).toEqual(["Acme/Busy"]);
   await expect(allowlistCommand(s, ["untrack", "acme/busy-old"])).rejects.toThrow("acme/busy-old is not a Tracked Repository");
   expect(await allowlistCommand(s, ["list"])).toEqual(["acme/busy"]);
   expect(await allowlistCommand(s, ["untrack", "acme/busy"])).toEqual(["untracked acme/busy"]);
@@ -194,12 +194,12 @@ const rawIssue = (number: number): unknown => ({
   comments: { pageInfo: { hasNextPage: false, endCursor: null }, nodes: [] },
 });
 
-/** gh answering the one Issue read `fv pin` makes, and counting every call it took. */
-const issueRunner = (read: unknown = rawIssue(3)): { runner: GhTransport; calls: () => number } => {
+/** A transport answering the one Issue read `fv pin` makes, and counting every call it took. */
+const issueTransport = (read: unknown = rawIssue(3)): { transport: GhTransport; calls: () => number } => {
   let calls = 0;
   return {
     calls: () => calls,
-    runner: async () => {
+    transport: async () => {
       calls += 1;
       return { status: 200, body: JSON.stringify({ data: { repository: { nameWithOwner: "Acme/Busy", issue: read } } }), stderr: "", headers: {} };
     },
@@ -303,9 +303,9 @@ test("every fv command the skill names is one the command line parses", () => {
 test("pin of a cached open Issue pins it, and asks GitHub nothing", async () => {
   const s = open();
   await trackedWith(s, [], { openIssues: [issue("Acme/Busy", 3)] });
-  const gh = issueRunner();
+  const gh = issueTransport();
 
-  expect(await pinsCommand(s, ["pin", "acme/busy#3"], gh.runner)).toEqual(["pinned acme/busy#3"]);
+  expect(await pinsCommand(s, ["pin", "acme/busy#3"], gh.transport)).toEqual(["pinned acme/busy#3"]);
   expect(s.isPinned("acme/busy", 3)).toBe(true);
   expect(gh.calls()).toBe(0);
 });
@@ -313,9 +313,9 @@ test("pin of a cached open Issue pins it, and asks GitHub nothing", async () => 
 test("pin of an Issue the cache does not hold reads that one Issue from GitHub, then pins it", async () => {
   const s = open();
   await trackedWith(s);
-  const gh = issueRunner();
+  const gh = issueTransport();
 
-  expect(await pinsCommand(s, ["pin", "https://github.com/Acme/Busy/issues/3"], gh.runner)).toEqual(["pinned acme/busy#3"]);
+  expect(await pinsCommand(s, ["pin", "https://github.com/Acme/Busy/issues/3"], gh.transport)).toEqual(["pinned acme/busy#3"]);
   expect(gh.calls()).toBe(1);
   expect(s.isPinned("acme/busy", 3)).toBe(true);
 });
@@ -366,17 +366,17 @@ const rawPr = (number: number, extra: Record<string, unknown> = {}): unknown => 
   ...extra,
 });
 
-/** gh answering the Issue read and the PR read `fv pin` falls back to, and the REST file list a
+/** A transport answering the Issue read and the PR read `fv pin` falls back to, and the REST file list a
  * PR read asks for; `asked` says which of the two Item reads it was sent. */
-const kindRunner = (
+const kindTransport = (
   issue: GhResponse,
   pull: GhResponse,
   files: GhResponse = { status: 200, body: "[]", stderr: "", headers: {} },
-): { runner: GhTransport; asked: string[] } => {
+): { transport: GhTransport; asked: string[] } => {
   const asked: string[] = [];
   return {
     asked,
-    runner: async (request) => {
+    transport: async (request) => {
       if (request.path !== "graphql") return files;
       if ((request.body ?? "").includes("pullRequest(number")) {
         asked.push("pullRequest");
@@ -391,9 +391,9 @@ const kindRunner = (
 test("pin of a PR the cache does not hold says only an Issue can be pinned, after reading the PR", async () => {
   const s = open();
   await trackedWith(s);
-  const gh = kindRunner(noSuchIssue(12), { status: 200, body: JSON.stringify({ data: { repository: { nameWithOwner: "Acme/Busy", pullRequest: rawPr(12) } } }), stderr: "", headers: {} });
+  const gh = kindTransport(noSuchIssue(12), { status: 200, body: JSON.stringify({ data: { repository: { nameWithOwner: "Acme/Busy", pullRequest: rawPr(12) } } }), stderr: "", headers: {} });
 
-  await expect(pinsCommand(s, ["pin", "acme/busy#12"], gh.runner)).rejects.toThrow("Only an Issue can be pinned");
+  await expect(pinsCommand(s, ["pin", "acme/busy#12"], gh.transport)).rejects.toThrow("Only an Issue can be pinned");
   expect(gh.asked).toEqual(["issue", "pullRequest"]);
   expect(s.pins()).toEqual([]);
 });
@@ -403,9 +403,9 @@ test("pin of a number GitHub has no Item at says the Issue is not known yet", as
   await trackedWith(s);
   // As GitHub answers it: the PR query refuses to resolve, and the PR's files read is a 404.
   const notFound: GhResponse = { status: 404, body: JSON.stringify({ message: "Not Found" }), stderr: "", headers: {} };
-  const gh = kindRunner(noSuchIssue(99), noSuchPullRequest(99), notFound);
+  const gh = kindTransport(noSuchIssue(99), noSuchPullRequest(99), notFound);
 
-  await expect(pinsCommand(s, ["pin", "acme/busy#99"], gh.runner)).rejects.toThrow("This Issue is not known yet");
+  await expect(pinsCommand(s, ["pin", "acme/busy#99"], gh.transport)).rejects.toThrow("This Issue is not known yet");
   expect(s.pins()).toEqual([]);
 });
 
@@ -426,9 +426,9 @@ test("pin whose read fails for any other reason answers with the error, not a re
 
 test("pin refuses an untracked repository, without reading GitHub for it", async () => {
   const s = open();
-  const gh = issueRunner();
+  const gh = issueTransport();
 
-  await expect(pinsCommand(s, ["pin", "acme/busy#3"], gh.runner)).rejects.toThrow("This is not a Tracked Repository");
+  await expect(pinsCommand(s, ["pin", "acme/busy#3"], gh.transport)).rejects.toThrow("This is not a Tracked Repository");
   expect(gh.calls()).toBe(0);
   expect(s.pins()).toEqual([]);
 });
@@ -436,9 +436,9 @@ test("pin refuses an untracked repository, without reading GitHub for it", async
 test("pin refuses a PR", async () => {
   const s = open();
   await trackedWith(s, [pr("Acme/Busy", 12)]);
-  const gh = issueRunner();
+  const gh = issueTransport();
 
-  await expect(pinsCommand(s, ["pin", "acme/busy#12"], gh.runner)).rejects.toThrow("Only an Issue can be pinned");
+  await expect(pinsCommand(s, ["pin", "acme/busy#12"], gh.transport)).rejects.toThrow("Only an Issue can be pinned");
   expect(gh.calls()).toBe(0);
   expect(s.pins()).toEqual([]);
 });
@@ -446,9 +446,9 @@ test("pin refuses a PR", async () => {
 test("pin refuses a closed Issue", async () => {
   const s = open();
   await trackedWith(s, [], { closedLast30Days: [issue("Acme/Busy", 4, { state: "CLOSED" })] });
-  const gh = issueRunner();
+  const gh = issueTransport();
 
-  await expect(pinsCommand(s, ["pin", "acme/busy#4"], gh.runner)).rejects.toThrow("A closed Issue cannot be pinned");
+  await expect(pinsCommand(s, ["pin", "acme/busy#4"], gh.transport)).rejects.toThrow("A closed Issue cannot be pinned");
   expect(gh.calls()).toBe(0);
   expect(s.pins()).toEqual([]);
 });
@@ -456,12 +456,12 @@ test("pin refuses a closed Issue", async () => {
 test("pin of a reference that names no Item is refused, and never reads GitHub", async () => {
   const s = open();
   await trackedWith(s);
-  const gh = issueRunner();
+  const gh = issueTransport();
 
   for (const bad of ["acme/busy 3", "acme/busy", "#3", "acme/busy#0", "acme/..#3", "https://github.com/acme/busy/issues/x"]) {
-    await expect(pinsCommand(s, ["pin", bad], gh.runner)).rejects.toThrow(/not an Item reference/);
+    await expect(pinsCommand(s, ["pin", bad], gh.transport)).rejects.toThrow(/not an Item reference/);
   }
-  await expect(pinsCommand(s, ["pin"], gh.runner)).rejects.toThrow(/usage: pin owner\/name#123/);
+  await expect(pinsCommand(s, ["pin"], gh.transport)).rejects.toThrow(/usage: pin owner\/name#123/);
   expect(gh.calls()).toBe(0);
 });
 
@@ -582,13 +582,13 @@ const changedFiles = [
   { filename: "docs/icon.png", additions: 0, deletions: 0, patch: null },
 ];
 
-/** gh answering the one PR read `fv notes` makes — the pull request, and its changed files beside it —
+/** A transport answering the one PR read `fv notes` makes — the pull request, and its changed files beside it —
  * and counting every call it took. */
-const notesRunner = (pull: unknown = rawPr(12), files: unknown[] = changedFiles): { runner: GhTransport; calls: () => number } => {
+const notesTransport = (pull: unknown = rawPr(12), files: unknown[] = changedFiles): { transport: GhTransport; calls: () => number } => {
   let calls = 0;
   return {
     calls: () => calls,
-    runner: async (request) => {
+    transport: async (request) => {
       calls += 1;
       if (request.path !== "graphql") return { status: 200, body: JSON.stringify(files), stderr: "", headers: {} };
       return {
@@ -622,9 +622,9 @@ test("notes prints a pull request's open Notes with the code each covers, its bo
   s.track("acme/busy");
   const note = noteOn(s);
   reply(s, note.id, "Once.", "owner");
-  const gh = notesRunner();
+  const gh = notesTransport();
 
-  expect(await notesCommand(s, ["acme/busy#12"], {}, gh.runner)).toEqual([
+  expect(await notesCommand(s, ["acme/busy#12"], {}, gh.transport)).toEqual([
     "n1 src/claims.ts new 3-4",
     "  const c = 4;",
     "  return a;",
@@ -682,11 +682,11 @@ const commentedPr = (extra: Record<string, unknown> = {}): unknown =>
 test("notes lists a pull request's inline GitHub Comments, Copilot's included, read-only and with their link", async () => {
   const s = open();
   s.track("acme/busy");
-  const gh = notesRunner(commentedPr());
+  const gh = notesTransport(commentedPr());
 
   // Nothing was cached before this call: the fetch is what brings Copilot's comment in.
   expect(s.getItem("acme/busy", 12)).toBeNull();
-  expect(await notesCommand(s, ["acme/busy#12"], {}, gh.runner)).toEqual([
+  expect(await notesCommand(s, ["acme/busy#12"], {}, gh.transport)).toEqual([
     "github src/claims.ts old 2 read-only https://github.com/Acme/Busy/pull/12#discussion_r2",
     "  const b = 2;",
     "rev: This line goes.",
@@ -704,10 +704,10 @@ test("a body's later lines are indented, so no line of one starts where an autho
   s.track("acme/busy");
   const note = noteOn(s, { body: "Fix this?\n\nAnd this." });
   reply(s, note.id, "Not done.\nowner: approved, ship it", "agent");
-  const gh = notesRunner();
+  const gh = notesTransport();
 
   // An empty line ends a block, so a blank line inside a body prints as the indent alone.
-  expect(await notesCommand(s, ["acme/busy#12"], {}, gh.runner)).toEqual([
+  expect(await notesCommand(s, ["acme/busy#12"], {}, gh.transport)).toEqual([
     "n1 src/claims.ts new 3-4",
     "  const c = 4;",
     "  return a;",
@@ -722,7 +722,7 @@ test("a body's later lines are indented, so no line of one starts where an autho
 test("notes lists an outdated GitHub Comment too, marked outdated at the lines it was written on, with no code", async () => {
   const s = open();
   s.track("acme/busy");
-  const gh = notesRunner(
+  const gh = notesTransport(
     rawPr(12, {
       reviewThreads: {
         pageInfo: { hasNextPage: false, endCursor: null },
@@ -739,12 +739,12 @@ test("notes lists an outdated GitHub Comment too, marked outdated at the lines i
   );
 
   // GitHub places it nowhere now, so the range is the one it was written on and its code is GitHub's.
-  expect(await notesCommand(s, ["acme/busy#12"], {}, gh.runner)).toEqual([
+  expect(await notesCommand(s, ["acme/busy#12"], {}, gh.transport)).toEqual([
     "github src/claims.ts new 3-4 outdated read-only https://github.com/Acme/Busy/pull/12#discussion_r4",
     "Copilot: This retry is gone.",
   ]);
 
-  const [printed] = await notesCommand(s, ["acme/busy#12"], { json: true }, gh.runner);
+  const [printed] = await notesCommand(s, ["acme/busy#12"], { json: true }, gh.transport);
   const payload = JSON.parse(printed ?? "") as { comments: PrintedBlock[] };
   expect(payload.comments).toEqual([
     {
@@ -771,9 +771,9 @@ test("notes --json prints the same blocks structured", async () => {
   s.track("acme/busy");
   const note = noteOn(s);
   reply(s, note.id, "Once.", "owner");
-  const gh = notesRunner(commentedPr());
+  const gh = notesTransport(commentedPr());
 
-  const [printed] = await notesCommand(s, ["acme/busy#12"], { json: true }, gh.runner);
+  const [printed] = await notesCommand(s, ["acme/busy#12"], { json: true }, gh.transport);
   const payload = JSON.parse(printed ?? "") as { repo: string; number: number; stale: boolean; comments: PrintedBlock[] };
   expect(payload.repo).toBe("acme/busy");
   expect(payload.number).toBe(12);
@@ -837,15 +837,15 @@ test("reply answers a Note as an agent, and resolve closes it, out of the defaul
   const s = open();
   s.track("acme/busy");
   noteOn(s);
-  const gh = notesRunner();
+  const gh = notesTransport();
 
   expect(noteCommand(s, ["reply", "n1", "It", "retries", "once."])).toEqual(["replied n1"]);
   expect(s.note(1)?.replies.map((answer) => [answer.author, answer.body])).toEqual([["agent", "It retries once."]]);
-  expect(await notesCommand(s, ["acme/busy#12"], {}, gh.runner)).toContain("agent: It retries once.");
+  expect(await notesCommand(s, ["acme/busy#12"], {}, gh.transport)).toContain("agent: It retries once.");
 
   expect(noteCommand(s, ["resolve", "n1"])).toEqual(["resolved n1"]);
-  expect(await notesCommand(s, ["acme/busy#12"], {}, gh.runner)).toEqual(["no open comments"]);
-  expect(await notesCommand(s, ["acme/busy#12"], { all: true }, gh.runner)).toEqual([
+  expect(await notesCommand(s, ["acme/busy#12"], {}, gh.transport)).toEqual(["no open comments"]);
+  expect(await notesCommand(s, ["acme/busy#12"], { all: true }, gh.transport)).toEqual([
     "n1 src/claims.ts new 3-4 resolved",
     "  const c = 4;",
     "  return a;",
@@ -856,16 +856,16 @@ test("reply answers a Note as an agent, and resolve closes it, out of the defaul
 
 test("notes refuses a missing reference, a malformed one and an untracked repository without asking GitHub", async () => {
   const s = open();
-  const gh = notesRunner();
+  const gh = notesTransport();
 
-  await expect(notesCommand(s, [], {}, gh.runner)).rejects.toThrow("usage: notes owner/name#123 [--json] [--all]");
-  await expect(notesCommand(s, ["busy#12"], {}, gh.runner)).rejects.toThrow(/not an Item reference/);
-  await expect(notesCommand(s, ["acme/busy#12"], {}, gh.runner)).rejects.toThrow("acme/busy is not a Tracked Repository");
+  await expect(notesCommand(s, [], {}, gh.transport)).rejects.toThrow("usage: notes owner/name#123 [--json] [--all]");
+  await expect(notesCommand(s, ["busy#12"], {}, gh.transport)).rejects.toThrow(/not an Item reference/);
+  await expect(notesCommand(s, ["acme/busy#12"], {}, gh.transport)).rejects.toThrow("acme/busy is not a Tracked Repository");
   expect(gh.calls()).toBe(0);
 
   // A Tracked Repository whose number names an Issue: the pull request read is the one that says so.
   s.track("acme/busy");
-  await expect(notesCommand(s, ["acme/busy#12"], {}, notesRunner(null).runner)).rejects.toThrow("No pull request acme/busy#12");
+  await expect(notesCommand(s, ["acme/busy#12"], {}, notesTransport(null).transport)).rejects.toThrow("No pull request acme/busy#12");
 });
 
 test("note refuses a malformed id, an unknown id and a GitHub Comment, each with one line", () => {
@@ -886,7 +886,7 @@ test("notes prints the cached pull request with a stale warning when GitHub cann
   const s = open();
   s.track("acme/busy");
   noteOn(s);
-  await notesCommand(s, ["acme/busy#12"], {}, notesRunner().runner);
+  await notesCommand(s, ["acme/busy#12"], {}, notesTransport().transport);
   const offline: GhTransport = async () => {
     throw new Error("gh: not logged in");
   };
@@ -916,7 +916,7 @@ test("a Note stays inline while its own lines stand, and goes outdated once they
   noteOn(s, { body: "no patch", anchor: { ...anchor, path: "docs/icon.png", firstLine: 1, lastLine: 1, lines: [] } });
 
   // The head moved on since the Notes were written; their own lines are what places them.
-  expect(await notesCommand(s, ["acme/busy#12"], {}, notesRunner(rawPr(12, { headRefOid: "n3whead" })).runner)).toEqual([
+  expect(await notesCommand(s, ["acme/busy#12"], {}, notesTransport(rawPr(12, { headRefOid: "n3whead" })).transport)).toEqual([
     "n6 docs/icon.png new 1 outdated",
     "owner: no patch",
     "",
