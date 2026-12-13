@@ -24,7 +24,7 @@ import { createNote, deleteNote, deleteReply, editNote, editReply, commentsOn, n
 import type { Poller } from "../poller/index.ts";
 import type { Store } from "../store/index.ts";
 import { cutLeft } from "./cells.ts";
-import { cornerText, coverPanes, drawPane, drawRule, drawScrollMark, drawTabRow, splitPanes } from "./chrome.ts";
+import { cornerText, coverPanes, drawPane, drawPaneMarks, drawRule, drawScrollMark, drawTabRow, splitPanes } from "./chrome.ts";
 import { COMPOSER_LINE, composerBox, drawComposer } from "./composer.ts";
 import { gChord } from "./chord.ts";
 import {
@@ -663,26 +663,29 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
 
   /** Draws the Overview into `screenful`, its body laid out in `columns`, under its `rule`: the body
    * from `state.top`, the rule's marker for the lines above, the marker on the row the pane keeps for
-   * the lines below, and the page's own empty state. It owns the Overview's scroll — the clamp, the
-   * page and the maximum — so the wide page and the single pane both keep it one way. A body laid
-   * with wrapping off cuts each preformatted row at the pane's edge and steps it `state.left` columns
-   * to the left: the prose around it always wraps, and never moves. */
-  function drawOverview(frame: Frame, rule: Rect, screenful: Rect, item: Item, columns: number): void {
+   * the lines below, and the page's own empty state. A boxed pane (`rule` null) keeps neither: it uses
+   * every row the box gives it, and the box's own borders say what lies past it — the caller draws
+   * them with `drawPaneMarks`. It owns the Overview's scroll — the clamp, the page and the maximum —
+   * so the wide page and the single pane both keep it one way. A body laid with wrapping off cuts each
+   * preformatted row at the pane's edge and steps it `state.left` columns to the left: the prose around
+   * it always wraps, and never moves. */
+  function drawOverview(frame: Frame, rule: Rect | null, screenful: Rect, item: Item, columns: number): void {
     const muted = frame.styles.style(frame.theme.muted);
     const laid = lay(frame, item.body.trim(), columns, state.wrap);
     const rows = laid.lines;
     state.leftmost = Math.max(0, laid.wide - columns);
     if (state.left > state.leftmost) state.left = state.leftmost;
-    // While the body has more lines than the pane can show, the pane keeps its last row for the
-    // marker that says so, as the Preview keeps its box's bottom border: no body line is drawn
-    // under that row. A pane one row tall keeps its row for the body it has: nowhere to mark.
-    const marked = rows.length > screenful.rows && screenful.rows > 1;
+    // While the body has more lines than a pane with no border of its own can show, it keeps its last
+    // row for the marker that says so, as the Preview keeps its box's bottom border: no body line is
+    // drawn under that row. A boxed pane has a border to put the words in and keeps no row. A pane one
+    // row tall keeps its row for the body it has: nowhere to mark.
+    const marked = rule !== null && rows.length > screenful.rows && screenful.rows > 1;
     const pane: Rect = { ...screenful, rows: Math.max(0, screenful.rows - (marked ? 1 : 0)) };
     state.page = pageOf(pane.rows);
     state.max = Math.max(0, rows.length - pane.rows);
     if (state.top > state.max) state.top = state.max;
     // How far the Overview has scrolled, centred on the rule under its title, as the Preview says it.
-    if (state.top > 0) drawScrollMark(frame, rule, "↑", state.top);
+    if (rule !== null && state.top > 0) drawScrollMark(frame, rule, "↑", state.top);
     const shown = rows.slice(state.top, state.top + pane.rows);
     for (const [offset, row] of shown.entries()) {
       const line = laid.code[state.top + offset] ? cutLeft(row, state.left) : row;
@@ -811,13 +814,15 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
       drawRule(frame, rule);
       const overview = drawPane(frame, overviewBox, { title: TAB_LABEL.overview, focused: state.tab === "overview" });
       const history = drawPane(frame, historyBox, { title: TAB_LABEL.history, focused: state.tab === "history" });
-      // The Overview's scroll mark is centred over its own box, on the rule above the two.
-      drawOverview(frame, { ...overviewBox, y: tabsY + 1, rows: 1 }, overview, item, overview.columns);
+      // Each pane uses every row its box gives it, and the box says how far it is scrolled in its own
+      // borders: the lines above it in the top one, the ones below it in the bottom one.
+      drawOverview(frame, null, overview, item, overview.columns);
+      drawPaneMarks(frame, overviewBox, { title: TAB_LABEL.overview, above: state.top, below: state.max - state.top });
       // The History draws in the whole pane: its ages and its bands reach the pane's edge, and its
       // prose keeps the readable measure `drawHistory` caps it to. Only the pane with the keys bands
       // its cursor: the Overview is on screen beside it, and only one row may look selected.
       if (detail === null) loading(history);
-      else drawHistory(historyFor(detail), frame, history, state.tab === "history", now, panelLay());
+      else drawPaneMarks(frame, historyBox, { title: TAB_LABEL.history, ...drawHistory(historyFor(detail), frame, history, state.tab === "history", now, panelLay()) });
     }
 
     if (boxed) drawLinks(linksTab, frame, boxed, linksCache);
