@@ -10,14 +10,13 @@ import {
   notesCommand,
   parseInvocation,
   pinsCommand,
-  type Feedback,
 } from "./cli.ts";
 import skillText from "./skill.md" with { type: "text" };
 import type { Clock } from "./clock.ts";
 import { EPOCH, fakeClock } from "./fake-clock.ts";
 import type { GhResponse, GhRunner, Item, ItemDetail, ListedPR, RepoItems } from "./github/index.ts";
 import { NOTHING, NO_REPOSITORIES } from "./home.ts";
-import { createNote, reply, type NewNote, type Note } from "./notes.ts";
+import { createNote, reply, type Feedback, type NewNote, type Note } from "./notes.ts";
 import { openStore, type Store } from "./store/index.ts";
 
 let store: Store | undefined;

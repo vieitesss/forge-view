@@ -5,10 +5,10 @@
 // skill for an agent. The command line is what an agent reads instead of drawing a screen.
 
 import { systemClock, type Clock } from "./clock.ts";
-import { fetchItem, GHOST_AUTHOR, spawnRunner, unresolved, type GhRunner, type ItemDetail } from "./github/index.ts";
+import { fetchItem, spawnRunner, unresolved, type GhRunner, type ItemDetail } from "./github/index.ts";
 import { NOTHING, NO_REPOSITORIES, ago, homeSection, type HomeSection } from "./home.ts";
 import { itemMark } from "./marks.ts";
-import { linesOn, noteId, notesOn, parseNoteId, placeNote, reply, resolveNote, type NoteSide } from "./notes.ts";
+import { feedbackOn, GITHUB, noteId, parseNoteId, reply, resolveNote, type Feedback } from "./notes.ts";
 import { parseItemText, parseRepo, repoId } from "./repo-id.ts";
 import skill from "./skill.md" with { type: "text" };
 import type { PinOutcome, Store } from "./store/index.ts";
@@ -283,44 +283,11 @@ export interface NotesFlags {
   all?: boolean;
 }
 
-/**
- * One block `fv notes` prints: a Note the store holds, or an inline GitHub Comment GitHub holds. Both
- * speak one side word — `old` or `new` — so a reader never has to know GitHub's `LEFT` and `RIGHT`.
- */
-export interface Feedback {
-  kind: "note" | "github";
-  /** `n12` for a Note; `github` for a GitHub Comment, the id a write refuses. */
-  id: string;
-  /** Who wrote the body: `owner` or `agent` for a Note, a GitHub login for a comment, `ghost` when
-   * GitHub gave none. */
-  author: string;
-  path: string;
-  side: NoteSide;
-  firstLine: number;
-  lastLine: number;
-  /** The Note's lines no longer stand where it was written, or GitHub no longer places the GitHub
-   * Comment on the Diff. An outdated GitHub Comment's lines are GitHub's, so its `lines` are empty. */
-  outdated: boolean;
-  resolved: boolean;
-  /** A GitHub Comment's link on GitHub; null for a Note, which GitHub never sees. */
-  url: string | null;
-  /** A GitHub Comment is GitHub's to answer, so Forge View only reads it. */
-  readOnly: boolean;
-  /** The code the block covers: a Note's stored lines, an inline GitHub Comment's lines from the current
-   * patch, and none for an outdated one, whose lines this does not read from GitHub. */
-  lines: string[];
-  body: string;
-  replies: Array<{ author: string; body: string }>;
-}
-
 /** What `fv notes` says when the pull request holds no open feedback. */
 const NO_FEEDBACK = "no open feedback";
 
 /** What `fv notes` says first when GitHub could not be read: what follows is the cache's. */
 const STALE = "warning: GitHub could not be reached, so this is the cached pull request";
-
-/** The id a GitHub Comment is listed under, and the one a write refuses. */
-const GITHUB = "github";
 
 /** What writing to a GitHub Comment says: it lives on GitHub, and nothing here writes to GitHub. */
 const GITHUB_READ_ONLY = "GitHub Comments are read-only: fv answers Notes only";
@@ -346,72 +313,6 @@ async function pullRequestDetail(
     return { detail: cached.value, stale: true };
   }
 }
-
-/**
- * A pull request's open feedback: the Notes the store holds placed against the changed files now, and
- * the inline GitHub Comments GitHub has not resolved, in the Diff's order. `all` adds the resolved
- * ones. A GitHub Comment GitHub no longer places on the Diff is listed like an outdated Note: marked
- * outdated, at the lines it was written on, with no code lines, which GitHub holds and this does not
- * read.
- */
-function feedbackOn(store: Store, repo: string, number: number, detail: ItemDetail, all: boolean): Feedback[] {
-  const fromNotes = notesOn(store, repo, number).flatMap((note): Feedback[] => {
-    if (note.resolved && !all) return [];
-    return [
-      {
-        kind: "note",
-        id: noteId(note.id),
-        author: note.author,
-        path: note.anchor.path,
-        side: note.anchor.side,
-        firstLine: note.anchor.firstLine,
-        lastLine: note.anchor.lastLine,
-        outdated: placeNote(note, detail.files) === "outdated",
-        resolved: note.resolved,
-        url: null,
-        readOnly: false,
-        lines: note.anchor.lines,
-        body: note.body,
-        replies: note.replies.map((answer) => ({ author: answer.author, body: answer.body })),
-      },
-    ];
-  });
-  const fromGitHub = detail.reviewThreads.flatMap((thread): Feedback[] => {
-    const [first, ...answers] = thread.comments;
-    if (first === undefined || (thread.resolved && !all)) return [];
-    const side: NoteSide = thread.diffSide === "LEFT" ? "old" : "new";
-    // Where GitHub places it now, or — once GitHub marks it outdated, or gives it no line at all — the
-    // lines it was written on.
-    const inline = thread.line !== null && !thread.outdated;
-    const lastLine = inline ? thread.line : (thread.originalLine ?? thread.line);
-    if (lastLine === null) return [];
-    const firstLine = (inline ? thread.startLine : (thread.originalStartLine ?? thread.originalLine)) ?? lastLine;
-    return [
-      {
-        kind: "github",
-        id: GITHUB,
-        author: first.author ?? GHOST_AUTHOR,
-        path: thread.path,
-        side,
-        firstLine,
-        lastLine,
-        outdated: !inline,
-        resolved: thread.resolved,
-        url: first.url,
-        readOnly: true,
-        lines: inline ? linesOn(detail.files, thread.path, side, firstLine, lastLine) : [],
-        body: first.body,
-        replies: answers.map((answer) => ({ author: answer.author ?? GHOST_AUTHOR, body: answer.body })),
-      },
-    ];
-  });
-  return [...fromNotes, ...fromGitHub].sort(byPlacement);
-}
-
-/** The Diff's order: by file, then by line; a Note and a GitHub Comment on one line keep the order
- * they were gathered in. */
-const byPlacement = (a: Feedback, b: Feedback): number =>
-  a.path === b.path ? a.firstLine - b.firstLine || a.lastLine - b.lastLine : a.path < b.path ? -1 : 1;
 
 /** The indent a body's later lines carry: four spaces, distinct from the two a code line carries, so
  * no line of a body or a reply can start at column 0 where an `author: ` line opens one. */
