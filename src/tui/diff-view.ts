@@ -447,8 +447,9 @@ function pushBox(lines: Line[], box: Box): void {
 /** Where an outdated box was written: its line or its lines, with the path when nothing above the box
  * names the file — the Diff's tail section, or a GitHub Comment, which shows no code of its own. */
 function anchorOf(box: Box, named: boolean): string {
-  const lines = linesNamed(box.firstLine, box.lastLine);
-  return named && box.kind === "note" ? lines : `${box.path} · ${lines}`;
+  const { firstLine, lastLine, kind, path } = box.feedback;
+  const lines = linesNamed(firstLine, lastLine);
+  return named && kind === "note" ? lines : `${path} · ${lines}`;
 }
 
 /**
@@ -464,8 +465,8 @@ function pushOutdated(lines: Line[], boxes: readonly Box[], named: boolean): voi
     lines.push({ kind: "row", row: { kind: "note", old: null, new: null, text: anchorOf(box, named) } });
     // A Note kept the text of the lines it was written on; a GitHub Comment's are GitHub's, which the
     // Diff does not read, so its anchor above stands for them.
-    box.lines.forEach((text, at) =>
-      lines.push({ kind: "quote", row: { kind: "ctx", old: box.side === "old" ? box.firstLine + at : null, new: box.side === "new" ? box.firstLine + at : null, text } }),
+    box.feedback.lines.forEach((text, at) =>
+      lines.push({ kind: "quote", row: { kind: "ctx", old: box.feedback.side === "old" ? box.feedback.firstLine + at : null, new: box.feedback.side === "new" ? box.feedback.firstLine + at : null, text } }),
     );
     pushBox(lines, box);
   }
@@ -492,10 +493,13 @@ function diffLines(view: DiffView): Line[] {
   for (const entry of view.files) {
     lines.push({ kind: "file", entry });
     if (view.folded.has(entry.file.path)) continue;
-    const boxes = view.boxes.filter((box) => box.path === entry.file.path);
+    const boxes = view.boxes.filter((box) => box.feedback.path === entry.file.path);
     // The boxes a drawn line closes under: the ones whose last line, on their own side, it shows.
     const under = (numbers: { old: number | null; new: number | null }): void => {
-      for (const box of boxes) if (!box.outdated && numbers[box.side] === box.lastLine) pushBox(lines, box);
+      for (const box of boxes) {
+        const { outdated, side, lastLine } = box.feedback;
+        if (!outdated && numbers[side] === lastLine) pushBox(lines, box);
+      }
     };
     if (!entry.rows.length) {
       lines.push({ kind: "row", row: { kind: "note", old: null, new: null, text: NO_PATCH } });
@@ -515,12 +519,12 @@ function diffLines(view: DiffView): Line[] {
         }
       }
     }
-    pushOutdated(lines, boxes.filter((box) => box.outdated), true);
+    pushOutdated(lines, boxes.filter((box) => box.feedback.outdated), true);
   }
   // Outdated feedback on a file this PR no longer changes has no header to hang a section under: it
   // gets the Diff's own, at the end.
   const changed = new Set(view.files.map((entry) => entry.file.path));
-  pushOutdated(lines, view.boxes.filter((box) => box.outdated && !changed.has(box.path)), false);
+  pushOutdated(lines, view.boxes.filter((box) => box.feedback.outdated && !changed.has(box.feedback.path)), false);
   lineLists++;
   drawn = { files: view.files, folded, split: view.showsSplit, boxes: view.boxes, boxFolds, lines };
   return lines;
@@ -685,8 +689,8 @@ function drawTree(frame: Frame, rect: Rect, view: DiffView): void {
   // handled, and a GitHub Comment is GitHub's to answer, so neither is counted.
   const open = new Map<string, number>();
   for (const box of view.boxes) {
-    if (!openNote(box)) continue;
-    open.set(box.path, (open.get(box.path) ?? 0) + 1);
+    if (!openNote(box.feedback)) continue;
+    open.set(box.feedback.path, (open.get(box.feedback.path) ?? 0) + 1);
   }
 
   const rows = treeRows(view);
@@ -747,7 +751,7 @@ function drawPatch(frame: Frame, rect: Rect, view: DiffView, theme: Theme, now: 
   // A Note the owner just wrote takes the cursor, under the rows it covers, on the first frame that
   // holds it: the page reads the store's boxes for this frame, so the box is in the list now.
   if (view.revealNote !== null) {
-    const at = lines.findIndex((line) => line.kind === "box" && line.box.id === view.revealNote);
+    const at = lines.findIndex((line) => line.kind === "box" && line.box.feedback.id === view.revealNote);
     if (at >= 0) view.diff.cursor = at;
     view.revealNote = null;
   }
@@ -791,7 +795,7 @@ function drawPatch(frame: Frame, rect: Rect, view: DiffView, theme: Theme, now: 
   const boxesAt = (each: DiffFile): Box[] => {
     const known = noted.get(each);
     if (known !== undefined) return known;
-    const boxes = view.boxes.filter((box) => !box.outdated && box.path === each.file.path);
+    const boxes = view.boxes.filter((box) => !box.feedback.outdated && box.feedback.path === each.file.path);
     noted.set(each, boxes);
     return boxes;
   };
@@ -1371,7 +1375,7 @@ function foldedFile(lines: readonly Line[], view: DiffView, step: 1 | -1): strin
     const line = lines[at]!;
     if (line.kind !== "file") continue;
     const path = line.entry.file.path;
-    if (!view.folded.has(path) || !view.boxes.some((box) => box.path === path)) continue;
+    if (!view.folded.has(path) || !view.boxes.some((box) => box.feedback.path === path)) continue;
     if (step > 0 ? at < view.diff.cursor : at >= view.diff.cursor) continue;
     if (pick === null || (step > 0 ? at < pick.at : at > pick.at)) pick = { at, path };
   }
@@ -1639,15 +1643,15 @@ function boxActionKey(view: DiffView, key: Key, plain: boolean): boolean {
 
 /** One box key on the entry `at` of `box`: the Note itself at 0, a reply under it after that. */
 function boxAction(view: DiffView, act: BoxAct, box: Box, at: number): boolean {
-  if (box.kind === "github") {
+  const { kind, note, resolved } = box.feedback;
+  if (kind === "github") {
     view.notice = GITHUB_READ_ONLY;
     return true;
   }
   const notes = view.notes;
-  const note = box.note;
   if (notes === null || note === null) return false;
   if (act === "r") return replyTo(view, box, note);
-  if (act === "x") return setResolved(view, box.resolved ? notes.reopen(note) : notes.resolve(note));
+  if (act === "x") return setResolved(view, resolved ? notes.reopen(note) : notes.resolve(note));
   // `e` and `d` act on one row: the Note's own body, or one reply under it.
   const entry = box.entries[at]!;
   if (!ownerWrote(entry.author)) {
@@ -1663,13 +1667,15 @@ function boxAction(view: DiffView, act: BoxAct, box: Box, at: number): boolean {
 }
 
 /** Opens the composer on a reply to `note`, about the lines `box` sits on. */
-const replyTo = (view: DiffView, box: Box, note: number): boolean =>
-  openComposer(view, { lead: "Reply on", path: box.path, firstLine: box.firstLine, lastLine: box.lastLine }, { kind: "reply", note });
+const replyTo = (view: DiffView, box: Box, note: number): boolean => {
+  const { path, firstLine, lastLine } = box.feedback;
+  return openComposer(view, { lead: "Reply on", path, firstLine, lastLine }, { kind: "reply", note });
+};
 
 /** Opens the composer on the body of the entry `at`, so the owner can change what it says. */
 function editEntry(view: DiffView, box: Box, note: number, at: number): boolean {
   const entry = box.entries[at]!;
-  const { path, firstLine, lastLine } = box;
+  const { path, firstLine, lastLine } = box.feedback;
   if (at === 0) return openComposer(view, { lead: "Edit Note on", path, firstLine, lastLine }, { kind: "editNote", note }, entry.body);
   if (entry.id === null) return false;
   return openComposer(view, { lead: "Edit reply on", path, firstLine, lastLine }, { kind: "editReply", reply: entry.id }, entry.body);
