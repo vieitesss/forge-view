@@ -413,8 +413,20 @@ function feedbackOn(store: Store, repo: string, number: number, detail: ItemDeta
 const byPlacement = (a: Feedback, b: Feedback): number =>
   a.path === b.path ? a.firstLine - b.firstLine || a.lastLine - b.lastLine : a.path < b.path ? -1 : 1;
 
+/** The indent a body's later lines carry: four spaces, distinct from the two a code line carries, so
+ * no line of a body or a reply can start at column 0 where an `author: ` line opens one. */
+const BODY_INDENT = "    ";
+
+/** One body or reply as text: the author and the body's first line on column 0, then every later line
+ * indented. A blank line inside the body prints as the indent alone, so an empty line still marks
+ * where a block ends. */
+function saidBy(author: string, body: string): string[] {
+  const [first = "", ...later] = body.split("\n");
+  return [`${author}: ${first}`, ...later.map((line) => (line === "" ? BODY_INDENT : `${BODY_INDENT}${line}`))];
+}
+
 /** One block of `fv notes`: a line saying what and where, the code it covers, then its body and its
- * replies, each prefixed by its author. */
+ * replies, each opened by its author. */
 function feedbackBlock(entry: Feedback): string[] {
   const range = entry.firstLine === entry.lastLine ? `${entry.firstLine}` : `${entry.firstLine}-${entry.lastLine}`;
   const marks = [
@@ -427,8 +439,8 @@ function feedbackBlock(entry: Feedback): string[] {
   return [
     header,
     ...entry.lines.map((line) => `  ${line}`),
-    `${entry.author}: ${entry.body}`,
-    ...entry.replies.map((answer) => `${answer.author}: ${answer.body}`),
+    ...saidBy(entry.author, entry.body),
+    ...entry.replies.flatMap((answer) => saidBy(answer.author, answer.body)),
   ];
 }
 
