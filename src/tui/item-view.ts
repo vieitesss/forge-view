@@ -65,6 +65,7 @@ import { pageOf } from "./page.ts";
 import { palette, type Palette } from "./palette.ts";
 import type { HelpEntry, HelpSection, Intent, PaneIntent, Screen, ScreenDeps } from "./screen.ts";
 import { EVERYWHERE } from "./screen.ts";
+import { keepWrap, keyWrap, wrapOf } from "./wrap.ts";
 
 /** What the footer says while `U`'s question waits: it holds the page, so it says the whole footer
  * and the app adds nothing to it. */
@@ -252,14 +253,6 @@ const SPLIT_DEFAULT = OVERVIEW_COLUMNS;
 const SPLIT_MIN = 60;
 const SPLIT_GAP = 40;
 
-/** Whether the Overview wraps its preformatted lines, kept between runs: `on` or `off`, and anything
- * else — nothing at all on a first run — is on, as the Preview always wraps. */
-const OVERVIEW_WRAP_SETTING = "tui.overview.wrap";
-
-/** How far `←`/`→` step the Overview's code sideways with wrapping off: four columns, as the split's
- * own keys step it. */
-const LEFT_STEP = 4;
-
 /** The split the store remembers, and the one the page draws in `columns`: the Overview's width is
  * the split, and the History keeps at least `SPLIT_GAP` columns less the divider's one. Something
  * that is not a count of columns at all is the default. */
@@ -332,7 +325,7 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
     split: rememberedSplit(deps.store.setting(SPLIT_SETTING)),
     /** Whether the Overview wraps its preformatted lines: the store's, until `w` turns it the other
      * way. With it off each code line is one row, cut at the pane's edge. */
-    wrap: deps.store.setting(OVERVIEW_WRAP_SETTING) !== "off",
+    wrap: wrapOf(deps.store),
     /** How far the Overview's code is stepped sideways with wrapping off: the columns before it, and
      * how far it can go, as the last draw found it. A wrapped body has nothing off to the side. */
     left: 0,
@@ -490,7 +483,7 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
   const rememberSplit = (width: number | null): void => deps.store.putSetting(SPLIT_SETTING, String(width ?? SPLIT_DEFAULT));
 
   /** What the store keeps of the wrap: on or off, for the next Item and the next start. */
-  const rememberWrap = (wrap: boolean): void => deps.store.putSetting(OVERVIEW_WRAP_SETTING, wrap ? "on" : "off");
+  const rememberWrap = (wrap: boolean): void => keepWrap(deps.store, wrap);
 
   /**
    * The mouse on the wide page: the left button on the divider's column takes the split, a drag
@@ -1068,22 +1061,10 @@ export function keyOverview(overview: OverviewScroll, input: Key, rememberWrap: 
   if ((input.ctrl && input.text === "d") || (plain && input.text === "d")) return scroll(overview.top + overview.page);
   if ((input.ctrl && input.text === "u") || (plain && input.text === "u")) return scroll(overview.top - overview.page);
   if (plain && input.text === "G") return scroll(overview.max);
-  // `w` is the Overview's own choice, as the Diff's is: preformatted lines wrap, or are one row
-  // each cut at the pane's edge, from then on. Nothing is off to the side while they wrap.
-  if (plain && input.alone && input.text === "w") {
-    overview.wrap = !overview.wrap;
-    overview.left = 0;
-    rememberWrap(overview.wrap);
-    return true;
-  }
-  // `←`/`→` step the code sideways while it does not wrap: the prose beside it stays where it is,
-  // and a wrapped body has nothing off to the side to show.
-  if (input.name === "left" || input.name === "right") {
-    if (overview.wrap) return true;
-    overview.left = Math.max(0, Math.min(overview.leftmost, overview.left + (input.name === "right" ? LEFT_STEP : -LEFT_STEP)));
-    return true;
-  }
-  return false;
+  // `w` is the Overview's own choice, as the Diff's is, and the Preview shares the one setting: code
+  // lines wrap, or are one row each cut at the pane's edge, from then on, and `←`/`→` step them
+  // sideways while they do not.
+  return keyWrap(overview, input, rememberWrap);
 }
 
 /** What the page's own actions act on: the Item the page draws, the footer's last words and the two

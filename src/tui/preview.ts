@@ -8,12 +8,14 @@ import { GHOST_AUTHOR, linkRows, type Item, type ListedPR } from "../github/inde
 import { ago } from "../home.ts";
 import { itemMark, type Tone } from "../marks.ts";
 import type { Store } from "../store/index.ts";
+import { cutLeft } from "./cells.ts";
 import { drawPane, drawScrollMark } from "./chrome.ts";
 import { drawn, flagWords, type Drawn } from "./icons.ts";
 import type { ItemRow } from "./item-list.ts";
 import type { Lay } from "./markdown.ts";
 import { pageOf } from "./page.ts";
 import { palette } from "./palette.ts";
+import { keyWrap, type Wrapped } from "./wrap.ts";
 
 /** Under this many columns the Preview hides and the list takes the screen (ADR 0006). */
 export const PREVIEW_MIN_COLUMNS = 100;
@@ -44,7 +46,7 @@ export interface RepoPreview {
 const REPO_HINT = "enter opens its pull requests";
 
 /** Where the Preview is scrolled, and how far it can go: the screen owns it, the Preview moves it. */
-export interface PreviewView {
+export interface PreviewView extends Wrapped {
   /** The body's first line on screen. */
   top: number;
   /** How far the body can scroll, as the last draw found it. */
@@ -95,15 +97,17 @@ export function repoPreview(store: Pick<Store, "getRepo" | "pins">, repo: string
 
 /**
  * Applies the keys the Preview answers wherever it is drawn — `J`/`K` one line, `D`/`U` half a
- * page — and says whether the key was one of them.
+ * page, and `w` the wrapping of its code — and, while the keys are in the Preview, the `←`/`→` that
+ * step that code sideways with wrapping off. Says whether the key was one of them; `w` is the
+ * Overview's one choice too, so `remember` keeps it for both.
  */
-export function keyPreview(view: PreviewView, input: Key): boolean {
+export function keyPreview(view: PreviewView, input: Key, focused: boolean, remember: (wrap: boolean) => void): boolean {
   if (input.ctrl || input.alt) return false;
   if (input.text === "J") view.top = Math.min(view.max, view.top + 1);
   else if (input.text === "K") view.top = Math.max(0, view.top - 1);
   else if (input.text === "D") view.top = Math.min(view.max, view.top + view.page);
   else if (input.text === "U") view.top = Math.max(0, view.top - view.page);
-  else return false;
+  else return keyWrap(view, input, remember, focused);
   return true;
 }
 
@@ -223,11 +227,18 @@ export function drawPreview(
   const body: Rect = { x: inner.x, y, columns: inner.columns, rows: Math.max(0, inner.y + inner.rows - y) };
   view.page = pageOf(body.rows);
   const source = item.body.trim();
-  const rows = source ? lay(frame, source, inner.columns).lines : [];
+  const laid = source ? lay(frame, source, inner.columns, view.wrap) : null;
+  const rows = laid ? laid.lines : [];
+  // With wrapping off each preformatted row is one row cut at the pane's edge and stepped `view.left`
+  // columns to the left; the prose around it always wraps, and never moves. A wrapped body has
+  // nothing off to the side, and `lay` marks no row of it: every line is drawn whole.
+  view.leftmost = Math.max(0, (laid?.wide ?? 0) - inner.columns);
+  if (view.left > view.leftmost) view.left = view.leftmost;
   const max = Math.max(0, rows.length - body.rows);
   if (view.top > max) view.top = max;
   view.max = max;
-  drawLines(frame, body, rows, view.top);
+  const shown = rows.slice(view.top, view.top + body.rows).map((row, at) => (laid?.code[view.top + at] ? cutLeft(row, view.left) : row));
+  drawLines(frame, body, shown);
 
   // Where the scroll stands, centred: the body's lines above it on the blank row over the body,
   // between dashed rules so it reads apart from the header and the body; the ones below it in
