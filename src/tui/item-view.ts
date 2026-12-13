@@ -24,7 +24,7 @@ import type { Poller } from "../poller/index.ts";
 import type { Store } from "../store/index.ts";
 import { cutLeft } from "./cells.ts";
 import { cornerText, coverPanes, drawPane, drawRule, drawScrollMark, drawTabRow, splitPanes } from "./chrome.ts";
-import { COMPOSER_LINE, COMPOSER_SECTIONS, composerBox, drawComposer } from "./composer.ts";
+import { COMPOSER_LINE, composerBox, drawComposer } from "./composer.ts";
 import { gChord } from "./chord.ts";
 import {
   DIFF_HINTS,
@@ -996,13 +996,11 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
     help: () =>
       state.missing
         ? MISSING_HELP
-        : composing()
-          ? COMPOSER_SECTIONS
-          : state.tab === "diff" && hasDiff()
-            ? DIFF_TAB_HELP
-            : state.tab === "history"
-              ? historyHelp(panes(state.columns))
-              : overviewHelp(panes(state.columns)),
+        : state.tab === "diff" && hasDiff()
+          ? DIFF_TAB_HELP
+          : state.tab === "history"
+            ? historyHelp(panes(state.columns))
+            : overviewHelp(panes(state.columns)),
     // Only a screen with an edge to drag takes the mouse: the page's two panes from `WIDE_COLUMNS`
     // up on every tab but the Diff's, and the Diff's own tree, which `t` hides and a composer covers.
     wantsMouse: () =>

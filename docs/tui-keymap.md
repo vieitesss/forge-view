@@ -2,11 +2,11 @@
 
 Key bindings for the TUI front end, matching the `help()` entries in `src/tui/`. `?` draws them as
 the named sections this file's headings name — `Everywhere`, `Home`, `Repository view`, `Item page`,
-`History`, `Diff`, `Diff, tree focused`, `Diff, diff focused`, `Diff, on a box`, `Note composer`,
-`Search` — under a title
-that names
-the screen (`Keys on the Diff`). Each heading's table names every key its help section draws, so a
-key every screen answers is in `Everywhere` and in the section of the screen that answers it.
+`History`, `Diff`, `Diff, tree focused`, `Diff, diff focused`, `Diff, on a box`, `Search` — under a title
+that names the screen (`Keys on the Diff`). Each heading's table names every key its help section draws,
+so a key every screen answers is in `Everywhere` and in the section of the screen that answers it.
+`Note composer` is the one heading with no section to draw: the box holds `?` as the text a body asks
+its question with.
 
 ## Everywhere
 
@@ -165,7 +165,8 @@ message and nothing is written. Off a box, `d` is the half page it is everywhere
 
 What `c` opens over the Diff — and `r` and `e` on a box: a Note's body, on the lines the box's border
 names. It holds every key while it is open, the mouse included, `?` as the text a body asks its question
-with — `ctrl-c` is the one key the app still answers, so the help is not reachable from the box.
+with — `ctrl-c` is the one key the app still answers, so these keys are documented here and nowhere in
+the box.
 
 | Key | Action |
 |---|---|
