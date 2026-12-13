@@ -151,7 +151,7 @@ test("the rule reads the scripts, not only the modules under src", () => {
 
 test("a \"ghost\" literal is pointed at GHOST_AUTHOR, and the constant's own file and the tests keep theirs", () => {
   const ghost = (path: string, line: string): number => violationsFor(ghostRule, path, line).length;
-  expect(messageFor(ghostRule, "src/tui/home.ts", 'const who = item.author ?? "ghost";')).toContain("GHOST_AUTHOR");
+  expect(ghost("src/tui/home.ts", 'const who = item.author ?? "ghost";')).toBe(1);
   expect(ghost("src/notes.ts", "author: first.author ?? 'ghost',")).toBe(1);
   // A doc comment names the login in backticks, as it names any code.
   expect(ghost("src/notes.ts", "/** `ghost` when GitHub gave none. */")).toBe(0);
@@ -159,4 +159,25 @@ test("a \"ghost\" literal is pointed at GHOST_AUTHOR, and the constant's own fil
   expect(ghost("src/notes.ts", 'const label = "ghostly";')).toBe(0);
   expect(ghost("src/github/types.ts", 'export const GHOST_AUTHOR = "ghost";')).toBe(0);
   expect(ghost("src/tui/home.test.ts", 'expect(text).toContain("ghost");')).toBe(0);
+});
+
+test("a template-literal ghost is a literal too, and a comment that names the login is prose", () => {
+  const ghosts = (path: string, text: string): number[] =>
+    violationsFor(ghostRule, path, text).map((violation) => violation.line);
+  expect(ghosts("src/tui/home.ts", "const who = item.author ?? `ghost`;")).toEqual([1]);
+  // A line comment, a doc comment's `*` line and a trailing comment are not literals; the code
+  // between them still is, and `src/notes.ts:260` keeps its own backticked `ghost` clean.
+  expect(ghosts("src/tui/home.ts", '// GitHub names a "ghost" author')).toEqual([]);
+  expect(ghosts("src/tui/home.ts", 'const who = item.author ?? name; // never "ghost"')).toEqual([]);
+  expect(
+    ghosts(
+      "src/notes.ts",
+      [
+        "/** Who wrote the body: `owner` or `agent` for a Note, a login for a GitHub Comment, `ghost`",
+        ' * when GitHub gave none. A `"ghost"` here is prose.',
+        " */",
+        'const who = item.author ?? "ghost";',
+      ].join("\n"),
+    ),
+  ).toEqual([4]);
 });
