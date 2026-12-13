@@ -40,6 +40,10 @@ export interface ListSpec<T> {
    * does something else leaves it out. A Preview that `beside` says takes no keys keeps `tab` in
    * the list while it is drawn. */
   tabFocus?: boolean;
+  /** What a screen's own keys make of the key that follows a lone `g` — the Repository view's `gp`
+   * and `gi` — asked before the list's own keys see it. `gg` is the skeleton's, and a screen
+   * without chords of its own leaves this out. */
+  second?(key: Key): Intent | true | false;
 }
 
 /** The body's two columns: the list, and the Preview beside it, or null when the body is too narrow
@@ -212,6 +216,12 @@ export function createListScreen<T>(spec: ListSpec<T>, deps: ListDeps): ListScre
     const answer = chord.feed(input);
     if (answer === "held") return true;
     if (answer === "gg") return preview ? scroll(0) : moved(spec.start(stops));
+    // The key that followed a lone `g` is the screen's own to answer where it has a chord — `gp` and
+    // `gi` on the Repository view — before the list's keys see it, as the page's `go`/`gh`/`gd` are.
+    if (answer === "second" && spec.second !== undefined) {
+      const own = spec.second(input);
+      if (own !== false) return own;
+    }
     const to = movedTo(preview ? view.top : here, preview ? view.page : page, input, preview ? view.max : last);
     if (to === "last") return preview ? scroll(view.max) : moved(spec.end(stops));
     if (to !== null) return preview ? scroll(to) : moved(to);
