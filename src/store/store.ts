@@ -11,7 +11,7 @@ import { dirname, join } from "node:path";
 
 import { systemClock, type Clock } from "../clock.ts";
 import { CACHE_SCHEMA_VERSION, type Item, type ItemDetail, type RepoItems } from "../github/index.ts";
-import type { NewNote, Note, NoteAnchor, NoteAuthor } from "../notes.ts";
+import type { NewNote, Note, NoteAnchor, NoteAuthor, NoteReply } from "../notes.ts";
 import { foldRepo, repoId } from "../repo-id.ts";
 
 // On a `CACHE_SCHEMA_VERSION` mismatch the cache tables are dropped and recreated; the Allowlist,
@@ -96,6 +96,15 @@ export interface Store {
    * Note — its repository untracked, say — so no reply outlives untrack either.
    */
   addReply(id: number, author: NoteAuthor, body: string): Note | null;
+  /** One reply by its store id; null when the store holds none. */
+  reply(id: number): NoteReply | null;
+  /**
+   * Replaces a reply's body and moves its `updatedAt`, answering the Note it hangs under; null when
+   * the store holds no such reply, or the repository it belongs to left the Allowlist.
+   */
+  editReply(id: number, body: string): Note | null;
+  /** Deletes one reply and leaves its Note; false when the store held no such reply. */
+  deleteReply(id: number): boolean;
   close(): void;
 }
 
@@ -260,6 +269,11 @@ export function openStore(
   const insertReplyRow = db.query<unknown, [number, string, string, number, number]>(
     "INSERT INTO note_reply (note_id, author, body, created_at, updated_at) VALUES (?, ?, ?, ?, ?)",
   );
+  const selectReply = db.query<ReplyRow, [number]>("SELECT * FROM note_reply WHERE id = ?");
+  const updateReplyBody = db.query<unknown, [string, number, number]>(
+    "UPDATE note_reply SET body = ?, updated_at = ? WHERE id = ?",
+  );
+  const deleteReplyRow = db.query<unknown, [number]>("DELETE FROM note_reply WHERE id = ?");
   const updateNoteBody = db.query<unknown, [string, number, number]>("UPDATE note SET body = ?, updated_at = ? WHERE id = ?");
   const updateNoteResolved = db.query<unknown, [number, number, number]>(
     "UPDATE note SET resolved = ?, updated_at = ? WHERE id = ?",
@@ -270,6 +284,15 @@ export function openStore(
   const deleteRepoReplies = db.query<unknown, [string]>(
     "DELETE FROM note_reply WHERE note_id IN (SELECT id FROM note WHERE repo = ?)",
   );
+
+  const toReply = (row: ReplyRow): NoteReply => ({
+    id: row.id,
+    noteId: row.note_id,
+    author: row.author,
+    body: row.body,
+    createdAt: new Date(row.created_at),
+    updatedAt: new Date(row.updated_at),
+  });
 
   const toNote = (row: NoteRow, replies: ReplyRow[]): Note => ({
     id: row.id,
@@ -288,14 +311,7 @@ export function openStore(
     resolved: row.resolved !== 0,
     createdAt: new Date(row.created_at),
     updatedAt: new Date(row.updated_at),
-    replies: replies.map((reply) => ({
-      id: reply.id,
-      noteId: reply.note_id,
-      author: reply.author,
-      body: reply.body,
-      createdAt: new Date(reply.created_at),
-      updatedAt: new Date(reply.updated_at),
-    })),
+    replies: replies.map(toReply),
   });
 
   const readNote = (row: NoteRow | null): Note | null => (row === null ? null : toNote(row, selectReplies.all(row.id)));
@@ -479,6 +495,26 @@ export function openStore(
     return toNote(row, selectReplies.all(id));
   });
 
+  // A reply's own writes check the Allowlist of the repository its Note belongs to, in the transaction
+  // with the row, so an untrack that has just deleted the Note takes the write with it.
+  const rewriteReply = db.transaction((id: number, body: string): Note | null => {
+    const reply = selectReply.get(id);
+    if (reply === null) return null;
+    const note = selectNote.get(reply.note_id);
+    if (note === null || selectTracked.get(note.repo) === null) return null;
+    const now = clock();
+    updateReplyBody.run(body, now, id);
+    return toNote(note, selectReplies.all(note.id));
+  });
+
+  const removeReply = db.transaction((id: number): boolean => {
+    const reply = selectReply.get(id);
+    if (reply === null) return false;
+    const note = selectNote.get(reply.note_id);
+    if (note === null || selectTracked.get(note.repo) === null) return false;
+    return deleteReplyRow.run(id).changes > 0;
+  });
+
   /** A cached listing already decoded, so one repository's items are read once for many lookups. */
   type DecodedListing = { fetchedAt: Date; items: Item[] };
 
@@ -602,6 +638,12 @@ export function openStore(
     deleteNote: (id) => removeNote.immediate(id),
     setNoteResolved: (id, resolved) => markNote.immediate(id, resolved),
     addReply: (id, author, body) => writeReply.immediate(id, author, body),
+    reply: (id) => {
+      const row = selectReply.get(id);
+      return row === null ? null : toReply(row);
+    },
+    editReply: (id, body) => rewriteReply.immediate(id, body),
+    deleteReply: (id) => removeReply.immediate(id),
     close: () => db.close(),
   };
 }

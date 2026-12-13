@@ -642,12 +642,17 @@ test("a Note is refused for a repository outside the Allowlist, and a reply to a
 
   store.track("prefapp/claims");
   const note = store.createNote(newNote())!;
-  // Untrack took the Note with it, so the write of a reply has nothing to land on.
+  const answered = store.addReply(note.id, "agent", "Yes, twice.")!;
+  const reply = answered.replies[0]!;
+  // Untrack took the Note and its reply with it, so a write of either has nothing to land on.
   store.untrack("prefapp/claims");
 
   expect(store.createNote(newNote())).toBeNull();
   expect(store.addReply(note.id, "agent", "Yes, twice.")).toBeNull();
   expect(store.notesOn("prefapp/claims", 12)).toEqual([]);
+  expect(store.reply(reply.id)).toBeNull();
+  expect(store.editReply(reply.id, "Rewritten")).toBeNull();
+  expect(store.deleteReply(reply.id)).toBe(false);
   // And no write to an id the store does not hold changes anything.
   expect(store.editNote(note.id, "Rewritten")).toBeNull();
   expect(store.setNoteResolved(note.id, true)).toBeNull();

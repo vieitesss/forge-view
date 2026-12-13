@@ -61,9 +61,9 @@ export interface NewNote {
 }
 
 /**
- * What writing a Note did: the Note as it now stands, or the refusal a caller turns into a message,
- * as a `PinOutcome` is. `untracked`: the repository is outside the Allowlist. `not-yours`: the owner
- * may edit or delete only what the owner wrote. `unknown`: no Note has that id.
+ * What writing a Note or a reply did: the Note as it now stands, or the refusal a caller turns into a
+ * message, as a `PinOutcome` is. `untracked`: the repository is outside the Allowlist. `not-yours`: the
+ * owner may edit or delete only what the owner wrote, a Note or a reply. `unknown`: no row has that id.
  */
 export type NoteWrite =
   | { outcome: "written"; note: Note }
@@ -135,12 +135,31 @@ export function deleteNote(store: Store, id: number): NoteWrite {
   return store.deleteNote(id) ? { outcome: "deleted" } : { outcome: "unknown" };
 }
 
+/**
+ * Replaces what a reply says, and the Note it hangs under goes back with the reply as it now stands.
+ * The owner may edit only what the owner wrote, so a reply an agent wrote is left as it is.
+ */
+export function editReply(store: Store, id: number, body: string): NoteWrite {
+  if (!said(body)) return { outcome: "empty-body" };
+  const held = store.reply(id);
+  if (held === null) return { outcome: "unknown" };
+  if (held.author !== "owner") return { outcome: "not-yours" };
+  const written = store.editReply(id, body);
+  return written === null ? { outcome: "unknown" } : { outcome: "written", note: written };
+}
+
+/** Deletes one reply and leaves the Note it answered. The owner may delete only what the owner wrote. */
+export function deleteReply(store: Store, id: number): NoteWrite {
+  const held = store.reply(id);
+  if (held === null) return { outcome: "unknown" };
+  if (held.author !== "owner") return { outcome: "not-yours" };
+  return store.deleteReply(id) ? { outcome: "deleted" } : { outcome: "unknown" };
+}
+
 const setResolved = (store: Store, id: number, resolved: boolean): NoteWrite => {
   const written = store.setNoteResolved(id, resolved);
   return written === null ? { outcome: "unknown" } : { outcome: "written", note: written };
 };
-
-/** Closes a Note: either the owner or an agent may, and closing one already closed changes nothing. */
 export const resolveNote = (store: Store, id: number): NoteWrite => setResolved(store, id, true);
 
 /** Opens a resolved Note again: either the owner or an agent may. */
