@@ -40,6 +40,11 @@ test("a missing argument is a usage error, at the exit code the other ones use",
   const cases = [
     { args: ["snap"], usage: "usage: fvv snap [--ansi] <file>" },
     { args: ["wait"], usage: "usage: fvv wait <text> [seconds]" },
+    // `keys` sends nothing with no key left, after its own flags too: a drive that reads the exit
+    // code alone would take that for a key that landed.
+    { args: ["keys"], usage: "usage: fvv keys [-l|-H] [--] <key>..." },
+    { args: ["keys", "-l"], usage: "usage: fvv keys [-l|-H] [--] <key>..." },
+    { args: ["keys", "-H", "--"], usage: "usage: fvv keys [-l|-H] [--] <key>..." },
   ];
   for (const { args, usage } of cases) {
     const { code, out } = await runFvv(root, args);
