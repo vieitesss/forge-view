@@ -2,7 +2,16 @@
 // owner asks for — updating a PR's branch. No caching, no polling and no UI: those are later
 // modules that call this one.
 
-export { RateLimited, spawnRunner, unresolved, viewer, type GhResponse, type GhRunner } from "./gh.ts";
+export {
+  RateLimited,
+  defaultTransport,
+  prefetchGithubToken,
+  unresolved,
+  viewer,
+  type GhRequest,
+  type GhResponse,
+  type GhTransport,
+} from "./gh.ts";
 export { fetchRepo, probeRepo, checkRepo, type RepoCheck, type RepoProbe } from "./repo.ts";
 export { fetchItem } from "./item.ts";
 export { updatePullRequestBranch, type BranchUpdateResult } from "./branch.ts";

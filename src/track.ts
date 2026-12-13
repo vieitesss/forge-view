@@ -5,7 +5,7 @@
 // GitHub's spelling of the name only once GitHub has said the repository exists and the owner can
 // read it.
 
-import { checkRepo, spawnRunner, type GhRunner, type RepoCheck } from "./github/index.ts";
+import { checkRepo, defaultTransport, type GhTransport, type RepoCheck } from "./github/index.ts";
 import { requireRepo } from "./repo-id.ts";
 import type { PinOutcome, Store } from "./store/index.ts";
 
@@ -25,13 +25,13 @@ const UNREACHABLE = "Couldn't reach GitHub, try again";
  * Tracks `text` (any casing of `owner/name`). Throws when it is not an `owner/name` pair at
  * all: that names no repository to ask GitHub about.
  */
-export async function track(store: Store, text: string, runner: GhRunner = spawnRunner): Promise<TrackResult> {
+export async function track(store: Store, text: string, transport: GhTransport = defaultTransport): Promise<TrackResult> {
   const { id, display } = requireRepo(text);
   if (store.trackedRepositories().includes(id)) return { status: "tracked", repo: id };
 
-  // A runner that threw instead of answering is as unreachable as one that answered nothing: every
+  // A transport that threw instead of answering is as unreachable as one that answered nothing: every
   // front end says the same words, and a key's Track never leaves an unhandled rejection behind.
-  const check = await checkRepo(display, runner).catch((): RepoCheck => ({ status: "unreachable" }));
+  const check = await checkRepo(display, transport).catch((): RepoCheck => ({ status: "unreachable" }));
   if (check.status === "not-found") return { status: "not-found", message: `${display} not found, or you have no access` };
   if (check.status === "unreachable") return { status: "unreachable", message: UNREACHABLE };
 

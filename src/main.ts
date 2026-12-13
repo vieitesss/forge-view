@@ -8,6 +8,7 @@
 
 import { isStoreInvocation, parseInvocation, SKILL, storeCommand, USAGE } from "./cli.ts";
 import { systemClock } from "./clock.ts";
+import { prefetchGithubToken } from "./github/index.ts";
 import { createLogin } from "./login.ts";
 import { createPoller } from "./poller/index.ts";
 import { claimFrontEnd, defaultStorePath, frontEndWarning, openStore } from "./store/index.ts";
@@ -55,6 +56,10 @@ const login = createLogin();
 
 // The terminal front end: one Home screen, and the terminal until the owner quits. Its own module
 // owns the screen; this one owns the process.
+//
+// The token direct requests need is asked for here, while the first frame is drawn from the cache:
+// no paint waits on `gh`, and the first request finds the lookup already in flight.
+prefetchGithubToken();
 const claim = claimFrontEnd(storePath);
 const warning = claim.others[0];
 const poller = createPoller({ store, clock: systemClock, viewer: login.ask });

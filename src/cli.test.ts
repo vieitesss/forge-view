@@ -15,7 +15,7 @@ import type { PrintedBlock } from "./cli.ts";
 import skillText from "./skill.md" with { type: "text" };
 import type { Clock } from "./clock.ts";
 import { EPOCH, fakeClock } from "./fake-clock.ts";
-import type { GhResponse, GhRunner, Item, ItemDetail, ListedPR, RepoItems } from "./github/index.ts";
+import type { GhResponse, GhTransport, Item, ItemDetail, ListedPR, RepoItems } from "./github/index.ts";
 import { NOTHING, NO_REPOSITORIES } from "./home.ts";
 import { createNote, reply, type DiffComment, type NewNote, type Note } from "./notes.ts";
 import { openStore, type Store } from "./store/index.ts";
@@ -29,7 +29,7 @@ afterEach(() => {
 const open = (clock?: Clock): Store => (store = openStore(":memory:", clock));
 
 /** A gh that answers every Track check with `response` and counts how often it was asked. */
-const github = (response: Partial<GhResponse> = {}): { runner: GhRunner; calls: () => number } => {
+const github = (response: Partial<GhResponse> = {}): { runner: GhTransport; calls: () => number } => {
   let calls = 0;
   return {
     calls: () => calls,
@@ -195,7 +195,7 @@ const rawIssue = (number: number): unknown => ({
 });
 
 /** gh answering the one Issue read `fv pin` makes, and counting every call it took. */
-const issueRunner = (read: unknown = rawIssue(3)): { runner: GhRunner; calls: () => number } => {
+const issueRunner = (read: unknown = rawIssue(3)): { runner: GhTransport; calls: () => number } => {
   let calls = 0;
   return {
     calls: () => calls,
@@ -372,13 +372,13 @@ const kindRunner = (
   issue: GhResponse,
   pull: GhResponse,
   files: GhResponse = { status: 200, body: "[]", stderr: "", headers: {} },
-): { runner: GhRunner; asked: string[] } => {
+): { runner: GhTransport; asked: string[] } => {
   const asked: string[] = [];
   return {
     asked,
-    runner: async (args, input) => {
-      if (!args.includes("graphql")) return files;
-      if ((input ?? "").includes("pullRequest(number")) {
+    runner: async (request) => {
+      if (request.path !== "graphql") return files;
+      if ((request.body ?? "").includes("pullRequest(number")) {
         asked.push("pullRequest");
         return pull;
       }
@@ -412,8 +412,8 @@ test("pin of a number GitHub has no Item at says the Issue is not known yet", as
 test("pin whose read fails for any other reason answers with the error, not a refusal", async () => {
   const s = open();
   await trackedWith(s);
-  const failing: GhRunner = async () => ({ status: 500, body: JSON.stringify({ message: "Server Error" }), stderr: "", headers: {} });
-  const unreachable: GhRunner = async () => {
+  const failing: GhTransport = async () => ({ status: 500, body: JSON.stringify({ message: "Server Error" }), stderr: "", headers: {} });
+  const unreachable: GhTransport = async () => {
     throw new Error("gh: could not resolve host: api.github.com");
   };
 
@@ -584,13 +584,13 @@ const changedFiles = [
 
 /** gh answering the one PR read `fv notes` makes — the pull request, and its changed files beside it —
  * and counting every call it took. */
-const notesRunner = (pull: unknown = rawPr(12), files: unknown[] = changedFiles): { runner: GhRunner; calls: () => number } => {
+const notesRunner = (pull: unknown = rawPr(12), files: unknown[] = changedFiles): { runner: GhTransport; calls: () => number } => {
   let calls = 0;
   return {
     calls: () => calls,
-    runner: async (args: string[]) => {
+    runner: async (request) => {
       calls += 1;
-      if (!args.includes("graphql")) return { status: 200, body: JSON.stringify(files), stderr: "", headers: {} };
+      if (request.path !== "graphql") return { status: 200, body: JSON.stringify(files), stderr: "", headers: {} };
       return {
         status: 200,
         body: JSON.stringify({ data: { repository: { nameWithOwner: "Acme/Busy", pullRequest: pull } } }),
@@ -887,7 +887,7 @@ test("notes prints the cached pull request with a stale warning when GitHub cann
   s.track("acme/busy");
   noteOn(s);
   await notesCommand(s, ["acme/busy#12"], {}, notesRunner().runner);
-  const offline: GhRunner = async () => {
+  const offline: GhTransport = async () => {
     throw new Error("gh: not logged in");
   };
 

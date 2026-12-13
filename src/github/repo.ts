@@ -8,7 +8,16 @@
 
 import { systemClock, type Clock } from "../clock.ts";
 import { requireRepo } from "../repo-id.ts";
-import { collect, conditionalRest, graphql, spawnRunner, type ConditionalResponse, type Connection, type GhRunner, RateLimited } from "./gh.ts";
+import {
+  collect,
+  conditionalRest,
+  defaultTransport,
+  graphql,
+  type ConditionalResponse,
+  type Connection,
+  type GhTransport,
+  RateLimited,
+} from "./gh.ts";
 import { mapRepo, recent, type RawItem, type RawRepo } from "./map.ts";
 import {
   CLOSED_ISSUES_PAGE,
@@ -35,11 +44,11 @@ export type RepoProbe = ConditionalResponse;
 export async function probeRepo(
   repo: string,
   etag: string | null,
-  runner: GhRunner = spawnRunner,
+  transport: GhTransport = defaultTransport,
   clock: Clock = systemClock,
 ): Promise<RepoProbe> {
   const { owner, name } = requireRepo(repo);
-  return conditionalRest(runner, `repos/${owner}/${name}/issues?state=all&sort=updated&direction=desc&per_page=1`, etag, clock);
+  return conditionalRest(transport, `repos/${owner}/${name}/issues?state=all&sort=updated&direction=desc&per_page=1`, etag, clock);
 }
 
 /** What the Track check learned: GitHub's spelling of the repository, or why it said nothing. */
@@ -47,7 +56,7 @@ export type RepoCheck =
   | { status: "found"; repo: string }
   /** 404: no such repository, or one the owner has no access to. GitHub answers both the same. */
   | { status: "not-found" }
-  /** Anything else: the network, the `gh` login, a spent rate limit. */
+  /** Anything else: the network, the GitHub login, a spent rate limit. */
   | { status: "unreachable" };
 
 /**
@@ -55,9 +64,9 @@ export type RepoCheck =
  * with. The one GitHub call tracking makes (ADR 0002, 2026-12-07): everything else is fetched
  * only once the repository is in the Allowlist. Not `rest`, because a 404 here is an answer.
  */
-export async function checkRepo(repo: string, runner: GhRunner = spawnRunner): Promise<RepoCheck> {
+export async function checkRepo(repo: string, transport: GhTransport = defaultTransport): Promise<RepoCheck> {
   const { owner, name } = requireRepo(repo);
-  const response = await runner(["api", "--include", `repos/${owner}/${name}`]);
+  const response = await transport({ method: "GET", path: `repos/${owner}/${name}` });
   if (response.status === 404) return { status: "not-found" };
   if (response.status < 200 || response.status >= 300) return { status: "unreachable" };
   return { status: "found", repo: (JSON.parse(response.body) as { full_name: string }).full_name };
@@ -72,7 +81,7 @@ export async function checkRepo(repo: string, runner: GhRunner = spawnRunner): P
 export async function fetchRepo(
   repo: string,
   owner: string | Promise<string>,
-  runner: GhRunner = spawnRunner,
+  transport: GhTransport = defaultTransport,
   clock: Clock = systemClock,
 ): Promise<RepoItems> {
   const { owner: nameOwner, name } = requireRepo(repo);
@@ -81,7 +90,7 @@ export async function fetchRepo(
   const page =
     <T>(query: string, alias: string) =>
     async (after: string): Promise<Connection<T>> => {
-      const next = await graphql<{ repository: Record<string, Connection<T>> }>(runner, query, {
+      const next = await graphql<{ repository: Record<string, Connection<T>> }>(transport, query, {
         ...variables,
         after,
       }, clock);
@@ -91,7 +100,7 @@ export async function fetchRepo(
     };
 
   const listing = async () => {
-    const data = await graphql<{ repository: RawRepo }>(runner, REPO_QUERY, variables, clock);
+    const data = await graphql<{ repository: RawRepo }>(transport, REPO_QUERY, variables, clock);
     const now = clock();
     // A PR merged (or an issue closed) inside the window is kept; a page whose last node was
     // last touched before it cannot be followed by a kept node, so paging stops there.
@@ -111,7 +120,7 @@ export async function fetchRepo(
   // A status is a nicety, so a failing Copilot query costs the statuses and not the refresh —
   // except a rate limit, which the poller has to see to back off.
   const copilotPage = async (after?: string): Promise<Connection<RawCopilotPR>> => {
-    const next = await graphql<{ repository: { openPRs: Connection<RawCopilotPR> } }>(runner, COPILOT_QUERY, {
+    const next = await graphql<{ repository: { openPRs: Connection<RawCopilotPR> } }>(transport, COPILOT_QUERY, {
       ...variables,
       after: after ?? null,
     }, clock);

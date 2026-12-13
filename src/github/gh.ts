@@ -1,24 +1,40 @@
-// The only place that runs `gh`. Read-only, through the machine's login
-// (ADR 0002: never writes to GitHub, never needs a webhook).
+// The only place a GitHub request leaves the process. It goes out as direct HTTP with the machine's
+// `gh` login token, so nothing new is configured and nothing is stored (ADR 0002: reads, through the
+// login that already exists); the `gh api --include` subprocess stays as the fallback for a machine
+// with no token, and for a `GH_HOST` that is not github.com.
 //
-// Every call goes through one runner, so tests inject a recorded response instead of
-// spawning anything. Rate limits are surfaced as a typed error and left to the caller:
-// the polling loop that backs off does not exist yet.
+// Every call goes through one transport, so tests inject a recorded response instead of reaching the
+// network. Rate limits are surfaced as a typed error and left to the caller: the polling loop that
+// backs off does not exist yet.
 
 import { systemClock, type Clock } from "../clock.ts";
 
+/** One request: what the transport sends. Paths are relative to `https://api.github.com/`. */
+export interface GhRequest {
+  method: "GET" | "POST";
+  /** `user`, `repos/acme/widgets`, `graphql`. */
+  path: string;
+  /** Headers this request adds to the fixed ones every direct request carries. */
+  headers?: Record<string, string>;
+  /** Request body, JSON for GraphQL. */
+  body?: string;
+}
+
 export interface GhResponse {
-  /** HTTP status of the response; 0 when gh never reached GitHub. */
+  /** HTTP status of the response; 0 when the request never reached GitHub. */
   status: number;
   /** Response body. Every call this module makes asks for JSON. */
   body: string;
-  /** Whatever gh wrote to stderr, kept for error messages. */
+  /** Whatever `gh` wrote to stderr, kept for error messages. Empty for a direct request. */
   stderr: string;
-  /** Response headers, names lower-cased. Empty when the runner has none. */
+  /** Response headers, names lower-cased. Empty when there are none. */
   headers: Record<string, string>;
 }
 
-/** Runs `gh` with these arguments and optional stdin. Injected in tests. */
+/** Performs one GitHub request. Injected in tests. */
+export type GhTransport = (request: GhRequest) => Promise<GhResponse>;
+
+/** Runs `gh` with these arguments and optional stdin: the fallback's shape. Injected in tests. */
 export type GhRunner = (args: string[], input?: string) => Promise<GhResponse>;
 
 /** GitHub refused the call because the rate limit is spent. Callers decide the back-off. */
@@ -115,6 +131,136 @@ function splitIncluded(raw: string): Pick<GhResponse, "status" | "headers" | "bo
   return { status: Number(/^HTTP\/[\d.]+ (\d{3})/.exec(statusLine)?.[1] ?? 0), headers, body: raw.slice(end + marker.length) };
 }
 
+/** Where the direct transport sends every request. */
+const API = "https://api.github.com";
+
+/** What a direct request says beyond its own headers: who it is, and which API version it speaks. */
+const fixedHeaders = (token: string, extra: Record<string, string> = {}): Record<string, string> => ({
+  Authorization: `Bearer ${token}`,
+  Accept: "application/vnd.github+json",
+  "X-GitHub-Api-Version": "2022-11-28",
+  "User-Agent": "forge-view",
+  ...extra,
+});
+
+/** The `gh` login's token, or null when the machine has none: `gh auth token`, as it stands today. */
+async function ghAuthToken(): Promise<string | null> {
+  try {
+    const proc = Bun.spawn(["gh", "auth", "token"], { stdin: "ignore", stdout: "pipe", stderr: "ignore" });
+    const [text, code] = await Promise.all([new Response(proc.stdout).text(), proc.exited]);
+    const token = text.trim();
+    return code === 0 && token !== "" ? token : null;
+  } catch {
+    // No `gh` on this machine is one of the ways there is no token, not a failure of its own.
+    return null;
+  }
+}
+
+/**
+ * The token the machine offers, or null: `GH_TOKEN`, then `GITHUB_TOKEN`, then the `gh` login. A
+ * `GH_HOST` names a host that is not github.com, and the direct transport only knows github.com, so
+ * it says "no token" and leaves that machine on the `gh` fallback, which knows its host.
+ */
+export async function loginToken(): Promise<string | null> {
+  if (process.env["GH_HOST"]) return null;
+  const fromEnv = process.env["GH_TOKEN"] || process.env["GITHUB_TOKEN"];
+  return fromEnv ? fromEnv : await ghAuthToken();
+}
+
+export interface TransportDeps {
+  /** Where the token comes from: the machine's login by default. Injected in tests. */
+  token?: () => Promise<string | null>;
+  /** Sends one request: `fetch` by default. Injected in tests. */
+  fetch?: (url: string, init: RequestInit) => Promise<Response>;
+  /** Runs `gh` for a machine with no token: `spawnRunner` by default. Injected in tests. */
+  gh?: GhRunner;
+}
+
+/**
+ * One transport: direct HTTP with the login's token, the `gh` subprocess only when no token can be
+ * had. The token is asked for once and kept in memory — never written to the store, a file or a log —
+ * and a `401` asks once more (`gh auth refresh` rotates it) before the request is retried, so a
+ * rotated login needs no restart and a dead one does not loop. `prefetch` starts that first ask, so a
+ * cold start's first request does not wait for it.
+ */
+export function createTransport(deps: TransportDeps = {}): { send: GhTransport; prefetch: () => void } {
+  const ask = deps.token ?? loginToken;
+  const fetchRequest = deps.fetch ?? globalThis.fetch;
+  const gh = deps.gh ?? spawnRunner;
+
+  /** The token in hand, once one was found. Memory only. */
+  let token: string | null = null;
+  /** The lookups in flight: the first one, and the one a `401` starts, so a burst asks once each. */
+  let lookup: Promise<string | null> | null = null;
+  let refreshing: Promise<string | null> | null = null;
+
+  /** The token, asking the first time it is wanted; null when there is none, so `gh` runs instead. */
+  const inHand = (): Promise<string | null> => {
+    if (token !== null) return Promise.resolve(token);
+    lookup ??= ask().then(
+      (found) => (token = found),
+      () => (token = null),
+    );
+    return lookup;
+  };
+
+  /** A token after a `401`. Concurrent `401`s share one ask, and one that already rotated is reused. */
+  const refreshed = (stale: string): Promise<string | null> => {
+    if (refreshing !== null) return refreshing;
+    if (token !== null && token !== stale) return Promise.resolve(token);
+    refreshing = (async () => {
+      token = null;
+      lookup = null;
+      return await inHand();
+    })().finally(() => {
+      refreshing = null;
+    });
+    return refreshing;
+  };
+
+  /** One request as HTTP. A `304` comes back as the answer it is. */
+  const direct = async (request: GhRequest, bearer: string): Promise<GhResponse> => {
+    const response = await fetchRequest(`${API}/${request.path}`, {
+      method: request.method,
+      headers: fixedHeaders(bearer, request.headers),
+      body: request.body,
+    });
+    return { status: response.status, body: await response.text(), stderr: "", headers: Object.fromEntries(response.headers) };
+  };
+
+  /** The same request spelled as the `gh api --include` call it has always been. */
+  const fallback = (request: GhRequest): Promise<GhResponse> => {
+    const args = ["api", "--include"];
+    if (request.method !== "GET") args.push("--method", request.method);
+    for (const [name, value] of Object.entries(request.headers ?? {})) args.push("-H", `${name}: ${value}`);
+    if (request.body !== undefined) args.push("--input", "-");
+    return gh([...args, request.path], request.body);
+  };
+
+  return {
+    send: async (request) => {
+      const bearer = await inHand();
+      if (bearer === null) return await fallback(request);
+      const response = await direct(request, bearer);
+      // A rotated login answers `401` on its first request, not on every one.
+      if (response.status !== 401) return response;
+      const renewed = await refreshed(bearer);
+      return renewed === null ? await fallback(request) : await direct(request, renewed);
+    },
+    prefetch: () => {
+      void inHand();
+    },
+  };
+}
+
+const github = createTransport();
+
+/** The process's one transport: every front end takes this one, so the token is asked for once. */
+export const defaultTransport: GhTransport = github.send;
+
+/** Starts the token lookup, so a cold start's first frame and first request never wait on it. */
+export const prefetchGithubToken: () => void = github.prefetch;
+
 const RATE_LIMIT_TEXT = /rate limit|secondary rate|abuse detection/i;
 
 function isRateLimited(response: GhResponse): boolean {
@@ -134,19 +280,19 @@ function resetAt(headers: Record<string, string>, clock: Clock): Date | null {
   return null;
 }
 
-async function send(runner: GhRunner, clock: Clock, args: string[], input?: string): Promise<GhResponse> {
-  const response = await runner(args, input);
-  failOn(args, response, clock);
+async function send(transport: GhTransport, clock: Clock, request: GhRequest): Promise<GhResponse> {
+  const response = await transport(request);
+  failOn(request, response, clock);
   return response;
 }
 
 /** Throws for a spent rate limit, which the caller backs off from, and for any other non-2xx. */
-function failOn(args: string[], response: GhResponse, clock: Clock): void {
+function failOn(request: GhRequest, response: GhResponse, clock: Clock): void {
   if (isRateLimited(response)) {
     throw new RateLimited(resetAt(response.headers, clock), `GitHub rate limit: ${(response.body || response.stderr).slice(0, 300)}`);
   }
   if (response.status < 200 || response.status >= 300) {
-    throw new Error(`gh ${args.join(" ")} failed (${response.status}): ${(response.body || response.stderr).slice(0, 400)}`);
+    throw new Error(`${request.method} ${request.path} failed (${response.status}): ${(response.body || response.stderr).slice(0, 400)}`);
   }
 }
 
@@ -163,14 +309,19 @@ function errorText(errors: Array<{ message: string }>): string {
     .join("; ");
 }
 
-/** One GraphQL request. */
+/** One GraphQL request: a POST of `{query, variables}` to the GraphQL endpoint. */
 export async function graphql<T>(
-  runner: GhRunner,
+  transport: GhTransport,
   query: string,
   variables: Record<string, unknown> = {},
   clock: Clock = systemClock,
 ): Promise<T> {
-  const response = await send(runner, clock, ["api", "--include", "graphql", "--input", "-"], JSON.stringify({ query, variables }));
+  const response = await send(transport, clock, {
+    method: "POST",
+    path: "graphql",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ query, variables }),
+  });
   const payload = JSON.parse(response.body) as { data?: T; errors?: Array<{ message: string; type?: string }> };
   if (payload.errors?.length) {
     throw new GraphQLRefused(payload.errors[0]?.type ?? null, errorText(payload.errors));
@@ -180,8 +331,8 @@ export async function graphql<T>(
 }
 
 /** One REST request. Paths are relative to `https://api.github.com/`. */
-export async function rest<T>(runner: GhRunner, path: string, clock: Clock = systemClock): Promise<T> {
-  const response = await send(runner, clock, ["api", "--include", path]);
+export async function rest<T>(transport: GhTransport, path: string, clock: Clock = systemClock): Promise<T> {
+  const response = await send(transport, clock, { method: "GET", path });
   return JSON.parse(response.body) as T;
 }
 
@@ -194,28 +345,28 @@ export interface ConditionalResponse {
 }
 
 /**
- * One REST request that asks only for what changed. GitHub answers `304 Not Modified` when the
- * ETag still holds; `gh` exits 1 for it and writes the response head all the same, so the head
- * is what decides. A 304 is an answer, not a failure, and costs no rate limit.
+ * One REST request that asks only for what changed. GitHub answers `304 Not Modified` when the ETag
+ * still holds, so the status is what decides. A 304 is an answer, not a failure, and costs no rate
+ * limit.
  */
 export async function conditionalRest(
-  runner: GhRunner,
+  transport: GhTransport,
   path: string,
   etag: string | null,
   clock: Clock = systemClock,
 ): Promise<ConditionalResponse> {
-  const args = ["api", "--include", ...(etag === null ? [] : ["-H", `If-None-Match: ${etag}`]), path];
-  const response = await runner(args);
+  const headers = etag === null ? undefined : { "If-None-Match": etag };
+  const request: GhRequest = { method: "GET", path, headers };
+  const response = await transport(request);
   // GitHub answers a 304 with the same ETag, sometimes in its strong form; either is sendable.
   const next = response.headers.etag ?? etag;
   if (response.status === 304) return { changed: false, etag: next };
-  failOn(args, response, clock);
+  failOn(request, response, clock);
   return { changed: true, etag: response.headers.etag ?? null };
 }
 
 /** The owner's login. In-flight PRs are the ones they authored. */
-export async function viewer(runner: GhRunner = spawnRunner, clock: Clock = systemClock): Promise<string> {
-  const me = await rest<{ login: string }>(runner, "user", clock);
+export async function viewer(transport: GhTransport = defaultTransport, clock: Clock = systemClock): Promise<string> {
+  const me = await rest<{ login: string }>(transport, "user", clock);
   return me.login;
 }
-

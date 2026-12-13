@@ -20,7 +20,9 @@
 Install these required tools before you set up Forge View:
 
 - [Bun](https://bun.sh) installs dependencies and runs the app.
-- [GitHub CLI](https://cli.github.com), signed in with `gh auth login`, fetches repositories, issues, and pull requests.
+- [GitHub CLI](https://cli.github.com), signed in with `gh auth login`, supplies the token Forge View uses for GitHub requests.
+
+Forge View reads a token from `GH_TOKEN`, `GITHUB_TOKEN`, or `gh auth token`, in that order, and sends requests directly to `api.github.com`. Forge View keeps the token only in memory and never stores it. When no token is available, Forge View falls back to `gh`. Direct requests target only `api.github.com`, so GitHub Enterprise and `GH_HOST` setups use the `gh` fallback.
 
 Install [just](https://github.com/casey/just) to run the `justfile` recipes below. It is optional.
 

@@ -3,7 +3,7 @@
 
 import { systemClock, type Clock } from "../clock.ts";
 import { requireRepo } from "../repo-id.ts";
-import { GraphQLRefused, graphql, type GhRunner } from "./gh.ts";
+import { GraphQLRefused, graphql, type GhTransport } from "./gh.ts";
 
 /** What the write reported. A failure carries GitHub's words for the owner to read. */
 export type BranchUpdateResult =
@@ -39,14 +39,14 @@ const FORBIDDEN_TYPES = new Set(["FORBIDDEN", "INSUFFICIENT_SCOPES"]);
  * policy of its own. A rate limit stays a `RateLimited` error, as everywhere else in the layer.
  */
 export async function updatePullRequestBranch(
-  runner: GhRunner,
+  transport: GhTransport,
   repo: string,
   number: number,
   clock: Clock = systemClock,
 ): Promise<BranchUpdateResult> {
   const { owner, name } = requireRepo(repo);
   const page = await graphql<{ repository: { pullRequest: { id: string } | null } }>(
-    runner,
+    transport,
     PR_ID_QUERY,
     { owner, name, number },
     clock,
@@ -55,10 +55,10 @@ export async function updatePullRequestBranch(
   if (id === undefined) return { status: "error", message: `No pull request ${repo}#${number}` };
 
   try {
-    await graphql(runner, UPDATE_BRANCH_MUTATION, { pullRequestId: id }, clock);
+    await graphql(transport, UPDATE_BRANCH_MUTATION, { pullRequestId: id }, clock);
     return { status: "updated" };
   } catch (error) {
-    // Anything else — a rate limit, a `gh` that never reached GitHub — is the caller's to answer.
+    // Anything else — a rate limit, a request that never reached GitHub — is the caller's to answer.
     if (!(error instanceof GraphQLRefused)) throw error;
     if (CONFLICT_TEXT.test(error.details)) return { status: "conflict", message: error.details };
     if (error.type !== null && FORBIDDEN_TYPES.has(error.type)) return { status: "forbidden", message: error.details };
