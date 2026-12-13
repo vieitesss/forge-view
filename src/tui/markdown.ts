@@ -716,22 +716,18 @@ function layoutBody(renderer: ReturnType<typeof createMarkdown>, source: string,
   return { lines: rows.lines, code: rows.code, wide, pending };
 }
 
-/** The cells tui's Markdown renderer leaves a line at least: asked for less, it lays out at this, and
- * a row wider than the pane it was asked for comes back from it. */
-const RENDER_FLOOR = 4;
-
 /** `rows` — and the marks that say which of them are preformatted — as a pane `columns` wide holds
- * them: each row split into the pieces it takes, cut on a character's edge. tui's renderer lays no
- * line narrower than its own floor, so under it the rows come back wider than the pane and are cut
- * here — every row the pane draws fits, and what a row held past its edge lands on the row under it
- * rather than under the pane's cut. A marked row is stepped sideways rather than wrapped, so it stays
- * the one row the renderer drew. */
+ * them: each row wider than the pane split into the pieces it takes, cut on a character's edge, and
+ * every other row the one the renderer drew. tui's renderer holds a line to four cells at least, so
+ * under that the rows come back wider than the pane it was asked for, and a nested list's row comes
+ * back wider than the pane at any width: both are cut here, so every row the pane draws fits, and
+ * what a row held past its edge lands on the row under it rather than under the pane's cut. A marked
+ * row is stepped sideways rather than wrapped, so it stays the one row the renderer drew. */
 function fitted(rows: Line[], marks: boolean[], columns: number): { lines: Line[]; code: boolean[] } {
-  if (columns >= RENDER_FLOOR) return { lines: rows, code: marks };
   const lines: Line[] = [];
   const code: boolean[] = [];
   for (const [at, row] of rows.entries()) {
-    const pieces = marks[at] ? [row] : piecesOf(row, columns);
+    const pieces = marks[at] || widthOf(rowText(row)) <= columns ? [row] : piecesOf(row, columns);
     for (const piece of pieces) {
       lines.push(piece);
       code.push(marks[at] === true);

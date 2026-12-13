@@ -261,13 +261,14 @@ test("a body laid for a pane under the renderer's floor has every row fit it, an
   }
 });
 
-test("an indented row's wide character fits a pane under four columns, and the cut ends", () => {
+test("an indented row's wide character fits its pane at every narrow width, and the cut ends", () => {
   // The indent is narrower than the pane and the character beside it wider than what the pane has
   // left: the row opened holding its indent alone, and the cut pushed it and opened the same row
   // again, so the text was never consumed. The character takes the row without the indent instead,
   // and one wider than the pane is dropped whole, as any cut drops one it cannot fit — either way
   // the cut moves on. A cut that stops consuming never returns, so the run's own guard is what
-  // reports it; the timeout is the bound this test asks for.
+  // reports it; the timeout is the bound this test asks for. The sweep runs past the renderer's
+  // floor too, where a nested list's row comes back wider than the pane and is cut like the rest.
   const sources = [
     ["- a", "  - 漢字漢字"].join("\n"),
     "> 中文中文",
@@ -275,12 +276,9 @@ test("an indented row's wide character fits a pane under four columns, and the c
     ["    code:", "    漢字🙂漢字"].join("\n"),
   ];
   for (const source of sources) {
-    for (let columns = 1; columns <= 4; columns += 1) {
+    for (let columns = 1; columns <= 8; columns += 1) {
       for (const wrap of [true, false]) {
         const { laid, rows } = laidOut(source, columns, wrap);
-        // Only under the renderer's floor does the cut own the rows: at four columns the renderer lays
-        // them, and a nested list's row comes back wider than the pane there, as it does on the base.
-        if (columns >= 4) continue;
         for (const [at, row] of rows.entries()) {
           // A row marked for the sideways step is one row on purpose: the pane cuts it and `←`/`→` step it.
           if (laid.code[at]) continue;
@@ -326,6 +324,20 @@ test("a bar that is the row's own text is drawn, at the width that holds it alon
   // a `│` the text itself holds is no opener, so the cut keeps it as the character it is.
   expect(laidOut("a│b", 1).rows).toEqual(["a", "│", "b"]);
   expect(laidOut(["```", "x│y", "```"].join("\n"), 1, true).rows).toEqual(["x", "│", "y"]);
+});
+
+test("a row the renderer lays wider than the pane is cut to it, at and above the renderer's floor", () => {
+  // The renderer lays a nested item's row wider than the pane it was asked for — `  ◦ 漢` in a
+  // four-column pane — and the pane's edge ate every 漢 and 字 the rows under it went on holding. The
+  // lay cuts a row wider than the pane at every width, so what it says is what the pane draws.
+  const source = ["- a", "  - 漢字漢字"].join("\n");
+  for (const columns of [4, 5]) {
+    const { rows } = laidOut(source, columns, true);
+    for (const row of rows) {
+      expect(widthOf(row), `${columns} columns: ${JSON.stringify(row)}`).toBeLessThanOrEqual(columns);
+    }
+    expect(rows.join("").replace(/\s+/gu, ""), `${columns} columns`).toContain("◦漢字漢字");
+  }
 });
 
 test("a prose paragraph that wraps gets no continuation mark", () => {
