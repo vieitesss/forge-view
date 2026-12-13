@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import fixture from "../../test/fixtures/repo.json" with { type: "json" };
 import { fakeClock } from "../fake-clock.ts";
-import { RateLimited, viewer, type GhResponse, type GhRunner } from "./gh.ts";
+import { RateLimited, viewer, type GhRequest, type GhResponse, type GhTransport } from "./gh.ts";
 import { copilotVerdict, mapRepo, toCommit, type RawItem, type RawLatestReview, type RawRepo } from "./map.ts";
 import { OPEN_PRS_PAGE, CLOSED_PRS_PAGE, COPILOT_QUERY, PR_QUERY, REPO_QUERY } from "./queries.ts";
 import { checkRepo, fetchRepo, probeRepo } from "./repo.ts";
@@ -195,8 +195,8 @@ test("a PR closed without merging maps as a CLOSED PR with when it closed", () =
 test("fetchRepo starts the listing before the login it maps with resolves", async () => {
   const asked: string[] = [];
   let release: (login: string) => void = () => {};
-  const login = viewer(async (args) => {
-    asked.push(args.join(" "));
+  const login = viewer(async (request) => {
+    asked.push(`${request.method} ${request.path}`);
     return new Promise<GhResponse>((answer) => {
       release = (name) => answer(json({ login: name }));
     });
@@ -204,8 +204,8 @@ test("fetchRepo starts the listing before the login it maps with resolves", asyn
 
   const queries: string[] = [];
   const page = (nodes: RawItem[]) => ({ pageInfo: { hasNextPage: false, endCursor: null }, nodes });
-  const runner: GhRunner = async (_args, input) => {
-    const { query } = JSON.parse(input ?? "{}") as { query: string };
+  const runner: GhTransport = async (request) => {
+    const { query } = JSON.parse(request.body ?? "{}") as { query: string };
     queries.push(query);
     if (query.includes("OpenPRsCopilot(")) return json({ data: { repository: { openPRs: page([]) } } });
     const repository = {
@@ -221,7 +221,7 @@ test("fetchRepo starts the listing before the login it maps with resolves", asyn
   const fetching = fetchRepo("acme/widgets", login, runner, fakeClock(NOW));
 
   // The login is still pending: it is awaited where the listing is mapped, not before it is read.
-  expect(asked).toEqual(["api --include user"]);
+  expect(asked).toEqual(["GET user"]);
   expect(queries).toHaveLength(2);
 
   release("vieitesss");
@@ -237,8 +237,8 @@ test("a second page of closed PRs follows the same both-states page query", asyn
   const queries: string[] = [];
   const empty = { pageInfo: { hasNextPage: false, endCursor: null }, nodes: [] };
 
-  const runner: GhRunner = async (_args, input) => {
-    const { query, variables } = JSON.parse(input ?? "{}") as { query: string; variables: { after?: string | null } };
+  const runner: GhTransport = async (request) => {
+    const { query, variables } = JSON.parse(request.body ?? "{}") as { query: string; variables: { after?: string | null } };
     queries.push(query);
     if (query.includes("OpenPRsCopilot(")) return json({ data: { repository: { openPRs: empty } } });
     if (variables.after === undefined) {
@@ -279,8 +279,8 @@ test("fetchRepo asks for one page and pages further only when the list has more"
   const outside = new Date(now - 60 * 24 * 60 * 60 * 1000).toISOString();
   const queries: string[] = [];
 
-  const runner: GhRunner = async (_args, input) => {
-    const { query } = JSON.parse(input ?? "{}") as { query: string };
+  const runner: GhTransport = async (request) => {
+    const { query } = JSON.parse(request.body ?? "{}") as { query: string };
     queries.push(query);
 
     const empty = { pageInfo: { hasNextPage: false, endCursor: null }, nodes: [] };
@@ -323,9 +323,9 @@ test("an old PR recently commented on does not end the paging of closed PRs", as
   let calls = 0;
 
   const empty = { pageInfo: { hasNextPage: false, endCursor: null }, nodes: [] };
-  const runner: GhRunner = async (_args, input) => {
+  const runner: GhTransport = async (request) => {
     calls++;
-    const { query, variables } = JSON.parse(input ?? "{}") as { query: string; variables: { after?: string | null } };
+    const { query, variables } = JSON.parse(request.body ?? "{}") as { query: string; variables: { after?: string | null } };
     if (query.includes("OpenPRsCopilot(")) return json({ data: { repository: { openPRs: empty } } });
     if (variables.after === undefined) {
       return json({
@@ -366,7 +366,7 @@ test("paging stops once a page ends before the 30-day window", async () => {
   let calls = 0;
 
   const empty = { pageInfo: { hasNextPage: false, endCursor: null }, nodes: [] };
-  const runner: GhRunner = async () => {
+  const runner: GhTransport = async () => {
     calls++;
     return json({
       data: {
@@ -700,8 +700,8 @@ test("Copilot's own query pages when the open PRs outgrow one page", async () =>
   const cursors: Array<string | null> = [];
   const empty = { pageInfo: { hasNextPage: false, endCursor: null }, nodes: [] };
 
-  const runner: GhRunner = async (_args, input) => {
-    const { query, variables } = JSON.parse(input ?? "{}") as { query: string; variables: { after: string | null } };
+  const runner: GhTransport = async (request) => {
+    const { query, variables } = JSON.parse(request.body ?? "{}") as { query: string; variables: { after: string | null } };
 
     if (query.includes("OpenPRsCopilot(")) {
       cursors.push(variables.after);
@@ -750,8 +750,8 @@ test("fetchRepo reads Copilot's status in its own query and merges it into open 
   const queries: string[] = [];
   const empty = { pageInfo: { hasNextPage: false, endCursor: null }, nodes: [] };
 
-  const runner: GhRunner = async (_args, input) => {
-    const { query } = JSON.parse(input ?? "{}") as { query: string };
+  const runner: GhTransport = async (request) => {
+    const { query } = JSON.parse(request.body ?? "{}") as { query: string };
     queries.push(query);
 
     if (query.includes("OpenPRsCopilot(")) {
@@ -794,9 +794,9 @@ test("fetchRepo reads Copilot's status in its own query and merges it into open 
   expect(items.closedPRsLast30Days.map((pr) => [pr.number, "copilot" in pr])).toEqual([[9, false]]);
 });
 
-/** A runner that answers the listing and fails `COPILOT_QUERY` the way `copilot` says. */
-const failingCopilot = (copilot: () => GhResponse): GhRunner => async (_args, input) => {
-  const { query } = JSON.parse(input ?? "{}") as { query: string };
+/** A transport that answers the listing and fails `COPILOT_QUERY` the way `copilot` says. */
+const failingCopilot = (copilot: () => GhResponse): GhTransport => async (request) => {
+  const { query } = JSON.parse(request.body ?? "{}") as { query: string };
   const empty = { pageInfo: { hasNextPage: false, endCursor: null }, nodes: [] };
   if (query.includes("OpenPRsCopilot(")) return copilot();
   return json({
@@ -829,76 +829,75 @@ test("a rate-limited Copilot query still propagates, so the poller backs off", a
 
 const PROBE_PATH = "repos/acme/widgets/issues?state=all&sort=updated&direction=desc&per_page=1";
 
-/** A gh that answers every probe with `response` and keeps the arguments it was given. */
-const probed = (response: Partial<GhResponse>): { runner: GhRunner; calls: string[][] } => {
-  const calls: string[][] = [];
+/** A transport that answers every probe with `response` and keeps the requests it was given. */
+const probed = (response: Partial<GhResponse>): { transport: GhTransport; calls: GhRequest[] } => {
+  const calls: GhRequest[] = [];
   return {
     calls,
-    runner: async (args) => {
-      calls.push(args);
+    transport: async (request) => {
+      calls.push(request);
       return { status: 200, body: "[]", stderr: "", headers: {}, ...response };
     },
   };
 };
 
 test("the first probe asks unconditionally and keeps the ETag GitHub answered with", async () => {
-  const { runner, calls } = probed({ headers: { etag: 'W/"v1"' } });
+  const { transport, calls } = probed({ headers: { etag: 'W/"v1"' } });
 
-  expect(await probeRepo("acme/widgets", null, runner)).toEqual({ changed: true, etag: 'W/"v1"' });
-  expect(calls).toEqual([["api", "--include", PROBE_PATH]]);
+  expect(await probeRepo("acme/widgets", null, transport)).toEqual({ changed: true, etag: 'W/"v1"' });
+  expect(calls).toEqual([{ method: "GET", path: PROBE_PATH }]);
 });
 
 test("a probe sends the ETag it was given, and a 304 is unchanged rather than an error", async () => {
-  // `gh api` exits 1 for a 304 and writes the response head all the same.
-  const { runner, calls } = probed({ status: 304, body: "", stderr: "gh: HTTP 304", headers: { etag: '"v1"' } });
+  const { transport, calls } = probed({ status: 304, body: "", stderr: "gh: HTTP 304", headers: { etag: '"v1"' } });
 
-  expect(await probeRepo("acme/widgets", 'W/"v1"', runner)).toEqual({ changed: false, etag: '"v1"' });
-  expect(calls).toEqual([["api", "--include", "-H", 'If-None-Match: W/"v1"', PROBE_PATH]]);
+  expect(await probeRepo("acme/widgets", 'W/"v1"', transport)).toEqual({ changed: false, etag: '"v1"' });
+  expect(calls).toEqual([{ method: "GET", path: PROBE_PATH, headers: { "If-None-Match": 'W/"v1"' } }]);
 });
 
 test("a 304 that repeats no ETag keeps the one it was sent", async () => {
-  const { runner } = probed({ status: 304, body: "", stderr: "gh: HTTP 304" });
+  const { transport } = probed({ status: 304, body: "", stderr: "gh: HTTP 304" });
 
-  expect(await probeRepo("acme/widgets", 'W/"v1"', runner)).toEqual({ changed: false, etag: 'W/"v1"' });
+  expect(await probeRepo("acme/widgets", 'W/"v1"', transport)).toEqual({ changed: false, etag: 'W/"v1"' });
 });
 
 test("a 200 is a change, with the ETag to send next time", async () => {
-  const { runner } = probed({ headers: { etag: 'W/"v2"' } });
+  const { transport } = probed({ headers: { etag: 'W/"v2"' } });
 
-  expect(await probeRepo("acme/widgets", 'W/"v1"', runner)).toEqual({ changed: true, etag: 'W/"v2"' });
+  expect(await probeRepo("acme/widgets", 'W/"v1"', transport)).toEqual({ changed: true, etag: 'W/"v2"' });
 });
 
 test("a rate limit on the probe propagates, so the poller backs off", async () => {
-  const { runner } = probed({ status: 403, body: JSON.stringify({ message: "API rate limit exceeded" }) });
+  const { transport } = probed({ status: 403, body: JSON.stringify({ message: "API rate limit exceeded" }) });
 
-  await expect(probeRepo("acme/widgets", null, runner)).rejects.toBeInstanceOf(RateLimited);
+  await expect(probeRepo("acme/widgets", null, transport)).rejects.toBeInstanceOf(RateLimited);
 });
 
 const CHECK_PATH = "repos/acme/widgets";
 
-/** A gh that answers the Track check with `response` and keeps the arguments it was given. */
-const checked = (response: Partial<GhResponse>): { runner: GhRunner; calls: string[][] } => {
-  const calls: string[][] = [];
+/** A transport that answers the Track check with `response` and keeps the requests it was given. */
+const checked = (response: Partial<GhResponse>): { transport: GhTransport; calls: GhRequest[] } => {
+  const calls: GhRequest[] = [];
   return {
     calls,
-    runner: async (args) => {
-      calls.push(args);
+    transport: async (request) => {
+      calls.push(request);
       return { status: 200, body: JSON.stringify({ full_name: "acme/widgets" }), stderr: "", headers: {}, ...response };
     },
   };
 };
 
 test("the Track check asks for one repository and answers with the name GitHub spells it", async () => {
-  const { runner, calls } = checked({ body: JSON.stringify({ full_name: "Acme/Widgets" }) });
+  const { transport, calls } = checked({ body: JSON.stringify({ full_name: "Acme/Widgets" }) });
 
-  expect(await checkRepo("acme/widgets", runner)).toEqual({ status: "found", repo: "Acme/Widgets" });
-  expect(calls).toEqual([["api", "--include", CHECK_PATH]]);
+  expect(await checkRepo("acme/widgets", transport)).toEqual({ status: "found", repo: "Acme/Widgets" });
+  expect(calls).toEqual([{ method: "GET", path: CHECK_PATH }]);
 });
 
 test("a 404 is not found: GitHub says it for a typo and for a repository the owner cannot read", async () => {
-  const { runner } = checked({ status: 404, body: JSON.stringify({ message: "Not Found" }), stderr: "gh: Not Found (HTTP 404)" });
+  const { transport } = checked({ status: 404, body: JSON.stringify({ message: "Not Found" }), stderr: "gh: Not Found (HTTP 404)" });
 
-  expect(await checkRepo("acme/widgets", runner)).toEqual({ status: "not-found" });
+  expect(await checkRepo("acme/widgets", transport)).toEqual({ status: "not-found" });
 });
 
 test("every other failure is unreachable: a spent rate limit, a dead login, no network at all", async () => {
@@ -908,7 +907,7 @@ test("every other failure is unreachable: a spent rate limit, a dead login, no n
     { status: 0, body: "", stderr: "gh: could not resolve host" },
   ];
 
-  const answers = await Promise.all(failures.map(async (failure) => checkRepo("acme/widgets", checked(failure).runner)));
+  const answers = await Promise.all(failures.map(async (failure) => checkRepo("acme/widgets", checked(failure).transport)));
 
   expect(answers).toEqual([{ status: "unreachable" }, { status: "unreachable" }, { status: "unreachable" }]);
 });

@@ -7,8 +7,8 @@
 import { matchesShortcut, runApp, split, text, truncate, type Frame, type Key, type Rect } from "tui";
 
 import type { Clock } from "../clock.ts";
-import type { GhRunner } from "../github/index.ts";
-import { spawnRunner, updatePullRequestBranch } from "../github/index.ts";
+import type { GhTransport } from "../github/index.ts";
+import { defaultTransport, updatePullRequestBranch } from "../github/index.ts";
 import type { Poller } from "../poller/index.ts";
 import { COPIED_MS, HELP_FOOTER, commonHints, coverPanes, drawCopied, drawFooter, drawHelp, drawRule, drawTopBar, footerHints, helpBox, keyHelp, resetPanes, type HelpView } from "./chrome.ts";
 import { homeScreen, type HomeDeps } from "./home.ts";
@@ -53,9 +53,9 @@ export interface TuiDeps extends Omit<HomeDeps, "open" | "redraw" | "item" | "po
    * the ctrl-z that stops the app, and the mode and the question again on the frame that takes it
    * back. Defaults to writing them to stdout when it is a TTY. */
   scheme?: (bytes: string) => void;
-  /** The gh the Search's Track check and the Item page's branch write run through; defaults to the
-   * real one. */
-  githubRunner?: GhRunner;
+  /** The transport the Search's Track check and the Item page's branch write run through; defaults
+   * to the process's own. */
+  githubTransport?: GhTransport;
 }
 
 /** Asks the terminal for the mouse's reports, or gives them back: `true` while the screen on top
@@ -351,8 +351,8 @@ export function tuiParts(deps: TuiDeps): TuiParts {
   const common: ScreenDeps & { poller: RefreshPoller } = { store, poller, clock, open: deps.open ?? openInBrowser, redraw: redrawNow };
   // The Item page every list pushes, built once: it reads the poller's per-Item refresh and writes
   // the branch through src/github's Update branch.
-  const runner = deps.githubRunner ?? spawnRunner;
-  const itemDeps = { ...common, poller, updateBranch: (repo: string, number: number) => updatePullRequestBranch(runner, repo, number) };
+  const transport = deps.githubTransport ?? defaultTransport;
+  const itemDeps = { ...common, poller, updateBranch: (repo: string, number: number) => updatePullRequestBranch(transport, repo, number) };
   const item: ItemOpener = (repo, number) => itemScreen(itemDeps, repo, number);
   const stack = screenStack(homeScreen({ ...common, item }), {
     quit: deps.quit ?? halt,
@@ -360,7 +360,7 @@ export function tuiParts(deps: TuiDeps): TuiParts {
     clock,
     mouse: deps.mouse,
     // `/` opens Search over the screen on top, as `?` opens the keys over it.
-    search: (under) => searchScreen({ ...common, item, githubRunner: deps.githubRunner }, under),
+    search: (under) => searchScreen({ ...common, item, githubTransport: deps.githubTransport }, under),
     redraw: redrawNow,
   });
   /** The start of a notice the previous chunk left unfinished. */

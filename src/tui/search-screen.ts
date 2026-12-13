@@ -5,7 +5,7 @@
 
 import type { Frame, Key, Rect } from "tui";
 
-import type { GhRunner } from "../github/index.ts";
+import type { GhTransport } from "../github/index.ts";
 import { search as find, type SearchGroups, type SearchIndex } from "../search.ts";
 import { searchIndex } from "../search-index.ts";
 import { togglePin, track, untrack, untrackPrompt } from "../track.ts";
@@ -28,8 +28,8 @@ import {
  * page `enter` opens in its place, and the poller, because it opens a repository's view, which
  * fills one the store has never fetched. */
 export interface SearchDeps extends ScreenDeps {
-  /** The gh the Track check runs through; the real one by default. */
-  githubRunner?: GhRunner;
+  /** The transport the Track check runs through; the process's own by default. */
+  githubTransport?: GhTransport;
   item: ItemOpener;
   poller: RefreshPoller;
 }
@@ -130,7 +130,7 @@ export function searchScreen(deps: SearchDeps, under: Screen): Screen {
     if (tracking.has(repo)) return true;
     tracking.add(repo);
     try {
-      const result = await track(deps.store, repo, deps.githubRunner);
+      const result = await track(deps.store, repo, deps.githubTransport);
       if (result.status !== "tracked") {
         // src/track.ts's words for a Track GitHub would not make, until the owner's next key.
         notice = result.message;

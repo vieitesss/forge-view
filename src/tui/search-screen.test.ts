@@ -3,7 +3,7 @@ import { createTestApp, widthOf, type Frame, type Key, type Rect } from "tui";
 
 import { countingStore } from "../counting-store.ts";
 import { EPOCH, fakeClock } from "../fake-clock.ts";
-import type { GhRunner, Item, ListedPR, RepoItems } from "../github/index.ts";
+import type { GhTransport, Item, ListedPR, RepoItems } from "../github/index.ts";
 import { settle } from "../settle.ts";
 import { openStore } from "../store/index.ts";
 import type { Store } from "../store/index.ts";
@@ -63,14 +63,14 @@ const listing = (repo: string, openPRs: ListedPR[], extra: Partial<RepoItems> = 
   ...extra,
 });
 
-/** The gh Search's Track check runs through: it answers with the repository it was asked about. */
-const checking = (): GhRunner => async (args) => {
-  const repo = (args.at(-1) ?? "").replace(/^repos\//, "");
+/** The transport the Search screen's Track check runs through: it answers with the repository it was asked about. */
+const checking = (): GhTransport => async (request) => {
+  const repo = request.path.replace(/^repos\//, "");
   return { status: 200, body: JSON.stringify({ full_name: repo }), stderr: "", headers: {} };
 };
 
-/** The gh of a Track GitHub would not make: the repository is not there, as GitHub answers. */
-const refusing = (): GhRunner => async () => ({
+/** The transport of a Track GitHub would not make: the repository is not there, as GitHub answers. */
+const refusing = (): GhTransport => async () => ({
   status: 404,
   body: JSON.stringify({ message: "Not Found" }),
   stderr: "",
@@ -95,7 +95,7 @@ interface Tui {
 
 /** The whole app over an in-memory store, wide enough that the box leaves the screen behind it in
  * view: Search's box is at most 100 columns, so a wider terminal shows what it was opened on. */
-const build = (options: { columns?: number; rows?: number; githubRunner?: GhRunner } = {}): Tui => {
+const build = (options: { columns?: number; rows?: number; githubTransport?: GhTransport } = {}): Tui => {
   const clock = fakeClock();
   const store = openStore(":memory:", clock);
   const refreshed: string[] = [];
@@ -116,7 +116,7 @@ const build = (options: { columns?: number; rows?: number; githubRunner?: GhRunn
     },
     clock,
     open: (url) => opened.push(url),
-    githubRunner: options.githubRunner ?? checking(),
+    githubTransport: options.githubTransport ?? checking(),
     // The test drives the redraw: no repeating tick is started.
     setTimer: () => () => {},
   });
@@ -147,7 +147,7 @@ const build = (options: { columns?: number; rows?: number; githubRunner?: GhRunn
 };
 
 /** A TUI whose Allowlist holds `acme/busy`: one In-flight PR, and one open Issue. */
-const busy = async (options: { githubRunner?: GhRunner; columns?: number; rows?: number } = {}): Promise<Tui> => {
+const busy = async (options: { githubTransport?: GhTransport; columns?: number; rows?: number } = {}): Promise<Tui> => {
   const tui = build(options);
   tui.store.track("acme/busy");
   await tui.store.putRepo(
@@ -383,7 +383,7 @@ test("`enter` on the offer to track tracks it, asks the poller and opens its Rep
 });
 
 test("a Track GitHub would not make says why in the footer, until the next key", async () => {
-  const tui = await busy({ githubRunner: refusing() });
+  const tui = await busy({ githubTransport: refusing() });
   await tui.press("/");
   await tui.type("acme/nope");
 
@@ -403,8 +403,8 @@ test("a second `enter` while the offer's Track is in flight tracks it once", asy
   const landing: Array<() => void> = [];
   const asked: string[] = [];
   const tui = await busy({
-    githubRunner: async (args) => {
-      const repo = (args.at(-1) ?? "").replace(/^repos\//, "");
+    githubTransport: async (request) => {
+      const repo = request.path.replace(/^repos\//, "");
       asked.push(repo);
       await new Promise<void>((resolve) => landing.push(resolve));
       return { status: 200, body: JSON.stringify({ full_name: repo }), stderr: "", headers: {} };
@@ -428,7 +428,7 @@ test("a second `enter` while the offer's Track is in flight tracks it once", asy
 
 test("a Track the runner threw out of says why in the footer, until the next key", async () => {
   const tui = await busy({
-    githubRunner: async () => {
+    githubTransport: async () => {
       throw new Error("gh threw");
     },
   });

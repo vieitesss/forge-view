@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { type GhRunner } from "./gh.ts";
+import { type GhTransport } from "./gh.ts";
 import { fetchItem } from "./item.ts";
 import { ISSUE_QUERY, OPEN_ISSUES_PAGE, OPEN_PRS_PAGE, PR_QUERY, PR_REVIEWS_PAGE, PR_THREADS_PAGE } from "./queries.ts";
 
@@ -16,11 +16,11 @@ const longBody = `Closes #3 and relates to other/tools#4.\n\n${"context ".repeat
 test("a PR page carries the full body, comments, threads, checks, commits and file patches (author: login, else git name, else null)", async () => {
   const calls: string[] = [];
 
-  const runner: GhRunner = async (args) => {
-    const path = args.at(-1) ?? "";
+  const runner: GhTransport = async (request) => {
+    const path = request.path;
     calls.push(path);
 
-    if (args.includes("graphql")) {
+    if (request.path === "graphql") {
       return json({
         data: {
           repository: {
@@ -406,8 +406,8 @@ test("an Item's page asks GitHub for each body's HTML, and a listing does not", 
 test("an issue page carries comments and nothing a PR alone has", async () => {
   const calls: string[] = [];
 
-  const runner: GhRunner = async (args) => {
-    calls.push(args.at(-1) ?? "");
+  const runner: GhTransport = async (request) => {
+    calls.push(request.path);
     return json({
       data: {
         repository: {
@@ -451,8 +451,8 @@ test("an issue page carries comments and nothing a PR alone has", async () => {
 test("the body is the raw markdown, so a markdown link is a Link too", async () => {
   const markdown = "Fixes [the gizmo bug](https://github.com/other/tools/issues/12).";
 
-  const runner: GhRunner = async (args) => {
-    if (args.includes("graphql")) {
+  const runner: GhTransport = async (request) => {
+    if (request.path === "graphql") {
       return json({
         data: {
           repository: {
@@ -487,8 +487,8 @@ test("the body is the raw markdown, so a markdown link is a Link too", async () 
 test("a PR's Links also come from its comments, reviews and review-thread comments: deduplicated, no self-reference, none from code", async () => {
   const comment = (body: string) => ({ author: { login: "rev" }, body, createdAt: at, url: "https://github.com/acme/widgets/pull/7#c" });
 
-  const runner: GhRunner = async (args) => {
-    if (!args.includes("graphql")) return json([]);
+  const runner: GhTransport = async (request) => {
+    if (request.path !== "graphql") return json([]);
     return json({
       data: {
         repository: {
@@ -535,8 +535,8 @@ test("a PR's Links also come from its comments, reviews and review-thread commen
 });
 
 test("a comment's Link names the Item's own repository, whatever spelling the caller asked with", async () => {
-  const runner: GhRunner = async (args) => {
-    if (!args.includes("graphql")) return json([]);
+  const runner: GhTransport = async (request) => {
+    if (request.path !== "graphql") return json([]);
     return json({
       data: {
         repository: {
@@ -579,9 +579,9 @@ test("a PR's reviews are fetched with the PR, paginated, and mapped (author, bod
   });
   const requested: Array<{ query: string; after?: string }> = [];
 
-  const runner: GhRunner = async (args, input) => {
-    if (!args.includes("graphql")) return json([]);
-    const { query, variables } = JSON.parse(input ?? "{}") as { query: string; variables: { after?: string } };
+  const runner: GhTransport = async (request) => {
+    if (request.path !== "graphql") return json([]);
+    const { query, variables } = JSON.parse(request.body ?? "{}") as { query: string; variables: { after?: string } };
     requested.push({ query, after: variables.after });
     if (query === PR_REVIEWS_PAGE) {
       return json({
@@ -646,8 +646,8 @@ test("a PR's reviews are fetched with the PR, paginated, and mapped (author, bod
 });
 
 test("a PR page carries Copilot's status, and an issue page has none", async () => {
-  const prRunner: GhRunner = async (args) => {
-    if (!args.includes("graphql")) return json([]);
+  const prRunner: GhTransport = async (request) => {
+    if (request.path !== "graphql") return json([]);
     return json({
       data: {
         repository: {
@@ -674,7 +674,7 @@ test("a PR page carries Copilot's status, and an issue page has none", async () 
       },
     });
   };
-  const issueRunner: GhRunner = async () =>
+  const issueRunner: GhTransport = async () =>
     json({
       data: {
         repository: {
@@ -698,8 +698,8 @@ test("a PR page carries Copilot's status, and an issue page has none", async () 
 });
 
 test("a PR page carries its merge state and whether the owner may update its branch; an issue page has none", async () => {
-  const pageOf = (merge: Record<string, string | boolean>): GhRunner => async (args) => {
-    if (!args.includes("graphql")) return json([]);
+  const pageOf = (merge: Record<string, string | boolean>): GhTransport => async (request) => {
+    if (request.path !== "graphql") return json([]);
     return json({
       data: {
         repository: {
@@ -723,7 +723,7 @@ test("a PR page carries its merge state and whether the owner may update its bra
       },
     });
   };
-  const issueRunner: GhRunner = async () =>
+  const issueRunner: GhTransport = async () =>
     json({
       data: {
         repository: {

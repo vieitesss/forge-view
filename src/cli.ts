@@ -5,7 +5,7 @@
 // skill for an agent. The command line is what an agent reads instead of drawing a screen.
 
 import { systemClock, type Clock } from "./clock.ts";
-import { fetchItem, spawnRunner, unresolved, type GhRunner, type ItemDetail } from "./github/index.ts";
+import { defaultTransport, fetchItem, unresolved, type GhTransport, type ItemDetail } from "./github/index.ts";
 import { NOTHING, NO_REPOSITORIES, ago, homeSection, type HomeSection } from "./home.ts";
 import { itemMark } from "./marks.ts";
 import { commentsOn, GITHUB, noteId, parseNoteId, reply, resolveNote, type DiffComment } from "./notes.ts";
@@ -95,16 +95,16 @@ export function parseInvocation(args: string[]): Invocation {
 }
 
 /** The lines a store command prints, whichever one the command line asked for. */
-export function storeCommand(store: Store, invocation: StoreInvocation, runner: GhRunner = spawnRunner): Promise<string[]> {
+export function storeCommand(store: Store, invocation: StoreInvocation, transport: GhTransport = defaultTransport): Promise<string[]> {
   switch (invocation.kind) {
     case "allowlist":
-      return allowlistCommand(store, invocation.args, runner);
+      return allowlistCommand(store, invocation.args, transport);
     case "pins":
-      return pinsCommand(store, invocation.args, runner);
+      return pinsCommand(store, invocation.args, transport);
     case "home":
       return Promise.resolve(homeCommand(store, invocation.args, invocation.json));
     case "notes":
-      return notesCommand(store, invocation.args, { json: invocation.json, all: invocation.all }, runner);
+      return notesCommand(store, invocation.args, { json: invocation.json, all: invocation.all }, transport);
     case "note":
       return Promise.resolve(noteCommand(store, invocation.args));
   }
@@ -115,12 +115,12 @@ export function storeCommand(store: Store, invocation: StoreInvocation, runner: 
  * lines to print. Throws on a bad repository name, a missing argument, or a repository GitHub
  * does not have. `parseInvocation` decides which of these a command line asks for.
  */
-export async function allowlistCommand(store: Store, args: string[], runner: GhRunner = spawnRunner): Promise<string[]> {
+export async function allowlistCommand(store: Store, args: string[], transport: GhTransport = defaultTransport): Promise<string[]> {
   const [command, name, ...extra] = args;
   switch (command) {
     case "track": {
       if (!name || extra.length) throw new Error("usage: track owner/name");
-      const tracked = await track(store, name, runner);
+      const tracked = await track(store, name, transport);
       if (tracked.status !== "tracked") throw new Error(tracked.message);
       return [tracked.repo];
     }
@@ -148,7 +148,7 @@ export async function allowlistCommand(store: Store, args: string[], runner: GhR
  * GitHub — that one Item, fetched and cached — and then pinned. The store checks the Allowlist
  * before it looks the Item up, so no read here is for a repository outside it.
  */
-export async function pinsCommand(store: Store, args: string[], runner: GhRunner = spawnRunner): Promise<string[]> {
+export async function pinsCommand(store: Store, args: string[], transport: GhTransport = defaultTransport): Promise<string[]> {
   const [command, ref, ...extra] = args;
   if (command !== "pin" && command !== "unpin") throw new Error(`unknown command: ${command}`);
   if (ref === undefined || extra.length) throw new Error(`usage: ${command} owner/name#123`);
@@ -161,7 +161,7 @@ export async function pinsCommand(store: Store, args: string[], runner: GhRunner
     return [`unpinned ${pinned}`];
   }
   let outcome = store.pin(repo, number);
-  if (outcome === "missing") outcome = await pinFromGitHub(store, repo, number, runner);
+  if (outcome === "missing") outcome = await pinFromGitHub(store, repo, number, transport);
   if (outcome !== "pinned") throw new Error(PIN_REFUSED[outcome]);
   return [`pinned ${pinned}`];
 }
@@ -172,12 +172,12 @@ export async function pinsCommand(store: Store, args: string[], runner: GhRunner
  * nothing at all, which is what the PR read tells apart. Any other refusal, and any read that never
  * reached GitHub, is GitHub's to answer for.
  */
-async function pinFromGitHub(store: Store, repo: string, number: number, runner: GhRunner): Promise<PinOutcome> {
+async function pinFromGitHub(store: Store, repo: string, number: number, transport: GhTransport): Promise<PinOutcome> {
   try {
-    store.putItem(repo, number, await fetchItem(repo, "issue", number, runner));
+    store.putItem(repo, number, await fetchItem(repo, "issue", number, transport));
   } catch (error) {
     if (!absent(error)) throw error;
-    return (await isPullRequest(repo, number, runner)) ? "not-an-issue" : "missing";
+    return (await isPullRequest(repo, number, transport)) ? "not-an-issue" : "missing";
   }
   return store.pin(repo, number);
 }
@@ -186,9 +186,9 @@ async function pinFromGitHub(store: Store, repo: string, number: number, runner:
  * Whether GitHub has a PR at `repo#number`. A read that never reached GitHub still throws: the only
  * answer a caller can act on here is GitHub's own word for a node it has not got.
  */
-async function isPullRequest(repo: string, number: number, runner: GhRunner): Promise<boolean> {
+async function isPullRequest(repo: string, number: number, transport: GhTransport): Promise<boolean> {
   try {
-    await fetchItem(repo, "pr", number, runner);
+    await fetchItem(repo, "pr", number, transport);
     return true;
   } catch (error) {
     if (absent(error)) return false;
@@ -259,7 +259,7 @@ export async function notesCommand(
   store: Store,
   args: string[],
   flags: NotesFlags = {},
-  runner: GhRunner = spawnRunner,
+  transport: GhTransport = defaultTransport,
 ): Promise<string[]> {
   const usage = "usage: notes owner/name#123 [--json] [--all]";
   const [ref, ...extra] = args;
@@ -267,7 +267,7 @@ export async function notesCommand(
   const { repo, number } = requireItemText(ref);
   if (!store.trackedRepositories().includes(repo)) throw new Error(`${repo} is not a Tracked Repository`);
 
-  const { detail, stale } = await pullRequestDetail(store, repo, number, runner);
+  const { detail, stale } = await pullRequestDetail(store, repo, number, transport);
   const comments = commentsOn(store, repo, number, detail, flags.all === true);
   if (flags.json === true) return [JSON.stringify({ repo, number, stale, comments: comments.map(printedBlock) }, null, 2)];
   const blocks = comments.flatMap((entry, index) => (index === 0 ? commentBlock(entry) : ["", ...commentBlock(entry)]));
@@ -301,10 +301,10 @@ async function pullRequestDetail(
   store: Store,
   repo: string,
   number: number,
-  runner: GhRunner,
+  transport: GhTransport,
 ): Promise<{ detail: ItemDetail; stale: boolean }> {
   try {
-    const detail = await fetchItem(repo, "pr", number, runner);
+    const detail = await fetchItem(repo, "pr", number, transport);
     store.putItem(repo, number, detail);
     return { detail, stale: false };
   } catch (error) {
