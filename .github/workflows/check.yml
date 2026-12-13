@@ -27,7 +27,10 @@ jobs:
           bun-version: 1.3.4
       - name: Check every commit the event introduces
         env:
-          # A push names what it was on before; a pull request, the base it branched from.
-          BEFORE: ${{ github.event.before || github.event.pull_request.base.sha }}
+          # Chosen by event, never by whichever field the payload happens to carry: a push names
+          # what it was on before, a pull request the base it branched from. A `pull_request`
+          # payload carries its own `before` (the previous head on `synchronize`), which would leave
+          # an earlier red commit outside the range and turn the newest push's run green.
+          BEFORE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
           HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
         run: bun scripts/check-commits.ts "$BEFORE" "$HEAD"
