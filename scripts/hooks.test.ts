@@ -17,13 +17,11 @@ const run = async (
   argv: string[],
   env: Record<string, string> = {},
 ): Promise<{ code: number; out: string }> => {
-  // A git hook exports GIT_DIR and friends, which would point these commands at the real repository.
-  const inherited = Object.entries(process.env).filter(
-    (entry): entry is [string, string] => typeof entry[1] === "string" && !entry[0].startsWith("GIT_"),
-  );
+  // `runTests` hands the suite no `GIT_*` (scripts/test.ts), so a hook's repository never reaches
+  // these commands; they act on the scratch repository or fail.
   const child = Bun.spawn(argv, {
     cwd,
-    env: Object.fromEntries([...inherited, ...Object.entries(env)]),
+    env: { ...process.env, ...env },
     stdout: "pipe",
     stderr: "pipe",
   });

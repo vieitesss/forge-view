@@ -35,12 +35,10 @@ const fvvSession = `fvvst-${process.pid}`;
  */
 const fakeCheckout = async (opts: { worktree?: boolean } = {}) => {
   const main = realpathSync(await mkdtemp(join(tmpdir(), "fvv-checkout-")));
-  // The suite can run from a commit's own pre-commit hook, which hands its child GIT_INDEX_FILE,
-  // GIT_AUTHOR_* and the rest of the repository it commits. None of it reaches the fixture, git or
-  // the helper: both act on the throwaway checkout or fail, and the toplevel check below says which.
-  const cleanEnv = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith("GIT_")));
+  // `runTests` hands the suite no `GIT_*` (scripts/test.ts), so the repository a pre-commit hook
+  // commits reaches neither this fixture nor git; the toplevel check below says which one it acted on.
   const git = (args: string[]) => {
-    const r = Bun.spawnSync(["git", ...args], { cwd: main, env: cleanEnv, stdout: "pipe", stderr: "pipe" });
+    const r = Bun.spawnSync(["git", ...args], { cwd: main, stdout: "pipe", stderr: "pipe" });
     if (r.exitCode !== 0) throw new Error(`git ${args.join(" ")}: ${r.stderr.toString()}`);
     return r.stdout.toString().trim();
   };
@@ -67,7 +65,7 @@ const fakeCheckout = async (opts: { worktree?: boolean } = {}) => {
   const run = async (args: string[], env: Record<string, string> = {}) => {
     const child = Bun.spawn(["bash", helper, ...args], {
       cwd: dir,
-      env: { ...cleanEnv, PATH: `${bin}:${process.env.PATH}`, ...env },
+      env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, ...env },
       stdout: "pipe",
       stderr: "pipe",
     });
