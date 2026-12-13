@@ -2123,7 +2123,7 @@ test("a PR's Diff tab draws the whole screen", () => {
      ┃                                 ┃ │   8   8  line 8                                                                │
      ┃                                 ┃ │   9   9  line 9                                                                │
      ┃                                 ┃ │  10  10  line 10                                                               │
-     ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛ └────────────────────────────────────────────────────────────────────────────────┘
+     ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛ └─────────────────────────────── ↓ 22 more lines ────────────────────────────────┘
     ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
     j k scroll · space fold · n N box · ] [ file · } { hunk · s split · o y link · R reload · / search · ? help · q back"
   `);
@@ -2519,6 +2519,110 @@ test("on the wide page the History's counts sit in its own box's borders", () =>
   page.app.press("G");
   expect(borders().top).toMatch(/↑ \d+ more lines/);
   expect(borders().bottom).not.toContain("↓");
+});
+
+/** `count` changed files, each a couple of context lines: enough rows in the tree, and enough lines
+ * in the code pane, that both have to scroll. */
+const manyFiles = (count: number): ChangedFile[] =>
+  Array.from({ length: count }, (_, i) => changed(`src/app/file${i}.ts`, context(2)));
+
+/** The top and bottom borders of the box the page draws `title` on, wherever it stands: the row its
+ * top-left corner is on, and the row under it that closes the box on the same column, each cut to
+ * the box's own cells so a pane drawn beside it says nothing for it. */
+const bordersOf = (page: Page, title: string): { top: string; bottom: string } => {
+  const lines = page.screen();
+  const top = lines.findIndex((line) => line.includes(title) && /[┌┏]/u.test(line));
+  expect(top, `a box titled ${title}`).toBeGreaterThan(-1);
+  const line = lines[top]!;
+  const named = line.indexOf(title);
+  // The box the title is on: the corner it opens with, and the one that closes the same box, so a
+  // pane drawn beside it says nothing for it.
+  let left = named;
+  while (left > 0 && line[left] !== "┌" && line[left] !== "┏") left -= 1;
+  let right = named;
+  while (right < line.length && line[right] !== "┐" && line[right] !== "┓") right += 1;
+  const cut = (row: string): string => row.slice(left, right + 1);
+  const bottom = lines.findIndex((row, y) => y > top && (row[left] === "└" || row[left] === "┗"));
+  expect(bottom, `the foot of ${title}`).toBeGreaterThan(top);
+  return { top: cut(line), bottom: cut(lines[bottom]!) };
+};
+
+test("every pane on the page says in its own borders what its scroll leaves out", () => {
+  // The four panes the Item page draws, at both widths it draws them at: the Overview and the History
+  // side by side or one at a time, and the Diff's two. A pane marks a side only once it has scrolled
+  // that way, and the marks are on its own box, beside the title it carries.
+  for (const columns of [120, 200]) {
+    const where = `${columns} columns`;
+    const page = show({ columns, rows: 24 });
+    page.store.track("acme/busy");
+    page.store.putItem("acme/busy", 7, detail(pr("acme/busy", 7, { body: longBody() }), { files: manyFiles(40), commits: [commit(HEAD)], comments: notes(30) }));
+
+    // The Overview, at the top of a body longer than its pane.
+    const overview = bordersOf(page, "1 Overview");
+    expect(overview.top, where).not.toContain("↑");
+    expect(overview.bottom, where).toMatch(/↓ \d+ more lines/);
+
+    // Ten lines down: the top border counts what it left above, and the rest still lies below.
+    for (let i = 0; i < 10; i += 1) page.app.press("j");
+    const down = bordersOf(page, "1 Overview");
+    expect(down.top, where).toContain("↑ 10 more lines");
+    expect(down.bottom, where).toMatch(/↓ \d+ more lines/);
+
+    // The History, over more entries than its pane holds, and then at its last one.
+    page.app.press("2");
+    const history = bordersOf(page, "2 History");
+    expect(history.top, where).not.toContain("↑");
+    expect(history.bottom, where).toMatch(/↓ \d+ more lines/);
+    page.app.press("G");
+    const ended = bordersOf(page, "2 History");
+    expect(ended.top, where).toMatch(/↑ \d+ more lines/);
+    expect(ended.bottom, where).not.toContain("↓");
+
+    // The Diff's tree, where the keys open, over more files than its pane holds.
+    page.app.press("3");
+    const files = bordersOf(page, "Files");
+    expect(files.top, where).not.toContain("↑");
+    expect(files.bottom, where).toMatch(/↓ \d+ more lines/);
+    page.app.press("G");
+    const lastFile = bordersOf(page, "Files");
+    expect(lastFile.top, where).toMatch(/↑ \d+ more lines/);
+    expect(lastFile.bottom, where).not.toContain("↓");
+
+    // The code pane beside it, keeping the tab's title in the border it marks.
+    page.app.press("tab");
+    const code = bordersOf(page, "3 Diff");
+    expect(code.top, where).toContain("3 Diff");
+    expect(code.top, where).not.toContain("↑");
+    expect(code.bottom, where).toMatch(/↓ \d+ more lines/);
+    page.app.press("G");
+    const end = bordersOf(page, "3 Diff");
+    expect(end.top, where).toContain("3 Diff");
+    expect(end.top, where).toMatch(/↑ \d+ more lines/);
+    expect(end.bottom, where).not.toContain("↓");
+
+    // With the tree hidden the code pane takes the page and says the same in its own borders.
+    page.app.press("t");
+    const alone = bordersOf(page, "3 Diff");
+    expect(alone.top, where).toContain("3 Diff");
+    expect(alone.top, where).toMatch(/↑ \d+ more lines/);
+    expect(alone.bottom, where).not.toContain("↓");
+  }
+});
+
+test("a page whose panes hold everything says no mark on any border", () => {
+  // Every pane fits its content at both widths: no mark, on any of them, at either side.
+  for (const columns of [120, 200]) {
+    const where = `${columns} columns`;
+    const page = show({ columns, rows: 24 });
+    page.store.track("acme/busy");
+    page.store.putItem("acme/busy", 7, detail(pr("acme/busy", 7), { files: [changed("src/tiny.ts", context(2))], commits: [commit(HEAD)] }));
+
+    expect(page.text(), where).not.toContain("more lines");
+    for (const tab of ["2", "3"]) {
+      page.app.press(tab);
+      expect(page.text(), `${where}, tab ${tab}`).not.toContain("more lines");
+    }
+  }
 });
 
 test("< and > move the split 4 columns, and = puts it back to 80", () => {
