@@ -985,8 +985,8 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
 
   return {
     // The page names the repository it is in, since Home names none and a Link can leave it: the
-    // bar says which repository `#314` is in.
-    breadcrumb: () => [repo, `#${number}`],
+    // bar says `owner/name#314`, and the app shortens it to `#314` under that repository's own view.
+    breadcrumb: () => [`${repo}#${number}`],
     draw,
     key,
     hints: () => keysLine(),

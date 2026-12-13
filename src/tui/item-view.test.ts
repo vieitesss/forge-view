@@ -230,7 +230,7 @@ test("a PR's page draws the header, its tabs and its body", () => {
 
   const text = page.text();
 
-  expect(text).toContain("Home › acme/busy › #7");
+  expect(text).toContain("Home › acme/busy#7");
   expect(text).toContain(`${NF.pullRequest} open`);
   expect(text).toContain("acme/busy#7");
   expect(text).toContain("owner · updated 6m ago");
@@ -275,8 +275,9 @@ test("the bar names the repository the Item is in, as the bar's own example does
   page.store.track("acme/busy");
   page.store.putItem("acme/busy", 34, detail(issue("acme/busy", 34, { title: "Pin me" })));
 
-  // Home names no repository, so the page names its own: `Home › #34` would not say where it is.
-  expect(page.screen()[0]).toContain("Home › acme/busy › #34");
+  // Home names no repository, so the page names its own in the same crumb: `Home › #34` would not
+  // say where it is.
+  expect(page.screen()[0]).toContain("Home › acme/busy#34");
 });
 
 test("the corner says when the page was fetched, and the Item's own line when it changed on GitHub", async () => {
@@ -302,7 +303,7 @@ test("at 200 columns the same page draws inside the frame", () => {
   const lines = page.screen();
 
   for (const line of lines) expect([...line].length).toBeLessThanOrEqual(200);
-  expect(lines[0]).toContain("Home › acme/busy › #7");
+  expect(lines[0]).toContain("Home › acme/busy#7");
   expect(page.text()).toContain("Because it is broken.");
 });
 
@@ -313,7 +314,7 @@ test("an Issue's page carries no PR health and no Diff tab", () => {
 
   const text = page.text();
 
-  expect(text).toContain("Home › acme/busy › #12");
+  expect(text).toContain("Home › acme/busy#12");
   expect(text).toContain(`${NF.issueOpened} open`);
   expect(text).toContain("Pin me");
   expect(text).not.toContain("3 Diff");
@@ -1023,7 +1024,7 @@ test("an Item the listing carries draws at once, and only the detail's regions l
 
   // The listing Item carries the header and the Overview's body: the first frame draws both.
   const overview = page.text();
-  expect(overview).toContain("Home › acme/busy › #7");
+  expect(overview).toContain("Home › acme/busy#7");
   expect(overview).toContain(`${NF.pullRequest} open`);
   expect(overview).toContain("acme/busy#7");
   expect(overview).toContain("Fix the thing");
@@ -1319,12 +1320,12 @@ test("h on the Diff tab never goes back, and esc does", () => {
   page.app.press("3");
   page.app.press("tab");
   page.app.press("h");
-  expect(page.screen()[0]).toContain("Home › acme/busy › #7");
+  expect(page.screen()[0]).toContain("Home › acme/busy#7");
 
   // Wrapping leaves `h` nothing to scroll, and it still does not go back.
   page.app.press("w");
   page.app.press("h");
-  expect(page.screen()[0]).toContain("Home › acme/busy › #7");
+  expect(page.screen()[0]).toContain("Home › acme/busy#7");
 
   page.app.press("escape");
   expect(page.screen()[0]).toContain("Home");
@@ -1732,7 +1733,7 @@ test("space toggles the entry's fold, h folds it and l unfolds it, and enter nev
   page.app.press("space");
   page.app.press("enter");
   expect(page.screen()).toEqual(before);
-  expect(page.text()).toContain("Home › acme/busy › #7");
+  expect(page.text()).toContain("Home › acme/busy#7");
 
   // The review below it folds away and back, the cursor staying on its own entry.
   page.app.press("j");
@@ -1760,13 +1761,13 @@ test("space toggles the entry's fold, h folds it and l unfolds it, and enter nev
   expect(page.text()).not.toContain("Is this still needed?");
 
   // `h` is the tab's, so the page is still on the stack; `esc` and `q` still go back.
-  expect(page.text()).toContain("Home › acme/busy › #7");
+  expect(page.text()).toContain("Home › acme/busy#7");
   page.app.press("escape");
-  expect(page.text()).not.toContain("Home › acme/busy › #7");
+  expect(page.text()).not.toContain("Home › acme/busy#7");
   page.app.press("x");
-  expect(page.text()).toContain("Home › acme/busy › #7");
+  expect(page.text()).toContain("Home › acme/busy#7");
   page.app.press("q");
-  expect(page.text()).not.toContain("Home › acme/busy › #7");
+  expect(page.text()).not.toContain("Home › acme/busy#7");
 });
 
 
@@ -1909,7 +1910,7 @@ test("the Links box over the page draws the whole screen", () => {
   page.app.press("L");
 
   expect(page.screen().map((line) => line.trimEnd()).join("\n")).toMatchInlineSnapshot(`
-    "Home › acme/busy › #7                                                                                         reloading…
+    "Home › acme/busy#7                                                                                            reloading…
       open  acme/busy#7                                                                             owner · updated 6m ago
      Fix the thing
       review needed · 2 Links
@@ -1956,7 +1957,7 @@ test("a PR's page draws the whole screen", () => {
   );
 
   expect(page.screen().map((line) => line.trimEnd()).join("\n")).toMatchInlineSnapshot(`
-    "Home › acme/busy › #7                                                                                         reloading…
+    "Home › acme/busy#7                                                                                            reloading…
       open  acme/busy#7                                                                             owner · updated 6m ago
      Fix the thing
       changes requested ·  1/2 checks failing ·  behind base · 1 Link
@@ -2010,7 +2011,7 @@ test("a PR's Diff tab draws the whole screen", () => {
   page.app.press("3");
 
   expect(page.screen().map((line) => line.trimEnd()).join("\n")).toMatchInlineSnapshot(`
-    "Home › acme/busy › #7                                                                                         reloading…
+    "Home › acme/busy#7                                                                                            reloading…
       open  acme/busy#7                                                                             owner · updated 6m ago
      PR 7
       review needed
@@ -2097,7 +2098,7 @@ test("the Diff's boxes draw the whole screen", () => {
   page.app.press("3");
 
   expect(page.screen().map((line) => line.trimEnd()).join("\n")).toMatchInlineSnapshot(`
-    "Home › acme/busy › #7                                                                                         reloading…
+    "Home › acme/busy#7                                                                                            reloading…
       open  acme/busy#7                                                                             owner · updated 6m ago
      PR 7
       review needed
@@ -2160,7 +2161,7 @@ test("the Note composer over the Diff draws the whole screen", () => {
   page.app.type("Ask what the retry costs.");
 
   expect(page.screen().map((line) => line.trimEnd()).join("\n")).toMatchInlineSnapshot(`
-    "Home › acme/busy › #7                                                                                         reloading…
+    "Home › acme/busy#7                                                                                            reloading…
       open  acme/busy#7                                                                             owner · updated 6m ago
      PR 7
       review needed

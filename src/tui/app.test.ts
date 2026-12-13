@@ -360,10 +360,10 @@ const repository = (name: string, body: string): Screen => ({
   help: () => [{ name: "Everywhere", entries: [["1 2", "PRs / Issues"]] }],
 });
 
-/** An Item page standing in for the real one: its repository, then its number, as the page says. */
+/** An Item page standing in for the real one: it names itself the way the page does, `owner/name#314`. */
 const itemPage = (repo: string, number: number, link?: Screen): Screen => ({
   ...repository(`#${number}`, `Item ${number}`),
-  breadcrumb: () => [repo, `#${number}`],
+  breadcrumb: () => [`${repo}#${number}`],
   key: (input) => (input.name === "enter" && link ? { kind: "push", screen: link } : false),
 });
 
@@ -632,7 +632,7 @@ test("esc on Home has nowhere to go, and leaves the screen as it was", () => {
   expect(app.screen().join("\n")).toContain("focused Item 0");
 });
 
-test("the bar names a repository once when the Repository view under the Item named it", () => {
+test("the bar drops the repository an Item names when the Repository view under it is that repository", () => {
   const item = itemPage("acme/busy", 34);
   const repoView: Screen = {
     ...repository("acme/busy", "the repository's PRs"),
@@ -662,11 +662,23 @@ test("the bar names a Link's repository, once for each Item that named it", () =
 
   // A Link into another repository says which repository its Item is in: nothing under it named
   // that one.
-  expect(trailTo(itemPage("other/repo", 34))).toContain("Home › acme/busy › #1 › other/repo › #34");
+  expect(trailTo(itemPage("other/repo", 34))).toContain("Home › acme/busy#1 › other/repo#34");
 
   // A Link inside the same repository names that repository again: each Item page says where it is,
-  // and only a repository named twice in a row is collapsed.
-  expect(trailTo(itemPage("acme/busy", 34))).toContain("Home › acme/busy › #1 › acme/busy › #34");
+  // and only the Repository view's own name under an Item in it is dropped.
+  expect(trailTo(itemPage("acme/busy", 34))).toContain("Home › acme/busy#1 › acme/busy#34");
+});
+
+test("the bar joins an Item to its repository when no Repository view is under it", () => {
+  const { app } = pushing(itemPage("acme/busy", 34));
+
+  app.press("enter");
+  app.settle();
+
+  // Home names no repository, so the Item is where the repository is said: one crumb, as the page
+  // names itself, and no `›` between the repository and the number.
+  expect(app.screen()[0]).toContain("Home › acme/busy#34");
+  expect(app.screen()[0]).not.toContain("acme/busy › #34");
 });
 
 test("the keys every screen answers work over a pushed screen: help, q back, ctrl-c quit", () => {

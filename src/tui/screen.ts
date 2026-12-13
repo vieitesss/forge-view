@@ -80,7 +80,11 @@ export interface ScreenDeps {
  * screen owns its body and its own keys.
  */
 export interface Screen {
-  /** The breadcrumb segments this screen adds, innermost last: `Home`, `owner/name`, `#314`. */
+  /**
+   * The breadcrumb segments this screen adds, innermost last: `Home`, `owner/name`, and an Item's
+   * `owner/name#314`. The app shortens that last one to `#314` only under the Repository view of the
+   * same repository; anywhere else it stands whole, since nothing below the Item named it.
+   */
   breadcrumb(): readonly string[];
   /**
    * Draws the body, between the top bar and the rule, and says what the top-right corner reads

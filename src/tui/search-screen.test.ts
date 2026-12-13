@@ -453,9 +453,9 @@ test("`enter` on an Item result opens its page in Search's place", async () => {
   const text = await tui.press("enter");
 
   // The Item page took Search's place: Search's footer and box are gone, and the trail is Home's,
-  // with the repository the Item is in.
+  // with the repository the Item is in joined to its number.
   expect(text).not.toContain(SEARCH_FOOTER);
-  expect(text.split("\n")[0]).toContain("Home › acme/busy › #7");
+  expect(text.split("\n")[0]).toContain("Home › acme/busy#7");
 });
 
 test("`p` pins the Issue under the cursor through the store", async () => {
