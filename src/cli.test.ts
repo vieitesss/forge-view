@@ -781,6 +781,24 @@ test("notes --json prints the same blocks structured", async () => {
   expect(payload.feedback.map((entry) => entry.id)).toEqual(["github", "n1", "github"]);
 
   const [noteBlock, commentBlock] = [payload.feedback[1], payload.feedback[2]];
+  // The block's fields are the whole of what the listing publishes: `Feedback` gaining one leaves it
+  // out until `printedBlock` names it, and this list is where publishing it shows.
+  expect(Object.keys(noteBlock ?? {}).sort()).toEqual([
+    "author",
+    "body",
+    "firstLine",
+    "id",
+    "kind",
+    "lastLine",
+    "lines",
+    "outdated",
+    "path",
+    "readOnly",
+    "replies",
+    "resolved",
+    "side",
+    "url",
+  ]);
   expect(noteBlock).toEqual({
     kind: "note",
     id: "n1",
