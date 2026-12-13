@@ -67,3 +67,7 @@ it cannot make. Each rule names the review finding that produced it.
 - Every commit passes `bun run check`: a red test is committed together with its fix, never alone
   with `--no-verify`. (Two group 3 Builds committed a red test on its own.)
 - Names follow `GLOSSARY.md`. A new domain concept gets a glossary entry in the same change.
+- A test that spawns `git` relies on `scripts/test.ts` dropping the caller's `GIT_*` variables,
+  and adds no `GIT_*` filter of its own. (Under a pre-commit hook run from a linked worktree, a
+  leaked `GIT_DIR` made a fixture's `git init` set `core.bare = true` on the real checkout, and a
+  leaked `GIT_INDEX_FILE` committed its staged changes.)
