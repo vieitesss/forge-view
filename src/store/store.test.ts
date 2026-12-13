@@ -7,6 +7,7 @@ import { Worker } from "node:worker_threads";
 
 import { fakeClock } from "../fake-clock.ts";
 import { CACHE_SCHEMA_VERSION, type Item, type ItemDetail, type RepoItems } from "../github/index.ts";
+import type { NewNote } from "../notes.ts";
 import { openStore } from "./store.ts";
 
 const temporary = (): { dir: string; path: string } => {
@@ -589,6 +590,139 @@ test("a pin goes when its Issue is cached closed, and stays when a listing only 
   store.putItem("prefapp/claims", 13, issueDetail("prefapp/claims", 13, { state: "CLOSED" }));
   expect(store.pins()).toEqual([]);
   store.close();
+});
+
+/** A Note as the owner writes one on a pull request's lines. */
+const newNote = (extra: Partial<NewNote> = {}): NewNote => ({
+  repo: "prefapp/claims",
+  number: 12,
+  anchor: { head: "3f2c1ab", path: "src/claims.ts", side: "new", firstLine: 7, lastLine: 8, lines: ["const a = 1;", "return a;"] },
+  author: "owner",
+  body: "Does this retry twice?",
+  ...extra,
+});
+
+test("a Note is stored with its anchor, read back by id and by pull request oldest first, with its replies under it", () => {
+  const clock = fakeClock(Date.parse("2026-03-04T05:06:07.000Z"));
+  const store = openStore(":memory:", clock);
+  store.track("prefapp/claims");
+
+  const first = store.createNote(newNote());
+  // The store stamps it: unresolved, unanswered, and dated by its Clock.
+  expect(first).toMatchObject({ repo: "prefapp/claims", number: 12, author: "owner", body: "Does this retry twice?", resolved: false, replies: [] });
+  expect(first?.anchor).toEqual(newNote().anchor);
+  expect(first?.createdAt.getTime()).toBe(Date.parse("2026-03-04T05:06:07.000Z"));
+
+  clock.advance(60_000);
+  store.createNote(newNote({ number: 13, body: "Another pull request's" }));
+  const third = store.createNote(newNote({ body: "Written after it" }));
+  const reply = store.addReply(first!.id, "agent", "Yes, twice.");
+  expect(reply?.replies).toEqual([
+    { id: expect.any(Number), noteId: first!.id, author: "agent", body: "Yes, twice.", createdAt: new Date(Date.parse("2026-03-04T05:07:07.000Z")), updatedAt: new Date(Date.parse("2026-03-04T05:07:07.000Z")) },
+  ]);
+
+  // One pull request's Notes, oldest first, each carrying its own replies.
+  const notes = store.notesOn("prefapp/claims", 12);
+  expect(notes.map((note) => note.body)).toEqual(["Does this retry twice?", "Written after it"]);
+  expect(notes[0]?.replies.map((said) => said.body)).toEqual(["Yes, twice."]);
+  expect(notes[1]?.replies).toEqual([]);
+  expect(store.notesOn("prefapp/claims", 13)).toHaveLength(1);
+
+  // One Note by id, wherever it was written.
+  expect(store.note(third!.id)?.body).toBe("Written after it");
+  expect(store.note(third!.id)?.anchor.head).toBe("3f2c1ab");
+  expect(store.note(first!.id)?.replies).toHaveLength(1);
+  expect(store.note(9999)).toBeNull();
+  store.close();
+});
+
+test("a Note is refused for a repository outside the Allowlist, and a reply to a Note that is gone", () => {
+  const store = openStore(":memory:");
+  expect(store.createNote(newNote())).toBeNull();
+
+  store.track("prefapp/claims");
+  const note = store.createNote(newNote())!;
+  const answered = store.addReply(note.id, "agent", "Yes, twice.")!;
+  const reply = answered.replies[0]!;
+  // Untrack took the Note and its reply with it, so a write of either has nothing to land on.
+  store.untrack("prefapp/claims");
+
+  expect(store.createNote(newNote())).toBeNull();
+  expect(store.addReply(note.id, "agent", "Yes, twice.")).toBeNull();
+  expect(store.notesOn("prefapp/claims", 12)).toEqual([]);
+  expect(store.reply(reply.id)).toBeNull();
+  expect(store.editReply(reply.id, "Rewritten")).toBeNull();
+  expect(store.deleteReply(reply.id)).toBe(false);
+  // And no write to an id the store does not hold changes anything.
+  expect(store.editNote(note.id, "Rewritten")).toBeNull();
+  expect(store.setNoteResolved(note.id, true)).toBeNull();
+  expect(store.deleteNote(note.id)).toBe(false);
+  store.close();
+});
+
+test("a cache schema reset keeps the owner's Notes and the replies under them", () => {
+  const path = storePath();
+  const first = openStore(path);
+  first.track("prefapp/claims");
+  const note = first.createNote(newNote())!;
+  first.addReply(note.id, "agent", "Yes, twice.");
+  first.close();
+
+  const raw = new Database(path);
+  raw.exec("PRAGMA user_version = 999");
+  raw.close();
+
+  const second = openStore(path);
+  const kept = second.note(note.id);
+  expect(kept?.body).toBe("Does this retry twice?");
+  expect(kept?.anchor).toEqual(newNote().anchor);
+  expect(kept?.replies.map((said) => said.body)).toEqual(["Yes, twice."]);
+  second.close();
+});
+
+test("untracking a repository deletes its Notes and their replies, and leaves the others", () => {
+  const path = storePath();
+  const store = openStore(path);
+  store.track("prefapp/claims");
+  store.track("prefapp/tfm");
+  const mine = store.createNote(newNote())!;
+  store.addReply(mine.id, "agent", "Yes, twice.");
+  const other = store.createNote(newNote({ repo: "prefapp/tfm", body: "The other repository's" }))!;
+  store.addReply(other.id, "owner", "An answer");
+
+  store.untrack("prefapp/claims");
+
+  expect(store.note(mine.id)).toBeNull();
+  expect(store.notesOn("prefapp/claims", 12)).toEqual([]);
+  // A reply goes only with its own Note, so the other repository's Note keeps its own.
+  expect(store.note(other.id)?.replies.map((said) => said.body)).toEqual(["An answer"]);
+  store.close();
+
+  // The gone Note's reply is a gone row, not one left behind for nobody to read.
+  const raw = new Database(path);
+  const counted = raw.query<{ replies: number }, []>("SELECT count(*) AS replies FROM note_reply").get();
+  raw.close();
+  expect(counted?.replies).toBe(1);
+});
+
+test("deleting a Note deletes the replies under it and no other Note's", () => {
+  const path = storePath();
+  const store = openStore(path);
+  store.track("prefapp/claims");
+  const mine = store.createNote(newNote())!;
+  store.addReply(mine.id, "agent", "Yes, twice.");
+  const other = store.createNote(newNote({ body: "Left alone" }))!;
+  store.addReply(other.id, "agent", "Still here");
+
+  expect(store.deleteNote(mine.id)).toBe(true);
+  expect(store.note(mine.id)).toBeNull();
+  expect(store.note(other.id)?.replies.map((said) => said.body)).toEqual(["Still here"]);
+  store.close();
+
+  const raw = new Database(path);
+  const counted = raw.query<{ replies: number }, []>("SELECT count(*) AS replies FROM note_reply").get();
+  raw.close();
+  expect(counted?.replies).toBe(1);
 });
 
 /** Every key path of the cached types, built from complete values, so a field change is seen. */

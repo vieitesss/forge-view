@@ -1,8 +1,8 @@
-// The Allowlist, the Pinned Issues, the owner's settings and the disposable cache in one SQLite
-// file. The Allowlist, the pins and the settings are the owner's data; every cached row can be
-// refetched from GitHub, so the cache is shaped for small size, not for reading by eye: JSON
-// compressed with zstd, one row per RepoItems or ItemDetail. No polling here — this module only
-// stores what `src/github` fetched.
+// The Allowlist, the Pinned Issues, the Notes, the owner's settings and the disposable cache in one
+// SQLite file. The Allowlist, the pins, the Notes and the settings are the owner's data; every
+// cached row can be refetched from GitHub, so the cache is shaped for small size, not for reading
+// by eye: JSON compressed with zstd, one row per RepoItems or ItemDetail. No polling here — this
+// module only stores what `src/github` fetched.
 
 import { Database } from "bun:sqlite";
 import { mkdirSync } from "node:fs";
@@ -11,10 +11,11 @@ import { dirname, join } from "node:path";
 
 import { systemClock, type Clock } from "../clock.ts";
 import { CACHE_SCHEMA_VERSION, type Item, type ItemDetail, type RepoItems } from "../github/index.ts";
+import type { NewNote, Note, NoteAnchor, NoteAuthor, NoteReply } from "../notes.ts";
 import { foldRepo, repoId } from "../repo-id.ts";
 
 // On a `CACHE_SCHEMA_VERSION` mismatch the cache tables are dropped and recreated; the Allowlist,
-// the pins and the settings survive, because none of them is cache.
+// the pins, the Notes and the settings survive, because none of them is cache.
 
 /** What `src/github` fetched, and when. `fetchedAt` is what the polling loop ages out. */
 export interface Cached<T> {
@@ -72,6 +73,38 @@ export interface Store {
   setting(key: string): string | null;
   /** Stores a setting under `key`, replacing what was there: the owner's last choice is the one that counts. */
   putSetting(key: string, value: string): void;
+  /**
+   * One pull request's Notes, oldest first, each with the replies under it oldest first. A Note is
+   * not cache, so a cache schema change keeps it; untracking its repository deletes it.
+   */
+  notesOn(repo: string, number: number): Note[];
+  /** One Note by its store id, with its replies; null when the store holds none. */
+  note(id: number): Note | null;
+  /**
+   * Stores a Note, unresolved and unanswered, stamped with the store's Clock; null for a repository
+   * outside the Allowlist, so no Note outlives untrack.
+   */
+  createNote(note: NewNote): Note | null;
+  /** Replaces a Note's body and moves its `updatedAt`; null when the store holds no such Note. */
+  editNote(id: number, body: string): Note | null;
+  /** Deletes a Note together with its replies; false when the store held no such Note. */
+  deleteNote(id: number): boolean;
+  /** Marks a Note resolved, or open again, and moves its `updatedAt`; null when it holds no such Note. */
+  setNoteResolved(id: number, resolved: boolean): Note | null;
+  /**
+   * Adds a reply to a Note and answers the Note as it now stands; null when the store holds no such
+   * Note — its repository untracked, say — so no reply outlives untrack either.
+   */
+  addReply(id: number, author: NoteAuthor, body: string): Note | null;
+  /** One reply by its store id; null when the store holds none. */
+  reply(id: number): NoteReply | null;
+  /**
+   * Replaces a reply's body and moves its `updatedAt`, answering the Note it hangs under; null when
+   * the store holds no such reply, or the repository it belongs to left the Allowlist.
+   */
+  editReply(id: number, body: string): Note | null;
+  /** Deletes one reply and leaves its Note; false when the store held no such reply. */
+  deleteReply(id: number): boolean;
   close(): void;
 }
 
@@ -125,6 +158,26 @@ export function openStore(
   // A front end's settings are the owner's own choices too, and a small table holds them all: what
   // a key means is the front end's business, not the store's.
   db.exec("CREATE TABLE IF NOT EXISTS setting (key TEXT PRIMARY KEY, value TEXT NOT NULL)");
+  // A Note is the owner's own writing on a pull request's lines, so it sits beside the pins and the
+  // settings, not in the cache: a cache schema change drops what GitHub can refetch, and no Note is
+  // that. Its replies are rows of their own. The anchor is kept so the Note can be placed against a
+  // patch later, and `lines` is the JSON of the text those lines stood at.
+  db.exec(
+    `CREATE TABLE IF NOT EXISTS note (
+       id INTEGER PRIMARY KEY AUTOINCREMENT, repo TEXT NOT NULL, number INTEGER NOT NULL,
+       head TEXT NOT NULL, path TEXT NOT NULL, side TEXT NOT NULL,
+       first_line INTEGER NOT NULL, last_line INTEGER NOT NULL, lines TEXT NOT NULL,
+       author TEXT NOT NULL, body TEXT NOT NULL, resolved INTEGER NOT NULL,
+       created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL)`,
+  );
+  db.exec("CREATE INDEX IF NOT EXISTS note_target ON note (repo, number)");
+  db.exec(
+    `CREATE TABLE IF NOT EXISTS note_reply (
+       id INTEGER PRIMARY KEY AUTOINCREMENT, note_id INTEGER NOT NULL,
+       author TEXT NOT NULL, body TEXT NOT NULL,
+       created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL)`,
+  );
+  db.exec("CREATE INDEX IF NOT EXISTS note_reply_note ON note_reply (note_id)");
 
   const { user_version: version } = db.query<{ user_version: number }, []>("PRAGMA user_version").get() ?? {
     user_version: 0,
@@ -176,6 +229,92 @@ export function openStore(
   const deletePinsRepo = db.query<unknown, [string]>("DELETE FROM pin WHERE repo = ?");
   const selectSetting = db.query<{ value: string }, [string]>("SELECT value FROM setting WHERE key = ?");
   const upsertSetting = db.query<unknown, [string, string]>("INSERT OR REPLACE INTO setting (key, value) VALUES (?, ?)");
+
+  /** A Note row as SQLite keeps it: the anchor's columns, the flag as 0 or 1, the times in ms. */
+  type NoteRow = {
+    id: number;
+    repo: string;
+    number: number;
+    head: string;
+    path: string;
+    side: NoteAnchor["side"];
+    first_line: number;
+    last_line: number;
+    lines: string;
+    author: NoteAuthor;
+    body: string;
+    resolved: number;
+    created_at: number;
+    updated_at: number;
+  };
+
+  type ReplyRow = {
+    id: number;
+    note_id: number;
+    author: NoteAuthor;
+    body: string;
+    created_at: number;
+    updated_at: number;
+  };
+
+  const selectNotes = db.query<NoteRow, [string, number]>(
+    "SELECT * FROM note WHERE repo = ? AND number = ? ORDER BY id",
+  );
+  const selectNote = db.query<NoteRow, [number]>("SELECT * FROM note WHERE id = ?");
+  const selectReplies = db.query<ReplyRow, [number]>("SELECT * FROM note_reply WHERE note_id = ? ORDER BY id");
+  const insertNote = db.query<{ id: number }, [string, number, string, string, string, number, number, string, string, string, number, number]>(
+    `INSERT INTO note (repo, number, head, path, side, first_line, last_line, lines, author, body, resolved, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?) RETURNING id`,
+  );
+  const insertReplyRow = db.query<unknown, [number, string, string, number, number]>(
+    "INSERT INTO note_reply (note_id, author, body, created_at, updated_at) VALUES (?, ?, ?, ?, ?)",
+  );
+  const selectReply = db.query<ReplyRow, [number]>("SELECT * FROM note_reply WHERE id = ?");
+  const updateReplyBody = db.query<unknown, [string, number, number]>(
+    "UPDATE note_reply SET body = ?, updated_at = ? WHERE id = ?",
+  );
+  const deleteReplyRow = db.query<unknown, [number]>("DELETE FROM note_reply WHERE id = ?");
+  const updateNoteBody = db.query<unknown, [string, number, number]>("UPDATE note SET body = ?, updated_at = ? WHERE id = ?");
+  const updateNoteResolved = db.query<unknown, [number, number, number]>(
+    "UPDATE note SET resolved = ?, updated_at = ? WHERE id = ?",
+  );
+  const deleteNoteReplies = db.query<unknown, [number]>("DELETE FROM note_reply WHERE note_id = ?");
+  const deleteNoteRow = db.query<unknown, [number]>("DELETE FROM note WHERE id = ?");
+  const deleteRepoNotes = db.query<unknown, [string]>("DELETE FROM note WHERE repo = ?");
+  const deleteRepoReplies = db.query<unknown, [string]>(
+    "DELETE FROM note_reply WHERE note_id IN (SELECT id FROM note WHERE repo = ?)",
+  );
+
+  const toReply = (row: ReplyRow): NoteReply => ({
+    id: row.id,
+    noteId: row.note_id,
+    author: row.author,
+    body: row.body,
+    createdAt: new Date(row.created_at),
+    updatedAt: new Date(row.updated_at),
+  });
+
+  const toNote = (row: NoteRow, replies: ReplyRow[]): Note => ({
+    id: row.id,
+    repo: row.repo,
+    number: row.number,
+    anchor: {
+      head: row.head,
+      path: row.path,
+      side: row.side,
+      firstLine: row.first_line,
+      lastLine: row.last_line,
+      lines: JSON.parse(row.lines) as string[],
+    },
+    author: row.author,
+    body: row.body,
+    resolved: row.resolved !== 0,
+    createdAt: new Date(row.created_at),
+    updatedAt: new Date(row.updated_at),
+    replies: replies.map(toReply),
+  });
+
+  const readNote = (row: NoteRow | null): Note | null => (row === null ? null : toNote(row, selectReplies.all(row.id)));
 
   // What a key's bytes decoded to, by key. A drawing front end reads the same listing many times a
   // frame, and decoding it is what that frame pays for; the bytes stored are compared with the ones
@@ -271,6 +410,8 @@ export function openStore(
     deleteKey(repoKey(id));
     deletePrefix.run(prefix, prefix);
     deletePinsRepo.run(id);
+    deleteRepoReplies.run(id);
+    deleteRepoNotes.run(id);
     deleteLinksPrefix.run(prefix, prefix);
     // The rows that went by prefix are nobody's listing now, and neither is what they decoded to.
     decoded.clear();
@@ -283,6 +424,95 @@ export function openStore(
   const removePin = db.transaction((repo: string, number: number): boolean => {
     if (selectTracked.get(repo) === null) return false;
     return deletePin.run(repo, number).changes > 0;
+  });
+
+  // A Note is the owner's writing, not cache, and its writes share the Allowlist check's transaction
+  // with the row: an untrack racing a write leaves no Note behind, and a reply never lands on a Note
+  // the store no longer holds.
+  const writeNote = db.transaction((asked: NewNote): Note | null => {
+    const repo = repoId(asked.repo);
+    if (selectTracked.get(repo) === null) return null;
+    const now = clock();
+    const { anchor } = asked;
+    const row = insertNote.get(
+      repo,
+      asked.number,
+      anchor.head,
+      anchor.path,
+      anchor.side,
+      anchor.firstLine,
+      anchor.lastLine,
+      JSON.stringify(anchor.lines),
+      asked.author,
+      asked.body,
+      now,
+      now,
+    );
+    if (row === null) return null;
+    return {
+      id: row.id,
+      repo,
+      number: asked.number,
+      anchor,
+      author: asked.author,
+      body: asked.body,
+      resolved: false,
+      createdAt: new Date(now),
+      updatedAt: new Date(now),
+      replies: [],
+    };
+  });
+
+  // The row is read before the write so the Clock only moves for a change that lands, and the Note
+  // goes back carrying its replies as they stand.
+  const rewriteNote = db.transaction((id: number, body: string): Note | null => {
+    const row = selectNote.get(id);
+    if (row === null) return null;
+    const now = clock();
+    updateNoteBody.run(body, now, id);
+    return toNote({ ...row, body, updated_at: now }, selectReplies.all(id));
+  });
+
+  const markNote = db.transaction((id: number, resolved: boolean): Note | null => {
+    const row = selectNote.get(id);
+    if (row === null) return null;
+    const now = clock();
+    const flag = resolved ? 1 : 0;
+    updateNoteResolved.run(flag, now, id);
+    return toNote({ ...row, resolved: flag, updated_at: now }, selectReplies.all(id));
+  });
+
+  const removeNote = db.transaction((id: number): boolean => {
+    deleteNoteReplies.run(id);
+    return deleteNoteRow.run(id).changes > 0;
+  });
+
+  const writeReply = db.transaction((id: number, author: NoteAuthor, body: string): Note | null => {
+    const row = selectNote.get(id);
+    if (row === null || selectTracked.get(row.repo) === null) return null;
+    const now = clock();
+    insertReplyRow.run(id, author, body, now, now);
+    return toNote(row, selectReplies.all(id));
+  });
+
+  // A reply's own writes check the Allowlist of the repository its Note belongs to, in the transaction
+  // with the row, so an untrack that has just deleted the Note takes the write with it.
+  const rewriteReply = db.transaction((id: number, body: string): Note | null => {
+    const reply = selectReply.get(id);
+    if (reply === null) return null;
+    const note = selectNote.get(reply.note_id);
+    if (note === null || selectTracked.get(note.repo) === null) return null;
+    const now = clock();
+    updateReplyBody.run(body, now, id);
+    return toNote(note, selectReplies.all(note.id));
+  });
+
+  const removeReply = db.transaction((id: number): boolean => {
+    const reply = selectReply.get(id);
+    if (reply === null) return false;
+    const note = selectNote.get(reply.note_id);
+    if (note === null || selectTracked.get(note.repo) === null) return false;
+    return deleteReplyRow.run(id).changes > 0;
   });
 
   /** A cached listing already decoded, so one repository's items are read once for many lookups. */
@@ -400,6 +630,20 @@ export function openStore(
     putSetting: (key, value) => {
       upsertSetting.run(key, value);
     },
+    notesOn: (repo, number) =>
+      selectNotes.all(repoId(repo), number).map((row) => toNote(row, selectReplies.all(row.id))),
+    note: (id) => readNote(selectNote.get(id)),
+    createNote: (note) => writeNote.immediate(note),
+    editNote: (id, body) => rewriteNote.immediate(id, body),
+    deleteNote: (id) => removeNote.immediate(id),
+    setNoteResolved: (id, resolved) => markNote.immediate(id, resolved),
+    addReply: (id, author, body) => writeReply.immediate(id, author, body),
+    reply: (id) => {
+      const row = selectReply.get(id);
+      return row === null ? null : toReply(row);
+    },
+    editReply: (id, body) => rewriteReply.immediate(id, body),
+    deleteReply: (id) => removeReply.immediate(id),
     close: () => db.close(),
   };
 }
