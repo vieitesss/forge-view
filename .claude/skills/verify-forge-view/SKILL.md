@@ -46,7 +46,7 @@ There is one session per checkout, named by `$FVV_SESSION`, `fvv-tui` by default
 bun run fvv doctor
 ```
 
-This is read-only. It checks bun, tmux, `gh` sign-in (without it every fetch fails), the checkout revision and any uncommitted `src/` changes, `node_modules`, which repositories the sandbox store tracks, and whether the fvv TUI session is still up (a `WARN`: a leftover unless you started it). Any `FAIL` line means the instance is not worth driving: fix it or relaunch. Exit code 1 on any `FAIL`.
+This is read-only. It checks bun, tmux, `sqlite3` (a worktree's store copy needs it), `gh` sign-in (without it every fetch fails), the checkout revision and any uncommitted `src/` changes, `node_modules`, which repositories the sandbox store tracks, and whether the fvv TUI session is still up (a `WARN`: a leftover unless you started it). Any `FAIL` line means the instance is not worth driving: fix it or relaunch. Exit code 1 on any `FAIL`.
 
 The app runs from source, so there is no build step. The "right version" is the checkout revision that doctor prints. A TUI started before your edit is still running the old code: relaunch with `fvv stop` then `fvv start`.
 

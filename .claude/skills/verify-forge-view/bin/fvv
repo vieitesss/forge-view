@@ -61,10 +61,14 @@ session="${FVV_SESSION:-fvv-tui}"   # one session per Stage: two Reviewers in on
 ## could never target again.
 bad_name() { case "$1" in *[!A-Za-z0-9_-]*) return 0 ;; *) return 1 ;; esac; }
 
-if bad_name "$session"; then
-  echo "fvv: FVV_SESSION '$session' may hold only letters, digits, _ and - (. and : are tmux separators, so fvv could never target it again)" >&2
-  exit 2
-fi
+## The guard for $FVV_SESSION runs only where that name is used, at dispatch below: selftest names its
+## own session and ignores FVV_SESSION, so the name a Stage set there must not fail a selftest.
+check_session() {
+  if bad_name "$session"; then
+    echo "fvv: FVV_SESSION '$session' may hold only letters, digits, _ and - (. and : are tmux separators, so fvv could never target it again)" >&2
+    exit 2
+  fi
+}
 # `Escape` and the key after it must not land in one read: the tui key reader turns ESC plus a
 # following character into an alt chord. A separate write plus this gap is a separate read.
 esc_gap=0.1
@@ -91,8 +95,15 @@ need_session() {
   exit 1
 }
 
-## The main checkout is the first `worktree` line of `git worktree list --porcelain`.
-main_checkout() { git worktree list --porcelain | sed -n 's/^worktree //p' | head -1; }
+## The main checkout is the first `worktree` line of `git worktree list --porcelain`. The whole
+## output is read: `head -1` (or a `sed` that quits) closes the pipe on git, and a git that dies of
+## SIGPIPE would end the step under `pipefail` for no reason.
+main_checkout() {
+  local list
+  list="$(git worktree list --porcelain)"
+  list="${list#worktree }"
+  printf '%s\n' "${list%%$'\n'*}"
+}
 
 ## A path as one sqlite dot-command word. `.backup` ends a single-quoted word at the first `'`, so a
 ## checkout path holding one would arrive as two words and the copy would fail: the path goes in
@@ -135,6 +146,7 @@ doctor() {
 
   command -v bun >/dev/null && ok "bun $(bun --version)" || fail "bun missing"
   command -v tmux >/dev/null && ok "tmux $(tmux -V | cut -d' ' -f2)" || warn "tmux missing: no TUI driving"
+  command -v sqlite3 >/dev/null && ok "sqlite3 $(sqlite3 --version | cut -d' ' -f1)" || fail "sqlite3 missing: a worktree's first start cannot copy the main checkout's store"
   if gh auth status >/dev/null 2>&1; then ok "gh signed in"; else fail "gh not signed in: every fetch fails (run: gh auth login)"; fi
   ok "checkout $(git rev-parse --short HEAD)$(git diff --quiet HEAD -- src || echo ' + uncommitted src changes')"
   [ -d node_modules ] && ok "node_modules present" || fail "node_modules missing: run bun install"
@@ -170,17 +182,20 @@ tui() {
     start)
       if tmx has-session -t "$target" 2>/dev/null; then echo "fvv TUI already running; fvv stop first" >&2; return 1; fi
       local size="120x30" cols rows fresh=0 store_of=""
-      # A flag that takes a value and gets none is a usage error, like a bad --size below: the line
-      # naming what it takes, and 2. bash's own `${2:?}` answered 1, and an empty `--store-of=` read as
-      # no flag at all, so the TUI started on the sandbox store instead of the one it was named.
+      # A flag that takes a value and gets none, or gets the next flag, is a usage error, like a bad
+      # --size below: the line naming what it takes, and 2. bash's own `${2:?}` answered 1, an empty
+      # `--store-of=` read as no flag at all, and `--store-of --fresh` took the flag as a session name
+      # and answered 1 ("no store for session --fresh yet").
       local size_usage="fvv start: --size takes COLSxROWS, e.g. 170x40"
       local store_usage="fvv start: --store-of takes a session name, e.g. --store-of fvv-tui"
+      ## Whether `$2` is this flag's value: there, not empty, and not another flag.
+      flag_value() { [ $# -ge 2 ] && [ -n "$2" ] && [ "${2#-}" = "$2" ]; }
       while [ $# -gt 0 ]; do
         case "$1" in
-          --size) [ $# -ge 2 ] && [ -n "$2" ] || { echo "$size_usage" >&2; return 2; }; size="$2"; shift 2 ;;
+          --size) flag_value "$@" || { echo "$size_usage" >&2; return 2; }; size="$2"; shift 2 ;;
           --size=*) size="${1#--size=}"; shift ;;
           --fresh) fresh=1; shift ;;
-          --store-of) [ $# -ge 2 ] && [ -n "$2" ] || { echo "$store_usage" >&2; return 2; }; store_of="$2"; shift 2 ;;
+          --store-of) flag_value "$@" || { echo "$store_usage" >&2; return 2; }; store_of="$2"; shift 2 ;;
           --store-of=*) store_of="${1#--store-of=}"; [ -n "$store_of" ] || { echo "$store_usage" >&2; return 2; }; shift ;;
           *) break ;;
         esac
@@ -386,14 +401,18 @@ selftest() {
   # ensure_store copies the store a worktree starts without, and a copy that fails ends the run here.
   selftest_step="tui start"
   ensure_store
-  if tui start > "$e/tui.log" 2>&1 && tui wait "Home" 90 >> "$e/tui.log" 2>&1; then
-    tui keys j || true            # the first key dismisses a front-end warning, if one is up
-    if tui wait "? help" 30 >> "$e/tui.log" 2>&1 && tui snap "$e/tui-home.txt" >/dev/null; then drew=1; fi
+  # A `tui` call whose session is not up ends the whole run (`need_session`: `exit 1`), which is what
+  # this step exists to report: each one runs in a subshell, so a TUI that never came up fails the
+  # step and the FAIL line below still prints. `tui start` is the one that asks nothing of a session.
+  if tui start > "$e/tui.log" 2>&1 && (tui wait "Home" 90 >> "$e/tui.log" 2>&1); then
+    (tui keys j) || true          # the first key dismisses a front-end warning, if one is up
+    if (tui wait "? help" 30 >> "$e/tui.log" 2>&1) && (tui snap "$e/tui-home.txt" >/dev/null); then drew=1; fi
   fi
   if [ "$drew" = 1 ]; then
     echo "PASS  tui: $e/tui-home.txt"
   else
-    tui snap "$e/tui-home.txt" >/dev/null 2>&1 || true
+    # No session leaves no screen to keep: the snapshot is empty and tui.log says why.
+    (tui snap "$e/tui-home.txt" >/dev/null 2>&1) || true
     echo "FAIL  tui: Home never drew; last screen in $e/tui.log, snapshot in $e/tui-home.txt"
     bad=1
   fi
@@ -414,11 +433,12 @@ selftest() {
 
 cmd="${1:-}"; [ $# -gt 0 ] && shift
 case "$cmd" in
-  doctor) doctor ;;
+  doctor) check_session; doctor ;;
   evidence) evidence "$@" ;;
-  start | keys | wait | snap | stop) tui "$cmd" "$@" ;;
+  start | keys | wait | snap | stop) check_session; tui "$cmd" "$@" ;;
   selftest) selftest ;;
   cleanup)
+    check_session
     tui stop
     echo "kept evidence in $verify"
     ;;
