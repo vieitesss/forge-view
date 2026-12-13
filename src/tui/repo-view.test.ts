@@ -425,7 +425,7 @@ test("x and any other key cancels: nothing is untracked and the footer goes back
   expect(screen.store.trackedRepositories()).toEqual(["acme/busy"]);
   expect(trail(screen)).toContain("Home › acme/busy");
   expect(screen.text()).not.toContain("Untrack acme/busy?");
-  expect(screen.screen().at(-1)).toContain("x untrack");
+  expect(screen.screen().at(-1)).toContain("L Links");
 });
 
 test("the untrack prompt says what the repository would lose, in src/track.ts's words", async () => {
@@ -562,7 +562,7 @@ test("the footer is the screen's own keys, then the ones every screen answers", 
   const screen = await repoView({ columns: 160, rows: 30 });
 
   expect(screen.screen().at(-1)).toBe(
-    "j/k move · enter open · 1/2 gp/gi · c open/closed · x untrack · tab preview · J/K scroll preview · o y link · R reload · / search · ? help · q back",
+    "j/k move · enter open · L Links · 1/2 gp/gi · c open/closed · x untrack · tab preview · J/K scroll preview · o y link · R reload · / search · ? help · q back",
   );
 });
 
@@ -595,6 +595,84 @@ test("`?` shows the keys the repository answers, its chord written as it is type
 
   expect(text).toContain("gg / G");
   expect(text).not.toContain("g g");
+});
+
+/** A Repository view whose first PR carries two Links, the ones its own body records: a Closing Link
+ * and a mention, both to Issues the same listing holds, so the box knows their titles. */
+const linked = async (columns = 140, rows = 24): Promise<Screen> => {
+  const screen = show({ columns, rows });
+  screen.store.track("acme/busy");
+  await screen.store.putRepo(
+    "acme/busy",
+    listing(
+      "acme/busy",
+      [
+        pr("acme/busy", 7, {
+          title: "Fix the thing",
+          links: [
+            { repo: "acme/busy", number: 12, kind: "closing" },
+            { repo: "acme/busy", number: 30, kind: "mention" },
+          ],
+        }),
+      ],
+      { openIssues: [issue("acme/busy", 12, { title: "The thing it closes" }), issue("acme/busy", 30, { title: "An issue it mentions" })] },
+    ),
+  );
+  screen.text();
+  screen.app.press("r");
+  screen.text();
+  return screen;
+};
+
+test("`L` draws the focused Item's Links list over the Preview, and esc closes it", async () => {
+  const screen = await linked();
+  expect(screen.text()).not.toContain("Links of acme/busy#7");
+
+  screen.app.press("L");
+  const lines = screen.screen();
+  const text = lines.join("\n");
+
+  expect(text).toContain("Links of acme/busy#7");
+  expect(text).toContain("2 Links");
+  expect(text).toContain("Closing Links");
+  expect(text).toContain("The thing it closes");
+  expect(text).toContain("acme/busy#30");
+  // It holds the Repository view's keys, so the footer is the list's own line.
+  expect(lines.at(-1)).toContain("Links: j k move · enter open · o y link · esc L close");
+
+  screen.app.press("escape");
+  expect(screen.text()).not.toContain("Links of acme/busy#7");
+  // Closing it leaves the Repository view where it was, its Preview beside the list.
+  expect(screen.text()).toContain("acme/busy#7");
+  expect(screen.screen().at(-1)).toContain("x untrack");
+});
+
+test("enter on a Link pushes that Item's page over the Repository view", async () => {
+  const screen = await linked();
+
+  screen.app.press("L");
+  // The list's keys start on the first Link, the Closing one.
+  screen.app.press("enter");
+
+  expect(trail(screen)).toContain("Home › acme/busy › #12");
+});
+
+test("the Links list closes when a refresh moves the focus off the Item it was opened on", async () => {
+  const screen = await linked();
+  screen.app.press("L");
+  expect(screen.text()).toContain("Links of acme/busy#7");
+
+  // The refresh drops #7: the keys stay on the first row, which is another Item now, and the list it
+  // holds is not that Item's.
+  await screen.store.putRepo("acme/busy", listing("acme/busy", [pr("acme/busy", 8, { title: "Another thing" })]));
+  const lines = screen.screen();
+
+  expect(lines.join("\n")).not.toContain("Links of");
+  expect(lines.at(-1)).not.toContain("Links:");
+  expect(lines.at(-1)).toContain("x untrack");
+  // The screen's own keys are back: `enter` opens the Item on the row, not the Link the list was on.
+  screen.app.press("enter");
+  expect(trail(screen)).toBe("Home › acme/busy › #8");
 });
 
 test("while x waits for its answer the footer is only the question", async () => {
@@ -700,7 +778,7 @@ test("a repository view draws the whole screen", async () => {
     ┃                                                               ┃ │                                                    │
     ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛ └────────────────────────────────────────────────────┘
     ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
-    j/k move · enter open · 1/2 gp/gi · c open/closed · x untrack · o y link · R reload · / search · ? help · q back"
+    j/k move · enter open · L Links · 1/2 gp/gi · c open/closed · o y link · R reload · / search · ? help · q back"
   `);
 });
 

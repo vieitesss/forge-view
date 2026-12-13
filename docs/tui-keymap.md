@@ -62,6 +62,7 @@ Repository is watched — and the footer says the same.
 |---|---|
 | `enter`, `l` | open the Item |
 | `1`/`2`, `gp`/`gi` | switch between the PRs and Issues tabs |
+| `L` | open the focused Item's Links list, over the Preview |
 | `tab` | switch focus between the list and the Preview |
 | `J`/`K`, `D`/`U` | scroll the Preview one line, or half a page |
 | `c` | toggle Open or Closed for the active tab only; the tab label shows which (`PRs · closed`) |

@@ -8,12 +8,14 @@
 import { split, text, wrap, type Frame, type Key, type Rect } from "tui";
 
 import type { RepoItems } from "../github/index.ts";
+import { linkRows, type Item } from "../github/index.ts";
 import { CLOSED_WINDOW, NO_CLOSED_ISSUES, NO_CLOSED_PRS, NO_OPEN_ISSUES, NO_OPEN_PRS } from "../repo.ts";
 import { togglePin, untrack, untrackPrompt } from "../track.ts";
 import { cornerText, drawTabRow } from "./chrome.ts";
 import { drawItem, inside, type ItemRow } from "./item-list.ts";
 import { NOT_TRACKED } from "./item-view.ts";
 import { createListScreen, ITEM_ROWS, listColumns, tabHint, type ListSpec, type PaneFocus } from "./list-screen.ts";
+import { createLinksOverlay } from "./links-tab.ts";
 import { markdownLines } from "./markdown.ts";
 import { palette } from "./palette.ts";
 import { drawPreview, previewSubject } from "./preview.ts";
@@ -45,6 +47,9 @@ const keysLine = (drawn: boolean, focus: PaneFocus): string => {
   return [
     "j/k move",
     "enter open",
+    // As on Home: `L` opens the focused Item's Links list over the Preview, when a Preview is drawn
+    // or not, and the box it draws is the same one.
+    "L Links",
     "1/2 gp/gi",
     "c open/closed",
     "x untrack",
@@ -178,6 +183,20 @@ export function repoScreen(deps: RepoDeps): Screen {
     deps,
   );
 
+  /** Every Link of an Item, as its page lists them, for the Links list `L` opens. */
+  const links = createLinksOverlay({
+    rows: (item) => linkRows(item, deps.store.incomingLinks(item.repo, item.number)),
+    cache: {
+      item: (repo, number) => deps.store.itemSummary(repo, number),
+      openPRs: (repo) => deps.store.getRepo(repo)?.value.openPRs ?? [],
+    },
+    open: deps.open,
+  });
+
+  /** The Item the keys are on, as the Preview and the Links list need it: the lines under a tab's
+   * Items are drawn and scrolled past, never focused. */
+  const itemOf = (stop: RepoRow | null): Item | null => (stop?.kind === "item" ? stop.row.item : null);
+
   /** Every row this screen draws now, from the store and the poller as they stand. */
   function modelOf(): Model {
     const cached = deps.store.getRepo(deps.repo);
@@ -228,9 +247,15 @@ export function repoScreen(deps: RepoDeps): Screen {
     const [tabs, list] = split(columns.list, "rows", [TABS_ROWS, -1]) as [Rect, Rect];
     drawTabs(frame, tabs, model.counts);
     const preview = columns.preview ? (split(columns.preview, "rows", [TABS_ROWS, -1])[1] as Rect) : null;
+    // `L`'s list stands over the Preview, inside that pane's border, and takes the keys where it
+    // draws: the box blanks a gap in the pane's own lines and never splices the pieces of its border
+    // with the box's. A pane with no room for one whole Link leaves the panes the border that marks them.
+    const linksBoxed = links.box(preview ?? list, itemOf(pane.focusedStop(model.rows).stop));
+    links.cover(frame, linksBoxed);
     // The pane names the list the tab on screen shows, in the same words the tab strip uses: `Open
     // PRs` over a `PRs · open` tab. Another tab, or the other list of this one, renames the pane.
     pane.draw(frame, { list, preview }, model.rows, now, `${LIST_NAME[state.list[state.tab]]} ${TAB_NAME[state.tab]}`);
+    links.draw(frame, linksBoxed);
 
     // A repository outside the Allowlist has nothing coming: the corner does not say loading.
     return isTracked() ? cornerText(deps.poller.status(), model.fetchedAt, state.reloading, now) : null;
@@ -263,6 +288,9 @@ export function repoScreen(deps: RepoDeps): Screen {
     const model = modelOf();
     const stop = pane.focusedStop(model.rows).stop;
     const focused = stop?.kind === "item" ? stop.row : null;
+    const item = itemOf(stop);
+    // The list `L` opened stays on the Item it was opened on, and closes as soon as the keys leave it.
+    links.sync(item);
     const plain = !input.ctrl && !input.alt;
     // A paste is text, not keys: the keys that reach past the screen need a keystroke of its own.
     const alone = input.alone;
@@ -275,6 +303,10 @@ export function repoScreen(deps: RepoDeps): Screen {
       return { kind: "pop" };
     }
 
+    // The Links list holds this screen's keys while it stands over the focused Item, as it does on
+    // Home: the keys that would leave the screen close it instead.
+    if (links.tab.open && item) return links.key(input, frame, item, deps.item);
+
     if (plain && input.text === "1") return showTab("prs");
     if (plain && input.text === "2") return showTab("issues");
     if (plain && input.text === "c") {
@@ -285,6 +317,9 @@ export function repoScreen(deps: RepoDeps): Screen {
     // The keys every list answers: one Item, half a page, the focused Item's page or link.
     const step = pane.key(input, frame, model.rows, focused);
     if (step !== false) return step;
+    // `L` opens the focused Item's Links list over the Preview, as it does on Home and on the Item
+    // page: an Item with no Links opens nothing.
+    if (plain && input.text === "L" && alone && item) return links.open(item);
     if (plain && input.text === "p" && alone) {
       const item = focused?.item;
       if (!item || item.kind !== "issue") return false;
@@ -328,6 +363,7 @@ export function repoScreen(deps: RepoDeps): Screen {
         ["1 2, gp gi", "PRs / Issues"],
         ...(pane.previewDrawn() ? [["tab", "switch to the Preview and back"] as HelpEntry] : []),
         ["c", "open or closed, this tab only"],
+        ["L", "open the focused Item's Links list"],
         ...(pane.previewDrawn() ? [["J K, D U", "scroll the Preview"] as HelpEntry] : []),
         ["p", "pin or unpin the Issue"],
         ["x", "untrack this repository"],
@@ -345,7 +381,7 @@ export function repoScreen(deps: RepoDeps): Screen {
     // While `x` waits for its answer the footer is the question and nothing else: this screen says
     // the whole footer, so the app appends none of its keys to it.
     hints: () => keysLine(pane.previewDrawn(), pane.focus()),
-    footer: () => state.confirm,
+    footer: () => state.confirm ?? links.footer(),
     helpTitle: () => "Keys on the Repository view",
     help,
   };

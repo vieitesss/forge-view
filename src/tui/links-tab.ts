@@ -3,11 +3,11 @@
 // which Links an Item has, and the page passes them in, with what the cache knows of the Items they
 // name; this module owns where they stand in a terminal and which one the keys are on.
 
-import { text, truncate, widthOf, type Frame, type Key, type Rect, type StyleInput } from "tui";
+import { inset, text, truncate, widthOf, type Frame, type Key, type Rect, type StyleInput } from "tui";
 
 import type { Item, LinkKind, LinkRow, ListedPR } from "../github/index.ts";
 import { itemMark } from "../marks.ts";
-import { drawFloatingBox } from "./chrome.ts";
+import { coverPanes, drawFloatingBox } from "./chrome.ts";
 import { drawn, flagSlots } from "./icons.ts";
 import { FLAGS_COLUMNS, clampListTop } from "./item-list.ts";
 import { palette } from "./palette.ts";
@@ -300,4 +300,94 @@ function linesOf(rows: readonly LinkRow[]): ListLine[] {
     }
   }
   return lines;
+}
+
+/** What a list screen's Links list reads: every Link of an Item as its page lists them, what the box
+ * knows of the Items they name, and how a Link is opened on GitHub. */
+export interface LinksOverlayDeps {
+  /** Every Link of `item`: its own, and the ones that point at it. */
+  rows(item: Item): readonly LinkRow[];
+  /** What the box reads of the screen's cache. */
+  cache: LinksCache;
+  /** Opens a URL in the browser, for `o` and `y` on a Link. */
+  open: (url: string) => void;
+}
+
+/**
+ * The Links list `L` opens over a screen that lists Items, drawn over its Preview pane. Home and the
+ * Repository view each keep one, so the key, the box, its footer and what happens to the Item a Link
+ * names read the same on both. The list holds the screen while it stands over the Item it was opened
+ * on: it closes as soon as the keys move off that Item, or the pane loses the room for its box.
+ */
+export interface LinksOverlay {
+  /** The list itself: whether it is open, the Link its keys are on, its first drawn line. */
+  tab: LinksTab;
+  /** Opens the list on `item`: false, opening nothing, for an Item with no Links. */
+  open(item: Item): boolean;
+  /** The Item the box stands over this frame, or null when it draws none: only the Item the list was
+   * opened on, so a refresh that moves the keys to another row closes the list. */
+  over(stop: Item | null): Item | null;
+  /** Closes a list the keys have left, before they reach it: a screen asks this as it reads a key,
+   * and the box asks it again as it draws. */
+  sync(stop: Item | null): void;
+  /** The box the list draws over `pane`, closed and null where that leaves no room for one. */
+  box(pane: Rect, stop: Item | null): LinksBox | null;
+  /** Tells the frame the panes under the box are covered: before they draw. */
+  cover(frame: Frame, boxed: LinksBox | null): void;
+  /** Draws the box, after the panes it stands over have drawn. */
+  draw(frame: Frame, boxed: LinksBox | null): void;
+  /** One key while the list holds the screen, and the Item opener the screen pushes with. */
+  key(input: Key, frame: Frame, item: Item, opener: ItemOpener): boolean | Intent;
+  /** What the footer says while the list holds the screen, and nothing while it does not. */
+  footer(): string | null;
+}
+
+export function createLinksOverlay(deps: LinksOverlayDeps): LinksOverlay {
+  const tab = createLinksTab();
+  /** The Item the list was opened on: a refresh can move the keys to another row, or take this one off
+   * the screen, and the list it holds belongs to that Item and no other. */
+  let openedOn: Item | null = null;
+  const standsOn = (stop: Item | null): boolean =>
+    tab.open && openedOn !== null && stop !== null && stop.repo === openedOn.repo && stop.number === openedOn.number;
+  const close = (): void => {
+    tab.open = false;
+    openedOn = null;
+  };
+  return {
+    tab,
+    open(item) {
+      if (!openLinks(tab, deps.rows(item))) return false;
+      openedOn = item;
+      return true;
+    },
+    over: (stop) => (standsOn(stop) ? openedOn : null),
+    sync(stop) {
+      if (tab.open && !standsOn(stop)) close();
+    },
+    box(pane, stop) {
+      if (tab.open && !standsOn(stop)) close();
+      const item = standsOn(stop) ? openedOn : null;
+      if (item === null) return null;
+      // The box stands inside the pane's border, and no taller than the pane's foot.
+      const inside = inset(pane, 1);
+      const boxed = linksBox(inside, inside.y + inside.rows, deps.rows(item), item, deps.cache);
+      if (boxed === null) close();
+      return boxed;
+    },
+    cover(frame, boxed) {
+      if (boxed) coverPanes(frame);
+    },
+    draw(frame, boxed) {
+      if (boxed) drawLinks(tab, frame, boxed, deps.cache);
+    },
+    key(input, frame, item, opener) {
+      const rows = deps.rows(item);
+      const answer = keyLinks(tab, input, rows);
+      if (typeof answer === "object") return answerLink(answer, frame, deps.open, opener);
+      if (answer) return true;
+      const link = linkKey(tab, input, rows, deps.cache);
+      return link === false ? false : answerLink(link, frame, deps.open, opener);
+    },
+    footer: () => linksFooter(tab),
+  };
 }

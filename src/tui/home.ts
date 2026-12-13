@@ -6,13 +6,13 @@
 // Preview are chrome.ts's, item-list.ts's and preview.ts's; the app keeps the keys every screen
 // answers.
 
-import { center, inset, text, widthOf, wrap, type Frame, type Key, type Rect, type StyleInput } from "tui";
+import { center, text, widthOf, wrap, type Frame, type Key, type Rect, type StyleInput } from "tui";
 
 import { linkRows, type Item, type LinkRow, type ListedPR } from "../github/index.ts";
 import { NOTHING_TITLE, NO_REPOSITORIES_LINE, NO_REPOSITORIES_TITLE, homeSection, nothingLine } from "../home.ts";
-import { cornerText, coverPanes } from "./chrome.ts";
+import { cornerText } from "./chrome.ts";
 import { drawItem, inside } from "./item-list.ts";
-import { answerLink, createLinksTab, drawLinks, keyLinks, linkKey, linksBox, linksFooter, openLinks, type LinksCache } from "./links-tab.ts";
+import { createLinksOverlay } from "./links-tab.ts";
 import { ITEM_ROWS, createListScreen, listColumns, tabHint, type ListSpec, type PaneFocus } from "./list-screen.ts";
 import { markdownLines } from "./markdown.ts";
 import { palette } from "./palette.ts";
@@ -210,19 +210,19 @@ export function homeScreen(deps: HomeDeps): Screen {
    * is on screen, or one built now when nothing has drawn yet. */
   const current = (): Model => drawn ?? modelOf();
 
-  /** Every Link the focused Item has, as its page lists and the Preview counts them: one row per
-   * Item the Links name, its own Links and the ones pointing at it. */
+  /** Every Link the focused Item has, as its page lists them: one row per Item the Links name, its
+   * own Links and the ones pointing at it. */
   const rowsOf = (item: Item): LinkRow[] => linkRows(item, deps.store.incomingLinks(item.repo, item.number));
 
   /** The Links list `L` opens over the Preview, and what its box reads of the store. */
-  const linksTab = createLinksTab();
-  /** The Item the Links list was opened on: a refresh can move the keys to another row, or take
-   * this one off Home, and the list it holds belongs to that Item and no other. */
-  let linksOn: Item | null = null;
-  const linksCache: LinksCache = {
-    item: (repo, number) => deps.store.itemSummary(repo, number),
-    openPRs: (repo) => deps.store.getRepo(repo)?.value.openPRs ?? [],
-  };
+  const links = createLinksOverlay({
+    rows: rowsOf,
+    cache: {
+      item: (repo, number) => deps.store.itemSummary(repo, number),
+      openPRs: (repo) => deps.store.getRepo(repo)?.value.openPRs ?? [],
+    },
+    open: deps.open,
+  });
 
   /** Every row Home draws now, from the store and the poller as they stand. */
   function modelOf(): Model {
@@ -290,21 +290,13 @@ export function homeScreen(deps: HomeDeps): Screen {
     if (ask.length) deps.poller.refreshMissing(ask, () => deps.redraw());
   }
 
-  /** The Item the Links box stands over this pass, or null when it draws no box: only the Item the
-   * list was opened on, so a refresh that moves the keys off that Item closes it. The box takes the
-   * keys, so the panes under it give up the border that marks them; the draw and this screen's answer
-   * to `coversPanes` both read this one answer, so the box and the panes cannot disagree. */
-  const linksOver = (stop: HomeRow | null): Item | null =>
-    linksTab.open && linksOn !== null && stop?.kind === "item" && stop.item.repo === linksOn.repo && stop.item.number === linksOn.number
-      ? stop.item
-      : null;
+  /** The Item the keys are on, as the Links list needs it: only an Item row has one. */
+  const itemOf = (stop: HomeRow | null): Item | null => (stop?.kind === "item" ? stop.item : null);
 
   /** Keeps the Links list on the Item it was opened on: once the keys are on another row, or the
    * Item is off Home, the list closes rather than holding Home's keys for an Item it does not show. */
   function syncLinks(model: Model): void {
-    if (!linksTab.open || linksOver(pane.focusedStop(model.rows).stop) !== null) return;
-    linksTab.open = false;
-    linksOn = null;
+    links.sync(itemOf(pane.focusedStop(model.rows).stop));
   }
 
   /** Draws Home's body and says how old the data the corner ages is. */
@@ -323,20 +315,10 @@ export function homeScreen(deps: HomeDeps): Screen {
       // inside that pane's border: the box blanks a gap in the pane's own lines and never splices
       // the pieces of its border with the box's. It takes the keys where it draws, and only where it
       // draws: a terminal with no room for one whole Link leaves the panes the border that marks them.
-      const stop = pane.focusedStop(model.rows).stop;
-      const links = linksOver(stop);
-      const over = inset(columns.preview ?? columns.list, 1);
-      const boxed = links === null ? null : linksBox(over, over.y + over.rows, rowsOf(links), links, linksCache);
-      // No room, no list: a list that has lost its box — the terminal resized under it — closes here,
-      // before the footer says what its keys do, so it never holds the keys or shows its footer while
-      // it cannot draw.
-      if (linksTab.open && boxed === null) {
-        linksTab.open = false;
-        linksOn = null;
-      }
-      if (boxed) coverPanes(frame);
+      const boxed = links.box(columns.preview ?? columns.list, itemOf(pane.focusedStop(model.rows).stop));
+      links.cover(frame, boxed);
       pane.draw(frame, columns, model.rows, now, LIST_TITLE);
-      if (boxed) drawLinks(linksTab, frame, boxed, linksCache);
+      links.draw(frame, boxed);
     }
     // Nothing on the screen still ages the store's listings; only an empty Allowlist has no age.
     return model.tracked ? cornerText(deps.poller.status(), model.oldest, state.reloading, now) : null;
@@ -355,19 +337,6 @@ export function homeScreen(deps: HomeDeps): Screen {
    * header, `r` on one of its Items. */
   const repoView = (repo: string): Screen => repoScreen({ ...deps, repo });
 
-  /** Applies the keys the Links list answers while it is over Home. It holds Home, as it holds the
-   * Item page: the keys that would leave the screen close it instead, and a key it does not answer
-   * does nothing. */
-  function linksKey(input: Key, frame: Frame, item: Item): boolean | Intent {
-    const rows = rowsOf(item);
-    const answer = keyLinks(linksTab, input, rows);
-    if (typeof answer === "object") return answerLink(answer, frame, deps.open, deps.item);
-    if (answer) return true;
-    // `o` and `y` on the Link the keys are on open and copy the Item it names, as they do on a row.
-    const link = linkKey(linksTab, input, rows, linksCache);
-    return link === false ? false : answerLink(link, frame, deps.open, deps.item);
-  }
-
   /** Applies Home's own keys: the ones every screen answers are the app's. */
   function key(input: Key, frame: Frame): boolean | Intent {
     const model = current();
@@ -378,7 +347,7 @@ export function homeScreen(deps: HomeDeps): Screen {
     // A paste is text, not keys: the keys that reach past the screen need a keystroke of its own.
     const alone = input.alone;
     // The Links list holds Home's keys while it is over the Preview, as it holds the Item page's.
-    if (linksTab.open && focused) return linksKey(input, frame, focused.item);
+    if (links.tab.open && focused) return links.key(input, frame, focused.item, deps.item);
     // An empty Home draws no list and no Preview beside it: `tab` would move the keys into a pane
     // that is not there, and the rows that land later would open with the keys in it.
     const step = input.name === "tab" && model.empty ? false : pane.key(input, frame, model.rows, focused);
@@ -391,11 +360,7 @@ export function homeScreen(deps: HomeDeps): Screen {
     }
     // `L` opens the focused Item's Links list, as it does on the Item page: an Item with no Links
     // opens nothing, and a group header is not an Item.
-    if (plain && input.text === "L" && alone && focused) {
-      if (!openLinks(linksTab, rowsOf(focused.item))) return false;
-      linksOn = focused.item;
-      return true;
-    }
+    if (plain && input.text === "L" && alone && focused) return links.open(focused.item);
     if (plain && input.text === "p" && alone) {
       if (!focused?.pinned || !deps.store.unpin(focused.item.repo, focused.item.number)) return false;
       // The Item is gone, so the focus is on another one now: its Preview starts at its own top.
@@ -474,7 +439,7 @@ export function homeScreen(deps: HomeDeps): Screen {
     footer: () => {
       const model = current();
       syncLinks(model);
-      return model.empty ? emptyKeys(model.tracked) : linksFooter(linksTab);
+      return model.empty ? emptyKeys(model.tracked) : links.footer();
     },
     helpTitle: () => "Keys on Home",
     help,
