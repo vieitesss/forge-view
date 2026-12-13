@@ -19,6 +19,7 @@ import {
 } from "../github/index.ts";
 import { ago } from "../home.ts";
 import { itemMark, type Tone } from "../marks.ts";
+import { feedbackOn } from "../notes.ts";
 import type { Poller } from "../poller/index.ts";
 import type { Store } from "../store/index.ts";
 import { cutLeft } from "./cells.ts";
@@ -39,6 +40,7 @@ import {
   type DiffRemembered,
   type DiffView,
 } from "./diff-view.ts";
+import { boxesOf } from "./diff-notes.ts";
 import { dividerKey, dividerMouse, type Divider, type DividerRoom } from "./divider.ts";
 import {
   createHistoryTab,
@@ -338,6 +340,9 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
    * rebuilds nothing. */
   let diffFrom: ItemDetail | null = null;
   let diffStamp = "";
+  /** What the view's feedback said, as the store last handed it over: a reply another caller wrote is
+   * a change like any other. */
+  let diffSaid = "";
 
   const detailNow = (): ItemDetail | null => deps.store.getItem(repo, number)?.value ?? null;
   /** The Item the page draws: the detail's once it lands, else the one the repository's listing
@@ -360,10 +365,18 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
    * own after that, so a refresh that rebuilds it keeps the choices the owner made.
    */
   function diffFor(detail: ItemDetail): DiffView {
-    // The same detail object says the same thing: no stamp to build for it.
-    if (diffView !== null && detail === diffFrom) return diffView;
-    const stamp = stampOf(detail);
-    if (diffView !== null && stamp === diffStamp) {
+    // The feedback is the store's, not the detail's: a reply another caller wrote is read here on the
+    // next draw, so it is part of what says whether the view still fits.
+    const feedback = feedbackOn(deps.store, repo, number, detail, true);
+    const said = JSON.stringify(feedback);
+    // The same detail object says the same files: no stamp to build for them.
+    const files = detail === diffFrom ? diffStamp : stampOf(detail);
+    if (diffView !== null && files === diffStamp) {
+      // The boxes change under the same view, so the cursor, the folds and the scroll stay put.
+      if (said !== diffSaid) {
+        diffView.boxes = boxesOf(feedback);
+        diffSaid = said;
+      }
       diffFrom = detail;
       return diffView;
     }
@@ -386,8 +399,10 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
       remember: (key, value) => deps.store.putSetting(key, value),
       repo: detail.item.repo,
       commit: detail.commits.at(-1)?.oid ?? null,
+      feedback,
     });
-    diffStamp = stamp;
+    diffStamp = files;
+    diffSaid = said;
     diffFrom = detail;
     return diffView;
   }
@@ -728,7 +743,7 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
         // The Diff draws what GitHub sent: a file with no patch says so itself, and a PR with no files
         // draws nothing at all, so the page adds no empty state of its own.
         if (detail === null) loading(content);
-        else if (content.rows > 0) drawDiff(frame, content, diffFor(detail), theme);
+        else if (content.rows > 0) drawDiff(frame, content, diffFor(detail), theme, now);
       } else if (state.tab === "history") {
         // The narrow page draws the History only on its own tab, so there it always has the keys.
         if (detail === null) loading(content);
