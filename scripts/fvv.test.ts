@@ -36,11 +36,11 @@ const fvvSession = `fvvst-${process.pid}`;
 const fakeCheckout = async (opts: { worktree?: boolean } = {}) => {
   const main = realpathSync(await mkdtemp(join(tmpdir(), "fvv-checkout-")));
   // The suite can run from a commit's own pre-commit hook, which hands its child GIT_INDEX_FILE,
-  // GIT_AUTHOR_* and the rest of the repository it commits. None of it reaches the fixture: a git
-  // here acts on the throwaway checkout or fails, and the toplevel check below is what says which.
-  const gitEnv = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith("GIT_")));
+  // GIT_AUTHOR_* and the rest of the repository it commits. None of it reaches the fixture, git or
+  // the helper: both act on the throwaway checkout or fail, and the toplevel check below says which.
+  const cleanEnv = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith("GIT_")));
   const git = (args: string[]) => {
-    const r = Bun.spawnSync(["git", ...args], { cwd: main, env: gitEnv, stdout: "pipe", stderr: "pipe" });
+    const r = Bun.spawnSync(["git", ...args], { cwd: main, env: cleanEnv, stdout: "pipe", stderr: "pipe" });
     if (r.exitCode !== 0) throw new Error(`git ${args.join(" ")}: ${r.stderr.toString()}`);
     return r.stdout.toString().trim();
   };
@@ -67,7 +67,7 @@ const fakeCheckout = async (opts: { worktree?: boolean } = {}) => {
   const run = async (args: string[], env: Record<string, string> = {}) => {
     const child = Bun.spawn(["bash", helper, ...args], {
       cwd: dir,
-      env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, ...env },
+      env: { ...cleanEnv, PATH: `${bin}:${process.env.PATH}`, ...env },
       stdout: "pipe",
       stderr: "pipe",
     });
@@ -175,6 +175,25 @@ test("start --store-of refuses a store it cannot share", async () => {
   expect(tracked.code).toBe(2);
   expect(tracked.out).toContain("takes no owner/name");
   expect(tracked.launched).not.toContain("new-session");
+});
+
+test("a selftest step that dies still prints its FAIL line", async () => {
+  // A step that dies under `set -e` (a bare `ensure_store` whose copy fails) used to end the run
+  // with exit 1 and no FAIL line: the drive read that as a broken helper, not as a failed step.
+  const { dir, main, run, stub } = await fakeCheckout({ worktree: true });
+  await mkdir(join(dir, "node_modules"), { recursive: true });
+  // The main checkout holds the store a worktree copies; the copy itself fails, which is a step that
+  // dies instead of a step that prints FAIL.
+  await mkdir(join(main, ".sandbox"), { recursive: true });
+  await writeFile(join(main, ".sandbox", "forge-view.db"), "");
+  await stub("gh", "exit 0");
+  await stub("sqlite3", 'echo "Error: disk I/O error" >&2; exit 1');
+
+  const { code, out } = await run(["selftest"]);
+  expect(code).toBe(1);
+  expect(out).toContain("PASS  doctor");
+  expect(out).toContain("selftest: FAIL, tui start");
+  expect(out).toContain("exit 1");
 });
 
 test("doctor reads this checkout and runs to the end", async () => {

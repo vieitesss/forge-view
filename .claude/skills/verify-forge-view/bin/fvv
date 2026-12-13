@@ -295,10 +295,19 @@ tui() {
 selftest_limit=180
 watchdog=""
 
+## The step selftest is in, and whether it has printed its verdict. A step that ends the run before
+## the verdict (a bare command failing under `set -e`, such as `ensure_store`'s copy) would otherwise
+## exit 1 with no FAIL line, which a drive reads as a broken helper rather than as a failed step.
+selftest_step=selftest
+selftest_verdict=0
+
 ## Undoes what selftest started, on the way out and on a signal: its watchdog and its TUI session.
 selftest_teardown() {
   local status=$?
   trap - EXIT INT TERM
+  if [ "$status" != 0 ] && [ "$selftest_verdict" = 0 ]; then
+    echo "selftest: FAIL, $selftest_step: the run stopped with exit $status before it printed a verdict"
+  fi
   if [ -n "$watchdog" ]; then
     end_tree "$watchdog"
   fi
@@ -345,6 +354,7 @@ selftest() {
   e="$(evidence selftest)"
   echo "selftest: evidence $e"
 
+  selftest_step=doctor
   if out="$(doctor 2>&1)"; then
     echo "PASS  doctor"
   else
@@ -353,6 +363,8 @@ selftest() {
     bad=1
   fi
 
+  # ensure_store copies the store a worktree starts without, and a copy that fails ends the run here.
+  selftest_step="tui start"
   ensure_store
   if tui start > "$e/tui.log" 2>&1 && tui wait "Home" 90 >> "$e/tui.log" 2>&1; then
     tui keys j || true            # the first key dismisses a front-end warning, if one is up
@@ -366,6 +378,7 @@ selftest() {
     bad=1
   fi
 
+  selftest_step=teardown
   tui stop >/dev/null 2>&1 || true
   if tmx has-session -t "$target" 2>/dev/null; then
     echo "FAIL  teardown: fvv TUI session still up"
@@ -374,6 +387,7 @@ selftest() {
     echo "PASS  teardown: no instance left running"
   fi
 
+  selftest_verdict=1
   if [ "$bad" = 0 ]; then echo "selftest: PASS"; else echo "selftest: FAIL (evidence $e)"; fi
   return "$bad"
 }

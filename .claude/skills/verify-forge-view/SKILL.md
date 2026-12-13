@@ -62,7 +62,7 @@ Run it once per session, before the first verify Review, from the checkout or wo
 2. One TUI snap: `fvv start`, wait for Home, then `fvv snap <evidence-dir>/tui-home.txt`.
 3. Teardown: no fvv TUI session left.
 
-It drives only repositories the sandbox store already tracks, so it never tracks or fetches a new one and never grows the Allowlist. Evidence (the TUI screen and its log) lands in `.verify/<stamp>-selftest/`. An interrupted run tears down what it started, so Ctrl-C leaves nothing behind. A run stuck past 180 s stops itself and tears down the same way, so run it bare: macOS has no `timeout`. It exits 1 on any `FAIL`: the skill has drifted from the app, so report the failing step and open a `/maintain-verification-skill` item rather than driving with a recipe that no longer works.
+It drives only repositories the sandbox store already tracks, so it never tracks or fetches a new one and never grows the Allowlist. Evidence (the TUI screen and its log) lands in `.verify/<stamp>-selftest/`. An interrupted run tears down what it started, so Ctrl-C leaves nothing behind. A run stuck past 180 s stops itself and tears down the same way, so run it bare: macOS has no `timeout`. A step that dies before printing its own verdict — a bare command failing under `set -e`, such as the store copy — still ends the run with `selftest: FAIL, <step>` naming it. It exits 1 on any `FAIL`: the skill has drifted from the app, so report the failing step and open a `/maintain-verification-skill` item rather than driving with a recipe that no longer works.
 
 ## Drive
 
