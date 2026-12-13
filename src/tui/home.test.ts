@@ -76,6 +76,7 @@ const listing = (repo: string, openPRs: ListedPR[], extra: Partial<RepoItems> = 
 const detail = (pr: ListedPR, checks: CheckRun[] = [], extra: Partial<ItemDetail> = {}): ItemDetail => ({
   item: { ...pr, bodyHTML: "" },
   headRefName: null,
+  headRefOid: null,
   baseRefName: null,
   isCrossRepository: false,
   viewerDidAuthor: false,

@@ -60,6 +60,7 @@ export async function fetchItem(
       {
         item: toFullItem(issue, data.repository.nameWithOwner, "issue"),
         headRefName: null,
+        headRefOid: null,
         baseRefName: null,
         viewerDidAuthor: false,
         isCrossRepository: false,
@@ -118,6 +119,7 @@ export async function fetchItem(
     {
       item: toFullItem(pullRequest, data.repository.nameWithOwner, "pr"),
       headRefName: pullRequest.headRefName,
+      headRefOid: pullRequest.headRefOid ?? null,
       baseRefName: pullRequest.baseRefName ?? null,
       viewerDidAuthor: pullRequest.viewerDidAuthor === true,
       isCrossRepository: pullRequest.isCrossRepository === true,

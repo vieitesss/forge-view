@@ -6,7 +6,7 @@
  * Bumped whenever a cached type below (`RepoItems`, `ItemDetail`), the store's key layout or
  * its cache tables change. `store.test.ts` pins a hash of those shapes next to this number.
  */
-export const CACHE_SCHEMA_VERSION = 17;
+export const CACHE_SCHEMA_VERSION = 18;
 
 export type ItemKind = "pr" | "issue";
 export type ItemState = "OPEN" | "CLOSED" | "MERGED";
@@ -149,9 +149,29 @@ export interface Comment {
   reviewId: string | null;
 }
 
+/** Which side of a Diff a line belongs to: the file as it was, or as the change leaves it. */
+export type DiffSide = "LEFT" | "RIGHT";
+
 export interface ReviewThread {
   resolved: boolean;
   outdated: boolean;
+  /** The file it hangs on, as GitHub gives it: a thread always has one. */
+  path: string;
+  /** The last line of its range on `diffSide`, or null once GitHub no longer places it there. */
+  line: number | null;
+  /** The line it was written on, which GitHub keeps once the code moves away. */
+  originalLine: number | null;
+  /** The first line of its range on `diffSide`; null when it covers one line. */
+  startLine: number | null;
+  /** The first line of the range it was written on; null when it covered one line. */
+  originalStartLine: number | null;
+  /** The side of the Diff it sits on. */
+  diffSide: DiffSide;
+  /**
+   * The commit it was written on: the original commit of its first comment, since GitHub records
+   * that on each comment. Null when GitHub gave none.
+   */
+  originalCommit: string | null;
   comments: Comment[];
 }
 
@@ -222,6 +242,8 @@ export interface ItemDetail {
   item: FullItem;
   /** The PR's head branch, as GitHub reports it: the branch a write reads. Null for an issue. */
   headRefName: string | null;
+  /** The SHA of that head branch's last commit: the commit a Note written now is anchored to. Null for an issue. */
+  headRefOid: string | null;
   /** The PR's base branch, as GitHub reports it: the branch a conflict is resolved against. Null for an issue. */
   baseRefName: string | null;
   /**
