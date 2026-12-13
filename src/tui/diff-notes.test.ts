@@ -540,3 +540,169 @@ test("a Note resolved after it went outdated starts folded in its Outdated secti
 
   expect(page.screen().find((line) => /▸ you ·/.test(line)) ?? "").toContain("On code long gone");
 });
+
+/** A patch whose lines a test selects across: the context row, a removal, and the two additions. */
+const SAME = "same line";
+
+test("c writes a Note on the cursor's code row, and the box opens under it", () => {
+  const page = show();
+  // The cursor opens on the file's header: the hunk's header is under it, then the patch's rows.
+  page.press("j", "j");
+  page.press("c");
+
+  // The composer stands over the whole Diff, titled with the line the Note will be written on, and
+  // the footer says the three keys it answers.
+  const writing = page.screen();
+  expect(at(writing, `Note on src/claims.ts line 1`)).toBeGreaterThan(0);
+  expect(writing.at(-1)).toContain("ctrl+s save");
+  page.app.type("Retries twice");
+  page.press("ctrl+s");
+
+  const lines = page.screen();
+  expect(page.store.notesOn(REPO, NUMBER)[0]?.anchor).toEqual({ head: HEAD, path: "src/claims.ts", side: "new", firstLine: 1, lastLine: 1, lines: [SAME] });
+  // The box opens under the row it was written on, by the author's head that says who wrote it.
+  expect(lines[at(lines, SAME) + 1]).toContain("╭─");
+  expect(at(lines, "Retries twice")).toBeGreaterThan(at(lines, SAME));
+  expect(lines[at(lines, "you ·")]).toContain("you · 0m ago");
+  // The cursor sits on the new box: `space` folds it to the one row that names the Note and its body.
+  page.press(" ");
+  expect(page.screen().join("\n")).toContain("▸ you · 0m ago · Retries twice");
+});
+
+test("V selects the cursor's row, j takes it down, and c writes a Note on the range", () => {
+  const page = show();
+  page.press("j", "j", "V");
+  page.press("j", "j");
+  page.press("c");
+
+  // The selection holds the context row, the removal and the addition the removal pairs with: a range
+  // with an addition in it is read on the new side, and takes its numbers from it.
+  expect(at(page.screen(), "Note on src/claims.ts lines 1–2")).toBeGreaterThan(0);
+  page.app.type("All of them");
+  page.press("ctrl+s");
+
+  const lines = page.screen();
+  expect(page.store.notesOn(REPO, NUMBER)[0]?.anchor).toEqual({
+    head: HEAD,
+    path: "src/claims.ts",
+    side: "new",
+    firstLine: 1,
+    lastLine: 2,
+    lines: [SAME, "new line"],
+  });
+  // Every row of the range carries the box's mark, and the box opens under the last of them.
+  for (const row of [SAME, "new line"]) expect(lines[at(lines, row)]).toContain("▏");
+  expect(lines[at(lines, "new line") + 1]).toContain("╭─");
+  expect(at(lines, "All of them")).toBeGreaterThan(at(lines, "new line"));
+});
+
+test("a selection stops at the edge of the hunk that holds it", () => {
+  const TWO_HUNKS = ["@@ -1,2 +1,2 @@", " one", "-two", "+TWO", "@@ -10,2 +10,2 @@", " ten", "+ELEVEN"].join("\n");
+  const page = show({ detail: detail([changed("src/claims.ts", TWO_HUNKS)]) });
+  // The first hunk's context row, then more `j` rows than the hunk has: the selection holds its own
+  // hunk's rows and stops at the header of the next one.
+  page.press("j", "j", "V");
+  page.press("j", "j", "j", "j", "j");
+  page.press("c");
+
+  expect(at(page.screen(), "Note on src/claims.ts lines 1–2")).toBeGreaterThan(0);
+  page.app.type("One hunk only");
+  page.press("ctrl+s");
+
+  const [note] = page.store.notesOn(REPO, NUMBER);
+  expect(note?.anchor.lastLine).toBe(2);
+  expect(note?.anchor.lines).toEqual(["one", "TWO"]);
+});
+
+test("esc cancels the selection, and the esc after it is the Diff's way out", () => {
+  const page = show();
+  page.press("j", "j", "V");
+  page.press("j", "j");
+  page.press("escape");
+
+  // The selection is gone and the page is not: `c` names the cursor's row alone.
+  expect(page.screen()[0]).toContain("#7");
+  page.press("c");
+  expect(at(page.screen(), "Note on src/claims.ts line 2")).toBeGreaterThan(0);
+
+  // The box goes on the first `esc`, and the Diff's own way out is the next one.
+  page.press("escape");
+  expect(at(page.screen(), "Note on src/claims.ts")).toBe(-1);
+  page.press("escape");
+  expect(page.screen()[0]).not.toContain("#7");
+});
+
+test("in Split a range of removals alone is written on the old side, and one with an addition on the new", () => {
+  // Two removals and one addition: the second removal is a pair whose right cell is the blank one.
+  const REMOVED = ["@@ -1,3 +1,2 @@", " same line", "-gone one", "-gone two", "+added"].join("\n");
+  const page = show({ view: "split", columns: 120, detail: detail([changed("src/claims.ts", REMOVED)]) });
+
+  // The removal with no addition beside it is the fourth line: the header, the hunk, the pair of
+  // context rows, then it.
+  page.press("j", "j", "j", "j", "c");
+  expect(at(page.screen(), "Note on src/claims.ts line 3")).toBeGreaterThan(0);
+  page.app.type("Only removals");
+  page.press("ctrl+s");
+  expect(page.store.notesOn(REPO, NUMBER)[0]?.anchor).toEqual({ head: HEAD, path: "src/claims.ts", side: "old", firstLine: 3, lastLine: 3, lines: ["gone two"] });
+
+  // A range the new side shows counts as the new side, and takes the new side's numbers.
+  page.press("G");
+  page.press("k", "k", "V");
+  page.press("k", "k");
+  page.press("c");
+  expect(at(page.screen(), "Note on src/claims.ts lines 1–2")).toBeGreaterThan(0);
+  page.app.type("Both sides");
+  page.press("ctrl+s");
+  expect(page.store.notesOn(REPO, NUMBER)[1]?.anchor).toEqual({
+    head: HEAD,
+    path: "src/claims.ts",
+    side: "new",
+    firstLine: 1,
+    lastLine: 2,
+    lines: [SAME, "added"],
+  });
+});
+
+test("ctrl+s on a body that says nothing refuses it, and the box stays open", () => {
+  const page = show();
+  page.press("j", "j", "c");
+  page.press("ctrl+s");
+
+  const empty = page.screen();
+  expect(at(empty, "write the Note first")).toBeGreaterThan(0);
+  expect(at(empty, "Note on src/claims.ts line 1")).toBeGreaterThan(0);
+  expect(page.store.notesOn(REPO, NUMBER)).toEqual([]);
+
+  // Spaces are nothing said, as the store reads a body.
+  page.app.type("   ");
+  page.press("ctrl+s");
+  expect(page.screen().join("\n")).toContain("write the Note first");
+  expect(page.store.notesOn(REPO, NUMBER)).toEqual([]);
+});
+
+test("esc throws the body away, and the store never sees it", () => {
+  const page = show();
+  page.press("j", "j", "c");
+  page.app.type("Never mind");
+  page.press("escape");
+
+  expect(page.screen().join("\n")).not.toContain("Never mind");
+  expect(page.store.notesOn(REPO, NUMBER)).toEqual([]);
+  expect(page.screen()[0]).toContain("#7");
+});
+
+test("enter breaks the body's line, and the box draws each on its own row", () => {
+  const page = show();
+  page.press("j", "j", "c");
+  page.app.type("first line");
+  page.press("enter");
+  page.app.type("second line");
+
+  const writing = page.screen();
+  expect(at(writing, "second line")).toBe(at(writing, "first line") + 1);
+
+  page.press("ctrl+s");
+  // The store keeps the line break; the box lays the body out as the Markdown it is.
+  expect(page.store.notesOn(REPO, NUMBER)[0]?.body).toBe("first line\nsecond line");
+  expect(at(page.screen(), "first line second line")).toBeGreaterThan(0);
+});

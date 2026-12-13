@@ -15,9 +15,10 @@ import { inkFor, type Ink } from "../diff-ink.ts";
 import { MARK, pairRows, parsePatch, startsOpen, type Row } from "../diff.ts";
 import type { ChangedFile } from "../github/index.ts";
 import { whenHighlighted, type Token } from "../highlight.ts";
-import type { Feedback } from "../notes.ts";
-import { cutCells, tailOf } from "./cells.ts";
+import { linesOn, noteId, type Feedback, type NoteAnchor, type NoteSide, type NoteWrite } from "../notes.ts";
+import { cutCells, spacesForTabs, stretchStarts, tailOf } from "./cells.ts";
 import { drawPane, splitPanes } from "./chrome.ts";
+import { NEEDS_BODY, composeKey, composerBox, startComposer, type ComposeAnswer, type Composer } from "./composer.ts";
 import { NOTE_MARK, boxHeight, boxesOf, covers, drawBox, type Box } from "./diff-notes.ts";
 import { dividerKey, dividerMouse, type Divider, type DividerRoom } from "./divider.ts";
 import { CONTINUED, FOLD } from "./icons.ts";
@@ -105,6 +106,16 @@ export interface DiffFile {
 /** Where a `z` chord puts the cursor's line on the pane: at its top, its centre, or its last row. */
 type Anchor = "top" | "centre" | "bottom";
 
+/** The lines a selection holds: the row `V` started it at, and the row `j` and `k` have taken it to. A
+ * selection never leaves the hunk it started in, so both ends are rows of one patch. */
+interface Selection {
+  anchor: number;
+  at: number;
+}
+
+/** Writes a Note on the lines `anchor` names: the store's `createNote`, which owns the refusals. */
+export type NoteWriter = (anchor: NoteAnchor, body: string) => NoteWrite;
+
 /** Where the keys are in one pane: the row the cursor is on, the first row on screen, and how many
  * rows one `d` or `u` moves through, which the draw sets from the pane's height. */
 interface Scroll {
@@ -131,6 +142,22 @@ export interface DiffView {
   diff: Scroll;
   /** The PR's Notes and inline GitHub Comments, placed by `src/notes.ts` and drawn under their lines. */
   boxes: Box[];
+  /** The lines a Note is being written on, while `V` holds a selection: the row it started at, and the
+   * row it reaches now. `j` and `k` move that end inside the hunk it started in. */
+  selection: Selection | null;
+  /** The Note being written, while `c` has the composer over the pane: it holds every key until it
+   * saves the body or throws it away. */
+  composer: Composer | null;
+  /** What a write said, which the page takes as its footer's last words and then clears. */
+  notice: string | null;
+  /** Where a Note's body goes, through `createNote`; null without one, and then `c` writes nothing. */
+  write: NoteWriter | null;
+  /** The commit a Note is anchored to — the PR's head — since that is what says later whether the lines
+   * it was written on still stand. Null without one, and then `c` writes nothing. */
+  head: string | null;
+  /** The box a write just put in the Diff — `n12` — which the next draw puts the cursor on: the boxes
+   * arrive with the page's next read of the store, so a view that just wrote does not hold it yet. */
+  revealNote: string | null;
   /** Whether the tree is on screen at all; `t` hides it and says so until the next time. */
   treeShown: boolean;
   /** The tree's columns, as `<`, `>` and the mouse last left them; null follows the tree's own share
@@ -185,6 +212,9 @@ export interface DiffOptions {
   commit?: string | null;
   /** The PR's feedback as `feedbackOn` placed it: what the Diff draws under its lines as boxes. */
   feedback?: readonly Feedback[];
+  /** The PR's head commit, and where a Note's body goes: without both, `c` writes nothing. */
+  head?: string | null;
+  write?: NoteWriter;
 }
 
 /** A view of a PR's changed files: the tree open at the top, the first file's patch under it. */
@@ -207,6 +237,12 @@ export function createDiffView(files: readonly ChangedFile[], options: DiffOptio
     tree: { cursor: 0, top: 0, page: 5, anchor: null },
     diff: { cursor: 0, top: 0, page: 5, anchor: null },
     boxes: boxesOf(options.feedback ?? []),
+    selection: null,
+    composer: null,
+    notice: null,
+    write: options.write ?? null,
+    head: options.head ?? null,
+    revealNote: null,
     treeShown,
     treeWidth: rememberedWidth(options.remembered?.width),
     area: null,
@@ -230,6 +266,8 @@ export function createDiffView(files: readonly ChangedFile[], options: DiffOptio
  */
 export function revealLine(view: DiffView, path: string, line: number): void {
   view.focus = "diff";
+  // A selection is the lines the owner had picked: a jump to a thread's line is not one of them.
+  view.selection = null;
   const at = view.files.findIndex((entry) => entry.file.path === path);
   if (at < 0) {
     view.diff.cursor = 0;
@@ -673,6 +711,13 @@ function drawPatch(frame: Frame, rect: Rect, view: DiffView, theme: Theme, now: 
   // last draw showed, so the key never needs the width.
   view.showsSplit = view.split ?? rect.columns >= SPLIT_MIN_COLUMNS;
   const lines = diffLines(view);
+  // A Note the owner just wrote takes the cursor, under the rows it covers, on the first frame that
+  // holds it: the page reads the store's boxes for this frame, so the box is in the list now.
+  if (view.revealNote !== null) {
+    const at = lines.findIndex((line) => line.kind === "box" && line.box.id === view.revealNote);
+    if (at >= 0) view.diff.cursor = at;
+    view.revealNote = null;
+  }
   const codes = codesOf(inner, view.showsSplit);
   const quotes = quotedCode(inner);
   keepWraps(codes);
@@ -692,7 +737,11 @@ function drawPatch(frame: Frame, rect: Rect, view: DiffView, theme: Theme, now: 
   if (!view.wrap) view.left = clamp(view.left, leftLimit(lines, heightOf, view.diff.top, inner.rows, codes[0]?.columns ?? 0));
 
   const bottom = inner.y + inner.rows;
-  const { focusBg } = palette();
+  const { focusBg, markBg } = palette();
+  // The rows a selection holds, both ends included: they take the tint a noted row has, and the row the
+  // keys are on keeps the focus's, so the range reads as one band with the cursor in it.
+  const held: readonly [number, number] | null =
+    view.selection === null ? null : [Math.min(view.selection.anchor, view.selection.at), Math.max(view.selection.anchor, view.selection.at)];
   // The rows of each file on the pane this frame: a large file's ink is read for them, and not for
   // every hunk it holds that the owner has scrolled past.
   const shown = shownRows(lines, view.diff.top, inner.rows, heightOf);
@@ -722,8 +771,9 @@ function drawPatch(frame: Frame, rect: Rect, view: DiffView, theme: Theme, now: 
     const on = focused && i === view.diff.cursor;
     const tall = heightOf(i);
     // The band runs under every row the cursor's line takes, so a wrapped line says where it starts.
-    if (on) paint(frame, { x: inner.x, y, columns: inner.columns, rows: Math.min(tall, bottom - y) }, styles.style({ bg: focusBg }));
-    const tone = (input: StyleInput): number => styles.style(on ? { ...input, bg: focusBg } : input);
+    const band = on ? focusBg : held !== null && i >= held[0] && i <= held[1] ? markBg : null;
+    if (band !== null) paint(frame, { x: inner.x, y, columns: inner.columns, rows: Math.min(tall, bottom - y) }, styles.style({ bg: band }));
+    const tone = (input: StyleInput): number => styles.style(band === null ? input : { ...input, bg: band });
     if (line.kind === "file") {
       entry = line.entry;
       drawFileHeader(frame, inner, line.entry, view.folded.has(line.entry.file.path), y, tone);
@@ -925,31 +975,6 @@ function leftLimit(lines: readonly Line[], heightOf: (index: number) => number, 
 const tokenInk = (token: Token): Color => (palette().scheme === "dark" ? token.dark : token.light) as Color;
 
 /**
- * `text` with each tab a space, as `wrap` reads it: a wrapped row is measured and drawn with spaces,
- * so a token's tab is looked for and drawn as the space it became. A tab is one character and one
- * cell either way, so an index into the expanded text is an index into the line's own characters.
- */
-const spacesForTabs = (text: string): string => (text.includes("\t") ? text.replaceAll("\t", " ") : text);
-
-/**
- * Where each of `stretches` — a wrapped row's rows, in order — starts in `text`, in characters. The
- * wrap drops the space it breaks at and any spaces it ends a row with, and turns a tab into a space,
- * so each row is found from where the one before it ended; a row the text does not hold (−1) is
- * drawn in the line's own ink.
- */
-function stretchStarts(text: string, stretches: readonly string[]): number[] {
-  const source = spacesForTabs(text);
-  const starts: number[] = [];
-  let from = 0;
-  for (const stretch of stretches) {
-    const at = source.indexOf(stretch, from);
-    starts.push(at);
-    if (at >= 0) from = at + stretch.length;
-  }
-  return starts;
-}
-
-/**
  * `value` — the stretch of `source` that starts at character `at` — drawn from `x` on with the colour
  * each of `tokens` gives the characters it covers, over the `base` style the line would be drawn with
  * otherwise. A stretch the tokens cannot be mapped to keeps the line's ink whole, so a wrap that cast
@@ -1101,6 +1126,20 @@ function tokensOf(ink: Ink | null, line: PatchLine, row: Row, slot: number): rea
  */
 export function diffKey(view: DiffView, key: Key): boolean | PaneIntent {
   const plain = !key.ctrl && !key.alt;
+  // A composer takes every key while it is open, the mouse included: nothing typed into a Note's body
+  // moves the Diff under it. Only `?` and `ctrl-c` are the app's, and it answers those itself.
+  if (view.composer !== null) return composeAnswer(view, composeKey(view.composer, key));
+  // A selection is the Diff's while it lasts: `esc` cancels it and never goes back, `j` and `k` take it
+  // further, and the keys that move the cursor elsewhere leave it behind.
+  if (view.selection !== null) {
+    if (key.name === "escape") {
+      view.selection = null;
+      return true;
+    }
+    if (plain && (key.text === "j" || key.text === "k")) return extendSelection(view, key.text === "j" ? 1 : -1);
+    if (plain && key.text === "c") return startCompose(view);
+    if (movesCursor(key, plain)) view.selection = null;
+  }
   // A held `z`, whose second may be `z`, `space` or `enter`: those three are the chord's here, never
   // the pane's, so `z space` does not fold and `z enter` does not open.
   if (view.halfZ) {
@@ -1110,6 +1149,10 @@ export function diffKey(view: DiffView, key: Key): boolean | PaneIntent {
   }
   // The mouse moves the edge between the tree and the patch, whichever pane has the keys.
   if (key.name === "mouse") return mouseKey(view, key);
+  // `V` selects the cursor's code row and `c` writes a Note there: the patch's own keys, since both act
+  // on the lines it shows.
+  if (plain && key.text === "V") return startSelection(view);
+  if (plain && key.text === "c") return startCompose(view);
 
   if (key.name === "tab") {
     // The tree is the only other side, so with it hidden there is nowhere to go.
@@ -1337,7 +1380,159 @@ function moveKey(scroll: Scroll, key: Key, last: number): boolean {
  * tree's first row. The page feeds the chord and calls this, so the Diff owns one key of it here. */
 export function diffTop(view: DiffView): true {
   (view.focus === "tree" ? view.tree : view.diff).cursor = 0;
+  // The selection names the rows it was started on, and this is another one.
+  view.selection = null;
   return true;
+}
+
+/** What a key the composer answered leaves the Diff: a save writes the body and puts the cursor on the
+ * Note that appears under the lines, a discard closes the box, and the app answers the two keys that
+ * are its own. */
+function composeAnswer(view: DiffView, answer: ComposeAnswer): boolean {
+  if (answer === false) return false;
+  if (answer === "discard") view.composer = null;
+  // A composer is only ever opened where a writer and a head are, so a save has both to hand.
+  else if (answer === "save" && view.composer !== null && view.write !== null && view.head !== null) saveNote(view, view.composer, view.write);
+  return true;
+}
+
+/**
+ * Saves the body the composer holds. The store refuses a body that says nothing, and the box stays open
+ * on that refusal so the lines it names are not lost to it; a store that refuses the repository closes
+ * the box, since nothing the owner types next would be written either.
+ */
+function saveNote(view: DiffView, composer: Composer, write: NoteWriter): void {
+  const answer = write(composer.anchor, composer.body);
+  if (answer.outcome === "empty-body") {
+    composer.error = NEEDS_BODY;
+    return;
+  }
+  view.composer = null;
+  view.selection = null;
+  view.notice = answer.outcome === "untracked" ? `Note not saved: ${view.repo ?? "the repository"} is not tracked` : null;
+  if (answer.outcome === "written") view.revealNote = noteId(answer.note.id);
+}
+
+/** The diff lines that draw the patch's own rows: a Stacked row, or a Split pair, which a Note can be
+ * written on. A file's header sits in `PatchLine` but has no line of its own to write on. */
+type CodeLine = Extract<Line, { kind: "row" } | { kind: "pair" }>;
+
+/** Whether a diff line is a code row a Note can sit on: one of Stacked's patch rows, or one of Split's
+ * pairs. A file's header, a hunk's, a patch note's, a box and a quote are none of them. */
+const isCode = (line: Line): line is CodeLine =>
+  line.kind === "pair" || (line.kind === "row" && (line.row.kind === "add" || line.row.kind === "del" || line.row.kind === "ctx"));
+
+/** Whether a code row is a deletion on its own: Stacked's removed row, or Split's pair with no right
+ * cell. A pair the new side shows counts as the new side. */
+const isDeletion = (line: CodeLine): boolean => (line.kind === "pair" ? line.right === null : line.row.kind === "del");
+
+/** The number a code row carries on `side`, or null when that side has none there. */
+const numberOn = (line: CodeLine, side: NoteSide): number | null =>
+  line.kind === "pair" ? (side === "old" ? (line.left?.old ?? null) : (line.right?.new ?? null)) : side === "old" ? line.row.old : line.row.new;
+
+/**
+ * The keys that move the Diff's cursor or the lines under it: a selection does not survive one, since
+ * the rows it held are not the rows it would hold. A `z` chord's second key is one of them, so the
+ * chord leaves the selection behind as well.
+ */
+const movesCursor = (key: Key, plain: boolean): boolean => {
+  if (key.name === "mouse" || key.name === "tab" || key.name === "down" || key.name === "up" || key.name === "enter") return true;
+  if (key.ctrl) return key.text === "d" || key.text === "u";
+  return plain && ["j", "k", "d", "u", "G", "g", "z", "]", "[", "}", "{", "n", "N", "t", "s", "w", "<", ">", "=", " "].includes(key.text);
+};
+
+/** Starts a selection at the cursor's code row, if it is on one and the keys are in the patch. */
+function startSelection(view: DiffView): boolean {
+  if (view.focus !== "diff") return false;
+  const lines = diffLines(view);
+  const at = clamp(view.diff.cursor, lines.length - 1);
+  if (!isCode(lines[at]!)) return false;
+  view.selection = { anchor: at, at };
+  return true;
+}
+
+/**
+ * Takes the free end of the selection one code row `step` away, stopping at the edge of the hunk the
+ * selection started in: a Note is written on lines one hunk shows, and the headers between hunks are
+ * not lines it can be written on. The key is the Diff's even when there is nothing to move it over.
+ */
+function extendSelection(view: DiffView, step: 1 | -1): boolean {
+  const selection = view.selection!;
+  const lines = diffLines(view);
+  const [first, last] = hunkBounds(lines, selection.anchor);
+  for (let i = selection.at + step; i >= first && i <= last; i += step) {
+    if (!isCode(lines[i]!)) continue;
+    selection.at = i;
+    view.diff.cursor = i;
+    return true;
+  }
+  return true;
+}
+
+/**
+ * The lines of the hunk `at` sits in, both ends included: from the hunk's header, or the file's above
+ * it, to the line before the next header either of them draws.
+ */
+function hunkBounds(lines: readonly Line[], at: number): [number, number] {
+  const header = (line: Line): boolean => line.kind === "file" || (line.kind === "row" && line.row.kind === "hunk");
+  let first = 0;
+  for (let i = at; i >= 0; i--) {
+    if (!header(lines[i]!)) continue;
+    first = i;
+    break;
+  }
+  let last = lines.length - 1;
+  for (let i = at + 1; i < lines.length; i++) {
+    if (!header(lines[i]!)) continue;
+    last = i - 1;
+    break;
+  }
+  return [first, last];
+}
+
+/** The diff lines a Note is written on: every line between the selection's ends, or the cursor's line
+ * alone — `startCompose` keeps the patch's own rows of them, and drops the boxes in between. */
+const pickedRows = (view: DiffView, lines: readonly Line[]): number[] => {
+  const selection = view.selection;
+  if (selection === null) return [clamp(view.diff.cursor, lines.length - 1)];
+  const rows: number[] = [];
+  for (let i = Math.min(selection.anchor, selection.at); i <= Math.max(selection.anchor, selection.at); i++) rows.push(i);
+  return rows;
+};
+
+/**
+ * Opens the composer on the selection's lines, or on the cursor's code row when nothing is selected.
+ * It does nothing at all where a Note cannot be written: on a header, a box or a file GitHub sent no
+ * patch for, when the Diff holds no head commit or no way to write, or when the pane has no room for
+ * the box — a box with no room is no box.
+ */
+function startCompose(view: DiffView): boolean {
+  const area = view.area;
+  if (area === null || view.write === null || view.head === null || composerBox(area) === null) return false;
+  const lines = diffLines(view);
+  const picked = pickedRows(view, lines).filter((at) => isCode(lines[at]!));
+  const anchor = picked.length === 0 ? null : noteAnchor(view, view.head, lines, picked);
+  if (anchor === null) return false;
+  view.composer = startComposer(anchor);
+  return true;
+}
+
+/**
+ * Where a Note on the rows `picked` sits: its file, the side those rows are read on — `old` only when
+ * every one of them is a deletion, `new` otherwise — the first and last line number the rows carry on
+ * that side, and the text of those lines as the store will keep it to place the Note by later.
+ */
+function noteAnchor(view: DiffView, head: string, lines: readonly Line[], picked: readonly number[]): NoteAnchor | null {
+  const entry = entryAt(lines, picked[0]!);
+  if (entry === null) return null;
+  const rows = picked.map((at) => lines[at]!).filter(isCode);
+  const side: NoteSide = rows.every(isDeletion) ? "old" : "new";
+  const numbers = rows.map((line) => numberOn(line, side)).filter((line): line is number => line !== null);
+  if (numbers.length === 0) return null;
+  const firstLine = Math.min(...numbers);
+  const lastLine = Math.max(...numbers);
+  const files = view.files.map((each) => each.file);
+  return { head, path: entry.file.path, side, firstLine, lastLine, lines: linesOn(files, entry.file.path, side, firstLine, lastLine) };
 }
 
 /** Flips one name's fold in the set that holds it — a folder in `closed`, a file in `folded` — and
@@ -1482,7 +1677,7 @@ function linkAt(view: DiffView): string | null {
 /** What the footer says the Diff's keys do, in the order they matter: the app fits them to the
  * footer and adds the ones every screen answers, so the last entries are the first to give way. */
 export const DIFF_HINTS =
-  "j k scroll · space fold · n N box · ] [ file · } { hunk · s split · w wrap · h l scroll · t tree";
+  "j k scroll · space fold · n N box · ] [ file · } { hunk · s split · V select · c note · w wrap · h l scroll · t tree";
 
 /** Every key the Diff answers, for `?`, in the sections the keymap names: the keys that work
  * wherever the Diff has the focus, and the ones each pane answers on its own. The keys every screen
@@ -1501,6 +1696,8 @@ export const DIFF_SECTIONS: readonly HelpSection[] = [
       ["< > =", "narrow, widen or reset the tree (remembered)"],
       ["s", "Split / Stacked (remembered)"],
       ["w", "wrap on/off (remembered)"],
+      ["V", "select the cursor's line, to write a Note on more than one"],
+      ["c", "write a Note on the selection, or on the cursor's line"],
       ["o / y", "open / copy the file at the cursor's line on GitHub"],
     ],
   },

@@ -2,7 +2,8 @@
 
 Key bindings for the TUI front end, matching the `help()` entries in `src/tui/`. `?` draws them as
 the named sections this file's headings name — `Everywhere`, `Home`, `Repository view`, `Item page`,
-`History`, `Diff`, `Diff, tree focused`, `Diff, diff focused`, `Search` — under a title that names
+`History`, `Diff`, `Diff, tree focused`, `Diff, diff focused`, `Note composer`, `Search` — under a title
+that names
 the screen (`Keys on the Diff`). Each heading's table names every key its help section draws, so a
 key every screen answers is in `Everywhere` and in the section of the screen that answers it.
 
@@ -123,8 +124,11 @@ The keys that work whichever pane has the focus.
 | mouse drag on the divider | press the left button on the divider — the blank column between the tree and the patch — and drag to resize the file tree (remembered; only while the tree shows) |
 | `s` | switch between Split and Stacked (remembered) |
 | `w` | turn line wrapping on or off (remembered) |
+| `V` | start selecting the cursor's line, to write a Note on more than one |
+| `c` | write a Note on the selection, or on the cursor's line |
+| `j`/`k` | while a selection is held, take it a line further, stopping at its hunk's edge |
 | `o`/`y` | open or copy a link to the file at the cursor's line on GitHub |
-| `esc` | go back |
+| `esc` | cancel the selection; otherwise go back |
 
 #### Diff, tree focused
 
@@ -140,6 +144,21 @@ The keys that work whichever pane has the focus.
 |---|---|
 | `h`/`l` | scroll sideways (nothing to scroll when wrapping) |
 | `0` | return to the first column |
+
+#### Note composer
+
+What `c` opens over the Diff: a Note's body, on the lines the box's border names. It holds every
+key while it is open, the mouse included — `?` and `ctrl-c` are the two the app still answers.
+
+| Key | Action |
+|---|---|
+| `enter` | start a new line |
+| `backspace`, `delete`, `ctrl-w`, `ctrl-k`, `alt-b`/`alt-f`, `←`/`→`, `home`/`end` | edit the body, as Search's query row does |
+| paste | the lines as they were copied |
+| `ctrl+s` | write the Note; a body that says nothing is refused and the box stays open |
+| `esc` | discard the Note and close the box |
+| `?` | the keys above, over the box |
+| `ctrl-c` | quit |
 
 ## Search
 
