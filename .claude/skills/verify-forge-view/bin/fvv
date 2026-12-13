@@ -203,6 +203,7 @@ tui() {
           *) break ;;
         esac
       done
+      [ $# -ge 1 ] || usage_error "keys [-l|-H] [--] <key>..."
       need_session
       for key in "$@"; do
         # `--` ends tmux's own options too, so the key itself may start with `-`.

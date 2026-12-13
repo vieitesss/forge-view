@@ -8,6 +8,7 @@ import { text, truncate, widthOf, wrap, type Frame, type Key, type Rect } from "
 
 import {
   behindBase,
+  GHOST_AUTHOR,
   type BranchUpdateResult,
   type Item,
   type ItemDetail,
@@ -603,7 +604,7 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
     const ref = `${item.repo}#${item.number}`;
     const refX = text(frame, rect.x + 2 + widthOf(mark.word) + 2, y, ref, muted, row(y));
     // Who opened it and when, at the right edge, when the ref leaves it room.
-    const meta = `${item.author ?? "ghost"} · updated ${ago(item.updatedAt, now)}`;
+    const meta = `${item.author ?? GHOST_AUTHOR} · updated ${ago(item.updatedAt, now)}`;
     const metaX = rect.x + rect.columns - widthOf(meta);
     if (metaX > refX + 1) text(frame, metaX, y, meta, muted, row(y));
     y += 1;

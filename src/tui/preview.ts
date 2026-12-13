@@ -4,7 +4,7 @@
 
 import { drawLines, text, truncate, widthOf, wrap, type Frame, type Key, type Rect } from "tui";
 
-import { linkRows, type Item, type ListedPR } from "../github/index.ts";
+import { GHOST_AUTHOR, linkRows, type Item, type ListedPR } from "../github/index.ts";
 import { ago } from "../home.ts";
 import { itemMark, type Tone } from "../marks.ts";
 import type { Store } from "../store/index.ts";
@@ -179,7 +179,7 @@ export function drawPreview(
     y += 1;
   }
   if (y < inner.y + inner.rows) {
-    text(frame, inner.x, y, truncate(`${item.author ?? "ghost"} · updated ${ago(item.updatedAt, now)}`, inner.columns), muted, inner);
+    text(frame, inner.x, y, truncate(`${item.author ?? GHOST_AUTHOR} · updated ${ago(item.updatedAt, now)}`, inner.columns), muted, inner);
     y += 1;
   }
 

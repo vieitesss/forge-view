@@ -5,7 +5,7 @@
 
 import { text, truncate, widthOf, type Frame, type Rect, type StyleInput } from "tui";
 
-import type { Item, ListedPR } from "../github/index.ts";
+import { GHOST_AUTHOR, type Item, type ListedPR } from "../github/index.ts";
 import { ago } from "../home.ts";
 import { itemMark, PINNED_MARK } from "../marks.ts";
 import { drawn, flagSlots } from "./icons.ts";
@@ -47,7 +47,7 @@ export function clampListTop(view: ListViewport, focusAt: number, focusHeight: n
 
 /** An Item's second row: who opened it and how long since it changed. */
 export function metaOf(item: { author?: string | null; updatedAt: string }, now: number): string {
-  return `${item.author ?? "ghost"} · ${ago(item.updatedAt, now)}`;
+  return `${item.author ?? GHOST_AUTHOR} · ${ago(item.updatedAt, now)}`;
 }
 
 /** One Item's two rows, on the focus background when focused: its state icon, its number and its title
