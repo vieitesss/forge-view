@@ -2,13 +2,13 @@ import { expect, test } from "bun:test";
 import { createTestApp, widthOf, type Frame, type Key, type Rect } from "tui";
 
 import { countingStore } from "../counting-store.ts";
-import { EPOCH, fakeClock } from "../fake-clock.ts";
+import { EPOCH, fakeClock, type FakeClock } from "../fake-clock.ts";
 import type { GhTransport, Item, ListedPR, RepoItems } from "../github/index.ts";
 import { settle } from "../settle.ts";
 import { openStore } from "../store/index.ts";
 import type { Store } from "../store/index.ts";
 import { tuiParts } from "./app.ts";
-import { resetPanes } from "./chrome.ts";
+import { NOTICE_MS, resetPanes } from "./chrome.ts";
 import { PRINTABLE } from "./printable.ts";
 import { searchScreen } from "./search-screen.ts";
 import type { Screen } from "./screen.ts";
@@ -80,6 +80,8 @@ const refusing = (): GhTransport => async () => ({
 interface Tui {
   app: ReturnType<typeof createTestApp>;
   store: Store;
+  /** The clock the screen reads: a test moves it to watch a notice's time run out. */
+  clock: FakeClock;
   /** Every repository `refreshRepo` was asked for, in order. */
   refreshed: string[];
   /** Every URL `o` opened, in order. */
@@ -131,6 +133,7 @@ const build = (options: { columns?: number; rows?: number; githubTransport?: GhT
   return {
     app,
     store,
+    clock,
     refreshed,
     opened,
     show,
@@ -396,6 +399,24 @@ test("a Track GitHub would not make says why in the footer, until the next key",
   const next = await tui.press("tab");
   expect(next).not.toContain("not found, or you have no access");
   expect(next).toContain(SEARCH_FOOTER);
+});
+
+test("a Track GitHub would not make leaves the footer on its own once its time is up", async () => {
+  const tui = await busy({ githubTransport: refusing() });
+  await tui.press("/");
+  await tui.type("acme/nope");
+
+  expect(await tui.press("enter")).toContain("acme/nope not found, or you have no access");
+
+  // A frame drawn just before the notice's time keeps it.
+  tui.clock.advance(NOTICE_MS - 1);
+  expect(await tui.text()).toContain("not found, or you have no access");
+
+  // The frame after it has the sketch's footer back, with no key pressed.
+  tui.clock.advance(1);
+  const gone = await tui.text();
+  expect(gone).not.toContain("not found, or you have no access");
+  expect(gone).toContain(SEARCH_FOOTER);
 });
 
 test("a second `enter` while the offer's Track is in flight tracks it once", async () => {

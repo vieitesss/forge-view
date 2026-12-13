@@ -6,6 +6,7 @@
 
 import { text, truncate, widthOf, wrap, type Frame, type Key, type Rect } from "tui";
 
+import type { Clock } from "../clock.ts";
 import {
   behindBase,
   GHOST_AUTHOR,
@@ -24,7 +25,7 @@ import { createNote, deleteNote, deleteReply, editNote, editReply, commentsOn, n
 import type { Poller } from "../poller/index.ts";
 import type { Store } from "../store/index.ts";
 import { cutLeft } from "./cells.ts";
-import { cornerText, coverPanes, drawPane, drawPaneMarks, drawRule, drawScrollMark, drawTabRow, splitPanes } from "./chrome.ts";
+import { cornerText, coverPanes, drawPane, drawPaneMarks, drawRule, drawScrollMark, drawTabRow, heldNotice, noticeOf, noticeWords, splitPanes, type Notice } from "./chrome.ts";
 import { COMPOSER_LINE, composerBox, drawComposer } from "./composer.ts";
 import { gChord } from "./chord.ts";
 import {
@@ -316,8 +317,8 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
     page: 5,
     /** Whether `U`'s question waits for its answer. */
     confirming: false,
-    /** What the last write said: the footer says it until the next key. */
-    notice: null as string | null,
+    /** What the last write said: the footer says it until its time is up or the next key. */
+    notice: null as Notice | null,
     /** Whether a reload is in flight: the corner says so until it lands. */
     reloading: false,
     /** Whether `U`'s branch write is in flight: a second one would write the same branch twice. */
@@ -558,7 +559,7 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
       result = { status: "error", message: error instanceof Error ? error.message : String(error) };
     }
     state.updating = false;
-    state.notice = result.status === "updated" ? "Branch updated" : result.message;
+    state.notice = noticeOf(deps.clock, result.status === "updated" ? "Branch updated" : result.message);
     deps.redraw();
   }
 
@@ -842,7 +843,7 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
   function diffAnswer(view: DiffView, input: Key, frame: Frame): boolean | Intent {
     const answer = diffKey(view, input);
     if (view.notice !== null) {
-      state.notice = view.notice;
+      state.notice = noticeOf(deps.clock, view.notice);
       view.notice = null;
     }
     return paneAnswer(answer, frame);
@@ -865,6 +866,7 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
     pins: deps.store,
     open: deps.open,
     redraw: deps.redraw,
+    clock: deps.clock,
     refresh: () => void refresh(true, true),
   });
 
@@ -873,7 +875,7 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
     const plain = !input.ctrl && !input.alt;
     const alone = input.alone;
     const detail = detailNow();
-    // The footer's last words are the last thing done: any key moves past them.
+    // The footer's last words are the last thing done: any key moves past them, whatever their time.
     state.notice = null;
 
     // The composer over the Diff holds every key while it is open, the page's `g` chord and its tab
@@ -999,7 +1001,7 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
     // Item that is not there says its own; otherwise the page's keys are `hints()` and the app adds
     // the keys every screen answers.
     footer: () =>
-      state.notice ??
+      noticeWords(state.notice, deps.clock()) ??
       (state.confirming ? CONFIRM_LINE : composing() ? COMPOSER_LINE : (linksFooter(linksTab) ?? (state.missing ? MISSING_KEYS : null))),
     helpTitle: () => `Keys on the ${TAB_LABEL[state.tab]}`,
     help: () =>
@@ -1069,8 +1071,11 @@ export function keyOverview(overview: OverviewScroll, input: Key, rememberWrap: 
 export interface PageActions {
   /** The Item the page draws: every action but `R` needs one. */
   detail: ItemDetail | null;
-  /** The footer's last words, and the two flags `U` reads and sets. */
-  state: { notice: string | null; updating: boolean; confirming: boolean };
+  /** The footer's last words, and the clock they are stamped with; and the two flags `U` reads and
+   * sets. */
+  state: { notice: Notice | null; updating: boolean; confirming: boolean };
+  /** Reads the time, so a notice a key earned leaves the footer once `NOTICE_MS` of it is up. */
+  clock: Clock;
   /** The Links list, and the rows of an Item's Links it opens on. */
   links: LinksTab;
   /** The rows `L` lists: read when `L` opens the list, not on every key the page answers. */
@@ -1097,12 +1102,13 @@ export function keyPage(input: Key, frame: Frame, page: PageActions): boolean | 
     // Nothing for the branch to catch up on, or no branch at all: the footer says why it wrote
     // nothing, so the key answers on every Item rather than only on the ones it can write.
     if (!behindBase(detail.item, detail.merge)) {
-      page.state.notice = noBranchWrite(detail.item, detail.merge);
+      page.state.notice = noticeOf(page.clock, noBranchWrite(detail.item, detail.merge));
       return true;
     }
-    // A second `U` while the write runs would write the same branch twice: the footer says so.
+    // A second `U` while the write runs would write the same branch twice: the footer says so, and
+    // goes on saying it until the write it waits for answers.
     if (page.state.updating) {
-      page.state.notice = UPDATING_LINE;
+      page.state.notice = heldNotice(UPDATING_LINE);
       return true;
     }
     page.state.confirming = true;

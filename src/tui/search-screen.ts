@@ -9,7 +9,7 @@ import type { GhTransport } from "../github/index.ts";
 import { search as find, type SearchGroups, type SearchIndex } from "../search.ts";
 import { searchIndex } from "../search-index.ts";
 import { togglePin, track, untrack, untrackPrompt } from "../track.ts";
-import { coverPanes } from "./chrome.ts";
+import { coverPanes, noticeOf, noticeWords, type Notice } from "./chrome.ts";
 import { repoScreen } from "./repo-view.ts";
 import type { HelpSection, Intent, ItemOpener, RefreshPoller, Screen, ScreenDeps } from "./screen.ts";
 import { EVERYWHERE } from "./screen.ts";
@@ -94,8 +94,8 @@ export function searchScreen(deps: SearchDeps, under: Screen): Screen {
   let state: SearchState = { ...EMPTY_SEARCH };
   /** The repository `x` asked about, and the question the footer asks until it is answered. */
   let asking: { repo: string; words: string } | null = null;
-  /** What a Track GitHub would not make answered, in the footer until the next key. */
-  let notice: string | null = null;
+  /** What a Track GitHub would not make answered, in the footer until its time is up or the next key. */
+  let notice: Notice | null = null;
   /** The repositories `enter` has sent a Track for, until the answer lands: one Track write per
    * offer, however many times the owner presses it while GitHub is still checking. */
   const tracking = new Set<string>();
@@ -132,8 +132,8 @@ export function searchScreen(deps: SearchDeps, under: Screen): Screen {
     try {
       const result = await track(deps.store, repo, deps.githubTransport);
       if (result.status !== "tracked") {
-        // src/track.ts's words for a Track GitHub would not make, until the owner's next key.
-        notice = result.message;
+        // src/track.ts's words for a Track GitHub would not make, on the footer for `NOTICE_MS`.
+        notice = noticeOf(deps.clock, result.message);
         return true;
       }
       void deps.poller.refreshRepo(result.repo);
@@ -175,7 +175,8 @@ export function searchScreen(deps: SearchDeps, under: Screen): Screen {
 
   /** Applies one key: the overlay's, and what it asks of the store, the browser or the app. */
   function key(input: Key, frame: Frame): boolean | Intent | Promise<Intent | boolean> {
-    // A notice says what the last key's Track answered, and the next key puts it away.
+    // A notice says what the last key's Track answered, and the next key puts it away, whatever its
+    // time.
     notice = null;
     const plain = !input.ctrl && !input.alt;
     // The untrack prompt holds every key: `y` untracks and stays, anything else cancels.
@@ -217,10 +218,10 @@ export function searchScreen(deps: SearchDeps, under: Screen): Screen {
     draw,
     key,
     // The sketch's whole footer, which the app draws as it wrote it and adds nothing to. While `x`
-    // waits for its answer the footer is the question and nothing else, and a refused Track says
-    // why until the next key.
+    // waits for its answer the footer is the question and nothing else, and a refused Track says why
+    // until its time is up or the next key.
     hints: () => searchFooter(state, groups()),
-    footer: () => asking?.words ?? notice ?? searchFooter(state, groups()),
+    footer: () => asking?.words ?? noticeWords(notice, deps.clock()) ?? searchFooter(state, groups()),
     helpTitle: () => "Keys on Search",
     help: () => HELP,
   };

@@ -9,6 +9,7 @@ import { createTestApp, text } from "tui";
 import { EPOCH, fakeClock } from "../fake-clock.ts";
 import type { FullItem, ItemDetail, LinkRow } from "../github/index.ts";
 import { openStore } from "../store/index.ts";
+import type { Notice } from "./chrome.ts";
 import { keyOverview, keyPage, type OverviewScroll, type PageActions } from "./item-view.ts";
 import { createLinksTab } from "./links-tab.ts";
 import type { Intent } from "./screen.ts";
@@ -100,12 +101,13 @@ const overviewOn = (scroll: OverviewScroll) => {
  * and sets, drawn where the owner draws them.
  */
 const pageOn = (item: ItemDetail | null, options: { tracked?: boolean; rows?: LinkRow[] } = {}) => {
-  const store = openStore(":memory:", fakeClock());
+  const clock = fakeClock();
+  const store = openStore(":memory:", clock);
   if (options.tracked !== false) store.track("acme/busy");
   if (item?.item.kind === "issue") store.putItem("acme/busy", item.item.number, item);
   const opened: string[] = [];
   let refreshed = 0;
-  const state = { notice: null as string | null, updating: false, confirming: false };
+  const state = { notice: null as Notice | null, updating: false, confirming: false };
   const links = createLinksTab();
   const page: PageActions = {
     detail: item,
@@ -115,6 +117,7 @@ const pageOn = (item: ItemDetail | null, options: { tracked?: boolean; rows?: Li
     pins: store,
     open: (url) => opened.push(url),
     redraw: () => {},
+    clock,
     refresh: () => {
       refreshed += 1;
     },
@@ -124,7 +127,7 @@ const pageOn = (item: ItemDetail | null, options: { tracked?: boolean; rows?: Li
     columns: 80,
     rows: 2,
     view: (frame) => {
-      text(frame, 0, 0, `notice: ${state.notice ?? "-"}`);
+      text(frame, 0, 0, `notice: ${state.notice?.words ?? "-"}`);
       text(frame, 0, 1, `confirming ${state.confirming ? "yes" : "no"} updating ${state.updating ? "yes" : "no"}`);
     },
     keys: (key, frame) => {

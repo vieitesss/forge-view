@@ -2,13 +2,14 @@ import { afterEach, expect, spyOn, test } from "bun:test";
 import * as tui from "tui";
 import { createTestApp, defaultTheme } from "tui";
 
-import { EPOCH, fakeClock } from "../fake-clock.ts";
+import { EPOCH, fakeClock, type FakeClock } from "../fake-clock.ts";
 import type { BranchUpdateResult, ChangedFile, CheckRun, Comment, Commit, FullItem, Item, ItemDetail, Link, ListedPR, RepoItems, Review, ReviewThread } from "../github/index.ts";
 import { createNote, reply, resolveNote, type NewNote, type Note } from "../notes.ts";
 import { openStore } from "../store/index.ts";
 import type { Store } from "../store/index.ts";
 import { screenStack } from "./app.ts";
 import * as proseBody from "./body.ts";
+import { NOTICE_MS } from "./chrome.ts";
 import { homeScreen } from "./home.ts";
 import { NF } from "./icons.ts";
 import { DARK, LIGHT, palette, usePalette, type Palette } from "./palette.ts";
@@ -131,6 +132,8 @@ const listed = (repo: string, number: number, extra: Partial<ListedPR> = {}): Li
 interface Page {
   app: ReturnType<typeof createTestApp>;
   store: Store;
+  /** The page's clock, for a test that reads what a notice's time is up. */
+  clock: FakeClock;
   /** Every Item and repository the poller was asked for, in order. */
   refreshed: string[];
   /** Every URL `o` opened, in order. */
@@ -211,7 +214,7 @@ const show = (
     app.settle();
     return app.screen();
   };
-  return { app, store, refreshed, opened, updates, mouse, stop: () => stack.stop(), screen: () => settle(), text: () => settle().join("\n") };
+  return { app, store, clock, refreshed, opened, updates, mouse, stop: () => stack.stop(), screen: () => settle(), text: () => settle().join("\n") };
 };
 
 test("a PR's page draws the header, its tabs and its body", () => {
@@ -825,6 +828,42 @@ test("U asks in the footer, and y updates the branch", async () => {
 
   expect(page.updates).toEqual(["acme/busy#7"]);
   expect(page.screen().at(-1)).toContain("Branch updated");
+});
+
+test("a notice leaves the footer on its own once its time is up, with no key pressed", async () => {
+  const page = show();
+  page.store.track("acme/busy");
+  page.store.putItem("acme/busy", 7, behind("acme/busy", 7));
+
+  page.app.press("U");
+  page.app.press("y");
+  await flush();
+  expect(page.screen().at(-1)).toContain("Branch updated");
+
+  // A frame drawn just before the notice's time keeps it: the footer is not in a hurry.
+  page.clock.advance(NOTICE_MS - 1);
+  expect(page.screen().at(-1)).toContain("Branch updated");
+
+  // The frame after it drops the sentence, and the page's keys are back, with no key pressed.
+  page.clock.advance(1);
+  expect(page.screen().at(-1)).not.toContain("Branch updated");
+  expect(page.screen().at(-1)).toContain("1/2/3 tabs");
+});
+
+test("the line that says an update is already running stays past the notice's time", async () => {
+  const page = show({ updateBranch: () => new Promise(() => {}) });
+  page.store.track("acme/busy");
+  page.store.putItem("acme/busy", 7, behind("acme/busy", 7));
+
+  page.app.press("U");
+  page.app.press("y");
+  await flush();
+  page.app.press("U");
+  expect(page.screen().at(-1)).toContain("Update already running");
+
+  // It reports work still in flight, not a sentence the key earned: it waits for the write.
+  page.clock.advance(NOTICE_MS * 2);
+  expect(page.screen().at(-1)).toContain("Update already running");
 });
 
 test("any other key cancels U's question", async () => {
