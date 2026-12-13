@@ -123,9 +123,9 @@ interface Screen {
  * Home on a test app: an in-memory store on a fake clock, a poller that never reaches GitHub, and
  * a redraw that the test drives. `errors` is what the poller's `status()` reports per repository.
  */
-const show = (options: { columns?: number; rows?: number; warning?: string | null; errors?: Record<string, string>; reloadHangs?: boolean } = {}): Screen => {
+const show = (options: { columns?: number; rows?: number; warning?: string | null; errors?: Record<string, string>; reloadHangs?: boolean; store?: Store } = {}): Screen => {
   const clock = fakeClock();
-  const store = openStore(":memory:", clock);
+  const store = options.store ?? openStore(":memory:", clock);
   const refreshed: string[] = [];
   const missing: string[][] = [];
   const pushed: string[] = [];
@@ -1231,7 +1231,7 @@ test("Home's footer is its own keys and the ones every screen answers: p unpins"
   // Home is the whole stack, so the app closes the line with quit, and Home only unpins: its
   // footer promises no pin.
   expect(screen.screen().at(-1)?.trimEnd()).toBe(
-    "j/k move · enter open · L Links · tab preview · J/K scroll · p unpin · r repo · o y link · R reload · / search · ? help · q quit",
+    "j/k move · enter open · L Links · tab preview · J/K scroll · w wrap · p unpin · r repo · o y link · R reload · / search · ? help · q quit",
   );
 
   // At 80 columns the line gives up Home's own keys from the last, and never the help or the way
@@ -1316,7 +1316,7 @@ test("Home draws the whole screen", async () => {
     ┃                                                               ┃ │                                                    │
     ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛ └────────────────────────────────────────────────────┘
     ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
-    j/k move · enter open · L Links · tab preview · J/K scroll · p unpin · o y link · R reload · / search · ? help · q quit"
+    j/k move · enter open · L Links · tab preview · J/K scroll · w wrap · o y link · R reload · / search · ? help · q quit"
   `);
 });
 
@@ -1330,7 +1330,6 @@ test("the help overlay draws over Home", async () => {
     ┌ Your PRs and Issues ──────────────────────────────────────────┐ ┌ Preview ───────────────────────────────────────────┐
     │acme/busy  ────────────────────────────────────────────────────│ │ open    acme/busy#7                               │
     │   #7 Fix the thing                                         │ │Fix the thing                                       │
-    │    owner · 6m ago                                             │ │owner · updated 6m ago                              │
     │                                                                                                                      │
     │  ┏  Keys on Home  ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ ? or esc close ┓   │
     │  ┃Everywhere                                               Home                                                  ┃   │
@@ -1339,12 +1338,13 @@ test("the help overlay draws over Home", async () => {
     │  ┃gg / G              first Item / last Item               L                   open the focused Item's Links list┃   │
     │  ┃/                   open Search                          tab                 switch to the Preview and back    ┃   │
     │  ┃R                   reload every repository              J K, D U            scroll the Preview                ┃   │
-    │  ┃?                   this help (? or esc closes it)       p                   unpin the Pinned Issue            ┃   │
-    │  ┃q ctrl-c            quit                                 o                   open on GitHub                    ┃   │
+    │  ┃?                   this help (? or esc closes it)       w                   wrap the Preview's code, or cut it┃   │
+    │  ┃q ctrl-c            quit                                 ← →                 step the Preview's code sideways  ┃   │
+    │  ┃                                                         p                   unpin the Pinned Issue            ┃   │
+    │  ┃                                                         o                   open on GitHub                    ┃   │
     │  ┃                                                         y                   copy the link                     ┃   │
     │  ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛   │
     │                                                                                                                      │
-    │                                                               │ │                                                    │
     │                                                               │ │                                                    │
     │                                                               │ │                                                    │
     └───────────────────────────────────────────────────────────────┘ └────────────────────────────────────────────────────┘
@@ -1580,6 +1580,65 @@ test("with the Preview focused, d, u and their ctrl twins scroll it half a page"
   screen.app.press("ctrl+d");
   screen.app.press("ctrl+u");
   expect(marks(screen).above).toBe(0);
+});
+
+/** A code line longer than the inside of the Preview beside Home's list: the tail of it is what `w`
+ * cuts off and `→` brings in. */
+const OVERLONG = `const first = 1; ${"and more ".repeat(20)}tailmark;`;
+
+/** A Home with one repository holding one PR whose body is a fenced block of one overlong line. */
+const codeHome = async (options: { columns?: number; store?: Store } = {}): Promise<Screen> => {
+  const screen = show({ columns: options.columns ?? 140, rows: 30, store: options.store });
+  screen.store.track("acme/busy");
+  await screen.store.putRepo("acme/busy", listing("acme/busy", [pr("acme/busy", 7, { title: "Fix the thing", body: `\`\`\`\n${OVERLONG}\n\`\`\`` })]));
+  screen.draw();
+  return screen;
+};
+
+test("`w` cuts the Preview's code line at its edge, and the choice is the Overview's setting", async () => {
+  const screen = await codeHome();
+  // Wrapped, the line runs over the rows under it: every column of it is in the Preview.
+  expect(screen.text()).toContain("tailmark");
+
+  screen.app.press("w");
+  expect(screen.text()).toContain("const first = 1;");
+  expect(screen.text()).not.toContain("tailmark");
+
+  // The one wrap choice the Overview keeps, so a screen opened on the same store draws it cut too.
+  expect(screen.store.setting("tui.overview.wrap")).toBe("off");
+  expect((await codeHome({ store: screen.store })).text()).not.toContain("tailmark");
+});
+
+test("with wrapping off, `→` brings the cut columns into the Preview and `←` puts them back", async () => {
+  const screen = await codeHome();
+  screen.app.press("w");
+  expect(screen.text()).not.toContain("tailmark");
+
+  // The arrows are the Preview's only while the keys are in it: here they are still the list's.
+  screen.app.press("right");
+  expect(screen.text()).not.toContain("tailmark");
+
+  screen.app.press("tab");
+  for (let i = 0; i < 40; i += 1) screen.app.press("right");
+  expect(screen.text()).toContain("tailmark");
+  expect(screen.text()).not.toContain("const first");
+
+  for (let i = 0; i < 40; i += 1) screen.app.press("left");
+  expect(screen.text()).toContain("const first");
+  expect(screen.text()).not.toContain("tailmark");
+});
+
+test("`←`/`→` do nothing while the Preview's code wraps", async () => {
+  const screen = await codeHome();
+  screen.app.press("tab");
+  const wrapped = screen.text();
+
+  for (let i = 0; i < 40; i += 1) screen.app.press("right");
+  for (let i = 0; i < 40; i += 1) screen.app.press("left");
+
+  // Nothing stepped: the frame is the one the wrapped body drew, with the line's tail on screen.
+  expect(screen.text()).toBe(wrapped);
+  expect(screen.text()).toContain("tailmark");
 });
 
 test("tab again puts the keys back on the list, on the Item it kept", async () => {

@@ -37,6 +37,8 @@ const keysLine = (drawn: boolean, scrolls: boolean, focus: PaneFocus): string =>
     "L Links",
     ...(tab === null ? [] : [tab]),
     ...(scrolls && !preview ? ["J/K scroll"] : []),
+    // `w` is the Preview's wherever the keys are, as `J`/`K` are.
+    ...(scrolls ? ["w wrap"] : []),
     "p unpin",
     "r repo",
   ].join(" · ");
@@ -414,6 +416,8 @@ export function homeScreen(deps: HomeDeps): Screen {
           ["L", "open the focused Item's Links list"],
           ...(scroll || pane.focus() === "preview" ? [["tab", "switch to the Preview and back"] as HelpEntry] : []),
           ...(scroll ? [["J K, D U", "scroll the Preview"] as HelpEntry] : []),
+          ...(scroll ? [["w", "wrap the Preview's code, or cut it"] as HelpEntry] : []),
+          ...(scroll ? [["← →", "step the Preview's code sideways"] as HelpEntry] : []),
           ["p", "unpin the Pinned Issue"],
           ["o", "open on GitHub"],
           ["y", "copy the link"],

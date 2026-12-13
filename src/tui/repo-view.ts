@@ -54,7 +54,7 @@ const keysLine = (drawn: boolean, focus: PaneFocus): string => {
     "c open/closed",
     "x untrack",
     ...(tab === null ? [] : [tab]),
-    ...(drawn ? ["J/K scroll preview"] : []),
+    ...(drawn ? ["J/K scroll preview", "w wrap"] : []),
   ].join(" · ");
 };
 
@@ -365,6 +365,8 @@ export function repoScreen(deps: RepoDeps): Screen {
         ["c", "open or closed, this tab only"],
         ["L", "open the focused Item's Links list"],
         ...(pane.previewDrawn() ? [["J K, D U", "scroll the Preview"] as HelpEntry] : []),
+        ...(pane.previewDrawn() ? [["w", "wrap the Preview's code, or cut it"] as HelpEntry] : []),
+        ...(pane.previewDrawn() ? [["← →", "step the Preview's code sideways"] as HelpEntry] : []),
         ["p", "pin or unpin the Issue"],
         ["x", "untrack this repository"],
         ["o", "open on GitHub"],

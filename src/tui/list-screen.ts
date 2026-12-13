@@ -6,12 +6,14 @@
 
 import { type Frame, type Key, type Rect } from "tui";
 
+import type { Store } from "../store/index.ts";
 import { drawPane, splitPanes } from "./chrome.ts";
 import { gChord } from "./chord.ts";
 import { clampListTop, type ItemRow } from "./item-list.ts";
 import { movedTo, pageOf } from "./page.ts";
 import { PREVIEW_MIN_COLUMNS, keyPreview, type PreviewView } from "./preview.ts";
 import type { Intent, ItemOpener } from "./screen.ts";
+import { keepWrap, wrapOf } from "./wrap.ts";
 
 /** How many rows an Item takes in every list: its number and title, then its author and age. */
 export const ITEM_ROWS = 2;
@@ -61,10 +63,12 @@ export function listColumns(body: Rect): ListColumns {
   return { list, preview };
 }
 
-/** What the list's own keys reach past it: the browser `o` opens and the Item page `enter` pushes. */
+/** What the list's own keys reach past it: the browser `o` opens, the Item page `enter` pushes, and
+ * the store that keeps the Preview's wrap choice, which `w` writes for the Overview to read. */
 export interface ListDeps {
   open: (url: string) => void;
   item: ItemOpener;
+  store: Pick<Store, "setting" | "putSetting">;
 }
 
 /** Where the keys are: the stop they are on, and its place among the stops. */
@@ -112,8 +116,9 @@ export interface ListScreen<T> {
 }
 
 export function createListScreen<T>(spec: ListSpec<T>, deps: ListDeps): ListScreen<T> {
-  /** Where the Preview is scrolled, and how far it can go. */
-  const view: PreviewView = { top: 0, max: 0, page: 5 };
+  /** Where the Preview is scrolled, and how far it can go; and whether its code wraps, as the store
+   * the Overview shares the choice with last left it. */
+  const view: PreviewView = { top: 0, max: 0, page: 5, wrap: wrapOf(deps.store), left: 0, leftmost: 0 };
   /** The stop the keys are on, as an index into the stops; null until a key moves them, so the screen
    * opens on the stop its spec names. */
   let focus: number | null = null;
@@ -225,7 +230,7 @@ export function createListScreen<T>(spec: ListSpec<T>, deps: ListDeps): ListScre
     const to = movedTo(preview ? view.top : here, preview ? view.page : page, input, preview ? view.max : last);
     if (to === "last") return preview ? scroll(view.max) : moved(spec.end(stops));
     if (to !== null) return preview ? scroll(to) : moved(to);
-    if (keyPreview(view, input)) return true;
+    if (keyPreview(view, input, where === "preview", (wrap) => keepWrap(deps.store, wrap))) return true;
     // `o` opens the focused Item on GitHub and `y` copies its link: a keystroke of its own, on an Item.
     if (plain && alone && focused) {
       const url = focused.item.url;
@@ -256,8 +261,9 @@ export function createListScreen<T>(spec: ListSpec<T>, deps: ListDeps): ListScre
   function move(to: number): void {
     focus = Math.max(0, Math.min(last, to));
     chord.forget();
-    // Another Item's Preview starts at its own top.
+    // Another Item's Preview starts at its own top, and its code where it starts.
     view.top = 0;
+    view.left = 0;
   }
 
   function reset(): void {
@@ -265,6 +271,7 @@ export function createListScreen<T>(spec: ListSpec<T>, deps: ListDeps): ListScre
     top = 0;
     chord.forget();
     view.top = 0;
+    view.left = 0;
     where = "list";
   }
 
