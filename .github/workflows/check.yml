@@ -13,3 +13,21 @@ jobs:
           bun-version: 1.3.4
       - run: bun install --frozen-lockfile
       - run: bun run check
+  # The gate on the tip alone passes a push that holds a red commit and the fix after it, so every
+  # other commit the event introduces is checked too (CODING_STANDARDS.md, "Every commit passes").
+  every-commit:
+    runs-on: ubuntu-latest
+    steps:
+      # The whole history, so every commit of the range is here to check out.
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.3.4
+      - name: Check every commit the event introduces
+        env:
+          # A push names what it was on before; a pull request, the base it branched from.
+          BEFORE: ${{ github.event.before || github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: bun scripts/check-commits.ts "$BEFORE" "$HEAD"
