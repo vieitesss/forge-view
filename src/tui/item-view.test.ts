@@ -2404,6 +2404,61 @@ test("at 149 columns the page draws one pane, as it always has", () => {
   expect(page.text()).not.toContain("Body of 7");
 });
 
+test("on the wide page the Overview's counts sit in its own box's borders", () => {
+  const page = show({ columns: 160, rows: 30 });
+  page.store.track("acme/busy");
+  page.store.putItem("acme/busy", 7, detail(pr("acme/busy", 7, { body: longBody() })));
+  page.text();
+
+  // Ten of the body's 119 rows scrolled off the top.
+  for (let i = 0; i < 10; i += 1) page.app.press("j");
+
+  const lines = page.screen();
+  const { titles, divider } = panesOf(page);
+  const boxes = titles + 2;
+  const bottom = lines.findIndex((line, y) => y > boxes && /[┗└]/.test(line));
+  expect(bottom).toBeGreaterThan(boxes);
+  // The lines above the scroll are in the box's top border, its title still on the left of it.
+  expect(lines[boxes]!.slice(0, divider)).toContain("↑ 10 more lines");
+  expect(lines[boxes]!.slice(0, divider)).toContain("Overview");
+  // The ones below are in its bottom border.
+  expect(lines[bottom]!.slice(0, divider)).toContain("↓ 90 more lines");
+  // The box keeps no row of its own for the count: nothing dashed stands inside it.
+  expect(page.text()).not.toContain("╌");
+  // The nineteen rows between its borders carry the body's sixth to fifteenth lines, and the
+  // count below says so: no body line hides under a mark.
+  expect(page.text()).toContain("Line 6 of the body.");
+  expect(page.text()).toContain("Line 15 of the body.");
+  expect(page.text()).not.toContain("Line 16 of the body.");
+});
+
+test("on the wide page the History's counts sit in its own box's borders", () => {
+  const page = show({ columns: 160, rows: 30 });
+  page.store.track("acme/busy");
+  page.store.putItem("acme/busy", 7, detail(pr("acme/busy", 7), { comments: notes(30) }));
+
+  // The History's borders are the ones right of the divider between the boxes.
+  const borders = (): { top: string; bottom: string } => {
+    const lines = page.screen();
+    const { titles, divider } = panesOf(page);
+    const boxes = titles + 2;
+    const bottom = lines.findIndex((line, y) => y > boxes && /[┗└]/.test(line));
+    return { top: lines[boxes]!.slice(divider + 1), bottom: lines[bottom]!.slice(divider + 1) };
+  };
+
+  // More entries than the pane holds: the ones below it are in its bottom border, and nothing is
+  // above it yet.
+  expect(borders().bottom).toMatch(/↓ \d+ more lines/);
+  expect(borders().top).not.toContain("↑");
+  expect(page.text()).not.toContain("╌");
+
+  // `2` gives the History the keys, and `G` takes its cursor to the end: the counts swap sides.
+  page.app.press("2");
+  page.app.press("G");
+  expect(borders().top).toMatch(/↑ \d+ more lines/);
+  expect(borders().bottom).not.toContain("↓");
+});
+
 test("< and > move the split 4 columns, and = puts it back to 80", () => {
   const page = show({ columns: 200, rows: 24 });
   page.store.track("acme/busy");

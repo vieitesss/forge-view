@@ -2,7 +2,7 @@ import { afterEach, expect, test } from "bun:test";
 import { createTestApp, text, widthOf, type Frame, type Rect } from "tui";
 
 import type { PollerStatus } from "../poller/index.ts";
-import { commonHints, cornerText, coverPanes, drawCopied, drawFloatingBox, drawHelp, drawPane, drawTabRow, footerHints, resetPanes, splitPanes, type HelpView } from "./chrome.ts";
+import { commonHints, cornerText, coverPanes, drawCopied, drawFloatingBox, drawHelp, drawPane, drawPaneMarks, drawTabRow, footerHints, resetPanes, splitPanes, type HelpView } from "./chrome.ts";
 import { DARK, LIGHT, usePalette } from "./palette.ts";
 
 /** Each test draws in the light scheme, whatever one it switched to. */
@@ -55,6 +55,26 @@ test("a pane under a box that takes the keys draws single and muted, though the 
   expect(row).toContain("┌ List ");
   expect(behind.cell(0, 0).dim).toBe(true);
   expect(behind.cell(row.indexOf("List"), 0).dim).toBe(true);
+});
+
+test("a boxed pane says the lines past it in its own borders, clear of its title", () => {
+  const app = createTestApp({
+    columns: 30,
+    rows: 5,
+    view: (frame: Frame) => {
+      resetPanes(frame);
+      drawPane(frame, frame.rect, { title: "Overview", focused: true });
+      drawPaneMarks(frame, frame.rect, { title: "Overview", above: 3, below: 4 });
+    },
+    keys: () => false,
+  });
+  app.settle();
+  const lines = app.screen();
+  // The title keeps the top border's left cells, so the mark centred over the border would cut it: it
+  // starts after the title instead, and the border runs on under it to the corner.
+  expect(lines[0]).toBe("┏ Overview ↑ 3 more lines ━━━┓");
+  // Nothing on the bottom border but the corners to keep, so its mark is centred there.
+  expect(lines[4]).toBe("┗━━━━━━ ↓ 4 more lines ━━━━━━┛");
 });
 
 test("a box that takes the keys refuses panes nothing told the keys had left them", () => {
