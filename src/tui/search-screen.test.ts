@@ -9,6 +9,7 @@ import { openStore } from "../store/index.ts";
 import type { Store } from "../store/index.ts";
 import { tuiParts } from "./app.ts";
 import { resetPanes } from "./chrome.ts";
+import { PRINTABLE } from "./printable.ts";
 import { searchScreen } from "./search-screen.ts";
 import type { Screen } from "./screen.ts";
 
@@ -326,8 +327,7 @@ test("every printable key goes to the query, not to the keys the app keeps", asy
 
   // `q`, `h`, `/` and `?` quit, go back, search and open the help everywhere else; in Search's query
   // every printable key is text. The row shows about 90 columns, so the keys go in three runs.
-  const printable = Array.from({ length: 0x7f - 0x20 }, (_, at) => String.fromCharCode(0x20 + at)).join("");
-  for (const run of [printable.slice(0, 32), printable.slice(32, 64), printable.slice(64)]) {
+  for (const run of [PRINTABLE.slice(0, 32), PRINTABLE.slice(32, 64), PRINTABLE.slice(64)]) {
     await tui.press("ctrl+u");
     const text = await tui.type(run);
 

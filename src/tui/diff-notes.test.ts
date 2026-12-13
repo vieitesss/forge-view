@@ -12,6 +12,7 @@ import { screenStack } from "./app.ts";
 import { DIFF_TREE_SETTING, DIFF_VIEW_SETTING } from "./diff-view.ts";
 import { itemScreen } from "./item-view.ts";
 import { LIGHT, palette, usePalette } from "./palette.ts";
+import { PRINTABLE } from "./printable.ts";
 import type { Screen } from "./screen.ts";
 
 /** Each test draws in the light scheme, whatever one it switched to. */
@@ -826,8 +827,7 @@ test("the composer takes every printable key as text, `?` included, so a Note as
   page.press("j", "j", "c");
   // A Note is markdown: `?`, `/`, `q` and every other printable key is a keystroke of the body's, and
   // none of them opens the help, a Search or anything else over the box.
-  const printable = Array.from({ length: 0x7f - 0x20 }, (_, at) => String.fromCharCode(0x20 + at)).join("");
-  page.app.type(printable);
+  page.app.type(PRINTABLE);
 
   const writing = page.screen().join("\n");
   expect(writing).not.toContain("this help");
@@ -835,7 +835,7 @@ test("the composer takes every printable key as text, `?` included, so a Note as
   page.press("ctrl+s");
 
   // The body the store keeps is the one typed, every key of it.
-  expect(page.store.notesOn(REPO, NUMBER)[0]?.body).toBe(printable);
+  expect(page.store.notesOn(REPO, NUMBER)[0]?.body).toBe(PRINTABLE);
 });
 
 test("a repository untracked while the box is open refuses the Note, and says why", () => {
