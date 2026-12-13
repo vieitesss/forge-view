@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { realpathSync } from "node:fs";
@@ -91,7 +91,22 @@ const fakeCheckout = async (opts: { worktree?: boolean } = {}) => {
   /** The sessions the stubbed tmux has up, in the order the runs left them. */
   const sessionsUp = async () => (await Bun.file(upFile).text()).split("\n").filter(Boolean);
 
-  return { dir, main, run, stub, upFile, sessionsUp };
+  /**
+   * A PATH with `missing` left out: the checkout's own stubs first, then a link to each name in
+   * `tools`, so the one command under test is the only one a run cannot find.
+   */
+  const pathWithout = async (missing: string, tools: string[]) => {
+    const spare = join(main, `no-${missing}`);
+    await mkdir(spare, { recursive: true });
+    for (const name of tools) {
+      const real = Bun.which(name);
+      if (!real) throw new Error(`fixture: no ${name} on PATH to link`);
+      await symlink(real, join(spare, name));
+    }
+    return `${bin}:${spare}`;
+  };
+
+  return { dir, main, run, stub, upFile, sessionsUp, pathWithout };
 };
 
 /**
@@ -224,6 +239,24 @@ test("start refuses a flag whose value is missing", async () => {
   }
 });
 
+test("start refuses the next flag as a flag's value", async () => {
+  // `--store-of` took whatever followed it, so `--store-of --fresh` asked for a session named
+  // `--fresh` and answered 1 ("no store for session --fresh yet") instead of naming the value it
+  // wanted and answering 2 like the other usage errors.
+  const { run } = await fakeCheckout();
+  const cases = [
+    { args: ["start", "--store-of", "--fresh"], usage: "--store-of takes a session name" },
+    { args: ["start", "--store-of", "--size", "170x40"], usage: "--store-of takes a session name" },
+    { args: ["start", "--size", "--fresh"], usage: "--size takes COLSxROWS" },
+  ];
+  for (const { args, usage } of cases) {
+    const { code, out, launched } = await run(args, { FVV_SESSION: fvvSession });
+    expect(out).toContain(usage);
+    expect(code).toBe(2);
+    expect(launched).not.toContain("new-session");
+  }
+});
+
 test("a selftest step that dies still prints its FAIL line", async () => {
   // A step that dies under `set -e` (a bare `ensure_store` whose copy fails) used to end the run
   // with exit 1 and no FAIL line: the drive read that as a broken helper, not as a failed step.
@@ -241,6 +274,28 @@ test("a selftest step that dies still prints its FAIL line", async () => {
   expect(out).toContain("PASS  doctor");
   expect(out).toContain("selftest: FAIL, tui start");
   expect(out).toContain("exit 1");
+});
+
+test("a selftest whose TUI never starts prints its own FAIL line", async () => {
+  // The step ends in a `tui snap` and, before the session was up, a `tui wait`: both ask
+  // `need_session`, whose `exit 1` ended the whole run, so the FAIL line never printed and the drive
+  // read the teardown trap's message instead.
+  const { run, stub } = await selftestCheckout();
+  // tmux that starts the session and then knows nothing of it: a TUI that never came up.
+  await stub(
+    "tmux",
+    `if [ "$1" = "-V" ]; then echo "tmux 3.4"; exit 0; fi\n` +
+      `case "$*" in *new-session* | *list-sessions*) exit 0 ;; esac\n` +
+      `exit 1`,
+  );
+
+  const { code, out } = await run(["selftest"]);
+  expect(out).toContain("PASS  doctor");
+  expect(out).toContain("FAIL  tui: Home never drew");
+  expect(out).toContain("PASS  teardown");
+  expect(out).toContain("selftest: FAIL (evidence");
+  expect(out).not.toContain("the run stopped with exit");
+  expect(code).toBe(1);
 });
 
 test("selftest drives a session of its own, so a Stage's TUI left up does not fail it", async () => {
@@ -274,6 +329,56 @@ test("selftest reclaims the leftover session of the name it reserves", async () 
   expect(launched).toContain("kill-session -t =fvv-selftest:");
   expect(await sessionsUp()).toEqual([]);
   expect(code).toBe(0);
+});
+
+test("the session-name guard covers the commands that drive FVV_SESSION, not selftest", async () => {
+  // The guard ran at load time, before dispatch, so `FVV_SESSION=a.b bun run fvv selftest` exited 2
+  // though selftest names its own session and ignores FVV_SESSION.
+  const { run } = await selftestCheckout();
+  const selftest = await run(["selftest"], { FVV_SESSION: "a.b" });
+  expect(selftest.out).not.toContain("may hold only letters");
+  expect(selftest.out).toContain("selftest: PASS");
+  expect(selftest.code).toBe(0);
+
+  // The commands that act on that name still refuse one tmux could never target again, before they
+  // touch a session or an argument.
+  for (const args of [["start"], ["keys", "j"], ["wait", "Home"], ["snap", "x.txt"], ["stop"], ["doctor"], ["cleanup"]]) {
+    const { code, out } = await run(args, { FVV_SESSION: "a.b" });
+    expect(out).toContain("may hold only letters");
+    expect(code).toBe(2);
+  }
+});
+
+test("doctor fails a checkout without sqlite3", async () => {
+  // ensure_store copies a worktree's store through sqlite3, so a checkout without it passed doctor
+  // and then failed the copy. A FAIL line, like bun's and gh's, so the instance is not driven.
+  const { dir, run, stub, pathWithout } = await fakeCheckout();
+  await mkdir(join(dir, "node_modules"), { recursive: true });
+  await stub("gh", "exit 0");
+  // Every other command doctor reaches for is still there: sqlite3 is the only one missing.
+  const path = await pathWithout("sqlite3", [
+    "bash",
+    "bun",
+    "sh",
+    "git",
+    "cksum",
+    "cut",
+    "tr",
+    "sed",
+    "grep",
+    "cat",
+    "date",
+    "mkdir",
+    "rm",
+    "mv",
+    "sleep",
+  ]);
+
+  const { code, out } = await run(["doctor"], { PATH: path });
+  expect(out).toContain("FAIL  sqlite3");
+  expect(out).not.toContain("FAIL  bun");
+  expect(out).not.toContain("FAIL  node_modules");
+  expect(code).toBe(1);
 });
 
 test("doctor reads this checkout and runs to the end", async () => {
