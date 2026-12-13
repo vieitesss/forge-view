@@ -100,6 +100,9 @@ const show = (rows: Row[], options: { columns?: number; rows?: number } & Parame
       pushed.push(`${repo}#${number}`);
       return page(`#${number}`);
     },
+    // The store the Preview's wrap choice is kept in: these tests say nothing about it, and a
+    // skeleton that reads nothing holds the setting it opens with.
+    store: { setting: () => null, putSetting: () => {} },
   });
   /** The Item the keys are on, as the skeleton's stop names it. */
   const focused = (): ItemRow | null => {

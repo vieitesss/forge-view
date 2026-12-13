@@ -47,7 +47,7 @@ function tailAt(subject: PreviewSubject, columns: number): string {
         subject,
         Date.parse("2026-12-10T12:00:00Z"),
         markdownLines(),
-        { top: 0, max: 0, page: 5 },
+        { top: 0, max: 0, page: 5, wrap: true, left: 0, leftmost: 0 },
         false,
       ),
   });
@@ -94,7 +94,7 @@ test("the Preview draws a body's ```ts block in its language's colours", async (
         subject,
         Date.parse("2026-12-10T12:00:00Z"),
         markdownLines(),
-        { top: 0, max: 0, page: 5 },
+        { top: 0, max: 0, page: 5, wrap: true, left: 0, leftmost: 0 },
         false,
       ),
   });

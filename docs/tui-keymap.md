@@ -46,6 +46,8 @@ The top-right corner always shows the data age, such as `fetched 40s ago`: it is
 | `r` | open the focused row's repository |
 | `L` | open the focused Item's Links list, over the Preview |
 | `J`/`K`, `D`/`U` | scroll the Preview one line, or half a page |
+| `w` | wrap the Preview's code lines, or cut each at the pane's edge (`tui.overview.wrap`, the setting the Overview shares; on by default) |
+| `←` / `→` | step the Preview's code sideways by 4 columns while wrapping is off, with the keys in the Preview; the prose around it stays put |
 | `tab` | switch focus between the list and the Preview; with the Preview focused, the list keys scroll it. A repository header's Preview is a summary nothing scrolls, so `tab` leaves the keys in the list |
 | `p` | unpin the Pinned Issue |
 | `o` | open on GitHub |
@@ -65,6 +67,8 @@ Repository is watched — and the footer says the same.
 | `L` | open the focused Item's Links list, over the Preview |
 | `tab` | switch focus between the list and the Preview |
 | `J`/`K`, `D`/`U` | scroll the Preview one line, or half a page |
+| `w` | wrap the Preview's code lines, or cut each at the pane's edge (`tui.overview.wrap`, the setting the Overview shares; on by default) |
+| `←` / `→` | step the Preview's code sideways by 4 columns while wrapping is off, with the keys in the Preview; the prose around it stays put |
 | `c` | toggle Open or Closed for the active tab only; the tab label shows which (`PRs · closed`) |
 | `p` | pin or unpin the Issue |
 | `x` | untrack the repository, after `Untrack owner/name? y/n` |
