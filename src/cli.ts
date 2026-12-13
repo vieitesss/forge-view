@@ -5,7 +5,7 @@
 // skill for an agent. The command line is what an agent reads instead of drawing a screen.
 
 import { systemClock, type Clock } from "./clock.ts";
-import { fetchItem, spawnRunner, unresolved, type GhRunner, type ItemDetail } from "./github/index.ts";
+import { fetchItem, GHOST_AUTHOR, spawnRunner, unresolved, type GhRunner, type ItemDetail } from "./github/index.ts";
 import { NOTHING, NO_REPOSITORIES, ago, homeSection, type HomeSection } from "./home.ts";
 import { itemMark } from "./marks.ts";
 import { linesOn, noteId, notesOn, parseNoteId, placeNote, reply, resolveNote, type NoteSide } from "./notes.ts";
@@ -390,7 +390,7 @@ function feedbackOn(store: Store, repo: string, number: number, detail: ItemDeta
       {
         kind: "github",
         id: GITHUB,
-        author: first.author ?? "ghost",
+        author: first.author ?? GHOST_AUTHOR,
         path: thread.path,
         side,
         firstLine,
@@ -401,7 +401,7 @@ function feedbackOn(store: Store, repo: string, number: number, detail: ItemDeta
         readOnly: true,
         lines: inline ? linesOn(detail.files, thread.path, side, firstLine, lastLine) : [],
         body: first.body,
-        replies: answers.map((answer) => ({ author: answer.author ?? "ghost", body: answer.body })),
+        replies: answers.map((answer) => ({ author: answer.author ?? GHOST_AUTHOR, body: answer.body })),
       },
     ];
   });
