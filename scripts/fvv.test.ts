@@ -257,6 +257,16 @@ test("start refuses the next flag as a flag's value", async () => {
   }
 });
 
+/**
+ * The bound for the tests below that drive a selftest end to end, in one fixture or in a worktree of
+ * one. Each spawns ~20 processes, and the ones that reach its verdict also pay the two `tui stop`
+ * pauses inside fvv: ~1.5-2.7 s here, 3 s with four suites sharing the machine. bun's 5 s default
+ * timed out a machine half as fast again, with the output stopping after `PASS  tui`; the work is
+ * real and bounded (fvv ends a stuck selftest at 180 s), so the bound is 10x the measurement rather
+ * than the default.
+ */
+const selftestBound = 30_000;
+
 test("a selftest step that dies still prints its FAIL line", async () => {
   // A step that dies under `set -e` (a bare `ensure_store` whose copy fails) used to end the run
   // with exit 1 and no FAIL line: the drive read that as a broken helper, not as a failed step.
@@ -274,7 +284,7 @@ test("a selftest step that dies still prints its FAIL line", async () => {
   expect(out).toContain("PASS  doctor");
   expect(out).toContain("selftest: FAIL, tui start");
   expect(out).toContain("exit 1");
-});
+}, selftestBound);
 
 test("a selftest whose TUI never starts prints its own FAIL line", async () => {
   // The step ends in a `tui snap` and, before the session was up, a `tui wait`: both ask
@@ -296,7 +306,7 @@ test("a selftest whose TUI never starts prints its own FAIL line", async () => {
   expect(out).toContain("selftest: FAIL (evidence");
   expect(out).not.toContain("the run stopped with exit");
   expect(code).toBe(1);
-});
+}, selftestBound);
 
 test("selftest drives a session of its own, so a Stage's TUI left up does not fail it", async () => {
   // A Stage drives `fvv-tui`, the default name, and may leave it up. Selftest drove that same name,
@@ -314,7 +324,7 @@ test("selftest drives a session of its own, so a Stage's TUI left up does not fa
   // The Stage's session is still up: selftest tore down only what it started.
   expect(await sessionsUp()).toEqual(["fvv-tui"]);
   expect(code).toBe(0);
-});
+}, selftestBound);
 
 test("selftest reclaims the leftover session of the name it reserves", async () => {
   // fvv-selftest is selftest's own name, so a session under it is an interrupted run's leftover: the
@@ -329,7 +339,7 @@ test("selftest reclaims the leftover session of the name it reserves", async () 
   expect(launched).toContain("kill-session -t =fvv-selftest:");
   expect(await sessionsUp()).toEqual([]);
   expect(code).toBe(0);
-});
+}, selftestBound);
 
 test("the session-name guard covers the commands that drive FVV_SESSION, not selftest", async () => {
   // The guard ran at load time, before dispatch, so `FVV_SESSION=a.b bun run fvv selftest` exited 2
@@ -347,7 +357,7 @@ test("the session-name guard covers the commands that drive FVV_SESSION, not sel
     expect(out).toContain("may hold only letters");
     expect(code).toBe(2);
   }
-});
+}, selftestBound);
 
 test("doctor fails a checkout without sqlite3", async () => {
   // ensure_store copies a worktree's store through sqlite3, so a checkout without it passed doctor
