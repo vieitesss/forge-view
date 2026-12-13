@@ -47,6 +47,7 @@ const issue = (repo: string, number: number, extra: Partial<FullItem> = {}): Ful
 const detail = (item: FullItem, extra: Partial<ItemDetail> = {}): ItemDetail => ({
   item,
   headRefName: null,
+  headRefOid: null,
   baseRefName: null,
   isCrossRepository: false,
   viewerDidAuthor: false,

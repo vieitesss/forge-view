@@ -42,6 +42,7 @@ const issue = (number: number): FullItem => ({
 const detail = (item: FullItem, merge: ItemDetail["merge"] = null): ItemDetail => ({
   item,
   headRefName: null,
+  headRefOid: null,
   baseRefName: null,
   isCrossRepository: false,
   viewerDidAuthor: false,

@@ -17,6 +17,7 @@ export type {
   Commit,
   CopilotStatus,
   CopilotVerdict,
+  DiffSide,
   FullItem,
   Item,
   ItemDetail,

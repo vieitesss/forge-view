@@ -67,6 +67,7 @@ const repoItems = (repo: string): RepoItems => ({
 const itemDetail = (repo: string, number: number): ItemDetail => ({
   item: { ...pullRequest(repo, number), bodyHTML: "<p>Body</p>" },
   headRefName: "widget",
+  headRefOid: "o",
   baseRefName: "main",
   viewerDidAuthor: true,
   isCrossRepository: false,
@@ -734,6 +735,7 @@ test("the cached shape and CACHE_SCHEMA_VERSION change together", () => {
   const detail: ItemDetail = {
     item: { ...item, bodyHTML: "<p>b</p>" },
     headRefName: "widget",
+    headRefOid: "o",
     baseRefName: "main",
     viewerDidAuthor: true,
     isCrossRepository: false,
@@ -742,7 +744,18 @@ test("the cached shape and CACHE_SCHEMA_VERSION change together", () => {
     merge: { mergeable: "CONFLICTING", status: "BEHIND", viewerCanUpdateBranch: true },
     comments: [{ author: "a", body: "b", bodyHTML: "<p>b</p>", createdAt: "c", url: "u", path: "p", line: 1, reviewId: null }],
     reviewThreads: [
-      { resolved: true, outdated: false, comments: [{ author: "a", body: "b", bodyHTML: "<p>b</p>", createdAt: "c", url: "u", path: "p", line: 1, reviewId: "R_1" }] },
+      {
+        resolved: true,
+        outdated: false,
+        path: "p",
+        line: 1,
+        originalLine: 1,
+        startLine: null,
+        originalStartLine: null,
+        diffSide: "LEFT",
+        originalCommit: "o",
+        comments: [{ author: "a", body: "b", bodyHTML: "<p>b</p>", createdAt: "c", url: "u", path: "p", line: 1, reviewId: "R_1" }],
+      },
     ],
     reviews: [{ id: "R_1", author: "a", body: "b", bodyHTML: "<p>b</p>", state: "COMMENTED", submittedAt: "d", url: "u" }],
     checks: [{ name: "n", status: "s", conclusion: "c", url: "u" }],
@@ -761,7 +774,7 @@ test("the cached shape and CACHE_SCHEMA_VERSION change together", () => {
   const hash = Bun.hash(shapeOf(repo).sort().join(" ") + "|" + shapeOf(detail).sort().join(" ")).toString(36);
 
   // Changing a cached type changes the hash: bump CACHE_SCHEMA_VERSION and update both literals here.
-  expect([CACHE_SCHEMA_VERSION, hash]).toEqual([17, "f64f03kszois"]);
+  expect([CACHE_SCHEMA_VERSION, hash]).toEqual([18, "1ubje44ymbxne"]);
 });
 
 test("incoming Links are the cached Items, in tracked repositories, that point at an Item; a newer detail row beats the listing", async () => {

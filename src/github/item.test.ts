@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { type GhRunner } from "./gh.ts";
 import { fetchItem } from "./item.ts";
-import { ISSUE_QUERY, OPEN_ISSUES_PAGE, OPEN_PRS_PAGE, PR_QUERY, PR_REVIEWS_PAGE } from "./queries.ts";
+import { ISSUE_QUERY, OPEN_ISSUES_PAGE, OPEN_PRS_PAGE, PR_QUERY, PR_REVIEWS_PAGE, PR_THREADS_PAGE } from "./queries.ts";
 
 const json = (data: unknown): { status: number; body: string; stderr: string; headers: Record<string, string> } => ({
   status: 200,
@@ -37,6 +37,7 @@ test("a PR page carries the full body, comments, threads, checks, commits and fi
               isDraft: true,
               headRefName: "feature/gizmo",
               baseRefName: "main",
+              headRefOid: "b2c3d4e5f60718293a4b5c6d7e8f901234567890",
               isCrossRepository: true,
               viewerDidAuthor: true,
               closingIssuesReferences: { nodes: [{ number: 3, repository: { nameWithOwner: "acme/widgets" } }] },
@@ -51,6 +52,12 @@ test("a PR page carries the full body, comments, threads, checks, commits and fi
                   {
                     isResolved: true,
                     isOutdated: false,
+                    path: "src/a.ts",
+                    line: 12,
+                    originalLine: 12,
+                    startLine: null,
+                    originalStartLine: null,
+                    diffSide: "RIGHT",
                     comments: {
                       nodes: [
                         {
@@ -61,9 +68,97 @@ test("a PR page carries the full body, comments, threads, checks, commits and fi
                           path: "src/a.ts",
                           line: 12,
                           pullRequestReview: { id: "PRR_kwDOA1" },
+                          originalCommit: { oid: "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678" },
                         },
                       ],
                     },
+                  },
+                  // On the file as it was before the change.
+                  {
+                    isResolved: false,
+                    isOutdated: false,
+                    path: "src/b.ts",
+                    line: 4,
+                    originalLine: 4,
+                    startLine: null,
+                    originalStartLine: null,
+                    diffSide: "LEFT",
+                    comments: {
+                      nodes: [
+                        {
+                          author: { login: "rev" },
+                          body: "gone",
+                          createdAt: at,
+                          url: "https://github.com/acme/widgets/pull/7#rc2",
+                          path: "src/b.ts",
+                          line: 4,
+                          pullRequestReview: null,
+                          originalCommit: { oid: "c3d4e5f60718293a4b5c6d7e8f90123456789012" },
+                        },
+                      ],
+                    },
+                  },
+                  // Rows 18 to 20 of the new file.
+                  {
+                    isResolved: false,
+                    isOutdated: false,
+                    path: "src/c.ts",
+                    line: 20,
+                    originalLine: 20,
+                    startLine: 18,
+                    originalStartLine: 18,
+                    diffSide: "RIGHT",
+                    comments: {
+                      nodes: [
+                        {
+                          author: { login: "rev" },
+                          body: "all three",
+                          createdAt: at,
+                          url: "https://github.com/acme/widgets/pull/7#rc3",
+                          path: "src/c.ts",
+                          line: 20,
+                          pullRequestReview: { id: "PRR_kwDOA1" },
+                          originalCommit: { oid: "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678" },
+                        },
+                      ],
+                    },
+                  },
+                  // The code moved on, so GitHub places it nowhere now but keeps where it was.
+                  {
+                    isResolved: false,
+                    isOutdated: true,
+                    path: "src/d.ts",
+                    line: null,
+                    originalLine: 30,
+                    startLine: null,
+                    originalStartLine: null,
+                    diffSide: "RIGHT",
+                    comments: {
+                      nodes: [
+                        {
+                          author: { login: "rev" },
+                          body: "moved",
+                          createdAt: at,
+                          url: "https://github.com/acme/widgets/pull/7#rc4",
+                          path: "src/d.ts",
+                          line: null,
+                          pullRequestReview: null,
+                          originalCommit: { oid: "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678" },
+                        },
+                      ],
+                    },
+                  },
+                  // A side this app does not know: a Diff reads it on the new side.
+                  {
+                    isResolved: false,
+                    isOutdated: false,
+                    path: "src/e.ts",
+                    line: 2,
+                    originalLine: 2,
+                    startLine: null,
+                    originalStartLine: null,
+                    diffSide: "SIDE_GITHUB_ADDS_LATER",
+                    comments: { nodes: [] },
                   },
                 ],
               },
@@ -134,10 +229,18 @@ test("a PR page carries the full body, comments, threads, checks, commits and fi
   expect(detail.comments).toEqual([
     { author: "rev", body: "nit", bodyHTML: "", createdAt: at, url: "https://github.com/acme/widgets/pull/7#c1", path: null, line: null, reviewId: null },
   ]);
+  expect(detail.headRefOid).toBe("b2c3d4e5f60718293a4b5c6d7e8f901234567890");
   expect(detail.reviewThreads).toEqual([
     {
       resolved: true,
       outdated: false,
+      path: "src/a.ts",
+      line: 12,
+      originalLine: 12,
+      startLine: null,
+      originalStartLine: null,
+      diffSide: "RIGHT",
+      originalCommit: "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678",
       comments: [
         {
           author: "rev",
@@ -150,6 +253,87 @@ test("a PR page carries the full body, comments, threads, checks, commits and fi
           reviewId: "PRR_kwDOA1",
         },
       ],
+    },
+    {
+      resolved: false,
+      outdated: false,
+      path: "src/b.ts",
+      line: 4,
+      originalLine: 4,
+      startLine: null,
+      originalStartLine: null,
+      diffSide: "LEFT",
+      originalCommit: "c3d4e5f60718293a4b5c6d7e8f90123456789012",
+      comments: [
+        {
+          author: "rev",
+          body: "gone",
+          bodyHTML: "",
+          createdAt: at,
+          url: "https://github.com/acme/widgets/pull/7#rc2",
+          path: "src/b.ts",
+          line: 4,
+          reviewId: null,
+        },
+      ],
+    },
+    {
+      resolved: false,
+      outdated: false,
+      path: "src/c.ts",
+      line: 20,
+      originalLine: 20,
+      startLine: 18,
+      originalStartLine: 18,
+      diffSide: "RIGHT",
+      originalCommit: "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678",
+      comments: [
+        {
+          author: "rev",
+          body: "all three",
+          bodyHTML: "",
+          createdAt: at,
+          url: "https://github.com/acme/widgets/pull/7#rc3",
+          path: "src/c.ts",
+          line: 20,
+          reviewId: "PRR_kwDOA1",
+        },
+      ],
+    },
+    {
+      resolved: false,
+      outdated: true,
+      path: "src/d.ts",
+      line: null,
+      originalLine: 30,
+      startLine: null,
+      originalStartLine: null,
+      diffSide: "RIGHT",
+      originalCommit: "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678",
+      comments: [
+        {
+          author: "rev",
+          body: "moved",
+          bodyHTML: "",
+          createdAt: at,
+          url: "https://github.com/acme/widgets/pull/7#rc4",
+          path: "src/d.ts",
+          line: null,
+          reviewId: null,
+        },
+      ],
+    },
+    {
+      resolved: false,
+      outdated: false,
+      path: "src/e.ts",
+      line: 2,
+      originalLine: 2,
+      startLine: null,
+      originalStartLine: null,
+      diffSide: "RIGHT",
+      originalCommit: null,
+      comments: [],
     },
   ]);
   expect(detail.checks).toEqual([
@@ -189,6 +373,18 @@ test("a PR page carries the full body, comments, threads, checks, commits and fi
 test("the PR query asks for the last 100 commits next to the one-commit checks rollup, under different aliases", () => {
   expect(PR_QUERY).toContain("commits(last: 100)");
   expect(PR_QUERY).toContain("lastCommit: commits(last: 1)");
+});
+
+test("both thread queries ask for where a thread sits in the Diff and the commit it was written on", () => {
+  // One shared fragment: the first page and the `after:` page ask for the same fields, not a copy.
+  for (const query of [PR_QUERY, PR_THREADS_PAGE]) {
+    const lines = query.split("\n").map((line) => line.trim());
+    for (const field of ["isResolved", "isOutdated", "path", "line", "originalLine", "startLine", "originalStartLine", "diffSide"]) {
+      expect(lines).toContain(field);
+    }
+    expect(query).toContain("originalCommit { oid }");
+  }
+  expect(PR_QUERY).toContain("headRefOid");
 });
 
 test("the PR query asks each review for its id and each review comment for the review it belongs to", () => {
@@ -246,6 +442,8 @@ test("an issue page carries comments and nothing a PR alone has", async () => {
   expect(detail.reviewThreads).toEqual([]);
   expect(detail.reviews).toEqual([]);
   expect(detail.checks).toEqual([]);
+  // No head commit: an issue has no branch, so a Note has nothing to anchor to.
+  expect(detail.headRefOid).toBeNull();
   expect(detail.files).toEqual([]);
   expect(detail.commits).toEqual([]);
 });

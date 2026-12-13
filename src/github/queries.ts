@@ -137,7 +137,25 @@ query OpenPRsCopilot($owner: String!, $name: String!, $after: String) {
 
 const ISSUE_COMMENT_FIELDS = `author { login } body bodyHTML createdAt url`;
 /** A review comment hangs on a file and a line, and came from the review the History nests its thread under. */
-const REVIEW_COMMENT_FIELDS = `${ISSUE_COMMENT_FIELDS} path line pullRequestReview { id }`;
+const REVIEW_COMMENT_FIELDS = `${ISSUE_COMMENT_FIELDS} path line pullRequestReview { id } originalCommit { oid }`;
+
+/**
+ * One review thread: where it sits in the Diff — the file, the line range and the side — and its
+ * comments. The Diff places a GitHub Comment by these, and a Note records the commit the first
+ * comment carries as the one it was written on. The first page and the `after:` page ask for the
+ * same fields, so both take them from here.
+ */
+const THREAD_FIELDS = `
+  isResolved
+  isOutdated
+  path
+  line
+  originalLine
+  startLine
+  originalStartLine
+  diffSide
+  comments(first: 100) { nodes { ${REVIEW_COMMENT_FIELDS} } }
+`;
 
 const ROLLUP_FIELDS = `statusCheckRollup {
   contexts(first: 100) {
@@ -169,8 +187,9 @@ const BODY_HTML_FIELDS = `
 
 /**
  * One PR: full body, comments, review threads, checks, commits; changed files come from REST.
- * The head and base branches and `viewerDidAuthor` ride along here rather than in `PR_FIELDS`:
- * only the PR page's writes need them, and the listing is already at GitHub's resource limit.
+ * The head branch, its commit and the base branch, and `viewerDidAuthor`, ride along here rather
+ * than in `PR_FIELDS`: only the PR page's writes and Notes need them, and the listing is already at
+ * GitHub's resource limit.
  */
 export const PR_QUERY = `
 query PullRequest($owner: String!, $name: String!, $number: Int!) {
@@ -178,6 +197,7 @@ query PullRequest($owner: String!, $name: String!, $number: Int!) {
     nameWithOwner
     pullRequest(number: $number) {
       headRefName
+      headRefOid
       baseRefName
       viewerDidAuthor
       ${PR_FIELDS}${BODY_HTML_FIELDS}${COPILOT_FIELDS}${MERGE_FIELDS}
@@ -188,9 +208,7 @@ query PullRequest($owner: String!, $name: String!, $number: Int!) {
       reviewThreads(first: 100) {
         ${PAGE_INFO}
         nodes {
-          isResolved
-          isOutdated
-          comments(first: 100) { nodes { ${REVIEW_COMMENT_FIELDS} } }
+          ${THREAD_FIELDS}
         }
       }
       reviews(first: 100) {
@@ -239,9 +257,7 @@ query PullRequestThreadsPage($owner: String!, $name: String!, $number: Int!, $af
       reviewThreads(first: 100, after: $after) {
         ${PAGE_INFO}
         nodes {
-          isResolved
-          isOutdated
-          comments(first: 100) { nodes { ${REVIEW_COMMENT_FIELDS} } }
+          ${THREAD_FIELDS}
         }
       }
     }

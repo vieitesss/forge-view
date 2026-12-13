@@ -34,8 +34,20 @@ const reviewed = (id: string, at: string, extra: Partial<Review> = {}): Review =
   ...extra,
 });
 
-/** One review thread, its comments oldest first: the first one names the review it came from. */
-const threadOf = (...comments: Comment[]): ReviewThread => ({ resolved: false, outdated: false, comments });
+/** One review thread, its comments oldest first: the first one names the review it came from. Where
+ * the thread sits in the Diff is not what the History reads, so one placement serves them all. */
+const threadOf = (...comments: Comment[]): ReviewThread => ({
+  resolved: false,
+  outdated: false,
+  path: "src/a.ts",
+  line: 1,
+  originalLine: 1,
+  startLine: null,
+  originalStartLine: null,
+  diffSide: "RIGHT",
+  originalCommit: null,
+  comments,
+});
 
 /** A thread's comments' bodies, oldest first: the History nests a thread whole. */
 const bodies = (thread: ReviewThread): string => thread.comments.map((comment) => comment.body).join(" / ");

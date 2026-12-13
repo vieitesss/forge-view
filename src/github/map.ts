@@ -9,6 +9,7 @@ import type {
   ChecksState,
   Comment,
   Commit,
+  DiffSide,
   FullItem,
   Item,
   ItemKind,
@@ -106,6 +107,8 @@ export interface RawComment {
   line?: number | null;
   /** Only a review comment carries one: the review it came from. */
   pullRequestReview?: { id: string } | null;
+  /** Only a review comment carries one: the commit it was written on, which a thread takes from its first. */
+  originalCommit?: { oid: string } | null;
 }
 
 export interface RawReview {
@@ -121,6 +124,13 @@ export interface RawReview {
 export interface RawThread {
   isResolved: boolean;
   isOutdated: boolean;
+  /** Where it sits in the Diff: the file, its line range and the side, all on the thread itself. */
+  path: string;
+  line?: number | null;
+  originalLine?: number | null;
+  startLine?: number | null;
+  originalStartLine?: number | null;
+  diffSide?: string;
   comments: { nodes: RawComment[] };
 }
 
@@ -151,6 +161,8 @@ export interface RawPullRequest extends RawItem {
   /** The branches the PR comes from and merges into, and whether the viewer opened it: only the PR page asks. */
   headRefName: string;
   baseRefName: string;
+  /** The SHA of the head branch's last commit: the commit a Note written now is anchored to. */
+  headRefOid?: string;
   viewerDidAuthor: boolean;
   /** Whether the head branch belongs to another repository: the PR came from a fork. */
   isCrossRepository: boolean;
@@ -360,10 +372,28 @@ export function toReview(raw: RawReview): Review {
   };
 }
 
+/**
+ * GitHub's two sides of a Diff, and where a thread whose side this app does not know sits: the new
+ * file, which is where an inline comment usually is, so an unknown side never hides a thread.
+ */
+const DIFF_SIDES = new Map<string, DiffSide>([
+  ["LEFT", "LEFT"],
+  ["RIGHT", "RIGHT"],
+]);
+
+/** A review thread: its state, where it sits in the Diff, the commit it was written on, its comments. */
 export function toThread(raw: RawThread): ReviewThread {
+  const [first] = raw.comments.nodes;
   return {
     resolved: raw.isResolved,
     outdated: raw.isOutdated,
+    path: raw.path,
+    line: raw.line ?? null,
+    originalLine: raw.originalLine ?? null,
+    startLine: raw.startLine ?? null,
+    originalStartLine: raw.originalStartLine ?? null,
+    diffSide: DIFF_SIDES.get(raw.diffSide ?? "") ?? "RIGHT",
+    originalCommit: first?.originalCommit?.oid ?? null,
     comments: raw.comments.nodes.map(toComment),
   };
 }
