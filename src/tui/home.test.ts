@@ -1201,7 +1201,7 @@ test("q and ctrl-c ask to end the app", async () => {
   expect(screen.quits()).toBe(2);
 });
 
-test("a pasted q only dismisses the warning it finds: a paste is text, not keys", async () => {
+test("a pasted q dismisses the warning it finds and quits nothing: a paste is text, not keys", async () => {
   const screen = await busy(show({ warning: "The TUI (pid 4821) also uses this store: both poll GitHub" }));
 
   // Both characters arrive in one read, so neither is a keystroke of its own.

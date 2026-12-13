@@ -43,7 +43,8 @@ export interface TuiDeps extends Omit<HomeDeps, "open" | "redraw" | "item" | "po
   /** How often the screen reads the store again. */
   everyMs?: number;
   setTimer?: SetTimer;
-  /** The sentence a second front end on this store earned, until the first key dismisses it. */
+  /** The sentence a second front end on this store earned, until the first key: that key takes it
+   * away and still does its job. */
   warning?: string | null;
   /** Asks the terminal for its background colour again, after a scheme notice: a notice names no
    * colour, so the set it picks is retinted by the answer. Defaults to writing the question. */
@@ -93,7 +94,8 @@ export interface StackDeps {
   /** Asks the terminal for the mouse, or gives it back; defaults to writing the terminal's own
    * sequences to stdout. */
   mouse?: MouseReporting;
-  /** The sentence a second front end on this store earned, until the first key dismisses it. */
+  /** The sentence a second front end on this store earned, until the first key: that key takes it
+   * away and still does its job. */
   warning?: string | null;
   /** The Search screen `/` opens over the screen on top, built by whoever wired the app. */
   search?: (under: Screen) => Screen;
@@ -143,7 +145,8 @@ function crumbTrail(screens: readonly Screen[]): string[] {
  * The frame around a stack of screens: Home at the bottom, whatever `enter` pushed on top. The
  * chrome it draws and the popup it raises belong to no screen, and so do the keys every screen
  * answers: `?`, `q`, `h`, `esc` and `ctrl-c`, the warning a second front end earned — which the
- * first key dismisses — and the screen on top, which sees every key before any of them.
+ * first key dismisses and then goes on to do its job — and the screen on top, which sees every key
+ * before any of them.
  */
 export function screenStack(home: Screen, deps: StackDeps): ScreenStack {
   const stack: Screen[] = [home];
@@ -239,11 +242,11 @@ export function screenStack(home: Screen, deps: StackDeps): ScreenStack {
       follow();
     },
     key: (input, frame) => {
-      // The first key after a second front end's warning only dismisses the warning.
-      if (warning) {
-        warning = null;
-        return true;
-      }
+      // The warning a second front end earned is the footer until the owner touches the keys: the
+      // first key takes it away and then does its job, exactly as it would with no warning up. The
+      // frame is owed for the warning alone, so a key nothing else answers still says it did this.
+      const dismissing = warning !== null;
+      warning = null;
       if (help) {
         if (input.name === "escape" || input.text === "?") help = false;
         else keyHelp(helpView, input);
@@ -299,14 +302,14 @@ export function screenStack(home: Screen, deps: StackDeps): ScreenStack {
         if (!back()) deps.quit();
         return true;
       }
-      if (input.name === "escape" || (plain && input.text === "h")) return back();
+      if (input.name === "escape" || (plain && input.text === "h")) return back() || dismissing;
       if (plain && input.text === "?") {
         // Every box opens at its top, wherever the last one was left.
         help = true;
         helpView.top = 0;
         return true;
       }
-      return false;
+      return dismissing;
     },
     screens: () => stack,
     stop: () => {
