@@ -192,6 +192,15 @@ function sideLines(patch: string, side: NoteSide): Map<number, string> {
 }
 
 /**
+ * What a pull request's current files show on one side of one file, by line number; null when the pull
+ * request no longer changes that file, or GitHub renders no patch for it.
+ */
+function shownOn(files: ChangedFile[], path: string, side: NoteSide): Map<number, string> | null {
+  const file = files.find((changed) => changed.path === path);
+  return file === undefined || file.patch === null ? null : sideLines(file.patch, side);
+}
+
+/**
  * Places a Note against a pull request's current changed files: `inline` while that file's patch, on
  * the Note's side, shows the same text at the same line numbers for its whole range; `outdated`
  * otherwise. A file the pull request no longer changes, or whose patch GitHub does not render, means
@@ -199,9 +208,8 @@ function sideLines(patch: string, side: NoteSide): Map<number, string> {
  */
 export function placeNote(note: Note, files: ChangedFile[]): NotePlacement {
   const { path, side, firstLine, lastLine, lines } = note.anchor;
-  const file = files.find((changed) => changed.path === path);
-  if (file === undefined || file.patch === null) return "outdated";
-  const shown = sideLines(file.patch, side);
+  const shown = shownOn(files, path, side);
+  if (shown === null) return "outdated";
   for (let line = firstLine; line <= lastLine; line++) {
     if (shown.get(line) !== lines[line - firstLine]) return "outdated";
   }
@@ -213,9 +221,8 @@ export function placeNote(note: Note, files: ChangedFile[]): NotePlacement {
  * lines were, and what an inline GitHub Comment covers. Empty where the files show no such lines.
  */
 export function linesOn(files: ChangedFile[], path: string, side: NoteSide, firstLine: number, lastLine: number): string[] {
-  const file = files.find((changed) => changed.path === path);
-  if (file === undefined || file.patch === null) return [];
-  const shown = sideLines(file.patch, side);
+  const shown = shownOn(files, path, side);
+  if (shown === null) return [];
   const lines: string[] = [];
   for (let line = firstLine; line <= lastLine; line++) {
     const text = shown.get(line);
