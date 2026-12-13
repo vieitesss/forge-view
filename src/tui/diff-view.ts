@@ -1197,12 +1197,12 @@ export function diffKey(view: DiffView, key: Key): boolean | PaneIntent {
 
 /**
  * Where the rows a selection holds are, in one string: the row each pane's cursor is on, the anchors a
- * `z` chord asks the scroll for, the folds and the boxes' folds, the view and the wrap, the tree's width
- * and whether it shows at all, and where the keys are — the question `d` asked about a row is one of
- * them, since the row it names is about to go. A key that leaves this string as it was moved none of
- * them: `y`/`o` name a line and `h`/`l`/`0` step sideways over the same rows, so none of the four ends a
- * selection. The sideways column is left out on purpose, and so is the selection's own end, which is
- * what `j` and `k` move.
+ * `z` chord asks the scroll for, the folds and the rows the boxes take, the view and the wrap, the
+ * tree's width and whether it shows at all, and where the keys are — the question `d` asked about a row
+ * is one of them, since the row it names is about to go. A key that leaves this string as it was moved
+ * none of them: `y`/`o` name a line and `h`/`l`/`0` step sideways over the same rows, so none of the four
+ * ends a selection. The sideways column is left out on purpose, and so is the selection's own end, which
+ * is what `j` and `k` move.
  */
 const rowLayout = (view: DiffView): string =>
   JSON.stringify([
@@ -1218,8 +1218,38 @@ const rowLayout = (view: DiffView): string =>
     view.treeWidth,
     [...view.folded].sort(),
     [...view.closed].sort(),
-    view.boxes.map((box) => box.folded),
+    view.boxes.map(boxRows),
   ]);
+
+/**
+ * The rows one box takes of the diff, and where it stands: a read of the feedback that moves either
+ * re-lays every row below it, so the boxes are part of what a selection holds. A folded box is one row
+ * however many entries it has.
+ */
+const boxRows = (box: Box): string =>
+  JSON.stringify([
+    box.feedback.id,
+    box.feedback.path,
+    box.feedback.side,
+    box.feedback.firstLine,
+    box.feedback.lastLine,
+    box.feedback.outdated,
+    box.feedback.lines.length,
+    box.folded,
+    box.folded ? 0 : box.entries.length,
+  ]);
+
+/**
+ * Puts a fresh read of the PR's feedback under the Diff's lines. The boxes are rows of the diff, so a
+ * read that moves them — a reply that grew one, a Note another process resolved, one that landed or
+ * went — ends the selection the way a key that moves a row does. A read that leaves every row where it
+ * stood keeps it, which is what a poll that found the same feedback is.
+ */
+export function placeBoxes(view: DiffView, boxes: Box[]): void {
+  const laid = rowLayout(view);
+  view.boxes = boxes;
+  if (view.selection !== null && rowLayout(view) !== laid) view.selection = null;
+}
 
 /** The keys the Diff answers once a selection is out of the way: its `V` and `c`, its view choices, the
  * chord and the jumps, the boxes', and the pane that has the keys. */

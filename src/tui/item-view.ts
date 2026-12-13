@@ -38,6 +38,7 @@ import {
   diffKey,
   diffTop,
   drawDiff,
+  placeBoxes,
   revealLine,
   type DiffRemembered,
   type DiffView,
@@ -405,7 +406,7 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
     if (diffView !== null && files === diffStamp) {
       // The boxes change under the same view, so the cursor, the folds and the scroll stay put.
       if (boxesMoved) {
-        diffView.boxes = boxesOf(feedback());
+        placeBoxes(diffView, boxesOf(feedback()));
         boxesRevision = notes;
       }
       diffFrom = detail;
