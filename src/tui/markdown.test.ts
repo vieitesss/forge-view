@@ -321,6 +321,13 @@ test("a row under the renderer's floor holding only its padding is no row the pa
   expect(rows.filter((row) => row !== "" && !/[^\s│]/u.test(row))).toEqual([]);
 });
 
+test("a bar that is the row's own text is drawn, at the width that holds it alone", () => {
+  // The quote's bar and a table's are drawn before a row's text, and the cut opens a row with them;
+  // a `│` the text itself holds is no opener, so the cut keeps it as the character it is.
+  expect(laidOut("a│b", 1).rows).toEqual(["a", "│", "b"]);
+  expect(laidOut(["```", "x│y", "```"].join("\n"), 1, true).rows).toEqual(["x", "│", "y"]);
+});
+
 test("a prose paragraph that wraps gets no continuation mark", () => {
   const prose = "A paragraph long enough for the pane it is drawn in to break it over several rows, none of which is code.";
   const { screen } = show(prose, 40);

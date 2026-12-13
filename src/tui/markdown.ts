@@ -36,6 +36,14 @@ const DIFF_LANGUAGES = new Set(["diff", "patch"]);
 const ITEM_LINE = /^ {0,12}(?:[-*+]|\d{1,9}[.)])(?:\s|$)/;
 const QUOTE_LINE = /^ {0,3}>/;
 
+/** What the renderer draws a row's padding with, as it opens a row or a span: the spaces of an
+ * indent, and the bar of a quote, which it repeats on every row the quote's line is cut across. A
+ * span holding nothing else is padding — a quote's bar, a table's cell bar — and no text of the row's. */
+const PADDING = /^[\s│]+/u;
+
+/** Whether `text` is a run of that padding and nothing beside it. */
+const paddingOnly = (text: string): boolean => text.replace(PADDING, "") === "";
+
 /** What the renderer draws before a code block's line: the block's two-column indent, and the
  * bullet, number or bar of the list or quote it sits in. Nothing else sits before a block's line. */
 const CODE_PREFIX = /^(?:[ •◦▪☐☑│]|\d{1,9}[.)]\s)*$/u;
@@ -730,10 +738,12 @@ function fitted(rows: Line[], marks: boolean[], columns: number): { lines: Line[
 
 /** `row` split into the rows a pane `columns` wide holds, in the order it says them, cut only between
  * characters, every row opening with the row's own opener — its indent, or its quote's bar — where the
- * pane has room for that and a character beside it. A row holding the opener and nothing beside it is
- * no row, and a row is never opened with a space: a pane too narrow for both draws the characters
- * alone rather than a row of padding. A pane with no columns holds no row, and a character wider than
- * a whole row is dropped whole, as any cut drops one it cannot fit. */
+ * pane has room for that and a character beside it. A row holding none of the row's own text — its
+ * opener, and the bars the renderer draws as padding, and nothing beside them — is no row, while a
+ * bar the text itself holds is text and is drawn. A row is never opened with a space: a pane too
+ * narrow for both draws the characters alone rather than a row of padding. A pane with no columns
+ * holds no row, and a character wider than a whole row is dropped whole, as any cut drops one it
+ * cannot fit. */
 function piecesOf(row: Line, columns: number): Line[] {
   if (columns <= 0) return [];
   if (widthOf(rowText(row)) === 0) return [row];
@@ -742,14 +752,19 @@ function piecesOf(row: Line, columns: number): Line[] {
   const out: Line[] = [];
   let piece: Line = [];
   let used = 0;
-  /** Ends the row being filled: a row holding nothing but the opener and the spaces cut with it is no
-   * row the pane draws. */
+  /** The cells of the row being filled it holds of the row's own text: its opener, and the renderer's
+   * padding beside it, are neither. */
+  let held = 0;
+  /** Ends the row being filled: a row holding none of the text is no row the pane draws, and one
+   * holding a bar the text itself holds holds text. */
   const end = (): void => {
-    if (/[^\s│]/u.test(rowText(piece))) out.push(piece);
+    if (held > 0) out.push(piece);
     piece = [];
     used = 0;
+    held = 0;
   };
   for (const span of rest) {
+    const padding = paddingOnly(span.text);
     let text = span.text;
     while (text !== "") {
       const next = clusterAt(text, 0);
@@ -777,11 +792,13 @@ function piecesOf(row: Line, columns: number): Line[] {
         continue;
       }
       piece.push({ text: cut.text, style: span.style });
-      used += widthOf(cut.text);
+      const cells = widthOf(cut.text);
+      used += cells;
+      if (!padding) held += cells;
       text = text.slice(cut.text.length);
     }
   }
-  if (piece.length > 0) end();
+  end();
   return out;
 }
 
@@ -795,7 +812,7 @@ function opened(row: Line): { opener: Line; rest: Line } {
       rest.push(span);
       continue;
     }
-    const beside = span.text.replace(/^[\s│]+/u, "");
+    const beside = span.text.replace(PADDING, "");
     if (beside !== span.text) opener.push({ text: span.text.slice(0, span.text.length - beside.length), style: span.style });
     if (beside !== "") rest.push({ text: beside, style: span.style });
   }
