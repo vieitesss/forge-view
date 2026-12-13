@@ -1,10 +1,11 @@
 import { afterEach, expect, test } from "bun:test";
 
-import { USAGE, allowlistCommand, homeCommand, isStoreInvocation, parseInvocation, pinsCommand } from "./cli.ts";
+import { USAGE, allowlistCommand, homeCommand, isStoreInvocation, noteCommand, notesCommand, parseInvocation, pinsCommand, type Feedback } from "./cli.ts";
 import type { Clock } from "./clock.ts";
 import { EPOCH, fakeClock } from "./fake-clock.ts";
 import type { GhResponse, GhRunner, Item, ItemDetail, ListedPR, RepoItems } from "./github/index.ts";
 import { NOTHING, NO_REPOSITORIES } from "./home.ts";
+import { createNote, noteById, reply, type NewNote, type Note } from "./notes.ts";
 import { openStore, type Store } from "./store/index.ts";
 
 let store: Store | undefined;
@@ -212,8 +213,35 @@ test("--json belongs to home: anywhere else it is a word the usage names", () =>
   }
 });
 
+test("notes and note are the commands they name, with the flags each takes", () => {
+  expect(parseInvocation(["notes", "acme/busy#12"])).toEqual({ kind: "notes", args: ["acme/busy#12"], json: false, all: false });
+  expect(parseInvocation(["notes", "acme/busy#12", "--json", "--all"])).toEqual({
+    kind: "notes",
+    args: ["acme/busy#12"],
+    json: true,
+    all: true,
+  });
+  expect(parseInvocation(["note", "reply", "n12", "twice"])).toEqual({ kind: "note", args: ["reply", "n12", "twice"] });
+  expect(parseInvocation(["note", "resolve", "n12"])).toEqual({ kind: "note", args: ["resolve", "n12"] });
+});
+
+test("--all belongs to notes: anywhere else it is a word the usage names", () => {
+  for (const args of [["--all"], ["home", "--all"], ["note", "resolve", "n12", "--all"], ["list", "--all"]]) {
+    expect(parseInvocation(args)).toEqual({ kind: "unknown", command: "--all" });
+  }
+});
+
 test("every store command the command line parses is one that runs before the front end", () => {
-  for (const args of [["list"], ["track", "acme/busy"], ["untrack", "acme/busy"], ["pin", "acme/busy#3"], ["unpin", "acme/busy#3"], ["home"]]) {
+  for (const args of [
+    ["list"],
+    ["track", "acme/busy"],
+    ["untrack", "acme/busy"],
+    ["pin", "acme/busy#3"],
+    ["unpin", "acme/busy#3"],
+    ["home"],
+    ["notes", "acme/busy#12"],
+    ["note", "resolve", "n12"],
+  ]) {
     expect(isStoreInvocation(parseInvocation(args))).toBe(true);
   }
   for (const args of [[], ["help"], ["bogus"]]) expect(isStoreInvocation(parseInvocation(args))).toBe(false);
@@ -221,6 +249,12 @@ test("every store command the command line parses is one that runs before the fr
 
 test("the usage names the pin, unpin and home commands and home's flag", () => {
   for (const told of ["pin REF", "owner/name#123", "unpin REF", "home", "--json"]) expect(USAGE).toContain(told);
+});
+
+test("the usage names the notes and note commands and notes' flags", () => {
+  for (const told of ["notes owner/name#123", "note reply ID TEXT", "note resolve ID", "--json", "--all"]) {
+    expect(USAGE).toContain(told);
+  }
 });
 
 test("pin of a cached open Issue pins it, and asks GitHub nothing", async () => {
@@ -265,8 +299,9 @@ const noSuchPullRequest = (number: number): GhResponse => ({
   headers: {},
 });
 
-/** One PR as its own query answers it, with nothing beside it. */
-const rawPr = (number: number): unknown => ({
+/** One PR as its own query answers it, with nothing beside it; `extra` replaces any of its fields a
+ * test needs different — its changed files' threads, say. */
+const rawPr = (number: number, extra: Record<string, unknown> = {}): unknown => ({
   number,
   title: `PR ${number}`,
   state: "OPEN",
@@ -285,6 +320,7 @@ const rawPr = (number: number): unknown => ({
   reviews: { pageInfo: { hasNextPage: false, endCursor: null }, nodes: [] },
   reviewThreads: { pageInfo: { hasNextPage: false, endCursor: null }, nodes: [] },
   commits: { nodes: [] },
+  ...extra,
 });
 
 /** gh answering the Issue read and the PR read `fv pin` falls back to, and the REST file list a
@@ -488,4 +524,341 @@ test("home says what to do with no Tracked Repositories, and that there is nothi
 
   s.track("acme/busy");
   expect(homeCommand(s, [])).toEqual([NOTHING]);
+});
+
+/** The changed files the PR read asks for, in GitHub's REST shape: one patched file whose old and new
+ * sides both number lines 1 to 4, differing only on line 2. */
+const changedFiles = [
+  {
+    filename: "src/claims.ts",
+    additions: 1,
+    deletions: 1,
+    patch: "@@ -1,4 +1,4 @@\n const a = 1;\n-const b = 2;\n+const b = 3;\n const c = 4;\n return a;",
+  },
+  // A file GitHub renders no patch for: a Note on it has no lines to stand on.
+  { filename: "docs/icon.png", additions: 0, deletions: 0, patch: null },
+];
+
+/** gh answering the one PR read `fv notes` makes — the pull request, and its changed files beside it —
+ * and counting every call it took. */
+const notesRunner = (pull: unknown = rawPr(12), files: unknown[] = changedFiles): { runner: GhRunner; calls: () => number } => {
+  let calls = 0;
+  return {
+    calls: () => calls,
+    runner: async (args: string[]) => {
+      calls += 1;
+      if (!args.includes("graphql")) return { status: 200, body: JSON.stringify(files), stderr: "", headers: {} };
+      return {
+        status: 200,
+        body: JSON.stringify({ data: { repository: { nameWithOwner: "Acme/Busy", pullRequest: pull } } }),
+        stderr: "",
+        headers: {},
+      };
+    },
+  };
+};
+
+/** A Note as the owner writes one on lines 3 and 4 of the new file, where the patch above shows
+ * `const c = 4;` and `return a;`. */
+const noteOn = (s: Store, extra: Partial<NewNote> = {}): Note => {
+  const anchor: NewNote["anchor"] = {
+    head: "0ldhead",
+    path: "src/claims.ts",
+    side: "new",
+    firstLine: 3,
+    lastLine: 4,
+    lines: ["const c = 4;", "return a;"],
+  };
+  const write = createNote(s, { repo: "acme/busy", number: 12, anchor, author: "owner", body: "Does this retry twice?", ...extra });
+  if (write.outcome !== "written") throw new Error(`the Note was ${write.outcome}`);
+  return write.note;
+};
+
+test("notes prints a pull request's open Notes with the code each covers, its body and its replies", async () => {
+  const s = open();
+  s.track("acme/busy");
+  const note = noteOn(s);
+  reply(s, note.id, "Once.", "owner");
+  const gh = notesRunner();
+
+  expect(await notesCommand(s, ["acme/busy#12"], {}, gh.runner)).toEqual([
+    "n1 src/claims.ts new 3-4",
+    "  const c = 4;",
+    "  return a;",
+    "owner: Does this retry twice?",
+    "owner: Once.",
+  ]);
+  // That one pull request is read — its query and its changed files — and cached as the TUI caches it.
+  expect(gh.calls()).toBe(2);
+  expect(s.getItem("acme/busy", 12)?.value.item.number).toBe(12);
+});
+
+/** One comment on a review thread, as `PR_QUERY` answers it. */
+const threadComment = (login: string, body: string, line: number, url: string): unknown => ({
+  author: { login },
+  body,
+  createdAt: "2026-11-30T22:04:00Z",
+  url,
+  path: "src/claims.ts",
+  line,
+  pullRequestReview: { id: "PRR_kwDOA1" },
+  originalCommit: { oid: "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678" },
+});
+
+/** One review thread on `src/claims.ts`, as `PR_QUERY` answers it. */
+const thread = (side: "LEFT" | "RIGHT", line: number, comments: unknown[], extra: Record<string, unknown> = {}): unknown => ({
+  isResolved: false,
+  isOutdated: false,
+  path: "src/claims.ts",
+  line,
+  originalLine: line,
+  startLine: null,
+  originalStartLine: null,
+  diffSide: side,
+  comments: { nodes: comments },
+  ...extra,
+});
+
+/** The pull request with two inline GitHub Comments: Copilot's on line 4 of the new file, a reviewer's
+ * on line 2 of the old one. `extra` says what else the PR is — its head commit, say. */
+const commentedPr = (extra: Record<string, unknown> = {}): unknown =>
+  rawPr(12, {
+    reviewThreads: {
+      pageInfo: { hasNextPage: false, endCursor: null },
+      nodes: [
+        thread("RIGHT", 4, [
+          threadComment("Copilot", "This return drops the retry.", 4, "https://github.com/Acme/Busy/pull/12#discussion_r1"),
+          { author: { login: "rev" }, body: "Agreed.", createdAt: "2026-11-30T22:04:00Z", url: "https://github.com/Acme/Busy/pull/12#discussion_r3" },
+        ]),
+        thread("LEFT", 2, [threadComment("rev", "This line goes.", 2, "https://github.com/Acme/Busy/pull/12#discussion_r2")]),
+      ],
+    },
+    ...extra,
+  });
+
+test("notes lists a pull request's inline GitHub Comments, Copilot's included, read-only and with their link", async () => {
+  const s = open();
+  s.track("acme/busy");
+  const gh = notesRunner(commentedPr());
+
+  // Nothing was cached before this call: the fetch is what brings Copilot's comment in.
+  expect(s.getItem("acme/busy", 12)).toBeNull();
+  expect(await notesCommand(s, ["acme/busy#12"], {}, gh.runner)).toEqual([
+    "github src/claims.ts old 2 read-only https://github.com/Acme/Busy/pull/12#discussion_r2",
+    "  const b = 2;",
+    "rev: This line goes.",
+    "",
+    "github src/claims.ts new 4 read-only https://github.com/Acme/Busy/pull/12#discussion_r1",
+    "  return a;",
+    "Copilot: This return drops the retry.",
+    "rev: Agreed.",
+  ]);
+  expect(s.getItem("acme/busy", 12)?.value.reviewThreads.length).toBe(2);
+});
+
+test("notes lists an outdated GitHub Comment too, marked outdated at the lines it was written on, with no code", async () => {
+  const s = open();
+  s.track("acme/busy");
+  const gh = notesRunner(
+    rawPr(12, {
+      reviewThreads: {
+        pageInfo: { hasNextPage: false, endCursor: null },
+        nodes: [
+          thread(
+            "RIGHT",
+            4,
+            [threadComment("Copilot", "This retry is gone.", 4, "https://github.com/Acme/Busy/pull/12#discussion_r4")],
+            { isOutdated: true, line: null, originalLine: 4, originalStartLine: 3 },
+          ),
+        ],
+      },
+    }),
+  );
+
+  // GitHub places it nowhere now, so the range is the one it was written on and its code is GitHub's.
+  expect(await notesCommand(s, ["acme/busy#12"], {}, gh.runner)).toEqual([
+    "github src/claims.ts new 3-4 outdated read-only https://github.com/Acme/Busy/pull/12#discussion_r4",
+    "Copilot: This retry is gone.",
+  ]);
+
+  const [printed] = await notesCommand(s, ["acme/busy#12"], { json: true }, gh.runner);
+  const payload = JSON.parse(printed ?? "") as { feedback: Feedback[] };
+  expect(payload.feedback).toEqual([
+    {
+      kind: "github",
+      id: "github",
+      author: "Copilot",
+      path: "src/claims.ts",
+      side: "new",
+      firstLine: 3,
+      lastLine: 4,
+      outdated: true,
+      resolved: false,
+      url: "https://github.com/Acme/Busy/pull/12#discussion_r4",
+      readOnly: true,
+      lines: [],
+      body: "This retry is gone.",
+      replies: [],
+    },
+  ]);
+});
+
+test("notes --json prints the same blocks structured", async () => {
+  const s = open();
+  s.track("acme/busy");
+  const note = noteOn(s);
+  reply(s, note.id, "Once.", "owner");
+  const gh = notesRunner(commentedPr());
+
+  const [printed] = await notesCommand(s, ["acme/busy#12"], { json: true }, gh.runner);
+  const payload = JSON.parse(printed ?? "") as { repo: string; number: number; stale: boolean; feedback: Feedback[] };
+  expect(payload.repo).toBe("acme/busy");
+  expect(payload.number).toBe(12);
+  expect(payload.stale).toBe(false);
+  expect(payload.feedback.map((entry) => entry.id)).toEqual(["github", "n1", "github"]);
+
+  const [noteBlock, commentBlock] = [payload.feedback[1], payload.feedback[2]];
+  expect(noteBlock).toEqual({
+    kind: "note",
+    id: "n1",
+    author: "owner",
+    path: "src/claims.ts",
+    side: "new",
+    firstLine: 3,
+    lastLine: 4,
+    outdated: false,
+    resolved: false,
+    url: null,
+    readOnly: false,
+    lines: ["const c = 4;", "return a;"],
+    body: "Does this retry twice?",
+    replies: [{ author: "owner", body: "Once." }],
+  });
+  expect(commentBlock).toEqual({
+    kind: "github",
+    id: "github",
+    author: "Copilot",
+    path: "src/claims.ts",
+    side: "new",
+    firstLine: 4,
+    lastLine: 4,
+    outdated: false,
+    resolved: false,
+    url: "https://github.com/Acme/Busy/pull/12#discussion_r1",
+    readOnly: true,
+    lines: ["return a;"],
+    body: "This return drops the retry.",
+    replies: [{ author: "rev", body: "Agreed." }],
+  });
+});
+
+test("reply answers a Note as an agent, and resolve closes it, out of the default listing and in --all", async () => {
+  const s = open();
+  s.track("acme/busy");
+  noteOn(s);
+  const gh = notesRunner();
+
+  expect(noteCommand(s, ["reply", "n1", "It", "retries", "once."])).toEqual(["replied n1"]);
+  expect(noteById(s, 1)?.replies.map((answer) => [answer.author, answer.body])).toEqual([["agent", "It retries once."]]);
+  expect(await notesCommand(s, ["acme/busy#12"], {}, gh.runner)).toContain("agent: It retries once.");
+
+  expect(noteCommand(s, ["resolve", "n1"])).toEqual(["resolved n1"]);
+  expect(await notesCommand(s, ["acme/busy#12"], {}, gh.runner)).toEqual(["no open feedback"]);
+  expect(await notesCommand(s, ["acme/busy#12"], { all: true }, gh.runner)).toEqual([
+    "n1 src/claims.ts new 3-4 resolved",
+    "  const c = 4;",
+    "  return a;",
+    "owner: Does this retry twice?",
+    "agent: It retries once.",
+  ]);
+});
+
+test("notes refuses a missing reference, a malformed one and an untracked repository without asking GitHub", async () => {
+  const s = open();
+  const gh = notesRunner();
+
+  await expect(notesCommand(s, [], {}, gh.runner)).rejects.toThrow("usage: notes owner/name#123 [--json] [--all]");
+  await expect(notesCommand(s, ["busy#12"], {}, gh.runner)).rejects.toThrow(/not an Item reference/);
+  await expect(notesCommand(s, ["acme/busy#12"], {}, gh.runner)).rejects.toThrow("acme/busy is not a Tracked Repository");
+  expect(gh.calls()).toBe(0);
+
+  // A Tracked Repository whose number names an Issue: the pull request read is the one that says so.
+  s.track("acme/busy");
+  await expect(notesCommand(s, ["acme/busy#12"], {}, notesRunner(null).runner)).rejects.toThrow("No pull request acme/busy#12");
+});
+
+test("note refuses a malformed id, an unknown id and a GitHub Comment, each with one line", () => {
+  const s = open();
+  s.track("acme/busy");
+
+  for (const args of [["reply", "github", "hi"], ["resolve", "github"]]) {
+    expect(() => noteCommand(s, args)).toThrow("GitHub Comments are read-only: fv answers Notes only");
+  }
+  expect(() => noteCommand(s, ["reply", "12", "hi"])).toThrow('not a Note id: "12"');
+  for (const args of [["reply", "n9", "hi"], ["resolve", "n9"]]) expect(() => noteCommand(s, args)).toThrow("n9 is not a Note");
+  expect(() => noteCommand(s, ["reply", "n1"])).toThrow("a reply needs a body");
+});
+
+test("notes prints the cached pull request with a stale warning when GitHub cannot be read", async () => {
+  const s = open();
+  s.track("acme/busy");
+  noteOn(s);
+  await notesCommand(s, ["acme/busy#12"], {}, notesRunner().runner);
+  const offline: GhRunner = async () => {
+    throw new Error("gh: not logged in");
+  };
+
+  const printed = await notesCommand(s, ["acme/busy#12"], {}, offline);
+  expect(printed[0]).toBe("warning: GitHub could not be reached, so this is the cached pull request");
+  expect(printed).toContain("n1 src/claims.ts new 3-4");
+
+  const [json] = await notesCommand(s, ["acme/busy#12"], { json: true }, offline);
+  const payload = JSON.parse(json ?? "") as { stale: boolean; feedback: Feedback[] };
+  expect(payload.stale).toBe(true);
+  expect(payload.feedback.map((entry) => entry.id)).toEqual(["n1"]);
+
+  // Nothing cached for that number: there is no pull request to print, so the read's error stands.
+  await expect(notesCommand(s, ["acme/busy#13"], {}, offline)).rejects.toThrow("gh: not logged in");
+});
+
+test("a Note stays inline while its own lines stand, and goes outdated once they change, move or leave the pull request", async () => {
+  const s = open();
+  s.track("acme/busy");
+  const stands = noteOn(s, { body: "stands" });
+  const anchor = stands.anchor;
+  noteOn(s, { body: "moved", anchor: { ...anchor, firstLine: 2, lastLine: 3 } });
+  noteOn(s, { body: "changed", anchor: { ...anchor, lines: ["const c = 5;", "return a;"] } });
+  noteOn(s, { body: "gone", anchor: { ...anchor, path: "src/gone.ts" } });
+  noteOn(s, { body: "old side", anchor: { ...anchor, side: "old", firstLine: 2, lastLine: 2, lines: ["const b = 2;"] } });
+  noteOn(s, { body: "no patch", anchor: { ...anchor, path: "docs/icon.png", firstLine: 1, lastLine: 1, lines: [] } });
+
+  // The head moved on since the Notes were written; their own lines are what places them.
+  expect(await notesCommand(s, ["acme/busy#12"], {}, notesRunner(rawPr(12, { headRefOid: "n3whead" })).runner)).toEqual([
+    "n6 docs/icon.png new 1 outdated",
+    "owner: no patch",
+    "",
+    "n5 src/claims.ts old 2",
+    "  const b = 2;",
+    "owner: old side",
+    "",
+    "n2 src/claims.ts new 2-3 outdated",
+    "  const c = 4;",
+    "  return a;",
+    "owner: moved",
+    "",
+    "n1 src/claims.ts new 3-4",
+    "  const c = 4;",
+    "  return a;",
+    "owner: stands",
+    "",
+    "n3 src/claims.ts new 3-4 outdated",
+    "  const c = 5;",
+    "  return a;",
+    "owner: changed",
+    "",
+    "n4 src/gone.ts new 3-4 outdated",
+    "  const c = 4;",
+    "  return a;",
+    "owner: gone",
+  ]);
 });
