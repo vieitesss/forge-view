@@ -335,11 +335,11 @@ function scrollMarkWords(sides: readonly ScrollSide[], columns: number): string 
 }
 
 /** `words` on `row`, centred on it and muted, never starting before `clear`, and cut to the cells
- * the row holds. */
+ * left between `clear` and the row's end. */
 function drawMarkWords(frame: Frame, row: Rect, words: string, clear: number = row.x): void {
   if (row.columns <= 0) return;
   const x = Math.max(clear, row.x + Math.max(0, Math.floor((row.columns - widthOf(words)) / 2)));
-  text(frame, x, row.y, truncate(words, row.columns), frame.styles.style(frame.theme.muted), row);
+  text(frame, x, row.y, truncate(words, row.x + row.columns - x), frame.styles.style(frame.theme.muted), row);
 }
 
 /** A scroll marker, centred over `row` and muted: `↑ 3 more lines`. The Preview puts the lines

@@ -408,12 +408,9 @@ test("a Track GitHub would not make leaves the footer on its own once its time i
 
   expect(await tui.press("enter")).toContain("acme/nope not found, or you have no access");
 
-  // A frame drawn just before the notice's time keeps it.
-  tui.clock.advance(NOTICE_MS - 1);
-  expect(await tui.text()).toContain("not found, or you have no access");
-
-  // The frame after it has the sketch's footer back, with no key pressed.
-  tui.clock.advance(1);
+  // Where the deadline falls is chrome.ts's rule: here the sketch just reads it on a draw, and the
+  // frame past it has its own footer back, with no key pressed.
+  tui.clock.advance(NOTICE_MS * 2);
   const gone = await tui.text();
   expect(gone).not.toContain("not found, or you have no access");
   expect(gone).toContain(SEARCH_FOOTER);
