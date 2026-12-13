@@ -50,9 +50,9 @@ gave none) — and each of its later lines is indented four spaces, where a code
 A blank line inside a body prints as the indent alone, so a line that is empty is where the block
 ends, whatever its bodies said.
 
-`fv notes` says `no open feedback` when the pull request holds nothing to answer. `--all` adds the
+`fv notes` says `no open comments` when the pull request holds nothing to answer. `--all` adds the
 resolved Notes and GitHub Comments, marked `resolved`; `--json` prints the same fields as one object
-whose `feedback` array holds one entry per block.
+whose `comments` array holds one entry per block.
 
 An `outdated` Note is one the Diff moved under: the code under its header is the code it was written
 on, as the store kept it, so read the file now before you change anything, then answer the Note as

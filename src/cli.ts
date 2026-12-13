@@ -269,7 +269,7 @@ export async function notesCommand(
 
   const { detail, stale } = await pullRequestDetail(store, repo, number, runner);
   const comments = commentsOn(store, repo, number, detail, flags.all === true);
-  if (flags.json === true) return [JSON.stringify({ repo, number, stale, feedback: comments.map(printedBlock) }, null, 2)];
+  if (flags.json === true) return [JSON.stringify({ repo, number, stale, comments: comments.map(printedBlock) }, null, 2)];
   const blocks = comments.flatMap((entry, index) => (index === 0 ? commentBlock(entry) : ["", ...commentBlock(entry)]));
   const lines = blocks.length === 0 ? [NO_COMMENTS] : blocks;
   return stale ? [STALE, "", ...lines] : lines;
@@ -284,7 +284,7 @@ export interface NotesFlags {
 }
 
 /** What `fv notes` says when the pull request holds no open Comment. */
-const NO_COMMENTS = "no open feedback";
+const NO_COMMENTS = "no open comments";
 
 /** What `fv notes` says first when GitHub could not be read: what follows is the cache's. */
 const STALE = "warning: GitHub could not be reached, so this is the cached pull request";

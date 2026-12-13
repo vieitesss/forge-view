@@ -745,8 +745,8 @@ test("notes lists an outdated GitHub Comment too, marked outdated at the lines i
   ]);
 
   const [printed] = await notesCommand(s, ["acme/busy#12"], { json: true }, gh.runner);
-  const payload = JSON.parse(printed ?? "") as { feedback: PrintedBlock[] };
-  expect(payload.feedback).toEqual([
+  const payload = JSON.parse(printed ?? "") as { comments: PrintedBlock[] };
+  expect(payload.comments).toEqual([
     {
       kind: "github",
       id: "github",
@@ -774,13 +774,13 @@ test("notes --json prints the same blocks structured", async () => {
   const gh = notesRunner(commentedPr());
 
   const [printed] = await notesCommand(s, ["acme/busy#12"], { json: true }, gh.runner);
-  const payload = JSON.parse(printed ?? "") as { repo: string; number: number; stale: boolean; feedback: PrintedBlock[] };
+  const payload = JSON.parse(printed ?? "") as { repo: string; number: number; stale: boolean; comments: PrintedBlock[] };
   expect(payload.repo).toBe("acme/busy");
   expect(payload.number).toBe(12);
   expect(payload.stale).toBe(false);
-  expect(payload.feedback.map((entry) => entry.id)).toEqual(["github", "n1", "github"]);
+  expect(payload.comments.map((entry) => entry.id)).toEqual(["github", "n1", "github"]);
 
-  const [noteBlock, commentBlock] = [payload.feedback[1], payload.feedback[2]];
+  const [noteBlock, commentBlock] = [payload.comments[1], payload.comments[2]];
   // The block's fields are the whole of what the listing publishes: `DiffComment` gaining one leaves it
   // out until `printedBlock` names it, and this list is where publishing it shows.
   expect(Object.keys(noteBlock ?? {}).sort()).toEqual([
@@ -844,7 +844,7 @@ test("reply answers a Note as an agent, and resolve closes it, out of the defaul
   expect(await notesCommand(s, ["acme/busy#12"], {}, gh.runner)).toContain("agent: It retries once.");
 
   expect(noteCommand(s, ["resolve", "n1"])).toEqual(["resolved n1"]);
-  expect(await notesCommand(s, ["acme/busy#12"], {}, gh.runner)).toEqual(["no open feedback"]);
+  expect(await notesCommand(s, ["acme/busy#12"], {}, gh.runner)).toEqual(["no open comments"]);
   expect(await notesCommand(s, ["acme/busy#12"], { all: true }, gh.runner)).toEqual([
     "n1 src/claims.ts new 3-4 resolved",
     "  const c = 4;",
@@ -896,9 +896,9 @@ test("notes prints the cached pull request with a stale warning when GitHub cann
   expect(printed).toContain("n1 src/claims.ts new 3-4");
 
   const [json] = await notesCommand(s, ["acme/busy#12"], { json: true }, offline);
-  const payload = JSON.parse(json ?? "") as { stale: boolean; feedback: DiffComment[] };
+  const payload = JSON.parse(json ?? "") as { stale: boolean; comments: DiffComment[] };
   expect(payload.stale).toBe(true);
-  expect(payload.feedback.map((entry) => entry.id)).toEqual(["n1"]);
+  expect(payload.comments.map((entry) => entry.id)).toEqual(["n1"]);
 
   // Nothing cached for that number: there is no pull request to print, so the read's error stands.
   await expect(notesCommand(s, ["acme/busy#13"], {}, offline)).rejects.toThrow("gh: not logged in");
