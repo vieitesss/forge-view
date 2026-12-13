@@ -46,6 +46,10 @@ it cannot make. Each rule names the review finding that produced it.
   move, by a key or by a fresh read of the data, so it never names rows it no longer covers. Compare
   the row layout before and after, never a list of keys. (A Note's reply written by `fv` pushed a
   selection onto the lines above it, and a key list ended a selection on keys that moved nothing.)
+- A box that takes text (Search's query, the Note composer) holds every printable key, `?`, `/`
+  and `q` included, before the page or the app sees it. A new one gets the test the existing two
+  have: type every printable ASCII key through the app and assert the text holds them all and
+  nothing opened. (The composer lost `g`/`1`/`2`/`3` to the Item page, then `?` to the help.)
 - A test proves a TUI key through the app's key path and the drawn frame, never by calling a
   screen's `key()` directly or reading its state fields (`.caret`, `.folded`, `.tree.cursor`).
 - A change that adds, removes or rewords a key updates the footer, the `?` help and
