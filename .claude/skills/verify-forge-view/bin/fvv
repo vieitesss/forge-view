@@ -25,7 +25,9 @@
 #                                      (bands, focus, carets, faint tones).
 #   fvv stop                           Kill this session ($FVV_SESSION) and only it.
 #   fvv selftest                       Prove the skill still drives the app: doctor and one TUI snap,
-#                                      on repositories the store already tracks. Tears down what it
+#                                      on repositories the store already tracks. Drives a session of
+#                                      its own, fvv-selftest: a Stage's TUI left up under FVV_SESSION
+#                                      neither fails it nor is stopped by it. Tears down what it
 #                                      started, even when interrupted; exit 1 on any FAIL. Ends itself
 #                                      after 180 s, so it needs no wrapper (macOS has no `timeout`).
 #   fvv cleanup                        Stop fvv's TUI; keep .verify/.
@@ -349,15 +351,28 @@ start_watchdog() {
   watchdog=$!
 }
 
+## The session selftest drives. `FVV_SESSION` belongs to the Stage driving screens, and a Stage
+## leaves its TUI up (a drive in progress, or one a cut run left behind): the shared name made
+## selftest's start refuse, which read as "Home never drew" while the snapshot showed that Stage's
+## healthy screen, and teardown then stopped that Stage's session. Nothing else drives this name, so
+## a session under it is only ever an interrupted selftest's, and the run reclaims it.
+selftest_session=fvv-selftest
+
 ## Proves the skill still drives the app, in one pass and on repositories the store already tracks:
 ## doctor, one TUI snap, then teardown. Never tracks or fetches a new repository, so it cannot grow
 ## the Allowlist or wait on a repository the owner did not choose.
 selftest() {
   local bad=0 e out drew=0
   trap selftest_teardown EXIT INT TERM
+  session="$selftest_session"; target="=$session:"
   start_watchdog
   e="$(evidence selftest)"
   echo "selftest: evidence $e"
+
+  if tmx has-session -t "$target" 2>/dev/null; then
+    echo "selftest: stopping the leftover session $session of an interrupted run"
+    tui stop >/dev/null 2>&1 || true
+  fi
 
   selftest_step=doctor
   if out="$(doctor 2>&1)"; then
