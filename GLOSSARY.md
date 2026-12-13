@@ -57,7 +57,7 @@ The TUI screen for one Tracked Repository, with PRs and Issues tabs, each with a
 _Avoid_: Repo view, repo page
 
 **Item page**:
-The TUI screen for one Item, with Overview, History and Diff tabs.
+The TUI screen for one Item, with Overview, History and Diff tabs. An open tab draws as a pane titled with its number; a closed one folds to that title on a single line, in its place. Only one tab is open at a time, except on a wide terminal, where the Overview and the History open together.
 _Avoid_: Item view, detail page
 
 **Links list**:
