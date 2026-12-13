@@ -1551,8 +1551,9 @@ test("the hints and the help both list the Diff's keys", () => {
   expect(DIFF_HINTS).toContain("s split");
   expect(DIFF_HINTS).toContain("w wrap");
   expect(DIFF_HINTS).toContain("t tree");
-  // The help groups them the way the keymap does: the whole Diff first, then each focus on its own.
-  expect(DIFF_SECTIONS.map((section) => section.name)).toEqual(["Diff", "Diff, tree focused", "Diff, diff focused"]);
+  // The help groups them the way the keymap does: the whole Diff first, then each focus on its own,
+  // and the keys a box answers last.
+  expect(DIFF_SECTIONS.map((section) => section.name)).toEqual(["Diff", "Diff, tree focused", "Diff, diff focused", "Diff, on a box"]);
   const help = DIFF_SECTIONS.flatMap((section) => section.entries);
   expect(help).toContainEqual(["s", "Split / Stacked (remembered)"]);
   expect(help).toContainEqual(["w", "wrap on/off (remembered)"]);
@@ -1563,6 +1564,9 @@ test("the hints and the help both list the Diff's keys", () => {
   expect(help).toContainEqual(["h l", "scroll sideways (nothing to scroll when wrapping)"]);
   expect(help).toContainEqual(["0", "back to the first column"]);
   expect(help).toContainEqual(["o / y", "open / copy the file at the cursor's line on GitHub"]);
+  expect(DIFF_HINTS).toContain("r e d x box");
+  const box = DIFF_SECTIONS.find((section) => section.name === "Diff, on a box")!;
+  expect(box.entries.map(([keys]) => keys)).toEqual(["r", "e", "d", "x"]);
   // The tree's own section says the whole table: `enter` never folds, `space` does.
   const tree = DIFF_SECTIONS.find((section) => section.name === "Diff, tree focused")!;
   expect(tree.entries.map(([keys]) => keys)).toEqual(["l", "enter", "h"]);

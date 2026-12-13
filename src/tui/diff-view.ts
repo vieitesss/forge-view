@@ -15,10 +15,10 @@ import { inkFor, type Ink } from "../diff-ink.ts";
 import { MARK, pairRows, parsePatch, startsOpen, type Row } from "../diff.ts";
 import type { ChangedFile } from "../github/index.ts";
 import { whenHighlighted, type Token } from "../highlight.ts";
-import { linesOn, noteId, type Feedback, type NoteAnchor, type NoteSide, type NoteWrite } from "../notes.ts";
+import { linesOn, noteId, ownerWrote, type Feedback, type NoteAnchor, type NoteAnswer, type NoteSide, type NoteWrite } from "../notes.ts";
 import { cutCells, spacesForTabs, stretchStarts, tailOf } from "./cells.ts";
 import { drawPane, splitPanes } from "./chrome.ts";
-import { NEEDS_BODY, composeKey, composerBox, startComposer, type ComposeAnswer, type Composer } from "./composer.ts";
+import { NEEDS_BODY, composeKey, composerBox, linesNamed, startComposer, type ComposeAnswer, type ComposeSave, type Composer } from "./composer.ts";
 import { NOTE_MARK, boxHeight, boxesOf, covers, drawBox, type Box } from "./diff-notes.ts";
 import { dividerKey, dividerMouse, type Divider, type DividerRoom } from "./divider.ts";
 import { CONTINUED, FOLD } from "./icons.ts";
@@ -116,6 +116,30 @@ interface Selection {
 /** Writes a Note on the lines `anchor` names: the store's `createNote`, which owns the refusals. */
 export type NoteWriter = (anchor: NoteAnchor, body: string) => NoteWrite;
 
+/**
+ * What the Diff's box keys ask of the Notes module, handed in by the page as a whole: `src/notes.ts`
+ * owns who may write what and the refusals, and the store holds the rows. This module never reads the
+ * store itself.
+ */
+export interface NoteActions {
+  write: NoteWriter;
+  /** Answers a Note, as the owner at the keyboard: `fv` writes the agent's replies. */
+  reply: (note: number, body: string) => NoteAnswer;
+  editNote: (note: number, body: string) => NoteWrite;
+  editReply: (reply: number, body: string) => NoteWrite;
+  deleteNote: (note: number) => NoteWrite;
+  deleteReply: (reply: number) => NoteWrite;
+  resolve: (note: number) => NoteAnswer;
+  reopen: (note: number) => NoteAnswer;
+}
+
+/** The row `d` has asked to delete, while its answer waits: a Note, or one reply under it. */
+interface DeleteTarget {
+  note: number;
+  /** The reply's id, or null for the Note itself. */
+  reply: number | null;
+}
+
 /** Where the keys are in one pane: the row the cursor is on, the first row on screen, and how many
  * rows one `d` or `u` moves through, which the draw sets from the pane's height. */
 interface Scroll {
@@ -150,8 +174,11 @@ export interface DiffView {
   composer: Composer | null;
   /** What a write said, which the page takes as its footer's last words and then clears. */
   notice: string | null;
-  /** Where a Note's body goes, through `createNote`; null without one, and then `c` writes nothing. */
-  write: NoteWriter | null;
+  /** What the Diff writes Notes through, from `src/notes.ts`; null without one, and then `c` and the
+   * box's keys act on nothing. */
+  notes: NoteActions | null;
+  /** The row `d` asked to delete: `y` deletes it and any other key leaves it as it stands. */
+  deleting: DeleteTarget | null;
   /** The commit a Note is anchored to — the PR's head — since that is what says later whether the lines
    * it was written on still stand. Null without one, and then `c` writes nothing. */
   head: string | null;
@@ -212,9 +239,9 @@ export interface DiffOptions {
   commit?: string | null;
   /** The PR's feedback as `feedbackOn` placed it: what the Diff draws under its lines as boxes. */
   feedback?: readonly Feedback[];
-  /** The PR's head commit, and where a Note's body goes: without both, `c` writes nothing. */
+  /** The PR's head commit, and what the Diff writes Notes through: without both, `c` writes nothing. */
   head?: string | null;
-  write?: NoteWriter;
+  notes?: NoteActions;
 }
 
 /** A view of a PR's changed files: the tree open at the top, the first file's patch under it. */
@@ -240,7 +267,8 @@ export function createDiffView(files: readonly ChangedFile[], options: DiffOptio
     selection: null,
     composer: null,
     notice: null,
-    write: options.write ?? null,
+    notes: options.notes ?? null,
+    deleting: null,
     head: options.head ?? null,
     revealNote: null,
     treeShown,
@@ -266,8 +294,10 @@ export function createDiffView(files: readonly ChangedFile[], options: DiffOptio
  */
 export function revealLine(view: DiffView, path: string, line: number): void {
   view.focus = "diff";
-  // A selection is the lines the owner had picked: a jump to a thread's line is not one of them.
+  // A selection is the lines the owner had picked: a jump to a thread's line is not one of them, and a
+  // question about a box is about a row the cursor is leaving.
   view.selection = null;
+  view.deleting = null;
   const at = view.files.findIndex((entry) => entry.file.path === path);
   if (at < 0) {
     view.diff.cursor = 0;
@@ -1129,6 +1159,13 @@ export function diffKey(view: DiffView, key: Key): boolean | PaneIntent {
   // A composer takes every key while it is open, the mouse included: nothing typed into a Note's body
   // moves the Diff under it. Only `?` and `ctrl-c` are the app's, and it answers those itself.
   if (view.composer !== null) return composeAnswer(view, composeKey(view.composer, key));
+  // `d`'s question holds every key: `y` deletes the row, and anything else leaves it as it stands.
+  if (view.deleting !== null) {
+    const target = view.deleting;
+    view.deleting = null;
+    if (plain && key.alone && key.text === "y") return deleteTarget(view, target);
+    return true;
+  }
   // A selection is the Diff's while it lasts: `esc` cancels it and never goes back, `j` and `k` take it
   // further, and the keys that move the cursor elsewhere leave it behind.
   if (view.selection !== null) {
@@ -1196,6 +1233,9 @@ export function diffKey(view: DiffView, key: Key): boolean | PaneIntent {
   if (jumpKey(view, key, plain)) return true;
   // `n`/`N` walk the pull request's feedback the same way, inline boxes and Outdated ones alike.
   if (boxKey(view, key, plain)) return true;
+  // `r`, `e`, `d` and `x` act on the box the cursor stands on, and off a box they are the patch's own:
+  // `d` pages down as it always has.
+  if (boxActionKey(view, key, plain)) return true;
   // `z` waits for the second key of a chord, as the page's `g` waits for its second.
   if (plain && key.text === "z") {
     view.halfZ = true;
@@ -1380,37 +1420,47 @@ function moveKey(scroll: Scroll, key: Key, last: number): boolean {
  * tree's first row. The page feeds the chord and calls this, so the Diff owns one key of it here. */
 export function diffTop(view: DiffView): true {
   (view.focus === "tree" ? view.tree : view.diff).cursor = 0;
-  // The selection names the rows it was started on, and this is another one.
+  // The selection names the rows it was started on, and this is another one; so is a question about a
+  // box the cursor has just left.
   view.selection = null;
+  view.deleting = null;
   return true;
 }
 
-/** What a key the composer answered leaves the Diff: a save writes the body and puts the cursor on the
- * Note that appears under the lines, a discard closes the box, and the app answers the two keys that
- * are its own. */
+/** What a key the composer answered leaves the Diff: a save writes the body, a discard closes the box,
+ * and the app answers the two keys that are its own. */
 function composeAnswer(view: DiffView, answer: ComposeAnswer): boolean {
   if (answer === false) return false;
   if (answer === "discard") view.composer = null;
-  // A composer is only ever opened where a writer and a head are, so a save has both to hand.
-  else if (answer === "save" && view.composer !== null && view.write !== null && view.head !== null) saveNote(view, view.composer, view.write);
+  // A composer only ever opens where the page gave the Diff its writes, so a save has them to hand.
+  else if (answer === "save" && view.composer !== null && view.notes !== null) saveNote(view, view.composer, view.notes);
   return true;
 }
 
 /**
- * Saves the body the composer holds. The store refuses a body that says nothing, and the box stays open
- * on that refusal so the lines it names are not lost to it; a store that refuses the repository closes
- * the box, since nothing the owner types next would be written either.
+ * Saves the body the composer holds, through the write the box was opened for. The store refuses a body
+ * that says nothing, and the box stays open on that refusal so what the owner typed is not lost to it;
+ * any other refusal closes the box, since nothing the owner types next would be written either.
  */
-function saveNote(view: DiffView, composer: Composer, write: NoteWriter): void {
-  const answer = write(composer.anchor, composer.body);
+function saveNote(view: DiffView, composer: Composer, notes: NoteActions): void {
+  const answer = written(notes, composer);
   if (answer.outcome === "empty-body") {
     composer.error = NEEDS_BODY;
     return;
   }
   view.composer = null;
   view.selection = null;
-  view.notice = answer.outcome === "untracked" ? `Note not saved: ${view.repo ?? "the repository"} is not tracked` : null;
+  view.notice = refusal(view, answer.outcome);
   if (answer.outcome === "written") view.revealNote = noteId(answer.note.id);
+}
+
+/** The one write a composer's save asks for, as the Notes module answers it. */
+function written(notes: NoteActions, composer: Composer): NoteWrite {
+  const { save, body } = composer;
+  if (save.kind === "note") return notes.write(save.anchor, body);
+  if (save.kind === "reply") return notes.reply(save.note, body);
+  if (save.kind === "editNote") return notes.editNote(save.note, body);
+  return notes.editReply(save.reply, body);
 }
 
 /** The diff lines that draw the patch's own rows: a Stacked row, or a Split pair, which a Note can be
@@ -1503,18 +1553,17 @@ const pickedRows = (view: DiffView, lines: readonly Line[]): number[] => {
 /**
  * Opens the composer on the selection's lines, or on the cursor's code row when nothing is selected.
  * It does nothing at all where a Note cannot be written: on a header, a box or a file GitHub sent no
- * patch for, when the Diff holds no head commit or no way to write, or when the pane has no room for
- * the box — a box with no room is no box.
+ * patch for, when the Diff holds no head commit, or when the pane has no room for the box.
  */
 function startCompose(view: DiffView): boolean {
-  const area = view.area;
-  if (area === null || view.write === null || view.head === null || composerBox(area) === null) return false;
+  const head = view.head;
+  if (head === null) return false;
   const lines = diffLines(view);
   const picked = pickedRows(view, lines).filter((at) => isCode(lines[at]!));
-  const anchor = picked.length === 0 ? null : noteAnchor(view, view.head, lines, picked);
+  const anchor = picked.length === 0 ? null : noteAnchor(view, head, lines, picked);
   if (anchor === null) return false;
-  view.composer = startComposer(anchor);
-  return true;
+  const named = linesNamed(anchor.path, anchor.firstLine, anchor.lastLine);
+  return openComposer(view, `Note on ${named}`, { kind: "note", anchor });
 }
 
 /**
@@ -1541,6 +1590,114 @@ function flip(set: Set<string>, name: string): boolean {
   const folded = !set.delete(name);
   if (folded) set.add(name);
   return folded;
+}
+
+/** What the Diff says when a box key would write something Forge View may not write: GitHub Comments are
+ * GitHub's, and only what the owner wrote is the owner's to change or delete. */
+const GITHUB_READ_ONLY = "GitHub Comments are read-only in Forge View";
+const NOT_YOURS = "you can edit and delete only your own Notes and replies";
+/** What `d` asks before it deletes: `y` deletes, any other key leaves the row as it stands. */
+const DELETE_NOTE = "Delete the Note? y/n";
+const DELETE_REPLY = "Delete the reply? y/n";
+/** What a write says when the row it names is gone: another process, or the store's own tidy-up, took
+ * it while the Diff was drawing it. */
+const GONE = "it was already gone";
+
+/** The four box keys, as the row under the cursor answers them. */
+type BoxAct = "r" | "e" | "d" | "x";
+
+const isBoxAct = (text: string): text is BoxAct => text === "r" || text === "e" || text === "d" || text === "x";
+
+/**
+ * The keys that act on the box under the cursor: `r` answers it, `e` changes a row of it, `d` deletes
+ * one after its question, and `x` resolves the Note or opens it again. A GitHub Comment is GitHub's, so
+ * all four are refused there with one message, and the store never sees them.
+ */
+function boxActionKey(view: DiffView, key: Key, plain: boolean): boolean {
+  if (!plain || !key.alone || !isBoxAct(key.text)) return false;
+  const act = key.text;
+  // The keys act on the row the patch's cursor is on, which is only where they are while the patch has
+  // the keys: the tree's cursor is a file, not a box.
+  if (view.focus !== "diff") return false;
+  const lines = diffLines(view);
+  const line = lines[clamp(view.diff.cursor, lines.length - 1)];
+  if (line?.kind !== "box") return false;
+  return boxAction(view, act, line.box, line.at);
+}
+
+/** One box key on the entry `at` of `box`: the Note itself at 0, a reply under it after that. */
+function boxAction(view: DiffView, act: BoxAct, box: Box, at: number): boolean {
+  if (box.kind === "github") {
+    view.notice = GITHUB_READ_ONLY;
+    return true;
+  }
+  const notes = view.notes;
+  const note = box.note;
+  if (notes === null || note === null) return false;
+  if (act === "r") return replyTo(view, box, note);
+  if (act === "x") return setResolved(view, box.resolved ? notes.reopen(note) : notes.resolve(note));
+  // `e` and `d` act on one row: the Note's own body, or one reply under it.
+  const entry = box.entries[at] ?? box.entries[0]!;
+  if (!ownerWrote(entry.author)) {
+    view.notice = NOT_YOURS;
+    return true;
+  }
+  if (act === "e") return editEntry(view, box, note, at);
+  // A GitHub Comment's reply carries no id, and by here the box is a Note's.
+  const reply = at === 0 ? null : entry.id;
+  if (at !== 0 && reply === null) return false;
+  view.deleting = { note, reply };
+  view.notice = reply === null ? DELETE_NOTE : DELETE_REPLY;
+  return true;
+}
+
+/** Opens the composer on a reply to `note`, about the lines `box` sits on. */
+const replyTo = (view: DiffView, box: Box, note: number): boolean =>
+  openComposer(view, `Reply on ${linesNamed(box.path, box.firstLine, box.lastLine)}`, { kind: "reply", note });
+
+/** Opens the composer on the body of the entry `at`, so the owner can change what it says. */
+function editEntry(view: DiffView, box: Box, note: number, at: number): boolean {
+  const entry = box.entries[at] ?? box.entries[0]!;
+  const named = linesNamed(box.path, box.firstLine, box.lastLine);
+  if (at === 0) return openComposer(view, `Edit Note on ${named}`, { kind: "editNote", note }, entry.body);
+  if (entry.id === null) return false;
+  return openComposer(view, `Edit reply on ${named}`, { kind: "editReply", reply: entry.id }, entry.body);
+}
+
+/** Deletes the row `d` asked about: the Note and the replies under it, or one reply alone. */
+function deleteTarget(view: DiffView, target: DeleteTarget): boolean {
+  const notes = view.notes!;
+  const answer = target.reply === null ? notes.deleteNote(target.note) : notes.deleteReply(target.reply);
+  view.notice = refusal(view, answer.outcome);
+  return true;
+}
+
+/** Takes a resolve or a reopen, and puts the cursor back on the box it changed: a resolved box folds and
+ * a reopened one unfolds, so the lines under the cursor are not the lines it had. */
+function setResolved(view: DiffView, answer: NoteAnswer): boolean {
+  view.notice = refusal(view, answer.outcome);
+  if (answer.outcome === "written") view.revealNote = noteId(answer.note.id);
+  return true;
+}
+
+/** What a write that did not go through says on the page's short-message line: null when it did, and
+ * null for a body the composer has refused already, which is the composer's to say. */
+function refusal(view: DiffView, outcome: NoteWrite["outcome"]): string | null {
+  if (outcome === "untracked") return `Note not saved: ${view.repo ?? "the repository"} is not tracked`;
+  if (outcome === "not-yours") return NOT_YOURS;
+  if (outcome === "unknown") return GONE;
+  return null;
+}
+
+/**
+ * Puts a composer over the Diff, if it has room for one and the page has given the Diff what a save
+ * writes through: a pane too small for the box opens nothing, as a box with no room draws nothing.
+ */
+function openComposer(view: DiffView, title: string, save: ComposeSave, body = ""): boolean {
+  const area = view.area;
+  if (area === null || view.notes === null || composerBox(area) === null) return false;
+  view.composer = startComposer(title, save, body);
+  return true;
 }
 
 function treeKey(view: DiffView, key: Key, plain: boolean): boolean {
@@ -1677,7 +1834,7 @@ function linkAt(view: DiffView): string | null {
 /** What the footer says the Diff's keys do, in the order they matter: the app fits them to the
  * footer and adds the ones every screen answers, so the last entries are the first to give way. */
 export const DIFF_HINTS =
-  "j k scroll · space fold · n N box · ] [ file · } { hunk · s split · V select · c note · w wrap · h l scroll · t tree";
+  "j k scroll · space fold · n N box · ] [ file · } { hunk · s split · V select · c note · w wrap · h l scroll · t tree · r e d x box";
 
 /** Every key the Diff answers, for `?`, in the sections the keymap names: the keys that work
  * wherever the Diff has the focus, and the ones each pane answers on its own. The keys every screen
@@ -1714,6 +1871,15 @@ export const DIFF_SECTIONS: readonly HelpSection[] = [
     entries: [
       ["h l", "scroll sideways (nothing to scroll when wrapping)"],
       ["0", "back to the first column"],
+    ],
+  },
+  {
+    name: "Diff, on a box",
+    entries: [
+      ["r", "reply to the Note the cursor is on"],
+      ["e", "edit the Note, or the reply, under the cursor — your own only"],
+      ["d", "delete the Note, or the reply, under the cursor — your own only, after its question"],
+      ["x", "resolve the Note, or open it again when it is resolved"],
     ],
   },
 ];
