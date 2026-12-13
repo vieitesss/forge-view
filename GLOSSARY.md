@@ -71,3 +71,11 @@ _Avoid_: Comment (that is GitHub's), annotation, remark, review
 **GitHub Comment**:
 A comment on an Item as GitHub holds it, written on its conversation or inline on a pull request's diff, Copilot's included. Forge View only reads GitHub Comments; the Diff shows the inline ones beside the Notes.
 _Avoid_: Review comment, Copilot comment
+
+**Comments**:
+The Notes and inline GitHub Comments on a pull request's Diff, taken together. `fv notes` lists a pull request's Comments, and the Diff draws each one as a box under its lines. One of them is a Note or a GitHub Comment, never just "a Comment".
+_Avoid_: Feedback, review
+
+**Note composer**:
+The box, opened over the Diff, where the owner writes a Note, a reply, or an edit of their own Note.
+_Avoid_: Editor, textarea
