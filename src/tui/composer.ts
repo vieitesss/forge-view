@@ -4,11 +4,11 @@
 // throws it away. The lines the body takes are the composer's own — `enter` and a paste are the only
 // keys that make one — and the caret steps through them as it steps through a shell line.
 
-import { clusterAt, clusterEnd, createTextEditing, text, widthOf, wrap, type Frame, type Key, type Rect } from "tui";
+import { truncate, clusterAt, clusterEnd, createTextEditing, text, widthOf, wrap, type Frame, type Key, type Rect } from "tui";
 
 import type { NoteAnchor } from "../notes.ts";
 import { spacesForTabs, stretchStarts } from "./cells.ts";
-import { drawFloatingBox } from "./chrome.ts";
+import { borderRoom, drawFloatingBox } from "./chrome.ts";
 import type { HelpSection } from "./screen.ts";
 import { EVERYWHERE } from "./screen.ts";
 
@@ -60,16 +60,26 @@ export type ComposeSave =
  * that body in characters from its start, and what the last save refused it for. */
 export interface Composer {
   /** The box's border: the lines it is about and the one thing it writes. */
-  title: string;
+  title: ComposeTitle;
   save: ComposeSave;
   body: string;
   caret: number;
   error: string | null;
 }
 
+/** What a box's border names: the words it starts with, and the file and the lines the write is about
+ * — `Note on src/claims.ts line 3`, `Reply on src/claims.ts lines 3–4`. The path is kept apart from
+ * the words so a narrow box can give it way and never the lines. */
+export interface ComposeTitle {
+  lead: string;
+  path: string;
+  firstLine: number;
+  lastLine: number;
+}
+
 /** A composer titled `title`, its caret at the start of an empty body — or at the end of the body it
  * was opened on to change. */
-export const startComposer = (title: string, save: ComposeSave, body = ""): Composer => ({ title, save, body, caret: body.length, error: null });
+export const startComposer = (title: ComposeTitle, save: ComposeSave, body = ""): Composer => ({ title, save, body, caret: body.length, error: null });
 
 /** What a key did to the composer: it took it and the body is as it left it, it saved the body, it
  * discarded it, or the key is the app's — `?` opens the help the composer's own keys are read in,
@@ -121,9 +131,30 @@ export function composerBox(pane: Rect): Rect | null {
   return pane.columns < LEAST_COLUMNS || pane.rows < LEAST_ROWS ? null : { ...pane };
 }
 
-/** What a box's border names the lines it is about by: `src/claims.ts line 3`, `src/claims.ts lines 3–4`. */
-export const linesNamed = (path: string, firstLine: number, lastLine: number): string =>
-  `${path} ${firstLine === lastLine ? `line ${firstLine}` : `lines ${firstLine}–${lastLine}`}`;
+/** What a box's border names the lines it is about by, in the `columns` it has for its title:
+ * `src/claims.ts line 3`, `…/modules/hydrate.ts lines 3–4`. */
+export const titleOf = (title: ComposeTitle, columns: number): string => {
+  const { lead, path, firstLine, lastLine } = title;
+  const lines = firstLine === lastLine ? `line ${firstLine}` : `lines ${firstLine}–${lastLine}`;
+  const room = columns - widthOf(`${lead} `) - widthOf(` ${lines}`);
+  // A border with no room for a path at all says the words and the lines, without the gap it left.
+  return [lead, pathWithin(path, room), lines].filter(Boolean).join(" ");
+};
+
+/**
+ * `path` in the `columns` a title has left for it: whole while it fits, and otherwise from its deepest
+ * folder down, so `…/modules/hydrate.ts` still names the file `hydrate-orchestrator/modules/hydrate.ts`
+ * is. A name too long even on its own is cut the way a label too long for its pane is.
+ */
+function pathWithin(path: string, columns: number): string {
+  if (widthOf(path) <= columns) return path;
+  const parts = path.split("/");
+  for (let keep = parts.length - 1; keep > 0; keep--) {
+    const from = `…/${parts.slice(parts.length - keep).join("/")}`;
+    if (widthOf(from) <= columns) return from;
+  }
+  return truncate(parts.at(-1) ?? path, columns);
+}
 
 /** One row of a body as the box draws it: the stretch of a line it holds, and the character in the
  * body that stretch starts at. */
@@ -154,7 +185,11 @@ function bodyRows(body: string, columns: number): BodyRow[] {
  */
 export function drawComposer(frame: Frame, box: Rect, composer: Composer): void {
   const { styles } = frame;
-  const inner = drawFloatingBox(frame, box, { title: composer.title, note: composer.error ?? "" }, box);
+  const error = composer.error ?? "";
+  // The border's note takes its columns first, so the title is measured against what is left: a narrow
+  // box shortens the path and never the lines the Note is written on.
+  const { title: room } = borderRoom(box, error);
+  const inner = drawFloatingBox(frame, box, { title: titleOf(composer.title, room), note: error }, box);
   if (inner.columns <= 0 || inner.rows <= 0) return;
   const plain = styles.style({});
   // The body as the box measures it: a tab is one cell and one character, so its rows and the

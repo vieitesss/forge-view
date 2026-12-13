@@ -569,6 +569,18 @@ test("c writes a Note on the cursor's code row, and the box opens under it", () 
   expect(page.screen().join("\n")).toContain("▸ you · 0m ago · Retries twice");
 });
 
+test("at a narrow width the box's title keeps the line it is about, and gives way from the path's start", () => {
+  const LONG = "hydrate-orchestrator/modules/hydrate.ts";
+  const page = show({ columns: 50, detail: detail([changed(LONG, PATCH)]) });
+  page.press("j", "j", "c");
+
+  const title = page.screen().find((line) => line.includes("Note on")) ?? "";
+  // The path is what gives way, from its start: the file's own name and the line the Note goes on are
+  // the two things the title is there to say.
+  expect(title).toContain("hydrate.ts line 1");
+  expect(title).not.toContain("hydrate-orchestrator");
+});
+
 test("V selects the cursor's row, j takes it down, and c writes a Note on the range", () => {
   const page = show();
   page.press("j", "j", "V");
@@ -689,6 +701,58 @@ test("esc throws the body away, and the store never sees it", () => {
   expect(page.screen().join("\n")).not.toContain("Never mind");
   expect(page.store.notesOn(REPO, NUMBER)).toEqual([]);
   expect(page.screen()[0]).toContain("#7");
+});
+
+test("the composer holds every key: the body keeps its g's, its chords, the tab numbers and the app's keys", () => {
+  const page = show();
+  page.press("j", "j", "c");
+  // Every key of the body lands in the body: `gg` and `go`/`gh`/`gd` are the page's chord only when no
+  // box holds the keys, and so are `1`, `2`, `3` and the app's own `q`.
+  page.app.type("big egg gd gh go 123 q");
+
+  const writing = page.screen();
+  expect(at(writing, "big egg gd gh go 123 q")).toBeGreaterThan(0);
+  expect(at(writing, "Note on src/claims.ts line 1")).toBeGreaterThan(0);
+  page.press("ctrl+s");
+
+  // What was typed is what was saved, and the page never left the Diff's tab for it.
+  expect(page.store.notesOn(REPO, NUMBER)[0]?.body).toBe("big egg gd gh go 123 q");
+  const lines = page.screen();
+  expect(at(lines, "big egg gd gh go 123 q")).toBeGreaterThan(0);
+  expect(at(lines, "3 Diff · 1")).toBeGreaterThan(0);
+});
+
+test("a repository untracked while the box is open refuses the Note, and says why", () => {
+  const page = show();
+  page.press("j", "j", "c");
+  page.app.type("keep me");
+  // Another shell untracks the repository under the open box: the page has no Item to draw, and the
+  // write's refusal is the only thing left that can say so.
+  page.store.untrack(REPO);
+  page.press("ctrl+s");
+
+  const lines = page.screen();
+  expect(at(lines, "Note not saved: acme/busy is not tracked")).toBeGreaterThan(0);
+  // The box is gone, and the keys it held with it.
+  expect(lines.join("\n")).not.toContain("ctrl+s save");
+  expect(at(lines, "Note on")).toBe(-1);
+  // The body never reached the store, even once the repository is tracked again.
+  page.store.track(REPO);
+  expect(page.store.notesOn(REPO, NUMBER)).toEqual([]);
+});
+
+test("a repository untracked while a reply is open refuses the reply, and says why", () => {
+  const page = show();
+  page.note();
+  page.press("n", "r");
+  page.app.type("keep me");
+  page.store.untrack(REPO);
+  page.press("ctrl+s");
+
+  const lines = page.screen();
+  expect(at(lines, "Note not saved: acme/busy is not tracked")).toBeGreaterThan(0);
+  expect(lines.join("\n")).not.toContain("ctrl+s save");
+  expect(at(lines, "Reply on")).toBe(-1);
 });
 
 test("enter breaks the body's line, and the box draws each on its own row", () => {

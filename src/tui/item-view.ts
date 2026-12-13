@@ -374,6 +374,7 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
    * write, `fv` writes the agent's through the same store, and `src/notes.ts` owns who may write what.
    */
   const diffNotes: NoteActions = {
+    tracked: () => isTracked(),
     write: (anchor, body) => createNote(deps.store, { repo, number, anchor, author: "owner", body }),
     reply: (note, body) => reply(deps.store, note, body, "owner"),
     editNote: (note, body) => editNote(deps.store, note, body),
@@ -824,6 +825,17 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
     return answerLink(answer, frame, deps.open, (repo, number) => itemScreen(deps, repo, number));
   }
 
+  /** The Diff's answer as the page's, with what a write said put on the footer: the Diff forgets it as
+   * the page takes it. */
+  function diffAnswer(view: DiffView, input: Key, frame: Frame): boolean | Intent {
+    const answer = diffKey(view, input);
+    if (view.notice !== null) {
+      state.notice = view.notice;
+      view.notice = null;
+    }
+    return paneAnswer(answer, frame);
+  }
+
   /** Takes the Diff to the file and the line the thread under the History's cursor hangs on. */
   function revealThread(detail: ItemDetail): void {
     const entry = cursorEntry(historyFor(detail));
@@ -851,6 +863,13 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
     const detail = detailNow();
     // The footer's last words are the last thing done: any key moves past them.
     state.notice = null;
+
+    // The composer over the Diff holds every key while it is open, the page's `g` chord and its tab
+    // numbers included, so nothing typed into a Note's body moves the page under it. It is held here
+    // rather than in the Diff's tab below because those keys are the page's — and because the box
+    // outlives the Item: a repository untracked under an open box still answers `ctrl+s`, and the
+    // refusal it earns closes the box and says why.
+    if (composing() && diffView !== null) return diffAnswer(diffView, input, frame);
 
     // `U`'s question holds every key: `y` writes the branch, and anything else cancels.
     if (state.confirming) {
@@ -922,14 +941,8 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
     // On its tab the Diff answers its own keys, and keeps the ones it does nothing with out of the
     // app's hands. What it does not answer — `L`, `U`, `R` — falls through to the page's below.
     if (state.tab === "diff" && detail?.item.kind === "pr") {
-      const view = diffFor(detail);
-      const answer = diffKey(view, input);
-      // What a write said is the footer's last words, and the view forgets it as the page takes it.
-      if (view.notice !== null) {
-        state.notice = view.notice;
-        view.notice = null;
-      }
-      if (answer !== false) return paneAnswer(answer, frame);
+      const answer = diffAnswer(diffFor(detail), input, frame);
+      if (answer !== false) return answer;
       if (diffOwns(input)) return true;
     }
 
