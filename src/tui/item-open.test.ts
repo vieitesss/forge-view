@@ -176,7 +176,7 @@ test("enter on an Item in Home opens its page: the trail names Home and the Item
 
   const text = await tui.press("enter");
 
-  expect(tui.trail()).toContain("Home › acme/busy › #7");
+  expect(tui.trail()).toContain("Home › acme/busy#7");
   // The Item page's own header, and its own footer, over Home's.
   expect(text).toContain("acme/busy#7");
   expect(text).toContain("Fix the thing");
@@ -191,7 +191,7 @@ test("a lone `l` on an Item in Home opens the same page", async () => {
   const text = await tui.press("l");
 
   // The second Item Home holds: the Pinned Issue, which the repository's open list carries too.
-  expect(tui.trail()).toContain("Home › acme/busy › #280");
+  expect(tui.trail()).toContain("Home › acme/busy#280");
   expect(text).toContain("acme/busy#280");
   expect(text).toContain("Epic: provisioner reliability");
 });
@@ -235,7 +235,7 @@ test("enter on an Item result opens its page in Search's place, and esc lands on
 
   // Search's box is gone: the Item page took its place, with the trail Search kept for its opener.
   expect(text).not.toContain("Search:");
-  expect(tui.trail()).toContain("Home › acme/busy › #7");
+  expect(tui.trail()).toContain("Home › acme/busy#7");
   expect(text).toContain("acme/busy#7");
   expect(text).toContain("Fix the thing");
 

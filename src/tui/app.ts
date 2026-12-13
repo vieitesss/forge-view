@@ -130,13 +130,20 @@ const wordsOf = (error: unknown): string => (error instanceof Error ? error.mess
 
 /**
  * The trail the top bar draws: every screen's crumbs in order, less a segment the one before it
- * already named. The Repository view names its repository and so does the Item page opened over it,
- * so the bar reads `Home › owner/name › #314` rather than naming the repository twice.
+ * already named. An Item page names itself `owner/name#314`, the repository it is in joined to its
+ * number; when the Repository view of that same repository is under it, the bar says the repository
+ * once and the Item adds `#314` — `Home › owner/name › #314`. Under any other screen — Home, or
+ * another Item the Links opened it from — that repository was not named yet, so the Item's crumb
+ * stands whole: `Home › owner/name#314`.
  */
 function crumbTrail(screens: readonly Screen[]): string[] {
   const trail: string[] = [];
   for (const crumb of screens.flatMap((each) => each.breadcrumb())) {
-    if (trail.at(-1) !== crumb) trail.push(crumb);
+    const above = trail.at(-1);
+    // The segment below already named this one: `owner/name` over `owner/name` is said once.
+    if (crumb === above) continue;
+    if (above !== undefined && crumb.startsWith(`${above}#`)) trail.push(crumb.slice(above.length));
+    else trail.push(crumb);
   }
   return trail;
 }
