@@ -191,6 +191,7 @@ export function repoScreen(deps: RepoDeps): Screen {
       openPRs: (repo) => deps.store.getRepo(repo)?.value.openPRs ?? [],
     },
     open: deps.open,
+    item: deps.item,
   });
 
   /** The Item the keys are on, as the Preview and the Links list need it: the lines under a tab's
@@ -250,8 +251,7 @@ export function repoScreen(deps: RepoDeps): Screen {
     // `L`'s list stands over the Preview, inside that pane's border, and takes the keys where it
     // draws: the box blanks a gap in the pane's own lines and never splices the pieces of its border
     // with the box's. A pane with no room for one whole Link leaves the panes the border that marks them.
-    const linksBoxed = links.box(preview ?? list, itemOf(pane.focusedStop(model.rows).stop));
-    links.cover(frame, linksBoxed);
+    const linksBoxed = links.box(frame, preview ?? list, itemOf(pane.focusedStop(model.rows).stop));
     // The pane names the list the tab on screen shows, in the same words the tab strip uses: `Open
     // PRs` over a `PRs · open` tab. Another tab, or the other list of this one, renames the pane.
     pane.draw(frame, { list, preview }, model.rows, now, `${LIST_NAME[state.list[state.tab]]} ${TAB_NAME[state.tab]}`);
@@ -305,7 +305,7 @@ export function repoScreen(deps: RepoDeps): Screen {
 
     // The Links list holds this screen's keys while it stands over the focused Item, as it does on
     // Home: the keys that would leave the screen close it instead.
-    if (links.tab.open && item) return links.key(input, frame, item, deps.item);
+    if (links.isOpen() && item) return links.key(input, frame, item);
 
     if (plain && input.text === "1") return showTab("prs");
     if (plain && input.text === "2") return showTab("issues");
