@@ -12,6 +12,8 @@ On 2026-12-07 the owner allowed one exception: tracking a repository. From Searc
 
 Write operations are added one by one, only when a concrete use case justifies them, and they go through the same `gh` login. On 2026-12-02 the owner approved the one write. When a pull request in a Tracked Repository is open, behind its base branch, and GitHub's `viewerCanUpdateBranch` says the owner may push to it, the Item page offers Update branch (`U`, after a y/n confirm). It sends GitHub's [`updatePullRequestBranch`](https://docs.github.com/en/graphql/reference/mutations#updatepullrequestbranch) mutation with `updateMethod: MERGE`: merging the base branch in is the only method offered, with no rebase and no menu. A pull request that conflicts with its base instead says "Conflicts with base" and links to GitHub's conflict page (`<pull request url>/conflicts`), where a person resolves it.
 
+On 2026-12-13 Forge View switched its GitHub transport to direct HTTP against `https://api.github.com` with the machine's `gh` login token instead of spawning `gh` per request. Reads and the one write, Update branch, still go through that `gh` login. Direct HTTP cuts measured latency roughly in half per call, about 280 to 300 ms per request. Forge View keeps the token only in memory and never writes it to the SQLite store. When no token is found, Forge View falls back to spawning `gh`. When `GH_HOST` is set, Forge View treats the machine as having no token and uses the `gh` fallback, because the direct transport targets only `api.github.com`.
+
 ## Consequences
 
 - A probe GitHub answers `304 Not Modified` does not count against the rate limit; each change costs one GraphQL listing fetch.
