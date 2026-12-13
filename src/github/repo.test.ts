@@ -204,7 +204,7 @@ test("fetchRepo starts the listing before the login it maps with resolves", asyn
 
   const queries: string[] = [];
   const page = (nodes: RawItem[]) => ({ pageInfo: { hasNextPage: false, endCursor: null }, nodes });
-  const runner: GhTransport = async (request) => {
+  const transport: GhTransport = async (request) => {
     const { query } = JSON.parse(request.body ?? "{}") as { query: string };
     queries.push(query);
     if (query.includes("OpenPRsCopilot(")) return json({ data: { repository: { openPRs: page([]) } } });
@@ -218,7 +218,7 @@ test("fetchRepo starts the listing before the login it maps with resolves", asyn
     return json({ data: { repository } });
   };
 
-  const fetching = fetchRepo("acme/widgets", login, runner, fakeClock(NOW));
+  const fetching = fetchRepo("acme/widgets", login, transport, fakeClock(NOW));
 
   // The login is still pending: it is awaited where the listing is mapped, not before it is read.
   expect(asked).toEqual(["GET user"]);
@@ -237,7 +237,7 @@ test("a second page of closed PRs follows the same both-states page query", asyn
   const queries: string[] = [];
   const empty = { pageInfo: { hasNextPage: false, endCursor: null }, nodes: [] };
 
-  const runner: GhTransport = async (request) => {
+  const transport: GhTransport = async (request) => {
     const { query, variables } = JSON.parse(request.body ?? "{}") as { query: string; variables: { after?: string | null } };
     queries.push(query);
     if (query.includes("OpenPRsCopilot(")) return json({ data: { repository: { openPRs: empty } } });
@@ -262,7 +262,7 @@ test("a second page of closed PRs follows the same both-states page query", asyn
     });
   };
 
-  const items = await fetchRepo("acme/widgets", "someone", runner, fakeClock(NOW));
+  const items = await fetchRepo("acme/widgets", "someone", transport, fakeClock(NOW));
 
   const closedPageQueries = queries.filter((query) => query.includes("closedPRsPage("));
   expect(closedPageQueries).toHaveLength(1);
@@ -279,7 +279,7 @@ test("fetchRepo asks for one page and pages further only when the list has more"
   const outside = new Date(now - 60 * 24 * 60 * 60 * 1000).toISOString();
   const queries: string[] = [];
 
-  const runner: GhTransport = async (request) => {
+  const transport: GhTransport = async (request) => {
     const { query } = JSON.parse(request.body ?? "{}") as { query: string };
     queries.push(query);
 
@@ -308,7 +308,7 @@ test("fetchRepo asks for one page and pages further only when the list has more"
     });
   };
 
-  const items = await fetchRepo("acme/widgets", "someone", runner, fakeClock(NOW));
+  const items = await fetchRepo("acme/widgets", "someone", transport, fakeClock(NOW));
 
   expect(queries.length).toBe(3);
   expect(items.repo).toBe("acme/widgets");
@@ -323,7 +323,7 @@ test("an old PR recently commented on does not end the paging of closed PRs", as
   let calls = 0;
 
   const empty = { pageInfo: { hasNextPage: false, endCursor: null }, nodes: [] };
-  const runner: GhTransport = async (request) => {
+  const transport: GhTransport = async (request) => {
     calls++;
     const { query, variables } = JSON.parse(request.body ?? "{}") as { query: string; variables: { after?: string | null } };
     if (query.includes("OpenPRsCopilot(")) return json({ data: { repository: { openPRs: empty } } });
@@ -352,7 +352,7 @@ test("an old PR recently commented on does not end the paging of closed PRs", as
     });
   };
 
-  const items = await fetchRepo("acme/widgets", "someone", runner, fakeClock(NOW));
+  const items = await fetchRepo("acme/widgets", "someone", transport, fakeClock(NOW));
 
   // The repository listing, Copilot's own small query, then the second page of closed PRs.
   expect(calls).toBe(3);
@@ -366,7 +366,7 @@ test("paging stops once a page ends before the 30-day window", async () => {
   let calls = 0;
 
   const empty = { pageInfo: { hasNextPage: false, endCursor: null }, nodes: [] };
-  const runner: GhTransport = async () => {
+  const transport: GhTransport = async () => {
     calls++;
     return json({
       data: {
@@ -382,7 +382,7 @@ test("paging stops once a page ends before the 30-day window", async () => {
     });
   };
 
-  const items = await fetchRepo("acme/widgets", "someone", runner, fakeClock(NOW));
+  const items = await fetchRepo("acme/widgets", "someone", transport, fakeClock(NOW));
 
   // The listing and Copilot's own query; no second page.
   expect(calls).toBe(2);
@@ -700,7 +700,7 @@ test("Copilot's own query pages when the open PRs outgrow one page", async () =>
   const cursors: Array<string | null> = [];
   const empty = { pageInfo: { hasNextPage: false, endCursor: null }, nodes: [] };
 
-  const runner: GhTransport = async (request) => {
+  const transport: GhTransport = async (request) => {
     const { query, variables } = JSON.parse(request.body ?? "{}") as { query: string; variables: { after: string | null } };
 
     if (query.includes("OpenPRsCopilot(")) {
@@ -736,7 +736,7 @@ test("Copilot's own query pages when the open PRs outgrow one page", async () =>
     });
   };
 
-  const items = await fetchRepo("acme/widgets", "someone", runner, fakeClock(NOW));
+  const items = await fetchRepo("acme/widgets", "someone", transport, fakeClock(NOW));
 
   expect(cursors).toEqual([null, "copilot-2"]);
   expect(items.openPRs.map((pr) => [pr.number, pr.copilot])).toEqual([
@@ -750,7 +750,7 @@ test("fetchRepo reads Copilot's status in its own query and merges it into open 
   const queries: string[] = [];
   const empty = { pageInfo: { hasNextPage: false, endCursor: null }, nodes: [] };
 
-  const runner: GhTransport = async (request) => {
+  const transport: GhTransport = async (request) => {
     const { query } = JSON.parse(request.body ?? "{}") as { query: string };
     queries.push(query);
 
@@ -783,7 +783,7 @@ test("fetchRepo reads Copilot's status in its own query and merges it into open 
     });
   };
 
-  const items = await fetchRepo("acme/widgets", "someone", runner, fakeClock(NOW));
+  const items = await fetchRepo("acme/widgets", "someone", transport, fakeClock(NOW));
 
   expect(queries.filter((query) => query.includes("OpenPRsCopilot(")).length).toBe(1);
   expect(items.openPRs.map((pr) => [pr.number, pr.copilot])).toEqual([
@@ -814,17 +814,17 @@ const failingCopilot = (copilot: () => GhResponse): GhTransport => async (reques
 };
 
 test("a Copilot query that fails leaves every open PR without a status and finishes the refresh", async () => {
-  const runner = failingCopilot(() => json({ errors: [{ message: "Something went wrong" }] }));
+  const transport = failingCopilot(() => json({ errors: [{ message: "Something went wrong" }] }));
 
-  const items = await fetchRepo("acme/widgets", "someone", runner, fakeClock(NOW));
+  const items = await fetchRepo("acme/widgets", "someone", transport, fakeClock(NOW));
 
   expect(items.openPRs.map((pr) => [pr.number, pr.copilot])).toEqual([[7, null]]);
 });
 
 test("a rate-limited Copilot query still propagates, so the poller backs off", async () => {
-  const runner = failingCopilot(() => json({ errors: [{ message: "API rate limit exceeded", type: "RATE_LIMITED" }] }));
+  const transport = failingCopilot(() => json({ errors: [{ message: "API rate limit exceeded", type: "RATE_LIMITED" }] }));
 
-  await expect(fetchRepo("acme/widgets", "someone", runner, fakeClock(NOW))).rejects.toBeInstanceOf(RateLimited);
+  await expect(fetchRepo("acme/widgets", "someone", transport, fakeClock(NOW))).rejects.toBeInstanceOf(RateLimited);
 });
 
 const PROBE_PATH = "repos/acme/widgets/issues?state=all&sort=updated&direction=desc&per_page=1";
