@@ -4,18 +4,27 @@
 import type { Item, ListedPR, RepoItems } from "./github/index.ts";
 import type { Cached, Store } from "./store/index.ts";
 
-/** "3d ago" style age; the full timestamp stays in the title attribute. A moment younger than a
- * minute is "just now" rather than a count of minutes that rounds to none. */
-export function ago(iso: string, now: number): string {
-  const at = Date.parse(iso);
-  if (Number.isNaN(at)) return "";
-  const age = now - at;
-  if (age < 60_000) return "just now";
-  const minutes = Math.round(age / 60_000);
+/** How one place says an age, where the rest of the app's words are not what it wants. */
+export interface AgeOptions {
+  /** Count in seconds up to a minute instead of saying "just now". */
+  seconds?: boolean;
+}
+
+/** How long ago a moment was, as every screen and the CLI say it: "3d ago", and a moment younger
+ * than a minute is "just now". Each unit floors, so the words never claim more time than has passed.
+ * `when` is GitHub's ISO text or a time already in hand (a `Date` or epoch ms); a time that cannot be
+ * read, and a `now` that is not a number, say nothing at all. */
+export function ago(when: string | number | Date, now: number, options: AgeOptions = {}): string {
+  const at = typeof when === "number" ? when : when instanceof Date ? when.getTime() : Date.parse(when);
+  if (Number.isNaN(at) || Number.isNaN(now)) return "";
+  const seconds = Math.floor((now - at) / 1000);
+  if (seconds < 60) return options.seconds === true && seconds >= 1 ? `${seconds}s ago` : "just now";
+  const minutes = Math.floor(seconds / 60);
   if (minutes < 60) return `${minutes}m ago`;
-  if (minutes < 60 * 24) return `${Math.round(minutes / 60)}h ago`;
-  const days = Math.round(minutes / (60 * 24));
-  return days < 60 ? `${days}d ago` : `${Math.round(days / 30)}mo ago`;
+  const hours = Math.floor(minutes / 60);
+  if (hours < 24) return `${hours}h ago`;
+  const days = Math.floor(hours / 24);
+  return days < 60 ? `${days}d ago` : `${Math.floor(days / 30)}mo ago`;
 }
 
 /** One Tracked Repository on Home: its name, its way out, and the Items it shows. */

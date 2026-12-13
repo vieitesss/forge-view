@@ -4,6 +4,7 @@
 
 import { drawBox, paint, split, text, truncate, widthOf, type Frame, type Key, type Rect } from "tui";
 
+import { ago } from "../home.ts";
 import type { PollerStatus } from "../poller/index.ts";
 import { palette } from "./palette.ts";
 import type { HelpEntry, HelpSection } from "./screen.ts";
@@ -456,16 +457,5 @@ export function cornerText(status: PollerStatus, oldest: Date | null, reloading:
   }
   if (reloading) return "reloading…";
   if (oldest === null) return "loading…";
-  return `fetched ${ageText(now - oldest.getTime())}`;
-}
-
-/** Milliseconds as the corner says them: seconds up close, so a reload shows as it lands. */
-export function ageText(ms: number): string {
-  const seconds = Math.max(0, Math.floor(ms / 1000));
-  if (seconds < 1) return "just now";
-  if (seconds < 60) return `${seconds}s ago`;
-  const minutes = Math.floor(seconds / 60);
-  if (minutes < 60) return `${minutes}m ago`;
-  const hours = Math.floor(minutes / 60);
-  return hours < 24 ? `${hours}h ago` : `${Math.floor(hours / 24)}d ago`;
+  return `fetched ${ago(oldest, now, { seconds: true })}`;
 }

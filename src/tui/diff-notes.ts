@@ -93,7 +93,7 @@ interface Rows {
 }
 
 /** What `now` makes of a moment, as every screen says an age. */
-const aged = (when: Date, now: number): string => ago(when.toISOString(), now);
+const aged = (when: Date, now: number): string => ago(when, now);
 
 /** One box line's rows: the marks its head carries, then the body laid out for the columns the box
  * leaves it. A folded box is its head alone, the first line of the body on it. */

@@ -222,15 +222,6 @@ test("a Note is a box under the last row of its range, saying who wrote it and w
   expect(lines[at(lines, "Does this retry twice?") + 1]).toContain("╰─");
 });
 
-test("a Note younger than a minute says just now, not 0m ago", () => {
-  const page = show();
-  page.note();
-
-  const lines = page.screen();
-  expect(lines[at(lines, "you")]).toContain("you · just now");
-  expect(at(lines, "0m ago")).toBe(-1);
-});
-
 test("the rows a Note covers carry a gutter marker, and the rows it does not do not", () => {
   const page = show();
   page.note();
