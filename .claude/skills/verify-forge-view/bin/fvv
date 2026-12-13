@@ -271,34 +271,37 @@ selftest_teardown() {
   local status=$?
   trap - EXIT INT TERM
   if [ -n "$watchdog" ]; then
-    pkill -P "$watchdog" 2>/dev/null || true
-    kill "$watchdog" 2>/dev/null || true
+    end_tree "$watchdog"
   fi
   tui stop >/dev/null 2>&1 || true
   exit "$status"
 }
 
-## Ends every process under `$1` except `$2`, deepest first: a hung command can sit inside a `$( )`.
+## Ends every process under `$1` except `$2`, when it names one, deepest first: a hung command can
+## sit inside a `$( )`.
 end_tree() {
-  local child
+  local skip="${2:-}" child
   for child in $(pgrep -P "$1"); do
-    [ "$child" = "$2" ] || end_tree "$child" "$2"
+    [ "$child" = "$skip" ] || end_tree "$child" "$skip"
   done
-  [ "$1" = "$2" ] || kill -TERM "$1" 2>/dev/null || true
+  [ "$1" = "$skip" ] || kill -TERM "$1" 2>/dev/null || true
 }
 
 ## Ends selftest at the limit. bash runs its TERM trap only once the command in front of it returns,
 ## so the watchdog also ends that command and whatever it started (a `gh` or `bun` that hangs), and
 ## teardown runs.
 start_watchdog() {
-  local fvv=$$
+  local fvv=$$ self
   # The watchdog's own stderr is closed: teardown ends its `sleep`, and bash would report that. Its
   # one message goes to fvv's stderr through fd 3.
   exec 3>&2
   (
+    # bash 3.2 has no $BASHPID, so the watchdog gets its own pid from the one process whose parent
+    # it is: the command substitution below.
+    self="$(exec sh -c 'echo $PPID')"
     sleep "$selftest_limit"
     echo "selftest: FAIL, ran past ${selftest_limit}s and was stopped" >&3
-    end_tree "$fvv" "$BASHPID"
+    end_tree "$fvv" "$self"
   ) 2>/dev/null &
   watchdog=$!
 }
