@@ -45,6 +45,13 @@ const SCROLL_STEP = 8;
 const MORE_LEFT = "«";
 const MORE_RIGHT = "»";
 
+/** What a file's Outdated section opens with: the blocks whose code no longer stands under them. */
+const OUTDATED = "Outdated";
+
+/** What the Diff's tail section opens with: outdated feedback on files this PR no longer changes, which
+ * have no header of their own to hang a section under. */
+const OUTDATED_ELSEWHERE = "Outdated · files this PR no longer changes";
+
 // Where the store keeps the Diff's choices between runs.
 /** The owner's view: `split` or `stacked`. */
 export const DIFF_VIEW_SETTING = "tui.diff.view";
@@ -273,15 +280,18 @@ interface TreeRow {
 }
 
 /** A diff line as drawn: a file's header, one patch row across the pane, the two cells of a pair from
- * `pairRows` — in Split — or one stop of a box of the pull request's feedback. */
+ * `pairRows`, one stop of a box of the pull request's feedback, or one line of the code an outdated box
+ * was written on. */
 type Line =
   | { kind: "file"; entry: DiffFile }
   | { kind: "row"; row: Row }
   | { kind: "pair"; left: Row | null; right: Row | null }
-  | { kind: "box"; box: Box; at: number };
+  | { kind: "box"; box: Box; at: number }
+  | { kind: "quote"; row: Row };
 
-/** A diff line that draws the patch: a file's header or one of its code rows, which a box is not. */
-type PatchLine = Exclude<Line, { kind: "box" }>;
+/** A diff line that draws the patch: a file's header or one of its code rows, which a box is not and a
+ * quote's code answers for on its own. */
+type PatchLine = Exclude<Line, { kind: "box" } | { kind: "quote" }>;
 
 const nameOf = (node: TreeNode): string => (node.kind === "folder" ? node.label : node.name);
 
@@ -363,6 +373,33 @@ function pushBox(lines: Line[], box: Box): void {
   else box.entries.forEach((_, at) => lines.push({ kind: "box", box, at }));
 }
 
+/** Where an outdated box was written: its line or its lines, with the path when nothing above the box
+ * names the file — the Diff's tail section, or a GitHub Comment, which shows no code of its own. */
+function anchorOf(box: Box, named: boolean): string {
+  const lines = box.firstLine === box.lastLine ? `line ${box.firstLine}` : `lines ${box.firstLine}–${box.lastLine}`;
+  return named && box.kind === "note" ? lines : `${box.path} · ${lines}`;
+}
+
+/**
+ * An Outdated section's lines: its heading, then every outdated block — where it was written, the code a
+ * Note kept of it, and its box, whose rows the cursor stops on as it stops on an inline box's. `named`
+ * says whether the header above the section names the file, so only the Diff's tail section names each
+ * path itself.
+ */
+function pushOutdated(lines: Line[], boxes: readonly Box[], named: boolean): void {
+  if (!boxes.length) return;
+  lines.push({ kind: "row", row: { kind: "note", old: null, new: null, text: named ? OUTDATED : OUTDATED_ELSEWHERE } });
+  for (const box of boxes) {
+    lines.push({ kind: "row", row: { kind: "note", old: null, new: null, text: anchorOf(box, named) } });
+    // A Note kept the text of the lines it was written on; a GitHub Comment's are GitHub's, which the
+    // Diff does not read, so its anchor above stands for them.
+    box.lines.forEach((text, at) =>
+      lines.push({ kind: "quote", row: { kind: "ctx", old: box.side === "old" ? box.firstLine + at : null, new: box.side === "new" ? box.firstLine + at : null, text } }),
+    );
+    pushBox(lines, box);
+  }
+}
+
 /**
  * The diff's lines, top to bottom: every file's header, then its patch unless it is folded, each patch
  * row followed by the boxes that end on it. Split draws the same patch as pairs, so the keys move over
@@ -387,29 +424,32 @@ function diffLines(view: DiffView): Line[] {
     const boxes = view.boxes.filter((box) => box.path === entry.file.path);
     // The boxes a drawn line closes under: the ones whose last line, on their own side, it shows.
     const under = (numbers: { old: number | null; new: number | null }): void => {
-      for (const box of boxes) if (numbers[box.side] === box.lastLine) pushBox(lines, box);
+      for (const box of boxes) if (!box.outdated && numbers[box.side] === box.lastLine) pushBox(lines, box);
     };
     if (!entry.rows.length) {
       lines.push({ kind: "row", row: { kind: "note", old: null, new: null, text: NO_PATCH } });
-      continue;
-    }
-    if (!view.showsSplit) {
+    } else if (!view.showsSplit) {
       for (const row of entry.rows) {
         lines.push({ kind: "row", row });
         under(row);
       }
-      continue;
-    }
-    for (const pair of pairRows(entry.rows)) {
-      if ("full" in pair) {
-        lines.push({ kind: "row", row: pair.full });
-        under(pair.full);
-      } else {
-        lines.push({ kind: "pair", left: pair.left, right: pair.right });
-        under({ old: pair.left?.old ?? null, new: pair.right?.new ?? null });
+    } else {
+      for (const pair of pairRows(entry.rows)) {
+        if ("full" in pair) {
+          lines.push({ kind: "row", row: pair.full });
+          under(pair.full);
+        } else {
+          lines.push({ kind: "pair", left: pair.left, right: pair.right });
+          under({ old: pair.left?.old ?? null, new: pair.right?.new ?? null });
+        }
       }
     }
+    pushOutdated(lines, boxes.filter((box) => box.outdated), true);
   }
+  // Outdated feedback on a file this PR no longer changes has no header to hang a section under: it
+  // gets the Diff's own, at the end.
+  const changed = new Set(view.files.map((entry) => entry.file.path));
+  pushOutdated(lines, view.boxes.filter((box) => box.outdated && !changed.has(box.path)), false);
   lineLists++;
   drawn = { files: view.files, folded, split: view.showsSplit, boxes: view.boxes, boxFolds, lines };
   return lines;
@@ -622,6 +662,7 @@ function drawPatch(frame: Frame, rect: Rect, view: DiffView, theme: Theme, now: 
   view.showsSplit = view.split ?? rect.columns >= SPLIT_MIN_COLUMNS;
   const lines = diffLines(view);
   const codes = codesOf(inner, view.showsSplit);
+  const quotes = quotedCode(inner);
   keepWraps(codes);
   // A wrapped line shows every column it has, so there is nothing left to scroll to, and nothing
   // to measure the scroll's limit against.
@@ -632,6 +673,7 @@ function drawPatch(frame: Frame, rect: Rect, view: DiffView, theme: Theme, now: 
     heights++;
     const line = lines[at]!;
     if (line.kind === "box") return boxHeight(line, frame, inner.columns, view.wrap, now);
+    if (line.kind === "quote") return view.wrap ? wrappedRows(line.row, quotes.columns).length : 1;
     return view.wrap ? wrappedHeight(line, codes) : 1;
   };
   settle(view.diff, heightOf, lines.length, inner.rows);
@@ -655,7 +697,7 @@ function drawPatch(frame: Frame, rect: Rect, view: DiffView, theme: Theme, now: 
   const boxesAt = (each: DiffFile): Box[] => {
     const known = noted.get(each);
     if (known !== undefined) return known;
-    const boxes = view.boxes.filter((box) => box.path === each.file.path);
+    const boxes = view.boxes.filter((box) => !box.outdated && box.path === each.file.path);
     noted.set(each, boxes);
     return boxes;
   };
@@ -674,6 +716,7 @@ function drawPatch(frame: Frame, rect: Rect, view: DiffView, theme: Theme, now: 
       entry = line.entry;
       drawFileHeader(frame, inner, line.entry, view.folded.has(line.entry.file.path), y, tone);
     } else if (line.kind === "box") drawBox(frame, inner, line, y, now, view.wrap, tone);
+    else if (line.kind === "quote") drawQuote(frame, inner, line.row, view, y, tone, theme.muted);
     else if (line.kind === "row" && (line.row.kind === "hunk" || line.row.kind === "note")) text(frame, inner.x, y, line.row.text, tone(theme.muted), inner);
     else drawCode(frame, inner, codes, line, view, entry === null ? null : inkAt(entry), entry === null ? [] : boxesAt(entry), y, tone, theme.muted, bottom);
     y += tall;
@@ -773,6 +816,13 @@ function codesOf(inner: Rect, showsSplit: boolean): Code[] {
   return cells.map((cell) => ({ x: cell.x + gutter, columns: Math.max(0, cell.columns - gutter) }));
 }
 
+/** The columns an Outdated section's quoted code draws in: the patch's own number gutter, in the
+ * Stacked shape whatever view is up, since a section runs the pane's whole width. */
+function quotedCode(inner: Rect): Code {
+  const gutter = 2 * NUMBER_COLUMNS + 2;
+  return { x: inner.x + gutter, columns: Math.max(0, inner.columns - gutter) };
+}
+
 /** The wraps a draw keeps between frames: the code widths they were measured at, and each code
  * line's rows at those widths. A code line never changes, so the row is the key, and the breaks go
  * when a draw measures the code at other widths. */
@@ -838,12 +888,12 @@ function wrappedHeight(line: PatchLine, codes: readonly Code[]): number {
 
 /** The widest code text a diff line holds, in the terminal's cells: none for a header, a hunk or a
  * note. */
-function codeWidth(line: PatchLine): number {
-  if (line.kind === "file") return 0;
+function codeWidth(line: Line): number {
+  if (line.kind === "file" || line.kind === "box") return 0;
+  if (line.kind === "quote") return widthOf(line.row.text);
   if (line.kind === "row") return line.row.kind === "hunk" || line.row.kind === "note" ? 0 : widthOf(line.row.text);
   return Math.max(widthOf(line.left?.text ?? ""), widthOf(line.right?.text ?? ""));
 }
-
 /**
  * The furthest the code can scroll: where the longest line on screen ends, less the columns there are
  * to show it in. A line longer than the pane keeps one column for the mark that says it goes on.
@@ -852,7 +902,7 @@ function leftLimit(lines: readonly Line[], heightOf: (index: number) => number, 
   let widest = 0;
   for (let i = top, seen = 0; i < lines.length && seen < height; i++) {
     const line = lines[i]!;
-    if (line.kind !== "box") widest = Math.max(widest, codeWidth(line));
+    widest = Math.max(widest, codeWidth(line));
     seen += heightOf(i);
   }
   return widest <= columns ? 0 : widest - columns + 1;
@@ -931,6 +981,25 @@ function drawCut(frame: Frame, code: Code, row: Row, tokens: readonly Token[] | 
   if (head) text(frame, code.x, y, head, tone(base), clip);
   drawInked(frame, code.x + head.length, y, row.text, body.from, body.text, tokens, tone, base, clip);
   if (whole.more) text(frame, code.x + code.columns - 1, y, MORE_RIGHT, tone(base), clip);
+}
+
+/**
+ * The code an outdated box was written on, quoted back under its anchor: the numbers of the side the box
+ * was written for, the other side's column blank, in the pane's muted ink. It scrolls and wraps with the
+ * patch's own code, so a long line never runs off its section.
+ */
+function drawQuote(frame: Frame, inner: Rect, row: Row, view: DiffView, y: number, tone: (input: StyleInput) => number, muted: StyleInput): void {
+  const code = quotedCode(inner);
+  const figures = `${String(row.old ?? "").padStart(NUMBER_COLUMNS)}${String(row.new ?? "").padStart(NUMBER_COLUMNS)} `;
+  text(frame, inner.x, y, figures, tone(muted), inner);
+  if (!view.wrap) {
+    drawCut(frame, code, row, null, view.left, y, muted, tone, inner);
+    return;
+  }
+  wrappedRows(row, code.columns).forEach((stretch, at) => {
+    if (at > 0) text(frame, code.x - 1, y + at, CONTINUED, tone(muted), inner);
+    text(frame, code.x, y + at, stretch, tone(muted), inner);
+  });
 }
 
 /**
@@ -1340,7 +1409,7 @@ function linkAt(view: DiffView): string | null {
   if (!line || !entry) return null;
   const base = `https://github.com/${view.repo}/blob/${encodeSegments(view.commit)}/${encodeSegments(entry.file.path)}`;
   if (line.kind === "file") return base;
-  if (line.kind === "box") return null;
+  if (line.kind === "box" || line.kind === "quote") return null;
   const number = line.kind === "row" ? (line.row.new ?? line.row.old) : (line.right?.new ?? line.left?.old ?? null);
   return number === null ? null : `${base}#L${number}`;
 }

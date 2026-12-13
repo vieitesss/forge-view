@@ -1,7 +1,8 @@
 // The boxes the Diff draws under a patch row: a Note or a GitHub Comment and the replies under it,
-// each entry a stop the cursor lands on. src/notes.ts says where a box sits and that it is still
-// inline; this module says what a box looks like — the head naming who wrote each entry and when, the
-// Markdown body under it, the bars and rules that close it — and draws it on a row of the patch pane.
+// each entry a stop the cursor lands on. src/notes.ts says where a box sits, and whether its code still
+// stands there; this module says what a box looks like — the head naming who wrote each entry and when,
+// the Markdown body under it, the bars and rules that close it — and draws it on a row of the patch
+// pane, inline or in its Outdated section.
 
 import { drawLines, text, truncate, widthOf, type Frame, type Line, type Rect, type StyleInput } from "tui";
 
@@ -33,30 +34,35 @@ export interface Box {
   side: NoteSide;
   firstLine: number;
   lastLine: number;
+  /** Whether the Diff draws it in its file's Outdated section instead of under its rows: the code it
+   * was written on no longer stands there. */
+  outdated: boolean;
   resolved: boolean;
   /** Whether the box shows one row, its first entry's head and the first line of its body. */
   folded: boolean;
   entries: BoxEntry[];
+  /** The code the box was written on: a Note's stored lines, which is what its Outdated section quotes
+   * back. Empty for an outdated GitHub Comment, whose lines GitHub holds, and unused for an inline box,
+   * whose rows the patch draws itself. */
+  lines: readonly string[];
 }
 
-/**
- * The boxes the Diff draws inline: a pull request's feedback with the outdated one left to its file's
- * Outdated section, in the order `src/notes.ts` placed it.
- */
+/** A pull request's feedback as the Diff draws it: every block one box, inline ones to stand under
+ * their rows and outdated ones in an Outdated section, in the order `src/notes.ts` placed them. */
 export const boxesOf = (feedback: readonly Feedback[]): Box[] =>
-  feedback
-    .filter((entry) => !entry.outdated)
-    .map((entry) => ({
-      kind: entry.kind,
-      id: entry.id,
-      path: entry.path,
-      side: entry.side,
-      firstLine: entry.firstLine,
-      lastLine: entry.lastLine,
-      resolved: entry.resolved,
-      folded: entry.resolved,
-      entries: [{ author: entry.author, createdAt: entry.createdAt, body: entry.body }, ...entry.replies],
-    }));
+  feedback.map((entry) => ({
+    kind: entry.kind,
+    id: entry.id,
+    path: entry.path,
+    side: entry.side,
+    firstLine: entry.firstLine,
+    lastLine: entry.lastLine,
+    outdated: entry.outdated,
+    resolved: entry.resolved,
+    folded: entry.resolved,
+    entries: [{ author: entry.author, createdAt: entry.createdAt, body: entry.body }, ...entry.replies],
+    lines: entry.lines,
+  }));
 
 /** Whether a box of `boxes` covers `line` on `side`: the rows its gutter mark runs over. */
 export const covers = (boxes: readonly Box[], side: NoteSide, line: number | null): boolean =>

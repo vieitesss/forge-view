@@ -17,6 +17,8 @@ afterEach(() => usePalette(LIGHT));
 const REPO = "acme/busy";
 const NUMBER = 7;
 const HEAD = "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678";
+/** The commit a later push leaves the PR's head at. */
+const NEXT_HEAD = "b2c3d4e5f60718293a4b5c6d7e8f90123456789";
 
 const MINUTE = 60_000;
 const ago = (ms: number): string => new Date(EPOCH - ms).toISOString();
@@ -53,6 +55,12 @@ const commit = (oid: string): Commit => ({
 const PATCH = ["@@ -1,3 +1,4 @@", " same line", "-old line", "+new line", "+extra line"].join("\n");
 
 const changed = (path: string, patch: string | null): ChangedFile => ({ path, additions: 1, deletions: 1, patch });
+
+/** A patch whose `+extra line` the later push rewrote: the Note on it no longer stands there. */
+const REWRITTEN = ["@@ -1,3 +1,4 @@", " same line", "-old line", "+new line", "+rewritten line"].join("\n");
+
+/** A patch that adds a line under `+extra line`, leaving every row above it where it was. */
+const APPENDED = ["@@ -1,3 +1,5 @@", " same line", "-old line", "+new line", "+extra line", "+one more line"].join("\n");
 
 /** The PR's detail: one file, its patch, and the commit its head is at. */
 const detail = (files: ChangedFile[] = [changed("src/claims.ts", PATCH)], extra: Partial<ItemDetail> = {}): ItemDetail => ({
@@ -94,6 +102,9 @@ interface Page {
   press: (...keys: string[]) => void;
   /** The whole screen, one string per row. */
   screen: () => string[];
+  /** A later push: the Store's detail replaced by `next`, as a refresh of the Item leaves it, and the
+   * frame drawn again. */
+  push: (next: ItemDetail) => void;
 }
 
 /**
@@ -159,6 +170,10 @@ const show = (
       settle();
     },
     screen: settle,
+    push: (next) => {
+      store.putItem(REPO, NUMBER, next);
+      settle();
+    },
   };
 };
 
@@ -309,10 +324,18 @@ test("a resolved GitHub Comment starts folded, as GitHub folds it", () => {
   expect(page.screen().join("\n")).toContain("It does, on purpose.");
 });
 
-test("an outdated GitHub Comment is not drawn inline", () => {
+test("an outdated GitHub Comment is drawn in the Outdated section, marked GitHub, with its path and lines", () => {
   const page = show({ detail: detail(undefined, { reviewThreads: [thread({ outdated: true, line: null })] }) });
 
-  expect(page.screen().join("\n")).not.toContain("This drops the retry.");
+  const lines = page.screen();
+  const section = at(lines, "Outdated");
+  expect(section).toBeGreaterThan(at(lines, "extra line"));
+  // A GitHub Comment has no code of its own to quote back: its path and lines stand where a Note's code
+  // would, and the box under it is marked GitHub as the inline one is.
+  expect(at(lines, "src/claims.ts · line 3")).toBeGreaterThan(section);
+  expect(at(lines, "src/claims.ts · line 3")).toBeLessThan(at(lines, "rev · 2m ago"));
+  expect(lines[at(lines, "rev · 2m ago")]).toContain("rev · 2m ago · GitHub");
+  expect(at(lines, "This drops the retry.")).toBeGreaterThan(section);
 });
 
 test("a Note's markdown body is drawn as markdown", () => {
@@ -337,4 +360,53 @@ test("a reply an agent wrote appears on the next draw, leaving the cursor where 
   // The box grew under the cursor instead of the view being built again, so space still folds it.
   page.press(" ");
   expect(page.screen().join("\n")).not.toContain("Twice, when the first is slow.");
+});
+
+test("a Note a later push made outdated moves to its file's Outdated section, with the code it was written on", () => {
+  const page = show();
+  page.note();
+  // Before the push the Note stands inline, under the row it is about.
+  expect(at(page.screen(), "Does this retry twice?")).toBeGreaterThan(at(page.screen(), "extra line"));
+
+  page.push(detail([changed("src/claims.ts", REWRITTEN)], { commits: [commit(NEXT_HEAD)] }));
+
+  const lines = page.screen();
+  const section = at(lines, "Outdated");
+  // The section comes last in the file's patch, and the box is under it, never inline.
+  expect(section).toBeGreaterThan(at(lines, "rewritten line"));
+  expect(at(lines, "Does this retry twice?")).toBeGreaterThan(section);
+  // The code it was written on is quoted back on its own side's number, above the box.
+  const quoted = at(lines, "extra line");
+  expect(quoted).toBeGreaterThan(section);
+  expect(quoted).toBeLessThan(at(lines, "Does this retry twice?"));
+  expect(lines[quoted]).toMatch(/┃\s+3\s+extra line/);
+  expect(lines[quoted + 1]).toContain("╭─");
+});
+
+test("a Note whose lines a later push left alone stays inline, and makes no section", () => {
+  const page = show();
+  page.note();
+  page.push(detail([changed("src/claims.ts", APPENDED)], { commits: [commit(NEXT_HEAD)] }));
+
+  const lines = page.screen();
+  expect(at(lines, "Outdated")).toBe(-1);
+  // The box still follows the row it is about, before the line the push added under it.
+  expect(at(lines, "Does this retry twice?")).toBeGreaterThan(at(lines, "extra line"));
+  expect(at(lines, "Does this retry twice?")).toBeLessThan(at(lines, "one more line"));
+});
+
+test("outdated feedback on a file the PR no longer changes gets the Diff's own section, at the end", () => {
+  const page = show();
+  page.note();
+  // The push drops the Note's file altogether: nothing of it is on the Diff to hang a section under.
+  page.push(detail([changed("src/other.ts", ["@@ -1,2 +1,2 @@", "-gone line", "+kept line"].join("\n"))], { commits: [commit(NEXT_HEAD)] }));
+
+  const lines = page.screen();
+  const section = at(lines, "Outdated · files this PR no longer changes");
+  expect(section).toBeGreaterThan(at(lines, "kept line"));
+  // No header above names the file, so the box says its path and lines, and quotes its code.
+  expect(at(lines, "src/claims.ts · line 3")).toBeGreaterThan(section);
+  const quoted = at(lines, "extra line");
+  expect(quoted).toBeGreaterThan(at(lines, "src/claims.ts · line 3"));
+  expect(at(lines, "Does this retry twice?")).toBeGreaterThan(quoted);
 });
