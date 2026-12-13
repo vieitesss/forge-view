@@ -42,6 +42,10 @@ it cannot make. Each rule names the review finding that produced it.
   narrow widths (1 to 8) with an indent beside a wide character. (A code row overflowed a 3-column
   pane, the Diff's number tint blanked the border below 10 columns, and the first narrow cut hung on
   a nested list holding CJK at 3 columns.)
+- State held as row indexes (a cursor, a `V` selection) ends or moves whenever the rows under it
+  move, by a key or by a fresh read of the data, so it never names rows it no longer covers. Compare
+  the row layout before and after, never a list of keys. (A Note's reply written by `fv` pushed a
+  selection onto the lines above it, and a key list ended a selection on keys that moved nothing.)
 - A test proves a TUI key through the app's key path and the drawn frame, never by calling a
   screen's `key()` directly or reading its state fields (`.caret`, `.folded`, `.tree.cursor`).
 - A change that adds, removes or rewords a key updates the footer, the `?` help and
