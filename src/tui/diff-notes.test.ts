@@ -669,14 +669,14 @@ test("ctrl+s on a body that says nothing refuses it, and the box stays open", ()
   page.press("ctrl+s");
 
   const empty = page.screen();
-  expect(at(empty, "write the Note first")).toBeGreaterThan(0);
+  expect(at(empty, "write something first")).toBeGreaterThan(0);
   expect(at(empty, "Note on src/claims.ts line 1")).toBeGreaterThan(0);
   expect(page.store.notesOn(REPO, NUMBER)).toEqual([]);
 
   // Spaces are nothing said, as the store reads a body.
   page.app.type("   ");
   page.press("ctrl+s");
-  expect(page.screen().join("\n")).toContain("write the Note first");
+  expect(page.screen().join("\n")).toContain("write something first");
   expect(page.store.notesOn(REPO, NUMBER)).toEqual([]);
 });
 
@@ -705,4 +705,217 @@ test("enter breaks the body's line, and the box draws each on its own row", () =
   // The store keeps the line break; the box lays the body out as the Markdown it is.
   expect(page.store.notesOn(REPO, NUMBER)[0]?.body).toBe("first line\nsecond line");
   expect(at(page.screen(), "first line second line")).toBeGreaterThan(0);
+});
+
+test("r on a Note opens the composer for a reply, which ctrl+s writes under the Note", () => {
+  const page = show();
+  page.note();
+  // The box is where `n` walks to, and `r` answers it from there.
+  page.press("n", "r");
+
+  const writing = page.screen();
+  expect(at(writing, "Reply on src/claims.ts line 3")).toBeGreaterThan(0);
+  expect(writing.at(-1)).toContain("ctrl+s save");
+  page.app.type("Twice, when the first is slow.");
+  page.press("ctrl+s");
+
+  const lines = page.screen();
+  expect(page.store.notesOn(REPO, NUMBER)[0]?.replies.map((answer) => [answer.author, answer.body])).toEqual([
+    ["owner", "Twice, when the first is slow."],
+  ]);
+  // The reply is an entry of the same box, under the Note's own body.
+  expect(at(lines, "Twice, when the first is slow.")).toBeGreaterThan(at(lines, "Does this retry twice?"));
+  expect(lines.join("\n").match(/╭/g)?.length).toBe(1);
+});
+
+test("ctrl+s on a reply that says nothing refuses it, and the box stays open", () => {
+  const page = show();
+  page.note();
+  page.press("n", "r", "ctrl+s");
+
+  const lines = page.screen();
+  expect(at(lines, "write something first")).toBeGreaterThan(0);
+  expect(at(lines, "Reply on src/claims.ts line 3")).toBeGreaterThan(0);
+  expect(page.store.notesOn(REPO, NUMBER)[0]?.replies).toEqual([]);
+});
+
+test("e on the owner's Note opens the composer on its body, and ctrl+s writes the new one", () => {
+  const page = show();
+  page.note();
+  page.press("n", "e");
+
+  const writing = page.screen();
+  expect(at(writing, "Edit Note on src/claims.ts line 3")).toBeGreaterThan(0);
+  // The box opens on what the Note says, with the caret at the end of it.
+  expect(at(writing, "Does this retry twice?")).toBeGreaterThan(0);
+  page.app.type("!");
+  page.press("ctrl+s");
+
+  const lines = page.screen();
+  expect(page.store.notesOn(REPO, NUMBER)[0]?.body).toBe("Does this retry twice?!");
+  expect(at(lines, "Does this retry twice?!")).toBeGreaterThan(0);
+  expect(lines[at(lines, "you ·")]).toContain("you ·");
+  // One box, still: the edit changed what the Note says, not how many Notes there are.
+  expect(lines.join("\n").match(/╭/g)?.length).toBe(1);
+});
+
+test("e on the owner's own reply edits it and leaves the Note as it says", () => {
+  const page = show();
+  const note = page.note();
+  reply(page.store, note.id, "Because the SDK retries.", "owner");
+
+  // The reply is the box's last entry, which is where the cursor lands from the bottom.
+  page.press("G", "e");
+  expect(at(page.screen(), "Edit reply on src/claims.ts line 3")).toBeGreaterThan(0);
+  page.app.type(" Once.");
+  page.press("ctrl+s");
+
+  const [edited] = page.store.notesOn(REPO, NUMBER);
+  expect(edited?.replies.map((answer) => answer.body)).toEqual(["Because the SDK retries. Once."]);
+  expect(edited?.body).toBe("Does this retry twice?");
+  expect(page.screen().join("\n")).toContain("Because the SDK retries. Once.");
+});
+
+test("e and d on an agent's reply are refused, and the store keeps it", () => {
+  const page = show();
+  const note = page.note();
+  reply(page.store, note.id, "Twice, when the first is slow.", "agent");
+  const refused = "you can edit and delete only your own Notes and replies";
+
+  page.press("G", "e");
+  expect(at(page.screen(), refused)).toBeGreaterThan(0);
+  expect(at(page.screen(), "Edit reply on")).toBe(-1);
+
+  page.press("d");
+  expect(at(page.screen(), refused)).toBeGreaterThan(0);
+  expect(at(page.screen(), "Delete the reply? y/n")).toBe(-1);
+  expect(page.store.notesOn(REPO, NUMBER)[0]?.replies.map((answer) => answer.body)).toEqual(["Twice, when the first is slow."]);
+});
+
+test("d asks before it deletes: y deletes the Note, and any other key keeps it", () => {
+  const page = show();
+  page.note();
+  page.press("n", "d");
+  expect(at(page.screen(), "Delete the Note? y/n")).toBeGreaterThan(0);
+
+  // Any other key answers the question with a no, and the Note stands.
+  page.press("n");
+  expect(page.store.notesOn(REPO, NUMBER)).toHaveLength(1);
+  expect(at(page.screen(), "Does this retry twice?")).toBeGreaterThan(0);
+  expect(at(page.screen(), "Delete the Note? y/n")).toBe(-1);
+
+  page.press("d", "y");
+  expect(page.store.notesOn(REPO, NUMBER)).toEqual([]);
+  expect(page.screen().join("\n")).not.toContain("Does this retry twice?");
+});
+
+test("d then y deletes a reply and leaves the Note it answered", () => {
+  const page = show();
+  const note = page.note();
+  reply(page.store, note.id, "Because the SDK retries.", "owner");
+
+  page.press("G", "d");
+  expect(at(page.screen(), "Delete the reply? y/n")).toBeGreaterThan(0);
+  page.press("y");
+
+  const [kept] = page.store.notesOn(REPO, NUMBER);
+  expect(kept?.replies).toEqual([]);
+  expect(kept?.body).toBe("Does this retry twice?");
+  expect(page.screen().join("\n")).not.toContain("Because the SDK retries.");
+});
+
+test("deleting a Note takes its box and the replies under it", () => {
+  const page = show();
+  const note = page.note();
+  reply(page.store, note.id, "Twice, when the first is slow.", "agent");
+
+  page.press("n", "d", "y");
+  const lines = page.screen();
+  expect(page.store.notesOn(REPO, NUMBER)).toEqual([]);
+  expect(lines.join("\n")).not.toContain("Does this retry twice?");
+  expect(lines.join("\n")).not.toContain("Twice, when the first is slow.");
+  expect(lines.join("\n")).not.toContain("╭");
+});
+
+test("x resolves the Note under the cursor, folding its box, and x again opens it", () => {
+  const page = show();
+  page.note();
+  page.press("n", "x");
+
+  const folded = page.screen();
+  expect(page.store.notesOn(REPO, NUMBER)[0]?.resolved).toBe(true);
+  expect(at(folded, "▸ you · 0m ago · resolved · Does this retry twice?")).toBeGreaterThan(0);
+  expect(folded.join("\n")).not.toContain("╰─");
+
+  page.press("x");
+  const opened = page.screen();
+  expect(page.store.notesOn(REPO, NUMBER)[0]?.resolved).toBe(false);
+  expect(at(opened, "▸ you ·")).toBe(-1);
+  expect(at(opened, "you · 0m ago")).toBeGreaterThan(0);
+  expect(opened.join("\n")).toContain("Does this retry twice?");
+  expect(opened.join("\n")).toContain("╰─");
+});
+
+test("r and x work on an outdated Note in its file's Outdated section", () => {
+  const page = show();
+  page.note(on(3, ["a line the head replaced"], "On code long gone"));
+  // Nothing of the Note stands inline: the box is in the section under the patch.
+  expect(at(page.screen(), "Outdated")).toBeGreaterThan(0);
+
+  page.press("n", "r");
+  expect(at(page.screen(), "Reply on src/claims.ts line 3")).toBeGreaterThan(0);
+  page.app.type("Answered anyway.");
+  page.press("ctrl+s");
+  expect(page.store.notesOn(REPO, NUMBER)[0]?.replies.map((answer) => answer.body)).toEqual(["Answered anyway."]);
+  const lines = page.screen();
+  expect(at(lines, "Answered anyway.")).toBeGreaterThan(at(lines, "Outdated"));
+
+  // The cursor is on the box the reply landed in, so x resolves the Note it belongs to.
+  page.press("x");
+  expect(page.store.notesOn(REPO, NUMBER)[0]?.resolved).toBe(true);
+  expect(page.screen().find((line) => /▸ you ·/.test(line)) ?? "").toContain("resolved");
+});
+
+test("r, e, d and x on a GitHub Comment are refused, and nothing is written", () => {
+  const page = show({ detail: detail(undefined, { reviewThreads: [thread()] }) });
+  page.press("n");
+  for (const key of ["r", "e", "d", "x"]) {
+    page.press(key);
+    expect(at(page.screen(), "GitHub Comments are read-only in Forge View")).toBeGreaterThan(0);
+  }
+
+  const lines = page.screen();
+  expect(page.store.notesOn(REPO, NUMBER)).toEqual([]);
+  expect(at(lines, "Reply on")).toBe(-1);
+  expect(at(lines, "Delete the")).toBe(-1);
+  // The box is GitHub's to hold: still drawn, open, with the conversation under it.
+  expect(at(lines, "This drops the retry.")).toBeGreaterThan(0);
+  expect(lines.join("\n")).toContain("It does, on purpose.");
+});
+
+test("d off a box still pages the Diff", () => {
+  const rows = Array.from({ length: 40 }, (_, at) => ` line ${at + 1} #`);
+  const page = show({ detail: detail([changed("src/claims.ts", ["@@ -1,40 +1,40 @@", ...rows].join("\n"))]) });
+
+  // The cursor opens on the file's header, and the patch's first rows are under it.
+  expect(at(page.screen(), "line 1 #")).toBeGreaterThan(0);
+  // `d` off a box is half a page down, as it has always been: once the cursor passes the pane's last
+  // row, the rows it moved over are off the top.
+  for (let at = 0; at < 4; at++) page.press("d");
+  expect(at(page.screen(), "line 1 #")).toBe(-1);
+  expect(at(page.screen(), "line 40 #")).toBe(-1);
+});
+
+test("the delete question dies with a key the page answers itself", () => {
+  const page = show();
+  page.note();
+  page.press("n", "d");
+  expect(at(page.screen(), "Delete the Note? y/n")).toBeGreaterThan(0);
+
+  // The tabs are the page's, not the Diff's: leaving the question behind with them, `y` is the page's
+  // copy link again when the Diff comes back.
+  page.press("1", "3");
+  expect(at(page.screen(), "Delete the Note? y/n")).toBe(-1);
+  page.press("y");
+  expect(page.store.notesOn(REPO, NUMBER)).toHaveLength(1);
 });

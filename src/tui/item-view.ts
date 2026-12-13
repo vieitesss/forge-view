@@ -19,7 +19,7 @@ import {
 } from "../github/index.ts";
 import { ago } from "../home.ts";
 import { itemMark, type Tone } from "../marks.ts";
-import { createNote, feedbackOn, notesOn } from "../notes.ts";
+import { createNote, deleteNote, deleteReply, editNote, editReply, feedbackOn, notesOn, reopenNote, reply, resolveNote } from "../notes.ts";
 import type { Poller } from "../poller/index.ts";
 import type { Store } from "../store/index.ts";
 import { cutLeft } from "./cells.ts";
@@ -40,6 +40,7 @@ import {
   revealLine,
   type DiffRemembered,
   type DiffView,
+  type NoteActions,
 } from "./diff-view.ts";
 import { boxesOf } from "./diff-notes.ts";
 import { dividerKey, dividerMouse, type Divider, type DividerRoom } from "./divider.ts";
@@ -217,6 +218,9 @@ const DIFF_KEYS: ReadonlySet<string> = new Set([
   "y",
   "V",
   "c",
+  "r",
+  "e",
+  "x",
 ]);
 
 const diffOwns = (key: Key): boolean => {
@@ -366,6 +370,21 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
   };
 
   /**
+   * What the Diff writes Notes through: the owner at the keyboard writes every row the owner may
+   * write, `fv` writes the agent's through the same store, and `src/notes.ts` owns who may write what.
+   */
+  const diffNotes: NoteActions = {
+    write: (anchor, body) => createNote(deps.store, { repo, number, anchor, author: "owner", body }),
+    reply: (note, body) => reply(deps.store, note, body, "owner"),
+    editNote: (note, body) => editNote(deps.store, note, body),
+    editReply: (id, body) => editReply(deps.store, id, body),
+    deleteNote: (note) => deleteNote(deps.store, note),
+    deleteReply: (id) => deleteReply(deps.store, id),
+    resolve: (note) => resolveNote(deps.store, note),
+    reopen: (note) => reopenNote(deps.store, note),
+  };
+
+  /**
    * The Diff's view of a PR's files: the store's remembered choices the first time, and the view's
    * own after that, so a refresh that rebuilds it keeps the choices the owner made.
    */
@@ -408,8 +427,7 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
       // A Note is anchored to the PR's head, which is what says later whether the lines it was written
       // on still stand; the last commit the detail knows is the head of a detail GitHub sent none for.
       head: detail.headRefOid ?? detail.commits.at(-1)?.oid ?? null,
-      // The owner at the keyboard writes the Notes: `fv` writes the agent's, through the same store.
-      write: (anchor, body) => createNote(deps.store, { repo, number, anchor, author: "owner", body }),
+      notes: diffNotes,
     });
     diffStamp = files;
     diffSaid = said;
@@ -854,16 +872,19 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
       return mouseKey(input, frame);
     }
 
-    // A held `z` on the Diff dies with every key the page answers itself, because only `diffKey`
-    // forgets it and those keys never reach it: `z 1 3 space` folds, it does not finish a `z space`.
-    const forgetZ = (): void => {
-      if (diffView !== null) diffView.halfZ = false;
+    // The Diff's own state that only `diffKey` tends dies with every key the page answers itself,
+    // because those keys never reach it: a held `z` is half a fold (`z 1 3 space` folds, it does not
+    // finish a `z space`), and `d`'s question has been left behind with the box it was about.
+    const forgetDiff = (): void => {
+      if (diffView === null) return;
+      diffView.halfZ = false;
+      diffView.deleting = null;
     };
 
     const tab = (to: Tab): true => {
       state.tab = to;
       state.chord.forget();
-      forgetZ();
+      forgetDiff();
       return true;
     };
     // A held `g` waits for its chord; anything else forgets it. The page keeps the one `g` state:
@@ -871,7 +892,7 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
     const chord = state.chord.feed(input);
     if (chord === "held") {
       // The page holds this `g`, so the Diff hears nothing of it: `z g space` folds.
-      forgetZ();
+      forgetDiff();
       return true;
     }
     if (chord === "gg") {

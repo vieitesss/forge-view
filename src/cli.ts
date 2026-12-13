@@ -350,7 +350,7 @@ function feedbackBlock(entry: Feedback): string[] {
  * reads for itself. The times the Diff draws as ages stay out of it, so an agent that parses the
  * listing is given no field it did not ask for.
  */
-export interface PrintedBlock extends Omit<Feedback, "createdAt" | "replies"> {
+export interface PrintedBlock extends Omit<Feedback, "createdAt" | "note" | "replies"> {
   replies: Array<{ author: string; body: string }>;
 }
 

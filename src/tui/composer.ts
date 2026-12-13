@@ -23,8 +23,8 @@ const LEAST_COLUMNS = 12;
 const LEAST_ROWS = 4;
 
 /** What the box says to a save with nothing typed: the store refuses the body, and the box stays
- * open on the words so the owner does not lose the anchor to a stray `ctrl+s`. */
-export const NEEDS_BODY = "write the Note first";
+ * open on the words so the owner does not lose what it was opened on to a stray `ctrl+s`. */
+export const NEEDS_BODY = "write something first";
 
 /** What the footer says while the composer holds the page, and while `?` says it in full. */
 export const COMPOSER_LINE = "enter new line · ctrl+s save · esc discard";
@@ -35,7 +35,7 @@ export const COMPOSER_SECTIONS: readonly HelpSection[] = [
     name: "Note composer",
     entries: [
       ["enter", "start a new line"],
-      ["ctrl+s", "write the Note"],
+      ["ctrl+s", "write what the box is for"],
       ["esc", "discard it and close the box"],
     ],
   },
@@ -48,17 +48,28 @@ export const COMPOSER_SECTIONS: readonly HelpSection[] = [
   },
 ];
 
-/** A Note being written: the lines it is anchored to, the body so far, where the caret stands in that
- * body in characters from its start, and what the last save refused it for. */
+/** What `ctrl+s` writes, as the Diff answers it through `src/notes.ts`: a new Note on the anchor the box
+ * was opened at, a reply to a Note, or a new body for a Note or for one of its replies. */
+export type ComposeSave =
+  | { kind: "note"; anchor: NoteAnchor }
+  | { kind: "reply"; note: number }
+  | { kind: "editNote"; note: number }
+  | { kind: "editReply"; reply: number };
+
+/** A Note being written: what the box says it is writing, the body so far, where the caret stands in
+ * that body in characters from its start, and what the last save refused it for. */
 export interface Composer {
-  anchor: NoteAnchor;
+  /** The box's border: the lines it is about and the one thing it writes. */
+  title: string;
+  save: ComposeSave;
   body: string;
   caret: number;
   error: string | null;
 }
 
-/** A composer on `anchor`, its caret at the start of an empty body. */
-export const startComposer = (anchor: NoteAnchor): Composer => ({ anchor, body: "", caret: 0, error: null });
+/** A composer titled `title`, its caret at the start of an empty body — or at the end of the body it
+ * was opened on to change. */
+export const startComposer = (title: string, save: ComposeSave, body = ""): Composer => ({ title, save, body, caret: body.length, error: null });
 
 /** What a key did to the composer: it took it and the body is as it left it, it saved the body, it
  * discarded it, or the key is the app's — `?` opens the help the composer's own keys are read in,
@@ -110,11 +121,9 @@ export function composerBox(pane: Rect): Rect | null {
   return pane.columns < LEAST_COLUMNS || pane.rows < LEAST_ROWS ? null : { ...pane };
 }
 
-/** What the box's border says the Note is written on: its file and the lines of it. */
-const titleOf = (anchor: NoteAnchor): string => {
-  const range = anchor.firstLine === anchor.lastLine ? `line ${anchor.firstLine}` : `lines ${anchor.firstLine}–${anchor.lastLine}`;
-  return `Note on ${anchor.path} ${range}`;
-};
+/** What a box's border names the lines it is about by: `src/claims.ts line 3`, `src/claims.ts lines 3–4`. */
+export const linesNamed = (path: string, firstLine: number, lastLine: number): string =>
+  `${path} ${firstLine === lastLine ? `line ${firstLine}` : `lines ${firstLine}–${lastLine}`}`;
 
 /** One row of a body as the box draws it: the stretch of a line it holds, and the character in the
  * body that stretch starts at. */
@@ -145,7 +154,7 @@ function bodyRows(body: string, columns: number): BodyRow[] {
  */
 export function drawComposer(frame: Frame, box: Rect, composer: Composer): void {
   const { styles } = frame;
-  const inner = drawFloatingBox(frame, box, { title: titleOf(composer.anchor), note: composer.error ?? "" }, box);
+  const inner = drawFloatingBox(frame, box, { title: composer.title, note: composer.error ?? "" }, box);
   if (inner.columns <= 0 || inner.rows <= 0) return;
   const plain = styles.style({});
   // The body as the box measures it: a tab is one cell and one character, so its rows and the

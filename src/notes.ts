@@ -99,6 +99,12 @@ export const parseNoteId = (text: string): number | null => {
 const said = (body: string): boolean => body.trim() !== "";
 
 /**
+ * Whether the owner at the keyboard may edit or delete what an entry says. Only the owner's own rows
+ * are the owner's: an agent replies, resolves and reopens, and its rows stay as it wrote them.
+ */
+export const ownerWrote = (author: string): boolean => author === "owner";
+
+/**
  * Writes a Note on a pull request's lines, refusing a body that says nothing and a repository outside
  * the Allowlist. The Note goes back as the store now holds it.
  */
@@ -129,7 +135,7 @@ export function editNote(store: Store, id: number, body: string): NoteWrite {
   if (!said(body)) return { outcome: "empty-body" };
   const held = store.note(id);
   if (held === null) return { outcome: "unknown" };
-  if (held.author !== "owner") return { outcome: "not-yours" };
+  if (!ownerWrote(held.author)) return { outcome: "not-yours" };
   const written = store.editNote(id, body);
   return written === null ? { outcome: "unknown" } : { outcome: "written", note: written };
 }
@@ -141,7 +147,7 @@ export function editNote(store: Store, id: number, body: string): NoteWrite {
 export function deleteNote(store: Store, id: number): NoteWrite {
   const held = store.note(id);
   if (held === null) return { outcome: "unknown" };
-  if (held.author !== "owner") return { outcome: "not-yours" };
+  if (!ownerWrote(held.author)) return { outcome: "not-yours" };
   return store.deleteNote(id) ? { outcome: "deleted" } : { outcome: "unknown" };
 }
 
@@ -153,7 +159,7 @@ export function editReply(store: Store, id: number, body: string): NoteWrite {
   if (!said(body)) return { outcome: "empty-body" };
   const held = store.reply(id);
   if (held === null) return { outcome: "unknown" };
-  if (held.author !== "owner") return { outcome: "not-yours" };
+  if (!ownerWrote(held.author)) return { outcome: "not-yours" };
   const written = store.editReply(id, body);
   return written === null ? { outcome: "unknown" } : { outcome: "written", note: written };
 }
@@ -162,7 +168,7 @@ export function editReply(store: Store, id: number, body: string): NoteWrite {
 export function deleteReply(store: Store, id: number): NoteWrite {
   const held = store.reply(id);
   if (held === null) return { outcome: "unknown" };
-  if (held.author !== "owner") return { outcome: "not-yours" };
+  if (!ownerWrote(held.author)) return { outcome: "not-yours" };
   return store.deleteReply(id) ? { outcome: "deleted" } : { outcome: "unknown" };
 }
 
@@ -241,6 +247,9 @@ export interface Feedback {
   kind: "note" | "github";
   /** `n12` for a Note; `github` for a GitHub Comment, the id a write refuses. */
   id: string;
+  /** The store's own id for a Note, which its reply, edit, delete and resolve take; null for a GitHub
+   * Comment, which Forge View only reads. */
+  note: number | null;
   /** Who wrote the body: `owner` or `agent` for a Note, a GitHub login for a GitHub Comment, `ghost`
    * when GitHub gave none. */
   author: string;
@@ -262,7 +271,9 @@ export interface Feedback {
   body: string;
   /** When the body was written: the TUI draws it as an age, as the History draws a comment's. */
   createdAt: Date;
-  replies: Array<{ author: string; body: string; createdAt: Date }>;
+  /** The replies under it, oldest first: the store's id for a Note's, null for a GitHub Comment's, which
+   * GitHub holds and Forge View never writes. */
+  replies: Array<{ id: number | null; author: string; body: string; createdAt: Date }>;
 }
 
 /** The id a GitHub Comment is listed under, and the one a write refuses. */
@@ -287,6 +298,7 @@ export function feedbackOn(store: Store, repo: string, number: number, detail: I
       {
         kind: "note",
         id: noteId(note.id),
+        note: note.id,
         author: note.author,
         path: note.anchor.path,
         side: note.anchor.side,
@@ -299,7 +311,7 @@ export function feedbackOn(store: Store, repo: string, number: number, detail: I
         lines: note.anchor.lines,
         body: note.body,
         createdAt: note.createdAt,
-        replies: note.replies.map((answer) => ({ author: answer.author, body: answer.body, createdAt: answer.createdAt })),
+        replies: note.replies.map((answer) => ({ id: answer.id, author: answer.author, body: answer.body, createdAt: answer.createdAt })),
       },
     ];
   });
@@ -320,6 +332,7 @@ export function feedbackOn(store: Store, repo: string, number: number, detail: I
         {
           kind: "github",
           id: GITHUB,
+          note: null,
           author: first.author ?? GHOST_AUTHOR,
           path,
           side,
@@ -333,6 +346,7 @@ export function feedbackOn(store: Store, repo: string, number: number, detail: I
           body: first.body,
           createdAt: new Date(first.createdAt),
           replies: answers.map((answer) => ({
+            id: null,
             author: answer.author ?? GHOST_AUTHOR,
             body: answer.body,
             createdAt: new Date(answer.createdAt),

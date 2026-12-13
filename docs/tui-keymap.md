@@ -2,7 +2,8 @@
 
 Key bindings for the TUI front end, matching the `help()` entries in `src/tui/`. `?` draws them as
 the named sections this file's headings name — `Everywhere`, `Home`, `Repository view`, `Item page`,
-`History`, `Diff`, `Diff, tree focused`, `Diff, diff focused`, `Note composer`, `Search` — under a title
+`History`, `Diff`, `Diff, tree focused`, `Diff, diff focused`, `Diff, on a box`, `Note composer`,
+`Search` — under a title
 that names
 the screen (`Keys on the Diff`). Each heading's table names every key its help section draws, so a
 key every screen answers is in `Everywhere` and in the section of the screen that answers it.
@@ -126,6 +127,7 @@ The keys that work whichever pane has the focus.
 | `w` | turn line wrapping on or off (remembered) |
 | `V` | start selecting the cursor's line, to write a Note on more than one |
 | `c` | write a Note on the selection, or on the cursor's line |
+| `r` / `e` / `d` / `x` | on a box: reply to the Note, edit or delete one of its rows, or resolve it (see below) |
 | `j`/`k` | while a selection is held, take it a line further, stopping at its hunk's edge |
 | `o`/`y` | open or copy a link to the file at the cursor's line on GitHub |
 | `esc` | cancel the selection; otherwise go back |
@@ -145,18 +147,33 @@ The keys that work whichever pane has the focus.
 | `h`/`l` | scroll sideways (nothing to scroll when wrapping) |
 | `0` | return to the first column |
 
+#### Diff, on a box
+
+A box is a Note or a GitHub Comment, drawn under the lines it covers or in an Outdated section;
+`n`/`N` walk them, and these keys act on the one the cursor's row is part of — its Note, or a reply
+under it. A GitHub Comment is GitHub's, so `r`, `e`, `d` and `x` on one are refused with a short
+message and nothing is written. Off a box, `d` is the half page it is everywhere else.
+
+| Key | Action |
+|---|---|
+| `r` | open the composer for a reply to the Note; `ctrl+s` saves it, `esc` discards it |
+| `e` | open the composer on the Note's or the reply's own body, yours only; an agent's row is refused |
+| `d` | delete the Note and its replies, or one reply, yours only; `Delete the Note? y/n` first, where `y` deletes and any other key keeps it |
+| `x` | resolve the Note, folding its box, or reopen it, unfolding it |
+
 #### Note composer
 
-What `c` opens over the Diff: a Note's body, on the lines the box's border names. It holds every
-key while it is open, the mouse included — `?` and `ctrl-c` are the two the app still answers.
+What `c` opens over the Diff — and `r` and `e` on a box: a Note's body, on the lines the box's border
+names. It holds every key while it is open, the mouse included — `?` and `ctrl-c` are the two the app
+still answers.
 
 | Key | Action |
 |---|---|
 | `enter` | start a new line |
 | `backspace`, `delete`, `ctrl-w`, `ctrl-k`, `alt-b`/`alt-f`, `←`/`→`, `home`/`end` | edit the body, as Search's query row does |
 | paste | the lines as they were copied |
-| `ctrl+s` | write the Note; a body that says nothing is refused and the box stays open |
-| `esc` | discard the Note and close the box |
+| `ctrl+s` | write what the box is for: the Note, the reply, or the body it was opened on |
+| `esc` | discard what the box holds and close it |
 | `?` | the keys above, over the box |
 | `ctrl-c` | quit |
 
