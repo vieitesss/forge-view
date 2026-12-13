@@ -8,6 +8,7 @@ import { DIFF_HINTS, DIFF_SECTIONS, builtLineLists, createDiffView, diffKey, dif
 import { FRAME_LINES, tokenisedLines } from "../diff-ink.ts";
 import { DARK, LIGHT, palette, usePalette } from "./palette.ts";
 import type { PaneIntent } from "./screen.ts";
+import type { TabTitle } from "./chrome.ts";
 
 /** The sketch's PR: a workflow file, a nested directory of two files, a second directory, a
  * binary file GitHub sends no patch for, and the lock file that starts folded. */
@@ -119,6 +120,8 @@ const show = (
     commit?: string;
     /** The first file's path on this fixture: how the tests find the diff pane's left edge. */
     first?: string;
+    /** The title the page puts on the code pane: the Diff builds none of its own. */
+    title?: TabTitle;
   } = {},
 ): Screen => {
   const links: PaneIntent[] = [];
@@ -131,7 +134,15 @@ const show = (
   const app = createTestApp({
     columns: options.columns ?? 120,
     rows: options.rows ?? 40,
-    view: (frame) => drawDiff(frame, options.area === undefined ? frame.rect : { ...frame.rect, columns: options.area }, view, frame.theme, EPOCH),
+    view: (frame) =>
+      drawDiff(
+        frame,
+        options.area === undefined ? frame.rect : { ...frame.rect, columns: options.area },
+        view,
+        frame.theme,
+        EPOCH,
+        options.title ?? { number: "3", words: "Diff" },
+      ),
     keys: (key) => {
       const answer = diffKey(view, key);
       if (typeof answer === "object") links.push(answer);
@@ -357,7 +368,8 @@ test("the panes are square boxes, the tree titled Files, the keys' border heavy 
   expect(screen.app.cell(0, filesY).dim).toBe(false);
   const titleX = row.indexOf("Files");
   expect(screen.app.cell(titleX, filesY).fg).toBe(defaultTheme.primary.fg ?? "default");
-  // The patch is boxed too, with no name of its own, and single while the tree has the keys.
+  // The patch is boxed too, with the tab's title the page gave it, and single while the tree has the
+  // keys.
   const patchX = edge + 1;
   expect(row[patchX]).toBe("┌");
   expect(screen.app.cell(patchX, filesY).dim).toBe(true);
@@ -371,6 +383,25 @@ test("the panes are square boxes, the tree titled Files, the keys' border heavy 
   expect(screen.app.cell(afterRow.indexOf("Files"), at(after, "Files")).dim).toBe(true);
   expect(afterRow[patchX]).toBe("┏");
   expect(screen.app.cell(patchX, at(after, "Files")).dim).toBe(false);
+});
+
+test("the code pane is titled with the tab the page names, and the tree keeps its own name", () => {
+  // The Diff builds no title of its own: the page that owns the tab hands it over.
+  const titled = show({ title: { number: "3", words: "Diff · 2" } }).draw();
+  const filesY = at(titled, "Files");
+  expect(titled[filesY]).toContain("Files");
+  expect(titled[filesY]).toContain("3 Diff · 2");
+  // Each name is inside its own box: the tree's left of the edge, the code pane's right of it.
+  const edge = boxEdgeOf(titled);
+  expect(titled[filesY]!.indexOf("Files")).toBeLessThan(edge);
+  expect(titled[filesY]!.indexOf("3 Diff · 2")).toBeGreaterThan(edge);
+
+  // With the tree hidden the code pane keeps the title: hiding the tree hides no tab's number.
+  const hidden = show({ title: { number: "3", words: "Diff · 2" } });
+  hidden.press("t");
+  const lines = hidden.draw();
+  expect(lines[0]).toContain("3 Diff · 2");
+  expect(lines[0]).not.toContain("Files");
 });
 
 test("the panes draw the same look in the light and the dark palette", () => {
@@ -605,9 +636,12 @@ test("l on a file in the tree puts its header on the diff pane's first row", () 
   screen.press("l");
   expect(screen.view.focus).toBe("diff");
   expect(screen.cursor()).toContain("src/github/app/auth.ts");
-  // The header leads the pane: nothing of the patch above it draws, only the pane's own border.
+  // The header leads the pane: nothing of the patch above it draws, only the pane's own border with
+  // the title the page gave the tab.
   const header = screen.app.find("▾ src/github/app/auth.ts")!;
-  expect(screen.app.cell(header.x, header.y - 1).text).toMatch(/[─━]/);
+  const above = screen.draw()[header.y - 1]!;
+  expect(above).toContain("3 Diff");
+  expect(above).not.toContain("@@");
 });
 
 test("h folds a folder in the tree, and space folds the file under the cursor in the diff", () => {

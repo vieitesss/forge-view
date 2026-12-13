@@ -17,7 +17,7 @@ import type { ChangedFile } from "../github/index.ts";
 import { whenHighlighted, type Token } from "../highlight.ts";
 import { linesOn, noteId, openNote, ownerWrote, type DiffComment, type NoteAnchor, type NoteAnswer, type NoteSide, type NoteWrite } from "../notes.ts";
 import { cutCells, spacesForTabs, stretchStarts, tailOf } from "./cells.ts";
-import { drawPane, splitPanes } from "./chrome.ts";
+import { drawPane, splitPanes, titleLine, type TabTitle } from "./chrome.ts";
 import { NEEDS_BODY, composeKey, composerBox, linesNamed, startComposer, type ComposeAnswer, type ComposeSave, type ComposeTitle, type Composer } from "./composer.ts";
 import { NOTE_MARK, boxHeight, boxesOf, covers, drawBox, type Box } from "./diff-notes.ts";
 import { dividerKey, dividerMouse, type Divider, type DividerRoom } from "./divider.ts";
@@ -608,7 +608,7 @@ function drawCounts(frame: Frame, inner: Rect, y: number, added: number, removed
   return x;
 }
 
-export function drawDiff(frame: Frame, rect: Rect, view: DiffView, theme: Theme, now: number): void {
+export function drawDiff(frame: Frame, rect: Rect, view: DiffView, theme: Theme, now: number, title: TabTitle): void {
   // The keys and the mouse measure the tree against what this draw has room for.
   view.area = rect;
   const panes = view.treeShown ? splitPanes(rect, [treeColumns(rect.columns, view.treeWidth), -100]) : null;
@@ -617,7 +617,7 @@ export function drawDiff(frame: Frame, rect: Rect, view: DiffView, theme: Theme,
   // A hidden tree has no edge: the drag that held it ends with the last frame that drew it.
   if (treeRect === null) view.dragging = false;
   if (treeRect) drawTree(frame, treeRect, view);
-  drawPatch(frame, diffRect, view, theme, now);
+  drawPatch(frame, diffRect, view, theme, now, title);
 }
 
 /** Where a name's extension starts: the first dot of its last segment, so `.test.ts` is one
@@ -738,10 +738,12 @@ function drawTree(frame: Frame, rect: Rect, view: DiffView): void {
   });
 }
 
-function drawPatch(frame: Frame, rect: Rect, view: DiffView, theme: Theme, now: number): void {
+function drawPatch(frame: Frame, rect: Rect, view: DiffView, theme: Theme, now: number, title: TabTitle): void {
   const { styles } = frame;
   const focused = view.focus === "diff";
-  const inner = drawPane(frame, rect, { focused });
+  // The code pane carries the tab's title, which the page builds: the Diff names itself no more than
+  // any tab does, and the tree beside it keeps its own name.
+  const inner = drawPane(frame, rect, { title: titleLine(title), hint: title.number, focused });
   if (inner.columns <= 0 || inner.rows <= 0) return;
 
   // The owner's choice wins; with none, the pane's own width decides, and `s` then flips what the
