@@ -50,12 +50,26 @@ const fakeCheckout = async (opts: { worktree?: boolean } = {}) => {
 
   const bin = join(main, "bin");
   const tmxLog = join(main, "tmux.log");
+  // The sessions the stubbed tmux has up: `new-session` adds one, `kill-session` drops it, so a run
+  // sees what its own commands left behind. A test seeds it to model a session someone else started.
+  const upFile = join(main, "tmux.up");
+  const up = JSON.stringify(upFile);
   await mkdir(bin, { recursive: true });
+  await writeFile(upFile, "");
   await writeFile(
     join(bin, "tmux"),
     `#!/bin/sh\nprintf '%s\\n' "$*" >> ${JSON.stringify(tmxLog)}\n` +
       `if [ "$1" = "-V" ]; then echo "tmux 3.4"; exit 0; fi\n` +
-      `shift 2\ncase "$1" in has-session) exit 1 ;; esac\n`,
+      `shift 2\n` +
+      // fvv targets a session by its exact name (`-t =name:`); `new-session` names one in `-s name`.
+      `name() { printf '%s\\n' "$*" | sed -n 's/.*-t =\\([A-Za-z0-9_-]*\\):$/\\1/p'; }\n` +
+      `case "$1" in\n` +
+      `  has-session) [ -n "$(grep -x "$(name "$@")" ${up})" ] ;;\n` +
+      `  new-session) printf '%s\\n' "$*" | sed -n 's/.*-s \\([A-Za-z0-9_-]*\\).*/\\1/p' >> ${up} ;;\n` +
+      `  kill-session) grep -vx "$(name "$@")" ${up} > ${up}.new; mv ${up}.new ${up} ;;\n` +
+      `  list-sessions) cat ${up} ;;\n` +
+      `  capture-pane) echo "Home  ? help" ;;\n` +
+      `esac\n`,
     { mode: 0o755 },
   );
 
@@ -74,7 +88,24 @@ const fakeCheckout = async (opts: { worktree?: boolean } = {}) => {
     return { code: await child.exited, out: `${out}${err}`, launched };
   };
 
-  return { dir, main, run, stub };
+  /** The sessions the stubbed tmux has up, in the order the runs left them. */
+  const sessionsUp = async () => (await Bun.file(upFile).text()).split("\n").filter(Boolean);
+
+  return { dir, main, run, stub, upFile, sessionsUp };
+};
+
+/**
+ * A worktree selftest can run to the end in: `node_modules` for doctor, a store in the main checkout
+ * for the copy, and `gh` and `sqlite3` stubs, so no step reaches the network or a real store.
+ */
+const selftestCheckout = async () => {
+  const fixture = await fakeCheckout({ worktree: true });
+  await mkdir(join(fixture.dir, "node_modules"), { recursive: true });
+  await mkdir(join(fixture.main, ".sandbox"), { recursive: true });
+  await writeFile(join(fixture.main, ".sandbox", "forge-view.db"), "");
+  await fixture.stub("gh", "exit 0");
+  await fixture.stub("sqlite3", "exit 0");
+  return fixture;
 };
 
 test("bun run fvv reaches the helper and passes its arguments through", async () => {
@@ -210,6 +241,24 @@ test("a selftest step that dies still prints its FAIL line", async () => {
   expect(out).toContain("PASS  doctor");
   expect(out).toContain("selftest: FAIL, tui start");
   expect(out).toContain("exit 1");
+});
+
+test("selftest drives a session of its own, so a Stage's TUI left up does not fail it", async () => {
+  // A Stage drives `fvv-tui`, the default name, and may leave it up. Selftest drove that same name,
+  // so its start refused ("already running") and the run reported "Home never drew" while the
+  // snapshot it printed showed that Stage's healthy screen; teardown then killed that session.
+  const { run, upFile, sessionsUp } = await selftestCheckout();
+  await writeFile(upFile, "fvv-tui\n");
+
+  const { code, out, launched } = await run(["selftest"], { FVV_SESSION: "fvv-tui" });
+  expect(out).toContain("PASS  doctor");
+  expect(out).toContain("PASS  tui");
+  expect(out).toContain("selftest: PASS");
+  expect(out).not.toContain("already running");
+  expect(launched).toContain("new-session -d -s fvv-selftest");
+  // The Stage's session is still up: selftest tore down only what it started.
+  expect(await sessionsUp()).toEqual(["fvv-tui"]);
+  expect(code).toBe(0);
 });
 
 test("doctor reads this checkout and runs to the end", async () => {
