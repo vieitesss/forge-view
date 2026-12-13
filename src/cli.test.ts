@@ -17,7 +17,7 @@ import type { Clock } from "./clock.ts";
 import { EPOCH, fakeClock } from "./fake-clock.ts";
 import type { GhResponse, GhRunner, Item, ItemDetail, ListedPR, RepoItems } from "./github/index.ts";
 import { NOTHING, NO_REPOSITORIES } from "./home.ts";
-import { createNote, noteById, reply, type NewNote, type Note } from "./notes.ts";
+import { createNote, reply, type NewNote, type Note } from "./notes.ts";
 import { openStore, type Store } from "./store/index.ts";
 
 let store: Store | undefined;
@@ -251,7 +251,7 @@ test("the words after a reply's id are the reply's text, a flag's name among the
   const parsed = parseInvocation(["note", "reply", "n1", "Fixed:", "fv", "notes", "now", "honours", "--json", "and", "--all"]);
   if (parsed.kind !== "note") throw new Error(`the command line parsed as ${parsed.kind}`);
   expect(noteCommand(s, parsed.args)).toEqual(["replied n1"]);
-  expect(noteById(s, 1)?.replies.map((answer) => [answer.author, answer.body])).toEqual([
+  expect(s.note(1)?.replies.map((answer) => [answer.author, answer.body])).toEqual([
     ["agent", "Fixed: fv notes now honours --json and --all"],
   ]);
 });
@@ -822,7 +822,7 @@ test("reply answers a Note as an agent, and resolve closes it, out of the defaul
   const gh = notesRunner();
 
   expect(noteCommand(s, ["reply", "n1", "It", "retries", "once."])).toEqual(["replied n1"]);
-  expect(noteById(s, 1)?.replies.map((answer) => [answer.author, answer.body])).toEqual([["agent", "It retries once."]]);
+  expect(s.note(1)?.replies.map((answer) => [answer.author, answer.body])).toEqual([["agent", "It retries once."]]);
   expect(await notesCommand(s, ["acme/busy#12"], {}, gh.runner)).toContain("agent: It retries once.");
 
   expect(noteCommand(s, ["resolve", "n1"])).toEqual(["resolved n1"]);

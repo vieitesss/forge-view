@@ -7,7 +7,6 @@ import {
   deleteReply,
   editNote,
   editReply,
-  noteById,
   noteId,
   notesOn,
   parseNoteId,
@@ -65,9 +64,8 @@ test("a Note is written on a pull request's lines, and reads back with its ancho
   });
   expect(note.anchor).toEqual(onLines().anchor);
 
-  // The pull request's Notes, oldest first, and one Note by its id.
+  // The pull request's Notes, oldest first.
   expect(notesOn(store, "prefapp/claims", 12).map((held) => held.body)).toEqual(["Does this retry twice?"]);
-  expect(noteById(store, note.id)?.body).toBe("Does this retry twice?");
   expect(notesOn(store, "prefapp/claims", 13)).toEqual([]);
 });
 
@@ -101,7 +99,7 @@ test("a body that is only whitespace is refused, and nothing is written", () => 
   expect(editReply(store, answered.replies[0]!.id, "  ").outcome).toBe("empty-body");
 
   // The Note is as it was: neither the refused reply nor the refused edit landed.
-  expect(noteById(store, note.id)).toMatchObject({
+  expect(store.note(note.id)).toMatchObject({
     body: "Does this retry twice?",
     replies: [{ body: "Because the SDK retries" }],
   });
@@ -116,7 +114,7 @@ test("the owner may edit and delete only what the owner wrote", () => {
   // The agent's Note is the agent's: an edit or a delete by the owner leaves it as it stands.
   expect(editNote(store, agent.id, "Rewritten by the owner")).toEqual({ outcome: "not-yours" });
   expect(deleteNote(store, agent.id)).toEqual({ outcome: "not-yours" });
-  expect(noteById(store, agent.id)?.body).toBe("An agent's note");
+  expect(store.note(agent.id)?.body).toBe("An agent's note");
 
   clock.advance(60_000);
   const edited = written(editNote(store, mine.id, "Does this retry three times?"));
@@ -124,7 +122,7 @@ test("the owner may edit and delete only what the owner wrote", () => {
   // Written then, changed now: the store says when it was written and when it last changed.
   expect(edited.createdAt.getTime()).toBe(Date.parse("2026-03-04T05:06:07.000Z"));
   expect(edited.updatedAt.getTime()).toBe(Date.parse("2026-03-04T05:07:07.000Z"));
-  expect(noteById(store, mine.id)?.body).toBe("Does this retry three times?");
+  expect(store.note(mine.id)?.body).toBe("Does this retry three times?");
 });
 
 test("a deleted Note is off its pull request, and a write to its id changes nothing", () => {
@@ -134,7 +132,7 @@ test("a deleted Note is off its pull request, and a write to its id changes noth
   reply(store, mine.id, "Yes, twice.", "agent");
 
   expect(deleteNote(store, mine.id)).toEqual({ outcome: "deleted" });
-  expect(noteById(store, mine.id)).toBeNull();
+  expect(store.note(mine.id)).toBeNull();
   expect(notesOn(store, "prefapp/claims", 12).map((held) => held.body)).toEqual([other.body]);
 
   for (const refused of [
@@ -154,9 +152,9 @@ test("either the owner or an agent resolves a Note, and either reopens it", () =
   const agent = written(createNote(store, onLines({ author: "agent", body: "An agent's note" })));
 
   expect(written(resolveNote(store, mine.id)).resolved).toBe(true);
-  expect(noteById(store, mine.id)?.resolved).toBe(true);
+  expect(store.note(mine.id)?.resolved).toBe(true);
   expect(written(reopenNote(store, mine.id)).resolved).toBe(false);
-  expect(noteById(store, mine.id)?.resolved).toBe(false);
+  expect(store.note(mine.id)?.resolved).toBe(false);
 
   // The owner closes an agent's Note too: resolving is neither of them alone.
   expect(written(resolveNote(store, agent.id)).resolved).toBe(true);
@@ -172,7 +170,7 @@ test("the owner edits and deletes the owner's replies, and an agent's reply is l
   // A reply an agent wrote is not the owner's to change: both are refused, and it stands.
   expect(editReply(store, agents!.id, "Rewritten by the owner")).toEqual({ outcome: "not-yours" });
   expect(deleteReply(store, agents!.id)).toEqual({ outcome: "not-yours" });
-  expect(noteById(store, note.id)?.replies.map((said) => said.body)).toEqual(["Because the SDK retries", "It does not"]);
+  expect(store.note(note.id)?.replies.map((said) => said.body)).toEqual(["Because the SDK retries", "It does not"]);
 
   clock.advance(60_000);
   const edited = written(editReply(store, mine!.id, "Because the client retries"));
@@ -186,7 +184,7 @@ test("the owner edits and deletes the owner's replies, and an agent's reply is l
   expect(edited.updatedAt).toEqual(edited.createdAt);
 
   expect(deleteReply(store, mine!.id)).toEqual({ outcome: "deleted" });
-  expect(noteById(store, note.id)?.replies.map((said) => said.body)).toEqual(["It does not"]);
+  expect(store.note(note.id)?.replies.map((said) => said.body)).toEqual(["It does not"]);
 
   // A reply the store holds no row for is no reply to change or delete.
   for (const refused of [editReply(store, mine!.id, "Again"), deleteReply(store, mine!.id)]) {

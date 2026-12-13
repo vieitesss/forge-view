@@ -110,9 +110,6 @@ export function createNote(store: Store, note: NewNote): NoteWrite {
 /** One pull request's Notes, oldest first, each with the replies under it oldest first. */
 export const notesOn = (store: Store, repo: string, number: number): Note[] => store.notesOn(repo, number);
 
-/** One Note by its id, with its replies; null when the store holds none. */
-export const noteById = (store: Store, id: number): Note | null => store.note(id);
-
 /**
  * Answers a Note. The owner at the keyboard and an agent through `fv` both may reply, so the author
  * says which one did. The Note goes back with the reply under it.
