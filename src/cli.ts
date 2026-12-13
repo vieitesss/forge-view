@@ -1,12 +1,14 @@
 // The command line: `fv` with no command runs the terminal front end, `track`, `untrack` and `list`
 // manage the Allowlist, `pin` and `unpin` keep Pinned Issues, `home` prints what Home shows from the
-// cache, and `help` prints the usage. The command line is what an agent reads instead of drawing a
-// screen.
+// cache, `notes` prints a pull request's open Notes beside GitHub's inline comments on it, `note
+// reply` and `note resolve` answer a Note, and `help` prints the usage. The command line is what an
+// agent reads instead of drawing a screen.
 
 import { systemClock, type Clock } from "./clock.ts";
-import { fetchItem, spawnRunner, unresolved, type GhRunner } from "./github/index.ts";
+import { fetchItem, spawnRunner, unresolved, type GhRunner, type ItemDetail } from "./github/index.ts";
 import { NOTHING, NO_REPOSITORIES, ago, homeSection, type HomeSection } from "./home.ts";
 import { itemMark } from "./marks.ts";
+import { linesOn, noteId, notesOn, parseNoteId, placeNote, reply, resolveNote, type NoteSide } from "./notes.ts";
 import { parseItemText, parseRepo, repoId } from "./repo-id.ts";
 import type { PinOutcome, Store } from "./store/index.ts";
 import { PIN_REFUSED, track } from "./track.ts";
@@ -21,9 +23,14 @@ Commands:
   pin REF             pin an open Issue: owner/name#123 or its GitHub URL
   unpin REF           unpin a Pinned Issue, named the same way
   home [owner/name]   print Home from the cache: every Tracked Repository, or the named ones
+  notes owner/name#123
+                      print a pull request's open Notes and its inline GitHub Comments
+  note reply ID TEXT  answer a Note as an agent
+  note resolve ID     resolve a Note as an agent
 
 Flags:
-  --json              print home as JSON, one section per repository
+  --json              print home or notes as JSON
+  --all               include the resolved Notes and GitHub Comments in notes
   -h, --help          print this usage
 
 Environment:
@@ -33,7 +40,9 @@ Environment:
 export type StoreInvocation =
   | { kind: "allowlist"; args: string[] }
   | { kind: "pins"; args: string[] }
-  | { kind: "home"; args: string[]; json: boolean };
+  | { kind: "home"; args: string[]; json: boolean }
+  | { kind: "notes"; args: string[]; json: boolean; all: boolean }
+  | { kind: "note"; args: string[] };
 
 /** What the command line asked for, read before any of it runs. */
 export type Invocation = { kind: "tui" } | StoreInvocation | { kind: "usage" } | { kind: "unknown"; command: string };
@@ -41,23 +50,31 @@ export type Invocation = { kind: "tui" } | StoreInvocation | { kind: "usage" } |
 /** Whether the command line asks for a store command, which runs and exits before the front end
  * opens: the one place that knows which kinds those are. */
 export const isStoreInvocation = (invocation: Invocation): invocation is StoreInvocation =>
-  invocation.kind === "allowlist" || invocation.kind === "pins" || invocation.kind === "home";
+  invocation.kind === "allowlist" ||
+  invocation.kind === "pins" ||
+  invocation.kind === "home" ||
+  invocation.kind === "notes" ||
+  invocation.kind === "note";
 
 /**
  * Reads the arguments into what to run, so that a bad word is a message and an exit code rather
- * than a terminal taken over. `--json` is Home's alone, and with any other command it is a word the
- * usage does not know.
+ * than a terminal taken over. `--json` belongs to Home and to the Notes listing, `--all` to the
+ * listing alone, and with any other command either is a word the usage does not know.
  */
 export function parseInvocation(args: string[]): Invocation {
   const json = args.includes("--json");
-  const words = args.filter((arg) => arg !== "--json");
+  const all = args.includes("--all");
+  const words = args.filter((arg) => arg !== "--json" && arg !== "--all");
   const [command, ...extra] = words;
-  if (json && command !== "home") return { kind: "unknown", command: "--json" };
+  if (json && command !== "home" && command !== "notes") return { kind: "unknown", command: "--json" };
+  if (all && command !== "notes") return { kind: "unknown", command: "--all" };
   if (command === undefined) return { kind: "tui" };
   if (command === "help" || command === "-h" || command === "--help") return { kind: "usage" };
   if (command === "track" || command === "untrack" || command === "list") return { kind: "allowlist", args: words };
   if (command === "pin" || command === "unpin") return { kind: "pins", args: words };
   if (command === "home") return { kind: "home", args: extra, json };
+  if (command === "notes") return { kind: "notes", args: extra, json, all };
+  if (command === "note") return { kind: "note", args: extra };
   return { kind: "unknown", command };
 }
 
@@ -70,6 +87,10 @@ export function storeCommand(store: Store, invocation: StoreInvocation, runner: 
       return pinsCommand(store, invocation.args, runner);
     case "home":
       return Promise.resolve(homeCommand(store, invocation.args, invocation.json));
+    case "notes":
+      return notesCommand(store, invocation.args, { json: invocation.json, all: invocation.all }, runner);
+    case "note":
+      return Promise.resolve(noteCommand(store, invocation.args));
   }
 }
 
@@ -206,6 +227,205 @@ export function homeCommand(store: Store, args: string[], json = false, deps: Ho
     `${row.name}  (${row.fetchedAt === null ? "never fetched" : `fetched ${ago(row.fetchedAt, now)}`})`,
     ...[...row.inFlight, ...row.pins].map((item) => `${item.repo}#${item.number}  ${itemMark(item).label}  ${item.title}  ${ago(item.updatedAt, now)}`),
   ]);
+}
+
+/**
+ * Runs `notes owner/name#N`, which prints one pull request's open Notes and its unresolved inline
+ * GitHub Comments, `--all` adding the resolved ones, as text or as `--json`. Throws on a missing or
+ * malformed reference, on a repository outside the Allowlist, and on a number GitHub has no pull
+ * request at.
+ *
+ * The pull request is fetched through the Item read and cached as the TUI caches it, so Copilot's
+ * comments appear even when no screen has opened the pull request. When the read fails, what the
+ * cache holds is printed and marked stale; with nothing cached the read's own error stands.
+ */
+export async function notesCommand(
+  store: Store,
+  args: string[],
+  flags: NotesFlags = {},
+  runner: GhRunner = spawnRunner,
+): Promise<string[]> {
+  const usage = "usage: notes owner/name#123 [--json] [--all]";
+  const [ref, ...extra] = args;
+  if (ref === undefined || extra.length > 0) throw new Error(usage);
+  const { repo, number } = requireItemText(ref);
+  if (!store.trackedRepositories().includes(repo)) throw new Error(`${repo} is not a Tracked Repository`);
+
+  const { detail, stale } = await pullRequestDetail(store, repo, number, runner);
+  const feedback = feedbackOn(store, repo, number, detail, flags.all === true);
+  if (flags.json === true) return [JSON.stringify({ repo, number, stale, feedback }, null, 2)];
+  const blocks = feedback.flatMap((entry, index) => (index === 0 ? feedbackBlock(entry) : ["", ...feedbackBlock(entry)]));
+  const lines = blocks.length === 0 ? [NO_FEEDBACK] : blocks;
+  return stale ? [STALE, "", ...lines] : lines;
+}
+
+/** The flags `fv notes` takes: `--json` for the blocks structured, `--all` for resolved feedback too. */
+export interface NotesFlags {
+  /** Print the blocks as JSON, one field per thing the text shows, and `stale` as a field. */
+  json?: boolean;
+  /** Include the resolved Notes and GitHub Comments. */
+  all?: boolean;
+}
+
+/**
+ * One block `fv notes` prints: a Note the store holds, or an inline GitHub Comment GitHub holds. Both
+ * speak one side word — `old` or `new` — so a reader never has to know GitHub's `LEFT` and `RIGHT`.
+ */
+export interface Feedback {
+  kind: "note" | "github";
+  /** `n12` for a Note; `github` for a GitHub Comment, the id a write refuses. */
+  id: string;
+  /** Who wrote the body: `owner` or `agent` for a Note, a GitHub login for a comment, `ghost` when
+   * GitHub gave none. */
+  author: string;
+  path: string;
+  side: NoteSide;
+  firstLine: number;
+  lastLine: number;
+  /** The Note's lines no longer stand where it was written. A GitHub Comment is listed only while
+   * GitHub still places it on the Diff, so this is false for one. */
+  outdated: boolean;
+  resolved: boolean;
+  /** A GitHub Comment's link on GitHub; null for a Note, which GitHub never sees. */
+  url: string | null;
+  /** A GitHub Comment is GitHub's to answer, so Forge View only reads it. */
+  readOnly: boolean;
+  /** The code the block covers: a Note's stored lines, a GitHub Comment's lines from the current patch. */
+  lines: string[];
+  body: string;
+  replies: Array<{ author: string; body: string }>;
+}
+
+/** What `fv notes` says when the pull request holds no open feedback. */
+const NO_FEEDBACK = "no open feedback";
+
+/** What `fv notes` says first when GitHub could not be read: what follows is the cache's. */
+const STALE = "warning: GitHub could not be reached, so this is the cached pull request";
+
+/** The id a GitHub Comment is listed under, and the one a write refuses. */
+const GITHUB = "github";
+
+/** What writing to a GitHub Comment says: it lives on GitHub, and nothing here writes to GitHub. */
+const GITHUB_READ_ONLY = "GitHub Comments are read-only: fv answers Notes only";
+
+/**
+ * The pull request as GitHub has it now, cached as the TUI caches it. A read that fails falls back to
+ * the cached detail, marked stale; with nothing cached — or nothing but the Issue the number turned
+ * out to be — the read's own error stands.
+ */
+async function pullRequestDetail(
+  store: Store,
+  repo: string,
+  number: number,
+  runner: GhRunner,
+): Promise<{ detail: ItemDetail; stale: boolean }> {
+  try {
+    const detail = await fetchItem(repo, "pr", number, runner);
+    store.putItem(repo, number, detail);
+    return { detail, stale: false };
+  } catch (error) {
+    const cached = store.getItem(repo, number);
+    if (cached === null || cached.value.item.kind !== "pr") throw error;
+    return { detail: cached.value, stale: true };
+  }
+}
+
+/**
+ * A pull request's open feedback: the Notes the store holds placed against the changed files now, and
+ * the inline GitHub Comments GitHub has not resolved, in the Diff's order. `all` adds the resolved
+ * ones. A GitHub Comment GitHub no longer places on the Diff is off the listing: the code it was
+ * written on is gone, which is what its own `outdated` says.
+ */
+function feedbackOn(store: Store, repo: string, number: number, detail: ItemDetail, all: boolean): Feedback[] {
+  const fromNotes = notesOn(store, repo, number).flatMap((note): Feedback[] => {
+    if (note.resolved && !all) return [];
+    return [
+      {
+        kind: "note",
+        id: noteId(note.id),
+        author: note.author,
+        path: note.anchor.path,
+        side: note.anchor.side,
+        firstLine: note.anchor.firstLine,
+        lastLine: note.anchor.lastLine,
+        outdated: placeNote(note, detail.files) === "outdated",
+        resolved: note.resolved,
+        url: null,
+        readOnly: false,
+        lines: note.anchor.lines,
+        body: note.body,
+        replies: note.replies.map((answer) => ({ author: answer.author, body: answer.body })),
+      },
+    ];
+  });
+  const fromGitHub = detail.reviewThreads.flatMap((thread): Feedback[] => {
+    const [first, ...answers] = thread.comments;
+    if (first === undefined || thread.line === null || thread.outdated) return [];
+    if (thread.resolved && !all) return [];
+    const side: NoteSide = thread.diffSide === "LEFT" ? "old" : "new";
+    const firstLine = thread.startLine ?? thread.line;
+    return [
+      {
+        kind: "github",
+        id: GITHUB,
+        author: first.author ?? "ghost",
+        path: thread.path,
+        side,
+        firstLine,
+        lastLine: thread.line,
+        outdated: false,
+        resolved: thread.resolved,
+        url: first.url,
+        readOnly: true,
+        lines: linesOn(detail.files, thread.path, side, firstLine, thread.line),
+        body: first.body,
+        replies: answers.map((answer) => ({ author: answer.author ?? "ghost", body: answer.body })),
+      },
+    ];
+  });
+  return [...fromNotes, ...fromGitHub].sort(byPlacement);
+}
+
+/** The Diff's order: by file, then by line; a Note and a GitHub Comment on one line keep the order
+ * they were gathered in. */
+const byPlacement = (a: Feedback, b: Feedback): number =>
+  a.path === b.path ? a.firstLine - b.firstLine || a.lastLine - b.lastLine : a.path < b.path ? -1 : 1;
+
+/** One block of `fv notes`: a line saying what and where, the code it covers, then its body and its
+ * replies, each prefixed by its author. */
+function feedbackBlock(entry: Feedback): string[] {
+  const range = entry.firstLine === entry.lastLine ? `${entry.firstLine}` : `${entry.firstLine}-${entry.lastLine}`;
+  const marks = [
+    entry.outdated ? "outdated" : null,
+    entry.resolved ? "resolved" : null,
+    entry.readOnly ? "read-only" : null,
+    entry.url,
+  ].filter((mark) => mark !== null);
+  const header = [entry.id, entry.path, entry.side, range, ...marks].join(" ");
+  return [
+    header,
+    ...entry.lines.map((line) => `  ${line}`),
+    `${entry.author}: ${entry.body}`,
+    ...entry.replies.map((answer) => `${answer.author}: ${answer.body}`),
+  ];
+}
+
+/**
+ * Runs `note reply n12 "text"` or `note resolve n12`, writing as `agent`, and returns the line to
+ * print. Throws on a malformed id, on an id the store holds no Note for, and on `github`: a GitHub
+ * Comment is GitHub's, and Forge View writes no GitHub comment.
+ */
+export function noteCommand(store: Store, args: string[]): string[] {
+  const [command, idText, ...rest] = args;
+  if (command !== "reply" && command !== "resolve") throw new Error("usage: note reply n12 <text> | note resolve n12");
+  if (idText === undefined || (command === "resolve" && rest.length > 0)) {
+    throw new Error(command === "reply" ? "usage: note reply n12 <text>" : "usage: note resolve n12");
+  }
+  const id = parseNoteId(idText);
+  if (id === null) throw new Error(idText === GITHUB ? GITHUB_READ_ONLY : `not a Note id: ${JSON.stringify(idText)}`);
+  const write = command === "reply" ? reply(store, id, rest.join(" "), "agent") : resolveNote(store, id);
+  if (write.outcome === "written") return [`${command === "reply" ? "replied" : "resolved"} ${noteId(id)}`];
+  throw new Error(write.outcome === "unknown" ? `${noteId(id)} is not a Note` : "a reply needs a body");
 }
 
 /** The Allowlist identity of `name#number`: the full form only, since the ownerless one names no

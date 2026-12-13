@@ -1,7 +1,8 @@
 #!/usr/bin/env bun
 // Forge View's entry point: `bun src/main.ts` runs the terminal front end; `track` and `untrack` and
 // `list` manage the Allowlist, `pin` and `unpin` keep Pinned Issues, `home` prints Home from the
-// cache, and all of them exit; `help` prints the usage.
+// cache, `notes` prints a pull request's open Notes and `note reply` / `note resolve` answer one, and
+// all of them exit; `help` prints the usage.
 //
 // Environment: FORGE_VIEW_DB (store path, default ~/.forge-view/forge-view.db).
 

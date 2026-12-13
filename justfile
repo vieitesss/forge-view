@@ -54,6 +54,14 @@ unpin ref:
 home *args:
     bun src/main.ts home {{args}}
 
+# List a pull request's open notes and its inline GitHub comments: --json, --all.
+notes *args:
+    bun src/main.ts notes {{args}}
+
+# Answer or resolve a note as an agent: `note reply n12 "text"` or `note resolve n12`.
+note *args:
+    bun src/main.ts note {{args}}
+
 # Run typecheck, lint, and tests.
 check:
     bun run check

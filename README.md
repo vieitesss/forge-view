@@ -52,7 +52,7 @@ bun src/main.ts
 
 ## Usage
 
-Manage your allowlist and your pinned issues from the command line. Each command updates the SQLite store and exits.
+Manage your allowlist, your pinned issues and a pull request's review notes from the command line. Each command updates the SQLite store and exits.
 
 | Action | With `just` | With `bun` |
 | --- | --- | --- |
@@ -62,8 +62,13 @@ Manage your allowlist and your pinned issues from the command line. Each command
 | Pin an issue | `just pin owner/name#123` | `bun src/main.ts pin owner/name#123` |
 | Unpin an issue | `just unpin owner/name#123` | `bun src/main.ts unpin owner/name#123` |
 | Print home from the cache | `just home` | `bun src/main.ts home` |
+| List a pull request's open notes | `just notes owner/name#123` | `bun src/main.ts notes owner/name#123` |
+| Reply to a note | `just note reply n12 "text"` | `bun src/main.ts note reply n12 "text"` |
+| Resolve a note | `just note resolve n12` | `bun src/main.ts note resolve n12` |
 
 `pin` and `unpin` take an Issue as `owner/name#123` or as its GitHub URL, and print the Issue they pinned or unpinned. `home` prints each tracked repository with its listing's age, then its in-flight PRs and pinned issues; `home owner/name` prints only the named repositories, and `--json` prints the sections as JSON: `just home --json`, `bun src/main.ts home owner/name --json`.
+
+`notes` takes one pull request, fetches it, and prints its open notes beside its unresolved inline GitHub comments: each one's id, file, side, line range, the code it covers, its body and its replies. `--all` adds the resolved ones and `--json` prints the same fields as JSON. GitHub comments are read-only and carry their GitHub link; only notes can be answered. `note reply n12 "text"` answers a note as `agent` and `note resolve n12` closes it.
 
 Run `fv help` for the usage.
 

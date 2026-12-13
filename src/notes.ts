@@ -3,7 +3,12 @@
 // what a Note means — who may write, edit, delete or resolve one, and the `n12` id callers show —
 // and the store owns the rows. Placing a Note against a pull request's patch joins it here.
 
+import { rowsOf } from "./diff.ts";
+import type { ChangedFile } from "./github/index.ts";
 import type { Store } from "./store/index.ts";
+
+/** Which side of a Diff a line belongs to: the file as it was, or as the change leaves it. */
+export type NoteSide = "old" | "new";
 
 /** Who wrote a Note or a reply: the owner at the keyboard, or an agent through `fv`. */
 export type NoteAuthor = "owner" | "agent";
@@ -15,7 +20,7 @@ export type NoteAuthor = "owner" | "agent";
 export interface NoteAnchor {
   head: string;
   path: string;
-  side: "old" | "new";
+  side: NoteSide;
   firstLine: number;
   lastLine: number;
   /** The text of the lines `firstLine` to `lastLine`, one entry each. */
@@ -73,6 +78,10 @@ export type NoteWrite =
   | { outcome: "unknown" }
   | { outcome: "not-yours" };
 
+/** What answering or resolving a Note did. Either may do it to any Note, so neither judges whose row
+ * it is: a body that says nothing and an id the store has not got are all that stop them. */
+export type NoteAnswer = Extract<NoteWrite, { outcome: "written" } | { outcome: "empty-body" } | { outcome: "unknown" }>;
+
 /** A Note's id as the TUI and `fv` show it: `n12`. */
 export const noteId = (id: number): string => `n${id}`;
 
@@ -105,7 +114,7 @@ export const noteById = (store: Store, id: number): Note | null => store.note(id
  * Answers a Note. The owner at the keyboard and an agent through `fv` both may reply, so the author
  * says which one did. The Note goes back with the reply under it.
  */
-export function reply(store: Store, id: number, body: string, author: NoteAuthor): NoteWrite {
+export function reply(store: Store, id: number, body: string, author: NoteAuthor): NoteAnswer {
   if (!said(body)) return { outcome: "empty-body" };
   const written = store.addReply(id, author, body);
   return written === null ? { outcome: "unknown" } : { outcome: "written", note: written };
@@ -156,11 +165,61 @@ export function deleteReply(store: Store, id: number): NoteWrite {
   return store.deleteReply(id) ? { outcome: "deleted" } : { outcome: "unknown" };
 }
 
-const setResolved = (store: Store, id: number, resolved: boolean): NoteWrite => {
+const setResolved = (store: Store, id: number, resolved: boolean): NoteAnswer => {
   const written = store.setNoteResolved(id, resolved);
   return written === null ? { outcome: "unknown" } : { outcome: "written", note: written };
 };
-export const resolveNote = (store: Store, id: number): NoteWrite => setResolved(store, id, true);
+export const resolveNote = (store: Store, id: number): NoteAnswer => setResolved(store, id, true);
 
 /** Opens a resolved Note again: either the owner or an agent may. */
-export const reopenNote = (store: Store, id: number): NoteWrite => setResolved(store, id, false);
+export const reopenNote = (store: Store, id: number): NoteAnswer => setResolved(store, id, false);
+
+/**
+ * Where a Note stands in a pull request's Diff now: `inline` while the code it was written on still
+ * stands at those lines, `outdated` once it does not. The lines are what says so, not the head the
+ * Note was written on, so a push that changes other lines leaves the Note where it is.
+ */
+export type NotePlacement = "inline" | "outdated";
+
+/** The text a patch shows on one side, by line number: a hunk header and its note carry none. */
+function sideLines(patch: string, side: NoteSide): Map<number, string> {
+  const shown = new Map<number, string>();
+  for (const row of rowsOf(patch)) {
+    const line = side === "new" ? row.new : row.old;
+    if (line !== null) shown.set(line, row.text);
+  }
+  return shown;
+}
+
+/**
+ * Places a Note against a pull request's current changed files: `inline` while that file's patch, on
+ * the Note's side, shows the same text at the same line numbers for its whole range; `outdated`
+ * otherwise. A file the pull request no longer changes, or whose patch GitHub does not render, means
+ * outdated. Nothing re-anchors a Note: lines that moved are not lines that still stand.
+ */
+export function placeNote(note: Note, files: ChangedFile[]): NotePlacement {
+  const { path, side, firstLine, lastLine, lines } = note.anchor;
+  const file = files.find((changed) => changed.path === path);
+  if (file === undefined || file.patch === null) return "outdated";
+  const shown = sideLines(file.patch, side);
+  for (let line = firstLine; line <= lastLine; line++) {
+    if (shown.get(line) !== lines[line - firstLine]) return "outdated";
+  }
+  return "inline";
+}
+
+/**
+ * The code a pull request's current files show at a range of lines on one side: what a Note's own
+ * lines were, and what an inline GitHub Comment covers. Empty where the files show no such lines.
+ */
+export function linesOn(files: ChangedFile[], path: string, side: NoteSide, firstLine: number, lastLine: number): string[] {
+  const file = files.find((changed) => changed.path === path);
+  if (file === undefined || file.patch === null) return [];
+  const shown = sideLines(file.patch, side);
+  const lines: string[] = [];
+  for (let line = firstLine; line <= lastLine; line++) {
+    const text = shown.get(line);
+    if (text !== undefined) lines.push(text);
+  }
+  return lines;
+}
