@@ -19,7 +19,7 @@ The TUI has no Relation Graph.
 The same day the owner approved the keymap, drawn in sketch round 8:
 
 - Keys follow vim. `j`/`k` move in a list or scroll a text screen, `d`/`u` and `ctrl-d`/`ctrl-u` move half a page, and `gg`/`G` go to the first and last line. `enter` or `l` opens, and `h` or `esc` goes back one step on the navigation stack.
-- `J`/`K` scroll the Preview. Tabs answer to their number and to `g` plus their initial, such as `gd` for the Diff.
+- `J`/`K` scroll the Preview. On 2026-12-13 the Preview gained the Overview's `w` and `←`/`→`, over the Overview's one remembered wrap choice, so an Item's body wraps or cuts the same way in both. Tabs answer to their number and to `g` plus their initial, such as `gd` for the Diff.
 - `o` opens the thing under the cursor on GitHub, and `y` copies a link to it.
 - Untracking a repository (`x`) and updating a branch (`U`) ask for a y/n confirm.
 - Footers show only the common keys; `?` shows every key for the current screen.

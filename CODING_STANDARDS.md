@@ -53,6 +53,9 @@ it cannot make. Each rule names the review finding that produced it.
 - Something on screen that leaves on its own (a footer notice, the Copied popup) stamps a
   deadline from the injected Clock and drops out when a draw reads it past that deadline. It
   raises no timer of its own, and a line for work still running carries no deadline.
+- A screen reads a remembered store setting (such as `tui.overview.wrap`) when it draws or takes a
+  key, never once when it is created: a screen pushed over it can change the setting, and the
+  screen under it must show the new choice when it comes back.
 - A test proves a TUI key through the app's key path and the drawn frame, never by calling a
   screen's `key()` directly or reading its state fields (`.caret`, `.folded`, `.tree.cursor`).
 - A change that adds, removes or rewords a key updates the footer, the `?` help and
