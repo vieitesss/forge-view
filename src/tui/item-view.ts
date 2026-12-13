@@ -19,7 +19,7 @@ import {
 } from "../github/index.ts";
 import { ago } from "../home.ts";
 import { itemMark, type Tone } from "../marks.ts";
-import { feedbackOn } from "../notes.ts";
+import { feedbackOn, notesOn } from "../notes.ts";
 import type { Poller } from "../poller/index.ts";
 import type { Store } from "../store/index.ts";
 import { cutLeft } from "./cells.ts";
@@ -204,6 +204,8 @@ const DIFF_KEYS: ReadonlySet<string> = new Set([
   "[",
   "}",
   "{",
+  "n",
+  "N",
   "t",
   "s",
   "w",
@@ -660,11 +662,12 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
     if (!item.body.trim() && pane.rows > 0) text(frame, pane.x, pane.y, "empty", muted, pane);
   }
 
-  /** The tabs, the active one inverse. A tab's label counts only what the detail carries, so a page
-   * without one draws the tab's name alone. */
+  /** The tabs, the active one inverse. A tab's label counts what the detail carries — the History's
+   * entries — and the Notes still open on the Diff, which the Store holds. */
   function drawTabs(frame: Frame, rect: Rect, item: Item, detail: ItemDetail | null, y: number): void {
     const tabs = TABS.filter((tab) => tab !== "diff" || item.kind === "pr");
-    drawTabRow(frame, { x: rect.x, y, columns: rect.columns, rows: 1 }, tabs.map((tab) => tabLabel(tab, detail)), tabs.indexOf(state.tab));
+    const open = notesOn(deps.store, repo, number).filter((note) => !note.resolved).length;
+    drawTabRow(frame, { x: rect.x, y, columns: rect.columns, rows: 1 }, tabs.map((tab) => tabLabel(tab, detail, open)), tabs.indexOf(state.tab));
   }
 
   /** The PR a Link names, as its repository's cached listing carries it: the fields its three flag
@@ -1055,16 +1058,14 @@ export function keyPage(input: Key, frame: Frame, page: PageActions): boolean | 
   return false;
 }
 
-/** A tab's label: the number that opens it, its name, and what the detail already holds for it. */
-function tabLabel(tab: Tab, detail: ItemDetail | null): string {
+/** A tab's label: the number that opens it, its name, and what is waiting in it — the History's entries,
+ * or the Notes still open on the Diff. A page with no detail yet draws the tab's name alone. */
+function tabLabel(tab: Tab, detail: ItemDetail | null, open: number): string {
   if (detail === null) return TAB_LABEL[tab];
   if (tab === "history") {
     const n = historyCount(detail);
     return n ? `${TAB_LABEL[tab]} · ${n}` : TAB_LABEL[tab];
   }
-  if (tab === "diff") {
-    const n = detail.files.length;
-    return n ? `${TAB_LABEL[tab]} · ${n} ${n === 1 ? "file" : "files"}` : TAB_LABEL[tab];
-  }
+  if (tab === "diff") return open ? `${TAB_LABEL[tab]} · ${open}` : TAB_LABEL[tab];
   return TAB_LABEL[tab];
 }

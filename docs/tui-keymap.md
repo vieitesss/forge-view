@@ -116,6 +116,7 @@ The keys that work whichever pane has the focus.
 | `space` | fold or unfold: a folder or a file in the tree, the file under the patch's cursor, or a Note's box |
 | `]`/`[` | next or previous file |
 | `}`/`{` | next or previous hunk |
+| `n`/`N` | next or previous box of the pull request's feedback — a Note or a GitHub Comment, inline or in an Outdated section — opening the file that holds it |
 | `zz` / `z space` / `z enter` | scroll so the cursor's row sits at the centre, the bottom, or the top of the pane |
 | `t` | show or hide the file tree (remembered) |
 | `<` / `>` / `=` | narrow the file tree by 4 columns, widen it by 4 columns, or reset it to 30% (remembered; only while the tree shows) |
