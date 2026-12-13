@@ -78,6 +78,15 @@ test("commitsToCheck skips the merge commits and the tip, oldest first", () => {
   expect(commitsToCheck(dir, base, head)).toEqual(inside);
 });
 
+test("commitsToCheck skips the tip when it is not a merge: the check job gates it already", () => {
+  const repo = repository();
+  const base = repo.commit("one");
+  const two = repo.commit("two");
+  const head = repo.commit("three");
+
+  expect(commitsToCheck(repo.dir, base, head)).toEqual([two]);
+});
+
 test("a before of all zeros checks no commit: a new branch's push introduces only the tip", () => {
   const { dir, head } = merged();
 
