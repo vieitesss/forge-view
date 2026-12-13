@@ -9,6 +9,7 @@ import { openStore } from "../store/index.ts";
 import type { Store } from "../store/index.ts";
 import { tuiParts } from "./app.ts";
 import { resetPanes } from "./chrome.ts";
+import { PRINTABLE } from "./printable.ts";
 import { searchScreen } from "./search-screen.ts";
 import type { Screen } from "./screen.ts";
 
@@ -320,16 +321,20 @@ test("`/` opens Search over the Repository view, and `esc` goes back to it", asy
   expect(back.split("\n")[0]).toContain("Home › acme/busy");
 });
 
-test("a letter goes to the query, not to the keys the app keeps", async () => {
+test("every printable key goes to the query, not to the keys the app keeps", async () => {
   const tui = await busy();
   await tui.press("/");
 
-  // `q` and `h` quit and go back everywhere else; in Search's query they are letters.
-  const text = await tui.type("qh");
+  // `q`, `h`, `/` and `?` quit, go back, search and open the help everywhere else; in Search's query
+  // every printable key is text. The row shows about 90 columns, so the keys go in three runs.
+  for (const run of [PRINTABLE.slice(0, 32), PRINTABLE.slice(32, 64), PRINTABLE.slice(64)]) {
+    await tui.press("ctrl+u");
+    const text = await tui.type(run);
 
-  expect(text).toContain("/ qh");
-  expect(text).toContain(SEARCH_FOOTER);
-  expect(text.split("\n")[0]).toContain("Home");
+    expect(text).toContain(`/ ${run}`);
+    expect(text).toContain(SEARCH_FOOTER);
+    expect(text.split("\n")[0]).toContain("Home");
+  }
 });
 
 test("`esc` closes Search and returns to the screen it was opened from", async () => {

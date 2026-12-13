@@ -12,6 +12,7 @@ import { screenStack } from "./app.ts";
 import { DIFF_TREE_SETTING, DIFF_VIEW_SETTING } from "./diff-view.ts";
 import { itemScreen } from "./item-view.ts";
 import { LIGHT, palette, usePalette } from "./palette.ts";
+import { PRINTABLE } from "./printable.ts";
 import type { Screen } from "./screen.ts";
 
 /** Each test draws in the light scheme, whatever one it switched to. */
@@ -821,22 +822,20 @@ test("the composer holds every key: the body keeps its g's, its chords, the tab 
   expect(at(lines, "3 Diff · 1")).toBeGreaterThan(0);
 });
 
-test("the composer takes `?` as text, so a Note asks its question", () => {
+test("the composer takes every printable key as text, `?` included, so a Note asks its question", () => {
   const page = show();
   page.press("j", "j", "c");
-  // A Note is markdown, and a question is a sentence the owner writes: `?` is a keystroke of the
-  // body's like any other printable one, and it never opens the help over the box.
-  page.app.type("why retry?");
+  // A Note is markdown: `?`, `/`, `q` and every other printable key is a keystroke of the body's, and
+  // none of them opens the help, a Search or anything else over the box.
+  page.app.type(PRINTABLE);
 
-  const writing = page.screen();
-  expect(at(writing, "why retry?")).toBeGreaterThan(0);
-  expect(writing.join("\n")).not.toContain("this help");
+  const writing = page.screen().join("\n");
+  expect(writing).not.toContain("this help");
+  expect(writing).toContain("Note on src/claims.ts line 1");
   page.press("ctrl+s");
 
-  // The body the store keeps is the one typed, question mark and all.
-  expect(page.store.notesOn(REPO, NUMBER)[0]?.body).toBe("why retry?");
-  const lines = page.screen();
-  expect(at(lines, "why retry?")).toBeGreaterThan(0);
+  // The body the store keeps is the one typed, every key of it.
+  expect(page.store.notesOn(REPO, NUMBER)[0]?.body).toBe(PRINTABLE);
 });
 
 test("a repository untracked while the box is open refuses the Note, and says why", () => {

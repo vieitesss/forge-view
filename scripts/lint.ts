@@ -165,10 +165,38 @@ export const entryImportRule: Rule = {
   },
 };
 
+/** What a hard-coded author is told: the constant that owns the name, and the literal it bans. */
+const GHOST =
+  "name a deleted account's author with GHOST_AUTHOR (src/github/types.ts), not a \"ghost\" literal";
+
+/** The lines a module spells a `ghost` literal on: a string or template literal whose text is the
+ * login, and nothing else. The TypeScript parser reads the module, as the re-export rule reads one,
+ * so all three quote forms count and a comment, whose prose never becomes a literal, does not. */
+const ghostLines = (text: string): number[] => {
+  const file = ts.createSourceFile("module.ts", text, ts.ScriptTarget.Latest, true);
+  const lines: number[] = [];
+  const walk = (node: ts.Node): void => {
+    const literal = ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node) ? node.text : undefined;
+    if (literal === "ghost") lines.push(file.getLineAndCharacterOfPosition(node.getStart(file)).line + 1);
+    ts.forEachChild(node, walk);
+  };
+  walk(file);
+  return lines;
+};
+
+/** The author GitHub names for a deleted account lives in one constant, GHOST_AUTHOR in
+ * src/github/types.ts: seven screens once each spelled their own `?? "ghost"`. */
+export const ghostRule: Rule = {
+  files: ["src/**/*.ts"],
+  skip: (path) => path === "src/github/types.ts" || path.endsWith(".test.ts"),
+  scan: (text) => ghostLines(text).map((line) => ({ line, message: GHOST })),
+};
+
 const rules: Rule[] = [
   timingRule,
   reExportRule,
   entryImportRule,
+  ghostRule,
   {
     // Code reads time through the injected Clock so tests can fake it.
     files: ["src/**/*.ts"],
