@@ -131,11 +131,16 @@ export function composerBox(pane: Rect): Rect | null {
   return pane.columns < LEAST_COLUMNS || pane.rows < LEAST_ROWS ? null : { ...pane };
 }
 
+/** The lines a range is named by: `line 3`, or `lines 3–4`. The composer's border and the Diff's
+ * anchor row name a range the same way. */
+export const linesNamed = (firstLine: number, lastLine: number): string =>
+  firstLine === lastLine ? `line ${firstLine}` : `lines ${firstLine}–${lastLine}`;
+
 /** What a box's border names the lines it is about by, in the `columns` it has for its title:
  * `src/claims.ts line 3`, `…/modules/hydrate.ts lines 3–4`. */
 export const titleOf = (title: ComposeTitle, columns: number): string => {
   const { lead, path, firstLine, lastLine } = title;
-  const lines = firstLine === lastLine ? `line ${firstLine}` : `lines ${firstLine}–${lastLine}`;
+  const lines = linesNamed(firstLine, lastLine);
   const room = columns - widthOf(`${lead} `) - widthOf(` ${lines}`);
   // A border with no room for a path at all says the words and the lines, without the gap it left.
   return [lead, pathWithin(path, room), lines].filter(Boolean).join(" ");

@@ -3,7 +3,8 @@ import * as tui from "tui";
 import { createTestApp, defaultTheme } from "tui";
 
 import { EPOCH, fakeClock } from "../fake-clock.ts";
-import type { BranchUpdateResult, ChangedFile, CheckRun, Comment, Commit, FullItem, Item, ItemDetail, Link, ListedPR, RepoItems, Review } from "../github/index.ts";
+import type { BranchUpdateResult, ChangedFile, CheckRun, Comment, Commit, FullItem, Item, ItemDetail, Link, ListedPR, RepoItems, Review, ReviewThread } from "../github/index.ts";
+import { createNote, reply, resolveNote, type NewNote, type Note } from "../notes.ts";
 import { openStore } from "../store/index.ts";
 import type { Store } from "../store/index.ts";
 import { screenStack } from "./app.ts";
@@ -2039,6 +2040,150 @@ test("a PR's Diff tab draws the whole screen", () => {
      ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛ └────────────────────────────────────────────────────────────────────────────────┘
     ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
     j k scroll · space fold · n N box · ] [ file · } { hunk · s split · o y link · R reload · / search · ? help · q back"
+  `);
+});
+
+/** The patch the box frames hang under: two context rows with three added between them, so an inline
+ * Note, a folded resolved Note and a GitHub Comment each end on a row of their own. */
+const BOXED = ["@@ -1,3 +1,5 @@", " same one", "-old line", "+new line", "+extra line", "+more line", " same two"].join("\n");
+
+/** A Note on `path`'s line `line`, whose stored text is `text`: the store's rows as the composer's
+ * `ctrl+s` writes them, which is what the page reads back as a box. */
+const noteOn = (page: Page, line: number, text: string, extra: Partial<NewNote> = {}): Note => {
+  const written = createNote(page.store, {
+    repo: "acme/busy",
+    number: 7,
+    anchor: { head: HEAD, path: "src/claims.ts", side: "new", firstLine: line, lastLine: line, lines: [text] },
+    author: "owner",
+    body: "Does this retry twice?",
+    ...extra,
+  });
+  if (written.outcome !== "written") throw new Error(`the Note was ${written.outcome}`);
+  return written.note;
+};
+
+/** A GitHub Comment on the patch's `+more line`, with the reply under it: GitHub's own block, which
+ * Forge View only reads. */
+const thread = (): ReviewThread => {
+  const comment = (id: string, author: string, body: string, at: string): Comment => said(id, at, body, { author, path: "src/claims.ts", line: 4, reviewId: "R1" });
+  return {
+    resolved: false,
+    outdated: false,
+    path: "src/claims.ts",
+    line: 4,
+    originalLine: 4,
+    startLine: null,
+    originalStartLine: null,
+    diffSide: "RIGHT",
+    originalCommit: HEAD,
+    comments: [comment("discussion_r1", "rev", "This drops the retry.", ago(2 * MINUTE)), comment("discussion_r2", "owner", "It does, on purpose.", ago(MINUTE))],
+  };
+};
+
+// The whole screen with every kind of box in it, so the layout change shows in the diff as the screen
+// it draws: the inline open Note and its reply, the folded resolved Note, the GitHub Comment and the
+// Outdated section under them.
+test("the Diff's boxes draw the whole screen", () => {
+  const page = show({ columns: 120, rows: 40 });
+  page.store.track("acme/busy");
+  page.store.putItem("acme/busy", 7, detail(pr("acme/busy", 7), { files: [changed("src/claims.ts", BOXED)], commits: [commit(HEAD)], reviewThreads: [thread()] }));
+  const answered = noteOn(page, 3, "extra line");
+  reply(page.store, answered.id, "Twice, when the first is slow.", "agent");
+  resolveNote(page.store, noteOn(page, 2, "new line", { body: "Naming is hard." }).id);
+  // A Note the patch no longer shows: the later push rewrote its line, so its box stands in the
+  // file's Outdated section.
+  noteOn(page, 3, "rewritten line", { body: "This moved away." });
+
+  page.app.press("3");
+
+  expect(page.screen().map((line) => line.trimEnd()).join("\n")).toMatchInlineSnapshot(`
+    "Home › acme/busy › #7                                                                                         reloading…
+      open  acme/busy#7                                                                             owner · updated 6m ago
+     PR 7
+      review needed
+
+      1 Overview    2 History · 2    3 Diff · 2
+     ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+     ┏ Files ━━━━━━━━━━━━━━━━━━━━━━━━━━┓ ┌────────────────────────────────────────────────────────────────────────────────┐
+     ┃                            +1 −1┃ │▾ src/claims.ts                                                            +1 −1│
+     ┃▾ src/                           ┃ │@@ -1,3 +1,5 @@                                                                 │
+     ┃    claims.ts · 2           +1 −1┃ │   1   1  same one                                                              │
+     ┃                                 ┃ │   2     -old line                                                              │
+     ┃                                 ┃ │       2▏+new line                                                              │
+     ┃                                 ┃ ││ ▸ you · 0m ago · resolved · Naming is hard.                                  ││
+     ┃                                 ┃ │       3▏+extra line                                                            │
+     ┃                                 ┃ │╭──────────────────────────────────────────────────────────────────────────────╮│
+     ┃                                 ┃ ││ you · 0m ago                                                                 ││
+     ┃                                 ┃ ││ Does this retry twice?                                                       ││
+     ┃                                 ┃ ││ agent · 0m ago                                                               ││
+     ┃                                 ┃ ││ Twice, when the first is slow.                                               ││
+     ┃                                 ┃ │╰──────────────────────────────────────────────────────────────────────────────╯│
+     ┃                                 ┃ │       4▏+more line                                                             │
+     ┃                                 ┃ │╭──────────────────────────────────────────────────────────────────────────────╮│
+     ┃                                 ┃ ││ rev · 2m ago · GitHub                                                        ││
+     ┃                                 ┃ ││ This drops the retry.                                                        ││
+     ┃                                 ┃ ││ you · 1m ago                                                                 ││
+     ┃                                 ┃ ││ It does, on purpose.                                                         ││
+     ┃                                 ┃ │╰──────────────────────────────────────────────────────────────────────────────╯│
+     ┃                                 ┃ │   3   5  same two                                                              │
+     ┃                                 ┃ │Outdated                                                                        │
+     ┃                                 ┃ │line 3                                                                          │
+     ┃                                 ┃ │       3  rewritten line                                                        │
+     ┃                                 ┃ │╭──────────────────────────────────────────────────────────────────────────────╮│
+     ┃                                 ┃ ││ you · 0m ago                                                                 ││
+     ┃                                 ┃ ││ This moved away.                                                             ││
+     ┃                                 ┃ │╰──────────────────────────────────────────────────────────────────────────────╯│
+     ┃                                 ┃ │                                                                                │
+     ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛ └────────────────────────────────────────────────────────────────────────────────┘
+    ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+    j k scroll · space fold · n N box · ] [ file · } { hunk · s split · o y link · R reload · / search · ? help · q back"
+  `);
+});
+
+// The whole screen with the composer open over the Diff, which is where the owner writes a Note.
+test("the Note composer over the Diff draws the whole screen", () => {
+  const page = show({ columns: 120, rows: 24 });
+  page.store.track("acme/busy");
+  page.store.putItem("acme/busy", 7, withFiles());
+
+  page.app.press("3");
+  // The frame the Diff's keys act on, drawn once so its pane is there for `c` to stand in, and the
+  // patch given the keys it takes to write a Note.
+  page.screen();
+  page.app.press("tab");
+  // Down to the patch's first code row, which is the line `c` writes a Note on.
+  page.app.press("j");
+  page.app.press("j");
+  page.app.press("c");
+  page.app.type("Retries twice, and only on a 5xx.");
+  page.app.press("enter");
+  page.app.type("Ask what the retry costs.");
+
+  expect(page.screen().map((line) => line.trimEnd()).join("\n")).toMatchInlineSnapshot(`
+    "Home › acme/busy › #7                                                                                         reloading…
+      open  acme/busy#7                                                                             owner · updated 6m ago
+     PR 7
+      review needed
+
+      1 Overview    2 History · 1    3 Diff
+     ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+     ┏  Note on src/app auth.ts line 1  ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
+     ┃Retries twice, and only on a 5xx.                                                                                   ┃
+     ┃Ask what the retry costs.▉                                                                                          ┃
+     ┃                                                                                                                    ┃
+     ┃                                                                                                                    ┃
+     ┃                                                                                                                    ┃
+     ┃                                                                                                                    ┃
+     ┃                                                                                                                    ┃
+     ┃                                                                                                                    ┃
+     ┃                                                                                                                    ┃
+     ┃                                                                                                                    ┃
+     ┃                                                                                                                    ┃
+     ┃                                                                                                                    ┃
+     ┃                                                                                                                    ┃
+     ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛
+    ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+    enter new line · ctrl+s save · esc discard"
   `);
 });
 

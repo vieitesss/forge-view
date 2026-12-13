@@ -15,10 +15,10 @@ import { inkFor, type Ink } from "../diff-ink.ts";
 import { MARK, pairRows, parsePatch, startsOpen, type Row } from "../diff.ts";
 import type { ChangedFile } from "../github/index.ts";
 import { whenHighlighted, type Token } from "../highlight.ts";
-import { linesOn, noteId, ownerWrote, type Feedback, type NoteAnchor, type NoteAnswer, type NoteSide, type NoteWrite } from "../notes.ts";
+import { linesOn, noteId, openNote, ownerWrote, type Feedback, type NoteAnchor, type NoteAnswer, type NoteSide, type NoteWrite } from "../notes.ts";
 import { cutCells, spacesForTabs, stretchStarts, tailOf } from "./cells.ts";
 import { drawPane, splitPanes } from "./chrome.ts";
-import { NEEDS_BODY, composeKey, composerBox, startComposer, type ComposeAnswer, type ComposeSave, type ComposeTitle, type Composer } from "./composer.ts";
+import { NEEDS_BODY, composeKey, composerBox, linesNamed, startComposer, type ComposeAnswer, type ComposeSave, type ComposeTitle, type Composer } from "./composer.ts";
 import { NOTE_MARK, boxHeight, boxesOf, covers, drawBox, type Box } from "./diff-notes.ts";
 import { dividerKey, dividerMouse, type Divider, type DividerRoom } from "./divider.ts";
 import { CONTINUED, FOLD } from "./icons.ts";
@@ -447,7 +447,7 @@ function pushBox(lines: Line[], box: Box): void {
 /** Where an outdated box was written: its line or its lines, with the path when nothing above the box
  * names the file — the Diff's tail section, or a GitHub Comment, which shows no code of its own. */
 function anchorOf(box: Box, named: boolean): string {
-  const lines = box.firstLine === box.lastLine ? `line ${box.firstLine}` : `lines ${box.firstLine}–${box.lastLine}`;
+  const lines = linesNamed(box.firstLine, box.lastLine);
   return named && box.kind === "note" ? lines : `${box.path} · ${lines}`;
 }
 
@@ -685,7 +685,7 @@ function drawTree(frame: Frame, rect: Rect, view: DiffView): void {
   // handled, and a GitHub Comment is GitHub's to answer, so neither is counted.
   const open = new Map<string, number>();
   for (const box of view.boxes) {
-    if (box.kind !== "note" || box.resolved) continue;
+    if (!openNote(box)) continue;
     open.set(box.path, (open.get(box.path) ?? 0) + 1);
   }
 
@@ -1649,7 +1649,7 @@ function boxAction(view: DiffView, act: BoxAct, box: Box, at: number): boolean {
   if (act === "r") return replyTo(view, box, note);
   if (act === "x") return setResolved(view, box.resolved ? notes.reopen(note) : notes.resolve(note));
   // `e` and `d` act on one row: the Note's own body, or one reply under it.
-  const entry = box.entries[at] ?? box.entries[0]!;
+  const entry = box.entries[at]!;
   if (!ownerWrote(entry.author)) {
     view.notice = NOT_YOURS;
     return true;
@@ -1657,7 +1657,6 @@ function boxAction(view: DiffView, act: BoxAct, box: Box, at: number): boolean {
   if (act === "e") return editEntry(view, box, note, at);
   // A GitHub Comment's reply carries no id, and by here the box is a Note's.
   const reply = at === 0 ? null : entry.id;
-  if (at !== 0 && reply === null) return false;
   view.deleting = { note, reply };
   view.notice = reply === null ? DELETE_NOTE : DELETE_REPLY;
   return true;
@@ -1669,7 +1668,7 @@ const replyTo = (view: DiffView, box: Box, note: number): boolean =>
 
 /** Opens the composer on the body of the entry `at`, so the owner can change what it says. */
 function editEntry(view: DiffView, box: Box, note: number, at: number): boolean {
-  const entry = box.entries[at] ?? box.entries[0]!;
+  const entry = box.entries[at]!;
   const { path, firstLine, lastLine } = box;
   if (at === 0) return openComposer(view, { lead: "Edit Note on", path, firstLine, lastLine }, { kind: "editNote", note }, entry.body);
   if (entry.id === null) return false;

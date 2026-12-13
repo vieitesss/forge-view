@@ -9,6 +9,7 @@ import {
   editReply,
   noteId,
   notesOn,
+  openNote,
   parseNoteId,
   reopenNote,
   reply,
@@ -79,6 +80,15 @@ test("a Note's id is shown and parsed as `n12`, and nothing else is an id", () =
   for (const notAnId of ["12", "n", "n0", "n012", "n12x", "N12", "#12", "n-1", "", "n9007199254740993", "n99999999999999999999999"]) {
     expect(parseNoteId(notAnId)).toBeNull();
   }
+});
+
+test("an open Note is one the owner has not resolved, and a GitHub Comment is never one", () => {
+  const store = newStore();
+  const note = written(createNote(store, onLines()));
+  expect(openNote(note)).toBe(true);
+  expect(openNote(written(resolveNote(store, note.id)))).toBe(false);
+  // A GitHub Comment is GitHub's to answer, so no box of GitHub's counts as an open Note.
+  expect(openNote({ kind: "github", resolved: false })).toBe(false);
 });
 
 test("a Note for a repository outside the Allowlist is refused, and nothing is stored", () => {
