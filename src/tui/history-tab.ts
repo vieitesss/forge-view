@@ -6,7 +6,7 @@
 
 import { drawLines, text, truncate, widthOf, type Frame, type Key, type Line, type Rect, type StyleInput } from "tui";
 
-import type { ReviewThread } from "../github/index.ts";
+import { GHOST_AUTHOR, type ReviewThread } from "../github/index.ts";
 import { historyOf, type HistoryEvent, type HistorySource } from "../history.ts";
 import { ago } from "../home.ts";
 import { reviewState, reviewStateMark, type Tone } from "../marks.ts";
@@ -89,9 +89,9 @@ function historyHeadline(entry: HistoryEvent): Headline {
     case "commit":
       return { words: `${entry.commit.abbreviatedOid}  ${entry.commit.headline}`, note: null };
     case "comment":
-      return { words: entry.comment.author ?? "ghost", note: null };
+      return { words: entry.comment.author ?? GHOST_AUTHOR, note: null };
     case "review":
-      return { words: `${entry.review.author ?? "ghost"} · ${reviewState(entry.review.state)}`, note: null };
+      return { words: `${entry.review.author ?? GHOST_AUTHOR} · ${reviewState(entry.review.state)}`, note: null };
     case "thread":
       return { words: threadWhere(entry.thread), note: threadState(entry.thread) };
   }
@@ -100,7 +100,7 @@ function historyHeadline(entry: HistoryEvent): Headline {
 /** What the entry's right edge says: a commit says who made it, then every entry says how old it is. */
 function historyAge(entry: HistoryEvent, now: number): string {
   const age = ago(entry.at, now);
-  return entry.kind === "commit" ? `${entry.commit.author ?? "ghost"} · ${age}` : age;
+  return entry.kind === "commit" ? `${entry.commit.author ?? GHOST_AUTHOR} · ${age}` : age;
 }
 
 /** The entry's place on GitHub; a thread's is its first comment's, and a thread with no comments has none. */
@@ -182,7 +182,7 @@ function bodyBlocks(entry: HistoryEvent, frame: Frame, columns: number, lay: Lay
   if (entry.kind === "comment") return [block(null, entry.comment.body, columns)];
   if (entry.kind === "review") return entry.review.body.trim() === "" ? [] : [block(null, entry.review.body, columns)];
   if (entry.kind !== "thread") return [];
-  return entry.thread.comments.map((comment) => block(`${comment.author ?? "ghost"} · ${ago(comment.createdAt, now)}`, comment.body, columns));
+  return entry.thread.comments.map((comment) => block(`${comment.author ?? GHOST_AUTHOR} · ${ago(comment.createdAt, now)}`, comment.body, columns));
 }
 
 /** One stop the History's cursor moves through: an entry, and how deep it sits — a thread under the
