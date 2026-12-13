@@ -24,7 +24,7 @@ import type { Poller } from "../poller/index.ts";
 import type { Store } from "../store/index.ts";
 import { cutLeft } from "./cells.ts";
 import { cornerText, coverPanes, drawPane, drawRule, drawScrollMark, drawTabRow, splitPanes } from "./chrome.ts";
-import { COMPOSER_LINE, COMPOSER_SECTIONS, composerBox, drawComposer } from "./composer.ts";
+import { COMPOSER_LINE, composerBox, drawComposer } from "./composer.ts";
 import { gChord } from "./chord.ts";
 import {
   DIFF_HINTS,
@@ -349,9 +349,9 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
    * rebuilds nothing. */
   let diffFrom: ItemDetail | null = null;
   let diffStamp = "";
-  /** What the view's feedback said, as the store last handed it over: a reply another caller wrote is
-   * a change like any other. */
-  let diffSaid = "";
+  /** The store's revision when the view's boxes were read (`Store.revision`): a Note or a reply another
+   * caller wrote moves it, so the next draw reads the boxes again. */
+  let notesSaid = "";
 
   const detailNow = (): ItemDetail | null => deps.store.getItem(repo, number)?.value ?? null;
   /** The Item the page draws: the detail's once it lands, else the one the repository's listing
@@ -390,17 +390,20 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
    * own after that, so a refresh that rebuilds it keeps the choices the owner made.
    */
   function diffFor(detail: ItemDetail): DiffView {
-    // The feedback is the store's, not the detail's: a reply another caller wrote is read here on the
-    // next draw, so it is part of what says whether the view still fits.
-    const feedback = feedbackOn(deps.store, repo, number, detail, true);
-    const said = JSON.stringify(feedback);
+    // The boxes are the store's Notes and the GitHub Comments the detail carries. The Notes are stamped
+    // with the store's own revision, so a Note or a reply another caller wrote — this front end's or the
+    // other's — is seen without placing them against the patch on every draw; the Comments come with the
+    // detail object, which stands still until a refresh replaces it.
+    const notes = deps.store.revision();
+    const sameDetail = detail === diffFrom;
+    const boxesMoved = !sameDetail || notes !== notesSaid;
     // The same detail object says the same files: no stamp to build for them.
-    const files = detail === diffFrom ? diffStamp : stampOf(detail);
+    const files = sameDetail ? diffStamp : stampOf(detail);
     if (diffView !== null && files === diffStamp) {
       // The boxes change under the same view, so the cursor, the folds and the scroll stay put.
-      if (said !== diffSaid) {
-        diffView.boxes = boxesOf(feedback);
-        diffSaid = said;
+      if (boxesMoved) {
+        diffView.boxes = boxesOf(feedbackOn(deps.store, repo, number, detail, true));
+        notesSaid = notes;
       }
       diffFrom = detail;
       return diffView;
@@ -424,14 +427,14 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
       remember: (key, value) => deps.store.putSetting(key, value),
       repo: detail.item.repo,
       commit: detail.commits.at(-1)?.oid ?? null,
-      feedback,
+      feedback: feedbackOn(deps.store, repo, number, detail, true),
       // A Note is anchored to the PR's head, which is what says later whether the lines it was written
       // on still stand; the last commit the detail knows is the head of a detail GitHub sent none for.
       head: detail.headRefOid ?? detail.commits.at(-1)?.oid ?? null,
       notes: diffNotes,
     });
     diffStamp = files;
-    diffSaid = said;
+    notesSaid = notes;
     diffFrom = detail;
     return diffView;
   }
@@ -993,13 +996,11 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
     help: () =>
       state.missing
         ? MISSING_HELP
-        : composing()
-          ? COMPOSER_SECTIONS
-          : state.tab === "diff" && hasDiff()
-            ? DIFF_TAB_HELP
-            : state.tab === "history"
-              ? historyHelp(panes(state.columns))
-              : overviewHelp(panes(state.columns)),
+        : state.tab === "diff" && hasDiff()
+          ? DIFF_TAB_HELP
+          : state.tab === "history"
+            ? historyHelp(panes(state.columns))
+            : overviewHelp(panes(state.columns)),
     // Only a screen with an edge to drag takes the mouse: the page's two panes from `WIDE_COLUMNS`
     // up on every tab but the Diff's, and the Diff's own tree, which `t` hides and a composer covers.
     wantsMouse: () =>

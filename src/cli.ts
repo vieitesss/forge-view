@@ -349,6 +349,11 @@ function feedbackBlock(entry: Feedback): string[] {
  * One block as `--json` prints it: the fields the listing has always carried, and nothing the TUI
  * reads for itself. The times the Diff draws as ages stay out of it, so an agent that parses the
  * listing is given no field it did not ask for.
+ *
+ * That shape is frozen on purpose, which is why `printedBlock` names every field it publishes instead
+ * of taking the rest of the block: a field `Feedback` gains stays out of the listing until someone
+ * decides to publish it, rather than slipping in under an agent's parser. `cli.test.ts` pins the
+ * fields themselves.
  */
 export interface PrintedBlock extends Omit<Feedback, "createdAt" | "note" | "replies"> {
   replies: Array<{ author: string; body: string }>;

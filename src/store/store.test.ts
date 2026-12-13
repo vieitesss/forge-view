@@ -275,6 +275,30 @@ test("a listing the other front end wrote is read, not the one this one decoded 
   web.close();
 });
 
+test("the revision moves on this front end's writes and on the other's, and a read moves it not", () => {
+  const path = storePath();
+  const tui = openStore(path);
+  const web = openStore(path);
+  tui.track("prefapp/claims");
+  const first = tui.revision();
+
+  // A draw that read nothing new compares the same stamp again: reading is not writing.
+  expect(tui.trackedRepositories()).toEqual(["prefapp/claims"]);
+  expect(tui.setting("diff.view")).toBeNull();
+  expect(tui.revision()).toBe(first);
+
+  tui.putSetting("diff.view", "split");
+  const written = tui.revision();
+  expect(written).not.toBe(first);
+
+  // A write the other process made is a change this one has to see, though it wrote nothing itself.
+  web.putSetting("diff.view", "stacked");
+  expect(tui.revision()).not.toBe(written);
+
+  tui.close();
+  web.close();
+});
+
 test("an invalid repository name is rejected", () => {
   const store = openStore(":memory:");
   for (const bad of ["daggerverse", "prefapp", "prefapp/", "/claims", "prefapp/cla ims", "a/b/c", "prefapp/claims:1"]) {

@@ -9,8 +9,6 @@ import { truncate, clusterAt, clusterEnd, createTextEditing, text, widthOf, wrap
 import type { NoteAnchor } from "../notes.ts";
 import { spacesForTabs, stretchStarts } from "./cells.ts";
 import { borderRoom, drawFloatingBox } from "./chrome.ts";
-import type { HelpSection } from "./screen.ts";
-import { EVERYWHERE } from "./screen.ts";
 
 /** The edits a line of the body answers to: the arrows, Home/End, a word at a time, and the ctrl and
  * alt bindings `tui` names (see `docs/tui-keymap.md`). An edit never breaks a line: the body's lines
@@ -28,22 +26,6 @@ export const NEEDS_BODY = "write something first";
 
 /** What the footer says while the composer holds the page. */
 export const COMPOSER_LINE = "enter new line · ctrl+s save · esc discard";
-
-/** The composer's keys: the three the box itself answers, and the one the app keeps under it. */
-export const COMPOSER_SECTIONS: readonly HelpSection[] = [
-  {
-    name: "Note composer",
-    entries: [
-      ["enter", "start a new line"],
-      ["ctrl+s", "write what the box is for"],
-      ["esc", "discard it and close the box"],
-    ],
-  },
-  {
-    name: EVERYWHERE,
-    entries: [["ctrl-c", "quit"]],
-  },
-];
 
 /** What `ctrl+s` writes, as the Diff answers it through `src/notes.ts`: a new Note on the anchor the box
  * was opened at, a reply to a Note, or a new body for a Note or for one of its replies. */

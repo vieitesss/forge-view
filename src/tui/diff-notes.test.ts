@@ -1,4 +1,7 @@
 import { afterEach, expect, test } from "bun:test";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { createTestApp } from "tui";
 
 import { EPOCH, fakeClock, type FakeClock } from "../fake-clock.ts";
@@ -13,6 +16,20 @@ import type { Screen } from "./screen.ts";
 
 /** Each test draws in the light scheme, whatever one it switched to. */
 afterEach(() => usePalette(LIGHT));
+
+/** The store files the tests below open, each removed with the directory it sits in. */
+const scratch: string[] = [];
+afterEach(() => {
+  for (const dir of scratch.splice(0)) rmSync(dir, { recursive: true, force: true });
+});
+
+/** A store path no other test holds, in a directory of its own: a second open store on it is the
+ * other process `fv` is. */
+const storePath = (): string => {
+  const dir = mkdtempSync(join(tmpdir(), "forge-view-diff-notes-"));
+  scratch.push(dir);
+  return join(dir, "forge-view.db");
+};
 
 const REPO = "acme/busy";
 const NUMBER = 7;
@@ -112,10 +129,18 @@ interface Page {
  * store on a fake clock, a poller that never reaches GitHub, and keys driven through the app.
  */
 const show = (
-  options: { columns?: number; rows?: number; view?: "split" | "stacked"; tree?: "shown" | "hidden"; detail?: ItemDetail } = {},
+  options: {
+    columns?: number;
+    rows?: number;
+    view?: "split" | "stacked";
+    tree?: "shown" | "hidden";
+    detail?: ItemDetail;
+    /** Where the store is kept: a file, so a second store can be another process on it. */
+    path?: string;
+  } = {},
 ): Page => {
   const clock = fakeClock();
-  const store = openStore(":memory:", clock);
+  const store = openStore(options.path ?? ":memory:", clock);
   store.track(REPO);
   store.putSetting(DIFF_VIEW_SETTING, options.view ?? "stacked");
   store.putSetting(DIFF_TREE_SETTING, options.tree ?? "hidden");
@@ -191,10 +216,19 @@ test("a Note is a box under the last row of its range, saying who wrote it and w
   expect(at(lines, "you")).toBeGreaterThan(row);
   expect(at(lines, "Does this retry twice?")).toBeGreaterThan(at(lines, "you"));
   expect(lines[row + 1]).toContain("╭─");
-  expect(lines[at(lines, "you")]).toContain("you · 0m ago");
+  expect(lines[at(lines, "you")]).toContain("you · just now");
   expect(lines[at(lines, "Does this retry twice?")]).toContain("Does this retry twice?");
   // The box closes under its body.
   expect(lines[at(lines, "Does this retry twice?") + 1]).toContain("╰─");
+});
+
+test("a Note younger than a minute says just now, not 0m ago", () => {
+  const page = show();
+  page.note();
+
+  const lines = page.screen();
+  expect(lines[at(lines, "you")]).toContain("you · just now");
+  expect(at(lines, "0m ago")).toBe(-1);
 });
 
 test("the rows a Note covers carry a gutter marker, and the rows it does not do not", () => {
@@ -234,16 +268,16 @@ test("the cursor lands on a box, and space folds it to one row and unfolds it ag
   page.press("G");
   page.press(" ");
   const folded = page.screen();
-  expect(at(folded, "▸ you · 0m ago · Does this retry twice?")).toBeGreaterThan(0);
+  expect(at(folded, "▸ you · just now · Does this retry twice?")).toBeGreaterThan(0);
   expect(folded.join("\n")).not.toContain("╰─");
   expect(at(folded, "╭─")).toBe(-1);
 
   // The box gives every entry back, and its rules with them.
   page.press(" ");
   const opened = page.screen();
-  expect(at(opened, "you · 0m ago")).toBeGreaterThan(0);
+  expect(at(opened, "you · just now")).toBeGreaterThan(0);
   expect(opened.join("\n")).toContain("╰─");
-  expect(at(opened, "Does this retry twice?")).toBeGreaterThan(at(opened, "you · 0m ago"));
+  expect(at(opened, "Does this retry twice?")).toBeGreaterThan(at(opened, "you · just now"));
 });
 
 test("a resolved Note starts folded, and space reads it", () => {
@@ -252,14 +286,14 @@ test("a resolved Note starts folded, and space reads it", () => {
   resolveNote(page.store, note.id);
 
   const folded = page.screen();
-  expect(at(folded, "▸ you · 0m ago · resolved · Does this retry twice?")).toBeGreaterThan(0);
+  expect(at(folded, "▸ you · just now · resolved · Does this retry twice?")).toBeGreaterThan(0);
   expect(folded.join("\n")).not.toContain("╰─");
 
   // Every box, resolved or not, reads when the owner says so.
   page.press("G");
   page.press(" ");
   const opened = page.screen();
-  expect(opened.join("\n")).toContain("you · 0m ago · resolved");
+  expect(opened.join("\n")).toContain("you · just now · resolved");
   expect(opened.join("\n")).toContain("╰─");
 });
 
@@ -354,12 +388,28 @@ test("a reply an agent wrote appears on the next draw, leaving the cursor where 
 
   reply(page.store, note.id, "Twice, when the first is slow.", "agent");
   const lines = page.screen();
-  expect(lines[at(lines, "agent · 0m ago")]).toContain("agent · 0m ago");
-  expect(at(lines, "Twice, when the first is slow.")).toBeGreaterThan(at(lines, "agent · 0m ago"));
+  expect(lines[at(lines, "agent · just now")]).toContain("agent · just now");
+  expect(at(lines, "Twice, when the first is slow.")).toBeGreaterThan(at(lines, "agent · just now"));
 
   // The box grew under the cursor instead of the view being built again, so space still folds it.
   page.press(" ");
   expect(page.screen().join("\n")).not.toContain("Twice, when the first is slow.");
+});
+
+test("a reply another process wrote shows on the next draw", () => {
+  const path = storePath();
+  const page = show({ path });
+  const note = page.note();
+  page.press("G");
+
+  // `fv note reply` writes through a store of its own, as a second process does: the draw that follows
+  // reads the Notes the store holds now, not the ones it read when it built the view.
+  const elsewhere = openStore(path);
+  expect(reply(elsewhere, note.id, "Twice, when the first is slow.", "agent").outcome).toBe("written");
+  elsewhere.close();
+
+  const lines = page.screen();
+  expect(at(lines, "Twice, when the first is slow.")).toBeGreaterThan(at(lines, "agent ·"));
 });
 
 test("a Note a later push made outdated moves to its file's Outdated section, with the code it was written on", () => {
@@ -479,7 +529,7 @@ test("n unfolds the file that holds the next box", () => {
   page.press("n");
   expect(page.screen().join("\n")).toContain("On the other file");
   page.press(" ");
-  expect(page.screen().join("\n")).toContain("▸ you · 0m ago · On the other file");
+  expect(page.screen().join("\n")).toContain("▸ you · just now · On the other file");
 });
 
 test("the tree counts each file's open Notes beside its name, and only the Notes", () => {
@@ -563,10 +613,10 @@ test("c writes a Note on the cursor's code row, and the box opens under it", () 
   // The box opens under the row it was written on, by the author's head that says who wrote it.
   expect(lines[at(lines, SAME) + 1]).toContain("╭─");
   expect(at(lines, "Retries twice")).toBeGreaterThan(at(lines, SAME));
-  expect(lines[at(lines, "you ·")]).toContain("you · 0m ago");
+  expect(lines[at(lines, "you ·")]).toContain("you · just now");
   // The cursor sits on the new box: `space` folds it to the one row that names the Note and its body.
   page.press(" ");
-  expect(page.screen().join("\n")).toContain("▸ you · 0m ago · Retries twice");
+  expect(page.screen().join("\n")).toContain("▸ you · just now · Retries twice");
 });
 
 test("at a narrow width the box's title keeps the line it is about, and gives way from the path's start", () => {
@@ -642,6 +692,20 @@ test("esc cancels the selection, and the esc after it is the Diff's way out", ()
   expect(at(page.screen(), "Note on src/claims.ts")).toBe(-1);
   page.press("escape");
   expect(page.screen()[0]).not.toContain("#7");
+});
+
+test("a key the Diff answers ends the selection it was pressed under", () => {
+  const page = show();
+  page.press("j", "j", "V");
+  page.press("j", "j");
+
+  // `s` is the Diff's own: the rows the selection held are not the rows it holds now, so `c` writes the
+  // cursor's row alone. No list of cursor keys says which keys these are, so a key added to the Diff is
+  // one of them the moment it answers.
+  page.press("s");
+  page.press("c");
+  expect(at(page.screen(), "Note on src/claims.ts lines")).toBe(-1);
+  expect(at(page.screen(), "Note on src/claims.ts line ")).toBeGreaterThan(0);
 });
 
 test("in Split a range of removals alone is written on the old side, and one with an addition on the new", () => {
@@ -926,14 +990,14 @@ test("x resolves the Note under the cursor, folding its box, and x again opens i
 
   const folded = page.screen();
   expect(page.store.notesOn(REPO, NUMBER)[0]?.resolved).toBe(true);
-  expect(at(folded, "▸ you · 0m ago · resolved · Does this retry twice?")).toBeGreaterThan(0);
+  expect(at(folded, "▸ you · just now · resolved · Does this retry twice?")).toBeGreaterThan(0);
   expect(folded.join("\n")).not.toContain("╰─");
 
   page.press("x");
   const opened = page.screen();
   expect(page.store.notesOn(REPO, NUMBER)[0]?.resolved).toBe(false);
   expect(at(opened, "▸ you ·")).toBe(-1);
-  expect(at(opened, "you · 0m ago")).toBeGreaterThan(0);
+  expect(at(opened, "you · just now")).toBeGreaterThan(0);
   expect(opened.join("\n")).toContain("Does this retry twice?");
   expect(opened.join("\n")).toContain("╰─");
 });
