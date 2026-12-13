@@ -56,6 +56,7 @@ const issue = (repo: string, number: number, extra: Partial<FullItem> = {}): Ful
 const detail = (item: FullItem, extra: Partial<ItemDetail> = {}): ItemDetail => ({
   item,
   headRefName: null,
+  headRefOid: null,
   baseRefName: null,
   isCrossRepository: false,
   viewerDidAuthor: false,
@@ -1550,6 +1551,13 @@ const withHistory = (extra: Partial<ItemDetail> = {}): ItemDetail =>
       {
         resolved: false,
         outdated: false,
+        path: "src/github/app/auth.ts",
+        line: 42,
+        originalLine: 42,
+        startLine: null,
+        originalStartLine: null,
+        diffSide: "RIGHT",
+        originalCommit: null,
         comments: [
           comments(ago(6 * HOUR), "Should this lock be per installation?", "src/github/app/auth.ts", 42, { reviewId: "pullrequestreview-1" }),
           comments(ago(6 * HOUR - MINUTE), "Yes, keyed by installation id now.", "src/github/app/auth.ts", 42, { author: "owner", reviewId: "pullrequestreview-1" }),
@@ -1558,6 +1566,13 @@ const withHistory = (extra: Partial<ItemDetail> = {}): ItemDetail =>
       {
         resolved: true,
         outdated: true,
+        path: "src/provisioner/client.ts",
+        line: 88,
+        originalLine: 88,
+        startLine: null,
+        originalStartLine: null,
+        diffSide: "RIGHT",
+        originalCommit: null,
         comments: [comments(ago(3 * DAY), "Is this still needed?", "src/provisioner/client.ts", 88)],
       },
     ],

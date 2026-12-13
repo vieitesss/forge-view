@@ -456,6 +456,7 @@ test("home shows only the repositories it is named, and refuses one that is not 
 const detailOf = (item: Item): ItemDetail => ({
   item: { ...item, bodyHTML: "" },
   headRefName: null,
+  headRefOid: null,
   baseRefName: null,
   isCrossRepository: false,
   viewerDidAuthor: false,
