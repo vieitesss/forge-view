@@ -8,11 +8,11 @@ import type { Store } from "../store/index.ts";
 
 /** Whether a body wraps its preformatted lines, kept between runs: `on` or `off`, and anything else
  * — nothing at all on a first run — is on. */
-export const WRAP_SETTING = "tui.overview.wrap";
+const WRAP_SETTING = "tui.overview.wrap";
 
 /** How far `←`/`→` step the code sideways with wrapping off: four columns, as the split's own keys
  * step it. */
-export const LEFT_STEP = 4;
+const LEFT_STEP = 4;
 
 /** Whether the wrap the store keeps is on: anything but `off` is, so a first run wraps. */
 export const wrapOf = (store: Pick<Store, "setting">): boolean => store.setting(WRAP_SETTING) !== "off";
