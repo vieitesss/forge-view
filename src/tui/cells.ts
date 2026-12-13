@@ -1,8 +1,34 @@
 // The cuts on a cell edge both panes take: the Item page's code and the Diff's code lines scroll
 // sideways, and a cell that lands inside a character — a CJK character takes two cells, an emoji two
-// code units — is dropped whole rather than drawn as half of itself.
+// code units — is dropped whole rather than drawn as half of itself. Where a wrap broke a line is
+// read here too, so the lines the Diff draws and the Note composer's body step through them alike.
 
 import { clusterAt, clusterEnd, clusterWidth, widthOf, type Line } from "tui";
+
+/**
+ * `text` with each tab a space, as `wrap` reads it: a wrapped row is measured and drawn with spaces,
+ * so a token's tab is looked for and drawn as the space it became. A tab is one character and one
+ * cell either way, so an index into the expanded text is an index into the line's own characters.
+ */
+export const spacesForTabs = (text: string): string => (text.includes("\t") ? text.replaceAll("\t", " ") : text);
+
+/**
+ * Where each of `stretches` — a wrapped row's rows, in order — starts in `text`, in characters. The
+ * wrap drops the space it breaks at and any spaces it ends a row with, and turns a tab into a space,
+ * so each row is found from where the one before it ended; a row the text does not hold (−1) has no
+ * place in it, and the caller draws it as it is.
+ */
+export function stretchStarts(text: string, stretches: readonly string[]): number[] {
+  const source = spacesForTabs(text);
+  const starts: number[] = [];
+  let from = 0;
+  for (const stretch of stretches) {
+    const at = source.indexOf(stretch, from);
+    starts.push(at);
+    if (at >= 0) from = at + stretch.length;
+  }
+  return starts;
+}
 
 /** A code line cut for the pane: the cells that fit, where they start in the line, and whether any
  * of it is left over. */

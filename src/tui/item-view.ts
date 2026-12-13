@@ -19,11 +19,12 @@ import {
 } from "../github/index.ts";
 import { ago } from "../home.ts";
 import { itemMark, type Tone } from "../marks.ts";
-import { feedbackOn, notesOn } from "../notes.ts";
+import { createNote, feedbackOn, notesOn } from "../notes.ts";
 import type { Poller } from "../poller/index.ts";
 import type { Store } from "../store/index.ts";
 import { cutLeft } from "./cells.ts";
 import { cornerText, coverPanes, drawPane, drawRule, drawScrollMark, drawTabRow, splitPanes } from "./chrome.ts";
+import { COMPOSER_LINE, COMPOSER_SECTIONS, composerBox, drawComposer } from "./composer.ts";
 import { gChord } from "./chord.ts";
 import {
   DIFF_HINTS,
@@ -214,6 +215,8 @@ const DIFF_KEYS: ReadonlySet<string> = new Set([
   "=",
   "o",
   "y",
+  "V",
+  "c",
 ]);
 
 const diffOwns = (key: Key): boolean => {
@@ -402,6 +405,11 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
       repo: detail.item.repo,
       commit: detail.commits.at(-1)?.oid ?? null,
       feedback,
+      // A Note is anchored to the PR's head, which is what says later whether the lines it was written
+      // on still stand; the last commit the detail knows is the head of a detail GitHub sent none for.
+      head: detail.headRefOid ?? detail.commits.at(-1)?.oid ?? null,
+      // The owner at the keyboard writes the Notes: `fv` writes the agent's, through the same store.
+      write: (anchor, body) => createNote(deps.store, { repo, number, anchor, author: "owner", body }),
     });
     diffStamp = files;
     diffSaid = said;
@@ -470,6 +478,10 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
     takeSplit(answer.state);
     return answer.answered;
   }
+
+  /** Whether the composer over the Diff holds the page: it takes every key while it is open, so the
+   * footer and `?` say its keys and nothing else's. */
+  const composing = (): boolean => state.tab === "diff" && diffView !== null && diffView.composer !== null;
 
   /** What the footer says this page's keys do: only the tabs the Item has, the split's keys only
    * while this frame draws both panes, `U` only where it writes a branch behind its base, and how
@@ -746,7 +758,17 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
         // The Diff draws what GitHub sent: a file with no patch says so itself, and a PR with no files
         // draws nothing at all, so the page adds no empty state of its own.
         if (detail === null) loading(content);
-        else if (content.rows > 0) drawDiff(frame, content, diffFor(detail), theme, now);
+        else if (content.rows > 0) {
+          const view = diffFor(detail);
+          // The composer stands over the whole pane and takes every key: the panes under it give up the
+          // border that says the keys are theirs. A pane too small for the box closes it here, before
+          // the footer offers keys that could not be typed in.
+          const writing = view.composer === null ? null : composerBox(content);
+          if (view.composer !== null && writing === null) view.composer = null;
+          if (writing) coverPanes(frame);
+          drawDiff(frame, content, view, theme, now);
+          if (writing !== null && view.composer !== null) drawComposer(frame, writing, view.composer);
+        }
       } else if (state.tab === "history") {
         // The narrow page draws the History only on its own tab, so there it always has the keys.
         if (detail === null) loading(content);
@@ -879,7 +901,13 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
     // On its tab the Diff answers its own keys, and keeps the ones it does nothing with out of the
     // app's hands. What it does not answer — `L`, `U`, `R` — falls through to the page's below.
     if (state.tab === "diff" && detail?.item.kind === "pr") {
-      const answer = diffKey(diffFor(detail), input);
+      const view = diffFor(detail);
+      const answer = diffKey(view, input);
+      // What a write said is the footer's last words, and the view forgets it as the page takes it.
+      if (view.notice !== null) {
+        state.notice = view.notice;
+        view.notice = null;
+      }
       if (answer !== false) return paneAnswer(answer, frame);
       if (diffOwns(input)) return true;
     }
@@ -926,19 +954,22 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
     // the keys every screen answers.
     footer: () =>
       state.notice ??
-      (state.confirming ? CONFIRM_LINE : (linksFooter(linksTab) ?? (state.missing ? MISSING_KEYS : null))),
+      (state.confirming ? CONFIRM_LINE : composing() ? COMPOSER_LINE : (linksFooter(linksTab) ?? (state.missing ? MISSING_KEYS : null))),
     helpTitle: () => `Keys on the ${TAB_LABEL[state.tab]}`,
     help: () =>
       state.missing
         ? MISSING_HELP
-        : state.tab === "diff" && hasDiff()
-          ? DIFF_TAB_HELP
-          : state.tab === "history"
-            ? historyHelp(panes(state.columns))
-            : overviewHelp(panes(state.columns)),
+        : composing()
+          ? COMPOSER_SECTIONS
+          : state.tab === "diff" && hasDiff()
+            ? DIFF_TAB_HELP
+            : state.tab === "history"
+              ? historyHelp(panes(state.columns))
+              : overviewHelp(panes(state.columns)),
     // Only a screen with an edge to drag takes the mouse: the page's two panes from `WIDE_COLUMNS`
-    // up on every tab but the Diff's, and the Diff's own tree, which `t` hides.
-    wantsMouse: () => (state.tab === "diff" ? diffView?.treeShown === true : panes(state.columns)),
+    // up on every tab but the Diff's, and the Diff's own tree, which `t` hides and a composer covers.
+    wantsMouse: () =>
+      state.tab === "diff" ? diffView !== null && diffView.composer === null && diffView.treeShown : panes(state.columns),
   };
 }
 
