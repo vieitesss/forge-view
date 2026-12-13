@@ -36,17 +36,21 @@ const DIFF_LANGUAGES = new Set(["diff", "patch"]);
 const ITEM_LINE = /^ {0,12}(?:[-*+]|\d{1,9}[.)])(?:\s|$)/;
 const QUOTE_LINE = /^ {0,3}>/;
 
+/** The bar the renderer draws before a line held in a quote, and repeats on every row the quote's
+ * line is cut across: the one character its opener and its table's cell bar are made of. */
+const QUOTE_BAR = "│";
+
 /** What the renderer draws a row's padding with, as it opens a row or a span: the spaces of an
- * indent, and the bar of a quote, which it repeats on every row the quote's line is cut across. A
- * span holding nothing else is padding — a quote's bar, a table's cell bar — and no text of the row's. */
-const PADDING = /^[\s│]+/u;
+ * indent, and the quote's bar. A span holding nothing else is padding — a quote's bar, a table's cell
+ * bar — and no text of the row's. */
+const PADDING = new RegExp(`^[\\s${QUOTE_BAR}]+`, "u");
 
 /** Whether `text` is a run of that padding and nothing beside it. */
 const paddingOnly = (text: string): boolean => text.replace(PADDING, "") === "";
 
 /** What the renderer draws before a code block's line: the block's two-column indent, and the
  * bullet, number or bar of the list or quote it sits in. Nothing else sits before a block's line. */
-const CODE_PREFIX = /^(?:[ •◦▪☐☑│]|\d{1,9}[.)]\s)*$/u;
+const CODE_PREFIX = new RegExp(`^(?:[ •◦▪☐☑${QUOTE_BAR}]|\\d{1,9}[.)]\\s)*$`, "u");
 
 /** How a diff's line reads: an added line, a removed one, a hunk's header, a file's header, which
  * `+++`/`---` open, or the code around them. */
@@ -199,7 +203,7 @@ interface Run {
  * own and the other the piece of a row. A quoted row's bars are drawn once on the wide layout's row
  * and once on every piece the pane's layout makes of it, so neither layout says them. */
 function bareText(row: Line): string {
-  return rowText(row).replace(/^[\s│]+/u, "").replace(/\s+/gu, "");
+  return rowText(opened(row).rest).replace(/\s+/gu, "");
 }
 
 /**
