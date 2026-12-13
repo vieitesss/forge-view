@@ -868,16 +868,16 @@ test("the corner ages only the repositories on screen", async () => {
   expect(screen.text()).toContain("fetched just now");
 });
 
-test("a second front end's warning takes the footer until the first key, which does nothing else", async () => {
+test("a second front end's warning takes the footer until the first key, which still does its job", async () => {
   const screen = await busy(show({ warning: "The TUI (pid 4821) also uses this store: both poll GitHub" }));
 
   expect(screen.text()).toContain("The TUI (pid 4821) also uses this store: both poll GitHub");
 
-  screen.app.press("j");
+  screen.app.press("?");
 
   expect(screen.text()).not.toContain("also uses this store");
-  // `j` only dismissed the warning: the Preview still shows the first Item.
-  expect(screen.text()).toContain("acme/busy#7");
+  // Dismissing the warning was not all the key did: `?` opened the box as it always does.
+  expect(screen.text()).toContain("Keys on Home");
 });
 
 test("the footer says the warning's key dismisses it", async () => {
