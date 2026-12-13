@@ -1641,6 +1641,46 @@ test("`←`/`→` do nothing while the Preview's code wraps", async () => {
   expect(screen.text()).toContain("tailmark");
 });
 
+test("`w` in a Repository view over Home cuts Home's Preview when the keys come back", async () => {
+  const screen = await codeHome();
+  expect(screen.text()).toContain("tailmark");
+
+  screen.app.press("r");
+  screen.app.press("w");
+  expect(screen.store.setting("tui.overview.wrap")).toBe("off");
+  screen.app.press("q");
+
+  // The store holds the one wrap choice, so the list the keys came back to draws it too.
+  expect(screen.text()).not.toContain("tailmark");
+
+  // And `w` here turns it on rather than writing the choice the store already holds.
+  screen.app.press("w");
+  expect(screen.store.setting("tui.overview.wrap")).toBe("on");
+  expect(screen.text()).toContain("tailmark");
+});
+
+test("`w` with no Preview drawn leaves the wrap setting and the frame alone", async () => {
+  const screen = await codeHome({ columns: PREVIEW_MIN_COLUMNS - 1 });
+  const drawn = screen.text();
+
+  screen.app.press("w");
+
+  // A screen too narrow for a Preview does not offer `w`, so the key it does not offer turns nothing.
+  expect(screen.store.setting("tui.overview.wrap")).toBeNull();
+  expect(screen.text()).toBe(drawn);
+});
+
+test("a `w` that is not a keystroke of its own — a paste — turns nothing", async () => {
+  const screen = await codeHome();
+  const wrapped = screen.text();
+
+  // A paste is text, not keys: the letters arrive in one chunk, and none of them is on its own.
+  screen.app.input("ww");
+
+  expect(screen.store.setting("tui.overview.wrap")).toBeNull();
+  expect(screen.text()).toBe(wrapped);
+});
+
 test("tab again puts the keys back on the list, on the Item it kept", async () => {
   const screen = await scrolling();
   screen.app.press("j");

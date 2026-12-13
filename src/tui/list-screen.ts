@@ -55,10 +55,14 @@ export interface ListColumns {
   preview: Rect | null;
 }
 
+/** Whether a list `columns` wide has the room a Preview needs beside it: the same width the footer
+ * offers the Preview's keys by. */
+const drawsPreview = (columns: number): boolean => columns >= PREVIEW_MIN_COLUMNS;
+
 /** Splits a screen's body into the list and the Preview beside it, one blank column apart, so the
  * list's rules end short of the Preview's box. */
 export function listColumns(body: Rect): ListColumns {
-  if (body.columns < PREVIEW_MIN_COLUMNS) return { list: body, preview: null };
+  if (!drawsPreview(body.columns)) return { list: body, preview: null };
   const { first: list, second: preview } = splitPanes(body, [-55, -45]);
   return { list, preview };
 }
@@ -149,7 +153,18 @@ export function createListScreen<T>(spec: ListSpec<T>, deps: ListDeps): ListScre
     return focus;
   }
 
+  /** Reads the wrap the store keeps, the choice's one owner: a `w` in a screen pushed over this one
+   * reaches this Preview when the keys come back, and code stepped sideways goes back to its columns
+   * when the choice turns. */
+  function syncWrap(): void {
+    const wrap = wrapOf(deps.store);
+    if (wrap === view.wrap) return;
+    view.wrap = wrap;
+    view.left = 0;
+  }
+
   function draw(frame: Frame, columns: ListColumns, rows: readonly T[], now: number, title: string): void {
+    syncWrap();
     // The list is a pane of its own, named for what its rows are, and heavy while they have the keys,
     // which every list screen gives them until one that opts in presses `tab`. The Preview beside it
     // draws its own box, titled, and heavy while the keys are in it.
@@ -188,6 +203,7 @@ export function createListScreen<T>(spec: ListSpec<T>, deps: ListDeps): ListScre
   }
 
   function key(input: Key, frame: Frame, rows: readonly T[], focused: ItemRow | null): Intent | true | false {
+    syncWrap();
     const stops = stopsOf(rows);
     const here = indexOf(stops);
     const plain = !input.ctrl && !input.alt;
@@ -230,7 +246,10 @@ export function createListScreen<T>(spec: ListSpec<T>, deps: ListDeps): ListScre
     const to = movedTo(preview ? view.top : here, preview ? view.page : page, input, preview ? view.max : last);
     if (to === "last") return preview ? scroll(view.max) : moved(spec.end(stops));
     if (to !== null) return preview ? scroll(to) : moved(to);
-    if (keyPreview(view, input, where === "preview", (wrap) => keepWrap(deps.store, wrap))) return true;
+    // The Preview answers its own keys only where it is drawn: a body too narrow to hold one offers
+    // none of them, and `w` there would turn a choice nobody sees. A frame splits into its body row
+    // by row, so the frame's width is the body's.
+    if (drawsPreview(frame.rect.columns) && keyPreview(view, input, where === "preview", (wrap) => keepWrap(deps.store, wrap))) return true;
     // `o` opens the focused Item on GitHub and `y` copies its link: a keystroke of its own, on an Item.
     if (plain && alone && focused) {
       const url = focused.item.url;
