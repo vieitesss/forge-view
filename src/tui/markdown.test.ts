@@ -297,6 +297,20 @@ test("a nested list under the renderer's floor reads a character a row, and no r
   expect(rows).toEqual(["• a", "  ◦", "漢", "字", "漢", "字"]);
 });
 
+test("one item's rows carry one indent or none, at every width the pane holds them at", () => {
+  // The renderer gives the item's first row a two-cell indent and the rows its line wraps onto two
+  // cells more, and a four-column pane holds the first beside a 漢 and not the second: the rows
+  // disagreed, the row the item's first character landed on carrying the indent and the rows under it
+  // bare. The rows one item says are cut with the indent the item itself opened with, so they carry it
+  // on all of them or on none — and the row holding the item's mark is not left holding the space the
+  // cut put after it. Six columns hold the renderer's own rows, and they are drawn as it drew them.
+  const source = ["- a", "  - 漢字漢字"].join("\n");
+  expect(laidOut(source, 3).rows).toEqual(["• a", "  ◦", "漢", "字", "漢", "字"]);
+  expect(laidOut(source, 4).rows).toEqual(["• a", "  ◦", "  漢", "  字", "  漢", "  字"]);
+  expect(laidOut(source, 5).rows).toEqual(["• a", "  ◦", "  漢", "  字", "  漢", "  字"]);
+  expect(laidOut(source, 6).rows).toEqual(["• a", "  ◦ 漢", "    字", "    漢", "    字"]);
+});
+
 test("a quote under the renderer's floor keeps its bar where the pane holds it and a character both", () => {
   // The bar and a character two cells wide need four columns between them: at three the bar would be
   // a row of its own, so the characters take the row without it.

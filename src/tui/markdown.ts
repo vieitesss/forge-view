@@ -726,28 +726,48 @@ function layoutBody(renderer: ReturnType<typeof createMarkdown>, source: string,
 function fitted(rows: Line[], marks: boolean[], columns: number): { lines: Line[]; code: boolean[] } {
   const lines: Line[] = [];
   const code: boolean[] = [];
+  /** The opener the run of rows being cut began with, and the opener of the row cut before this one:
+   * a row whose opener is that one, or that one and the spaces the renderer set beyond it, says a
+   * line of the same item as the row before it and is cut with the run's opener. The renderer gives
+   * an item's first row its indent and the rows its line wraps onto two cells more, so at a width
+   * that holds the one beside a wide character and not the other the rows of one item would carry the
+   * indent on some and not on the rest: with the run's opener they carry it on all of them or none. */
+  let run: Line | null = null;
+  let before: Line | null = null;
   for (const [at, row] of rows.entries()) {
-    const pieces = marks[at] || widthOf(rowText(row)) <= columns ? [row] : piecesOf(row, columns);
-    for (const piece of pieces) {
+    const marked = marks[at] === true;
+    if (marked || widthOf(rowText(row)) <= columns) {
+      // A row the pane already holds is the row the renderer drew, and the row after it begins again.
+      run = null;
+      before = null;
+      lines.push(row);
+      code.push(marked);
+      continue;
+    }
+    const { opener, rest } = opened(row);
+    const said = rowText(opener);
+    const above = before === null ? "" : rowText(before);
+    const continues = above !== "" && said.startsWith(above) && /^\s*$/u.test(said.slice(above.length));
+    run = continues && run !== null ? run : opener;
+    before = opener;
+    for (const piece of piecesOf(rest, run, columns)) {
       lines.push(piece);
-      code.push(marks[at] === true);
+      code.push(marked);
     }
   }
   return { lines, code };
 }
 
-/** `row` split into the rows a pane `columns` wide holds, in the order it says them, cut only between
- * characters, every row opening with the row's own opener — its indent, or its quote's bar — where the
- * pane has room for that and a character beside it. A row holding none of the row's own text — its
- * opener, and the bars the renderer draws as padding, and nothing beside them — is no row, while a
- * bar the text itself holds is text and is drawn. A row is never opened with a space: a pane too
- * narrow for both draws the characters alone rather than a row of padding. A pane with no columns
- * holds no row, and a character wider than a whole row is dropped whole, as any cut drops one it
- * cannot fit. */
-function piecesOf(row: Line, columns: number): Line[] {
+/** `rest` — a row's own text, past the opener it was drawn with — split into the rows a pane
+ * `columns` wide holds, in the order it says them, cut only between characters, every row opening
+ * with `opener` — its indent, or its quote's bar — where the pane has room for that and a character
+ * beside it. A row holding none of the text — its opener, and the bars the renderer draws as padding,
+ * and nothing beside them — is no row, while a bar the text itself holds is text and is drawn. A row
+ * is never opened with a space: a pane too narrow for both draws the characters alone rather than a
+ * row of padding. A pane with no columns holds no row, and a character wider than a whole row is
+ * dropped whole, as any cut drops one it cannot fit. */
+function piecesOf(rest: Line, opener: Line, columns: number): Line[] {
   if (columns <= 0) return [];
-  if (widthOf(rowText(row)) === 0) return [row];
-  const { opener, rest } = opened(row);
   const openWidth = widthOf(rowText(opener));
   const out: Line[] = [];
   let piece: Line = [];
@@ -756,9 +776,11 @@ function piecesOf(row: Line, columns: number): Line[] {
    * padding beside it, are neither. */
   let held = 0;
   /** Ends the row being filled: a row holding none of the text is no row the pane draws, and one
-   * holding a bar the text itself holds holds text. */
+   * holding a bar the text itself holds holds text. The spaces a cut leaves at a row's edge are the
+   * cut's own — the row under it drops the same spaces from its front — so the row does not end in
+   * them, and a row holding its opener and nothing beside it holds no trailing padding either. */
   const end = (): void => {
-    if (held > 0) out.push(piece);
+    if (held > 0) out.push(trimmedTail(piece));
     piece = [];
     used = 0;
     held = 0;
@@ -799,6 +821,24 @@ function piecesOf(row: Line, columns: number): Line[] {
     }
   }
   end();
+  return out;
+}
+
+/** `piece` without the spaces it ends with: what a cut leaves at a row's edge is the cut's own
+ * padding, no text of the row's, and no row is drawn holding it at its end. */
+function trimmedTail(piece: Line): Line {
+  const out = piece.map((span) => ({ text: span.text, style: span.style }));
+  while (out.length > 0) {
+    const last = out[out.length - 1]!;
+    const text = last.text.replace(/\s+$/u, "");
+    if (text === last.text) break;
+    if (text === "") {
+      out.pop();
+      continue;
+    }
+    out[out.length - 1] = { text, style: last.style };
+    break;
+  }
   return out;
 }
 
