@@ -151,6 +151,32 @@ export function drawPane(frame: Frame, rect: Rect, pane: Pane): Rect {
   });
 }
 
+/** How far a boxed pane is scrolled, and the title already on its top border: the lines it leaves out
+ * above and below, and the cells its name took, so its borders can say them without cutting it. */
+export interface PaneMarks {
+  title?: string;
+  above?: number;
+  below?: number;
+}
+
+/**
+ * Says in a pane's own borders how many lines its scroll leaves past it on each side: the ones above
+ * it centred in the top border, past the title `drawPane` put on the left of it, and the ones below
+ * it centred in the bottom border. Both are inset by the corners, and a side with nothing past it
+ * says nothing. A pane is marked once its body has drawn, since that is what fixes how far it is
+ * scrolled — so this is a second pass over a box `drawPane` already drew.
+ */
+export function drawPaneMarks(frame: Frame, box: Rect, marks: PaneMarks): void {
+  const across = Math.max(0, box.columns - 2);
+  if (across <= 0) return;
+  const row = (y: number): Rect => ({ x: box.x + 1, y, columns: across, rows: 1 });
+  // `drawBox` writes ` title ` from the border's first cell, so its last cell is a blank a mark may
+  // take: the words carry a space of their own, and the title keeps one before them.
+  const kept = marks.title && box.columns > 4 ? widthOf(` ${truncate(marks.title, box.columns - 4)} `) : 0;
+  if (marks.above) drawMarkWords(frame, row(box.y), scrollMarkWords([{ arrow: "↑", count: marks.above }], across), box.x + Math.max(1, kept));
+  if (marks.below) drawMarkWords(frame, row(box.y + box.rows - 1), scrollMarkWords([{ arrow: "↓", count: marks.below }], across), box.x + 1);
+}
+
 /** The two panes a body splits into, the one blank column between them, and that column's number:
  * the edge a press takes hold of, the same for every split. */
 export interface Panes {
@@ -279,10 +305,11 @@ function scrollMarkWords(sides: readonly ScrollSide[], columns: number): string 
   return ` ${sides.length > 1 && widthOf(long) + 2 > columns ? short : long} `;
 }
 
-/** `words` on `row`, centred on it and muted, and cut to the cells the row holds. */
-function drawMarkWords(frame: Frame, row: Rect, words: string): void {
+/** `words` on `row`, centred on it and muted, never starting before `clear`, and cut to the cells
+ * the row holds. */
+function drawMarkWords(frame: Frame, row: Rect, words: string, clear: number = row.x): void {
   if (row.columns <= 0) return;
-  const x = row.x + Math.max(0, Math.floor((row.columns - widthOf(words)) / 2));
+  const x = Math.max(clear, row.x + Math.max(0, Math.floor((row.columns - widthOf(words)) / 2)));
   text(frame, x, row.y, truncate(words, row.columns), frame.styles.style(frame.theme.muted), row);
 }
 

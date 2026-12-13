@@ -326,19 +326,31 @@ function drawEntryBody(frame: Frame, pane: Rect, tab: HistoryTab, stop: HistoryS
   }
 }
 
+/** How far the History's own scroll stands once it has drawn: the lines its pane leaves out above and
+ * below, which a boxed pane around it says in its borders. */
+export interface HistoryScroll {
+  above: number;
+  below: number;
+}
+
+/** A History with nothing past its pane either way: what a pane too small for one, or one with no
+ * entries, has to say. */
+const IN_VIEW: HistoryScroll = { above: 0, below: 0 };
+
 /**
  * Draws the History tab: the entries top to bottom, the cursor's entry banded while the tab has the
  * keys and every body under its own header. No row stands over the entries, so the first entry takes
  * the pane's first row. The pane is scrolled so the cursor's whole entry shows while it fits, as the
  * other lists scroll to their focus. `panel` is the lay its bodies are built in: they sit on the
- * panel's colour, so each palette has a lay of its own.
+ * panel's colour, so each palette has a lay of its own. It says how far it ended up scrolled, so a box
+ * drawn around the pane can say the same in its borders.
  */
-export function drawHistory(tab: HistoryTab, frame: Frame, pane: Rect, focused: boolean, now: number, panel: Lay): void {
+export function drawHistory(tab: HistoryTab, frame: Frame, pane: Rect, focused: boolean, now: number, panel: Lay): HistoryScroll {
   const muted = frame.styles.style(frame.theme.muted);
-  if (pane.rows < 1) return;
+  if (pane.rows < 1) return IN_VIEW;
   if (!tab.entries.length) {
     text(frame, pane.x, pane.y, "nothing yet", muted, pane);
-    return;
+    return IN_VIEW;
   }
   const stops = historyStops(tab);
   // The heights are the bodies' own, laid out on the panel frame the bodies draw with: measured and
@@ -380,6 +392,8 @@ export function drawHistory(tab: HistoryTab, frame: Frame, pane: Rect, focused: 
     drawEntryHead(frame, pane, stop, foldedIn(tab.folds, stop.entry), focused && i === tab.cursor, y, now);
     drawEntryBody(frame, pane, tab, stop, y + 1, panel, now);
   }
+  // The lines the pane's own rows leave out: the entries' ones above it, and the rest past it below.
+  return { above: tab.top, below: Math.max(0, lines - tab.top - pane.rows) };
 }
 
 /**
