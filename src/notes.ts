@@ -260,7 +260,9 @@ export interface Feedback {
    * patch, and none for an outdated one, whose lines this does not read from GitHub. */
   lines: string[];
   body: string;
-  replies: Array<{ author: string; body: string }>;
+  /** When the body was written: the TUI draws it as an age, as the History draws a comment's. */
+  createdAt: Date;
+  replies: Array<{ author: string; body: string; createdAt: Date }>;
 }
 
 /** The id a GitHub Comment is listed under, and the one a write refuses. */
@@ -296,7 +298,8 @@ export function feedbackOn(store: Store, repo: string, number: number, detail: I
         readOnly: false,
         lines: note.anchor.lines,
         body: note.body,
-        replies: note.replies.map((answer) => ({ author: answer.author, body: answer.body })),
+        createdAt: note.createdAt,
+        replies: note.replies.map((answer) => ({ author: answer.author, body: answer.body, createdAt: answer.createdAt })),
       },
     ];
   });
@@ -328,7 +331,12 @@ export function feedbackOn(store: Store, repo: string, number: number, detail: I
           readOnly: true,
           lines: inline ? linesOn(detail.files, path, side, firstLine, lastLine) : [],
           body: first.body,
-          replies: answers.map((answer) => ({ author: answer.author ?? GHOST_AUTHOR, body: answer.body })),
+          createdAt: new Date(first.createdAt),
+          replies: answers.map((answer) => ({
+            author: answer.author ?? GHOST_AUTHOR,
+            body: answer.body,
+            createdAt: new Date(answer.createdAt),
+          })),
         },
       ];
     },
