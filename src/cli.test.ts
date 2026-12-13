@@ -1,6 +1,18 @@
 import { afterEach, expect, test } from "bun:test";
 
-import { USAGE, allowlistCommand, homeCommand, isStoreInvocation, noteCommand, notesCommand, parseInvocation, pinsCommand, type Feedback } from "./cli.ts";
+import {
+  SKILL,
+  USAGE,
+  allowlistCommand,
+  homeCommand,
+  isStoreInvocation,
+  noteCommand,
+  notesCommand,
+  parseInvocation,
+  pinsCommand,
+  type Feedback,
+} from "./cli.ts";
+import skillText from "./skill.md" with { type: "text" };
 import type { Clock } from "./clock.ts";
 import { EPOCH, fakeClock } from "./fake-clock.ts";
 import type { GhResponse, GhRunner, Item, ItemDetail, ListedPR, RepoItems } from "./github/index.ts";
@@ -255,6 +267,24 @@ test("the usage names the notes and note commands and notes' flags", () => {
   for (const told of ["notes owner/name#123", "note reply ID TEXT", "note resolve ID", "--json", "--all"]) {
     expect(USAGE).toContain(told);
   }
+});
+
+test("skill is a command of its own, which opens no store", () => {
+  expect(parseInvocation(["skill"])).toEqual({ kind: "skill" });
+  expect(isStoreInvocation(parseInvocation(["skill"]))).toBe(false);
+  expect(USAGE).toContain("skill");
+});
+
+test("fv skill prints the bundled skill's own text", () => {
+  expect(SKILL).toBe(skillText);
+});
+
+test("every fv command the skill names is one the command line parses", () => {
+  // A command the skill names is one written in a code span, as `fv notes owner/name#12`.
+  const named = [...SKILL.matchAll(/`fv ([a-z][a-z-]*)/g)].map((match) => match[1] ?? "");
+  // The agent's set: read a pull request's Notes, answer and resolve one, and read the store.
+  for (const word of ["notes", "note", "list", "home", "help", "skill"]) expect(named).toContain(word);
+  for (const word of named) expect(parseInvocation([word]).kind).not.toBe("unknown");
 });
 
 test("pin of a cached open Issue pins it, and asks GitHub nothing", async () => {
