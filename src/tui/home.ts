@@ -22,14 +22,15 @@ import type { HelpEntry, HelpSection, Intent, ItemOpener, RefreshPoller, Screen,
 import { EVERYWHERE } from "./screen.ts";
 
 /** What the footer says Home's own keys do: the ones every screen answers are the app's, Home has
- * no pin to offer so `p` says unpin, and the Preview's keys are said only while a Preview the keys
- * can scroll is drawn, because a key this frame cannot take is noise. The entries follow the pane
- * the keys are in: with the Preview focused they scroll it, and `tab` says which pane comes next,
- * while it moves the keys there — into a Preview that scrolls, or back out of one. `?` says the same
+ * no pin to offer so `p` says unpin, and the keys that scroll the Preview are said only while the
+ * Preview the keys are in has something to scroll, because a key this frame cannot take is noise.
+ * The entries follow the pane the keys are in: with the Preview focused they scroll it, and `tab`
+ * says which pane comes next wherever it moves the keys — into a Preview that scrolls, or back out
+ * of one, which is the only way out of the summary a refresh can leave them in. `?` says the same
  * in full sentences. */
 const keysLine = (drawn: boolean, scrolls: boolean, focus: PaneFocus): string => {
   const preview = drawn && focus === "preview";
-  const tab = tabHint(scrolls, focus);
+  const tab = tabHint(scrolls || preview, focus);
   return [
     ...(preview ? (scrolls ? ["j/k scroll preview"] : []) : ["j/k move"]),
     "enter open",

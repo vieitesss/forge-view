@@ -1677,6 +1677,51 @@ test("the footer follows the pane the keys are in, and `?` names tab", async () 
   expect(footer()).not.toContain("scroll preview");
 });
 
+// The keys can also land on a repository's summary from the other side: a refresh takes every
+// In-flight PR off the focused stop while the keys are in its Preview, and the stop under them is
+// the header. Nothing scrolls the summary, but `tab` still brings the keys back, and the footer
+// says so.
+test("a refresh that lands the keys on a repository's summary keeps `tab list` in the footer", async () => {
+  // The poller's failure keeps acme/busy's header on Home once nothing is in flight under it.
+  const screen = show({ columns: 120, rows: 20, errors: { "acme/busy": "HTTP 502" } });
+  screen.store.track("acme/busy");
+  await screen.store.putRepo("acme/busy", listing("acme/busy", [pr("acme/busy", 7, { title: "Fix the thing" })]));
+  screen.draw();
+  screen.app.press("tab");
+  expect(screen.screen().at(-1)).toContain("j/k scroll preview · enter open · L Links · tab list");
+
+  await screen.store.putRepo("acme/busy", listing("acme/busy", []));
+
+  expect(screen.screen().map((line) => line.trimEnd()).join("\n")).toMatchInlineSnapshot(`
+    "Home                                                                                                    fetched just now
+    ┌ Your PRs and Issues ──────────────────────────────────────────┐ ┏ Preview ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
+    │acme/busy  ────────────────────────────────────────────────────│ ┃acme/busy                                           ┃
+    │    could not refresh: HTTP 502                                │ ┃0 open PRs                                          ┃
+    │                                                               │ ┃0 In-flight PRs                                     ┃
+    │                                                               │ ┃0 open Issues                                       ┃
+    │                                                               │ ┃0 Pinned Issues                                     ┃
+    │                                                               │ ┃fetched just now                                    ┃
+    │                                                               │ ┃                                                    ┃
+    │                                                               │ ┃enter opens its pull requests                       ┃
+    │                                                               │ ┃                                                    ┃
+    │                                                               │ ┃                                                    ┃
+    │                                                               │ ┃                                                    ┃
+    │                                                               │ ┃                                                    ┃
+    │                                                               │ ┃                                                    ┃
+    │                                                               │ ┃                                                    ┃
+    │                                                               │ ┃                                                    ┃
+    └───────────────────────────────────────────────────────────────┘ ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛
+    ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+    enter open · L Links · tab list · p unpin · r repo · o y link · R reload · / search · ? help · q quit"
+  `);
+
+  // The hint is what `tab` does: back on the list, where the summary's Preview offers no way in.
+  screen.app.press("tab");
+  expect(frames(screen)).toEqual({ list: "┏", preview: "┌" });
+  expect(screen.screen().at(-1)).toContain("j/k move · enter open · L Links · p unpin");
+  expect(screen.screen().at(-1)).not.toContain("tab");
+});
+
 /** A Home whose first PR has two Links, the ones its own body records: a Closing Link and a mention,
  * both to Issues the same listing holds, so the box knows their titles. */
 const linked = async (columns = 140, rows = 24): Promise<Screen> => {
