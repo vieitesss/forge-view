@@ -238,10 +238,12 @@ export function openStore(
   const selectSetting = db.query<{ value: string }, [string]>("SELECT value FROM setting WHERE key = ?");
   // The rows this connection has changed, which SQLite counts itself, and the version of the file that
   // another connection's commit moves. Together they say what a draw compares: no write path has to
-  // remember to count itself, and a write from the other front end counts as much as this one's.
+  // remember to count itself, and a write from the other front end counts as much as this one's. Each
+  // query answers with one row whatever the store holds, and `get` would say null only for a row it
+  // looked for and did not find.
   const selectChanges = db.query<{ changes: number }, []>("SELECT total_changes() AS changes");
   const selectDataVersion = db.query<{ data_version: number }, []>("PRAGMA data_version");
-  const revision = (): string => `${selectChanges.get()?.changes ?? 0}:${selectDataVersion.get()?.data_version ?? 0}`;
+  const revision = (): string => `${selectChanges.get()!.changes}:${selectDataVersion.get()!.data_version}`;
   const upsertSetting = db.query<unknown, [string, string]>("INSERT OR REPLACE INTO setting (key, value) VALUES (?, ?)");
 
   /** A Note row as SQLite keeps it: the anchor's columns, the flag as 0 or 1, the times in ms. */
