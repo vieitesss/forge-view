@@ -243,6 +243,19 @@ test("--all belongs to notes: anywhere else it is a word the usage names", () =>
   }
 });
 
+test("the words after a reply's id are the reply's text, a flag's name among them", () => {
+  const s = open();
+  s.track("acme/busy");
+  noteOn(s);
+
+  const parsed = parseInvocation(["note", "reply", "n1", "Fixed:", "fv", "notes", "now", "honours", "--json", "and", "--all"]);
+  if (parsed.kind !== "note") throw new Error(`the command line parsed as ${parsed.kind}`);
+  expect(noteCommand(s, parsed.args)).toEqual(["replied n1"]);
+  expect(noteById(s, 1)?.replies.map((answer) => [answer.author, answer.body])).toEqual([
+    ["agent", "Fixed: fv notes now honours --json and --all"],
+  ]);
+});
+
 test("every store command the command line parses is one that runs before the front end", () => {
   for (const args of [
     ["list"],

@@ -42,6 +42,14 @@ Flags:
 Environment:
   FORGE_VIEW_DB       store path (default ~/.forge-view/forge-view.db)`;
 
+/** The flags each command takes, and the only ones: a flag of another command is a word the usage
+ * does not name. `note` takes none, so `note reply`'s words stay the reply's text. */
+const FLAGS: Record<string, readonly string[]> = { home: ["--json"], notes: ["--json", "--all"] };
+
+/** Every flag `fv` knows, in the order a command line naming more than one is refused: `--json`
+ * first, then `--all`. */
+const KNOWN_FLAGS: readonly string[] = ["--json", "--all"];
+
 /** The commands that read or change the store and exit, before the front end opens. */
 export type StoreInvocation =
   | { kind: "allowlist"; args: string[] }
@@ -65,23 +73,24 @@ export const isStoreInvocation = (invocation: Invocation): invocation is StoreIn
 /**
  * Reads the arguments into what to run, so that a bad word is a message and an exit code rather
  * than a terminal taken over. `--json` belongs to Home and to the Notes listing, `--all` to the
- * listing alone, and with any other command either is a word the usage does not know.
+ * listing alone, and with any other command either is a word the usage does not know. `note reply`
+ * takes neither, and the words after its id are the reply's text, so a flag named there is text.
  */
 export function parseInvocation(args: string[]): Invocation {
-  const json = args.includes("--json");
-  const all = args.includes("--all");
-  const words = args.filter((arg) => arg !== "--json" && arg !== "--all");
-  const [command, ...extra] = words;
-  if (json && command !== "home" && command !== "notes") return { kind: "unknown", command: "--json" };
-  if (all && command !== "notes") return { kind: "unknown", command: "--all" };
+  const [command, ...rest] = args;
   if (command === undefined) return { kind: "tui" };
+  const takes = FLAGS[command] ?? [];
+  const replyText = command === "note" && rest[0] === "reply";
+  const refused = replyText ? undefined : KNOWN_FLAGS.find((flag) => rest.includes(flag) && !takes.includes(flag));
+  if (refused !== undefined) return { kind: "unknown", command: refused };
+  const words = rest.filter((word) => !takes.includes(word));
   if (command === "help" || command === "-h" || command === "--help") return { kind: "usage" };
   if (command === "skill") return { kind: "skill" };
-  if (command === "track" || command === "untrack" || command === "list") return { kind: "allowlist", args: words };
-  if (command === "pin" || command === "unpin") return { kind: "pins", args: words };
-  if (command === "home") return { kind: "home", args: extra, json };
-  if (command === "notes") return { kind: "notes", args: extra, json, all };
-  if (command === "note") return { kind: "note", args: extra };
+  if (command === "track" || command === "untrack" || command === "list") return { kind: "allowlist", args: [command, ...words] };
+  if (command === "pin" || command === "unpin") return { kind: "pins", args: [command, ...words] };
+  if (command === "home") return { kind: "home", args: words, json: rest.includes("--json") };
+  if (command === "notes") return { kind: "notes", args: words, json: rest.includes("--json"), all: rest.includes("--all") };
+  if (command === "note") return { kind: "note", args: rest };
   return { kind: "unknown", command };
 }
 
