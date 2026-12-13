@@ -45,7 +45,7 @@ const keysLine = (drawn: boolean, focus: PaneFocus): string => {
   return [
     "j/k move",
     "enter open",
-    "1/2 PRs/Issues",
+    "1/2 gp/gi",
     "c open/closed",
     "x untrack",
     ...(tab === null ? [] : [tab]),
@@ -162,6 +162,14 @@ export function repoScreen(deps: RepoDeps): Screen {
   const pane = createListScreen<RepoRow>(
     {
       ...SPEC,
+      // `gp` and `gi` show a tab, as the numbers do: the `g` chord every screen shares, with each
+      // tab's own letter behind it, as the Item page's `go`/`gh`/`gd` are.
+      second: (key) => {
+        if (key.ctrl || key.alt) return false;
+        if (key.text === "p") return showTab("prs");
+        if (key.text === "i") return showTab("issues");
+        return false;
+      },
       beside: (frame, box, stop, now, view, focused) => {
         drawPreview(frame, box, previewSubject(deps.store, stop?.kind === "item" ? stop.row : null), now, lines, view, focused);
         return true;
@@ -317,7 +325,7 @@ export function repoScreen(deps: RepoDeps): Screen {
       name: "Repository view",
       entries: [
         ["enter l", "open the Item"],
-        ["1 2", "PRs / Issues"],
+        ["1 2, gp gi", "PRs / Issues"],
         ...(pane.previewDrawn() ? [["tab", "switch to the Preview and back"] as HelpEntry] : []),
         ["c", "open or closed, this tab only"],
         ...(pane.previewDrawn() ? [["J K, D U", "scroll the Preview"] as HelpEntry] : []),

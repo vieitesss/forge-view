@@ -502,14 +502,59 @@ test("tab switches the keys between the list and the Preview, and switches no ta
   screen.app.press("tab");
   expect(corners()).toEqual({ list: "┏", preview: "┌" });
 
-  // `gp` and `gi` are gone with the `tab` that cycled: the numbers are the tab keys, and a chord
-  // that used to switch tabs leaves the tab on screen where it is.
-  screen.app.press("g");
-  screen.app.press("i");
-  screen.app.press("g");
-  screen.app.press("p");
+  // `tab` switches no tab: the tab on screen is the one the numbers and `gp`/`gi` show.
   expect(active("PRs · open · 1")).toBe(true);
   expect(active("Issues · open · 0")).toBe(false);
+});
+
+test("gp shows the PRs tab and gi the Issues tab, and `gg` still goes to the first Item", async () => {
+  const screen = await repoView(
+    { columns: 120, rows: 30 },
+    { openIssues: [issue("acme/busy", 12), issue("acme/busy", 13)] },
+  );
+  /** The tab the strip draws inverse: the one on screen. */
+  const active = (): string => {
+    const lines = screen.screen();
+    const y = lines.findIndex((line) => line.includes("PRs · open"));
+    const row = lines[y] ?? "";
+    for (const label of ["PRs · open", "Issues · open"]) {
+      const at = row.indexOf(label);
+      if (at >= 0 && screen.app.cell(at, y).inverse) return label;
+    }
+    return "";
+  };
+  /** The list's top border names the list the tab on screen shows. */
+  const title = (): string => {
+    const row = screen.screen().find((line) => line.startsWith("┏")) ?? "";
+    return row.slice(1, row.indexOf("━")).trim();
+  };
+  /** Whether the focus band is on the list's row for `#number`, as opposed to the Preview's ref. */
+  const focused = (number: number): boolean => {
+    const lines = screen.screen();
+    const box = (lines.find((line) => line.includes("┌ Preview ─")) ?? "").indexOf("┌");
+    const y = lines.findIndex((line) => line.slice(0, box).includes(`#${number} `));
+    return screen.app.cell(1, y).bg === LIGHT.focusBg;
+  };
+
+  expect(active()).toBe("PRs · open");
+
+  screen.app.press("g");
+  screen.app.press("i");
+  expect(active()).toBe("Issues · open");
+  expect(title()).toBe("Open Issues");
+
+  screen.app.press("g");
+  screen.app.press("p");
+  expect(active()).toBe("PRs · open");
+  expect(title()).toBe("Open PRs");
+
+  // `gg` is still the list's start, past the tab chord the one `g` could have begun.
+  screen.app.press("2");
+  screen.app.press("G");
+  expect(focused(13)).toBe(true);
+  screen.app.press("g");
+  screen.app.press("g");
+  expect(focused(12)).toBe(true);
 });
 
 
@@ -517,7 +562,7 @@ test("the footer is the screen's own keys, then the ones every screen answers", 
   const screen = await repoView({ columns: 160, rows: 30 });
 
   expect(screen.screen().at(-1)).toBe(
-    "j/k move · enter open · 1/2 PRs/Issues · c open/closed · x untrack · tab preview · J/K scroll preview · o y link · R reload · / search · ? help · q back",
+    "j/k move · enter open · 1/2 gp/gi · c open/closed · x untrack · tab preview · J/K scroll preview · o y link · R reload · / search · ? help · q back",
   );
 });
 
@@ -655,7 +700,7 @@ test("a repository view draws the whole screen", async () => {
     ┃                                                               ┃ │                                                    │
     ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛ └────────────────────────────────────────────────────┘
     ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
-    j/k move · enter open · 1/2 PRs/Issues · c open/closed · x untrack · o y link · R reload · / search · ? help · q back"
+    j/k move · enter open · 1/2 gp/gi · c open/closed · x untrack · o y link · R reload · / search · ? help · q back"
   `);
 });
 
@@ -707,13 +752,12 @@ test("`?` names the screen and groups its keys, and lists every key the reposito
     expect(box).toContain("Help: ? or esc close");
     for (const name of ["Everywhere", "Repository view"]) expect(box).toContain(name);
     // Every key this screen answers, once: the ones the app keeps on every screen, then its own.
-    for (const key of ["j k, ↑ ↓", "d u, ctrl-d ctrl-u", "gg / G", "/", "R", "?", "q h esc", "ctrl-c", "enter l", "1 2", "c", "p", "x", "o", "y"]) {
+    for (const key of ["j k, ↑ ↓", "d u, ctrl-d ctrl-u", "gg / G", "/", "R", "?", "q h esc", "ctrl-c", "enter l", "1 2, gp gi", "c", "p", "x", "o", "y"]) {
       expect(box).toContain(key);
     }
     // The Preview's keys only while a Preview is beside the list: 80 columns leaves it out, and
     // `tab` with it, since there is no second pane to move the keys into.
     expect(box.includes("J K, D U")).toBe(columns >= PREVIEW_MIN_COLUMNS);
     expect(box.includes("switch to the Preview and back")).toBe(columns >= PREVIEW_MIN_COLUMNS);
-    expect(box).not.toContain("gp gi");
   }
 });
