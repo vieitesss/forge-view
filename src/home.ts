@@ -4,10 +4,14 @@
 import type { Item, ListedPR, RepoItems } from "./github/index.ts";
 import type { Cached, Store } from "./store/index.ts";
 
-/** "3d ago" style age; the full timestamp stays in the title attribute. */
+/** "3d ago" style age; the full timestamp stays in the title attribute. A moment younger than a
+ * minute is "just now" rather than a count of minutes that rounds to none. */
 export function ago(iso: string, now: number): string {
-  const minutes = Math.max(0, Math.round((now - Date.parse(iso)) / 60_000));
-  if (Number.isNaN(minutes)) return "";
+  const at = Date.parse(iso);
+  if (Number.isNaN(at)) return "";
+  const age = now - at;
+  if (age < 60_000) return "just now";
+  const minutes = Math.round(age / 60_000);
   if (minutes < 60) return `${minutes}m ago`;
   if (minutes < 60 * 24) return `${Math.round(minutes / 60)}h ago`;
   const days = Math.round(minutes / (60 * 24));

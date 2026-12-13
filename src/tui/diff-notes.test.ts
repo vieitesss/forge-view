@@ -216,10 +216,19 @@ test("a Note is a box under the last row of its range, saying who wrote it and w
   expect(at(lines, "you")).toBeGreaterThan(row);
   expect(at(lines, "Does this retry twice?")).toBeGreaterThan(at(lines, "you"));
   expect(lines[row + 1]).toContain("╭─");
-  expect(lines[at(lines, "you")]).toContain("you · 0m ago");
+  expect(lines[at(lines, "you")]).toContain("you · just now");
   expect(lines[at(lines, "Does this retry twice?")]).toContain("Does this retry twice?");
   // The box closes under its body.
   expect(lines[at(lines, "Does this retry twice?") + 1]).toContain("╰─");
+});
+
+test("a Note younger than a minute says just now, not 0m ago", () => {
+  const page = show();
+  page.note();
+
+  const lines = page.screen();
+  expect(lines[at(lines, "you")]).toContain("you · just now");
+  expect(at(lines, "0m ago")).toBe(-1);
 });
 
 test("the rows a Note covers carry a gutter marker, and the rows it does not do not", () => {
@@ -259,16 +268,16 @@ test("the cursor lands on a box, and space folds it to one row and unfolds it ag
   page.press("G");
   page.press(" ");
   const folded = page.screen();
-  expect(at(folded, "▸ you · 0m ago · Does this retry twice?")).toBeGreaterThan(0);
+  expect(at(folded, "▸ you · just now · Does this retry twice?")).toBeGreaterThan(0);
   expect(folded.join("\n")).not.toContain("╰─");
   expect(at(folded, "╭─")).toBe(-1);
 
   // The box gives every entry back, and its rules with them.
   page.press(" ");
   const opened = page.screen();
-  expect(at(opened, "you · 0m ago")).toBeGreaterThan(0);
+  expect(at(opened, "you · just now")).toBeGreaterThan(0);
   expect(opened.join("\n")).toContain("╰─");
-  expect(at(opened, "Does this retry twice?")).toBeGreaterThan(at(opened, "you · 0m ago"));
+  expect(at(opened, "Does this retry twice?")).toBeGreaterThan(at(opened, "you · just now"));
 });
 
 test("a resolved Note starts folded, and space reads it", () => {
@@ -277,14 +286,14 @@ test("a resolved Note starts folded, and space reads it", () => {
   resolveNote(page.store, note.id);
 
   const folded = page.screen();
-  expect(at(folded, "▸ you · 0m ago · resolved · Does this retry twice?")).toBeGreaterThan(0);
+  expect(at(folded, "▸ you · just now · resolved · Does this retry twice?")).toBeGreaterThan(0);
   expect(folded.join("\n")).not.toContain("╰─");
 
   // Every box, resolved or not, reads when the owner says so.
   page.press("G");
   page.press(" ");
   const opened = page.screen();
-  expect(opened.join("\n")).toContain("you · 0m ago · resolved");
+  expect(opened.join("\n")).toContain("you · just now · resolved");
   expect(opened.join("\n")).toContain("╰─");
 });
 
@@ -379,8 +388,8 @@ test("a reply an agent wrote appears on the next draw, leaving the cursor where 
 
   reply(page.store, note.id, "Twice, when the first is slow.", "agent");
   const lines = page.screen();
-  expect(lines[at(lines, "agent · 0m ago")]).toContain("agent · 0m ago");
-  expect(at(lines, "Twice, when the first is slow.")).toBeGreaterThan(at(lines, "agent · 0m ago"));
+  expect(lines[at(lines, "agent · just now")]).toContain("agent · just now");
+  expect(at(lines, "Twice, when the first is slow.")).toBeGreaterThan(at(lines, "agent · just now"));
 
   // The box grew under the cursor instead of the view being built again, so space still folds it.
   page.press(" ");
@@ -520,7 +529,7 @@ test("n unfolds the file that holds the next box", () => {
   page.press("n");
   expect(page.screen().join("\n")).toContain("On the other file");
   page.press(" ");
-  expect(page.screen().join("\n")).toContain("▸ you · 0m ago · On the other file");
+  expect(page.screen().join("\n")).toContain("▸ you · just now · On the other file");
 });
 
 test("the tree counts each file's open Notes beside its name, and only the Notes", () => {
@@ -604,10 +613,10 @@ test("c writes a Note on the cursor's code row, and the box opens under it", () 
   // The box opens under the row it was written on, by the author's head that says who wrote it.
   expect(lines[at(lines, SAME) + 1]).toContain("╭─");
   expect(at(lines, "Retries twice")).toBeGreaterThan(at(lines, SAME));
-  expect(lines[at(lines, "you ·")]).toContain("you · 0m ago");
+  expect(lines[at(lines, "you ·")]).toContain("you · just now");
   // The cursor sits on the new box: `space` folds it to the one row that names the Note and its body.
   page.press(" ");
-  expect(page.screen().join("\n")).toContain("▸ you · 0m ago · Retries twice");
+  expect(page.screen().join("\n")).toContain("▸ you · just now · Retries twice");
 });
 
 test("at a narrow width the box's title keeps the line it is about, and gives way from the path's start", () => {
@@ -981,14 +990,14 @@ test("x resolves the Note under the cursor, folding its box, and x again opens i
 
   const folded = page.screen();
   expect(page.store.notesOn(REPO, NUMBER)[0]?.resolved).toBe(true);
-  expect(at(folded, "▸ you · 0m ago · resolved · Does this retry twice?")).toBeGreaterThan(0);
+  expect(at(folded, "▸ you · just now · resolved · Does this retry twice?")).toBeGreaterThan(0);
   expect(folded.join("\n")).not.toContain("╰─");
 
   page.press("x");
   const opened = page.screen();
   expect(page.store.notesOn(REPO, NUMBER)[0]?.resolved).toBe(false);
   expect(at(opened, "▸ you ·")).toBe(-1);
-  expect(at(opened, "you · 0m ago")).toBeGreaterThan(0);
+  expect(at(opened, "you · just now")).toBeGreaterThan(0);
   expect(opened.join("\n")).toContain("Does this retry twice?");
   expect(opened.join("\n")).toContain("╰─");
 });

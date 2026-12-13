@@ -2110,12 +2110,12 @@ test("the Diff's boxes draw the whole screen", () => {
      ┃    claims.ts · 2           +1 −1┃ │   1   1  same one                                                              │
      ┃                                 ┃ │   2     -old line                                                              │
      ┃                                 ┃ │       2▏+new line                                                              │
-     ┃                                 ┃ ││ ▸ you · 0m ago · resolved · Naming is hard.                                  ││
+     ┃                                 ┃ ││ ▸ you · just now · resolved · Naming is hard.                                ││
      ┃                                 ┃ │       3▏+extra line                                                            │
      ┃                                 ┃ │╭──────────────────────────────────────────────────────────────────────────────╮│
-     ┃                                 ┃ ││ you · 0m ago                                                                 ││
+     ┃                                 ┃ ││ you · just now                                                               ││
      ┃                                 ┃ ││ Does this retry twice?                                                       ││
-     ┃                                 ┃ ││ agent · 0m ago                                                               ││
+     ┃                                 ┃ ││ agent · just now                                                             ││
      ┃                                 ┃ ││ Twice, when the first is slow.                                               ││
      ┃                                 ┃ │╰──────────────────────────────────────────────────────────────────────────────╯│
      ┃                                 ┃ │       4▏+more line                                                             │
@@ -2130,7 +2130,7 @@ test("the Diff's boxes draw the whole screen", () => {
      ┃                                 ┃ │line 3                                                                          │
      ┃                                 ┃ │       3  rewritten line                                                        │
      ┃                                 ┃ │╭──────────────────────────────────────────────────────────────────────────────╮│
-     ┃                                 ┃ ││ you · 0m ago                                                                 ││
+     ┃                                 ┃ ││ you · just now                                                               ││
      ┃                                 ┃ ││ This moved away.                                                             ││
      ┃                                 ┃ │╰──────────────────────────────────────────────────────────────────────────────╯│
      ┃                                 ┃ │                                                                                │
