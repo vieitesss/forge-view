@@ -4,9 +4,10 @@ The Repository view lists one Tracked Repository's pull requests and issues, spl
 
 ## Sub-features
 
-- `repo.tabs`: `1 PRs` and `2 Issues`, each tab labelled with its count and the state it shows (`1 PRs · open · 10`). Below 150 columns the Preview is a tab and `tab` switches to it.
+- `repo.tabs`: `1 PRs` and `2 Issues`, each tab labelled with its count and the state it shows (`1 PRs · open · 10`).
+- `repo.preview`: the Preview stands beside the list at 100 columns or wider, and `tab` moves the keys between the two; below 100 columns it is not drawn and the list takes the screen.
 - `repo.state`: `c` toggles open and closed within the tab (`2 Issues · closed · 4`).
-- `repo.open-item`: `enter` opens the focused Item.
+- `repo.open-item`: `enter` or `l` opens the focused Item.
 - `repo.pin`: `p` pins or unpins the focused Issue; the row gains a pin mark.
 - `repo.untrack`: `x` asks `Untrack owner/name? y/n`, or `Untrack owner/name? Its N Pinned Issue(s) will be deleted. y/n`; `y` untracks and Home takes over. See [tracking](./tracking.md).
 - `repo.stack`: `q` backs out to the screen the repository was opened from.
@@ -29,5 +30,5 @@ Preconditions: `prefapp/daggerverse` is tracked. As of 2026-12-12 it has 10 open
 
 - The tab counts come from GitHub at fetch time and the list follows them. Re-read them rather than hard-coding them in a drive.
 - A repository nothing has fetched yet draws `loading…` in the corner and empty tab counts; wait for `fetched … ago` before judging the list.
-- Below 150 columns the Preview is a tab, not a pane, and `J/K scroll preview` still shows in the footer.
-- `p` pins only an Issue; on a PR row the footer says `p unpin` but there is nothing to pin.
+- Below 100 columns the Preview is not drawn and the list takes the screen, so `tab preview` and `J/K scroll preview` leave the footer with it.
+- `p` pins only an Issue: on a PR row it does nothing, and this screen's footer never names it (`?` does).
