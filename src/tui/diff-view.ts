@@ -1174,9 +1174,10 @@ export function diffKey(view: DiffView, key: Key): boolean | PaneIntent {
     return true;
   }
   // A selection is the Diff's while it lasts: `esc` cancels it and never goes back, `j` and `k` take it
-  // further, and `c` writes what it holds. Every other key the Diff answers ends it, whatever the key
+  // further, and `c` writes what it holds. Every other key leaves it to the rule below, whatever the key
   // is: one rule for the whole keymap, so a key added to the Diff cannot leave a stale range behind.
   const selected = view.selection;
+  const laid = selected === null ? null : rowLayout(view);
   if (selected !== null) {
     if (key.name === "escape") {
       view.selection = null;
@@ -1186,12 +1187,39 @@ export function diffKey(view: DiffView, key: Key): boolean | PaneIntent {
     if (plain && key.text === "c") return startCompose(view);
   }
   const answer = diffOwnKey(view, key, plain);
-  // A key the Diff answered moved the cursor, changed what the patch shows, or acted on a box: the rows
-  // the selection holds are not the rows it held. A key that started a selection of its own (`V`) keeps
-  // the one it just made.
-  if (selected !== null && view.selection === selected && answer !== false) view.selection = null;
+  // A key that moved the cursor row, the scroll or the rows themselves ends it: the rows the selection
+  // holds are not the rows it held. A key that leaves every one of them where it was leaves it too, which
+  // is how `y`/`o` name a line and `h`/`l` look along the same rows without dropping the range. A key that
+  // started a selection of its own (`V`) keeps the one it just made.
+  if (selected !== null && view.selection === selected && rowLayout(view) !== laid) view.selection = null;
   return answer;
 }
+
+/**
+ * Where the rows a selection holds are, in one string: the row each pane's cursor is on, the anchors a
+ * `z` chord asks the scroll for, the folds and the boxes' folds, the view and the wrap, the tree's width
+ * and whether it shows at all, and where the keys are — the question `d` asked about a row is one of
+ * them, since the row it names is about to go. A key that leaves this string as it was moved none of
+ * them: `y`/`o` name a line and `h`/`l`/`0` step sideways over the same rows, so none of the four ends a
+ * selection. The sideways column is left out on purpose, and so is the selection's own end, which is
+ * what `j` and `k` move.
+ */
+const rowLayout = (view: DiffView): string =>
+  JSON.stringify([
+    view.diff.cursor,
+    view.diff.anchor,
+    view.tree.cursor,
+    view.tree.anchor,
+    view.focus,
+    view.deleting,
+    view.wrap,
+    view.split,
+    view.treeShown,
+    view.treeWidth,
+    [...view.folded].sort(),
+    [...view.closed].sort(),
+    view.boxes.map((box) => box.folded),
+  ]);
 
 /** The keys the Diff answers once a selection is out of the way: its `V` and `c`, its view choices, the
  * chord and the jumps, the boxes', and the pane that has the keys. */

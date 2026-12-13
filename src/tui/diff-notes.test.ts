@@ -708,6 +708,21 @@ test("a key the Diff answers ends the selection it was pressed under", () => {
   expect(at(page.screen(), "Note on src/claims.ts line ")).toBeGreaterThan(0);
 });
 
+// `y` names the cursor's line and `h`/`l` look along the same rows from another column: none of them
+// moves the cursor or re-lays the rows, so the selection they were pressed under still holds them.
+for (const key of ["y", "o", "h", "l"]) {
+  test(`${key} moves no row, so the selection it was pressed under stands`, () => {
+    const page = show();
+    page.press("j", "j", "V");
+    page.press("j", "j");
+    page.press(key);
+    page.press("c");
+
+    // The range the cursor took the selection to, not the cursor's row alone.
+    expect(at(page.screen(), "Note on src/claims.ts lines 1–2")).toBeGreaterThan(0);
+  });
+}
+
 test("in Split a range of removals alone is written on the old side, and one with an addition on the new", () => {
   // Two removals and one addition: the second removal is a pair whose right cell is the blank one.
   const REMOVED = ["@@ -1,3 +1,2 @@", " same line", "-gone one", "-gone two", "+added"].join("\n");
