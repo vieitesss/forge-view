@@ -8,7 +8,7 @@ import { GHOST_AUTHOR, linkRows, type Item, type ListedPR } from "../github/inde
 import { ago } from "../home.ts";
 import { itemMark, type Tone } from "../marks.ts";
 import type { Store } from "../store/index.ts";
-import { ageText, drawPane, drawScrollMark } from "./chrome.ts";
+import { drawPane, drawScrollMark } from "./chrome.ts";
 import { drawn, flagWords, type Drawn } from "./icons.ts";
 import type { ItemRow } from "./item-list.ts";
 import type { Lay } from "./markdown.ts";
@@ -133,7 +133,7 @@ export function drawRepoPreview(frame: Frame, rect: Rect, summary: RepoPreview, 
     [summary.pins, "Pinned Issue", "Pinned Issues"],
   ];
   for (const [count, one, many] of counts) line(`${count} ${count === 1 ? one : many}`, styles.style({}));
-  line(`fetched ${ageText(now - summary.fetchedAt.getTime())}`, muted);
+  line(`fetched ${ago(summary.fetchedAt, now, { seconds: true })}`, muted);
   // A blank row between the summary and the key it names.
   y += 1;
   line(REPO_HINT, muted);

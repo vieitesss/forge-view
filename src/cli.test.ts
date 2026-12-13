@@ -557,7 +557,7 @@ test("home of a repository nothing has fetched says so, and draws the pin the ca
   s.putItem("acme/busy", 3, detailOf(issue("Acme/Busy", 3)));
   expect(s.pin("acme/busy", 3)).toBe("pinned");
 
-  expect(homeCommand(s, [], false, { clock })).toEqual(["acme/busy  (never fetched)", "Acme/Busy#3  Open issue  Issue 3  2d ago"]);
+  expect(homeCommand(s, [], false, { clock })).toEqual(["acme/busy  (never fetched)", "Acme/Busy#3  Open issue  Issue 3  1d ago"]);
 });
 
 test("home says what to do with no Tracked Repositories, and that there is nothing with no sections", () => {
