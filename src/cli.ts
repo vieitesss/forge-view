@@ -1,6 +1,6 @@
 // The command line: `fv` with no command runs the terminal front end, `track`, `untrack` and `list`
 // manage the Allowlist, `pin` and `unpin` keep Pinned Issues, `home` prints what Home shows from the
-// cache, `notes` prints a pull request's open Notes beside GitHub's inline comments on it, `note
+// cache, `notes` prints a pull request's open Notes beside GitHub's inline comments on its diff, `note
 // reply` and `note resolve` answer a Note, and `help` prints the usage. The command line is what an
 // agent reads instead of drawing a screen.
 
@@ -24,7 +24,7 @@ Commands:
   unpin REF           unpin a Pinned Issue, named the same way
   home [owner/name]   print Home from the cache: every Tracked Repository, or the named ones
   notes owner/name#123
-                      print a pull request's open Notes and its inline GitHub Comments
+                      print a pull request's open Notes and the GitHub Comments on its diff
   note reply ID TEXT  answer a Note as an agent
   note resolve ID     resolve a Note as an agent
 
@@ -231,9 +231,9 @@ export function homeCommand(store: Store, args: string[], json = false, deps: Ho
 
 /**
  * Runs `notes owner/name#N`, which prints one pull request's open Notes and its unresolved inline
- * GitHub Comments, `--all` adding the resolved ones, as text or as `--json`. Throws on a missing or
- * malformed reference, on a repository outside the Allowlist, and on a number GitHub has no pull
- * request at.
+ * GitHub Comments, outdated ones included, `--all` adding the resolved ones, as text or as `--json`.
+ * Throws on a missing or malformed reference, on a repository outside the Allowlist, and on a number
+ * GitHub has no pull request at.
  *
  * The pull request is fetched through the Item read and cached as the TUI caches it, so Copilot's
  * comments appear even when no screen has opened the pull request. When the read fails, what the
@@ -282,15 +282,16 @@ export interface Feedback {
   side: NoteSide;
   firstLine: number;
   lastLine: number;
-  /** The Note's lines no longer stand where it was written. A GitHub Comment is listed only while
-   * GitHub still places it on the Diff, so this is false for one. */
+  /** The Note's lines no longer stand where it was written, or GitHub no longer places the GitHub
+   * Comment on the Diff. An outdated GitHub Comment's lines are GitHub's, so its `lines` are empty. */
   outdated: boolean;
   resolved: boolean;
   /** A GitHub Comment's link on GitHub; null for a Note, which GitHub never sees. */
   url: string | null;
   /** A GitHub Comment is GitHub's to answer, so Forge View only reads it. */
   readOnly: boolean;
-  /** The code the block covers: a Note's stored lines, a GitHub Comment's lines from the current patch. */
+  /** The code the block covers: a Note's stored lines, an inline GitHub Comment's lines from the current
+   * patch, and none for an outdated one, whose lines this does not read from GitHub. */
   lines: string[];
   body: string;
   replies: Array<{ author: string; body: string }>;
@@ -333,8 +334,9 @@ async function pullRequestDetail(
 /**
  * A pull request's open feedback: the Notes the store holds placed against the changed files now, and
  * the inline GitHub Comments GitHub has not resolved, in the Diff's order. `all` adds the resolved
- * ones. A GitHub Comment GitHub no longer places on the Diff is off the listing: the code it was
- * written on is gone, which is what its own `outdated` says.
+ * ones. A GitHub Comment GitHub no longer places on the Diff is listed like an outdated Note: marked
+ * outdated, at the lines it was written on, with no code lines, which GitHub holds and this does not
+ * read.
  */
 function feedbackOn(store: Store, repo: string, number: number, detail: ItemDetail, all: boolean): Feedback[] {
   const fromNotes = notesOn(store, repo, number).flatMap((note): Feedback[] => {
@@ -360,10 +362,14 @@ function feedbackOn(store: Store, repo: string, number: number, detail: ItemDeta
   });
   const fromGitHub = detail.reviewThreads.flatMap((thread): Feedback[] => {
     const [first, ...answers] = thread.comments;
-    if (first === undefined || thread.line === null || thread.outdated) return [];
-    if (thread.resolved && !all) return [];
+    if (first === undefined || (thread.resolved && !all)) return [];
     const side: NoteSide = thread.diffSide === "LEFT" ? "old" : "new";
-    const firstLine = thread.startLine ?? thread.line;
+    // Where GitHub places it now, or — once GitHub marks it outdated, or gives it no line at all — the
+    // lines it was written on.
+    const inline = thread.line !== null && !thread.outdated;
+    const lastLine = inline ? thread.line : (thread.originalLine ?? thread.line);
+    if (lastLine === null) return [];
+    const firstLine = (inline ? thread.startLine : (thread.originalStartLine ?? thread.originalLine)) ?? lastLine;
     return [
       {
         kind: "github",
@@ -372,12 +378,12 @@ function feedbackOn(store: Store, repo: string, number: number, detail: ItemDeta
         path: thread.path,
         side,
         firstLine,
-        lastLine: thread.line,
-        outdated: false,
+        lastLine,
+        outdated: !inline,
         resolved: thread.resolved,
         url: first.url,
         readOnly: true,
-        lines: linesOn(detail.files, thread.path, side, firstLine, thread.line),
+        lines: inline ? linesOn(detail.files, thread.path, side, firstLine, lastLine) : [],
         body: first.body,
         replies: answers.map((answer) => ({ author: answer.author ?? "ghost", body: answer.body })),
       },

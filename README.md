@@ -68,7 +68,7 @@ Manage your allowlist, your pinned issues and a pull request's review notes from
 
 `pin` and `unpin` take an Issue as `owner/name#123` or as its GitHub URL, and print the Issue they pinned or unpinned. `home` prints each tracked repository with its listing's age, then its in-flight PRs and pinned issues; `home owner/name` prints only the named repositories, and `--json` prints the sections as JSON: `just home --json`, `bun src/main.ts home owner/name --json`.
 
-`notes` takes one pull request, fetches it, and prints its open notes beside its unresolved inline GitHub comments: each one's id, file, side, line range, the code it covers, its body and its replies. `--all` adds the resolved ones and `--json` prints the same fields as JSON. GitHub comments are read-only and carry their GitHub link; only notes can be answered. `note reply n12 "text"` answers a note as `agent` and `note resolve n12` closes it.
+`notes` takes one pull request, fetches it, and prints its open notes beside its unresolved inline GitHub comments: each one's id, file, side, line range, the code it covers, its body and its replies. A block is marked `outdated` when its lines no longer stand where they were written — a note then shows the code it was written on, and a GitHub comment shows none, since GitHub holds that code and `notes` reads no comment's code but the diff's. `--all` adds the resolved ones and `--json` prints the same fields as JSON. GitHub comments are read-only and carry their GitHub link; only notes can be answered. `note reply n12 "text"` answers a note as `agent` and `note resolve n12` closes it.
 
 Run `fv help` for the usage.
 

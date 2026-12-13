@@ -656,6 +656,53 @@ test("notes lists a pull request's inline GitHub Comments, Copilot's included, r
   expect(s.getItem("acme/busy", 12)?.value.reviewThreads.length).toBe(2);
 });
 
+test("notes lists an outdated GitHub Comment too, marked outdated at the lines it was written on, with no code", async () => {
+  const s = open();
+  s.track("acme/busy");
+  const gh = notesRunner(
+    rawPr(12, {
+      reviewThreads: {
+        pageInfo: { hasNextPage: false, endCursor: null },
+        nodes: [
+          thread(
+            "RIGHT",
+            4,
+            [threadComment("Copilot", "This retry is gone.", 4, "https://github.com/Acme/Busy/pull/12#discussion_r4")],
+            { isOutdated: true, line: null, originalLine: 4, originalStartLine: 3 },
+          ),
+        ],
+      },
+    }),
+  );
+
+  // GitHub places it nowhere now, so the range is the one it was written on and its code is GitHub's.
+  expect(await notesCommand(s, ["acme/busy#12"], {}, gh.runner)).toEqual([
+    "github src/claims.ts new 3-4 outdated read-only https://github.com/Acme/Busy/pull/12#discussion_r4",
+    "Copilot: This retry is gone.",
+  ]);
+
+  const [printed] = await notesCommand(s, ["acme/busy#12"], { json: true }, gh.runner);
+  const payload = JSON.parse(printed ?? "") as { feedback: Feedback[] };
+  expect(payload.feedback).toEqual([
+    {
+      kind: "github",
+      id: "github",
+      author: "Copilot",
+      path: "src/claims.ts",
+      side: "new",
+      firstLine: 3,
+      lastLine: 4,
+      outdated: true,
+      resolved: false,
+      url: "https://github.com/Acme/Busy/pull/12#discussion_r4",
+      readOnly: true,
+      lines: [],
+      body: "This retry is gone.",
+      replies: [],
+    },
+  ]);
+});
+
 test("notes --json prints the same blocks structured", async () => {
   const s = open();
   s.track("acme/busy");
