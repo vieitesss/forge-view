@@ -76,8 +76,9 @@ test("a Note's id is shown and parsed as `n12`, and nothing else is an id", () =
   expect(parseNoteId(noteId(12))).toBe(12);
   expect(parseNoteId("n1")).toBe(1);
 
-  // What a caller types by mistake: a bare number, a zero id the store never gives, a stray letter.
-  for (const notAnId of ["12", "n", "n0", "n012", "n12x", "N12", "#12", "n-1", ""]) {
+  // What a caller types by mistake: a bare number, a zero id the store never gives, a stray letter,
+  // and a number past what the store can count, which is no id rather than a rounded one.
+  for (const notAnId of ["12", "n", "n0", "n012", "n12x", "N12", "#12", "n-1", "", "n9007199254740993", "n99999999999999999999999"]) {
     expect(parseNoteId(notAnId)).toBeNull();
   }
 });

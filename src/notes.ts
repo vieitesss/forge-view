@@ -85,10 +85,13 @@ export type NoteAnswer = Extract<NoteWrite, { outcome: "written" } | { outcome: 
 /** A Note's id as the TUI and `fv` show it: `n12`. */
 export const noteId = (id: number): string => `n${id}`;
 
-/** The Note id a caller typed, or null when it is not one: `n12`, and not `12`, `n0` or `n12x`. */
+/** The Note id a caller typed, or null when it is not one: `n12`, and not `12`, `n0`, `n12x` or a number
+ * past what the store can count, which rounding would echo as another id. */
 export const parseNoteId = (text: string): number | null => {
   const digits = /^n([1-9][0-9]*)$/.exec(text)?.[1];
-  return digits === undefined ? null : Number(digits);
+  if (digits === undefined) return null;
+  const id = Number(digits);
+  return Number.isSafeInteger(id) ? id : null;
 };
 
 /** What a caller wrote, when it says anything: a whitespace-only body is neither a Note nor a reply. */

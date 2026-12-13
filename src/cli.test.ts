@@ -858,6 +858,8 @@ test("note refuses a malformed id, an unknown id and a GitHub Comment, each with
     expect(() => noteCommand(s, args)).toThrow("GitHub Comments are read-only: fv answers Notes only");
   }
   expect(() => noteCommand(s, ["reply", "12", "hi"])).toThrow('not a Note id: "12"');
+  // A number past what the store can count is no Note id, and is echoed as the caller typed it.
+  expect(() => noteCommand(s, ["reply", "n99999999999999999999999", "hi"])).toThrow('not a Note id: "n99999999999999999999999"');
   for (const args of [["reply", "n9", "hi"], ["resolve", "n9"]]) expect(() => noteCommand(s, args)).toThrow("n9 is not a Note");
   expect(() => noteCommand(s, ["reply", "n1"])).toThrow("a reply needs a body");
 });
