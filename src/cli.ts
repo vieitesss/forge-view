@@ -269,7 +269,7 @@ export async function notesCommand(
 
   const { detail, stale } = await pullRequestDetail(store, repo, number, runner);
   const feedback = feedbackOn(store, repo, number, detail, flags.all === true);
-  if (flags.json === true) return [JSON.stringify({ repo, number, stale, feedback }, null, 2)];
+  if (flags.json === true) return [JSON.stringify({ repo, number, stale, feedback: feedback.map(printedBlock) }, null, 2)];
   const blocks = feedback.flatMap((entry, index) => (index === 0 ? feedbackBlock(entry) : ["", ...feedbackBlock(entry)]));
   const lines = blocks.length === 0 ? [NO_FEEDBACK] : blocks;
   return stale ? [STALE, "", ...lines] : lines;
@@ -343,6 +343,34 @@ function feedbackBlock(entry: Feedback): string[] {
     ...saidBy(entry.author, entry.body),
     ...entry.replies.flatMap((answer) => saidBy(answer.author, answer.body)),
   ];
+}
+
+/**
+ * One block as `--json` prints it: the fields the listing has always carried, and nothing the TUI
+ * reads for itself. The times the Diff draws as ages stay out of it, so an agent that parses the
+ * listing is given no field it did not ask for.
+ */
+export interface PrintedBlock extends Omit<Feedback, "createdAt" | "replies"> {
+  replies: Array<{ author: string; body: string }>;
+}
+
+function printedBlock(entry: Feedback): PrintedBlock {
+  return {
+    kind: entry.kind,
+    id: entry.id,
+    author: entry.author,
+    path: entry.path,
+    side: entry.side,
+    firstLine: entry.firstLine,
+    lastLine: entry.lastLine,
+    outdated: entry.outdated,
+    resolved: entry.resolved,
+    url: entry.url,
+    readOnly: entry.readOnly,
+    lines: entry.lines,
+    body: entry.body,
+    replies: entry.replies.map((answer) => ({ author: answer.author, body: answer.body })),
+  };
 }
 
 /**

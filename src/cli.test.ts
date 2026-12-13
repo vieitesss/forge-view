@@ -11,6 +11,7 @@ import {
   parseInvocation,
   pinsCommand,
 } from "./cli.ts";
+import type { PrintedBlock } from "./cli.ts";
 import skillText from "./skill.md" with { type: "text" };
 import type { Clock } from "./clock.ts";
 import { EPOCH, fakeClock } from "./fake-clock.ts";
@@ -744,7 +745,7 @@ test("notes lists an outdated GitHub Comment too, marked outdated at the lines i
   ]);
 
   const [printed] = await notesCommand(s, ["acme/busy#12"], { json: true }, gh.runner);
-  const payload = JSON.parse(printed ?? "") as { feedback: Feedback[] };
+  const payload = JSON.parse(printed ?? "") as { feedback: PrintedBlock[] };
   expect(payload.feedback).toEqual([
     {
       kind: "github",
@@ -773,7 +774,7 @@ test("notes --json prints the same blocks structured", async () => {
   const gh = notesRunner(commentedPr());
 
   const [printed] = await notesCommand(s, ["acme/busy#12"], { json: true }, gh.runner);
-  const payload = JSON.parse(printed ?? "") as { repo: string; number: number; stale: boolean; feedback: Feedback[] };
+  const payload = JSON.parse(printed ?? "") as { repo: string; number: number; stale: boolean; feedback: PrintedBlock[] };
   expect(payload.repo).toBe("acme/busy");
   expect(payload.number).toBe(12);
   expect(payload.stale).toBe(false);

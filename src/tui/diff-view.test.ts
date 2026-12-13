@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import { createTestApp, defaultTheme, widthOf, type Color } from "tui";
 
 import type { ChangedFile } from "../github/index.ts";
+import { EPOCH } from "../fake-clock.ts";
 import { whenHighlighted } from "../highlight.ts";
 import { DIFF_HINTS, DIFF_SECTIONS, builtLineLists, createDiffView, diffKey, diffTop, drawDiff, measuredBreaks, measuredHeights, revealLine, truncateMiddle, type DiffRemembered } from "./diff-view.ts";
 import { FRAME_LINES, tokenisedLines } from "../diff-ink.ts";
@@ -130,7 +131,7 @@ const show = (
   const app = createTestApp({
     columns: options.columns ?? 120,
     rows: options.rows ?? 40,
-    view: (frame) => drawDiff(frame, options.area === undefined ? frame.rect : { ...frame.rect, columns: options.area }, view, frame.theme),
+    view: (frame) => drawDiff(frame, options.area === undefined ? frame.rect : { ...frame.rect, columns: options.area }, view, frame.theme, EPOCH),
     keys: (key) => {
       const answer = diffKey(view, key);
       if (typeof answer === "object") links.push(answer);
@@ -1555,7 +1556,7 @@ test("the hints and the help both list the Diff's keys", () => {
   const help = DIFF_SECTIONS.flatMap((section) => section.entries);
   expect(help).toContainEqual(["s", "Split / Stacked (remembered)"]);
   expect(help).toContainEqual(["w", "wrap on/off (remembered)"]);
-  expect(help).toContainEqual(["space", "fold/unfold: a folder or a file in the tree, the file under the patch's cursor"]);
+  expect(help).toContainEqual(["space", "fold/unfold: a folder or a file in the tree, the file under the patch's cursor, or a Note's box"]);
   expect(help).toContainEqual(["l", "folder: unfold it; file: jump to its patch, focus the diff"]);
   expect(help).toContainEqual(["enter", "file: jump to its patch"]);
   expect(help).toContainEqual(["h", "open folder: close it; a closed one or a file: go to the folder that holds it"]);

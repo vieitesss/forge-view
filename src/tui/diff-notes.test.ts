@@ -1,0 +1,340 @@
+import { afterEach, expect, test } from "bun:test";
+import { createTestApp } from "tui";
+
+import { EPOCH, fakeClock, type FakeClock } from "../fake-clock.ts";
+import type { ChangedFile, Commit, FullItem, ItemDetail, ReviewThread } from "../github/index.ts";
+import { createNote, reply, resolveNote, type NewNote, type Note } from "../notes.ts";
+import { openStore, type Store } from "../store/index.ts";
+import { screenStack } from "./app.ts";
+import { DIFF_TREE_SETTING, DIFF_VIEW_SETTING } from "./diff-view.ts";
+import { itemScreen } from "./item-view.ts";
+import { LIGHT, palette, usePalette } from "./palette.ts";
+import type { Screen } from "./screen.ts";
+
+/** Each test draws in the light scheme, whatever one it switched to. */
+afterEach(() => usePalette(LIGHT));
+
+const REPO = "acme/busy";
+const NUMBER = 7;
+const HEAD = "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678";
+
+const MINUTE = 60_000;
+const ago = (ms: number): string => new Date(EPOCH - ms).toISOString();
+
+const pr = (extra: Partial<FullItem> = {}): FullItem => ({
+  repo: REPO,
+  number: NUMBER,
+  kind: "pr",
+  title: "Fix the thing",
+  state: "OPEN",
+  author: "owner",
+  url: `https://github.com/${REPO}/pull/${NUMBER}`,
+  updatedAt: ago(6 * MINUTE),
+  body: "Body of the PR",
+  isDraft: false,
+  mergedAt: null,
+  closedAt: null,
+  links: [],
+  bodyHTML: "",
+  ...extra,
+});
+
+const commit = (oid: string): Commit => ({
+  oid,
+  abbreviatedOid: oid.slice(0, 7),
+  headline: "Fix the thing",
+  author: "owner",
+  committedDate: ago(6 * MINUTE),
+  url: `https://github.com/${REPO}/commit/${oid}`,
+});
+
+/** The patch every test places feedback against: `same line` is context, then a removal, then two
+ * additions, so both sides have numbered rows to anchor to. */
+const PATCH = ["@@ -1,3 +1,4 @@", " same line", "-old line", "+new line", "+extra line"].join("\n");
+
+const changed = (path: string, patch: string | null): ChangedFile => ({ path, additions: 1, deletions: 1, patch });
+
+/** The PR's detail: one file, its patch, and the commit its head is at. */
+const detail = (files: ChangedFile[] = [changed("src/claims.ts", PATCH)], extra: Partial<ItemDetail> = {}): ItemDetail => ({
+  item: pr(),
+  headRefName: null,
+  headRefOid: null,
+  baseRefName: null,
+  isCrossRepository: false,
+  viewerDidAuthor: false,
+  copilot: null,
+  reviewDecision: null,
+  merge: null,
+  comments: [],
+  reviewThreads: [],
+  reviews: [],
+  checks: [],
+  files,
+  commits: [commit(HEAD)],
+  ...extra,
+});
+
+/** A Note on the patch's `+extra line`, the row every test hangs a box under. */
+const onExtra = (extra: Partial<NewNote> = {}): NewNote => ({
+  repo: REPO,
+  number: NUMBER,
+  anchor: { head: HEAD, path: "src/claims.ts", side: "new", firstLine: 3, lastLine: 3, lines: ["extra line"] },
+  author: "owner",
+  body: "Does this retry twice?",
+  ...extra,
+});
+
+interface Page {
+  app: ReturnType<typeof createTestApp>;
+  store: Store;
+  clock: FakeClock;
+  /** A Note as the owner or an agent writes one into the store the page reads. */
+  note: (extra?: Partial<NewNote>) => Note;
+  /** Presses keys in order, then draws what they did. */
+  press: (...keys: string[]) => void;
+  /** The whole screen, one string per row. */
+  screen: () => string[];
+}
+
+/**
+ * The Item page on its Diff tab, over Home as `show` in `item-view.test.ts` builds it: an in-memory
+ * store on a fake clock, a poller that never reaches GitHub, and keys driven through the app.
+ */
+const show = (
+  options: { columns?: number; rows?: number; view?: "split" | "stacked"; tree?: "shown" | "hidden"; detail?: ItemDetail } = {},
+): Page => {
+  const clock = fakeClock();
+  const store = openStore(":memory:", clock);
+  store.track(REPO);
+  store.putSetting(DIFF_VIEW_SETTING, options.view ?? "stacked");
+  store.putSetting(DIFF_TREE_SETTING, options.tree ?? "hidden");
+  store.putItem(REPO, NUMBER, options.detail ?? detail());
+  let redraw = (): void => {};
+  const page = itemScreen(
+    {
+      store,
+      poller: {
+        status: () => ({ repos: [], backedOffUntil: null }),
+        refreshItem: async () => false,
+        refreshRepo: async () => {},
+      },
+      clock,
+      open: () => {},
+      redraw: () => redraw(),
+      updateBranch: async () => ({ status: "updated" }),
+    },
+    REPO,
+    NUMBER,
+  );
+  const home: Screen = {
+    breadcrumb: () => ["Home"],
+    draw: () => null,
+    key: () => ({ kind: "push", screen: page }),
+    hints: () => "",
+    helpTitle: () => "",
+    help: () => [],
+  };
+  const stack = screenStack(home, { quit: () => {}, clock, mouse: () => {} });
+  const app = createTestApp({ columns: options.columns ?? 100, rows: options.rows ?? 30, view: stack.view, keys: stack.key });
+  redraw = () => app.frame.redraw();
+  app.press("enter");
+  // The Diff's tab, which is where the boxes are drawn.
+  app.press("3");
+  const settle = (): string[] => {
+    app.frame.redraw();
+    app.settle();
+    return app.screen();
+  };
+  return {
+    app,
+    store,
+    clock,
+    note: (extra = {}) => {
+      const write = createNote(store, onExtra(extra));
+      if (write.outcome !== "written") throw new Error(`the Note was ${write.outcome}`);
+      return write.note;
+    },
+    press: (...keys: string[]) => {
+      for (const key of keys) app.press(key);
+      settle();
+    },
+    screen: settle,
+  };
+};
+
+/** Where the first row holding `text` is, or -1 when nothing holds it. */
+const at = (lines: string[], text: string): number => lines.findIndex((line) => line.includes(text));
+
+test("a Note is a box under the last row of its range, saying who wrote it and what it says", () => {
+  const page = show();
+  page.note();
+
+  const lines = page.screen();
+  const row = at(lines, "extra line");
+
+  // Nothing of the Note stands above the row it is about; the box follows it directly.
+  expect(at(lines, "you")).toBeGreaterThan(row);
+  expect(at(lines, "Does this retry twice?")).toBeGreaterThan(at(lines, "you"));
+  expect(lines[row + 1]).toContain("╭─");
+  expect(lines[at(lines, "you")]).toContain("you · 0m ago");
+  expect(lines[at(lines, "Does this retry twice?")]).toContain("Does this retry twice?");
+  // The box closes under its body.
+  expect(lines[at(lines, "Does this retry twice?") + 1]).toContain("╰─");
+});
+
+test("the rows a Note covers carry a gutter marker, and the rows it does not do not", () => {
+  const page = show();
+  page.note();
+  page.note({
+    anchor: { head: HEAD, path: "src/claims.ts", side: "new", firstLine: 2, lastLine: 2, lines: ["new line"] },
+    body: "A Note on one line.",
+  });
+
+  const lines = page.screen();
+  // Both marked rows say so in the gutter, past their line number.
+  expect(lines[at(lines, "new line")]).toContain("▏");
+  expect(lines[at(lines, "extra line")]).toContain("▏");
+  // The context row above them is not part of either Note.
+  expect(lines[at(lines, "same line")]).not.toContain("▏");
+});
+
+test("in Split the box spans the pane, under the pair its range ends on", () => {
+  const page = show({ view: "split", columns: 120 });
+  page.note();
+
+  const lines = page.screen();
+  const pair = at(lines, "extra line");
+  // The box opens on the row under the pair whose new side ends the range, and runs the pane's whole
+  // width rather than the half the pair's new side has.
+  expect(lines[pair + 1]).toContain("╭");
+  const opened = lines[pair + 1] ?? "";
+  expect(opened.lastIndexOf("╮") - opened.indexOf("╭")).toBeGreaterThan(80);
+});
+
+test("the cursor lands on a box, and space folds it to one row and unfolds it again", () => {
+  const page = show();
+  page.note();
+
+  // G puts the cursor on the last line, which is the Note's box.
+  page.press("G");
+  page.press(" ");
+  const folded = page.screen();
+  expect(at(folded, "▸ you · 0m ago · Does this retry twice?")).toBeGreaterThan(0);
+  expect(folded.join("\n")).not.toContain("╰─");
+  expect(at(folded, "╭─")).toBe(-1);
+
+  // The box gives every entry back, and its rules with them.
+  page.press(" ");
+  const opened = page.screen();
+  expect(at(opened, "you · 0m ago")).toBeGreaterThan(0);
+  expect(opened.join("\n")).toContain("╰─");
+  expect(at(opened, "Does this retry twice?")).toBeGreaterThan(at(opened, "you · 0m ago"));
+});
+
+test("a resolved Note starts folded, and space reads it", () => {
+  const page = show();
+  const note = page.note();
+  resolveNote(page.store, note.id);
+
+  const folded = page.screen();
+  expect(at(folded, "▸ you · 0m ago · resolved · Does this retry twice?")).toBeGreaterThan(0);
+  expect(folded.join("\n")).not.toContain("╰─");
+
+  // Every box, resolved or not, reads when the owner says so.
+  page.press("G");
+  page.press(" ");
+  const opened = page.screen();
+  expect(opened.join("\n")).toContain("you · 0m ago · resolved");
+  expect(opened.join("\n")).toContain("╰─");
+});
+
+/** A GitHub Comment on the patch's `+extra line`: its first comment and the replies under it. */
+const thread = (extra: Partial<ReviewThread> = {}): ReviewThread => ({
+  resolved: false,
+  outdated: false,
+  path: "src/claims.ts",
+  line: 3,
+  originalLine: 3,
+  startLine: null,
+  originalStartLine: null,
+  diffSide: "RIGHT",
+  originalCommit: HEAD,
+  comments: [
+    {
+      author: "rev",
+      body: "This drops the retry.",
+      bodyHTML: "",
+      createdAt: ago(2 * MINUTE),
+      url: "https://github.com/acme/busy/pull/7#discussion_r1",
+      path: "src/claims.ts",
+      line: 3,
+      reviewId: "R1",
+    },
+    {
+      author: "owner",
+      body: "It does, on purpose.",
+      bodyHTML: "",
+      createdAt: ago(MINUTE),
+      url: "https://github.com/acme/busy/pull/7#discussion_r2",
+      path: "src/claims.ts",
+      line: 3,
+      reviewId: "R1",
+    },
+  ],
+  ...extra,
+});
+
+test("a GitHub Comment is a box marked GitHub, with every reply under it", () => {
+  const page = show({ detail: detail(undefined, { reviewThreads: [thread()] }) });
+
+  const lines = page.screen();
+  expect(at(lines, "╭─")).toBeGreaterThan(at(lines, "extra line"));
+  expect(lines[at(lines, "rev · 2m ago")]).toContain("rev · 2m ago · GitHub");
+  expect(at(lines, "This drops the retry.")).toBeGreaterThan(at(lines, "rev · 2m ago"));
+  expect(lines[at(lines, "you · 1m ago")]).toContain("you · 1m ago");
+  expect(at(lines, "It does, on purpose.")).toBeGreaterThan(at(lines, "you · 1m ago"));
+  // One box: the reply is an entry inside it, under the same rules.
+  expect(lines.join("\n").match(/╭/g)?.length).toBe(1);
+  expect(lines.join("\n").match(/╰/g)?.length).toBe(1);
+});
+
+test("a resolved GitHub Comment starts folded, as GitHub folds it", () => {
+  const page = show({ detail: detail(undefined, { reviewThreads: [thread({ resolved: true })] }) });
+
+  const folded = page.screen();
+  expect(at(folded, "▸ rev · 2m ago · resolved · GitHub · This drops the retry.")).toBeGreaterThan(0);
+
+  page.press("G");
+  page.press(" ");
+  expect(page.screen().join("\n")).toContain("It does, on purpose.");
+});
+
+test("an outdated GitHub Comment is not drawn inline", () => {
+  const page = show({ detail: detail(undefined, { reviewThreads: [thread({ outdated: true, line: null })] }) });
+
+  expect(page.screen().join("\n")).not.toContain("This drops the retry.");
+});
+
+test("a Note's markdown body is drawn as markdown", () => {
+  const page = show();
+  page.note({ body: "- once\n- twice" });
+
+  const lines = page.screen();
+  expect(lines[at(lines, "• once")]).toContain("• once");
+  expect(at(lines, "• twice")).toBeGreaterThan(at(lines, "• once"));
+});
+
+test("a reply an agent wrote appears on the next draw, leaving the cursor where the owner had it", () => {
+  const page = show();
+  const note = page.note();
+  page.press("G");
+
+  reply(page.store, note.id, "Twice, when the first is slow.", "agent");
+  const lines = page.screen();
+  expect(lines[at(lines, "agent · 0m ago")]).toContain("agent · 0m ago");
+  expect(at(lines, "Twice, when the first is slow.")).toBeGreaterThan(at(lines, "agent · 0m ago"));
+
+  // The box grew under the cursor instead of the view being built again, so space still folds it.
+  page.press(" ");
+  expect(page.screen().join("\n")).not.toContain("Twice, when the first is slow.");
+});

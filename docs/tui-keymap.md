@@ -113,7 +113,7 @@ The keys that work whichever pane has the focus.
 | Key | Action |
 |---|---|
 | `tab` | switch focus between the file tree and the diff |
-| `space` | fold or unfold: a folder or a file in the tree, the file under the patch's cursor |
+| `space` | fold or unfold: a folder or a file in the tree, the file under the patch's cursor, or a Note's box |
 | `]`/`[` | next or previous file |
 | `}`/`{` | next or previous hunk |
 | `zz` / `z space` / `z enter` | scroll so the cursor's row sits at the centre, the bottom, or the top of the pane |
