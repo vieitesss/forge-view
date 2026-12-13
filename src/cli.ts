@@ -1,8 +1,8 @@
 // The command line: `fv` with no command runs the terminal front end, `track`, `untrack` and `list`
 // manage the Allowlist, `pin` and `unpin` keep Pinned Issues, `home` prints what Home shows from the
 // cache, `notes` prints a pull request's open Notes beside GitHub's inline comments on its diff, `note
-// reply` and `note resolve` answer a Note, and `help` prints the usage. The command line is what an
-// agent reads instead of drawing a screen.
+// reply` and `note resolve` answer a Note, `help` prints the usage and `skill` prints the bundled
+// skill for an agent. The command line is what an agent reads instead of drawing a screen.
 
 import { systemClock, type Clock } from "./clock.ts";
 import { fetchItem, spawnRunner, unresolved, type GhRunner, type ItemDetail } from "./github/index.ts";
@@ -10,8 +10,13 @@ import { NOTHING, NO_REPOSITORIES, ago, homeSection, type HomeSection } from "./
 import { itemMark } from "./marks.ts";
 import { linesOn, noteId, notesOn, parseNoteId, placeNote, reply, resolveNote, type NoteSide } from "./notes.ts";
 import { parseItemText, parseRepo, repoId } from "./repo-id.ts";
+import skill from "./skill.md" with { type: "text" };
 import type { PinOutcome, Store } from "./store/index.ts";
 import { PIN_REFUSED, track } from "./track.ts";
+
+/** The skill `fv skill` prints: the bundled Markdown file, verbatim, so it always teaches the
+ * commands of the version that ships it. */
+export const SKILL = skill;
 
 export const USAGE = `usage: fv [command]
 
@@ -27,6 +32,7 @@ Commands:
                       print a pull request's open Notes and the GitHub Comments on its diff
   note reply ID TEXT  answer a Note as an agent
   note resolve ID     resolve a Note as an agent
+  skill               print the skill that teaches an agent to use fv
 
 Flags:
   --json              print home or notes as JSON
@@ -45,7 +51,7 @@ export type StoreInvocation =
   | { kind: "note"; args: string[] };
 
 /** What the command line asked for, read before any of it runs. */
-export type Invocation = { kind: "tui" } | StoreInvocation | { kind: "usage" } | { kind: "unknown"; command: string };
+export type Invocation = { kind: "tui" } | StoreInvocation | { kind: "usage" } | { kind: "skill" } | { kind: "unknown"; command: string };
 
 /** Whether the command line asks for a store command, which runs and exits before the front end
  * opens: the one place that knows which kinds those are. */
@@ -70,6 +76,7 @@ export function parseInvocation(args: string[]): Invocation {
   if (all && command !== "notes") return { kind: "unknown", command: "--all" };
   if (command === undefined) return { kind: "tui" };
   if (command === "help" || command === "-h" || command === "--help") return { kind: "usage" };
+  if (command === "skill") return { kind: "skill" };
   if (command === "track" || command === "untrack" || command === "list") return { kind: "allowlist", args: words };
   if (command === "pin" || command === "unpin") return { kind: "pins", args: words };
   if (command === "home") return { kind: "home", args: extra, json };

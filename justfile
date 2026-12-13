@@ -62,6 +62,10 @@ notes *args:
 note *args:
     bun src/main.ts note {{args}}
 
+# Print the skill that teaches an agent to use fv.
+skill:
+    bun src/main.ts skill
+
 # Run typecheck, lint, and tests.
 check:
     bun run check

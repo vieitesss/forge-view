@@ -65,10 +65,13 @@ Manage your allowlist, your pinned issues and a pull request's review notes from
 | List a pull request's open notes | `just notes owner/name#123` | `bun src/main.ts notes owner/name#123` |
 | Reply to a note | `just note reply n12 "text"` | `bun src/main.ts note reply n12 "text"` |
 | Resolve a note | `just note resolve n12` | `bun src/main.ts note resolve n12` |
+| Print the skill for an agent | `just skill` | `bun src/main.ts skill` |
 
 `pin` and `unpin` take an Issue as `owner/name#123` or as its GitHub URL, and print the Issue they pinned or unpinned. `home` prints each tracked repository with its listing's age, then its in-flight PRs and pinned issues; `home owner/name` prints only the named repositories, and `--json` prints the sections as JSON: `just home --json`, `bun src/main.ts home owner/name --json`.
 
 `notes` takes one pull request, fetches it, and prints its open notes beside its unresolved inline GitHub comments: each one's id, file, side, line range, the code it covers, its body and its replies. A block is marked `outdated` when its lines no longer stand where they were written — a note then shows the code it was written on, and a GitHub comment shows none, since GitHub holds that code and `notes` reads no comment's code but the diff's. `--all` adds the resolved ones and `--json` prints the same fields as JSON. GitHub comments are read-only and carry their GitHub link; only notes can be answered. `note reply n12 "text"` answers a note as `agent` and `note resolve n12` closes it.
+
+`skill` prints the skill bundled with Forge View: the `fv` commands an agent runs, what each prints, and the loop for a pull request's notes — read them, change the code, reply, resolve. It needs no store, so an agent can learn the command line before one exists.
 
 Run `fv help` for the usage.
 
