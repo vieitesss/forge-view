@@ -17,7 +17,7 @@ import type { ChangedFile } from "../github/index.ts";
 import { whenHighlighted, type Token } from "../highlight.ts";
 import { linesOn, noteId, openNote, ownerWrote, type DiffComment, type NoteAnchor, type NoteAnswer, type NoteSide, type NoteWrite } from "../notes.ts";
 import { cutCells, spacesForTabs, stretchStarts, tailOf } from "./cells.ts";
-import { drawPane, splitPanes } from "./chrome.ts";
+import { drawPane, drawPaneMarks, splitPanes, titleLine, type TabTitle } from "./chrome.ts";
 import { NEEDS_BODY, composeKey, composerBox, linesNamed, startComposer, type ComposeAnswer, type ComposeSave, type ComposeTitle, type Composer } from "./composer.ts";
 import { NOTE_MARK, boxHeight, boxesOf, covers, drawBox, type Box } from "./diff-notes.ts";
 import { dividerKey, dividerMouse, type Divider, type DividerRoom } from "./divider.ts";
@@ -608,7 +608,7 @@ function drawCounts(frame: Frame, inner: Rect, y: number, added: number, removed
   return x;
 }
 
-export function drawDiff(frame: Frame, rect: Rect, view: DiffView, theme: Theme, now: number): void {
+export function drawDiff(frame: Frame, rect: Rect, view: DiffView, theme: Theme, now: number, title: TabTitle): void {
   // The keys and the mouse measure the tree against what this draw has room for.
   view.area = rect;
   const panes = view.treeShown ? splitPanes(rect, [treeColumns(rect.columns, view.treeWidth), -100]) : null;
@@ -617,7 +617,7 @@ export function drawDiff(frame: Frame, rect: Rect, view: DiffView, theme: Theme,
   // A hidden tree has no edge: the drag that held it ends with the last frame that drew it.
   if (treeRect === null) view.dragging = false;
   if (treeRect) drawTree(frame, treeRect, view);
-  drawPatch(frame, diffRect, view, theme, now);
+  drawPatch(frame, diffRect, view, theme, now, title);
 }
 
 /** Where a name's extension starts: the first dot of its last segment, so `.test.ts` is one
@@ -736,12 +736,17 @@ function drawTree(frame: Frame, rect: Rect, view: DiffView): void {
     text(frame, x, y, " ".repeat(pad) + name, tone({ bold: on }), inner);
     if (mark !== "") text(frame, x + pad + widthOf(name), y, mark, tone({ fg: tones.muted }), inner);
   });
+  // The rows the tree's scroll leaves past it either way go in the box's own borders, beside the title
+  // they carry: a tree's row never wraps, so here a row is one row.
+  drawPaneMarks(frame, rect, { title: "Files", above: view.tree.top, below: Math.max(0, rows.length - view.tree.top - height) });
 }
 
-function drawPatch(frame: Frame, rect: Rect, view: DiffView, theme: Theme, now: number): void {
+function drawPatch(frame: Frame, rect: Rect, view: DiffView, theme: Theme, now: number, title: TabTitle): void {
   const { styles } = frame;
   const focused = view.focus === "diff";
-  const inner = drawPane(frame, rect, { focused });
+  // The code pane carries the tab's title, which the page builds: the Diff names itself no more than
+  // any tab does, and the tree beside it keeps its own name.
+  const inner = drawPane(frame, rect, { title: titleLine(title), hint: title.number, focused });
   if (inner.columns <= 0 || inner.rows <= 0) return;
 
   // The owner's choice wins; with none, the pane's own width decides, and `s` then flips what the
@@ -803,6 +808,9 @@ function drawPatch(frame: Frame, rect: Rect, view: DiffView, theme: Theme, now: 
   // the header is looked for above `top` and not only walked past.
   let entry = entryAt(lines, view.diff.top);
   let y = inner.y;
+  // The lines the walk drew, so the ones the pane leaves under it are the rest; the ones it leaves
+  // over it are the `top` it started at. A line is one of them however many rows it wraps to.
+  let through = view.diff.top;
   for (let i = view.diff.top; i < lines.length && y < bottom; i++) {
     const line = lines[i]!;
     const on = focused && i === view.diff.cursor;
@@ -819,7 +827,10 @@ function drawPatch(frame: Frame, rect: Rect, view: DiffView, theme: Theme, now: 
     else if (line.kind === "row" && (line.row.kind === "hunk" || line.row.kind === "note")) text(frame, inner.x, y, line.row.text, tone(theme.muted), inner);
     else drawCode(frame, inner, codes, line, view, entry === null ? null : inkAt(entry), entry === null ? [] : boxesAt(entry), y, tone, theme.muted, bottom);
     y += tall;
+    through = i + 1;
   }
+  // What its scroll leaves over it and under it, in its own box's borders, beside the tab's title.
+  drawPaneMarks(frame, rect, { title: titleLine(title), above: view.diff.top, below: Math.max(0, lines.length - through) });
 }
 
 /**

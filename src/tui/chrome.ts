@@ -130,10 +130,13 @@ export function footerHints(own: string, tail: string, columns: number): string 
   return [...kept, ...keptTail].join(SEPARATOR);
 }
 
-/** What a pane says around its border: its name on the top border (or none), and whether the keys
- * are in it. */
+/** What a pane says around its border: its name on the top border (or none), the key hint that name
+ * opens with, and whether the keys are in it. */
 export interface Pane {
   title?: string;
+  /** The number a tab's title starts with, which is the key that opens it: drawn bold, as the tab row
+   * drew it, so it never reads as part of the count beside it. */
+  hint?: string;
   focused: boolean;
 }
 
@@ -172,12 +175,52 @@ export function drawPane(frame: Frame, rect: Rect, pane: Pane): Rect {
   const { styles, theme } = frame;
   // The box over the panes is where the keys went: no pane draws as though it had them.
   const focused = pane.focused && !covered.has(frame);
-  return drawBox(frame.cells, rect, {
+  const ink = focused ? theme.primary : theme.muted;
+  const inner = drawBox(frame.cells, rect, {
     border: focused ? "heavy" : "single",
     style: styles.style(focused ? theme.border : theme.muted),
     title: pane.title ?? "",
-    titleStyle: styles.style(focused ? theme.primary : theme.muted),
+    titleStyle: styles.style(ink),
   });
+  // The title's hint is a key, as a list's shortcut is: written over the title's first columns in the
+  // same ink, bold. `drawBox` cuts the title to the border it writes on, so the hint is cut with it.
+  const hint = pane.hint ?? "";
+  if (hint !== "" && pane.title?.startsWith(hint) && rect.columns > 4) {
+    text(frame, rect.x + 2, rect.y, truncate(pane.title, rect.columns - 4).slice(0, hint.length), styles.style({ ...ink, bold: true }), rect);
+  }
+  return inner;
+}
+
+/** A tab's title, as its open pane and the closed line in its place both draw it: the number that
+ * opens the tab, and the words beside it — its label and the count it carries. */
+export interface TabTitle {
+  /** The key that opens the tab, drawn bold as the tab row drew it. */
+  number: string;
+  /** Its label and what waits in it, as `History · 27`. */
+  words: string;
+}
+
+/** A tab title's words on one line: `1 Overview`, `2 History · 27`. */
+export function titleLine(title: TabTitle): string {
+  return `${title.number} ${title.words}`;
+}
+
+/**
+ * A closed tab: the top edge of the single border across one row, with the tab's title in it where a
+ * pane's border would carry it, muted — a folded tab draws as the unfocused pane it would be. The
+ * number is bold, as it is on an open pane's border, so it still reads as the key that opens the tab,
+ * and a title too long for the line is cut rather than wrapped.
+ */
+export function drawClosedTab(frame: Frame, rect: Rect, title: TabTitle): void {
+  const { styles, theme } = frame;
+  const across = Math.max(0, rect.columns);
+  if (across <= 0 || rect.rows <= 0) return;
+  const muted = styles.style(theme.muted);
+  text(frame, rect.x, rect.y, "─".repeat(across), muted, rect);
+  if (across <= 4) return;
+  const words = truncate(titleLine(title), across - 4);
+  text(frame, rect.x + 1, rect.y, ` ${words} `, muted, rect);
+  text(frame, rect.x + 2, rect.y, words.slice(0, title.number.length), styles.style({ ...theme.muted, bold: true }), rect);
 }
 
 /** How far a boxed pane is scrolled, and the title already on its top border: the lines it leaves out

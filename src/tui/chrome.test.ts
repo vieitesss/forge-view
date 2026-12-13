@@ -3,7 +3,7 @@ import { createTestApp, text, widthOf, type Frame, type Rect } from "tui";
 
 import type { Clock } from "../clock.ts";
 import type { PollerStatus } from "../poller/index.ts";
-import { commonHints, cornerText, coverPanes, drawCopied, drawFloatingBox, drawHelp, drawPane, drawPaneMarks, drawTabRow, footerHints, heldNotice, NOTICE_MS, noticeOf, noticeWords, resetPanes, splitPanes, type HelpView } from "./chrome.ts";
+import { commonHints, cornerText, coverPanes, drawClosedTab, drawCopied, drawFloatingBox, drawHelp, drawPane, drawPaneMarks, drawTabRow, footerHints, heldNotice, NOTICE_MS, noticeOf, noticeWords, resetPanes, splitPanes, type HelpView } from "./chrome.ts";
 import { DARK, LIGHT, usePalette } from "./palette.ts";
 
 /** Each test draws in the light scheme, whatever one it switched to. */
@@ -233,6 +233,34 @@ test("a tab row cut at the row's edge goes on drawing its label to the last colu
   app.settle();
 
   expect(app.screen()[1]).toBe(" 1 PRs · op…");
+});
+
+test("a closed tab is one line of the single border, its number bold and its words muted", () => {
+  const closed = (columns: number, words: string): ReturnType<typeof createTestApp> => {
+    const app = createTestApp({
+      columns,
+      rows: 3,
+      view: (frame: Frame) => drawClosedTab(frame, { x: 0, y: 1, columns: frame.rect.columns, rows: 1 }, { number: "2", words }),
+      keys: () => false,
+    });
+    app.settle();
+    return app;
+  };
+
+  // A folded tab draws as the unfocused pane it would be: the border's own line across the row, its
+  // title where a pane's border carries it, and the number that opens it bold as it is on a pane.
+  const app = closed(40, "History · 27");
+  expect(app.screen()[1]).toBe(`─ 2 History · 27 ${"─".repeat(23)}`);
+  expect(app.cell(0, 1).text).toBe("─");
+  expect(app.cell(2, 1).text).toBe("2");
+  expect(app.cell(2, 1).bold).toBe(true);
+  expect(app.cell(4, 1).text).toBe("H");
+  expect(app.cell(4, 1).bold).toBe(false);
+  expect(app.cell(4, 1).dim).toBe(true);
+
+  // A title too long for its line is cut rather than wrapped: the line stays one row at every width.
+  expect(closed(12, "History · 27").screen()[1]).toBe("─ 2 Histo… ─");
+  expect(closed(4, "History").screen()[1]).toBe("────");
 });
 
 test("the `y` popup is a floating box titled Copied, holding the link it copied", () => {

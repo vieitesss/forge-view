@@ -25,7 +25,7 @@ import { createNote, deleteNote, deleteReply, editNote, editReply, commentsOn, n
 import type { Poller } from "../poller/index.ts";
 import type { Store } from "../store/index.ts";
 import { cutLeft } from "./cells.ts";
-import { cornerText, coverPanes, drawPane, drawPaneMarks, drawRule, drawScrollMark, drawTabRow, heldNotice, noticeOf, noticeWords, splitPanes, type Notice } from "./chrome.ts";
+import { cornerText, coverPanes, drawClosedTab, drawPane, drawPaneMarks, heldNotice, noticeOf, noticeWords, splitPanes, titleLine, type Notice, type TabTitle } from "./chrome.ts";
 import { COMPOSER_LINE, composerBox, drawComposer } from "./composer.ts";
 import { gChord } from "./chord.ts";
 import {
@@ -655,54 +655,28 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
     return y + 1;
   }
 
-  /** Draws the Overview into `screenful`, its body laid out in `columns`, under its `rule`: the body
-   * from `state.top`, the rule's marker for the lines above, the marker on the row the pane keeps for
-   * the lines below, and the page's own empty state. A boxed pane (`rule` null) keeps neither: it uses
-   * every row the box gives it, and the box's own borders say what lies past it — the caller draws
-   * them with `drawPaneMarks`. It owns the Overview's scroll — the clamp, the page and the maximum —
-   * so the wide page and the single pane both keep it one way. A body laid with wrapping off cuts each
-   * preformatted row at the pane's edge and steps it `state.left` columns to the left: the prose around
-   * it always wraps, and never moves. */
-  function drawOverview(frame: Frame, rule: Rect | null, screenful: Rect, item: Item, columns: number): void {
+  /** Draws the Overview's body into `pane`, laid out in `columns`: the body from `state.top`, and the
+   * page's own empty state. The pane is a box, so its own borders say what lies past it — the caller
+   * draws them with `drawPaneMarks`. It owns the Overview's scroll — the clamp, the page and the
+   * maximum — so the wide page and the single pane both keep it one way. A body laid with wrapping off
+   * cuts each preformatted row at the pane's edge and steps it `state.left` columns to the left: the
+   * prose around it always wraps, and never moves. */
+  function drawOverview(frame: Frame, pane: Rect, item: Item, columns: number): void {
     const muted = frame.styles.style(frame.theme.muted);
     const laid = lay(frame, item.body.trim(), columns, state.wrap);
     const rows = laid.lines;
     state.leftmost = Math.max(0, laid.wide - columns);
     if (state.left > state.leftmost) state.left = state.leftmost;
-    // While the body has more lines than a pane with no border of its own can show, it keeps its last
-    // row for the marker that says so, as the Preview keeps its box's bottom border: no body line is
-    // drawn under that row. A boxed pane has a border to put the words in and keeps no row. A pane one
-    // row tall keeps its row for the body it has: nowhere to mark.
-    const marked = rule !== null && rows.length > screenful.rows && screenful.rows > 1;
-    const pane: Rect = { ...screenful, rows: Math.max(0, screenful.rows - (marked ? 1 : 0)) };
     state.page = pageOf(pane.rows);
     state.max = Math.max(0, rows.length - pane.rows);
     if (state.top > state.max) state.top = state.max;
-    // How far the Overview has scrolled, centred on the rule under its title, as the Preview says it.
-    if (rule !== null && state.top > 0) drawScrollMark(frame, rule, "↑", state.top);
     const shown = rows.slice(state.top, state.top + pane.rows);
     for (const [offset, row] of shown.entries()) {
       const line = laid.code[state.top + offset] ? cutLeft(row, state.left) : row;
       let x = pane.x;
       for (const span of line) x = text(frame, x, pane.y + offset, span.text, span.style, pane);
     }
-    // What lies below the pane says so on the row kept for it, in a dashed rule of its own: the
-    // pane has no bottom border to put the words in, as the Preview's box has.
-    const below = Math.max(0, rows.length - state.top - pane.rows);
-    if (marked && below > 0) {
-      const marker: Rect = { x: pane.x, y: pane.y + pane.rows, columns: pane.columns, rows: 1 };
-      text(frame, marker.x, marker.y, "╌".repeat(marker.columns), muted, marker);
-      drawScrollMark(frame, marker, "↓", below);
-    }
     if (!item.body.trim() && pane.rows > 0) text(frame, pane.x, pane.y, "empty", muted, pane);
-  }
-
-  /** The tabs, the active one inverse. A tab's label counts what the detail carries — the History's
-   * entries — and the Notes still open on the Diff, which the Store holds. */
-  function drawTabs(frame: Frame, rect: Rect, item: Item, detail: ItemDetail | null, y: number): void {
-    const tabs = TABS.filter((tab) => tab !== "diff" || item.kind === "pr");
-    const open = notesOn(deps.store, repo, number).filter(openNote).length;
-    drawTabRow(frame, { x: rect.x, y, columns: rect.columns, rows: 1 }, tabs.map((tab) => tabLabel(tab, detail, open)), tabs.indexOf(state.tab));
   }
 
   /** The PR a Link names, as its repository's cached listing carries it: the fields its three flag
@@ -745,78 +719,125 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
     const links = rowsOf(item);
     const bottom = body.y + body.rows;
     const y = drawHead(frame, rect, item, detail, links.length, now, rect.y, bottom);
-    // A blank row under the header, then the tab bar and its rule, need three rows before the body.
-    if (y + 2 >= bottom) return corner;
+    // One blank row under the header, then the accordion of tabs: an open one is a pane, a closed one
+    // the line its title makes. Two rows are all the page needs before its body.
+    if (y + 1 >= bottom) return corner;
 
-    const tabsY = y + 1;
-    const top = tabsY + 2;
-    const content: Rect = { x: rect.x, y: top, columns: rect.columns, rows: Math.max(0, bottom - top) };
+    const content: Rect = { x: rect.x, y: y + 1, columns: rect.columns, rows: Math.max(0, bottom - y - 1) };
     // A pane the detail fills, and the page has not read yet, says in its own region that it waits.
     const loading = (pane: Rect): void => {
       if (pane.rows > 0) text(frame, pane.x, pane.y, LOADING, muted, pane);
     };
 
-    // The two panes are the page above `WIDE_COLUMNS`, and their boxes are what the Links box stands
-    // inside when it is open.
-    const paned = panes(body.columns);
+    // A tab's title, as its open pane's border and the closed line in its place both carry it: the
+    // number that opens it, and the label with what waits in it — the History's entries, the Notes
+    // still open on the Diff, which the Store holds.
+    const openNotes = item.kind === "pr" ? notesOn(deps.store, repo, number).filter(openNote).length : 0;
+    const titleOf = (tab: Tab): TabTitle => ({ number: String(TABS.indexOf(tab) + 1), words: tabLabel(tab, detail, openNotes) });
+    // A closed tab folds to its title on one muted line, in the rows its pane would have taken.
+    const folded = (line: Rect, tab: Tab): void => {
+      if (line.rows > 0) drawClosedTab(frame, line, titleOf(tab));
+    };
+    /** Draws a tab's body in the box it is given: the Overview's or the History's own pane, or the
+     * Diff's two, which the Diff titles itself. */
+    const openTab = (tab: Tab, box: Rect): void => {
+      if (tab === "diff") {
+        // The Diff draws what GitHub sent: a file with no patch says so itself, and a PR with no files
+        // draws nothing at all, so the page adds no empty state of its own.
+        if (detail === null) loading(box);
+        else if (box.rows > 0) {
+          const view = diffFor(detail);
+          // The composer stands over the whole pane and takes every key: the panes under it give up the
+          // border that says the keys are theirs. A pane too small for the box closes it here, before
+          // the footer offers keys that could not be typed in.
+          const writing = view.composer === null ? null : composerBox(box);
+          if (view.composer !== null && writing === null) view.composer = null;
+          if (writing) coverPanes(frame);
+          drawDiff(frame, box, view, theme, now, titleOf("diff"));
+          if (writing !== null && view.composer !== null) drawComposer(frame, writing, view.composer);
+        }
+        return;
+      }
+      // The tab's own pane, its title on the box's top border: the pane the keys are in says so with a
+      // heavy border, and the box says how far it is scrolled in its own borders — the lines above it
+      // in the top one, the ones below it in the bottom one. A box narrower or shorter than two cells
+      // of its own has no room for a body: there the body takes the rows with no border to eat them.
+      const title = titleOf(tab);
+      const border = titleLine(title);
+      const roomy = box.columns >= 3 && box.rows >= 3;
+      const inner = roomy ? drawPane(frame, box, { title: border, hint: title.number, focused: state.tab === tab }) : box;
+      if (tab === "overview") {
+        drawOverview(frame, inner, item, inner.columns);
+        if (roomy) drawPaneMarks(frame, box, { title: border, above: state.top, below: state.max - state.top });
+        return;
+      }
+      // The History draws in the whole pane: its ages and its bands reach the pane's edge, and its
+      // prose keeps the readable measure `drawHistory` caps it to. Only the pane with the keys bands
+      // its cursor: the Overview may be open beside it, and only one row may look selected.
+      if (detail === null) loading(inner);
+      else {
+        const marks = drawHistory(historyFor(detail), frame, inner, state.tab === tab, now, panelLay());
+        if (roomy) drawPaneMarks(frame, box, { title: border, ...marks });
+      }
+    };
+
+    // The tabs this Item has, in their order: an Issue's page offers no Diff.
+    const tabs: readonly Tab[] = TABS.filter((tab) => tab !== "diff" || item.kind === "pr");
+
+    // The two panes are the page above `WIDE_COLUMNS`, and the Diff takes the whole page wherever it
+    // opens. The rows the tab on screen draws in are the two panes' boxes side by side, the Diff's own,
+    // or — on the narrow page — one box among the folded lines in the tab's own place.
+    const wide = isWide(body.columns);
+    // The line the Diff folds to at the panes' foot, where the Item has one.
+    const joined = hasDiff() ? 1 : 0;
+    const spot: Rect = !wide
+      ? { ...content, y: content.y + tabs.indexOf(state.tab), rows: Math.max(0, content.rows - (tabs.length - 1)) }
+      : state.tab === "diff"
+        ? { ...content, y: content.y + 1, rows: Math.max(0, content.rows - 1) }
+        : { ...content, rows: Math.max(0, content.rows - joined) };
     // The Links box is where the keys go while it is open, so the panes it stands over give up the
     // border that marks them — where it draws: a page with no room for one whole Link draws no box,
     // and leaves them the border. Only an open list draws, and only over the page's own Item.
     const listed = linksTab.open && detail !== null;
-    // Over the split page the two panes' boxes frame the Links box, as the Preview's box frames it on
-    // Home: it stands on the first row they leave inside their border, never on the row it is on.
-    const over: Rect = paned ? { ...content, y: content.y + 1, rows: Math.max(0, content.rows - 1) } : content;
+    // The box stands inside the tab's own box, as the Preview's box stands inside its own: on the row
+    // under the title its top border carries, which is the first row it may clear.
+    const over: Rect = { ...spot, y: spot.y + 1, rows: Math.max(0, spot.rows - 1) };
     const boxed = listed ? linksBox(over, bottom, links, item, linksCache) : null;
     // No room, no list: a list that has lost its box — the page resized under it — closes here, before
     // the footer says what its keys do, so it never holds the keys or shows its footer while it cannot
     // draw.
     if (linksTab.open && boxed === null) linksTab.open = false;
     if (boxed) coverPanes(frame);
-    if (!paned) {
-      const rule: Rect = { x: rect.x, y: tabsY + 1, columns: rect.columns, rows: 1 };
-      drawTabs(frame, rect, item, detail, tabsY);
-      drawRule(frame, rule);
-      if (state.tab === "overview") drawOverview(frame, rule, content, item, content.columns);
-      else if (state.tab === "diff" && item.kind === "pr") {
-        // The Diff draws what GitHub sent: a file with no patch says so itself, and a PR with no files
-        // draws nothing at all, so the page adds no empty state of its own.
-        if (detail === null) loading(content);
-        else if (content.rows > 0) {
-          const view = diffFor(detail);
-          // The composer stands over the whole pane and takes every key: the panes under it give up the
-          // border that says the keys are theirs. A pane too small for the box closes it here, before
-          // the footer offers keys that could not be typed in.
-          const writing = view.composer === null ? null : composerBox(content);
-          if (view.composer !== null && writing === null) view.composer = null;
-          if (writing) coverPanes(frame);
-          drawDiff(frame, content, view, theme, now);
-          if (writing !== null && view.composer !== null) drawComposer(frame, writing, view.composer);
+    if (!wide) {
+      // The narrow page: the tab on screen open, every other one folded to its line in tab order — the
+      // ones before it above it, the ones after it below.
+      let line = content.y;
+      for (const tab of tabs) {
+        if (tab === state.tab) {
+          line = spot.y + spot.rows;
+          continue;
         }
-      } else if (state.tab === "history") {
-        // The narrow page draws the History only on its own tab, so there it always has the keys.
-        if (detail === null) loading(content);
-        else drawHistory(historyFor(detail), frame, content, true, now, panelLay());
+        if (line < content.y + content.rows) folded({ x: rect.x, y: line, columns: rect.columns, rows: 1 }, tab);
+        line += 1;
       }
-    } else {
-      // The same tab row the narrow page draws, then the split: the Overview's columns, a blank
-      // column the divider maps to, and the History in what the page has left. Each pane is boxed and
-      // titled, and the keys' pane says so with a heavy border.
+      openTab(state.tab, spot);
+    } else if (state.tab === "diff") {
+      // The wide page with the Diff open: the two tabs it folded into one row of lines above it keep
+      // their panes' columns and the blank column between them, and the Diff takes the rows under it.
       const columns = splitWithin(state.split, rect.columns);
-      const { first: overviewBox, second: historyBox } = splitPanes(content, [columns, -100]);
-      const rule: Rect = { x: rect.x, y: tabsY + 1, columns: rect.columns, rows: 1 };
-      drawTabs(frame, rect, item, detail, tabsY);
-      drawRule(frame, rule);
-      const overview = drawPane(frame, overviewBox, { title: TAB_LABEL.overview, focused: state.tab === "overview" });
-      const history = drawPane(frame, historyBox, { title: TAB_LABEL.history, focused: state.tab === "history" });
-      // Each pane uses every row its box gives it, and the box says how far it is scrolled in its own
-      // borders: the lines above it in the top one, the ones below it in the bottom one.
-      drawOverview(frame, null, overview, item, overview.columns);
-      drawPaneMarks(frame, overviewBox, { title: TAB_LABEL.overview, above: state.top, below: state.max - state.top });
-      // The History draws in the whole pane: its ages and its bands reach the pane's edge, and its
-      // prose keeps the readable measure `drawHistory` caps it to. Only the pane with the keys bands
-      // its cursor: the Overview is on screen beside it, and only one row may look selected.
-      if (detail === null) loading(history);
-      else drawPaneMarks(frame, historyBox, { title: TAB_LABEL.history, ...drawHistory(historyFor(detail), frame, history, state.tab === "history", now, panelLay()) });
+      const { first, second } = splitPanes({ ...content, rows: 1 }, [columns, -100]);
+      folded(first, "overview");
+      folded(second, "history");
+      openTab("diff", spot);
+    } else {
+      // The wide page: the Overview and the History open side by side, the split's blank column the
+      // divider maps to in between, and the Diff folded to its line under them — an Issue has none, so
+      // there the panes take its row.
+      const columns = splitWithin(state.split, rect.columns);
+      const { first, second } = splitPanes(spot, [columns, -100]);
+      openTab("overview", first);
+      openTab("history", second);
+      folded({ x: rect.x, y: spot.y + spot.rows, columns: rect.columns, rows: Math.max(0, Math.min(joined, content.rows)) }, "diff");
     }
 
     if (boxed) drawLinks(linksTab, frame, boxed, linksCache);
