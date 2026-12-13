@@ -19,7 +19,7 @@ import {
 } from "../github/index.ts";
 import { ago } from "../home.ts";
 import { itemMark, type Tone } from "../marks.ts";
-import { createNote, deleteNote, deleteReply, editNote, editReply, feedbackOn, notesOn, reopenNote, reply, resolveNote } from "../notes.ts";
+import { createNote, deleteNote, deleteReply, editNote, editReply, feedbackOn, notesOn, openNote, reopenNote, reply, resolveNote } from "../notes.ts";
 import type { Poller } from "../poller/index.ts";
 import type { Store } from "../store/index.ts";
 import { cutLeft } from "./cells.ts";
@@ -697,7 +697,7 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
    * entries — and the Notes still open on the Diff, which the Store holds. */
   function drawTabs(frame: Frame, rect: Rect, item: Item, detail: ItemDetail | null, y: number): void {
     const tabs = TABS.filter((tab) => tab !== "diff" || item.kind === "pr");
-    const open = notesOn(deps.store, repo, number).filter((note) => !note.resolved).length;
+    const open = notesOn(deps.store, repo, number).filter(openNote).length;
     drawTabRow(frame, { x: rect.x, y, columns: rect.columns, rows: 1 }, tabs.map((tab) => tabLabel(tab, detail, open)), tabs.indexOf(state.tab));
   }
 

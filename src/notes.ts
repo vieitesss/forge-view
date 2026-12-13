@@ -118,6 +118,13 @@ export function createNote(store: Store, note: NewNote): NoteWrite {
 export const notesOn = (store: Store, repo: string, number: number): Note[] => store.notesOn(repo, number);
 
 /**
+ * Whether feedback is an open Note: a Note the owner still has to handle, which a resolved one is not.
+ * A GitHub Comment is GitHub's to answer, so it never is one. The tab label reads the store's Notes,
+ * which carry no `kind`; the Diff's tree reads the boxes it draws, which do.
+ */
+export const openNote = (entry: { kind?: string; resolved: boolean }): boolean => entry.kind !== GITHUB && !entry.resolved;
+
+/**
  * Answers a Note. The owner at the keyboard and an agent through `fv` both may reply, so the author
  * says which one did. The Note goes back with the reply under it.
  */

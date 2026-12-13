@@ -7,7 +7,7 @@
 import { drawLines, text, truncate, widthOf, type Frame, type Line, type Rect, type StyleInput } from "tui";
 
 import { ago } from "../home.ts";
-import type { Feedback, NoteSide } from "../notes.ts";
+import { ownerWrote, type Feedback, type NoteSide } from "../notes.ts";
 import { FOLD } from "./icons.ts";
 import { markdownLines, type Lay } from "./markdown.ts";
 
@@ -92,7 +92,7 @@ const FRAME_COLUMNS = 3;
 const FRAME_MIN = 5;
 
 /** Who wrote an entry, as its head says it: the owner at the keyboard reads `you`. */
-const whoOf = (entry: BoxEntry): string => (entry.author === "owner" ? "you" : entry.author);
+const whoOf = (entry: BoxEntry): string => (ownerWrote(entry.author) ? "you" : entry.author);
 
 /** What a folded box shows of its body: the first line it says. */
 const opening = (body: string): string => body.trim().split("\n")[0] ?? "";
@@ -121,7 +121,7 @@ const aged = (when: Date, now: number): string => ago(when.toISOString(), now);
  * leaves it. A folded box is its head alone, the first line of the body on it. */
 function rowsOf(line: BoxLine, frame: Frame, columns: number, wrap: boolean, now: number): Rows {
   const { box, at } = line;
-  const entry = box.entries[at] ?? box.entries[0]!;
+  const entry = box.entries[at]!;
   const framed = columns >= FRAME_MIN;
   const width = Math.max(0, columns - (framed ? FRAME_COLUMNS : 0));
   const marks = [
