@@ -3,12 +3,16 @@
 #
 #   fvv doctor                         Read-only: is this checkout's TUI worth driving?
 #   fvv evidence <slug>                Make .verify/<UTC stamp>-<slug>/ and print its path.
-#   fvv start [--size COLSxROWS] [--fresh] [owner/name ...]
+#   fvv start [--size COLSxROWS] [--fresh | --store-of SESSION] [owner/name ...]
 #                                      Start the TUI (`bun run sandbox`) in this checkout's private tmux,
 #                                      120x30 unless --size says otherwise (the wide Item page needs
 #                                      150 columns or more). --fresh runs on a new store of this
 #                                      session's own (.verify/stores/<session>.db) tracking only the
-#                                      owner/name given: none is an empty Allowlist.
+#                                      owner/name given: none is an empty Allowlist. --store-of points
+#                                      this session at another session's store
+#                                      (.verify/stores/<SESSION>.db), so two TUIs draw one store: the
+#                                      later one says the store is in use, and its first key dismisses
+#                                      that. A session name holds letters, digits, _ and - only.
 #   fvv keys [-l|-H] [--] <key> ...
 #                                      Send keys, one write each, e.g. `fvv keys j j Enter` or
 #                                      `fvv keys -l text`. -l (literal text) and -H (hex) are
@@ -49,11 +53,16 @@ cd "$root"
 verify="$root/.verify"
 sock="fvv-$(printf %s "$root" | cksum | cut -d' ' -f1)"   # private tmux socket, one per checkout
 session="${FVV_SESSION:-fvv-tui}"   # one session per Stage: two Reviewers in one worktree set this
-case "$session" in
-  *[!A-Za-z0-9_-]*)
-    echo "fvv: FVV_SESSION '$session' may hold only letters, digits, _ and - (. and : are tmux separators, so fvv could never target it again)" >&2
-    exit 2 ;;
-esac
+
+## A name tmux can target again: letters, digits, `_` and `-` only. tmux reads `.` and `:` in a name as
+## window and pane separators, so fvv refuses such a name up front instead of starting a session it
+## could never target again.
+bad_name() { case "$1" in *[!A-Za-z0-9_-]*) return 0 ;; *) return 1 ;; esac; }
+
+if bad_name "$session"; then
+  echo "fvv: FVV_SESSION '$session' may hold only letters, digits, _ and - (. and : are tmux separators, so fvv could never target it again)" >&2
+  exit 2
+fi
 # `Escape` and the key after it must not land in one read: the tui key reader turns ESC plus a
 # following character into an alt chord. A separate write plus this gap is a separate read.
 esc_gap=0.1
@@ -158,12 +167,14 @@ tui() {
   case "$sub" in
     start)
       if tmx has-session -t "$target" 2>/dev/null; then echo "fvv TUI already running; fvv stop first" >&2; return 1; fi
-      local size="120x30" cols rows fresh=0
+      local size="120x30" cols rows fresh=0 store_of=""
       while [ $# -gt 0 ]; do
         case "$1" in
           --size) size="${2:?--size takes COLSxROWS, e.g. 170x40}"; shift 2 ;;
           --size=*) size="${1#--size=}"; shift ;;
           --fresh) fresh=1; shift ;;
+          --store-of) store_of="${2:?--store-of takes a session name, e.g. --store-of fvv-tui}"; shift 2 ;;
+          --store-of=*) store_of="${1#--store-of=}"; shift ;;
           *) break ;;
         esac
       done
@@ -171,6 +182,9 @@ tui() {
         echo "fvv start: --size takes COLSxROWS, e.g. 170x40" >&2; return 2
       fi
       cols="${BASH_REMATCH[1]}" rows="${BASH_REMATCH[2]}"
+      if [ "$fresh" = 1 ] && [ -n "$store_of" ]; then
+        echo "fvv start: --fresh makes a store of this session's own and --store-of points at another session's; pick one" >&2; return 2
+      fi
       local cmd="cd $(printf %q "$root") && "
       if [ "$fresh" = 1 ]; then
         # A store of this session's own, so an empty Allowlist or a quiet Home never needs the
@@ -182,6 +196,21 @@ tui() {
         for repo in "$@"; do cmd+="bun src/main.ts track $(printf %q "$repo") && "; done
         cmd+="bun src/main.ts"
         echo "fresh store $db"
+      elif [ -n "$store_of" ]; then
+        if bad_name "$store_of"; then
+          echo "fvv start: --store-of '$store_of' may hold only letters, digits, _ and - (. and : are tmux separators)" >&2; return 2
+        fi
+        if [ $# -gt 0 ]; then
+          echo "fvv start: --store-of takes no owner/name: the store belongs to session $store_of" >&2; return 2
+        fi
+        local db="$verify/stores/$store_of.db"
+        if [ ! -f "$db" ]; then
+          echo "fvv start: no store for session $store_of yet ($db); start one: FVV_SESSION=$store_of fvv start --fresh" >&2
+          return 1
+        fi
+        # Nothing is removed or tracked: a shared store is the first session's, drawn as it is.
+        cmd+="export FORGE_VIEW_DB=$(printf %q "$db") && bun src/main.ts"
+        echo "store of session $store_of: $db"
       else
         ensure_store
         cmd+="bun run sandbox"
@@ -266,10 +295,19 @@ tui() {
 selftest_limit=180
 watchdog=""
 
+## The step selftest is in, and whether it has printed its verdict. A step that ends the run before
+## the verdict (a bare command failing under `set -e`, such as `ensure_store`'s copy) would otherwise
+## exit 1 with no FAIL line, which a drive reads as a broken helper rather than as a failed step.
+selftest_step=selftest
+selftest_verdict=0
+
 ## Undoes what selftest started, on the way out and on a signal: its watchdog and its TUI session.
 selftest_teardown() {
   local status=$?
   trap - EXIT INT TERM
+  if [ "$status" != 0 ] && [ "$selftest_verdict" = 0 ]; then
+    echo "selftest: FAIL, $selftest_step: the run stopped with exit $status before it printed a verdict"
+  fi
   if [ -n "$watchdog" ]; then
     end_tree "$watchdog"
   fi
@@ -316,6 +354,7 @@ selftest() {
   e="$(evidence selftest)"
   echo "selftest: evidence $e"
 
+  selftest_step=doctor
   if out="$(doctor 2>&1)"; then
     echo "PASS  doctor"
   else
@@ -324,6 +363,8 @@ selftest() {
     bad=1
   fi
 
+  # ensure_store copies the store a worktree starts without, and a copy that fails ends the run here.
+  selftest_step="tui start"
   ensure_store
   if tui start > "$e/tui.log" 2>&1 && tui wait "Home" 90 >> "$e/tui.log" 2>&1; then
     tui keys j || true            # the first key dismisses a front-end warning, if one is up
@@ -337,6 +378,7 @@ selftest() {
     bad=1
   fi
 
+  selftest_step=teardown
   tui stop >/dev/null 2>&1 || true
   if tmx has-session -t "$target" 2>/dev/null; then
     echo "FAIL  teardown: fvv TUI session still up"
@@ -345,6 +387,7 @@ selftest() {
     echo "PASS  teardown: no instance left running"
   fi
 
+  selftest_verdict=1
   if [ "$bad" = 0 ]; then echo "selftest: PASS"; else echo "selftest: FAIL (evidence $e)"; fi
   return "$bad"
 }

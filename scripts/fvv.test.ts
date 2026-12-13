@@ -1,6 +1,8 @@
 import { expect, test } from "bun:test";
+import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { realpathSync } from "node:fs";
 
 // The verify helper is reached from an agent tool shell, which defines no shell function and starts
 // in whatever directory the work needs. `bun run fvv` is the entry point, like `bun run sandbox`.
@@ -21,6 +23,60 @@ const runFvv = async (
   });
   const [out, err] = await Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text()]);
   return { code: await child.exited, out: `${out}${err}` };
+};
+
+const helper = join(root, ".claude/skills/verify-forge-view/bin/fvv");
+const fvvSession = `fvvst-${process.pid}`;
+
+/**
+ * A throwaway git checkout, run through the helper script itself: a temp checkout has no
+ * `package.json`, so `bun run fvv` cannot reach the helper there. `tmux` is stubbed, so nothing real
+ * is started; it logs its argv and reports no session, which is what `fvv start` reads.
+ */
+const fakeCheckout = async (opts: { worktree?: boolean } = {}) => {
+  const main = realpathSync(await mkdtemp(join(tmpdir(), "fvv-checkout-")));
+  // The suite can run from a commit's own pre-commit hook, which hands its child GIT_INDEX_FILE,
+  // GIT_AUTHOR_* and the rest of the repository it commits. None of it reaches the fixture, git or
+  // the helper: both act on the throwaway checkout or fail, and the toplevel check below says which.
+  const cleanEnv = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith("GIT_")));
+  const git = (args: string[]) => {
+    const r = Bun.spawnSync(["git", ...args], { cwd: main, env: cleanEnv, stdout: "pipe", stderr: "pipe" });
+    if (r.exitCode !== 0) throw new Error(`git ${args.join(" ")}: ${r.stderr.toString()}`);
+    return r.stdout.toString().trim();
+  };
+  git(["init", "-q"]);
+  if (git(["rev-parse", "--show-toplevel"]) !== main) throw new Error("fixture git left the throwaway checkout");
+  git(["-c", "user.email=fvv@test", "-c", "user.name=fvv", "-c", "commit.gpgsign=false", "commit", "-q", "--allow-empty", "-m", "checkout"]);
+  const dir = opts.worktree ? join(main, "wt") : main;
+  if (opts.worktree) git(["worktree", "add", "-q", "--detach", dir]);
+
+  const bin = join(main, "bin");
+  const tmxLog = join(main, "tmux.log");
+  await mkdir(bin, { recursive: true });
+  await writeFile(
+    join(bin, "tmux"),
+    `#!/bin/sh\nprintf '%s\\n' "$*" >> ${JSON.stringify(tmxLog)}\n` +
+      `if [ "$1" = "-V" ]; then echo "tmux 3.4"; exit 0; fi\n` +
+      `shift 2\ncase "$1" in has-session) exit 1 ;; esac\n`,
+    { mode: 0o755 },
+  );
+
+  /** Adds an executable stub named `name` to the checkout's PATH. */
+  const stub = (name: string, body: string) => writeFile(join(bin, name), `#!/bin/sh\n${body}\n`, { mode: 0o755 });
+
+  const run = async (args: string[], env: Record<string, string> = {}) => {
+    const child = Bun.spawn(["bash", helper, ...args], {
+      cwd: dir,
+      env: { ...cleanEnv, PATH: `${bin}:${process.env.PATH}`, ...env },
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+    const [out, err] = await Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text()]);
+    const launched = (await Bun.file(tmxLog).exists()) ? await Bun.file(tmxLog).text() : "";
+    return { code: await child.exited, out: `${out}${err}`, launched };
+  };
+
+  return { dir, main, run, stub };
 };
 
 test("bun run fvv reaches the helper and passes its arguments through", async () => {
@@ -70,6 +126,74 @@ test("the helper drives the TUI and nothing else", async () => {
   expect(out).toContain("fvv start");
   expect(out).toContain("fvv selftest");
   expect(out).toContain("fvv cleanup");
+});
+
+test("start --store-of points a second TUI at another session's store", async () => {
+  // A Review that drives two TUIs on one store needs the second one to open the first one's store:
+  // the store stays what it is (no recreate), and its own session draws it.
+  const { dir, run } = await fakeCheckout();
+  const store = join(dir, ".verify", "stores", "fvv-tui.db");
+  await mkdir(join(dir, ".verify", "stores"), { recursive: true });
+  await writeFile(store, "first session's rows");
+
+  const { code, out, launched } = await run(["start", "--store-of", "fvv-tui"], { FVV_SESSION: fvvSession });
+  expect(code).toBe(0);
+  expect(out).toContain(`store of session fvv-tui: ${store}`);
+  // The launched command opens that store directly, not the sandbox store `bun run sandbox` would.
+  expect(launched).toContain(`export FORGE_VIEW_DB=${store} && bun src/main.ts`);
+  expect(launched).not.toContain("bun run sandbox");
+  expect(launched).toContain(`new-session -d -s ${fvvSession}`);
+  // A shared store is not a fresh one: its rows survive the start.
+  expect(await Bun.file(store).text()).toBe("first session's rows");
+});
+
+test("start --store-of refuses a store it cannot share", async () => {
+  const { dir, run } = await fakeCheckout();
+  const store = join(dir, ".verify", "stores", "fvv-tui.db");
+  await mkdir(join(dir, ".verify", "stores"), { recursive: true });
+
+  // No store yet: name the session, the file, and the way to make it, instead of starting a TUI on
+  // a store that is not there.
+  const missing = await run(["start", "--store-of", "fvv-tui"]);
+  expect(missing.code).toBe(1);
+  expect(missing.out).toContain(`no store for session fvv-tui yet (${store})`);
+  expect(missing.out).toContain("FVV_SESSION=fvv-tui");
+  expect(missing.launched).not.toContain("new-session");
+
+  const bad = await run(["start", "--store-of", "a.b"]);
+  expect(bad.code).toBe(2);
+  expect(bad.out).toContain("may hold only letters, digits, _ and -");
+
+  // --fresh makes a store and --store-of points at one: a run holds one of them.
+  const both = await run(["start", "--fresh", "--store-of", "fvv-tui"]);
+  expect(both.code).toBe(2);
+  expect(both.out).toContain("--fresh");
+
+  // Tracking belongs to the sandbox store; another session's store takes none.
+  await writeFile(store, "");
+  const tracked = await run(["start", "--store-of", "fvv-tui", "prefapp/daggerverse"]);
+  expect(tracked.code).toBe(2);
+  expect(tracked.out).toContain("takes no owner/name");
+  expect(tracked.launched).not.toContain("new-session");
+});
+
+test("a selftest step that dies still prints its FAIL line", async () => {
+  // A step that dies under `set -e` (a bare `ensure_store` whose copy fails) used to end the run
+  // with exit 1 and no FAIL line: the drive read that as a broken helper, not as a failed step.
+  const { dir, main, run, stub } = await fakeCheckout({ worktree: true });
+  await mkdir(join(dir, "node_modules"), { recursive: true });
+  // The main checkout holds the store a worktree copies; the copy itself fails, which is a step that
+  // dies instead of a step that prints FAIL.
+  await mkdir(join(main, ".sandbox"), { recursive: true });
+  await writeFile(join(main, ".sandbox", "forge-view.db"), "");
+  await stub("gh", "exit 0");
+  await stub("sqlite3", 'echo "Error: disk I/O error" >&2; exit 1');
+
+  const { code, out } = await run(["selftest"]);
+  expect(code).toBe(1);
+  expect(out).toContain("PASS  doctor");
+  expect(out).toContain("selftest: FAIL, tui start");
+  expect(out).toContain("exit 1");
 });
 
 test("doctor reads this checkout and runs to the end", async () => {

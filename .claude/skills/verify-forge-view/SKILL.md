@@ -27,11 +27,13 @@ There is one private instance, driven in this checkout's own private tmux server
 bun run fvv start prefapp/daggerverse  # bun run sandbox prefapp/daggerverse, at 120x30
 bun run fvv start --size 170x40 prefapp/daggerverse  # the wide Item page: both panes from 150 columns
 bun run fvv start --fresh  # a new, empty store of this session's own: the empty Allowlist and a quiet Home
+FVV_SESSION=fvv-tui-2 bun run fvv start --store-of fvv-tui  # a second TUI on the first session's store
 ```
 
 - **Ready** when Home draws: `bun run fvv wait Home 90`, then `bun run fvv keys j` (the first key puts a front-end warning away if one is up, and moves as it always does) and `bun run fvv wait "? help" 30`. Run `fvv doctor` before the first drive: it must show no `FAIL`.
 - **Usable** when the screen says what it is about to show. The first GitHub fetch takes several seconds: the corner shows `loading…`, a caught-up screen shows `fetched … ago`.
 - A worktree starts without a store. `fvv start` (without `--fresh`) copies the main checkout's `.sandbox/forge-view.db` into it once, through SQLite's own `.backup`, and prints `copied .sandbox/forge-view.db from <main checkout>`. `--fresh` skips the copy: it runs on `.verify/stores/<session>.db`, recreated on each start. `~/.forge-view` is never read or copied.
+- `--store-of SESSION` runs this session on another session's store, `.verify/stores/<SESSION>.db`, and draws it as it is: two TUIs on one store, which is what a proof that needs both screens wants. It recreates nothing and takes no `owner/name` (that store is the other session's); a store that session never made is an error naming the file and the command that makes it.
 - `fvv start owner/name` adds a repository to the sandbox store first, through the command line's own `track`. That is the launch path, not proof of tracking.
 
 There is one session per checkout, named by `$FVV_SESSION`, `fvv-tui` by default. **Two Reviewers in one worktree** each set `FVV_SESSION=<its tag>` before `fvv start`. `start`, `keys`, `wait`, `snap`, `stop` and `doctor` act on that session only, and `fvv stop` leaves the private tmux server up while another session is still driving it. The name holds **letters, digits, `_` and `-` only**: tmux reads `.` and `:` in a target as window and pane separators, so a session named with one could start and never be targeted again — `fvv` exits 2 on such a name instead. Every command targets that session exactly (`=name:`), so a name that is a prefix of another Stage's session never reaches it.
@@ -60,7 +62,7 @@ Run it once per session, before the first verify Review, from the checkout or wo
 2. One TUI snap: `fvv start`, wait for Home, then `fvv snap <evidence-dir>/tui-home.txt`.
 3. Teardown: no fvv TUI session left.
 
-It drives only repositories the sandbox store already tracks, so it never tracks or fetches a new one and never grows the Allowlist. Evidence (the TUI screen and its log) lands in `.verify/<stamp>-selftest/`. An interrupted run tears down what it started, so Ctrl-C leaves nothing behind. A run stuck past 180 s stops itself and tears down the same way, so run it bare: macOS has no `timeout`. It exits 1 on any `FAIL`: the skill has drifted from the app, so report the failing step and open a `/maintain-verification-skill` item rather than driving with a recipe that no longer works.
+It drives only repositories the sandbox store already tracks, so it never tracks or fetches a new one and never grows the Allowlist. Evidence (the TUI screen and its log) lands in `.verify/<stamp>-selftest/`. An interrupted run tears down what it started, so Ctrl-C leaves nothing behind. A run stuck past 180 s stops itself and tears down the same way, so run it bare: macOS has no `timeout`. A step that dies before printing its own verdict — a bare command failing under `set -e`, such as the store copy — still ends the run with `selftest: FAIL, <step>` naming it. It exits 1 on any `FAIL`: the skill has drifted from the app, so report the failing step and open a `/maintain-verification-skill` item rather than driving with a recipe that no longer works.
 
 ## Drive
 
@@ -108,7 +110,7 @@ Footers that mark each screen ready, from `src/tui/*.ts` and a live drive at 120
 - Repository view at 120 and 170 columns: `j/k move · enter open · 1/2 PRs/Issues · c open/closed · x untrack · J/K scroll preview · o y link · R reload · / search · ? help · q back`. Stable wait substrings: `1/2 PRs/Issues`, `? help · q back`.
 - Item page: header is the trail you came by, `Home › #N`, `Home › owner/name › #N`, or `Home › #508 › #517` when the Item was opened from another; tabs `1 Overview`, `2 History`, `3 Diff` (PRs only). Footer starts `1/2/3 tabs · j k scroll` (PR Overview) or `1/2 tabs · j k scroll` (issue Overview) and adds `< > = split · w wrap · L Links (N) · o y link` at 170 columns; at 120 columns it is `1/2/3 tabs · j k scroll · w wrap · L Links (N) · o y link · R reload · / search · ? help · q back`. Per-tab footers: History `j k move · d u page · gg G ends · space fold · h l fold/unfold · gd thread in the Diff · …`, Diff `j k scroll · space fold · ] [ file · } { hunk · s split · w wrap · h l scroll · t tree · …`. Whole-footer overrides: Links list `Links: j k move · enter open · o y link · esc L close`, `U` confirm `Update branch? y/n`, missing item `R reload · ? help · q back`.
 - `?` opens help on any screen, with footer `Help: ? or esc close`. `q` backs out or quits. `C-c` always quits.
-- Two TUIs on one store: the later one starts with `The TUI (pid …) also uses this store: both poll GitHub · any key dismisses`, and the first key dismisses it and still does its job.
+- Two TUIs on one store: `FVV_SESSION=fvv-tui-2 bun run fvv start --store-of fvv-tui` starts the second one in its own session, on the first one's store. It starts with `The TUI (pid …) also uses this store: both poll GitHub · any key dismisses`, and the first key dismisses it and still does its job.
 
 ## Evidence
 
@@ -144,7 +146,7 @@ This stops the fvv TUI session `$FVV_SESSION` (`fvv-tui` unless you set it) — 
 
 ```
 fvv doctor | evidence <slug>
-fvv start [--size COLSxROWS] [--fresh] [owner/name ...] | keys [-l|-H] [--] <key> ... | wait <text> [secs] | snap [--ansi] <file> | stop
+fvv start [--size COLSxROWS] [--fresh | --store-of SESSION] [owner/name ...] | keys [-l|-H] [--] <key> ... | wait <text> [secs] | snap [--ansi] <file> | stop
 fvv selftest
 fvv cleanup
 ```
