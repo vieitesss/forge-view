@@ -37,13 +37,18 @@ n12 src/claims.ts new 3-4
   const c = 4;
   return a;
 owner: Does this retry twice?
+    The first call retries.
 agent: Once.
+    Removed the loop's second pass.
 ```
 
 The header is the id, the file, the side of the diff (`old` or `new`), the line range, then any of
 `outdated`, `resolved` and `read-only`, then a GitHub Comment's link. Under it come the code the
-block covers, then its body and the replies under it, each prefixed by its author: `owner` or `agent`
-for a Note, a GitHub login for a Comment (`ghost` when GitHub gave none).
+block covers, then its body and the replies under it. A body or a reply opens with `author: ` at the
+start of a line — `owner` or `agent` for a Note, a GitHub login for a Comment (`ghost` when GitHub
+gave none) — and each of its later lines is indented four spaces, where a code line carries two.
+A blank line inside a body prints as the indent alone, so a line that is empty is where the block
+ends, whatever its bodies said.
 
 `fv notes` says `no open feedback` when the pull request holds nothing to answer. `--all` adds the
 resolved Notes and GitHub Comments, marked `resolved`; `--json` prints the same fields as one object

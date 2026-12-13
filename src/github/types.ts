@@ -149,6 +149,10 @@ export interface Comment {
   reviewId: string | null;
 }
 
+/** What a GitHub Comment whose author GitHub left out is shown as: GitHub gives `null`, and every
+ * reader of one needs the same word for it. */
+export const GHOST_AUTHOR = "ghost";
+
 /** Which side of a Diff a line belongs to: the file as it was, or as the change leaves it. */
 export type DiffSide = "LEFT" | "RIGHT";
 

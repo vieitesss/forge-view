@@ -1,10 +1,11 @@
 // Notes: what the owner and an agent write on a pull request's lines, and the replies under them.
 // A Note is durable owner state in the store and never reaches GitHub (ADR 0009). This module owns
 // what a Note means — who may write, edit, delete or resolve one, and the `n12` id callers show —
-// and the store owns the rows. Placing a Note against a pull request's patch joins it here.
+// and the store owns the rows. Placing a Note, and an inline GitHub Comment, against a pull request's
+// patch joins it here: the Diff reads both kinds of feedback from this one module.
 
 import { rowsOf } from "./diff.ts";
-import type { ChangedFile } from "./github/index.ts";
+import { GHOST_AUTHOR, type ChangedFile, type ItemDetail } from "./github/index.ts";
 import type { Store } from "./store/index.ts";
 
 /** Which side of a Diff a line belongs to: the file as it was, or as the change leaves it. */
@@ -85,10 +86,13 @@ export type NoteAnswer = Extract<NoteWrite, { outcome: "written" } | { outcome: 
 /** A Note's id as the TUI and `fv` show it: `n12`. */
 export const noteId = (id: number): string => `n${id}`;
 
-/** The Note id a caller typed, or null when it is not one: `n12`, and not `12`, `n0` or `n12x`. */
+/** The Note id a caller typed, or null when it is not one: `n12`, and not `12`, `n0`, `n12x` or a number
+ * past what the store can count, which rounding would echo as another id. */
 export const parseNoteId = (text: string): number | null => {
   const digits = /^n([1-9][0-9]*)$/.exec(text)?.[1];
-  return digits === undefined ? null : Number(digits);
+  if (digits === undefined) return null;
+  const id = Number(digits);
+  return Number.isSafeInteger(id) ? id : null;
 };
 
 /** What a caller wrote, when it says anything: a whitespace-only body is neither a Note nor a reply. */
@@ -106,9 +110,6 @@ export function createNote(store: Store, note: NewNote): NoteWrite {
 
 /** One pull request's Notes, oldest first, each with the replies under it oldest first. */
 export const notesOn = (store: Store, repo: string, number: number): Note[] => store.notesOn(repo, number);
-
-/** One Note by its id, with its replies; null when the store holds none. */
-export const noteById = (store: Store, id: number): Note | null => store.note(id);
 
 /**
  * Answers a Note. The owner at the keyboard and an agent through `fv` both may reply, so the author
@@ -192,6 +193,15 @@ function sideLines(patch: string, side: NoteSide): Map<number, string> {
 }
 
 /**
+ * What a pull request's current files show on one side of one file, by line number; null when the pull
+ * request no longer changes that file, or GitHub renders no patch for it.
+ */
+function shownOn(files: ChangedFile[], path: string, side: NoteSide): Map<number, string> | null {
+  const file = files.find((changed) => changed.path === path);
+  return file === undefined || file.patch === null ? null : sideLines(file.patch, side);
+}
+
+/**
  * Places a Note against a pull request's current changed files: `inline` while that file's patch, on
  * the Note's side, shows the same text at the same line numbers for its whole range; `outdated`
  * otherwise. A file the pull request no longer changes, or whose patch GitHub does not render, means
@@ -199,9 +209,8 @@ function sideLines(patch: string, side: NoteSide): Map<number, string> {
  */
 export function placeNote(note: Note, files: ChangedFile[]): NotePlacement {
   const { path, side, firstLine, lastLine, lines } = note.anchor;
-  const file = files.find((changed) => changed.path === path);
-  if (file === undefined || file.patch === null) return "outdated";
-  const shown = sideLines(file.patch, side);
+  const shown = shownOn(files, path, side);
+  if (shown === null) return "outdated";
   for (let line = firstLine; line <= lastLine; line++) {
     if (shown.get(line) !== lines[line - firstLine]) return "outdated";
   }
@@ -213,13 +222,116 @@ export function placeNote(note: Note, files: ChangedFile[]): NotePlacement {
  * lines were, and what an inline GitHub Comment covers. Empty where the files show no such lines.
  */
 export function linesOn(files: ChangedFile[], path: string, side: NoteSide, firstLine: number, lastLine: number): string[] {
-  const file = files.find((changed) => changed.path === path);
-  if (file === undefined || file.patch === null) return [];
-  const shown = sideLines(file.patch, side);
+  const shown = shownOn(files, path, side);
+  if (shown === null) return [];
   const lines: string[] = [];
   for (let line = firstLine; line <= lastLine; line++) {
     const text = shown.get(line);
     if (text !== undefined) lines.push(text);
   }
   return lines;
+}
+
+/**
+ * One block of a pull request's feedback: a Note the store holds, or an inline GitHub Comment GitHub
+ * holds. Both speak one side word — `old` or `new` — so a reader never has to know GitHub's `LEFT`
+ * and `RIGHT`.
+ */
+export interface Feedback {
+  kind: "note" | "github";
+  /** `n12` for a Note; `github` for a GitHub Comment, the id a write refuses. */
+  id: string;
+  /** Who wrote the body: `owner` or `agent` for a Note, a GitHub login for a GitHub Comment, `ghost`
+   * when GitHub gave none. */
+  author: string;
+  path: string;
+  side: NoteSide;
+  firstLine: number;
+  lastLine: number;
+  /** The Note's lines no longer stand where it was written, or GitHub no longer places the GitHub
+   * Comment on the Diff. An outdated GitHub Comment's lines are GitHub's, so its `lines` are empty. */
+  outdated: boolean;
+  resolved: boolean;
+  /** A GitHub Comment's link on GitHub; null for a Note, which GitHub never sees. */
+  url: string | null;
+  /** A GitHub Comment is GitHub's to answer, so Forge View only reads it. */
+  readOnly: boolean;
+  /** The code the block covers: a Note's stored lines, an inline GitHub Comment's lines from the current
+   * patch, and none for an outdated one, whose lines this does not read from GitHub. */
+  lines: string[];
+  body: string;
+  replies: Array<{ author: string; body: string }>;
+}
+
+/** The id a GitHub Comment is listed under, and the one a write refuses. */
+export const GITHUB = "github";
+
+/** The Diff's order: by file, then by line; a Note and a GitHub Comment on one line keep the order
+ * they were gathered in. */
+export const byPlacement = (a: Feedback, b: Feedback): number =>
+  a.path === b.path ? a.firstLine - b.firstLine || a.lastLine - b.lastLine : a.path < b.path ? -1 : 1;
+
+/**
+ * A pull request's open feedback: the Notes the store holds placed against the changed files now, and
+ * the inline GitHub Comments GitHub has not resolved, in the Diff's order. `all` adds the resolved
+ * ones. A GitHub Comment GitHub no longer places on the Diff is listed like an outdated Note: marked
+ * outdated, at the lines it was written on, with no code lines, which GitHub holds and this does not
+ * read.
+ */
+export function feedbackOn(store: Store, repo: string, number: number, detail: ItemDetail, all: boolean): Feedback[] {
+  const fromNotes = notesOn(store, repo, number).flatMap((note): Feedback[] => {
+    if (note.resolved && !all) return [];
+    return [
+      {
+        kind: "note",
+        id: noteId(note.id),
+        author: note.author,
+        path: note.anchor.path,
+        side: note.anchor.side,
+        firstLine: note.anchor.firstLine,
+        lastLine: note.anchor.lastLine,
+        outdated: placeNote(note, detail.files) === "outdated",
+        resolved: note.resolved,
+        url: null,
+        readOnly: false,
+        lines: note.anchor.lines,
+        body: note.body,
+        replies: note.replies.map((answer) => ({ author: answer.author, body: answer.body })),
+      },
+    ];
+  });
+  // GitHub hands one inline comment as a review thread: where it sits on the Diff, and the comment
+  // GitHub wrote there with the replies under it. Here it is one GitHub Comment, placed as a Note is.
+  const fromGitHub = detail.reviewThreads.flatMap(
+    ({ comments, resolved, outdated, diffSide, path, line, originalLine, startLine, originalStartLine }): Feedback[] => {
+      const [first, ...answers] = comments;
+      if (first === undefined || (resolved && !all)) return [];
+      const side: NoteSide = diffSide === "LEFT" ? "old" : "new";
+      // Where GitHub places it now, or — once GitHub marks it outdated, or gives it no line at all —
+      // the lines it was written on.
+      const inline = line !== null && !outdated;
+      const lastLine = inline ? line : (originalLine ?? line);
+      if (lastLine === null) return [];
+      const firstLine = (inline ? startLine : (originalStartLine ?? originalLine)) ?? lastLine;
+      return [
+        {
+          kind: "github",
+          id: GITHUB,
+          author: first.author ?? GHOST_AUTHOR,
+          path,
+          side,
+          firstLine,
+          lastLine,
+          outdated: !inline,
+          resolved,
+          url: first.url,
+          readOnly: true,
+          lines: inline ? linesOn(detail.files, path, side, firstLine, lastLine) : [],
+          body: first.body,
+          replies: answers.map((answer) => ({ author: answer.author ?? GHOST_AUTHOR, body: answer.body })),
+        },
+      ];
+    },
+  );
+  return [...fromNotes, ...fromGitHub].sort(byPlacement);
 }
