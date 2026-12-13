@@ -2,7 +2,7 @@
 // A Note is durable owner state in the store and never reaches GitHub (ADR 0009). This module owns
 // what a Note means — who may write, edit, delete or resolve one, and the `n12` id callers show —
 // and the store owns the rows. Placing a Note, and an inline GitHub Comment, against a pull request's
-// patch joins it here: the Diff reads both kinds of feedback from this one module.
+// patch joins it here: the Diff reads both kinds of Comment from this one module.
 
 import { rowsOf } from "./diff.ts";
 import { GHOST_AUTHOR, type ChangedFile, type ItemDetail } from "./github/index.ts";
@@ -118,7 +118,7 @@ export function createNote(store: Store, note: NewNote): NoteWrite {
 export const notesOn = (store: Store, repo: string, number: number): Note[] => store.notesOn(repo, number);
 
 /**
- * Whether feedback is an open Note: a Note the owner still has to handle, which a resolved one is not.
+ * Whether a Comment is an open Note: a Note the owner still has to handle, which a resolved one is not.
  * A GitHub Comment is GitHub's to answer, so it never is one. The tab label reads the store's Notes,
  * which carry no `kind`; the Diff's tree reads the boxes it draws, which do.
  */
@@ -246,11 +246,11 @@ export function linesOn(files: ChangedFile[], path: string, side: NoteSide, firs
 }
 
 /**
- * One block of a pull request's feedback: a Note the store holds, or an inline GitHub Comment GitHub
- * holds. Both speak one side word — `old` or `new` — so a reader never has to know GitHub's `LEFT`
+ * One of a pull request's Comments: a Note the store holds, or an inline GitHub Comment GitHub holds.
+ * Both speak one side word — `old` or `new` — so a reader never has to know GitHub's `LEFT`
  * and `RIGHT`.
  */
-export interface Feedback {
+export interface DiffComment {
   kind: "note" | "github";
   /** `n12` for a Note; `github` for a GitHub Comment, the id a write refuses. */
   id: string;
@@ -288,18 +288,18 @@ export const GITHUB = "github";
 
 /** The Diff's order: by file, then by line; a Note and a GitHub Comment on one line keep the order
  * they were gathered in. */
-export const byPlacement = (a: Feedback, b: Feedback): number =>
+export const byPlacement = (a: DiffComment, b: DiffComment): number =>
   a.path === b.path ? a.firstLine - b.firstLine || a.lastLine - b.lastLine : a.path < b.path ? -1 : 1;
 
 /**
- * A pull request's open feedback: the Notes the store holds placed against the changed files now, and
+ * A pull request's open Comments: the Notes the store holds placed against the changed files now, and
  * the inline GitHub Comments GitHub has not resolved, in the Diff's order. `all` adds the resolved
  * ones. A GitHub Comment GitHub no longer places on the Diff is listed like an outdated Note: marked
  * outdated, at the lines it was written on, with no code lines, which GitHub holds and this does not
  * read.
  */
-export function feedbackOn(store: Store, repo: string, number: number, detail: ItemDetail, all: boolean): Feedback[] {
-  const fromNotes = notesOn(store, repo, number).flatMap((note): Feedback[] => {
+export function commentsOn(store: Store, repo: string, number: number, detail: ItemDetail, all: boolean): DiffComment[] {
+  const fromNotes = notesOn(store, repo, number).flatMap((note): DiffComment[] => {
     if (note.resolved && !all) return [];
     return [
       {
@@ -325,7 +325,7 @@ export function feedbackOn(store: Store, repo: string, number: number, detail: I
   // GitHub hands one inline comment as a review thread: where it sits on the Diff, and the comment
   // GitHub wrote there with the replies under it. Here it is one GitHub Comment, placed as a Note is.
   const fromGitHub = detail.reviewThreads.flatMap(
-    ({ comments, resolved, outdated, diffSide, path, line, originalLine, startLine, originalStartLine }): Feedback[] => {
+    ({ comments, resolved, outdated, diffSide, path, line, originalLine, startLine, originalStartLine }): DiffComment[] => {
       const [first, ...answers] = comments;
       if (first === undefined || (resolved && !all)) return [];
       const side: NoteSide = diffSide === "LEFT" ? "old" : "new";

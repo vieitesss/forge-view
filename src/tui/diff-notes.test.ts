@@ -67,7 +67,7 @@ const commit = (oid: string): Commit => ({
   url: `https://github.com/${REPO}/commit/${oid}`,
 });
 
-/** The patch every test places feedback against: `same line` is context, then a removal, then two
+/** The patch every test places Comments against: `same line` is context, then a removal, then two
  * additions, so both sides have numbered rows to anchor to. */
 const PATCH = ["@@ -1,3 +1,4 @@", " same line", "-old line", "+new line", "+extra line"].join("\n");
 
@@ -436,7 +436,7 @@ test("a Note whose lines a later push left alone stays inline, and makes no sect
   expect(at(lines, "Does this retry twice?")).toBeLessThan(at(lines, "one more line"));
 });
 
-test("outdated feedback on a file the PR no longer changes gets the Diff's own section, at the end", () => {
+test("outdated Comments on a file the PR no longer changes get the Diff's own section, at the end", () => {
   const page = show();
   page.note();
   // The push drops the Note's file altogether: nothing of it is on the Diff to hang a section under.

@@ -15,7 +15,7 @@ import { inkFor, type Ink } from "../diff-ink.ts";
 import { MARK, pairRows, parsePatch, startsOpen, type Row } from "../diff.ts";
 import type { ChangedFile } from "../github/index.ts";
 import { whenHighlighted, type Token } from "../highlight.ts";
-import { linesOn, noteId, openNote, ownerWrote, type Feedback, type NoteAnchor, type NoteAnswer, type NoteSide, type NoteWrite } from "../notes.ts";
+import { linesOn, noteId, openNote, ownerWrote, type DiffComment, type NoteAnchor, type NoteAnswer, type NoteSide, type NoteWrite } from "../notes.ts";
 import { cutCells, spacesForTabs, stretchStarts, tailOf } from "./cells.ts";
 import { drawPane, splitPanes } from "./chrome.ts";
 import { NEEDS_BODY, composeKey, composerBox, linesNamed, startComposer, type ComposeAnswer, type ComposeSave, type ComposeTitle, type Composer } from "./composer.ts";
@@ -49,7 +49,7 @@ const MORE_RIGHT = "»";
 /** What a file's Outdated section opens with: the blocks whose code no longer stands under them. */
 const OUTDATED = "Outdated";
 
-/** What the Diff's tail section opens with: outdated feedback on files this PR no longer changes, which
+/** What the Diff's tail section opens with: outdated Comments on files this PR no longer changes, which
  * have no header of their own to hang a section under. */
 const OUTDATED_ELSEWHERE = "Outdated · files this PR no longer changes";
 
@@ -240,8 +240,8 @@ export interface DiffOptions {
    * line names. Either missing, `o`/`y` say nothing. */
   repo?: string | null;
   commit?: string | null;
-  /** The PR's feedback as `feedbackOn` placed it: what the Diff draws under its lines as boxes. */
-  feedback?: readonly Feedback[];
+  /** The PR's Comments as `commentsOn` placed it: what the Diff draws under its lines as boxes. */
+  comments?: readonly DiffComment[];
   /** The PR's head commit, and what the Diff writes Notes through: without both, `c` writes nothing. */
   head?: string | null;
   notes?: NoteActions;
@@ -266,7 +266,7 @@ export function createDiffView(files: readonly ChangedFile[], options: DiffOptio
     focus: treeShown ? "tree" : "diff",
     tree: { cursor: 0, top: 0, page: 5, anchor: null },
     diff: { cursor: 0, top: 0, page: 5, anchor: null },
-    boxes: boxesOf(options.feedback ?? []),
+    boxes: boxesOf(options.comments ?? []),
     selection: null,
     composer: null,
     notice: null,
@@ -351,7 +351,7 @@ interface TreeRow {
 }
 
 /** A diff line as drawn: a file's header, one patch row across the pane, the two cells of a pair from
- * `pairRows`, one stop of a box of the pull request's feedback, or one line of the code an outdated box
+ * `pairRows`, one stop of a box of the pull request's Comments, or one line of the code an outdated box
  * was written on. */
 type Line =
   | { kind: "file"; entry: DiffFile }
@@ -447,7 +447,7 @@ function pushBox(lines: Line[], box: Box): void {
 /** Where an outdated box was written: its line or its lines, with the path when nothing above the box
  * names the file — the Diff's tail section, or a GitHub Comment, which shows no code of its own. */
 function anchorOf(box: Box, named: boolean): string {
-  const { firstLine, lastLine, kind, path } = box.feedback;
+  const { firstLine, lastLine, kind, path } = box.comment;
   const lines = linesNamed(firstLine, lastLine);
   return named && kind === "note" ? lines : `${path} · ${lines}`;
 }
@@ -465,8 +465,8 @@ function pushOutdated(lines: Line[], boxes: readonly Box[], named: boolean): voi
     lines.push({ kind: "row", row: { kind: "note", old: null, new: null, text: anchorOf(box, named) } });
     // A Note kept the text of the lines it was written on; a GitHub Comment's are GitHub's, which the
     // Diff does not read, so its anchor above stands for them.
-    box.feedback.lines.forEach((text, at) =>
-      lines.push({ kind: "quote", row: { kind: "ctx", old: box.feedback.side === "old" ? box.feedback.firstLine + at : null, new: box.feedback.side === "new" ? box.feedback.firstLine + at : null, text } }),
+    box.comment.lines.forEach((text, at) =>
+      lines.push({ kind: "quote", row: { kind: "ctx", old: box.comment.side === "old" ? box.comment.firstLine + at : null, new: box.comment.side === "new" ? box.comment.firstLine + at : null, text } }),
     );
     pushBox(lines, box);
   }
@@ -493,11 +493,11 @@ function diffLines(view: DiffView): Line[] {
   for (const entry of view.files) {
     lines.push({ kind: "file", entry });
     if (view.folded.has(entry.file.path)) continue;
-    const boxes = view.boxes.filter((box) => box.feedback.path === entry.file.path);
+    const boxes = view.boxes.filter((box) => box.comment.path === entry.file.path);
     // The boxes a drawn line closes under: the ones whose last line, on their own side, it shows.
     const under = (numbers: { old: number | null; new: number | null }): void => {
       for (const box of boxes) {
-        const { outdated, side, lastLine } = box.feedback;
+        const { outdated, side, lastLine } = box.comment;
         if (!outdated && numbers[side] === lastLine) pushBox(lines, box);
       }
     };
@@ -519,12 +519,12 @@ function diffLines(view: DiffView): Line[] {
         }
       }
     }
-    pushOutdated(lines, boxes.filter((box) => box.feedback.outdated), true);
+    pushOutdated(lines, boxes.filter((box) => box.comment.outdated), true);
   }
-  // Outdated feedback on a file this PR no longer changes has no header to hang a section under: it
+  // Outdated Comments on a file this PR no longer changes has no header to hang a section under: it
   // gets the Diff's own, at the end.
   const changed = new Set(view.files.map((entry) => entry.file.path));
-  pushOutdated(lines, view.boxes.filter((box) => box.feedback.outdated && !changed.has(box.feedback.path)), false);
+  pushOutdated(lines, view.boxes.filter((box) => box.comment.outdated && !changed.has(box.comment.path)), false);
   lineLists++;
   drawn = { files: view.files, folded, split: view.showsSplit, boxes: view.boxes, boxFolds, lines };
   return lines;
@@ -689,8 +689,8 @@ function drawTree(frame: Frame, rect: Rect, view: DiffView): void {
   // handled, and a GitHub Comment is GitHub's to answer, so neither is counted.
   const open = new Map<string, number>();
   for (const box of view.boxes) {
-    if (!openNote(box.feedback)) continue;
-    open.set(box.feedback.path, (open.get(box.feedback.path) ?? 0) + 1);
+    if (!openNote(box.comment)) continue;
+    open.set(box.comment.path, (open.get(box.comment.path) ?? 0) + 1);
   }
 
   const rows = treeRows(view);
@@ -751,7 +751,7 @@ function drawPatch(frame: Frame, rect: Rect, view: DiffView, theme: Theme, now: 
   // A Note the owner just wrote takes the cursor, under the rows it covers, on the first frame that
   // holds it: the page reads the store's boxes for this frame, so the box is in the list now.
   if (view.revealNote !== null) {
-    const at = lines.findIndex((line) => line.kind === "box" && line.box.feedback.id === view.revealNote);
+    const at = lines.findIndex((line) => line.kind === "box" && line.box.comment.id === view.revealNote);
     if (at >= 0) view.diff.cursor = at;
     view.revealNote = null;
   }
@@ -789,13 +789,13 @@ function drawPatch(frame: Frame, rect: Rect, view: DiffView, theme: Theme, now: 
     if (!inks.has(entry)) inks.set(entry, inkOf(frame, entry, shown.get(entry) ?? []));
     return inks.get(entry) ?? null;
   };
-  // The boxes that cover each file's rows, which a code row's gutter asks: what says a line has
-  // feedback under it.
+  // The boxes that cover each file's rows, which a code row's gutter asks: what says a line has a
+  // Comment under it.
   const noted = new Map<DiffFile, Box[]>();
   const boxesAt = (each: DiffFile): Box[] => {
     const known = noted.get(each);
     if (known !== undefined) return known;
-    const boxes = view.boxes.filter((box) => !box.feedback.outdated && box.feedback.path === each.file.path);
+    const boxes = view.boxes.filter((box) => !box.comment.outdated && box.comment.path === each.file.path);
     noted.set(each, boxes);
     return boxes;
   };
@@ -1222,28 +1222,28 @@ const rowLayout = (view: DiffView): string =>
   ]);
 
 /**
- * The rows one box takes of the diff, and where it stands: a read of the feedback that moves either
+ * The rows one box takes of the diff, and where it stands: a read of the Comments that moves either
  * re-lays every row below it, so the boxes are part of what a selection holds. A folded box is one row
  * however many entries it has.
  */
 const boxRows = (box: Box): string =>
   JSON.stringify([
-    box.feedback.id,
-    box.feedback.path,
-    box.feedback.side,
-    box.feedback.firstLine,
-    box.feedback.lastLine,
-    box.feedback.outdated,
-    box.feedback.lines.length,
+    box.comment.id,
+    box.comment.path,
+    box.comment.side,
+    box.comment.firstLine,
+    box.comment.lastLine,
+    box.comment.outdated,
+    box.comment.lines.length,
     box.folded,
     box.folded ? 0 : box.entries.length,
   ]);
 
 /**
- * Puts a fresh read of the PR's feedback under the Diff's lines. The boxes are rows of the diff, so a
+ * Puts a fresh read of the PR's Comments under the Diff's lines. The boxes are rows of the diff, so a
  * read that moves them — a reply that grew one, a Note another process resolved, one that landed or
  * went — ends the selection the way a key that moves a row does. A read that leaves every row where it
- * stood keeps it, which is what a poll that found the same feedback is.
+ * stood keeps it, which is what a poll that found the same Comments is.
  */
 export function placeBoxes(view: DiffView, boxes: Box[]): void {
   const laid = rowLayout(view);
@@ -1308,7 +1308,7 @@ function diffOwnKey(view: DiffView, key: Key, plain: boolean): boolean | PaneInt
   }
   // `]`/`[` and `}`/`{` name a place in the diff, not a pane: they move its cursor from either.
   if (jumpKey(view, key, plain)) return true;
-  // `n`/`N` walk the pull request's feedback the same way, inline boxes and Outdated ones alike.
+  // `n`/`N` walk the pull request's Comments the same way, inline boxes and Outdated ones alike.
   if (boxKey(view, key, plain)) return true;
   // `r`, `e`, `d` and `x` act on the box the cursor stands on, and off a box they are the patch's own:
   // `d` pages down as it always has.
@@ -1402,7 +1402,7 @@ function jumpKey(view: DiffView, key: Key, plain: boolean): boolean {
 }
 
 /**
- * `n`/`N` on the next or previous box of the pull request's feedback, inline or outdated, whatever the
+ * `n`/`N` on the next or previous box of the pull request's Comments, inline or outdated, whatever the
  * focus. A folded file draws none of its boxes, so the file that holds the next one is unfolded to
  * reach it: a walk from the top of a long Diff opens the files it walks into.
  */
@@ -1445,7 +1445,7 @@ function foldedFile(lines: readonly Line[], view: DiffView, step: 1 | -1): strin
     const line = lines[at]!;
     if (line.kind !== "file") continue;
     const path = line.entry.file.path;
-    if (!view.folded.has(path) || !view.boxes.some((box) => box.feedback.path === path)) continue;
+    if (!view.folded.has(path) || !view.boxes.some((box) => box.comment.path === path)) continue;
     if (step > 0 ? at < view.diff.cursor : at >= view.diff.cursor) continue;
     if (pick === null || (step > 0 ? at < pick.at : at > pick.at)) pick = { at, path };
   }
@@ -1702,7 +1702,7 @@ function boxActionKey(view: DiffView, key: Key, plain: boolean): boolean {
 
 /** One box key on the entry `at` of `box`: the Note itself at 0, a reply under it after that. */
 function boxAction(view: DiffView, act: BoxAct, box: Box, at: number): boolean {
-  const { kind, note, resolved } = box.feedback;
+  const { kind, note, resolved } = box.comment;
   if (kind === "github") {
     view.notice = GITHUB_READ_ONLY;
     return true;
@@ -1727,14 +1727,14 @@ function boxAction(view: DiffView, act: BoxAct, box: Box, at: number): boolean {
 
 /** Opens the composer on a reply to `note`, about the lines `box` sits on. */
 const replyTo = (view: DiffView, box: Box, note: number): boolean => {
-  const { path, firstLine, lastLine } = box.feedback;
+  const { path, firstLine, lastLine } = box.comment;
   return openComposer(view, { lead: "Reply on", path, firstLine, lastLine }, { kind: "reply", note });
 };
 
 /** Opens the composer on the body of the entry `at`, so the owner can change what it says. */
 function editEntry(view: DiffView, box: Box, note: number, at: number): boolean {
   const entry = box.entries[at]!;
-  const { path, firstLine, lastLine } = box.feedback;
+  const { path, firstLine, lastLine } = box.comment;
   if (at === 0) return openComposer(view, { lead: "Edit Note on", path, firstLine, lastLine }, { kind: "editNote", note }, entry.body);
   if (entry.id === null) return false;
   return openComposer(view, { lead: "Edit reply on", path, firstLine, lastLine }, { kind: "editReply", reply: entry.id }, entry.body);

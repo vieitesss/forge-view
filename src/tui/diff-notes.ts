@@ -7,7 +7,7 @@
 import { drawLines, text, truncate, widthOf, type Frame, type Line, type Rect, type StyleInput } from "tui";
 
 import { ago } from "../home.ts";
-import { ownerWrote, type Feedback, type NoteSide } from "../notes.ts";
+import { ownerWrote, type DiffComment, type NoteSide } from "../notes.ts";
 import { FOLD } from "./icons.ts";
 import { markdownLines, type Lay } from "./markdown.ts";
 
@@ -26,23 +26,23 @@ export interface BoxEntry {
 }
 
 /**
- * A Note or a GitHub Comment as the Diff draws it: the feedback itself, its entries top to bottom, and
- * its fold. A resolved box starts folded, as GitHub folds a resolved conversation. The feedback is held
+ * A Note or a GitHub Comment as the Diff draws it: the Comment itself, its entries top to bottom, and
+ * its fold. A resolved box starts folded, as GitHub folds a resolved conversation. The Comment is held
  * whole, so every field `src/notes.ts` gives it — where it sits in the patch, the code it covers, whether
  * it is outdated or resolved — reaches the box without a second list to keep in step.
  */
 export interface Box {
-  feedback: Feedback;
+  comment: DiffComment;
   /** Whether the box shows one row, its first entry's head and the first line of its body. */
   folded: boolean;
   entries: BoxEntry[];
 }
 
-/** A pull request's feedback as the Diff draws it: every block one box, inline ones to stand under
+/** A pull request's Comments as the Diff draws it: every Comment one box, inline ones to stand under
  * their rows and outdated ones in an Outdated section, in the order `src/notes.ts` placed them. */
-export const boxesOf = (feedback: readonly Feedback[]): Box[] =>
-  feedback.map((entry) => ({
-    feedback: entry,
+export const boxesOf = (comments: readonly DiffComment[]): Box[] =>
+  comments.map((entry) => ({
+    comment: entry,
     folded: entry.resolved,
     entries: [{ id: entry.note, author: entry.author, createdAt: entry.createdAt, body: entry.body }, ...entry.replies],
   }));
@@ -50,7 +50,7 @@ export const boxesOf = (feedback: readonly Feedback[]): Box[] =>
 /** Whether a box of `boxes` covers `line` on `side`: the rows its gutter mark runs over. */
 export const covers = (boxes: readonly Box[], side: NoteSide, line: number | null): boolean =>
   line !== null &&
-  boxes.some(({ feedback }) => feedback.side === side && feedback.firstLine <= line && line <= feedback.lastLine);
+  boxes.some(({ comment }) => comment.side === side && comment.firstLine <= line && line <= comment.lastLine);
 
 /** A box line as the Diff's list holds it: a box, and which of its entries this stop is. */
 export interface BoxLine {
@@ -104,8 +104,8 @@ function rowsOf(line: BoxLine, frame: Frame, columns: number, wrap: boolean, now
   const width = Math.max(0, columns - (framed ? FRAME_COLUMNS : 0));
   const marks = [
     aged(entry.createdAt, now),
-    box.feedback.resolved && at === 0 ? "resolved" : null,
-    box.feedback.kind === "github" && at === 0 ? "GitHub" : null,
+    box.comment.resolved && at === 0 ? "resolved" : null,
+    box.comment.kind === "github" && at === 0 ? "GitHub" : null,
     box.folded ? opening(entry.body) : null,
   ].filter((mark): mark is string => mark !== null && mark !== "");
   const who = `${box.folded ? `${FOLD.closed} ` : ""}${whoOf(entry)}`;

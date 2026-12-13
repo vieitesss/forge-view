@@ -8,7 +8,7 @@ import { systemClock, type Clock } from "./clock.ts";
 import { fetchItem, spawnRunner, unresolved, type GhRunner, type ItemDetail } from "./github/index.ts";
 import { NOTHING, NO_REPOSITORIES, ago, homeSection, type HomeSection } from "./home.ts";
 import { itemMark } from "./marks.ts";
-import { feedbackOn, GITHUB, noteId, parseNoteId, reply, resolveNote, type Feedback } from "./notes.ts";
+import { commentsOn, GITHUB, noteId, parseNoteId, reply, resolveNote, type DiffComment } from "./notes.ts";
 import { parseItemText, parseRepo, repoId } from "./repo-id.ts";
 import skill from "./skill.md" with { type: "text" };
 import type { PinOutcome, Store } from "./store/index.ts";
@@ -268,14 +268,14 @@ export async function notesCommand(
   if (!store.trackedRepositories().includes(repo)) throw new Error(`${repo} is not a Tracked Repository`);
 
   const { detail, stale } = await pullRequestDetail(store, repo, number, runner);
-  const feedback = feedbackOn(store, repo, number, detail, flags.all === true);
-  if (flags.json === true) return [JSON.stringify({ repo, number, stale, feedback: feedback.map(printedBlock) }, null, 2)];
-  const blocks = feedback.flatMap((entry, index) => (index === 0 ? feedbackBlock(entry) : ["", ...feedbackBlock(entry)]));
-  const lines = blocks.length === 0 ? [NO_FEEDBACK] : blocks;
+  const comments = commentsOn(store, repo, number, detail, flags.all === true);
+  if (flags.json === true) return [JSON.stringify({ repo, number, stale, feedback: comments.map(printedBlock) }, null, 2)];
+  const blocks = comments.flatMap((entry, index) => (index === 0 ? commentBlock(entry) : ["", ...commentBlock(entry)]));
+  const lines = blocks.length === 0 ? [NO_COMMENTS] : blocks;
   return stale ? [STALE, "", ...lines] : lines;
 }
 
-/** The flags `fv notes` takes: `--json` for the blocks structured, `--all` for resolved feedback too. */
+/** The flags `fv notes` takes: `--json` for the blocks structured, `--all` for resolved Comments too. */
 export interface NotesFlags {
   /** Print the blocks as JSON, one field per thing the text shows, and `stale` as a field. */
   json?: boolean;
@@ -283,8 +283,8 @@ export interface NotesFlags {
   all?: boolean;
 }
 
-/** What `fv notes` says when the pull request holds no open feedback. */
-const NO_FEEDBACK = "no open feedback";
+/** What `fv notes` says when the pull request holds no open Comment. */
+const NO_COMMENTS = "no open feedback";
 
 /** What `fv notes` says first when GitHub could not be read: what follows is the cache's. */
 const STALE = "warning: GitHub could not be reached, so this is the cached pull request";
@@ -328,7 +328,7 @@ function saidBy(author: string, body: string): string[] {
 
 /** One block of `fv notes`: a line saying what and where, the code it covers, then its body and its
  * replies, each opened by its author. */
-function feedbackBlock(entry: Feedback): string[] {
+function commentBlock(entry: DiffComment): string[] {
   const range = entry.firstLine === entry.lastLine ? `${entry.firstLine}` : `${entry.firstLine}-${entry.lastLine}`;
   const marks = [
     entry.outdated ? "outdated" : null,
@@ -351,15 +351,15 @@ function feedbackBlock(entry: Feedback): string[] {
  * listing is given no field it did not ask for.
  *
  * That shape is frozen on purpose, which is why `printedBlock` names every field it publishes instead
- * of taking the rest of the block: a field `Feedback` gains stays out of the listing until someone
+ * of taking the rest of the block: a field `DiffComment` gains stays out of the listing until someone
  * decides to publish it, rather than slipping in under an agent's parser. `cli.test.ts` pins the
  * fields themselves.
  */
-export interface PrintedBlock extends Omit<Feedback, "createdAt" | "note" | "replies"> {
+export interface PrintedBlock extends Omit<DiffComment, "createdAt" | "note" | "replies"> {
   replies: Array<{ author: string; body: string }>;
 }
 
-function printedBlock(entry: Feedback): PrintedBlock {
+function printedBlock(entry: DiffComment): PrintedBlock {
   return {
     kind: entry.kind,
     id: entry.id,

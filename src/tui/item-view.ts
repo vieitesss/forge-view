@@ -20,7 +20,7 @@ import {
 } from "../github/index.ts";
 import { ago } from "../home.ts";
 import { itemMark, type Tone } from "../marks.ts";
-import { createNote, deleteNote, deleteReply, editNote, editReply, feedbackOn, notesOn, openNote, reopenNote, reply, resolveNote, type Feedback } from "../notes.ts";
+import { createNote, deleteNote, deleteReply, editNote, editReply, commentsOn, notesOn, openNote, reopenNote, reply, resolveNote, type DiffComment } from "../notes.ts";
 import type { Poller } from "../poller/index.ts";
 import type { Store } from "../store/index.ts";
 import { cutLeft } from "./cells.ts";
@@ -398,7 +398,7 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
     // detail object, which stands still until a refresh replaces it.
     const notes = deps.store.revision();
     // Every box this detail has, read once: the view keeps them until the store or the detail moves.
-    const feedback = (): Feedback[] => feedbackOn(deps.store, repo, number, detail, true);
+    const comments = (): DiffComment[] => commentsOn(deps.store, repo, number, detail, true);
     const sameDetail = detail === diffFrom;
     const boxesMoved = !sameDetail || notes !== boxesRevision;
     // The same detail object says the same files: no stamp to build for them.
@@ -406,7 +406,7 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
     if (diffView !== null && files === diffStamp) {
       // The boxes change under the same view, so the cursor, the folds and the scroll stay put.
       if (boxesMoved) {
-        placeBoxes(diffView, boxesOf(feedback()));
+        placeBoxes(diffView, boxesOf(comments()));
         boxesRevision = notes;
       }
       diffFrom = detail;
@@ -431,7 +431,7 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
       remember: (key, value) => deps.store.putSetting(key, value),
       repo: detail.item.repo,
       commit: detail.commits.at(-1)?.oid ?? null,
-      feedback: feedback(),
+      comments: comments(),
       // A Note is anchored to the PR's head, which is what says later whether the lines it was written
       // on still stand; the last commit the detail knows is the head of a detail GitHub sent none for.
       head: detail.headRefOid ?? detail.commits.at(-1)?.oid ?? null,

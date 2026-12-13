@@ -17,7 +17,7 @@ import type { Clock } from "./clock.ts";
 import { EPOCH, fakeClock } from "./fake-clock.ts";
 import type { GhResponse, GhRunner, Item, ItemDetail, ListedPR, RepoItems } from "./github/index.ts";
 import { NOTHING, NO_REPOSITORIES } from "./home.ts";
-import { createNote, reply, type Feedback, type NewNote, type Note } from "./notes.ts";
+import { createNote, reply, type DiffComment, type NewNote, type Note } from "./notes.ts";
 import { openStore, type Store } from "./store/index.ts";
 
 let store: Store | undefined;
@@ -781,7 +781,7 @@ test("notes --json prints the same blocks structured", async () => {
   expect(payload.feedback.map((entry) => entry.id)).toEqual(["github", "n1", "github"]);
 
   const [noteBlock, commentBlock] = [payload.feedback[1], payload.feedback[2]];
-  // The block's fields are the whole of what the listing publishes: `Feedback` gaining one leaves it
+  // The block's fields are the whole of what the listing publishes: `DiffComment` gaining one leaves it
   // out until `printedBlock` names it, and this list is where publishing it shows.
   expect(Object.keys(noteBlock ?? {}).sort()).toEqual([
     "author",
@@ -896,7 +896,7 @@ test("notes prints the cached pull request with a stale warning when GitHub cann
   expect(printed).toContain("n1 src/claims.ts new 3-4");
 
   const [json] = await notesCommand(s, ["acme/busy#12"], { json: true }, offline);
-  const payload = JSON.parse(json ?? "") as { stale: boolean; feedback: Feedback[] };
+  const payload = JSON.parse(json ?? "") as { stale: boolean; feedback: DiffComment[] };
   expect(payload.stale).toBe(true);
   expect(payload.feedback.map((entry) => entry.id)).toEqual(["n1"]);
 
