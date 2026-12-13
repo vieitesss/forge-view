@@ -4,6 +4,7 @@
 
 import { drawBox, paint, split, text, truncate, widthOf, type Frame, type Key, type Rect } from "tui";
 
+import type { Clock } from "../clock.ts";
 import { ago } from "../home.ts";
 import type { PollerStatus } from "../poller/index.ts";
 import { palette } from "./palette.ts";
@@ -11,6 +12,34 @@ import type { HelpEntry, HelpSection } from "./screen.ts";
 
 /** How long the popup that `y` raises stays on screen. */
 export const COPIED_MS = 2000;
+
+/** How long a one-off sentence a key earned stays in the footer: it leaves on its own, on the draw
+ * tick the app already runs, as `y`'s popup does. */
+export const NOTICE_MS = 4000;
+
+/** A footer notice: what a key's answer said, and when it leaves the footer by itself. A line that
+ * reports work still in flight has no deadline: it stays until that work answers. */
+export interface Notice {
+  readonly words: string;
+  readonly until: number | null;
+}
+
+/** Stamps the sentence a key just earned: the footer says it for `NOTICE_MS` of the clock. */
+export function noticeOf(clock: Clock, words: string): Notice {
+  return { words, until: clock() + NOTICE_MS };
+}
+
+/** A line that reports work still in flight, such as `U`'s update: no deadline, so no draw takes it. */
+export function heldNotice(words: string): Notice {
+  return { words, until: null };
+}
+
+/** The notice's words while its time lasts and null once it is up: a draw reads this, so the frame
+ * after the deadline drops the line and the screen raises no timer of its own. */
+export function noticeWords(notice: Notice | null, now: number): string | null {
+  if (notice === null) return null;
+  return notice.until === null || now < notice.until ? notice.words : null;
+}
 
 /** The warning's suffix: the sentence is the footer for one key press, and this says so. */
 const WARNING_DISMISSES = " · any key dismisses";
