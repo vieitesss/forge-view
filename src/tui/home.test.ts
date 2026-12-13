@@ -1944,3 +1944,38 @@ test("the Links list draws over Home", async () => {
     Links: j k move · enter open · o y link · esc L close"
   `);
 });
+
+// A terminal too narrow for the Preview stands the box over the list instead: the same rule, so the
+// list's own border and its title stay whole too. The Preview's case is the whole screen above.
+test("a terminal with no Preview stands the Links box inside the list's border, not on it", async () => {
+  const screen = await linked(PREVIEW_MIN_COLUMNS - 20, 24);
+
+  screen.app.press("L");
+
+  expect(screen.screen().map((line) => line.trimEnd()).join("\n")).toMatchInlineSnapshot(`
+    "Home                                                            fetched just now
+    ┌ Your PRs and Issues ─────────────────────────────────────────────────────────┐
+    │a ┏  Links of acme/busy#7  ━━━━━━━━━━━ 2 Links ┓ ─────────────────────────────│
+    │  ┃Closing Links                               ┃                             │
+    │  ┃           The thing it closes             ┃                              │
+    │  ┃            acme/busy#12 · closed by this PR┃                             │
+    │  ┃Relates to                                  ┃                              │
+    │  ┃           An issue it mentions            ┃                              │
+    │  ┃            acme/busy#30 · mentions         ┃                              │
+    │  ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛                              │
+    │                                                                              │
+    │                                                                              │
+    │                                                                              │
+    │                                                                              │
+    │                                                                              │
+    │                                                                              │
+    │                                                                              │
+    │                                                                              │
+    │                                                                              │
+    │                                                                              │
+    │                                                                              │
+    └──────────────────────────────────────────────────────────────────────────────┘
+    ────────────────────────────────────────────────────────────────────────────────
+    Links: j k move · enter open · o y link · esc L close"
+  `);
+});
