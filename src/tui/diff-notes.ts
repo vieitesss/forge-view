@@ -16,6 +16,9 @@ export const NOTE_MARK = "▏";
 
 /** One thing a box says: the Note's own body, or a reply under it. */
 export interface BoxEntry {
+  /** The store's id of the row this entry is — the Note's for the first entry, a reply's under it —
+   * which `e` and `d` write to; null for a GitHub Comment's, which Forge View only reads. */
+  id: number | null;
   /** `you` for the owner, `agent`, or the GitHub login as GitHub gave it. */
   author: string;
   createdAt: Date;
@@ -30,6 +33,8 @@ export interface Box {
   kind: Feedback["kind"];
   /** `n12` for a Note, `github` for a GitHub Comment. */
   id: string;
+  /** The store's id for a Note, which `r` and `x` take; null for a GitHub Comment. */
+  note: number | null;
   path: string;
   side: NoteSide;
   firstLine: number;
@@ -53,6 +58,7 @@ export const boxesOf = (feedback: readonly Feedback[]): Box[] =>
   feedback.map((entry) => ({
     kind: entry.kind,
     id: entry.id,
+    note: entry.note,
     path: entry.path,
     side: entry.side,
     firstLine: entry.firstLine,
@@ -60,7 +66,7 @@ export const boxesOf = (feedback: readonly Feedback[]): Box[] =>
     outdated: entry.outdated,
     resolved: entry.resolved,
     folded: entry.resolved,
-    entries: [{ author: entry.author, createdAt: entry.createdAt, body: entry.body }, ...entry.replies],
+    entries: [{ id: entry.note, author: entry.author, createdAt: entry.createdAt, body: entry.body }, ...entry.replies],
     lines: entry.lines,
   }));
 
