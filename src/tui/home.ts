@@ -222,6 +222,7 @@ export function homeScreen(deps: HomeDeps): Screen {
       openPRs: (repo) => deps.store.getRepo(repo)?.value.openPRs ?? [],
     },
     open: deps.open,
+    item: deps.item,
   });
 
   /** Every row Home draws now, from the store and the poller as they stand. */
@@ -293,18 +294,14 @@ export function homeScreen(deps: HomeDeps): Screen {
   /** The Item the keys are on, as the Links list needs it: only an Item row has one. */
   const itemOf = (stop: HomeRow | null): Item | null => (stop?.kind === "item" ? stop.item : null);
 
-  /** Keeps the Links list on the Item it was opened on: once the keys are on another row, or the
-   * Item is off Home, the list closes rather than holding Home's keys for an Item it does not show. */
-  function syncLinks(model: Model): void {
-    links.sync(itemOf(pane.focusedStop(model.rows).stop));
-  }
-
   /** Draws Home's body and says how old the data the corner ages is. */
   function draw(frame: Frame, body: Rect): string | null {
     const now = deps.clock();
     const model = modelOf();
     drawn = model;
-    syncLinks(model);
+    // Keeps the Links list on the Item it was opened on: once the keys are on another row, or the
+    // Item is off Home, the list closes rather than holding Home's keys for an Item it does not show.
+    links.sync(itemOf(pane.focusedStop(model.rows).stop));
     fetchMissing(model.awaiting);
     // Until the Preview says otherwise, what stands beside the list is one the keys can scroll.
     state.repoPreview = false;
@@ -315,8 +312,7 @@ export function homeScreen(deps: HomeDeps): Screen {
       // inside that pane's border: the box blanks a gap in the pane's own lines and never splices
       // the pieces of its border with the box's. It takes the keys where it draws, and only where it
       // draws: a terminal with no room for one whole Link leaves the panes the border that marks them.
-      const boxed = links.box(columns.preview ?? columns.list, itemOf(pane.focusedStop(model.rows).stop));
-      links.cover(frame, boxed);
+      const boxed = links.box(frame, columns.preview ?? columns.list, itemOf(pane.focusedStop(model.rows).stop));
       pane.draw(frame, columns, model.rows, now, LIST_TITLE);
       links.draw(frame, boxed);
     }
@@ -340,14 +336,15 @@ export function homeScreen(deps: HomeDeps): Screen {
   /** Applies Home's own keys: the ones every screen answers are the app's. */
   function key(input: Key, frame: Frame): boolean | Intent {
     const model = current();
-    syncLinks(model);
+    // A key that moved off the Item the list was opened on closes it, before the key reaches Home.
+    links.sync(itemOf(pane.focusedStop(model.rows).stop));
     const { stop, at } = pane.focusedStop(model.rows);
     const focused = stop?.kind === "item" ? stop : null;
     const plain = !input.ctrl && !input.alt;
     // A paste is text, not keys: the keys that reach past the screen need a keystroke of its own.
     const alone = input.alone;
     // The Links list holds Home's keys while it is over the Preview, as it holds the Item page's.
-    if (links.tab.open && focused) return links.key(input, frame, focused.item, deps.item);
+    if (links.isOpen() && focused) return links.key(input, frame, focused.item);
     // An empty Home draws no list and no Preview beside it: `tab` would move the keys into a pane
     // that is not there, and the rows that land later would open with the keys in it.
     const step = input.name === "tab" && model.empty ? false : pane.key(input, frame, model.rows, focused);
@@ -438,7 +435,8 @@ export function homeScreen(deps: HomeDeps): Screen {
     // Links list says its own while it is over Home, as it does on the Item page.
     footer: () => {
       const model = current();
-      syncLinks(model);
+      // The footer says the list's own keys only while it still stands over the Item it was opened on.
+      links.sync(itemOf(pane.focusedStop(model.rows).stop));
       return model.empty ? emptyKeys(model.tracked) : links.footer();
     },
     helpTitle: () => "Keys on Home",

@@ -303,7 +303,8 @@ function linesOf(rows: readonly LinkRow[]): ListLine[] {
 }
 
 /** What a list screen's Links list reads: every Link of an Item as its page lists them, what the box
- * knows of the Items they name, and how a Link is opened on GitHub. */
+ * knows of the Items they name, how a Link is opened on GitHub, and the Item opener the screen
+ * pushes with. */
 export interface LinksOverlayDeps {
   /** Every Link of `item`: its own, and the ones that point at it. */
   rows(item: Item): readonly LinkRow[];
@@ -311,6 +312,8 @@ export interface LinksOverlayDeps {
   cache: LinksCache;
   /** Opens a URL in the browser, for `o` and `y` on a Link. */
   open: (url: string) => void;
+  /** The screen's own Item opener, for the Item a Link names: it goes on that screen's stack. */
+  item: ItemOpener;
 }
 
 /**
@@ -320,24 +323,20 @@ export interface LinksOverlayDeps {
  * on: it closes as soon as the keys move off that Item, or the pane loses the room for its box.
  */
 export interface LinksOverlay {
-  /** The list itself: whether it is open, the Link its keys are on, its first drawn line. */
-  tab: LinksTab;
+  /** Whether the list holds the screen now, which takes the keys. */
+  isOpen(): boolean;
   /** Opens the list on `item`: false, opening nothing, for an Item with no Links. */
   open(item: Item): boolean;
-  /** The Item the box stands over this frame, or null when it draws none: only the Item the list was
-   * opened on, so a refresh that moves the keys to another row closes the list. */
-  over(stop: Item | null): Item | null;
   /** Closes a list the keys have left, before they reach it: a screen asks this as it reads a key,
    * and the box asks it again as it draws. */
   sync(stop: Item | null): void;
-  /** The box the list draws over `pane`, closed and null where that leaves no room for one. */
-  box(pane: Rect, stop: Item | null): LinksBox | null;
-  /** Tells the frame the panes under the box are covered: before they draw. */
-  cover(frame: Frame, boxed: LinksBox | null): void;
+  /** The box the list draws over `pane`, closed and null where that leaves no room for one. It says
+   * the panes under the box are covered, so it is asked before they draw. */
+  box(frame: Frame, pane: Rect, stop: Item | null): LinksBox | null;
   /** Draws the box, after the panes it stands over have drawn. */
   draw(frame: Frame, boxed: LinksBox | null): void;
-  /** One key while the list holds the screen, and the Item opener the screen pushes with. */
-  key(input: Key, frame: Frame, item: Item, opener: ItemOpener): boolean | Intent;
+  /** One key while the list holds the screen. */
+  key(input: Key, frame: Frame, item: Item): boolean | Intent;
   /** What the footer says while the list holds the screen, and nothing while it does not. */
   footer(): string | null;
 }
@@ -354,39 +353,39 @@ export function createLinksOverlay(deps: LinksOverlayDeps): LinksOverlay {
     openedOn = null;
   };
   return {
-    tab,
+    isOpen: () => tab.open,
     open(item) {
       if (!openLinks(tab, deps.rows(item))) return false;
       openedOn = item;
       return true;
     },
-    over: (stop) => (standsOn(stop) ? openedOn : null),
     sync(stop) {
       if (tab.open && !standsOn(stop)) close();
     },
-    box(pane, stop) {
+    box(frame, pane, stop) {
       if (tab.open && !standsOn(stop)) close();
       const item = standsOn(stop) ? openedOn : null;
       if (item === null) return null;
       // The box stands inside the pane's border, and no taller than the pane's foot.
       const inside = inset(pane, 1);
       const boxed = linksBox(inside, inside.y + inside.rows, deps.rows(item), item, deps.cache);
-      if (boxed === null) close();
+      if (boxed === null) {
+        close();
+        return null;
+      }
+      coverPanes(frame);
       return boxed;
-    },
-    cover(frame, boxed) {
-      if (boxed) coverPanes(frame);
     },
     draw(frame, boxed) {
       if (boxed) drawLinks(tab, frame, boxed, deps.cache);
     },
-    key(input, frame, item, opener) {
+    key(input, frame, item) {
       const rows = deps.rows(item);
       const answer = keyLinks(tab, input, rows);
-      if (typeof answer === "object") return answerLink(answer, frame, deps.open, opener);
+      if (typeof answer === "object") return answerLink(answer, frame, deps.open, deps.item);
       if (answer) return true;
       const link = linkKey(tab, input, rows, deps.cache);
-      return link === false ? false : answerLink(link, frame, deps.open, opener);
+      return link === false ? false : answerLink(link, frame, deps.open, deps.item);
     },
     footer: () => linksFooter(tab),
   };

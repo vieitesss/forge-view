@@ -649,6 +649,23 @@ test("the bar drops the repository an Item names when the Repository view under 
   expect(app.screen().join("\n")).toContain("Item 34");
 });
 
+test("the bar drops the repository under an Item only when the crumb names it whole", () => {
+  // `acme/foo` is a prefix of `acme/foobar`, but not its repository: the Item keeps its whole crumb.
+  const item = itemPage("acme/foobar", 1);
+  const repoView: Screen = {
+    ...repository("acme/foo", "the repository's PRs"),
+    key: (input) => (input.name === "enter" ? { kind: "push", screen: item } : false),
+  };
+  const { app } = pushing(repoView);
+
+  app.press("enter");
+  app.settle();
+  app.press("enter");
+  app.settle();
+
+  expect(app.screen()[0]).toContain("Home › acme/foo › acme/foobar#1");
+});
+
 test("the bar names a Link's repository, once for each Item that named it", () => {
   /** The trail from Home down two Item pages, the second being the first's Link. */
   const trailTo = (link: Screen): string => {
