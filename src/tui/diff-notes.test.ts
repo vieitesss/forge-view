@@ -722,6 +722,24 @@ test("the composer holds every key: the body keeps its g's, its chords, the tab 
   expect(at(lines, "3 Diff · 1")).toBeGreaterThan(0);
 });
 
+test("the composer takes `?` as text, so a Note asks its question", () => {
+  const page = show();
+  page.press("j", "j", "c");
+  // A Note is markdown, and a question is a sentence the owner writes: `?` is a keystroke of the
+  // body's like any other printable one, and it never opens the help over the box.
+  page.app.type("why retry?");
+
+  const writing = page.screen();
+  expect(at(writing, "why retry?")).toBeGreaterThan(0);
+  expect(writing.join("\n")).not.toContain("this help");
+  page.press("ctrl+s");
+
+  // The body the store keeps is the one typed, question mark and all.
+  expect(page.store.notesOn(REPO, NUMBER)[0]?.body).toBe("why retry?");
+  const lines = page.screen();
+  expect(at(lines, "why retry?")).toBeGreaterThan(0);
+});
+
 test("a repository untracked while the box is open refuses the Note, and says why", () => {
   const page = show();
   page.press("j", "j", "c");

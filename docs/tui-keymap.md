@@ -164,8 +164,8 @@ message and nothing is written. Off a box, `d` is the half page it is everywhere
 #### Note composer
 
 What `c` opens over the Diff — and `r` and `e` on a box: a Note's body, on the lines the box's border
-names. It holds every key while it is open, the mouse included — `?` and `ctrl-c` are the two the app
-still answers.
+names. It holds every key while it is open, the mouse included, `?` as the text a body asks its question
+with — `ctrl-c` is the one key the app still answers, so the help is not reachable from the box.
 
 | Key | Action |
 |---|---|
@@ -174,7 +174,6 @@ still answers.
 | paste | the lines as they were copied |
 | `ctrl+s` | write what the box is for: the Note, the reply, or the body it was opened on |
 | `esc` | discard what the box holds and close it |
-| `?` | the keys above, over the box |
 | `ctrl-c` | quit |
 
 ## Search

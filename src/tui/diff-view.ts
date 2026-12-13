@@ -1160,7 +1160,7 @@ function tokensOf(ink: Ink | null, line: PatchLine, row: Row, slot: number): rea
 export function diffKey(view: DiffView, key: Key): boolean | PaneIntent {
   const plain = !key.ctrl && !key.alt;
   // A composer takes every key while it is open, the mouse included: nothing typed into a Note's body
-  // moves the Diff under it. Only `?` and `ctrl-c` are the app's, and it answers those itself.
+  // moves the Diff under it. Only `ctrl-c` is the app's, and it answers that itself.
   if (view.composer !== null) return composeAnswer(view, composeKey(view.composer, key));
   // `d`'s question holds every key: `y` deletes the row, and anything else leaves it as it stands.
   if (view.deleting !== null) {

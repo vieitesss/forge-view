@@ -26,10 +26,10 @@ const LEAST_ROWS = 4;
  * open on the words so the owner does not lose what it was opened on to a stray `ctrl+s`. */
 export const NEEDS_BODY = "write something first";
 
-/** What the footer says while the composer holds the page, and while `?` says it in full. */
+/** What the footer says while the composer holds the page. */
 export const COMPOSER_LINE = "enter new line · ctrl+s save · esc discard";
 
-/** The composer's keys: the three the box itself answers, and the two the app keeps under it. */
+/** The composer's keys: the three the box itself answers, and the one the app keeps under it. */
 export const COMPOSER_SECTIONS: readonly HelpSection[] = [
   {
     name: "Note composer",
@@ -41,10 +41,7 @@ export const COMPOSER_SECTIONS: readonly HelpSection[] = [
   },
   {
     name: EVERYWHERE,
-    entries: [
-      ["?", "this help (? or esc closes it)"],
-      ["ctrl-c", "quit"],
-    ],
+    entries: [["ctrl-c", "quit"]],
   },
 ];
 
@@ -82,8 +79,7 @@ export interface ComposeTitle {
 export const startComposer = (title: ComposeTitle, save: ComposeSave, body = ""): Composer => ({ title, save, body, caret: body.length, error: null });
 
 /** What a key did to the composer: it took it and the body is as it left it, it saved the body, it
- * discarded it, or the key is the app's — `?` opens the help the composer's own keys are read in,
- * and `ctrl-c` quits from anywhere. */
+ * discarded it, or the key is the app's — `ctrl-c` quits from anywhere. */
 export type ComposeAnswer = "taken" | "save" | "discard" | false;
 
 /**
@@ -92,10 +88,8 @@ export type ComposeAnswer = "taken" | "save" | "discard" | false;
  * refuses to — and every key the body's own editing does not answer is taken and does nothing.
  */
 export function composeKey(composer: Composer, key: Key): ComposeAnswer {
-  const plain = !key.ctrl && !key.alt;
   if (key.name === "escape") return "discard";
   if (key.ctrl && !key.alt && key.text === "s") return "save";
-  if (plain && key.text === "?") return false;
   if (key.ctrl && !key.alt && key.text === "c") return false;
   if (key.name === "enter") {
     insertBody(composer, "\n");
