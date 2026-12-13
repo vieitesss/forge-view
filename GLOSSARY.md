@@ -61,7 +61,7 @@ The TUI screen for one Item, with Overview, History and Diff tabs.
 _Avoid_: Item view, detail page
 
 **Links list**:
-The box, opened over the Item page or Home's Preview, that lists the focused Item's Links grouped by Link type.
+The box, opened over the Item page or the Preview on Home and the Repository view, that lists the focused Item's Links grouped by Link type.
 _Avoid_: Links tab
 
 **Note**:

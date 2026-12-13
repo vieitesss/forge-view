@@ -50,6 +50,9 @@ it cannot make. Each rule names the review finding that produced it.
   and `q` included, before the page or the app sees it. A new one gets the test the existing two
   have: type every printable ASCII key through the app and assert the text holds them all and
   nothing opened. (The composer lost `g`/`1`/`2`/`3` to the Item page, then `?` to the help.)
+- Something on screen that leaves on its own (a footer notice, the Copied popup) stamps a
+  deadline from the injected Clock and drops out when a draw reads it past that deadline. It
+  raises no timer of its own, and a line for work still running carries no deadline.
 - A test proves a TUI key through the app's key path and the drawn frame, never by calling a
   screen's `key()` directly or reading its state fields (`.caret`, `.folded`, `.tree.cursor`).
 - A change that adds, removes or rewords a key updates the footer, the `?` help and

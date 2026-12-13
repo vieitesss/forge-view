@@ -9,7 +9,7 @@ Only one TUI runs against a given store at a time. Each instance runs its own po
 On 2026-12-09 the owner approved the layout from hand-drawn sketches (`ez` Scenes, round 7):
 
 - Lists show two-row Items with a Preview on the right. Home shows In-flight PRs and Pinned Issues, grouped by repository. A Tracked Repository's view has PRs and Issues tabs, each with an Open and a Closed list.
-- An Item page has Overview, History and Diff tabs, and a header with the state, flags and Link count. Its Links open in a list over the page, grouped by Link type, with empty groups hidden. Opening a Link pushes the current Item onto a navigation stack, which the breadcrumb shows from `Home`.
+- An Item page has Overview, History and Diff tabs, and a header with the state, flags and Link count. Its Links open in a list over the page, grouped by Link type, with empty groups hidden. Opening a Link pushes the current Item onto a navigation stack, which the breadcrumb shows from `Home`. Each segment of the breadcrumb is a screen `back` returns to: an Item reads `owner/name#14`, shortened to `#14` only when the screen under it is that repository's view (`Home › owner/name › #14`).
 - The Diff has a file tree on the left and the files stacked on the right. It shows Split when the diff area has at least 120 columns and Stacked otherwise, and remembers the owner's choice. Long lines scroll sideways; wrapping is a remembered option that breaks at the last space.
 - Search, opened from any screen, replaces the repository picker, and tracks and untracks repositories.
 - States and flags use Nerd Font octicons. List rows show the icon alone; the Item header and the Preview add the word.
@@ -36,6 +36,7 @@ The same day the TUI gained a dark palette (`DARK` in `src/tui/palette.ts`), plu
 - Refuse to start a second front end on the same store. The owner rejected this because a warning informs the owner without blocking startup with a lock.
 - Keep the website beside the TUI. On 2026-12-12 the owner rejected this because they prefer the TUI.
 - Show the Preview below the list with one-row Items. The owner chose the Preview on the right because two-row Items show the flags without cutting the title.
+- Split every Item's crumb into its repository and its number (`Home › owner/name › #14`). On 2026-12-13 the owner rejected this because `back` from an Item opened on Home went to Home, skipping the repository the breadcrumb showed.
 - Draw the Relation Graph on `tui`'s braille canvas. The owner rejected this because a list of Links, opened with one key, answers the same question in less space.
 - No reload key, relying on the poller alone. The owner rejected this because after acting on GitHub elsewhere, the owner wants the change on screen without waiting for the next check.
 - Plain Unicode symbols instead of Nerd Font icons. The owner rejected this because current terminal fonts include Nerd Font glyphs.
