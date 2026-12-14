@@ -5,8 +5,8 @@ the named sections this file's headings name — `Everywhere`, `Home`, `Reposito
 `History`, `Diff`, `Diff, tree focused`, `Diff, diff focused`, `Diff, on a box`, `Search` — under a title
 that names the screen (`Keys on the Diff`). Each heading's table names every key its help section draws,
 so a key every screen answers is in `Everywhere` and in the section of the screen that answers it.
-`Note composer` is the one heading with no section to draw: the box holds `?` as the text a body asks
-its question with.
+`Note composer` and `Debug comment composer` are the headings with no section to draw: those boxes
+hold `?` as the text a body asks its question with.
 
 ## Everywhere
 
@@ -36,7 +36,29 @@ Everywhere outside a text field. The overlay keeps the keys that reach past the 
 Footers show only the common keys plus `? help`, except Search and active overlays, and except an
 empty Home: with no rows it says only the keys it answers, so `o y link` is not among them.
 
-The top-right corner always shows the data age, such as `fetched 40s ago`: it is when Forge View fetched what is on screen, not when an Item changed on GitHub. After `R` it reads `reloading…`, then `fetched just now`. While GitHub's rate limit is spent it reads `GitHub rate limit: resumes HH:MM`.
+In Debug mode — `FORGE_VIEW_DEBUG` set, and never a normal run — `ctrl-]` is answered before the screen
+on top and before any box of its own, so it works in a text field too: it opens a Debug comment on what
+is on screen, and its composer holds every key until the comment is saved or thrown away. The footer
+offers it as `ctrl-] debug comment`, and `?` lists it under `Everywhere`, both only in Debug mode. See
+`GLOSSARY.md` for **Debug mode** and **Debug comment**.
+
+The top-right corner always shows the data age, such as `fetched 40s ago`: it is when Forge View fetched what is on screen, not when an Item changed on GitHub. After `R` it reads `reloading…`, then `fetched just now`. While GitHub's rate limit is spent it reads `GitHub rate limit: resumes HH:MM`. In Debug mode a `debug` mark stands before it, and while a Debug comment is written the whole bar is the one the comment froze.
+
+## Debug comment composer
+
+What `ctrl-]` opens in Debug mode, over every screen: a remark about what is on screen, in a box over
+the bottom rows of the frame it froze. The frame above the box is the one the comment is about, and it
+does not move while the box is open. It holds every key, the mouse included, `?` as text — `ctrl-c` is
+the one key the app still answers, so these keys are documented here and nowhere in the box.
+
+| Key | Action |
+|---|---|
+| `enter` | save the Debug comment as a file in the `debug/` folder beside the store |
+| `alt-enter` | start a new line in the remark |
+| `backspace`, `delete`, `ctrl-w`, `ctrl-k`, `alt-b`/`alt-f`, `←`/`→`, `home`/`end` | edit the remark, as Search's query row does |
+| paste | the lines as they were copied |
+| `esc`, `ctrl-]` | discard the remark and give back the screen it froze |
+| `ctrl-c` | quit |
 
 ## Home
 
@@ -183,7 +205,6 @@ the box.
 | `ctrl-c` | quit |
 
 ## Search
-
 The query edits like a shell line: letters land at the caret, and `backspace`, `delete`, `ctrl-d`,
 `alt-d`, `ctrl-k` and a paste edit around it. A change of text starts the results again; moving the
 caret leaves the results' cursor where it was.

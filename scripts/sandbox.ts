@@ -2,8 +2,9 @@
 // sandbox per checkout (worktree).
 //
 //   bun run sandbox [--fresh] [owner/name ...]
-//       The TUI in this terminal, on the sandbox store, tracking the given repositories. --fresh
-//       deletes the sandbox store first.
+//       The TUI in this terminal, on the sandbox store, tracking the given repositories, in Debug
+//       mode: `ctrl-]` writes a Debug comment to .sandbox/debug/. --fresh deletes the sandbox store
+//       first.
 //
 // The terminal is its surface, so it runs in the foreground until you quit it.
 
@@ -56,7 +57,9 @@ async function run(args: string[]): Promise<void> {
   track(args.filter((arg) => !arg.startsWith("--")));
   const child = spawn("bun", ["src/main.ts"], {
     cwd: root,
-    env: { ...process.env, FORGE_VIEW_DB: db },
+    // The sandbox is where an agent reports what it sees, so it is always in Debug mode: `ctrl-]`
+    // writes the comment to `.sandbox/debug/`, beside the store `--fresh` starts over.
+    env: { ...process.env, FORGE_VIEW_DB: db, FORGE_VIEW_DEBUG: "1" },
     stdio: "inherit",
   });
   process.exit(await new Promise<number>((resolve) => child.on("exit", (code) => resolve(code ?? 1))));

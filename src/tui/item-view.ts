@@ -247,8 +247,8 @@ const OVERVIEW_COLUMNS = 80;
 /** Where the owner's split of the two panes is kept: the Overview's columns, as a number.
  * `<` and `>` move it by a `DIVIDER_STEP`, `=` puts it back to `SPLIT_DEFAULT`, and it never goes
  * below `SPLIT_MIN` or closer to the page's edge than the History's own `SPLIT_GAP`. */
-const SPLIT_SETTING = "tui.item.split";
-const SPLIT_DEFAULT = OVERVIEW_COLUMNS;
+export const SPLIT_SETTING = "tui.item.split";
+export const SPLIT_DEFAULT = OVERVIEW_COLUMNS;
 const SPLIT_MIN = 60;
 const SPLIT_GAP = 40;
 
