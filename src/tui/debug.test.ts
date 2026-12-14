@@ -12,6 +12,8 @@ import type { ChangedFile, Comment, Commit, ItemDetail, ListedPR, RepoItems } fr
 import { settle } from "../settle.ts";
 import { openStore, type Store } from "../store/index.ts";
 import { tuiParts } from "./app.ts";
+import { DEBUG_FOOTER } from "./debug.ts";
+import { PRINTABLE } from "./printable.ts";
 
 /** The one In-flight PR Home draws a row for, and the Preview beside it. */
 const pr = (): ListedPR => ({
@@ -418,6 +420,32 @@ test("`shift-enter` makes a line, as the Note composer's `enter` does, and the f
   expect(JSON.parse((tui.written[0] as Written).text)["c"]).toBe(words.join("\n"));
 });
 
+test("`alt-enter` writes the comment instead of making a line", async () => {
+  const tui = await busy();
+  await tui.press("ctrl+]");
+  await tui.press("enter");
+  await tui.type("one line");
+  const saved = await tui.press("alt+enter");
+  expect(saved).toContain(SAVED);
+  expect(tui.written).toHaveLength(1);
+  const comment = JSON.parse((tui.written[0] as Written).text) as { c: string };
+  expect(comment.c).toBe("one line");
+});
+
+test("the Debug comment composer takes every printable key as text, `?` included", async () => {
+  const tui = await busy();
+  await tui.press("ctrl+]");
+  await tui.press("enter");
+  const typing = await tui.type(PRINTABLE);
+  // `?`, `/`, `q` and every other printable key is a keystroke of the remark's: none opens the help,
+  // a Search or quits over the box.
+  expect(typing).toContain(DEBUG_FOOTER);
+  expect(typing).toContain("Debug comment");
+  await tui.press("enter");
+  const comment = JSON.parse((tui.written[0] as Written).text) as { c: string };
+  expect(comment.c).toBe(PRINTABLE);
+});
+
 /** A mouse report as the terminal sends it (SGR), for a cell counted from 0. */
 const report = (code: number, x: number, y: number, end: string): string => `\x1b[<${code};${x + 1};${y + 1}${end}`;
 
@@ -447,6 +475,65 @@ test("a drag sets the rectangle, and the file keeps its box and the cells it cov
   const comment = JSON.parse((tui.written[0] as Written).text) as { r: { b: number[]; t: string[] } };
   expect(comment.r.b).toEqual([5, 3, 16, 3]);
   expect(comment.r.t).toEqual(["#7 Fix the thing", "owner · just now", "                "]);
+});
+
+test("resizing larger while pointing keeps the rectangle and term on the frozen frame", async () => {
+  const tui = await busy({ columns: 80, rows: 24 });
+  await tui.press("ctrl+]");
+  tui.app.resize(120, 30);
+  await tui.show();
+  // The drag runs past the frozen frame's right edge, which must keep it inside the frame it froze.
+  await tui.send(report(0, 70, 1, "M"));
+  await tui.send(report(32, 95, 1, "M"));
+  await tui.send(report(0, 95, 1, "m"));
+  await tui.press("enter");
+  await tui.type("the rectangle wrapped past the frame");
+  await tui.press("enter");
+  const comment = JSON.parse((tui.written[0] as Written).text) as {
+    term: number[];
+    r: { b: number[]; t: string[] };
+    panes: { p: string; b: [number, number, number, number] }[];
+  };
+  // The saved term and every pane's box are the frozen frame's shape, not the resized terminal's.
+  expect(comment.term).toEqual([80, 24]);
+  for (const pane of comment.panes) {
+    expect(pane.b[0] + pane.b[2]).toBeLessThanOrEqual(80);
+    expect(pane.b[1] + pane.b[3]).toBeLessThanOrEqual(24);
+  }
+  // The rectangle stops at the frozen frame's right edge, and its cells are the frozen row's.
+  expect(comment.r.b).toEqual([70, 1, 10, 1]);
+  expect(comment.r.t).toEqual(["━━━━━━━━━┓"]);
+});
+
+test("resizing larger while writing keeps the saved term and remark box on the frozen frame", async () => {
+  const tui = await busy({ columns: 80, rows: 24 });
+  await tui.press("ctrl+]");
+  await tui.press("enter");
+  tui.app.resize(120, 30);
+  await tui.show();
+  await tui.type("the box grew with the terminal");
+  await tui.press("enter");
+  const comment = JSON.parse((tui.written[0] as Written).text) as {
+    term: number[];
+    panes: { p: string; b: [number, number, number, number] }[];
+  };
+  expect(comment.term).toEqual([80, 24]);
+  for (const pane of comment.panes) {
+    expect(pane.b[0] + pane.b[2]).toBeLessThanOrEqual(80);
+    expect(pane.b[1] + pane.b[3]).toBeLessThanOrEqual(24);
+  }
+});
+
+test("a right click while pointing sets nothing", async () => {
+  const tui = await busy();
+  await tui.press("ctrl+]");
+  // A right-button press is not the left button dragging a rectangle.
+  await tui.send(report(2, 5, 5, "M"));
+  await tui.press("enter");
+  await tui.type("no rectangle");
+  await tui.press("enter");
+  const comment = JSON.parse((tui.written[0] as Written).text) as { r?: unknown };
+  expect(comment.r).toBeUndefined();
 });
 
 test("while pointing the keys place and size the rectangle, a cell at a time", async () => {
@@ -713,5 +800,5 @@ test("`ctrl-]` writes a comment while a Note is typed, and the Note comes back a
   const back = await tui.text();
   expect(back).toContain("Remember the retry");
   expect(back).toContain("enter new line · ctrl+s save · esc discard");
-  expect(back).not.toContain("enter save · alt-enter new line · esc cancel");
+  expect(back).not.toContain(DEBUG_FOOTER);
 });
