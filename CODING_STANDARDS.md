@@ -1,8 +1,8 @@
 # Coding standards
 
 Read at review time. `bun run check` already enforces the mechanical rules (types,
-`scripts/lint.ts`, copies of 70 tokens or more via jscpd, tests); these are the judgement calls
-it cannot make. Each rule names the review finding that produced it.
+`scripts/lint.ts`, copies of 70 tokens or more via jscpd, 100 in tests, tests); these are the
+judgement calls it cannot make. Each rule names the review finding that produced it.
 
 ## Data from GitHub
 
