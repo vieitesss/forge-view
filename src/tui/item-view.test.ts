@@ -2195,16 +2195,16 @@ test("the Diff's boxes draw the whole screen", () => {
      ┃▾ src/                           ┃ │@@ -1,3 +1,5 @@                                                                 │
      ┃    claims.ts · 2           +1 −1┃ │   1   1  same one                                                              │
      ┃                                 ┃ │   2     -old line                                                              │
-     ┃                                 ┃ │       2▏+new line                                                              │
+     ┃                                 ┃ │       2 +new line                                                              │
      ┃                                 ┃ ││ ▸ you · just now · resolved · Naming is hard.                                ││
-     ┃                                 ┃ │       3▏+extra line                                                            │
+     ┃                                 ┃ │       3▐+extra line                                                            │
      ┃                                 ┃ │╭──────────────────────────────────────────────────────────────────────────────╮│
      ┃                                 ┃ ││ you · just now                                                               ││
      ┃                                 ┃ ││ Does this retry twice?                                                       ││
      ┃                                 ┃ ││ agent · just now                                                             ││
      ┃                                 ┃ ││ Twice, when the first is slow.                                               ││
      ┃                                 ┃ │╰──────────────────────────────────────────────────────────────────────────────╯│
-     ┃                                 ┃ │       4▏+more line                                                             │
+     ┃                                 ┃ │       4▐+more line                                                             │
      ┃                                 ┃ │╭──────────────────────────────────────────────────────────────────────────────╮│
      ┃                                 ┃ ││ rev · 2m ago · GitHub                                                        ││
      ┃                                 ┃ ││ This drops the retry.                                                        ││

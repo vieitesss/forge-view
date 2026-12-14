@@ -1784,6 +1784,20 @@ test("a focused code line keeps the band under its tokens", async () => {
   expect(screen.app.cell(x, y).bg).toBe(LIGHT.focusBg);
 });
 
+test("with no selection the cursor's row keeps the focus band, not a Comment yellow", async () => {
+  const screen = show({ files: SYNTAX });
+  await highlighted();
+  screen.press("tab", "j", "j", "j");
+
+  const y = screen.bandRow();
+  const line = screen.draw()[y] ?? "";
+  expect(line).toContain("+const count = 2;");
+  const x = line.indexOf("+const count = 2;") + 1;
+  // Blue keeps meaning "where I am" while no selection holds the row.
+  expect(screen.app.cell(x, y).bg).toBe(LIGHT.focusBg);
+  expect(screen.app.cell(x, y).bg).not.toBe(LIGHT.selectCursorBg);
+});
+
 test("a token is drawn in the colour of the scheme the terminal is on", async () => {
   usePalette(DARK);
   try {
