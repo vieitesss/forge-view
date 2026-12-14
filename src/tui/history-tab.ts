@@ -12,6 +12,7 @@ import { ago } from "../home.ts";
 import { reviewState, reviewStateMark, type Tone } from "../marks.ts";
 import { FOLD, NF, drawn } from "./icons.ts";
 import { clampListTop } from "./item-list.ts";
+import type { PaneSink } from "./encode.ts";
 import type { Lay } from "./markdown.ts";
 import { movedTo, pageOf } from "./page.ts";
 import { palette } from "./palette.ts";
@@ -258,7 +259,7 @@ function historyMark(entry: HistoryEvent): { glyph: string; tone: Tone | null } 
 /** One entry's header: the fold marker and the kind in their columns, what the entry is about with
  * its muted note, and the age at the right edge — over a band while the cursor is on it, as every TUI
  * list draws it. A nested thread's header sits indented, under the review that started it. */
-function drawEntryHead(frame: Frame, pane: Rect, stop: HistoryStop, folded: boolean, focused: boolean, y: number, now: number): void {
+function drawEntryHead(frame: Frame, pane: Rect, stop: HistoryStop, folded: boolean, focused: boolean, y: number, now: number, log?: PaneSink): void {
   const { entry, depth } = stop;
   // A tall entry scrolled up past the pane's top edge has its header out of sight.
   if (y < pane.y || y >= pane.y + pane.rows) return;
@@ -275,16 +276,27 @@ function drawEntryHead(frame: Frame, pane: Rect, stop: HistoryStop, folded: bool
   const ageX = pane.x + pane.columns - widthOf(age);
   const headline = historyHeadline(entry);
   const room = ageX - titleX - 1;
+  // What the header's title column drew, so the file says the row as it stands and keeps the whole of
+  // what the pane's own edge left off screen.
+  let said = "";
   if (room > 1) {
     const words = truncate(headline.words, room);
     text(frame, titleX, y, words, paint({}), row);
+    said = words;
     // The note follows the words whole: a place too narrow for both keeps the words alone.
     if (headline.note !== null && words === headline.words) {
       const noteX = titleX + widthOf(words) + 3;
-      if (noteX < ageX - 1) text(frame, noteX, y, truncate(headline.note, ageX - noteX - 1), paint(theme.muted), row);
+      if (noteX < ageX - 1) {
+        said = `${words} · ${truncate(headline.note, ageX - noteX - 1)}`;
+        text(frame, noteX, y, truncate(headline.note, ageX - noteX - 1), paint(theme.muted), row);
+      }
     }
   }
   text(frame, Math.max(titleX, ageX), y, age, paint(theme.muted), row);
+  // The header as data: the kind of entry, what it is about, and how old it is, never the glyphs the
+  // kind's column draws.
+  const whole = headline.note === null ? headline.words : `${headline.words} · ${headline.note}`;
+  log?.line([entry.kind, said, age], said === whole ? undefined : whole);
 }
 
 /**
@@ -292,7 +304,7 @@ function drawEntryHead(frame: Frame, pane: Rect, stop: HistoryStop, folded: bool
  * A comment's or a review's body sits on the panel, and so does
  * every comment of a thread under its own `author · age` line.
  */
-function drawEntryBody(frame: Frame, pane: Rect, tab: HistoryTab, stop: HistoryStop, y: number, panel: Lay, now: number): void {
+function drawEntryBody(frame: Frame, pane: Rect, tab: HistoryTab, stop: HistoryStop, y: number, panel: Lay, now: number, log?: PaneSink): void {
   const { entry, depth } = stop;
   if (!foldsAtAll(entry) || foldedIn(tab.folds, entry)) return;
   const { panelBg } = palette();
@@ -315,12 +327,21 @@ function drawEntryBody(frame: Frame, pane: Rect, tab: HistoryTab, stop: HistoryS
     for (let row = top; row < end; row += 1) text(frame, x, row, " ".repeat(banded), band, pane);
     let bodyY = at;
     if (block.head !== null) {
-      if (at >= pane.y) text(frame, x, at, block.head, muted, pane);
+      if (at >= pane.y) {
+        text(frame, x, at, block.head, muted, pane);
+        log?.line(block.head);
+      }
       bodyY += 1;
     }
     if (bodyY < bottom) {
       const first = Math.max(bodyY, pane.y);
       drawLines(frame, { x, y: first, columns: block.columns, rows: bottom - first }, block.lines, first - bodyY);
+      // The rows the pane had room for, as data: the lines past its edge are the scroll's, and the
+      // ones above it are behind it.
+      const from = first - bodyY;
+      const shown = Math.min(block.lines.length - from, bottom - first);
+      for (let row = from; row < from + shown; row += 1) log?.line(block.lines[row]!.map((span) => span.text).join(""));
+      if (block.lines.length === 0) log?.line("");
     }
     at += blockRows(block);
   }
@@ -345,11 +366,12 @@ const IN_VIEW: HistoryScroll = { above: 0, below: 0 };
  * panel's colour, so each palette has a lay of its own. It says how far it ended up scrolled, so a box
  * drawn around the pane can say the same in its borders.
  */
-export function drawHistory(tab: HistoryTab, frame: Frame, pane: Rect, focused: boolean, now: number, panel: Lay): HistoryScroll {
+export function drawHistory(tab: HistoryTab, frame: Frame, pane: Rect, focused: boolean, now: number, panel: Lay, log?: PaneSink): HistoryScroll {
   const muted = frame.styles.style(frame.theme.muted);
   if (pane.rows < 1) return IN_VIEW;
   if (!tab.entries.length) {
     text(frame, pane.x, pane.y, "nothing yet", muted, pane);
+    log?.line("nothing yet");
     return IN_VIEW;
   }
   const stops = historyStops(tab);
@@ -389,10 +411,12 @@ export function drawHistory(tab: HistoryTab, frame: Frame, pane: Rect, focused: 
     const y = pane.y + start - tab.top;
     if (y + heights[i]! <= pane.y) continue;
     if (y >= pane.y + pane.rows) break;
-    drawEntryHead(frame, pane, stop, foldedIn(tab.folds, stop.entry), focused && i === tab.cursor, y, now);
-    drawEntryBody(frame, pane, tab, stop, y + 1, panel, now);
+    drawEntryHead(frame, pane, stop, foldedIn(tab.folds, stop.entry), focused && i === tab.cursor, y, now, log);
+    drawEntryBody(frame, pane, tab, stop, y + 1, panel, now, log);
   }
   // The lines the pane's own rows leave out: the entries' ones above it, and the rest past it below.
+  // A Debug comment reads the cursor's row and the scroll off the same numbers the draws used.
+  log?.at({ cur: offsets[tab.cursor] ?? 0, sc: tab.top });
   return { above: tab.top, below: Math.max(0, lines - tab.top - pane.rows) };
 }
 

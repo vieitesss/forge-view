@@ -8,7 +8,7 @@ import { expect, test } from "bun:test";
 import { createTestApp } from "tui";
 
 import { EPOCH, fakeClock } from "../fake-clock.ts";
-import type { ListedPR, RepoItems } from "../github/index.ts";
+import type { Comment, Commit, ItemDetail, ListedPR, RepoItems } from "../github/index.ts";
 import { settle } from "../settle.ts";
 import { openStore, type Store } from "../store/index.ts";
 import { tuiParts } from "./app.ts";
@@ -32,6 +32,48 @@ const pr = (): ListedPR => ({
   reviewDecision: null,
   copilot: { verdict: null, pending: false },
   inFlight: true,
+});
+
+/** One comment GitHub lists on the PR, as the History tab draws it. */
+const comment = (body: string): Comment => ({
+  author: "rgarcia-prefapp",
+  body,
+  bodyHTML: "",
+  createdAt: new Date(EPOCH - 60_000).toISOString(),
+  url: "https://github.com/acme/busy/pull/7#issuecomment-1",
+  path: null,
+  line: null,
+  reviewId: null,
+});
+
+/** The PR's head commit, as the History tab lists it. */
+const COMMIT: Commit = {
+  oid: "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678",
+  abbreviatedOid: "a1b2c3d",
+  headline: "Stop the retries at once",
+  author: "owner",
+  committedDate: new Date(EPOCH - 7 * 60_000).toISOString(),
+  url: "https://github.com/acme/busy/commit/a1b2c3d",
+};
+
+/** The detail the Item page draws: the PR with a body, its head commit and one comment, so each of
+ * its tabs has rows of its own. */
+const itemDetail = (): ItemDetail => ({
+  item: { ...pr(), bodyHTML: "", body: "# Why\n\nBecause it is broken.", links: [{ repo: "acme/busy", number: 12, kind: "closing" }] },
+  headRefName: null,
+  headRefOid: null,
+  baseRefName: null,
+  isCrossRepository: false,
+  viewerDidAuthor: false,
+  copilot: null,
+  reviewDecision: null,
+  merge: null,
+  comments: [comment("Hit this twice in prod this week.")],
+  reviewThreads: [],
+  reviews: [],
+  checks: [],
+  files: [],
+  commits: [COMMIT],
 });
 
 /** Home's listing: one repository, with the one PR in it. */
@@ -147,6 +189,10 @@ const write = async (tui: Tui, words: string): Promise<Record<string, unknown>> 
 
 /** The panes a comment writes, as the short keys name them, left to right and back to front. */
 const panesOf = (comment: Record<string, unknown>): string[] => (comment["panes"] as { p: string }[]).map((pane) => pane.p);
+
+/** One pane of a comment, as the short keys name it. */
+const paneOf = (comment: Record<string, unknown>, name: string): Record<string, unknown> =>
+  (comment["panes"] as { p: string }[]).find((pane) => pane.p === name) as unknown as Record<string, unknown>;
 
 /** The Saved popup's words, as the frame draws them, and the ones a normal run never shows. */
 const SAVED = "saved";
@@ -458,6 +504,76 @@ test("the screen underneath is not redrawn on a tick while the comment is pointe
   await tui.press("escape");
   expect(await tui.text()).not.toBe(opened);
   expect(tui.written).toEqual([]);
+});
+
+test("the Item page writes its stack entry and the panes the tab on screen drew", async () => {
+  const tui = await busy({ columns: 200, rows: 50 });
+  tui.store.putItem("acme/busy", 7, itemDetail());
+  await tui.press("enter");
+  const comment = await write(tui, "the flags row sits under the title");
+  // The Screen's entry: the repository, the Item's number, and nothing of what it opens on — the
+  // Overview tab is the default it opens on, so the file leaves it out.
+  expect(comment["stack"]).toEqual([{ s: "home" }, { s: "item", r: "acme/busy", n: 7 }]);
+  // The page's chrome and its panes: the header, the Overview with the keys, the History beside it,
+  // and the Diff folded to the one line it takes under them.
+  expect(panesOf(comment)).toEqual(["top", "head", "over", "hist", "diff", "remark", "foot"]);
+  // The header says what the Item is, as data: its number, its Mark and its title.
+  const head = paneOf(comment, "head");
+  expect(head["rows"]).toContainEqual(["#7", "open"]);
+  expect(head["rows"]).toContain("Fix the thing");
+  // The Overview: its pane, the tab's title on its border, and its body's lines as they were laid.
+  const over = paneOf(comment, "over");
+  expect(over["bd"]).toBe("s");
+  expect(over["t"]).toBe("1 Overview");
+  expect(over["rows"]).toContain("Because it is broken.");
+  // The History beside it: its title, and the entry the cursor is on with the comment under it.
+  const hist = paneOf(comment, "hist");
+  expect(hist["bd"]).toBe("s");
+  expect(String(hist["t"])).toStartWith("2 History");
+  expect(JSON.stringify(hist["rows"])).toContain("Stop the retries at once");
+  // A folded tab is its own one-row pane, titled with the line it draws.
+  expect(paneOf(comment, "diff")).toMatchObject({ t: "3 Diff" });
+});
+
+test("each tab and the Links list, narrow and wide, write panes inside the term and less than the frame", async () => {
+  const shapes = [
+    [80, 24, "overview", ["top", "head", "over", "hist", "diff", "remark", "foot"]],
+    [80, 24, "history", ["top", "head", "over", "hist", "diff", "remark", "foot"]],
+    [80, 24, "links", ["top", "head", "over", "hist", "diff", "links", "remark", "foot"]],
+    [200, 50, "overview", ["top", "head", "over", "hist", "diff", "remark", "foot"]],
+    [200, 50, "history", ["top", "head", "over", "hist", "diff", "remark", "foot"]],
+    [200, 50, "links", ["top", "head", "over", "hist", "diff", "links", "remark", "foot"]],
+  ] as const;
+  for (const [columns, rows, where, names] of shapes) {
+    const tui = await busy({ columns, rows });
+    tui.store.putItem("acme/busy", 7, itemDetail());
+    await tui.press("enter");
+    // The keys go where the case says: the History's own tab, or the Links list over either one.
+    if (where === "history") await tui.press("2");
+    if (where === "links") await tui.press("L");
+    const was = await tui.text();
+    const comment = await write(tui, "these rows are cut");
+    const text = (tui.written.at(-1) as Written).text;
+    expect(comment["term"]).toEqual([columns, rows]);
+    // Whatever the terminal, the tab on screen and the Links list over it are drawn and written. The
+    // order is the drawing's — a folded tab takes its line before the open pane is drawn — so the
+    // sizes are held to what is on screen, and one order is pinned by the test above.
+    expect(panesOf(comment).sort()).toEqual([...names].sort());
+    for (const pane of comment["panes"] as { p: string; b: [number, number, number, number] }[]) {
+      expect(pane.b[2]).toBeGreaterThan(0);
+      expect(pane.b[3]).toBeGreaterThan(0);
+      expect(pane.b[0] + pane.b[2]).toBeLessThanOrEqual(columns);
+      expect(pane.b[1] + pane.b[3]).toBeLessThanOrEqual(rows);
+    }
+    // Every boxed pane the tab draws carries rows: an empty one is a pane nothing was read of.
+    for (const name of ["over", "hist"] as const) {
+      const rowsOf = paneOf(comment, name)["rows"] as unknown[] | undefined;
+      if (paneOf(comment, name)["bd"] === "s") expect(rowsOf?.length).toBeGreaterThan(0);
+    }
+    if (where === "links") expect((paneOf(comment, "links")["rows"] as unknown[]).length).toBeGreaterThan(0);
+    // The encoded state stays shorter than the frame it describes, at either size.
+    expect(text.length).toBeLessThan(was.length);
+  }
 });
 
 test("the trail names the kind of screen a step left on top, not the one it was taken on", async () => {
