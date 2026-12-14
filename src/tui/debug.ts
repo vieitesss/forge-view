@@ -9,7 +9,7 @@ import { center, createCells, matchesShortcut, rowText, split, text, type Cells,
 
 import type { Clock } from "../clock.ts";
 import type { Store } from "../store/index.ts";
-import { COPIED_MS, HELP_FOOTER, HELP_KEYS, coverPanes, drawFooter, drawHelp, drawPopup, keyHelp, resetPanes, type HelpView } from "./chrome.ts";
+import { COPIED_MS, DEBUG_KEY, HELP_FOOTER, HELP_KEYS, coverPanes, drawFooter, drawHelp, drawPopup, keyHelp, resetPanes, type HelpView } from "./chrome.ts";
 import { composeKey, drawComposer, remarkBox, type Composing } from "./composer.ts";
 import { DIFF_TREE_SETTING, DIFF_TREE_WIDTH_SETTING, DIFF_VIEW_SETTING, DIFF_WRAP_SETTING } from "./diff-view.ts";
 import { boxOf, encodedPane, keysOf, type EncodedPane, type ScreenEncoding } from "./encode.ts";
@@ -57,7 +57,7 @@ export const POINT_HELP: readonly HelpSection[] = [
       ["mouse drag", "set the rectangle over the cells it covers"],
       ["enter", "write the comment, with or without a rectangle"],
       ["?", "close these keys"],
-      ["esc, ctrl-]", "cancel the comment and give back the screen it froze"],
+      [`esc, ${DEBUG_KEY}`, "cancel the comment and give back the screen it froze"],
     ],
   },
 ];
@@ -149,7 +149,7 @@ export interface DebugRun {
 
 /** A Debug session: the comment flow the stack delegates to. */
 export interface DebugSession {
-  /** Whether this key belongs to the Debug flow: `ctrl-]` anywhere, or any key while a comment is open. */
+  /** Whether this key belongs to the Debug flow: `ctrl-o` anywhere, or any key while a comment is open. */
   ownsKey(input: Key): boolean;
   /** Applies a key the Debug flow owns: true when it did something. */
   key(input: Key, frame: Frame): boolean;
@@ -161,13 +161,13 @@ export interface DebugSession {
   draw(frame: Frame): boolean;
   /** Draws the saved popup until its deadline, on the frame the app drew. */
   drawSaved(frame: Frame, body: Rect, now: number): void;
-  /** Adds `ctrl-]` to the sections of `?` under `Everywhere`. */
+  /** Adds `ctrl-o` to the sections of `?` under `Everywhere`. */
   helpSections(sections: readonly HelpSection[]): readonly HelpSection[];
 }
 
-/** `ctrl-]`, as the terminal sends it. The byte both `ctrl-]` and `ctrl-}` send reads as `}`, so a real
- * terminal's press is the shifted spelling and a test's `ctrl+]` is not: both are the one key. */
-const isDebugKey = (input: Key): boolean => input.ctrl && !input.alt && (input.text === "]" || input.text === "}");
+/** `ctrl-o`, as the terminal sends it: the control byte reads as `o` held with ctrl, and no text box
+ * takes it as text or an edit command. */
+const isDebugKey = (input: Key): boolean => input.ctrl && !input.alt && input.text === "o";
 
 /** The key the remark's composer reads as a line: its own `enter`, which `shift-enter` stands for —
  * the box's `enter` is the one that writes the comment. */
@@ -181,7 +181,7 @@ const startsLine = (input: Key): boolean => matchesShortcut(input, "shift+enter"
 /** `value` kept between `least` and `most`, however far apart a small frame leaves them. */
 const within = (value: number, least: number, most: number): number => Math.max(least, Math.min(value, Math.max(least, most)));
 
-/** The frame as `ctrl-]` froze it: the cells the owner is describing, kept so a tick can draw them
+/** The frame as `ctrl-o` froze it: the cells the owner is describing, kept so a tick can draw them
  * again exactly, whatever the poller wrote meanwhile. */
 function freezeFrame(frame: Frame): Cells {
   const { cells } = frame;
@@ -314,7 +314,7 @@ export function debugSession(host: DebugHost, run: DebugRun): DebugSession {
   /** The Debug comment being written, and the frame it was opened over: both null outside one. */
   let remark: Composing | null = null;
   let frozen: Cells | null = null;
-  /** Whether the owner is pointing at what the comment is about: the mode `ctrl-]` opens before the
+  /** Whether the owner is pointing at what the comment is about: the mode `ctrl-o` opens before the
    * composer takes the remark, and which throws the whole comment away. */
   let pointing = false;
   /** The rectangle the owner set over the frozen frame, by drag or with the keys: null while they
@@ -360,7 +360,7 @@ export function debugSession(host: DebugHost, run: DebugRun): DebugSession {
     host.follow();
   }
 
-  /** `ctrl-]` in Debug mode: starts pointing at the frozen frame, or throws the Debug comment being
+  /** `ctrl-o` in Debug mode: starts pointing at the frozen frame, or throws the Debug comment being
    * pointed at or written away. A box with no room draws nothing and holds no keys, so the key is no
    * one's there — as the `?` box and the Note composer are when their box has no room. */
   function debugKey(frame: Frame): boolean {
@@ -389,7 +389,7 @@ export function debugSession(host: DebugHost, run: DebugRun): DebugSession {
 
   /**
    * A key while the owner points at the frame: the mouse or the keys set the rectangle, `enter` moves
-   * on to the remark with or without one, `esc` or `ctrl-]` throw the comment away, and `?` opens the
+   * on to the remark with or without one, `esc` or `ctrl-o` throw the comment away, and `?` opens the
    * box that names these keys. Pointing holds every key, so nothing typed reaches the frame it froze.
    */
   function pointKey(input: Key, frame: Frame): boolean {
@@ -605,7 +605,7 @@ export function debugSession(host: DebugHost, run: DebugRun): DebugSession {
       if (saved !== null) drawPopup(frame, body, DEBUG_TITLE, DEBUG_SAVED);
     },
     helpSections: (sections) => {
-      const entry: HelpEntry = ["ctrl-]", DEBUG_HELP];
+      const entry: HelpEntry = [DEBUG_KEY, DEBUG_HELP];
       if (!sections.some((section) => section.name === EVERYWHERE)) return [{ name: EVERYWHERE, entries: [entry] }, ...sections];
       return sections.map((section) => (section.name === EVERYWHERE ? { name: section.name, entries: [...section.entries, entry] } : section));
     },

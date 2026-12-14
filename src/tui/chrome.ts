@@ -100,12 +100,16 @@ export function drawFooter(frame: Frame, foot: Rect, hints: string, warning: str
   text(frame, foot.x, foot.y, truncate(words, foot.columns), tone, foot);
 }
 
+/** The key Debug mode answers, as the footer and `?` write it: `ctrl-o`, which the owner's keyboard
+ * layout types without AltGr. */
+export const DEBUG_KEY = "ctrl-o";
+
 /** The keys every footer carries, in the keymap's words: the *Everywhere* keys whose meaning is the
  * same on every screen. A screen's own keys come before them, and `exit` is the way out — `q quit`
  * on Home, `q back` everywhere else. Debug mode adds its own key beside the help, so a normal run
  * never offers a key it does not answer. */
 export function commonHints(exit: "q back" | "q quit", debug = false): string {
-  return `o y link · R reload · / search · ? help${debug ? " · ctrl-] debug comment" : ""} · ${exit}`;
+  return `o y link · R reload · / search · ? help${debug ? ` · ${DEBUG_KEY} debug comment` : ""} · ${exit}`;
 }
 
 /** The footer's words: the screen's own keys while they fit, then the keys the app keeps on every

@@ -95,5 +95,5 @@ Repository view at 80x24:
    "cut":{"1":"Cap retries on gh 502 and log the cap"}},
   {"p":"pre","b":[40,1,40,22],"bd":"r","in":[0,1,0,2],"wrap":1,
    "rows":[["#48 o rv=ch ci✗ cv=chg","Cap retries on gh 502 and log the cap","links 2"],["Retries stop at once when gh answers 502,"]]},
-  {"p":"foot","b":[0,23,80,1],"keys":"j k enter tab w / ? q ctrl-]"}]}
+  {"p":"foot","b":[0,23,80,1],"keys":"j k enter tab w / ? q ctrl-o"}]}
 ```

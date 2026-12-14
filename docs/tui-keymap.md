@@ -36,18 +36,18 @@ Everywhere outside a text field. The overlay keeps the keys that reach past the 
 Footers show only the common keys plus `? help`, except Search and active overlays, and except an
 empty Home: with no rows it says only the keys it answers, so `o y link` is not among them.
 
-In Debug mode — `FORGE_VIEW_DEBUG` set, and never a normal run — `ctrl-]` is answered before the screen
+In Debug mode — `FORGE_VIEW_DEBUG=1`, and never a normal run — `ctrl-o` is answered before the screen
 on top and before any box of its own, so it works in a text field too: it stops the frame it was
 pressed on and starts pointing at it, and `enter` moves on to the comment's composer, which holds every
-key until the comment is saved or thrown away. `ctrl-]` again throws it away from either. The footer
-offers it as `ctrl-] debug comment`, and `?` lists it under `Everywhere`, both only in Debug mode. See
+key until the comment is saved or thrown away. `ctrl-o` again throws it away from either. The footer
+offers it as `ctrl-o debug comment`, and `?` lists it under `Everywhere`, both only in Debug mode. See
 `GLOSSARY.md` for **Debug mode** and **Debug comment**.
 
 The top-right corner always shows the data age, such as `fetched 40s ago`: it is when Forge View fetched what is on screen, not when an Item changed on GitHub. After `R` it reads `reloading…`, then `fetched just now`. While GitHub's rate limit is spent it reads `GitHub rate limit: resumes HH:MM`. In Debug mode a `debug` mark stands before it, and while a Debug comment is pointed at or written the whole bar is the one the comment froze.
 
 ## Debug pointing
 
-What `ctrl-]` starts in Debug mode, over every screen, before the composer: the frame stops where it
+What `ctrl-o` starts in Debug mode, over every screen, before the composer: the frame stops where it
 is drawn, and the owner sets the rectangle the comment points at, by dragging the mouse over the cells
 it covers or with the keys. The rectangle is drawn with an inverted edge over the frozen cells, which
 keep what they drew, and it is kept while the remark is written. The footer lists these keys, and `?`
@@ -61,7 +61,7 @@ opens a box with them as `?` does over every screen.
 | `mouse drag` | set the rectangle over the cells it covers, kept inside the frame |
 | `enter` | move on to the composer, with or without a rectangle |
 | `?` | open the box that names these keys; `?` or `esc` closes it |
-| `esc`, `ctrl-]` | discard the comment and give back the screen it froze |
+| `esc`, `ctrl-o` | discard the comment and give back the screen it froze |
 
 ## Debug comment composer
 
@@ -77,7 +77,7 @@ here and nowhere in the box.
 | `shift-enter` | start a new line in the remark |
 | `backspace`, `delete`, `ctrl-w`, `ctrl-k`, `alt-b`/`alt-f`, `←`/`→`, `home`/`end` | edit the remark, as Search's query row does |
 | paste | the lines as they were copied |
-| `esc`, `ctrl-]` | discard the remark and give back the screen it froze |
+| `esc`, `ctrl-o` | discard the remark and give back the screen it froze |
 | `ctrl-c` | quit |
 
 ## Home

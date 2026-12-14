@@ -5,7 +5,7 @@
 // all of them exit; `help` prints the usage and `skill` the bundled skill.
 //
 // Environment: FORGE_VIEW_DB (store path, default ~/.forge-view/forge-view.db) and FORGE_VIEW_DEBUG
-// (`1` turns Debug mode on: `ctrl-]` writes the owner's remarks to a `debug` folder beside the store
+// (`1` turns Debug mode on: `ctrl-o` writes the owner's remarks to a `debug` folder beside the store
 // — see GLOSSARY.md).
 
 import { mkdirSync, writeFileSync } from "node:fs";
