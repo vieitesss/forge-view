@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { createTestApp } from "tui";
 
 import { EPOCH, fakeClock } from "../fake-clock.ts";
-import type { FullItem, GhTransport, ItemDetail, Link, ListedPR, RepoItems } from "../github/index.ts";
+import type { FullItem, GhTransport, ItemDetail, ListedPR, RepoItems } from "../github/index.ts";
 import { settle } from "../settle.ts";
 import { openStore } from "../store/index.ts";
 import type { Store } from "../store/index.ts";
@@ -63,9 +63,6 @@ const SKILLED = 517;
 
 /** The PR's head commit, as GitHub lists it last. */
 const HEAD = "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678";
-
-/** The Link the Links list opens on: the Issue this PR closes. */
-const LINK: Link = { repo: BUSY, number: 12, kind: "closing" };
 
 /** An Item as the store caches it: what its row, the page's header and the Preview read. */
 const item = (repo: string, number: number, kind: "pr" | "issue"): FullItem => ({
