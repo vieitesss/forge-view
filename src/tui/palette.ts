@@ -22,6 +22,17 @@ export interface Palette {
    * patch's cursor with it. `focusBg` halfway back onto the page, so it says where the owner is
    * reading at half the strength of the row the keys are on. */
   readonly markBg: Color;
+  /** The Sunflower the gutter mark of a Note or a GitHub Comment is drawn in: one yellow in both
+   * schemes, so the mark says the same thing whichever page the Diff is drawn on. */
+  readonly noteMark: Color;
+  /** The band the rows a `V` selection holds take: a pale Sunflower on the light page, and a darker
+   * step of it on the dark one, so the rows stand out and their light ink still reads. */
+  readonly selectBg: Color;
+  /** The band the cursor's row takes inside a selection: the full Sunflower in both schemes. */
+  readonly selectCursorBg: Color;
+  /** The ink the cursor's row inside a selection is drawn in, where the full Sunflower leaves the
+   * scheme's own ink unreadable: dark ink on the dark page, and null where it reads as it stands. */
+  readonly selectCursorInk: Color | null;
   /** A diff's added, removed and hunk lines, as bands. */
   readonly addBg: Color;
   readonly delBg: Color;
@@ -60,6 +71,10 @@ export const LIGHT: Palette = {
   tone: { ok: "#197a35", bad: "#cf222e", wait: "#916100", merged: "#7d4dd6", muted: "#5c5c63" },
   focusBg: "#ddf4ff",
   markBg: halfOn("#ddf4ff", "#ffffff"),
+  noteMark: "#f5c400",
+  selectBg: "#fdf0bf",
+  selectCursorBg: "#f5c400",
+  selectCursorInk: null,
   addBg: "#e6ffec",
   delBg: "#ffebe9",
   hunkBg: "#ececee",
@@ -78,6 +93,10 @@ export const DARK: Palette = {
   tone: { ok: "#5fbf86", bad: "#e0705a", wait: "#d9a750", merged: "#b18ae0", muted: "#9a9aa1" },
   focusBg: "#14202b",
   markBg: halfOn("#14202b", "#0e0e0f"),
+  noteMark: "#f5c400",
+  selectBg: "#7a6200",
+  selectCursorBg: "#f5c400",
+  selectCursorInk: "#1f2328",
   addBg: "#12281b",
   delBg: "#2b1614",
   hunkBg: "#121213",
@@ -208,6 +227,13 @@ function onSide(set: Palette, pickedOn: Color, page: Rgb, side: 1 | -1, pageNeed
     tone,
     focusBg,
     markBg: halfOn(focusBg, colourOf(page)),
+    // The Comments' yellows are picked, not blended onto the page: the mark is one Sunflower in either
+    // scheme, the selection bands were chosen against the page they were picked on, and the cursor
+    // row's dark ink pairs with the yellow it is drawn on as it stands.
+    noteMark: set.noteMark,
+    selectBg: set.selectBg,
+    selectCursorBg: set.selectCursorBg,
+    selectCursorInk: set.selectCursorInk,
     addBg: bandOn(set.addBg, pickedOn, page, side),
     delBg: bandOn(set.delBg, pickedOn, page, side),
     hunkBg: bandOn(set.hunkBg, pickedOn, page, side),

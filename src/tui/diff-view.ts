@@ -779,9 +779,10 @@ function drawPatch(frame: Frame, rect: Rect, view: DiffView, theme: Theme, now: 
   if (!view.wrap) view.left = clamp(view.left, leftLimit(lines, heightOf, view.diff.top, inner.rows, codes[0]?.columns ?? 0));
 
   const bottom = inner.y + inner.rows;
-  const { focusBg, markBg } = palette();
-  // The rows a selection holds, both ends included: they take the tint a noted row has, and the row the
-  // keys are on keeps the focus's, so the range reads as one band with the cursor in it.
+  const { focusBg, selectBg, selectCursorBg, selectCursorInk } = palette();
+  // The rows a selection holds, both ends included: they take the yellow the owner is picking
+  // lines on, and the row the keys are on takes the full Sunflower, so the range reads as one band with
+  // the cursor in it. Outside a selection the cursor keeps the focus's band.
   const held: readonly [number, number] | null =
     view.selection === null ? null : [Math.min(view.selection.anchor, view.selection.at), Math.max(view.selection.anchor, view.selection.at)];
   // The rows of each file on the pane this frame: a large file's ink is read for them, and not for
@@ -800,7 +801,9 @@ function drawPatch(frame: Frame, rect: Rect, view: DiffView, theme: Theme, now: 
   const boxesAt = (each: DiffFile): Box[] => {
     const known = noted.get(each);
     if (known !== undefined) return known;
-    const boxes = view.boxes.filter((box) => !box.comment.outdated && box.comment.path === each.file.path);
+    const boxes = view.boxes.filter(
+      (box) => !box.comment.outdated && !(box.comment.resolved && box.folded) && box.comment.path === each.file.path,
+    );
     noted.set(each, boxes);
     return boxes;
   };
@@ -815,10 +818,17 @@ function drawPatch(frame: Frame, rect: Rect, view: DiffView, theme: Theme, now: 
     const line = lines[i]!;
     const on = focused && i === view.diff.cursor;
     const tall = heightOf(i);
-    // The band runs under every row the cursor's line takes, so a wrapped line says where it starts.
-    const band = on ? focusBg : held !== null && i >= held[0] && i <= held[1] ? markBg : null;
+    // The band runs under every row the cursor's line takes, so a wrapped line says where it starts. A
+    // selection's yellow stands over the row's own red or green band, the signs included, so the range is
+    // as visible over changed lines as over context ones.
+    const inSelection = held !== null && i >= held[0] && i <= held[1];
+    const band = on ? (held === null ? focusBg : selectCursorBg) : inSelection ? selectBg : null;
     if (band !== null) paint(frame, { x: inner.x, y, columns: inner.columns, rows: Math.min(tall, bottom - y) }, styles.style({ bg: band }));
-    const tone = (input: StyleInput): number => styles.style(band === null ? input : { ...input, bg: band });
+    // The full Sunflower leaves the dark page's own ink unreadable, so the cursor's row in a selection
+    // takes the dark ink the palette names for it: its numbers, its sign and its code alike.
+    const ink = band === selectCursorBg ? selectCursorInk : null;
+    const tone = (input: StyleInput): number =>
+      styles.style({ ...input, ...(band === null ? {} : { bg: band }), ...(ink === null ? {} : { fg: ink }) });
     if (line.kind === "file") {
       entry = line.entry;
       drawFileHeader(frame, inner, line.entry, view.folded.has(line.entry.file.path), y, tone);
@@ -1148,7 +1158,9 @@ function drawCode(frame: Frame, inner: Rect, codes: readonly Code[], line: Patch
           : covers(noted, "old", row.old) || covers(noted, "new", row.new);
       if (marked && k === 0) {
         const markX = clip.x + (line.kind === "pair" ? NUMBER_COLUMNS : 2 * NUMBER_COLUMNS);
-        text(frame, markX, at, NOTE_MARK, tone({ ...muted, bg: numbers }), clip);
+        // The mark is the Comments' yellow, on the row's own band: a strip against the red, green or
+        // plain band rather than a replacement for it.
+        text(frame, markX, at, NOTE_MARK, tone({ fg: palette().noteMark, bg: base.bg }), clip);
       }
       if (view.wrap) drawInked(frame, code.x, at, starts[slot]?.[k] ?? -1, stretch, tokens, tone, base, clip);
       else drawCut(frame, code, row, tokens, view.left, at, base, tone, clip);

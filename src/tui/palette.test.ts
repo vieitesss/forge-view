@@ -34,6 +34,24 @@ test("the mark a pane keeps without the keys is fainter than the band, and not i
   }
 });
 
+test("the Comments' yellows are one Sunflower across schemes, and a selection's cursor row takes dark ink on the dark page", () => {
+  // The mark says "Comments are on these lines" in one colour, whichever scheme the terminal is in.
+  expect(LIGHT.noteMark).toBe("#f5c400");
+  expect(DARK.noteMark).toBe("#f5c400");
+  expect(LIGHT.selectCursorBg).toBe("#f5c400");
+  expect(DARK.selectCursorBg).toBe("#f5c400");
+
+  // The rows a selection holds are a pale Sunflower on the light page, and on the dark one a darker
+  // step of it, which keeps the light ink the page draws its code in readable.
+  expect(LIGHT.selectBg).toBe("#fdf0bf");
+  expect(DARK.selectBg).toBe("#7a6200");
+  expect(contrast(DARK.selectBg, "#ffffff" as Color)).toBeGreaterThan(4.5);
+
+  // Full Sunflower leaves the dark page's own ink unreadable, so its cursor row is drawn in dark ink.
+  expect(LIGHT.selectCursorInk).toBeNull();
+  expect(DARK.selectCursorInk).toBe("#1f2328");
+});
+
 test("every light tone reads on the focused row and on the page", () => {
   const under = Object.entries(LIGHT.tone)
     .flatMap(([role, tone]) => [

@@ -11,7 +11,7 @@ import { openStore, type Store } from "../store/index.ts";
 import { screenStack } from "./app.ts";
 import { DIFF_TREE_SETTING, DIFF_VIEW_SETTING } from "./diff-view.ts";
 import { itemScreen } from "./item-view.ts";
-import { LIGHT, usePalette } from "./palette.ts";
+import { DARK, LIGHT, usePalette } from "./palette.ts";
 import { PRINTABLE } from "./printable.ts";
 import type { Screen } from "./screen.ts";
 
@@ -206,6 +206,23 @@ const show = (
 /** Where the first row holding `text` is, or -1 when nothing holds it. */
 const at = (lines: string[], text: string): number => lines.findIndex((line) => line.includes(text));
 
+/** The columns of a row's gutter, read off the column its code starts at: the blank cell between the
+ * line numbers and the sign, and the sign after it, which stand two and one columns to its left. */
+const gutterOf = (page: Page, text: string): { y: number; mark: number; sign: number } => {
+  page.screen();
+  const found = page.app.find(text);
+  if (found === null) throw new Error(`${text} is not on the screen`);
+  return { y: found.y, mark: found.x - 2, sign: found.x - 1 };
+};
+
+/** Every column of screen row `y` that shows the box's mark. */
+const marksOn = (page: Page, y: number): number[] => {
+  const columns: number[] = [];
+  const line = page.screen()[y] ?? "";
+  for (let x = 0; x < line.length; x++) if (page.app.cell(x, y).text === "▐") columns.push(x);
+  return columns;
+};
+
 test("a Note is a box under the last row of its range, saying who wrote it and what it says", () => {
   const page = show();
   page.note();
@@ -223,7 +240,7 @@ test("a Note is a box under the last row of its range, saying who wrote it and w
   expect(lines[at(lines, "Does this retry twice?") + 1]).toContain("╰─");
 });
 
-test("the rows a Note covers carry a gutter marker, and the rows it does not do not", () => {
+test("a covered line carries the yellow mark before its sign, on the row's own band", () => {
   const page = show();
   page.note();
   page.note({
@@ -231,12 +248,22 @@ test("the rows a Note covers carry a gutter marker, and the rows it does not do 
     body: "A Note on one line.",
   });
 
-  const lines = page.screen();
-  // Both marked rows say so in the gutter, past their line number.
-  expect(lines[at(lines, "new line")]).toContain("▏");
-  expect(lines[at(lines, "extra line")]).toContain("▏");
-  // The context row above them is not part of either Note.
-  expect(lines[at(lines, "same line")]).not.toContain("▏");
+  // Both covered rows say so in the blank cell between their numbers and their sign.
+  const added = gutterOf(page, "new line");
+  expect(page.app.cell(added.mark, added.y).text).toBe("▐");
+  expect(page.app.cell(added.mark, added.y).fg).toBe(LIGHT.noteMark);
+  // The mark sits on the row's added band, so it reads as a yellow strip against it, and the sign keeps
+  // its own character and band.
+  expect(page.app.cell(added.mark, added.y).bg).toBe(LIGHT.addBg);
+  expect(page.app.cell(added.sign, added.y).text).toBe("+");
+  expect(page.app.cell(added.sign, added.y).bg).toBe(LIGHT.addBg);
+  expect(marksOn(page, gutterOf(page, "extra line").y)).toHaveLength(1);
+
+  // The context row above them is not part of either Note: no mark, and no mark colour.
+  const plain = gutterOf(page, "same line");
+  expect(page.app.cell(plain.mark, plain.y).text).not.toBe("▐");
+  expect(page.app.cell(plain.mark, plain.y).fg).not.toBe(LIGHT.noteMark);
+  expect(marksOn(page, plain.y)).toEqual([]);
 });
 
 test("in Split the box spans the pane, under the pair its range ends on", () => {
@@ -250,6 +277,21 @@ test("in Split the box spans the pane, under the pair its range ends on", () => 
   expect(lines[pair + 1]).toContain("╭");
   const opened = lines[pair + 1] ?? "";
   expect(opened.lastIndexOf("╮") - opened.indexOf("╭")).toBeGreaterThan(80);
+});
+
+test("in Split the mark sits in the half the Note is on", () => {
+  const page = show({ view: "split", columns: 120 });
+  page.note({
+    anchor: { head: HEAD, path: "src/claims.ts", side: "old", firstLine: 2, lastLine: 2, lines: ["old line"] },
+    body: "On the old side.",
+  });
+
+  // The pair's left cell is the old file's, and the Note was written on it.
+  const old = gutterOf(page, "old line");
+  expect(page.app.cell(old.mark, old.y).text).toBe("▐");
+  expect(page.app.cell(old.mark, old.y).fg).toBe(LIGHT.noteMark);
+  // The right cell shows the addition, which the Note is not on: the row carries the one mark.
+  expect(marksOn(page, old.y)).toEqual([old.mark]);
 });
 
 test("the cursor lands on a box, and space folds it to one row and unfolds it again", () => {
@@ -287,6 +329,22 @@ test("a resolved Note starts folded, and space reads it", () => {
   const opened = page.screen();
   expect(opened.join("\n")).toContain("you · just now · resolved");
   expect(opened.join("\n")).toContain("╰─");
+});
+
+test("a resolved box marks its lines only once it is unfolded", () => {
+  const page = show();
+  const note = page.note();
+  resolveNote(page.store, note.id);
+
+  // Folded, the finished conversation leaves the gutter alone.
+  page.screen();
+  expect(marksOn(page, gutterOf(page, "extra line").y)).toEqual([]);
+
+  // Unfolded, it marks its lines again, so the box and its lines agree.
+  page.press("G", " ");
+  const unfolded = gutterOf(page, "extra line");
+  expect(page.app.cell(unfolded.mark, unfolded.y).text).toBe("▐");
+  expect(page.app.cell(unfolded.mark, unfolded.y).fg).toBe(LIGHT.noteMark);
 });
 
 /** A GitHub Comment on the patch's `+extra line`: its first comment and the replies under it. */
@@ -645,9 +703,77 @@ test("V selects the cursor's row, j takes it down, and c writes a Note on the ra
     lines: [SAME, "new line"],
   });
   // Every row of the range carries the box's mark, and the box opens under the last of them.
-  for (const row of [SAME, "new line"]) expect(lines[at(lines, row)]).toContain("▏");
+  for (const row of [SAME, "new line"]) {
+    const gutter = gutterOf(page, row);
+    expect(page.app.cell(gutter.mark, gutter.y).text).toBe("▐");
+    expect(page.app.cell(gutter.mark, gutter.y).fg).toBe(LIGHT.noteMark);
+  }
   expect(lines[at(lines, "new line") + 1]).toContain("╭─");
   expect(at(lines, "All of them")).toBeGreaterThan(at(lines, "new line"));
+});
+
+test("a V selection paints its rows the selection yellow, and the cursor's row the full Sunflower", () => {
+  const page = show();
+  // From the context row down to the addition it pairs with: the removal and the addition are both
+  // held, and the addition, where the keys end up, is the cursor's row.
+  page.press("j", "j", "V", "j", "j");
+
+  // The held rows are one yellow across the whole row: the numbers, the blank cell, the sign and the
+  // code, over a removed line and a context one alike.
+  for (const row of [SAME, "old line"]) {
+    const code = page.app.find(row)!;
+    for (const x of [code.x - 10, code.x - 2, code.x - 1, code.x]) expect(page.app.cell(x, code.y).bg).toBe(LIGHT.selectBg);
+  }
+  // The signs keep their characters, so a selected removed line still says how it changed.
+  expect(page.app.cell(page.app.find("old line")!.x - 1, page.app.find("old line")!.y).text).toBe("-");
+  expect(page.app.cell(page.app.find(SAME)!.x - 1, page.app.find(SAME)!.y).text).toBe(" ");
+
+  // The cursor's row inside the selection is the full Sunflower, over its own added band.
+  const cursor = page.app.find("new line")!;
+  expect(page.app.cell(cursor.x, cursor.y).bg).toBe(LIGHT.selectCursorBg);
+  expect(page.app.cell(cursor.x - 10, cursor.y).bg).toBe(LIGHT.selectCursorBg);
+  expect(page.app.cell(cursor.x - 1, cursor.y).text).toBe("+");
+});
+
+test("on the dark page the selection's cursor row keeps the same Sunflower, in dark ink", () => {
+  usePalette(DARK);
+  const page = show();
+  page.press("j", "j", "V", "j", "j");
+
+  // Full Sunflower under the dark page's light ink would be unreadable, so the row takes dark ink:
+  // its code and its line numbers alike.
+  const ink = DARK.selectCursorInk!;
+  const cursor = page.app.find("new line")!;
+  expect(page.app.cell(cursor.x, cursor.y).bg).toBe(DARK.selectCursorBg);
+  expect(page.app.cell(cursor.x, cursor.y).fg).toBe(ink);
+  expect(page.app.cell(cursor.x - 3, cursor.y).bg).toBe(DARK.selectCursorBg);
+  expect(page.app.cell(cursor.x - 3, cursor.y).fg).toBe(ink);
+
+  // The rows it holds take the darker Sunflower step, and the ink the dark page draws, not the dark
+  // ink of the cursor's row.
+  const held = page.app.find("old line")!;
+  expect(page.app.cell(held.x, held.y).bg).toBe(DARK.selectBg);
+  expect(page.app.cell(held.x, held.y).fg).not.toBe(ink);
+});
+
+test("esc returns the selection's rows to their own bands", () => {
+  const page = show();
+  page.press("j", "j", "V", "j", "j");
+  page.press("escape");
+
+  // The removed row is back on its own red band, and the cursor's row is the blue focus band again.
+  const removed = page.app.find("old line")!;
+  expect(page.app.cell(removed.x, removed.y).bg).toBe(LIGHT.delBg);
+  const cursor = page.app.find("new line")!;
+  expect(page.app.cell(cursor.x, cursor.y).bg).toBe(LIGHT.focusBg);
+
+  // No cell of the page keeps either of the selection's yellows.
+  const lines = page.screen();
+  const yellows: [number, number][] = [];
+  for (let y = 0; y < lines.length; y++)
+    for (let x = 0; x < (lines[y]?.length ?? 0); x++)
+      if (page.app.cell(x, y).bg === LIGHT.selectBg || page.app.cell(x, y).bg === LIGHT.selectCursorBg) yellows.push([x, y]);
+  expect(yellows).toEqual([]);
 });
 
 test("a selection stops at the edge of the hunk that holds it", () => {
