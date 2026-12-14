@@ -12,7 +12,7 @@ import * as proseBody from "./body.ts";
 import { NOTICE_MS } from "./chrome.ts";
 import { homeScreen } from "./home.ts";
 import { NF } from "./icons.ts";
-import { DARK, LIGHT, palette, usePalette, type Palette } from "./palette.ts";
+import { LIGHT, palette, usePalette } from "./palette.ts";
 import { itemScreen } from "./item-view.ts";
 import type { Screen } from "./screen.ts";
 

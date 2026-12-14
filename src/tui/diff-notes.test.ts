@@ -11,7 +11,7 @@ import { openStore, type Store } from "../store/index.ts";
 import { screenStack } from "./app.ts";
 import { DIFF_TREE_SETTING, DIFF_VIEW_SETTING } from "./diff-view.ts";
 import { itemScreen } from "./item-view.ts";
-import { LIGHT, palette, usePalette } from "./palette.ts";
+import { LIGHT, usePalette } from "./palette.ts";
 import { PRINTABLE } from "./printable.ts";
 import type { Screen } from "./screen.ts";
 

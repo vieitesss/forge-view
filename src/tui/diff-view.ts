@@ -1023,12 +1023,12 @@ function leftLimit(lines: readonly Line[], heightOf: (index: number) => number, 
 const tokenInk = (token: Token): Color => (palette().scheme === "dark" ? token.dark : token.light) as Color;
 
 /**
- * `value` — the stretch of `source` that starts at character `at` — drawn from `x` on with the colour
+ * `value` — the stretch of the line that starts at character `at` — drawn from `x` on with the colour
  * each of `tokens` gives the characters it covers, over the `base` style the line would be drawn with
  * otherwise. A stretch the tokens cannot be mapped to keeps the line's ink whole, so a wrap that cast
  * a tab to a space still draws every character it was given.
  */
-function drawInked(frame: Frame, x: number, y: number, source: string, at: number, value: string, tokens: readonly Token[] | null, tone: (input: StyleInput) => number, base: StyleInput, clip: Rect): void {
+function drawInked(frame: Frame, x: number, y: number, at: number, value: string, tokens: readonly Token[] | null, tone: (input: StyleInput) => number, base: StyleInput, clip: Rect): void {
   if (tokens === null || at < 0 || value === "") {
     text(frame, x, y, value, tone(base), clip);
     return;
@@ -1064,7 +1064,7 @@ function drawCut(frame: Frame, code: Code, row: Row, tokens: readonly Token[] | 
   // The last column says the line goes on, so the text stops short of it.
   const body = whole.more ? cutCells(row.text, left, room - 1) : whole;
   if (head) text(frame, code.x, y, head, tone(base), clip);
-  drawInked(frame, code.x + head.length, y, row.text, body.from, body.text, tokens, tone, base, clip);
+  drawInked(frame, code.x + head.length, y, body.from, body.text, tokens, tone, base, clip);
   if (whole.more) text(frame, code.x + code.columns - 1, y, MORE_RIGHT, tone(base), clip);
 }
 
@@ -1150,7 +1150,7 @@ function drawCode(frame: Frame, inner: Rect, codes: readonly Code[], line: Patch
         const markX = clip.x + (line.kind === "pair" ? NUMBER_COLUMNS : 2 * NUMBER_COLUMNS);
         text(frame, markX, at, NOTE_MARK, tone({ ...muted, bg: numbers }), clip);
       }
-      if (view.wrap) drawInked(frame, code.x, at, row.text, starts[slot]?.[k] ?? -1, stretch, tokens, tone, base, clip);
+      if (view.wrap) drawInked(frame, code.x, at, starts[slot]?.[k] ?? -1, stretch, tokens, tone, base, clip);
       else drawCut(frame, code, row, tokens, view.left, at, base, tone, clip);
     });
   }
