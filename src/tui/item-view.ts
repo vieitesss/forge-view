@@ -46,6 +46,7 @@ import {
 } from "./diff-view.ts";
 import { boxesOf } from "./diff-notes.ts";
 import { dividerKey, dividerMouse, type Divider, type DividerRoom } from "./divider.ts";
+import { paneLog, type PaneRow, type PaneSink } from "./encode.ts";
 import {
   createHistoryTab,
   cursorEntry,
@@ -238,6 +239,10 @@ type Tab = "overview" | "history" | "diff";
 /** The tabs in their order: a PR has all three, an Issue no Diff. */
 const TABS: readonly Tab[] = ["overview", "history", "diff"];
 const TAB_LABEL: Record<Tab, string> = { overview: "Overview", history: "History", diff: "Diff" };
+
+/** The name a tab's pane goes by in a Debug comment's file: the Overview is `over`, the History `hist`,
+ * and a tab folded to its title line is the same pane with no body. */
+const PANE_NAME: Record<Tab, string> = { overview: "over", history: "hist", diff: "diff" };
 
 /** The terminal columns from which the Item page sets the panes side by side, and the Overview's
  * own width there: the History takes what the divider leaves. */
@@ -558,6 +563,10 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
   /** Caches the Overview's Markdown laid out for this width, once per frame's styles. */
   const lay = markdownLines();
 
+  /** What the last draw put on screen, as a Debug comment's file writes it: the header, the tabs' panes
+   * and the Links list over them, recorded as they were drawn. */
+  const log = paneLog();
+
   /** The History's bodies on the panel, in a lay of its own: a laid-out Markdown keeps the styles it
    * was made with, and the panel's colour is one of them, so each palette gets a fresh one. */
   let panels: { scheme: Palette; lay: Lay } | null = null;
@@ -587,13 +596,22 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
 
   /** The header: the state and the ref, the title, then the flags, the base-branch note and the Links.
    * It draws from the Item alone, so a page the listing carries draws all of it before its detail. */
-  function drawHead(frame: Frame, rect: Rect, item: Item, detail: ItemDetail | null, links: number, now: number, y: number, bottom: number): number {
+  function drawHead(frame: Frame, rect: Rect, item: Item, detail: ItemDetail | null, links: number, now: number, y: number, bottom: number, log: PaneSink): number {
     const { styles, theme } = frame;
     const { tone } = palette();
     const muted = styles.style(theme.muted);
     const row = (at: number): Rect => ({ x: rect.x, y: at, columns: rect.columns, rows: 1 });
     const mark = drawn(itemMark(item));
     const ink = styles.style({ fg: tone[mark.tone] });
+    const start = y;
+    // The rows the header drew, as data: its lines are not a pane's, so the logger takes them once the
+    // header turns out to take as many as it did.
+    const said: PaneRow[] = [];
+    const done = (at: number): number => {
+      log.open("head", { x: rect.x, y: start, columns: rect.columns, rows: Math.max(0, at - start) });
+      for (const line of said) log.line(line);
+      return at;
+    };
 
     text(frame, rect.x, y, mark.glyph, ink, row(y));
     text(frame, rect.x + 2, y, mark.word, styles.style({ fg: tone[mark.tone], bold: true }), row(y));
@@ -603,11 +621,13 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
     const meta = `${item.author ?? GHOST_AUTHOR} · updated ${ago(item.updatedAt, now)}`;
     const metaX = rect.x + rect.columns - widthOf(meta);
     if (metaX > refX + 1) text(frame, metaX, y, meta, muted, row(y));
+    said.push([`#${item.number}`, mark.word]);
     y += 1;
 
     for (const line of wrap(item.title, rect.columns)) {
-      if (y >= bottom) return y;
+      if (y >= bottom) return done(y);
       text(frame, rect.x, y, line, styles.style({ bold: true }), row(y));
+      said.push(line);
       y += 1;
     }
 
@@ -639,7 +659,7 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
       if (deps.store.isPinned(item.repo, item.number)) parts.push({ glyph: null, ink: null, word: "pinned on Home", tone: "muted" });
     }
     if (links) parts.push({ glyph: null, ink: null, word: `${links} ${links === 1 ? "Link" : "Links"}`, tone: "muted" });
-    if (!parts.length) return y;
+    if (!parts.length) return done(y);
 
     let x = rect.x;
     for (const [i, part] of parts.entries()) {
@@ -651,7 +671,8 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
       }
       x = text(frame, x, y, truncate(part.word, Math.max(0, rect.x + rect.columns - x)), styles.style({ fg: tone[part.tone] }), row(y));
     }
-    return y + 1;
+    if (y < bottom) said.push(parts.map((part) => part.word).join(" · "));
+    return done(y + 1);
   }
 
   /** Draws the Overview's body into `pane`, laid out in `columns`: the body from `state.top`, and the
@@ -660,7 +681,7 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
    * maximum — so the wide page and the single pane both keep it one way. A body laid with wrapping off
    * cuts each preformatted row at the pane's edge and steps it `state.left` columns to the left: the
    * prose around it always wraps, and never moves. */
-  function drawOverview(frame: Frame, pane: Rect, item: Item, columns: number): void {
+  function drawOverview(frame: Frame, pane: Rect, item: Item, columns: number, log: PaneSink): void {
     const muted = frame.styles.style(frame.theme.muted);
     const laid = lay(frame, item.body.trim(), columns, state.wrap);
     const rows = laid.lines;
@@ -674,8 +695,17 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
       const line = laid.code[state.top + offset] ? cutLeft(row, state.left) : row;
       let x = pane.x;
       for (const span of line) x = text(frame, x, pane.y + offset, span.text, span.style, pane);
+      // The row as data, and the whole line it was cut from when the pane's edge, or the columns a body
+      // stepped sideways, left some of it off screen.
+      const words = row.map((span) => span.text).join("");
+      const shownWords = truncate(line.map((span) => span.text).join(""), pane.columns);
+      log.line(shownWords, shownWords === words ? undefined : words);
     }
-    if (!item.body.trim() && pane.rows > 0) text(frame, pane.x, pane.y, "empty", muted, pane);
+    if (!item.body.trim() && pane.rows > 0) {
+      text(frame, pane.x, pane.y, "empty", muted, pane);
+      log.line("empty");
+    }
+    log.at({ sc: state.top, wrap: state.wrap });
   }
 
   /** The PR a Link names, as its repository's cached listing carries it: the fields its three flag
@@ -687,6 +717,8 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
   function draw(frame: Frame, body: Rect): string | null {
     const { styles, theme } = frame;
     const now = deps.clock();
+    // A fresh picture every draw: the panes this frame puts on screen are what a Debug comment keeps.
+    log.clear();
     // A repository outside the Allowlist is never fetched: the poller refuses it, so it is not asked.
     if (!asked && isTracked()) {
       asked = true;
@@ -717,7 +749,7 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
 
     const links = rowsOf(item);
     const bottom = body.y + body.rows;
-    const y = drawHead(frame, rect, item, detail, links.length, now, rect.y, bottom);
+    const y = drawHead(frame, rect, item, detail, links.length, now, rect.y, bottom, log);
     // One blank row under the header, then the accordion of tabs: an open one is a pane, a closed one
     // the line its title makes. Two rows are all the page needs before its body.
     if (y + 1 >= bottom) return corner;
@@ -725,7 +757,9 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
     const content: Rect = { x: rect.x, y: y + 1, columns: rect.columns, rows: Math.max(0, bottom - y - 1) };
     // A pane the detail fills, and the page has not read yet, says in its own region that it waits.
     const loading = (pane: Rect): void => {
-      if (pane.rows > 0) text(frame, pane.x, pane.y, LOADING, muted, pane);
+      if (pane.rows <= 0) return;
+      text(frame, pane.x, pane.y, LOADING, muted, pane);
+      log.line(LOADING);
     };
 
     // A tab's title, as its open pane's border and the closed line in its place both carry it: the
@@ -733,14 +767,21 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
     // still open on the Diff, which the Store holds.
     const openNotes = item.kind === "pr" ? notesOn(deps.store, repo, number).filter(openNote).length : 0;
     const titleOf = (tab: Tab): TabTitle => ({ number: String(TABS.indexOf(tab) + 1), words: tabLabel(tab, detail, openNotes) });
-    // A closed tab folds to its title on one muted line, in the rows its pane would have taken.
+    // A closed tab folds to its title on one muted line, in the rows its pane would have taken: its
+    // pane in the file is that one line, titled with what it draws there.
     const folded = (line: Rect, tab: Tab): void => {
-      if (line.rows > 0) drawClosedTab(frame, line, titleOf(tab));
+      if (line.rows <= 0) return;
+      drawClosedTab(frame, line, titleOf(tab));
+      log.open(PANE_NAME[tab], line, { t: titleLine(titleOf(tab)) });
     };
     /** Draws a tab's body in the box it is given: the Overview's or the History's own pane, or the
-     * Diff's two, which the Diff titles itself. */
+     * Diff's two, which the Diff titles itself. The pane goes into the Debug comment as it is drawn —
+     * the page says its box and its title, the tab's own module the rows that land in it. */
     const openTab = (tab: Tab, box: Rect): void => {
       if (tab === "diff") {
+        // The Diff's own panes are the next Item's: the comment says what the page draws of it, the
+        // box it takes and the title line over it, and nothing of the tree or the file yet.
+        log.open("diff", box);
         // The Diff draws what GitHub sent: a file with no patch says so itself, and a PR with no files
         // draws nothing at all, so the page adds no empty state of its own.
         if (detail === null) loading(box);
@@ -764,9 +805,10 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
       const title = titleOf(tab);
       const border = titleLine(title);
       const roomy = box.columns >= 3 && box.rows >= 3;
+      log.open(PANE_NAME[tab], box, roomy ? { bd: "s", t: border } : {});
       const inner = roomy ? drawPane(frame, box, { title: border, hint: title.number, focused: state.tab === tab }) : box;
       if (tab === "overview") {
-        drawOverview(frame, inner, item, inner.columns);
+        drawOverview(frame, inner, item, inner.columns, log);
         if (roomy) drawPaneMarks(frame, box, { title: border, above: state.top, below: state.max - state.top });
         return;
       }
@@ -775,7 +817,7 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
       // its cursor: the Overview may be open beside it, and only one row may look selected.
       if (detail === null) loading(inner);
       else {
-        const marks = drawHistory(historyFor(detail), frame, inner, state.tab === tab, now, panelLay());
+        const marks = drawHistory(historyFor(detail), frame, inner, state.tab === tab, now, panelLay(), log);
         if (roomy) drawPaneMarks(frame, box, { title: border, ...marks });
       }
     };
@@ -839,7 +881,7 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
       folded({ x: rect.x, y: spot.y + spot.rows, columns: rect.columns, rows: Math.max(0, Math.min(joined, content.rows)) }, "diff");
     }
 
-    if (boxed) drawLinks(linksTab, frame, boxed, linksCache);
+    if (boxed) drawLinks(linksTab, frame, boxed, linksCache, log);
     return corner;
   }
 
@@ -1010,9 +1052,19 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
     draw,
     key,
     hints: () => keysLine(),
-    // The least a Debug comment can say of this page until its own Item fills it in: the kind it is.
-    // Its tabs and panes are that Item's to encode.
-    encode: () => ({ stack: { s: "item" }, panes: [] }),
+    // What a Debug comment writes of this page: the repository and the Item it is, the tab on screen
+    // when it is not the Overview it opens on, and the panes the last draw put there. The page's own
+    // focus is the tab it shows, so `f` says only where another pane's box took the keys from it.
+    encode: () => ({
+      stack: {
+        s: "item",
+        r: repo,
+        n: number,
+        ...(state.tab === "overview" ? {} : { tab: state.tab }),
+        ...(linksTab.open ? { f: "links" } : {}),
+      },
+      panes: log.panes(),
+    }),
     // While the Links list or `U`'s question holds the page the footer is that line alone, and an
     // Item that is not there says its own; otherwise the page's keys are `hints()` and the app adds
     // the keys every screen answers.

@@ -49,7 +49,7 @@ Files use short fixed keys and omit fields that match their defaults.
 | `sch` | Colour scheme, such as `"dark"` or `"light"`. |
 | `set` | Stored TUI settings that differ from defaults. |
 | `trail` | Up to 50 recent actions as `[action, screen]`, where `screen` is the Screen on top after the action. A mouse click is written as `"click x,y"`. |
-| `stack` | Active Screens from bottom to top. Each entry has `s` for the Screen kind plus non-default fields such as `r` (repository), `tab`, `list`, `f` (focused pane), or a Search query. |
+| `stack` | Active Screens from bottom to top. Each entry has `s` for the Screen kind plus non-default fields such as `r` (repository), `n` (the Item page's number), `tab`, `list`, `f` (focused pane), or a Search query. |
 | `panes` | One entry per drawn pane or floating window. |
 
 ### Pane keys

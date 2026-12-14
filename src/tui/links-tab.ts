@@ -8,6 +8,7 @@ import { inset, text, truncate, widthOf, type Frame, type Key, type Rect, type S
 import type { Item, LinkKind, LinkRow, ListedPR } from "../github/index.ts";
 import { itemMark } from "../marks.ts";
 import { coverPanes, drawFloatingBox } from "./chrome.ts";
+import { markCodes, type PaneSink } from "./encode.ts";
 import { drawn, flagSlots } from "./icons.ts";
 import { FLAGS_COLUMNS, clampListTop } from "./item-list.ts";
 import { palette } from "./palette.ts";
@@ -105,9 +106,12 @@ export function linksBox(pane: Rect, bottom: number, rows: readonly LinkRow[], i
 
 /** Draws the Links list `boxed` laid out: the box's border with its title and count, and the lines it
  * holds, scrolled so the whole focused Link stays in it. */
-export function drawLinks(tab: LinksTab, frame: Frame, boxed: LinksBox, cache: LinksCache): void {
+export function drawLinks(tab: LinksTab, frame: Frame, boxed: LinksBox, cache: LinksCache, log?: PaneSink): void {
   const { styles, theme } = frame;
   const { item, box, over, rows, lines, label, count } = boxed;
+  // The box takes the keys, so its border is the heavy square one, and the file names it by what its
+  // title says it lists.
+  log?.open("links", box, { bd: "s", t: label });
   // The border says what it lists on its left and how many Links it holds on its right.
   const inner = drawFloatingBox(frame, box, { title: label, note: count }, over);
 
@@ -119,10 +123,13 @@ export function drawLinks(tab: LinksTab, frame: Frame, boxed: LinksBox, cache: L
   tab.top = clampListTop({ top: tab.top, rows: inner.rows, total: lines.length }, at, 2);
 
   const shown = lines.slice(tab.top, tab.top + inner.rows);
+  log?.at({ cur: at, sc: tab.top });
   for (const [offset, line] of shown.entries()) {
     const y = inner.y + offset;
-    if ("heading" in line) text(frame, inner.x, y, line.heading, styles.style(theme.heading), inner);
-    else drawLink(frame, inner, line, y, line.at === focus, item, cache);
+    if ("heading" in line) {
+      text(frame, inner.x, y, line.heading, styles.style(theme.heading), inner);
+      log?.line(line.heading);
+    } else drawLink(frame, inner, line, y, line.at === focus, item, cache, log);
   }
 }
 
@@ -136,7 +143,7 @@ const listedPR = (row: LinkRow, cache: LinksCache): ListedPR | null =>
  * knows it, a PR's three flag slots, and the title; the row under it names the Link and how it
  * reads from here, its icon's column left blank. A focused Link paints both of its rows.
  */
-function drawLink(frame: Frame, inner: Rect, line: LinkLine, y: number, focused: boolean, item: Item, cache: LinksCache): void {
+function drawLink(frame: Frame, inner: Rect, line: LinkLine, y: number, focused: boolean, item: Item, cache: LinksCache, log?: PaneSink): void {
   const { styles, theme } = frame;
   const { row, second } = line;
   const { focusBg, tone: ink } = palette();
@@ -149,7 +156,11 @@ function drawLink(frame: Frame, inner: Rect, line: LinkLine, y: number, focused:
     const x = text(frame, inner.x + TITLE_COLUMN, y, `${row.repo}#${row.number}`, paint({ fg: tone }), inner);
     const relationX = text(frame, x, y, REF_SEPARATOR, paint(theme.muted), inner);
     const room = Math.max(0, inner.x + inner.columns - relationX);
-    text(frame, relationX, y, truncate(relationOf(row, item), room), paint(theme.muted), inner);
+    const relation = relationOf(row, item);
+    const said = truncate(relation, room);
+    text(frame, relationX, y, said, paint(theme.muted), inner);
+    const whole = `${row.repo}#${row.number}${REF_SEPARATOR}${relation}`;
+    log?.line(`${row.repo}#${row.number}${REF_SEPARATOR}${said}`, said === relation ? undefined : whole);
     return;
   }
   text(frame, inner.x + ICON_COLUMN, y, mark?.glyph ?? "·", paint({ fg: tone }), inner);
@@ -162,7 +173,14 @@ function drawLink(frame: Frame, inner: Rect, line: LinkLine, y: number, focused:
     }
   }
   // A Link whose title the cache does not hold yet draws none: the row under it still names it.
-  text(frame, inner.x + TITLE_COLUMN, y, truncate(known?.title ?? "", Math.max(0, inner.columns - TITLE_COLUMN)), paint({}), inner);
+  const title = known?.title ?? "";
+  const room = Math.max(0, inner.columns - TITLE_COLUMN);
+  const words = truncate(title, room);
+  text(frame, inner.x + TITLE_COLUMN, y, words, paint({}), inner);
+  // The row as data: the Item the Link names, the Marks it wears and its title — never the glyphs, and
+  // the whole title when the box's edge cut it. A Link whose Item no page has fetched yet has only its
+  // number to say.
+  log?.line(known === null ? [row.number] : [row.number, markCodes({ item: known, pr: listedPR(row, cache) }), words], words === title ? undefined : title);
 }
 
 /** The Link the list's keys are on, in the order the box draws it, so `o` and `y` act on the Link
