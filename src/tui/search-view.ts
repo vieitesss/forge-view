@@ -4,13 +4,14 @@
 
 import { clusterAt, clusterEnd, clusterWidth, createTextEditing, text, truncate, widthOf, wrap, type Frame, type Key, type Rect, type StyleInput } from "tui";
 
-import type { ItemKind, ItemState } from "../github/index.ts";
+import type { Item, ItemKind, ItemState, ListedPR } from "../github/index.ts";
 import { ago } from "../home.ts";
 import { itemMark } from "../marks.ts";
 import { repoShort } from "../repo-id.ts";
 import type { RepoCounts, SearchGroups, SearchHit, UntrackedRef } from "../search.ts";
-import { drawFloatingBox, drawRule } from "./chrome.ts";
+import { borderRoom, drawFloatingBox, drawRule } from "./chrome.ts";
 import { feedChord } from "./chord.ts";
+import { markCodes, type PaneRow, type PaneSink } from "./encode.ts";
 import { NF, drawn, flagSlots, type Drawn } from "./icons.ts";
 import { movedTo } from "./page.ts";
 import { palette } from "./palette.ts";
@@ -141,6 +142,31 @@ type ItemHit = SearchHit & { kind: ItemKind; state: ItemState };
 /** Whether a row's hit is an Item's. */
 const isItemHit = (hit: SearchHit): hit is ItemHit => hit.kind === "pr" || hit.kind === "issue";
 
+/** The Mark codes a result row draws, read off the hit's own state and flags: a PR without flags in
+ * the index has no review, checks or Copilot marks to write, as its row draws none. */
+const codesOf = (hit: ItemHit): string => {
+  const item: Item = {
+    repo: hit.repo,
+    number: hit.number ?? 0,
+    kind: hit.kind,
+    title: hit.title,
+    state: hit.state,
+    author: null,
+    url: "",
+    updatedAt: hit.updatedAt ?? "",
+    body: "",
+    isDraft: hit.isDraft,
+    mergedAt: null,
+    closedAt: null,
+    links: [],
+  };
+  const pr: ListedPR | null =
+    hit.kind === "pr" && hit.flags
+      ? { ...item, kind: "pr", checks: hit.flags.checks, reviewDecision: hit.flags.reviewDecision, copilot: hit.flags.copilot, inFlight: false }
+      : null;
+  return markCodes({ item, pr });
+};
+
 /** The row's label: an Item's short repository and number, or a repository's name. */
 const labelOf = (row: SearchRow): string => {
   if (row.kind === "untracked") return row.ref.repo;
@@ -207,7 +233,7 @@ function settleResults(state: SearchState, lines: readonly SearchLine[], area: n
 
 /** Draws the overlay inside `rect`, over the body `over` the screen it stands on drew: its box, the
  * query row, and what the query found. */
-export function draw(frame: Frame, rect: Rect, over: Rect, state: SearchState, groups: SearchGroups, now: number): void {
+export function draw(frame: Frame, rect: Rect, over: Rect, state: SearchState, groups: SearchGroups, now: number, log?: PaneSink): void {
   const { styles, theme } = frame;
   const muted = styles.style(theme.muted);
 
@@ -219,8 +245,10 @@ export function draw(frame: Frame, rect: Rect, over: Rect, state: SearchState, g
 
   // The box's own title sits on the left of its top border, and the count on the right of it.
   const note = groups.untracked ? "not tracked" : state.query.trim() === "" ? "" : `${rows.length} results`;
+  const title = truncate("Search", borderRoom(rect, note).title);
+  log?.open("query", rect, { bd: "s", ...(title ? { t: title } : {}), in: [0, 0, 0, 2] });
   const inner = drawFloatingBox(frame, rect, {
-    title: "Search",
+    title,
     note,
     // The offer to track is not a list: it has nothing past it to scroll to.
     ...(groups.untracked ? {} : { above: state.top, below: Math.max(0, lines.length - state.top - area) }),
@@ -235,7 +263,9 @@ export function draw(frame: Frame, rect: Rect, over: Rect, state: SearchState, g
   const caret = Math.max(0, Math.min(state.caret, state.query.length));
   const start = state.focus === "query" ? firstShown(state.query, caret, room) : 0;
   const queryX = inner.x + 4;
-  text(frame, queryX, inner.y, truncate(state.query.slice(start), room), styles.style({}), inner);
+  const shownQuery = truncate(state.query.slice(start), room);
+  text(frame, queryX, inner.y, shownQuery, styles.style({}), inner);
+  log?.line(shownQuery, shownQuery === state.query ? undefined : state.query);
   if (state.focus === "query") {
     // The caret is drawn where it stands: the character under it, in inverse video, keeps its own
     // cells — both of them, for a wide one — and past the query's end the block stands in the cell
@@ -250,11 +280,18 @@ export function draw(frame: Frame, rect: Rect, over: Rect, state: SearchState, g
   }
   drawRule(frame, { x: inner.x, y: inner.y + 1, columns: inner.columns, rows: 1 });
 
+  // The results pane is the box's inner area below the query and its rule; the query field keeps the
+  // floating box itself, border and title included.
+  const resultsBox: Rect = { x: inner.x, y: inner.y + 2, columns: inner.columns, rows: area };
+  log?.open("results", resultsBox, { in: [0, 0, 0, 2] });
+  const focusedAt = lines.findIndex((line) => line.kind === "row" && line.index === state.cursor);
+  log?.at({ cur: focusedAt < 0 ? 0 : focusedAt, sc: state.top });
+
   if (groups.untracked) {
-    drawUntracked(frame, inner, groups.untracked);
+    drawUntracked(frame, inner, groups.untracked, log);
     return;
   }
-  drawResults(frame, inner, state, lines, area, now);
+  drawResults(frame, inner, state, lines, area, now, log);
 }
 
 /** A line right-aligned against the box's right edge. */
@@ -271,6 +308,7 @@ function drawResults(
   lines: readonly SearchLine[],
   area: number,
   now: number,
+  log?: PaneSink,
 ): void {
   const { styles, theme } = frame;
   const { tone, focusBg } = palette();
@@ -280,7 +318,11 @@ function drawResults(
   if (!lines.length) {
     // Nothing typed is no failure to match: the box asks for a query, in the words these rows hold.
     const words = state.query.trim() === "" ? "type to search" : `nothing matches "${state.query}"`;
-    if (area > 0) text(frame, inner.x + 2, inner.y + 2, truncate(words, inner.columns - 2), muted, inner);
+    const shownWords = truncate(words, inner.columns - 2);
+    if (area > 0) {
+      text(frame, inner.x + 2, inner.y + 2, shownWords, muted, inner);
+      log?.line(shownWords, shownWords === words ? undefined : words);
+    }
     return;
   }
 
@@ -299,10 +341,15 @@ function drawResults(
     const y = inner.y + 2 + i - state.top;
     const line = lines[i]!;
     // A blank line between groups: it holds the row under it apart, and draws nothing.
-    if (line.kind === "blank") continue;
+    if (line.kind === "blank") {
+      log?.line("");
+      continue;
+    }
     if (line.kind === "heading") {
-      text(frame, inner.x + 2, y, truncate(line.label, inner.columns - 2), styles.style({ ...theme.heading }), inner);
+      const shownLabel = truncate(line.label, inner.columns - 2);
+      text(frame, inner.x + 2, y, shownLabel, styles.style({ ...theme.heading }), inner);
       right(frame, inner, y, String(line.count), muted);
+      log?.line(["h", shownLabel, line.count], shownLabel === line.label ? undefined : line.label);
       continue;
     }
     const { row, index } = line;
@@ -316,8 +363,10 @@ function drawResults(
     const mark = row.kind === "open" ? OPEN_MARK : isItemHit(row.hit) ? drawn(itemMark(row.hit)) : null;
     if (row.kind === "repo") text(frame, inner.x + 2, y, NF.repo, paint({}), inner);
     else if (mark) text(frame, inner.x + 2, y, mark.glyph, paint({ fg: tone[mark.tone] }), inner);
+    const fullLabel = labelOf(row);
     const labelWidthHere = row.kind === "repo" ? Math.max(0, endX - labelX) : labelWidth;
-    const labelEnd = text(frame, labelX, y, truncate(labelOf(row), labelWidthHere), paint(theme.muted), inner);
+    const shownLabel = truncate(fullLabel, labelWidthHere);
+    const labelEnd = text(frame, labelX, y, shownLabel, paint(theme.muted), inner);
     // A PR's flags in their three slots, which every row keeps: blank where it has none.
     if (row.hit.kind === "pr" && row.hit.flags) {
       let slot = flagsX;
@@ -326,16 +375,37 @@ function drawResults(
         slot += SLOT_WIDTH;
       }
     }
-    if (row.kind !== "repo" && row.hit.title) {
+    const fullTitle = row.kind !== "repo" && row.hit.title ? row.hit.title : null;
+    const shownTitle = fullTitle === null ? null : truncate(fullTitle, Math.max(0, endX - Math.max(titleX, labelEnd + 2)));
+    if (shownTitle !== null) {
       const titleAt = Math.max(titleX, labelEnd + 2);
-      text(frame, titleAt, y, truncate(row.hit.title, Math.max(0, endX - titleAt)), paint({ bold: focused }), inner);
+      text(frame, titleAt, y, shownTitle, paint({ bold: focused }), inner);
     }
-    right(frame, inner, y, rightOf(row, now), paint(theme.muted));
+    const rightWords = rightOf(row, now);
+    right(frame, inner, y, rightWords, paint(theme.muted));
+    const shownRight = truncate(rightWords, inner.columns);
+    const rowData: PaneRow =
+      row.kind === "repo"
+        ? ["repo", row.hit.repo, ...(row.hit.counts ? [row.hit.counts.openPRs, row.hit.counts.openIssues] : [])]
+        : row.kind === "open"
+          ? ["open", `${row.hit.repo}#${row.hit.number ?? ""}`, shownTitle ?? "", ...(shownRight ? [shownRight] : [])]
+          : isItemHit(row.hit)
+            ? [`${row.hit.repo}#${row.hit.number ?? ""}`, codesOf(row.hit), shownTitle ?? "", ...(shownRight ? [shownRight] : [])]
+            : "";
+    const cut =
+      fullTitle !== null && shownTitle !== null && shownTitle !== fullTitle
+        ? fullTitle
+        : shownLabel !== fullLabel
+          ? fullLabel
+          : shownRight !== rightWords
+            ? rightWords
+            : undefined;
+    log?.line(rowData, cut);
   }
 }
 
 /** The `owner/name` Search would track: what it says, and the button `enter` presses. */
-function drawUntracked(frame: Frame, inner: Rect, ref: UntrackedRef): void {
+function drawUntracked(frame: Frame, inner: Rect, ref: UntrackedRef, log?: PaneSink): void {
   const { styles, theme } = frame;
   const { focusBg } = palette();
   const muted = styles.style(theme.muted);
@@ -346,21 +416,29 @@ function drawUntracked(frame: Frame, inner: Rect, ref: UntrackedRef): void {
   for (const line of wrap(`${ref.repo} is not a Tracked Repository, so Search has no Items from it.`, inner.columns - 2)) {
     if (y >= bottom) return;
     text(frame, inner.x + 2, y, line, muted, inner);
+    log?.line(line);
     y += 1;
   }
+  if (y < bottom) log?.line("");
   y += 1;
 
   if (y < bottom) {
     text(frame, inner.x, y, " ".repeat(inner.columns), band, inner);
     const chipEnd = text(frame, inner.x + 2, y, " track ", styles.style({ inverse: true }), inner);
-    text(frame, chipEnd + 2, y, truncate(`Track ${ref.repo}`, Math.max(0, inner.columns - (chipEnd - inner.x) - 12)), styles.style({ bold: true, bg: focusBg }), inner);
+    const trackWords = `Track ${ref.repo}`;
+    const trackShown = truncate(trackWords, Math.max(0, inner.columns - (chipEnd - inner.x) - 12));
+    text(frame, chipEnd + 2, y, trackShown, styles.style({ bold: true, bg: focusBg }), inner);
     right(frame, inner, y, "enter", styles.style({ ...theme.muted, bg: focusBg }));
-    y += 2;
+    log?.line(["track", ref.repo], trackShown === trackWords ? undefined : trackWords);
+    y += 1;
+    if (y < bottom) log?.line("");
+    y += 1;
   }
 
   for (const line of wrap("Tracking adds it to the Allowlist, fetches its Items and opens its repo view.", inner.columns - 2)) {
     if (y >= bottom) return;
     text(frame, inner.x + 2, y, line, muted, inner);
+    log?.line(line);
     y += 1;
   }
 }
