@@ -107,7 +107,7 @@ function fencedBlocks(source: string): Fence[] {
 }
 
 /** The text of one laid-out row. */
-function rowText(row: Line): string {
+export function rowText(row: Line): string {
   return row.map((span) => span.text).join("");
 }
 

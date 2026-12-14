@@ -7,8 +7,8 @@
 
 import type { Rect } from "tui";
 
+import type { Item, ListedPR } from "../github/index.ts";
 import { checksMark, copilotMark, itemMark, reviewMark } from "../marks.ts";
-import type { ItemRow } from "./item-list.ts";
 
 /** One visible line of a pane, as data: a plain line of text, or an Item's first row — its number,
  * its Mark codes and its title. */
@@ -156,13 +156,19 @@ export function paneLog(): PaneLog {
   };
 }
 
+/** What a Mark's codes read off a row: an Item's own fields, and a PR's flags when it is one. */
+interface MarkRow {
+  item: Pick<Item, "kind" | "state" | "isDraft">;
+  pr: Pick<ListedPR, "isDraft" | "checks" | "reviewDecision" | "copilot"> | null;
+}
+
 /**
  * The Mark codes a Debug comment writes instead of the icons a list draws: an Item's state, its PR's
  * review, checks and Copilot Verdict, read off the domain's own marks (src/marks.ts) rather than the
  * glyphs a row rendered. A state is `o` open, `d` draft, `m` merged, `c` closed; a review `rv=ap`,
  * `rv=ch`, `rv=rq`; checks `ci✓`, `ci✗`, `ci•`; Copilot `cv=ok`, `cv=look`, `cv=chg`.
  */
-export function markCodes(row: ItemRow): string {
+export function markCodes(row: MarkRow): string {
   const { item, pr } = row;
   const codes: string[] = [];
   const state = STATE_CODE[itemMark(item).key];
