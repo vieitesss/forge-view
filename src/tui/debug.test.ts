@@ -13,6 +13,7 @@ import { settle } from "../settle.ts";
 import { openStore, type Store } from "../store/index.ts";
 import { tuiParts } from "./app.ts";
 import { DEBUG_FOOTER } from "./debug.ts";
+import { expectCommentFits, expectPanesInside, paneOf, panesOf, writeDebugComment as write } from "./debug-testing.ts";
 import { PRINTABLE } from "./printable.ts";
 
 /** The one In-flight PR Home draws a row for, and the Preview beside it. */
@@ -196,24 +197,6 @@ const busy = async (options: { debug?: boolean; columns?: number; rows?: number 
   return tui;
 };
 
-/** Writes one Debug comment over the frame the app shows now, and parses the file it made: `enter`
- * past pointing, with no rectangle, then the remark itself. */
-const write = async (tui: Tui, words: string): Promise<Record<string, unknown>> => {
-  await tui.press("ctrl+]");
-  await tui.press("enter");
-  await tui.type(words);
-  await tui.press("enter");
-  const last = tui.written.at(-1) as Written;
-  return JSON.parse(last.text) as Record<string, unknown>;
-};
-
-/** The panes a comment writes, as the short keys name them, left to right and back to front. */
-const panesOf = (comment: Record<string, unknown>): string[] => (comment["panes"] as { p: string }[]).map((pane) => pane.p);
-
-/** One pane of a comment, as the short keys name it. */
-const paneOf = (comment: Record<string, unknown>, name: string): Record<string, unknown> =>
-  (comment["panes"] as { p: string }[]).find((pane) => pane.p === name) as unknown as Record<string, unknown>;
-
 /** The Saved popup's words, as the frame draws them, and the ones a normal run never shows. */
 const SAVED = "saved";
 const MARK = "debug";
@@ -344,15 +327,9 @@ test("Home at a narrow and a wide terminal writes the panes it draws, and each o
   for (const [columns, rows, names] of shapes) {
     const tui = await busy({ columns, rows });
     const comment = await write(tui, "the rule under the top bar is one cell too high");
-    expect(comment["term"]).toEqual([columns, rows]);
+    expectPanesInside(comment, columns, rows);
     // A narrow Home has no Preview to draw, so it has none to write: the file holds what was there.
     expect(panesOf(comment)).toEqual([...names]);
-    for (const pane of comment["panes"] as { b: [number, number, number, number] }[]) {
-      expect(pane.b[2]).toBeGreaterThan(0);
-      expect(pane.b[3]).toBeGreaterThan(0);
-      expect(pane.b[0] + pane.b[2]).toBeLessThanOrEqual(columns);
-      expect(pane.b[1] + pane.b[3]).toBeLessThanOrEqual(rows);
-    }
   }
 });
 
@@ -659,25 +636,15 @@ test("each tab and the Links list, narrow and wide, write panes inside the term 
     const was = await tui.text();
     const comment = await write(tui, "these rows are cut");
     const text = (tui.written.at(-1) as Written).text;
-    expect(comment["term"]).toEqual([columns, rows]);
     // Whatever the terminal, the tab on screen and the Links list over it are drawn and written. The
     // order is the drawing's — a folded tab takes its line before the open pane is drawn — so the
     // sizes are held to what is on screen, and one order is pinned by the test above.
     expect(panesOf(comment).sort()).toEqual([...names].sort());
-    for (const pane of comment["panes"] as { p: string; b: [number, number, number, number] }[]) {
-      expect(pane.b[2]).toBeGreaterThan(0);
-      expect(pane.b[3]).toBeGreaterThan(0);
-      expect(pane.b[0] + pane.b[2]).toBeLessThanOrEqual(columns);
-      expect(pane.b[1] + pane.b[3]).toBeLessThanOrEqual(rows);
-    }
-    // Every boxed pane the tab draws carries rows: an empty one is a pane nothing was read of.
-    for (const name of ["over", "hist"] as const) {
-      const rowsOf = paneOf(comment, name)["rows"] as unknown[] | undefined;
-      if (paneOf(comment, name)["bd"] === "s") expect(rowsOf?.length).toBeGreaterThan(0);
-    }
-    if (where === "links") expect((paneOf(comment, "links")["rows"] as unknown[]).length).toBeGreaterThan(0);
-    // The encoded state stays shorter than the frame it describes, at either size.
-    expect(text.length).toBeLessThan(was.length);
+    // Every boxed pane the tab draws carries rows: an empty one is a pane nothing was read of. The
+    // encoded state stays shorter than the frame it describes, at either size.
+    const rowsIn: string[] = (["over", "hist"] as const).filter((name) => paneOf(comment, name)["bd"] === "s");
+    if (where === "links") rowsIn.push("links");
+    expectCommentFits(comment, { columns, rows, frame: was, text, rowsIn });
   }
 });
 
@@ -752,24 +719,19 @@ test("the Diff and the Note composer over it are written inside the term and sho
       const was = await tui.text();
       const comment = await write(tui, "the note box covers the line under it");
       const text = (tui.written.at(-1) as Written).text;
-      expect(comment["term"]).toEqual([columns, rows]);
       // The panes the Diff draws, and the Note's box over it when it is open, all inside the term.
       expect(panesOf(comment)).toContain("tree");
       expect(panesOf(comment)).toContain("patch");
       expect(panesOf(comment).includes("note")).toBe(note);
-      for (const pane of comment["panes"] as { p: string; b: [number, number, number, number] }[]) {
-        expect(pane.b[2]).toBeGreaterThan(0);
-        expect(pane.b[3]).toBeGreaterThan(0);
-        expect(pane.b[0] + pane.b[2]).toBeLessThanOrEqual(columns);
-        expect(pane.b[1] + pane.b[3]).toBeLessThanOrEqual(rows);
-      }
-      // Both Diff panes carry rows, and so does the Note's box: an empty one was never read.
-      for (const name of ["tree", "patch"] as const) {
-        expect((paneOf(comment, name)["rows"] as unknown[]).length).toBeGreaterThan(0);
-      }
-      if (note) expect((paneOf(comment, "note")["rows"] as unknown[]).length).toBeGreaterThan(0);
-      // The encoded state stays shorter than the frame it describes, box or no box.
-      expect(text.length).toBeLessThan(was.length);
+      // Both Diff panes carry rows, and so does the Note's box: an empty one was never read. The
+      // encoded state stays shorter than the frame it describes, box or no box.
+      expectCommentFits(comment, {
+        columns,
+        rows,
+        frame: was,
+        text,
+        rowsIn: note ? ["tree", "patch", "note"] : ["tree", "patch"],
+      });
     }
   }
 });
