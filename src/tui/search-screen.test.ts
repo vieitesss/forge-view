@@ -3,7 +3,8 @@ import { createTestApp, widthOf, type Frame, type Key, type Rect } from "tui";
 
 import { countingStore } from "../counting-store.ts";
 import { EPOCH, fakeClock, type FakeClock } from "../fake-clock.ts";
-import type { GhTransport, Item, ListedPR, RepoItems } from "../github/index.ts";
+import { issue, listing, MINUTE, pr } from "../fixtures.ts";
+import type { GhTransport } from "../github/index.ts";
 import { settle } from "../settle.ts";
 import { openStore } from "../store/index.ts";
 import type { Store } from "../store/index.ts";
@@ -13,56 +14,6 @@ import { expectCommentFits, paneOf, panesOf, writeDebugComment as writeComment }
 import { PRINTABLE } from "./printable.ts";
 import { searchScreen } from "./search-screen.ts";
 import type { Screen } from "./screen.ts";
-
-const MINUTE = 60_000;
-
-const pr = (repo: string, number: number, extra: Partial<ListedPR> = {}): ListedPR => ({
-  repo,
-  number,
-  kind: "pr",
-  title: `PR ${number}`,
-  state: "OPEN",
-  author: "owner",
-  url: `https://github.com/${repo}/pull/${number}`,
-  updatedAt: new Date(EPOCH - 6 * MINUTE).toISOString(),
-  body: `Body of ${number}`,
-  isDraft: false,
-  mergedAt: null,
-  closedAt: null,
-  links: [],
-  checks: null,
-  reviewDecision: null,
-  copilot: { verdict: null, pending: false },
-  inFlight: true,
-  ...extra,
-});
-
-const issue = (repo: string, number: number, extra: Partial<Item> = {}): Item => ({
-  repo,
-  number,
-  kind: "issue",
-  title: `Issue ${number}`,
-  state: "OPEN",
-  author: "owner",
-  url: `https://github.com/${repo}/issues/${number}`,
-  updatedAt: new Date(EPOCH - 2 * MINUTE).toISOString(),
-  body: `Body of ${number}`,
-  isDraft: false,
-  mergedAt: null,
-  closedAt: null,
-  links: [],
-  ...extra,
-});
-
-const listing = (repo: string, openPRs: ListedPR[], extra: Partial<RepoItems> = {}): RepoItems => ({
-  repo,
-  url: `https://github.com/${repo}`,
-  openPRs,
-  openIssues: [],
-  closedPRsLast30Days: [],
-  closedLast30Days: [],
-  ...extra,
-});
 
 /** The transport the Search screen's Track check runs through: it answers with the repository it was asked about. */
 const checking = (): GhTransport => async (request) => {

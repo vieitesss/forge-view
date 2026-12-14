@@ -6,8 +6,8 @@
 import { expect, test } from "bun:test";
 import { createKeyReader, createTestApp, split } from "tui";
 
-import { EPOCH, fakeClock } from "../fake-clock.ts";
-import type { ListedPR } from "../github/index.ts";
+import { fakeClock } from "../fake-clock.ts";
+import { ago, pr as listedPR } from "../fixtures.ts";
 import { openStore } from "../store/index.ts";
 import { DIFF_SECTIONS } from "./diff-view.ts";
 import { POINT_HELP } from "./debug.ts";
@@ -20,25 +20,7 @@ import type { HelpSection, Screen } from "./screen.ts";
 
 /** One In-flight PR: enough for a list screen to draw the Preview beside it, which is what makes
  * Home and the Repository view name the Preview's keys in `?`. */
-const pr = (number: number): ListedPR => ({
-  repo: "acme/busy",
-  number,
-  kind: "pr",
-  title: `PR ${number}`,
-  state: "OPEN",
-  author: "owner",
-  url: `https://github.com/acme/busy/pull/${number}`,
-  updatedAt: new Date(EPOCH).toISOString(),
-  body: "",
-  isDraft: false,
-  mergedAt: null,
-  closedAt: null,
-  links: [],
-  checks: null,
-  reviewDecision: null,
-  copilot: { verdict: null, pending: false },
-  inFlight: true,
-});
+const pr = (number: number) => listedPR("acme/busy", number, { updatedAt: ago(0), body: "" });
 
 /** A screen's `?` and where it was drawn: its box is the title, its sections the tables. */
 interface Drawn {

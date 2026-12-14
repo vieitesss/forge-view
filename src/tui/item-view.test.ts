@@ -1,15 +1,15 @@
-import { afterEach, expect, spyOn, test } from "bun:test";
-import * as tui from "tui";
+import { afterEach, expect, test } from "bun:test";
 import { createTestApp, defaultTheme } from "tui";
 
-import { EPOCH, fakeClock, type FakeClock } from "../fake-clock.ts";
-import type { BranchUpdateResult, ChangedFile, CheckRun, Comment, Commit, FullItem, Item, ItemDetail, Link, ListedPR, RepoItems, Review, ReviewThread } from "../github/index.ts";
+import { fakeClock, type FakeClock } from "../fake-clock.ts";
+import { ago, DAY, fullIssue, fullPR, HOUR, MINUTE } from "../fixtures.ts";
+import type { BranchUpdateResult, ChangedFile, CheckRun, Comment, FullItem, Item, ItemDetail, Link, ListedPR, RepoItems, ReviewThread } from "../github/index.ts";
 import { createNote, reply, resolveNote, type NewNote, type Note } from "../notes.ts";
 import { openStore } from "../store/index.ts";
 import type { Store } from "../store/index.ts";
 import { screenStack } from "./app.ts";
-import * as proseBody from "./body.ts";
 import { NOTICE_MS } from "./chrome.ts";
+import { commit, HEAD, proseWork, said, sketchHistory } from "./history-testing.ts";
 import { homeScreen } from "./home.ts";
 import { NF } from "./icons.ts";
 import { LIGHT, palette, usePalette } from "./palette.ts";
@@ -19,41 +19,10 @@ import type { Screen } from "./screen.ts";
 /** Each test draws in the light scheme, whatever one it switched to. */
 afterEach(() => usePalette(LIGHT));
 
-/** Six minutes before the fake clock's now, so the header says how old the Item is. */
-const ago = (ms: number): string => new Date(EPOCH - ms).toISOString();
-const MINUTE = 60_000;
-
 /** Lets the promises a write or a reload leaves behind run to their end. */
 const flush = async (): Promise<void> => {
   for (let i = 0; i < 20; i += 1) await Promise.resolve();
 };
-
-const pr = (repo: string, number: number, extra: Partial<FullItem> = {}): FullItem => ({
-  repo,
-  number,
-  kind: "pr",
-  title: `PR ${number}`,
-  state: "OPEN",
-  author: "owner",
-  url: `https://github.com/${repo}/pull/${number}`,
-  updatedAt: ago(6 * MINUTE),
-  body: `Body of ${number}`,
-  isDraft: false,
-  mergedAt: null,
-  closedAt: null,
-  links: [],
-  bodyHTML: "",
-  ...extra,
-});
-
-const issue = (repo: string, number: number, extra: Partial<FullItem> = {}): FullItem => ({
-  ...pr(repo, number),
-  ...extra,
-  repo,
-  number,
-  kind: "issue",
-  url: `https://github.com/${repo}/issues/${number}`,
-});
 
 const detail = (item: FullItem, extra: Partial<ItemDetail> = {}): ItemDetail => ({
   item,
@@ -83,18 +52,6 @@ const check = (name: string, conclusion: string | null): CheckRun => ({
 
 const link = (number: number, kind: Link["kind"]): Link => ({ repo: "acme/busy", number, kind });
 
-/** The PR's head commit: the last one the detail carries, as GitHub lists them oldest first. */
-const HEAD = "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678";
-
-const commit = (oid: string): Commit => ({
-  oid,
-  abbreviatedOid: oid.slice(0, 7),
-  headline: "Fix the thing",
-  author: "owner",
-  committedDate: ago(6 * MINUTE),
-  url: `https://github.com/acme/busy/commit/${oid}`,
-});
-
 const changed = (path: string, patch: string | null): ChangedFile => ({ path, additions: 1, deletions: 1, patch });
 
 /** A patch of `count` context lines: enough of them that the Diff has somewhere to scroll. */
@@ -113,15 +70,15 @@ const FILES: ChangedFile[] = [
 
 /** The detail of a PR with `FILES` at `HEAD`: what the Diff tab draws. */
 const withFiles = (extra: Partial<ItemDetail> = {}): ItemDetail =>
-  detail(pr("acme/busy", 7), { files: FILES, commits: [commit(HEAD)], ...extra });
+  detail(fullPR("acme/busy", 7), { files: FILES, commits: [commit(HEAD)], ...extra });
 
 /** A PR behind its base: the one state `U` writes from. */
 const behind = (repo: string, number: number): ItemDetail =>
-  detail(pr(repo, number), { merge: { mergeable: "MERGEABLE", status: "BEHIND", viewerCanUpdateBranch: true } });
+  detail(fullPR(repo, number), { merge: { mergeable: "MERGEABLE", status: "BEHIND", viewerCanUpdateBranch: true } });
 
 /** An open PR as its repository's listing carries it: the fields a row's flag slots read. */
 const listed = (repo: string, number: number, extra: Partial<ListedPR> = {}): ListedPR => ({
-  ...pr(repo, number),
+  ...fullPR(repo, number),
   checks: null,
   reviewDecision: null,
   copilot: null,
@@ -224,7 +181,7 @@ test("a PR's page draws the header, its tabs and its body", () => {
   page.store.putItem(
     "acme/busy",
     7,
-    detail(pr("acme/busy", 7, { title: "Fix the thing", body: "# Why\n\nBecause it is broken.", links: [link(12, "closing"), link(20, "mention")] }), {
+    detail(fullPR("acme/busy", 7, { title: "Fix the thing", body: "# Why\n\nBecause it is broken.", links: [link(12, "closing"), link(20, "mention")] }), {
       reviewDecision: "CHANGES_REQUESTED",
       copilot: { verdict: "blue", pending: false },
       checks: [check("unit", "FAILURE"), check("lint", "SUCCESS"), check("e2e", "SUCCESS"), check("docs", "SUCCESS")],
@@ -262,7 +219,7 @@ test("a body drawn in a pane narrower than the renderer's floor keeps every char
   for (let columns = 3; columns <= 10; columns += 1) {
     const page = show({ columns, rows: 200 });
     page.store.track("acme/busy");
-    page.store.putItem("acme/busy", 7, detail(pr("acme/busy", 7, { body })));
+    page.store.putItem("acme/busy", 7, detail(fullPR("acme/busy", 7, { body })));
     // The page's own columns, its box's border cells aside: a row of the pane the body draws in is the
     // one between them, and at the widths no box holds a cell the page draws the body as it stands.
     const shown = page
@@ -277,7 +234,7 @@ test("a body drawn in a pane narrower than the renderer's floor keeps every char
 test("the bar names the repository the Item is in, as the bar's own example does", () => {
   const page = show({ number: 34 });
   page.store.track("acme/busy");
-  page.store.putItem("acme/busy", 34, detail(issue("acme/busy", 34, { title: "Pin me" })));
+  page.store.putItem("acme/busy", 34, detail(fullIssue("acme/busy", 34, { title: "Pin me" })));
 
   // Home names no repository, so the page names its own in the same crumb: `Home › #34` would not
   // say where it is.
@@ -287,7 +244,7 @@ test("the bar names the repository the Item is in, as the bar's own example does
 test("the corner says when the page was fetched, and the Item's own line when it changed on GitHub", async () => {
   const page = show();
   page.store.track("acme/busy");
-  page.store.putItem("acme/busy", 7, detail(pr("acme/busy", 7)));
+  page.store.putItem("acme/busy", 7, detail(fullPR("acme/busy", 7)));
 
   // The page's own reload lands, so the corner ages the listing instead of saying it is reloading.
   page.screen();
@@ -302,7 +259,7 @@ test("the corner says when the page was fetched, and the Item's own line when it
 test("at 200 columns the same page draws inside the frame", () => {
   const page = show({ columns: 200, rows: 40 });
   page.store.track("acme/busy");
-  page.store.putItem("acme/busy", 7, detail(pr("acme/busy", 7, { body: "# Why\n\nBecause it is broken." })));
+  page.store.putItem("acme/busy", 7, detail(fullPR("acme/busy", 7, { body: "# Why\n\nBecause it is broken." })));
 
   const lines = page.screen();
 
@@ -314,7 +271,7 @@ test("at 200 columns the same page draws inside the frame", () => {
 test("an Issue's page carries no PR health and no Diff tab", () => {
   const page = show({ number: 12 });
   page.store.track("acme/busy");
-  page.store.putItem("acme/busy", 12, detail(issue("acme/busy", 12, { title: "Pin me" })));
+  page.store.putItem("acme/busy", 12, detail(fullIssue("acme/busy", 12, { title: "Pin me" })));
 
   const text = page.text();
 
@@ -332,7 +289,7 @@ test("the page has no tab row: one blank row under the header, then the tabs in 
   const paged = (columns: number): Page => {
     const page = show({ columns, rows: 30 });
     page.store.track("acme/busy");
-    page.store.putItem("acme/busy", 7, detail(pr("acme/busy", 7), { files: FILES, commits: [commit(HEAD)] }));
+    page.store.putItem("acme/busy", 7, detail(fullPR("acme/busy", 7), { files: FILES, commits: [commit(HEAD)] }));
     return page;
   };
 
@@ -438,7 +395,7 @@ test("below 150 columns tab does nothing: 1 and 2 and go/gh/gd are the Item's ta
 test("at 150 columns or wider tab moves the keys between the Overview and the History, switching no tab", () => {
   const page = show({ columns: 160, rows: 30 });
   page.store.track("acme/busy");
-  page.store.putItem("acme/busy", 7, detail(pr("acme/busy", 7), { comments: notes(12) }));
+  page.store.putItem("acme/busy", 7, detail(fullPR("acme/busy", 7), { comments: notes(12) }));
 
   // The Overview has the keys, so the History's cursor wears no band.
   expect(bandedRows(page)).toEqual([]);
@@ -454,7 +411,7 @@ test("j and k scroll the Overview, d and u half a page, gg and G the ends", () =
   const page = show({ rows: 30 });
   page.store.track("acme/busy");
   const body = Array.from({ length: 60 }, (_, i) => `Line ${i + 1} of the body.`).join("\n\n");
-  page.store.putItem("acme/busy", 7, detail(pr("acme/busy", 7, { body })));
+  page.store.putItem("acme/busy", 7, detail(fullPR("acme/busy", 7, { body })));
 
   expect(page.text()).toContain("Line 1 of the body.");
 
@@ -495,7 +452,7 @@ const scrolledTo = (page: Page): string => page.text().match(/↑ \d+ more lines
 const scrollable = (): Page => {
   const page = show({ rows: 30 });
   page.store.track("acme/busy");
-  page.store.putItem("acme/busy", 7, detail(pr("acme/busy", 7, { body: longBody() }), { files: FILES, commits: [commit(HEAD)] }));
+  page.store.putItem("acme/busy", 7, detail(fullPR("acme/busy", 7, { body: longBody() }), { files: FILES, commits: [commit(HEAD)] }));
   page.text();
   return page;
 };
@@ -511,7 +468,7 @@ const scrollOverview = (page: Page): void => {
 test("the Overview marks how far it has scrolled the way the Preview does", () => {
   const page = show({ rows: 30 });
   page.store.track("acme/busy");
-  page.store.putItem("acme/busy", 7, detail(pr("acme/busy", 7, { body: longBody() })));
+  page.store.putItem("acme/busy", 7, detail(fullPR("acme/busy", 7, { body: longBody() })));
 
   // At the top nothing is above, and the rest of the body lies below what the pane shows.
   expect(page.text()).not.toContain("↑");
@@ -532,7 +489,7 @@ test("the Overview marks how far it has scrolled the way the Preview does", () =
 test("the Overview counts one line in the singular, and marks nothing below its end", () => {
   const page = show({ rows: 30 });
   page.store.track("acme/busy");
-  page.store.putItem("acme/busy", 7, detail(pr("acme/busy", 7, { body: longBody() })));
+  page.store.putItem("acme/busy", 7, detail(fullPR("acme/busy", 7, { body: longBody() })));
 
   page.text();
   page.app.press("j");
@@ -549,7 +506,7 @@ test("the Overview counts one line in the singular, and marks nothing below its 
 test("the Overview's own box carries its scroll words, and a row of its own hides no line", () => {
   const page = show({ rows: 30 });
   page.store.track("acme/busy");
-  page.store.putItem("acme/busy", 7, detail(pr("acme/busy", 7, { body: longBody() })));
+  page.store.putItem("acme/busy", 7, detail(fullPR("acme/busy", 7, { body: longBody() })));
 
   page.text();
   for (let i = 0; i < 10; i += 1) page.app.press("j");
@@ -619,7 +576,7 @@ test("a refresh that lands on the History tab leaves the Overview where it was",
 
   page.app.press("2");
   // The Item's own read lands while its History tab is the one on screen.
-  page.store.putItem("acme/busy", 7, detail(pr("acme/busy", 7, { body: longBody() }), { files: FILES, commits: [commit(HEAD)] }));
+  page.store.putItem("acme/busy", 7, detail(fullPR("acme/busy", 7, { body: longBody() }), { files: FILES, commits: [commit(HEAD)] }));
   page.text();
   page.app.press("1");
 
@@ -670,9 +627,9 @@ test("Home's Preview and the Item page count a Link recorded on both sides once"
   store.track("acme/busy");
   // Issue #12 mentions PR #40, and PR #40 closes #12: one Link, recorded on both sides.
   const mentions = [link(40, "mention")];
-  await store.putRepo("acme/busy", repoListing([issue("acme/busy", 12, { title: "Pin me", links: mentions })]));
-  store.putItem("acme/busy", 12, detail(issue("acme/busy", 12, { title: "Pin me", links: mentions })));
-  store.putItem("acme/busy", 40, detail(pr("acme/busy", 40, { title: "Fixes it", links: [link(12, "closing")] })));
+  await store.putRepo("acme/busy", repoListing([fullIssue("acme/busy", 12, { title: "Pin me", links: mentions })]));
+  store.putItem("acme/busy", 12, detail(fullIssue("acme/busy", 12, { title: "Pin me", links: mentions })));
+  store.putItem("acme/busy", 40, detail(fullPR("acme/busy", 40, { title: "Fixes it", links: [link(12, "closing")] })));
   store.pin("acme/busy", 12);
 
   // Home's Preview shows the Pinned Issue, and the Item page shows the same Item.
@@ -692,7 +649,7 @@ test("the Links list sits over the body pane, below the header and the tabs", ()
   page.store.putItem(
     "acme/busy",
     7,
-    detail(pr("acme/busy", 7, { links: [link(12, "mention")] }), { checks: [check("unit", "FAILURE")] }),
+    detail(fullPR("acme/busy", 7, { links: [link(12, "mention")] }), { checks: [check("unit", "FAILURE")] }),
   );
 
   page.app.press("L");
@@ -712,8 +669,8 @@ test("the Links list sits over the body pane, below the header and the tabs", ()
 test("`?` over the Links list opens the help box, and the list is still there when it closes", () => {
   const page = show({ rows: 60 });
   page.store.track("acme/busy");
-  page.store.putItem("acme/busy", 12, detail(issue("acme/busy", 12, { title: "Pin me" })));
-  page.store.putItem("acme/busy", 7, detail(pr("acme/busy", 7, { links: [link(12, "closing")] })));
+  page.store.putItem("acme/busy", 12, detail(fullIssue("acme/busy", 12, { title: "Pin me" })));
+  page.store.putItem("acme/busy", 7, detail(fullPR("acme/busy", 7, { links: [link(12, "closing")] })));
 
   page.app.press("L");
   expect(page.text()).toContain("Links of acme/busy#7");
@@ -735,7 +692,7 @@ test("o and y on the Item page's Links list open and copy the Item a Link names"
   const page = show({ rows: 40 });
   page.store.track("acme/busy");
   // The Item the Link names is in no page's cache: its URL comes from the ref alone.
-  page.store.putItem("acme/busy", 7, detail(pr("acme/busy", 7, { links: [link(12, "mention")] })));
+  page.store.putItem("acme/busy", 7, detail(fullPR("acme/busy", 7, { links: [link(12, "mention")] })));
 
   page.app.press("L");
   page.app.press("o");
@@ -750,7 +707,7 @@ test("o and y on the Item page's Links list open and copy the Item a Link names"
 test("the Links box clears its rows across the page, so the Diff's tree box never splices with it", () => {
   const page = show({ columns: 120, rows: 30 });
   page.store.track("acme/busy");
-  page.store.putItem("acme/busy", 7, detail(pr("acme/busy", 7, { links: [link(12, "mention")] }), { files: FILES, commits: [commit(HEAD)] }));
+  page.store.putItem("acme/busy", 7, detail(fullPR("acme/busy", 7, { links: [link(12, "mention")] }), { files: FILES, commits: [commit(HEAD)] }));
 
   page.app.press("3");
   page.app.press("L");
@@ -786,8 +743,8 @@ test("at 40x11 the Links box has no room for a whole Link, and at 40x12 it draws
   const narrowed = (rows: number): string => {
     const page = show({ columns: 40, rows });
     page.store.track("acme/busy");
-    page.store.putItem("acme/busy", 12, detail(issue("acme/busy", 12, { title: "Pin me" })));
-    page.store.putItem("acme/busy", 7, detail(pr("acme/busy", 7, { links: [link(12, "closing")] })));
+    page.store.putItem("acme/busy", 12, detail(fullIssue("acme/busy", 12, { title: "Pin me" })));
+    page.store.putItem("acme/busy", 7, detail(fullPR("acme/busy", 7, { links: [link(12, "closing")] })));
 
     page.app.press("L");
     return page.text();
@@ -809,8 +766,8 @@ test("at 12 rows the Links box never shows a Link's ref row without its title ro
   const page = show({ columns: 80, rows: 12 });
   page.store.track("acme/busy");
   const links = [link(100, "closing"), link(101, "closing")];
-  for (const at of links) page.store.putItem("acme/busy", at.number, detail(issue("acme/busy", at.number, { title: `Title${at.number}` })));
-  page.store.putItem("acme/busy", 7, detail(pr("acme/busy", 7, { links })));
+  for (const at of links) page.store.putItem("acme/busy", at.number, detail(fullIssue("acme/busy", at.number, { title: `Title${at.number}` })));
+  page.store.putItem("acme/busy", 7, detail(fullPR("acme/busy", 7, { links })));
 
   page.app.press("L");
   // Whatever the box does with so few rows, a Link drawn by half — its ref row, not its title row —
@@ -828,7 +785,7 @@ test("at 12 rows the Links box never shows a Link's ref row without its title ro
 test("at 160x11 the wide page has no room for the Links box, so `L` opens no list and `o` opens no Link", () => {
   const page = show({ columns: 160, rows: 11 });
   page.store.track("acme/busy");
-  page.store.putItem("acme/busy", 7, detail(pr("acme/busy", 7, { links: [link(12, "closing")] })));
+  page.store.putItem("acme/busy", 7, detail(fullPR("acme/busy", 7, { links: [link(12, "closing")] })));
 
   // The split page's panes and the tabs folded under them leave the box no room for one whole Link.
   page.app.press("L");
@@ -845,7 +802,7 @@ test("at 160x11 the wide page has no room for the Links box, so `L` opens no lis
 test("a Links list that loses its room to a resize hands the keys and the footer back to the page", () => {
   const page = show({ columns: 160, rows: 40 });
   page.store.track("acme/busy");
-  page.store.putItem("acme/busy", 7, detail(pr("acme/busy", 7, { links: [link(12, "closing")] })));
+  page.store.putItem("acme/busy", 7, detail(fullPR("acme/busy", 7, { links: [link(12, "closing")] })));
 
   page.app.press("L");
   expect(page.screen().join("\n")).toContain("Links of acme/busy#7");
@@ -863,7 +820,7 @@ test("at 40 columns the folded tabs keep their labels", () => {
   const page = show({ columns: 40, rows: 12 });
   page.store.track("acme/busy");
   const body = Array.from({ length: 20 }, (_, i) => `Line ${i + 1} of the body.`).join("\n\n");
-  page.store.putItem("acme/busy", 7, detail(pr("acme/busy", 7, { body })));
+  page.store.putItem("acme/busy", 7, detail(fullPR("acme/busy", 7, { body })));
 
   const lines = page.screen();
   const open = lines.findIndex((line) => line.includes("1 Overview"));
@@ -950,7 +907,7 @@ test("a second U while the update runs is ignored, and the footer says so", asyn
 test("U on a PR that is not behind its base says why it wrote nothing", () => {
   const page = show();
   page.store.track("acme/busy");
-  page.store.putItem("acme/busy", 7, detail(pr("acme/busy", 7), { merge: { mergeable: "MERGEABLE", status: "CLEAN", viewerCanUpdateBranch: true } }));
+  page.store.putItem("acme/busy", 7, detail(fullPR("acme/busy", 7), { merge: { mergeable: "MERGEABLE", status: "CLEAN", viewerCanUpdateBranch: true } }));
 
   page.app.press("U");
 
@@ -964,7 +921,7 @@ test("U says a merged PR is merged, rather than that its branch is up to date", 
   const page = show();
   page.store.track("acme/busy");
   // A merged PR is behind its base by definition: there is no open branch left to write.
-  page.store.putItem("acme/busy", 7, detail(pr("acme/busy", 7, { state: "MERGED" }), { merge: { mergeable: "MERGEABLE", status: "BEHIND", viewerCanUpdateBranch: true } }));
+  page.store.putItem("acme/busy", 7, detail(fullPR("acme/busy", 7, { state: "MERGED" }), { merge: { mergeable: "MERGEABLE", status: "BEHIND", viewerCanUpdateBranch: true } }));
 
   page.app.press("U");
 
@@ -977,7 +934,7 @@ test("U says a merged PR is merged, rather than that its branch is up to date", 
 test("U says a closed PR is closed, rather than that its branch is up to date", () => {
   const page = show();
   page.store.track("acme/busy");
-  page.store.putItem("acme/busy", 7, detail(pr("acme/busy", 7, { state: "CLOSED" }), { merge: { mergeable: "MERGEABLE", status: "BEHIND", viewerCanUpdateBranch: true } }));
+  page.store.putItem("acme/busy", 7, detail(fullPR("acme/busy", 7, { state: "CLOSED" }), { merge: { mergeable: "MERGEABLE", status: "BEHIND", viewerCanUpdateBranch: true } }));
 
   page.app.press("U");
 
@@ -991,7 +948,7 @@ test("U says the viewer cannot update a branch GitHub gives it no right to write
   const page = show();
   page.store.track("acme/busy");
   // Behind its base, so the branch does need catching up: the reason it is not written is who asks.
-  page.store.putItem("acme/busy", 7, detail(pr("acme/busy", 7), { merge: { mergeable: "MERGEABLE", status: "BEHIND", viewerCanUpdateBranch: false } }));
+  page.store.putItem("acme/busy", 7, detail(fullPR("acme/busy", 7), { merge: { mergeable: "MERGEABLE", status: "BEHIND", viewerCanUpdateBranch: false } }));
 
   page.app.press("U");
 
@@ -1005,7 +962,7 @@ test("U before the merge state has loaded says so, rather than that the branch i
   const page = show();
   page.store.track("acme/busy");
   // A detail cached before the merge state was fetched has none: nothing says where the branch is.
-  page.store.putItem("acme/busy", 7, detail(pr("acme/busy", 7)));
+  page.store.putItem("acme/busy", 7, detail(fullPR("acme/busy", 7)));
 
   page.app.press("U");
 
@@ -1018,7 +975,7 @@ test("U before the merge state has loaded says so, rather than that the branch i
 test("U says a conflicting branch conflicts, and an Issue has no branch at all", () => {
   const page = show();
   page.store.track("acme/busy");
-  page.store.putItem("acme/busy", 7, detail(pr("acme/busy", 7), { merge: { mergeable: "CONFLICTING", status: "DIRTY", viewerCanUpdateBranch: true } }));
+  page.store.putItem("acme/busy", 7, detail(fullPR("acme/busy", 7), { merge: { mergeable: "CONFLICTING", status: "DIRTY", viewerCanUpdateBranch: true } }));
 
   page.app.press("U");
 
@@ -1027,7 +984,7 @@ test("U says a conflicting branch conflicts, and an Issue has no branch at all",
   // An Issue has no head branch, so `U` has nothing to name: the footer says what it would need.
   const issuePage = show({ number: 9 });
   issuePage.store.track("acme/busy");
-  issuePage.store.putItem("acme/busy", 9, detail(issue("acme/busy", 9)));
+  issuePage.store.putItem("acme/busy", 9, detail(fullIssue("acme/busy", 9)));
 
   issuePage.app.press("U");
 
@@ -1148,7 +1105,7 @@ test("the detail lands under the page without moving the body", async () => {
   // The first line has scrolled off the top: the frame below is what the detail must not move.
   expect(page.text()).not.toContain("Line 1 of the body.");
 
-  page.store.putItem("acme/busy", 7, detail(pr("acme/busy", 7, { title: "Fix the thing", body })));
+  page.store.putItem("acme/busy", 7, detail(fullPR("acme/busy", 7, { title: "Fix the thing", body })));
 
   expect(tabsLine(page.text())).toBe(scrolled);
   expect(page.text()).not.toContain("Line 1 of the body.");
@@ -1162,7 +1119,7 @@ test("a tab the owner picked before the detail lands stays the tab on screen", a
   page.app.press("2");
   expect(waiting(page.text())).toHaveLength(1);
 
-  page.store.putItem("acme/busy", 7, detail(pr("acme/busy", 7, { title: "Fix the thing", body: "# Why\n\nBecause it is broken." }), { commits: [commit(HEAD)] }));
+  page.store.putItem("acme/busy", 7, detail(fullPR("acme/busy", 7, { title: "Fix the thing", body: "# Why\n\nBecause it is broken." }), { commits: [commit(HEAD)] }));
 
   const history = page.text();
   expect(waiting(history)).toEqual([]);
@@ -1182,7 +1139,7 @@ test("the History tab's label counts the threads nested under their reviews", ()
 test("o opens the Item on GitHub and y copies its link", () => {
   const page = show();
   page.store.track("acme/busy");
-  page.store.putItem("acme/busy", 7, detail(pr("acme/busy", 7)));
+  page.store.putItem("acme/busy", 7, detail(fullPR("acme/busy", 7)));
 
   page.app.press("o");
   page.app.press("y");
@@ -1194,7 +1151,7 @@ test("o opens the Item on GitHub and y copies its link", () => {
 test("p pins the Issue and unpins it again", () => {
   const page = show({ number: 12 });
   page.store.track("acme/busy");
-  page.store.putItem("acme/busy", 12, detail(issue("acme/busy", 12)));
+  page.store.putItem("acme/busy", 12, detail(fullIssue("acme/busy", 12)));
 
   page.app.press("p");
   expect(page.store.pins()).toEqual([{ repo: "acme/busy", number: 12 }]);
@@ -1206,7 +1163,7 @@ test("p pins the Issue and unpins it again", () => {
 test("R reloads this Item, forced, and its repository listing", async () => {
   const page = show();
   page.store.track("acme/busy");
-  page.store.putItem("acme/busy", 7, detail(pr("acme/busy", 7)));
+  page.store.putItem("acme/busy", 7, detail(fullPR("acme/busy", 7)));
   page.screen();
 
   expect(page.refreshed).toEqual(["acme/busy#7 (pr)"]);
@@ -1232,7 +1189,7 @@ test("the base-branch note draws the sync octicon in the text colour and the ale
 
   const clashing = show();
   clashing.store.track("acme/busy");
-  clashing.store.putItem("acme/busy", 7, detail(pr("acme/busy", 7), { merge: { mergeable: "CONFLICTING", status: "DIRTY", viewerCanUpdateBranch: false } }));
+  clashing.store.putItem("acme/busy", 7, detail(fullPR("acme/busy", 7), { merge: { mergeable: "CONFLICTING", status: "DIRTY", viewerCanUpdateBranch: false } }));
 
   const clash = clashing.screen();
   const at = clash.findIndex((row) => row.includes("conflicts with base"));
@@ -1247,7 +1204,7 @@ test("an Issue's header says the Issue it hangs under, whether it is pinned, the
   page.store.putItem(
     "acme/busy",
     12,
-    detail(issue("acme/busy", 12, { title: "Pin me", links: [{ repo: "acme/busy", number: 280, kind: "parent" }, link(30, "mention")] })),
+    detail(fullIssue("acme/busy", 12, { title: "Pin me", links: [{ repo: "acme/busy", number: 280, kind: "parent" }, link(30, "mention")] })),
   );
   page.store.pin("acme/busy", 12);
 
@@ -1256,7 +1213,7 @@ test("an Issue's header says the Issue it hangs under, whether it is pinned, the
   // An Issue under nothing and pinned nowhere says so by leaving both parts out.
   const plain = show({ number: 12 });
   plain.store.track("acme/busy");
-  plain.store.putItem("acme/busy", 12, detail(issue("acme/busy", 12)));
+  plain.store.putItem("acme/busy", 12, detail(fullIssue("acme/busy", 12)));
 
   expect(plain.text()).not.toContain("sub-issue of");
   expect(plain.text()).not.toContain("pinned on Home");
@@ -1265,7 +1222,7 @@ test("an Issue's header says the Issue it hangs under, whether it is pinned, the
 test("the footer lists the tabs the Item has, its Links count, and U only where it writes", () => {
   const issuePage = show({ number: 12 });
   issuePage.store.track("acme/busy");
-  issuePage.store.putItem("acme/busy", 12, detail(issue("acme/busy", 12, { links: [link(30, "mention")] })));
+  issuePage.store.putItem("acme/busy", 12, detail(fullIssue("acme/busy", 12, { links: [link(30, "mention")] })));
 
   const issueFooter = issuePage.screen().find((line) => line.includes(" tabs ·"))!;
 
@@ -1279,14 +1236,14 @@ test("the footer lists the tabs the Item has, its Links count, and U only where 
 
   const upToDate = show();
   upToDate.store.track("acme/busy");
-  upToDate.store.putItem("acme/busy", 7, detail(pr("acme/busy", 7), { merge: { mergeable: "MERGEABLE", status: "CLEAN", viewerCanUpdateBranch: true } }));
+  upToDate.store.putItem("acme/busy", 7, detail(fullPR("acme/busy", 7), { merge: { mergeable: "MERGEABLE", status: "CLEAN", viewerCanUpdateBranch: true } }));
   expect(upToDate.screen().find((line) => line.includes(" tabs ·"))).not.toContain("U update branch");
 });
 
 test("the default footer is the page's keys and the ones every screen answers", () => {
   const page = show();
   page.store.track("acme/busy");
-  page.store.putItem("acme/busy", 7, detail(pr("acme/busy", 7)));
+  page.store.putItem("acme/busy", 7, detail(fullPR("acme/busy", 7)));
 
   expect(page.screen().at(-1)?.trimEnd()).toBe(
     "1/2/3 tabs · j k scroll · w wrap · L Links (0) · o y link · R reload · / search · ? help · q back",
@@ -1296,7 +1253,7 @@ test("the default footer is the page's keys and the ones every screen answers", 
 test("the Overview's footer keeps its first keys, the help and the way out at 80 columns", () => {
   const page = show({ columns: 80, rows: 24 });
   page.store.track("acme/busy");
-  page.store.putItem("acme/busy", 7, detail(pr("acme/busy", 7)));
+  page.store.putItem("acme/busy", 7, detail(fullPR("acme/busy", 7)));
 
   const footer = page.screen().at(-1)?.trimEnd() ?? "";
   expect(footer).toBe("1/2/3 tabs · j k scroll · o y link · R reload · / search · ? help · q back");
@@ -1306,12 +1263,12 @@ test("the Overview's footer keeps its first keys, the help and the way out at 80
 test("the split keys are in the footer only while the two panes show", () => {
   const narrow = show({ columns: 120, rows: 30 });
   narrow.store.track("acme/busy");
-  narrow.store.putItem("acme/busy", 7, detail(pr("acme/busy", 7)));
+  narrow.store.putItem("acme/busy", 7, detail(fullPR("acme/busy", 7)));
   expect(narrow.screen().at(-1)).not.toContain("< > = split");
 
   const wide = show({ columns: 150, rows: 30 });
   wide.store.track("acme/busy");
-  wide.store.putItem("acme/busy", 7, detail(pr("acme/busy", 7)));
+  wide.store.putItem("acme/busy", 7, detail(fullPR("acme/busy", 7)));
   expect(wide.screen().at(-1)).toContain("< > = split");
 });
 
@@ -1501,7 +1458,7 @@ test("a refresh with other files or another head builds the Diff again, keeping 
   expect(page.text()).toContain("↳");
 
   const files = [changed("src/new file.ts", `@@ -1,1 +1,1 @@\n+${LONG}`)];
-  page.store.putItem("acme/busy", 7, detail(pr("acme/busy", 7), { files, commits: [commit(HEAD)] }));
+  page.store.putItem("acme/busy", 7, detail(fullPR("acme/busy", 7), { files, commits: [commit(HEAD)] }));
 
   const text = page.text();
   expect(text).toContain("new file.ts");
@@ -1511,7 +1468,7 @@ test("a refresh with other files or another head builds the Diff again, keeping 
 
   // A new head commit is a rebuild too: the links name the commit the PR is at now.
   const next = "b2c3d4e5f60718293a4b5c6d7e8f901234567890";
-  page.store.putItem("acme/busy", 7, detail(pr("acme/busy", 7), { files, commits: [commit(HEAD), commit(next)] }));
+  page.store.putItem("acme/busy", 7, detail(fullPR("acme/busy", 7), { files, commits: [commit(HEAD), commit(next)] }));
   page.app.press("y");
 
   expect(page.app.copied()).toEqual([`https://github.com/acme/busy/blob/${next}/src/new%20file.ts`]);
@@ -1520,7 +1477,7 @@ test("a refresh with other files or another head builds the Diff again, keeping 
 test("a PR with no files draws the Diff's own panes and no other empty state", () => {
   const page = show();
   page.store.track("acme/busy");
-  page.store.putItem("acme/busy", 7, detail(pr("acme/busy", 7)));
+  page.store.putItem("acme/busy", 7, detail(fullPR("acme/busy", 7)));
 
   page.app.press("3");
   const text = page.text();
@@ -1593,105 +1550,7 @@ test("the Diff tab says the Diff's keys in the footer and in ?", () => {
   expect(page.text()).toContain("scroll the body");
 });
 
-const HOUR = 60 * MINUTE;
-const DAY = 24 * HOUR;
-
-/** One comment, on the Item or in a thread: the History lists both the same way. */
-const said = (url: string, at: string, body: string, extra: Partial<Comment> = {}): Comment => ({
-  author: "alambike",
-  body,
-  bodyHTML: "",
-  createdAt: at,
-  url: `https://github.com/acme/busy/pull/7#${url}`,
-  path: null,
-  line: null,
-  reviewId: null,
-  ...extra,
-});
-
-/** One review with a body, and the state GitHub reports for it. */
-const reviewed = (id: string, at: string, state: Review["state"], body: string, author = "alambike"): Review => ({
-  id,
-  author,
-  body,
-  bodyHTML: "",
-  state,
-  submittedAt: at,
-  url: `https://github.com/acme/busy/pull/7#${id}`,
-});
-
-/** One review thread, as GitHub hands it over: its comments oldest first. */
-const comments = (at: string, body: string, path: string | null, line: number | null, extra: Partial<Comment> = {}): Comment =>
-  said(`thread-${path}-${line}-${at}`, at, body, { path, line, ...extra });
-
-/**
- * The History the sketch draws: a commit, a comment, a review with a body and a thread it started, and
- * a second, resolved thread that no review in the list claims.
- */
-const withHistory = (extra: Partial<ItemDetail> = {}): ItemDetail =>
-  detail(pr("acme/busy", 7), {
-    commits: [{ ...commit(HEAD), headline: "test(github): cover two installations refreshing at once", committedDate: ago(2 * HOUR) }],
-    comments: [said("issuecomment-1", ago(2 * DAY), "Hit this twice in prod this week.", { author: "rgarcia-prefapp" })],
-    reviews: [reviewed("pullrequestreview-1", ago(5 * HOUR), "CHANGES_REQUESTED", "A second 401 must not be swallowed.")],
-    reviewThreads: [
-      {
-        resolved: false,
-        outdated: false,
-        path: "src/github/app/auth.ts",
-        line: 42,
-        originalLine: 42,
-        startLine: null,
-        originalStartLine: null,
-        diffSide: "RIGHT",
-        originalCommit: null,
-        comments: [
-          comments(ago(6 * HOUR), "Should this lock be per installation?", "src/github/app/auth.ts", 42, { reviewId: "pullrequestreview-1" }),
-          comments(ago(6 * HOUR - MINUTE), "Yes, keyed by installation id now.", "src/github/app/auth.ts", 42, { author: "owner", reviewId: "pullrequestreview-1" }),
-        ],
-      },
-      {
-        resolved: true,
-        outdated: true,
-        path: "src/provisioner/client.ts",
-        line: 88,
-        originalLine: 88,
-        startLine: null,
-        originalStartLine: null,
-        diffSide: "RIGHT",
-        originalCommit: null,
-        comments: [comments(ago(3 * DAY), "Is this still needed?", "src/provisioner/client.ts", 88)],
-      },
-    ],
-    ...extra,
-  });
-
-/** The work a frame asks for on prose: how many bodies it turned from HTML into Markdown, and how
- * many it laid out. Every Markdown cache in the page draws through `tui`'s `createMarkdown`, so
- * counting its `lines` counts what each cache lays out, with no seam inside the page. */
-function proseWork() {
-  const conversions = spyOn(proseBody, "htmlToMarkdown");
-  const render = tui.createMarkdown;
-  const sources: string[] = [];
-  const layouts = spyOn(tui, "createMarkdown").mockImplementation((styles, theme) => {
-    const markdown = render(styles, theme);
-    return {
-      ...markdown,
-      lines: (source: string, columns: number) => {
-        sources.push(source);
-        return markdown.lines(source, columns);
-      },
-    };
-  });
-  return {
-    conversions: () => conversions.mock.calls.length,
-    layouts: () => sources.length,
-    laid: (source: string) => sources.filter((laid) => laid === source).length,
-    restore: () => {
-      conversions.mockRestore();
-      layouts.mockRestore();
-    },
-  };
-}
+const withHistory = (extra: Partial<ItemDetail> = {}): ItemDetail => detail(fullPR("acme/busy", 7), { ...sketchHistory(), ...extra });
 
 test("on the wide page the Overview body is laid out once across frames", () => {
   const work = proseWork();
@@ -1748,7 +1607,7 @@ const notes = (count: number): Comment[] =>
 test("j k, d u and gg G move the History cursor, and the cursor's entry stays on screen", () => {
   const page = show({ rows: 20 });
   page.store.track("acme/busy");
-  page.store.putItem("acme/busy", 7, detail(pr("acme/busy", 7), { comments: notes(30) }));
+  page.store.putItem("acme/busy", 7, detail(fullPR("acme/busy", 7), { comments: notes(30) }));
 
   page.app.press("2");
   const band = (): string => bandOf(page);
@@ -1783,7 +1642,7 @@ test("a partly scrolled entry draws only inside the History pane, never over the
   page.store.putItem(
     "acme/busy",
     7,
-    detail(pr("acme/busy", 7), {
+    detail(fullPR("acme/busy", 7), {
       comments: [said("issuecomment-tall", ago(HOUR), tall, { author: "alambike" }), said("issuecomment-bottom", ago(2 * HOUR), "BOTTOM_COMMENT", { author: "owner" })],
     }),
   );
@@ -1855,7 +1714,6 @@ test("space toggles the entry's fold, h folds it and l unfolds it, and enter nev
   page.app.press("q");
   expect(page.text()).not.toContain("Home › acme/busy#7");
 });
-
 
 test("the History tab's o and y are the page's: it opens and copies what the entry points at", () => {
   const page = show();
@@ -1990,8 +1848,8 @@ test("the History tab says its own keys in the footer and in ?", () => {
 test("the Links box over the page draws the whole screen", () => {
   const page = show({ columns: 120, rows: 30 });
   page.store.track("acme/busy");
-  page.store.putItem("acme/busy", 7, detail(pr("acme/busy", 7, { title: "Fix the thing", links: [link(12, "closing"), link(20, "mention")] })));
-  page.store.putItem("acme/busy", 12, detail(issue("acme/busy", 12, { title: "Pin me" })));
+  page.store.putItem("acme/busy", 7, detail(fullPR("acme/busy", 7, { title: "Fix the thing", links: [link(12, "closing"), link(20, "mention")] })));
+  page.store.putItem("acme/busy", 12, detail(fullIssue("acme/busy", 12, { title: "Pin me" })));
 
   page.app.press("L");
 
@@ -2035,7 +1893,7 @@ test("a PR's page draws the whole screen", () => {
   page.store.putItem(
     "acme/busy",
     7,
-    detail(pr("acme/busy", 7, { title: "Fix the thing", body: "# Why\n\nBecause it is broken.", links: [link(12, "closing")] }), {
+    detail(fullPR("acme/busy", 7, { title: "Fix the thing", body: "# Why\n\nBecause it is broken.", links: [link(12, "closing")] }), {
       reviewDecision: "CHANGES_REQUESTED",
       checks: [check("unit", "FAILURE"), check("lint", "SUCCESS")],
       merge: { mergeable: "MERGEABLE", status: "BEHIND", viewerCanUpdateBranch: true },
@@ -2173,7 +2031,7 @@ const thread = (): ReviewThread => {
 test("the Diff's boxes draw the whole screen", () => {
   const page = show({ columns: 120, rows: 40 });
   page.store.track("acme/busy");
-  page.store.putItem("acme/busy", 7, detail(pr("acme/busy", 7), { files: [changed("src/claims.ts", BOXED)], commits: [commit(HEAD)], reviewThreads: [thread()] }));
+  page.store.putItem("acme/busy", 7, detail(fullPR("acme/busy", 7), { files: [changed("src/claims.ts", BOXED)], commits: [commit(HEAD)], reviewThreads: [thread()] }));
   const answered = noteOn(page, 3, "extra line");
   reply(page.store, answered.id, "Twice, when the first is slow.", "agent");
   resolveNote(page.store, noteOn(page, 2, "new line", { body: "Naming is hard." }).id);
@@ -2352,7 +2210,7 @@ test("the Links list dims the panes only where its box has room: no room, no box
   // Eleven rows leave the split page one row under its panes' top border: no room for one whole Link.
   const page = show({ columns: 160, rows: 11 });
   page.store.track("acme/busy");
-  page.store.putItem("acme/busy", 7, detail(pr("acme/busy", 7, { links: [link(12, "closing")] })));
+  page.store.putItem("acme/busy", 7, detail(fullPR("acme/busy", 7, { links: [link(12, "closing")] })));
 
   const { titles } = panesOf(page);
   expect(page.screen()[titles]![1]).toBe("┏");
@@ -2369,8 +2227,8 @@ test("the Links list dims the panes only where its box has room: no room, no box
 test("the Links box over the split page stands inside the panes' border and takes the heavy border", () => {
   const page = show({ columns: 160 });
   page.store.track("acme/busy");
-  page.store.putItem("acme/busy", 7, detail(pr("acme/busy", 7, { links: [link(12, "closing")] })));
-  page.store.putItem("acme/busy", 12, detail(issue("acme/busy", 12, { title: "Pin me" })));
+  page.store.putItem("acme/busy", 7, detail(fullPR("acme/busy", 7, { links: [link(12, "closing")] })));
+  page.store.putItem("acme/busy", 12, detail(fullIssue("acme/busy", 12, { title: "Pin me" })));
 
   const { titles, divider } = panesOf(page);
   expect(divider).toBeGreaterThan(0);
@@ -2419,7 +2277,7 @@ test("at 200 columns the History's ages reach the pane's edge while its prose ke
   const page = show({ columns: 200, rows: 30 });
   page.store.track("acme/busy");
   const long = Array.from({ length: 40 }, (_, i) => `word${i}`).join(" ");
-  page.store.putItem("acme/busy", 7, detail(pr("acme/busy", 7), { comments: [said("issuecomment-1", ago(2 * DAY), long, { author: "rgarcia-prefapp" })] }));
+  page.store.putItem("acme/busy", 7, detail(fullPR("acme/busy", 7), { comments: [said("issuecomment-1", ago(2 * DAY), long, { author: "rgarcia-prefapp" })] }));
   page.app.press("2");
 
   const lines = page.screen();
@@ -2470,7 +2328,7 @@ test("at 149 columns the page draws one pane, as it always has", () => {
 test("on the wide page the Overview's counts sit in its own box's borders", () => {
   const page = show({ columns: 160, rows: 30 });
   page.store.track("acme/busy");
-  page.store.putItem("acme/busy", 7, detail(pr("acme/busy", 7, { body: longBody() })));
+  page.store.putItem("acme/busy", 7, detail(fullPR("acme/busy", 7, { body: longBody() })));
   page.text();
 
   // Ten of the body's 119 rows scrolled off the top.
@@ -2498,7 +2356,7 @@ test("on the wide page the Overview's counts sit in its own box's borders", () =
 test("on the wide page the History's counts sit in its own box's borders", () => {
   const page = show({ columns: 160, rows: 30 });
   page.store.track("acme/busy");
-  page.store.putItem("acme/busy", 7, detail(pr("acme/busy", 7), { comments: notes(30) }));
+  page.store.putItem("acme/busy", 7, detail(fullPR("acme/busy", 7), { comments: notes(30) }));
 
   // The History's borders are the ones right of the divider between the boxes.
   const borders = (): { top: string; bottom: string } => {
@@ -2556,7 +2414,7 @@ test("every pane on the page says in its own borders what its scroll leaves out"
     const where = `${columns} columns`;
     const page = show({ columns, rows: 24 });
     page.store.track("acme/busy");
-    page.store.putItem("acme/busy", 7, detail(pr("acme/busy", 7, { body: longBody() }), { files: manyFiles(40), commits: [commit(HEAD)], comments: notes(30) }));
+    page.store.putItem("acme/busy", 7, detail(fullPR("acme/busy", 7, { body: longBody() }), { files: manyFiles(40), commits: [commit(HEAD)], comments: notes(30) }));
 
     // The Overview, at the top of a body longer than its pane.
     const overview = bordersOf(page, "1 Overview");
@@ -2616,7 +2474,7 @@ test("a page whose panes hold everything says no mark on any border", () => {
     const where = `${columns} columns`;
     const page = show({ columns, rows: 24 });
     page.store.track("acme/busy");
-    page.store.putItem("acme/busy", 7, detail(pr("acme/busy", 7), { files: [changed("src/tiny.ts", context(2))], commits: [commit(HEAD)] }));
+    page.store.putItem("acme/busy", 7, detail(fullPR("acme/busy", 7), { files: [changed("src/tiny.ts", context(2))], commits: [commit(HEAD)] }));
 
     expect(page.text(), where).not.toContain("more lines");
     for (const tab of ["2", "3"]) {
@@ -2710,7 +2568,7 @@ test("widening the split past 80 columns widens the Overview's text with it", ()
   const body = Array.from({ length: 40 }, (_, i) => `word${i}`).join(" ");
   // A code line longer than the 80 columns the split opens at, and shorter than the pane it gets.
   const code = Array.from({ length: 15 }, (_, i) => `cell${i}`).join(" ");
-  page.store.putItem("acme/busy", 7, detail(pr("acme/busy", 7, { body: `${body}\n\n\`\`\`\n${code}\n\`\`\`` }), { comments: notes(3) }));
+  page.store.putItem("acme/busy", 7, detail(fullPR("acme/busy", 7, { body: `${body}\n\n\`\`\`\n${code}\n\`\`\`` }), { comments: notes(3) }));
 
   // Five `>` take the split from 80 columns to 100: the divider moves on, and both the paragraph
   // and the code line take the columns the pane now has.
@@ -2728,7 +2586,7 @@ test("widening the split past 80 columns widens the Overview's text with it", ()
 test("`w` turns code wrapping off: each code line is one row, cut at the pane's edge", () => {
   const page = show({ columns: 120, rows: 24 });
   page.store.track("acme/busy");
-  page.store.putItem("acme/busy", 7, detail(pr("acme/busy", 7, { body: `\`\`\`\n${OVERLONG}\n\`\`\`` })));
+  page.store.putItem("acme/busy", 7, detail(fullPR("acme/busy", 7, { body: `\`\`\`\n${OVERLONG}\n\`\`\`` })));
 
   // Wrapping on: the line runs over the rows under it, so all of it is on screen.
   expect(codeRows(page.screen()).length).toBeGreaterThan(1);
@@ -2745,7 +2603,7 @@ test("`w` turns code wrapping off: each code line is one row, cut at the pane's 
 test("in the split, w cuts the Overview's code in the pane it has", () => {
   const page = show({ columns: 160, rows: 30 });
   page.store.track("acme/busy");
-  page.store.putItem("acme/busy", 7, detail(pr("acme/busy", 7, { body: `\`\`\`\n${OVERLONG}\n\`\`\`` })));
+  page.store.putItem("acme/busy", 7, detail(fullPR("acme/busy", 7, { body: `\`\`\`\n${OVERLONG}\n\`\`\`` })));
 
   expect(panesOf(page).divider).toBe(81);
   expect(codeRows(page.screen()).length).toBeGreaterThan(1);
@@ -2759,13 +2617,13 @@ test("the wrap is the store's: the next Item page opens with the code as the las
   const store = openStore(":memory:", fakeClock());
   const first = show({ columns: 120, rows: 24, store });
   first.store.track("acme/busy");
-  first.store.putItem("acme/busy", 7, detail(pr("acme/busy", 7, { body: `\`\`\`\n${OVERLONG}\n\`\`\`` })));
+  first.store.putItem("acme/busy", 7, detail(fullPR("acme/busy", 7, { body: `\`\`\`\n${OVERLONG}\n\`\`\`` })));
   first.app.press("w");
   expect(first.store.setting("tui.overview.wrap")).toBe("off");
 
   // The next Item opens on the wrap the last one left behind: its code is cut, not wrapped.
   const next = show({ columns: 120, rows: 24, store, number: 8 });
-  next.store.putItem("acme/busy", 8, detail(pr("acme/busy", 8, { body: `\`\`\`\n${OVERLONG}\n\`\`\`` })));
+  next.store.putItem("acme/busy", 8, detail(fullPR("acme/busy", 8, { body: `\`\`\`\n${OVERLONG}\n\`\`\`` })));
   expect(codeRows(next.screen())).toHaveLength(1);
   expect(next.text()).not.toContain("tailmark");
 
@@ -2778,7 +2636,7 @@ test("the wrap is the store's: the next Item page opens with the code as the las
 test("with wrapping off, → steps the code sideways and leaves the prose where it was", () => {
   const page = show({ columns: 120, rows: 24 });
   page.store.track("acme/busy");
-  page.store.putItem("acme/busy", 7, detail(pr("acme/busy", 7, { body: `Prose stays here.\n\n\`\`\`\n${OVERLONG}\n\`\`\`` })));
+  page.store.putItem("acme/busy", 7, detail(fullPR("acme/busy", 7, { body: `Prose stays here.\n\n\`\`\`\n${OVERLONG}\n\`\`\`` })));
 
   // Wrapped, there is nothing off to the side: the code is every column it has.
   const wrapped = page.screen();
@@ -2814,13 +2672,13 @@ test("the split is the store's: the next Item draws it, and a value that is no n
 
   // The next Item opens on the split the last one left behind.
   const next = show({ columns: 200, rows: 24, store, number: 8 });
-  next.store.putItem("acme/busy", 8, detail(pr("acme/busy", 8), { comments: notes(3) }));
+  next.store.putItem("acme/busy", 8, detail(fullPR("acme/busy", 8), { comments: notes(3) }));
   expect(panesOf(next).divider).toBe(89);
 
   // A value the page cannot read is its default 80 columns.
   store.putSetting("tui.item.split", "wide");
   const other = show({ columns: 200, rows: 24, store, number: 9 });
-  other.store.putItem("acme/busy", 9, detail(pr("acme/busy", 9), { comments: notes(3) }));
+  other.store.putItem("acme/busy", 9, detail(fullPR("acme/busy", 9), { comments: notes(3) }));
   expect(panesOf(other).divider).toBe(81);
 });
 
@@ -2976,7 +2834,7 @@ test("a drag on the Diff's edge moves its tree, and the store keeps the width", 
 test("2 and tab move the focus between the panes, and j scrolls only the focused one", () => {
   const page = show({ columns: 160, rows: 24 });
   page.store.track("acme/busy");
-  page.store.putItem("acme/busy", 7, detail(pr("acme/busy", 7, { body: longBody() }), { comments: notes(30) }));
+  page.store.putItem("acme/busy", 7, detail(fullPR("acme/busy", 7, { body: longBody() }), { comments: notes(30) }));
   page.text();
 
   page.app.press("2");
@@ -3012,7 +2870,7 @@ test("2 and tab move the focus between the panes, and j scrolls only the focused
 test("the wide page bands the History's cursor only while the History has the keys", () => {
   const page = show({ columns: 160, rows: 24 });
   page.store.track("acme/busy");
-  page.store.putItem("acme/busy", 7, detail(pr("acme/busy", 7), { comments: notes(12) }));
+  page.store.putItem("acme/busy", 7, detail(fullPR("acme/busy", 7), { comments: notes(12) }));
 
   // The Overview has the keys when the page opens: the History's cursor is drawn as no selection, so
   // only the pane the keys go to shows one.
@@ -3038,7 +2896,7 @@ test("the wide page bands the History's cursor only while the History has the ke
 test("a refresh under the Overview leaves the History's cursor on its entry", () => {
   const page = show({ columns: 160, rows: 24 });
   page.store.track("acme/busy");
-  page.store.putItem("acme/busy", 7, detail(pr("acme/busy", 7), { comments: notes(12) }));
+  page.store.putItem("acme/busy", 7, detail(fullPR("acme/busy", 7), { comments: notes(12) }));
   page.app.press("2");
   page.app.press("j");
   page.app.press("j");
@@ -3049,7 +2907,7 @@ test("a refresh under the Overview leaves the History's cursor on its entry", ()
   // A poll lands with a newer entry above the cursor: the band stays off while the Overview has the
   // keys, and the cursor is on its own entry when the History gets them back.
   const refreshed = [...notes(12), said("issuecomment-00", ago(30 * MINUTE), "Note 00", { author: "user00" })];
-  page.store.putItem("acme/busy", 7, detail(pr("acme/busy", 7), { comments: refreshed }));
+  page.store.putItem("acme/busy", 7, detail(fullPR("acme/busy", 7), { comments: refreshed }));
   expect(page.text()).toContain("user00");
   expect(bandedRows(page)).toEqual([]);
   page.app.press("2");
@@ -3059,7 +2917,7 @@ test("a refresh under the Overview leaves the History's cursor on its entry", ()
 test("the narrow page's History tab keeps the cursor's band", () => {
   const page = show({ columns: 120, rows: 24 });
   page.store.track("acme/busy");
-  page.store.putItem("acme/busy", 7, detail(pr("acme/busy", 7), { comments: notes(3) }));
+  page.store.putItem("acme/busy", 7, detail(fullPR("acme/busy", 7), { comments: notes(3) }));
 
   // Below the two panes the History draws only on its own tab, so its cursor always has the band.
   expect(page.text()).not.toContain("user01");
@@ -3071,7 +2929,7 @@ test("the narrow page's History tab keeps the cursor's band", () => {
 test("an Issue at 160 columns gets the two panes and no Diff tab", () => {
   const page = show({ columns: 160, number: 12 });
   page.store.track("acme/busy");
-  page.store.putItem("acme/busy", 12, detail(issue("acme/busy", 12, { body: "Body of 12" }), { comments: notes(3) }));
+  page.store.putItem("acme/busy", 12, detail(fullIssue("acme/busy", 12, { body: "Body of 12" }), { comments: notes(3) }));
 
   const lines = page.screen();
   const { titles, divider } = panesOf(page);
@@ -3086,7 +2944,7 @@ test("an Issue at 160 columns gets the two panes and no Diff tab", () => {
 test("a resize below 150 columns with the History focused shows the History tab", () => {
   const page = show({ columns: 160 });
   page.store.track("acme/busy");
-  page.store.putItem("acme/busy", 7, detail(pr("acme/busy", 7, { body: "Body of 7" }), { comments: notes(3) }));
+  page.store.putItem("acme/busy", 7, detail(fullPR("acme/busy", 7, { body: "Body of 7" }), { comments: notes(3) }));
 
   page.app.press("2");
   expect(page.text()).toContain("Body of 7");
