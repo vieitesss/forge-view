@@ -203,10 +203,12 @@ function cellsIn(cells: Cells, rect: Rect): string[] {
     const row = createCells(rect.columns, 1);
     row.clusters = cells.clusters;
     for (let column = 0; column < rect.columns; column++) {
-      const at = y * cells.columns + rect.x + column;
-      row.chars[column] = cells.chars[at] ?? 0x20;
-      row.styles[column] = cells.styles[at] ?? 0;
-      row.widths[column] = cells.widths[at] ?? 1;
+      const x = rect.x + column;
+      const inside = y >= 0 && y < cells.rows && x >= 0 && x < cells.columns;
+      const at = y * cells.columns + x;
+      row.chars[column] = inside ? (cells.chars[at] ?? 0x20) : 0x20;
+      row.styles[column] = inside ? (cells.styles[at] ?? 0) : 0;
+      row.widths[column] = inside ? (cells.widths[at] ?? 1) : 1;
     }
     rows.push(rowText(row, 0));
   }
@@ -355,8 +357,12 @@ export function screenStack(home: Screen, deps: StackDeps): ScreenStack {
   const report = deps.mouse ?? reportMouse;
   const top = (): Screen => stack[stack.length - 1]!;
 
+  /** The frame a Debug comment describes: the cells it froze, whatever the terminal has resized to
+   * since, or the frame drawn now when no comment is open. */
+  const commentRect = (frame: Frame): Rect =>
+    frozen === null ? frame.rect : { x: frame.rect.x, y: frame.rect.y, columns: frozen.columns, rows: frozen.rows };
   /** The body between the top bar and the rule: where the `?` box and the composer float. */
-  const bodyOf = (frame: Frame): Rect => split(frame.rect, "rows", [1, -1, 1, 1])[1]!;
+  const bodyOf = (rect: Rect): Rect => split(rect, "rows", [1, -1, 1, 1])[1]!;
   /** Ends the Debug comment, pointed at or written: the frame it froze is the frame drawn again,
    * whatever happened while it stood still, and the mouse goes back to what the screen on top asks. */
   function endDebug(): void {
@@ -379,7 +385,7 @@ export function screenStack(home: Screen, deps: StackDeps): ScreenStack {
       endDebug();
       return true;
     }
-    if (remarkBox(bodyOf(frame)) === null) return false;
+    if (remarkBox(bodyOf(commentRect(frame))) === null) return false;
     frozen = freezeFrame(frame);
     // The comment describes the frame it was opened over, whose corner and footer the boxes over it
     // take over: they are kept with the remark's own box when it is written.
@@ -427,7 +433,7 @@ export function screenStack(home: Screen, deps: StackDeps): ScreenStack {
       helpView.top = 0;
       return true;
     }
-    const body = bodyOf(frame);
+    const body = bodyOf(commentRect(frame));
     const step = pointingStep(input);
     if (step !== null) picked = stepped(picked ?? center(body, 1, 1), step, body);
     return true;
@@ -437,7 +443,7 @@ export function screenStack(home: Screen, deps: StackDeps): ScreenStack {
    * rectangle the owner set or none. A terminal that shrank past the box's room gives the comment up
    * instead, as the draw does when the box it held has no room. */
   function writeRemark(frame: Frame): boolean {
-    if (remarkBox(bodyOf(frame)) === null) {
+    if (remarkBox(bodyOf(commentRect(frame))) === null) {
       endDebug();
       return true;
     }
@@ -453,7 +459,9 @@ export function screenStack(home: Screen, deps: StackDeps): ScreenStack {
    * the cell under the mouse, and the let-go leaves it where the drag left it. A cell off the body is
    * kept inside it, so a drag that leaves the terminal still names cells the frame has. */
   function pointAt(mouse: Mouse, frame: Frame): void {
-    const body = bodyOf(frame);
+    // Only the left button points: a right-click, a wheel or a middle click sets nothing.
+    if (mouse.button !== "left") return;
+    const body = bodyOf(commentRect(frame));
     const x = within(mouse.x, body.x, body.x + body.columns - 1);
     const y = within(mouse.y, body.y, body.y + body.rows - 1);
     if (mouse.action === "press") anchor = { x, y };
@@ -480,7 +488,7 @@ export function screenStack(home: Screen, deps: StackDeps): ScreenStack {
       if (remark !== null) composeKey(remark, LINE_KEY);
       return true;
     }
-    if (input.name === "enter" && !input.alt) {
+    if (input.name === "enter") {
       saveRemark(frame);
       return true;
     }
@@ -500,10 +508,16 @@ export function screenStack(home: Screen, deps: StackDeps): ScreenStack {
     const at = new Date(deps.clock()).toISOString();
     const id = shortId();
     const settings = debug.settings();
-    const [bar, , , foot] = split(frame.rect, "rows", [1, -1, 1, 1]) as [Rect, Rect, Rect, Rect];
+    // The comment's term and chrome are the frame it describes, not a terminal resized since: the
+    // panes the screens encoded are that frozen frame's shape, so its boxes are too.
+    const described: Rect =
+      picture === null
+        ? frame.rect
+        : { x: frame.rect.x, y: frame.rect.y, columns: picture.columns, rows: picture.rows };
+    const [bar, , , foot] = split(described, "rows", [1, -1, 1, 1]) as [Rect, Rect, Rect, Rect];
     // What each screen says of itself, and what the screen on top drew: a screen under it is not on
     // screen, so only the one on top has panes to write.
-    const paid = stack.map((each) => each.encode());
+    const encoded = stack.map((each) => each.encode());
     const right = [DEBUG_MARK, frozenCorner].filter((each) => each !== null && each !== "").join(" · ");
     const comment = {
       v: 1,
@@ -514,7 +528,7 @@ export function screenStack(home: Screen, deps: StackDeps): ScreenStack {
       // cell that has changed since — the poller wrote, the terminal moved the pane — is not the one
       // the owner meant.
       ...(picked === null || picture === null ? {} : { r: { b: boxOf(picked), t: cellsIn(picture, picked) } }),
-      term: [frame.rect.columns, frame.rect.rows],
+      term: [described.columns, described.rows],
       sch: palette().scheme,
       // `set` and `trail` are written only when they have something to say, as every key of the file
       // is: an empty map and an empty list are what a run that changed nothing already says.
@@ -523,10 +537,10 @@ export function screenStack(home: Screen, deps: StackDeps): ScreenStack {
       // The stack from Home up, each screen with the kind it gives itself and the fields that differ
       // from their defaults, then every pane on screen: the chrome the app draws, the one on top's
       // own panes, and the boxes that float over them.
-      stack: paid.map((each) => each.stack),
+      stack: encoded.map((each) => each.stack),
       panes: [
         encodedPane("top", bar, { rows: [[crumbTrail(stack).join(" › "), ...(right === "" ? [] : [right])]] }),
-        ...(paid.at(-1)?.panes ?? []),
+        ...(encoded.at(-1)?.panes ?? []),
         ...(helpPane === null ? [] : [helpPane]),
         ...(remarkPane === null ? [] : [remarkPane]),
         encodedPane("foot", foot, { keys: frozenFoot }),
@@ -688,7 +702,17 @@ export function screenStack(home: Screen, deps: StackDeps): ScreenStack {
         restoreFrame(frame, frozen);
         resetPanes(frame);
         drawRectangle(frame, picked);
-        const box = remark === null ? null : remarkBox(body);
+        // The boxes over the frozen frame stay inside what is still visible of it, so a larger
+        // terminal never stretches them past its columns and rows, and a smaller one still ends the
+        // comment when the box has no room.
+        const visible: Rect = {
+          x: frame.rect.x,
+          y: frame.rect.y,
+          columns: Math.min(frame.rect.columns, frozen.columns),
+          rows: Math.min(frame.rect.rows, frozen.rows),
+        };
+        const [, frozenBody, , frozenFoot] = split(visible, "rows", [1, -1, 1, 1]) as [Rect, Rect, Rect, Rect];
+        const box = remark === null ? null : remarkBox(frozenBody);
         if (remark !== null && box === null) {
           // The terminal shrank past the room a box needs: it draws nothing, so it holds no keys and
           // the comment goes with it, as the Note composer's does.
@@ -697,17 +721,17 @@ export function screenStack(home: Screen, deps: StackDeps): ScreenStack {
           // The box's footer is its own keys, and the frozen row under them is not: the row starts
           // clear. The box takes the keys, and no pane is drawn in this pass, so the frame it stands
           // over is the picture the owner is pointing at or writing about.
-          clearRow(frame, foot);
+          clearRow(frame, frozenFoot);
           if (remark !== null && box !== null) {
             coverPanes(frame);
             drawComposer(frame, box, remark, DEBUG_PLACEHOLDER);
-            drawFooter(frame, foot, DEBUG_FOOTER, null);
+            drawFooter(frame, frozenFoot, DEBUG_FOOTER, null);
             remarkPane = encodedPane("remark", box, { bd: "s", t: DEBUG_TITLE });
           } else {
-            drawFooter(frame, foot, help ? HELP_FOOTER : POINT_FOOTER, null);
+            drawFooter(frame, frozenFoot, help ? HELP_FOOTER : POINT_FOOTER, null);
             if (help) {
               coverPanes(frame);
-              drawHelp(frame, body, POINT_TITLE, POINT_HELP, helpView);
+              drawHelp(frame, frozenBody, POINT_TITLE, POINT_HELP, helpView);
             }
           }
           return;

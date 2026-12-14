@@ -5,8 +5,8 @@
 // all of them exit; `help` prints the usage and `skill` the bundled skill.
 //
 // Environment: FORGE_VIEW_DB (store path, default ~/.forge-view/forge-view.db) and FORGE_VIEW_DEBUG
-// (any value turns Debug mode on: `ctrl-]` writes the owner's remarks to a `debug` folder beside the
-// store — see GLOSSARY.md).
+// (`1` turns Debug mode on: `ctrl-]` writes the owner's remarks to a `debug` folder beside the store
+// — see GLOSSARY.md).
 
 import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -44,9 +44,10 @@ const store = openStore(storePath, systemClock);
 /**
  * The sink Debug mode writes through: one JSON file per Debug comment, in a `debug` folder beside the
  * store, made the first time the owner saves one — a run that never writes a comment leaves no folder
- * behind. A run without `FORGE_VIEW_DEBUG` has no sink at all, and shows and does nothing of it.
+ * behind. A run whose `FORGE_VIEW_DEBUG` is not `1` has no sink at all, and shows and does nothing
+ * of it.
  */
-const debug: DebugSink | undefined = process.env["FORGE_VIEW_DEBUG"]
+const debug: DebugSink | undefined = process.env["FORGE_VIEW_DEBUG"] === "1"
   ? (fileName, text) => {
       const folder = join(dirname(storePath), "debug");
       mkdirSync(folder, { recursive: true });
