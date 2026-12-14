@@ -356,6 +356,7 @@ const repository = (name: string, body: string): Screen => ({
   },
   key: () => false,
   hints: () => "1 2 tabs",
+  encode: () => ({ stack: { s: "home" }, panes: [] }),
   helpTitle: () => "Keys on the Repository",
   help: () => [{ name: "Everywhere", entries: [["1 2", "PRs / Issues"]] }],
 });
@@ -386,6 +387,7 @@ const stackOf = () => {
       return false;
     },
     hints: () => "j k move",
+    encode: () => ({ stack: { s: "home" }, panes: [] }),
     helpTitle: () => "Keys on Home",
     help: () => [{ name: "Everywhere", entries: [["j k", "move between Items"]] }],
   };

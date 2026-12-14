@@ -2,7 +2,7 @@
 // its flags in words, its Link count, and its body from wherever the owner has scrolled it, with
 // the scroll markers that say how much is above and below. Every list screen shows one.
 
-import { drawLines, text, truncate, widthOf, wrap, type Frame, type Key, type Rect } from "tui";
+import { drawLines, text, truncate, widthOf, wrap, type Frame, type Key, type Line, type Rect } from "tui";
 
 import { GHOST_AUTHOR, linkRows, type Item } from "../github/index.ts";
 import { ago } from "../home.ts";
@@ -10,6 +10,7 @@ import { itemMark, type Tone } from "../marks.ts";
 import type { Store } from "../store/index.ts";
 import { cutLeft } from "./cells.ts";
 import { drawPane, drawScrollMark } from "./chrome.ts";
+import type { PaneSink } from "./encode.ts";
 import { drawn, flagWords, type Drawn } from "./icons.ts";
 import type { ItemRow } from "./item-list.ts";
 import type { Lay } from "./markdown.ts";
@@ -111,14 +112,23 @@ export function keyPreview(view: PreviewView, input: Key, focused: boolean, reme
   return true;
 }
 
+/** What the Preview's box says of itself in a Debug comment: a square border, its content right
+ * inside it, and the title every Preview carries. */
+const PREVIEW_PANE = { bd: "s", t: "Preview" } as const;
+
+/** One laid row as the plain text a Debug comment writes: its spans' words, without their styles. */
+const rowText = (row: Line): string => row.map((span) => span.text).join("");
+
 /**
  * Draws the focused repository's summary into `rect`, its box heavy while `focused`: the repository,
  * what its listing holds, when the store fetched it, and the one key its header answers. Nothing in
  * it scrolls, so the Preview's own keys have nowhere to go and `tab` leaves the keys in the list.
+ * The lines it drew are recorded to `log` for a Debug comment.
  */
-export function drawRepoPreview(frame: Frame, rect: Rect, summary: RepoPreview, now: number, view: PreviewView, focused: boolean): void {
+export function drawRepoPreview(frame: Frame, rect: Rect, summary: RepoPreview, now: number, view: PreviewView, focused: boolean, log?: PaneSink): void {
   const { styles, theme } = frame;
   const muted = styles.style(theme.muted);
+  log?.open("pre", rect, PREVIEW_PANE);
   const inner = drawPane(frame, rect, { title: "Preview", focused });
   view.max = 0;
   if (inner.columns < 4 || inner.rows < 1) return;
@@ -126,6 +136,7 @@ export function drawRepoPreview(frame: Frame, rect: Rect, summary: RepoPreview, 
   const line = (words: string, style: number): void => {
     if (y >= inner.y + inner.rows) return;
     text(frame, inner.x, y, truncate(words, inner.columns), style, inner);
+    log?.line(truncate(words, inner.columns), words);
     y += 1;
   };
   // The repository's own name over its counts, as one plural each: what Home's group holds.
@@ -155,9 +166,11 @@ export function drawPreview(
   lay: Lay,
   view: PreviewView,
   focused: boolean,
+  log?: PaneSink,
 ): void {
   const { styles, theme } = frame;
   const muted = styles.style(theme.muted);
+  log?.open("pre", rect, PREVIEW_PANE);
   const inner = drawPane(frame, rect, { title: "Preview", focused });
   if (inner.columns < 4 || inner.rows < 1 || !subject) {
     view.max = 0;
@@ -171,6 +184,7 @@ export function drawPreview(
   text(frame, inner.x, y, mark.glyph, ink, inner);
   text(frame, inner.x + 2, y, mark.word, styles.style({ fg: palette().tone[mark.tone], bold: true }), inner);
   if (inner.columns > 12) text(frame, inner.x + 10, y, `${item.repo}#${item.number}`, muted, inner);
+  log?.line([`#${item.number}`, mark.word]);
 
   // The title, then who opened it and when: one line after another, no gaps.
   y += 1;
@@ -180,10 +194,13 @@ export function drawPreview(
       return;
     }
     text(frame, inner.x, y, line, styles.style({ bold: true }), inner);
+    log?.line(line);
     y += 1;
   }
   if (y < inner.y + inner.rows) {
-    text(frame, inner.x, y, truncate(`${item.author ?? GHOST_AUTHOR} · updated ${ago(item.updatedAt, now)}`, inner.columns), muted, inner);
+    const said = truncate(`${item.author ?? GHOST_AUTHOR} · updated ${ago(item.updatedAt, now)}`, inner.columns);
+    text(frame, inner.x, y, said, muted, inner);
+    log?.line(said);
     y += 1;
   }
 
@@ -219,10 +236,12 @@ export function drawPreview(
       if (!whole) break;
       x += widthOf(part.word) + 3;
     }
+    log?.line(tail.map((part) => part.word).join(" · "));
     y += 1;
   }
   // One blank line between the header and the body.
   y += 1;
+  if (y <= inner.y + inner.rows) log?.line("");
 
   const body: Rect = { x: inner.x, y, columns: inner.columns, rows: Math.max(0, inner.y + inner.rows - y) };
   view.page = pageOf(body.rows);
@@ -239,6 +258,12 @@ export function drawPreview(
   view.max = max;
   const shown = rows.slice(view.top, view.top + body.rows).map((row, at) => (laid?.code[view.top + at] ? cutLeft(row, view.left) : row));
   drawLines(frame, body, shown);
+  log?.at({ sc: view.top, wrap: view.wrap });
+  shown.forEach((row, at) => {
+    const whole = rows[view.top + at];
+    const said = rowText(row);
+    log?.line(said, whole === undefined || rowText(whole) === said ? undefined : rowText(whole));
+  });
 
   // Where the scroll stands, centred: the body's lines above it on the blank row over the body,
   // between dashed rules so it reads apart from the header and the body; the ones below it in

@@ -107,7 +107,7 @@ const show = (options: { columns?: number; rows?: number; errors?: Record<string
     redraw: () => redraw(),
     // The Item page the app builds once, from what only it holds: Home just pushes it, and the
     // trail is the stub's own ref. It names itself as the real page does, `owner/name#314`.
-    item: (repo, number) => ({ breadcrumb: () => [`${repo}#${number}`], draw: () => null, key: () => false, hints: () => "", helpTitle: () => "", help: () => [] }),
+    item: (repo, number) => ({ breadcrumb: () => [`${repo}#${number}`], draw: () => null, key: () => false, hints: () => "", encode: () => ({ stack: { s: "item" }, panes: [] }), helpTitle: () => "", help: () => [] }),
   });
   const stack = screenStack(home, { quit: () => {}, clock });
   const app = createTestApp({

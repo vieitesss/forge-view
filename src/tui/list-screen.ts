@@ -9,6 +9,7 @@ import { type Frame, type Key, type Rect } from "tui";
 import type { Store } from "../store/index.ts";
 import { drawPane, splitPanes } from "./chrome.ts";
 import { gChord } from "./chord.ts";
+import type { PaneSink } from "./encode.ts";
 import { clampListTop, type ItemRow } from "./item-list.ts";
 import { movedTo, pageOf } from "./page.ts";
 import { PREVIEW_MIN_COLUMNS, keyPreview, type PreviewView } from "./preview.ts";
@@ -32,12 +33,14 @@ export interface ListSpec<T> {
   start(stops: readonly T[]): number;
   /** The stop `G` goes to, as an index into the stops. */
   end(stops: readonly T[]): number;
-  /** Draws one row at `y`, `focused` when the keys are on it. */
-  draw(row: T, frame: Frame, box: Rect, y: number, focused: boolean, now: number): void;
+  /** Draws one row at `y`, `focused` when the keys are on it, recording its lines to `log` when the
+   * screen is writing a Debug comment. */
+  draw(row: T, frame: Frame, box: Rect, y: number, focused: boolean, now: number, log?: PaneSink): void;
   /** Draws what stands beside the list in `box`: the Preview of the stop the keys are on, scrolled
    * where the skeleton's keys left it, its box heavy while the keys are in it. Says whether that
-   * Preview takes the keys: an Item's does, even when its body fits; a repository's summary does not. */
-  beside(frame: Frame, box: Rect, stop: T | null, now: number, view: PreviewView, focused: boolean): boolean;
+   * Preview takes the keys: an Item's does, even when its body fits; a repository's summary does not.
+   * Records what it drew to `log` for a Debug comment. */
+  beside(frame: Frame, box: Rect, stop: T | null, now: number, view: PreviewView, focused: boolean, log?: PaneSink): boolean;
   /** Whether `tab` moves the keys between the list and the Preview beside it. A screen whose `tab`
    * does something else leaves it out. A Preview that `beside` says takes no keys keeps `tab` in
    * the list while it is drawn. */
@@ -95,8 +98,10 @@ export const tabHint = (takesKeys: boolean, focus: PaneFocus): string | null =>
  * scrolled. The screen passes its rows in, because a keystroke acts on what the store holds now. */
 export interface ListScreen<T> {
   /** Draws the rows, under `title` on the list's top border, and the Preview of the stop the keys
-   * are on, inside the body's columns. */
-  draw(frame: Frame, columns: ListColumns, rows: readonly T[], now: number, title: string): void;
+   * are on, inside the body's columns. What it drew is recorded to `log`, for a Debug comment: the
+   * list's box and scroll here, its rows by the screen that draws them, and the Preview's part in
+   * src/tui/preview.ts. */
+  draw(frame: Frame, columns: ListColumns, rows: readonly T[], now: number, title: string, log?: PaneSink): void;
   /**
    * Applies the keys every list answers the same way: the arrows and `j`/`k` one stop, `d`/`u` and
    * their ctrl twins half a page, `gg`/`G` the ends, the Preview's own keys, `o` and `y` on the focused
@@ -163,12 +168,15 @@ export function createListScreen<T>(spec: ListSpec<T>, deps: ListDeps): ListScre
     view.left = 0;
   }
 
-  function draw(frame: Frame, columns: ListColumns, rows: readonly T[], now: number, title: string): void {
+  function draw(frame: Frame, columns: ListColumns, rows: readonly T[], now: number, title: string, log?: PaneSink): void {
     syncWrap();
     // The list is a pane of its own, named for what its rows are, and heavy while they have the keys,
     // which every list screen gives them until one that opts in presses `tab`. The Preview beside it
     // draws its own box, titled, and heavy while the keys are in it.
     if (!columns.preview) where = "list";
+    // Its content starts right under the border and two cells in, where an Item's rows put their
+    // state icon (src/tui/item-list.ts).
+    log?.open("list", columns.list, { bd: "s", in: [0, 0, 0, 2], t: title });
     const list = drawPane(frame, columns.list, { title, focused: where === "list" });
     const stops = stopsOf(rows);
     const focus = indexOf(stops);
@@ -189,17 +197,19 @@ export function createListScreen<T>(spec: ListSpec<T>, deps: ListDeps): ListScre
       at += heights[index]!;
     });
     top = clampListTop({ top, rows: list.rows, total: at }, focusedAt, focusHeight);
+    // The keys' row, in rows from the list's first, and the first row on screen.
+    log?.at({ cur: focusedAt, sc: top });
 
     at = 0;
     seen = -1;
     rows.forEach((row, index) => {
       const focused = spec.stop(row) && ++seen === focus;
-      spec.draw(row, frame, list, list.y + at - top, focused, now);
+      spec.draw(row, frame, list, list.y + at - top, focused, now, log);
       at += heights[index]!;
     });
 
     besideDrawn = columns.preview !== null;
-    besideTakesKeys = columns.preview !== null && spec.beside(frame, columns.preview, stops[focus] ?? null, now, view, where === "preview");
+    besideTakesKeys = columns.preview !== null && spec.beside(frame, columns.preview, stops[focus] ?? null, now, view, where === "preview", log);
   }
 
   function key(input: Key, frame: Frame, rows: readonly T[], focused: ItemRow | null): Intent | true | false {

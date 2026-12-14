@@ -11,6 +11,7 @@ import { center, text, widthOf, wrap, type Frame, type Key, type Rect, type Styl
 import { linkRows, type Item, type LinkRow, type ListedPR } from "../github/index.ts";
 import { NOTHING_TITLE, NO_REPOSITORIES_LINE, NO_REPOSITORIES_TITLE, homeSection, nothingLine } from "../home.ts";
 import { cornerText } from "./chrome.ts";
+import { paneLog, type PaneSink } from "./encode.ts";
 import { drawItem, inside } from "./item-list.ts";
 import { createLinksOverlay } from "./links-tab.ts";
 import { ITEM_ROWS, createListScreen, listColumns, tabHint, type ListSpec, type PaneFocus } from "./list-screen.ts";
@@ -120,22 +121,31 @@ function drawHeader(frame: Frame, list: Rect, row: Extract<HomeRow, { kind: "hea
 
 /** One of Home's rows: an Item's two rows, its repository's header, the label over its Pinned Issues,
  * its loading line or its error — the Item's rows on the focus band when the keys are on them — and
- * nothing else: what an empty Home says is drawn in the middle of the body, not as a row. */
-function drawHomeRow(row: HomeRow, frame: Frame, list: Rect, y: number, focused: boolean, now: number): void {
+ * nothing else: what an empty Home says is drawn in the middle of the body, not as a row. What the
+ * row says, as data, is recorded to `log` for a Debug comment. */
+function drawHomeRow(row: HomeRow, frame: Frame, list: Rect, y: number, focused: boolean, now: number, log?: PaneSink): void {
   const { styles, theme } = frame;
   const muted = styles.style(theme.muted);
   if (row.kind === "item") {
-    drawItem(frame, list, row, y, focused, now);
+    drawItem(frame, list, row, y, focused, now, false, log);
   } else if (row.kind === "header") {
-    if (inside(list, y)) drawHeader(frame, list, row, y, focused);
+    if (inside(list, y)) {
+      drawHeader(frame, list, row, y, focused);
+      log?.line(["h", row.name], widthOf(row.name) > list.columns ? row.name : undefined);
+    }
   } else if (row.kind === "hint") {
     wrap(row.message, Math.max(1, list.columns - 2)).forEach((line, i) => {
-      if (inside(list, y + i)) text(frame, list.x + 2, y + i, line, muted, list);
+      if (!inside(list, y + i)) return;
+      text(frame, list.x + 2, y + i, line, muted, list);
+      log?.line(line);
     });
   } else if (row.kind === "loading") {
-    if (inside(list, y)) text(frame, list.x + 2, y, "loading…", muted, list);
+    if (!inside(list, y)) return;
+    text(frame, list.x + 2, y, "loading…", muted, list);
+    log?.line("loading…");
   } else if (row.kind === "error" && inside(list, y)) {
     text(frame, list.x + 4, y, `could not refresh: ${row.error}`, styles.style({ fg: palette().tone.bad }), list);
+    log?.line(["e", row.error]);
   }
 }
 
@@ -186,6 +196,9 @@ export function homeScreen(deps: HomeDeps): Screen {
   /** The model the last draw built: `key` reads it, because a keystroke acts on what is on screen,
    * and the draw after a key builds a fresh one, so what the store holds between frames is drawn. */
   let drawn: Model | null = null;
+  /** What the last draw put on screen, as a Debug comment's file writes it: the panes and the rows in
+   * them, recorded as they were drawn. */
+  const log = paneLog();
 
   /** Caches an Item's Markdown laid out for this width, once per frame's styles. */
   const lines = markdownLines();
@@ -197,11 +210,11 @@ export function homeScreen(deps: HomeDeps): Screen {
       tabFocus: true,
       // A repository's header has no Item to preview: the Preview says what the store already holds
       // for it, and fetches nothing of its own.
-      beside: (frame, box, stop, now, view, focused) => {
+      beside: (frame, box, stop, now, view, focused, sink) => {
         const repository = stop?.kind === "header" ? repoPreview(deps.store, stop.repo) : null;
         state.repoPreview = repository !== null;
-        if (repository) drawRepoPreview(frame, box, repository, now, view, focused);
-        else drawPreview(frame, box, previewSubject(deps.store, stop?.kind === "item" ? stop : null), now, lines, view, focused);
+        if (repository) drawRepoPreview(frame, box, repository, now, view, focused, sink);
+        else drawPreview(frame, box, previewSubject(deps.store, stop?.kind === "item" ? stop : null), now, lines, view, focused, sink);
         return !repository;
       },
     },
@@ -301,6 +314,8 @@ export function homeScreen(deps: HomeDeps): Screen {
     const now = deps.clock();
     const model = modelOf();
     drawn = model;
+    // A fresh picture every draw: the panes this frame puts on screen are what a Debug comment keeps.
+    log.clear();
     // Keeps the Links list on the Item it was opened on: once the keys are on another row, or the
     // Item is off Home, the list closes rather than holding Home's keys for an Item it does not show.
     links.sync(itemOf(pane.focusedStop(model.rows).stop));
@@ -315,7 +330,7 @@ export function homeScreen(deps: HomeDeps): Screen {
       // the pieces of its border with the box's. It takes the keys where it draws, and only where it
       // draws: a terminal with no room for one whole Link leaves the panes the border that marks them.
       const boxed = links.box(frame, columns.preview ?? columns.list, itemOf(pane.focusedStop(model.rows).stop));
-      pane.draw(frame, columns, model.rows, now, LIST_TITLE);
+      pane.draw(frame, columns, model.rows, now, LIST_TITLE, log);
       links.draw(frame, boxed);
     }
     // Nothing on the screen still ages the store's listings; only an empty Allowlist has no age.
@@ -430,6 +445,7 @@ export function homeScreen(deps: HomeDeps): Screen {
     breadcrumb: () => ["Home"],
     draw,
     key,
+    encode: () => ({ stack: { s: "home" }, panes: log.panes() }),
     hints: () => {
       // A Preview drawn beside the list is the only one the keys can reach, and the footer says so.
       const drawn = pane.previewDrawn();

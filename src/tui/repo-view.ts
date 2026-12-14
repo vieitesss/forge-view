@@ -384,6 +384,9 @@ export function repoScreen(deps: RepoDeps): Screen {
     // the whole footer, so the app appends none of its keys to it.
     hints: () => keysLine(pane.previewDrawn(), pane.focus()),
     footer: () => state.confirm ?? links.footer(),
+    // The least a Debug comment can say of this screen until its own Item fills it in: the kind it
+    // is. The panes it draws are the next Item's to encode.
+    encode: () => ({ stack: { s: "repo" }, panes: [] }),
     helpTitle: () => "Keys on the Repository view",
     help,
   };

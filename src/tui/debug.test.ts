@@ -11,7 +11,6 @@ import type { ListedPR, RepoItems } from "../github/index.ts";
 import { settle } from "../settle.ts";
 import { openStore, type Store } from "../store/index.ts";
 import { tuiParts } from "./app.ts";
-import type { Screen } from "./screen.ts";
 
 /** The one In-flight PR Home draws a row for, and the Preview beside it. */
 const pr = (): ListedPR => ({
@@ -122,6 +121,18 @@ const busy = async (options: { debug?: boolean; columns?: number; rows?: number 
   return tui;
 };
 
+/** Writes one Debug comment over the frame the app shows now, and parses the file it made. */
+const write = async (tui: Tui, words: string): Promise<Record<string, unknown>> => {
+  await tui.press("ctrl+]");
+  await tui.type(words);
+  await tui.press("enter");
+  const last = tui.written.at(-1) as Written;
+  return JSON.parse(last.text) as Record<string, unknown>;
+};
+
+/** The panes a comment writes, as the short keys name them, left to right and back to front. */
+const panesOf = (comment: Record<string, unknown>): string[] => (comment["panes"] as { p: string }[]).map((pane) => pane.p);
+
 /** The Saved popup's words, as the frame draws them, and the ones a normal run never shows. */
 const SAVED = "saved";
 const MARK = "debug";
@@ -184,10 +195,75 @@ test("`ctrl-]` opens a Debug comment on the frame it was pressed on, and `enter`
   expect(comment["trail"]).toEqual([["j", "home"]]);
   // Nothing changed the settings the store keeps, so the file says nothing about them.
   expect(comment["set"]).toBeUndefined();
-  // What the last Item writes: what each Screen and each pane encodes of itself.
-  expect(comment["stack"]).toBeUndefined();
-  expect(comment["panes"]).toBeUndefined();
+  // What each Screen and each pane encodes of itself: a screen says the kind it is, and every pane
+  // says its box, the border it is drawn with, what it puts there and the keys it holds.
+  expect(comment["stack"]).toEqual([{ s: "home" }]);
+  expect(panesOf(comment)).toEqual(["top", "list", "pre", "remark", "foot"]);
+  // The list says where its keys are and what its rows are, as data: the Item's number, the Mark it
+  // wears and its title, then its author and age.
+  const list = (comment["panes"] as Record<string, unknown>[])[1] as Record<string, unknown>;
+  expect(list["t"]).toBe("Your PRs and Issues");
+  expect(list["cur"]).toBe(1);
+  const rows = list["rows"] as (string | (string | number)[])[];
+  expect(rows).toHaveLength(3);
+  expect(rows[0]).toEqual(["h", "acme/busy"]);
+  const item = rows[1] as (string | number)[];
+  expect(item[0]).toBe(7);
+  expect(item[2]).toBe("Fix the thing");
+  // The Mark's own codes, not the glyphs: the state the Item is in, then the review it waits on.
+  expect(String(item[1])).toContain("o");
+  expect(rows[2]).toBe("owner · just now");
+  // The Preview beside it says how it wraps and the rows it shows, its head as codes too.
+  const preview = (comment["panes"] as Record<string, unknown>[])[2] as Record<string, unknown>;
+  expect(preview["t"]).toBe("Preview");
+  expect(preview["wrap"]).toBe(1);
+  expect(preview["rows"]).toContainEqual(["#7", "open"]);
+  expect(preview["rows"]).toContain("Fix the thing");
+  // The footer keeps the keys the frame the comment describes held, the app's own among them.
+  expect((comment["panes"] as Record<string, unknown>[]).at(-1)).toMatchObject({
+    p: "foot",
+    keys: expect.stringContaining("ctrl-]"),
+  });
+  // What is written is shorter than the frame it describes, and carries no drawn border: the glyphs
+  // the terminal needs are the pane's fields here, not its cells.
+  expect(text.length).toBeLessThan(was.length);
+  expect(text).not.toContain("│");
   expect(was).not.toContain("Debug comment");
+});
+
+test("the `?` box is written as its box and its key set, and never the words it draws", async () => {
+  const tui = await busy();
+  await tui.press("?");
+  const comment = await write(tui, "the box covers the row under it");
+  expect(panesOf(comment)).toEqual(["top", "list", "pre", "help", "remark", "foot"]);
+  const help = (comment["panes"] as Record<string, unknown>[])[3] as Record<string, unknown>;
+  expect(help["t"]).toBe("Keys on Home");
+  expect(help["bd"]).toBe("s");
+  expect(String(help["keys"])).toContain("ctrl-]");
+  // The footer under the box is the box's own keys: the screen behind it is what they no longer reach.
+  expect((comment["panes"] as Record<string, unknown>[]).at(-1)).toMatchObject({ p: "foot", keys: "? esc" });
+  // None of the box's words are in the file.
+  expect(JSON.stringify(help)).not.toContain("move between Items");
+});
+
+test("Home at a narrow and a wide terminal writes the panes it draws, and each one inside the term", async () => {
+  const shapes = [
+    [80, 24, ["top", "list", "remark", "foot"]],
+    [200, 50, ["top", "list", "pre", "remark", "foot"]],
+  ] as const;
+  for (const [columns, rows, names] of shapes) {
+    const tui = await busy({ columns, rows });
+    const comment = await write(tui, "the rule under the top bar is one cell too high");
+    expect(comment["term"]).toEqual([columns, rows]);
+    // A narrow Home has no Preview to draw, so it has none to write: the file holds what was there.
+    expect(panesOf(comment)).toEqual([...names]);
+    for (const pane of comment["panes"] as { b: [number, number, number, number] }[]) {
+      expect(pane.b[2]).toBeGreaterThan(0);
+      expect(pane.b[3]).toBeGreaterThan(0);
+      expect(pane.b[0] + pane.b[2]).toBeLessThanOrEqual(columns);
+      expect(pane.b[1] + pane.b[3]).toBeLessThanOrEqual(rows);
+    }
+  }
 });
 
 test("`esc` and `ctrl-]` both throw the comment away without writing, and give the frame back", async () => {
@@ -266,23 +342,4 @@ test("the trail names the kind of screen a step left on top, not the one it was 
   await tui.press("enter");
   const comment = JSON.parse((tui.written[0] as Written).text) as { trail: [string, string][] };
   expect(comment.trail).toEqual([["enter", "item"]]);
-});
-
-/** A Screen this file builds for the two tests that need a kind the app's own screens do not offer. */
-const named = (title: string): Screen => ({
-  breadcrumb: () => [title],
-  draw: () => null,
-  key: () => false,
-  hints: () => "",
-  helpTitle: () => `Keys on ${title}`,
-  help: () => [],
-});
-
-test("a screen's kind is read off the name it gives its `?`, and an unnamed one is an Item page", async () => {
-  const { screenKind } = await import("./debug.ts");
-  expect(screenKind(named("Home"))).toBe("home");
-  expect(screenKind(named("Search"))).toBe("search");
-  expect(screenKind(named("Repository view"))).toBe("repo");
-  expect(screenKind(named("the Diff"))).toBe("item");
-  expect(screenKind(named("the History"))).toBe("item");
 });

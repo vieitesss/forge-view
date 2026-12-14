@@ -7,6 +7,7 @@ import type { Frame, Key, Rect } from "tui";
 import type { Clock } from "../clock.ts";
 import type { Poller } from "../poller/index.ts";
 import type { Store } from "../store/index.ts";
+import type { ScreenEncoding } from "./encode.ts";
 
 /** What a key tells the app, when it does something the screen cannot do alone. */
 export type Intent =
@@ -102,6 +103,13 @@ export interface Screen {
   key(key: Key, frame: Frame): boolean | Intent | Promise<boolean | Intent>;
   /** What the footer says this screen's own keys do. The app adds the keys every screen answers. */
   hints(): string;
+  /**
+   * What this screen puts in a Debug comment: its own entry in the `stack` — the kind it is and the
+   * fields that differ from their defaults — and the panes the last draw put on screen, as the data
+   * behind them. It sits beside `draw` because it describes what `draw` showed, and it is required
+   * so that a new screen cannot be added without saying how the file writes it.
+   */
+  encode(): ScreenEncoding;
   /**
    * The whole footer, when this screen says all of it: the app draws these words as they are and
    * appends nothing, not even the keys every screen answers. An open confirm asks its question and

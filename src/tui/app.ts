@@ -10,9 +10,10 @@ import type { Clock } from "../clock.ts";
 import type { GhTransport } from "../github/index.ts";
 import { defaultTransport, updatePullRequestBranch } from "../github/index.ts";
 import type { Poller } from "../poller/index.ts";
-import { COPIED_MS, HELP_FOOTER, commonHints, coverPanes, drawCopied, drawFooter, drawHelp, drawPopup, drawRule, drawTopBar, footerHints, helpBox, keyHelp, resetPanes, type HelpView } from "./chrome.ts";
+import { COPIED_MS, HELP_FOOTER, HELP_KEYS, commonHints, coverPanes, drawCopied, drawFooter, drawHelp, drawPopup, drawRule, drawTopBar, footerHints, helpBox, keyHelp, resetPanes, type HelpView } from "./chrome.ts";
 import { composeKey, drawComposer, remarkBox, type Composing } from "./composer.ts";
-import { DEBUG_FOOTER, DEBUG_HELP, DEBUG_MARK, DEBUG_PLACEHOLDER, DEBUG_SAVED, DEBUG_TITLE, TRAIL_LENGTH, actionOf, debugFileName, screenKind, shortId, tuiSettings, type DebugSink, type TrailStep } from "./debug.ts";
+import { DEBUG_FOOTER, DEBUG_HELP, DEBUG_MARK, DEBUG_PLACEHOLDER, DEBUG_SAVED, DEBUG_TITLE, TRAIL_LENGTH, actionOf, debugFileName, shortId, tuiSettings, type DebugSink, type TrailStep } from "./debug.ts";
+import { encodedPane, keySet, keysOf, type EncodedPane } from "./encode.ts";
 import { homeScreen, type HomeDeps } from "./home.ts";
 import { itemScreen } from "./item-view.ts";
 import { followBackground, followScheme, palette, schemeNotices } from "./palette.ts";
@@ -221,6 +222,16 @@ export function screenStack(home: Screen, deps: StackDeps): ScreenStack {
   /** The Debug comment being written, and the frame it was opened over: both null outside one. */
   let remark: Composing | null = null;
   let frozen: Cells | null = null;
+  /** The composer's box as it stands over the frozen frame, for the comment it writes. */
+  let remarkPane: EncodedPane | null = null;
+  /** The `?` box's pane as the last draw put it up, and null while it is closed or has no room. */
+  let helpPane: EncodedPane | null = null;
+  /** The top bar's corner and the footer's keys as the frame the comment describes drew them: the
+   * composer covers both, so the file keeps the frame they belong to. */
+  let corner: string | null = null;
+  let footWords = "";
+  let frozenCorner: string | null = null;
+  let frozenFoot = "";
   /** The steps that led here, in Debug mode only, and the screen each one left on top. */
   const trail: TrailStep[] = [];
   const debug = deps.debug ?? null;
@@ -236,6 +247,7 @@ export function screenStack(home: Screen, deps: StackDeps): ScreenStack {
   function endRemark(): void {
     remark = null;
     frozen = null;
+    remarkPane = null;
   }
 
   /** `ctrl-]` in Debug mode: opens the Debug comment's composer over the frozen frame, or throws the
@@ -249,6 +261,11 @@ export function screenStack(home: Screen, deps: StackDeps): ScreenStack {
     if (remarkBox(bodyOf(frame)) === null) return false;
     remark = { title: { lead: DEBUG_TITLE }, body: "", caret: 0, error: null };
     frozen = freezeFrame(frame);
+    // The comment describes the frame it was opened over, whose corner and footer the composer takes
+    // over: they are kept with the remark's own box when it is written.
+    frozenCorner = corner;
+    // The `?` box's own footer says its keys in prose, so the set it draws is the one written here.
+    frozenFoot = help ? HELP_KEYS : keysOf(footWords);
     return true;
   }
 
@@ -280,6 +297,11 @@ export function screenStack(home: Screen, deps: StackDeps): ScreenStack {
     const at = new Date(deps.clock()).toISOString();
     const id = shortId();
     const settings = debug.settings();
+    const [bar, , , foot] = split(frame.rect, "rows", [1, -1, 1, 1]) as [Rect, Rect, Rect, Rect];
+    // What each screen says of itself, and what the screen on top drew: a screen under it is not on
+    // screen, so only the one on top has panes to write.
+    const paid = stack.map((each) => each.encode());
+    const right = [DEBUG_MARK, frozenCorner].filter((each) => each !== null && each !== "").join(" · ");
     const comment = {
       v: 1,
       id,
@@ -291,8 +313,17 @@ export function screenStack(home: Screen, deps: StackDeps): ScreenStack {
       // is: an empty map and an empty list are what a run that changed nothing already says.
       ...(Object.keys(settings).length === 0 ? {} : { set: settings }),
       trail,
-      // `stack` and `panes` — what each Screen and each drawn pane encode of themselves — are the
-      // next Item's; this writes the remark, the steps that led to it, and where it was taken.
+      // The stack from Home up, each screen with the kind it gives itself and the fields that differ
+      // from their defaults, then every pane on screen: the chrome the app draws, the one on top's
+      // own panes, and the boxes that float over them.
+      stack: paid.map((each) => each.stack),
+      panes: [
+        encodedPane("top", bar, { rows: [[crumbTrail(stack).join(" › "), ...(right === "" ? [] : [right])]] }),
+        ...(paid.at(-1)?.panes ?? []),
+        ...(helpPane === null ? [] : [helpPane]),
+        ...(remarkPane === null ? [] : [remarkPane]),
+        encodedPane("foot", foot, { keys: frozenFoot }),
+      ],
     };
     try {
       debug.sink(debugFileName(at, id), JSON.stringify(comment));
@@ -311,7 +342,7 @@ export function screenStack(home: Screen, deps: StackDeps): ScreenStack {
   function record(input: Key): void {
     const action = actionOf(input);
     if (action === null) return;
-    trail.push([action, screenKind(top())]);
+    trail.push([action, top().encode().stack.s]);
     if (trail.length > TRAIL_LENGTH) trail.splice(0, trail.length - TRAIL_LENGTH);
   }
 
@@ -452,6 +483,7 @@ export function screenStack(home: Screen, deps: StackDeps): ScreenStack {
           text(frame, foot.x, foot.y, " ".repeat(foot.columns), frame.styles.style({}), foot);
           drawComposer(frame, box, remark, DEBUG_PLACEHOLDER);
           drawFooter(frame, foot, DEBUG_FOOTER, null);
+          remarkPane = encodedPane("remark", box, { bd: "s", t: DEBUG_TITLE });
           return;
         }
         // The terminal shrank past the room a box needs: it draws nothing, so it holds no keys and
@@ -469,12 +501,23 @@ export function screenStack(home: Screen, deps: StackDeps): ScreenStack {
       // second read would draw a box the panes were not made to give way to.
       const title = help ? screen.helpTitle() : "";
       const sections = help ? helpSections(screen.help()) : [];
-      if (help && helpBox(body, title, sections) !== null) coverPanes(frame);
+      // The box the keys are in is the whole of what the file says of the `?` help: its box and its
+      // key set, never the words it draws.
+      const boxed = help ? helpBox(body, title, sections) : null;
+      helpPane =
+        boxed === null
+          ? null
+          : encodedPane("help", boxed.box, {
+              bd: "s",
+              t: title,
+              keys: keySet(sections.flatMap((section) => section.entries.map(([shortcut]) => shortcut))),
+            });
+      if (boxed !== null) coverPanes(frame);
       // The body says how old the data it drew is; the corner is about what is on screen. A screen
       // that throws while drawing — the store's file gone from under its connection is how that
       // happens — leaves its error on the frame instead of ending the loop that draws it: the
       // terminal, the keys and the next frame are the owner's, and a TUI that dies tells them nothing.
-      let corner: string | null = null;
+      corner = null;
       try {
         corner = screen.draw(frame, body);
         failure = null;
@@ -498,6 +541,8 @@ export function screenStack(home: Screen, deps: StackDeps): ScreenStack {
       const hints = help
         ? HELP_FOOTER
         : (own ?? footerHints(screen.hints(), commonHints(stack.length > 1 ? "q back" : "q quit", debug !== null), foot.columns));
+      // The footer's key set goes into a Debug comment as the frame the comment describes had it.
+      footWords = hints;
       drawFooter(frame, foot, hints, warning);
       if (help) drawHelp(frame, body, title, sections, helpView);
       // The screen on top just drew itself: the mouse is the terminal's until it asks for it.

@@ -168,6 +168,7 @@ const show = (
     draw: () => null,
     key: () => ({ kind: "push", screen: page }),
     hints: () => "",
+    encode: () => ({ stack: { s: "home" }, panes: [] }),
     helpTitle: () => "",
     help: () => [],
   };
