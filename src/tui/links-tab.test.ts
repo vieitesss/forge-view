@@ -1,7 +1,8 @@
 import { afterEach, expect, test } from "bun:test";
 import { createTestApp, type Frame } from "tui";
 
-import { EPOCH, fakeClock } from "../fake-clock.ts";
+import { fakeClock } from "../fake-clock.ts";
+import { fullIssue, fullPR } from "../fixtures.ts";
 import { linkRows, type FullItem, type Item, type ItemDetail, type Link, type LinkRow, type ListedPR } from "../github/index.ts";
 import { openStore } from "../store/index.ts";
 import type { Store } from "../store/index.ts";
@@ -12,37 +13,6 @@ import { LIGHT, DARK, palette, usePalette } from "./palette.ts";
 
 /** Each test draws in the light scheme, whatever one it switched to. */
 afterEach(() => usePalette(LIGHT));
-
-/** A time before the fake clock's now, as GitHub would hand one over. */
-const ago = (ms: number): string => new Date(EPOCH - ms).toISOString();
-const MINUTE = 60_000;
-
-const pr = (repo: string, number: number, extra: Partial<FullItem> = {}): FullItem => ({
-  repo,
-  number,
-  kind: "pr",
-  title: `PR ${number}`,
-  state: "OPEN",
-  author: "owner",
-  url: `https://github.com/${repo}/pull/${number}`,
-  updatedAt: ago(6 * MINUTE),
-  body: `Body of ${number}`,
-  isDraft: false,
-  mergedAt: null,
-  closedAt: null,
-  links: [],
-  bodyHTML: "",
-  ...extra,
-});
-
-const issue = (repo: string, number: number, extra: Partial<FullItem> = {}): FullItem => ({
-  ...pr(repo, number),
-  ...extra,
-  repo,
-  number,
-  kind: "issue",
-  url: `https://github.com/${repo}/issues/${number}`,
-});
 
 const detail = (item: FullItem, extra: Partial<ItemDetail> = {}): ItemDetail => ({
   item,
@@ -67,7 +37,7 @@ const link = (number: number, kind: Link["kind"]): Link => ({ repo: "acme/busy",
 
 /** An open PR as its repository's listing carries it: the fields a row's flag slots read. */
 const listed = (repo: string, number: number, extra: Partial<ListedPR> = {}): ListedPR => ({
-  ...pr(repo, number),
+  ...fullPR(repo, number),
   checks: null,
   reviewDecision: null,
   copilot: null,
@@ -79,10 +49,10 @@ const listed = (repo: string, number: number, extra: Partial<ListedPR> = {}): Li
 const linked = (): Screen => {
   const page = show();
   page.store.track("acme/busy");
-  page.store.putItem("acme/busy", 12, detail(issue("acme/busy", 12, { title: "Pin me" })));
-  page.store.putItem("acme/busy", 20, detail(pr("acme/busy", 20, { title: "Other work" })));
-  page.store.putItem("acme/busy", 30, detail(issue("acme/busy", 30, { title: "Mentions it", links: [link(7, "mention")] })));
-  page.store.putItem("acme/busy", 7, detail(pr("acme/busy", 7, { title: "Fix the thing", links: [link(12, "closing"), link(20, "mention")] })));
+  page.store.putItem("acme/busy", 12, detail(fullIssue("acme/busy", 12, { title: "Pin me" })));
+  page.store.putItem("acme/busy", 20, detail(fullPR("acme/busy", 20, { title: "Other work" })));
+  page.store.putItem("acme/busy", 30, detail(fullIssue("acme/busy", 30, { title: "Mentions it", links: [link(7, "mention")] })));
+  page.store.putItem("acme/busy", 7, detail(fullPR("acme/busy", 7, { title: "Fix the thing", links: [link(12, "closing"), link(20, "mention")] })));
   return page;
 };
 
@@ -196,8 +166,8 @@ test("a Closing Link reads from the viewed Item's side", () => {
   // The Issue sees the same Link from the other side: the PR closes it.
   const onIssue = show({ number: 12 });
   onIssue.store.track("acme/busy");
-  onIssue.store.putItem("acme/busy", 12, detail(issue("acme/busy", 12, { title: "Pin me" })));
-  onIssue.store.putItem("acme/busy", 40, detail(pr("acme/busy", 40, { title: "Fixes it", links: [link(12, "closing")] })));
+  onIssue.store.putItem("acme/busy", 12, detail(fullIssue("acme/busy", 12, { title: "Pin me" })));
+  onIssue.store.putItem("acme/busy", 40, detail(fullPR("acme/busy", 40, { title: "Fixes it", links: [link(12, "closing")] })));
 
   onIssue.app.press("L");
   expect(onIssue.text()).toContain("closes this issue");
@@ -207,9 +177,9 @@ test("a Closing Link reads from the viewed Item's side", () => {
 test("an incoming parent Link reads as the sub-issue it is from this Item's side", () => {
   const page = show({ number: 12 });
   page.store.track("acme/busy");
-  page.store.putItem("acme/busy", 12, detail(issue("acme/busy", 12, { title: "The parent" })));
+  page.store.putItem("acme/busy", 12, detail(fullIssue("acme/busy", 12, { title: "The parent" })));
   // #50 names #12 as its parent: from #12's side, #50 is one of its sub-issues.
-  page.store.putItem("acme/busy", 50, detail(issue("acme/busy", 50, { title: "A child", links: [link(12, "parent")] })));
+  page.store.putItem("acme/busy", 50, detail(fullIssue("acme/busy", 50, { title: "A child", links: [link(12, "parent")] })));
 
   page.app.press("L");
   const row = page.screen().find((line) => line.includes("acme/busy#50"));
@@ -265,7 +235,7 @@ test("the Links list scrolls to keep the focused Link in view", () => {
   const page = show({ rows: 14 });
   page.store.track("acme/busy");
   const links = Array.from({ length: 12 }, (_, i) => link(100 + i, "mention"));
-  page.store.putItem("acme/busy", 7, detail(pr("acme/busy", 7, { links })));
+  page.store.putItem("acme/busy", 7, detail(fullPR("acme/busy", 7, { links })));
 
   page.app.press("L");
   for (let i = 0; i < 10; i += 1) page.app.press("j");
@@ -277,7 +247,7 @@ test("the Links list scrolls to keep the focused Link in view", () => {
 test("the Links focus clamps when the cached Links shrink under an open list", () => {
   const page = show();
   page.store.track("acme/busy");
-  const own = (...numbers: number[]): ItemDetail => detail(pr("acme/busy", 7, { links: numbers.map((number) => link(number, "mention")) }));
+  const own = (...numbers: number[]): ItemDetail => detail(fullPR("acme/busy", 7, { links: numbers.map((number) => link(number, "mention")) }));
   page.store.putItem("acme/busy", 7, own(10, 11, 12));
 
   page.app.press("L");
@@ -296,7 +266,7 @@ test("the Links focus clamps when the cached Links shrink under an open list", (
 test("a Link to the Item itself is left out of the list and the count", () => {
   const page = show();
   page.store.track("acme/busy");
-  page.store.putItem("acme/busy", 7, detail(pr("acme/busy", 7, { links: [link(7, "mention"), link(10, "closing")] })));
+  page.store.putItem("acme/busy", 7, detail(fullPR("acme/busy", 7, { links: [link(7, "mention"), link(10, "closing")] })));
 
   page.app.press("L");
   const text = page.text();
@@ -397,8 +367,8 @@ test("a short Links list draws a box only as wide as its content", () => {
 test("a long Link title truncates with … inside the page's edge", () => {
   const page = show({ columns: 60 });
   page.store.track("acme/busy");
-  page.store.putItem("acme/busy", 12, detail(issue("acme/busy", 12, { title: "A title far too long to fit in the box the page leaves" })));
-  page.store.putItem("acme/busy", 7, detail(pr("acme/busy", 7, { links: [link(12, "closing")] })));
+  page.store.putItem("acme/busy", 12, detail(fullIssue("acme/busy", 12, { title: "A title far too long to fit in the box the page leaves" })));
+  page.store.putItem("acme/busy", 7, detail(fullPR("acme/busy", 7, { links: [link(12, "closing")] })));
   page.app.press("L");
 
   const lines = page.screen();
@@ -418,8 +388,8 @@ test("j and k move by Link, and the focused Link keeps both its rows in the box"
   const page = show({ rows: 14 });
   page.store.track("acme/busy");
   const links = Array.from({ length: 12 }, (_, i) => link(100 + i, "mention"));
-  for (const at of links) page.store.putItem("acme/busy", at.number, detail(issue("acme/busy", at.number, { title: `Needs a look ${at.number}` })));
-  page.store.putItem("acme/busy", 7, detail(pr("acme/busy", 7, { links })));
+  for (const at of links) page.store.putItem("acme/busy", at.number, detail(fullIssue("acme/busy", at.number, { title: `Needs a look ${at.number}` })));
+  page.store.putItem("acme/busy", 7, detail(fullPR("acme/busy", 7, { links })));
 
   page.app.press("L");
   for (let i = 0; i < 10; i += 1) page.app.press("j");
@@ -445,11 +415,11 @@ test("a PR Link's title row carries the three flag slots, and an empty slot keep
     repo: "acme/busy",
     url: "https://github.com/acme/busy",
     openPRs: [listed("acme/busy", 30, { checks: "FAILURE", reviewDecision: "CHANGES_REQUESTED", copilot: { verdict: "blue", pending: false } })],
-    openIssues: [issue("acme/busy", 31, { title: "An issue it mentions" })],
+    openIssues: [fullIssue("acme/busy", 31, { title: "An issue it mentions" })],
     closedPRsLast30Days: [],
     closedLast30Days: [],
   });
-  page.store.putItem("acme/busy", 7, detail(pr("acme/busy", 7, { title: "Fix it", links: [link(30, "mention"), link(31, "mention")] })));
+  page.store.putItem("acme/busy", 7, detail(fullPR("acme/busy", 7, { title: "Fix it", links: [link(30, "mention"), link(31, "mention")] })));
   page.app.press("L");
 
   const lines = page.screen();
@@ -465,9 +435,9 @@ test("a PR Link's title row carries the three flag slots, and an empty slot keep
 test("a Closing Link another PR records reads from this PR's side, naming it", () => {
   const page = show();
   page.store.track("acme/busy");
-  page.store.putItem("acme/busy", 7, detail(pr("acme/busy", 7, { title: "Fix it" })));
+  page.store.putItem("acme/busy", 7, detail(fullPR("acme/busy", 7, { title: "Fix it" })));
   // #40 records the Closing Link that points at this PR.
-  page.store.putItem("acme/busy", 40, detail(pr("acme/busy", 40, { title: "Fixes it", links: [link(7, "closing")] })));
+  page.store.putItem("acme/busy", 40, detail(fullPR("acme/busy", 40, { title: "Fixes it", links: [link(7, "closing")] })));
   page.app.press("L");
 
   const text = page.text();

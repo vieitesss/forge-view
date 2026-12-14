@@ -1,12 +1,11 @@
-import { afterEach, expect, spyOn, test } from "bun:test";
-import * as tui from "tui";
+import { afterEach, expect, test } from "bun:test";
 import { createTestApp } from "tui";
 
 import { EPOCH } from "../fake-clock.ts";
-import type { Comment, Commit, Review } from "../github/index.ts";
+import { ago, DAY, HOUR, MINUTE } from "../fixtures.ts";
 import type { HistorySource } from "../history.ts";
-import * as proseBody from "./body.ts";
 import { createHistoryTab, drawHistory, historyCount, keyHistory, refreshHistory, type HistoryTab } from "./history-tab.ts";
+import { comments, commit, HEAD, proseWork, reviewed, said, sketchHistory } from "./history-testing.ts";
 import { NF } from "./icons.ts";
 import { markdownLines, type Lay } from "./markdown.ts";
 import { DARK, LIGHT, palette, usePalette, type Palette } from "./palette.ts";
@@ -14,91 +13,7 @@ import { DARK, LIGHT, palette, usePalette, type Palette } from "./palette.ts";
 /** Each test draws in the light scheme, whatever one it switched to. */
 afterEach(() => usePalette(LIGHT));
 
-/** A time before the fake clock's now, as GitHub would hand one over. */
-const ago = (ms: number): string => new Date(EPOCH - ms).toISOString();
-const MINUTE = 60_000;
-const HOUR = 60 * MINUTE;
-const DAY = 24 * HOUR;
-
-/** The PR's head commit: the last one the detail carries, as GitHub lists them oldest first. */
-const HEAD = "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678";
-
-const commit = (oid: string): Commit => ({
-  oid,
-  abbreviatedOid: oid.slice(0, 7),
-  headline: "Fix the thing",
-  author: "owner",
-  committedDate: ago(6 * MINUTE),
-  url: `https://github.com/acme/busy/commit/${oid}`,
-});
-
-/** One comment, on the Item or in a thread: the History lists both the same way. */
-const said = (url: string, at: string, body: string, extra: Partial<Comment> = {}): Comment => ({
-  author: "alambike",
-  body,
-  bodyHTML: "",
-  createdAt: at,
-  url: `https://github.com/acme/busy/pull/7#${url}`,
-  path: null,
-  line: null,
-  reviewId: null,
-  ...extra,
-});
-
-/** One review with a body, and the state GitHub reports for it. */
-const reviewed = (id: string, at: string, state: Review["state"], body: string, author = "alambike"): Review => ({
-  id,
-  author,
-  body,
-  bodyHTML: "",
-  state,
-  submittedAt: at,
-  url: `https://github.com/acme/busy/pull/7#${id}`,
-});
-
-/** One review thread, as GitHub hands it over: its comments oldest first. */
-const comments = (at: string, body: string, path: string | null, line: number | null, extra: Partial<Comment> = {}): Comment =>
-  said(`thread-${path}-${line}-${at}`, at, body, { path, line, ...extra });
-
-/**
- * The History the sketch draws: a commit, a comment, a review with a body and a thread it started, and
- * a second, resolved thread that no review in the list claims.
- */
-const withHistory = (extra: Partial<HistorySource> = {}): HistorySource => ({
-  commits: [{ ...commit(HEAD), headline: "test(github): cover two installations refreshing at once", committedDate: ago(2 * HOUR) }],
-  comments: [said("issuecomment-1", ago(2 * DAY), "Hit this twice in prod this week.", { author: "rgarcia-prefapp" })],
-  reviews: [reviewed("pullrequestreview-1", ago(5 * HOUR), "CHANGES_REQUESTED", "A second 401 must not be swallowed.")],
-  reviewThreads: [
-    {
-      resolved: false,
-      outdated: false,
-      path: "src/github/app/auth.ts",
-      line: 42,
-      originalLine: 42,
-      startLine: null,
-      originalStartLine: null,
-      diffSide: "RIGHT",
-      originalCommit: null,
-      comments: [
-        comments(ago(6 * HOUR), "Should this lock be per installation?", "src/github/app/auth.ts", 42, { reviewId: "pullrequestreview-1" }),
-        comments(ago(6 * HOUR - MINUTE), "Yes, keyed by installation id now.", "src/github/app/auth.ts", 42, { author: "owner", reviewId: "pullrequestreview-1" }),
-      ],
-    },
-    {
-      resolved: true,
-      outdated: true,
-      path: "src/provisioner/client.ts",
-      line: 88,
-      originalLine: 88,
-      startLine: null,
-      originalStartLine: null,
-      diffSide: "RIGHT",
-      originalCommit: null,
-      comments: [comments(ago(3 * DAY), "Is this still needed?", "src/provisioner/client.ts", 88)],
-    },
-  ],
-  ...extra,
-});
+const withHistory = (extra: Partial<HistorySource> = {}): HistorySource => ({ ...sketchHistory(), ...extra });
 
 interface Screen {
   app: ReturnType<typeof createTestApp>;
@@ -165,34 +80,6 @@ const bandOf = (page: Screen): string => {
   }
   return "";
 };
-
-/** The work a frame asks for on prose: how many bodies it turned from HTML into Markdown, and how
- * many it laid out. Every Markdown cache in the tab draws through `tui`'s `createMarkdown`, so
- * counting its `lines` counts what each cache lays out, with no seam inside the tab. */
-function proseWork() {
-  const conversions = spyOn(proseBody, "htmlToMarkdown");
-  const render = tui.createMarkdown;
-  const sources: string[] = [];
-  const layouts = spyOn(tui, "createMarkdown").mockImplementation((styles, theme) => {
-    const markdown = render(styles, theme);
-    return {
-      ...markdown,
-      lines: (source: string, columns: number) => {
-        sources.push(source);
-        return markdown.lines(source, columns);
-      },
-    };
-  });
-  return {
-    conversions: () => conversions.mock.calls.length,
-    layouts: () => sources.length,
-    laid: (source: string) => sources.filter((laid) => laid === source).length,
-    restore: () => {
-      conversions.mockRestore();
-      layouts.mockRestore();
-    },
-  };
-}
 
 test("an unfocused History draws its entries without the cursor's band, where it stood", () => {
   const focused = show(withHistory(), { rows: 40 });

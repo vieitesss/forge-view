@@ -1,8 +1,8 @@
 import { afterEach, expect, spyOn, test } from "bun:test";
 import { createTestApp, text, type Key } from "tui";
 
-import { EPOCH, fakeClock } from "../fake-clock.ts";
-import type { ListedPR } from "../github/index.ts";
+import { fakeClock } from "../fake-clock.ts";
+import { ago, pr as listedPR } from "../fixtures.ts";
 import { settle } from "../settle.ts";
 import { openStore, type Store } from "../store/index.ts";
 import { screenStack, tuiParts, type TuiDeps } from "./app.ts";
@@ -11,25 +11,7 @@ import { NF } from "./icons.ts";
 import { DARK, LIGHT, usePalette } from "./palette.ts";
 import type { HelpEntry, HelpSection, Intent, Screen } from "./screen.ts";
 
-const pr = (number: number): ListedPR => ({
-  repo: "acme/busy",
-  number,
-  kind: "pr",
-  title: `PR ${number}`,
-  state: "OPEN",
-  author: "owner",
-  url: `https://github.com/acme/busy/pull/${number}`,
-  updatedAt: new Date(EPOCH).toISOString(),
-  body: "",
-  isDraft: false,
-  mergedAt: null,
-  closedAt: null,
-  links: [],
-  checks: null,
-  reviewDecision: null,
-  copilot: { verdict: null, pending: false },
-  inFlight: true,
-});
+const pr = (number: number) => listedPR("acme/busy", number, { updatedAt: ago(0), body: "" });
 
 /** The parts over an in-memory store, with the repeating redraw handed to the test. */
 const parts = (options: { quit?: () => void; store?: Store; rows?: number; warning?: string } = {}) => {

@@ -5,65 +5,13 @@
 import { expect, test } from "bun:test";
 import { createTestApp } from "tui";
 
-import { EPOCH, fakeClock } from "../fake-clock.ts";
-import type { FullItem, Item, ItemDetail, ListedPR, RepoItems } from "../github/index.ts";
+import { fakeClock } from "../fake-clock.ts";
+import { issue, listing, pr } from "../fixtures.ts";
+import type { FullItem, Item, ItemDetail, ListedPR } from "../github/index.ts";
 import { settle } from "../settle.ts";
 import { openStore } from "../store/index.ts";
 import type { Store } from "../store/index.ts";
 import { tuiParts } from "./app.ts";
-
-const MINUTE = 60_000;
-
-/** Six minutes before the fake clock's now, so rows and the header say how old an Item is. */
-const ago = (ms: number): string => new Date(EPOCH - ms).toISOString();
-
-const pr = (repo: string, number: number, extra: Partial<ListedPR> = {}): ListedPR => ({
-  repo,
-  number,
-  kind: "pr",
-  title: `PR ${number}`,
-  state: "OPEN",
-  author: "owner",
-  url: `https://github.com/${repo}/pull/${number}`,
-  updatedAt: ago(6 * MINUTE),
-  body: `Body of ${number}`,
-  isDraft: false,
-  mergedAt: null,
-  closedAt: null,
-  links: [],
-  checks: null,
-  reviewDecision: null,
-  copilot: { verdict: null, pending: false },
-  inFlight: true,
-  ...extra,
-});
-
-const issue = (repo: string, number: number, extra: Partial<Item> = {}): Item => ({
-  repo,
-  number,
-  kind: "issue",
-  title: `Issue ${number}`,
-  state: "OPEN",
-  author: "owner",
-  url: `https://github.com/${repo}/issues/${number}`,
-  updatedAt: ago(2 * MINUTE),
-  body: `Body of ${number}`,
-  isDraft: false,
-  mergedAt: null,
-  closedAt: null,
-  links: [],
-  ...extra,
-});
-
-const listing = (repo: string, openPRs: ListedPR[], extra: Partial<RepoItems> = {}): RepoItems => ({
-  repo,
-  url: `https://github.com/${repo}`,
-  openPRs,
-  openIssues: [],
-  closedPRsLast30Days: [],
-  closedLast30Days: [],
-  ...extra,
-});
 
 /** A cached Item the page draws at once: its header is what says the page, not a loading line. */
 const detail = (item: FullItem): ItemDetail => ({

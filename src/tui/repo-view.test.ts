@@ -1,8 +1,9 @@
 import { expect, test } from "bun:test";
 import { createTestApp } from "tui";
 
-import { EPOCH, fakeClock } from "../fake-clock.ts";
-import type { Item, ListedPR, RepoItems } from "../github/index.ts";
+import { fakeClock } from "../fake-clock.ts";
+import { issue, listing, pr } from "../fixtures.ts";
+import type { RepoItems } from "../github/index.ts";
 import { CLOSED_WINDOW, NO_CLOSED_ISSUES, NO_CLOSED_PRS, NO_OPEN_ISSUES, NO_OPEN_PRS } from "../repo.ts";
 import { openStore } from "../store/index.ts";
 import type { Store } from "../store/index.ts";
@@ -13,58 +14,6 @@ import { homeScreen } from "./home.ts";
 import { NF } from "./icons.ts";
 import { LIGHT } from "./palette.ts";
 import { PREVIEW_MIN_COLUMNS } from "./preview.ts";
-
-/** Six minutes before the fake clock's now, so rows and the Preview say how old an Item is. */
-const ago = (ms: number): string => new Date(EPOCH - ms).toISOString();
-const MINUTE = 60_000;
-
-const pr = (repo: string, number: number, extra: Partial<ListedPR> = {}): ListedPR => ({
-  repo,
-  number,
-  kind: "pr",
-  title: `PR ${number}`,
-  state: "OPEN",
-  author: "owner",
-  url: `https://github.com/${repo}/pull/${number}`,
-  updatedAt: ago(6 * MINUTE),
-  body: `Body of ${number}`,
-  isDraft: false,
-  mergedAt: null,
-  closedAt: null,
-  links: [],
-  checks: null,
-  reviewDecision: null,
-  copilot: { verdict: null, pending: false },
-  inFlight: true,
-  ...extra,
-});
-
-const issue = (repo: string, number: number, extra: Partial<Item> = {}): Item => ({
-  repo,
-  number,
-  kind: "issue",
-  title: `Issue ${number}`,
-  state: "OPEN",
-  author: "owner",
-  url: `https://github.com/${repo}/issues/${number}`,
-  updatedAt: ago(2 * MINUTE),
-  body: `Body of ${number}`,
-  isDraft: false,
-  mergedAt: null,
-  closedAt: null,
-  links: [],
-  ...extra,
-});
-
-const listing = (repo: string, openPRs: ListedPR[], extra: Partial<RepoItems> = {}): RepoItems => ({
-  repo,
-  url: `https://github.com/${repo}`,
-  openPRs,
-  openIssues: [],
-  closedPRsLast30Days: [],
-  closedLast30Days: [],
-  ...extra,
-});
 
 interface Screen {
   app: ReturnType<typeof createTestApp>;
@@ -578,7 +527,6 @@ test("gp shows the PRs tab and gi the Issues tab, and `gg` still goes to the fir
   screen.app.press("g");
   expect(focused(12)).toBe(true);
 });
-
 
 test("the footer is the screen's own keys, then the ones every screen answers", async () => {
   const screen = await repoView({ columns: 160, rows: 30 });

@@ -1,0 +1,9 @@
+{
+  "path": ["src"],
+  "pattern": "**/*.test.ts",
+  "minTokens": 100,
+  "exitCode": 1,
+  "gitignore": true,
+  "reporters": ["console"],
+  "noTips": true
+}

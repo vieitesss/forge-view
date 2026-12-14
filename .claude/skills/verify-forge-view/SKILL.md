@@ -90,6 +90,17 @@ bun run fvv stop
 
 Keys are sent one write each, and after `Escape` (or `C-[`) `fvv` waits 0.1 s before the next one, so the next key arrives on its own. Glued to the Escape it would be read as an alt chord: `Escape R` arrives as alt-R and closes nothing. Flags go before the keys and are `-l` (literal text) and `-H` (hex) only; `--` ends them, so a key starting with `-` still arrives (`fvv keys -- -x`, and a lone `-` is a key), and `fvv keys -l Escape` sends those six characters with no wait, because it is not the Escape key. To watch the TUI yourself, attach to the socket `fvv start` printed: `tmux -L <socket> attach -t "=<session>:"`. Detach with `C-b d`.
 
+**Modified keys and the mouse** go in as the raw sequences the TUI reads, sent with `-l`. tmux
+sends `S-Enter` as a plain `\r`, so `shift-enter` goes as its CSI-u form. A mouse drag is SGR
+reports: press, motion, release; `X;Y` is 1-based column;row.
+
+```sh
+bun run fvv keys -l $'\x1b[13;2u'  # shift-enter
+bun run fvv keys -l $'\x1b[<0;81;2M'  # left button down at column 81, row 2
+bun run fvv keys -l $'\x1b[<32;96;2M'  # drag to column 96
+bun run fvv keys -l $'\x1b[<0;96;2m'  # release (lowercase m)
+```
+
 **Suspend and resume.** `bun run fvv keys C-z` gives the terminal back and leaves the TUI waiting to
 be continued: the pane runs the TUI as its own command, so no shell job holds it and `fg` would have
 nothing to continue. Continue it, and the screen draws again:

@@ -13,6 +13,54 @@ const json = (data: unknown): { status: number; body: string; stderr: string; he
 const at = "2026-11-20T10:00:00Z";
 const longBody = `Closes #3 and relates to other/tools#4.\n\n${"context ".repeat(60)}`;
 
+/** A PR page with no comments, threads, reviews, checks or commits; `extra` adds fields to the
+ * pullRequest node. */
+const prPage = (extra: Record<string, unknown>): GhTransport => async (request) => {
+  if (request.path !== "graphql") return json([]);
+  return json({
+    data: {
+      repository: {
+        nameWithOwner: "acme/widgets",
+        pullRequest: {
+          number: 7,
+          title: "Add gizmo",
+          state: "OPEN",
+          url: "https://github.com/acme/widgets/pull/7",
+          updatedAt: at,
+          body: "b",
+          author: { login: "vieitesss" },
+          comments: { pageInfo: { hasNextPage: false, endCursor: null }, nodes: [] },
+          reviewThreads: { pageInfo: { hasNextPage: false, endCursor: null }, nodes: [] },
+          reviews: { pageInfo: { hasNextPage: false, endCursor: null }, nodes: [] },
+          statusCheckRollup: null,
+          commits: { nodes: [] },
+          ...extra,
+        },
+      },
+    },
+  });
+};
+
+/** An issue page with no comments. */
+const issuePage: GhTransport = async () =>
+  json({
+    data: {
+      repository: {
+        nameWithOwner: "acme/widgets",
+        issue: {
+          number: 3,
+          title: "Gizmo is missing",
+          state: "OPEN",
+          url: "https://github.com/acme/widgets/issues/3",
+          updatedAt: at,
+          body: "b",
+          author: { login: "reporter" },
+          comments: { pageInfo: { hasNextPage: false, endCursor: null }, nodes: [] },
+        },
+      },
+    },
+  });
+
 test("a PR page carries the full body, comments, threads, checks, commits and file patches (author: login, else git name, else null)", async () => {
   const calls: string[] = [];
 
@@ -646,103 +694,19 @@ test("a PR's reviews are fetched with the PR, paginated, and mapped (author, bod
 });
 
 test("a PR page carries Copilot's status, and an issue page has none", async () => {
-  const prTransport: GhTransport = async (request) => {
-    if (request.path !== "graphql") return json([]);
-    return json({
-      data: {
-        repository: {
-          nameWithOwner: "acme/widgets",
-          pullRequest: {
-            number: 7,
-            title: "Add gizmo",
-            state: "OPEN",
-            url: "https://github.com/acme/widgets/pull/7",
-            updatedAt: at,
-            body: "b",
-            author: { login: "vieitesss" },
-            comments: { pageInfo: { hasNextPage: false, endCursor: null }, nodes: [] },
-            reviewThreads: { pageInfo: { hasNextPage: false, endCursor: null }, nodes: [] },
-            reviews: { pageInfo: { hasNextPage: false, endCursor: null }, nodes: [] },
-            copilotReviews: { nodes: [{ body: "### \u{1F7E2} Approval recommended" }] },
-            reviewRequests: {
-              nodes: [{ requestedReviewer: { __typename: "Bot", login: "copilot-pull-request-reviewer" } }],
-            },
-            statusCheckRollup: null,
-            commits: { nodes: [] },
-          },
-        },
-      },
-    });
-  };
-  const issueTransport: GhTransport = async () =>
-    json({
-      data: {
-        repository: {
-          nameWithOwner: "acme/widgets",
-          issue: {
-            number: 3,
-            title: "Gizmo is missing",
-            state: "OPEN",
-            url: "https://github.com/acme/widgets/issues/3",
-            updatedAt: at,
-            body: "b",
-            author: { login: "reporter" },
-            comments: { pageInfo: { hasNextPage: false, endCursor: null }, nodes: [] },
-          },
-        },
-      },
-    });
+  const prTransport = prPage({
+    copilotReviews: { nodes: [{ body: "### \u{1F7E2} Approval recommended" }] },
+    reviewRequests: {
+      nodes: [{ requestedReviewer: { __typename: "Bot", login: "copilot-pull-request-reviewer" } }],
+    },
+  });
 
   expect((await fetchItem("acme/widgets", "pr", 7, prTransport)).copilot).toEqual({ verdict: "green", pending: true });
-  expect((await fetchItem("acme/widgets", "issue", 3, issueTransport)).copilot).toBeNull();
+  expect((await fetchItem("acme/widgets", "issue", 3, issuePage)).copilot).toBeNull();
 });
 
 test("a PR page carries its merge state and whether the owner may update its branch; an issue page has none", async () => {
-  const pageOf = (merge: Record<string, string | boolean>): GhTransport => async (request) => {
-    if (request.path !== "graphql") return json([]);
-    return json({
-      data: {
-        repository: {
-          nameWithOwner: "acme/widgets",
-          pullRequest: {
-            number: 7,
-            title: "Add gizmo",
-            state: "OPEN",
-            url: "https://github.com/acme/widgets/pull/7",
-            updatedAt: at,
-            body: "b",
-            author: { login: "vieitesss" },
-            comments: { pageInfo: { hasNextPage: false, endCursor: null }, nodes: [] },
-            reviewThreads: { pageInfo: { hasNextPage: false, endCursor: null }, nodes: [] },
-            reviews: { pageInfo: { hasNextPage: false, endCursor: null }, nodes: [] },
-            statusCheckRollup: null,
-            commits: { nodes: [] },
-            ...merge,
-          },
-        },
-      },
-    });
-  };
-  const issueTransport: GhTransport = async () =>
-    json({
-      data: {
-        repository: {
-          nameWithOwner: "acme/widgets",
-          issue: {
-            number: 3,
-            title: "Gizmo is missing",
-            state: "OPEN",
-            url: "https://github.com/acme/widgets/issues/3",
-            updatedAt: at,
-            body: "b",
-            author: { login: "reporter" },
-            comments: { pageInfo: { hasNextPage: false, endCursor: null }, nodes: [] },
-          },
-        },
-      },
-    });
-
-  const behind = pageOf({ mergeable: "CONFLICTING", mergeStateStatus: "DIRTY", viewerCanUpdateBranch: false });
+  const behind = prPage({ mergeable: "CONFLICTING", mergeStateStatus: "DIRTY", viewerCanUpdateBranch: false });
   expect((await fetchItem("acme/widgets", "pr", 7, behind)).merge).toEqual({
     mergeable: "CONFLICTING",
     status: "DIRTY",
@@ -750,14 +714,14 @@ test("a PR page carries its merge state and whether the owner may update its bra
   });
 
   // A value GitHub adds later is unknown, not a name this app prints.
-  const novel = pageOf({ mergeable: "MERGEABLE", mergeStateStatus: "SOMETHING_NEW", viewerCanUpdateBranch: true });
+  const novel = prPage({ mergeable: "MERGEABLE", mergeStateStatus: "SOMETHING_NEW", viewerCanUpdateBranch: true });
   expect((await fetchItem("acme/widgets", "pr", 7, novel)).merge).toEqual({
     mergeable: "MERGEABLE",
     status: null,
     viewerCanUpdateBranch: true,
   });
 
-  expect((await fetchItem("acme/widgets", "issue", 3, issueTransport)).merge).toBeNull();
+  expect((await fetchItem("acme/widgets", "issue", 3, issuePage)).merge).toBeNull();
   // The listing's query stays as it is: its cost limit is tight on big repositories.
   expect(PR_QUERY).toContain("mergeable");
   expect(PR_QUERY).toContain("mergeStateStatus");
