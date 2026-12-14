@@ -695,8 +695,12 @@ test("`ctrl-]` writes a comment while a Note is typed, and the Note comes back a
   const typing = await tui.press("c");
   expect(typing).toContain("Note on src/claims.ts");
   await tui.type("Remember the retry");
-  // The app's key reaches over the Note's box, whose frame is frozen while the comment is written.
-  expect(await tui.press("ctrl+]")).toContain("Debug comment");
+  // The app's key reaches over the Note's box, whose frame is frozen while the comment is pointed at
+  // and written: pointing takes the keys first, and `enter` moves on to the comment itself.
+  const pointed = await tui.press("ctrl+]");
+  expect(pointed).toContain(POINTING);
+  expect(pointed).toContain("Remember the retry");
+  expect(await tui.press("enter")).toContain("Debug comment");
   await tui.type("the box is one cell too tall");
   await tui.press("enter");
   const comment = JSON.parse((tui.written.at(-1) as Written).text) as Record<string, unknown>;
