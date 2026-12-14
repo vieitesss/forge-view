@@ -851,10 +851,12 @@ test("`?` names the screen and groups its keys, and lists every key the reposito
   }
 });
 
-/** Writes one Debug comment over the frame the app shows now, and parses the file it made. */
+/** Writes one Debug comment over the frame the app shows now, and parses the file it made: `enter`
+ * past pointing, with no rectangle, then the remark itself. */
 const debugComment = async (screen: Screen, words: string): Promise<Record<string, unknown>> => {
   screen.app.press("ctrl+]");
   screen.text();
+  screen.app.press("enter");
   screen.app.type(words);
   screen.text();
   screen.app.press("enter");
