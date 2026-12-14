@@ -8,7 +8,7 @@ import { expect, test } from "bun:test";
 import { createTestApp } from "tui";
 
 import { EPOCH, fakeClock } from "../fake-clock.ts";
-import type { Comment, Commit, ItemDetail, ListedPR, RepoItems } from "../github/index.ts";
+import type { ChangedFile, Comment, Commit, ItemDetail, ListedPR, RepoItems } from "../github/index.ts";
 import { settle } from "../settle.ts";
 import { openStore, type Store } from "../store/index.ts";
 import { tuiParts } from "./app.ts";
@@ -75,6 +75,24 @@ const itemDetail = (): ItemDetail => ({
   files: [],
   commits: [COMMIT],
 });
+
+/** A code line longer than the Diff's pane, so its row is cut at the edge. */
+const LONG_LINE = Array.from({ length: 12 }, (_, i) => `word${i}`).join(" ");
+
+/** The PR's two changed files: one patch with an added, a removed and a cut line, and one GitHub sent
+ * no patch for. */
+const DIFF_FILES: ChangedFile[] = [
+  {
+    path: "src/claims.ts",
+    additions: 2,
+    deletions: 1,
+    patch: ["@@ -1,3 +1,4 @@", " ctx one", "-old line", "+new line", `+${LONG_LINE}`].join("\n"),
+  },
+  { path: "pnpm-lock.yaml", additions: 0, deletions: 0, patch: null },
+];
+
+/** The detail of a PR whose Diff tab has something to draw: `DIFF_FILES` under `itemDetail()`'s prose. */
+const diffDetail = (): ItemDetail => ({ ...itemDetail(), files: DIFF_FILES });
 
 /** Home's listing: one repository, with the one PR in it. */
 const listing = (): RepoItems => ({
@@ -586,4 +604,114 @@ test("the trail names the kind of screen a step left on top, not the one it was 
   await tui.press("enter");
   const comment = JSON.parse((tui.written[0] as Written).text) as { trail: [string, string][] };
   expect(comment.trail).toEqual([["enter", "item"]]);
+});
+
+/** The Item page of a PR whose Diff has something to draw, on the Diff's own tab. */
+const onTheDiff = async (options: { columns?: number; rows?: number } = {}): Promise<Tui> => {
+  const tui = await busy(options);
+  tui.store.putItem("acme/busy", 7, diffDetail());
+  await tui.press("enter");
+  await tui.press("3");
+  return tui;
+};
+
+test("the Diff writes its file list and its hunk view as data, row by row", async () => {
+  const tui = await onTheDiff({ columns: 200, rows: 50 });
+  const comment = await write(tui, "the mark sits on the sign");
+  // The Diff's own two panes are the Diff's to write, in the order it draws them.
+  expect(panesOf(comment)).toEqual(["top", "head", "over", "hist", "tree", "patch", "remark", "foot"]);
+  // The file list: its box, its title, and one row per file as drawn — the path, the counts beside it.
+  const tree = paneOf(comment, "tree");
+  expect(tree).toMatchObject({ bd: "s", t: "Files", cur: 0 });
+  const treeRows = tree["rows"] as (string | number)[][];
+  expect(treeRows).toContainEqual(["src/claims.ts", "+2 −1"]);
+  expect(treeRows).toContainEqual(["pnpm-lock.yaml", "+0 −0"]);
+  // The hunk view: its box and the tab's title, then the file and the lines as data — the line
+  // numbers each side, the text, and the row a Comment covers marked with its short code.
+  const patch = paneOf(comment, "patch");
+  expect(patch).toMatchObject({ bd: "s", t: "3 Diff" });
+  const patchRows = patch["rows"] as (string | (string | number)[])[];
+  expect(patchRows).toContainEqual(["src/claims.ts", "+2 −1"]);
+  expect(patchRows).toContain("@@ -1,3 +1,4 @@");
+  expect(patchRows).toContainEqual([1, 1, "ctx one", "ctx one"]);
+  expect(patchRows).toContainEqual([2, 2, "old line", "new line"]);
+  // A line too long for the pane is shown cut, and keeps its whole text in `cut`, by its row.
+  const cut = patch["cut"] as Record<string, string>;
+  const at = Number(Object.keys(cut).find((each) => cut[each] === LONG_LINE));
+  expect(at).toBeGreaterThanOrEqual(0);
+  const cutRow = patchRows[at] as (string | number)[];
+  expect(cutRow[1]).toBe(3);
+  expect(LONG_LINE.startsWith(String(cutRow[2]))).toBe(true);
+  expect(String(cutRow[2]).length).toBeLessThan(LONG_LINE.length);
+});
+
+test("the Diff and the Note composer over it are written inside the term and shorter than the frame", async () => {
+  const shapes = [
+    [80, 24],
+    [200, 50],
+  ] as const;
+  for (const [columns, rows] of shapes) {
+    for (const note of [false, true]) {
+      const tui = await onTheDiff({ columns, rows });
+      if (note) {
+        // The patch takes the keys, its cursor goes to a code row `c` writes a Note on, and the box is
+        // open over the Diff when the Debug comment is written.
+        await tui.press("tab");
+        await tui.press("j");
+        await tui.press("j");
+        await tui.press("c");
+        await tui.type("Ask what the retry costs.");
+      }
+      const was = await tui.text();
+      const comment = await write(tui, "the note box covers the line under it");
+      const text = (tui.written.at(-1) as Written).text;
+      expect(comment["term"]).toEqual([columns, rows]);
+      // The panes the Diff draws, and the Note's box over it when it is open, all inside the term.
+      expect(panesOf(comment)).toContain("tree");
+      expect(panesOf(comment)).toContain("patch");
+      expect(panesOf(comment).includes("note")).toBe(note);
+      for (const pane of comment["panes"] as { p: string; b: [number, number, number, number] }[]) {
+        expect(pane.b[2]).toBeGreaterThan(0);
+        expect(pane.b[3]).toBeGreaterThan(0);
+        expect(pane.b[0] + pane.b[2]).toBeLessThanOrEqual(columns);
+        expect(pane.b[1] + pane.b[3]).toBeLessThanOrEqual(rows);
+      }
+      // Both Diff panes carry rows, and so does the Note's box: an empty one was never read.
+      for (const name of ["tree", "patch"] as const) {
+        expect((paneOf(comment, name)["rows"] as unknown[]).length).toBeGreaterThan(0);
+      }
+      if (note) expect((paneOf(comment, "note")["rows"] as unknown[]).length).toBeGreaterThan(0);
+      // The encoded state stays shorter than the frame it describes, box or no box.
+      expect(text.length).toBeLessThan(was.length);
+    }
+  }
+});
+
+test("`ctrl-]` writes a comment while a Note is typed, and the Note comes back as it was", async () => {
+  const tui = await onTheDiff({ columns: 120, rows: 30 });
+  await tui.press("tab");
+  await tui.press("j");
+  await tui.press("j");
+  const typing = await tui.press("c");
+  expect(typing).toContain("Note on src/claims.ts");
+  await tui.type("Remember the retry");
+  // The app's key reaches over the Note's box, whose frame is frozen while the comment is pointed at
+  // and written: pointing takes the keys first, and `enter` moves on to the comment itself.
+  const pointed = await tui.press("ctrl+]");
+  expect(pointed).toContain(POINTING);
+  expect(pointed).toContain("Remember the retry");
+  expect(await tui.press("enter")).toContain("Debug comment");
+  await tui.type("the box is one cell too tall");
+  await tui.press("enter");
+  const comment = JSON.parse((tui.written.at(-1) as Written).text) as Record<string, unknown>;
+  // The Note's box is written as its box, its title and the lines it drew, the typed one among them.
+  const note = paneOf(comment, "note");
+  expect(String(note["t"])).toContain("Note on src/claims.ts");
+  expect(note["bd"]).toBe("s");
+  expect(note["rows"]).toContain("Remember the retry");
+  // What was being typed is still there, with the box's own footer back.
+  const back = await tui.text();
+  expect(back).toContain("Remember the retry");
+  expect(back).toContain("enter new line · ctrl+s save · esc discard");
+  expect(back).not.toContain("enter save · alt-enter new line · esc cancel");
 });

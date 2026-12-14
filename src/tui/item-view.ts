@@ -779,13 +779,13 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
      * the page says its box and its title, the tab's own module the rows that land in it. */
     const openTab = (tab: Tab, box: Rect): void => {
       if (tab === "diff") {
-        // The Diff's own panes are the next Item's: the comment says what the page draws of it, the
-        // box it takes and the title line over it, and nothing of the tree or the file yet.
-        log.open("diff", box);
-        // The Diff draws what GitHub sent: a file with no patch says so itself, and a PR with no files
-        // draws nothing at all, so the page adds no empty state of its own.
-        if (detail === null) loading(box);
-        else if (box.rows > 0) {
+        // A page with no detail yet has no Diff to draw: the box it takes says the page is waiting. The
+        // Diff draws its own panes otherwise — the file list and the patch, or the Note being written
+        // over them — and writes them to the comment itself.
+        if (detail === null) {
+          log.open("diff", box);
+          loading(box);
+        } else if (box.rows > 0) {
           const view = diffFor(detail);
           // The composer stands over the whole pane and takes every key: the panes under it give up the
           // border that says the keys are theirs. A pane too small for the box closes it here, before
@@ -793,8 +793,8 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
           const writing = view.composer === null ? null : composerBox(box);
           if (view.composer !== null && writing === null) view.composer = null;
           if (writing) coverPanes(frame);
-          drawDiff(frame, box, view, theme, now, titleOf("diff"));
-          if (writing !== null && view.composer !== null) drawComposer(frame, writing, view.composer);
+          drawDiff(frame, box, view, theme, now, titleOf("diff"), log);
+          if (writing !== null && view.composer !== null) drawComposer(frame, writing, view.composer, "", log);
         }
         return;
       }

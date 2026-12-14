@@ -9,6 +9,7 @@ import { truncate, clusterAt, clusterEnd, createTextEditing, text, widthOf, wrap
 import type { NoteAnchor } from "../notes.ts";
 import { spacesForTabs, stretchStarts } from "./cells.ts";
 import { borderRoom, drawFloatingBox } from "./chrome.ts";
+import type { PaneSink } from "./encode.ts";
 
 /** The edits a line of the body answers to: the arrows, Home/End, a word at a time, and the ctrl and
  * alt bindings `tui` names (see `docs/tui-keymap.md`). An edit never breaks a line: the body's lines
@@ -183,12 +184,15 @@ function bodyRows(body: string, columns: number): BodyRow[] {
  * and the caret where it stands in it. An empty body says `placeholder` where the first row of it
  * would be, so a box opened on nothing says what it is for.
  */
-export function drawComposer(frame: Frame, box: Rect, composer: Composing, placeholder = ""): void {
+export function drawComposer(frame: Frame, box: Rect, composer: Composing, placeholder = "", log?: PaneSink): void {
   const { styles } = frame;
   const error = composer.error ?? "";
   // The border's note takes its columns first, so the title is measured against what is left: a narrow
   // box shortens the path and never the lines the Note is written on.
   const { title: room } = borderRoom(box, error);
+  // The box a Debug comment reads: what stands over the screen holding the keys, and the title it says
+  // it is writing, as its border draws it.
+  log?.open("note", box, { bd: "s", t: titleOf(composer.title, room) });
   const inner = drawFloatingBox(frame, box, { title: titleOf(composer.title, room), note: error }, box);
   if (inner.columns <= 0 || inner.rows <= 0) return;
   const plain = styles.style({});
@@ -211,7 +215,12 @@ export function drawComposer(frame: Frame, box: Rect, composer: Composing, place
   }
   for (let i = top; i < Math.min(rows.length, top + inner.rows); i++) {
     text(frame, inner.x, inner.y + i - top, rows[i]!.text, plain, inner);
+    // The rows the box shows of the body, in the window its caret is in, as a Debug comment reads them.
+    log?.line(rows[i]!.text);
   }
+  // The row the caret stands on and the body's scroll, in rows from the box's first, as the file
+  // writes them.
+  log?.at({ cur: on - top, sc: top });
   const row = rows[on]!;
   const x = inner.x + widthOf(body.slice(row.at < 0 ? caret : row.at, caret));
   const y = inner.y + on - top;
