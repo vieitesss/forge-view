@@ -12,7 +12,6 @@ import { createTestApp } from "tui";
 import { EPOCH, fakeClock } from "../fake-clock.ts";
 import type { ChangedFile, Commit, FullItem, ItemDetail, ListedPR, RepoItems } from "../github/index.ts";
 import { openStore } from "../store/index.ts";
-import type { Store } from "../store/index.ts";
 import { screenStack } from "./app.ts";
 import { homeScreen } from "./home.ts";
 import { itemScreen } from "./item-view.ts";
@@ -49,19 +48,7 @@ const item = (): FullItem => ({
 
 /** The same PR as Home's listing carries it: In flight, which is what puts it on Home. */
 const listed = (): ListedPR => ({
-  repo: "acme/busy",
-  number: NUMBER,
-  kind: "pr",
-  title: "Fix the thing",
-  state: "OPEN",
-  author: "owner",
-  url: `https://github.com/acme/busy/pull/${NUMBER}`,
-  updatedAt: ago(6 * MINUTE),
-  body: "# Why\n\nBecause it is broken.",
-  isDraft: false,
-  mergedAt: null,
-  closedAt: null,
-  links: [],
+  ...item(),
   checks: null,
   reviewDecision: null,
   copilot: null,
@@ -113,7 +100,6 @@ const detail = (): ItemDetail => ({
 });
 
 interface Tui {
-  app: ReturnType<typeof createTestApp>;
   /** Every setting the screen wrote through the store, in order: what a key that wrote one left. */
   settings: string[];
   /** The screen on top now: what the frame draws, and what its `?` draws. */
@@ -175,7 +161,6 @@ const build = async (columns: number): Promise<Tui> => {
   // and no row under the keys: draw the first frame here, as the app does.
   screen();
   return {
-    app,
     settings,
     top: () => stack.screens().at(-1)!,
     screen,
