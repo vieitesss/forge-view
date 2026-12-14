@@ -11,4 +11,5 @@
 - Tests inject fakes for `gh` and the Clock: copy the setup in `src/tui/search-screen.test.ts`.
 - Driving the app as proof (private instances, TUI snaps): `.claude/skills/verify-forge-view/SKILL.md`;
   start a session with `bun run fvv selftest`.
+- Debug comments (finding, reading, reproducing, resolving): `.claude/skills/debug-comments/SKILL.md`.
 - Review rules beyond the gate: `CODING_STANDARDS.md`.
