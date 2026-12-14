@@ -22,8 +22,17 @@ import { PREVIEW_MIN_COLUMNS } from "./preview.ts";
 const SKILL = ".claude/skills/verify-forge-view";
 const ROOT = join(import.meta.dir, "../..");
 
-/** The command the skill waits with: `fvv wait "…"`, as its notes spell it. */
-const WAIT = /fvv wait "([^"]+)"/g;
+/** A `fvv wait` argument: `"quoted words"`, or the one bare word the skill's ready check waits
+ * with (SKILL.md: `bun run fvv wait Home 90`). */
+const WAIT = /fvv wait (?:"([^"]+)"|(\S+))/g;
+
+/** The words one skill file waits for, quoted or bare. The helper script's usage line spells its
+ * argument `fvv wait <text> [seconds]`, a placeholder and not a wait the skill makes, so a word in
+ * angle brackets is not one. */
+const waitsIn = (text: string): string[] =>
+  [...text.matchAll(WAIT)]
+    .map(([, quoted, bare]) => quoted ?? bare!)
+    .filter((words) => !words.startsWith("<"));
 
 /** The skill's own files: its SKILL.md, the feature notes and the helper script. */
 const skillFiles = (): string[] => [...new Bun.Glob("**/*").scanSync(join(ROOT, SKILL))].sort();
@@ -32,9 +41,7 @@ const skillFiles = (): string[] => [...new Bun.Glob("**/*").scanSync(join(ROOT, 
 const waits = (): Map<string, string> => {
   const found = new Map<string, string>();
   for (const file of skillFiles()) {
-    const text = readFileSync(join(ROOT, SKILL, file), "utf8");
-    for (const match of text.matchAll(WAIT)) {
-      const words = match[1]!;
+    for (const words of waitsIn(readFileSync(join(ROOT, SKILL, file), "utf8"))) {
       if (!found.has(words)) found.set(words, file);
     }
   }
@@ -307,4 +314,11 @@ test("each wait string the verify skill waits for is on the screen it waits on",
   }
 
   expect(broken).toEqual([]);
+});
+
+test("a wait written without quotes is read too", () => {
+  // SKILL.md's ready check names the word bare, with the seconds after it.
+  expect(waitsIn("bun run fvv wait Home 90")).toEqual(["Home"]);
+  // The helper script's usage line is a placeholder for the argument, not a wait the skill makes.
+  expect(waitsIn("#   fvv wait <text> [seconds]          Wait until <text> is on the TUI screen")).toEqual([]);
 });
