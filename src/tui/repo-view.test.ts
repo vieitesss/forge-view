@@ -8,6 +8,7 @@ import { openStore } from "../store/index.ts";
 import type { Store } from "../store/index.ts";
 import { screenStack } from "./app.ts";
 import { tuiSettings } from "./debug.ts";
+import { expectCommentFits, paneOf, panesOf, writeDebugComment as debugComment } from "./debug-testing.ts";
 import { homeScreen } from "./home.ts";
 import { NF } from "./icons.ts";
 import { LIGHT } from "./palette.ts";
@@ -77,6 +78,8 @@ interface Screen {
   opened: string[];
   /** Every Debug comment the sink took, in order: the file's name and the JSON that went into it. */
   written: { fileName: string; text: string }[];
+  press: (shortcut: string) => string;
+  type: (words: string) => string;
   screen: () => string[];
   text: () => string;
 }
@@ -133,7 +136,15 @@ const show = (options: { columns?: number; rows?: number; errors?: Record<string
     app.settle();
     return app.screen();
   };
-  return { app, store, clock, refreshed, missing, opened, written, screen: () => settle(), text: () => settle().join("\n") };
+  const press = (shortcut: string): string => {
+    app.press(shortcut);
+    return settle().join("\n");
+  };
+  const type = (words: string): string => {
+    app.type(words);
+    return settle().join("\n");
+  };
+  return { app, store, clock, refreshed, missing, opened, written, press, type, screen: () => settle(), text: () => settle().join("\n") };
 };
 
 /**
@@ -851,22 +862,6 @@ test("`?` names the screen and groups its keys, and lists every key the reposito
   }
 });
 
-/** Writes one Debug comment over the frame the app shows now, and parses the file it made: `enter`
- * past pointing, with no rectangle, then the remark itself. */
-const debugComment = async (screen: Screen, words: string): Promise<Record<string, unknown>> => {
-  screen.app.press("ctrl+]");
-  screen.text();
-  screen.app.press("enter");
-  screen.app.type(words);
-  screen.text();
-  screen.app.press("enter");
-  const last = screen.written.at(-1);
-  return JSON.parse(last!.text) as Record<string, unknown>;
-};
-
-/** The panes a comment writes, as the short keys name them, back to front. */
-const panesOf = (comment: Record<string, unknown>): Record<string, unknown>[] => comment["panes"] as Record<string, unknown>[];
-
 test("a Repository view encodes the panes it draws, shorter than the frame they describe, at 80 and at 200 columns", async () => {
   const shapes = [
     [80, 24, ["list"]],
@@ -877,25 +872,13 @@ test("a Repository view encodes the panes it draws, shorter than the frame they 
     // The frame the comment describes, before the composer floats over it.
     const was = screen.text();
     const comment = await debugComment(screen, "the Preview's body starts one row too low");
+    const text = screen.written.at(-1)!.text;
 
-    expect(comment["term"]).toEqual([columns, rows]);
     // The screen's own panes as it drew them, between the chrome the app writes around it. A narrow
     // Repository view has no Preview beside the list to write.
-    const panes = panesOf(comment);
-    expect(panes.map((pane) => pane["p"])).toEqual(["top", ...drawn, "remark", "foot"]);
-    for (const pane of panes) {
-      const box = pane["b"] as [number, number, number, number];
-      expect(box[2]).toBeGreaterThan(0);
-      expect(box[3]).toBeGreaterThan(0);
-      expect(box[0] + box[2]).toBeLessThanOrEqual(columns);
-      expect(box[1] + box[3]).toBeLessThanOrEqual(rows);
-    }
+    expect(panesOf(comment)).toEqual(["top", ...drawn, "remark", "foot"]);
     // Every pane the screen drew carries the rows that were in it, never an empty list or Preview.
-    for (const name of drawn) {
-      const pane = panes.find((each) => each["p"] === name)!;
-      expect((pane["rows"] as unknown[]).length).toBeGreaterThan(0);
-    }
-    expect(JSON.stringify(comment).length).toBeLessThan(was.length);
+    expectCommentFits(comment, { columns, rows, frame: was, text, rowsIn: drawn });
   }
 });
 
@@ -913,18 +896,17 @@ test("a Repository view writes its stack and its panes as a Debug comment", asyn
   const comment = await debugComment(screen, "the closed list's window line sits one row too low");
 
   expect(comment["stack"]).toEqual([{ s: "home" }, { s: "repo", r: "acme/busy", tab: "issues", list: "closed", f: "preview" }]);
-  const panes = panesOf(comment);
-  expect(panes.map((pane) => pane["p"])).toEqual(["top", "list", "pre", "remark", "foot"]);
+  expect(panesOf(comment)).toEqual(["top", "list", "pre", "remark", "foot"]);
 
   // The list: the pane the tab names, its border and its content two cells in, the keys on its first
   // Item, and the rows it drew — the Item as its number, Mark codes and title, then its own line,
   // then the blank row and the words of the closed window under it.
-  const list = panes[1]!;
+  const list = paneOf(comment, "list");
   expect(list).toMatchObject({ p: "list", bd: "s", in: [0, 0, 0, 2], t: "Closed Issues", cur: 0 });
   expect(list["rows"]).toEqual([[9, "c", "Old news"], "owner · 2m ago", "", CLOSED_WINDOW]);
 
   // The Preview: square and titled, wrapping its code, on the Item the tab shows.
-  const pre = panes[2]!;
+  const pre = paneOf(comment, "pre");
   expect(pre).toMatchObject({ p: "pre", bd: "s", t: "Preview", wrap: 1 });
   expect(pre["rows"]).toEqual([["#9", "closed"], "Old news", "owner · updated 2m ago", "", "Body of 9"]);
 

@@ -9,6 +9,7 @@ import { openStore } from "../store/index.ts";
 import type { Store } from "../store/index.ts";
 import { tuiParts } from "./app.ts";
 import { NOTICE_MS, resetPanes } from "./chrome.ts";
+import { expectCommentFits, paneOf, panesOf, writeDebugComment as writeComment } from "./debug-testing.ts";
 import { PRINTABLE } from "./printable.ts";
 import { searchScreen } from "./search-screen.ts";
 import type { Screen } from "./screen.ts";
@@ -918,23 +919,6 @@ test("`?` names the screen and groups its keys, and lists every key Search answe
   }
 });
 
-/** Writes one Debug comment over the frame the app shows now: `ctrl-]`, `enter`, the remark, `enter`. */
-const writeComment = async (tui: Tui, words: string): Promise<Record<string, unknown>> => {
-  await tui.press("ctrl+]");
-  await tui.press("enter");
-  await tui.type(words);
-  await tui.press("enter");
-  const last = tui.written.at(-1) as Written;
-  return JSON.parse(last.text) as Record<string, unknown>;
-};
-
-/** The panes a comment writes, as the short keys name them, left to right and back to front. */
-const panesOf = (comment: Record<string, unknown>): string[] => (comment["panes"] as { p: string }[]).map((pane) => pane.p);
-
-/** One pane of a comment, as the short keys name it. */
-const paneOf = (comment: Record<string, unknown>, name: string): Record<string, unknown> =>
-  (comment["panes"] as { p: string }[]).find((pane) => pane.p === name) as unknown as Record<string, unknown>;
-
 test("`ctrl-]` while typing a query writes Search's query and field in the stack, and the panes it drew", async () => {
   const tui = await busy({ debug: true });
   await tui.text();
@@ -1036,17 +1020,7 @@ test("Search at 80x24 and 200x50 writes panes inside the term and JSON shorter t
     const comment = await writeComment(tui, "size guard");
     const text = (tui.written.at(-1) as Written).text;
 
-    expect(comment["term"]).toEqual([columns, rows]);
     expect(panesOf(comment)).toEqual(["top", "query", "results", "remark", "foot"]);
-    for (const pane of comment["panes"] as { p: string; b: [number, number, number, number] }[]) {
-      expect(pane.b[2]).toBeGreaterThan(0);
-      expect(pane.b[3]).toBeGreaterThan(0);
-      expect(pane.b[0] + pane.b[2]).toBeLessThanOrEqual(columns);
-      expect(pane.b[1] + pane.b[3]).toBeLessThanOrEqual(rows);
-    }
-    for (const name of ["query", "results"]) {
-      expect((paneOf(comment, name)["rows"] as unknown[]).length).toBeGreaterThan(0);
-    }
-    expect(text.length).toBeLessThan(was.length);
+    expectCommentFits(comment, { columns, rows, frame: was, text, rowsIn: ["query", "results"] });
   }
 });
