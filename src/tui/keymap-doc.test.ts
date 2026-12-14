@@ -3,8 +3,6 @@
 // help draws and the same-titled doc section does not name is a failing test that says which
 // section and which key.
 
-import { readFileSync } from "node:fs";
-
 import { expect, test } from "bun:test";
 import { createKeyReader, createTestApp, split } from "tui";
 
@@ -14,20 +12,10 @@ import { openStore } from "../store/index.ts";
 import { DIFF_SECTIONS } from "./diff-view.ts";
 import { homeScreen } from "./home.ts";
 import { itemScreen } from "./item-view.ts";
+import { docSections, keys } from "./keymap-doc.ts";
 import { repoScreen } from "./repo-view.ts";
 import { searchScreen } from "./search-screen.ts";
 import type { HelpSection, Screen } from "./screen.ts";
-
-const DOC = new URL("../../docs/tui-keymap.md", import.meta.url);
-
-/** The keys one shortcut or one doc Key column names: `enter l`, `ctrl-a`/`ctrl-e` and
- * `` `enter`, `l` `` all break into the keys they stand for. A cell that is only a separator names
- * that separator as its key, so the `/` and `,` keys are not split away to nothing. */
-const keys = (text: string): string[] => {
-  const bare = text.replaceAll("`", "").trim();
-  if (bare === "/" || bare === ",") return [bare];
-  return bare.split(/[/,\s]+/).filter((key) => key !== "");
-};
 
 /** One In-flight PR: enough for a list screen to draw the Preview beside it, which is what makes
  * Home and the Repository view name the Preview's keys in `?`. */
@@ -50,33 +38,6 @@ const pr = (number: number): ListedPR => ({
   copilot: { verdict: null, pending: false },
   inFlight: true,
 });
-
-/** One headed section of the doc: its title, the line the heading sits on, and every key its Key
- * column names. Only the first column counts, so an Action cell's prose adds no key. */
-interface DocSection {
-  title: string;
-  line: number;
-  keys: Set<string>;
-}
-
-const docSections = (): Map<string, DocSection> => {
-  const sections = new Map<string, DocSection>();
-  let current: DocSection | null = null;
-  readFileSync(DOC, "utf8")
-    .split("\n")
-    .forEach((text, index) => {
-      const heading = /^#{2,4} (.+)$/.exec(text);
-      if (heading) {
-        current = { title: heading[1]!.trim(), line: index + 1, keys: new Set() };
-        sections.set(current.title, current);
-        return;
-      }
-      const cell = /^\|([^|]*)\|/.exec(text)?.[1]?.trim();
-      if (current === null || cell === undefined || cell === "Key" || /^-+$/.test(cell)) return;
-      for (const key of keys(cell)) current.keys.add(key);
-    });
-  return sections;
-};
 
 /** A screen's `?` and where it was drawn: its box is the title, its sections the tables. */
 interface Drawn {
