@@ -10,6 +10,7 @@ import { search as find, type SearchGroups, type SearchIndex } from "../search.t
 import { searchIndex } from "../search-index.ts";
 import { togglePin, track, untrack, untrackPrompt } from "../track.ts";
 import { coverPanes, noticeOf, noticeWords, type Notice } from "./chrome.ts";
+import { paneLog } from "./encode.ts";
 import { repoScreen } from "./repo-view.ts";
 import type { HelpSection, Intent, ItemOpener, RefreshPoller, Screen, ScreenDeps } from "./screen.ts";
 import { EVERYWHERE } from "./screen.ts";
@@ -99,6 +100,8 @@ export function searchScreen(deps: SearchDeps, under: Screen): Screen {
   /** The repositories `enter` has sent a Track for, until the answer lands: one Track write per
    * offer, however many times the owner presses it while GitHub is still checking. */
   const tracking = new Set<string>();
+  /** The panes the overlay drew last frame, recorded for a Debug comment. */
+  const log = paneLog();
 
   /** The index this pass read the store into: `draw` builds it once, and the footer, the hints and
    * the keys that follow match the query against it, so a pass never builds it twice. */
@@ -204,11 +207,13 @@ export function searchScreen(deps: SearchDeps, under: Screen): Screen {
     // The box stands over the screen `/` was pressed on and takes the keys from it: that screen's
     // panes draw as the ones without them, under the box, before it draws over them.
     coverPanes(frame);
+    // A fresh picture every draw: the panes this frame puts on screen are what a Debug comment keeps.
+    log.clear();
     // The screen `/` was pressed on stays behind Search: its own draw, then the box over it, and the
     // corner says how old what is behind the box is.
     const corner = under.draw(frame, body);
     const found = groups();
-    drawOverlay(frame, boxOf(body, searchLineCount(found)), body, state, found, deps.clock());
+    drawOverlay(frame, boxOf(body, searchLineCount(found)), body, state, found, deps.clock(), log);
     return corner;
   }
 
@@ -222,9 +227,17 @@ export function searchScreen(deps: SearchDeps, under: Screen): Screen {
     // until its time is up or the next key.
     hints: () => searchFooter(state, groups()),
     footer: () => asking?.words ?? noticeWords(notice, deps.clock()) ?? searchFooter(state, groups()),
-    // The least a Debug comment can say of this box until its own Item fills it in: the kind it is.
-    // Its results, query and field are that Item's to encode.
-    encode: () => ({ stack: { s: "search" }, panes: [] }),
+    // What a Debug comment writes of this screen: its kind, the query and focus that differ from the
+    // defaults Search opens on, a caret that is not at the query's end, and the panes last drawn.
+    encode: () => ({
+      stack: {
+        s: "search",
+        ...(state.query === "" ? {} : { q: state.query }),
+        ...(state.caret === state.query.length ? {} : { caret: state.caret }),
+        ...(state.focus === "query" ? {} : { f: state.focus }),
+      },
+      panes: log.panes(),
+    }),
     helpTitle: () => "Keys on Search",
     help: () => HELP,
   };

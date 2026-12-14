@@ -77,6 +77,12 @@ const refusing = (): GhTransport => async () => ({
   headers: {},
 });
 
+/** One Debug comment as the sink took it: the file's name, and the JSON that went into it. */
+interface Written {
+  fileName: string;
+  text: string;
+}
+
 interface Tui {
   app: ReturnType<typeof createTestApp>;
   store: Store;
@@ -86,6 +92,8 @@ interface Tui {
   refreshed: string[];
   /** Every URL `o` opened, in order. */
   opened: string[];
+  /** Every Debug comment saved, in order. */
+  written: Written[];
   /** The screen now, once the work a key started has landed. */
   show: () => Promise<string[]>;
   text: () => Promise<string>;
@@ -97,11 +105,12 @@ interface Tui {
 
 /** The whole app over an in-memory store, wide enough that the box leaves the screen behind it in
  * view: Search's box is at most 100 columns, so a wider terminal shows what it was opened on. */
-const build = (options: { columns?: number; rows?: number; githubTransport?: GhTransport } = {}): Tui => {
+const build = (options: { columns?: number; rows?: number; githubTransport?: GhTransport; debug?: boolean } = {}): Tui => {
   const clock = fakeClock();
   const store = openStore(":memory:", clock);
   const refreshed: string[] = [];
   const opened: string[] = [];
+  const written: Written[] = [];
   const parts = tuiParts({
     store,
     poller: {
@@ -121,6 +130,7 @@ const build = (options: { columns?: number; rows?: number; githubTransport?: GhT
     githubTransport: options.githubTransport ?? checking(),
     // The test drives the redraw: no repeating tick is started.
     setTimer: () => () => {},
+    debug: options.debug ? (fileName, text) => written.push({ fileName, text }) : undefined,
   });
   const app = createTestApp({ columns: options.columns ?? 160, rows: options.rows ?? 30, view: parts.view, keys: parts.key });
   const show = async (): Promise<string[]> => {
@@ -136,6 +146,7 @@ const build = (options: { columns?: number; rows?: number; githubTransport?: GhT
     clock,
     refreshed,
     opened,
+    written,
     show,
     text: async () => (await show()).join("\n"),
     press: async (shortcut) => {
@@ -150,7 +161,7 @@ const build = (options: { columns?: number; rows?: number; githubTransport?: GhT
 };
 
 /** A TUI whose Allowlist holds `acme/busy`: one In-flight PR, and one open Issue. */
-const busy = async (options: { githubTransport?: GhTransport; columns?: number; rows?: number } = {}): Promise<Tui> => {
+const busy = async (options: { githubTransport?: GhTransport; columns?: number; rows?: number; debug?: boolean } = {}): Promise<Tui> => {
   const tui = build(options);
   tui.store.track("acme/busy");
   await tui.store.putRepo(
@@ -167,7 +178,7 @@ const SEARCH_FOOTER = "Search: type to filter";
 
 /** A TUI whose `release` query finds the fourteen rows the picker draws in two groups: the ten PRs
  * one group holds, and the four Issues under them (the oldest last, so the list has a known end). */
-const releasing = async (options: { rows: number }): Promise<Tui> => {
+const releasing = async (options: { rows: number; columns?: number; debug?: boolean }): Promise<Tui> => {
   const tui = build(options);
   tui.store.track("acme/busy");
   const prs = Array.from({ length: 10 }, (_, at) => pr("acme/busy", 101 + at, { title: `release pr ${101 + at}` }));
@@ -904,5 +915,138 @@ test("`?` names the screen and groups its keys, and lists every key Search answe
     ]) {
       expect(box).toContain(key);
     }
+  }
+});
+
+/** Writes one Debug comment over the frame the app shows now: `ctrl-]`, `enter`, the remark, `enter`. */
+const writeComment = async (tui: Tui, words: string): Promise<Record<string, unknown>> => {
+  await tui.press("ctrl+]");
+  await tui.press("enter");
+  await tui.type(words);
+  await tui.press("enter");
+  const last = tui.written.at(-1) as Written;
+  return JSON.parse(last.text) as Record<string, unknown>;
+};
+
+/** The panes a comment writes, as the short keys name them, left to right and back to front. */
+const panesOf = (comment: Record<string, unknown>): string[] => (comment["panes"] as { p: string }[]).map((pane) => pane.p);
+
+/** One pane of a comment, as the short keys name it. */
+const paneOf = (comment: Record<string, unknown>, name: string): Record<string, unknown> =>
+  (comment["panes"] as { p: string }[]).find((pane) => pane.p === name) as unknown as Record<string, unknown>;
+
+test("`ctrl-]` while typing a query writes Search's query and field in the stack, and the panes it drew", async () => {
+  const tui = await busy({ debug: true });
+  await tui.text();
+  await tui.press("/");
+  await tui.type("fix");
+  const was = await tui.text();
+
+  const comment = await writeComment(tui, "the results row draws fine");
+  const text = (tui.written.at(-1) as Written).text;
+
+  expect(comment["term"]).toEqual([160, 30]);
+  // The screen Search sits over keeps its entry, and Search says its query and the field it keeps.
+  expect(comment["stack"]).toEqual([{ s: "home" }, { s: "search", q: "fix" }]);
+  expect(panesOf(comment)).toEqual(["top", "query", "results", "remark", "foot"]);
+  // The query field is the floating box: heavy square border, title, and the query as data.
+  expect(paneOf(comment, "query")).toEqual({
+    p: "query",
+    b: [30, 2, 100, 17],
+    bd: "s",
+    in: [0, 0, 0, 2],
+    t: "Search",
+    rows: ["fix"],
+  });
+  // The results are the box inside it: where the cursor is, and the rows as data with Mark codes.
+  const results = paneOf(comment, "results");
+  expect(results).toMatchObject({
+    p: "results",
+    b: [31, 5, 98, 13],
+    in: [0, 0, 0, 2],
+    cur: 1,
+    rows: [
+      ["h", "Pull requests", 1],
+      ["acme/busy#7", "o", "Fix the thing", "6m ago"],
+    ],
+  });
+  expect(results["sc"]).toBeUndefined();
+  // The comment is shorter than the frame it describes and carries no drawn border.
+  expect(text.length).toBeLessThan(was.length);
+  expect(text).not.toContain("┃");
+});
+
+test("a Search result title the box cuts keeps its whole text in `cut`", async () => {
+  const tui = build({ debug: true, columns: 80, rows: 24 });
+  tui.store.track("acme/busy");
+  const title = "A title long enough that the results box has to cut it at eighty columns";
+  await tui.store.putRepo("acme/busy", listing("acme/busy", [pr("acme/busy", 7, { title })], { openIssues: [issue("acme/busy", 280)] }));
+  await tui.show();
+  await tui.press("/");
+  await tui.type("title");
+
+  const comment = await writeComment(tui, "title cut");
+  const results = paneOf(comment, "results");
+  const rows = results["rows"] as (string | (string | number)[])[];
+
+  expect(rows[0]).toEqual(["h", "Pull requests", 1]);
+  const row = rows[1] as (string | number)[];
+  expect(row[0]).toBe("acme/busy#7");
+  expect(row[1]).toBe("o");
+  expect(row[2]).not.toBe(title);
+  expect(row[2]).toMatch(/…$/);
+  expect(results["cut"]).toEqual({ 1: title });
+});
+
+test("Search's results pane writes its cursor row and scroll, and only the rows on screen", async () => {
+  const tui = await releasing({ rows: 24, columns: 80, debug: true });
+  await tui.text();
+  await tui.press("/");
+  await tui.type("release");
+  await tui.press("tab");
+  await tui.press("G");
+
+  const comment = await writeComment(tui, "scrolled");
+
+  expect(comment["stack"]).toEqual([{ s: "home" }, { s: "search", q: "release", f: "results" }]);
+  const queryPane = paneOf(comment, "query");
+  expect(queryPane).toMatchObject({ p: "query", b: [2, 2, 76, 17], bd: "s", in: [0, 0, 0, 2], t: "Search", rows: ["release"] });
+  const results = paneOf(comment, "results");
+  expect(results).toMatchObject({ p: "results", b: [3, 5, 74, 13], in: [0, 0, 0, 2], cur: 16, sc: 4 });
+  const rows = results["rows"] as (string | (string | number)[])[];
+  expect(rows).toHaveLength(13);
+  expect(rows[0]).toEqual(["acme/busy#104", "o", "release pr 104", "6m ago"]);
+  expect(rows[6]).toEqual(["acme/busy#110", "o", "release pr 110", "6m ago"]);
+  expect(rows[7]).toBe("");
+  expect(rows[8]).toEqual(["h", "Issues", 4]);
+  expect(rows[9]).toEqual(["acme/busy#201", "o", "release issue 201", "2m ago"]);
+  expect(rows[12]).toEqual(["acme/busy#204", "o", "release issue 204", "5m ago"]);
+});
+
+test("Search at 80x24 and 200x50 writes panes inside the term and JSON shorter than the frame", async () => {
+  for (const [columns, rows] of [[80, 24], [200, 50]] as const) {
+    const tui = await releasing({ rows, columns, debug: true });
+    await tui.text();
+    await tui.press("/");
+    await tui.type("release");
+    await tui.press("tab");
+    await tui.press("G");
+    const was = await tui.text();
+
+    const comment = await writeComment(tui, "size guard");
+    const text = (tui.written.at(-1) as Written).text;
+
+    expect(comment["term"]).toEqual([columns, rows]);
+    expect(panesOf(comment)).toEqual(["top", "query", "results", "remark", "foot"]);
+    for (const pane of comment["panes"] as { p: string; b: [number, number, number, number] }[]) {
+      expect(pane.b[2]).toBeGreaterThan(0);
+      expect(pane.b[3]).toBeGreaterThan(0);
+      expect(pane.b[0] + pane.b[2]).toBeLessThanOrEqual(columns);
+      expect(pane.b[1] + pane.b[3]).toBeLessThanOrEqual(rows);
+    }
+    for (const name of ["query", "results"]) {
+      expect((paneOf(comment, name)["rows"] as unknown[]).length).toBeGreaterThan(0);
+    }
+    expect(text.length).toBeLessThan(was.length);
   }
 });
