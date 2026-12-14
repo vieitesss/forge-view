@@ -1,4 +1,4 @@
-// Debug mode: `ctrl-]` writes what the owner sees as one JSON file, so what the agent skill reads back
+// Debug mode: `ctrl-o` writes what the owner sees as one JSON file, so what the agent skill reads back
 // is what the owner meant. These hold the app's own key path to it — the mark, the footer, `?`, the
 // pointing the rectangle is set by, the composer, the write and the two ways out — and the file's
 // shape, for the skill and the Items after this one. Nothing here writes to the owner's store: the
@@ -200,7 +200,7 @@ const busy = async (options: { debug?: boolean; columns?: number; rows?: number 
 /** The Saved popup's words, as the frame draws them, and the ones a normal run never shows. */
 const SAVED = "saved";
 const MARK = "debug";
-const HINT = "ctrl-] debug comment";
+const HINT = "ctrl-o debug comment";
 /** The footer while the owner points at the frame, and the frame's own keys it stands in for. */
 const POINTING = "h j k l ← ↓ ↑ → point · shift-arrows size · enter comment · ? keys · esc cancel";
 
@@ -210,9 +210,9 @@ test("a run without the sink is a normal run: no mark, no key offered, and the k
   expect(before.split("\n")[0]).not.toContain(MARK);
   expect(before).not.toContain(HINT);
   const help = await tui.press("?");
-  expect(help).not.toContain("ctrl-]");
+  expect(help).not.toContain("ctrl-o");
   // The key the doc does not let a normal run answer is still the terminal's: nothing moves.
-  const after = await tui.press("ctrl+]");
+  const after = await tui.press("ctrl+o");
   expect(after).toBe(help);
   expect(tui.written).toEqual([]);
 });
@@ -223,15 +223,39 @@ test("Debug mode marks the top bar, offers the key in the footer and lists it un
   expect(drawn.split("\n")[0]).toContain(MARK);
   expect(drawn).toContain(HINT);
   const help = await tui.press("?");
-  expect(help).toContain("ctrl-]");
+  expect(help).toContain("ctrl-o");
   expect(help).toContain("Everywhere");
 });
 
-test("`ctrl-]` points at the frame it was pressed on, and `enter` moves on to write the comment", async () => {
+test("the key `ctrl-o` replaced does nothing in Debug mode", async () => {
+  const tui = await busy();
+  const before = await tui.text();
+  // The old key's terminal byte (0x1d) is no Debug key any more: the frame stays, nothing opens.
+  expect(await tui.send("\x1d")).toBe(before);
+  expect(await tui.send("\x1d")).toBe(before);
+  // While pointing it is held like any other key, and it never cancels the comment either.
+  await tui.press("ctrl+o");
+  const pointing = await tui.text();
+  expect(await tui.send("\x1d")).toBe(pointing);
+  await tui.press("escape");
+  expect(await tui.text()).toBe(before);
+  expect(tui.written).toEqual([]);
+});
+
+test("the terminal's own ctrl-o byte starts pointing, as the shortcut does", async () => {
+  const tui = await busy();
+  const before = await tui.text();
+  const opened = await tui.send("\x0f");
+  expect(opened).toContain(POINTING);
+  expect(await tui.press("escape")).toBe(before);
+  expect(tui.written).toEqual([]);
+});
+
+test("`ctrl-o` points at the frame it was pressed on, and `enter` moves on to write the comment", async () => {
   const tui = await busy();
   await tui.press("j");
   const was = await tui.text();
-  const opened = await tui.press("ctrl+]");
+  const opened = await tui.press("ctrl+o");
   // Pointing takes the footer, and the frame the owner is describing stands still under it.
   expect(opened).toContain(POINTING);
   expect(opened).not.toContain("Debug comment");
@@ -295,7 +319,7 @@ test("`ctrl-]` points at the frame it was pressed on, and `enter` moves on to wr
   // The footer keeps the keys the frame the comment describes held, the app's own among them.
   expect((comment["panes"] as Record<string, unknown>[]).at(-1)).toMatchObject({
     p: "foot",
-    keys: expect.stringContaining("ctrl-]"),
+    keys: expect.stringContaining("ctrl-o"),
   });
   // What is written is shorter than the frame it describes, and carries no drawn border: the glyphs
   // the terminal needs are the pane's fields here, not its cells.
@@ -312,7 +336,7 @@ test("the `?` box is written as its box and its key set, and never the words it 
   const help = (comment["panes"] as Record<string, unknown>[])[3] as Record<string, unknown>;
   expect(help["t"]).toBe("Keys on Home");
   expect(help["bd"]).toBe("s");
-  expect(String(help["keys"])).toContain("ctrl-]");
+  expect(String(help["keys"])).toContain("ctrl-o");
   // The footer under the box is the box's own keys: the screen behind it is what they no longer reach.
   expect((comment["panes"] as Record<string, unknown>[]).at(-1)).toMatchObject({ p: "foot", keys: "? esc" });
   // None of the box's words are in the file.
@@ -333,23 +357,28 @@ test("Home at a narrow and a wide terminal writes the panes it draws, and each o
   }
 });
 
-test("`esc` and `ctrl-]` both throw the comment away without writing, and give the frame back", async () => {
+test("`esc` and `ctrl-o` both throw the comment away without writing, and give the frame back", async () => {
   const tui = await busy();
   const before = await tui.text();
-  await tui.press("ctrl+]");
+  await tui.press("ctrl+o");
   expect(await tui.text()).not.toBe(before);
   expect(await tui.press("escape")).toBe(before);
-  await tui.press("ctrl+]");
-  expect(await tui.press("ctrl+]")).toBe(before);
+  await tui.press("ctrl+o");
+  expect(await tui.press("ctrl+o")).toBe(before);
+  // The key cancels while writing too, and never lands in the remark as an `o`.
+  await tui.press("ctrl+o");
+  await tui.press("enter");
+  await tui.type("half written");
+  expect(await tui.press("ctrl+o")).toBe(before);
   expect(tui.written).toEqual([]);
 });
 
-test("`ctrl-]` points at Search's field, and what was typed there comes back", async () => {
+test("`ctrl-o` points at Search's field, and what was typed there comes back", async () => {
   const tui = await busy();
   await tui.press("/");
   const typed = await tui.type("thin");
   expect(typed).toContain("Search: type to filter");
-  const opened = await tui.press("ctrl+]");
+  const opened = await tui.press("ctrl+o");
   // The field never sees the key: pointing is the app's, over whatever is on top.
   expect(opened).toContain(POINTING);
   expect(opened).not.toContain("Search: type to filter");
@@ -362,7 +391,7 @@ test("the file carries the settings the owner changed, and the trail keeps the l
   // `w` turns the Preview's wrap off, and the store keeps it between runs: a frame cannot show that.
   await tui.press("w");
   for (let step = 0; step < 60; step++) await tui.press("j");
-  await tui.press("ctrl+]");
+  await tui.press("ctrl+o");
   await tui.press("enter");
   await tui.type("too much");
   await tui.press("enter");
@@ -375,7 +404,7 @@ test("the file carries the settings the owner changed, and the trail keeps the l
 
 test("`shift-enter` makes a line, as the Note composer's `enter` does, and the file keeps every word", async () => {
   const tui = await busy();
-  await tui.press("ctrl+]");
+  await tui.press("ctrl+o");
   await tui.press("enter");
   const words = ["row one", "row two", "row three", "row four", "row five"];
   for (const [index, line] of words.entries()) {
@@ -399,7 +428,7 @@ test("`shift-enter` makes a line, as the Note composer's `enter` does, and the f
 
 test("`alt-enter` writes the comment instead of making a line", async () => {
   const tui = await busy();
-  await tui.press("ctrl+]");
+  await tui.press("ctrl+o");
   await tui.press("enter");
   await tui.type("one line");
   const saved = await tui.press("alt+enter");
@@ -411,7 +440,7 @@ test("`alt-enter` writes the comment instead of making a line", async () => {
 
 test("the Debug comment composer takes every printable key as text, `?` included", async () => {
   const tui = await busy();
-  await tui.press("ctrl+]");
+  await tui.press("ctrl+o");
   await tui.press("enter");
   const typing = await tui.type(PRINTABLE);
   // `?`, `/`, `q` and every other printable key is a keystroke of the remark's: none opens the help,
@@ -428,7 +457,7 @@ const report = (code: number, x: number, y: number, end: string): string => `\x1
 
 test("a drag sets the rectangle, and the file keeps its box and the cells it covers verbatim", async () => {
   const tui = await busy();
-  await tui.press("ctrl+]");
+  await tui.press("ctrl+o");
   // The press starts the rectangle at the cell, the drag takes it to the one under the mouse, and
   // the let-go leaves it where the drag left it: the cells are the frame's own, borders included.
   await tui.send(report(0, 5, 3, "M"));
@@ -456,7 +485,7 @@ test("a drag sets the rectangle, and the file keeps its box and the cells it cov
 
 test("resizing larger while pointing keeps the rectangle and term on the frozen frame", async () => {
   const tui = await busy({ columns: 80, rows: 24 });
-  await tui.press("ctrl+]");
+  await tui.press("ctrl+o");
   tui.app.resize(120, 30);
   await tui.show();
   // The drag runs past the frozen frame's right edge, which must keep it inside the frame it froze.
@@ -484,7 +513,7 @@ test("resizing larger while pointing keeps the rectangle and term on the frozen 
 
 test("resizing larger while writing keeps the saved term and remark box on the frozen frame", async () => {
   const tui = await busy({ columns: 80, rows: 24 });
-  await tui.press("ctrl+]");
+  await tui.press("ctrl+o");
   await tui.press("enter");
   tui.app.resize(120, 30);
   await tui.show();
@@ -503,7 +532,7 @@ test("resizing larger while writing keeps the saved term and remark box on the f
 
 test("a right click while pointing sets nothing", async () => {
   const tui = await busy();
-  await tui.press("ctrl+]");
+  await tui.press("ctrl+o");
   // A right-button press is not the left button dragging a rectangle.
   await tui.send(report(2, 5, 5, "M"));
   await tui.press("enter");
@@ -515,7 +544,7 @@ test("a right click while pointing sets nothing", async () => {
 
 test("while pointing the keys place and size the rectangle, a cell at a time", async () => {
   const tui = await busy();
-  await tui.press("ctrl+]");
+  await tui.press("ctrl+o");
   // A rectangle no key has moved yet is the one cell in the middle of the body: the owner starts
   // from there, and `shift` with an arrow sizes the side that arrow names.
   await tui.press("shift+right");
@@ -537,7 +566,7 @@ test("pointing asks for the mouse even on a screen that never does, and gives it
   // Home is a screen that draws its body another way and asks for nothing: the terminal's own
   // selection is the owner's, frame after frame.
   expect(tui.asked).toEqual([]);
-  expect(await tui.press("ctrl+]")).toContain(POINTING);
+  expect(await tui.press("ctrl+o")).toContain(POINTING);
   expect(tui.asked).toEqual([true]);
   // The rectangle is set, and the remark written: the reports are the pointing's, and go with it.
   await tui.send(report(0, 5, 3, "M"));
@@ -547,7 +576,7 @@ test("pointing asks for the mouse even on a screen that never does, and gives it
   await tui.press("enter");
   expect(tui.asked).toEqual([true, false]);
   // A comment given up from pointing gives them back the same way.
-  await tui.press("ctrl+]");
+  await tui.press("ctrl+o");
   expect(tui.asked).toEqual([true, false, true]);
   await tui.press("escape");
   expect(tui.asked).toEqual([true, false, true, false]);
@@ -555,7 +584,7 @@ test("pointing asks for the mouse even on a screen that never does, and gives it
 
 test("pointing holds every key: the frame it froze cannot be typed into, and `?` names its keys", async () => {
   const tui = await busy();
-  const pointing = await tui.press("ctrl+]");
+  const pointing = await tui.press("ctrl+o");
   // Nothing typed reaches the frame, and nothing of it reaches a box either.
   expect(await tui.type("abc")).toBe(pointing);
   // The `?` box the pointing opens is its own, over the same frame, and it closes on `?` again.
@@ -572,7 +601,7 @@ test("pointing holds every key: the frame it froze cannot be typed into, and `?`
 
 test("the screen underneath is not redrawn on a tick while the comment is pointed at or written", async () => {
   const tui = await busy();
-  const opened = await tui.press("ctrl+]");
+  const opened = await tui.press("ctrl+o");
   // The fake clock moves and the app draws again: the frame under the keys is the one it froze.
   tui.app.frame.redraw();
   tui.app.settle();
@@ -652,7 +681,7 @@ test("the trail names the kind of screen a step left on top, not the one it was 
   const tui = await busy();
   // `enter` opens the Item page, so the step is the one that brought the Item's own kind on top.
   await tui.press("enter");
-  await tui.press("ctrl+]");
+  await tui.press("ctrl+o");
   await tui.press("enter");
   await tui.type("the overview's title wraps here");
   await tui.press("enter");
@@ -736,7 +765,7 @@ test("the Diff and the Note composer over it are written inside the term and sho
   }
 });
 
-test("`ctrl-]` writes a comment while a Note is typed, and the Note comes back as it was", async () => {
+test("`ctrl-o` writes a comment while a Note is typed, and the Note comes back as it was", async () => {
   const tui = await onTheDiff({ columns: 120, rows: 30 });
   await tui.press("tab");
   await tui.press("j");
@@ -746,7 +775,7 @@ test("`ctrl-]` writes a comment while a Note is typed, and the Note comes back a
   await tui.type("Remember the retry");
   // The app's key reaches over the Note's box, whose frame is frozen while the comment is pointed at
   // and written: pointing takes the keys first, and `enter` moves on to the comment itself.
-  const pointed = await tui.press("ctrl+]");
+  const pointed = await tui.press("ctrl+o");
   expect(pointed).toContain(POINTING);
   expect(pointed).toContain("Remember the retry");
   expect(await tui.press("enter")).toContain("Debug comment");

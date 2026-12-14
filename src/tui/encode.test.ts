@@ -118,5 +118,5 @@ test("a footer's words become the keys it offers, and its words never land in th
   // No words at all is no keys: a footer that says nothing offers nothing.
   expect(keysOf("")).toBe("");
   // A box's keys are its own shortcuts, in the order the box lists them.
-  expect(keySet(["1 2", "ctrl-]", "?"])).toBe("1 2 ctrl-] ?");
+  expect(keySet(["1 2", "ctrl-o", "?"])).toBe("1 2 ctrl-o ?");
 });

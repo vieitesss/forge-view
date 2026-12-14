@@ -85,7 +85,7 @@ interface Screen {
 }
 
 /** Home on a test app, as src/tui/home.test.ts builds it, for a Repository view pushed over it. One
- * in Debug mode when `debug` is set, so `ctrl-]` writes a Debug comment into `written`. */
+ * in Debug mode when `debug` is set, so `ctrl-o` writes a Debug comment into `written`. */
 const show = (options: { columns?: number; rows?: number; errors?: Record<string, string>; debug?: boolean } = {}): Screen => {
   const clock = fakeClock();
   const store = openStore(":memory:", clock);

@@ -194,9 +194,9 @@ const STATES: readonly State[] = [
     headings: ["Item page", "Diff", "Diff, tree focused", "Diff, diff focused", "Diff, on a box"],
   },
   { name: "Search", reach: ["/"], headings: ["Search"] },
-  // `ctrl-]` stops the frame on Home and starts pointing: the app's own box lists the keys that set
+  // `ctrl-o` stops the frame on Home and starts pointing: the app's own box lists the keys that set
   // the rectangle, and the doc names them under `Debug pointing`.
-  { name: "pointing over Home", reach: ["ctrl+]"], headings: ["Debug pointing"] },
+  { name: "pointing over Home", reach: ["ctrl+o"], headings: ["Debug pointing"] },
 ];
 
 /** The keys that leave a screen by design: the doc's own words keep them out of what a screen

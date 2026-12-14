@@ -919,7 +919,7 @@ test("`?` names the screen and groups its keys, and lists every key Search answe
   }
 });
 
-test("`ctrl-]` while typing a query writes Search's query and field in the stack, and the panes it drew", async () => {
+test("`ctrl-o` while typing a query writes Search's query and field in the stack, and the panes it drew", async () => {
   const tui = await busy({ debug: true });
   await tui.text();
   await tui.press("/");

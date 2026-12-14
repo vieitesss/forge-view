@@ -11,9 +11,9 @@ export interface DebugCommentTui {
   readonly written: readonly { text: string }[];
 }
 
-/** Writes one Debug comment over the frame the app shows now: `ctrl-]`, `enter`, the remark, `enter`. */
+/** Writes one Debug comment over the frame the app shows now: `ctrl-o`, `enter`, the remark, `enter`. */
 export const writeDebugComment = async (tui: DebugCommentTui, words: string): Promise<Record<string, unknown>> => {
-  await tui.press("ctrl+]");
+  await tui.press("ctrl+o");
   await tui.press("enter");
   await tui.type(words);
   await tui.press("enter");
