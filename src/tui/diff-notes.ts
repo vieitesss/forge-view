@@ -11,8 +11,9 @@ import { ownerWrote, type DiffComment, type NoteSide } from "../notes.ts";
 import { FOLD } from "./icons.ts";
 import { markdownLines, type Lay } from "./markdown.ts";
 
-/** The half block the gutter carries on every patch row a box covers: how the Diff says a Comment
- * is on this line, as GitHub does in the same blank cell between the numbers and the sign. */
+/** The half block the gutter carries on every patch row a box covers: how the Diff says a Note or a
+ * GitHub Comment is on this line, as GitHub does in the same blank cell between the numbers and the
+ * sign. */
 export const NOTE_MARK = "▐";
 
 /** One thing a box says: the Note's own body, or a reply under it. */

@@ -780,7 +780,7 @@ function drawPatch(frame: Frame, rect: Rect, view: DiffView, theme: Theme, now: 
 
   const bottom = inner.y + inner.rows;
   const { focusBg, selectBg, selectCursorBg, selectCursorInk } = palette();
-  // The rows a selection holds, both ends included: they take the Comment yellow the owner is picking
+  // The rows a selection holds, both ends included: they take the yellow the owner is picking
   // lines on, and the row the keys are on takes the full Sunflower, so the range reads as one band with
   // the cursor in it. Outside a selection the cursor keeps the focus's band.
   const held: readonly [number, number] | null =
@@ -1158,7 +1158,7 @@ function drawCode(frame: Frame, inner: Rect, codes: readonly Code[], line: Patch
           : covers(noted, "old", row.old) || covers(noted, "new", row.new);
       if (marked && k === 0) {
         const markX = clip.x + (line.kind === "pair" ? NUMBER_COLUMNS : 2 * NUMBER_COLUMNS);
-        // The mark is the Comment yellow, on the row's own band: a strip against the red, green or
+        // The mark is the Comments' yellow, on the row's own band: a strip against the red, green or
         // plain band rather than a replacement for it.
         text(frame, markX, at, NOTE_MARK, tone({ fg: palette().noteMark, bg: base.bg }), clip);
       }

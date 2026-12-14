@@ -215,7 +215,7 @@ const gutterOf = (page: Page, text: string): { y: number; mark: number; sign: nu
   return { y: found.y, mark: found.x - 2, sign: found.x - 1 };
 };
 
-/** Every column of screen row `y` that shows the Comment's mark. */
+/** Every column of screen row `y` that shows the box's mark. */
 const marksOn = (page: Page, y: number): number[] => {
   const columns: number[] = [];
   const line = page.screen()[y] ?? "";
@@ -279,18 +279,18 @@ test("in Split the box spans the pane, under the pair its range ends on", () => 
   expect(opened.lastIndexOf("╮") - opened.indexOf("╭")).toBeGreaterThan(80);
 });
 
-test("in Split the mark sits in the half the Comment is on", () => {
+test("in Split the mark sits in the half the Note is on", () => {
   const page = show({ view: "split", columns: 120 });
   page.note({
     anchor: { head: HEAD, path: "src/claims.ts", side: "old", firstLine: 2, lastLine: 2, lines: ["old line"] },
     body: "On the old side.",
   });
 
-  // The pair's left cell is the old file's, and the Comment was written on it.
+  // The pair's left cell is the old file's, and the Note was written on it.
   const old = gutterOf(page, "old line");
   expect(page.app.cell(old.mark, old.y).text).toBe("▐");
   expect(page.app.cell(old.mark, old.y).fg).toBe(LIGHT.noteMark);
-  // The right cell shows the addition, which the Comment is not on: the row carries the one mark.
+  // The right cell shows the addition, which the Note is not on: the row carries the one mark.
   expect(marksOn(page, old.y)).toEqual([old.mark]);
 });
 

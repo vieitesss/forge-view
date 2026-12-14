@@ -22,8 +22,8 @@ export interface Palette {
    * patch's cursor with it. `focusBg` halfway back onto the page, so it says where the owner is
    * reading at half the strength of the row the keys are on. */
   readonly markBg: Color;
-  /** The Sunflower a Comment's gutter mark is drawn in: one yellow in both schemes, so the mark says
-   * the same thing whichever page the Diff is drawn on. */
+  /** The Sunflower the gutter mark of a Note or a GitHub Comment is drawn in: one yellow in both
+   * schemes, so the mark says the same thing whichever page the Diff is drawn on. */
   readonly noteMark: Color;
   /** The band the rows a `V` selection holds take: a pale Sunflower on the light page, and a darker
    * step of it on the dark one, so the rows stand out and their light ink still reads. */
@@ -227,7 +227,7 @@ function onSide(set: Palette, pickedOn: Color, page: Rgb, side: 1 | -1, pageNeed
     tone,
     focusBg,
     markBg: halfOn(focusBg, colourOf(page)),
-    // The Comment yellows are picked, not blended onto the page: the mark is one Sunflower in either
+    // The Comments' yellows are picked, not blended onto the page: the mark is one Sunflower in either
     // scheme, the selection bands were chosen against the page they were picked on, and the cursor
     // row's dark ink pairs with the yellow it is drawn on as it stands.
     noteMark: set.noteMark,

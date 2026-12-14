@@ -34,8 +34,8 @@ test("the mark a pane keeps without the keys is fainter than the band, and not i
   }
 });
 
-test("the Comment yellows are one Sunflower across schemes, and its cursor row takes dark ink on the dark page", () => {
-  // The mark says "a Comment is on these lines" in one colour, whichever scheme the terminal is in.
+test("the Comments' yellows are one Sunflower across schemes, and a selection's cursor row takes dark ink on the dark page", () => {
+  // The mark says "Comments are on these lines" in one colour, whichever scheme the terminal is in.
   expect(LIGHT.noteMark).toBe("#f5c400");
   expect(DARK.noteMark).toBe("#f5c400");
   expect(LIGHT.selectCursorBg).toBe("#f5c400");

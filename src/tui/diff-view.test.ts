@@ -1784,7 +1784,7 @@ test("a focused code line keeps the band under its tokens", async () => {
   expect(screen.app.cell(x, y).bg).toBe(LIGHT.focusBg);
 });
 
-test("with no selection the cursor's row keeps the focus band, not a Comment yellow", async () => {
+test("with no selection the cursor's row keeps the focus band, not the Comments' yellow", async () => {
   const screen = show({ files: SYNTAX });
   await highlighted();
   screen.press("tab", "j", "j", "j");
