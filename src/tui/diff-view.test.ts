@@ -158,7 +158,6 @@ const show = (
   // marker sits. The first draw has the whole Diff on screen, so both are there to read.
   const first = draw();
   const treeEdge = boxEdgeOf(first);
-  const filesRow = first.find((line) => line.includes("Files")) ?? "";
   const diffX = (first.find((line) => line.includes(options.first ?? FIRST)) ?? "").indexOf("▾");
   /** The screen row the band starts on: the line the cursor's pane has under the keys. */
   const bandRow = (): number => {

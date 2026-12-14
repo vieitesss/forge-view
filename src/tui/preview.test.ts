@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { createTestApp } from "tui";
 
-import type { CheckRun, Item } from "../github/index.ts";
+import type { CheckRun } from "../github/index.ts";
 import { whenHighlighted } from "../highlight.ts";
 import { flagWords } from "./icons.ts";
 import { markdownLines } from "./markdown.ts";

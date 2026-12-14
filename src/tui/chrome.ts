@@ -8,7 +8,7 @@ import type { Clock } from "../clock.ts";
 import { ago } from "../home.ts";
 import type { PollerStatus } from "../poller/index.ts";
 import { palette } from "./palette.ts";
-import type { HelpEntry, HelpSection } from "./screen.ts";
+import type { HelpSection } from "./screen.ts";
 
 /** How long the popup that `y` raises stays on screen. */
 export const COPIED_MS = 2000;
@@ -348,7 +348,7 @@ export function drawFloatingBox(frame: Frame, box: Rect, options: FloatingBox = 
  * `Copied` and holding the link it copied. It does not take the keys, so its corners stay rounded and
  * the panes keep their focus look while it shows. */
 export function drawCopied(frame: Frame, body: Rect, url: string): void {
-  const { styles, theme } = frame;
+  const { styles } = frame;
   const columns = Math.min(Math.max(widthOf(url) + 4, widthOf("Copied") + 8), body.columns);
   if (columns < 8 || body.rows < 3) return;
   const box: Rect = { x: body.x + body.columns - columns, y: body.y + body.rows - 3, columns, rows: 3 };

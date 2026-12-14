@@ -696,7 +696,6 @@ test("the repository listing carries no Copilot fields; its own small query does
 });
 
 test("Copilot's own query pages when the open PRs outgrow one page", async () => {
-  const inside = new Date(NOW - 24 * 60 * 60 * 1000).toISOString();
   const cursors: Array<string | null> = [];
   const empty = { pageInfo: { hasNextPage: false, endCursor: null }, nodes: [] };
 

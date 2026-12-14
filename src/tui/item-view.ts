@@ -17,7 +17,6 @@ import {
   type LinkRow,
   type ListedPR,
   type MergeState,
-  type ReviewThread,
 } from "../github/index.ts";
 import { ago } from "../home.ts";
 import { itemMark, type Tone } from "../marks.ts";
