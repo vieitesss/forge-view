@@ -8,6 +8,7 @@ import type { Key } from "tui";
 import type { Store } from "../store/index.ts";
 import { DIFF_TREE_SETTING, DIFF_TREE_WIDTH_SETTING, DIFF_VIEW_SETTING, DIFF_WRAP_SETTING } from "./diff-view.ts";
 import { SPLIT_DEFAULT, SPLIT_SETTING } from "./item-view.ts";
+import type { HelpSection } from "./screen.ts";
 import { WRAP_SETTING } from "./wrap.ts";
 
 /** Writes one Debug comment: the file it is kept in, and the JSON it holds. With one of these the TUI
@@ -23,13 +24,36 @@ export const DEBUG_TITLE = "Debug comment";
 export const DEBUG_HELP = "write a Debug comment about this screen";
 
 /** What the composer says while it holds the keys, and what it leaves on screen once the comment is
- * written: the hints the Note composer has, in the words this box means. */
-export const DEBUG_FOOTER = "enter save · alt-enter new line · esc cancel";
+ * written: the hints the Note composer has, in the words this box means. `shift-enter` is the chord
+ * that makes a line, since the box's `enter` is the one that writes the comment. */
+export const DEBUG_FOOTER = "enter save · shift-enter new line · esc cancel";
 export const DEBUG_SAVED = "saved";
 
 /** What an empty composer says where the remark would start: what a Debug comment is most useful
  * with, for the layout problems a remark alone describes badly. */
 export const DEBUG_PLACEHOLDER = "draw a rectangle for layout problems";
+
+/** What the footer offers while the owner points at what the comment is about: the keys that place
+ * and size the rectangle, the key that moves on to the remark, and the two ways out. */
+export const POINT_FOOTER = "h j k l ← ↓ ↑ → point · shift-arrows size · enter comment · ? keys · esc cancel";
+
+/** What the `?` box calls pointing on the frame the comment froze, and the keys it lists under it: a
+ * box that takes the keys says whose they are, as it does over every screen. */
+export const POINT_TITLE = "Keys while pointing";
+export const POINT_HELP: readonly HelpSection[] = [
+  {
+    name: "Debug pointing",
+    entries: [
+      ["h j k l, ← ↓ ↑ →", "move the rectangle one cell"],
+      ["shift+← / shift+→", "one column narrower or wider"],
+      ["shift+↑ / shift+↓", "one row shorter or taller"],
+      ["mouse drag", "set the rectangle over the cells it covers"],
+      ["enter", "write the comment, with or without a rectangle"],
+      ["?", "close these keys"],
+      ["esc, ctrl-]", "cancel the comment and give back the screen it froze"],
+    ],
+  },
+];
 
 /** How many steps the trail keeps: the last 50 the owner took before the comment. */
 export const TRAIL_LENGTH = 50;
