@@ -12,6 +12,7 @@ import { linkRows, type Item } from "../github/index.ts";
 import { CLOSED_WINDOW, NO_CLOSED_ISSUES, NO_CLOSED_PRS, NO_OPEN_ISSUES, NO_OPEN_PRS } from "../repo.ts";
 import { togglePin, untrack, untrackPrompt } from "../track.ts";
 import { cornerText, drawTabRow } from "./chrome.ts";
+import { paneLog, type PaneSink } from "./encode.ts";
 import { drawItem, inside, type ItemRow } from "./item-list.ts";
 import { NOT_TRACKED } from "./item-view.ts";
 import { createListScreen, ITEM_ROWS, listColumns, tabHint, type ListSpec, type PaneFocus } from "./list-screen.ts";
@@ -113,18 +114,29 @@ function labelOf(tab: Tab, list: List, count: number | null): string {
 }
 
 /** The lines that stand under a tab's Items: the poller's failure, then what an empty list says —
- * src/repo.ts's words — then, one blank row below both, how far back the closed window goes. */
-function drawUnder(row: Exclude<RepoRow, { kind: "item" }>, frame: Frame, list: Rect, y: number): void {
+ * src/repo.ts's words — then, one blank row below both, how far back the closed window goes. What
+ * they say, as data, is recorded to `log` when the screen is writing a Debug comment. */
+function drawUnder(row: Exclude<RepoRow, { kind: "item" }>, frame: Frame, list: Rect, y: number, log?: PaneSink): void {
   const { styles, theme } = frame;
   const muted = styles.style(theme.muted);
   if (row.kind === "error") {
-    if (inside(list, y)) text(frame, list.x, y, `could not refresh: ${row.error}`, styles.style({ fg: palette().tone.bad }), list);
+    if (inside(list, y)) {
+      text(frame, list.x, y, `could not refresh: ${row.error}`, styles.style({ fg: palette().tone.bad }), list);
+      log?.line(["e", row.error]);
+    }
   } else if (row.kind === "empty") {
     wrap(row.message, list.columns).forEach((line, i) => {
-      if (inside(list, y + i)) text(frame, list.x, y + i, line, muted, list);
+      if (!inside(list, y + i)) return;
+      text(frame, list.x, y + i, line, muted, list);
+      log?.line(line);
     });
-  } else if (inside(list, y + 1)) {
-    text(frame, list.x, y + 1, CLOSED_WINDOW, muted, list);
+  } else {
+    // The closed window's line: a blank row, then the words, each recorded where it landed.
+    if (inside(list, y)) log?.line("");
+    if (inside(list, y + 1)) {
+      text(frame, list.x, y + 1, CLOSED_WINDOW, muted, list);
+      log?.line(CLOSED_WINDOW);
+    }
   }
 }
 
@@ -139,9 +151,9 @@ const SPEC: Omit<ListSpec<RepoRow>, "beside"> = {
   stop: (row) => row.kind === "item",
   start: () => 0,
   end: (stops) => Math.max(0, stops.length - 1),
-  draw: (row, frame, list, y, focused, now) => {
-    if (row.kind === "item") drawItem(frame, list, row.row, y, focused, now, row.pinned);
-    else drawUnder(row, frame, list, y);
+  draw: (row, frame, list, y, focused, now, log) => {
+    if (row.kind === "item") drawItem(frame, list, row.row, y, focused, now, row.pinned, log);
+    else drawUnder(row, frame, list, y, log);
   },
   tabFocus: true,
 };
@@ -163,6 +175,9 @@ export function repoScreen(deps: RepoDeps): Screen {
 
   /** Caches an Item's Markdown laid out for this width, once per frame's styles. */
   const lines = markdownLines();
+  /** What the last draw put on screen, as a Debug comment's file writes it: the panes and the rows in
+   * them, recorded as they were drawn. */
+  const log = paneLog();
 
   const pane = createListScreen<RepoRow>(
     {
@@ -175,8 +190,8 @@ export function repoScreen(deps: RepoDeps): Screen {
         if (key.text === "i") return showTab("issues");
         return false;
       },
-      beside: (frame, box, stop, now, view, focused) => {
-        drawPreview(frame, box, previewSubject(deps.store, stop?.kind === "item" ? stop.row : null), now, lines, view, focused);
+      beside: (frame, box, stop, now, view, focused, sink) => {
+        drawPreview(frame, box, previewSubject(deps.store, stop?.kind === "item" ? stop.row : null), now, lines, view, focused, sink);
         return true;
       },
     },
@@ -241,6 +256,7 @@ export function repoScreen(deps: RepoDeps): Screen {
     const now = deps.clock();
     const model = modelOf();
     fetchMissing(model.fetchedAt);
+    log.clear();
 
     // The tab row stands over the list alone: the Preview's box starts under it, level with the
     // list's box, so the two panes line up as they do on Home. It loses exactly the tab row's height.
@@ -254,7 +270,7 @@ export function repoScreen(deps: RepoDeps): Screen {
     const linksBoxed = links.box(frame, preview ?? list, itemOf(pane.focusedStop(model.rows).stop));
     // The pane names the list the tab on screen shows, in the same words the tab strip uses: `Open
     // PRs` over a `PRs · open` tab. Another tab, or the other list of this one, renames the pane.
-    pane.draw(frame, { list, preview }, model.rows, now, `${LIST_NAME[state.list[state.tab]]} ${TAB_NAME[state.tab]}`);
+    pane.draw(frame, { list, preview }, model.rows, now, `${LIST_NAME[state.list[state.tab]]} ${TAB_NAME[state.tab]}`, log);
     links.draw(frame, linksBoxed);
 
     // A repository outside the Allowlist has nothing coming: the corner does not say loading.
@@ -384,9 +400,19 @@ export function repoScreen(deps: RepoDeps): Screen {
     // the whole footer, so the app appends none of its keys to it.
     hints: () => keysLine(pane.previewDrawn(), pane.focus()),
     footer: () => state.confirm ?? links.footer(),
-    // The least a Debug comment can say of this screen until its own Item fills it in: the kind it
-    // is. The panes it draws are the next Item's to encode.
-    encode: () => ({ stack: { s: "repo" }, panes: [] }),
+    // What a Debug comment writes of this screen: the repository it is and the fields that differ
+    // from the defaults it opens on, then the panes the last draw put on screen — the list and the
+    // Preview beside it, with the rows that landed in them.
+    encode: () => ({
+      stack: {
+        s: "repo",
+        r: deps.repo,
+        ...(state.tab === "prs" ? {} : { tab: state.tab }),
+        ...(state.list[state.tab] === "open" ? {} : { list: state.list[state.tab] }),
+        ...(pane.focus() === "list" ? {} : { f: pane.focus() }),
+      },
+      panes: log.panes(),
+    }),
     helpTitle: () => "Keys on the Repository view",
     help,
   };

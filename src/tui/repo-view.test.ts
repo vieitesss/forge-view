@@ -7,6 +7,7 @@ import { CLOSED_WINDOW, NO_CLOSED_ISSUES, NO_CLOSED_PRS, NO_OPEN_ISSUES, NO_OPEN
 import { openStore } from "../store/index.ts";
 import type { Store } from "../store/index.ts";
 import { screenStack } from "./app.ts";
+import { tuiSettings } from "./debug.ts";
 import { homeScreen } from "./home.ts";
 import { NF } from "./icons.ts";
 import { LIGHT } from "./palette.ts";
@@ -74,17 +75,21 @@ interface Screen {
   missing: string[][];
   /** Every URL `o` opened, in order. */
   opened: string[];
+  /** Every Debug comment the sink took, in order: the file's name and the JSON that went into it. */
+  written: { fileName: string; text: string }[];
   screen: () => string[];
   text: () => string;
 }
 
-/** Home on a test app, as src/tui/home.test.ts builds it, for a Repository view pushed over it. */
-const show = (options: { columns?: number; rows?: number; errors?: Record<string, string> } = {}): Screen => {
+/** Home on a test app, as src/tui/home.test.ts builds it, for a Repository view pushed over it. One
+ * in Debug mode when `debug` is set, so `ctrl-]` writes a Debug comment into `written`. */
+const show = (options: { columns?: number; rows?: number; errors?: Record<string, string>; debug?: boolean } = {}): Screen => {
   const clock = fakeClock();
   const store = openStore(":memory:", clock);
   const refreshed: string[] = [];
   const missing: string[][] = [];
   const opened: string[] = [];
+  const written: { fileName: string; text: string }[] = [];
   const poller = {
     status: () => ({
       repos: store.trackedRepositories().map((repo) => ({ repo, lastSuccessAt: null, lastError: options.errors?.[repo] ?? null })),
@@ -109,7 +114,13 @@ const show = (options: { columns?: number; rows?: number; errors?: Record<string
     // trail is the stub's own ref. It names itself as the real page does, `owner/name#314`.
     item: (repo, number) => ({ breadcrumb: () => [`${repo}#${number}`], draw: () => null, key: () => false, hints: () => "", encode: () => ({ stack: { s: "item" }, panes: [] }), helpTitle: () => "", help: () => [] }),
   });
-  const stack = screenStack(home, { quit: () => {}, clock });
+  const stack = screenStack(home, {
+    quit: () => {},
+    clock,
+    ...(options.debug === true
+      ? { debug: { sink: (fileName: string, text: string) => written.push({ fileName, text }), settings: () => tuiSettings(store) } }
+      : {}),
+  });
   const app = createTestApp({
     columns: options.columns ?? 140,
     rows: options.rows ?? 24,
@@ -122,14 +133,14 @@ const show = (options: { columns?: number; rows?: number; errors?: Record<string
     app.settle();
     return app.screen();
   };
-  return { app, store, clock, refreshed, missing, opened, screen: () => settle(), text: () => settle().join("\n") };
+  return { app, store, clock, refreshed, missing, opened, written, screen: () => settle(), text: () => settle().join("\n") };
 };
 
 /**
  * A Repository view on the test app: `acme/busy` holds one In-flight PR, so `r` on it pushes the
  * repository — the way the owner opens one.
  */
-const repoView = async (options: { columns?: number; rows?: number } = {}, extra: Partial<RepoItems> = {}): Promise<Screen> => {
+const repoView = async (options: { columns?: number; rows?: number; debug?: boolean } = {}, extra: Partial<RepoItems> = {}): Promise<Screen> => {
   const screen = show(options);
   screen.store.track("acme/busy");
   await screen.store.putRepo("acme/busy", listing("acme/busy", [pr("acme/busy", 7, { title: "Fix the thing" })], extra));
@@ -838,4 +849,98 @@ test("`?` names the screen and groups its keys, and lists every key the reposito
     expect(box.includes("J K, D U")).toBe(columns >= PREVIEW_MIN_COLUMNS);
     expect(box.includes("switch to the Preview and back")).toBe(columns >= PREVIEW_MIN_COLUMNS);
   }
+});
+
+/** Writes one Debug comment over the frame the app shows now, and parses the file it made. */
+const debugComment = async (screen: Screen, words: string): Promise<Record<string, unknown>> => {
+  screen.app.press("ctrl+]");
+  screen.text();
+  screen.app.type(words);
+  screen.text();
+  screen.app.press("enter");
+  const last = screen.written.at(-1);
+  return JSON.parse(last!.text) as Record<string, unknown>;
+};
+
+/** The panes a comment writes, as the short keys name them, back to front. */
+const panesOf = (comment: Record<string, unknown>): Record<string, unknown>[] => comment["panes"] as Record<string, unknown>[];
+
+test("a Repository view encodes the panes it draws, shorter than the frame they describe, at 80 and at 200 columns", async () => {
+  const shapes = [
+    [80, 24, ["list"]],
+    [200, 50, ["list", "pre"]],
+  ] as const;
+  for (const [columns, rows, drawn] of shapes) {
+    const screen = await repoView({ columns, rows, debug: true });
+    // The frame the comment describes, before the composer floats over it.
+    const was = screen.text();
+    const comment = await debugComment(screen, "the Preview's body starts one row too low");
+
+    expect(comment["term"]).toEqual([columns, rows]);
+    // The screen's own panes as it drew them, between the chrome the app writes around it. A narrow
+    // Repository view has no Preview beside the list to write.
+    const panes = panesOf(comment);
+    expect(panes.map((pane) => pane["p"])).toEqual(["top", ...drawn, "remark", "foot"]);
+    for (const pane of panes) {
+      const box = pane["b"] as [number, number, number, number];
+      expect(box[2]).toBeGreaterThan(0);
+      expect(box[3]).toBeGreaterThan(0);
+      expect(box[0] + box[2]).toBeLessThanOrEqual(columns);
+      expect(box[1] + box[3]).toBeLessThanOrEqual(rows);
+    }
+    // Every pane the screen drew carries the rows that were in it, never an empty list or Preview.
+    for (const name of drawn) {
+      const pane = panes.find((each) => each["p"] === name)!;
+      expect((pane["rows"] as unknown[]).length).toBeGreaterThan(0);
+    }
+    expect(JSON.stringify(comment).length).toBeLessThan(was.length);
+  }
+});
+
+test("a Repository view writes its stack and its panes as a Debug comment", async () => {
+  const screen = await repoView(
+    { columns: 120, rows: 24, debug: true },
+    { openIssues: [issue("acme/busy", 12)], closedLast30Days: [issue("acme/busy", 9, { state: "CLOSED", title: "Old news" })] },
+  );
+  // Another tab, the other list of it, and the keys moved into the Preview: the three fields that
+  // differ from their defaults, under the repository the screen is.
+  screen.app.press("2");
+  screen.app.press("c");
+  screen.app.press("tab");
+  screen.text();
+  const comment = await debugComment(screen, "the closed list's window line sits one row too low");
+
+  expect(comment["stack"]).toEqual([{ s: "home" }, { s: "repo", r: "acme/busy", tab: "issues", list: "closed", f: "preview" }]);
+  const panes = panesOf(comment);
+  expect(panes.map((pane) => pane["p"])).toEqual(["top", "list", "pre", "remark", "foot"]);
+
+  // The list: the pane the tab names, its border and its content two cells in, the keys on its first
+  // Item, and the rows it drew — the Item as its number, Mark codes and title, then its own line,
+  // then the blank row and the words of the closed window under it.
+  const list = panes[1]!;
+  expect(list).toMatchObject({ p: "list", bd: "s", in: [0, 0, 0, 2], t: "Closed Issues", cur: 0 });
+  expect(list["rows"]).toEqual([[9, "c", "Old news"], "owner · 2m ago", "", CLOSED_WINDOW]);
+
+  // The Preview: square and titled, wrapping its code, on the Item the tab shows.
+  const pre = panes[2]!;
+  expect(pre).toMatchObject({ p: "pre", bd: "s", t: "Preview", wrap: 1 });
+  expect(pre["rows"]).toEqual([["#9", "closed"], "Old news", "owner · updated 2m ago", "", "Body of 9"]);
+
+  // Each box is the one the frame draws it in, borders included. The keys are in the Preview, so its
+  // border is the heavy one and the list beside it, single, opens at the frame's left edge: both
+  // boxes start on the row of the list's `┌`, and each ends where its own corners do.
+  const lines = screen.screen();
+  const top = lines.findIndex((line) => line.includes("┌"));
+  const border = lines[top]!;
+  /** The last row that carries `mark`. */
+  const lastRow = (mark: string): number => lines.reduce((found, line, i) => (line.includes(mark) ? i : found), -1);
+  const listBox = list["b"] as [number, number, number, number];
+  const preBox = pre["b"] as [number, number, number, number];
+  expect(listBox[0]).toBe(0);
+  expect(listBox[1]).toBe(top);
+  expect(listBox[2]).toBe(border.indexOf("┐") + 1);
+  expect(listBox[1] + listBox[3] - 1).toBe(lastRow("└"));
+  expect([preBox[0], preBox[1]]).toEqual([border.indexOf("┏"), top]);
+  expect(preBox[0] + preBox[2] - 1).toBe(border.indexOf("┓"));
+  expect(preBox[1] + preBox[3] - 1).toBe(lastRow("┗"));
 });
