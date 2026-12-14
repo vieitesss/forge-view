@@ -1,7 +1,8 @@
 // Debug mode: `ctrl-]` writes what the owner sees as one JSON file, so what the agent skill reads back
 // is what the owner meant. These hold the app's own key path to it — the mark, the footer, `?`, the
-// composer, the write and the two ways out — and the file's shape, for the skill and the Items after
-// this one. Nothing here writes to the owner's store: the sink collects what a save was handed.
+// pointing the rectangle is set by, the composer, the write and the two ways out — and the file's
+// shape, for the skill and the Items after this one. Nothing here writes to the owner's store: the
+// sink collects what a save was handed.
 
 import { expect, test } from "bun:test";
 import { createTestApp } from "tui";
@@ -54,6 +55,8 @@ interface Tui {
   store: Store;
   /** Every Debug comment saved, in order. */
   written: Written[];
+  /** Whether the terminal was asked for the mouse, and given it back, in order. */
+  asked: boolean[];
   /** The screen now, once the work a key started has landed. */
   show: () => Promise<string[]>;
   text: () => Promise<string>;
@@ -61,16 +64,20 @@ interface Tui {
   press: (shortcut: string) => Promise<string>;
   /** Types into whatever holds the keys. */
   type: (words: string) => Promise<string>;
+  /** Sends what a terminal sends besides shortcuts: a mouse report, a key only its protocol names. */
+  send: (data: string) => Promise<string>;
 }
 
 /**
  * The whole app over an in-memory store, wide enough that Home draws its Preview and the composer has
- * room, in Debug mode unless `debug` is false: the sink collects the files instead of writing them.
+ * room, in Debug mode unless `debug` is false: the sink collects the files instead of writing them,
+ * and the terminal's mouse reports are counted instead of asked for.
  */
 const build = (options: { debug?: boolean; columns?: number; rows?: number } = {}): Tui => {
   const clock = fakeClock();
   const store = openStore(":memory:", clock);
   const written: Written[] = [];
+  const asked: boolean[] = [];
   const parts = tuiParts({
     store,
     poller: {
@@ -84,6 +91,7 @@ const build = (options: { debug?: boolean; columns?: number; rows?: number } = {
     open: () => {},
     // The test drives the redraw: no repeating tick is started.
     setTimer: () => () => {},
+    mouse: (on) => asked.push(on),
     debug: options.debug === false ? undefined : (fileName, text) => written.push({ fileName, text }),
   });
   const app = createTestApp({ columns: options.columns ?? 160, rows: options.rows ?? 30, view: parts.view, keys: parts.key });
@@ -99,6 +107,7 @@ const build = (options: { debug?: boolean; columns?: number; rows?: number } = {
     app,
     store,
     written,
+    asked,
     show,
     text: async () => (await show()).join("\n"),
     press: async (shortcut) => {
@@ -107,6 +116,10 @@ const build = (options: { debug?: boolean; columns?: number; rows?: number } = {
     },
     type: async (words) => {
       app.type(words);
+      return (await show()).join("\n");
+    },
+    send: async (data) => {
+      app.input(data);
       return (await show()).join("\n");
     },
   };
@@ -121,9 +134,11 @@ const busy = async (options: { debug?: boolean; columns?: number; rows?: number 
   return tui;
 };
 
-/** Writes one Debug comment over the frame the app shows now, and parses the file it made. */
+/** Writes one Debug comment over the frame the app shows now, and parses the file it made: `enter`
+ * past pointing, with no rectangle, then the remark itself. */
 const write = async (tui: Tui, words: string): Promise<Record<string, unknown>> => {
   await tui.press("ctrl+]");
+  await tui.press("enter");
   await tui.type(words);
   await tui.press("enter");
   const last = tui.written.at(-1) as Written;
@@ -137,6 +152,8 @@ const panesOf = (comment: Record<string, unknown>): string[] => (comment["panes"
 const SAVED = "saved";
 const MARK = "debug";
 const HINT = "ctrl-] debug comment";
+/** The footer while the owner points at the frame, and the frame's own keys it stands in for. */
+const POINTING = "h j k l ← ↓ ↑ → point · shift-arrows size · enter comment · ? keys · esc cancel";
 
 test("a run without the sink is a normal run: no mark, no key offered, and the key does nothing", async () => {
   const tui = await busy({ debug: false });
@@ -161,23 +178,28 @@ test("Debug mode marks the top bar, offers the key in the footer and lists it un
   expect(help).toContain("Everywhere");
 });
 
-test("`ctrl-]` opens a Debug comment on the frame it was pressed on, and `enter` writes it", async () => {
+test("`ctrl-]` points at the frame it was pressed on, and `enter` moves on to write the comment", async () => {
   const tui = await busy();
   await tui.press("j");
   const was = await tui.text();
   const opened = await tui.press("ctrl+]");
-  // The composer floats over the frame the owner is describing, which is still behind it.
-  expect(opened).toContain("Debug comment");
-  // The empty body says what a comment is most useful with; the caret's block takes its first cell.
-  expect(opened).toContain("raw a rectangle for layout problems");
-  expect(opened).toContain("enter save · alt-enter new line · esc cancel");
+  // Pointing takes the footer, and the frame the owner is describing stands still under it.
+  expect(opened).toContain(POINTING);
+  expect(opened).not.toContain("Debug comment");
   expect(opened).toContain("Fix the thing");
+  const composer = await tui.press("enter");
+  // The composer floats over the same frame, which is still behind it.
+  expect(composer).toContain("Debug comment");
+  // The empty body says what a comment is most useful with; the caret's block takes its first cell.
+  expect(composer).toContain("raw a rectangle for layout problems");
+  expect(composer).toContain("enter save · shift-enter new line · esc cancel");
+  expect(composer).toContain("Fix the thing");
   await tui.type("the row under the cursor overlaps the rule");
   const saved = await tui.press("enter");
   expect(saved).toContain("Debug comment");
   expect(saved).toContain(SAVED);
   // The box is gone and the frame behind it is the one it was opened over, with its own footer back.
-  expect(saved).not.toContain("enter save · alt-enter new line · esc cancel");
+  expect(saved).not.toContain("enter save · shift-enter new line · esc cancel");
   expect(saved).toContain(HINT);
 
   expect(tui.written).toHaveLength(1);
@@ -190,6 +212,8 @@ test("`ctrl-]` opens a Debug comment on the frame it was pressed on, and `enter`
   expect(comment["at"]).toBe(new Date(EPOCH).toISOString());
   expect(comment["c"]).toBe("the row under the cursor overlaps the rule");
   expect(comment["term"]).toEqual([160, 30]);
+  // No rectangle was pointed at, so the file says nothing of one.
+  expect(comment["r"]).toBeUndefined();
   expect(typeof comment["sch"]).toBe("string");
   // The step that led here, and the kind of screen it left on top.
   expect(comment["trail"]).toEqual([["j", "home"]]);
@@ -277,14 +301,14 @@ test("`esc` and `ctrl-]` both throw the comment away without writing, and give t
   expect(tui.written).toEqual([]);
 });
 
-test("`ctrl-]` opens the composer over Search's field, and what was typed there comes back", async () => {
+test("`ctrl-]` points at Search's field, and what was typed there comes back", async () => {
   const tui = await busy();
   await tui.press("/");
   const typed = await tui.type("thin");
   expect(typed).toContain("Search: type to filter");
   const opened = await tui.press("ctrl+]");
-  // The field never sees the key: the composer is the app's, over whatever is on top.
-  expect(opened).toContain("Debug comment");
+  // The field never sees the key: pointing is the app's, over whatever is on top.
+  expect(opened).toContain(POINTING);
   expect(opened).not.toContain("Search: type to filter");
   expect(await tui.press("escape")).toBe(typed);
   expect(tui.written).toEqual([]);
@@ -296,6 +320,7 @@ test("the file carries the settings the owner changed, and the trail keeps the l
   await tui.press("w");
   for (let step = 0; step < 60; step++) await tui.press("j");
   await tui.press("ctrl+]");
+  await tui.press("enter");
   await tui.type("too much");
   await tui.press("enter");
   const comment = JSON.parse((tui.written[0] as Written).text) as { set?: Record<string, string>; trail: [string, string][] };
@@ -305,13 +330,22 @@ test("the file carries the settings the owner changed, and the trail keeps the l
   expect(comment.trail.every(([, kind]) => kind === "home")).toBe(true);
 });
 
-test("`alt-enter` makes a line, as the Note composer's `enter` does, and the file keeps every word", async () => {
+test("`shift-enter` makes a line, as the Note composer's `enter` does, and the file keeps every word", async () => {
   const tui = await busy();
   await tui.press("ctrl+]");
+  await tui.press("enter");
   const words = ["row one", "row two", "row three", "row four", "row five"];
   for (const [index, line] of words.entries()) {
-    if (index > 0) await tui.press("alt+enter");
-    await tui.type(line);
+    if (index === 0) await tui.type(line);
+    // Two terminals spell the one chord two ways: a shortcut, and the key the kitty keyboard
+    // protocol names, `newline` held with shift, which is what a real terminal sends.
+    else if (index === 1) {
+      await tui.press("shift+enter");
+      await tui.type(line);
+    } else {
+      await tui.send("\x1b[13;2u");
+      await tui.type(line);
+    }
   }
   // The caret is past the box's rows, so the box shows the window that holds it: the last lines.
   const drawn = await tui.text();
@@ -320,13 +354,106 @@ test("`alt-enter` makes a line, as the Note composer's `enter` does, and the fil
   expect(JSON.parse((tui.written[0] as Written).text)["c"]).toBe(words.join("\n"));
 });
 
-test("the screen underneath is not redrawn on a tick while the comment is written", async () => {
+/** A mouse report as the terminal sends it (SGR), for a cell counted from 0. */
+const report = (code: number, x: number, y: number, end: string): string => `\x1b[<${code};${x + 1};${y + 1}${end}`;
+
+test("a drag sets the rectangle, and the file keeps its box and the cells it covers verbatim", async () => {
+  const tui = await busy();
+  await tui.press("ctrl+]");
+  // The press starts the rectangle at the cell, the drag takes it to the one under the mouse, and
+  // the let-go leaves it where the drag left it: the cells are the frame's own, borders included.
+  await tui.send(report(0, 5, 3, "M"));
+  const dragged = await tui.send(report(32, 20, 5, "M"));
+  await tui.send(report(0, 20, 5, "m"));
+  // The rectangle is drawn over the frozen frame, and only its edge is: the cells keep their glyphs.
+  expect(dragged).toBe(await tui.text());
+  expect(dragged.split("\n")[3]).toContain("#7 Fix the thing");
+  expect(tui.app.cell(5, 3).inverse).toBe(true);
+  expect(tui.app.cell(10, 3).inverse).toBe(true);
+  expect(tui.app.cell(10, 4).inverse).toBe(false);
+  expect(tui.app.cell(10, 5).inverse).toBe(true);
+  expect(tui.app.cell(10, 6).inverse).toBe(false);
+  expect(tui.app.cell(4, 4).inverse).toBe(false);
+  expect(tui.app.cell(20, 4).inverse).toBe(true);
+  expect(tui.app.cell(21, 4).inverse).toBe(false);
+  // `enter` moves on to the remark with the rectangle the drag set, then `enter` writes it.
+  await tui.press("enter");
+  await tui.type("the rule runs under the row");
+  await tui.press("enter");
+  const comment = JSON.parse((tui.written[0] as Written).text) as { r: { b: number[]; t: string[] } };
+  expect(comment.r.b).toEqual([5, 3, 16, 3]);
+  expect(comment.r.t).toEqual(["#7 Fix the thing", "owner · just now", "                "]);
+});
+
+test("while pointing the keys place and size the rectangle, a cell at a time", async () => {
+  const tui = await busy();
+  await tui.press("ctrl+]");
+  // A rectangle no key has moved yet is the one cell in the middle of the body: the owner starts
+  // from there, and `shift` with an arrow sizes the side that arrow names.
+  await tui.press("shift+right");
+  await tui.press("shift+right");
+  const shaped = await tui.press("shift+down");
+  expect(shaped).toContain(POINTING);
+  await tui.press("l");
+  await tui.press("j");
+  await tui.press("enter");
+  await tui.type("two rows sit where one should");
+  await tui.press("enter");
+  const comment = JSON.parse((tui.written[0] as Written).text) as { r: { b: number[]; t: string[] } };
+  expect(comment.r.b).toEqual([80, 15, 3, 2]);
+  expect(comment.r.t).toEqual(["   ", "   "]);
+});
+
+test("pointing asks for the mouse even on a screen that never does, and gives it back after", async () => {
+  const tui = await busy();
+  // Home is a screen that draws its body another way and asks for nothing: the terminal's own
+  // selection is the owner's, frame after frame.
+  expect(tui.asked).toEqual([]);
+  expect(await tui.press("ctrl+]")).toContain(POINTING);
+  expect(tui.asked).toEqual([true]);
+  // The rectangle is set, and the remark written: the reports are the pointing's, and go with it.
+  await tui.send(report(0, 5, 3, "M"));
+  await tui.send(report(0, 5, 3, "m"));
+  await tui.press("enter");
+  expect(tui.asked).toEqual([true, false]);
+  await tui.press("enter");
+  expect(tui.asked).toEqual([true, false]);
+  // A comment given up from pointing gives them back the same way.
+  await tui.press("ctrl+]");
+  expect(tui.asked).toEqual([true, false, true]);
+  await tui.press("escape");
+  expect(tui.asked).toEqual([true, false, true, false]);
+});
+
+test("pointing holds every key: the frame it froze cannot be typed into, and `?` names its keys", async () => {
+  const tui = await busy();
+  const pointing = await tui.press("ctrl+]");
+  // Nothing typed reaches the frame, and nothing of it reaches a box either.
+  expect(await tui.type("abc")).toBe(pointing);
+  // The `?` box the pointing opens is its own, over the same frame, and it closes on `?` again.
+  const help = await tui.press("?");
+  expect(help).toContain("Keys while pointing");
+  expect(help).toContain("move the rectangle one cell");
+  expect(help).toContain("one column narrower or wider");
+  expect(await tui.press("?")).toBe(pointing);
+  // `enter` still moves on to the composer, which took none of the typing.
+  const composer = await tui.press("enter");
+  expect(composer).toContain("Debug comment");
+  expect(composer).toContain("raw a rectangle for layout problems");
+});
+
+test("the screen underneath is not redrawn on a tick while the comment is pointed at or written", async () => {
   const tui = await busy();
   const opened = await tui.press("ctrl+]");
-  // The fake clock moves and the app draws again: the frame under the box is the one it froze.
+  // The fake clock moves and the app draws again: the frame under the keys is the one it froze.
   tui.app.frame.redraw();
   tui.app.settle();
   expect(await tui.text()).toBe(opened);
+  await tui.press("enter");
+  const composer = await tui.text();
+  tui.app.frame.redraw();
+  tui.app.settle();
+  expect(await tui.text()).toBe(composer);
   // A screen that kept drawing would have moved its own cursor here.
   await tui.press("escape");
   expect(await tui.text()).not.toBe(opened);
@@ -338,6 +465,7 @@ test("the trail names the kind of screen a step left on top, not the one it was 
   // `enter` opens the Item page, so the step is the one that brought the Item's own kind on top.
   await tui.press("enter");
   await tui.press("ctrl+]");
+  await tui.press("enter");
   await tui.type("the overview's title wraps here");
   await tui.press("enter");
   const comment = JSON.parse((tui.written[0] as Written).text) as { trail: [string, string][] };

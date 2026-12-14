@@ -146,6 +146,9 @@ const build = async (columns: number): Promise<Tui> => {
     clock,
     redraw: (): void => redraw(),
     search: (under) => searchScreen({ ...common, item: page }, under),
+    // Debug mode, since pointing is a state of its own: its box is the one the doc's `Debug pointing`
+    // heading names, and nothing here saves a comment.
+    debug: { sink: (): void => {}, settings: (): Record<string, string> => ({}) },
   });
   const app = createTestApp({ columns, rows: 30, view: stack.view, keys: stack.key });
   redraw = () => app.frame.redraw();
@@ -191,6 +194,9 @@ const STATES: readonly State[] = [
     headings: ["Item page", "Diff", "Diff, tree focused", "Diff, diff focused", "Diff, on a box"],
   },
   { name: "Search", reach: ["/"], headings: ["Search"] },
+  // `ctrl-]` stops the frame on Home and starts pointing: the app's own box lists the keys that set
+  // the rectangle, and the doc names them under `Debug pointing`.
+  { name: "pointing over Home", reach: ["ctrl+]"], headings: ["Debug pointing"] },
 ];
 
 /** The keys that leave a screen by design: the doc's own words keep them out of what a screen

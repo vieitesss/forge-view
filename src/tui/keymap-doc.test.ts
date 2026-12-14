@@ -10,6 +10,7 @@ import { EPOCH, fakeClock } from "../fake-clock.ts";
 import type { ListedPR } from "../github/index.ts";
 import { openStore } from "../store/index.ts";
 import { DIFF_SECTIONS } from "./diff-view.ts";
+import { POINT_HELP } from "./debug.ts";
 import { homeScreen } from "./home.ts";
 import { itemScreen } from "./item-view.ts";
 import { docSections, keys } from "./keymap-doc.ts";
@@ -118,6 +119,9 @@ const drawnHelp = async (): Promise<Drawn[]> => {
     { drawnOn: "the Item page's History tab `?`", sections: history },
     { drawnOn: "the Item page's Diff tab `?`", sections: DIFF_SECTIONS },
     { drawnOn: "Search's `?`", sections: searchScreen({ ...deps, item: () => under }, under).help() },
+    // Pointing is the app's own box, not a screen's: it draws the keys that set the rectangle over
+    // the frame the comment froze, and the doc's table is the one under its heading.
+    { drawnOn: "the pointing `?`", sections: POINT_HELP },
   ];
 };
 

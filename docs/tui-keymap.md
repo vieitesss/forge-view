@@ -2,11 +2,11 @@
 
 Key bindings for the TUI front end, matching the `help()` entries in `src/tui/`. `?` draws them as
 the named sections this file's headings name — `Everywhere`, `Home`, `Repository view`, `Item page`,
-`History`, `Diff`, `Diff, tree focused`, `Diff, diff focused`, `Diff, on a box`, `Search` — under a title
-that names the screen (`Keys on the Diff`). Each heading's table names every key its help section draws,
-so a key every screen answers is in `Everywhere` and in the section of the screen that answers it.
-`Note composer` and `Debug comment composer` are the headings with no section to draw: those boxes
-hold `?` as the text a body asks its question with.
+`History`, `Diff`, `Diff, tree focused`, `Diff, diff focused`, `Diff, on a box`, `Search`, `Debug
+pointing` — under a title that names the screen (`Keys on the Diff`). Each heading's table names every
+key its help section draws, so a key every screen answers is in `Everywhere` and in the section of the
+screen that answers it. `Note composer` and `Debug comment composer` are the headings with no section
+to draw: those boxes hold `?` as the text a body asks its question with.
 
 ## Everywhere
 
@@ -37,24 +37,44 @@ Footers show only the common keys plus `? help`, except Search and active overla
 empty Home: with no rows it says only the keys it answers, so `o y link` is not among them.
 
 In Debug mode — `FORGE_VIEW_DEBUG` set, and never a normal run — `ctrl-]` is answered before the screen
-on top and before any box of its own, so it works in a text field too: it opens a Debug comment on what
-is on screen, and its composer holds every key until the comment is saved or thrown away. The footer
+on top and before any box of its own, so it works in a text field too: it stops the frame it was
+pressed on and starts pointing at it, and `enter` moves on to the comment's composer, which holds every
+key until the comment is saved or thrown away. `ctrl-]` again throws it away from either. The footer
 offers it as `ctrl-] debug comment`, and `?` lists it under `Everywhere`, both only in Debug mode. See
 `GLOSSARY.md` for **Debug mode** and **Debug comment**.
 
-The top-right corner always shows the data age, such as `fetched 40s ago`: it is when Forge View fetched what is on screen, not when an Item changed on GitHub. After `R` it reads `reloading…`, then `fetched just now`. While GitHub's rate limit is spent it reads `GitHub rate limit: resumes HH:MM`. In Debug mode a `debug` mark stands before it, and while a Debug comment is written the whole bar is the one the comment froze.
+The top-right corner always shows the data age, such as `fetched 40s ago`: it is when Forge View fetched what is on screen, not when an Item changed on GitHub. After `R` it reads `reloading…`, then `fetched just now`. While GitHub's rate limit is spent it reads `GitHub rate limit: resumes HH:MM`. In Debug mode a `debug` mark stands before it, and while a Debug comment is pointed at or written the whole bar is the one the comment froze.
+
+## Debug pointing
+
+What `ctrl-]` starts in Debug mode, over every screen, before the composer: the frame stops where it
+is drawn, and the owner sets the rectangle the comment points at, by dragging the mouse over the cells
+it covers or with the keys. The rectangle is drawn with an inverted edge over the frozen cells, which
+keep what they drew, and it is kept while the remark is written. The footer lists these keys, and `?`
+opens a box with them as `?` does over every screen.
+
+| Key | Action |
+|---|---|
+| `h`/`j`/`k`/`l`, `←`/`↓`/`↑`/`→` | move the rectangle one cell; it starts as the one cell in the middle of the frame |
+| `shift+←` / `shift+→` | one column narrower or wider; the rectangle's corner stays put |
+| `shift+↑` / `shift+↓` | one row shorter or taller |
+| `mouse drag` | set the rectangle over the cells it covers, kept inside the frame |
+| `enter` | move on to the composer, with or without a rectangle |
+| `?` | open the box that names these keys; `?` or `esc` closes it |
+| `esc`, `ctrl-]` | discard the comment and give back the screen it froze |
 
 ## Debug comment composer
 
-What `ctrl-]` opens in Debug mode, over every screen: a remark about what is on screen, in a box over
-the bottom rows of the frame it froze. The frame above the box is the one the comment is about, and it
-does not move while the box is open. It holds every key, the mouse included, `?` as text — `ctrl-c` is
-the one key the app still answers, so these keys are documented here and nowhere in the box.
+What pointing's `enter` opens in Debug mode: a remark about what is on screen, in a box over the bottom
+rows of the frozen frame, with the rectangle the owner set drawn above it. The frame around the box is
+the one the comment is about, and it does not move while the box is open. It holds every key, the mouse
+included, `?` as text — `ctrl-c` is the one key the app still answers, so these keys are documented
+here and nowhere in the box.
 
 | Key | Action |
 |---|---|
 | `enter` | save the Debug comment as a file in the `debug/` folder beside the store |
-| `alt-enter` | start a new line in the remark |
+| `shift-enter` | start a new line in the remark |
 | `backspace`, `delete`, `ctrl-w`, `ctrl-k`, `alt-b`/`alt-f`, `←`/`→`, `home`/`end` | edit the remark, as Search's query row does |
 | paste | the lines as they were copied |
 | `esc`, `ctrl-]` | discard the remark and give back the screen it froze |

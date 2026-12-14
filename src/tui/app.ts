@@ -4,7 +4,7 @@
 // screen answers, the stack that `enter` pushes and `esc` pops — and the only place that talks to
 // the terminal.
 
-import { matchesShortcut, runApp, split, text, truncate, type Cells, type Frame, type Key, type Rect } from "tui";
+import { center, createCells, matchesShortcut, rowText, runApp, split, text, truncate, type Cells, type Frame, type Key, type Mouse, type Rect } from "tui";
 
 import type { Clock } from "../clock.ts";
 import type { GhTransport } from "../github/index.ts";
@@ -12,8 +12,8 @@ import { defaultTransport, updatePullRequestBranch } from "../github/index.ts";
 import type { Poller } from "../poller/index.ts";
 import { COPIED_MS, HELP_FOOTER, HELP_KEYS, commonHints, coverPanes, drawCopied, drawFooter, drawHelp, drawPopup, drawRule, drawTopBar, footerHints, helpBox, keyHelp, resetPanes, type HelpView } from "./chrome.ts";
 import { composeKey, drawComposer, remarkBox, type Composing } from "./composer.ts";
-import { DEBUG_FOOTER, DEBUG_HELP, DEBUG_MARK, DEBUG_PLACEHOLDER, DEBUG_SAVED, DEBUG_TITLE, TRAIL_LENGTH, actionOf, debugFileName, shortId, tuiSettings, type DebugSink, type TrailStep } from "./debug.ts";
-import { encodedPane, keySet, keysOf, type EncodedPane } from "./encode.ts";
+import { DEBUG_FOOTER, DEBUG_HELP, DEBUG_MARK, DEBUG_PLACEHOLDER, DEBUG_SAVED, DEBUG_TITLE, POINT_FOOTER, POINT_HELP, POINT_TITLE, TRAIL_LENGTH, actionOf, debugFileName, shortId, tuiSettings, type DebugSink, type TrailStep } from "./debug.ts";
+import { boxOf, encodedPane, keySet, keysOf, type EncodedPane } from "./encode.ts";
 import { homeScreen, type HomeDeps } from "./home.ts";
 import { itemScreen } from "./item-view.ts";
 import { followBackground, followScheme, palette, schemeNotices } from "./palette.ts";
@@ -148,6 +148,18 @@ const wordsOf = (error: unknown): string => (error instanceof Error ? error.mess
  * terminal's press is the shifted spelling and a test's `ctrl+]` is not: both are the one key. */
 const isDebugKey = (input: Key): boolean => input.ctrl && !input.alt && (input.text === "]" || input.text === "}");
 
+/** The key the remark's composer reads as a line: its own `enter`, which `shift-enter` stands for —
+ * the box's `enter` is the one that writes the comment. */
+const LINE_KEY: Key = { name: "enter", text: "", base: "enter", event: "press", ctrl: false, alt: false, shift: false, alone: true };
+
+/** `shift-enter`, the chord that starts a line in the remark. A terminal with the kitty keyboard
+ * protocol sends it as `newline` held with shift, which `matchesShortcut` does not name, and a key
+ * pressed as `shift+enter` is the other spelling of the one chord. */
+const startsLine = (input: Key): boolean => matchesShortcut(input, "shift+enter") || (input.name === "newline" && input.shift);
+
+/** `value` kept between `least` and `most`, however far apart a small frame leaves them. */
+const within = (value: number, least: number, most: number): number => Math.max(least, Math.min(value, Math.max(least, most)));
+
 /** The frame as `ctrl-]` froze it: the cells the owner is describing, kept so a tick can draw them
  * again exactly, whatever the poller wrote meanwhile. */
 function freezeFrame(frame: Frame): Cells {
@@ -177,6 +189,98 @@ function restoreFrame(frame: Frame, frozen: Cells): void {
     cells.widths.set(frozen.widths.subarray(from, from + columns), at);
   }
   cells.clusters = [...frozen.clusters];
+}
+
+/**
+ * The cells `rect` covers of the frame it froze, exactly as they were drawn: one string per row, its
+ * borders and spaces included. Read through the library's own row reader, so a wide glyph and a
+ * cluster come back whole — the cluster list is the frozen frame's, and the index a copied cell
+ * names is the one it has there. A cell the terminal has taken away since is the blank it now is.
+ */
+function cellsIn(cells: Cells, rect: Rect): string[] {
+  const rows: string[] = [];
+  for (let y = rect.y; y < rect.y + rect.rows; y++) {
+    const row = createCells(rect.columns, 1);
+    row.clusters = cells.clusters;
+    for (let column = 0; column < rect.columns; column++) {
+      const at = y * cells.columns + rect.x + column;
+      row.chars[column] = cells.chars[at] ?? 0x20;
+      row.styles[column] = cells.styles[at] ?? 0;
+      row.widths[column] = cells.widths[at] ?? 1;
+    }
+    rows.push(rowText(row, 0));
+  }
+  return rows;
+}
+
+/** The rectangle drawn over the frozen frame: the cells it covers keep what they drew, so the file
+ * keeps them verbatim, and its edge is inverted, so the owner sees which cells the comment names. */
+function drawRectangle(frame: Frame, picked: Rect | null): void {
+  if (picked === null) return;
+  const { cells } = frame;
+  const ink = frame.styles.style({ inverse: true });
+  const right = picked.x + picked.columns - 1;
+  const below = picked.y + picked.rows - 1;
+  for (let y = Math.max(0, picked.y); y <= below && y < cells.rows; y++) {
+    for (let x = Math.max(0, picked.x); x <= right && x < cells.columns; x++) {
+      // The edge of the rectangle, and never the right half of the wide glyph its left half draws.
+      if (x !== picked.x && x !== right && y !== picked.y && y !== below) continue;
+      const at = y * cells.columns + x;
+      if (cells.widths[at] === 0) continue;
+      cells.styles[at] = ink;
+    }
+  }
+}
+
+/** Clears one row of a frozen frame, so the box over it says its own keys there whole. */
+function clearRow(frame: Frame, row: Rect): void {
+  text(frame, row.x, row.y, " ".repeat(Math.max(0, row.columns)), frame.styles.style({}), row);
+}
+
+/** Where a pointing key steps the rectangle: which way it moves a cell, or which of its sides it
+ * makes a cell bigger (`1`) or smaller (`-1`). */
+type Step = { dx: number; dy: number } | { dw: number; dh: number };
+
+/**
+ * What one key does to the rectangle while the owner points, or null for a key that is none of them.
+ * `h`/`j`/`k`/`l` and the arrows move it a cell; the same four held with shift size it, the key
+ * naming the edge they grow it at — `shift+l` adds a column at its right, `shift+j` a row below it —
+ * or the one opposite, which they take a column or a row away from: the corner stays put.
+ */
+function pointingStep(input: Key): Step | null {
+  if (input.ctrl || input.alt) return null;
+  const key = input.name === "char" ? input.text : input.name;
+  const left = key === "left" || key === "h";
+  const right = key === "right" || key === "l";
+  const up = key === "up" || key === "k";
+  const down = key === "down" || key === "j";
+  if (input.shift) {
+    const dw = right ? 1 : left ? -1 : 0;
+    const dh = down ? 1 : up ? -1 : 0;
+    return dw === 0 && dh === 0 ? null : { dw, dh };
+  }
+  const dx = right ? 1 : left ? -1 : 0;
+  const dy = down ? 1 : up ? -1 : 0;
+  return dx === 0 && dy === 0 ? null : { dx, dy };
+}
+
+/** The rectangle after one step, kept inside `body`: a rectangle always names at least one cell the
+ * frame has, whichever way the owner points it. */
+function stepped(picked: Rect, step: Step, body: Rect): Rect {
+  if ("dw" in step) {
+    const widest = Math.max(1, body.x + body.columns - picked.x);
+    const tallest = Math.max(1, body.y + body.rows - picked.y);
+    return {
+      ...picked,
+      columns: Math.max(1, Math.min(picked.columns + step.dw, widest)),
+      rows: Math.max(1, Math.min(picked.rows + step.dh, tallest)),
+    };
+  }
+  return {
+    ...picked,
+    x: within(picked.x + step.dx, body.x, body.x + body.columns - picked.columns),
+    y: within(picked.y + step.dy, body.y, body.y + body.rows - picked.rows),
+  };
 }
 
 /**
@@ -222,6 +326,17 @@ export function screenStack(home: Screen, deps: StackDeps): ScreenStack {
   /** The Debug comment being written, and the frame it was opened over: both null outside one. */
   let remark: Composing | null = null;
   let frozen: Cells | null = null;
+  /** Whether the owner is pointing at what the comment is about: the mode `ctrl-]` opens before the
+   * composer takes the remark, and which throws the whole comment away. */
+  let pointing = false;
+  /** The rectangle the owner set over the frozen frame, by drag or with the keys: null while they
+   * have set none, and kept while they write, so the comment carries it. */
+  let picked: Rect | null = null;
+  /** Where the drag that is setting the rectangle started; null outside one. */
+  let anchor: { x: number; y: number } | null = null;
+  /** Whether the `?` box was open when the comment started: the picture it froze has the box, and
+   * giving the comment up gives the box back. */
+  let frozenHelp = false;
   /** The composer's box as it stands over the frozen frame, for the comment it writes. */
   let remarkPane: EncodedPane | null = null;
   /** The `?` box's pane as the last draw put it up, and null while it is closed or has no room. */
@@ -242,40 +357,127 @@ export function screenStack(home: Screen, deps: StackDeps): ScreenStack {
 
   /** The body between the top bar and the rule: where the `?` box and the composer float. */
   const bodyOf = (frame: Frame): Rect => split(frame.rect, "rows", [1, -1, 1, 1])[1]!;
-  /** Ends the Debug comment being written, saved or thrown away: the frame it froze is the frame
-   * drawn again, whatever happened while it stood still. */
-  function endRemark(): void {
+  /** Ends the Debug comment, pointed at or written: the frame it froze is the frame drawn again,
+   * whatever happened while it stood still, and the mouse goes back to what the screen on top asks. */
+  function endDebug(): void {
     remark = null;
     frozen = null;
     remarkPane = null;
+    pointing = false;
+    picked = null;
+    anchor = null;
+    help = frozenHelp;
+    frozenHelp = false;
+    follow();
   }
 
-  /** `ctrl-]` in Debug mode: opens the Debug comment's composer over the frozen frame, or throws the
-   * one already open away. A box with no room draws nothing and holds no keys, so the key is no one's
-   * there — as the `?` box and the Note composer are when their box has no room. */
+  /** `ctrl-]` in Debug mode: starts pointing at the frozen frame, or throws the Debug comment being
+   * pointed at or written away. A box with no room draws nothing and holds no keys, so the key is no
+   * one's there — as the `?` box and the Note composer are when their box has no room. */
   function debugKey(frame: Frame): boolean {
-    if (remark !== null) {
-      endRemark();
+    if (pointing || remark !== null) {
+      endDebug();
       return true;
     }
     if (remarkBox(bodyOf(frame)) === null) return false;
-    remark = { title: { lead: DEBUG_TITLE }, body: "", caret: 0, error: null };
     frozen = freezeFrame(frame);
-    // The comment describes the frame it was opened over, whose corner and footer the composer takes
-    // over: they are kept with the remark's own box when it is written.
+    // The comment describes the frame it was opened over, whose corner and footer the boxes over it
+    // take over: they are kept with the remark's own box when it is written.
     frozenCorner = corner;
     // The `?` box's own footer says its keys in prose, so the set it draws is the one written here.
     frozenFoot = help ? HELP_KEYS : keysOf(footWords);
+    // The box is part of the picture the comment froze: pointing closes it so it holds no key, and
+    // the comment's `?` lists the pointing's own keys instead.
+    frozenHelp = help;
+    help = false;
+    pointing = true;
+    picked = null;
+    anchor = null;
+    follow();
     return true;
   }
 
-  /** A key while the Debug comment's composer holds the screen: `enter` writes it, `alt-enter` makes
+  /**
+   * A key while the owner points at the frame: the mouse or the keys set the rectangle, `enter` moves
+   * on to the remark with or without one, `esc` or `ctrl-]` throw the comment away, and `?` opens the
+   * box that names these keys. Pointing holds every key, so nothing typed reaches the frame it froze.
+   */
+  function pointKey(input: Key, frame: Frame): boolean {
+    // A box the owner opened over the frozen frame holds the keys, as the `?` box does everywhere.
+    if (help) {
+      if (input.name === "escape" || (!input.ctrl && !input.alt && input.text === "?")) help = false;
+      else keyHelp(helpView, input);
+      return true;
+    }
+    if (input.mouse !== undefined) {
+      pointAt(input.mouse, frame);
+      return true;
+    }
+    if (input.name === "escape") {
+      endDebug();
+      return true;
+    }
+    if (input.name === "enter") return writeRemark(frame);
+    if (input.ctrl && !input.alt && input.text === "c") {
+      deps.quit();
+      return true;
+    }
+    if (!input.ctrl && !input.alt && input.text === "?") {
+      help = true;
+      helpView.top = 0;
+      return true;
+    }
+    const body = bodyOf(frame);
+    const step = pointingStep(input);
+    if (step !== null) picked = stepped(picked ?? center(body, 1, 1), step, body);
+    return true;
+  }
+
+  /** Leaves pointing for the composer: the remark is written over the same frozen frame, with the
+   * rectangle the owner set or none. A terminal that shrank past the box's room gives the comment up
+   * instead, as the draw does when the box it held has no room. */
+  function writeRemark(frame: Frame): boolean {
+    if (remarkBox(bodyOf(frame)) === null) {
+      endDebug();
+      return true;
+    }
+    remark = { title: { lead: DEBUG_TITLE }, body: "", caret: 0, error: null };
+    pointing = false;
+    anchor = null;
+    // The mouse reports were pointing's: the composer writes with the keys alone.
+    follow();
+    return true;
+  }
+
+  /** The mouse setting the rectangle: a press starts it at the cell, a drag takes it from there to
+   * the cell under the mouse, and the let-go leaves it where the drag left it. A cell off the body is
+   * kept inside it, so a drag that leaves the terminal still names cells the frame has. */
+  function pointAt(mouse: Mouse, frame: Frame): void {
+    const body = bodyOf(frame);
+    const x = within(mouse.x, body.x, body.x + body.columns - 1);
+    const y = within(mouse.y, body.y, body.y + body.rows - 1);
+    if (mouse.action === "press") anchor = { x, y };
+    if (anchor === null) return;
+    if (mouse.action !== "press" && mouse.action !== "drag") return;
+    picked = {
+      x: Math.min(anchor.x, x),
+      y: Math.min(anchor.y, y),
+      columns: Math.abs(x - anchor.x) + 1,
+      rows: Math.abs(y - anchor.y) + 1,
+    };
+  }
+
+  /** A key while the Debug comment's composer holds the screen: `enter` writes it, `shift-enter` makes
    * a line, `esc` throws it away, and every other key is the body's — `ctrl-c` quits, as it does over
-   * any box. `enter` is the key that writes it, so the one that makes a line in the Note composer is
-   * the chord that makes one here. */
+   * any box. `enter` is the key that writes it, so the chord that makes a line here is the shifted
+   * one. */
   function remarkKey(input: Key, frame: Frame): boolean {
     if (input.name === "escape") {
-      endRemark();
+      endDebug();
+      return true;
+    }
+    if (startsLine(input)) {
+      if (remark !== null) composeKey(remark, LINE_KEY);
       return true;
     }
     if (input.name === "enter" && !input.alt) {
@@ -294,6 +496,7 @@ export function screenStack(home: Screen, deps: StackDeps): ScreenStack {
   function saveRemark(frame: Frame): void {
     const writing = remark;
     if (writing === null || debug === null) return;
+    const picture = frozen;
     const at = new Date(deps.clock()).toISOString();
     const id = shortId();
     const settings = debug.settings();
@@ -307,6 +510,10 @@ export function screenStack(home: Screen, deps: StackDeps): ScreenStack {
       id,
       at,
       c: writing.body,
+      // The rectangle the owner pointed at, cut from the cells it froze rather than drawn again: a
+      // cell that has changed since — the poller wrote, the terminal moved the pane — is not the one
+      // the owner meant.
+      ...(picked === null || picture === null ? {} : { r: { b: boxOf(picked), t: cellsIn(picture, picked) } }),
       term: [frame.rect.columns, frame.rect.rows],
       sch: palette().scheme,
       // `set` and `trail` are written only when they have something to say, as every key of the file
@@ -333,7 +540,7 @@ export function screenStack(home: Screen, deps: StackDeps): ScreenStack {
       writing.error = wordsOf(error);
       return;
     }
-    endRemark();
+    endDebug();
     saved = deps.clock() + COPIED_MS;
   }
 
@@ -355,11 +562,12 @@ export function screenStack(home: Screen, deps: StackDeps): ScreenStack {
     return sections.map((section) => (section.name === EVERYWHERE ? { name: section.name, entries: [...section.entries, entry] } : section));
   }
 
-  /** Asks the terminal for the mouse, or gives it back, the first time the screen on top says it
-   * wants it: a screen that draws its body another way, or leaves the stack, gives the owner the
-   * terminal's own selection back. */
+  /** Asks the terminal for the mouse, or gives it back. While the owner points, the comment needs the
+   * reports even on a screen that never asks for them — the drag is what the rectangle starts as —
+   * and the rest of the time the screen on top says: a screen that draws its body another way, or
+   * leaves the stack, gives the owner the terminal's own selection back. */
   function follow(): void {
-    const wanted = top().wantsMouse?.() ?? false;
+    const wanted = pointing || (top().wantsMouse?.() ?? false);
     if (wanted === reporting) return;
     reporting = wanted;
     report(wanted);
@@ -386,9 +594,10 @@ export function screenStack(home: Screen, deps: StackDeps): ScreenStack {
     stack.push(intent.screen);
   }
 
-  /** One key, as the app answers it: the Debug comment and the `?` box first, then the screen on top,
-   * then the keys every screen leaves to the app. The trail records what it did afterwards, since the
-   * last of a step is the screen it left on top. */
+  /** One key, as the app answers it: the Debug comment first — pointing, then the `?` box and the
+   * composer it opens — then the `?` box, then the screen on top, then the keys every screen leaves
+   * to the app. The trail records what it did afterwards, since the last of a step is the screen it
+   * left on top. */
   function answer(input: Key, frame: Frame): boolean {
     // The warning a second front end earned is the footer until the owner touches the keys: the
     // first key takes it away and then does its job, exactly as it would with no warning up. The
@@ -399,6 +608,7 @@ export function screenStack(home: Screen, deps: StackDeps): ScreenStack {
     // it works over everything, a field being typed in included, and the comment's own composer takes
     // it as the way out.
     if (debug !== null && isDebugKey(input)) return debugKey(frame);
+    if (pointing) return pointKey(input, frame);
     if (remark !== null) return remarkKey(input, frame);
     if (help) {
       if (input.name === "escape" || input.text === "?") help = false;
@@ -469,26 +679,39 @@ export function screenStack(home: Screen, deps: StackDeps): ScreenStack {
     view: (frame) => {
       const screen = top();
       const [bar, body, rule, foot] = split(frame.rect, "rows", [1, -1, 1, 1]) as [Rect, Rect, Rect, Rect];
-      // While a Debug comment is being written the frame stands still: a tick draws the cells it was
-      // frozen on, so the poll cannot move what the owner is describing, and the only things that
-      // change are the box over it and the footer's keys, which are the box's own.
-      if (frozen !== null && remark !== null) {
-        const box = remarkBox(body);
-        if (box !== null) {
-          restoreFrame(frame, frozen);
-          // The box takes the keys: no pane is drawn in this pass, so the frame it stands over is the
-          // photograph the owner is writing about. Its footer is the box's own keys, and the frozen
-          // row under them is not: the row starts clear.
-          coverPanes(frame);
-          text(frame, foot.x, foot.y, " ".repeat(foot.columns), frame.styles.style({}), foot);
-          drawComposer(frame, box, remark, DEBUG_PLACEHOLDER);
-          drawFooter(frame, foot, DEBUG_FOOTER, null);
-          remarkPane = encodedPane("remark", box, { bd: "s", t: DEBUG_TITLE });
+      // While a Debug comment is pointed at or written the frame stands still: a tick draws the cells
+      // it was frozen on, so the poll cannot move what the owner is describing. Over them the app
+      // draws only what the comment itself says — the rectangle it points at, the footer's keys, and
+      // the box that holds the keys, which is the `?` box while pointing and the composer while
+      // writing.
+      if (frozen !== null) {
+        restoreFrame(frame, frozen);
+        resetPanes(frame);
+        drawRectangle(frame, picked);
+        const box = remark === null ? null : remarkBox(body);
+        if (remark !== null && box === null) {
+          // The terminal shrank past the room a box needs: it draws nothing, so it holds no keys and
+          // the comment goes with it, as the Note composer's does.
+          endDebug();
+        } else {
+          // The box's footer is its own keys, and the frozen row under them is not: the row starts
+          // clear. The box takes the keys, and no pane is drawn in this pass, so the frame it stands
+          // over is the picture the owner is pointing at or writing about.
+          clearRow(frame, foot);
+          if (remark !== null && box !== null) {
+            coverPanes(frame);
+            drawComposer(frame, box, remark, DEBUG_PLACEHOLDER);
+            drawFooter(frame, foot, DEBUG_FOOTER, null);
+            remarkPane = encodedPane("remark", box, { bd: "s", t: DEBUG_TITLE });
+          } else {
+            drawFooter(frame, foot, help ? HELP_FOOTER : POINT_FOOTER, null);
+            if (help) {
+              coverPanes(frame);
+              drawHelp(frame, body, POINT_TITLE, POINT_HELP, helpView);
+            }
+          }
           return;
         }
-        // The terminal shrank past the room a box needs: it draws nothing, so it holds no keys and
-        // the remark goes with it, as the Note composer's does.
-        endRemark();
       }
       // A box that takes the keys covers this frame's panes, and none does until one says it draws:
       // the `?` box here when the body has room for it, and each screen's own before its panes draw.
@@ -550,11 +773,11 @@ export function screenStack(home: Screen, deps: StackDeps): ScreenStack {
     },
     key: (input, frame) => {
       // The step is recorded after it lands, in Debug mode only: the kind of screen in the trail is
-      // the one the key left on top. What the owner types into the comment's composer is the comment,
-      // and the key that opens or closes it is no step either.
-      const writing = remark !== null;
+      // the one the key left on top. What the owner points or types into the comment is the comment,
+      // and no step that led to it.
+      const comment = pointing || remark !== null;
       const done = answer(input, frame);
-      if (debug !== null && !writing && !isDebugKey(input)) record(input);
+      if (debug !== null && !comment && !isDebugKey(input)) record(input);
       return done;
     },
     screens: () => stack,
