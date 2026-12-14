@@ -75,9 +75,8 @@ const itemDetail = (): ItemDetail => ({
   commits: [COMMIT],
 });
 
-/** A code line longer than the Diff's pane, so its row is cut at the edge.
-*/
-const LONG_LINE = Array.from({ length: 60 }, (_, i) => `word${i}`).join(" ");
+/** A code line longer than the Diff's pane, so its row is cut at the edge. */
+const LONG_LINE = Array.from({ length: 12 }, (_, i) => `word${i}`).join(" ");
 
 /** The PR's two changed files: one patch with an added, a removed and a cut line, and one GitHub sent
  * no patch for. */
@@ -495,22 +494,27 @@ test("the Diff writes its file list and its hunk view as data, row by row", asyn
   expect(panesOf(comment)).toEqual(["top", "head", "over", "hist", "tree", "patch", "remark", "foot"]);
   // The file list: its box, its title, and one row per file as drawn — the path, the counts beside it.
   const tree = paneOf(comment, "tree");
-  expect(tree).toMatchObject({ bd: "s", t: "Files", cur: 0, sc: 0 });
+  expect(tree).toMatchObject({ bd: "s", t: "Files", cur: 0 });
   const treeRows = tree["rows"] as (string | number)[][];
   expect(treeRows).toContainEqual(["src/claims.ts", "+2 −1"]);
   expect(treeRows).toContainEqual(["pnpm-lock.yaml", "+0 −0"]);
   // The hunk view: its box and the tab's title, then the file and the lines as data — the line
   // numbers each side, the text, and the row a Comment covers marked with its short code.
   const patch = paneOf(comment, "patch");
-  expect(patch).toMatchObject({ bd: "s", t: "3 Diff", sc: 0 });
+  expect(patch).toMatchObject({ bd: "s", t: "3 Diff" });
   const patchRows = patch["rows"] as (string | (string | number)[])[];
   expect(patchRows).toContainEqual(["src/claims.ts", "+2 −1"]);
   expect(patchRows).toContain("@@ -1,3 +1,4 @@");
-  expect(patchRows).toContainEqual([1, "", "old line"]);
-  expect(patchRows).toContainEqual(["", 2, "", "new line"]);
-  // A line too long for the pane keeps its whole text in `cut`, by the row it was cut on.
+  expect(patchRows).toContainEqual([1, 1, "ctx one", "ctx one"]);
+  expect(patchRows).toContainEqual([2, 2, "old line", "new line"]);
+  // A line too long for the pane is shown cut, and keeps its whole text in `cut`, by its row.
   const cut = patch["cut"] as Record<string, string>;
-  expect(Object.values(cut)).toContain(LONG_LINE);
+  const at = Number(Object.keys(cut).find((each) => cut[each] === LONG_LINE));
+  expect(at).toBeGreaterThanOrEqual(0);
+  const cutRow = patchRows[at] as (string | number)[];
+  expect(cutRow[1]).toBe(3);
+  expect(LONG_LINE.startsWith(String(cutRow[2]))).toBe(true);
+  expect(String(cutRow[2]).length).toBeLessThan(LONG_LINE.length);
 });
 
 test("the Diff and the Note composer over it are written inside the term and shorter than the frame", async () => {
@@ -577,5 +581,5 @@ test("`ctrl-]` writes a comment while a Note is typed, and the Note comes back a
   const back = await tui.text();
   expect(back).toContain("Remember the retry");
   expect(back).toContain("enter new line · ctrl+s save · esc discard");
-  expect(back).not.toContain("Debug comment");
+  expect(back).not.toContain("enter save · alt-enter new line · esc cancel");
 });

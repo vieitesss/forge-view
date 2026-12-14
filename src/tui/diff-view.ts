@@ -21,6 +21,7 @@ import { drawPane, drawPaneMarks, splitPanes, titleLine, type TabTitle } from ".
 import { NEEDS_BODY, composeKey, composerBox, linesNamed, startComposer, type ComposeAnswer, type ComposeSave, type ComposeTitle, type Composer } from "./composer.ts";
 import { NOTE_MARK, boxHeight, boxesOf, covers, drawBox, type Box } from "./diff-notes.ts";
 import { dividerKey, dividerMouse, type Divider, type DividerRoom } from "./divider.ts";
+import type { PaneRow, PaneSink } from "./encode.ts";
 import { CONTINUED, FOLD } from "./icons.ts";
 import { movedTo, pageOf } from "./page.ts";
 import { palette } from "./palette.ts";
@@ -608,7 +609,7 @@ function drawCounts(frame: Frame, inner: Rect, y: number, added: number, removed
   return x;
 }
 
-export function drawDiff(frame: Frame, rect: Rect, view: DiffView, theme: Theme, now: number, title: TabTitle): void {
+export function drawDiff(frame: Frame, rect: Rect, view: DiffView, theme: Theme, now: number, title: TabTitle, log?: PaneSink): void {
   // The keys and the mouse measure the tree against what this draw has room for.
   view.area = rect;
   const panes = view.treeShown ? splitPanes(rect, [treeColumns(rect.columns, view.treeWidth), -100]) : null;
@@ -616,8 +617,8 @@ export function drawDiff(frame: Frame, rect: Rect, view: DiffView, theme: Theme,
   const diffRect = panes?.second ?? rect;
   // A hidden tree has no edge: the drag that held it ends with the last frame that drew it.
   if (treeRect === null) view.dragging = false;
-  if (treeRect) drawTree(frame, treeRect, view);
-  drawPatch(frame, diffRect, view, theme, now, title);
+  if (treeRect) drawTree(frame, treeRect, view, log);
+  drawPatch(frame, diffRect, view, theme, now, title, log);
 }
 
 /** Where a name's extension starts: the first dot of its last segment, so `.test.ts` is one
@@ -671,10 +672,20 @@ function shortenChain(label: string, columns: number): string {
   return parts.length > 2 && widthOf(elided) <= columns ? elided : truncateMiddle(label, columns);
 }
 
-function drawTree(frame: Frame, rect: Rect, view: DiffView): void {
+/** One tree row as the file writes it: a folder by its chain and whether it is folded, a file by its
+ * whole path and the counts beside it, and how many of its Notes are still open. */
+const treeRowOf = (node: TreeNode, notes: number, folded: boolean): PaneRow =>
+  node.kind === "folder"
+    ? [`${node.label}/`, folded ? "folded" : "open"]
+    : [node.entry.file.path, `+${node.entry.file.additions} −${node.entry.file.deletions}`, ...(notes > 0 ? [`notes ${notes}`] : [])];
+
+function drawTree(frame: Frame, rect: Rect, view: DiffView, log?: PaneSink): void {
   const { styles } = frame;
   const focused = view.focus === "tree";
   const inner = drawPane(frame, rect, { title: "Files", focused });
+  // The tree is a pane of its own, its name on the box's top border and the counts under it: the rows
+  // a Debug comment reads are the tree's own, so the counts row is the box's, not a row of its own.
+  log?.open("tree", rect, { bd: "s", t: "Files" });
   if (inner.columns <= 0 || inner.rows <= 0) return;
   const { focusBg, markBg, tone: tones } = palette();
   const band = styles.style({ bg: focusBg });
@@ -714,6 +725,8 @@ function drawTree(frame: Frame, rect: Rect, view: DiffView): void {
     const tone = (input: StyleInput): number => styles.style(on ? { ...input, bg: focusBg } : under(input));
     const x = inner.x + row.depth * 2;
     const node = row.node;
+    const noted = node.kind === "file" ? (open.get(node.entry.file.path) ?? 0) : 0;
+    log?.line(treeRowOf(node, noted, node.kind === "folder" && view.closed.has(node.path)));
     // A folder leads with its fold marker; a file keeps that column blank, so both indent alike.
     if (node.kind === "folder") {
       const mark = view.closed.has(node.path) ? FOLD.closed : FOLD.open;
@@ -730,23 +743,65 @@ function drawTree(frame: Frame, rect: Rect, view: DiffView): void {
     const room = Math.max(0, countsX - 1 - x);
     const pad = Math.min(2, room);
     // A file's open Notes follow its name, in what the counts on the right leave of the row.
-    const noted = open.get(node.entry.file.path) ?? 0;
     const mark = noted > 0 ? " · " + noted : "";
     const name = truncateMiddle(node.name, Math.max(0, room - pad - widthOf(mark)));
     text(frame, x, y, " ".repeat(pad) + name, tone({ bold: on }), inner);
     if (mark !== "") text(frame, x + pad + widthOf(name), y, mark, tone({ fg: tones.muted }), inner);
   });
+  // The cursor and the scroll the tree's keys stand on, as the file writes them.
+  log?.at({ cur: view.tree.cursor, sc: view.tree.top });
   // The rows the tree's scroll leaves past it either way go in the box's own borders, beside the title
   // they carry: a tree's row never wraps, so here a row is one row.
   drawPaneMarks(frame, rect, { title: "Files", above: view.tree.top, below: Math.max(0, rows.length - view.tree.top - height) });
 }
 
-function drawPatch(frame: Frame, rect: Rect, view: DiffView, theme: Theme, now: number, title: TabTitle): void {
+/**
+ * One patch line as the file writes it: a file's path and counts, a hunk's or a note's own text, a
+ * code row's numbers and the text the pane shows — a Split line's two cells side by side — or a box's
+ * author, with the Comment mark on a row a box covers as `note`. A row the pane cuts at its edge
+ * carries its whole text beside it, so what the cut took is not lost.
+ */
+function patchLineOf(line: Line, view: DiffView, boxes: readonly Box[], columns: readonly number[]): { row: PaneRow; cut?: string } {
+  if (line.kind === "file") {
+    const file = line.entry.file;
+    return { row: [file.path, `+${file.additions} −${file.deletions}`, ...(view.folded.has(file.path) ? ["folded"] : [])] };
+  }
+  if (line.kind === "box") {
+    const entry = line.box.entries[line.at];
+    return { row: ["box", entry === undefined ? "" : ownerWrote(entry.author) ? "you" : entry.author, ...(line.box.folded ? ["folded"] : [])] };
+  }
+  if (line.kind === "row" && (line.row.kind === "hunk" || line.row.kind === "note")) return { row: line.row.text };
+  // What the pane shows of a side's text: the whole line while the rows wrap, the stretch past `left`
+  // cut to the side's own column otherwise.
+  const shown = (cell: Row | null, slot: number): { text: string; cut?: string } => {
+    if (cell === null) return { text: "" };
+    if (view.wrap) return { text: cell.text };
+    const text = cutCells(cell.text, view.left, columns[slot] ?? 0).text;
+    return text === cell.text ? { text } : { text, cut: cell.text };
+  };
+  if (line.kind === "pair") {
+    const left = shown(line.left, 0);
+    const right = shown(line.right, 1);
+    const marked = covers(boxes, "old", line.left?.old ?? null) || covers(boxes, "new", line.right?.new ?? null);
+    const cut = [left.cut, right.cut].filter((each): each is string => each !== undefined);
+    return {
+      row: [line.left?.old ?? "", line.right?.new ?? "", left.text, right.text, ...(marked ? ["note"] : [])],
+      ...(cut.length === 0 ? {} : { cut: cut.join(" ") }),
+    };
+  }
+  const one = shown(line.row, 0);
+  const marked = covers(boxes, "old", line.row.old) || covers(boxes, "new", line.row.new);
+  return { row: [line.row.old ?? "", line.row.new ?? "", one.text, ...(marked ? ["note"] : [])], ...(one.cut === undefined ? {} : { cut: one.cut }) };
+}
+
+function drawPatch(frame: Frame, rect: Rect, view: DiffView, theme: Theme, now: number, title: TabTitle, log?: PaneSink): void {
   const { styles } = frame;
   const focused = view.focus === "diff";
   // The code pane carries the tab's title, which the page builds: the Diff names itself no more than
   // any tab does, and the tree beside it keeps its own name.
   const inner = drawPane(frame, rect, { title: titleLine(title), hint: title.number, focused });
+  // The pane a Debug comment reads: its box and the tab's title over it, the rows under them.
+  log?.open("patch", rect, { bd: "s", t: titleLine(title), wrap: view.wrap });
   if (inner.columns <= 0 || inner.rows <= 0) return;
 
   // The owner's choice wins; with none, the pane's own width decides, and `s` then flips what the
@@ -836,9 +891,19 @@ function drawPatch(frame: Frame, rect: Rect, view: DiffView, theme: Theme, now: 
     else if (line.kind === "quote") drawQuote(frame, inner, line.row, view, y, tone, theme.muted);
     else if (line.kind === "row" && (line.row.kind === "hunk" || line.row.kind === "note")) text(frame, inner.x, y, line.row.text, tone(theme.muted), inner);
     else drawCode(frame, inner, codes, line, view, entry === null ? null : inkAt(entry), entry === null ? [] : boxesAt(entry), y, tone, theme.muted, bottom);
+    // The line as a Debug comment reads it, with the whole text of a row the pane cut at its edge.
+    const encoded = patchLineOf(
+      line,
+      view,
+      line.kind === "quote" || entry === null ? [] : boxesAt(entry),
+      line.kind === "quote" ? [quotes.columns] : codes.map((code) => code.columns),
+    );
+    log?.line(encoded.row, encoded.cut);
     y += tall;
     through = i + 1;
   }
+  // The line the keys and the scroll stand at, as the file writes them.
+  log?.at({ cur: view.diff.cursor, sc: view.diff.top });
   // What its scroll leaves over it and under it, in its own box's borders, beside the tab's title.
   drawPaneMarks(frame, rect, { title: titleLine(title), above: view.diff.top, below: Math.max(0, lines.length - through) });
 }
