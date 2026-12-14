@@ -222,6 +222,9 @@ export function searchScreen(deps: SearchDeps, under: Screen): Screen {
     // until its time is up or the next key.
     hints: () => searchFooter(state, groups()),
     footer: () => asking?.words ?? noticeWords(notice, deps.clock()) ?? searchFooter(state, groups()),
+    // The least a Debug comment can say of this box until its own Item fills it in: the kind it is.
+    // Its results, query and field are that Item's to encode.
+    encode: () => ({ stack: { s: "search" }, panes: [] }),
     helpTitle: () => "Keys on Search",
     help: () => HELP,
   };

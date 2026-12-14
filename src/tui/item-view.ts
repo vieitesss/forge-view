@@ -1010,6 +1010,9 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
     draw,
     key,
     hints: () => keysLine(),
+    // The least a Debug comment can say of this page until its own Item fills it in: the kind it is.
+    // Its tabs and panes are that Item's to encode.
+    encode: () => ({ stack: { s: "item" }, panes: [] }),
     // While the Links list or `U`'s question holds the page the footer is that line alone, and an
     // Item that is not there says its own; otherwise the page's keys are `hints()` and the app adds
     // the keys every screen answers.

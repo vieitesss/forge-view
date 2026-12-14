@@ -413,6 +413,10 @@ export interface HelpView {
 /** The footer while the `?` box is open: the box's own keys, and nothing of the screen's. */
 export const HELP_FOOTER = "Help: ? or esc close";
 
+/** The keys that footer offers, as a Debug comment's footer pane writes them: the words it draws
+ * say it in prose, so the set is spelled out here beside them rather than read off them. */
+export const HELP_KEYS = "? esc";
+
 /** The box's words at its top right: how it closes. */
 const HELP_CLOSE = "? or esc close";
 

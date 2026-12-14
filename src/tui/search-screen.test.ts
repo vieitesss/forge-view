@@ -565,6 +565,7 @@ const bareScreen = (): Screen => ({
   draw: () => null,
   key: () => false,
   hints: () => "",
+  encode: () => ({ stack: { s: "home" }, panes: [] }),
   helpTitle: () => "",
   help: () => [],
 });

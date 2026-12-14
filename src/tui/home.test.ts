@@ -169,6 +169,7 @@ const show = (options: { columns?: number; rows?: number; warning?: string | nul
         draw: () => null,
         key: () => false,
         hints: () => "",
+        encode: () => ({ stack: { s: "item" }, panes: [] }),
         helpTitle: () => "",
         help: () => [],
       };

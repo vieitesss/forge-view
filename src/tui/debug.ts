@@ -8,7 +8,6 @@ import type { Key } from "tui";
 import type { Store } from "../store/index.ts";
 import { DIFF_TREE_SETTING, DIFF_TREE_WIDTH_SETTING, DIFF_VIEW_SETTING, DIFF_WRAP_SETTING } from "./diff-view.ts";
 import { SPLIT_DEFAULT, SPLIT_SETTING } from "./item-view.ts";
-import type { Screen } from "./screen.ts";
 import { WRAP_SETTING } from "./wrap.ts";
 
 /** Writes one Debug comment: the file it is kept in, and the JSON it holds. With one of these the TUI
@@ -52,27 +51,6 @@ export function actionOf(input: Key): string | null {
   }
   if (NOT_A_STEP.has(input.name) || input.event === "release") return null;
   return `${input.ctrl ? "ctrl-" : ""}${input.alt ? "alt-" : ""}${input.base}`;
-}
-
-/** The kinds the trail names a screen by, read off the name it gives itself for `?`. */
-const KIND_OF_TITLE: ReadonlyMap<string, string> = new Map([
-  ["Home", "home"],
-  ["Repository view", "repo"],
-  ["Search", "search"],
-]);
-
-/**
- * The kind of screen `screen` is, as the trail and the file's `stack` will write it: `home`, `repo`,
- * `search`, or `item` for the pages of an Item and every tab of one.
- *
- * A Screen names itself for `?` — `Keys on Home`, `Keys on the Diff` — and not yet for a file: the
- * member that will encode one is the next Item's, so this reads the kind off that name. Every screen
- * the TUI has that is not one of the three named kinds is an Item page's tab, so the fallback is the
- * app's own shape and not a guess.
- */
-export function screenKind(screen: Pick<Screen, "helpTitle">): string {
-  const named = screen.helpTitle().replace(/^Keys on (?:the )?/, "");
-  return KIND_OF_TITLE.get(named) ?? "item";
 }
 
 /** The settings the TUI keeps between runs, and the value each one has before the owner ever changed

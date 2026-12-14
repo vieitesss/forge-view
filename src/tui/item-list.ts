@@ -8,6 +8,7 @@ import { text, truncate, widthOf, type Frame, type Rect, type StyleInput } from 
 import { GHOST_AUTHOR, type Item, type ListedPR } from "../github/index.ts";
 import { ago } from "../home.ts";
 import { itemMark, PINNED_MARK } from "../marks.ts";
+import { markCodes, type PaneSink } from "./encode.ts";
 import { drawn, flagSlots } from "./icons.ts";
 import { palette } from "./palette.ts";
 
@@ -54,8 +55,9 @@ export function metaOf(item: { author?: string | null; updatedAt: string }, now:
  * and, for a PR, its review, checks and Copilot flags closing the first row at the list's right
  * edge, or not drawn at all when the list is too narrow to hold them past the number; then its
  * author and its age, and, `pinned`, the pin a Pinned Issue earns closing the second row there. A
- * screen that says a Pinned Issue another way, as Home's `Pinned` label does, leaves it off. */
-export function drawItem(frame: Frame, list: Rect, row: ItemRow, y: number, focused: boolean, now: number, pinned = false): void {
+ * screen that says a Pinned Issue another way, as Home's `Pinned` label does, leaves it off. What the
+ * two rows say, as data, is recorded to `log` when the screen is writing a Debug comment. */
+export function drawItem(frame: Frame, list: Rect, row: ItemRow, y: number, focused: boolean, now: number, pinned = false, log?: PaneSink): void {
   const { styles, theme } = frame;
   const { tone, focusBg } = palette();
   const { item, pr } = row;
@@ -79,7 +81,9 @@ export function drawItem(frame: Frame, list: Rect, row: ItemRow, y: number, focu
     const slotsX = list.x + list.columns - FLAGS_COLUMNS;
     const flagsX = pr !== null && slotsX > numberEnd ? slotsX : null;
     const titleEnd = flagsX === null ? list.x + list.columns : flagsX - 1;
-    text(frame, titleX, y, truncate(item.title, Math.max(0, titleEnd - titleX)), paint({ bold: focused }), list);
+    const shown = truncate(item.title, Math.max(0, titleEnd - titleX));
+    text(frame, titleX, y, shown, paint({ bold: focused }), list);
+    log?.line([item.number, markCodes(row), shown], shown === item.title ? undefined : item.title);
     if (pr !== null && flagsX !== null) {
       // Three slots every time, so the flags line up from row to row.
       let slot = flagsX;
@@ -93,6 +97,9 @@ export function drawItem(frame: Frame, list: Rect, row: ItemRow, y: number, focu
   // The pin takes the second row's last column and a blank one before it, so the author and age stop
   // there and are cut there: a narrow list keeps the pin and loses the words instead.
   const pin = pinned ? drawn(PINNED_MARK) : null;
-  text(frame, list.x + 4, y + 1, truncate(metaOf(item, now), Math.max(0, list.columns - (pin === null ? 4 : 6))), muted, list);
+  const meta = metaOf(item, now);
+  const shownMeta = truncate(meta, Math.max(0, list.columns - (pin === null ? 4 : 6)));
+  text(frame, list.x + 4, y + 1, shownMeta, muted, list);
+  log?.line(shownMeta, shownMeta === meta ? undefined : meta);
   if (pin !== null) text(frame, list.x + list.columns - 1, y + 1, pin.glyph, paint({ fg: tone[pin.tone] }), list);
 }

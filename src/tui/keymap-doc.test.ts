@@ -78,6 +78,7 @@ const drawnHelp = async (): Promise<Drawn[]> => {
     draw: () => null,
     key: () => false,
     hints: () => "",
+    encode: () => ({ stack: { s: "home" }, panes: [] }),
     helpTitle: () => "",
     help: () => [],
   };

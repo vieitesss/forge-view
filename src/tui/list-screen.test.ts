@@ -44,6 +44,7 @@ const page = (ref: string): Screen => ({
   draw: () => null,
   key: () => false,
   hints: () => "",
+  encode: () => ({ stack: { s: "item" }, panes: [] }),
   helpTitle: () => "",
   help: () => [],
 });
