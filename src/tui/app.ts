@@ -4,17 +4,19 @@
 // screen answers, the stack that `enter` pushes and `esc` pops — and the only place that talks to
 // the terminal.
 
-import { matchesShortcut, runApp, split, text, truncate, type Frame, type Key, type Rect } from "tui";
+import { matchesShortcut, runApp, split, text, truncate, type Cells, type Frame, type Key, type Rect } from "tui";
 
 import type { Clock } from "../clock.ts";
 import type { GhTransport } from "../github/index.ts";
 import { defaultTransport, updatePullRequestBranch } from "../github/index.ts";
 import type { Poller } from "../poller/index.ts";
-import { COPIED_MS, HELP_FOOTER, commonHints, coverPanes, drawCopied, drawFooter, drawHelp, drawRule, drawTopBar, footerHints, helpBox, keyHelp, resetPanes, type HelpView } from "./chrome.ts";
+import { COPIED_MS, HELP_FOOTER, commonHints, coverPanes, drawCopied, drawFooter, drawHelp, drawPopup, drawRule, drawTopBar, footerHints, helpBox, keyHelp, resetPanes, type HelpView } from "./chrome.ts";
+import { composeKey, drawComposer, remarkBox, type Composing } from "./composer.ts";
+import { DEBUG_FOOTER, DEBUG_HELP, DEBUG_MARK, DEBUG_PLACEHOLDER, DEBUG_SAVED, DEBUG_TITLE, TRAIL_LENGTH, actionOf, debugFileName, screenKind, shortId, tuiSettings, type DebugSink, type TrailStep } from "./debug.ts";
 import { homeScreen, type HomeDeps } from "./home.ts";
 import { itemScreen } from "./item-view.ts";
 import { followBackground, followScheme, palette, schemeNotices } from "./palette.ts";
-import type { Intent, ItemOpener, RefreshPoller, Screen, ScreenDeps } from "./screen.ts";
+import { EVERYWHERE, type HelpEntry, type HelpSection, type Intent, type ItemOpener, type RefreshPoller, type Screen, type ScreenDeps } from "./screen.ts";
 import { searchScreen } from "./search-screen.ts";
 
 /** How often the screen reads the store again: ages tick, and the poller's writes arrive. */
@@ -56,6 +58,10 @@ export interface TuiDeps extends Omit<HomeDeps, "open" | "redraw" | "item" | "po
   /** The transport the Search's Track check and the Item page's branch write run through; defaults
    * to the process's own. */
   githubTransport?: GhTransport;
+  /** Where a saved Debug comment goes. With it the TUI is in Debug mode; without it a normal run
+   * shows and does nothing of Debug mode, and writes nothing. `main` builds it from
+   * `FORGE_VIEW_DEBUG`. */
+  debug?: DebugSink;
 }
 
 /** Asks the terminal for the mouse's reports, or gives them back: `true` while the screen on top
@@ -101,6 +107,15 @@ export interface StackDeps {
   search?: (under: Screen) => Screen;
   /** Asks for the frame after a screen's late intent lands; absent, the next tick draws it. */
   redraw?: () => void;
+  /** What Debug mode needs, built where the store is: absent, the app is a normal run. */
+  debug?: DebugMode;
+}
+
+/** Debug mode's two halves, as the stack needs them: where a saved Debug comment is written, and the
+ * settings the store keeps, which the comment carries beside what the frame showed. */
+export interface DebugMode {
+  sink: DebugSink;
+  settings: () => Record<string, string>;
 }
 
 /** The screens from Home up, and what the app draws and answers for all of them. */
@@ -127,6 +142,41 @@ function drawFailure(frame: Frame, body: Rect, message: string): void {
 
 /** An error's own words, for a frame that has to say them. */
 const wordsOf = (error: unknown): string => (error instanceof Error ? error.message : String(error));
+
+/** `ctrl-]`, as the terminal sends it. The byte both `ctrl-]` and `ctrl-}` send reads as `}`, so a real
+ * terminal's press is the shifted spelling and a test's `ctrl+]` is not: both are the one key. */
+const isDebugKey = (input: Key): boolean => input.ctrl && !input.alt && (input.text === "]" || input.text === "}");
+
+/** The frame as `ctrl-]` froze it: the cells the owner is describing, kept so a tick can draw them
+ * again exactly, whatever the poller wrote meanwhile. */
+function freezeFrame(frame: Frame): Cells {
+  const { cells } = frame;
+  return {
+    columns: cells.columns,
+    rows: cells.rows,
+    chars: cells.chars.slice(),
+    styles: cells.styles.slice(),
+    widths: cells.widths.slice(),
+    clusters: [...cells.clusters],
+    ambiguousWidth: cells.ambiguousWidth,
+  };
+}
+
+/** Puts a frozen frame back where the terminal still has the cells for it: a resize keeps the part of
+ * the frame the new size holds and leaves the rest clear, since the frame was a picture of the one
+ * before it. */
+function restoreFrame(frame: Frame, frozen: Cells): void {
+  const { cells } = frame;
+  const columns = Math.min(cells.columns, frozen.columns);
+  for (let y = 0; y < Math.min(cells.rows, frozen.rows); y++) {
+    const from = y * frozen.columns;
+    const at = y * cells.columns;
+    cells.chars.set(frozen.chars.subarray(from, from + columns), at);
+    cells.styles.set(frozen.styles.subarray(from, from + columns), at);
+    cells.widths.set(frozen.widths.subarray(from, from + columns), at);
+  }
+  cells.clusters = [...frozen.clusters];
+}
 
 /**
  * The trail the top bar draws: every screen's crumbs in order, less a segment the one before it
@@ -166,10 +216,113 @@ export function screenStack(home: Screen, deps: StackDeps): ScreenStack {
   let failure: string | null = null;
   /** What `y` last copied, and until when the popup says so. */
   let copied: { url: string; until: number } | null = null;
+  /** Until when the popup says the last Debug comment was saved, as `y`'s says what it copied. */
+  let saved: number | null = null;
+  /** The Debug comment being written, and the frame it was opened over: both null outside one. */
+  let remark: Composing | null = null;
+  let frozen: Cells | null = null;
+  /** The steps that led here, in Debug mode only, and the screen each one left on top. */
+  const trail: TrailStep[] = [];
+  const debug = deps.debug ?? null;
   /** Whether the terminal is reporting the mouse for the screen on top, and how to ask it. */
   let reporting = false;
   const report = deps.mouse ?? reportMouse;
   const top = (): Screen => stack[stack.length - 1]!;
+
+  /** The body between the top bar and the rule: where the `?` box and the composer float. */
+  const bodyOf = (frame: Frame): Rect => split(frame.rect, "rows", [1, -1, 1, 1])[1]!;
+  /** Ends the Debug comment being written, saved or thrown away: the frame it froze is the frame
+   * drawn again, whatever happened while it stood still. */
+  function endRemark(): void {
+    remark = null;
+    frozen = null;
+  }
+
+  /** `ctrl-]` in Debug mode: opens the Debug comment's composer over the frozen frame, or throws the
+   * one already open away. A box with no room draws nothing and holds no keys, so the key is no one's
+   * there — as the `?` box and the Note composer are when their box has no room. */
+  function debugKey(frame: Frame): boolean {
+    if (remark !== null) {
+      endRemark();
+      return true;
+    }
+    if (remarkBox(bodyOf(frame)) === null) return false;
+    remark = { title: { lead: DEBUG_TITLE }, body: "", caret: 0, error: null };
+    frozen = freezeFrame(frame);
+    return true;
+  }
+
+  /** A key while the Debug comment's composer holds the screen: `enter` writes it, `alt-enter` makes
+   * a line, `esc` throws it away, and every other key is the body's — `ctrl-c` quits, as it does over
+   * any box. `enter` is the key that writes it, so the one that makes a line in the Note composer is
+   * the chord that makes one here. */
+  function remarkKey(input: Key, frame: Frame): boolean {
+    if (input.name === "escape") {
+      endRemark();
+      return true;
+    }
+    if (input.name === "enter" && !input.alt) {
+      saveRemark(frame);
+      return true;
+    }
+    if (input.ctrl && !input.alt && input.text === "c") {
+      deps.quit();
+      return true;
+    }
+    if (remark !== null) composeKey(remark, input);
+    return true;
+  }
+
+  /** Writes the Debug comment the composer holds, and says so in the popup `y`'s answers use. */
+  function saveRemark(frame: Frame): void {
+    const writing = remark;
+    if (writing === null || debug === null) return;
+    const at = new Date(deps.clock()).toISOString();
+    const id = shortId();
+    const settings = debug.settings();
+    const comment = {
+      v: 1,
+      id,
+      at,
+      c: writing.body,
+      term: [frame.rect.columns, frame.rect.rows],
+      sch: palette().scheme,
+      // `set` and `trail` are written only when they have something to say, as every key of the file
+      // is: an empty map and an empty list are what a run that changed nothing already says.
+      ...(Object.keys(settings).length === 0 ? {} : { set: settings }),
+      trail,
+      // `stack` and `panes` — what each Screen and each drawn pane encode of themselves — are the
+      // next Item's; this writes the remark, the steps that led to it, and where it was taken.
+    };
+    try {
+      debug.sink(debugFileName(at, id), JSON.stringify(comment));
+    } catch (error) {
+      // The write failed — the folder the store lives in is not writable, or the disk is full. The box
+      // stays open with the reason on its border, and the remark the owner wrote is still theirs.
+      writing.error = wordsOf(error);
+      return;
+    }
+    endRemark();
+    saved = deps.clock() + COPIED_MS;
+  }
+
+  /** Adds one key or click to the trail, with the kind of screen it left on top. The composer's own
+   * keys are the remark, not the steps that led to it, so nothing typed into it is recorded. */
+  function record(input: Key): void {
+    const action = actionOf(input);
+    if (action === null) return;
+    trail.push([action, screenKind(top())]);
+    if (trail.length > TRAIL_LENGTH) trail.splice(0, trail.length - TRAIL_LENGTH);
+  }
+
+  /** The `?` box's sections: `ctrl-]` stands under `Everywhere` in Debug mode, before the box is
+   * measured and drawn, so the help says the key in the one mode that answers it. */
+  function helpSections(sections: readonly HelpSection[]): readonly HelpSection[] {
+    if (debug === null) return sections;
+    const entry: HelpEntry = ["ctrl-]", DEBUG_HELP];
+    if (!sections.some((section) => section.name === EVERYWHERE)) return [{ name: EVERYWHERE, entries: [entry] }, ...sections];
+    return sections.map((section) => (section.name === EVERYWHERE ? { name: section.name, entries: [...section.entries, entry] } : section));
+  }
 
   /** Asks the terminal for the mouse, or gives it back, the first time the screen on top says it
    * wants it: a screen that draws its body another way, or leaves the stack, gives the owner the
@@ -202,10 +355,109 @@ export function screenStack(home: Screen, deps: StackDeps): ScreenStack {
     stack.push(intent.screen);
   }
 
+  /** One key, as the app answers it: the Debug comment and the `?` box first, then the screen on top,
+   * then the keys every screen leaves to the app. The trail records what it did afterwards, since the
+   * last of a step is the screen it left on top. */
+  function answer(input: Key, frame: Frame): boolean {
+    // The warning a second front end earned is the footer until the owner touches the keys: the
+    // first key takes it away and then does its job, exactly as it would with no warning up. The
+    // frame is owed for the warning alone, so a key nothing else answers still says it did this.
+    const dismissing = warning !== null;
+    warning = null;
+    // `ctrl-]` is the app's in Debug mode, before the screen on top or any box of its own sees it:
+    // it works over everything, a field being typed in included, and the comment's own composer takes
+    // it as the way out.
+    if (debug !== null && isDebugKey(input)) return debugKey(frame);
+    if (remark !== null) return remarkKey(input, frame);
+    if (help) {
+      if (input.name === "escape" || input.text === "?") help = false;
+      else keyHelp(helpView, input);
+      return true;
+    }
+    // The screen on top sees every key first: one typing in a field, or holding a confirm open,
+    // must not have `q`, `h`, `?`, `esc` or `ctrl-c` answered for it. The app answers those only
+    // when the screen says the key did nothing.
+    const answering = top();
+    // A key that throws — a screen reading the store that just failed under it — answered
+    // nothing: the frame says what happened, and the app still answers the keys below.
+    let step: boolean | Intent | Promise<boolean | Intent> = false;
+    try {
+      step = answering.key(input, frame);
+    } catch (error) {
+      failure = wordsOf(error);
+      deps.redraw?.();
+    }
+    // A screen may answer once the work the key started lands: it says which screen to open after
+    // the Track it asked GitHub for, not before.
+    if (step instanceof Promise) {
+      void step.then(
+        (settled) => {
+          // The app has stopped, or the screen that asked left the stack: what it answers belongs
+          // to nobody, and no frame is owed for it.
+          if (stopped || top() !== answering) return;
+          if (typeof settled !== "boolean") apply(settled);
+          deps.redraw?.();
+        },
+        // A screen whose key threw said nothing the app can draw: the failure is the screen's to
+        // show, and catching it here keeps a late answer from taking the process down.
+        () => {},
+      );
+      return true;
+    }
+    if (typeof step !== "boolean") {
+      apply(step);
+      return true;
+    }
+    if (step) return true;
+    if (input.ctrl && input.text === "c") {
+      deps.quit();
+      return true;
+    }
+    // A paste is text, not keys: the keys that reach past the screen need a keystroke of its own.
+    const plain = !input.ctrl && !input.alt && input.alone;
+    // `/` opens Search over the screen on top, as `?` opens the keys over it: every screen has it.
+    if (plain && input.text === "/" && deps.search) {
+      apply({ kind: "push", screen: deps.search(top()) });
+      return true;
+    }
+    if (plain && input.text === "q") {
+      if (!back()) deps.quit();
+      return true;
+    }
+    if (input.name === "escape" || (plain && input.text === "h")) return back() || dismissing;
+    if (plain && input.text === "?") {
+      // Every box opens at its top, wherever the last one was left.
+      help = true;
+      helpView.top = 0;
+      return true;
+    }
+    return dismissing;
+  }
+
   return {
     view: (frame) => {
       const screen = top();
       const [bar, body, rule, foot] = split(frame.rect, "rows", [1, -1, 1, 1]) as [Rect, Rect, Rect, Rect];
+      // While a Debug comment is being written the frame stands still: a tick draws the cells it was
+      // frozen on, so the poll cannot move what the owner is describing, and the only things that
+      // change are the box over it and the footer's keys, which are the box's own.
+      if (frozen !== null && remark !== null) {
+        const box = remarkBox(body);
+        if (box !== null) {
+          restoreFrame(frame, frozen);
+          // The box takes the keys: no pane is drawn in this pass, so the frame it stands over is the
+          // photograph the owner is writing about. Its footer is the box's own keys, and the frozen
+          // row under them is not: the row starts clear.
+          coverPanes(frame);
+          text(frame, foot.x, foot.y, " ".repeat(foot.columns), frame.styles.style({}), foot);
+          drawComposer(frame, box, remark, DEBUG_PLACEHOLDER);
+          drawFooter(frame, foot, DEBUG_FOOTER, null);
+          return;
+        }
+        // The terminal shrank past the room a box needs: it draws nothing, so it holds no keys and
+        // the remark goes with it, as the Note composer's does.
+        endRemark();
+      }
       // A box that takes the keys covers this frame's panes, and none does until one says it draws:
       // the `?` box here when the body has room for it, and each screen's own before its panes draw.
       // The pass starts with no box over them, so a box no room lets draw never leaves the panes
@@ -216,7 +468,7 @@ export function screenStack(home: Screen, deps: StackDeps): ScreenStack {
       // what its own draw found (the Item page's panes are the columns its draw gave them), and a
       // second read would draw a box the panes were not made to give way to.
       const title = help ? screen.helpTitle() : "";
-      const sections = help ? screen.help() : [];
+      const sections = help ? helpSections(screen.help()) : [];
       if (help && helpBox(body, title, sections) !== null) coverPanes(frame);
       // The body says how old the data it drew is; the corner is about what is on screen. A screen
       // that throws while drawing — the store's file gone from under its connection is how that
@@ -230,11 +482,14 @@ export function screenStack(home: Screen, deps: StackDeps): ScreenStack {
         failure = wordsOf(error);
       }
       if (failure !== null) drawFailure(frame, body, failure);
-      // The tick that redraws for the corner's age retires `y`'s popup too: it raises no timer.
+      // The tick that redraws for the corner's age retires `y`'s popup too: it raises no timer, and
+      // neither does the one a saved Debug comment leaves.
       const now = deps.clock();
       if (copied && now >= copied.until) copied = null;
       if (copied) drawCopied(frame, body, copied.url);
-      drawTopBar(frame, bar, crumbTrail(stack), corner);
+      if (saved !== null && now >= saved) saved = null;
+      if (saved !== null) drawPopup(frame, body, DEBUG_TITLE, DEBUG_SAVED);
+      drawTopBar(frame, bar, crumbTrail(stack), corner, debug === null ? null : DEBUG_MARK);
       drawRule(frame, rule);
       // A screen that says its whole footer is drawn as it wrote it: the app adds nothing to it.
       // While the `?` box is open the footer is the box's own keys: the screen behind it is not
@@ -242,81 +497,20 @@ export function screenStack(home: Screen, deps: StackDeps): ScreenStack {
       const own = screen.footer?.() ?? null;
       const hints = help
         ? HELP_FOOTER
-        : (own ?? footerHints(screen.hints(), commonHints(stack.length > 1 ? "q back" : "q quit"), foot.columns));
+        : (own ?? footerHints(screen.hints(), commonHints(stack.length > 1 ? "q back" : "q quit", debug !== null), foot.columns));
       drawFooter(frame, foot, hints, warning);
       if (help) drawHelp(frame, body, title, sections, helpView);
       // The screen on top just drew itself: the mouse is the terminal's until it asks for it.
       follow();
     },
     key: (input, frame) => {
-      // The warning a second front end earned is the footer until the owner touches the keys: the
-      // first key takes it away and then does its job, exactly as it would with no warning up. The
-      // frame is owed for the warning alone, so a key nothing else answers still says it did this.
-      const dismissing = warning !== null;
-      warning = null;
-      if (help) {
-        if (input.name === "escape" || input.text === "?") help = false;
-        else keyHelp(helpView, input);
-        return true;
-      }
-      // The screen on top sees every key first: one typing in a field, or holding a confirm open,
-      // must not have `q`, `h`, `?`, `esc` or `ctrl-c` answered for it. The app answers those only
-      // when the screen says the key did nothing.
-      const answering = top();
-      // A key that throws — a screen reading the store that just failed under it — answered
-      // nothing: the frame says what happened, and the app still answers the keys below.
-      let step: boolean | Intent | Promise<boolean | Intent> = false;
-      try {
-        step = answering.key(input, frame);
-      } catch (error) {
-        failure = wordsOf(error);
-        deps.redraw?.();
-      }
-      // A screen may answer once the work the key started lands: it says which screen to open after
-      // the Track it asked GitHub for, not before.
-      if (step instanceof Promise) {
-        void step.then(
-          (answer) => {
-            // The app has stopped, or the screen that asked left the stack: what it answers belongs
-            // to nobody, and no frame is owed for it.
-            if (stopped || top() !== answering) return;
-            if (typeof answer !== "boolean") apply(answer);
-            deps.redraw?.();
-          },
-          // A screen whose key threw said nothing the app can draw: the failure is the screen's to
-          // show, and catching it here keeps a late answer from taking the process down.
-          () => {},
-        );
-        return true;
-      }
-      if (typeof step !== "boolean") {
-        apply(step);
-        return true;
-      }
-      if (step) return true;
-      if (input.ctrl && input.text === "c") {
-        deps.quit();
-        return true;
-      }
-      // A paste is text, not keys: the keys that reach past the screen need a keystroke of its own.
-      const plain = !input.ctrl && !input.alt && input.alone;
-      // `/` opens Search over the screen on top, as `?` opens the keys over it: every screen has it.
-      if (plain && input.text === "/" && deps.search) {
-        apply({ kind: "push", screen: deps.search(top()) });
-        return true;
-      }
-      if (plain && input.text === "q") {
-        if (!back()) deps.quit();
-        return true;
-      }
-      if (input.name === "escape" || (plain && input.text === "h")) return back() || dismissing;
-      if (plain && input.text === "?") {
-        // Every box opens at its top, wherever the last one was left.
-        help = true;
-        helpView.top = 0;
-        return true;
-      }
-      return dismissing;
+      // The step is recorded after it lands, in Debug mode only: the kind of screen in the trail is
+      // the one the key left on top. What the owner types into the comment's composer is the comment,
+      // and the key that opens or closes it is no step either.
+      const writing = remark !== null;
+      const done = answer(input, frame);
+      if (debug !== null && !writing && !isDebugKey(input)) record(input);
+      return done;
     },
     screens: () => stack,
     stop: () => {
@@ -369,6 +563,8 @@ export function tuiParts(deps: TuiDeps): TuiParts {
     // `/` opens Search over the screen on top, as `?` opens the keys over it.
     search: (under) => searchScreen({ ...common, item, githubTransport: deps.githubTransport }, under),
     redraw: redrawNow,
+    // A saved Debug comment carries the settings the store keeps, since a frame cannot show them.
+    debug: deps.debug === undefined ? undefined : { sink: deps.debug, settings: () => tuiSettings(store) },
   });
   /** The start of a notice the previous chunk left unfinished. */
   let carried = "";

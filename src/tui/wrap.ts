@@ -8,7 +8,7 @@ import type { Store } from "../store/index.ts";
 
 /** Whether a body wraps its preformatted lines, kept between runs: `on` or `off`, and anything else
  * — nothing at all on a first run — is on. */
-const WRAP_SETTING = "tui.overview.wrap";
+export const WRAP_SETTING = "tui.overview.wrap";
 
 /** How far `←`/`→` step the code sideways with wrapping off: four columns, as the split's own keys
  * step it. */

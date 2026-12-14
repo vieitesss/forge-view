@@ -47,12 +47,15 @@ const WARNING_DISMISSES = " · any key dismisses";
 /** What the footer puts between its keys. Every screen joins its own entries with it too. */
 const SEPARATOR = " · ";
 
-/** The top bar: where the owner is, as `Home › owner/name › #314`, and how old the data is. */
-export function drawTopBar(frame: Frame, bar: Rect, trail: readonly string[], corner: string | null): void {
+/** The top bar: where the owner is, as `Home › owner/name › #314`, and how old the data is. A `mark`
+ * the app keeps at the right of both — `debug` while Debug mode is on — stands before the corner, so
+ * the bar says the mode without ever covering what the data's age says. */
+export function drawTopBar(frame: Frame, bar: Rect, trail: readonly string[], corner: string | null, mark: string | null = null): void {
   const { styles, theme } = frame;
   text(frame, bar.x, bar.y, trail.join(" › "), styles.style({ bold: true }), bar);
-  if (!corner) return;
-  text(frame, Math.max(bar.x, bar.x + bar.columns - widthOf(corner)), bar.y, corner, styles.style(theme.muted), bar);
+  const right = [mark, corner].filter((each) => each !== null && each !== "").join(" · ");
+  if (right === "") return;
+  text(frame, Math.max(bar.x, bar.x + bar.columns - widthOf(right)), bar.y, right, styles.style(theme.muted), bar);
 }
 
 /** The rule between the body and the footer, edge to edge. */
@@ -99,9 +102,10 @@ export function drawFooter(frame: Frame, foot: Rect, hints: string, warning: str
 
 /** The keys every footer carries, in the keymap's words: the *Everywhere* keys whose meaning is the
  * same on every screen. A screen's own keys come before them, and `exit` is the way out — `q quit`
- * on Home, `q back` everywhere else. */
-export function commonHints(exit: "q back" | "q quit"): string {
-  return `o y link · R reload · / search · ? help · ${exit}`;
+ * on Home, `q back` everywhere else. Debug mode adds its own key beside the help, so a normal run
+ * never offers a key it does not answer. */
+export function commonHints(exit: "q back" | "q quit", debug = false): string {
+  return `o y link · R reload · / search · ? help${debug ? " · ctrl-] debug comment" : ""} · ${exit}`;
 }
 
 /** The footer's words: the screen's own keys while they fit, then the keys the app keeps on every
@@ -344,16 +348,21 @@ export function drawFloatingBox(frame: Frame, box: Rect, options: FloatingBox = 
   return inner;
 }
 
-/** The popup `y` raises: a small floating box at the bottom right of the screen's body, titled
- * `Copied` and holding the link it copied. It does not take the keys, so its corners stay rounded and
- * the panes keep their focus look while it shows. */
-export function drawCopied(frame: Frame, body: Rect, url: string): void {
+/** The popup a key's answer raises: a small floating box at the bottom right of the screen's body,
+ * titled with what happened and holding the words it has for the owner. It does not take the keys, so
+ * its corners stay rounded and the panes keep their focus look while it shows. */
+export function drawPopup(frame: Frame, body: Rect, title: string, words: string): void {
   const { styles } = frame;
-  const columns = Math.min(Math.max(widthOf(url) + 4, widthOf("Copied") + 8), body.columns);
+  const columns = Math.min(Math.max(widthOf(words) + 4, widthOf(title) + 8), body.columns);
   if (columns < 8 || body.rows < 3) return;
   const box: Rect = { x: body.x + body.columns - columns, y: body.y + body.rows - 3, columns, rows: 3 };
-  const inner = drawFloatingBox(frame, box, { title: "Copied", keys: false }, body);
-  text(frame, inner.x + 1, inner.y, truncate(url, inner.columns - 2), styles.style({ fg: palette().tone.ok }), inner);
+  const inner = drawFloatingBox(frame, box, { title, keys: false }, body);
+  text(frame, inner.x + 1, inner.y, truncate(words, inner.columns - 2), styles.style({ fg: palette().tone.ok }), inner);
+}
+
+/** The popup `y` raises: the link it copied, in the box every answer raises. */
+export function drawCopied(frame: Frame, body: Rect, url: string): void {
+  drawPopup(frame, body, "Copied", url);
 }
 
 /** A scroll marker's words: how many of the body's lines lie past the row it sits on. */
