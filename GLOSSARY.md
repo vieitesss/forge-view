@@ -16,8 +16,12 @@ _Avoid_: Whitelist, workspace
 An issue or a pull request in a Tracked Repository.
 _Avoid_: Ticket, thread, card
 
+**Screen**:
+One whole view of the TUI under its top bar: Home, a Repository view, an Item page or Search. Screens stack: opening one puts it over the current one, and going back returns to the one under it, as the breadcrumb shows. A floating window opened over a Screen, such as the Links list, is not a Screen.
+_Avoid_: Route, panel
+
 **Home**:
-The first screen: every In-flight PR and Pinned Issue, grouped by Tracked Repository. A Tracked Repository with neither is left off Home.
+The first Screen: every In-flight PR and Pinned Issue, grouped by Tracked Repository. A Tracked Repository with neither is left off Home.
 _Avoid_: Dashboard, inbox, landing page
 
 **In-flight PR**:
@@ -25,15 +29,15 @@ An open pull request the owner authored in a Tracked Repository. Home shows ever
 _Avoid_: My PRs, active work, WIP
 
 **Pinned Issue**:
-An open issue in a **Tracked Repository** that the owner has put on home by hand, shown in its repository's section below the **In-flight PRs**. A Pinned Issue stops being one when it closes, when the owner unpins it, or when its repository leaves the **Allowlist**.
+An open issue in a Tracked Repository that the owner has put on home by hand, shown in its repository's section below the In-flight PRs. A Pinned Issue stops being one when it closes, when the owner unpins it, or when its repository leaves the Allowlist.
 _Avoid_: Watched issue, bookmark, starred issue, followed issue
 
 **Link**:
-A reference from one Item to another, found in an Item's body or comments, or recorded by GitHub as a closing reference or as the sub-issue relation between an issue and its parent. A **Closing Link** means the pull request closes the issue; a sub-issue Link means one issue is the other's parent; any other Link means "relates to".
+A reference from one Item to another, found in an Item's body or comments, or recorded by GitHub as a closing reference or as the sub-issue relation between an issue and its parent. A Closing Link means the pull request closes the issue; a sub-issue Link means one issue is the other's parent; any other Link means "relates to".
 _Avoid_: Connection, edge
 
 **Search**:
-A picker, opened from any screen, that finds Items by number, title or GitHub link and Tracked Repositories by name, among what Forge View already holds. Pull requests come first, then issues, then repositories. Older closed Items it does not hold are not found by title or bare number. A reference that names one repository, written as `repo#123` or pasted as a GitHub link, always offers its Item when that repository is a Tracked Repository, and otherwise says the repository is not tracked and offers to track it.
+A picker, opened from any Screen, that finds Items by number, title or GitHub link and Tracked Repositories by name, among what Forge View already holds. Pull requests come first, then issues, then repositories. Older closed Items it does not hold are not found by title or bare number. A reference that names one repository, written as `repo#123` or pasted as a GitHub link, always offers its Item when that repository is a Tracked Repository, and otherwise says the repository is not tracked and offers to track it.
 _Avoid_: Command palette (it runs no commands), quick open, finder
 
 **Preview**:
@@ -41,8 +45,12 @@ A summary of the Item focused in a list, shown beside that list: its state, titl
 _Avoid_: Detail pane, peek, inspector, quick look
 
 **Mark**:
-The state or flag one Item carries: an Item's state, a pull request's review flag, its checks, Copilot's Verdict and a review's own state. A Mark's **Tone** is the colour role it is drawn in. The TUI draws a Mark as a glyph and a word.
+The state or flag one Item carries: an Item's state, a pull request's review flag, its checks, Copilot's Verdict and a review's own state. A Mark's Tone is the colour role it is drawn in. The TUI draws a Mark as a glyph and a word.
 _Avoid_: Status, badge, indicator
+
+**Scroll mark**:
+The count of lines a pane holds above or below what it shows, drawn on the pane's border as `↑ N more lines` or `↓ N more lines`. It is not a Mark.
+_Avoid_: Scroll indicator, overflow hint
 
 **Copilot Verdict**:
 The outcome Copilot's latest review states on a pull request. There are three: Approval recommended (green), Needs a closer look (blue), Changes recommended (yellow).
@@ -53,11 +61,11 @@ Forge View's interactive terminal front end, and its only one, for browsing Trac
 _Avoid_: CLI, console, terminal app, terminal client
 
 **Repository view**:
-The TUI screen for one Tracked Repository, with PRs and Issues tabs, each with an Open and a Closed list and a Preview.
+The Screen for one Tracked Repository, with PRs and Issues tabs, each with an Open and a Closed list and a Preview.
 _Avoid_: Repo view, repo page
 
 **Item page**:
-The TUI screen for one Item, with Overview, History and Diff tabs. An open tab draws as a pane titled with its number; a closed one folds to that title on a single line, in its place. Only one tab is open at a time, except on a wide terminal, where the Overview and the History open together.
+The Screen for one Item, with Overview, History and Diff tabs. An open tab draws as a pane titled with its number; a closed one folds to that title on a single line, in its place. Only one tab is open at a time, except on a wide terminal, where the Overview and the History open together.
 _Avoid_: Item view, detail page
 
 **Links list**:
@@ -79,3 +87,15 @@ _Avoid_: Feedback, review
 **Note composer**:
 The box, opened over the Diff, where the owner writes a Note, a reply, or an edit of their own Note.
 _Avoid_: Editor, textarea
+
+**Selection**:
+The lines of a pull request's Diff the owner holds with `V` to write a Note on. It stays inside one hunk, and `esc` drops it.
+_Avoid_: Range, highlight
+
+**Debug mode**:
+A run of the TUI the owner starts with debugging turned on, in which they can write Debug comments about the TUI itself. Without it, the TUI shows and does nothing of Debug mode.
+_Avoid_: Dev mode, inspector
+
+**Debug comment**:
+A remark the owner writes in Debug mode about what the TUI shows or does at that moment, optionally pointing at a rectangle of the screen, for an agent to act on in Forge View's own code. It never leaves the owner's machine, and it is gone once an agent has dealt with it.
+_Avoid_: Note (that is on a Diff), Comment, bug report, snag

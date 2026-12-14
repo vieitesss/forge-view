@@ -56,10 +56,15 @@ it cannot make. Each rule names the review finding that produced it.
 - A screen reads a remembered store setting (such as `tui.overview.wrap`) when it draws or takes a
   key, never once when it is created: a screen pushed over it can change the setting, and the
   screen under it must show the new choice when it comes back.
+- A key that acts on a pane answers only while that pane is drawn, under the same condition that
+  draws it: a narrow screen that hides the pane also drops its keys from the footer, the `?` help
+  and the key path. (`w` flipped the Preview's wrap setting at 99 columns, where no Preview draws.)
 - A test proves a TUI key through the app's key path and the drawn frame, never by calling a
   screen's `key()` directly or reading its state fields (`.caret`, `.folded`, `.tree.cursor`).
 - A change that adds, removes or rewords a key updates the footer, the `?` help and
   `docs/tui-keymap.md` in the same change, including keys only some states show.
+- A new screen state, floating window or confirm that takes keys gets a row in the state table of
+  `src/tui/key-help-parity.test.ts`.
 
 ## Shape
 
