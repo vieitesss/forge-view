@@ -4,7 +4,7 @@
 
 import { clusterAt, clusterEnd, clusterWidth, createTextEditing, text, truncate, widthOf, wrap, type Frame, type Key, type Rect, type StyleInput } from "tui";
 
-import type { Item, ItemKind, ItemState, ListedPR } from "../github/index.ts";
+import type { ItemKind, ItemState } from "../github/index.ts";
 import { ago } from "../home.ts";
 import { itemMark } from "../marks.ts";
 import { repoShort } from "../repo-id.ts";
@@ -144,28 +144,14 @@ const isItemHit = (hit: SearchHit): hit is ItemHit => hit.kind === "pr" || hit.k
 
 /** The Mark codes a result row draws, read off the hit's own state and flags: a PR without flags in
  * the index has no review, checks or Copilot marks to write, as its row draws none. */
-const codesOf = (hit: ItemHit): string => {
-  const item: Item = {
-    repo: hit.repo,
-    number: hit.number ?? 0,
-    kind: hit.kind,
-    title: hit.title,
-    state: hit.state,
-    author: null,
-    url: "",
-    updatedAt: hit.updatedAt ?? "",
-    body: "",
-    isDraft: hit.isDraft,
-    mergedAt: null,
-    closedAt: null,
-    links: [],
-  };
-  const pr: ListedPR | null =
-    hit.kind === "pr" && hit.flags
-      ? { ...item, kind: "pr", checks: hit.flags.checks, reviewDecision: hit.flags.reviewDecision, copilot: hit.flags.copilot, inFlight: false }
-      : null;
-  return markCodes({ item, pr });
-};
+const codesOf = (hit: ItemHit): string =>
+  markCodes({
+    item: hit,
+    pr:
+      hit.kind === "pr" && hit.flags
+        ? { isDraft: hit.isDraft, checks: hit.flags.checks, reviewDecision: hit.flags.reviewDecision, copilot: hit.flags.copilot }
+        : null,
+  });
 
 /** The row's label: an Item's short repository and number, or a repository's name. */
 const labelOf = (row: SearchRow): string => {

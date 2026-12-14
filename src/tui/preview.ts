@@ -2,7 +2,7 @@
 // its flags in words, its Link count, and its body from wherever the owner has scrolled it, with
 // the scroll markers that say how much is above and below. Every list screen shows one.
 
-import { drawLines, text, truncate, widthOf, wrap, type Frame, type Key, type Line, type Rect } from "tui";
+import { drawLines, text, truncate, widthOf, wrap, type Frame, type Key, type Rect } from "tui";
 
 import { GHOST_AUTHOR, linkRows, type Item } from "../github/index.ts";
 import { ago } from "../home.ts";
@@ -13,7 +13,7 @@ import { drawPane, drawScrollMark } from "./chrome.ts";
 import type { PaneSink } from "./encode.ts";
 import { drawn, flagWords, type Drawn } from "./icons.ts";
 import type { ItemRow } from "./item-list.ts";
-import type { Lay } from "./markdown.ts";
+import { rowText, type Lay } from "./markdown.ts";
 import { pageOf } from "./page.ts";
 import { palette } from "./palette.ts";
 import { keyWrap, type Wrapped } from "./wrap.ts";
@@ -115,9 +115,6 @@ export function keyPreview(view: PreviewView, input: Key, focused: boolean, reme
 /** What the Preview's box says of itself in a Debug comment: a square border, its content right
  * inside it, and the title every Preview carries. */
 const PREVIEW_PANE = { bd: "s", t: "Preview" } as const;
-
-/** One laid row as the plain text a Debug comment writes: its spans' words, without their styles. */
-const rowText = (row: Line): string => row.map((span) => span.text).join("");
 
 /**
  * Draws the focused repository's summary into `rect`, its box heavy while `focused`: the repository,

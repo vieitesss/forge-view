@@ -60,7 +60,7 @@ import {
 } from "./history-tab.ts";
 import { NF, drawn, flagWords } from "./icons.ts";
 import { answerLink, createLinksTab, drawLinks, keyLinks, linkKey, linksBox, linksFooter, openLinks, type LinksCache, type LinksTab } from "./links-tab.ts";
-import { markdownLines, type Lay } from "./markdown.ts";
+import { markdownLines, rowText, type Lay } from "./markdown.ts";
 import { pageOf } from "./page.ts";
 import { palette, type Palette } from "./palette.ts";
 import type { HelpEntry, HelpSection, Intent, PaneIntent, Screen, ScreenDeps } from "./screen.ts";
@@ -697,8 +697,8 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
       for (const span of line) x = text(frame, x, pane.y + offset, span.text, span.style, pane);
       // The row as data, and the whole line it was cut from when the pane's edge, or the columns a body
       // stepped sideways, left some of it off screen.
-      const words = row.map((span) => span.text).join("");
-      const shownWords = truncate(line.map((span) => span.text).join(""), pane.columns);
+      const words = rowText(row);
+      const shownWords = truncate(rowText(line), pane.columns);
       log.line(shownWords, shownWords === words ? undefined : words);
     }
     if (!item.body.trim() && pane.rows > 0) {

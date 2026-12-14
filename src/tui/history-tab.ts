@@ -13,7 +13,7 @@ import { reviewState, reviewStateMark, type Tone } from "../marks.ts";
 import { FOLD, NF, drawn } from "./icons.ts";
 import { clampListTop } from "./item-list.ts";
 import type { PaneSink } from "./encode.ts";
-import type { Lay } from "./markdown.ts";
+import { rowText, type Lay } from "./markdown.ts";
 import { movedTo, pageOf } from "./page.ts";
 import { palette } from "./palette.ts";
 import type { PaneIntent } from "./screen.ts";
@@ -340,7 +340,7 @@ function drawEntryBody(frame: Frame, pane: Rect, tab: HistoryTab, stop: HistoryS
       // ones above it are behind it.
       const from = first - bodyY;
       const shown = Math.min(block.lines.length - from, bottom - first);
-      for (let row = from; row < from + shown; row += 1) log?.line(block.lines[row]!.map((span) => span.text).join(""));
+      for (let row = from; row < from + shown; row += 1) log?.line(rowText(block.lines[row]!));
       if (block.lines.length === 0) log?.line("");
     }
     at += blockRows(block);
