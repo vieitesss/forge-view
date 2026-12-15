@@ -10,7 +10,7 @@ import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 
 import { systemClock, type Clock } from "../clock.ts";
-import { CACHE_SCHEMA_VERSION, type ChangedFile, type Item, type ItemDetail, type RepoItems } from "../github/index.ts";
+import { CACHE_SCHEMA_VERSION, type CommitFiles, type Item, type ItemDetail, type RepoItems } from "../github/index.ts";
 import { BASE_ANCHOR, type NewNote, type Note, type NoteAnchor, type NoteAuthor, type NoteLocation, type NoteReply } from "../notes.ts";
 import { foldRepo, repoId, subjectRepo } from "../repo-id.ts";
 
@@ -65,12 +65,12 @@ export interface Store {
   /** Stores the detail; refused (false) for a repository not in the Allowlist. */
   putItem(repo: string, number: number, detail: ItemDetail): boolean;
   /**
-   * One commit's changed files, by repository and sha. A commit never changes, so the row carries
-   * no expiry: the first read of a sha is the only one that asks GitHub.
+   * One commit's changed files and parent, by repository and sha. A commit never changes, so the
+   * row carries no expiry: the first read of a sha is the only one that asks GitHub.
    */
-  getCommitFiles(repo: string, sha: string): Cached<ChangedFile[]> | null;
-  /** Stores a commit's changed files; refused (false) for a repository not in the Allowlist. */
-  putCommitFiles(repo: string, sha: string, files: ChangedFile[]): boolean;
+  getCommitFiles(repo: string, sha: string): Cached<CommitFiles> | null;
+  /** Stores a commit's changed files and parent; refused (false) for a repository not in the Allowlist. */
+  putCommitFiles(repo: string, sha: string, commit: CommitFiles): boolean;
   /** An Item's summary, from whichever of its cached detail and its cached repository listing was fetched last. */
   itemSummary(repo: string, number: number): Item | null;
   /**
@@ -696,9 +696,9 @@ export function openStore(
     },
     getItem: (repo, number) => read<ItemDetail>(itemKey(repoId(repo), number)),
     putItem: (repo, number, detail) => writeCache(repoId(repo), itemKey(repoId(repo), number), detail, encode(detail), [detail.item]),
-    getCommitFiles: (repo, sha) => read<ChangedFile[]>(commitKey(repoId(repo), sha)),
-    putCommitFiles: (repo, sha, files) =>
-      writeCache(repoId(repo), commitKey(repoId(repo), sha), files, encode(files), []),
+    getCommitFiles: (repo, sha) => read<CommitFiles>(commitKey(repoId(repo), sha)),
+    putCommitFiles: (repo, sha, commit) =>
+      writeCache(repoId(repo), commitKey(repoId(repo), sha), commit, encode(commit), []),
     itemSummary,
     incomingLinks,
     setting: (key) => selectSetting.get(key)?.value ?? null,

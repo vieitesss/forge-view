@@ -222,6 +222,12 @@ export interface ChangedFile {
   patch: string | null;
 }
 
+/** One commit's changed files and the sha of its first parent, or null for a root commit. */
+export interface CommitFiles {
+  files: ChangedFile[];
+  parent: string | null;
+}
+
 export interface Commit {
   oid: string;
   abbreviatedOid: string;

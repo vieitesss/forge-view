@@ -2096,7 +2096,7 @@ test("the Diff's boxes draw the whole screen", () => {
      ┃                                 ┃ │╰──────────────────────────────────────────────────────────────────────────────╯│
      ┃                                 ┃ │   3   5  same two                                                              │
      ┃                                 ┃ │Outdated                                                                        │
-     ┃                                 ┃ │line 3                                                                          │
+     ┃                                 ┃ │line 3 · a1b2c3d                                                                │
      ┃                                 ┃ │       3  rewritten line                                                        │
      ┃                                 ┃ │╭──────────────────────────────────────────────────────────────────────────────╮│
      ┃                                 ┃ ││ you · just now                                                               ││
@@ -3043,18 +3043,46 @@ test("on an Item GitHub says is not there, ? shows only the keys that work, as i
   expect(box).not.toContain("scroll the body");
 });
 
-/** GitHub's answer to a commit read: the files each sha carries, and every request it got. */
+/** GitHub's answer to a commit read: the files each sha carries, its parent when one is given, and
+ * every request it got. */
 const commitTransport = (
   bySha: Record<string, readonly { filename: string; additions: number; deletions: number; patch?: string }[]>,
+  parentOf: Record<string, string> = {},
 ): { transport: GhTransport; calls: string[] } => {
   const calls: string[] = [];
   const transport: GhTransport = async (request) => {
     calls.push(request.path);
     const sha = /\/commits\/([^?]+)/.exec(request.path)?.[1] ?? "";
-    return { status: 200, body: JSON.stringify({ sha, files: bySha[sha] ?? [] }), stderr: "", headers: {} };
+    const parent = parentOf[sha];
+    const body = { sha, files: bySha[sha] ?? [], ...(parent === undefined ? {} : { parents: [{ sha: parent }] }) };
+    return { status: 200, body: JSON.stringify(body), stderr: "", headers: {} };
   };
   return { transport, calls };
 };
+
+/** Opens the second commit's Diff with the tree hidden and the rows stacked, where the commit-notes
+ * tests move its cursor from the file header. */
+const openSecondCommit = async (page: Page): Promise<void> => {
+  page.store.putSetting("tui.diff.tree", "hidden");
+  page.store.putSetting("tui.diff.view", "stacked");
+  page.app.press("2");
+  page.app.press("j");
+  page.app.press("enter");
+  await flush();
+};
+
+/** Goes to the top of the commit's Diff, moves `rows` code rows down, and writes `body` as a Note. */
+const writeAtRow = (page: Page, rows: number, body: string): void => {
+  page.app.press("g");
+  page.app.press("g");
+  for (let i = 0; i < rows; i += 1) page.app.press("j");
+  page.app.press("c");
+  page.app.type(body);
+  page.app.press("ctrl+s");
+};
+
+/** Where the first row holding `text` is, or -1 when nothing holds it. */
+const atRow = (lines: string[], text: string): number => lines.findIndex((line) => line.includes(text));
 
 const SECOND = "bbbbbbb1234567890abcdef1234567890abcdef0";
 
@@ -3286,43 +3314,95 @@ test("the History marks the entry whose scope the Diff shows, and the mark follo
   expect(page.app.cell(2, secondAfter).bg).toBe(palette().focusBg);
 });
 
-test("a commit's Diff draws no Notes, refuses writing with a notice, and a brings them back", async () => {
-  const { transport } = commitTransport({
-    [SECOND]: [
-      { filename: "src/app auth.ts", additions: 1, deletions: 1, patch: "@@ -1,3 +1,4 @@\n same line\n-old line\n+new line" },
-    ],
+const COMMIT_FILES = [
+  { filename: "src/app auth.ts", additions: 1, deletions: 1, patch: "@@ -1,3 +1,4 @@\n same line\n-old line\n+new line" },
+];
+
+/** The PR's files at head, with the commit Diff's lines written there too. */
+const withCommitFiles = (extra: Partial<ItemDetail> = {}): ItemDetail =>
+  withSecondCommit({
+    files: [changed("src/app auth.ts", `@@ -1,3 +1,4 @@\n same line\n-old line\n+new line\n+extra line\n+${LONG}`)],
+    ...extra,
   });
+
+test("c writes a Note on each side of a commit's Diff, anchored to the commit and its parent", async () => {
+  const { transport } = commitTransport({ [SECOND]: COMMIT_FILES }, { [SECOND]: HEAD });
   const page = show({ columns: 120, rows: 30, githubTransport: transport });
   page.store.track("acme/busy");
-  page.store.putItem("acme/busy", 7, withSecondCommit());
+  page.store.putItem("acme/busy", 7, withCommitFiles());
   const subject = pullRequestSubject("acme/busy", 7);
-  const written = createNote(page.store, {
+
+  await openSecondCommit(page);
+  // The file header, the hunk header, the context row, the removed row and then the added row.
+  writeAtRow(page, 4, "Right on the commit");
+  expect(page.text()).toContain("Right on the commit");
+  writeAtRow(page, 3, "Left on the commit");
+  expect(page.text()).toContain("Left on the commit");
+
+  const notes = page.store.notesOn(subject);
+  expect(notes).toHaveLength(2);
+  expect(notes[0]).toMatchObject({
+    subject,
+    anchor: SECOND,
+    location: { path: "src/app auth.ts", side: "new", firstLine: 2, lastLine: 2, lines: ["new line"] },
+    body: "Right on the commit",
+  });
+  expect(notes[1]).toMatchObject({
     subject,
     anchor: HEAD,
-    location: { path: "src/app auth.ts", side: "new", firstLine: 2, lastLine: 2, lines: ["new line"] },
-    author: "owner",
-    body: "A note on the pull request",
+    location: { path: "src/app auth.ts", side: "old", firstLine: 2, lastLine: 2, lines: ["old line"] },
+    body: "Left on the commit",
   });
-  expect(written.outcome).toBe("written");
-  const before = page.store.notesOn(subject).length;
+});
 
-  page.app.press("2");
-  page.app.press("j");
-  page.app.press("enter");
-  await flush();
-  const diff = page.text();
-  expect(diff).toContain("new line");
-  expect(diff).not.toContain("A note on the pull request");
+test("a right-side Note written on a commit shows on All changes, then goes Outdated labelled with its short sha", async () => {
+  const { transport } = commitTransport({ [SECOND]: COMMIT_FILES }, { [SECOND]: HEAD });
+  const page = show({ columns: 120, rows: 30, githubTransport: transport });
+  page.store.track("acme/busy");
+  page.store.putItem("acme/busy", 7, withCommitFiles());
 
-  page.app.press("c");
-  expect(page.text()).toContain("Notes are not written on a commit's changes");
-  page.app.press("V");
-  page.app.press("c");
-  expect(page.text()).toContain("Notes are not written on a commit's changes");
-  expect(page.store.notesOn(subject).length).toBe(before);
-  // No composer was opened: the Diff's keys still work.
+  await openSecondCommit(page);
+  writeAtRow(page, 4, "Right on the commit");
+
+  // All changes shows it inline while head still has the same line standing.
   page.app.press("a");
-  expect(page.text()).toContain("A note on the pull request");
+  let lines = page.screen();
+  expect(atRow(lines, "Right on the commit")).toBeGreaterThan(atRow(lines, "new line"));
+  expect(atRow(lines, "Outdated")).toBe(-1);
+
+  // A later push rewrites the line it was written on: the Note moves to Outdated under its Anchor's
+  // short sha, still naming where it came from.
+  page.store.putItem(
+    "acme/busy",
+    7,
+    withCommitFiles({ files: [changed("src/app auth.ts", "@@ -1,3 +1,4 @@\n same line\n-old line\n+new line changed")] }),
+  );
+  lines = page.screen();
+  const outdated = atRow(lines, "Outdated");
+  expect(outdated).toBeGreaterThan(atRow(lines, "new line changed"));
+  expect(atRow(lines, "Right on the commit")).toBeGreaterThan(outdated);
+  expect(lines[outdated + 1]).toContain("bbbbbbb");
+});
+
+test("a left-side Note written on a commit shows inline only on its commit", async () => {
+  const { transport } = commitTransport({ [SECOND]: COMMIT_FILES }, { [SECOND]: HEAD });
+  const page = show({ columns: 120, rows: 30, githubTransport: transport });
+  page.store.track("acme/busy");
+  page.store.putItem("acme/busy", 7, withCommitFiles());
+
+  await openSecondCommit(page);
+  writeAtRow(page, 3, "Left on the commit");
+  let lines = page.screen();
+  expect(atRow(lines, "Left on the commit")).toBeGreaterThan(atRow(lines, "old line"));
+  expect(atRow(lines, "Outdated")).toBe(-1);
+
+  // All changes has the PR's base on its old side, not this commit's parent: it is never inline there.
+  page.app.press("a");
+  lines = page.screen();
+  const outdated = atRow(lines, "Outdated");
+  expect(outdated).toBeGreaterThan(atRow(lines, "old line"));
+  expect(atRow(lines, "Left on the commit")).toBeGreaterThan(outdated);
+  expect(lines[outdated + 1]).toContain("a1b2c3d");
 });
 
 test("a commit's files that fail to load say so, and enter asks again", async () => {
