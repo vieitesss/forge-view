@@ -12,8 +12,8 @@ import type { OpenLocalBranch, LocalRepoStatus } from "../poller/poller.ts";
 import { localBranchSubject } from "../repo-id.ts";
 import { openStore, type Store } from "../store/index.ts";
 import { screenStack } from "./app.ts";
-import { DIFF_TREE_SETTING, DIFF_VIEW_SETTING } from "./diff-view.ts";
-import { LOCAL_HISTORY_SETTING, openLocalBranch } from "./local-view.ts";
+import { DIFF_TREE_SETTING, DIFF_TREE_WIDTH_SETTING, DIFF_VIEW_SETTING } from "./diff-view.ts";
+import { LOCAL_HISTORY_SETTING, LOCAL_HISTORY_WIDTH_SETTING, openLocalBranch } from "./local-view.ts";
 import { LIGHT, usePalette } from "./palette.ts";
 import type { Screen } from "./screen.ts";
 
@@ -324,6 +324,119 @@ test("the side History pane hides and shows with H, and the store remembers it",
   narrow.stop();
 });
 
+test("< and > resize the History beside the Diff, = restores its share, and the store keeps the width", async () => {
+  const store = openStore(":memory:", fakeClock());
+  const tui = show({ store });
+  await tui.waitFor("README.md");
+  const initial = historyBox(await tui.waitFor("Unpushed · 2 commits + uncommitted")).width;
+  expect(initial).toBe(45);
+
+  tui.app.press("2");
+  tui.app.press(">");
+  const narrower = await tui.text();
+  expect(historyBox(narrower).width).toBe(initial - 4);
+  expect(store.setting(LOCAL_HISTORY_WIDTH_SETTING)).toBe(String(initial - 4));
+
+  tui.app.press("<");
+  tui.app.press("<");
+  const wider = await tui.text();
+  expect(historyBox(wider).width).toBe(initial + 4);
+  expect(store.setting(LOCAL_HISTORY_WIDTH_SETTING)).toBe(String(initial + 4));
+
+  tui.app.press("=");
+  const reset = await tui.text();
+  expect(historyBox(reset).width).toBe(initial);
+  expect(store.setting(LOCAL_HISTORY_WIDTH_SETTING)).toBe("");
+
+  // On the Diff the same keys resize its tree, and leave the History's width alone.
+  tui.app.press("3");
+  tui.app.press(">");
+  await tui.waitFor("README.md");
+  expect(store.setting(LOCAL_HISTORY_WIDTH_SETTING)).toBe("");
+  expect(store.setting(DIFF_TREE_WIDTH_SETTING)).not.toBeNull();
+  tui.stop();
+
+  // The remembered width opens the next page, and a value that is no number is the share.
+  const kept = openStore(":memory:", fakeClock());
+  kept.putSetting(LOCAL_HISTORY_WIDTH_SETTING, "30");
+  const keptPage = show({ store: kept });
+  expect(historyBox(await keptPage.waitFor("README.md")).width).toBe(30);
+  keptPage.stop();
+
+  const odd = openStore(":memory:", fakeClock());
+  odd.putSetting(LOCAL_HISTORY_WIDTH_SETTING, "wide");
+  const oddPage = show({ store: odd });
+  expect(historyBox(await oddPage.waitFor("README.md")).width).toBe(initial);
+  oddPage.stop();
+});
+
+test("the History keeps 20 columns and the Diff keeps its tree and 40-column patch, by the keys and a remembered width", async () => {
+  const store = openStore(":memory:", fakeClock());
+  const tui = show({ store });
+  await tui.waitFor("README.md");
+  tui.app.press("2");
+  for (let step = 0; step < 20; step += 1) tui.app.press(">");
+  const narrowest = await tui.text();
+  expect(historyBox(narrowest).width).toBe(20);
+  expect(store.setting(LOCAL_HISTORY_WIDTH_SETTING)).toBe("20");
+
+  for (let step = 0; step < 40; step += 1) tui.app.press("<");
+  const widest = await tui.text();
+  // 200 columns less the frame's two margins, the one between the panes and the Diff's 61.
+  expect(historyBox(widest).width).toBe(136);
+  expect(store.setting(LOCAL_HISTORY_WIDTH_SETTING)).toBe("136");
+  tui.stop();
+
+  const smallStore = openStore(":memory:", fakeClock());
+  smallStore.putSetting(LOCAL_HISTORY_WIDTH_SETTING, "5");
+  const small = show({ store: smallStore });
+  expect(historyBox(await small.waitFor("README.md")).width).toBe(20);
+  small.stop();
+
+  const largeStore = openStore(":memory:", fakeClock());
+  largeStore.putSetting(LOCAL_HISTORY_WIDTH_SETTING, "200");
+  const large = show({ store: largeStore });
+  expect(historyBox(await large.waitFor("README.md")).width).toBe(136);
+  large.stop();
+});
+
+test("a press on the Divider between the Diff and History takes the drag, moves the split, and lets go remembered", async () => {
+  const store = openStore(":memory:", fakeClock());
+  const tui = show({ store });
+  await tui.waitFor("README.md");
+  const before = historyBox(await tui.waitFor("Unpushed · 2 commits + uncommitted"));
+  expect(before.width).toBe(45);
+
+  // The left button goes down on the blank column between the panes: the History's left corner is
+  // the mouse's 1-based column for the gap in front of it. A drag 12 columns right gives the Diff
+  // 12 more, and letting go remembers the 33 the History keeps.
+  tui.app.input(`\x1b[<0;${before.x};10M`);
+  tui.app.input(`\x1b[<32;${before.x + 12};10M`);
+  const moved = await tui.text();
+  expect(historyBox(moved).width).toBe(33);
+  expect(store.setting(LOCAL_HISTORY_WIDTH_SETTING)).toBeNull();
+  tui.app.input(`\x1b[<0;${before.x + 12};10m`);
+  expect(store.setting(LOCAL_HISTORY_WIDTH_SETTING)).toBe("33");
+
+  // A press off the edge, and a drag no button holds, move nothing.
+  tui.app.input("\x1b[<0;10;10M");
+  tui.app.input("\x1b[<32;60;10M");
+  tui.app.input("\x1b[<0;10;10m");
+  expect(historyBox(await tui.text()).width).toBe(33);
+  expect(store.setting(LOCAL_HISTORY_WIDTH_SETTING)).toBe("33");
+
+  // Hiding the History takes the drag with it: showing it again leaves the width where it stood.
+  const edge = historyBox(await tui.text()).x;
+  tui.app.input(`\x1b[<0;${edge};10M`);
+  tui.app.press("H");
+  expect(await tui.text()).not.toContain("2 History");
+  tui.app.press("H");
+  const shown = await tui.waitFor("2 History");
+  expect(historyBox(shown).width).toBe(33);
+  tui.app.input(`\x1b[<32;${historyBox(shown).x + 20};10M`);
+  expect(historyBox(await tui.text()).width).toBe(33);
+});
+
 test("a Note the Local page cannot write is an Error notice", async () => {
   const store = storeFor();
   const tui = show({ store });
@@ -467,6 +580,15 @@ test("a change on disk redraws the open page, and R reloads its clone and curren
   expect(reloaded).toContain("five.txt");
   await tui.ready();
 });
+
+/** The History pane's box on screen: the screen column its left corner sits on (the mouse's
+ * 1-based column on the Divider in front of it) and the columns its top border spans. */
+const historyBox = (shown: string): { x: number; width: number } => {
+  const line = shown.split("\n").find((row) => row.includes("2 History")) ?? "";
+  const start = [...line.matchAll(/[┌┏]/g)].at(-1)?.index ?? 0;
+  const end = [...line.matchAll(/[┐┓]/g)].at(-1)?.index ?? start;
+  return { x: start, width: end - start + 1 };
+};
 
 /** A Store whose Diffs draw stacked rows with the file tree hidden, so a row's number is its line. */
 const storeFor = (): Store => {

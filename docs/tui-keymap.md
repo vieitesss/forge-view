@@ -245,13 +245,17 @@ One Local branch's file tree, Diff and History, opened from a wait-free local cl
 **All changes**, draws the Diff and the History side by side at 150 columns or wider (one tab below,
 with the other folded to its line), and names the branch to the poller's faster loop while open. At
 150 columns or wider `H` hides the side History pane, giving the Diff the page, and shows it again
-where it stood; `2` or `gh` shows it too, focused.
+where it stood; `2` or `gh` shows it too, focused. The Divider between the Diff and the History is
+resized from the History's keys or by dragging its blank column, and the width is kept under
+`tui.local.historyWidth`; a width that is no count of columns, or none, opens with the share.
 
 | Key | Action |
 |---|---|
 | `2`/`3`, `gh`/`gd` | History or Diff |
 | `tab` | at 150 columns or wider, switch focus between the Diff and the History; below that it does nothing |
 | `H` | at 150 columns or wider, hide or show the History pane beside the Diff (remembered) |
+| `<` / `>` / `=` | with the History focused at 150 columns or wider, give the History 4 more columns, give the Diff 4 more, or reset the split to its share (remembered) |
+| mouse drag on the divider | press the left button on the blank column between the Diff and the History and drag to resize the split (remembered; only while the History shows) |
 | `a` | show All changes in the Diff |
 | `R` | reload the branch's clone now |
 
