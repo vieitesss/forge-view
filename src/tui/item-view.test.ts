@@ -2407,9 +2407,9 @@ const bordersOf = (page: Page, title: string): { top: string; bottom: string } =
 };
 
 test("every pane on the page says in its own borders what its scroll leaves out", () => {
-  // The four panes the Item page draws, at both widths it draws them at: the Overview and the History
-  // side by side or one at a time, and the Diff's two. A pane marks a side only once it has scrolled
-  // that way, and the marks are on its own box, beside the title it carries.
+  // The panes the page draws itself, at both widths it draws them at: the Overview and the History
+  // side by side or one at a time. A pane marks a side only once it has scrolled that way, and the
+  // marks are on its own box, beside the title it carries.
   for (const columns of [120, 200]) {
     const where = `${columns} columns`;
     const page = show({ columns, rows: 24 });
@@ -2437,39 +2437,24 @@ test("every pane on the page says in its own borders what its scroll leaves out"
     expect(ended.top, where).toMatch(/↑ \d+ more lines/);
     expect(ended.bottom, where).not.toContain("↓");
 
-    // The Diff's tree, where the keys open, over more files than its pane holds.
-    page.app.press("3");
-    const files = bordersOf(page, "Files");
-    expect(files.top, where).not.toContain("↑");
-    expect(files.bottom, where).toMatch(/↓ \d+ more lines/);
-    page.app.press("G");
-    const lastFile = bordersOf(page, "Files");
-    expect(lastFile.top, where).toMatch(/↑ \d+ more lines/);
-    expect(lastFile.bottom, where).not.toContain("↓");
-
-    // The code pane beside it, keeping the tab's title in the border it marks.
-    page.app.press("tab");
-    const code = bordersOf(page, "3 Diff");
-    expect(code.top, where).toContain("3 Diff");
-    expect(code.top, where).not.toContain("↑");
-    expect(code.bottom, where).toMatch(/↓ \d+ more lines/);
-    page.app.press("G");
-    const end = bordersOf(page, "3 Diff");
-    expect(end.top, where).toContain("3 Diff");
-    expect(end.top, where).toMatch(/↑ \d+ more lines/);
-    expect(end.bottom, where).not.toContain("↓");
-
-    // With the tree hidden the code pane takes the page and says the same in its own borders.
-    page.app.press("t");
-    const alone = bordersOf(page, "3 Diff");
-    expect(alone.top, where).toContain("3 Diff");
-    expect(alone.top, where).toMatch(/↑ \d+ more lines/);
-    expect(alone.bottom, where).not.toContain("↓");
   }
 });
 
+test("the page's Diff tab draws the marks its panes carry", () => {
+  // What the marks say is the Diff's rule, proved in diff-view.test.ts; the page only shows that its
+  // Diff tab hands them to the Diff's panes.
+  const page = show({ columns: 120, rows: 24 });
+  page.store.track("acme/busy");
+  page.store.putItem("acme/busy", 7, detail(fullPR("acme/busy", 7), { files: manyFiles(40), commits: [commit(HEAD)] }));
+
+  page.app.press("3");
+  expect(bordersOf(page, "Files").bottom).toMatch(/↓ \d+ more lines/);
+  page.app.press("tab");
+  expect(bordersOf(page, "3 Diff").bottom).toMatch(/↓ \d+ more lines/);
+});
+
 test("a page whose panes hold everything says no mark on any border", () => {
-  // Every pane fits its content at both widths: no mark, on any of them, at either side.
+  // The page's own panes fit their content at both widths: no mark, on either, at either side.
   for (const columns of [120, 200]) {
     const where = `${columns} columns`;
     const page = show({ columns, rows: 24 });
@@ -2477,10 +2462,8 @@ test("a page whose panes hold everything says no mark on any border", () => {
     page.store.putItem("acme/busy", 7, detail(fullPR("acme/busy", 7), { files: [changed("src/tiny.ts", context(2))], commits: [commit(HEAD)] }));
 
     expect(page.text(), where).not.toContain("more lines");
-    for (const tab of ["2", "3"]) {
-      page.app.press(tab);
-      expect(page.text(), `${where}, tab ${tab}`).not.toContain("more lines");
-    }
+    page.app.press("2");
+    expect(page.text(), `${where}, tab 2`).not.toContain("more lines");
   }
 });
 
