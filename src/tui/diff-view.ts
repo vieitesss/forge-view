@@ -15,7 +15,7 @@ import { inkFor, type Ink } from "../diff-ink.ts";
 import { MARK, pairRows, parsePatch, startsOpen, type Row } from "../diff.ts";
 import type { ChangedFile } from "../github/index.ts";
 import { whenHighlighted, type Token } from "../highlight.ts";
-import { linesOn, noteId, openNote, ownerWrote, type DiffComment, type NoteAnchor, type NoteAnswer, type NoteSide, type NoteWrite } from "../notes.ts";
+import { BASE_ANCHOR, linesOn, noteId, openNote, ownerWrote, type DiffComment, type NoteAnswer, type NoteDraft, type NoteSide, type NoteWrite } from "../notes.ts";
 import { cutCells, spacesForTabs, stretchStarts, tailOf } from "./cells.ts";
 import { drawPane, drawPaneMarks, splitPanes, titleLine, type TabTitle } from "./chrome.ts";
 import { NEEDS_BODY, composeKey, composerBox, linesNamed, startComposer, type ComposeAnswer, type ComposeSave, type ComposeTitle, type Composer } from "./composer.ts";
@@ -114,8 +114,8 @@ interface Selection {
   at: number;
 }
 
-/** Writes a Note on the lines `anchor` names: the store's `createNote`, which owns the refusals. */
-export type NoteWriter = (anchor: NoteAnchor, body: string) => NoteWrite;
+/** Writes a Note on the draft's lines and Anchor: the store's `createNote`, which owns the refusals. */
+export type NoteWriter = (draft: NoteDraft, body: string) => NoteWrite;
 
 /**
  * What the Diff's box keys ask of the Notes module, handed in by the page as a whole: `src/notes.ts`
@@ -851,7 +851,7 @@ function drawPatch(frame: Frame, rect: Rect, view: DiffView, theme: Theme, now: 
     return inks.get(entry) ?? null;
   };
   // The boxes that cover each file's rows, which a code row's gutter asks: what says a line has a
-  // Comment under it.
+  // Note or a GitHub Comment under it.
   const noted = new Map<DiffFile, Box[]>();
   const boxesAt = (each: DiffFile): Box[] => {
     const known = noted.get(each);
@@ -1144,7 +1144,7 @@ function drawCut(frame: Frame, code: Code, row: Row, tokens: readonly Token[] | 
 }
 
 /**
- * The code an outdated box was written on, quoted back under its anchor: the numbers of the side the box
+ * The code an outdated box was written on, quoted back under its lines: the numbers of the side the box
  * was written for, the other side's column blank, in the pane's muted ink. It scrolls and wraps with the
  * patch's own code, so a long line never runs off its section.
  */
@@ -1631,7 +1631,7 @@ function saveNote(view: DiffView, composer: Composer, notes: NoteActions): void 
 /** The one write a composer's save asks for, as the Notes module answers it. */
 function written(notes: NoteActions, composer: Composer): NoteWrite {
   const { save, body } = composer;
-  if (save.kind === "note") return notes.write(save.anchor, body);
+  if (save.kind === "note") return notes.write(save.draft, body);
   if (save.kind === "reply") return notes.reply(save.note, body);
   if (save.kind === "editNote") return notes.editNote(save.note, body);
   return notes.editReply(save.reply, body);
@@ -1723,10 +1723,10 @@ function startCompose(view: DiffView): boolean {
   if (head === null) return false;
   const lines = diffLines(view);
   const picked = pickedRows(view, lines).filter((at) => isCode(lines[at]!));
-  const anchor = picked.length === 0 ? null : noteAnchor(view, head, lines, picked);
-  if (anchor === null) return false;
-  const { path, firstLine, lastLine } = anchor;
-  return openComposer(view, { lead: "Note on", path, firstLine, lastLine }, { kind: "note", anchor });
+  const draft = picked.length === 0 ? null : noteDraft(view, head, lines, picked);
+  if (draft === null) return false;
+  const { path, firstLine, lastLine } = draft.location;
+  return openComposer(view, { lead: "Note on", path, firstLine, lastLine }, { kind: "note", draft });
 }
 
 /**
@@ -1734,7 +1734,7 @@ function startCompose(view: DiffView): boolean {
  * every one of them is a deletion, `new` otherwise — the first and last line number the rows carry on
  * that side, and the text of those lines as the store will keep it to place the Note by later.
  */
-function noteAnchor(view: DiffView, head: string, lines: readonly Line[], picked: readonly number[]): NoteAnchor | null {
+function noteDraft(view: DiffView, head: string, lines: readonly Line[], picked: readonly number[]): NoteDraft | null {
   const entry = entryAt(lines, picked[0]!);
   if (entry === null) return null;
   const rows = picked.map((at) => lines[at]!).filter(isCode);
@@ -1744,7 +1744,10 @@ function noteAnchor(view: DiffView, head: string, lines: readonly Line[], picked
   const firstLine = Math.min(...numbers);
   const lastLine = Math.max(...numbers);
   const files = view.files.map((each) => each.file);
-  return { head, path: entry.file.path, side, firstLine, lastLine, lines: linesOn(files, entry.file.path, side, firstLine, lastLine) };
+  return {
+    anchor: side === "old" ? BASE_ANCHOR : head,
+    location: { path: entry.file.path, side, firstLine, lastLine, lines: linesOn(files, entry.file.path, side, firstLine, lastLine) },
+  };
 }
 
 /** Flips one name's fold in the set that holds it — a folder in `closed`, a file in `folded` — and

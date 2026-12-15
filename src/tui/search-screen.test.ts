@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { createTestApp, widthOf, type Frame, type Key, type Rect } from "tui";
+import { createTestApp, widthOf } from "tui";
 
 import { countingStore } from "../counting-store.ts";
 import { EPOCH, fakeClock, type FakeClock } from "../fake-clock.ts";
@@ -9,11 +9,9 @@ import { settle } from "../settle.ts";
 import { openStore } from "../store/index.ts";
 import type { Store } from "../store/index.ts";
 import { tuiParts } from "./app.ts";
-import { NOTICE_MS, resetPanes } from "./chrome.ts";
+import { NOTICE_MS } from "./chrome.ts";
 import { expectCommentFits, paneOf, panesOf, writeDebugComment as writeComment } from "./debug-testing.ts";
 import { PRINTABLE } from "./printable.ts";
-import { searchScreen } from "./search-screen.ts";
-import type { Screen } from "./screen.ts";
 
 /** The transport the Search screen's Track check runs through: it answers with the repository it was asked about. */
 const checking = (): GhTransport => async (request) => {
@@ -521,79 +519,38 @@ test("`?` with the results focused shows the keys Search answers", async () => {
   expect(text).toMatch(/\/\s+back to the query/);
 });
 
-/** A screen under Search that draws nothing and reads nothing: a pass over Search alone then reads
- * the store only what Search itself asks for, which is what the counts below are. */
-const bareScreen = (): Screen => ({
-  breadcrumb: () => [],
-  draw: () => null,
-  key: () => false,
-  hints: () => "",
-  encode: () => ({ stack: { s: "home" }, panes: [] }),
-  helpTitle: () => "",
-  help: () => [],
-});
-
-/** A frame to draw into, and the body a screen draws itself in. */
-const drawable = (): { frame: Frame; body: Rect } => {
-  const app = createTestApp({ columns: 120, rows: 30, view: () => {}, keys: () => false });
-  return { frame: app.frame, body: { x: 0, y: 1, columns: 120, rows: 28 } };
-};
-
-/** One pass of a screen, as the app draws it: the pass starts with no box over the frame's panes,
- * and the screen says when one takes them, then draws its body. */
-const pass = (screen: Screen, frame: Frame, body: Rect): void => {
-  resetPanes(frame);
-  screen.draw(frame, body);
-};
-
-/** A typed character, as the terminal sends one. */
-const typed = (text: string): Key => ({
-  name: "char",
-  text,
-  base: text,
-  event: "press",
-  ctrl: false,
-  alt: false,
-  shift: false,
-  alone: true,
-});
-
-/** Search alone over an empty store, drawn on a frame the test reads as lines: the app is what
- * answers a key the screen leaves alone, so what the screen says of a key is what happens to it. */
+/** Search alone over an empty store, through the app's key path and drawn frame: the app is what
+ * answers a key the screen leaves alone, so what the app says of a key is what happens to it. */
 const onlySearch = (): {
   app: ReturnType<typeof createTestApp>;
-  /** Whether the screen took the last key pressed. */
+  /** Whether the app took the last key pressed. */
   took: () => boolean;
   /** The screen as lines, once the frame the key asked for is drawn. */
   lines: () => string[];
 } => {
   const clock = fakeClock();
-  const body: Rect = { x: 0, y: 1, columns: 120, rows: 28 };
-  const screen = searchScreen(
-    {
-      store: openStore(":memory:", clock),
-      poller: {
-        status: () => ({ repos: [], backedOffUntil: null }),
-        refreshRepo: async () => {},
-        refreshMissing: () => {},
-      },
-      clock,
-      open: () => {},
-      redraw: () => {},
-      item: bareScreen,
+  const parts = tuiParts({
+    store: openStore(":memory:", clock),
+    poller: {
+      status: () => ({ repos: [], backedOffUntil: null }),
+      refreshRepo: async () => {},
+      refreshMissing: () => {},
+      refreshItem: async () => false,
+      start: () => {},
     },
-    bareScreen(),
-  );
+    clock,
+    open: () => {},
+    // The test drives the redraw: no repeating tick is started.
+    setTimer: () => () => {},
+  });
   let took = false;
   const app = createTestApp({
     columns: 120,
     rows: 30,
-    view: (frame: Frame) => {
-      pass(screen, frame, body);
-    },
-    // The screen's own answer, as the app reads it: a `false` keeps the old frame on screen.
-    keys: (pressed: Key, frame: Frame) => (took = screen.key(pressed, frame) === true),
+    view: parts.view,
+    keys: (pressed, frame) => (took = parts.key(pressed, frame)),
   });
+  app.press("/");
   return {
     app,
     took: () => took,
@@ -699,41 +656,46 @@ test("Search builds its index once a pass, and a keystroke matches the query in 
     listing("acme/busy", [pr("acme/busy", 7, { title: "Fix the thing" })], { openIssues: [issue("acme/busy", 280)] }),
   );
   const counted = countingStore(store);
-  const screen = searchScreen(
-    {
-      store: counted.store,
-      poller: { status: () => ({ repos: [], backedOffUntil: null }), refreshRepo: async () => {}, refreshMissing: () => {} },
-      clock,
-      open: () => {},
-      redraw: () => {},
-      item: bareScreen,
+  const parts = tuiParts({
+    store: counted.store,
+    poller: {
+      status: () => ({ repos: [], backedOffUntil: null }),
+      refreshRepo: async () => {},
+      refreshMissing: () => {},
+      refreshItem: async () => false,
+      start: () => {},
     },
-    bareScreen(),
-  );
-  const { frame, body } = drawable();
+    clock,
+    open: () => {},
+    // The test drives the redraw: no repeating tick is started.
+    setTimer: () => () => {},
+  });
+  const app = createTestApp({ columns: 120, rows: 30, view: parts.view, keys: parts.key });
+  app.press("/");
 
   // One pass is the body, then the footer and the hints the app draws after it: one index for all
-  // three, so the store is read once.
-  pass(screen, frame, body);
-  screen.footer?.();
-  screen.hints();
-  expect(counted.calls("trackedRepositories")).toBe(1);
-  expect(counted.calls("getRepo")).toBe(1);
-
-  // A keystroke changes only the query: it matches the pass's index, exactly as the new query asks,
-  // and reads nothing from the store.
+  // three, so Search reads the store once, beside Home under it.
   counted.reset();
-  screen.key(typed("f"), frame);
-  expect(counted.calls("trackedRepositories")).toBe(0);
-  expect(counted.calls("getRepo")).toBe(0);
-  expect(screen.footer?.()).toContain("enter open busy#7");
+  app.frame.redraw();
+  app.settle();
+  expect(counted.calls("trackedRepositories")).toBe(2);
+  expect(counted.calls("getRepo")).toBe(2);
+
+  // A keystroke changes only the query: it matches the pass's index, and the draw after it is one
+  // fresh pass of Home and Search, never a second read for the key itself.
+  counted.reset();
+  app.press("f");
+  expect(counted.calls("trackedRepositories")).toBe(2);
+  expect(counted.calls("getRepo")).toBe(2);
+  expect(app.screen().join("\n")).toContain("enter open busy#7");
 
   // The draw after a store change builds the index again, so the pass reads what it holds now.
   counted.reset();
   store.track("acme/new");
-  pass(screen, frame, body);
-  expect(counted.calls("trackedRepositories")).toBe(1);
-  expect(counted.calls("getRepo")).toBe(2);
+  app.frame.redraw();
+  app.settle();
+  expect(counted.calls("trackedRepositories")).toBe(2);
+  expect(counted.calls("getRepo")).toBe(4);
 });
 
 // The whole screen, so a layout change shows in the diff as the screen it draws (as in home.test.ts).

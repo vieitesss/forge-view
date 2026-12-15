@@ -1,6 +1,7 @@
 import { afterEach, expect, test } from "bun:test";
 
 import { fakeClock, type FakeClock } from "./fake-clock.ts";
+import type { ChangedFile } from "./github/index.ts";
 import {
   createNote,
   deleteNote,
@@ -8,16 +9,20 @@ import {
   editNote,
   editReply,
   noteId,
+  notesFor,
   notesOn,
   openNote,
   parseNoteId,
+  placeNote,
   reopenNote,
   reply,
   resolveNote,
+  WORKING_TREE_ANCHOR,
   type NewNote,
   type Note,
   type NoteWrite,
 } from "./notes.ts";
+import { localBranchSubject, pullRequestSubject } from "./repo-id.ts";
 import { openStore, type Store } from "./store/index.ts";
 
 let opened: Store[] = [];
@@ -37,9 +42,9 @@ const newStore = (clock: FakeClock = fakeClock(Date.parse("2026-03-04T05:06:07.0
 
 /** A Note as the owner writes one on lines 7 and 8 of a pull request's Diff. */
 const onLines = (extra: Partial<NewNote> = {}): NewNote => ({
-  repo: "prefapp/claims",
-  number: 12,
-  anchor: { head: "3f2c1ab", path: "src/claims.ts", side: "new", firstLine: 7, lastLine: 8, lines: ["const a = 1;", "return a;"] },
+  subject: pullRequestSubject("prefapp/claims", 12),
+  anchor: "3f2c1ab",
+  location: { path: "src/claims.ts", side: "new", firstLine: 7, lastLine: 8, lines: ["const a = 1;", "return a;"] },
   author: "owner",
   body: "Does this retry twice?",
   ...extra,
@@ -51,23 +56,34 @@ const written = (write: NoteWrite): Note => {
   return write.note;
 };
 
-test("a Note is written on a pull request's lines, and reads back with its anchor and its author", () => {
+test("a Note is written on a pull request's lines, and reads back with its location and its author", () => {
   const store = newStore();
 
   const note = written(createNote(store, onLines()));
   expect(note).toMatchObject({
     repo: "prefapp/claims",
-    number: 12,
+    subject: "prefapp/claims#12",
+    anchor: "3f2c1ab",
     author: "owner",
     body: "Does this retry twice?",
     resolved: false,
     replies: [],
   });
-  expect(note.anchor).toEqual(onLines().anchor);
+  expect(note.location).toEqual(onLines().location);
 
   // The pull request's Notes, oldest first.
   expect(notesOn(store, "prefapp/claims", 12).map((held) => held.body)).toEqual(["Does this retry twice?"]);
   expect(notesOn(store, "prefapp/claims", 13)).toEqual([]);
+});
+
+test("a Local branch Note reads back from its Subject with its working-tree Anchor", () => {
+  const store = newStore();
+  const subject = localBranchSubject("prefapp/claims", "claim/review");
+  const note = written(createNote(store, onLines({ subject, anchor: WORKING_TREE_ANCHOR })));
+
+  expect(notesFor(store, subject)).toEqual([note]);
+  expect(note.anchor).toBe(WORKING_TREE_ANCHOR);
+  expect(notesOn(store, "prefapp/claims", 12)).toEqual([]);
 });
 
 test("a Note's id is shown and parsed as `n12`, and nothing else is an id", () => {
@@ -93,7 +109,7 @@ test("an open Note is one the owner has not resolved, and a GitHub Comment is ne
 
 test("a Note for a repository outside the Allowlist is refused, and nothing is stored", () => {
   const store = newStore();
-  expect(createNote(store, onLines({ repo: "prefapp/other" }))).toEqual({ outcome: "untracked" });
+  expect(createNote(store, onLines({ subject: pullRequestSubject("prefapp/other", 12) }))).toEqual({ outcome: "untracked" });
   expect(notesOn(store, "prefapp/other", 12)).toEqual([]);
 });
 
@@ -154,6 +170,33 @@ test("a deleted Note is off its pull request, and a write to its id changes noth
   ]) {
     expect(refused.outcome).toBe("unknown");
   }
+});
+
+const placementFiles = (patch: string): ChangedFile[] => [{ path: "src/claims.ts", additions: 1, deletions: 1, patch }];
+const STANDING = placementFiles(["@@ -7,2 +7,2 @@", "-const a = 0;", "+const a = 1;", " return a;"].join("\n"));
+
+test("a right-side Note places by its text on the new side, whatever its Anchor or the old side", () => {
+  const note = written(createNote(newStore(), onLines({ anchor: "older-head" })));
+  expect(placeNote(note, STANDING, "some-old-side")).toBe("inline");
+
+  const changed = onLines({ location: { ...onLines().location, lines: ["const a = 2;", "return a;"] } });
+  expect(placeNote({ ...note, ...changed, id: note.id }, STANDING, "some-old-side")).toBe("outdated");
+});
+
+test("a left-side Note places only on a Diff whose old side is its Anchor, then by its text", () => {
+  const location: NewNote["location"] = {
+    path: "src/claims.ts",
+    side: "old",
+    firstLine: 7,
+    lastLine: 7,
+    lines: ["const a = 0;"],
+  };
+  const note = written(createNote(newStore(), onLines({ anchor: "parent-sha", location })));
+  expect(placeNote(note, STANDING, "parent-sha")).toBe("inline");
+  expect(placeNote(note, STANDING, "another-old-side")).toBe("outdated");
+
+  const changed = { ...note, location: { ...location, lines: ["different"] } };
+  expect(placeNote(changed, STANDING, "parent-sha")).toBe("outdated");
 });
 
 test("either the owner or an agent resolves a Note, and either reopens it", () => {

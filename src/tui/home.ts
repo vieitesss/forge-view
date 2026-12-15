@@ -445,7 +445,12 @@ export function homeScreen(deps: HomeDeps): Screen {
     breadcrumb: () => ["Home"],
     draw,
     key,
-    encode: () => ({ stack: { s: "home" }, panes: log.panes() }),
+    // What a Debug comment writes of this screen: its kind, the pane that differs from the default
+    // Home opens on when the keys are in the Preview, and the panes the last draw put on screen.
+    encode: () => ({
+      stack: { s: "home", ...(pane.focus() === "list" ? {} : { f: pane.focus() }) },
+      panes: log.panes(),
+    }),
     hints: () => {
       // A Preview drawn beside the list is the only one the keys can reach, and the footer says so.
       const drawn = pane.previewDrawn();
