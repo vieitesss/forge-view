@@ -348,13 +348,8 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
     return `${scopeKey(state.scope)}\u0000${commit}\u0000${parent}\u0000${listed.join("\u0001")}`;
   };
 
-  /** A cached commit read, or one cached before the parent was carried, whose files still answer. */
-  const commitReadOf = (sha: string): CommitFiles | null => {
-    const cached = deps.store.getCommitFiles(repo, sha);
-    if (cached === null) return null;
-    const value: unknown = cached.value;
-    return Array.isArray(value) ? { files: value as ChangedFile[], parent: null } : (value as CommitFiles);
-  };
+  /** A cached commit read, or null while the commit's files have not been fetched. */
+  const commitReadOf = (sha: string): CommitFiles | null => deps.store.getCommitFiles(repo, sha)?.value ?? null;
 
   /** The files the scope's Diff shows: the pull request's own, or the commit's as the cache holds
    * them. Null while a commit's files have not arrived, or when they could not. */
