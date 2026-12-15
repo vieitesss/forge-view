@@ -135,8 +135,12 @@ test("the History tab draws its entries newest first, each with its kind and its
   expect(lines[thread]!.trimEnd()).toEndWith("6h ago");
   expect(lines[resolved]).toContain("src/provisioner/client.ts:88   resolved · outdated");
   expect(lines[resolved]!.trimEnd()).toEndWith("3d ago");
-  // A commit says who made it beside its age.
-  expect(lines[commit]!.trimEnd()).toEndWith("owner · 2h ago");
+  // A commit puts its subject on its own row, and its sha, author and age dim on the row below.
+  expect(lines[commit]!.trimEnd()).toEndWith("refreshing at once");
+  expect(lines[commit]).not.toContain("a1b2c3d");
+  expect(lines[commit + 1]).toContain("a1b2c3d");
+  expect(lines[commit + 1]).toContain("owner · 2h ago");
+  expect(page.app.cell(lines[commit + 1]!.indexOf("a1b2c3d"), commit + 1).dim).toBe(true);
   expect(lines[review]!.trimEnd()).toEndWith("5h ago");
   expect(lines[comment]!.trimEnd()).toEndWith("2d ago");
 
@@ -181,7 +185,9 @@ test("the timeline runs down the icons' column, from the first entry to the last
 
   // The line runs through a body and through the blank row after an entry, so the icons sit on it.
   expect(glyph(row("A second 401 must not be swallowed."))).toBe("│");
+  // It runs through a commit's second row and the blank row after it.
   expect(glyph(row("test(github): cover two installations refreshing at once") + 1)).toBe("│");
+  expect(glyph(row("test(github): cover two installations refreshing at once") + 2)).toBe("│");
   // The cursor's band runs unbroken across its head row, the icon's column included.
   expect(page.app.cell(iconColumn, row("All changes")).bg).toBe(LIGHT.focusBg);
   // A thread nested under its review is off the line: the header, its comments and the blank row
@@ -680,6 +686,16 @@ test("a Local branch's History lists its scopes, marks unpushed commits local, a
   expect(text).toContain("Unpushed · 1 commit + uncommitted");
   expect(text).toContain("Uncommitted");
   expect(text).toContain("local · owner");
+  // Scope entries keep one content row; a commit takes two and leaves its subject whole above the
+  // line with its sha, local mark, author and age.
+  const lines = app.screen();
+  const unpushed = lines.findIndex((line) => line.includes("Unpushed · 1 commit + uncommitted"));
+  const uncommitted = lines.findIndex((line) => line.includes("Uncommitted"));
+  const subject = lines.findIndex((line) => line.includes("Fix the thing"));
+  expect(uncommitted - unpushed).toBe(2);
+  expect(subject - uncommitted).toBe(2);
+  expect(lines[subject]).not.toContain("a1b2c3d");
+  expect(lines[subject + 1]).toContain("a1b2c3d  local · owner ·");
   app.press("enter");
   app.press("j");
   app.press("enter");
@@ -721,15 +737,18 @@ test("a Local scope's note wraps under its entry, and a missing scope picks noth
   expect(scopesPicked).toEqual([]);
 });
 
-test("at 120 columns a commit's subject draws up to its author's column, whole", () => {
-  // A subject longer than the prose measure: a commit row is one line, not a comment body.
+test("a commit's subject takes a whole row, and its sha, local mark, author and age the row below", () => {
+  // A subject longer than the prose measure: a commit row is one line, not a comment body, and no
+  // longer shares its row with the sha or the author.
   const subject = "fix(fs-forge-cli): read multiple args greedily and trust an explicit --file";
   const page = show(withHistory({ commits: [{ ...commit(HEAD), headline: subject, committedDate: ago(2 * HOUR) }] }), { columns: 120, rows: 40 });
 
   const lines = page.screen();
   const row = lines.findIndex((line) => line.includes("fix(fs-forge-cli)"));
 
-  // 85 columns of sha and subject: past the 80 the prose caps at, short of the author's column.
   expect(lines[row]).toContain(subject);
-  expect(lines[row]!.trimEnd()).toEndWith("owner · 2h ago");
+  expect(lines[row]).not.toContain("a1b2c3d");
+  expect(lines[row + 1]).toContain("a1b2c3d");
+  expect(lines[row + 1]).toContain("owner · 2h ago");
+  expect(page.app.cell(lines[row + 1]!.indexOf("a1b2c3d"), row + 1).dim).toBe(true);
 });
