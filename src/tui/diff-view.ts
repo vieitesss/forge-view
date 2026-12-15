@@ -15,7 +15,7 @@ import { inkFor, type Ink } from "../diff-ink.ts";
 import { MARK, pairRows, parsePatch, startsOpen, type Row } from "../diff.ts";
 import type { ChangedFile } from "../github/index.ts";
 import { whenHighlighted, type Token } from "../highlight.ts";
-import { BASE_ANCHOR, linesOn, noteId, openNote, ownerWrote, type DiffComment, type NoteAnswer, type NoteDraft, type NoteSide, type NoteWrite } from "../notes.ts";
+import { BASE_ANCHOR, WORKING_TREE_ANCHOR, linesOn, noteId, openNote, ownerWrote, type DiffComment, type NoteAnswer, type NoteDraft, type NoteSide, type NoteWrite } from "../notes.ts";
 import { cutCells, spacesForTabs, stretchStarts, tailOf } from "./cells.ts";
 import { drawPane, drawPaneMarks, splitPanes, titleLine, type TabTitle } from "./chrome.ts";
 import { NEEDS_BODY, composeKey, composerBox, linesNamed, startComposer, type ComposeAnswer, type ComposeSave, type ComposeTitle, type Composer } from "./composer.ts";
@@ -98,6 +98,11 @@ const rememberedWidth = (value: string | null | undefined): number | null =>
  * with until they set one, kept within what the two panes need. */
 const treeColumns = (columns: number, width: number | null): number =>
   Math.max(TREE_MIN, Math.min(columns - 1 - PATCH_MIN, width ?? Math.floor(((columns - 1) * TREE_SHARE) / 100)));
+
+/** The columns the tree takes out of a Diff `columns` wide, for a stored width value: what the Item
+ * page asks to open the History beside the Diff at about the width of the Diff's own file tree. */
+export const treeColumnsFor = (columns: number, setting: string | null | undefined): number =>
+  treeColumns(columns, rememberedWidth(setting));
 
 /** A changed file with its patch read once, when the view is made. */
 export interface DiffFile {
@@ -186,9 +191,13 @@ export interface DiffView {
   notes: NoteActions | null;
   /** The row `d` asked to delete: `y` deletes it and any other key leaves it as it stands. */
   deleting: DeleteTarget | null;
-  /** The commit a Note is anchored to — the PR's head — since that is what says later whether the lines
-   * it was written on still stand. Null without one, and then `c` writes nothing. */
+  /** The commit a Note's right side is anchored to — the PR's head, or the commit this Diff shows —
+   * since that is what says later whether the lines it was written on still stand. Null without one,
+   * and then `c` writes nothing. */
   head: string | null;
+  /** The Anchor a Note's old side takes — the PR's base, or the parent of the commit this Diff shows.
+   * Null when the commit has no parent, and then `c` writes nothing on its old side. */
+  oldAnchor: string | null;
   /** The box a write just put in the Diff — `n12` — which the next draw puts the cursor on: the boxes
    * arrive with the page's next read of the store, so a view that just wrote does not hold it yet. */
   revealNote: string | null;
@@ -248,6 +257,8 @@ export interface DiffOptions {
   comments?: readonly DiffComment[];
   /** The PR's head commit, and what the Diff writes Notes through: without both, `c` writes nothing. */
   head?: string | null;
+  /** The Anchor a Note's old side takes; defaults to the PR's base. */
+  oldAnchor?: string | null;
   notes?: NoteActions | null;
 }
 
@@ -278,6 +289,7 @@ export function createDiffView(scope: DiffScope, files: readonly ChangedFile[], 
     notes: options.notes ?? null,
     deleting: null,
     head: options.head ?? null,
+    oldAnchor: options.oldAnchor === undefined ? BASE_ANCHOR : options.oldAnchor,
     revealNote: null,
     treeShown,
     treeWidth: rememberedWidth(options.remembered?.width),
@@ -452,9 +464,11 @@ function pushBox(lines: Line[], box: Box): void {
 /** Where an outdated box was written: its line or its lines, with the path when nothing above the box
  * names the file — the Diff's tail section, or a GitHub Comment, which shows no code of its own. */
 function anchorOf(box: Box, named: boolean): string {
-  const { firstLine, lastLine, kind, path } = box.comment;
+  const { firstLine, lastLine, kind, path, anchor } = box.comment;
   const lines = linesNamed(firstLine, lastLine);
-  return named && kind === "note" ? lines : `${path} · ${lines}`;
+  const where = named && kind === "note" ? lines : `${path} · ${lines}`;
+  if (kind !== "note" || anchor === null || anchor === BASE_ANCHOR || anchor === WORKING_TREE_ANCHOR) return where;
+  return `${where} · ${anchor.slice(0, 7)}`;
 }
 
 /**
@@ -613,7 +627,7 @@ function drawCounts(frame: Frame, inner: Rect, y: number, added: number, removed
   return x;
 }
 
-export function drawDiff(frame: Frame, rect: Rect, view: DiffView, theme: Theme, now: number, title: TabTitle, log?: PaneSink): void {
+export function drawDiff(frame: Frame, rect: Rect, view: DiffView, theme: Theme, now: number, title: TabTitle, log?: PaneSink, focused = true): void {
   // The keys and the mouse measure the tree against what this draw has room for.
   view.area = rect;
   const panes = view.treeShown ? splitPanes(rect, [treeColumns(rect.columns, view.treeWidth), -100]) : null;
@@ -621,8 +635,8 @@ export function drawDiff(frame: Frame, rect: Rect, view: DiffView, theme: Theme,
   const diffRect = panes?.second ?? rect;
   // A hidden tree has no edge: the drag that held it ends with the last frame that drew it.
   if (treeRect === null) view.dragging = false;
-  if (treeRect) drawTree(frame, treeRect, view, log);
-  drawPatch(frame, diffRect, view, theme, now, title, log);
+  if (treeRect) drawTree(frame, treeRect, view, log, focused);
+  drawPatch(frame, diffRect, view, theme, now, title, log, focused);
 }
 
 /** Where a name's extension starts: the first dot of its last segment, so `.test.ts` is one
@@ -683,9 +697,9 @@ const treeRowOf = (node: TreeNode, notes: number, folded: boolean): PaneRow =>
     ? [`${node.label}/`, folded ? "folded" : "open"]
     : [node.entry.file.path, `+${node.entry.file.additions} −${node.entry.file.deletions}`, ...(notes > 0 ? [`notes ${notes}`] : [])];
 
-function drawTree(frame: Frame, rect: Rect, view: DiffView, log?: PaneSink): void {
+function drawTree(frame: Frame, rect: Rect, view: DiffView, log?: PaneSink, pageFocused = true): void {
   const { styles } = frame;
-  const focused = view.focus === "tree";
+  const focused = pageFocused && view.focus === "tree";
   const inner = drawPane(frame, rect, { title: "Files", focused });
   // The tree is a pane of its own, its name on the box's top border and the counts under it: the rows
   // a Debug comment reads are the tree's own, so the counts row is the box's, not a row of its own.
@@ -798,9 +812,9 @@ function patchLineOf(line: Line, view: DiffView, boxes: readonly Box[], columns:
   return { row: [line.row.old ?? "", line.row.new ?? "", one.text, ...(marked ? ["note"] : [])], ...(one.cut === undefined ? {} : { cut: one.cut }) };
 }
 
-function drawPatch(frame: Frame, rect: Rect, view: DiffView, theme: Theme, now: number, title: TabTitle, log?: PaneSink): void {
+function drawPatch(frame: Frame, rect: Rect, view: DiffView, theme: Theme, now: number, title: TabTitle, log?: PaneSink, pageFocused = true): void {
   const { styles } = frame;
-  const focused = view.focus === "diff";
+  const focused = pageFocused && view.focus === "diff";
   // The code pane carries the tab's title, which the page builds: the Diff names itself no more than
   // any tab does, and the tree beside it keeps its own name.
   const inner = drawPane(frame, rect, { title: titleLine(title), hint: title.number, focused });
@@ -1782,9 +1796,11 @@ function noteDraft(view: DiffView, head: string, lines: readonly Line[], picked:
   if (numbers.length === 0) return null;
   const firstLine = Math.min(...numbers);
   const lastLine = Math.max(...numbers);
+  const anchor = side === "old" ? view.oldAnchor : head;
+  if (anchor === null) return null;
   const files = view.files.map((each) => each.file);
   return {
-    anchor: side === "old" ? BASE_ANCHOR : head,
+    anchor,
     location: { path: entry.file.path, side, firstLine, lastLine, lines: linesOn(files, entry.file.path, side, firstLine, lastLine) },
   };
 }
@@ -2053,7 +2069,7 @@ export const DIFF_SECTIONS: readonly HelpSection[] = [
     name: "Diff",
     entries: [
       ["a", "show all of the pull request's changes"],
-      ["tab", "focus tree / diff"],
+      ["tab", "focus tree / diff, or the History beside the Diff"],
       ["] / [", "next / previous file"],
       ["} / {", "next / previous hunk"],
       ["n / N", "next / previous Note or GitHub Comment, inline or outdated, opening the file that holds it"],

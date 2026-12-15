@@ -1,6 +1,9 @@
 import { expect, test } from "bun:test";
 
-import { ago } from "./home.ts";
+import { issue, pr } from "./fixtures.ts";
+import { ago, homeEntries, homeSection, type HomeSection } from "./home.ts";
+import type { LocalBranch } from "./local/index.ts";
+import { openStore } from "./store/index.ts";
 
 /** The moment each row counts back from, so the only thing a row changes is its age. */
 const NOW = Date.UTC(2026, 0, 15, 12, 0, 0);
@@ -49,4 +52,49 @@ test("the corner counts in seconds up to a minute, so a reload shows as it lands
   expect(ago(before(40 * SECOND), NOW, { seconds: true })).toBe("40s ago");
   expect(ago(before(59.9 * SECOND), NOW, { seconds: true })).toBe("59s ago");
   expect(ago(before(89 * SECOND), NOW, { seconds: true })).toBe("1m ago");
+});
+
+const localBranch = (branch: string, extra: Partial<LocalBranch> = {}): LocalBranch => ({
+  repository: "acme/busy",
+  branch,
+  worktreePath: `/tmp/${branch}`,
+  worktreeFolder: branch,
+  head: "a".repeat(40),
+  baseSha: "b".repeat(40),
+  lastPushed: "c".repeat(40),
+  lastPushedFallback: false,
+  prHeadMissing: false,
+  unpushedCount: 1,
+  dirty: false,
+  prNumber: null,
+  ...extra,
+});
+
+test("a section's entries put each Local branch under its PR, then the rest before the Pinned Issues", () => {
+  const section: HomeSection = {
+    repo: "acme/busy",
+    name: "Acme/Busy",
+    url: "https://github.com/acme/busy",
+    inFlight: [pr("acme/busy", 7), pr("acme/busy", 8)],
+    localBranches: [localBranch("loose"), localBranch("matched", { prNumber: 7 })],
+    pins: [issue("acme/busy", 12)],
+    error: null,
+    localError: null,
+  };
+
+  const entries = homeEntries(section).map((entry) =>
+    entry.kind === "pr" ? `pr#${entry.pr.number}` : entry.kind === "local" ? `local:${entry.branch.branch}` : `pin#${entry.item.number}`,
+  );
+  expect(entries).toEqual(["pr#7", "local:matched", "pr#8", "local:loose", "pin#12"]);
+});
+
+test("homeSection holds Local branches and clone errors, and is null only when it holds nothing", () => {
+  const store = openStore(":memory:");
+  store.track("acme/busy");
+  const branch = localBranch("feature");
+
+  expect(homeSection(store, "acme/busy", null, null)).toBeNull();
+  expect(homeSection(store, "acme/busy", null, null, { branches: [branch], lastError: null })?.localBranches).toEqual([branch]);
+  expect(homeSection(store, "acme/busy", null, null, { branches: [], lastError: "no git" })?.localError).toBe("no git");
+  store.close();
 });

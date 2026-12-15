@@ -6,25 +6,27 @@ import { systemClock, type Clock } from "../clock.ts";
 import { requireRepo } from "../repo-id.ts";
 import { defaultTransport, rest, type GhTransport } from "./gh.ts";
 import { toFiles, type RawFile } from "./map.ts";
-import type { ChangedFile } from "./types.ts";
+import type { ChangedFile, CommitFiles } from "./types.ts";
 
-/** A commit's changed files, with their patches, 100 per REST page. */
+/** A commit's changed files, with their patches, 100 per REST page, and its first parent's sha. */
 export async function fetchCommitFiles(
   repo: string,
   sha: string,
   transport: GhTransport = defaultTransport,
   clock: Clock = systemClock,
-): Promise<ChangedFile[]> {
+): Promise<CommitFiles> {
   const { owner, name } = requireRepo(repo);
   const files: ChangedFile[] = [];
+  let parent: string | null = null;
   for (let page = 1; ; page++) {
-    const batch = await rest<{ files?: RawFile[] }>(
+    const batch = await rest<{ files?: RawFile[]; parents?: Array<{ sha?: string }> }>(
       transport,
       `repos/${owner}/${name}/commits/${sha}?per_page=100&page=${page}`,
       clock,
     );
     const batchFiles = batch.files ?? [];
     files.push(...toFiles(batchFiles));
-    if (batchFiles.length < 100) return files;
+    if (parent === null) parent = batch.parents?.[0]?.sha ?? null;
+    if (batchFiles.length < 100) return { files, parent };
   }
 }

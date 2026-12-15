@@ -2099,7 +2099,7 @@ test("the Diff's boxes draw the whole screen", () => {
      ┃                                 ┃ │╰──────────────────────────────────────────────────────────────────────────────╯│
      ┃                                 ┃ │   3    5  same two                                                             │
      ┃                                 ┃ │Outdated                                                                        │
-     ┃                                 ┃ │line 3                                                                          │
+     ┃                                 ┃ │line 3 · a1b2c3d                                                                │
      ┃                                 ┃ │        3  rewritten line                                                       │
      ┃                                 ┃ │╭──────────────────────────────────────────────────────────────────────────────╮│
      ┃                                 ┃ ││ you · just now                                                               ││
@@ -2219,19 +2219,20 @@ test("at 160 columns the Overview and the History stand side by side in titled b
   expect(lines[shared]![divider - 1]).toBe("┃");
   expect(lines[shared]![divider + 1]).toBe("│");
 
-  // `3` opens the Diff on the whole page: the two panes fold into one row of titles above it, at the
-  // columns their boxes had and with the blank column between them kept.
+  // `3` opens the Diff beside the History: the Overview folds to one line above them, and the
+  // History stays open on the right while the Diff takes the pane on the left.
   page.app.press("3");
-  expect(page.text()).not.toContain(FIRST_ENTRY);
-  expect(panesOf(page).divider).toBe(-1);
   const after = page.screen();
   const above = after.findIndex((line) => line.includes("1 Overview"));
-  expect(after[above]).toContain("2 History");
-  expect(after[above]![1]).toBe("─");
-  expect(after[above]![divider]).toBe(" ");
+  expect(above).toBeGreaterThan(-1);
+  expect(after[above]).not.toContain("2 History");
+  expect(after[above]!.trimStart()).toMatch(/^─/u);
   expect(after[above - 1]!.trim()).toBe("");
-  expect(after[above + 1]).toContain("3 Diff");
-  expect(after[above + 1]!.trimStart()).toMatch(/^[┌┏]/u);
+  const open = after.findIndex((line, y) => y > above && line.includes("Files") && line.includes("3 Diff") && line.includes("2 History"));
+  expect(open).toBe(above + 1);
+  expect(after[open]!.trimStart()).toMatch(/^┏/u);
+  expect(page.text()).toContain("All changes");
+  expect(page.text()).not.toContain("Body of 7");
 });
 
 test("the Links list dims the panes only where its box has room: no room, no box, the keys stay marked", () => {
@@ -3024,18 +3025,46 @@ test("on an Item GitHub says is not there, ? shows only the keys that work, as i
   expect(box).not.toContain("scroll the body");
 });
 
-/** GitHub's answer to a commit read: the files each sha carries, and every request it got. */
+/** GitHub's answer to a commit read: the files each sha carries, its parent when one is given, and
+ * every request it got. */
 const commitTransport = (
   bySha: Record<string, readonly { filename: string; additions: number; deletions: number; patch?: string }[]>,
+  parentOf: Record<string, string> = {},
 ): { transport: GhTransport; calls: string[] } => {
   const calls: string[] = [];
   const transport: GhTransport = async (request) => {
     calls.push(request.path);
     const sha = /\/commits\/([^?]+)/.exec(request.path)?.[1] ?? "";
-    return { status: 200, body: JSON.stringify({ sha, files: bySha[sha] ?? [] }), stderr: "", headers: {} };
+    const parent = parentOf[sha];
+    const body = { sha, files: bySha[sha] ?? [], ...(parent === undefined ? {} : { parents: [{ sha: parent }] }) };
+    return { status: 200, body: JSON.stringify(body), stderr: "", headers: {} };
   };
   return { transport, calls };
 };
+
+/** Opens the second commit's Diff with the tree hidden and the rows stacked, where the commit-notes
+ * tests move its cursor from the file header. */
+const openSecondCommit = async (page: Page): Promise<void> => {
+  page.store.putSetting("tui.diff.tree", "hidden");
+  page.store.putSetting("tui.diff.view", "stacked");
+  page.app.press("2");
+  page.app.press("j");
+  page.app.press("enter");
+  await flush();
+};
+
+/** Goes to the top of the commit's Diff, moves `rows` code rows down, and writes `body` as a Note. */
+const writeAtRow = (page: Page, rows: number, body: string): void => {
+  page.app.press("g");
+  page.app.press("g");
+  for (let i = 0; i < rows; i += 1) page.app.press("j");
+  page.app.press("c");
+  page.app.type(body);
+  page.app.press("ctrl+s");
+};
+
+/** Where the first row holding `text` is, or -1 when nothing holds it. */
+const atRow = (lines: string[], text: string): number => lines.findIndex((line) => line.includes(text));
 
 const SECOND = "bbbbbbb1234567890abcdef1234567890abcdef0";
 
@@ -3044,6 +3073,112 @@ const withSecondCommit = (extra: Partial<ItemDetail> = {}): ItemDetail =>
     commits: [commit(HEAD), { ...commit(SECOND), headline: "Second commit\nwith a body", committedDate: ago(MINUTE) }],
     ...extra,
   });
+
+/** The titled boxes on a frame row: where each begins, and how many columns its border spans. */
+const boxesOn = (line: string): { left: number; width: number; text: string }[] => {
+  const boxes: { left: number; width: number; text: string }[] = [];
+  let left = -1;
+  for (let x = 0; x < line.length; x += 1) {
+    const cell = line[x];
+    if (left < 0 && (cell === "┌" || cell === "┏")) left = x;
+    else if (left >= 0 && (cell === "┐" || cell === "┓")) {
+      boxes.push({ left, width: x - left + 1, text: line.slice(left, x + 1) });
+      left = -1;
+    }
+  }
+  return boxes;
+};
+
+test("at 160 columns the open Diff and the History stand side by side, the History about the tree's width", () => {
+  const page = show({ columns: 160, rows: 30 });
+  page.store.track("acme/busy");
+  page.store.putItem("acme/busy", 7, withSecondCommit());
+  page.text();
+  page.app.press("3");
+
+  const lines = page.screen();
+  const top = lines.findIndex((line) => line.includes("Files") && line.includes("3 Diff") && line.includes("2 History"));
+  expect(top).toBeGreaterThan(0);
+  // The Overview folds to its line above them, as a closed tab always does.
+  expect(lines[top - 1]).toContain("1 Overview");
+  const boxes = boxesOn(lines[top]!);
+  const files = boxes.find((box) => box.text.includes("Files"));
+  const diff = boxes.find((box) => box.text.includes("3 Diff"));
+  const history = boxes.find((box) => box.text.includes("2 History"));
+  expect(files).toBeDefined();
+  expect(diff).toBeDefined();
+  expect(history).toBeDefined();
+  // The History is the right-hand pane, one blank column past the Diff's box, and its width matches
+  // the columns the Diff's tree takes out of the pane beside it.
+  expect(history!.left).toBeGreaterThan(diff!.left);
+  expect(history!.left).toBe(diff!.left + diff!.width + 1);
+  expect(history!.width).toBe(files!.width);
+  // Both bodies draw beside each other: the whole pull request on the left, its History on the right.
+  expect(page.text()).toContain("same line");
+  expect(page.text()).toContain("All changes");
+  expect(page.text()).toContain("bbbbbbb");
+});
+
+test("beside the Diff, enter on a commit updates the Diff while the History keeps the keys", async () => {
+  const { transport, calls } = commitTransport({
+    [SECOND]: [{ filename: "src/commit-only.ts", additions: 1, deletions: 0, patch: "@@ -1,1 +1,1 @@\n+only in commit" }],
+  });
+  const page = show({ columns: 160, rows: 40, githubTransport: transport });
+  page.store.track("acme/busy");
+  page.store.putItem("acme/busy", 7, withSecondCommit());
+  page.text();
+  page.app.press("3");
+  page.text();
+
+  // `tab` cycles the panes on screen: the file tree, the Diff, then the History beside them.
+  page.app.press("tab");
+  page.app.press("tab");
+  expect(bandOf(page)).toContain("All changes");
+  expect(page.text()).toContain("same line");
+  page.app.press("j");
+  expect(bandOf(page)).toContain("Secon");
+
+  page.app.press("enter");
+  expect(page.text()).toContain("loading…");
+  await flush();
+  expect(calls).toHaveLength(1);
+  const chosen = page.text();
+  expect(chosen).toContain("only in commit");
+  expect(chosen).not.toContain("same line");
+  expect(chosen).toContain("All changes");
+  // The History still has the keys: its band stays on the commit, and `k` moves it back to All changes
+  // while the Diff keeps showing the commit the History picked.
+  expect(bandOf(page)).toContain("Secon");
+  page.app.press("k");
+  expect(bandOf(page)).toContain("All changes");
+  expect(page.text()).toContain("only in commit");
+  // `tab` moves back to the Diff, and once around the cycle returns to the History.
+  page.app.press("tab");
+  expect(bandOf(page)).not.toContain("All changes");
+  page.app.press("tab");
+  page.app.press("tab");
+  expect(bandOf(page)).toContain("All changes");
+});
+
+test("below 150 columns the Diff opens alone and the History folds to its line", () => {
+  const page = show({ columns: 120, rows: 30 });
+  page.store.track("acme/busy");
+  page.store.putItem("acme/busy", 7, withSecondCommit());
+  page.text();
+  page.app.press("3");
+  const openDiff = page.text();
+  expect(openDiff).toContain("same line");
+  expect(openDiff).not.toContain("All changes");
+  expect(openDiff).toContain("1 Overview");
+  expect(openDiff).toContain("2 History");
+
+  // `2` folds the Diff and opens the History in its place, as the page's tabs always do.
+  page.app.press("2");
+  const openHistory = page.text();
+  expect(openHistory).toContain("All changes");
+  expect(openHistory).not.toContain("same line");
+  expect(openHistory).toContain("3 Diff");
+});
 
 test("History opens with All changes, and enter on a commit shows only its files and its title", async () => {
   const { transport, calls } = commitTransport({
@@ -3161,43 +3296,95 @@ test("the History marks the entry whose scope the Diff shows, and the mark follo
   expect(page.app.cell(2, secondAfter).bg).toBe(palette().focusBg);
 });
 
-test("a commit's Diff draws no Notes, refuses writing with a notice, and a brings them back", async () => {
-  const { transport } = commitTransport({
-    [SECOND]: [
-      { filename: "src/app auth.ts", additions: 1, deletions: 1, patch: "@@ -1,3 +1,4 @@\n same line\n-old line\n+new line" },
-    ],
+const COMMIT_FILES = [
+  { filename: "src/app auth.ts", additions: 1, deletions: 1, patch: "@@ -1,3 +1,4 @@\n same line\n-old line\n+new line" },
+];
+
+/** The PR's files at head, with the commit Diff's lines written there too. */
+const withCommitFiles = (extra: Partial<ItemDetail> = {}): ItemDetail =>
+  withSecondCommit({
+    files: [changed("src/app auth.ts", `@@ -1,3 +1,4 @@\n same line\n-old line\n+new line\n+extra line\n+${LONG}`)],
+    ...extra,
   });
+
+test("c writes a Note on each side of a commit's Diff, anchored to the commit and its parent", async () => {
+  const { transport } = commitTransport({ [SECOND]: COMMIT_FILES }, { [SECOND]: HEAD });
   const page = show({ columns: 120, rows: 30, githubTransport: transport });
   page.store.track("acme/busy");
-  page.store.putItem("acme/busy", 7, withSecondCommit());
+  page.store.putItem("acme/busy", 7, withCommitFiles());
   const subject = pullRequestSubject("acme/busy", 7);
-  const written = createNote(page.store, {
+
+  await openSecondCommit(page);
+  // The file header, the hunk header, the context row, the removed row and then the added row.
+  writeAtRow(page, 4, "Right on the commit");
+  expect(page.text()).toContain("Right on the commit");
+  writeAtRow(page, 3, "Left on the commit");
+  expect(page.text()).toContain("Left on the commit");
+
+  const notes = page.store.notesOn(subject);
+  expect(notes).toHaveLength(2);
+  expect(notes[0]).toMatchObject({
+    subject,
+    anchor: SECOND,
+    location: { path: "src/app auth.ts", side: "new", firstLine: 2, lastLine: 2, lines: ["new line"] },
+    body: "Right on the commit",
+  });
+  expect(notes[1]).toMatchObject({
     subject,
     anchor: HEAD,
-    location: { path: "src/app auth.ts", side: "new", firstLine: 2, lastLine: 2, lines: ["new line"] },
-    author: "owner",
-    body: "A note on the pull request",
+    location: { path: "src/app auth.ts", side: "old", firstLine: 2, lastLine: 2, lines: ["old line"] },
+    body: "Left on the commit",
   });
-  expect(written.outcome).toBe("written");
-  const before = page.store.notesOn(subject).length;
+});
 
-  page.app.press("2");
-  page.app.press("j");
-  page.app.press("enter");
-  await flush();
-  const diff = page.text();
-  expect(diff).toContain("new line");
-  expect(diff).not.toContain("A note on the pull request");
+test("a right-side Note written on a commit shows on All changes, then goes Outdated labelled with its short sha", async () => {
+  const { transport } = commitTransport({ [SECOND]: COMMIT_FILES }, { [SECOND]: HEAD });
+  const page = show({ columns: 120, rows: 30, githubTransport: transport });
+  page.store.track("acme/busy");
+  page.store.putItem("acme/busy", 7, withCommitFiles());
 
-  page.app.press("c");
-  expect(page.text()).toContain("Notes are not written on a commit's changes");
-  page.app.press("V");
-  page.app.press("c");
-  expect(page.text()).toContain("Notes are not written on a commit's changes");
-  expect(page.store.notesOn(subject).length).toBe(before);
-  // No composer was opened: the Diff's keys still work.
+  await openSecondCommit(page);
+  writeAtRow(page, 4, "Right on the commit");
+
+  // All changes shows it inline while head still has the same line standing.
   page.app.press("a");
-  expect(page.text()).toContain("A note on the pull request");
+  let lines = page.screen();
+  expect(atRow(lines, "Right on the commit")).toBeGreaterThan(atRow(lines, "new line"));
+  expect(atRow(lines, "Outdated")).toBe(-1);
+
+  // A later push rewrites the line it was written on: the Note moves to Outdated under its Anchor's
+  // short sha, still naming where it came from.
+  page.store.putItem(
+    "acme/busy",
+    7,
+    withCommitFiles({ files: [changed("src/app auth.ts", "@@ -1,3 +1,4 @@\n same line\n-old line\n+new line changed")] }),
+  );
+  lines = page.screen();
+  const outdated = atRow(lines, "Outdated");
+  expect(outdated).toBeGreaterThan(atRow(lines, "new line changed"));
+  expect(atRow(lines, "Right on the commit")).toBeGreaterThan(outdated);
+  expect(lines[outdated + 1]).toContain("bbbbbbb");
+});
+
+test("a left-side Note written on a commit shows inline only on its commit", async () => {
+  const { transport } = commitTransport({ [SECOND]: COMMIT_FILES }, { [SECOND]: HEAD });
+  const page = show({ columns: 120, rows: 30, githubTransport: transport });
+  page.store.track("acme/busy");
+  page.store.putItem("acme/busy", 7, withCommitFiles());
+
+  await openSecondCommit(page);
+  writeAtRow(page, 3, "Left on the commit");
+  let lines = page.screen();
+  expect(atRow(lines, "Left on the commit")).toBeGreaterThan(atRow(lines, "old line"));
+  expect(atRow(lines, "Outdated")).toBe(-1);
+
+  // All changes has the PR's base on its old side, not this commit's parent: it is never inline there.
+  page.app.press("a");
+  lines = page.screen();
+  const outdated = atRow(lines, "Outdated");
+  expect(outdated).toBeGreaterThan(atRow(lines, "old line"));
+  expect(atRow(lines, "Left on the commit")).toBeGreaterThan(outdated);
+  expect(lines[outdated + 1]).toContain("a1b2c3d");
 });
 
 test("a commit's files that fail to load say so, and enter asks again", async () => {

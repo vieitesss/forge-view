@@ -6,7 +6,7 @@ import { dirname, join } from "node:path";
 import { Worker } from "node:worker_threads";
 
 import { fakeClock } from "../fake-clock.ts";
-import { CACHE_SCHEMA_VERSION, type ChangedFile, type Item, type ItemDetail, type RepoItems } from "../github/index.ts";
+import { CACHE_SCHEMA_VERSION, type CommitFiles, type Item, type ItemDetail, type RepoItems } from "../github/index.ts";
 import { BASE_ANCHOR, WORKING_TREE_ANCHOR, type NewNote } from "../notes.ts";
 import { localBranchSubject, pullRequestSubject } from "../repo-id.ts";
 import { openStore } from "./store.ts";
@@ -53,10 +53,13 @@ const pullRequest = (repo: string, number: number): Item => ({
   links: [{ repo: "prefapp/tfm", number: 7, kind: "closing" }],
 });
 
-const commitFiles: ChangedFile[] = [
-  { path: "src/a.ts", additions: 2, deletions: 1, patch: "@@ -1 +1 @@" },
-  { path: "assets/logo.png", additions: 0, deletions: 0, patch: null },
-];
+const commitFiles: CommitFiles = {
+  files: [
+    { path: "src/a.ts", additions: 2, deletions: 1, patch: "@@ -1 +1 @@" },
+    { path: "assets/logo.png", additions: 0, deletions: 0, patch: null },
+  ],
+  parent: "parent-sha",
+};
 
 const repoItems = (repo: string): RepoItems => ({
   repo,

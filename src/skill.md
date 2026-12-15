@@ -83,9 +83,11 @@ Notes now, and run `fv notes` again later for the Comments.
 - `fv list` prints the Tracked Repositories, one `owner/name` per line.
 - `fv home` prints Home from the cache, reading no GitHub: a line per Tracked Repository that holds
   something, as `owner/name  (fetched 2h ago)` or `owner/name  (never fetched)`, then a line per
-  In-flight PR and Pinned Issue as `owner/name#123  Open pull request  Title  2h ago`. Naming a
-  repository, `fv home owner/name`, narrows it to those, and `--json` prints the sections. With
-  nothing on Home it prints `No In-flight PRs or Pinned Issues in any Tracked Repository.`
+  In-flight PR, Local branch and Pinned Issue. An Item reads `owner/name#123  Open pull request  Title
+  2h ago`; a Local branch reads `owner/name@branch  Local branch  #7  folder  2 unpushed
+  uncommitted`, with its PR number, Unpushed count and uncommitted marker only when they apply.
+  Naming a repository, `fv home owner/name`, narrows it to those, and `--json` prints the sections.
+  With nothing on Home it prints `No In-flight PRs or Pinned Issues in any Tracked Repository.`
 - `fv help`, `fv -h` and `fv --help` print the usage.
 - `fv skill` prints this text.
 
