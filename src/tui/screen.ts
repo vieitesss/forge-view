@@ -103,6 +103,9 @@ export interface ScreenDeps {
   open: (url: string) => void;
   /** Asks for another frame once work a key started has landed. */
   redraw: () => void;
+  /** Hands a timed notice to the app: its popup says it until its time is up or the next key. Held
+   * notices stay the screen's footer, and a screen built without the app drops the notice. */
+  emitNotice?: (notice: Notice) => void;
 }
 
 /**
@@ -147,9 +150,6 @@ export interface Screen {
    * nothing else. Absent or null, the app draws `hints()` and the keys it keeps.
    */
   footer?(): string | null;
-  /** The notice this screen's last key earned, if any: the app draws a timed notice in its popup,
-   * while a held notice stays in the footer. */
-  notice?(): Notice | null;
   /**
    * What the `?` box calls this screen in its title, as the tab row names it: `Keys on the Diff`.
    * A screen whose keys change with the tab it shows names the tab, not the screen.

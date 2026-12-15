@@ -281,8 +281,7 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
     page: 5,
     /** Whether `U`'s question waits for its answer. */
     confirming: false,
-    /** What the last write said: the popup says it until its time is up or the next key; a held
-     * notice stays in the footer. */
+    /** Work still in flight, said in the footer until the next key; timed notices are the app's. */
     notice: null as Notice | null,
     /** Whether a reload is in flight: the corner says so until it lands. */
     reloading: false,
@@ -307,6 +306,11 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
     dragging: false,
     /** The body's columns as the last frame drew it: what says the page has its two panes. */
     columns: 0,
+  };
+  /** Hands a timed notice to the app, dropping the held footer line it replaces. */
+  const emitNotice = (notice: Notice): void => {
+    state.notice = null;
+    deps.emitNotice?.(notice);
   };
   /** Whether the first draw has already asked the poller for this Item. */
   let asked = false;
@@ -525,7 +529,7 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
       result = { status: "error", message: error instanceof Error ? error.message : String(error) };
     }
     state.updating = false;
-    state.notice = result.status === "updated" ? noticeOf(deps.clock, "Branch updated") : errorNotice(deps.clock, result.message);
+    emitNotice(result.status === "updated" ? noticeOf(deps.clock, "Branch updated") : errorNotice(deps.clock, result.message));
     deps.redraw();
   }
 
@@ -580,14 +584,14 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
         if (state.scope.kind === "commit" && state.scope.commit.oid === sha) {
           const message = `${repo} is ${NOT_TRACKED}`;
           state.commitError = { sha, message };
-          state.notice = errorNotice(deps.clock, `could not load commit: ${message}`);
+          emitNotice(errorNotice(deps.clock, `could not load commit: ${message}`));
         }
       })
       .catch((error: unknown) => {
         if (state.scope.kind === "commit" && state.scope.commit.oid === sha) {
           const message = error instanceof Error ? error.message : String(error);
           state.commitError = { sha, message };
-          state.notice = errorNotice(deps.clock, `could not load commit: ${message}`);
+          emitNotice(errorNotice(deps.clock, `could not load commit: ${message}`));
         }
       })
       .finally(leaving);
@@ -954,16 +958,10 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
     return true;
   }
 
-  /** The Diff's answer as the page's, with what a write said put on the notice: the Diff forgets it
-   * as the page takes it. */
+  /** The Diff's answer as the page's, with what a write said handed to the app's notice: the Diff
+   * forgets it as the page takes it. */
   function answerDiff(view: DiffView, input: Key, frame: Frame): boolean | Intent {
-    return diffAnswer(view, input, frame, {
-      clock: deps.clock,
-      notice: (notice) => {
-        state.notice = notice;
-      },
-      answer: paneAnswer,
-    });
+    return diffAnswer(view, input, frame, { clock: deps.clock, notice: emitNotice, answer: paneAnswer });
   }
 
   /** Takes the Diff to the file and the line the thread under the History's cursor hangs on. */
@@ -984,6 +982,7 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
     open: deps.open,
     redraw: deps.redraw,
     clock: deps.clock,
+    emitNotice,
     refresh: () => void refresh(true, true),
   });
 
@@ -992,7 +991,8 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
     const plain = !input.ctrl && !input.alt;
     const alone = input.alone;
     const detail = detailNow();
-    // The footer's last words are the last thing done: any key moves past them, whatever their time.
+    // A held footer line is the last thing done: any key moves past it; the app clears its timed
+    // notice.
     state.notice = null;
 
     // The composer over the Diff holds every key while it is open, the page's `g` chord and its tab
@@ -1151,7 +1151,6 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
     footer: () =>
       heldNoticeWords(state.notice) ??
       (state.confirming ? CONFIRM_LINE : composing() ? COMPOSER_LINE : (links.footer() ?? (state.missing ? MISSING_KEYS : null))),
-    notice: () => state.notice,
     helpTitle: () => `Keys on the ${TAB_LABEL[state.tab]}`,
     help: () => {
       const sections = state.missing
@@ -1213,10 +1212,12 @@ export function keyOverview(overview: OverviewScroll, input: Key, rememberWrap: 
 export interface PageActions {
   /** The Item the page draws: every action but `R` needs one. */
   detail: ItemDetail | null;
-  /** The last notice and the clock it is stamped with; and the two flags `U` reads and sets. */
+  /** The held footer line and the two flags `U` reads and sets. */
   state: { notice: Notice | null; updating: boolean; confirming: boolean };
-  /** Reads the time, so a notice a key earned leaves the popup once `NOTICE_MS` of it is up. */
+  /** Reads the time a timed notice is stamped with, for the app's popup to retire it. */
   clock: Clock;
+  /** Hands a timed notice to the app. */
+  emitNotice: (notice: Notice) => void;
   /** The Links list `L` opens over the page. */
   links: LinksOverlay;
   /** The Item's pin, as the store keeps it. */
@@ -1241,7 +1242,7 @@ export function keyPage(input: Key, frame: Frame, page: PageActions): boolean | 
     // Nothing for the branch to catch up on, or no branch at all: the popup says why it wrote
     // nothing, so the key answers on every Item rather than only on the ones it can write.
     if (!behindBase(detail.item, detail.merge)) {
-      page.state.notice = errorNotice(page.clock, noBranchWrite(detail.item, detail.merge));
+      page.emitNotice(errorNotice(page.clock, noBranchWrite(detail.item, detail.merge)));
       return true;
     }
     // A second `U` while the write runs would write the same branch twice: the footer says so, and

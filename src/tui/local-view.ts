@@ -109,7 +109,10 @@ export function openLocalBranch(deps: LocalViewDeps, repo: string, branchName: s
   /** Whether the mouse holds the edge between the Diff and the History. */
   let historyDragging = false;
   let columns = 0;
-  let notice: Notice | null = null;
+  /** Hands a timed notice to the app. */
+  const emitNotice = (notice: Notice): void => {
+    deps.emitNotice?.(notice);
+  };
   let files: readonly ChangedFile[] | null = null;
   let filesFor = "";
   /** The commit's parent, read with its files, which its old side anchors to. */
@@ -271,12 +274,12 @@ export function openLocalBranch(deps: LocalViewDeps, repo: string, branchName: s
         localCommits = new Set(nextUnpushed?.ok === true ? nextUnpushed.value.map((commit) => commit.oid) : []);
         historyFor = wantedHistoryFor;
       }
-      if (failure !== null) notice = errorNotice(deps.clock, `could not read changes: ${failure}`);
+      if (failure !== null) emitNotice(errorNotice(deps.clock, `could not read changes: ${failure}`));
     } catch (error: unknown) {
       if (stopped || id !== loadId) return;
       if (wantFiles) filesFor = wantedFilesFor;
       if (wantHistory) historyFor = wantedHistoryFor;
-      notice = errorNotice(deps.clock, `could not read changes: ${wordsOf(error)}`);
+      emitNotice(errorNotice(deps.clock, `could not read changes: ${wordsOf(error)}`));
     }
     loadingFor = null;
     deps.redraw();
@@ -409,13 +412,7 @@ export function openLocalBranch(deps: LocalViewDeps, repo: string, branchName: s
   };
 
   const answerDiff = (view: DiffView, input: Key, frame: Frame): boolean | Intent =>
-    diffAnswer(view, input, frame, {
-      clock: deps.clock,
-      notice: (next) => {
-        notice = next;
-      },
-      answer: paneAnswer,
-    });
+    diffAnswer(view, input, frame, { clock: deps.clock, notice: emitNotice, answer: paneAnswer });
 
   const titleOf = (which: Tab, branch: LocalBranch | null): TabTitle => ({
     number: which === "history" ? "2" : "3",
@@ -623,7 +620,6 @@ export function openLocalBranch(deps: LocalViewDeps, repo: string, branchName: s
   function key(input: Key, frame: Frame): boolean | Intent {
     const plain = !input.ctrl && !input.alt;
     const alone = input.alone;
-    notice = null;
     const branch = findBranch();
     ensureLoaded(branch);
     // A page the settings opened with the History hidden keeps the keys on the Diff it draws.
@@ -745,7 +741,6 @@ export function openLocalBranch(deps: LocalViewDeps, repo: string, branchName: s
       },
       panes: log.panes(),
     }),
-    notice: () => notice,
     helpTitle: () => `Keys on the ${tab === "diff" ? "Diff" : "History"}`,
     help: () => (tab === "diff" ? diffHelp(isWide(columns)) : historyHelp(isWide(columns))),
     wantsMouse: () =>

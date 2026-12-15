@@ -8,7 +8,7 @@ import { createNote, reply, resolveNote, type NewNote, type Note } from "../note
 import { pullRequestSubject } from "../repo-id.ts";
 import { openStore } from "../store/index.ts";
 import type { Store } from "../store/index.ts";
-import { screenStack } from "./app.ts";
+import { createNoticeSlot, screenStack } from "./app.ts";
 import { bordersOf } from "./borders-testing.ts";
 import { NOTICE_MS } from "./chrome.ts";
 import { commit, HEAD, proseWork, said, sketchHistory } from "./history-testing.ts";
@@ -133,6 +133,7 @@ const show = (
   const opened: string[] = [];
   const updates: string[] = [];
   let redraw = (): void => {};
+  const notices = createNoticeSlot();
   const page = itemScreen({
     store,
     poller: {
@@ -148,6 +149,7 @@ const show = (
     clock,
     open: (url) => opened.push(url),
     redraw: () => redraw(),
+    emitNotice: notices.emit,
     githubTransport:
       options.githubTransport ??
       (async () => ({ status: 404, body: "", stderr: "no transport", headers: {} })),
@@ -170,7 +172,7 @@ const show = (
     help: () => [],
   };
   const mouse: boolean[] = [];
-  const stack = screenStack(home, { quit: () => {}, clock, mouse: (on) => mouse.push(on) });
+  const stack = screenStack(home, { quit: () => {}, clock, mouse: (on) => mouse.push(on), notices });
   const app = createTestApp({ columns: options.columns ?? 120, rows: options.rows ?? 30, view: stack.view, keys: stack.key });
   redraw = () => app.frame.redraw();
   app.press("enter");

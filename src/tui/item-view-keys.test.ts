@@ -109,6 +109,7 @@ const pageOn = (item: ItemDetail | null, options: { tracked?: boolean } = {}) =>
   const opened: string[] = [];
   let refreshed = 0;
   const state = { notice: null as Notice | null, updating: false, confirming: false };
+  let emitted: Notice | null = null;
   const links = createLinksOverlay({
     store,
     open: (url) => opened.push(url),
@@ -122,6 +123,9 @@ const pageOn = (item: ItemDetail | null, options: { tracked?: boolean } = {}) =>
     open: (url) => opened.push(url),
     redraw: () => {},
     clock,
+    emitNotice: (notice) => {
+      emitted = notice;
+    },
     refresh: () => {
       refreshed += 1;
     },
@@ -131,7 +135,7 @@ const pageOn = (item: ItemDetail | null, options: { tracked?: boolean } = {}) =>
     columns: 80,
     rows: 2,
     view: (frame) => {
-      text(frame, 0, 0, `notice: ${state.notice?.words ?? "-"}`);
+      text(frame, 0, 0, `notice: ${(state.notice ?? emitted)?.words ?? "-"}`);
       text(frame, 0, 1, `confirming ${state.confirming ? "yes" : "no"} updating ${state.updating ? "yes" : "no"}`);
     },
     keys: (key, frame) => {

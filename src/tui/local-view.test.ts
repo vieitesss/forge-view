@@ -11,7 +11,7 @@ import { WORKING_TREE_ANCHOR } from "../notes.ts";
 import type { OpenLocalBranch, LocalRepoStatus } from "../poller/poller.ts";
 import { localBranchSubject } from "../repo-id.ts";
 import { openStore, type Store } from "../store/index.ts";
-import { screenStack } from "./app.ts";
+import { createNoticeSlot, screenStack } from "./app.ts";
 import { DIFF_TREE_SETTING, DIFF_TREE_WIDTH_SETTING, DIFF_VIEW_SETTING } from "./diff-view.ts";
 import { LOCAL_HISTORY_SETTING, LOCAL_HISTORY_WIDTH_SETTING, openLocalBranch } from "./local-view.ts";
 import { LIGHT, usePalette } from "./palette.ts";
@@ -131,6 +131,7 @@ const show = (
   const listeners = new Set<(repo: string) => void>();
   let redraw = (): void => {};
   const wakeWaiters: Array<() => void> = [];
+  const notices = createNoticeSlot();
 
   const refresh = async (): Promise<void> => {
     branches = supplied.branches;
@@ -159,6 +160,7 @@ const show = (
       clock,
       open: () => {},
       redraw: () => redraw(),
+      emitNotice: notices.emit,
     },
     repository,
     branchName,
@@ -173,7 +175,7 @@ const show = (
     helpTitle: () => "",
     help: () => [],
   };
-  const stack = screenStack(home, { quit: () => {}, clock });
+  const stack = screenStack(home, { quit: () => {}, clock, notices });
   const app = createTestApp({ columns: options.columns ?? 200, rows: options.rows ?? 40, view: stack.view, keys: stack.key });
   redraw = () => {
     app.frame.redraw();
