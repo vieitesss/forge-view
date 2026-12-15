@@ -1336,7 +1336,7 @@ export function keyPage(input: Key, frame: Frame, page: PageActions): boolean | 
 function tabLabel(tab: Tab, detail: ItemDetail | null, open: number): string {
   if (detail === null) return TAB_LABEL[tab];
   if (tab === "history") {
-    const n = historyCount(detail, detail.item.kind === "pr");
+    const n = historyCount(detail);
     return n ? `${TAB_LABEL[tab]} · ${n}` : TAB_LABEL[tab];
   }
   if (tab === "diff") return open ? `${TAB_LABEL[tab]} · ${open}` : TAB_LABEL[tab];

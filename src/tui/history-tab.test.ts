@@ -523,16 +523,16 @@ test("a review that only left threads shows, and its resolved thread starts fold
   expect(page.text()).toContain("Settled question");
 });
 
-test("the number on the History tab's label is the stops its cursor moves through", () => {
+test("the number on the History tab's label counts the History entries, not the All changes picker", () => {
   const history = withHistory();
   const page = show(history, { rows: 40 });
 
-  // All changes, the commit, the comment, the review, the thread the review started, and the
-  // resolved thread no review claims: six stops, and the number the tab's label shows is their count.
+  // The commit, the comment, the review, the thread the review started, and the resolved thread no
+  // review claims: five History entries; All changes is the picker stop above them.
   page.app.press("G");
   expect(page.tab.cursor).toBe(5);
-  expect(historyCount(history, true)).toBe(6);
-  expect(page.tab.cursor).toBe(historyCount(history, true) - 1);
+  expect(historyCount(history)).toBe(5);
+  expect(page.tab.cursor).toBe(historyCount(history));
 });
 
 test("folding a review folds its threads away, and the cursor leaves them", () => {

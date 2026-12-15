@@ -1129,7 +1129,7 @@ test("a tab the owner picked before the detail lands stays the tab on screen", a
 
   const history = page.text();
   expect(waiting(history)).toEqual([]);
-  expect(history).toContain("2 History · 2");
+  expect(history).toContain("2 History · 1");
   expect(history).not.toContain("Because it is broken.");
 });
 
@@ -1138,9 +1138,8 @@ test("the History tab's label counts the threads nested under their reviews", ()
   page.store.track("acme/busy");
   page.store.putItem("acme/busy", 7, withHistory());
 
-  // All changes, the commit, the comment, the review, the thread it started, and the thread no
-  // review claims.
-  expect(page.text()).toContain("2 History · 6");
+  // The commit, the comment, the review, the thread it started, and the thread no review claims.
+  expect(page.text()).toContain("2 History · 5");
 });
 
 test("o opens the Item on GitHub and y copies its link", () => {
@@ -1905,7 +1904,7 @@ test("the Links box over the page draws the whole screen", () => {
      │                                                                                                                    │
      │                                                                                                                    │
      └────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘
-     ─ 2 History · 1 ──────────────────────────────────────────────────────────────────────────────────────────────────────
+     ─ 2 History ──────────────────────────────────────────────────────────────────────────────────────────────────────────
      ─ 3 Diff ─────────────────────────────────────────────────────────────────────────────────────────────────────────────
     ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
     Links: j k move · enter open · o y link · esc L close"
@@ -1952,7 +1951,7 @@ test("a PR's page draws the whole screen", () => {
      ┃                                                                                                                    ┃
      ┃                                                                                                                    ┃
      ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛
-     ─ 2 History · 1 ──────────────────────────────────────────────────────────────────────────────────────────────────────
+     ─ 2 History ──────────────────────────────────────────────────────────────────────────────────────────────────────────
      ─ 3 Diff ─────────────────────────────────────────────────────────────────────────────────────────────────────────────
     ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
     1/2/3 tabs · j k scroll · w wrap · L Links (1) · U update branch · o y link · R reload · / search · ? help · q back"
@@ -1986,7 +1985,7 @@ test("a PR's Diff tab draws the whole screen", () => {
       review needed
 
      ─ 1 Overview ─────────────────────────────────────────────────────────────────────────────────────────────────────────
-     ─ 2 History · 2 ──────────────────────────────────────────────────────────────────────────────────────────────────────
+     ─ 2 History · 1 ──────────────────────────────────────────────────────────────────────────────────────────────────────
      ┏ Files ━━━━━━━━━━━━━━━━━━━━━━━━━━┓ ┌ 3 Diff ────────────────────────────────────────────────────────────────────────┐
      ┃                            +3 −3┃ │▾ src/app auth.ts                                                          +1 −1│
      ┃▾ src/                           ┃ │@@ -1,3 +1,4 @@                                                                 │
@@ -2073,7 +2072,7 @@ test("the Diff's boxes draw the whole screen", () => {
       review needed
 
      ─ 1 Overview ─────────────────────────────────────────────────────────────────────────────────────────────────────────
-     ─ 2 History · 3 ──────────────────────────────────────────────────────────────────────────────────────────────────────
+     ─ 2 History · 2 ──────────────────────────────────────────────────────────────────────────────────────────────────────
      ┏ Files ━━━━━━━━━━━━━━━━━━━━━━━━━━┓ ┌ 3 Diff · 2 ────────────────────────────────────────────────────────────────────┐
      ┃                            +1 −1┃ │▾ src/claims.ts                                                            +1 −1│
      ┃▾ src/                           ┃ │@@ -1,3 +1,5 @@                                                                 │
@@ -2136,7 +2135,7 @@ test("the Note composer over the Diff draws the whole screen", () => {
       review needed
 
      ─ 1 Overview ─────────────────────────────────────────────────────────────────────────────────────────────────────────
-     ─ 2 History · 2 ──────────────────────────────────────────────────────────────────────────────────────────────────────
+     ─ 2 History · 1 ──────────────────────────────────────────────────────────────────────────────────────────────────────
      ┏  Note on src/app auth.ts line 1  ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
      ┃Retries twice, and only on a 5xx.                                                                                   ┃
      ┃Ask what the retry costs.▉                                                                                          ┃
@@ -3189,15 +3188,16 @@ test("a commit's Diff draws no Notes, refuses writing with a notice, and a bring
   const page = show({ columns: 120, rows: 30, githubTransport: transport });
   page.store.track("acme/busy");
   page.store.putItem("acme/busy", 7, withSecondCommit());
+  const subject = pullRequestSubject("acme/busy", 7);
   const written = createNote(page.store, {
-    repo: "acme/busy",
-    number: 7,
-    anchor: { head: HEAD, path: "src/app auth.ts", side: "new", firstLine: 2, lastLine: 2, lines: ["new line"] },
+    subject,
+    anchor: HEAD,
+    location: { path: "src/app auth.ts", side: "new", firstLine: 2, lastLine: 2, lines: ["new line"] },
     author: "owner",
     body: "A note on the pull request",
   });
   expect(written.outcome).toBe("written");
-  const before = page.store.notesOn("acme/busy", 7).length;
+  const before = page.store.notesOn(subject).length;
 
   page.app.press("2");
   page.app.press("j");
@@ -3212,7 +3212,7 @@ test("a commit's Diff draws no Notes, refuses writing with a notice, and a bring
   page.app.press("V");
   page.app.press("c");
   expect(page.text()).toContain("Notes are not written on a commit's changes");
-  expect(page.store.notesOn("acme/busy", 7).length).toBe(before);
+  expect(page.store.notesOn(subject).length).toBe(before);
   // No composer was opened: the Diff's keys still work.
   page.app.press("a");
   expect(page.text()).toContain("A note on the pull request");

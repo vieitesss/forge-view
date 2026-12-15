@@ -237,10 +237,9 @@ function stopsOf(entries: HistoryEvent[], folds: ReadonlyMap<string, boolean>, h
 const historyStops = (tab: HistoryTab): HistoryStop[] => stopsOf(tab.entries, tab.folds, tab.hasScope);
 
 /** How many stops a detail's History holds, as the tab's label counts them: with the folds a tab starts
- * with, so no review folded, every thread a review started one stop of its own, and All changes a stop
- * on a page that has a scope. */
-export const historyCount = (detail: HistorySource, hasScope = false): number =>
-  stopsOf(historyOf(detail), new Map(), hasScope).length;
+ * with, so no review folded, and every thread a review started one stop of its own. All changes is a
+ * picker entry above the History, not an event, so it is not counted. */
+export const historyCount = (detail: HistorySource): number => stopsOf(historyOf(detail), new Map(), false).length;
 
 /** Puts the History tab's cursor on a stop, and keeps its key: a refresh finds the entry by it. */
 function cursorTo(tab: HistoryTab, at: number): void {
