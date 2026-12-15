@@ -34,6 +34,7 @@ import { cutLeft } from "./cells.ts";
 import { cornerText, coverPanes, drawClosedTab, drawPane, drawPaneMarks, heldNotice, noticeOf, noticeWords, splitPanes, titleLine, type Notice, type TabTitle } from "./chrome.ts";
 import { COMPOSER_LINE, composerBox, drawComposer } from "./composer.ts";
 import { gChord } from "./chord.ts";
+import { diffOwns } from "./diff-keys.ts";
 import {
   DIFF_HINTS,
   DIFF_SECTIONS,
@@ -202,49 +203,6 @@ const MISSING_HELP: readonly HelpSection[] = [
     ],
   },
 ];
-
-/** The Diff's keys, as `diffKey` owns them on its tab: one that changes nothing there — `h` while
- * wrapping, `tab` with the tree hidden — still stays out of the app's hands, so `h` never goes back
- * and `tab` never cycles the Item's tabs. */
-const DIFF_KEYS: ReadonlySet<string> = new Set([
-  "j",
-  "k",
-  "d",
-  "u",
-  "G",
-  "g",
-  "h",
-  "l",
-  "0",
-  " ",
-  "]",
-  "[",
-  "}",
-  "{",
-  "n",
-  "N",
-  "t",
-  "s",
-  "w",
-  "<",
-  ">",
-  "=",
-  "o",
-  "y",
-  "V",
-  "c",
-  "r",
-  "e",
-  "x",
-  "a",
-]);
-
-const diffOwns = (key: Key): boolean => {
-  if (key.name === "tab" || key.name === "enter" || key.name === "down" || key.name === "up") return true;
-  if (key.alt) return false;
-  if (key.ctrl) return key.text === "d" || key.text === "u";
-  return DIFF_KEYS.has(key.text);
-};
 
 type Tab = "overview" | "history" | "diff";
 
