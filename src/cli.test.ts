@@ -17,8 +17,8 @@ import type { Clock } from "./clock.ts";
 import { EPOCH, fakeClock } from "./fake-clock.ts";
 import type { GhResponse, GhTransport, Item, ItemDetail, ListedPR, RepoItems } from "./github/index.ts";
 import { NOTHING, NO_REPOSITORIES } from "./home.ts";
-import { BASE_ANCHOR, createNote, reply, type DiffComment, type NewNote, type Note } from "./notes.ts";
-import { pullRequestSubject } from "./repo-id.ts";
+import { BASE_ANCHOR, WORKING_TREE_ANCHOR, createNote, reply, type DiffComment, type NewNote, type Note } from "./notes.ts";
+import { localBranchSubject, pullRequestSubject } from "./repo-id.ts";
 import { openStore, type Store } from "./store/index.ts";
 
 let store: Store | undefined;
@@ -632,7 +632,7 @@ test("notes prints a pull request's open Notes with the code each covers, its bo
   const gh = notesTransport();
 
   expect(await notesCommand(s, ["acme/busy#12"], {}, gh.transport)).toEqual([
-    "n1 src/claims.ts new 3-4",
+    "n1 src/claims.ts new 3-4 0ldhead",
     "  const c = 4;",
     "  return a;",
     "owner: Does this retry twice?",
@@ -715,7 +715,7 @@ test("a body's later lines are indented, so no line of one starts where an autho
 
   // An empty line ends a block, so a blank line inside a body prints as the indent alone.
   expect(await notesCommand(s, ["acme/busy#12"], {}, gh.transport)).toEqual([
-    "n1 src/claims.ts new 3-4",
+    "n1 src/claims.ts new 3-4 0ldhead",
     "  const c = 4;",
     "  return a;",
     "owner: Fix this?",
@@ -757,6 +757,7 @@ test("notes lists an outdated GitHub Comment too, marked outdated at the lines i
     {
       kind: "github",
       id: "github",
+      anchor: null,
       author: "Copilot",
       path: "src/claims.ts",
       side: "new",
@@ -791,6 +792,7 @@ test("notes --json prints the same blocks structured", async () => {
   // The block's fields are the whole of what the listing publishes: `DiffComment` gaining one leaves it
   // out until `printedBlock` names it, and this list is where publishing it shows.
   expect(Object.keys(noteBlock ?? {}).sort()).toEqual([
+    "anchor",
     "author",
     "body",
     "firstLine",
@@ -809,6 +811,7 @@ test("notes --json prints the same blocks structured", async () => {
   expect(noteBlock).toEqual({
     kind: "note",
     id: "n1",
+    anchor: "0ldhead",
     author: "owner",
     path: "src/claims.ts",
     side: "new",
@@ -825,6 +828,7 @@ test("notes --json prints the same blocks structured", async () => {
   expect(commentBlock).toEqual({
     kind: "github",
     id: "github",
+    anchor: null,
     author: "Copilot",
     path: "src/claims.ts",
     side: "new",
@@ -853,7 +857,7 @@ test("reply answers a Note as an agent, and resolve closes it, out of the defaul
   expect(noteCommand(s, ["resolve", "n1"])).toEqual(["resolved n1"]);
   expect(await notesCommand(s, ["acme/busy#12"], {}, gh.transport)).toEqual(["no open comments"]);
   expect(await notesCommand(s, ["acme/busy#12"], { all: true }, gh.transport)).toEqual([
-    "n1 src/claims.ts new 3-4 resolved",
+    "n1 src/claims.ts new 3-4 0ldhead resolved",
     "  const c = 4;",
     "  return a;",
     "owner: Does this retry twice?",
@@ -865,7 +869,7 @@ test("notes refuses a missing reference, a malformed one and an untracked reposi
   const s = open();
   const gh = notesTransport();
 
-  await expect(notesCommand(s, [], {}, gh.transport)).rejects.toThrow("usage: notes owner/name#123 [--json] [--all]");
+  await expect(notesCommand(s, [], {}, gh.transport)).rejects.toThrow("usage: notes owner/name#123|owner/name@branch [--json] [--all]");
   await expect(notesCommand(s, ["busy#12"], {}, gh.transport)).rejects.toThrow(/not an Item reference/);
   await expect(notesCommand(s, ["acme/busy#12"], {}, gh.transport)).rejects.toThrow("acme/busy is not a Tracked Repository");
   expect(gh.calls()).toBe(0);
@@ -900,7 +904,7 @@ test("notes prints the cached pull request with a stale warning when GitHub cann
 
   const printed = await notesCommand(s, ["acme/busy#12"], {}, offline);
   expect(printed[0]).toBe("warning: GitHub could not be reached, so this is the cached pull request");
-  expect(printed).toContain("n1 src/claims.ts new 3-4");
+  expect(printed).toContain("n1 src/claims.ts new 3-4 0ldhead");
 
   const [json] = await notesCommand(s, ["acme/busy#12"], { json: true }, offline);
   const payload = JSON.parse(json ?? "") as { stale: boolean; comments: DiffComment[] };
@@ -924,31 +928,109 @@ test("a Note stays inline while its own lines stand, and goes outdated once they
 
   // The head moved on since the Notes were written; their own lines are what places them.
   expect(await notesCommand(s, ["acme/busy#12"], {}, notesTransport(rawPr(12, { headRefOid: "n3whead" })).transport)).toEqual([
-    "n6 docs/icon.png new 1 outdated",
+    "n6 docs/icon.png new 1 0ldhead outdated",
     "owner: no patch",
     "",
-    "n5 src/claims.ts old 2",
+    "n5 src/claims.ts old 2 base",
     "  const b = 2;",
     "owner: old side",
     "",
-    "n2 src/claims.ts new 2-3 outdated",
+    "n2 src/claims.ts new 2-3 0ldhead outdated",
     "  const c = 4;",
     "  return a;",
     "owner: moved",
     "",
-    "n1 src/claims.ts new 3-4",
+    "n1 src/claims.ts new 3-4 0ldhead",
     "  const c = 4;",
     "  return a;",
     "owner: stands",
     "",
-    "n3 src/claims.ts new 3-4 outdated",
+    "n3 src/claims.ts new 3-4 0ldhead outdated",
     "  const c = 5;",
     "  return a;",
     "owner: changed",
     "",
-    "n4 src/gone.ts new 3-4 outdated",
+    "n4 src/gone.ts new 3-4 0ldhead outdated",
     "  const c = 4;",
     "  return a;",
     "owner: gone",
+  ]);
+});
+
+test("notes shows each Note's Anchor as head, its short commit, base or working tree", async () => {
+  const s = open();
+  s.track("acme/busy");
+  const HEAD = "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678";
+  const OLDER = "b2c3d4e5f60718293a4b5c6d7e8f90123456789";
+  noteOn(s, { body: "at head", anchor: HEAD });
+  noteOn(s, { body: "older", anchor: OLDER });
+  noteOn(s, {
+    body: "base",
+    anchor: BASE_ANCHOR,
+    location: { path: "src/claims.ts", side: "old", firstLine: 2, lastLine: 2, lines: ["const b = 2;"] },
+  });
+  const gh = notesTransport(rawPr(12, { headRefOid: HEAD }));
+
+  expect(await notesCommand(s, ["acme/busy#12"], {}, gh.transport)).toEqual([
+    "n3 src/claims.ts old 2 base",
+    "  const b = 2;",
+    "owner: base",
+    "",
+    "n1 src/claims.ts new 3-4 head",
+    "  const c = 4;",
+    "  return a;",
+    "owner: at head",
+    "",
+    "n2 src/claims.ts new 3-4 b2c3d4e",
+    "  const c = 4;",
+    "  return a;",
+    "owner: older",
+  ]);
+
+  const [printed] = await notesCommand(s, ["acme/busy#12"], { json: true }, gh.transport);
+  const payload = JSON.parse(printed ?? "") as { comments: PrintedBlock[] };
+  expect(payload.comments.map((entry) => [entry.id, entry.anchor])).toEqual([
+    ["n3", "base"],
+    ["n1", "head"],
+    ["n2", "b2c3d4e"],
+  ]);
+});
+
+test("notes reads a Local branch's Subject from the store, showing its working-tree Anchor", async () => {
+  const s = open();
+  s.track("acme/busy");
+  const write = createNote(s, {
+    subject: localBranchSubject("acme/busy", "feature/busy"),
+    anchor: WORKING_TREE_ANCHOR,
+    location: { path: "src/claims.ts", side: "new", firstLine: 3, lastLine: 4, lines: ["const c = 4;", "return a;"] },
+    author: "owner",
+    body: "On the branch.",
+  });
+  if (write.outcome !== "written") throw new Error(`the Note was ${write.outcome}`);
+  const gh = notesTransport();
+
+  expect(await notesCommand(s, ["acme/busy@feature/busy"], {}, gh.transport)).toEqual([
+    "n1 src/claims.ts new 3-4 working tree",
+    "  const c = 4;",
+    "  return a;",
+    "owner: On the branch.",
+  ]);
+  expect(gh.calls()).toBe(0);
+
+  const [printed] = await notesCommand(s, ["acme/busy@feature/busy"], { json: true }, gh.transport);
+  const payload = JSON.parse(printed ?? "") as { repo: string; branch: string; comments: PrintedBlock[] };
+  expect(payload.repo).toBe("acme/busy");
+  expect(payload.branch).toBe("feature/busy");
+  expect(payload.comments.map((entry) => [entry.id, entry.anchor])).toEqual([["n1", "working tree"]]);
+
+  expect(noteCommand(s, ["reply", "n1", "Done."])).toEqual(["replied n1"]);
+  expect(noteCommand(s, ["resolve", "n1"])).toEqual(["resolved n1"]);
+  expect(await notesCommand(s, ["acme/busy@feature/busy"], {}, gh.transport)).toEqual(["no open comments"]);
+  expect(await notesCommand(s, ["acme/busy@feature/busy"], { all: true }, gh.transport)).toEqual([
+    "n1 src/claims.ts new 3-4 working tree resolved",
+    "  const c = 4;",
+    "  return a;",
+    "owner: On the branch.",
+    "agent: Done.",
   ]);
 });

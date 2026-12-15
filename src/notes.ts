@@ -280,6 +280,8 @@ export interface DiffComment {
   /** The store's own id for a Note, which its reply, edit, delete and resolve take; null for a GitHub
    * Comment, which Forge View only reads. */
   note: number | null;
+  /** The Note's Anchor; null for a GitHub Comment, which carries none. */
+  anchor: NoteAnchor | null;
   /** Who wrote the body: `owner` or `agent` for a Note, a GitHub login for a GitHub Comment, `ghost`
    * when GitHub gave none. */
   author: string;
@@ -314,6 +316,45 @@ export const GITHUB = "github";
 export const byPlacement = (a: DiffComment, b: DiffComment): number =>
   a.path === b.path ? a.firstLine - b.firstLine || a.lastLine - b.lastLine : a.path < b.path ? -1 : 1;
 
+/** One Note as the Diff and `fv notes` read it, marked outdated when the caller says so. */
+function noteComment(note: Note, outdated: boolean): DiffComment {
+  return {
+    kind: "note",
+    id: noteId(note.id),
+    note: note.id,
+    anchor: note.anchor,
+    author: note.author,
+    path: note.location.path,
+    side: note.location.side,
+    firstLine: note.location.firstLine,
+    lastLine: note.location.lastLine,
+    outdated,
+    resolved: note.resolved,
+    url: null,
+    readOnly: false,
+    lines: note.location.lines,
+    body: note.body,
+    createdAt: note.createdAt,
+    replies: note.replies.map((answer) => ({ id: answer.id, author: answer.author, body: answer.body, createdAt: answer.createdAt })),
+  };
+}
+
+/**
+ * One Subject's open Notes, each placed by `placed` and returned in the Diff's order. `all` adds the
+ * resolved ones. A Local branch's listing places them without a Diff; a pull request's places them
+ * against its changed files.
+ */
+export function notesAsComments(
+  store: Store,
+  subject: NoteSubject,
+  all: boolean,
+  placed: (note: Note) => boolean,
+): DiffComment[] {
+  return notesFor(store, subject)
+    .flatMap((note): DiffComment[] => (note.resolved && !all ? [] : [noteComment(note, !placed(note))]))
+    .sort(byPlacement);
+}
+
 /**
  * A pull request's open Comments: the Notes the store holds placed against the changed files now, and
  * the inline GitHub Comments GitHub has not resolved, in the Diff's order. `all` adds the resolved
@@ -322,29 +363,7 @@ export const byPlacement = (a: DiffComment, b: DiffComment): number =>
  * read.
  */
 export function commentsOn(store: Store, repo: string, number: number, detail: ItemDetail, all: boolean): DiffComment[] {
-  const fromNotes = notesOn(store, repo, number).flatMap((note): DiffComment[] => {
-    if (note.resolved && !all) return [];
-    return [
-      {
-        kind: "note",
-        id: noteId(note.id),
-        note: note.id,
-        author: note.author,
-        path: note.location.path,
-        side: note.location.side,
-        firstLine: note.location.firstLine,
-        lastLine: note.location.lastLine,
-        outdated: placeNote(note, detail.files, BASE_ANCHOR) === "outdated",
-        resolved: note.resolved,
-        url: null,
-        readOnly: false,
-        lines: note.location.lines,
-        body: note.body,
-        createdAt: note.createdAt,
-        replies: note.replies.map((answer) => ({ id: answer.id, author: answer.author, body: answer.body, createdAt: answer.createdAt })),
-      },
-    ];
-  });
+  const fromNotes = notesAsComments(store, pullRequestSubject(repo, number), all, (note) => placeNote(note, detail.files, BASE_ANCHOR) === "inline");
   // GitHub hands one inline comment as a review thread: where it sits on the Diff, and the comment
   // GitHub wrote there with the replies under it. Here it is one GitHub Comment, placed as a Note is.
   const fromGitHub = detail.reviewThreads.flatMap(
@@ -363,6 +382,7 @@ export function commentsOn(store: Store, repo: string, number: number, detail: I
           kind: "github",
           id: GITHUB,
           note: null,
+          anchor: null,
           author: first.author ?? GHOST_AUTHOR,
           path,
           side,
