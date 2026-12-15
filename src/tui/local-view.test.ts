@@ -13,7 +13,7 @@ import { localBranchSubject } from "../repo-id.ts";
 import { openStore, type Store } from "../store/index.ts";
 import { screenStack } from "./app.ts";
 import { DIFF_TREE_SETTING, DIFF_VIEW_SETTING } from "./diff-view.ts";
-import { openLocalBranch } from "./local-view.ts";
+import { LOCAL_HISTORY_SETTING, openLocalBranch } from "./local-view.ts";
 import { LIGHT, usePalette } from "./palette.ts";
 import type { Screen } from "./screen.ts";
 
@@ -276,6 +276,52 @@ test("the Local branch page opens narrow with its breadcrumb, tabs and only one 
   await tui.ready();
   tui.stop();
   expect(tui.openBranch()).toBeNull();
+});
+
+test("the side History pane hides and shows with H, and the store remembers it", async () => {
+  const store = storeFor();
+  const tui = show({ store });
+  await tui.waitFor("README.md");
+  const shown = await tui.waitFor("Unpushed · 2 commits + uncommitted");
+  expect(shown).toContain("2 History · 5");
+
+  tui.app.press("H");
+  const hidden = await tui.text();
+  expect(hidden).not.toContain("Unpushed");
+  expect(hidden).not.toContain("2 History · 5");
+  expect(hidden).toContain("3 All changes");
+  expect(hidden).toContain("README.md");
+  expect(store.setting(LOCAL_HISTORY_SETTING)).toBe("hidden");
+  expect(tui.top().helpTitle?.()).toBe("Keys on the Diff");
+
+  // `tab` moves the keys through the Diff's own panes while the History is hidden.
+  tui.app.press("tab");
+  expect(await tui.text()).not.toContain("Unpushed");
+
+  // `2` shows the side pane again, focused.
+  tui.app.press("2");
+  const back = await tui.waitFor("Unpushed · 2 commits + uncommitted");
+  expect(back).toContain("2 History · 5");
+  expect(store.setting(LOCAL_HISTORY_SETTING)).toBe("shown");
+  expect(tui.top().helpTitle?.()).toBe("Keys on the History");
+
+  // H hides it while the History holds the keys, which move to the Diff.
+  tui.app.press("H");
+  expect(await tui.text()).not.toContain("Unpushed");
+  expect(tui.top().helpTitle?.()).toBe("Keys on the Diff");
+  tui.stop();
+
+  // The store's hidden choice opens the next wide page after the same choice, and a narrow page
+  // still keeps its History tab.
+  const wide = show({ store });
+  expect(await wide.waitFor("README.md")).not.toContain("Unpushed");
+  wide.stop();
+  const narrow = show({ store, columns: 120, rows: 30 });
+  const narrowShown = await narrow.waitFor("README.md");
+  expect(narrowShown).toContain("2 History · 5");
+  const opened = await narrow.press("2", "Unpushed · 2 commits + uncommitted");
+  expect(opened).toContain("2 History · 5");
+  narrow.stop();
 });
 
 test("a Note the Local page cannot write is an Error notice", async () => {

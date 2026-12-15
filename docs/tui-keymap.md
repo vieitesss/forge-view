@@ -243,12 +243,15 @@ the box.
 
 One Local branch's file tree, Diff and History, opened from a wait-free local clone. It opens on
 **All changes**, draws the Diff and the History side by side at 150 columns or wider (one tab below,
-with the other folded to its line), and names the branch to the poller's faster loop while open.
+with the other folded to its line), and names the branch to the poller's faster loop while open. At
+150 columns or wider `H` hides the side History pane, giving the Diff the page, and shows it again
+where it stood; `2` or `gh` shows it too, focused.
 
 | Key | Action |
 |---|---|
 | `2`/`3`, `gh`/`gd` | History or Diff |
 | `tab` | at 150 columns or wider, switch focus between the Diff and the History; below that it does nothing |
+| `H` | at 150 columns or wider, hide or show the History pane beside the Diff (remembered) |
 | `a` | show All changes in the Diff |
 | `R` | reload the branch's clone now |
 
