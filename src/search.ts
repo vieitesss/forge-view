@@ -50,26 +50,45 @@ export interface SearchIndex {
   localBranches?: SearchLocalBranch[];
 }
 
-export interface SearchHit {
-  /** `"repo"` for a Repository row, `"local"` for a Local branch row, `"open"` for an Item Forge
-   * View does not hold, else the Item's kind. */
-  kind: ItemKind | "repo" | "local" | "open";
+/** A result row for an Item Forge View holds: its kind, title and state, and a PR's flags and age. */
+export interface SearchItemHit {
+  kind: ItemKind;
   repo: string;
-  /** Null for a Repository or Local branch row. */
-  number: number | null;
-  /** A Local branch row's branch name, a Repository row's name, else the Item's title. */
+  number: number;
   title: string;
-  /** Null for a Repository or Local branch row. */
-  state: ItemState | null;
-  /** False for a Repository or Local branch row. */
+  state: ItemState;
   isDraft: boolean;
   /** A PR's flags, in the same order as its Item's: a row without them draws no flags. */
   flags?: SearchFlags;
-  /** A Repository row's open work, where the index knows it: the TUI words it. */
-  counts?: RepoCounts;
-  /** When the Item last changed, for a row's age: absent on a Repository row and on an open one. */
-  updatedAt?: string;
+  /** When the Item last changed, for a row's age. */
+  updatedAt: string;
 }
+
+/** A result row for a Tracked Repository, with its open work where the index knows it. */
+export interface SearchRepoHit {
+  kind: "repo";
+  repo: string;
+  /** The repository's open work, where the index knows it: the TUI words it. */
+  counts?: RepoCounts;
+}
+
+/** A result row for a Local branch: the repository its row opens in and the branch name it shows. */
+export interface SearchLocalHit {
+  kind: "local";
+  repo: string;
+  branch: string;
+}
+
+/** The row that opens an Item Forge View does not hold: its repository and Item number. */
+export interface SearchOpenHit {
+  kind: "open";
+  repo: string;
+  number: number;
+}
+
+/** One row Search found: each kind carries only the fields its row shows, so no field changes its
+ * meaning with the kind. */
+export type SearchHit = SearchItemHit | SearchRepoHit | SearchLocalHit | SearchOpenHit;
 
 /** The clone path a path query names, and whether the store already tracks it. */
 export interface CloneRef {
@@ -91,15 +110,15 @@ export interface UntrackedRef {
  * picker shows them. */
 export interface SearchGroups {
   /** The Item a qualified reference names but Forge View does not hold: the picker's first row. */
-  open: SearchHit | null;
+  open: SearchOpenHit | null;
   /** The clone a path query names, for the picker's empty state. */
   clone: CloneRef | null;
   /** The repository a full `owner/name` names that is not tracked, for the picker's empty state. */
   untracked: UntrackedRef | null;
-  pullRequests: SearchHit[];
-  issues: SearchHit[];
-  repositories: SearchHit[];
-  localBranches: SearchHit[];
+  pullRequests: SearchItemHit[];
+  issues: SearchItemHit[];
+  repositories: SearchRepoHit[];
+  localBranches: SearchLocalHit[];
 }
 
 const LIMIT = 10;
@@ -150,7 +169,7 @@ const time = (iso: string): number => {
 };
 
 interface Ranked {
-  hit: SearchHit;
+  hit: SearchItemHit;
   /** An Item whose number the query names comes before one that only mentions it. */
   byNumber: boolean;
   updated: number;
@@ -162,7 +181,7 @@ const byRank = (a: Ranked, b: Ranked): number =>
   Number(b.hit.state === "OPEN") - Number(a.hit.state === "OPEN") ||
   b.updated - a.updated;
 
-const top = (ranked: Ranked[]): SearchHit[] =>
+const top = (ranked: Ranked[]): SearchItemHit[] =>
   ranked.sort(byRank).slice(0, LIMIT).map((entry) => entry.hit);
 
 /** Whether a query names `repo`: by its full `owner/name`, or by its short name alone. */
@@ -196,14 +215,14 @@ function untrackedRef(index: SearchIndex, query: Query): UntrackedRef | null {
  * picker shows it first, so Enter opens it like any other row. A reference that resolves to no
  * Tracked Repository, or to more than one, gets none.
  */
-function openRow(index: SearchIndex, query: Query): SearchHit | null {
+function openRow(index: SearchIndex, query: Query): SearchOpenHit | null {
   const number = itemNumber(query);
   if (number === null) return null;
   const tracked = index.repos.filter((repo) => named(repo, query));
   if (tracked.length !== 1) return null;
   const repo = tracked[0]!;
   if (index.items.some((item) => item.number === number && item.repo.toLowerCase() === repo)) return null;
-  return { kind: "open", repo, number, title: `Open ${repo}#${number}`, state: null, isDraft: false };
+  return { kind: "open", repo, number };
 }
 
 /** The picker's rows: the open row a reference names, then groups of at most `LIMIT` hits. */
@@ -235,7 +254,7 @@ export function search(index: SearchIndex, raw: string): SearchGroups {
     if (!narrowed(item.repo)) continue;
     const byNumber = query.number !== null && item.number === query.number;
     if (!byNumber && !containsAll(item.title, query.words)) continue;
-    const hit: SearchHit = {
+    const hit: SearchItemHit = {
       kind: item.kind,
       repo: item.repo,
       number: item.number,
@@ -248,19 +267,18 @@ export function search(index: SearchIndex, raw: string): SearchGroups {
     hits.push({ hit, byNumber, updated: time(item.updatedAt) });
   }
 
-  const repositories: SearchHit[] = index.repos
+  const repositories: SearchRepoHit[] = index.repos
     .filter((repo) => containsAll(repo, query.names))
     .slice(0, LIMIT)
     .map((repo) => {
-      const hit: SearchHit = { kind: "repo", repo, number: null, title: repo, state: null, isDraft: false };
       const counts = index.counts?.[repo];
-      return counts ? { ...hit, counts } : hit;
+      return counts ? { kind: "repo", repo, counts } : { kind: "repo", repo };
     });
 
-  const localBranches: SearchHit[] = (index.localBranches ?? [])
+  const localBranches: SearchLocalHit[] = (index.localBranches ?? [])
     .filter((each) => containsAll(each.branch, query.names))
     .slice(0, LIMIT)
-    .map((each) => ({ kind: "local", repo: each.repo, number: null, title: each.branch, state: null, isDraft: false }));
+    .map((each) => ({ kind: "local", repo: each.repo, branch: each.branch }));
 
   return {
     open: openRow(index, query),
