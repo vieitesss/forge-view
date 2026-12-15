@@ -167,6 +167,8 @@ const build = async (columns: number): Promise<Tui> => {
   const app = createTestApp({ columns, rows: 30, view: stack.view, keys: stack.key });
   redraw = () => app.frame.redraw();
   store.track("acme/busy");
+  // One Tracked Clone, so Search's clone offer and clone untrack confirm are reachable states.
+  store.trackClone("acme/busy", "/tmp/busy-clone");
   await store.putRepo("acme/busy", listing());
   store.putItem("acme/busy", NUMBER, detail());
   const screen = (): string[] => {
@@ -230,6 +232,12 @@ const STATES: readonly State[] = [
   {
     name: "Search's untrack confirm",
     reach: ["/", { typed: "acme/busy" }, "tab", "x"],
+    headings: ["Search"],
+  },
+  // A tracked clone's `x` asks `Untrack clone <path>? Notes and files stay.`, a confirm of its own.
+  {
+    name: "Search's untrack clone confirm",
+    reach: ["/", { typed: "/tmp/busy-clone" }, "tab", "x"],
     headings: ["Search"],
   },
   // `c` over the Diff's patch opens the Note composer, which holds every key while it is open.
