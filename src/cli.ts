@@ -6,8 +6,9 @@
 
 import { systemClock, type Clock } from "./clock.ts";
 import { defaultTransport, fetchItem, unresolved, type GhTransport, type ItemDetail } from "./github/index.ts";
-import { NOTHING, NO_REPOSITORIES, ago, homeSection, type HomeSection } from "./home.ts";
+import { NOTHING, NO_REPOSITORIES, ago, homeEntries, homeSection, type HomeSection } from "./home.ts";
 import { itemMark } from "./marks.ts";
+import { localRepoSnapshot } from "./poller/index.ts";
 import {
   BASE_ANCHOR,
   WORKING_TREE_ANCHOR,
@@ -118,7 +119,7 @@ export function storeCommand(store: Store, invocation: StoreInvocation, transpor
     case "pins":
       return pinsCommand(store, invocation.args, transport);
     case "home":
-      return Promise.resolve(homeCommand(store, invocation.args, invocation.json));
+      return homeCommand(store, invocation.args, invocation.json);
     case "notes":
       return notesCommand(store, invocation.args, { json: invocation.json, all: invocation.all }, transport);
     case "note":
@@ -254,10 +255,12 @@ export interface HomeRow extends HomeSection {
 /**
  * Home from the cache as it stands, with no GitHub call: one section per Tracked Repository, or
  * only the ones named, each built as the TUI builds it (src/home.ts) and left out when
- * it holds nothing. Text prints the repository and its listing's age, then one line per Item, the
- * In-flight PRs before the Pinned Issues; `--json` prints the sections instead.
+ * it holds nothing. Local branches are read once through the same policy the poller uses. Text
+ * prints the repository and its listing's age, then one line per Item and Local branch, the
+ * In-flight PRs with their matching Local branches before the Pinned Issues; `--json` prints the
+ * sections instead.
  */
-export function homeCommand(store: Store, args: string[], json = false, deps: HomeDeps = {}): string[] {
+export async function homeCommand(store: Store, args: string[], json = false, deps: HomeDeps = {}): Promise<string[]> {
   const { clock = systemClock } = deps;
   const tracked = store.trackedRepositories();
   const wanted = args.length ? args.map((text) => trackedOrThrow(text, tracked)) : tracked;
@@ -265,14 +268,29 @@ export function homeCommand(store: Store, args: string[], json = false, deps: Ho
   const rows: HomeRow[] = [];
   for (const repo of wanted) {
     const listing = store.getRepo(repo);
-    const section = homeSection(store, repo, null, listing);
+    const local = await localRepoSnapshot(store, repo);
+    const section = homeSection(store, repo, null, listing, local);
     if (section !== null) rows.push({ ...section, fetchedAt: listing === null ? null : listing.fetchedAt.toISOString() });
   }
   if (json) return [JSON.stringify(rows, null, 2)];
   if (!rows.length) return [tracked.length ? NOTHING : NO_REPOSITORIES];
   return rows.flatMap((row) => [
     `${row.name}  (${row.fetchedAt === null ? "never fetched" : `fetched ${ago(row.fetchedAt, now)}`})`,
-    ...[...row.inFlight, ...row.pins].map((item) => `${item.repo}#${item.number}  ${itemMark(item).label}  ${item.title}  ${ago(item.updatedAt, now)}`),
+    ...homeEntries(row).map((entry) => {
+      if (entry.kind === "local") {
+        const branch = entry.branch;
+        const details = [
+          branch.prNumber === null ? null : `#${branch.prNumber}`,
+          branch.worktreeFolder,
+          branch.lastPushed === null ? null : `${branch.unpushedCount} unpushed`,
+          branch.dirty ? "uncommitted" : null,
+        ].filter((part) => part !== null);
+        return `${row.repo}@${branch.branch}  Local branch  ${details.join("  ")}`;
+      }
+      const item = entry.kind === "pr" ? entry.pr : entry.item;
+      return `${item.repo}#${item.number}  ${itemMark(item).label}  ${item.title}  ${ago(item.updatedAt, now)}`;
+    }),
+    ...(row.localError === null ? [] : [`could not refresh: ${row.localError}`]),
   ]);
 }
 
