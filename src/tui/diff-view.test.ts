@@ -125,7 +125,7 @@ const show = (
   } = {},
 ): Screen => {
   const links: PaneIntent[] = [];
-  const view = createDiffView(options.files ?? FILES, {
+  const view = createDiffView({ kind: "all" }, options.files ?? FILES, {
     remembered: options.remembered,
     remember: options.remember,
     repo: options.repo,

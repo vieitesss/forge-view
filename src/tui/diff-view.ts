@@ -21,6 +21,7 @@ import { drawPane, drawPaneMarks, splitPanes, titleLine, type TabTitle } from ".
 import { NEEDS_BODY, composeKey, composerBox, linesNamed, startComposer, type ComposeAnswer, type ComposeSave, type ComposeTitle, type Composer } from "./composer.ts";
 import { NOTE_MARK, boxHeight, boxesOf, covers, drawBox, type Box } from "./diff-notes.ts";
 import { dividerKey, dividerMouse, type Divider, type DividerRoom } from "./divider.ts";
+import type { DiffScope } from "./diff-scope.ts";
 import type { PaneRow, PaneSink } from "./encode.ts";
 import { CONTINUED, FOLD } from "./icons.ts";
 import { movedTo, pageOf } from "./page.ts";
@@ -155,8 +156,10 @@ interface Scroll {
   anchor: Anchor | null;
 }
 
-/** The Diff's state: the files, what is folded where, and where the keys are. */
+/** The Diff's state: the scope it shows, its files, what is folded where, and where the keys are. */
 export interface DiffView {
+  /** What changes this Diff shows: the whole pull request, or one commit. */
+  scope: DiffScope;
   files: DiffFile[];
   /** Paths whose patch is folded in the diff, so only the file's header line shows. */
   folded: Set<string>;
@@ -248,8 +251,8 @@ export interface DiffOptions {
   notes?: NoteActions;
 }
 
-/** A view of a PR's changed files: the tree open at the top, the first file's patch under it. */
-export function createDiffView(files: readonly ChangedFile[], options: DiffOptions = {}): DiffView {
+/** A view of a scope's changed files: the tree open at the top, the first file's patch under it. */
+export function createDiffView(scope: DiffScope, files: readonly ChangedFile[], options: DiffOptions = {}): DiffView {
   const folded = new Set<string>();
   const entries = files.map((file): DiffFile => {
     // A file that does not start open is folded.
@@ -260,6 +263,7 @@ export function createDiffView(files: readonly ChangedFile[], options: DiffOptio
   const split = chosen === null ? null : chosen === "split";
   const treeShown = oneOf(options.remembered?.tree, CHOICES[DIFF_TREE_SETTING]) !== "hidden";
   return {
+    scope,
     files: entries,
     folded,
     closed: new Set(),

@@ -46,6 +46,7 @@ import {
 } from "./diff-view.ts";
 import { boxesOf } from "./diff-notes.ts";
 import { dividerKey, dividerMouse, type Divider, type DividerRoom } from "./divider.ts";
+import { ALL_CHANGES, scopeWords, type DiffScope } from "./diff-scope.ts";
 import { paneLog, type PaneRow, type PaneSink } from "./encode.ts";
 import {
   createHistoryTab,
@@ -307,6 +308,8 @@ const noteOf = (item: Item, merge: MergeState | null): Note | null => {
 export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen {
   const state = {
     tab: "overview" as Tab,
+    /** Which changes the Diff shows: the whole pull request, or one commit. */
+    scope: ALL_CHANGES as DiffScope,
     /** The Overview body's first line on screen, and how far it can go. */
     top: 0,
     max: 0,
@@ -424,7 +427,7 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
             wrap: diffView.wrap ? "on" : "off",
             width: diffView.treeWidth === null ? null : String(diffView.treeWidth),
           };
-    diffView = createDiffView(detail.files, {
+    diffView = createDiffView(ALL_CHANGES, detail.files, {
       remembered,
       remember: (key, value) => deps.store.putSetting(key, value),
       repo: detail.item.repo,
@@ -766,7 +769,10 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
     // number that opens it, and the label with what waits in it — the History's entries, the Notes
     // still open on the Diff, which the Store holds.
     const openNotes = item.kind === "pr" ? notesOn(deps.store, repo, number).filter(openNote).length : 0;
-    const titleOf = (tab: Tab): TabTitle => ({ number: String(TABS.indexOf(tab) + 1), words: tabLabel(tab, detail, openNotes) });
+    const titleOf = (tab: Tab): TabTitle => ({
+      number: String(TABS.indexOf(tab) + 1),
+      words: tab === "diff" ? scopeWords(state.scope, tabLabel(tab, detail, openNotes)) : tabLabel(tab, detail, openNotes),
+    });
     // A closed tab folds to its title on one muted line, in the rows its pane would have taken: its
     // pane in the file is that one line, titled with what it draws there.
     const folded = (line: Rect, tab: Tab): void => {
