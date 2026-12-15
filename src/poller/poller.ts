@@ -17,6 +17,7 @@ import {
   type RepoProbe,
 } from "../github/index.ts";
 import { systemClock, type Clock } from "../clock.ts";
+import { localBranchSnapshot, type LocalBranch, type LocalPullRequest } from "../local/index.ts";
 import { parseRepo } from "../repo-id.ts";
 import type { Store } from "../store/index.ts";
 
@@ -37,6 +38,12 @@ export const ITEM_FRESH_MS = 30 * 1000;
 
 /** How long to stay quiet when GitHub refused without saying when it resets: one interval. */
 export const BACKOFF_WITHOUT_RESET_MS = POLL_EVERY_MS;
+
+/** How often every Tracked Clone's worktrees are read for Local branches. ADR 0011 fixes it at 10s. */
+export const LOCAL_POLL_EVERY_MS = 10 * 1000;
+
+/** How often the one open Local branch is refreshed. ADR 0011 fixes it at 2s. */
+export const OPEN_LOCAL_REFRESH_EVERY_MS = 2 * 1000;
 
 /**
  * How many Tracked Repositories one pass probes (and refreshes) at once: enough that a long
@@ -60,6 +67,19 @@ export interface PollerStatus {
   backedOffUntil: Date | null;
 }
 
+/** One Tracked Repository's Local branches and clone error, held in memory only. */
+export interface LocalRepoStatus {
+  repo: string;
+  branches: LocalBranch[];
+  lastError: string | null;
+}
+
+/** The one Local branch a screen has open, which the faster loop follows. */
+export interface OpenLocalBranch {
+  repo: string;
+  branch: string;
+}
+
 export interface PollerDeps {
   store: Store;
   /** Defaults to the read-only GitHub layer; injected in tests. */
@@ -78,9 +98,9 @@ export interface Poller {
   start(): void;
   /**
    * Cancels the schedule. What waited its turn is dropped, a fetch already out finishes, and no
-   * fetch starts after.
+   * fetch starts after. Resolves when an in-flight Local branch poll has finished.
    */
-  stop(): void;
+  stop(): Promise<void>;
   /** Refreshes one repository now, outside the schedule. Never rejects. */
   refreshRepo(repo: string): Promise<void>;
   /**
@@ -101,6 +121,14 @@ export interface Poller {
   /** Stops every GitHub call until the limit resets, for a write that met it outside a fetch. */
   backOff(error: RateLimited): void;
   status(): PollerStatus;
+  /** Names the open Local branch to refresh every OPEN_LOCAL_REFRESH_EVERY_MS; null stops that loop. */
+  setOpenLocalBranch(branch: OpenLocalBranch | null): void;
+  /** The in-memory Local branches and clone errors, in Allowlist order. Never in SQLite. */
+  localStatus(): LocalRepoStatus[];
+  /** Polls every Tracked Clone's Local branches now, outside the schedule. Never rejects. */
+  refreshLocal(): Promise<void>;
+  /** Calls `listener` with a repository when its Local branches or clone error changed. */
+  subscribeLocalChanges(listener: (repo: string) => void): () => void;
 }
 
 const defaultTimer = (tick: () => void, everyMs: number): (() => void) => {
@@ -123,6 +151,12 @@ export function createPoller(deps: PollerDeps): Poller {
   const lastError = new Map<string, string>();
   /** The ETag each repository's last probe was answered with; memory only, so a restart misses once. */
   const etags = new Map<string, string>();
+  /** Each repository's Local branches, change fingerprint and clone error, memory only: never SQLite. */
+  const localStates = new Map<
+    string,
+    { branches: LocalBranch[]; lastError: string | null; fingerprint: string }
+  >();
+  const localListeners = new Set<(repo: string) => void>();
   /** The fetch already running for each key, so a second caller shares it. */
   const repoFetches = new Map<string, Promise<void>>();
   const itemFetches = new Map<string, Promise<boolean>>();
@@ -137,8 +171,10 @@ export function createPoller(deps: PollerDeps): Poller {
   let draining: Promise<void> | null = null;
 
   let owner: Promise<string> | null = null;
-  let cancel: (() => void) | null = null;
+  let cancels: Array<() => void> = [];
   let cycling = false;
+  let localRun: Promise<void> | null = null;
+  let openLocal: OpenLocalBranch | null = null;
   let backedOffUntil: number | null = null;
 
   // Reading the clock once per question keeps a caller's fake clock coherent.
@@ -165,6 +201,7 @@ export function createPoller(deps: PollerDeps): Poller {
     for (const repo of [...lastSuccess.keys()]) if (!ids.has(repo)) lastSuccess.delete(repo);
     for (const repo of [...lastError.keys()]) if (!ids.has(repo)) lastError.delete(repo);
     for (const repo of [...etags.keys()]) if (!ids.has(repo)) etags.delete(repo);
+    for (const repo of [...localStates.keys()]) if (!ids.has(repo)) localStates.delete(repo);
     return repos;
   };
 
@@ -355,6 +392,126 @@ export function createPoller(deps: PollerDeps): Poller {
     return listing === null || clock() - listing.fetchedAt.getTime() >= POLL_EVERY_MS;
   };
 
+  /** The cached facts of each In-flight PR, read from its cached Item detail. */
+  const cachedPullRequests = (repo: string): LocalPullRequest[] => {
+    const listing = store.getRepo(repo)?.value;
+    if (listing === undefined) return [];
+    const prs: LocalPullRequest[] = [];
+    for (const pr of listing.openPRs) {
+      if (!pr.inFlight) continue;
+      const detail = store.getItem(repo, pr.number)?.value;
+      if (detail === undefined) continue;
+      prs.push({
+        number: pr.number,
+        headRefName: detail.headRefName,
+        headRefOid: detail.headRefOid,
+        baseRefName: detail.baseRefName,
+      });
+    }
+    return prs;
+  };
+
+  const sameLocalState = (
+    a: { branches: LocalBranch[]; lastError: string | null; fingerprint: string },
+    b: { branches: LocalBranch[]; lastError: string | null; fingerprint: string },
+  ): boolean =>
+    a.lastError === b.lastError &&
+    a.fingerprint === b.fingerprint &&
+    JSON.stringify(a.branches) === JSON.stringify(b.branches);
+
+  const signalLocal = (repo: string): void => {
+    for (const listener of localListeners) listener(repo);
+  };
+
+  /** Keeps the latest snapshot and speaks only when it moved. */
+  const storeLocal = (repo: string, branches: LocalBranch[], lastError: string | null, fingerprint: string): void => {
+    const previous = localStates.get(repo);
+    const next = { branches, lastError, fingerprint };
+    const empty = branches.length === 0 && lastError === null;
+    if (previous === undefined && empty) return;
+    if (previous !== undefined && sameLocalState(previous, next)) return;
+    if (empty) localStates.delete(repo);
+    else localStates.set(repo, next);
+    signalLocal(repo);
+  };
+
+  const pollLocalRepo = async (repo: string): Promise<void> => {
+    if (!isTracked(repo)) return;
+    const pullRequests = cachedPullRequests(repo);
+    const branches: LocalBranch[] = [];
+    const fingerprints: string[] = [];
+    let lastError: string | null = null;
+    for (const path of store.clones(repo)) {
+      try {
+        const result = await localBranchSnapshot(path, { repository: repo, pullRequests, cachedDefaultBranch: null });
+        if (result.ok) {
+          branches.push(...result.value.branches);
+          fingerprints.push(`${path}\0${result.value.fingerprint}`);
+        } else {
+          lastError ??= result.error.message;
+          fingerprints.push(`${path}\0error:${result.error.message}`);
+        }
+      } catch (error: unknown) {
+        const message = error instanceof Error ? error.message : String(error);
+        lastError ??= message;
+        fingerprints.push(`${path}\0error:${message}`);
+      }
+    }
+    if (!isTracked(repo)) return;
+    storeLocal(repo, branches, lastError, fingerprints.join("\n"));
+  };
+
+  const pollLocalAll = async (): Promise<void> => {
+    for (const repo of tracked()) await pollLocalRepo(repo);
+  };
+
+  /** One local pass at a time, in order; a caller joins the queue and never sees a rejection. */
+  const runLocal = (work: () => Promise<void>): Promise<void> => {
+    const previous = localRun ?? Promise.resolve();
+    const next = previous.then(work, work).catch(() => undefined);
+    localRun = next;
+    void next.finally(() => {
+      if (localRun === next) localRun = null;
+    });
+    return next;
+  };
+
+  const refreshLocal = (): Promise<void> => runLocal(pollLocalAll);
+
+  const setOpenLocalBranch = (branch: OpenLocalBranch | null): void => {
+    if (branch === null) {
+      openLocal = null;
+      return;
+    }
+    const repo = parseRepo(branch.repo)?.id;
+    openLocal = repo === undefined ? null : { repo, branch: branch.branch };
+  };
+
+  const refreshOpenLocal = (): void => {
+    const open = openLocal;
+    if (open === null || localRun !== null) return;
+    void runLocal(() => pollLocalRepo(open.repo));
+  };
+
+  const localStatus = (): LocalRepoStatus[] => {
+    const repos = tracked();
+    return repos.map((repo) => {
+      const state = localStates.get(repo);
+      return {
+        repo,
+        branches: state === undefined ? [] : [...state.branches],
+        lastError: state?.lastError ?? null,
+      };
+    });
+  };
+
+  const subscribeLocalChanges = (listener: (repo: string) => void): (() => void) => {
+    localListeners.add(listener);
+    return () => {
+      localListeners.delete(listener);
+    };
+  };
+
   /** One pass over the Allowlist, POLL_CONCURRENCY repositories at a time on the shared queue. */
   const cycle = async (): Promise<void> => {
     if (cycling) return;
@@ -378,19 +535,26 @@ export function createPoller(deps: PollerDeps): Poller {
   };
 
   const start = (): void => {
-    if (cancel !== null) return;
-    cancel = setTimer(() => void cycle(), PROBE_EVERY_MS);
-    // The owner does not wait an interval for their first listing.
+    if (cancels.length > 0) return;
+    cancels = [
+      setTimer(() => void cycle(), PROBE_EVERY_MS),
+      setTimer(() => {
+        if (localRun === null) void runLocal(pollLocalAll);
+      }, LOCAL_POLL_EVERY_MS),
+      setTimer(refreshOpenLocal, OPEN_LOCAL_REFRESH_EVERY_MS),
+    ];
+    // The owner does not wait an interval for their first listing or Local branches.
     void cycle();
+    void runLocal(pollLocalAll);
   };
 
-  const stop = (): void => {
-    cancel?.();
-    cancel = null;
+  const stop = (): Promise<void> => {
+    for (const cancel of cancels.splice(0)) cancel();
     // Nothing new starts, whoever queued it: a fetch already out finishes, and what waited its turn
     // is dropped rather than run for a poller that has stopped.
     queue.length = 0;
     queuedByScreen.clear();
+    return localRun ?? Promise.resolve();
   };
 
   const status = (): PollerStatus => {
@@ -409,5 +573,17 @@ export function createPoller(deps: PollerDeps): Poller {
     };
   };
 
-  return { start, stop, refreshRepo, refreshMissing, refreshItem, backOff, status };
+  return {
+    start,
+    stop,
+    refreshRepo,
+    refreshMissing,
+    refreshItem,
+    backOff,
+    status,
+    setOpenLocalBranch,
+    localStatus,
+    refreshLocal,
+    subscribeLocalChanges,
+  };
 }
