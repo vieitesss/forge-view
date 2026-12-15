@@ -4,11 +4,10 @@
 
 import { clusterAt, clusterEnd, clusterWidth, createTextEditing, text, truncate, widthOf, wrap, type Frame, type Key, type Rect, type StyleInput } from "tui";
 
-import type { ItemKind, ItemState } from "../github/index.ts";
 import { ago } from "../home.ts";
 import { itemMark } from "../marks.ts";
 import { repoShort } from "../repo-id.ts";
-import type { CloneRef, RepoCounts, SearchGroups, SearchHit, UntrackedRef } from "../search.ts";
+import type { CloneRef, RepoCounts, SearchGroups, SearchHit, SearchItemHit, UntrackedRef } from "../search.ts";
 import { borderRoom, drawFloatingBox, drawRule } from "./chrome.ts";
 import { feedChord } from "./chord.ts";
 import { markCodes, type PaneRow, type PaneSink } from "./encode.ts";
@@ -62,13 +61,10 @@ export interface SearchState {
 /** Search with nothing typed and nothing focused: the state Search opens on. */
 export const EMPTY_SEARCH: SearchState = { query: "", caret: 0, cursor: 0, focus: "query", top: 0, halfG: false, page: 1 };
 
-/** One result row: an Item Forge View does not hold, an Item, a Tracked Repository, a Local branch,
- * the offer to track one, or the clone a path query names. */
+/** One result row: a hit Search found, the offer to track a repository, or the clone a path query
+ * names. The offer and the clone are the row-only states Search itself returns apart from its hits. */
 export type SearchRow =
-  | { kind: "open"; hit: SearchHit }
-  | { kind: "item"; hit: SearchHit }
-  | { kind: "repo"; hit: SearchHit }
-  | { kind: "local"; hit: SearchHit }
+  | SearchHit
   | { kind: "untracked"; ref: UntrackedRef }
   | { kind: "clone"; clone: CloneRef };
 
@@ -116,17 +112,14 @@ function searchLines(groups: SearchGroups): SearchLine[] {
   if (groups.clone) return [{ kind: "row", row: { kind: "clone", clone: groups.clone }, index: 0 }];
   if (groups.untracked) return [{ kind: "row", row: { kind: "untracked", ref: groups.untracked }, index: 0 }];
   let index = 0;
-  if (groups.open) lines.push({ kind: "row", row: { kind: "open", hit: groups.open }, index: index++ });
+  if (groups.open) lines.push({ kind: "row", row: groups.open, index: index++ });
   for (const [label, hitsOf] of GROUP_LABELS) {
     const hits = hitsOf(groups);
     if (!hits.length) continue;
     // A blank line between groups, so every heading opens its own block.
     if (lines.length) lines.push({ kind: "blank" });
     lines.push({ kind: "heading", label, count: hits.length });
-    for (const hit of hits) {
-      const kind = hit.kind === "repo" ? "repo" : hit.kind === "local" ? "local" : "item";
-      lines.push({ kind: "row", row: { kind, hit }, index: index++ });
-    }
+    for (const hit of hits) lines.push({ kind: "row", row: hit, index: index++ });
   }
   return lines;
 }
@@ -143,18 +136,18 @@ export function searchLineCount(groups: SearchGroups): number {
 }
 
 /** What a row names, for the keys that act on it. */
-const refOf = (row: Exclude<SearchRow, { kind: "clone" }>): SearchRef =>
-  row.kind === "untracked" ? { repo: row.ref.repo, number: row.ref.number } : { repo: row.hit.repo, number: row.hit.number };
+const refOf = (row: Exclude<SearchRow, { kind: "clone" }>): SearchRef => {
+  if (row.kind === "untracked") return { repo: row.ref.repo, number: row.ref.number };
+  if (row.kind === "repo" || row.kind === "local") return { repo: row.repo, number: null };
+  return { repo: row.repo, number: row.number };
+};
 
-/** An Item row's hit: the kind and state an Item has and a Repository row has not. */
-type ItemHit = SearchHit & { kind: ItemKind; state: ItemState };
-
-/** Whether a row's hit is an Item's. */
-const isItemHit = (hit: SearchHit): hit is ItemHit => hit.kind === "pr" || hit.kind === "issue";
+/** Whether a row is an Item's: a PR or an Issue. */
+const isItemHit = (row: SearchRow): row is SearchItemHit => row.kind === "pr" || row.kind === "issue";
 
 /** The Mark codes a result row draws, read off the hit's own state and flags: a PR without flags in
  * the index has no review, checks or Copilot marks to write, as its row draws none. */
-const codesOf = (hit: ItemHit): string =>
+const codesOf = (hit: SearchItemHit): string =>
   markCodes({
     item: hit,
     pr:
@@ -168,9 +161,9 @@ const codesOf = (hit: ItemHit): string =>
 const labelOf = (row: SearchRow): string => {
   if (row.kind === "untracked") return row.ref.repo;
   if (row.kind === "clone") return row.clone.tracked ? `Tracked clone ${row.clone.path}` : `Track this clone ${row.clone.path}`;
-  if (row.kind === "repo") return row.hit.repo;
-  if (row.kind === "local") return row.hit.title;
-  return `${repoShort(row.hit.repo)}#${row.hit.number ?? ""}`;
+  if (row.kind === "repo") return row.repo;
+  if (row.kind === "local") return row.branch;
+  return `${repoShort(row.repo)}#${row.number}`;
 };
 
 /** What a Tracked Repository row says on its right: its open work, counted. */
@@ -179,18 +172,18 @@ const summaryOf = ({ openPRs, openIssues }: RepoCounts): string =>
 
 /** What a row says on its right: an Item's age, or a repository's open work. */
 const rightOf = (row: SearchRow, now: number): string => {
-  if (row.kind === "repo") return row.hit.counts ? summaryOf(row.hit.counts) : "";
-  if (row.kind !== "item" && row.kind !== "open") return "";
-  return row.hit.updatedAt ? ago(row.hit.updatedAt, now) : "";
+  if (row.kind === "repo") return row.counts ? summaryOf(row.counts) : "";
+  if (!isItemHit(row)) return "";
+  return row.updatedAt ? ago(row.updatedAt, now) : "";
 };
 
 /** What `enter` does on each row, in words for the footer. */
 function enterWords(row: SearchRow): string {
   if (row.kind === "untracked") return `enter track ${row.ref.repo} and open its repo view`;
   if (row.kind === "clone") return row.clone.tracked ? `enter say it is tracked` : `enter track clone ${row.clone.path}`;
-  if (row.kind === "repo") return `enter open ${row.hit.repo}`;
-  if (row.kind === "local") return `enter open ${row.hit.repo} ${row.hit.title}`;
-  return `enter open ${repoShort(row.hit.repo)}#${row.hit.number ?? ""}`;
+  if (row.kind === "repo") return `enter open ${row.repo}`;
+  if (row.kind === "local") return `enter open ${row.repo} ${row.branch}`;
+  return `enter open ${repoShort(row.repo)}#${row.number}`;
 }
 
 /** The sentence along the bottom of the screen: what typing does, and what `enter` does here. */
@@ -373,7 +366,7 @@ function drawResults(
 
     if (row.kind === "untracked" || row.kind === "clone") continue;
     // The row's mark: an Item's own state, the open row's own, or the repository's octicon.
-    const mark = row.kind === "open" ? OPEN_MARK : isItemHit(row.hit) ? drawn(itemMark(row.hit)) : null;
+    const mark = row.kind === "open" ? OPEN_MARK : isItemHit(row) ? drawn(itemMark(row)) : null;
     if (row.kind === "repo") text(frame, inner.x + 2, y, NF.repo, paint({}), inner);
     else if (mark) text(frame, inner.x + 2, y, mark.glyph, paint({ fg: tone[mark.tone] }), inner);
     const fullLabel = labelOf(row);
@@ -381,14 +374,21 @@ function drawResults(
     const shownLabel = truncate(fullLabel, labelWidthHere);
     const labelEnd = text(frame, labelX, y, shownLabel, paint(theme.muted), inner);
     // A PR's flags in their three slots, which every row keeps: blank where it has none.
-    if (row.hit.kind === "pr" && row.hit.flags) {
+    if (row.kind === "pr" && row.flags) {
       let slot = flagsX;
-      for (const flag of flagSlots({ isDraft: row.hit.isDraft, ...row.hit.flags })) {
+      for (const flag of flagSlots({ isDraft: row.isDraft, ...row.flags })) {
         if (flag) text(frame, slot, y, flag.glyph, paint({ fg: tone[flag.tone] }), inner);
         slot += SLOT_WIDTH;
       }
     }
-    const fullTitle = row.kind === "repo" ? null : row.kind === "local" ? row.hit.repo : row.hit.title || null;
+    const fullTitle =
+      row.kind === "repo"
+        ? null
+        : row.kind === "local"
+          ? row.repo
+          : row.kind === "open"
+            ? `Open ${row.repo}#${row.number}`
+            : row.title || null;
     const shownTitle = fullTitle === null ? null : truncate(fullTitle, Math.max(0, endX - Math.max(titleX, labelEnd + 2)));
     if (shownTitle !== null) {
       const titleAt = Math.max(titleX, labelEnd + 2);
@@ -399,19 +399,12 @@ function drawResults(
     const shownRight = truncate(rightWords, inner.columns);
     const rowData: PaneRow =
       row.kind === "repo"
-        ? ["repo", row.hit.repo, ...(row.hit.counts ? [row.hit.counts.openPRs, row.hit.counts.openIssues] : [])]
+        ? ["repo", row.repo, ...(row.counts ? [row.counts.openPRs, row.counts.openIssues] : [])]
         : row.kind === "local"
-          ? ["local", row.hit.repo, row.hit.title]
+          ? ["local", row.repo, row.branch]
           : row.kind === "open"
-            ? ["open", `${row.hit.repo}#${row.hit.number ?? ""}`, shownTitle ?? "", ...(shownRight ? [shownRight] : [])]
-            : isItemHit(row.hit)
-              ? [
-                  `${row.hit.repo}#${row.hit.number ?? ""}`,
-                  codesOf(row.hit),
-                  shownTitle ?? "",
-                  ...(shownRight ? [shownRight] : []),
-                ]
-              : "";
+            ? ["open", `${row.repo}#${row.number}`, shownTitle ?? "", ...(shownRight ? [shownRight] : [])]
+            : [`${row.repo}#${row.number}`, codesOf(row), shownTitle ?? "", ...(shownRight ? [shownRight] : [])];
     const cut =
       fullTitle !== null && shownTitle !== null && shownTitle !== fullTitle
         ? fullTitle
@@ -495,10 +488,9 @@ function enterIntent(row: SearchRow): SearchIntent | null {
     return row.clone.tracked ? { trackedClone: row.clone.path } : { trackClone: row.clone.path };
   }
   if (row.kind === "untracked") return { track: row.ref.repo };
-  if (row.kind === "repo") return { openRepo: row.hit.repo };
-  if (row.kind === "local") return { openLocal: { repo: row.hit.repo, branch: row.hit.title } };
-  const number = row.hit.number;
-  return number === null ? null : { open: { repo: row.hit.repo, number } };
+  if (row.kind === "repo") return { openRepo: row.repo };
+  if (row.kind === "local") return { openLocal: { repo: row.repo, branch: row.branch } };
+  return { open: { repo: row.repo, number: row.number } };
 }
 
 /** What a result key asks for on its row: nothing where the row has nothing to act on. */
@@ -510,7 +502,7 @@ function rowIntent(row: SearchRow, typed: string): SearchIntent | null {
   switch (typed) {
     case "p":
       // A Pinned Issue is an issue: pinning a PR or a repository is no request at all.
-      return row.kind !== "untracked" && row.hit.kind === "issue" ? { pin: ref } : null;
+      return row.kind === "issue" ? { pin: ref } : null;
     case "x":
       // Only a repository the Allowlist holds can be untracked, so the offer to track one never is.
       return row.kind === "untracked" ? null : { untrack: ref.repo };

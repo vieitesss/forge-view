@@ -3,7 +3,7 @@
 // changes, so a cached row is kept for good and the second read of a sha makes no request.
 
 import { systemClock, type Clock } from "./clock.ts";
-import { defaultTransport, fetchCommitFiles, type ChangedFile, type CommitFiles, type GhTransport } from "./github/index.ts";
+import { defaultTransport, fetchCommitFiles, type CommitFiles, type GhTransport } from "./github/index.ts";
 import { requireRepo } from "./repo-id.ts";
 import type { Store } from "./store/index.ts";
 
@@ -21,19 +21,7 @@ export async function commitFiles(
   const { id } = requireRepo(repo);
   if (!store.trackedRepositories().includes(id)) return null;
   const cached = store.getCommitFiles(id, sha);
-  if (cached !== null) {
-    const value: unknown = cached.value;
-    if (!Array.isArray(value)) return value as CommitFiles;
-    // A row cached before the parent was carried holds its files alone: keep them and read the
-    // parent from GitHub once, falling back to the files when GitHub cannot answer.
-    try {
-      const fresh = await fetchCommitFiles(id, sha, transport, clock);
-      store.putCommitFiles(id, sha, fresh);
-      return fresh;
-    } catch {
-      return { files: value as ChangedFile[], parent: null };
-    }
-  }
+  if (cached !== null) return cached.value;
   const fresh = await fetchCommitFiles(id, sha, transport, clock);
   store.putCommitFiles(id, sha, fresh);
   return fresh;
