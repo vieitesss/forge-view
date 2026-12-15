@@ -1,6 +1,6 @@
 // Read-only dirty state and local commit history for a worktree.
 
-import { readFileSync } from "node:fs";
+import { lstatSync, readFileSync, readlinkSync } from "node:fs";
 import { join } from "node:path";
 
 import type { ChangedFile, Commit } from "../github/index.ts";
@@ -150,11 +150,8 @@ export async function commitChanges(path: string, sha: string): Promise<LocalRes
   return changedFiles(path, parent.value ?? EMPTY_TREE, sha);
 }
 
-/** A new file as GitHub would show it: one hunk of additions, null when binary or empty. */
-const untrackedFile = (root: string, path: string): ChangedFile => {
-  const bytes = readFileSync(join(root, path));
-  if (bytes.includes(0)) return { path, additions: 0, deletions: 0, patch: null };
-  const text = bytes.toString("utf8").replace(/\r\n/g, "\n");
+/** Text as GitHub would show it: one hunk of additions, null when empty. */
+const addedText = (path: string, text: string): ChangedFile => {
   if (text === "") return { path, additions: 0, deletions: 0, patch: null };
   const lines = text.split("\n");
   if (lines[lines.length - 1] === "") lines.pop();
@@ -166,6 +163,23 @@ const untrackedFile = (root: string, path: string): ChangedFile => {
     deletions: 0,
     patch: [`@@ -0,0 +1,${lines.length} @@`, ...body].join("\n"),
   };
+};
+
+/** An untracked entry as GitHub would show it: a symlink's target as one added line, a regular
+ * file's text, and no patch for binary, empty, non-regular or unreadable entries. */
+const untrackedFile = (root: string, path: string): ChangedFile => {
+  const noPatch = { path, additions: 0, deletions: 0, patch: null };
+  const full = join(root, path);
+  try {
+    const entry = lstatSync(full);
+    if (entry.isSymbolicLink()) return addedText(path, readlinkSync(full));
+    if (!entry.isFile()) return noPatch;
+    const bytes = readFileSync(full);
+    if (bytes.includes(0)) return noPatch;
+    return addedText(path, bytes.toString("utf8").replace(/\r\n/g, "\n"));
+  } catch {
+    return noPatch;
+  }
 };
 
 const parseZList = (raw: string): string[] => raw.split("\0").filter((entry) => entry !== "");
