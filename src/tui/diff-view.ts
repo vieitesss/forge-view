@@ -248,7 +248,7 @@ export interface DiffOptions {
   comments?: readonly DiffComment[];
   /** The PR's head commit, and what the Diff writes Notes through: without both, `c` writes nothing. */
   head?: string | null;
-  notes?: NoteActions;
+  notes?: NoteActions | null;
 }
 
 /** A view of a scope's changed files: the tree open at the top, the first file's patch under it. */
@@ -2005,7 +2005,7 @@ function linkAt(view: DiffView): string | null {
 /** What the footer says the Diff's keys do, in the order they matter: the app fits them to the
  * footer and adds the ones every screen answers, so the last entries are the first to give way. */
 export const DIFF_HINTS =
-  "j k scroll · space fold · n N box · ] [ file · } { hunk · s split · V select · c note · w wrap · h l scroll · t tree · r e d x box";
+  "j k scroll · space fold · n N box · ] [ file · } { hunk · s split · V select · c note · w wrap · h l scroll · t tree · r e d x box · a all changes";
 
 /** Every key the Diff answers, for `?`, in the sections the keymap names: the keys that work
  * wherever the Diff has the focus, and the ones each pane answers on its own. The keys every screen
@@ -2014,6 +2014,7 @@ export const DIFF_SECTIONS: readonly HelpSection[] = [
   {
     name: "Diff",
     entries: [
+      ["a", "show all of the pull request's changes"],
       ["tab", "focus tree / diff"],
       ["] / [", "next / previous file"],
       ["} / {", "next / previous hunk"],

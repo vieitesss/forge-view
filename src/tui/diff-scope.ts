@@ -10,8 +10,11 @@ export type DiffScope = { kind: "all" } | { kind: "commit"; commit: Commit };
 /** The scope the Diff opens on: the whole pull request. */
 export const ALL_CHANGES: DiffScope = { kind: "all" };
 
+/** The History entry key of the synthetic All changes entry, which the all-changes scope marks. */
+export const ALL_CHANGES_KEY = "all";
+
 /** The History entry key a scope marks: the synthetic All changes entry, or the commit's own entry. */
-export const scopeKey = (scope: DiffScope): string => (scope.kind === "all" ? "all" : `commit:${scope.commit.oid}`);
+export const scopeKey = (scope: DiffScope): string => (scope.kind === "all" ? ALL_CHANGES_KEY : `commit:${scope.commit.oid}`);
 
 /** A commit's short sha as History and the Diff title write it. */
 const shortSha = (commit: Commit): string => commit.abbreviatedOid || commit.oid.slice(0, 7);

@@ -9,8 +9,12 @@ import { text, truncate, widthOf, wrap, type Frame, type Key, type Rect } from "
 import type { Clock } from "../clock.ts";
 import {
   behindBase,
+  defaultTransport,
   GHOST_AUTHOR,
   type BranchUpdateResult,
+  type ChangedFile,
+  type Commit,
+  type GhTransport,
   type Item,
   type ItemDetail,
   linkRows,
@@ -18,6 +22,7 @@ import {
   type ListedPR,
   type MergeState,
 } from "../github/index.ts";
+import { commitFiles } from "../commit-files.ts";
 import { ago } from "../home.ts";
 import { itemMark, type Tone } from "../marks.ts";
 import { createNote, deleteNote, deleteReply, editNote, editReply, commentsOn, notesOn, openNote, reopenNote, reply, resolveNote, type DiffComment } from "../notes.ts";
@@ -46,7 +51,7 @@ import {
 } from "./diff-view.ts";
 import { boxesOf } from "./diff-notes.ts";
 import { dividerKey, dividerMouse, type Divider, type DividerRoom } from "./divider.ts";
-import { ALL_CHANGES, scopeWords, type DiffScope } from "./diff-scope.ts";
+import { ALL_CHANGES, scopeKey, scopeWords, type DiffScope } from "./diff-scope.ts";
 import { paneLog, type PaneRow, type PaneSink } from "./encode.ts";
 import {
   createHistoryTab,
@@ -71,6 +76,10 @@ import { keepWrap, keyWrap, wrapOf } from "./wrap.ts";
 /** What the footer says while `U`'s question waits: it holds the page, so it says the whole footer
  * and the app adds nothing to it. */
 const CONFIRM_LINE = "Update branch? y/n";
+
+/** What `c` and `V` say on a commit's Diff, where Notes are not offered: the keys are never silent,
+ * and writing is refused rather than placed against a commit the Notes are not anchored to. */
+const NOTES_OFF_COMMIT = "Notes are not written on a commit's changes; press a for all changes";
 
 /** What the footer says to a `U` that arrived while the branch write it asked for still runs. */
 const UPDATING_LINE = "Update already running";
@@ -170,7 +179,8 @@ const historyHelp = (panes: boolean): readonly HelpSection[] => [
   {
     name: "History",
     entries: [
-      ["space", "fold or unfold the entry (a commit is one line)"],
+      ["enter", "show All changes, or the commit, in the Diff"],
+      ["space", "fold or unfold the entry (a commit and All changes are one line)"],
       ["h l", "fold / unfold the entry"],
       ["gd", "a thread: its line in the Diff"],
       ["o / y", "open / copy the entry on GitHub"],
@@ -226,6 +236,7 @@ const DIFF_KEYS: ReadonlySet<string> = new Set([
   "r",
   "e",
   "x",
+  "a",
 ]);
 
 const diffOwns = (key: Key): boolean => {
@@ -292,6 +303,9 @@ export interface ItemDeps extends ScreenDeps {
   poller: Pick<Poller, "status" | "refreshItem" | "refreshRepo">;
   /** Merges the PR's base branch into it: GitHub's Update branch. */
   updateBranch: (repo: string, number: number) => Promise<BranchUpdateResult>;
+  /** GitHub's transport for one commit's changed files, when the page is asked for a commit's Diff;
+   * tests hand in a fake and the app hands in its own. */
+  githubTransport?: GhTransport;
 }
 
 /** What the header says about the base branch: a conflict a person resolves, or a branch to bring up to date. */
@@ -310,6 +324,9 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
     tab: "overview" as Tab,
     /** Which changes the Diff shows: the whole pull request, or one commit. */
     scope: ALL_CHANGES as DiffScope,
+    /** Why the commit the Diff asked for did not arrive, by the sha it was asked for: the body says so
+     * until another scope or another `enter` asks again. */
+    commitError: null as { sha: string; message: string } | null,
     /** The Overview body's first line on screen, and how far it can go. */
     top: 0,
     max: 0,
@@ -355,6 +372,9 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
   /** The store's revision when the view's boxes were read (`Store.revision`): a Note or a reply another
    * caller wrote moves it, so the next draw reads the boxes again. */
   let boxesRevision = "";
+  /** The commit reads in flight, by sha: a second `enter` on the same commit waits for the first
+   * instead of asking GitHub for it twice. */
+  const pendingCommits = new Map<string, Promise<void>>();
 
   const detailNow = (): ItemDetail | null => deps.store.getItem(repo, number)?.value ?? null;
   /** The Item the page draws: the detail's once it lands, else the one the repository's listing
@@ -364,13 +384,18 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
   /** Whether the Allowlist holds this repository: one outside it is never fetched. */
   const isTracked = (): boolean => deps.store.trackedRepositories().includes(repo);
 
-  /** What the Diff's view was built from: the files GitHub sent and the commit the PR's head is at.
-   * A refresh that says the same thing reuses the view, scroll and all. */
-  const stampOf = (detail: ItemDetail): string => {
-    const commit = detail.commits.at(-1)?.oid ?? "";
-    const files = detail.files.map((file) => `${file.path}\u0000${file.additions}\u0000${file.deletions}\u0000${file.patch ?? ""}`);
-    return `${commit}\u0000${files.join("\u0001")}`;
+  /** What the Diff's view was built from: the scope, the files it shows and the commit the links
+   * point at. A refresh that says the same thing reuses the view, scroll and all. */
+  const stampOf = (detail: ItemDetail, files: readonly ChangedFile[]): string => {
+    const commit = state.scope.kind === "commit" ? state.scope.commit.oid : (detail.commits.at(-1)?.oid ?? "");
+    const listed = files.map((file) => `${file.path}\u0000${file.additions}\u0000${file.deletions}\u0000${file.patch ?? ""}`);
+    return `${scopeKey(state.scope)}\u0000${commit}\u0000${listed.join("\u0001")}`;
   };
+
+  /** The files the scope's Diff shows: the pull request's own, or the commit's as the cache holds
+   * them. Null while a commit's files have not arrived, or when they could not. */
+  const scopeFilesOf = (detail: ItemDetail): readonly ChangedFile[] | null =>
+    state.scope.kind === "all" ? detail.files : (deps.store.getCommitFiles(repo, state.scope.commit.oid)?.value ?? null);
 
   /**
    * What the Diff writes Notes through: the owner at the keyboard writes every row the owner may
@@ -392,19 +417,21 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
    * The Diff's view of a PR's files: the store's remembered choices the first time, and the view's
    * own after that, so a refresh that rebuilds it keeps the choices the owner made.
    */
-  function diffFor(detail: ItemDetail): DiffView {
+  function diffFor(detail: ItemDetail, files: readonly ChangedFile[]): DiffView {
+    // A commit's Diff has no boxes: Notes are anchored to the PR's head and its review Comments to
+    // the threads the pull request shows, so neither is placed against a commit's changes.
+    const commitScope = state.scope.kind === "commit";
     // The boxes are the store's Notes and the GitHub Comments the detail carries. The Notes are stamped
     // with the store's own revision, so a Note or a reply another caller wrote — this front end's or the
     // other's — is seen without placing them against the patch on every draw; the Comments come with the
     // detail object, which stands still until a refresh replaces it.
     const notes = deps.store.revision();
     // Every box this detail has, read once: the view keeps them until the store or the detail moves.
-    const comments = (): DiffComment[] => commentsOn(deps.store, repo, number, detail, true);
+    const comments = (): DiffComment[] => (commitScope ? [] : commentsOn(deps.store, repo, number, detail, true));
     const sameDetail = detail === diffFrom;
-    const boxesMoved = !sameDetail || notes !== boxesRevision;
-    // The same detail object says the same files: no stamp to build for them.
-    const files = sameDetail ? diffStamp : stampOf(detail);
-    if (diffView !== null && files === diffStamp) {
+    const boxesMoved = !commitScope && (!sameDetail || notes !== boxesRevision);
+    const stamp = stampOf(detail, files);
+    if (diffView !== null && stamp === diffStamp) {
       // The boxes change under the same view, so the cursor, the folds and the scroll stay put.
       if (boxesMoved) {
         placeBoxes(diffView, boxesOf(comments()));
@@ -427,22 +454,32 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
             wrap: diffView.wrap ? "on" : "off",
             width: diffView.treeWidth === null ? null : String(diffView.treeWidth),
           };
-    diffView = createDiffView(ALL_CHANGES, detail.files, {
+    diffView = createDiffView(state.scope, files, {
       remembered,
       remember: (key, value) => deps.store.putSetting(key, value),
       repo: detail.item.repo,
-      commit: detail.commits.at(-1)?.oid ?? null,
+      // A commit's Diff links its lines at that commit; the pull request's links at its head.
+      commit: state.scope.kind === "commit" ? state.scope.commit.oid : (detail.commits.at(-1)?.oid ?? null),
       comments: comments(),
       // A Note is anchored to the PR's head, which is what says later whether the lines it was written
       // on still stand; the last commit the detail knows is the head of a detail GitHub sent none for.
-      head: detail.headRefOid ?? detail.commits.at(-1)?.oid ?? null,
-      notes: diffNotes,
+      head: commitScope ? null : (detail.headRefOid ?? detail.commits.at(-1)?.oid ?? null),
+      notes: commitScope ? null : diffNotes,
     });
-    diffStamp = files;
+    diffStamp = stamp;
     boxesRevision = notes;
     diffFrom = detail;
     return diffView;
   }
+
+  /** The Diff's own state that only `diffKey` tends dies with every key the page answers itself,
+   * because those keys never reach it: a held `z` is half a fold (`z 1 3 space` folds, it does not
+   * finish a `z space`), and `d`'s question has been left behind with the box it was about. */
+  const forgetDiff = (): void => {
+    if (diffView === null) return;
+    diffView.halfZ = false;
+    diffView.deleting = null;
+  };
 
   /** Every Link this Item has, as its page lists and counts them: one row per Item the Links name. */
   const rowsOf = (item: Item): LinkRow[] => linkRows(item, deps.store.incomingLinks(item.repo, item.number));
@@ -595,7 +632,61 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
    * was on, and the folds and the scroll with it. A page with no detail yet leaves the tab as it
    * stands, and lists nothing.
    */
-  const historyFor = (detail: ItemDetail | null): HistoryTab => (detail === null ? historyTab : refreshHistory(historyTab, detail));
+  const historyFor = (detail: ItemDetail | null): HistoryTab => {
+    historyTab.activeKey = scopeKey(state.scope);
+    return detail === null ? historyTab : refreshHistory(historyTab, detail, detail.item.kind === "pr");
+  };
+
+  /** Asks for the commit's changed files through `commitFiles`, which reads the cache for a sha it
+   * already holds and only fetches a new one; the first request for a sha wins and a second `enter`
+   * waits for it. The cache answers the next draw; a failure is the body's to say. */
+  const loadCommit = (commit: Commit): void => {
+    const sha = commit.oid;
+    if (pendingCommits.has(sha)) return;
+    const leaving = (): void => {
+      pendingCommits.delete(sha);
+      if (state.scope.kind === "commit" && state.scope.commit.oid === sha) deps.redraw();
+    };
+    const work = commitFiles(deps.store, repo, sha, deps.githubTransport ?? defaultTransport, deps.clock)
+      .then((files) => {
+        if (files !== null) return;
+        if (state.scope.kind === "commit" && state.scope.commit.oid === sha) {
+          const message = `${repo} is ${NOT_TRACKED}`;
+          state.commitError = { sha, message };
+          state.notice = noticeOf(deps.clock, `could not load commit: ${message}`);
+        }
+      })
+      .catch((error: unknown) => {
+        if (state.scope.kind === "commit" && state.scope.commit.oid === sha) {
+          const message = error instanceof Error ? error.message : String(error);
+          state.commitError = { sha, message };
+          state.notice = noticeOf(deps.clock, `could not load commit: ${message}`);
+        }
+      })
+      .finally(leaving);
+    pendingCommits.set(sha, work);
+  };
+
+  /** Picks what the Diff shows and, from the History, opens it: All changes or the commit's own files.
+   * A commit already cached draws at once; one not yet read says the page is loading while `loadCommit`
+   * asks. `enter` on the same commit again asks through `commitFiles` only when it fetched nothing
+   * (an error), and otherwise finds the cache. */
+  const chooseScope = (next: DiffScope, open: boolean): true => {
+    const sameScope = scopeKey(state.scope) === scopeKey(next);
+    state.scope = next;
+    historyTab.activeKey = scopeKey(next);
+    if (next.kind === "commit") {
+      if (!sameScope || state.commitError?.sha === next.commit.oid) state.commitError = null;
+      if (open) state.tab = "diff";
+      loadCommit(next.commit);
+      return true;
+    }
+    // All changes has no read to wait for: the detail already carries its files, and its view comes
+    // back from the cache on the next draw.
+    state.commitError = null;
+    if (open) state.tab = "diff";
+    return true;
+  };
 
   /** The header: the state and the ref, the title, then the flags, the base-branch note and the Links.
    * It draws from the Item alone, so a page the listing carries draws all of it before its detail. */
@@ -792,7 +883,25 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
           log.open("diff", box);
           loading(box);
         } else if (box.rows > 0) {
-          const view = diffFor(detail);
+          const files = scopeFilesOf(detail);
+          if (files === null) {
+            // A commit's files have not landed, or the read said why they could not: the Diff's own
+            // pane says so, under the title it would draw them with.
+            const sha = state.scope.kind === "commit" ? state.scope.commit.oid : null;
+            const failed = sha !== null && state.commitError?.sha === sha ? state.commitError.message : null;
+            const word = failed !== null ? `could not load commit: ${failed}` : !isTracked() ? `could not load commit: ${repo} is ${NOT_TRACKED}` : LOADING;
+            const title = titleOf("diff");
+            const border = titleLine(title);
+            const roomy = box.columns >= 3 && box.rows >= 3;
+            log.open("diff", box, roomy ? { bd: "s", t: border } : {});
+            const inner = roomy ? drawPane(frame, box, { title: border, hint: title.number, focused: true }) : box;
+            if (inner.rows > 0 && inner.columns > 0) {
+              text(frame, inner.x, inner.y, truncate(word, inner.columns), muted, inner);
+              log.line(word);
+            }
+            return;
+          }
+          const view = diffFor(detail, files);
           // The composer stands over the whole pane and takes every key: the panes under it give up the
           // border that says the keys are theirs. A pane too small for the box closes it here, before
           // the footer offers keys that could not be typed in.
@@ -896,6 +1005,10 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
    * Diff, the History and the Links list all answer so. */
   function paneAnswer(answer: boolean | PaneIntent, frame: Frame): boolean | Intent {
     if (typeof answer === "boolean") return answer;
+    if (answer.kind === "scope") {
+      if (!hasDiff()) return true;
+      return chooseScope(answer.scope, true);
+    }
     return answerLink(answer, frame, deps.open, (repo, number) => itemScreen(deps, repo, number));
   }
 
@@ -914,7 +1027,8 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
   function revealThread(detail: ItemDetail): void {
     const entry = cursorEntry(historyFor(detail));
     const first = entry?.kind === "thread" ? entry.thread.comments[0] : null;
-    if (first?.path) revealLine(diffFor(detail), first.path, first.line ?? 0);
+    const files = scopeFilesOf(detail);
+    if (first?.path && files !== null) revealLine(diffFor(detail, files), first.path, first.line ?? 0);
   }
 
   /** What the page's own actions act on this key: the Item the page has, the Links it lists, and
@@ -962,18 +1076,12 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
     if (input.name === "mouse") {
       // The Diff's own tab hands the mouse to the Diff, which owns the edge between its panes as it
       // owns their keys; everywhere else the page's two panes take it.
-      if (state.tab === "diff" && detail?.item.kind === "pr") return paneAnswer(diffKey(diffFor(detail), input), frame);
+      if (state.tab === "diff" && detail?.item.kind === "pr") {
+        const files = scopeFilesOf(detail);
+        return files === null ? true : paneAnswer(diffKey(diffFor(detail, files), input), frame);
+      }
       return mouseKey(input, frame);
     }
-
-    // The Diff's own state that only `diffKey` tends dies with every key the page answers itself,
-    // because those keys never reach it: a held `z` is half a fold (`z 1 3 space` folds, it does not
-    // finish a `z space`), and `d`'s question has been left behind with the box it was about.
-    const forgetDiff = (): void => {
-      if (diffView === null) return;
-      diffView.halfZ = false;
-      diffView.deleting = null;
-    };
 
     const tab = (to: Tab): true => {
       state.tab = to;
@@ -990,7 +1098,10 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
       return true;
     }
     if (chord === "gg") {
-      if (state.tab === "diff" && detail?.item.kind === "pr") return diffTop(diffFor(detail));
+      if (state.tab === "diff" && detail?.item.kind === "pr") {
+        const files = scopeFilesOf(detail);
+        return files === null ? true : diffTop(diffFor(detail, files));
+      }
       // `gg` on the History tab is the entry list's first entry, as it is the Diff's first line.
       if (state.tab === "history" && detail) {
         historyToTop(historyFor(detail));
@@ -1016,8 +1127,26 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
     // On its tab the Diff answers its own keys, and keeps the ones it does nothing with out of the
     // app's hands. What it does not answer — `L`, `U`, `R` — falls through to the page's below.
     if (state.tab === "diff" && detail?.item.kind === "pr") {
-      const answer = diffAnswer(diffFor(detail), input, frame);
-      if (answer !== false) return answer;
+      const deleting = diffView !== null && diffView.deleting !== null;
+      const commitScope = state.scope.kind === "commit";
+      // `a` comes back to the whole pull request from a commit's Diff, whichever pane has the keys.
+      if (!deleting && plain && alone && input.text === "a") {
+        forgetDiff();
+        if (diffView !== null) diffView.selection = null;
+        return chooseScope(ALL_CHANGES, false);
+      }
+      // Notes are anchored to the pull request's head: a commit's Diff draws none and refuses to write.
+      if (!deleting && commitScope && plain && alone && (input.text === "c" || input.text === "V")) {
+        forgetDiff();
+        if (diffView !== null) diffView.selection = null;
+        state.notice = noticeOf(deps.clock, NOTES_OFF_COMMIT);
+        return true;
+      }
+      const files = scopeFilesOf(detail);
+      if (files !== null) {
+        const answer = diffAnswer(diffFor(detail, files), input, frame);
+        if (answer !== false) return answer;
+      }
       if (diffOwns(input)) return true;
     }
 
@@ -1206,7 +1335,7 @@ export function keyPage(input: Key, frame: Frame, page: PageActions): boolean | 
 function tabLabel(tab: Tab, detail: ItemDetail | null, open: number): string {
   if (detail === null) return TAB_LABEL[tab];
   if (tab === "history") {
-    const n = historyCount(detail);
+    const n = historyCount(detail, detail.item.kind === "pr");
     return n ? `${TAB_LABEL[tab]} · ${n}` : TAB_LABEL[tab];
   }
   if (tab === "diff") return open ? `${TAB_LABEL[tab]} · ${open}` : TAB_LABEL[tab];
