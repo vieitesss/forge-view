@@ -10,7 +10,7 @@ import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 
 import { systemClock, type Clock } from "../clock.ts";
-import { CACHE_SCHEMA_VERSION, type Item, type ItemDetail, type RepoItems } from "../github/index.ts";
+import { CACHE_SCHEMA_VERSION, type ChangedFile, type Item, type ItemDetail, type RepoItems } from "../github/index.ts";
 import type { NewNote, Note, NoteAnchor, NoteAuthor, NoteReply } from "../notes.ts";
 import { foldRepo, repoId } from "../repo-id.ts";
 
@@ -56,6 +56,13 @@ export interface Store {
   getItem(repo: string, number: number): Cached<ItemDetail> | null;
   /** Stores the detail; refused (false) for a repository not in the Allowlist. */
   putItem(repo: string, number: number, detail: ItemDetail): boolean;
+  /**
+   * One commit's changed files, by repository and sha. A commit never changes, so the row carries
+   * no expiry: the first read of a sha is the only one that asks GitHub.
+   */
+  getCommitFiles(repo: string, sha: string): Cached<ChangedFile[]> | null;
+  /** Stores a commit's changed files; refused (false) for a repository not in the Allowlist. */
+  putCommitFiles(repo: string, sha: string, files: ChangedFile[]): boolean;
   /** An Item's summary, from whichever of its cached detail and its cached repository listing was fetched last. */
   itemSummary(repo: string, number: number): Item | null;
   /**
@@ -124,6 +131,7 @@ export const defaultStorePath = (): string => join(homedir(), ".forge-view", "fo
 
 const repoKey = (repo: string): string => `repo:${repo}`;
 const itemKey = (repo: string, number: number): string => `item:${repo}:${number}`;
+const commitKey = (repo: string, sha: string): string => `commit:${repo}:${sha}`;
 
 const encode = (value: unknown): Uint8Array => Bun.zstdCompressSync(JSON.stringify(value));
 
@@ -422,9 +430,11 @@ export function openStore(
     // was not: GitHub redirects a name it renamed, and track stored the name it answered with.
     if (selectTracked.get(id) === null) return false;
     const prefix = `item:${id}:`;
+    const commitPrefix = `commit:${id}:`;
     deleteRepo.run(id);
     deleteKey(repoKey(id));
     deletePrefix.run(prefix, prefix);
+    deletePrefix.run(commitPrefix, commitPrefix);
     deletePinsRepo.run(id);
     deleteRepoReplies.run(id);
     deleteRepoNotes.run(id);
@@ -640,6 +650,9 @@ export function openStore(
     },
     getItem: (repo, number) => read<ItemDetail>(itemKey(repoId(repo), number)),
     putItem: (repo, number, detail) => writeCache(repoId(repo), itemKey(repoId(repo), number), detail, encode(detail), [detail.item]),
+    getCommitFiles: (repo, sha) => read<ChangedFile[]>(commitKey(repoId(repo), sha)),
+    putCommitFiles: (repo, sha, files) =>
+      writeCache(repoId(repo), commitKey(repoId(repo), sha), files, encode(files), []),
     itemSummary,
     incomingLinks,
     setting: (key) => selectSetting.get(key)?.value ?? null,
