@@ -439,10 +439,10 @@ const HOLD_WRITE_LOCK = `
   const { Database } = require("bun:sqlite");
   const { parentPort, workerData } = require("node:worker_threads");
   const db = new Database(workerData);
-  db.exec("PRAGMA busy_timeout = 0");
-  db.exec("BEGIN IMMEDIATE");
+  db.run("PRAGMA busy_timeout = 0");
+  db.run("BEGIN IMMEDIATE");
   parentPort.postMessage("locked");
-  setTimeout(() => { db.exec("COMMIT"); db.close(); }, 300);
+  setTimeout(() => { db.run("COMMIT"); db.close(); }, 300);
 `;
 
 test("a second handle on the same file gets WAL and waits out a held lock", async () => {

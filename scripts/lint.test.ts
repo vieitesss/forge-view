@@ -12,7 +12,7 @@ test("a test that times its own work is pointed at the counters", () => {
 test("a test that sleeps is pointed at the event and the fake Clock, whatever it waits on", () => {
   expect(flagged("await Bun.sleep(1);")).toContain("fake Clock");
   expect(flagged("await new Promise((resolve) => setTimeout(resolve, 5));")).toContain("fake Clock");
-  expect(flagged("setTimeout(() => { db.exec(\"COMMIT\"); }, 300);")).toContain("fake Clock");
+  expect(flagged("setTimeout(() => { db.run(\"COMMIT\"); }, 300);")).toContain("fake Clock");
   // A delay the line does not spell out could be any delay, so it is not read as no wait.
   expect(flagged("await new Promise((resolve) => setTimeout(resolve, DELAY_MS));")).toContain("fake Clock");
 });
@@ -97,7 +97,7 @@ test("an allowlisted module keeps its re-exports, and the entry covers no other 
 
 test("the one lock hold a message cannot order is allowed, and only that line", () => {
   const store = "src/store/store.test.ts";
-  const lock = 'setTimeout(() => { db.exec("COMMIT"); db.close(); }, 300);';
+  const lock = 'setTimeout(() => { db.run("COMMIT"); db.close(); }, 300);';
 
   expect(messageFor(timingRule, store, lock)).toBeNull();
   // Another timer in the same file, and the same timer in another file, are still violations.
