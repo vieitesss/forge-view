@@ -1,0 +1,177 @@
+import { afterEach, expect, test } from "bun:test";
+import { createTestApp } from "tui";
+
+import { fakeClock } from "../fake-clock.ts";
+import { localBranchSnapshot, type LocalBranch, type LocalPullRequest } from "../local/index.ts";
+import { throwawayRepo, type ThrowawayRepo } from "../local/throwaway.ts";
+import type { OpenLocalBranch, LocalRepoStatus } from "../poller/poller.ts";
+import { openStore } from "../store/index.ts";
+import { screenStack } from "./app.ts";
+import { openLocalBranch } from "./local-view.ts";
+import { LIGHT, usePalette } from "./palette.ts";
+import type { Screen } from "./screen.ts";
+
+const repos: ThrowawayRepo[] = [];
+
+/** Each test cleans up the temporary clone it built, and draws in the light scheme. */
+afterEach(() => {
+  usePalette(LIGHT);
+  for (const repo of repos.splice(0)) repo.cleanup();
+});
+
+const fixture = (): ThrowawayRepo => {
+  const repo = throwawayRepo();
+  repos.push(repo);
+  return repo;
+};
+
+interface LocalTui {
+  repo: ThrowawayRepo;
+  /** Draws again and waits until the screen text contains `wanted`. */
+  waitFor: (wanted: string) => Promise<string>;
+  /** Draws again and returns the whole screen. */
+  text: () => Promise<string>;
+  /** Presses a key and waits until the screen text contains `wanted`. */
+  press: (shortcut: string, wanted: string) => Promise<string>;
+  /** Re-runs the fake poller's Local pass, as its loop does. */
+  refresh: () => Promise<void>;
+  /** The branch the page gave the poller, or null after it closed. */
+  openBranch: () => { repo: string; branch: string } | null;
+  /** Waits for the page's last Local refresh to settle. */
+  ready: () => Promise<void>;
+  /** The screen on top of the stack now. */
+  top: () => Screen;
+  /** Calls the page's stop, as leaving the screen does. */
+  stop: () => void;
+}
+
+/**
+ * The Local branch page over a real throwaway clone: the Store is in memory on a fake clock, and the
+ * poller is a fake that runs the real Local snapshot policy on demand for the open repository.
+ */
+const show = (
+  options: {
+    repo?: ThrowawayRepo;
+    columns?: number;
+    rows?: number;
+    pullRequests?: readonly LocalPullRequest[];
+    branch?: string;
+  } = {},
+): LocalTui => {
+  const repo = options.repo ?? fixture();
+  const repository = repo.remote;
+  const branchName = options.branch ?? repo.branch;
+  const clock = fakeClock();
+  const store = openStore(":memory:", clock);
+  store.track(repository);
+  let branches: LocalBranch[] = [];
+  let fingerprint = "";
+  let pending: Promise<void> = Promise.resolve();
+  let open: OpenLocalBranch | null = null;
+  const listeners = new Set<(repo: string) => void>();
+  let redraw = (): void => {};
+  const wakeWaiters: Array<() => void> = [];
+
+  const refresh = async (): Promise<void> => {
+    const snapshot = await localBranchSnapshot(repo.main, {
+      repository,
+      pullRequests: options.pullRequests ?? [],
+      cachedDefaultBranch: repo.defaultBranch,
+    });
+    if (!snapshot.ok) throw new Error(snapshot.error.message);
+    if (snapshot.value.fingerprint === fingerprint) return;
+    fingerprint = snapshot.value.fingerprint;
+    branches = snapshot.value.branches;
+    for (const listener of listeners) listener(repository);
+  };
+
+  const page = openLocalBranch(
+    {
+      store,
+      poller: {
+        status: () => ({ repos: [], backedOffUntil: null }),
+        refreshRepo: async () => {},
+        refreshLocal: () => {
+          pending = refresh();
+          return pending;
+        },
+        localStatus: (): LocalRepoStatus[] => [{ repo: repository, branches, lastError: null }],
+        subscribeLocalChanges: (listener) => {
+          listeners.add(listener);
+          return () => listeners.delete(listener);
+        },
+        setOpenLocalBranch: (next) => {
+          open = next;
+        },
+      },
+      clock,
+      open: () => {},
+      redraw: () => redraw(),
+    },
+    repository,
+    branchName,
+  );
+
+  const home: Screen = {
+    breadcrumb: () => ["Home"],
+    draw: () => null,
+    key: () => ({ kind: "push", screen: page }),
+    hints: () => "",
+    encode: () => ({ stack: { s: "home" }, panes: [] }),
+    helpTitle: () => "",
+    help: () => [],
+  };
+  const stack = screenStack(home, { quit: () => {}, clock });
+  const app = createTestApp({ columns: options.columns ?? 200, rows: options.rows ?? 40, view: stack.view, keys: stack.key });
+  redraw = () => {
+    app.frame.redraw();
+    for (const wake of wakeWaiters.splice(0)) wake();
+  };
+  app.press("enter");
+
+  const text = (): string => {
+    app.frame.redraw();
+    app.settle();
+    return app.screen().join("\n");
+  };
+  const waitFor = async (wanted: string): Promise<string> => {
+    let shown = text();
+    while (!shown.includes(wanted)) {
+      // The page asks for a redraw when its poller snapshot or its async git reads land.
+      await new Promise<void>((resolve) => wakeWaiters.push(resolve));
+      shown = text();
+    }
+    return shown;
+  };
+  return {
+    repo,
+    text: async () => text(),
+    waitFor,
+    press: async (shortcut, wanted) => {
+      app.press(shortcut);
+      return waitFor(wanted);
+    },
+    refresh,
+    openBranch: () => open,
+    ready: () => pending,
+    top: () => stack.screens().at(-1)!,
+    stop: () => stack.stop(),
+  };
+};
+
+test("the Local branch page opens with its breadcrumb, tabs and the branch it names to the poller", async () => {
+  const tui = show({ columns: 120, rows: 30 });
+  const shown = await tui.waitFor("2 History");
+
+  expect(shown).toContain("Home › acme/widgets › feature");
+  expect(shown).toContain("3 All changes");
+  expect(shown).toContain("2 History");
+  expect(tui.top().helpTitle?.()).toBe("Keys on the Diff");
+
+  await tui.press("2", "2 History");
+  expect(tui.top().helpTitle?.()).toBe("Keys on the History");
+  expect(tui.openBranch()).toEqual({ repo: "acme/widgets", branch: "feature" });
+  await tui.ready();
+  tui.stop();
+  expect(tui.openBranch()).toBeNull();
+});
