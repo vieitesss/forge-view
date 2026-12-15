@@ -4,6 +4,7 @@ import { createTestApp, defaultTheme, widthOf, type Color } from "tui";
 import type { ChangedFile } from "../github/index.ts";
 import { EPOCH } from "../fake-clock.ts";
 import { whenHighlighted } from "../highlight.ts";
+import { bordersOf } from "./borders-testing.ts";
 import { DIFF_HINTS, DIFF_SECTIONS, builtLineLists, createDiffView, diffKey, diffTop, drawDiff, measuredBreaks, measuredHeights, revealLine, truncateMiddle, type DiffRemembered } from "./diff-view.ts";
 import { FRAME_LINES, tokenisedLines } from "../diff-ink.ts";
 import { DARK, LIGHT, palette, usePalette } from "./palette.ts";
@@ -429,27 +430,6 @@ const context = (count: number): string =>
 const scrollableFiles = (count: number): ChangedFile[] =>
   Array.from({ length: count }, (_, i) => changed(`src/app/file${i}.ts`, context(2)));
 
-/** The top and bottom borders of the box the Diff draws `title` on, wherever it stands: the row its
- * top-left corner is on, and the row under it that closes the box on the same column, each cut to
- * the box's own cells so a pane drawn beside it says nothing for it. */
-const bordersOf = (screen: Screen, title: string): { top: string; bottom: string } => {
-  const lines = screen.draw();
-  const top = lines.findIndex((line) => line.includes(title) && /[┌┏]/u.test(line));
-  expect(top, `a box titled ${title}`).toBeGreaterThan(-1);
-  const line = lines[top]!;
-  const named = line.indexOf(title);
-  // The box the title is on: the corner it opens with, and the one that closes the same box, so a
-  // pane drawn beside it says nothing for it.
-  let left = named;
-  while (left > 0 && line[left] !== "┌" && line[left] !== "┏") left -= 1;
-  let right = named;
-  while (right < line.length && line[right] !== "┐" && line[right] !== "┓") right += 1;
-  const cut = (row: string): string => row.slice(left, right + 1);
-  const bottom = lines.findIndex((row, y) => y > top && (row[left] === "└" || row[left] === "┗"));
-  expect(bottom, `the foot of ${title}`).toBeGreaterThan(top);
-  return { top: cut(line), bottom: cut(lines[bottom]!) };
-};
-
 test("the Diff's panes say in their own borders what their scroll leaves out", () => {
   // The Diff's two panes, at both widths the page draws it at. A pane marks a side only once it has
   // scrolled that way, and the marks are on its own box, beside the title it carries.
@@ -458,29 +438,29 @@ test("the Diff's panes say in their own borders what their scroll leaves out", (
     const screen = show({ columns, rows: 24, files: scrollableFiles(40), title: { number: "3", words: "Diff" } });
 
     // The Diff's tree, where the keys open, over more files than its pane holds.
-    const files = bordersOf(screen, "Files");
+    const files = bordersOf(screen.draw(), "Files");
     expect(files.top, where).not.toContain("↑");
     expect(files.bottom, where).toMatch(/↓ \d+ more lines/);
     screen.press("G");
-    const lastFile = bordersOf(screen, "Files");
+    const lastFile = bordersOf(screen.draw(), "Files");
     expect(lastFile.top, where).toMatch(/↑ \d+ more lines/);
     expect(lastFile.bottom, where).not.toContain("↓");
 
     // The code pane beside it, keeping the tab's title in the border it marks.
     screen.press("tab");
-    const code = bordersOf(screen, "3 Diff");
+    const code = bordersOf(screen.draw(), "3 Diff");
     expect(code.top, where).toContain("3 Diff");
     expect(code.top, where).not.toContain("↑");
     expect(code.bottom, where).toMatch(/↓ \d+ more lines/);
     screen.press("G");
-    const end = bordersOf(screen, "3 Diff");
+    const end = bordersOf(screen.draw(), "3 Diff");
     expect(end.top, where).toContain("3 Diff");
     expect(end.top, where).toMatch(/↑ \d+ more lines/);
     expect(end.bottom, where).not.toContain("↓");
 
     // With the tree hidden the code pane takes the page and says the same in its own borders.
     screen.press("t");
-    const alone = bordersOf(screen, "3 Diff");
+    const alone = bordersOf(screen.draw(), "3 Diff");
     expect(alone.top, where).toContain("3 Diff");
     expect(alone.top, where).toMatch(/↑ \d+ more lines/);
     expect(alone.bottom, where).not.toContain("↓");
