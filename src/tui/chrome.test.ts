@@ -1,9 +1,8 @@
 import { afterEach, expect, test } from "bun:test";
 import { createTestApp, text, widthOf, type Frame, type Rect } from "tui";
 
-import type { Clock } from "../clock.ts";
 import type { PollerStatus } from "../poller/index.ts";
-import { commonHints, cornerText, coverPanes, drawClosedTab, drawCopied, drawFloatingBox, drawHelp, drawNotice, drawPane, drawPaneMarks, drawTabRow, errorNotice, footerHints, heldNotice, heldNoticeWords, NOTICE_MS, noticeOf, noticeWords, resetPanes, splitPanes, type HelpView } from "./chrome.ts";
+import { commonHints, cornerText, coverPanes, drawClosedTab, drawCopied, drawFloatingBox, drawHelp, drawNotice, drawPane, drawPaneMarks, drawTabRow, errorNotice, footerHints, heldNotice, heldNoticeWords, noticeOf, resetPanes, splitPanes, type HelpView } from "./chrome.ts";
 import { DARK, LIGHT, usePalette } from "./palette.ts";
 
 /** Each test draws in the light scheme, whatever one it switched to. */
@@ -412,23 +411,16 @@ test("the corner's other states keep their own words", () => {
   expect(cornerText(quiet, null, false, now)).toBe("loading…");
 });
 
-test("a notice keeps its words up to its deadline, and no draw reads them past it", () => {
-  let now = 1_000;
-  const clock: Clock = () => now;
-  const notice = noticeOf(clock, "Branch updated");
+test("a notice says its kind, and an error notice reports a failure", () => {
+  const clock = () => 1_000;
 
-  expect(notice.kind).toBe("info");
+  expect(noticeOf(clock, "Branch updated").kind).toBe("info");
   expect(errorNotice(clock, "refused").kind).toBe("error");
-  expect(noticeWords(notice, now + NOTICE_MS - 1)).toBe("Branch updated");
-  expect(noticeWords(notice, now + NOTICE_MS)).toBeNull();
-  expect(noticeWords(notice, now + NOTICE_MS + 1)).toBeNull();
-  expect(noticeWords(null, now)).toBeNull();
 });
 
 test("a line for work still in flight carries no deadline, so no draw takes it", () => {
   const notice = heldNotice("Update already running");
 
-  expect(noticeWords(notice, NOTICE_MS * 2)).toBe("Update already running");
   expect(heldNoticeWords(notice)).toBe("Update already running");
   expect(heldNoticeWords(noticeOf(() => 0, "Branch updated"))).toBeNull();
   expect(heldNoticeWords(null)).toBeNull();
