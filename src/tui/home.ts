@@ -8,7 +8,7 @@
 
 import { center, text, truncate, widthOf, wrap, type Frame, type Key, type Rect, type StyleInput } from "tui";
 
-import { linkRows, type Item, type LinkRow, type ListedPR } from "../github/index.ts";
+import type { Item, ListedPR } from "../github/index.ts";
 import { NOTHING_TITLE, NO_REPOSITORIES_LINE, NO_REPOSITORIES_TITLE, homeEntries, homeSection, nothingLine } from "../home.ts";
 import type { LocalBranch } from "../local/index.ts";
 import { UNCOMMITTED_MARK } from "../marks.ts";
@@ -16,7 +16,7 @@ import { cornerText } from "./chrome.ts";
 import { paneLog, type PaneSink } from "./encode.ts";
 import { drawn } from "./icons.ts";
 import { drawItem, inside } from "./item-list.ts";
-import { createLinksOverlay, LINKS_HELP } from "./links-tab.ts";
+import { createLinksOverlay } from "./links-tab.ts";
 import { ITEM_ROWS, createListScreen, listColumns, tabHint, type ListSpec, type PaneFocus } from "./list-screen.ts";
 import { markdownLines } from "./markdown.ts";
 import { palette } from "./palette.ts";
@@ -264,17 +264,9 @@ export function homeScreen(deps: HomeDeps): Screen {
    * is on screen, or one built now when nothing has drawn yet. */
   const current = (): Model => drawn ?? modelOf();
 
-  /** Every Link the focused Item has, as its page lists them: one row per Item the Links name, its
-   * own Links and the ones pointing at it. */
-  const rowsOf = (item: Item): LinkRow[] => linkRows(item, deps.store.incomingLinks(item.repo, item.number));
-
-  /** The Links list `L` opens over the Preview, and what its box reads of the store. */
+  /** The Links list `L` opens over the Preview. */
   const links = createLinksOverlay({
-    rows: rowsOf,
-    cache: {
-      item: (repo, number) => deps.store.itemSummary(repo, number),
-      openPRs: (repo) => deps.store.getRepo(repo)?.value.openPRs ?? [],
-    },
+    store: deps.store,
     open: deps.open,
     item: deps.item,
   });
@@ -387,7 +379,7 @@ export function homeScreen(deps: HomeDeps): Screen {
       // draws: a terminal with no room for one whole Link leaves the panes the border that marks them.
       const boxed = links.box(frame, columns.preview ?? columns.list, itemOf(pane.focusedStop(model.rows).stop));
       pane.draw(frame, columns, model.rows, now, LIST_TITLE, log);
-      links.draw(frame, boxed);
+      links.draw(frame, boxed, log);
     }
     // Nothing on the screen still ages the store's listings; only an empty Allowlist has no age.
     return model.tracked ? cornerText(deps.poller.status(), model.oldest, state.reloading, now) : null;
@@ -498,7 +490,7 @@ export function homeScreen(deps: HomeDeps): Screen {
           ["y", "copy the link"],
         ],
       },
-      ...(links.isOpen() ? LINKS_HELP : []),
+      ...links.help(),
     ];
   };
 

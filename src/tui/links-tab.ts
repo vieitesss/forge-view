@@ -5,8 +5,9 @@
 
 import { inset, text, truncate, widthOf, type Frame, type Key, type Rect, type StyleInput } from "tui";
 
-import type { Item, LinkKind, LinkRow, ListedPR } from "../github/index.ts";
+import { linkRows, type Item, type LinkKind, type LinkRow, type ListedPR } from "../github/index.ts";
 import { itemMark } from "../marks.ts";
+import type { Store } from "../store/index.ts";
 import { coverPanes, drawFloatingBox } from "./chrome.ts";
 import { markCodes, type PaneSink } from "./encode.ts";
 import { drawn, flagSlots } from "./icons.ts";
@@ -19,7 +20,7 @@ import type { HelpSection, Intent, ItemOpener, PaneIntent } from "./screen.ts";
 const LINKS_KEYS = "Links: j k move · enter l open · o y link · esc L close";
 
 /** The `?` section the Links list adds while it holds the keys, under the heading the keymap names. */
-export const LINKS_HELP: readonly HelpSection[] = [
+const LINKS_HELP: readonly HelpSection[] = [
   {
     name: "Links list",
     entries: [
@@ -33,29 +34,29 @@ export const LINKS_HELP: readonly HelpSection[] = [
 
 /** Where the Links list stands: whether it is over the page, the Link its keys are on, and its first
  * drawn line. */
-export interface LinksTab {
+interface LinksTab {
   open: boolean;
   focus: number;
   top: number;
 }
 
 /** What the box reads of the page's cache: the Item a Link names — the title and the mark its two
- * rows draw — and the open PRs of its repository, which its three flag slots read. This module
- * never reads the store itself, as the Diff's does not. */
-export interface LinksCache {
+ * rows draw — and the open PRs of its repository, which its three flag slots read. The overlay
+ * builds it from the store; the box primitives read it as they draw and answer keys. */
+interface LinksCache {
   item(repo: string, number: number): Item | null;
   openPRs(repo: string): readonly ListedPR[];
 }
 
 /** A Links overlay with nothing on it: the page opens it on the first Link it has. */
-export const createLinksTab = (): LinksTab => ({ open: false, focus: 0, top: 0 });
+const createLinksTab = (): LinksTab => ({ open: false, focus: 0, top: 0 });
 
 /** What the footer says while the list holds the page, and nothing while it does not. */
-export const linksFooter = (tab: LinksTab): string | null => (tab.open ? LINKS_KEYS : null);
+const linksFooter = (tab: LinksTab): string | null => (tab.open ? LINKS_KEYS : null);
 
 /** Puts the list over the page, its keys on the first Link: says whether there was one to open. The
  * box it needs is the frame's to draw: a list that has no room for one closes on the next frame. */
-export function openLinks(tab: LinksTab, rows: readonly LinkRow[]): boolean {
+function openLinks(tab: LinksTab, rows: readonly LinkRow[]): boolean {
   if (!rows.length) return false;
   tab.open = true;
   tab.focus = 0;
@@ -95,7 +96,7 @@ export interface LinksBox {
  * where it is. Null with no Link to list, or no room for one whole Link — its two rows — so the page
  * draws no box at all.
  */
-export function linksBox(pane: Rect, bottom: number, rows: readonly LinkRow[], item: Item, cache: LinksCache): LinksBox | null {
+function linksBox(pane: Rect, bottom: number, rows: readonly LinkRow[], item: Item, cache: LinksCache): LinksBox | null {
   if (!rows.length) return null;
   const listed = ordered(rows);
   const lines = linesOf(listed);
@@ -119,7 +120,7 @@ export function linksBox(pane: Rect, bottom: number, rows: readonly LinkRow[], i
 
 /** Draws the Links list `boxed` laid out: the box's border with its title and count, and the lines it
  * holds, scrolled so the whole focused Link stays in it. */
-export function drawLinks(tab: LinksTab, frame: Frame, boxed: LinksBox, cache: LinksCache, log?: PaneSink): void {
+function drawLinks(tab: LinksTab, frame: Frame, boxed: LinksBox, cache: LinksCache, log?: PaneSink): void {
   const { styles, theme } = frame;
   const { item, box, over, rows, lines, label, count } = boxed;
   // The box takes the keys, so its border is the heavy square one, and the file names it by what its
@@ -206,7 +207,7 @@ const focusedLink = (tab: LinksTab, rows: readonly LinkRow[]): LinkRow | null =>
  * GitHub redirects that to the pull request a PR's number names — so the keys act on a Link whose
  * Item no page has ever fetched. False for any other key, and with no Link under the keys.
  */
-export function linkKey(tab: LinksTab, input: Key, rows: readonly LinkRow[], cache: LinksCache): PaneIntent | false {
+function linkKey(tab: LinksTab, input: Key, rows: readonly LinkRow[], cache: LinksCache): PaneIntent | false {
   const plain = !input.ctrl && !input.alt && input.alone;
   if (!plain || (input.text !== "o" && input.text !== "y")) return false;
   const row = focusedLink(tab, rows);
@@ -221,7 +222,7 @@ export function linkKey(tab: LinksTab, input: Key, rows: readonly LinkRow[], cac
  * the Item it names on GitHub and `y` copies it. The Item page and Home answer the list the same
  * way, and neither owns it: this is the one implementation.
  */
-export function answerLink(answer: PaneIntent, frame: Frame, open: (url: string) => void, item: ItemOpener): Intent | true {
+function answerLink(answer: PaneIntent, frame: Frame, open: (url: string) => void, item: ItemOpener): Intent | true {
   if (answer.kind === "scope") return true;
   if (answer.kind === "push") return { kind: "push", screen: item(answer.repo, answer.number) };
   if (answer.kind === "open") {
@@ -238,7 +239,7 @@ export function answerLink(answer: PaneIntent, frame: Frame, open: (url: string)
  * as it does everywhere else. `enter` and `l` say which Item the page puts on top of this one, and the
  * page does it, as it does the Diff's and the History's own answers.
  */
-export function keyLinks(tab: LinksTab, input: Key, rows: readonly LinkRow[]): boolean | PaneIntent {
+function keyLinks(tab: LinksTab, input: Key, rows: readonly LinkRow[]): boolean | PaneIntent {
   const plain = !input.ctrl && !input.alt;
   const links = ordered(rows);
   const last = links.length - 1;
@@ -334,14 +335,12 @@ function linesOf(rows: readonly LinkRow[]): ListLine[] {
   return lines;
 }
 
-/** What a list screen's Links list reads: every Link of an Item as its page lists them, what the box
- * knows of the Items they name, how a Link is opened on GitHub, and the Item opener the screen
- * pushes with. */
+/** What a list screen's Links list reads: the store it gets every Link and cache entry from, how a
+ * Link is opened on GitHub, and the Item opener the screen pushes with. */
 export interface LinksOverlayDeps {
-  /** Every Link of `item`: its own, and the ones that point at it. */
-  rows(item: Item): readonly LinkRow[];
-  /** What the box reads of the screen's cache. */
-  cache: LinksCache;
+  /** The store the list reads: every Link of `item`, its own and the ones that point at it, the Item
+   * each Link names, and the open PRs of its repository. */
+  store: Pick<Store, "incomingLinks" | "itemSummary" | "getRepo">;
   /** Opens a URL in the browser, for `o` and `y` on a Link. */
   open: (url: string) => void;
   /** The screen's own Item opener, for the Item a Link names: it goes on that screen's stack. */
@@ -359,22 +358,34 @@ export interface LinksOverlay {
   isOpen(): boolean;
   /** Opens the list on `item`: false, opening nothing, for an Item with no Links. */
   open(item: Item): boolean;
+  /** How many rows the list draws for `item`, as the page's count names it. */
+  count(item: Item): number;
   /** Closes a list the keys have left, before they reach it: a screen asks this as it reads a key,
    * and the box asks it again as it draws. */
   sync(stop: Item | null): void;
   /** The box the list draws over `pane`, closed and null where that leaves no room for one. It says
    * the panes under the box are covered, so it is asked before they draw. */
   box(frame: Frame, pane: Rect, stop: Item | null): LinksBox | null;
-  /** Draws the box, after the panes it stands over have drawn. */
-  draw(frame: Frame, boxed: LinksBox | null): void;
+  /** Draws the box, after the panes it stands over have drawn, recording its rows when a log is
+   * given. */
+  draw(frame: Frame, boxed: LinksBox | null, log?: PaneSink): void;
   /** One key while the list holds the screen. */
   key(input: Key, frame: Frame, item: Item): boolean | Intent;
   /** What the footer says while the list holds the screen, and nothing while it does not. */
   footer(): string | null;
+  /** The `?` section the list adds while it holds the screen, and nothing while it does not. */
+  help(): readonly HelpSection[];
 }
 
 export function createLinksOverlay(deps: LinksOverlayDeps): LinksOverlay {
   const tab = createLinksTab();
+  /** Every Link of `item`: its own, and the ones that point at it. */
+  const rowsOf = (item: Item): readonly LinkRow[] => linkRows(item, deps.store.incomingLinks(item.repo, item.number));
+  /** What the box reads of the store: the Item each Link names, and its repository's open PRs. */
+  const cache: LinksCache = {
+    item: (repo, number) => deps.store.itemSummary(repo, number),
+    openPRs: (repo) => deps.store.getRepo(repo)?.value.openPRs ?? [],
+  };
   /** The Item the list was opened on: a refresh can move the keys to another row, or take this one off
    * the screen, and the list it holds belongs to that Item and no other. */
   let openedOn: Item | null = null;
@@ -387,20 +398,21 @@ export function createLinksOverlay(deps: LinksOverlayDeps): LinksOverlay {
   return {
     isOpen: () => tab.open,
     open(item) {
-      if (!openLinks(tab, deps.rows(item))) return false;
+      if (!openLinks(tab, rowsOf(item))) return false;
       openedOn = item;
       return true;
     },
+    count: (item) => rowsOf(item).length,
     sync(stop) {
       if (tab.open && !standsOn(stop)) close();
     },
     box(frame, pane, stop) {
       if (tab.open && !standsOn(stop)) close();
-      const item = standsOn(stop) ? openedOn : null;
+      const item = standsOn(stop) ? stop : null;
       if (item === null) return null;
       // The box stands inside the pane's border, and no taller than the pane's foot.
       const inside = inset(pane, 1);
-      const boxed = linksBox(inside, inside.y + inside.rows, deps.rows(item), item, deps.cache);
+      const boxed = linksBox(inside, inside.y + inside.rows, rowsOf(item), item, cache);
       if (boxed === null) {
         close();
         return null;
@@ -408,17 +420,18 @@ export function createLinksOverlay(deps: LinksOverlayDeps): LinksOverlay {
       coverPanes(frame);
       return boxed;
     },
-    draw(frame, boxed) {
-      if (boxed) drawLinks(tab, frame, boxed, deps.cache);
+    draw(frame, boxed, log) {
+      if (boxed) drawLinks(tab, frame, boxed, cache, log);
     },
     key(input, frame, item) {
-      const rows = deps.rows(item);
+      const rows = rowsOf(item);
       const answer = keyLinks(tab, input, rows);
       if (typeof answer === "object") return answerLink(answer, frame, deps.open, deps.item);
       if (answer) return true;
-      const link = linkKey(tab, input, rows, deps.cache);
+      const link = linkKey(tab, input, rows, cache);
       return link === false ? false : answerLink(link, frame, deps.open, deps.item);
     },
     footer: () => linksFooter(tab),
+    help: () => (tab.open ? LINKS_HELP : []),
   };
 }

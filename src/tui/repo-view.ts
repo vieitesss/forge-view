@@ -8,7 +8,7 @@
 import { split, text, wrap, type Frame, type Key, type Rect } from "tui";
 
 import type { RepoItems } from "../github/index.ts";
-import { linkRows, type Item } from "../github/index.ts";
+import type { Item } from "../github/index.ts";
 import { CLOSED_WINDOW, NO_CLOSED_ISSUES, NO_CLOSED_PRS, NO_OPEN_ISSUES, NO_OPEN_PRS } from "../repo.ts";
 import { togglePin, untrack, untrackPrompt } from "../track.ts";
 import { cornerText, drawTabRow } from "./chrome.ts";
@@ -16,7 +16,7 @@ import { paneLog, type PaneSink } from "./encode.ts";
 import { drawItem, inside, type ItemRow } from "./item-list.ts";
 import { NOT_TRACKED } from "./item-view.ts";
 import { createListScreen, ITEM_ROWS, listColumns, tabHint, type ListSpec, type PaneFocus } from "./list-screen.ts";
-import { createLinksOverlay, LINKS_HELP } from "./links-tab.ts";
+import { createLinksOverlay } from "./links-tab.ts";
 import { markdownLines } from "./markdown.ts";
 import { palette } from "./palette.ts";
 import { drawPreview, previewSubject } from "./preview.ts";
@@ -198,13 +198,9 @@ export function repoScreen(deps: RepoDeps): Screen {
     deps,
   );
 
-  /** Every Link of an Item, as its page lists them, for the Links list `L` opens. */
+  /** The Links list `L` opens over the Preview. */
   const links = createLinksOverlay({
-    rows: (item) => linkRows(item, deps.store.incomingLinks(item.repo, item.number)),
-    cache: {
-      item: (repo, number) => deps.store.itemSummary(repo, number),
-      openPRs: (repo) => deps.store.getRepo(repo)?.value.openPRs ?? [],
-    },
+    store: deps.store,
     open: deps.open,
     item: deps.item,
   });
@@ -271,7 +267,7 @@ export function repoScreen(deps: RepoDeps): Screen {
     // The pane names the list the tab on screen shows, in the same words the tab strip uses: `Open
     // PRs` over a `PRs · open` tab. Another tab, or the other list of this one, renames the pane.
     pane.draw(frame, { list, preview }, model.rows, now, `${LIST_NAME[state.list[state.tab]]} ${TAB_NAME[state.tab]}`, log);
-    links.draw(frame, linksBoxed);
+    links.draw(frame, linksBoxed, log);
 
     // A repository outside the Allowlist has nothing coming: the corner does not say loading.
     return isTracked() ? cornerText(deps.poller.status(), model.fetchedAt, state.reloading, now) : null;
@@ -389,7 +385,7 @@ export function repoScreen(deps: RepoDeps): Screen {
         ["y", "copy the link"],
       ],
     },
-    ...(links.isOpen() ? LINKS_HELP : []),
+    ...links.help(),
   ];
 
   return {

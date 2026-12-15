@@ -1,14 +1,14 @@
 import { afterEach, expect, test } from "bun:test";
-import { createTestApp, type Frame } from "tui";
+import { createTestApp } from "tui";
 
 import { fakeClock } from "../fake-clock.ts";
 import { fullIssue, fullPR } from "../fixtures.ts";
-import { linkRows, type FullItem, type Item, type ItemDetail, type Link, type LinkRow, type ListedPR } from "../github/index.ts";
+import type { FullItem, Item, ItemDetail, Link, ListedPR } from "../github/index.ts";
 import { openStore } from "../store/index.ts";
 import type { Store } from "../store/index.ts";
 import { NF } from "./icons.ts";
-import { coverPanes } from "./chrome.ts";
-import { createLinksTab, drawLinks, keyLinks, linksBox, linksFooter, openLinks, type LinksBox, type LinksCache, type LinksTab } from "./links-tab.ts";
+import { createLinksOverlay, type LinksOverlay } from "./links-tab.ts";
+import type { Screen as TuiScreen } from "./screen.ts";
 import { LIGHT, DARK, palette, usePalette } from "./palette.ts";
 
 /** Each test draws in the light scheme, whatever one it switched to. */
@@ -66,7 +66,7 @@ const focused = (page: Screen, ref: string): boolean => {
 
 interface Screen {
   app: ReturnType<typeof createTestApp>;
-  tab: LinksTab;
+  overlay: LinksOverlay;
   /** The cache the box reads its titles, its marks and its flag slots from. */
   store: Store;
   /** Every Item the list named for the page to open over this one, in order. */
@@ -86,42 +86,35 @@ const show = (options: { columns?: number; rows?: number; repo?: string; number?
   const repo = options.repo ?? "acme/busy";
   const number = options.number ?? 7;
   const store = openStore(":memory:", fakeClock());
-  const tab = createLinksTab();
   const pushed: Array<{ repo: string; number: number }> = [];
   const item = (): Item | null => store.getItem(repo, number)?.value.item ?? null;
-  const rows = (): LinkRow[] => {
-    const self = item();
-    return self === null ? [] : linkRows(self, store.incomingLinks(repo, number));
-  };
-  const cache: LinksCache = { item: (at, n) => store.itemSummary(at, n), openPRs: (at) => store.getRepo(at)?.value.openPRs ?? [] };
-  /** The box the list stands over this frame: as wide as the pane the harness gives it, one column
-   * in from the page's edge on each side, as tall as the frame's rows. */
-  const fit = (frame: Frame): LinksBox | null => {
-    const self = item();
-    if (self === null) return null;
-    const pane = { ...frame.rect, x: frame.rect.x + 1, columns: Math.max(0, frame.rect.columns - 2) };
-    return linksBox(pane, pane.y + pane.rows, rows(), self, cache);
-  };
+  const overlay = createLinksOverlay({
+    store,
+    open: () => {},
+    item: (at, n) => {
+      pushed.push({ repo: at, number: n });
+      return {} as TuiScreen;
+    },
+  });
   const app = createTestApp({
     columns: options.columns ?? 120,
     rows: options.rows ?? 30,
     view: (frame) => {
-      if (!tab.open) return;
-      const boxed = fit(frame);
-      if (boxed === null) return;
-      // The box takes the keys, so the pass says the panes under it gave their border up first.
-      coverPanes(frame);
-      drawLinks(tab, frame, boxed, cache);
+      const self = item();
+      if (self === null) return;
+      // The overlay places the box one cell inside the pane it is given; the harness's box stands
+      // inside the page's edge on both sides and fills its rows, so hand it that pane around it.
+      const inside = { ...frame.rect, x: frame.rect.x + 1, columns: Math.max(0, frame.rect.columns - 2) };
+      const pane = { x: inside.x - 1, y: inside.y - 1, columns: inside.columns + 2, rows: inside.rows + 2 };
+      const boxed = overlay.box(frame, pane, self);
+      if (boxed) overlay.draw(frame, boxed);
     },
-    keys: (key) => {
+    keys: (key, frame) => {
+      const self = item();
+      if (self === null) return false;
       // `L` opens the list, as the page's own key does; once it is over the page it answers every key.
-      if (!tab.open) return !key.ctrl && !key.alt && key.alone && key.text === "L" ? openLinks(tab, rows()) : false;
-      const answer = keyLinks(tab, key, rows());
-      if (typeof answer !== "object") return answer;
-      // The list names the Item the page opens; it has no URL answer of its own.
-      if (answer.kind !== "push") return false;
-      pushed.push({ repo: answer.repo, number: answer.number });
-      return true;
+      if (!overlay.isOpen()) return !key.ctrl && !key.alt && key.alone && key.text === "L" ? overlay.open(self) : false;
+      return overlay.key(key, frame, self) !== false;
     },
   });
   const settle = (): string[] => {
@@ -131,7 +124,7 @@ const show = (options: { columns?: number; rows?: number; repo?: string; number?
   };
   return {
     app,
-    tab,
+    overlay,
     store,
     pushed,
     screen: settle,
@@ -449,11 +442,11 @@ test("a Closing Link another PR records reads from this PR's side, naming it", (
 test("the list's footer line says its keys while it holds the page, and nothing once it does not", () => {
   const page = linked();
 
-  expect(linksFooter(page.tab)).toBeNull();
+  expect(page.overlay.footer()).toBeNull();
 
   page.app.press("L");
-  expect(linksFooter(page.tab)).toBe("Links: j k move · enter l open · o y link · esc L close");
+  expect(page.overlay.footer()).toBe("Links: j k move · enter l open · o y link · esc L close");
 
   page.app.press("escape");
-  expect(linksFooter(page.tab)).toBeNull();
+  expect(page.overlay.footer()).toBeNull();
 });
