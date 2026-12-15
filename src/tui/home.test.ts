@@ -10,6 +10,8 @@ import { openStore } from "../store/index.ts";
 import type { Store } from "../store/index.ts";
 import { screenStack } from "./app.ts";
 import { COPIED_MS } from "./chrome.ts";
+import { tuiSettings } from "./debug.ts";
+import { writeDebugComment } from "./debug-testing.ts";
 import { homeScreen } from "./home.ts";
 import { DARK, LIGHT, palette, usePalette } from "./palette.ts";
 import { PREVIEW_MIN_COLUMNS } from "./preview.ts";
@@ -58,6 +60,12 @@ interface Screen {
   pushed: string[];
   /** Every URL `o` opened on GitHub, in order. */
   opened: string[];
+  /** Every Debug comment the sink took, in order: the file's name and the JSON that went into it. */
+  written: { fileName: string; text: string }[];
+  /** Presses one key and answers the screen after it. */
+  press: (shortcut: string) => string;
+  /** Types into whatever has the keys, and answers the screen after it. */
+  type: (words: string) => string;
   /** How many times Home asked to end the app. */
   quits: () => number;
   /** Holds `refreshRepo` open: `release` lets the reload land. */
@@ -72,13 +80,14 @@ interface Screen {
  * Home on a test app: an in-memory store on a fake clock, a poller that never reaches GitHub, and
  * a redraw that the test drives. `errors` is what the poller's `status()` reports per repository.
  */
-const show = (options: { columns?: number; rows?: number; warning?: string | null; errors?: Record<string, string>; reloadHangs?: boolean; store?: Store } = {}): Screen => {
+const show = (options: { columns?: number; rows?: number; warning?: string | null; errors?: Record<string, string>; reloadHangs?: boolean; store?: Store; debug?: boolean } = {}): Screen => {
   const clock = fakeClock();
   const store = options.store ?? openStore(":memory:", clock);
   const refreshed: string[] = [];
   const missing: string[][] = [];
   const pushed: string[] = [];
   const opened: string[] = [];
+  const written: { fileName: string; text: string }[] = [];
   let quits = 0;
   let release = (): void => {};
   const held = new Promise<void>((resolve) => {
@@ -131,6 +140,9 @@ const show = (options: { columns?: number; rows?: number; warning?: string | nul
     },
     clock,
     warning: options.warning ?? null,
+    ...(options.debug === true
+      ? { debug: { sink: (fileName: string, text: string) => written.push({ fileName, text }), settings: () => tuiSettings(store) } }
+      : {}),
   });
   const app = createTestApp({
     columns: options.columns ?? 140,
@@ -145,6 +157,14 @@ const show = (options: { columns?: number; rows?: number; warning?: string | nul
     app.settle();
     return app.screen();
   };
+  const press = (shortcut: string): string => {
+    app.press(shortcut);
+    return settle().join("\n");
+  };
+  const type = (words: string): string => {
+    app.type(words);
+    return settle().join("\n");
+  };
   return {
     app,
     store,
@@ -154,6 +174,9 @@ const show = (options: { columns?: number; rows?: number; warning?: string | nul
     missing,
     pushed,
     opened,
+    written,
+    press,
+    type,
     quits: () => quits,
     release,
     draw: () => {
@@ -211,6 +234,24 @@ test("Home's list pane is titled `Your PRs and Issues`, as the Preview beside it
   expect(screen.app.cell(0, top).dim).toBe(false);
   // The Preview beside it keeps its own name, single and muted.
   expect(lines[top]).toContain("┌ Preview ─");
+});
+
+test("Home's Debug comment writes the focused pane only when the keys are in the Preview", async () => {
+  const screen = await busy(show({ columns: 120, rows: 24, debug: true }));
+  screen.draw();
+  // The first focus is the repository's header, whose summary takes no keys: move to the PR.
+  screen.press("j");
+
+  // The list holds the keys by default, so the comment leaves `f` out.
+  expect((await writeDebugComment(screen, "list has the keys"))["stack"]).toEqual([{ s: "home" }]);
+
+  // `tab` moves the keys into the Preview, and the comment records that pane.
+  screen.press("tab");
+  expect((await writeDebugComment(screen, "preview has the keys"))["stack"]).toEqual([{ s: "home", f: "preview" }]);
+
+  // `tab` back to the list: the default again, and `f` is gone.
+  screen.press("tab");
+  expect((await writeDebugComment(screen, "back on the list"))["stack"]).toEqual([{ s: "home" }]);
 });
 
 test("a repository with neither an In-flight PR nor a Pinned Issue draws nothing, and `R` still reloads it", async () => {

@@ -6,7 +6,8 @@ import { createTestApp } from "tui";
 
 import { EPOCH, fakeClock, type FakeClock } from "../fake-clock.ts";
 import type { ChangedFile, Commit, FullItem, ItemDetail, ReviewThread } from "../github/index.ts";
-import { createNote, reply, resolveNote, type NewNote, type Note } from "../notes.ts";
+import { BASE_ANCHOR, createNote, reply, resolveNote, type NewNote, type Note } from "../notes.ts";
+import { pullRequestSubject } from "../repo-id.ts";
 import { openStore, type Store } from "../store/index.ts";
 import { screenStack } from "./app.ts";
 import { DIFF_TREE_SETTING, DIFF_VIEW_SETTING } from "./diff-view.ts";
@@ -34,6 +35,7 @@ const storePath = (): string => {
 
 const REPO = "acme/busy";
 const NUMBER = 7;
+const SUBJECT = pullRequestSubject(REPO, NUMBER);
 const HEAD = "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678";
 /** The commit a later push leaves the PR's head at. */
 const NEXT_HEAD = "b2c3d4e5f60718293a4b5c6d7e8f90123456789";
@@ -102,9 +104,9 @@ const detail = (files: ChangedFile[] = [changed("src/claims.ts", PATCH)], extra:
 
 /** A Note on the patch's `+extra line`, the row every test hangs a box under. */
 const onExtra = (extra: Partial<NewNote> = {}): NewNote => ({
-  repo: REPO,
-  number: NUMBER,
-  anchor: { head: HEAD, path: "src/claims.ts", side: "new", firstLine: 3, lastLine: 3, lines: ["extra line"] },
+  subject: SUBJECT,
+  anchor: HEAD,
+  location: { path: "src/claims.ts", side: "new", firstLine: 3, lastLine: 3, lines: ["extra line"] },
   author: "owner",
   body: "Does this retry twice?",
   ...extra,
@@ -245,7 +247,7 @@ test("a covered line carries the yellow mark before its sign, on the row's own b
   const page = show();
   page.note();
   page.note({
-    anchor: { head: HEAD, path: "src/claims.ts", side: "new", firstLine: 2, lastLine: 2, lines: ["new line"] },
+    location: { path: "src/claims.ts", side: "new", firstLine: 2, lastLine: 2, lines: ["new line"] },
     body: "A Note on one line.",
   });
 
@@ -283,7 +285,8 @@ test("in Split the box spans the pane, under the pair its range ends on", () => 
 test("in Split the mark sits in the half the Note is on", () => {
   const page = show({ view: "split", columns: 120 });
   page.note({
-    anchor: { head: HEAD, path: "src/claims.ts", side: "old", firstLine: 2, lastLine: 2, lines: ["old line"] },
+    anchor: BASE_ANCHOR,
+    location: { path: "src/claims.ts", side: "old", firstLine: 2, lastLine: 2, lines: ["old line"] },
     body: "On the old side.",
   });
 
@@ -532,7 +535,7 @@ test("outdated Comments on a file the PR no longer changes get the Diff's own se
 
 /** A Note on one of the patch's rows, and the body the test reads it by. */
 const on = (firstLine: number, lines: string[], body: string): Partial<NewNote> => ({
-  anchor: { head: HEAD, path: "src/claims.ts", side: "new", firstLine, lastLine: firstLine + lines.length - 1, lines },
+  location: { path: "src/claims.ts", side: "new", firstLine, lastLine: firstLine + lines.length - 1, lines },
   body,
 });
 
@@ -588,7 +591,7 @@ test("n and N walk every box of the Diff, inline and outdated, and stop at the e
 
 test("n unfolds the file that holds the next box", () => {
   const page = show({ detail: detail([changed("src/claims.ts", PATCH), changed("src/other.ts", PATCH)]) });
-  page.note({ ...on(3, ["extra line"], "On the other file"), anchor: { head: HEAD, path: "src/other.ts", side: "new", firstLine: 3, lastLine: 3, lines: ["extra line"] } });
+  page.note({ ...on(3, ["extra line"], "On the other file"), location: { path: "src/other.ts", side: "new", firstLine: 3, lastLine: 3, lines: ["extra line"] } });
 
   // Folded from its header, the file's patch and the box under it are off the frame.
   page.press("]", " ");
@@ -608,7 +611,7 @@ test("the tree counts each file's open Notes beside its name, and only the Notes
   page.note(on(3, ["a line the head replaced"], "On code long gone"));
   expect(at(page.screen(), "claims.ts · 2")).toBeGreaterThan(-1);
 
-  const [first, second] = page.store.notesOn(REPO, NUMBER);
+  const [first, second] = page.store.notesOn(SUBJECT);
   resolveNote(page.store, first!.id);
   expect(at(page.screen(), "claims.ts · 1")).toBeGreaterThan(-1);
 
@@ -628,7 +631,7 @@ test("the Diff's tab counts the PR's open Notes, and says just Diff when there a
   page.note(on(3, ["extra line"], "On the third row"));
   expect(at(page.screen(), "3 Diff · 2")).toBeGreaterThan(-1);
 
-  resolveNote(page.store, page.store.notesOn(REPO, NUMBER)[0]!.id);
+  resolveNote(page.store, page.store.notesOn(SUBJECT)[0]!.id);
   expect(at(page.screen(), "3 Diff · 1")).toBeGreaterThan(-1);
 });
 
@@ -639,7 +642,7 @@ test("n walks the boxes from the tree too, and leaves the tree on the file the b
   });
   page.note({
     ...on(3, ["extra line"], "On the other file"),
-    anchor: { head: HEAD, path: "src/other.ts", side: "new", firstLine: 3, lastLine: 3, lines: ["extra line"] },
+    location: { path: "src/other.ts", side: "new", firstLine: 3, lastLine: 3, lines: ["extra line"] },
   });
 
   // The tree has the keys when the Diff draws it, and `n` reaches the box from there.
@@ -655,7 +658,7 @@ test("n walks the boxes from the tree too, and leaves the tree on the file the b
 test("a Note resolved after it went outdated starts folded in its Outdated section", () => {
   const page = show();
   page.note(on(3, ["a line the head replaced"], "On code long gone"));
-  resolveNote(page.store, page.store.notesOn(REPO, NUMBER)[0]!.id);
+  resolveNote(page.store, page.store.notesOn(SUBJECT)[0]!.id);
 
   expect(page.screen().find((line) => /▸ you ·/.test(line)) ?? "").toContain("On code long gone");
 });
@@ -678,7 +681,11 @@ test("c writes a Note on the cursor's code row, and the box opens under it", () 
   page.press("ctrl+s");
 
   const lines = page.screen();
-  expect(page.store.notesOn(REPO, NUMBER)[0]?.anchor).toEqual({ head: HEAD, path: "src/claims.ts", side: "new", firstLine: 1, lastLine: 1, lines: [SAME] });
+  expect(page.store.notesOn(SUBJECT)[0]).toMatchObject({
+    subject: SUBJECT,
+    anchor: HEAD,
+    location: { path: "src/claims.ts", side: "new", firstLine: 1, lastLine: 1, lines: [SAME] },
+  });
   // The box opens under the row it was written on, by the author's head that says who wrote it.
   expect(lines[at(lines, SAME) + 1]).toContain("╭─");
   expect(at(lines, "Retries twice")).toBeGreaterThan(at(lines, SAME));
@@ -713,8 +720,7 @@ test("V selects the cursor's row, j takes it down, and c writes a Note on the ra
   page.press("ctrl+s");
 
   const lines = page.screen();
-  expect(page.store.notesOn(REPO, NUMBER)[0]?.anchor).toEqual({
-    head: HEAD,
+  expect(page.store.notesOn(SUBJECT)[0]?.location).toEqual({
     path: "src/claims.ts",
     side: "new",
     firstLine: 1,
@@ -833,9 +839,9 @@ test("a selection stops at the edge of the hunk that holds it", () => {
   page.app.type("One hunk only");
   page.press("ctrl+s");
 
-  const [note] = page.store.notesOn(REPO, NUMBER);
-  expect(note?.anchor.lastLine).toBe(2);
-  expect(note?.anchor.lines).toEqual(["one", "TWO"]);
+  const [note] = page.store.notesOn(SUBJECT);
+  expect(note?.location.lastLine).toBe(2);
+  expect(note?.location.lines).toEqual(["one", "TWO"]);
 });
 
 test("esc cancels the selection, and the esc after it is the Diff's way out", () => {
@@ -891,7 +897,7 @@ test("a read that gives a box above the selection another row ends it", () => {
   const FIVE = ["@@ -1,4 +1,5 @@", " one", "-two", "+TWO", "+three", "+four"].join("\n");
   const path = storePath();
   const page = show({ detail: detail([changed("src/claims.ts", FIVE)]), path });
-  const note = page.note({ anchor: { head: HEAD, path: "src/claims.ts", side: "new", firstLine: 1, lastLine: 1, lines: ["one"] } });
+  const note = page.note({ location: { path: "src/claims.ts", side: "new", firstLine: 1, lastLine: 1, lines: ["one"] } });
   page.screen();
 
   // The last two rows are picked, and `c` says so: the range is lines 3–4, not the cursor's row alone.
@@ -925,7 +931,10 @@ test("in Split a range of removals alone is written on the old side, and one wit
   expect(at(page.screen(), "Note on src/claims.ts line 3")).toBeGreaterThan(0);
   page.app.type("Only removals");
   page.press("ctrl+s");
-  expect(page.store.notesOn(REPO, NUMBER)[0]?.anchor).toEqual({ head: HEAD, path: "src/claims.ts", side: "old", firstLine: 3, lastLine: 3, lines: ["gone two"] });
+  expect(page.store.notesOn(SUBJECT)[0]).toMatchObject({
+    anchor: BASE_ANCHOR,
+    location: { path: "src/claims.ts", side: "old", firstLine: 3, lastLine: 3, lines: ["gone two"] },
+  });
 
   // A range the new side shows counts as the new side, and takes the new side's numbers.
   page.press("G");
@@ -935,13 +944,15 @@ test("in Split a range of removals alone is written on the old side, and one wit
   expect(at(page.screen(), "Note on src/claims.ts lines 1–2")).toBeGreaterThan(0);
   page.app.type("Both sides");
   page.press("ctrl+s");
-  expect(page.store.notesOn(REPO, NUMBER)[1]?.anchor).toEqual({
-    head: HEAD,
-    path: "src/claims.ts",
-    side: "new",
-    firstLine: 1,
-    lastLine: 2,
-    lines: [SAME, "added"],
+  expect(page.store.notesOn(SUBJECT)[1]).toMatchObject({
+    anchor: HEAD,
+    location: {
+      path: "src/claims.ts",
+      side: "new",
+      firstLine: 1,
+      lastLine: 2,
+      lines: [SAME, "added"],
+    },
   });
 });
 
@@ -953,13 +964,13 @@ test("ctrl+s on a body that says nothing refuses it, and the box stays open", ()
   const empty = page.screen();
   expect(at(empty, "write something first")).toBeGreaterThan(0);
   expect(at(empty, "Note on src/claims.ts line 1")).toBeGreaterThan(0);
-  expect(page.store.notesOn(REPO, NUMBER)).toEqual([]);
+  expect(page.store.notesOn(SUBJECT)).toEqual([]);
 
   // Spaces are nothing said, as the store reads a body.
   page.app.type("   ");
   page.press("ctrl+s");
   expect(page.screen().join("\n")).toContain("write something first");
-  expect(page.store.notesOn(REPO, NUMBER)).toEqual([]);
+  expect(page.store.notesOn(SUBJECT)).toEqual([]);
 });
 
 test("esc throws the body away, and the store never sees it", () => {
@@ -969,7 +980,7 @@ test("esc throws the body away, and the store never sees it", () => {
   page.press("escape");
 
   expect(page.screen().join("\n")).not.toContain("Never mind");
-  expect(page.store.notesOn(REPO, NUMBER)).toEqual([]);
+  expect(page.store.notesOn(SUBJECT)).toEqual([]);
   expect(page.screen()[0]).toContain("#7");
 });
 
@@ -986,7 +997,7 @@ test("the composer holds every key: the body keeps its g's, its chords, the tab 
   page.press("ctrl+s");
 
   // What was typed is what was saved, and the page never left the Diff's tab for it.
-  expect(page.store.notesOn(REPO, NUMBER)[0]?.body).toBe("big egg gd gh go 123 q");
+  expect(page.store.notesOn(SUBJECT)[0]?.body).toBe("big egg gd gh go 123 q");
   const lines = page.screen();
   expect(at(lines, "big egg gd gh go 123 q")).toBeGreaterThan(0);
   expect(at(lines, "3 Diff · 1")).toBeGreaterThan(0);
@@ -1005,7 +1016,7 @@ test("the composer takes every printable key as text, `?` included, so a Note as
   page.press("ctrl+s");
 
   // The body the store keeps is the one typed, every key of it.
-  expect(page.store.notesOn(REPO, NUMBER)[0]?.body).toBe(PRINTABLE);
+  expect(page.store.notesOn(SUBJECT)[0]?.body).toBe(PRINTABLE);
 });
 
 test("a repository untracked while the box is open refuses the Note, and says why", () => {
@@ -1024,7 +1035,7 @@ test("a repository untracked while the box is open refuses the Note, and says wh
   expect(at(lines, "Note on")).toBe(-1);
   // The body never reached the store, even once the repository is tracked again.
   page.store.track(REPO);
-  expect(page.store.notesOn(REPO, NUMBER)).toEqual([]);
+  expect(page.store.notesOn(SUBJECT)).toEqual([]);
 });
 
 test("a repository untracked while a reply is open refuses the reply, and says why", () => {
@@ -1053,7 +1064,7 @@ test("enter breaks the body's line, and the box draws each on its own row", () =
 
   page.press("ctrl+s");
   // The store keeps the line break; the box lays the body out as the Markdown it is.
-  expect(page.store.notesOn(REPO, NUMBER)[0]?.body).toBe("first line\nsecond line");
+  expect(page.store.notesOn(SUBJECT)[0]?.body).toBe("first line\nsecond line");
   expect(at(page.screen(), "first line second line")).toBeGreaterThan(0);
 });
 
@@ -1070,7 +1081,7 @@ test("r on a Note opens the composer for a reply, which ctrl+s writes under the 
   page.press("ctrl+s");
 
   const lines = page.screen();
-  expect(page.store.notesOn(REPO, NUMBER)[0]?.replies.map((answer) => [answer.author, answer.body])).toEqual([
+  expect(page.store.notesOn(SUBJECT)[0]?.replies.map((answer) => [answer.author, answer.body])).toEqual([
     ["owner", "Twice, when the first is slow."],
   ]);
   // The reply is an entry of the same box, under the Note's own body.
@@ -1086,7 +1097,7 @@ test("ctrl+s on a reply that says nothing refuses it, and the box stays open", (
   const lines = page.screen();
   expect(at(lines, "write something first")).toBeGreaterThan(0);
   expect(at(lines, "Reply on src/claims.ts line 3")).toBeGreaterThan(0);
-  expect(page.store.notesOn(REPO, NUMBER)[0]?.replies).toEqual([]);
+  expect(page.store.notesOn(SUBJECT)[0]?.replies).toEqual([]);
 });
 
 test("e on the owner's Note opens the composer on its body, and ctrl+s writes the new one", () => {
@@ -1102,7 +1113,7 @@ test("e on the owner's Note opens the composer on its body, and ctrl+s writes th
   page.press("ctrl+s");
 
   const lines = page.screen();
-  expect(page.store.notesOn(REPO, NUMBER)[0]?.body).toBe("Does this retry twice?!");
+  expect(page.store.notesOn(SUBJECT)[0]?.body).toBe("Does this retry twice?!");
   expect(at(lines, "Does this retry twice?!")).toBeGreaterThan(0);
   expect(lines[at(lines, "you ·")]).toContain("you ·");
   // One box, still: the edit changed what the Note says, not how many Notes there are.
@@ -1120,7 +1131,7 @@ test("e on the owner's own reply edits it and leaves the Note as it says", () =>
   page.app.type(" Once.");
   page.press("ctrl+s");
 
-  const [edited] = page.store.notesOn(REPO, NUMBER);
+  const [edited] = page.store.notesOn(SUBJECT);
   expect(edited?.replies.map((answer) => answer.body)).toEqual(["Because the SDK retries. Once."]);
   expect(edited?.body).toBe("Does this retry twice?");
   expect(page.screen().join("\n")).toContain("Because the SDK retries. Once.");
@@ -1139,7 +1150,7 @@ test("e and d on an agent's reply are refused, and the store keeps it", () => {
   page.press("d");
   expect(at(page.screen(), refused)).toBeGreaterThan(0);
   expect(at(page.screen(), "Delete the reply? y/n")).toBe(-1);
-  expect(page.store.notesOn(REPO, NUMBER)[0]?.replies.map((answer) => answer.body)).toEqual(["Twice, when the first is slow."]);
+  expect(page.store.notesOn(SUBJECT)[0]?.replies.map((answer) => answer.body)).toEqual(["Twice, when the first is slow."]);
 });
 
 test("d asks before it deletes: y deletes the Note, and any other key keeps it", () => {
@@ -1150,12 +1161,12 @@ test("d asks before it deletes: y deletes the Note, and any other key keeps it",
 
   // Any other key answers the question with a no, and the Note stands.
   page.press("n");
-  expect(page.store.notesOn(REPO, NUMBER)).toHaveLength(1);
+  expect(page.store.notesOn(SUBJECT)).toHaveLength(1);
   expect(at(page.screen(), "Does this retry twice?")).toBeGreaterThan(0);
   expect(at(page.screen(), "Delete the Note? y/n")).toBe(-1);
 
   page.press("d", "y");
-  expect(page.store.notesOn(REPO, NUMBER)).toEqual([]);
+  expect(page.store.notesOn(SUBJECT)).toEqual([]);
   expect(page.screen().join("\n")).not.toContain("Does this retry twice?");
 });
 
@@ -1168,7 +1179,7 @@ test("d then y deletes a reply and leaves the Note it answered", () => {
   expect(at(page.screen(), "Delete the reply? y/n")).toBeGreaterThan(0);
   page.press("y");
 
-  const [kept] = page.store.notesOn(REPO, NUMBER);
+  const [kept] = page.store.notesOn(SUBJECT);
   expect(kept?.replies).toEqual([]);
   expect(kept?.body).toBe("Does this retry twice?");
   expect(page.screen().join("\n")).not.toContain("Because the SDK retries.");
@@ -1181,7 +1192,7 @@ test("deleting a Note takes its box and the replies under it", () => {
 
   page.press("n", "d", "y");
   const lines = page.screen();
-  expect(page.store.notesOn(REPO, NUMBER)).toEqual([]);
+  expect(page.store.notesOn(SUBJECT)).toEqual([]);
   expect(lines.join("\n")).not.toContain("Does this retry twice?");
   expect(lines.join("\n")).not.toContain("Twice, when the first is slow.");
   expect(lines.join("\n")).not.toContain("╭");
@@ -1193,13 +1204,13 @@ test("x resolves the Note under the cursor, folding its box, and x again opens i
   page.press("n", "x");
 
   const folded = page.screen();
-  expect(page.store.notesOn(REPO, NUMBER)[0]?.resolved).toBe(true);
+  expect(page.store.notesOn(SUBJECT)[0]?.resolved).toBe(true);
   expect(at(folded, "▸ you · just now · resolved · Does this retry twice?")).toBeGreaterThan(0);
   expect(folded.join("\n")).not.toContain("╰─");
 
   page.press("x");
   const opened = page.screen();
-  expect(page.store.notesOn(REPO, NUMBER)[0]?.resolved).toBe(false);
+  expect(page.store.notesOn(SUBJECT)[0]?.resolved).toBe(false);
   expect(at(opened, "▸ you ·")).toBe(-1);
   expect(at(opened, "you · just now")).toBeGreaterThan(0);
   expect(opened.join("\n")).toContain("Does this retry twice?");
@@ -1216,13 +1227,13 @@ test("r and x work on an outdated Note in its file's Outdated section", () => {
   expect(at(page.screen(), "Reply on src/claims.ts line 3")).toBeGreaterThan(0);
   page.app.type("Answered anyway.");
   page.press("ctrl+s");
-  expect(page.store.notesOn(REPO, NUMBER)[0]?.replies.map((answer) => answer.body)).toEqual(["Answered anyway."]);
+  expect(page.store.notesOn(SUBJECT)[0]?.replies.map((answer) => answer.body)).toEqual(["Answered anyway."]);
   const lines = page.screen();
   expect(at(lines, "Answered anyway.")).toBeGreaterThan(at(lines, "Outdated"));
 
   // The cursor is on the box the reply landed in, so x resolves the Note it belongs to.
   page.press("x");
-  expect(page.store.notesOn(REPO, NUMBER)[0]?.resolved).toBe(true);
+  expect(page.store.notesOn(SUBJECT)[0]?.resolved).toBe(true);
   expect(page.screen().find((line) => /▸ you ·/.test(line)) ?? "").toContain("resolved");
 });
 
@@ -1235,7 +1246,7 @@ test("r, e, d and x on a GitHub Comment are refused, and nothing is written", ()
   }
 
   const lines = page.screen();
-  expect(page.store.notesOn(REPO, NUMBER)).toEqual([]);
+  expect(page.store.notesOn(SUBJECT)).toEqual([]);
   expect(at(lines, "Reply on")).toBe(-1);
   expect(at(lines, "Delete the")).toBe(-1);
   // The box is GitHub's to hold: still drawn, open, with the conversation under it.
@@ -1267,5 +1278,5 @@ test("the delete question dies with a key the page answers itself", () => {
   page.press("1", "3");
   expect(at(page.screen(), "Delete the Note? y/n")).toBe(-1);
   page.press("y");
-  expect(page.store.notesOn(REPO, NUMBER)).toHaveLength(1);
+  expect(page.store.notesOn(SUBJECT)).toHaveLength(1);
 });
