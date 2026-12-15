@@ -3,7 +3,7 @@ import { createTestApp } from "tui";
 
 import { fakeClock } from "../fake-clock.ts";
 import { localBranchSnapshot, type LocalBranch, type LocalPullRequest } from "../local/index.ts";
-import { throwawayRepo, type ThrowawayRepo } from "../local/throwaway.ts";
+import { gitIn, throwawayRepo, type ThrowawayRepo } from "../local/throwaway.ts";
 import type { OpenLocalBranch, LocalRepoStatus } from "../poller/poller.ts";
 import { openStore } from "../store/index.ts";
 import { screenStack } from "./app.ts";
@@ -24,6 +24,11 @@ const fixture = (): ThrowawayRepo => {
   repos.push(repo);
   return repo;
 };
+
+/** A PR context whose head is absent from the clone: the last pushed commit is the origin branch. */
+const UNFETCHED_HEAD: LocalPullRequest[] = [
+  { number: 7, headRefName: "feature", headRefOid: "deadbeefdeadbeefdeadbeefdeadbeefdeadbeef", baseRefName: "main" },
+];
 
 interface LocalTui {
   repo: ThrowawayRepo;
@@ -188,4 +193,125 @@ test("the Diff shows All changes with untracked files, not ignored ones, and ref
 
   const refused = await tui.press("c", "Notes on a Local branch are not written yet");
   expect(refused).toContain("Notes on a Local branch are not written yet");
+});
+
+test("History lists the scopes and local commits, and each entry picks its Diff and title", async () => {
+  const tui = show();
+  const shown = await tui.waitFor("README.md");
+
+  expect(shown).toContain("3 All changes");
+  expect(shown).toContain("2 History · 5");
+  // The History beside the Diff lists what it can pick, then the local commits newest first.
+  expect(shown).toContain("Unpushed · 2 commits + uncommitted");
+  expect(shown).toContain("Uncommitted");
+  const newest = shown.indexOf(tui.repo.localShas[0]!.slice(0, 7));
+  const older = shown.indexOf(tui.repo.localShas[1]!.slice(0, 7));
+  const pushed = shown.indexOf(tui.repo.pushedSha.slice(0, 7));
+  expect(newest).toBeGreaterThan(0);
+  expect(older).toBeGreaterThan(newest);
+  expect(pushed).toBeGreaterThan(older);
+
+  await tui.press("2", "Unpushed · 2 commits + uncommitted");
+
+  // Unpushed: the two local commits and the working tree, against origin/feature.
+  await tui.press("j", "Unpushed · 2 commits + uncommitted");
+  const unpushedTitle = await tui.press("enter", "3 Unpushed");
+  expect(unpushedTitle).toContain("3 Unpushed");
+  let after = await tui.waitFor("staged.txt");
+  expect(after).not.toContain("one.txt");
+  for (const file of ["README.md", "assets/logo.bin", "three.txt", "staged.txt", "untracked.txt"]) {
+    expect(after).toContain(file);
+  }
+
+  // Uncommitted: HEAD to the working tree, staged, unstaged and untracked together.
+  await tui.press("j", "Uncommitted");
+  const uncommittedTitle = await tui.press("enter", "3 Uncommitted");
+  expect(uncommittedTitle).toContain("3 Uncommitted");
+  after = await tui.waitFor("staged.txt");
+  expect(after).not.toContain("one.txt");
+  expect(after).not.toContain("three.txt");
+  for (const file of ["staged.txt", "untracked.txt", "README.md"]) {
+    expect(after).toContain(file);
+  }
+
+  // A local commit: its own diff against its parent, and its title in the Diff.
+  const sha = tui.repo.headSha.slice(0, 7);
+  await tui.press("j", sha);
+  const committedTitle = await tui.press("enter", `3 commit ${sha} · three`);
+  expect(committedTitle).toContain(`3 commit ${sha} · three`);
+  after = await tui.waitFor("three.txt");
+  expect(after).not.toContain("staged.txt");
+
+  // `a` comes back to the whole branch.
+  const allTitle = await tui.press("a", "3 All changes");
+  expect(allTitle).toContain("3 All changes");
+  after = await tui.waitFor("one.txt");
+  expect(after).toContain("README.md");
+});
+
+test("Unpushed hides when there is no last pushed commit, and when it equals the base", async () => {
+  const noUpstream = fixture();
+  gitIn(noUpstream.worktree, ["branch", "--unset-upstream"]);
+  const first = show({ repo: noUpstream });
+  await first.waitFor("README.md");
+  const firstText = await first.press("2", "All changes");
+  expect(firstText).not.toContain("Unpushed");
+
+  const atBase = fixture();
+  gitIn(atBase.worktree, ["branch", "--set-upstream-to=origin/main"]);
+  const second = show({ repo: atBase });
+  await second.waitFor("README.md");
+  const secondText = await second.press("2", "All changes");
+  expect(secondText).not.toContain("Unpushed");
+});
+
+test("Uncommitted hides when the worktree is clean", async () => {
+  const repo = fixture();
+  gitIn(repo.worktree, ["reset", "--hard", "HEAD"]);
+  gitIn(repo.worktree, ["clean", "-fd"]);
+  const tui = show({ repo });
+  await tui.waitFor("README.md");
+  const shown = await tui.press("2", "All changes");
+  expect(shown).not.toContain("Uncommitted");
+  expect(shown).toContain("Unpushed · 2 commits");
+});
+
+test("a fallback Unpushed says which origin ref it compares against", async () => {
+  const tui = show({ pullRequests: UNFETCHED_HEAD });
+  const shown = await tui.waitFor("Unpushed · 2 commits + uncommitted");
+  expect(shown).toContain("vs origin/feature (PR head not fetched)");
+  await tui.press("2", "Unpushed · 2 commits + uncommitted");
+  await tui.press("j", "Unpushed · 2 commits + uncommitted");
+  const picked = await tui.press("enter", "vs origin/feature (PR head not fetched)");
+  expect(picked).toContain("3 vs origin/feature (PR head not fetched)");
+});
+
+test("a missing PR head and origin ref leaves Unpushed with nothing to pick", async () => {
+  const repo = fixture();
+  gitIn(repo.main, ["update-ref", "-d", "refs/remotes/origin/feature"]);
+  const tui = show({ repo, pullRequests: UNFETCHED_HEAD });
+  const shown = await tui.waitFor("PR head not fetched — run git fetch");
+  expect(shown).toContain("3 All changes");
+  await tui.press("2", "PR head not fetched — run git fetch");
+  await tui.press("j", "PR head not fetched — run git fetch");
+  const after = await tui.press("enter", "3 All changes");
+  expect(after).toContain("3 All changes");
+  expect(after).not.toContain("3 PR head not fetched");
+});
+
+test("below 150 columns the page shows one tab at a time and the numbers move between them", async () => {
+  const tui = show({ columns: 120, rows: 30 });
+  const initial = await tui.waitFor("README.md");
+
+  expect(initial).toContain("3 All changes");
+  expect(initial).toContain("2 History · 5");
+  expect(initial).not.toContain("Unpushed · 2 commits + uncommitted");
+
+  const history = await tui.press("2", "Unpushed · 2 commits + uncommitted");
+  expect(history).toContain("2 History · 5");
+  expect(history).not.toContain("staged.txt");
+
+  const diff = await tui.press("3", "README.md");
+  expect(diff).toContain("3 All changes");
+  expect(diff).not.toContain("Unpushed · 2 commits + uncommitted");
 });
