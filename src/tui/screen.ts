@@ -7,6 +7,7 @@ import type { Frame, Key, Rect } from "tui";
 import type { Clock } from "../clock.ts";
 import type { Poller } from "../poller/index.ts";
 import type { Store } from "../store/index.ts";
+import type { DiffScope } from "./diff-scope.ts";
 import type { ScreenEncoding } from "./encode.ts";
 
 /** What a key tells the app, when it does something the screen cannot do alone. */
@@ -27,7 +28,9 @@ export type Intent =
 export type PaneIntent =
   | { kind: "open" | "copied"; url: string }
   /** The Item a Link, or any row that names one, puts on top of the page now. */
-  | { kind: "push"; repo: string; number: number };
+  | { kind: "push"; repo: string; number: number }
+  /** What changes the Diff shows, chosen from the History: the whole pull request, or one commit. */
+  | { kind: "scope"; scope: DiffScope };
 
 /** One line of the `?` overlay: the keys, and what they do on this screen. */
 export type HelpEntry = readonly [shortcut: string, meaning: string];
