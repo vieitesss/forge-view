@@ -18,7 +18,7 @@ Everywhere outside a text field. The overlay keeps the keys that reach past the 
 | `j`/`k`, `↑`/`↓` | move in a list; scroll on a text screen (Overview, Diff) |
 | `d`/`u`, `ctrl-d`/`ctrl-u` | move half a page, on the same target as `j`/`k` |
 | `gg` / `G` | first / last row or line |
-| `enter`, `l` | open the focused Item or repository header (lists); `l` unfolds (History, Diff tree) |
+| `enter`, `l` | open the focused Item, repository header or Local branch row (lists); `l` unfolds (History, Diff tree) |
 | `h`, `esc` | go back by popping the navigation stack (Home does nothing; in History and Diff, `h` acts inside the pane and `esc` goes back) |
 | `J`/`K` | scroll the Preview one line |
 | `D`/`U` | scroll the Preview half a page |
@@ -85,6 +85,7 @@ here and nowhere in the box.
 | Key | Action |
 |---|---|
 | `enter`, `l` on a repository group header | open that repository |
+| `enter`, `l` on a Local branch row | open its Local branch page |
 | `r` | open the focused row's repository |
 | `L` | open the focused Item's Links list, over the Preview |
 | `J`/`K`, `D`/`U` | scroll the Preview one line, or half a page |
@@ -275,7 +276,7 @@ caret leaves the results' cursor where it was.
 | `j`/`k` | move in the results |
 | `d`/`u`, `ctrl-d`/`ctrl-u` | move half a page of results |
 | `gg` / `G`, `ctrl-t` / `ctrl-g` | first / last result, while typing and with the results focused |
-| `enter`, `l` | open the result under the cursor (Item, repository, or Track) |
+| `enter`, `l` | open the result under the cursor (Item, repository, Local branch, or Track) |
 | `p` | pin or unpin the Issue |
 | `x` | untrack the repository or the clone |
 | `o`/`y` | open or copy the link |

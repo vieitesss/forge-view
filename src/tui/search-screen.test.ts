@@ -6,7 +6,9 @@ import { countingStore } from "../counting-store.ts";
 import { EPOCH, fakeClock, type FakeClock } from "../fake-clock.ts";
 import { issue, listing, MINUTE, pr } from "../fixtures.ts";
 import type { GhTransport } from "../github/index.ts";
+import type { LocalBranch } from "../local/index.ts";
 import { throwawayRepo, type ThrowawayRepo } from "../local/throwaway.ts";
+import type { LocalRepoStatus } from "../poller/poller.ts";
 import { settle } from "../settle.ts";
 import { openStore } from "../store/index.ts";
 import type { Store } from "../store/index.ts";
@@ -57,7 +59,15 @@ interface Tui {
 
 /** The whole app over an in-memory store, wide enough that the box leaves the screen behind it in
  * view: Search's box is at most 100 columns, so a wider terminal shows what it was opened on. */
-const build = (options: { columns?: number; rows?: number; githubTransport?: GhTransport; debug?: boolean } = {}): Tui => {
+const build = (
+  options: {
+    columns?: number;
+    rows?: number;
+    githubTransport?: GhTransport;
+    debug?: boolean;
+    local?: () => LocalRepoStatus[];
+  } = {},
+): Tui => {
   const clock = fakeClock();
   const store = openStore(":memory:", clock);
   const refreshed: string[] = [];
@@ -76,6 +86,10 @@ const build = (options: { columns?: number; rows?: number; githubTransport?: GhT
       refreshMissing: () => {},
       refreshItem: async () => false,
       start: () => {},
+      refreshLocal: async () => {},
+      setOpenLocalBranch: () => {},
+      localStatus: () => options.local?.() ?? [],
+      subscribeLocalChanges: () => () => {},
     },
     clock,
     open: (url) => opened.push(url),
@@ -464,6 +478,38 @@ test("`enter` on an Item result opens its page in Search's place", async () => {
   expect(text.split("\n")[0]).toContain("Home › acme/busy#7");
 });
 
+test("Search finds a Local branch by part of its name, and enter opens its page", async () => {
+  const repo = tempRepo();
+  const branch: LocalBranch = {
+    repository: repo.remote,
+    branch: repo.branch,
+    worktreePath: repo.main,
+    worktreeFolder: repo.branch,
+    head: "HEAD",
+    baseSha: null,
+    lastPushed: null,
+    lastPushedFallback: false,
+    prHeadMissing: false,
+    unpushedCount: 0,
+    dirty: false,
+    prNumber: null,
+  };
+  const tui = build({ local: () => [{ repo: repo.remote, branches: [branch], lastError: null }] });
+  tui.store.track(repo.remote);
+  await tui.show();
+  await tui.press("/");
+  const found = await tui.type("feat");
+
+  expect(found).toContain("Local branches");
+  expect(found).toContain(repo.branch);
+  expect(found).toContain(repo.remote);
+
+  const text = await tui.press("enter");
+
+  expect(text).not.toContain(SEARCH_FOOTER);
+  expect(text.split("\n")[0]).toContain(`Home › ${repo.remote} › ${repo.branch}`);
+});
+
 test("`p` pins the Issue under the cursor through the store", async () => {
   const tui = await busy();
   await tui.press("/");
@@ -707,6 +753,10 @@ const onlySearch = (): {
       refreshMissing: () => {},
       refreshItem: async () => false,
       start: () => {},
+      refreshLocal: async () => {},
+      setOpenLocalBranch: () => {},
+      localStatus: () => [],
+      subscribeLocalChanges: () => () => {},
     },
     clock,
     open: () => {},
@@ -834,6 +884,10 @@ test("Search builds its index once a pass, and a keystroke matches the query in 
       refreshMissing: () => {},
       refreshItem: async () => false,
       start: () => {},
+      refreshLocal: async () => {},
+      setOpenLocalBranch: () => {},
+      localStatus: () => [],
+      subscribeLocalChanges: () => () => {},
     },
     clock,
     open: () => {},

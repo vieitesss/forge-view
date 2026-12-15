@@ -39,8 +39,10 @@ const parts = (
       refreshMissing: () => {},
       refreshItem: async () => false,
       start: () => {},
+      refreshLocal: async () => {},
+      setOpenLocalBranch: () => {},
       localStatus: () => options.local?.() ?? [],
-      ...(options.subscribeLocalChanges === undefined ? {} : { subscribeLocalChanges: options.subscribeLocalChanges }),
+      subscribeLocalChanges: options.subscribeLocalChanges ?? (() => () => {}),
     },
     clock,
     open: () => {},
@@ -1031,4 +1033,37 @@ test("the poller's local change signal redraws Home, and stopping the app ends t
   expect(tui.app.screen().join("\n")).toContain("new-branch");
   tui.stop();
   expect(stopped).toBe(1);
+});
+
+test("enter on a Home Local branch row opens its page, and esc returns to Home", () => {
+  const branches: LocalBranch[] = [
+    {
+      repository: "acme/busy",
+      branch: "feature",
+      worktreePath: "/tmp/busy/feature",
+      worktreeFolder: "feature",
+      head: "a".repeat(40),
+      baseSha: "b".repeat(40),
+      lastPushed: null,
+      lastPushedFallback: false,
+      prHeadMissing: false,
+      unpushedCount: 0,
+      dirty: false,
+      prNumber: null,
+    },
+  ];
+  const tui = parts({ local: () => [{ repo: "acme/busy", branches, lastError: null }] });
+  tui.store.track("acme/busy");
+  tui.tick();
+  tui.app.settle();
+
+  tui.app.press("enter");
+  tui.app.settle();
+  expect(tui.app.screen()[0]).toContain("Home › acme/busy › feature");
+  expect(tui.app.screen().join("\n")).not.toContain("not there yet");
+
+  tui.app.press("escape");
+  tui.app.settle();
+  expect(tui.app.screen()[0]).toContain("Home");
+  expect(tui.app.screen()[0]).not.toContain("Home ›");
 });

@@ -31,8 +31,14 @@ export interface RepoCounts {
   openIssues: number;
 }
 
-/** What the store holds: every Tracked Repository, its Tracked Clones, and the Items of the ones
- * it has fetched. */
+/** One Local branch in the index: the name Search matches by and the repository its row opens in. */
+export interface SearchLocalBranch {
+  repo: string;
+  branch: string;
+}
+
+/** What the store and the poller hold: every Tracked Repository, its Tracked Clones, the Items of
+ * the ones the store has fetched, and the Local branches the poller keeps. */
 export interface SearchIndex {
   repos: string[];
   /** Every Tracked Clone's main checkout path, for the path offer's tracked check. */
@@ -40,18 +46,22 @@ export interface SearchIndex {
   items: SearchItem[];
   /** Each Tracked Repository's open work, where the store has a listing for it. */
   counts?: Readonly<Record<string, RepoCounts>>;
+  /** The Local branches the poller holds, matched by branch name after the repositories. */
+  localBranches?: SearchLocalBranch[];
 }
 
 export interface SearchHit {
-  /** `"repo"` for a Repository row, `"open"` for an Item Forge View does not hold, else the Item's kind. */
-  kind: ItemKind | "repo" | "open";
+  /** `"repo"` for a Repository row, `"local"` for a Local branch row, `"open"` for an Item Forge
+   * View does not hold, else the Item's kind. */
+  kind: ItemKind | "repo" | "local" | "open";
   repo: string;
-  /** Null for a Repository row. */
+  /** Null for a Repository or Local branch row. */
   number: number | null;
+  /** A Local branch row's branch name, a Repository row's name, else the Item's title. */
   title: string;
-  /** Null for a Repository row. */
+  /** Null for a Repository or Local branch row. */
   state: ItemState | null;
-  /** False for a Repository row. */
+  /** False for a Repository or Local branch row. */
   isDraft: boolean;
   /** A PR's flags, in the same order as its Item's: a row without them draws no flags. */
   flags?: SearchFlags;
@@ -77,7 +87,8 @@ export interface UntrackedRef {
   number: number | null;
 }
 
-/** The open row first, then pull requests, issues and repositories: the order the picker shows them. */
+/** The open row first, then pull requests, issues, repositories and Local branches: the order the
+ * picker shows them. */
 export interface SearchGroups {
   /** The Item a qualified reference names but Forge View does not hold: the picker's first row. */
   open: SearchHit | null;
@@ -88,6 +99,7 @@ export interface SearchGroups {
   pullRequests: SearchHit[];
   issues: SearchHit[];
   repositories: SearchHit[];
+  localBranches: SearchHit[];
 }
 
 const LIMIT = 10;
@@ -197,7 +209,15 @@ function openRow(index: SearchIndex, query: Query): SearchHit | null {
 /** The picker's rows: the open row a reference names, then groups of at most `LIMIT` hits. */
 export function search(index: SearchIndex, raw: string): SearchGroups {
   const query = parse(raw);
-  const empty: SearchGroups = { open: null, clone: null, untracked: null, pullRequests: [], issues: [], repositories: [] };
+  const empty: SearchGroups = {
+    open: null,
+    clone: null,
+    untracked: null,
+    pullRequests: [],
+    issues: [],
+    repositories: [],
+    localBranches: [],
+  };
   const path = raw.trim();
   // A path query names a clone, whether or not it is tracked already, and matches nothing else.
   if (isClonePath(path)) {
@@ -237,6 +257,11 @@ export function search(index: SearchIndex, raw: string): SearchGroups {
       return counts ? { ...hit, counts } : hit;
     });
 
+  const localBranches: SearchHit[] = (index.localBranches ?? [])
+    .filter((each) => containsAll(each.branch, query.names))
+    .slice(0, LIMIT)
+    .map((each) => ({ kind: "local", repo: each.repo, number: null, title: each.branch, state: null, isDraft: false }));
+
   return {
     open: openRow(index, query),
     clone: null,
@@ -244,5 +269,6 @@ export function search(index: SearchIndex, raw: string): SearchGroups {
     pullRequests: top(hits.filter((entry) => entry.hit.kind === "pr")),
     issues: top(hits.filter((entry) => entry.hit.kind === "issue")),
     repositories,
+    localBranches,
   };
 }

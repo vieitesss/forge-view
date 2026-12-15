@@ -29,6 +29,7 @@ const GROUP_LABELS: ReadonlyArray<readonly [string, (groups: SearchGroups) => Se
   ["Pull requests", (groups) => groups.pullRequests],
   ["Issues", (groups) => groups.issues],
   ["Tracked Repositories", (groups) => groups.repositories],
+  ["Local branches", (groups) => groups.localBranches],
 ];
 
 /** The shell line's edits, which the query answers to: arrows, Home/End, a word at a time, and the
@@ -61,12 +62,13 @@ export interface SearchState {
 /** Search with nothing typed and nothing focused: the state Search opens on. */
 export const EMPTY_SEARCH: SearchState = { query: "", caret: 0, cursor: 0, focus: "query", top: 0, halfG: false, page: 1 };
 
-/** One result row: an Item Forge View does not hold, an Item, a Tracked Repository, the offer to
- * track one, or the clone a path query names. */
+/** One result row: an Item Forge View does not hold, an Item, a Tracked Repository, a Local branch,
+ * the offer to track one, or the clone a path query names. */
 export type SearchRow =
   | { kind: "open"; hit: SearchHit }
   | { kind: "item"; hit: SearchHit }
   | { kind: "repo"; hit: SearchHit }
+  | { kind: "local"; hit: SearchHit }
   | { kind: "untracked"; ref: UntrackedRef }
   | { kind: "clone"; clone: CloneRef };
 
@@ -80,6 +82,7 @@ export interface SearchRef {
 export type SearchIntent =
   | { open: { repo: string; number: number } }
   | { openRepo: string }
+  | { openLocal: { repo: string; branch: string } }
   | { track: string }
   | { trackClone: string }
   | { trackedClone: string }
@@ -121,8 +124,8 @@ function searchLines(groups: SearchGroups): SearchLine[] {
     if (lines.length) lines.push({ kind: "blank" });
     lines.push({ kind: "heading", label, count: hits.length });
     for (const hit of hits) {
-      const row: SearchRow = { kind: hit.kind === "repo" ? "repo" : "item", hit };
-      lines.push({ kind: "row", row, index: index++ });
+      const kind = hit.kind === "repo" ? "repo" : hit.kind === "local" ? "local" : "item";
+      lines.push({ kind: "row", row: { kind, hit }, index: index++ });
     }
   }
   return lines;
@@ -160,11 +163,13 @@ const codesOf = (hit: ItemHit): string =>
         : null,
   });
 
-/** The row's label: an Item's short repository and number, or a repository's name. */
+/** The row's label: an Item's short repository and number, a repository's name, or a Local branch's
+ * branch name. */
 const labelOf = (row: SearchRow): string => {
   if (row.kind === "untracked") return row.ref.repo;
   if (row.kind === "clone") return row.clone.tracked ? `Tracked clone ${row.clone.path}` : `Track this clone ${row.clone.path}`;
   if (row.kind === "repo") return row.hit.repo;
+  if (row.kind === "local") return row.hit.title;
   return `${repoShort(row.hit.repo)}#${row.hit.number ?? ""}`;
 };
 
@@ -184,6 +189,7 @@ function enterWords(row: SearchRow): string {
   if (row.kind === "untracked") return `enter track ${row.ref.repo} and open its repo view`;
   if (row.kind === "clone") return row.clone.tracked ? `enter say it is tracked` : `enter track clone ${row.clone.path}`;
   if (row.kind === "repo") return `enter open ${row.hit.repo}`;
+  if (row.kind === "local") return `enter open ${row.hit.repo} ${row.hit.title}`;
   return `enter open ${repoShort(row.hit.repo)}#${row.hit.number ?? ""}`;
 }
 
@@ -382,7 +388,7 @@ function drawResults(
         slot += SLOT_WIDTH;
       }
     }
-    const fullTitle = row.kind !== "repo" && row.hit.title ? row.hit.title : null;
+    const fullTitle = row.kind === "repo" ? null : row.kind === "local" ? row.hit.repo : row.hit.title || null;
     const shownTitle = fullTitle === null ? null : truncate(fullTitle, Math.max(0, endX - Math.max(titleX, labelEnd + 2)));
     if (shownTitle !== null) {
       const titleAt = Math.max(titleX, labelEnd + 2);
@@ -394,11 +400,18 @@ function drawResults(
     const rowData: PaneRow =
       row.kind === "repo"
         ? ["repo", row.hit.repo, ...(row.hit.counts ? [row.hit.counts.openPRs, row.hit.counts.openIssues] : [])]
-        : row.kind === "open"
-          ? ["open", `${row.hit.repo}#${row.hit.number ?? ""}`, shownTitle ?? "", ...(shownRight ? [shownRight] : [])]
-          : isItemHit(row.hit)
-            ? [`${row.hit.repo}#${row.hit.number ?? ""}`, codesOf(row.hit), shownTitle ?? "", ...(shownRight ? [shownRight] : [])]
-            : "";
+        : row.kind === "local"
+          ? ["local", row.hit.repo, row.hit.title]
+          : row.kind === "open"
+            ? ["open", `${row.hit.repo}#${row.hit.number ?? ""}`, shownTitle ?? "", ...(shownRight ? [shownRight] : [])]
+            : isItemHit(row.hit)
+              ? [
+                  `${row.hit.repo}#${row.hit.number ?? ""}`,
+                  codesOf(row.hit),
+                  shownTitle ?? "",
+                  ...(shownRight ? [shownRight] : []),
+                ]
+              : "";
     const cut =
       fullTitle !== null && shownTitle !== null && shownTitle !== fullTitle
         ? fullTitle
@@ -483,6 +496,7 @@ function enterIntent(row: SearchRow): SearchIntent | null {
   }
   if (row.kind === "untracked") return { track: row.ref.repo };
   if (row.kind === "repo") return { openRepo: row.hit.repo };
+  if (row.kind === "local") return { openLocal: { repo: row.hit.repo, branch: row.hit.title } };
   const number = row.hit.number;
   return number === null ? null : { open: { repo: row.hit.repo, number } };
 }

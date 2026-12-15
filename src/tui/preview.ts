@@ -6,6 +6,7 @@ import { drawLines, text, truncate, widthOf, wrap, type Frame, type Key, type Re
 
 import { GHOST_AUTHOR, linkRows, type Item } from "../github/index.ts";
 import { ago } from "../home.ts";
+import type { LocalBranch } from "../local/index.ts";
 import { itemMark, type Tone } from "../marks.ts";
 import type { Store } from "../store/index.ts";
 import { cutLeft } from "./cells.ts";
@@ -116,6 +117,31 @@ export function keyPreview(view: PreviewView, input: Key, focused: boolean, reme
  * inside it, and the title every Preview carries. */
 const PREVIEW_PANE = { bd: "s", t: "Preview" } as const;
 
+/** A non-scrolling Preview's inner box and the row writer its lines share. */
+interface PreviewLines {
+  line(words: string, style: number): void;
+  blank(): void;
+}
+
+function openPreview(frame: Frame, rect: Rect, view: PreviewView, focused: boolean, log?: PaneSink): PreviewLines | null {
+  log?.open("pre", rect, PREVIEW_PANE);
+  const inner = drawPane(frame, rect, { title: "Preview", focused });
+  view.max = 0;
+  if (inner.columns < 4 || inner.rows < 1) return null;
+  let y = inner.y;
+  return {
+    line(words, style) {
+      if (y >= inner.y + inner.rows) return;
+      text(frame, inner.x, y, truncate(words, inner.columns), style, inner);
+      log?.line(truncate(words, inner.columns), words);
+      y += 1;
+    },
+    blank() {
+      y += 1;
+    },
+  };
+}
+
 /**
  * Draws the focused repository's summary into `rect`, its box heavy while `focused`: the repository,
  * what its listing holds, when the store fetched it, and the one key its header answers. Nothing in
@@ -125,17 +151,9 @@ const PREVIEW_PANE = { bd: "s", t: "Preview" } as const;
 export function drawRepoPreview(frame: Frame, rect: Rect, summary: RepoPreview, now: number, view: PreviewView, focused: boolean, log?: PaneSink): void {
   const { styles, theme } = frame;
   const muted = styles.style(theme.muted);
-  log?.open("pre", rect, PREVIEW_PANE);
-  const inner = drawPane(frame, rect, { title: "Preview", focused });
-  view.max = 0;
-  if (inner.columns < 4 || inner.rows < 1) return;
-  let y = inner.y;
-  const line = (words: string, style: number): void => {
-    if (y >= inner.y + inner.rows) return;
-    text(frame, inner.x, y, truncate(words, inner.columns), style, inner);
-    log?.line(truncate(words, inner.columns), words);
-    y += 1;
-  };
+  const preview = openPreview(frame, rect, view, focused, log);
+  if (preview === null) return;
+  const { line } = preview;
   // The repository's own name over its counts, as one plural each: what Home's group holds.
   line(summary.repo, styles.style({ bold: true }));
   const counts: ReadonlyArray<readonly [number, string, string]> = [
@@ -147,8 +165,34 @@ export function drawRepoPreview(frame: Frame, rect: Rect, summary: RepoPreview, 
   for (const [count, one, many] of counts) line(`${count} ${count === 1 ? one : many}`, styles.style({}));
   line(`fetched ${ago(summary.fetchedAt, now, { seconds: true })}`, muted);
   // A blank row between the summary and the key it names.
-  y += 1;
+  preview.blank();
   line(REPO_HINT, muted);
+}
+
+/**
+ * Draws the focused Local branch's details into `rect`, its box heavy while `focused`: what the
+ * row's snapshot already holds, with no git run here and nothing that scrolls, so `tab` leaves the
+ * keys in the list. The lines it drew are recorded to `log` for a Debug comment.
+ */
+export function drawLocalBranchPreview(
+  frame: Frame,
+  rect: Rect,
+  branch: LocalBranch,
+  view: PreviewView,
+  focused: boolean,
+  log?: PaneSink,
+): void {
+  const { styles, theme } = frame;
+  const muted = styles.style(theme.muted);
+  const preview = openPreview(frame, rect, view, focused, log);
+  if (preview === null) return;
+  const { line } = preview;
+  line(`${branch.branch} · ${branch.repository}`, styles.style({ bold: true }));
+  line(`worktree ${branch.worktreePath}`, styles.style({}));
+  line(`base ${branch.baseSha === null ? "no merge-base" : branch.baseSha.slice(0, 7)}`, muted);
+  line(branch.lastPushed === null ? "no upstream" : `${branch.unpushedCount} unpushed`, styles.style({}));
+  line(branch.dirty ? "uncommitted changes" : "clean", branch.dirty ? styles.style({ fg: palette().tone.wait }) : muted);
+  if (branch.prNumber !== null) line(`PR #${branch.prNumber}`, styles.style({}));
 }
 
 /**

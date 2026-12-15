@@ -49,6 +49,12 @@ const flagged: SearchIndex = {
   ),
 };
 
+/** The same search, with one Local branch whose repository is tracked. */
+const withBranch: SearchIndex = {
+  ...index,
+  localBranches: [{ repo: "firestartr-pro/provisioner-charts", branch: "provisioner-candidate" }],
+};
+
 interface Overlay {
   app: ReturnType<typeof createTestApp>;
   state: () => SearchState;
@@ -157,6 +163,19 @@ test("the query's results are grouped, each group with its count", () => {
   // The picker's order: pull requests, then issues, then the repositories.
   expect(shown.at("Pull requests")).toBeLessThan(shown.at("Issues"));
   expect(shown.at("Issues")).toBeLessThan(shown.at("Tracked Repositories"));
+});
+
+test("Search finds a Local branch by part of its name, below repositories, with branch and repository on the row", () => {
+  const found = overlay("candidate", withBranch);
+  const lines = found.lines();
+  expect(lines[0]).toContain("1 result");
+  expect(lines[found.at("Local branches")]).toContain("1");
+  const row = lines[found.at("provisioner-candidate")] ?? "";
+  expect(row).toContain("firestartr-pro/provisioner-charts");
+
+  const many = overlay("provisioner", withBranch, 30);
+  expect(many.at("Local branches")).toBeGreaterThan(many.at("Tracked Repositories"));
+  expect(many.lines()[many.at("provisioner-candidate")] ?? "").toContain("firestartr-pro/provisioner-charts");
 });
 
 test("the cursor sits in the cell right after the last typed character", () => {
@@ -464,6 +483,14 @@ test("enter opens the Tracked Repository under the cursor", () => {
   shown.press("enter");
 
   expect(shown.intent()).toEqual({ openRepo: "firestartr-pro/provisioner-charts" });
+});
+
+test("enter opens the Local branch under the cursor", () => {
+  const shown = overlay("candidate", withBranch);
+  expect(footerOf("candidate", withBranch)).toContain("enter open firestartr-pro/provisioner-charts provisioner-candidate");
+  shown.press("enter");
+
+  expect(shown.intent()).toEqual({ openLocal: { repo: "firestartr-pro/provisioner-charts", branch: "provisioner-candidate" } });
 });
 
 test("enter on the offer to track asks to track that repository", () => {

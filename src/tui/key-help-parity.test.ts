@@ -155,11 +155,11 @@ const build = async (columns: number): Promise<Tui> => {
   };
   const page = (repo: string, number: number): Screen =>
     itemScreen({ ...common, updateBranch: async () => ({ status: "updated" }) }, repo, number);
-  const stack = screenStack(homeScreen({ ...common, item: page }), {
+  const stack = screenStack(homeScreen({ ...common, item: page, localBranch: (repo, branch) => page(`${repo}#${branch}`, 0) }), {
     quit: (): void => {},
     clock,
     redraw: (): void => redraw(),
-    search: (under) => searchScreen({ ...common, item: page }, under),
+    search: (under) => searchScreen({ ...common, item: page, localBranch: () => page("acme/busy#local", 0) }, under),
     // Debug mode, since pointing is a state of its own: its box is the one the doc's `Debug pointing`
     // heading names, and nothing here saves a comment.
     debug: { sink: (): void => {}, settings: (): Record<string, string> => ({}) },
