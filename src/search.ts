@@ -50,20 +50,6 @@ export interface SearchIndex {
   localBranches?: SearchLocalBranch[];
 }
 
-/** A result row for an Item Forge View holds: its kind, title and state, and a PR's flags and age. */
-export interface SearchItemHit {
-  kind: ItemKind;
-  repo: string;
-  number: number;
-  title: string;
-  state: ItemState;
-  isDraft: boolean;
-  /** A PR's flags, in the same order as its Item's: a row without them draws no flags. */
-  flags?: SearchFlags;
-  /** When the Item last changed, for a row's age. */
-  updatedAt: string;
-}
-
 /** A result row for a Tracked Repository, with its open work where the index knows it. */
 export interface SearchRepoHit {
   kind: "repo";
@@ -88,7 +74,7 @@ export interface SearchOpenHit {
 
 /** One row Search found: each kind carries only the fields its row shows, so no field changes its
  * meaning with the kind. */
-export type SearchHit = SearchItemHit | SearchRepoHit | SearchLocalHit | SearchOpenHit;
+export type SearchHit = SearchItem | SearchRepoHit | SearchLocalHit | SearchOpenHit;
 
 /** The clone path a path query names, and whether the store already tracks it. */
 export interface CloneRef {
@@ -115,8 +101,8 @@ export interface SearchGroups {
   clone: CloneRef | null;
   /** The repository a full `owner/name` names that is not tracked, for the picker's empty state. */
   untracked: UntrackedRef | null;
-  pullRequests: SearchItemHit[];
-  issues: SearchItemHit[];
+  pullRequests: SearchItem[];
+  issues: SearchItem[];
   repositories: SearchRepoHit[];
   localBranches: SearchLocalHit[];
 }
@@ -169,7 +155,7 @@ const time = (iso: string): number => {
 };
 
 interface Ranked {
-  hit: SearchItemHit;
+  hit: SearchItem;
   /** An Item whose number the query names comes before one that only mentions it. */
   byNumber: boolean;
   updated: number;
@@ -181,7 +167,7 @@ const byRank = (a: Ranked, b: Ranked): number =>
   Number(b.hit.state === "OPEN") - Number(a.hit.state === "OPEN") ||
   b.updated - a.updated;
 
-const top = (ranked: Ranked[]): SearchItemHit[] =>
+const top = (ranked: Ranked[]): SearchItem[] =>
   ranked.sort(byRank).slice(0, LIMIT).map((entry) => entry.hit);
 
 /** Whether a query names `repo`: by its full `owner/name`, or by its short name alone. */
@@ -254,17 +240,7 @@ export function search(index: SearchIndex, raw: string): SearchGroups {
     if (!narrowed(item.repo)) continue;
     const byNumber = query.number !== null && item.number === query.number;
     if (!byNumber && !containsAll(item.title, query.words)) continue;
-    const hit: SearchItemHit = {
-      kind: item.kind,
-      repo: item.repo,
-      number: item.number,
-      title: item.title,
-      state: item.state,
-      isDraft: item.isDraft,
-      updatedAt: item.updatedAt,
-      ...(item.flags ? { flags: item.flags } : {}),
-    };
-    hits.push({ hit, byNumber, updated: time(item.updatedAt) });
+    hits.push({ hit: item, byNumber, updated: time(item.updatedAt) });
   }
 
   const repositories: SearchRepoHit[] = index.repos
