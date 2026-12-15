@@ -2,8 +2,8 @@
 
 Key bindings for the TUI front end, matching the `help()` entries in `src/tui/`. `?` draws them as
 the named sections this file's headings name — `Everywhere`, `Home`, `Repository view`, `Item page`,
-`History`, `Diff`, `Diff, tree focused`, `Diff, diff focused`, `Diff, on a box`, `Search`, `Debug
-pointing` — under a title that names the screen (`Keys on the Diff`). Each heading's table names every
+`History`, `Diff`, `Diff, tree focused`, `Diff, diff focused`, `Diff, on a box`, `Local branch page`,
+`Search`, `Debug pointing` — under a title that names the screen (`Keys on the Diff`). Each heading's table names every
 key its help section draws, so a key every screen answers is in `Everywhere` and in the section of the
 screen that answers it. `Note composer` and `Debug comment composer` are the headings with no section
 to draw: those boxes hold `?` as the text a body asks its question with.
@@ -22,13 +22,13 @@ Everywhere outside a text field. The overlay keeps the keys that reach past the 
 | `h`, `esc` | go back by popping the navigation stack (Home does nothing; in History and Diff, `h` acts inside the pane and `esc` goes back) |
 | `J`/`K` | scroll the Preview one line |
 | `D`/`U` | scroll the Preview half a page |
-| `1`/`2`/`3` | switch tabs: `1`/`2` on the Repository view and the Item page, `3` for the Item's Diff |
-| `tab` | switch focus between the panes: the list and the Preview, the Overview and the History at 150 columns or wider, or the Diff's tree, diff and the History beside it at 150 columns or wider |
+| `1`/`2`/`3` | switch tabs: `1`/`2` on the Repository view and the Item page, `3` for the Item's Diff, and `2`/`3` for the Local branch page's History and Diff |
+| `tab` | switch focus between the panes: the list and the Preview, the Overview and the History at 150 columns or wider, the Diff's tree, diff and the History beside it at 150 columns or wider, or the Local branch page's Diff and History at 150 columns or wider |
 | `o` | open the thing under the cursor on GitHub |
 | `y` | copy a link to the thing under the cursor |
 | `p` | pin or unpin the focused issue (Home unpins a Pinned Issue; Repository view, Search results, and Item page pin or unpin) |
 | `/` | open Search |
-| `R` | reload what is on screen from GitHub now (Item page and Diff reload that Item forced plus its repository listing; Repository view reloads that repository; Home reloads every repository Home shows; Search does nothing) |
+| `R` | reload what is on screen now (Item page and Diff reload that Item forced plus its repository listing; Repository view reloads that repository; Home reloads every repository Home shows; Local branch page reloads its branch's clone; Search does nothing) |
 | `?` | open the help overlay with every key for the current screen (`?` or `esc` closes it) |
 | `q` | quit on Home; go back everywhere else |
 | `ctrl-c` | quit (in Search, close Search) |
@@ -151,6 +151,14 @@ The History opens with an **All changes** entry above the newest event; the entr
 Diff shows carries a band while the History is not focused, and the cursor's own band takes over
 while it is. Moving the cursor asks GitHub for nothing.
 
+On a Local branch the History lists **All changes** (the branch's base to the working tree),
+**Unpushed** (the last pushed commit to the working tree, when it is not the base), **Uncommitted**
+(HEAD to the working tree, when it is not clean), then each local commit newest first. Unpushed hides
+when there is no last pushed commit or it equals the base, says `vs origin/<branch> (PR head not
+fetched)` when it falls back to the origin branch, and says `PR head not fetched — run git fetch` when
+the PR head and the origin branch are both missing; Uncommitted hides when the tree is clean. Commits
+not yet pushed carry a `local` mark. `enter` shows the entry's Diff; `gd` does nothing.
+
 ### Links list
 
 | Key | Action |
@@ -229,6 +237,22 @@ the box.
 | `ctrl+s` | write what the box is for: the Note, the reply, or the body it was opened on |
 | `esc` | discard what the box holds and close it |
 | `ctrl-c` | quit |
+
+## Local branch page
+
+One Local branch's file tree, Diff and History, opened from a wait-free local clone. It opens on
+**All changes**, draws the Diff and the History side by side at 150 columns or wider (one tab below,
+with the other folded to its line), and names the branch to the poller's faster loop while open.
+
+| Key | Action |
+|---|---|
+| `2`/`3`, `gh`/`gd` | History or Diff |
+| `tab` | at 150 columns or wider, switch focus between the Diff and the History; below that it does nothing |
+| `a` | show All changes in the Diff |
+| `R` | reload the branch's clone now |
+
+The Diff reuses the Item page's keys and panes, and the History reuses its keys and list. Notes are
+not drawn on a Local branch yet: `c` refuses with a notice and writes nothing.
 
 ## Search
 The query edits like a shell line: letters land at the caret, and `backspace`, `delete`, `ctrl-d`,
