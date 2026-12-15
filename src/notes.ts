@@ -210,9 +210,8 @@ export const resolveNote = (store: Store, id: number): NoteAnswer => setResolved
 export const reopenNote = (store: Store, id: number): NoteAnswer => setResolved(store, id, false);
 
 /**
- * Where a Note stands in a pull request's Diff now: `inline` while the code it was written on still
- * stands at those lines, `outdated` once it does not. The lines are what says so, not the head the
- * Note was written on, so a push that changes other lines leaves the Note where it is.
+ * Where a Note stands in a Diff now: `inline` while the code it was written on still stands at those
+ * lines and, for the old side, the Diff's old side is the Note's Anchor; `outdated` otherwise.
  */
 export type NotePlacement = "inline" | "outdated";
 
@@ -236,13 +235,16 @@ function shownOn(files: ChangedFile[], path: string, side: NoteSide): Map<number
 }
 
 /**
- * Places a Note against a pull request's current changed files: `inline` while that file's patch, on
- * the Note's side, shows the same text at the same line numbers for its whole range; `outdated`
- * otherwise. A file the pull request no longer changes, or whose patch GitHub does not render, means
- * outdated. Nothing moves a Note to other lines: lines that moved are not lines that still stand.
+ * Places a Note against a Diff's current changed files and its old-side version: a right-side Note is
+ * `inline` while that file's patch on the new side shows the same text at the same line numbers for
+ * its whole range, whatever its Anchor; a left-side Note only places when the Diff's old side is its
+ * Anchor, then applies the same text rule. A file the Diff no longer changes, or whose patch GitHub
+ * does not render, means outdated. Nothing moves a Note to other lines: lines that moved are not lines
+ * that still stand.
  */
-export function placeNote(note: Note, files: ChangedFile[]): NotePlacement {
+export function placeNote(note: Note, files: ChangedFile[], oldVersion: NoteAnchor): NotePlacement {
   const { path, side, firstLine, lastLine, lines } = note.location;
+  if (side === "old" && note.anchor !== oldVersion) return "outdated";
   const shown = shownOn(files, path, side);
   if (shown === null) return "outdated";
   for (let line = firstLine; line <= lastLine; line++) {
@@ -332,7 +334,7 @@ export function commentsOn(store: Store, repo: string, number: number, detail: I
         side: note.location.side,
         firstLine: note.location.firstLine,
         lastLine: note.location.lastLine,
-        outdated: placeNote(note, detail.files) === "outdated",
+        outdated: placeNote(note, detail.files, BASE_ANCHOR) === "outdated",
         resolved: note.resolved,
         url: null,
         readOnly: false,

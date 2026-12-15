@@ -17,7 +17,7 @@ import type { Clock } from "./clock.ts";
 import { EPOCH, fakeClock } from "./fake-clock.ts";
 import type { GhResponse, GhTransport, Item, ItemDetail, ListedPR, RepoItems } from "./github/index.ts";
 import { NOTHING, NO_REPOSITORIES } from "./home.ts";
-import { createNote, reply, type DiffComment, type NewNote, type Note } from "./notes.ts";
+import { BASE_ANCHOR, createNote, reply, type DiffComment, type NewNote, type Note } from "./notes.ts";
 import { pullRequestSubject } from "./repo-id.ts";
 import { openStore, type Store } from "./store/index.ts";
 
@@ -919,7 +919,7 @@ test("a Note stays inline while its own lines stand, and goes outdated once they
   noteOn(s, { body: "moved", location: { ...location, firstLine: 2, lastLine: 3 } });
   noteOn(s, { body: "changed", location: { ...location, lines: ["const c = 5;", "return a;"] } });
   noteOn(s, { body: "gone", location: { ...location, path: "src/gone.ts" } });
-  noteOn(s, { body: "old side", location: { ...location, side: "old", firstLine: 2, lastLine: 2, lines: ["const b = 2;"] } });
+  noteOn(s, { body: "old side", anchor: BASE_ANCHOR, location: { ...location, side: "old", firstLine: 2, lastLine: 2, lines: ["const b = 2;"] } });
   noteOn(s, { body: "no patch", location: { ...location, path: "docs/icon.png", firstLine: 1, lastLine: 1, lines: [] } });
 
   // The head moved on since the Notes were written; their own lines are what places them.

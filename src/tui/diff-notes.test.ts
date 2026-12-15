@@ -285,6 +285,7 @@ test("in Split the box spans the pane, under the pair its range ends on", () => 
 test("in Split the mark sits in the half the Note is on", () => {
   const page = show({ view: "split", columns: 120 });
   page.note({
+    anchor: BASE_ANCHOR,
     location: { path: "src/claims.ts", side: "old", firstLine: 2, lastLine: 2, lines: ["old line"] },
     body: "On the old side.",
   });

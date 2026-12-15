@@ -1,6 +1,7 @@
 import { afterEach, expect, test } from "bun:test";
 
 import { fakeClock, type FakeClock } from "./fake-clock.ts";
+import type { ChangedFile } from "./github/index.ts";
 import {
   createNote,
   deleteNote,
@@ -12,6 +13,7 @@ import {
   notesOn,
   openNote,
   parseNoteId,
+  placeNote,
   reopenNote,
   reply,
   resolveNote,
@@ -168,6 +170,33 @@ test("a deleted Note is off its pull request, and a write to its id changes noth
   ]) {
     expect(refused.outcome).toBe("unknown");
   }
+});
+
+const placementFiles = (patch: string): ChangedFile[] => [{ path: "src/claims.ts", additions: 1, deletions: 1, patch }];
+const STANDING = placementFiles(["@@ -7,2 +7,2 @@", "-const a = 0;", "+const a = 1;", " return a;"].join("\n"));
+
+test("a right-side Note places by its text on the new side, whatever its Anchor or the old side", () => {
+  const note = written(createNote(newStore(), onLines({ anchor: "older-head" })));
+  expect(placeNote(note, STANDING, "some-old-side")).toBe("inline");
+
+  const changed = onLines({ location: { ...onLines().location, lines: ["const a = 2;", "return a;"] } });
+  expect(placeNote({ ...note, ...changed, id: note.id }, STANDING, "some-old-side")).toBe("outdated");
+});
+
+test("a left-side Note places only on a Diff whose old side is its Anchor, then by its text", () => {
+  const location: NewNote["location"] = {
+    path: "src/claims.ts",
+    side: "old",
+    firstLine: 7,
+    lastLine: 7,
+    lines: ["const a = 0;"],
+  };
+  const note = written(createNote(newStore(), onLines({ anchor: "parent-sha", location })));
+  expect(placeNote(note, STANDING, "parent-sha")).toBe("inline");
+  expect(placeNote(note, STANDING, "another-old-side")).toBe("outdated");
+
+  const changed = { ...note, location: { ...location, lines: ["different"] } };
+  expect(placeNote(changed, STANDING, "parent-sha")).toBe("outdated");
 });
 
 test("either the owner or an agent resolves a Note, and either reopens it", () => {
