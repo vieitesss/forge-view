@@ -1,9 +1,22 @@
 import { afterEach, expect, test } from "bun:test";
-import { writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { createHash } from "node:crypto";
+import { readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { join, relative } from "node:path";
 
 import { parsePatch } from "../diff.ts";
-import { changedFiles, commitsSince, dirtyState } from "./index.ts";
+import {
+  changedFiles,
+  commitCount,
+  commitsSince,
+  defaultBranch,
+  dirtyState,
+  githubRemote,
+  mainCheckout,
+  mergeBase,
+  refExists,
+  upstream,
+  worktrees,
+} from "./index.ts";
 import { throwawayRepo, type ThrowawayRepo } from "./throwaway.ts";
 
 const repos: ThrowawayRepo[] = [];
@@ -106,4 +119,40 @@ test("changedFiles against the working tree adds staged, unstaged and untracked 
     expect(untrackedOnly.value.map((file) => file.path)).toEqual(["fresh.txt"]);
     expect(parsePatch(untrackedOnly.value[0]!.patch!)[1]).toEqual({ kind: "add", old: null, new: 1, text: "fresh" });
   }
+});
+
+const snapshot = (root: string): Record<string, string> => {
+  const out: Record<string, string> = {};
+  const walk = (dir: string): void => {
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      const full = join(dir, entry.name);
+      if (entry.isDirectory()) walk(full);
+      else if (entry.isFile()) {
+        out[relative(root, full)] = createHash("sha256").update(readFileSync(full)).digest("hex");
+      }
+    }
+  };
+  walk(root);
+  return out;
+};
+
+test("every read leaves refs, index and working trees byte-for-byte unchanged", async () => {
+  const repo = tempRepo();
+  const before = snapshot(repo.root);
+  const results = [
+    await mainCheckout(repo.worktree),
+    await githubRemote(repo.main),
+    await worktrees(repo.main),
+    await upstream(repo.worktree),
+    await refExists(repo.worktree, repo.headSha),
+    await defaultBranch(repo.main),
+    await mergeBase(repo.worktree, "origin/main", "HEAD"),
+    await commitCount(repo.worktree, repo.pushedSha, "HEAD"),
+    await dirtyState(repo.worktree),
+    await commitsSince(repo.worktree, repo.pushedSha),
+    await changedFiles(repo.worktree, repo.baseSha, "HEAD"),
+    await changedFiles(repo.worktree, "HEAD", null),
+  ];
+  expect(results.every((result) => result.ok)).toBe(true);
+  expect(snapshot(repo.root)).toEqual(before);
 });
