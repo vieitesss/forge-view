@@ -12,7 +12,7 @@ import { linkRows, type Item, type LinkRow, type ListedPR } from "../github/inde
 import { NOTHING_TITLE, NO_REPOSITORIES_LINE, NO_REPOSITORIES_TITLE, homeEntries, homeSection, nothingLine } from "../home.ts";
 import type { LocalBranch } from "../local/index.ts";
 import { UNCOMMITTED_MARK } from "../marks.ts";
-import { cornerText, noticeOf, noticeWords, type Notice } from "./chrome.ts";
+import { cornerText, noticeOf, type Notice } from "./chrome.ts";
 import { paneLog, type PaneSink } from "./encode.ts";
 import { drawn } from "./icons.ts";
 import { drawItem, inside } from "./item-list.ts";
@@ -525,8 +525,9 @@ export function homeScreen(deps: HomeDeps): Screen {
       const model = current();
       // The footer says the list's own keys only while it still stands over the Item it was opened on.
       links.sync(itemOf(pane.focusedStop(model.rows).stop));
-      return model.empty ? emptyKeys(model.tracked) : noticeWords(notice, deps.clock()) ?? links.footer();
+      return model.empty ? emptyKeys(model.tracked) : links.footer();
     },
+    notice: () => notice,
     helpTitle: () => "Keys on Home",
     help,
   };

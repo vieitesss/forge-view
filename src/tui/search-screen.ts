@@ -9,7 +9,7 @@ import type { GhTransport } from "../github/index.ts";
 import { search as find, type SearchGroups, type SearchIndex } from "../search.ts";
 import { searchIndex } from "../search-index.ts";
 import { togglePin, track, trackClone, untrack, untrackClone, untrackPrompt } from "../track.ts";
-import { coverPanes, heldNotice, noticeOf, noticeWords, type Notice } from "./chrome.ts";
+import { coverPanes, errorNotice, heldNotice, heldNoticeWords, noticeOf, type Notice } from "./chrome.ts";
 import { paneLog } from "./encode.ts";
 import { repoScreen } from "./repo-view.ts";
 import type { HelpSection, Intent, ItemOpener, RefreshPoller, Screen, ScreenDeps } from "./screen.ts";
@@ -96,7 +96,8 @@ export function searchScreen(deps: SearchDeps, under: Screen): Screen {
   /** What `x` asked about — a repository or a clone — and the question the footer asks until it is
    * answered. */
   let asking: { kind: "repo" | "clone"; target: string; words: string } | null = null;
-  /** What a Track or an untrack answered, in the footer until its time is up or the next key. */
+  /** What a Track or an untrack answered: the popup says it until its time is up or the next key,
+   * and a held line stays in the footer. */
   let notice: Notice | null = null;
   /** The repositories and clone paths `enter` has sent a Track for, until the answer lands: one
    * Track write per offer, however many times the owner presses it while GitHub is still checking. */
@@ -136,8 +137,8 @@ export function searchScreen(deps: SearchDeps, under: Screen): Screen {
     try {
       const result = await track(deps.store, repo, deps.githubTransport);
       if (result.status !== "tracked") {
-        // src/track.ts's words for a Track GitHub would not make, on the footer for `NOTICE_MS`.
-        notice = noticeOf(deps.clock, result.message);
+        // src/track.ts's words for a Track GitHub would not make, in the popup for `NOTICE_MS`.
+        notice = errorNotice(deps.clock, result.message);
         return true;
       }
       void deps.poller.refreshRepo(result.repo);
@@ -158,7 +159,7 @@ export function searchScreen(deps: SearchDeps, under: Screen): Screen {
     try {
       const result = await trackClone(deps.store, path, deps.githubTransport);
       if (result.status !== "tracked") {
-        notice = noticeOf(deps.clock, result.message);
+        notice = errorNotice(deps.clock, result.message);
         return true;
       }
       notice = noticeOf(deps.clock, `Tracked clone ${result.path} in ${result.repo}`);
@@ -169,10 +170,10 @@ export function searchScreen(deps: SearchDeps, under: Screen): Screen {
     }
   }
 
-  /** Untracks one Tracked Clone through src/track.ts, its refusal in the footer until its time is up. */
+  /** Untracks one Tracked Clone through src/track.ts, its refusal in the popup until its time is up. */
   async function untrackCloneAt(path: string): Promise<boolean> {
     const result = await untrackClone(deps.store, path);
-    if (result.status !== "untracked") notice = noticeOf(deps.clock, result.message);
+    if (result.status !== "untracked") notice = errorNotice(deps.clock, result.message);
     deps.redraw();
     return true;
   }
@@ -267,10 +268,11 @@ export function searchScreen(deps: SearchDeps, under: Screen): Screen {
     draw,
     key,
     // The sketch's whole footer, which the app draws as it wrote it and adds nothing to. While `x`
-    // waits for its answer the footer is the question and nothing else, and a refused Track says why
-    // until its time is up or the next key.
+    // waits for its answer the footer is the question and nothing else; a held Track line stays
+    // there, and a refused Track says why in the popup until its time is up or the next key.
     hints: () => searchFooter(state, groups()),
-    footer: () => asking?.words ?? noticeWords(notice, deps.clock()) ?? searchFooter(state, groups()),
+    footer: () => asking?.words ?? heldNoticeWords(notice) ?? searchFooter(state, groups()),
+    notice: () => notice,
     // What a Debug comment writes of this screen: its kind, the query and focus that differ from the
     // defaults Search opens on, a caret that is not at the query's end, and the panes last drawn.
     encode: () => ({

@@ -203,6 +203,25 @@ test("the Diff shows All changes with untracked files, not ignored ones", async 
   expect(shown).not.toContain("ignored.txt");
 });
 
+test("a Note the Local page cannot write is an Error notice", async () => {
+  const store = storeFor();
+  const tui = show({ store });
+  await tui.waitFor("README.md");
+
+  tui.app.press("g");
+  tui.app.press("g");
+  for (let row = 0; row < 4; row += 1) tui.app.press("j");
+  tui.app.press("c");
+  tui.app.type("never saved");
+  store.untrack("acme/widgets");
+  tui.app.press("ctrl+s");
+
+  const refused = await tui.waitFor("not tracked");
+  expect(refused).toContain("╭  Error  ");
+  expect(refused).toContain("Note not saved: acme/widgets is not tracked");
+  expect(refused.split("\n").at(-1)).not.toContain("not tracked");
+});
+
 test("History lists the scopes and local commits, and each entry picks its Diff and title", async () => {
   const tui = show();
   const shown = await tui.waitFor("README.md");
