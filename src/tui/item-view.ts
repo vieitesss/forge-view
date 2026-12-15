@@ -18,8 +18,6 @@ import {
   type GhTransport,
   type Item,
   type ItemDetail,
-  linkRows,
-  type LinkRow,
   type ListedPR,
   type MergeState,
 } from "../github/index.ts";
@@ -71,7 +69,7 @@ import {
 } from "./history-tab.ts";
 import { NF, drawn, flagWords } from "./icons.ts";
 import { noteActions } from "./note-actions.ts";
-import { answerLink, createLinksTab, drawLinks, keyLinks, linkKey, LINKS_HELP, linksBox, linksFooter, openLinks, type LinksCache, type LinksTab } from "./links-tab.ts";
+import { createLinksOverlay, type LinksOverlay } from "./links-tab.ts";
 import { markdownLines, rowText, type Lay } from "./markdown.ts";
 import { pageOf } from "./page.ts";
 import { palette, type Palette } from "./palette.ts";
@@ -417,9 +415,6 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
     return diffView;
   }
 
-  /** Every Link this Item has, as its page lists and counts them: one row per Item the Links name. */
-  const rowsOf = (item: Item): LinkRow[] => linkRows(item, deps.store.incomingLinks(item.repo, item.number));
-
   /** Whether the page draws the Diff and the History side by side at `columns` body columns. */
   const diffBeside = (columns: number): boolean => isWide(columns) && hasDiff() && state.diffOpen;
 
@@ -494,7 +489,7 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
     const parts = [`${tabs} tabs`, "j k scroll"];
     if (panes(state.columns)) parts.push("< > = split");
     parts.push("w wrap");
-    parts.push(`L Links (${item ? rowsOf(item).length : 0})`);
+    parts.push(`L Links (${item ? links.count(item) : 0})`);
     if (item !== null && behindBase(item, detail?.merge ?? null)) parts.push("U update branch");
     return parts.join(" · ");
   };
@@ -552,14 +547,12 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
   /** The History tab: what it keeps between draws, between refreshes and between tabs. */
   const historyTab = createHistoryTab();
 
-  /** The Links list: whether it is over the page, the Link its keys are on, and its first drawn line. */
-  const linksTab = createLinksTab();
-
-  /** What the Links box reads of the cache: the Item each Link names, and its repository's PRs. */
-  const linksCache: LinksCache = {
-    item: (at, n) => deps.store.itemSummary(at, n),
-    openPRs: (at) => deps.store.getRepo(at)?.value.openPRs ?? [],
-  };
+  /** The Links list `L` opens over the page. */
+  const links = createLinksOverlay({
+    store: deps.store,
+    open: deps.open,
+    item: (repo, number) => itemScreen(deps, repo, number),
+  });
 
   /**
    * The History tab's entries for this detail: the adapter that carries the cursor onto the entry it
@@ -787,9 +780,9 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
       return corner;
     }
 
-    const links = rowsOf(item);
+    const linkCount = links.count(item);
     const bottom = body.y + body.rows;
-    const y = drawHead(frame, rect, item, detail, links.length, now, rect.y, bottom, log);
+    const y = drawHead(frame, rect, item, detail, linkCount, now, rect.y, bottom, log);
     // One blank row under the header, then the accordion of tabs: an open one is a pane, a closed one
     // the line its title makes. Two rows are all the page needs before its body.
     if (y + 1 >= bottom) return corner;
@@ -895,19 +888,13 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
       : beside
         ? { ...content, y: content.y + 1, rows: Math.max(0, content.rows - 1) }
         : { ...content, rows: Math.max(0, content.rows - foldedDiff) };
-    // The Links box is where the keys go while it is open, so the panes it stands over give up the
-    // border that marks them — where it draws: a page with no room for one whole Link draws no box,
-    // and leaves them the border. Only an open list draws, and only over the page's own Item.
-    const listed = linksTab.open && detail !== null;
     // The box stands inside the tab's own box, as the Preview's box stands inside its own: on the row
-    // under the title its top border carries, which is the first row it may clear.
+    // under the title its top border carries, which is the first row it may clear. The overlay insets
+    // the pane it is handed by its border and caps the box at its foot, so hand it that box with one
+    // row around it and its foot at the page's body end.
     const over: Rect = { ...spot, y: spot.y + 1, rows: Math.max(0, spot.rows - 1) };
-    const boxed = listed ? linksBox(over, bottom, links, item, linksCache) : null;
-    // No room, no list: a list that has lost its box — the page resized under it — closes here, before
-    // the footer says what its keys do, so it never holds the keys or shows its footer while it cannot
-    // draw.
-    if (linksTab.open && boxed === null) linksTab.open = false;
-    if (boxed) coverPanes(frame);
+    const pane: Rect = { x: over.x - 1, y: over.y - 1, columns: over.columns + 2, rows: Math.max(0, bottom - over.y + 2) };
+    const boxed = links.box(frame, pane, detail?.item ?? null);
     if (!wide) {
       // The narrow page: the tab on screen open, every other one folded to its line in tab order — the
       // ones before it above it, the ones after it below.
@@ -942,7 +929,7 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
       folded({ x: rect.x, y: spot.y + spot.rows, columns: rect.columns, rows: Math.max(0, Math.min(foldedDiff, content.rows)) }, "diff");
     }
 
-    if (boxed) drawLinks(linksTab, frame, boxed, linksCache, log);
+    links.draw(frame, boxed, log);
     return corner;
   }
 
@@ -955,7 +942,16 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
       if (!hasDiff()) return true;
       return chooseScope(answer.scope, true);
     }
-    return answerLink(answer, frame, deps.open, (repo, number) => itemScreen(deps, repo, number));
+    if (answer.kind === "push") return { kind: "push", screen: itemScreen(deps, answer.repo, answer.number) };
+    if (answer.kind === "open") {
+      deps.open(answer.url);
+      return true;
+    }
+    if (answer.kind === "copied") {
+      frame.copy(answer.url);
+      return { kind: "copied", url: answer.url };
+    }
+    return true;
   }
 
   /** The Diff's answer as the page's, with what a write said put on the notice: the Diff forgets it
@@ -983,8 +979,7 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
   const pageActions = (detail: ItemDetail | null): PageActions => ({
     detail,
     state,
-    links: linksTab,
-    rows: rowsOf,
+    links,
     pins: deps.store,
     open: deps.open,
     redraw: deps.redraw,
@@ -1015,11 +1010,7 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
     }
     // The list holds the page while it is open: its own keys first, then `o` and `y` on the Link the
     // keys are on, as they answer on Home's list.
-    if (linksTab.open && detail) {
-      const rows = rowsOf(detail.item);
-      const answer = keyLinks(linksTab, input, rows);
-      return paneAnswer(answer === false ? linkKey(linksTab, input, rows, linksCache) : answer, frame);
-    }
+    if (links.isOpen() && detail) return links.key(input, frame, detail.item);
     if (input.name === "mouse") {
       // The Diff takes the mouse whenever it draws its tree, whichever pane holds the keys, because it
       // owns the edge between its panes; everywhere else the page's two panes take it.
@@ -1150,7 +1141,7 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
         r: repo,
         n: number,
         ...(state.tab === "overview" ? {} : { tab: state.tab }),
-        ...(linksTab.open ? { f: "links" } : {}),
+        ...(links.isOpen() ? { f: "links" } : {}),
       },
       panes: log.panes(),
     }),
@@ -1159,7 +1150,7 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
     // the keys every screen answers.
     footer: () =>
       heldNoticeWords(state.notice) ??
-      (state.confirming ? CONFIRM_LINE : composing() ? COMPOSER_LINE : (linksFooter(linksTab) ?? (state.missing ? MISSING_KEYS : null))),
+      (state.confirming ? CONFIRM_LINE : composing() ? COMPOSER_LINE : (links.footer() ?? (state.missing ? MISSING_KEYS : null))),
     notice: () => state.notice,
     helpTitle: () => `Keys on the ${TAB_LABEL[state.tab]}`,
     help: () => {
@@ -1170,7 +1161,7 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
           : state.tab === "history"
             ? historyHelp(panes(state.columns))
             : overviewHelp(panes(state.columns));
-      return linksTab.open ? [...sections, ...LINKS_HELP] : sections;
+      return [...sections, ...links.help()];
     },
     // Only a screen with an edge to drag takes the mouse: the Overview and History from `WIDE_COLUMNS`
     // up while the Diff is closed, and the Diff's own tree whenever it shows — beside the History too —
@@ -1226,10 +1217,8 @@ export interface PageActions {
   state: { notice: Notice | null; updating: boolean; confirming: boolean };
   /** Reads the time, so a notice a key earned leaves the popup once `NOTICE_MS` of it is up. */
   clock: Clock;
-  /** The Links list, and the rows of an Item's Links it opens on. */
-  links: LinksTab;
-  /** The rows `L` lists: read when `L` opens the list, not on every key the page answers. */
-  rows: (item: Item) => readonly LinkRow[];
+  /** The Links list `L` opens over the page. */
+  links: LinksOverlay;
   /** The Item's pin, as the store keeps it. */
   pins: Pick<Store, "isPinned" | "pin" | "unpin">;
   /** GitHub's page for the Item, on `o`; the page's redraw after `p` wrote the pin; and its `R`. */
@@ -1247,7 +1236,7 @@ export function keyPage(input: Key, frame: Frame, page: PageActions): boolean | 
   const plain = !input.ctrl && !input.alt;
   const alone = input.alone;
   const { detail } = page;
-  if (plain && input.text === "L" && alone && detail) return openLinks(page.links, page.rows(detail.item));
+  if (plain && input.text === "L" && alone && detail) return page.links.open(detail.item);
   if (plain && input.text === "U" && alone && detail) {
     // Nothing for the branch to catch up on, or no branch at all: the popup says why it wrote
     // nothing, so the key answers on every Item rather than only on the ones it can write.

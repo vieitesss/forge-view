@@ -20,7 +20,7 @@ import type { HelpSection, Intent, ItemOpener, PaneIntent } from "./screen.ts";
 const LINKS_KEYS = "Links: j k move · enter l open · o y link · esc L close";
 
 /** The `?` section the Links list adds while it holds the keys, under the heading the keymap names. */
-export const LINKS_HELP: readonly HelpSection[] = [
+const LINKS_HELP: readonly HelpSection[] = [
   {
     name: "Links list",
     entries: [
@@ -34,7 +34,7 @@ export const LINKS_HELP: readonly HelpSection[] = [
 
 /** Where the Links list stands: whether it is over the page, the Link its keys are on, and its first
  * drawn line. */
-export interface LinksTab {
+interface LinksTab {
   open: boolean;
   focus: number;
   top: number;
@@ -43,20 +43,20 @@ export interface LinksTab {
 /** What the box reads of the page's cache: the Item a Link names — the title and the mark its two
  * rows draw — and the open PRs of its repository, which its three flag slots read. The overlay
  * builds it from the store; the box primitives read it as they draw and answer keys. */
-export interface LinksCache {
+interface LinksCache {
   item(repo: string, number: number): Item | null;
   openPRs(repo: string): readonly ListedPR[];
 }
 
 /** A Links overlay with nothing on it: the page opens it on the first Link it has. */
-export const createLinksTab = (): LinksTab => ({ open: false, focus: 0, top: 0 });
+const createLinksTab = (): LinksTab => ({ open: false, focus: 0, top: 0 });
 
 /** What the footer says while the list holds the page, and nothing while it does not. */
-export const linksFooter = (tab: LinksTab): string | null => (tab.open ? LINKS_KEYS : null);
+const linksFooter = (tab: LinksTab): string | null => (tab.open ? LINKS_KEYS : null);
 
 /** Puts the list over the page, its keys on the first Link: says whether there was one to open. The
  * box it needs is the frame's to draw: a list that has no room for one closes on the next frame. */
-export function openLinks(tab: LinksTab, rows: readonly LinkRow[]): boolean {
+function openLinks(tab: LinksTab, rows: readonly LinkRow[]): boolean {
   if (!rows.length) return false;
   tab.open = true;
   tab.focus = 0;
@@ -96,7 +96,7 @@ export interface LinksBox {
  * where it is. Null with no Link to list, or no room for one whole Link — its two rows — so the page
  * draws no box at all.
  */
-export function linksBox(pane: Rect, bottom: number, rows: readonly LinkRow[], item: Item, cache: LinksCache): LinksBox | null {
+function linksBox(pane: Rect, bottom: number, rows: readonly LinkRow[], item: Item, cache: LinksCache): LinksBox | null {
   if (!rows.length) return null;
   const listed = ordered(rows);
   const lines = linesOf(listed);
@@ -120,7 +120,7 @@ export function linksBox(pane: Rect, bottom: number, rows: readonly LinkRow[], i
 
 /** Draws the Links list `boxed` laid out: the box's border with its title and count, and the lines it
  * holds, scrolled so the whole focused Link stays in it. */
-export function drawLinks(tab: LinksTab, frame: Frame, boxed: LinksBox, cache: LinksCache, log?: PaneSink): void {
+function drawLinks(tab: LinksTab, frame: Frame, boxed: LinksBox, cache: LinksCache, log?: PaneSink): void {
   const { styles, theme } = frame;
   const { item, box, over, rows, lines, label, count } = boxed;
   // The box takes the keys, so its border is the heavy square one, and the file names it by what its
@@ -207,7 +207,7 @@ const focusedLink = (tab: LinksTab, rows: readonly LinkRow[]): LinkRow | null =>
  * GitHub redirects that to the pull request a PR's number names — so the keys act on a Link whose
  * Item no page has ever fetched. False for any other key, and with no Link under the keys.
  */
-export function linkKey(tab: LinksTab, input: Key, rows: readonly LinkRow[], cache: LinksCache): PaneIntent | false {
+function linkKey(tab: LinksTab, input: Key, rows: readonly LinkRow[], cache: LinksCache): PaneIntent | false {
   const plain = !input.ctrl && !input.alt && input.alone;
   if (!plain || (input.text !== "o" && input.text !== "y")) return false;
   const row = focusedLink(tab, rows);
@@ -222,7 +222,7 @@ export function linkKey(tab: LinksTab, input: Key, rows: readonly LinkRow[], cac
  * the Item it names on GitHub and `y` copies it. The Item page and Home answer the list the same
  * way, and neither owns it: this is the one implementation.
  */
-export function answerLink(answer: PaneIntent, frame: Frame, open: (url: string) => void, item: ItemOpener): Intent | true {
+function answerLink(answer: PaneIntent, frame: Frame, open: (url: string) => void, item: ItemOpener): Intent | true {
   if (answer.kind === "scope") return true;
   if (answer.kind === "push") return { kind: "push", screen: item(answer.repo, answer.number) };
   if (answer.kind === "open") {
@@ -239,7 +239,7 @@ export function answerLink(answer: PaneIntent, frame: Frame, open: (url: string)
  * as it does everywhere else. `enter` and `l` say which Item the page puts on top of this one, and the
  * page does it, as it does the Diff's and the History's own answers.
  */
-export function keyLinks(tab: LinksTab, input: Key, rows: readonly LinkRow[]): boolean | PaneIntent {
+function keyLinks(tab: LinksTab, input: Key, rows: readonly LinkRow[]): boolean | PaneIntent {
   const plain = !input.ctrl && !input.alt;
   const links = ordered(rows);
   const last = links.length - 1;
@@ -358,6 +358,8 @@ export interface LinksOverlay {
   isOpen(): boolean;
   /** Opens the list on `item`: false, opening nothing, for an Item with no Links. */
   open(item: Item): boolean;
+  /** How many rows the list draws for `item`, as the page's count names it. */
+  count(item: Item): number;
   /** Closes a list the keys have left, before they reach it: a screen asks this as it reads a key,
    * and the box asks it again as it draws. */
   sync(stop: Item | null): void;
@@ -400,12 +402,13 @@ export function createLinksOverlay(deps: LinksOverlayDeps): LinksOverlay {
       openedOn = item;
       return true;
     },
+    count: (item) => rowsOf(item).length,
     sync(stop) {
       if (tab.open && !standsOn(stop)) close();
     },
     box(frame, pane, stop) {
       if (tab.open && !standsOn(stop)) close();
-      const item = standsOn(stop) ? openedOn : null;
+      const item = standsOn(stop) ? stop : null;
       if (item === null) return null;
       // The box stands inside the pane's border, and no taller than the pane's foot.
       const inside = inset(pane, 1);

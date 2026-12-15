@@ -7,12 +7,12 @@ import { expect, test } from "bun:test";
 import { createTestApp, text } from "tui";
 
 import { EPOCH, fakeClock } from "../fake-clock.ts";
-import type { FullItem, ItemDetail, LinkRow } from "../github/index.ts";
+import type { FullItem, ItemDetail, Link } from "../github/index.ts";
 import { openStore } from "../store/index.ts";
 import type { Notice } from "./chrome.ts";
 import { keyOverview, keyPage, type OverviewScroll, type PageActions } from "./item-view.ts";
-import { createLinksTab } from "./links-tab.ts";
-import type { Intent } from "./screen.ts";
+import { createLinksOverlay } from "./links-tab.ts";
+import type { Intent, Screen as TuiScreen } from "./screen.ts";
 
 /** An Item at the fake clock's now, with the fields the page's actions read. */
 const pr = (number: number, extra: Partial<FullItem> = {}): FullItem => ({
@@ -59,10 +59,11 @@ const detail = (item: FullItem, merge: ItemDetail["merge"] = null): ItemDetail =
 });
 
 /** A PR behind its base: the one `U` writes. */
-const behind = (): ItemDetail => detail(pr(7), { mergeable: "MERGEABLE", status: "BEHIND", viewerCanUpdateBranch: true });
+const behind = (links: Link[] = []): ItemDetail =>
+  detail(pr(7, { links }), { mergeable: "MERGEABLE", status: "BEHIND", viewerCanUpdateBranch: true });
 
 /** The one Link `L` has to list for the box to open at all. */
-const LINKS: LinkRow[] = [{ repo: "acme/busy", number: 3, kind: "closing", own: true }];
+const LINKS: Link[] = [{ repo: "acme/busy", number: 3, kind: "closing" }];
 
 /**
  * The Overview's own keys on a test app: the scroll is the state they move, and the frame draws what
@@ -100,20 +101,23 @@ const overviewOn = (scroll: OverviewScroll) => {
  * told the app, and the frame's two lines: the footer's words `U` writes, and the two flags it reads
  * and sets, drawn where the owner draws them.
  */
-const pageOn = (item: ItemDetail | null, options: { tracked?: boolean; rows?: LinkRow[] } = {}) => {
+const pageOn = (item: ItemDetail | null, options: { tracked?: boolean } = {}) => {
   const clock = fakeClock();
   const store = openStore(":memory:", clock);
   if (options.tracked !== false) store.track("acme/busy");
-  if (item?.item.kind === "issue") store.putItem("acme/busy", item.item.number, item);
+  if (item !== null) store.putItem("acme/busy", item.item.number, item);
   const opened: string[] = [];
   let refreshed = 0;
   const state = { notice: null as Notice | null, updating: false, confirming: false };
-  const links = createLinksTab();
+  const links = createLinksOverlay({
+    store,
+    open: (url) => opened.push(url),
+    item: () => ({}) as TuiScreen,
+  });
   const page: PageActions = {
     detail: item,
     state,
     links,
-    rows: () => options.rows ?? LINKS,
     pins: store,
     open: (url) => opened.push(url),
     redraw: () => {},
@@ -226,7 +230,7 @@ test("a wrapped body has nothing off to the side, and every other key is the pag
 });
 
 test("the page's actions list the Links, open and copy the Item, and reload it", () => {
-  const page = pageOn(behind());
+  const page = pageOn(behind(LINKS));
 
   page.app.press("o");
   expect(page.opened).toEqual(["https://github.com/acme/busy/pull/7"]);
@@ -235,7 +239,7 @@ test("the page's actions list the Links, open and copy the Item, and reload it",
   page.app.press("R");
   expect(page.refreshed()).toBe(1);
   page.app.press("L");
-  expect(page.links.open).toBe(true);
+  expect(page.links.isOpen()).toBe(true);
   // `y` answers with the popup the app raises; the rest say they answered.
   expect(page.answers).toEqual([true, { kind: "copied", url: "https://github.com/acme/busy/pull/7" }, true, true]);
 });
