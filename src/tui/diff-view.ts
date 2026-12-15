@@ -851,7 +851,7 @@ function drawPatch(frame: Frame, rect: Rect, view: DiffView, theme: Theme, now: 
     return inks.get(entry) ?? null;
   };
   // The boxes that cover each file's rows, which a code row's gutter asks: what says a line has a
-  // Comment under it.
+  // Note or a GitHub Comment under it.
   const noted = new Map<DiffFile, Box[]>();
   const boxesAt = (each: DiffFile): Box[] => {
     const known = noted.get(each);

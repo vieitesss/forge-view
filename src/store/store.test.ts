@@ -6,7 +6,7 @@ import { dirname, join } from "node:path";
 import { Worker } from "node:worker_threads";
 
 import { fakeClock } from "../fake-clock.ts";
-import { CACHE_SCHEMA_VERSION, type Item, type ItemDetail, type RepoItems } from "../github/index.ts";
+import { CACHE_SCHEMA_VERSION, type ChangedFile, type Item, type ItemDetail, type RepoItems } from "../github/index.ts";
 import { BASE_ANCHOR, WORKING_TREE_ANCHOR, type NewNote } from "../notes.ts";
 import { localBranchSubject, pullRequestSubject } from "../repo-id.ts";
 import { openStore } from "./store.ts";
@@ -52,6 +52,11 @@ const pullRequest = (repo: string, number: number): Item => ({
   closedAt: null,
   links: [{ repo: "prefapp/tfm", number: 7, kind: "closing" }],
 });
+
+const commitFiles: ChangedFile[] = [
+  { path: "src/a.ts", additions: 2, deletions: 1, patch: "@@ -1 +1 @@" },
+  { path: "assets/logo.png", additions: 0, deletions: 0, patch: null },
+];
 
 const repoItems = (repo: string): RepoItems => ({
   repo,
@@ -126,15 +131,45 @@ test("untrack drops that repository's cache rows and no others", async () => {
   store.track("prefapp/claims-v2");
   await store.putRepo("prefapp/claims", repoItems("prefapp/claims"));
   store.putItem("prefapp/claims", 1, itemDetail("prefapp/claims", 1));
+  store.putCommitFiles("prefapp/claims", "abc123", commitFiles);
   await store.putRepo("prefapp/claims-v2", repoItems("prefapp/claims-v2"));
   store.putItem("prefapp/claims-v2", 3, itemDetail("prefapp/claims-v2", 3));
+  store.putCommitFiles("prefapp/claims-v2", "abc123", commitFiles);
 
   store.untrack("prefapp/claims");
 
   expect(store.getRepo("prefapp/claims")).toBeNull();
   expect(store.getItem("prefapp/claims", 1)).toBeNull();
+  expect(store.getCommitFiles("prefapp/claims", "abc123")).toBeNull();
   expect(store.getRepo("prefapp/claims-v2")).not.toBeNull();
   expect(store.getItem("prefapp/claims-v2", 3)).not.toBeNull();
+  expect(store.getCommitFiles("prefapp/claims-v2", "abc123")).not.toBeNull();
+});
+
+test("a commit's changed files are cached under its sha, refused for a repository not tracked, and dropped on a schema bump", () => {
+  const path = storePath();
+  const first = openStore(path, fakeClock(Date.parse("2026-03-04T05:06:07.000Z")));
+
+  expect(first.putCommitFiles("prefapp/claims", "abc123", commitFiles)).toBe(false);
+  expect(first.getCommitFiles("prefapp/claims", "abc123")).toBeNull();
+
+  first.track("prefapp/claims");
+  expect(first.putCommitFiles("Prefapp/Claims", "abc123", commitFiles)).toBe(true);
+  const cached = first.getCommitFiles("prefapp/claims", "abc123");
+  expect(cached?.value).toEqual(commitFiles);
+  expect(cached?.fetchedAt.getTime()).toBe(new Date("2026-03-04T05:06:07.000Z").getTime());
+  // Another sha is a row of its own.
+  expect(first.getCommitFiles("prefapp/claims", "def456")).toBeNull();
+  first.close();
+
+  const raw = new Database(path);
+  raw.exec("PRAGMA user_version = 999");
+  raw.close();
+
+  const second = openStore(path);
+  expect(second.trackedRepositories()).toEqual(["prefapp/claims"]);
+  expect(second.getCommitFiles("prefapp/claims", "abc123")).toBeNull();
+  second.close();
 });
 
 test("a repository that is not tracked gets no row, and an untrack between fetch and write leaves none", async () => {
