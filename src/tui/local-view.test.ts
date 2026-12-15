@@ -1,12 +1,16 @@
 import { afterEach, expect, test } from "bun:test";
+import { join } from "node:path";
 import { createTestApp } from "tui";
 
 import { fakeClock } from "../fake-clock.ts";
 import { localBranchSnapshot, type LocalBranch, type LocalPullRequest } from "../local/index.ts";
 import { gitIn, throwawayRepo, type ThrowawayRepo } from "../local/throwaway.ts";
+import { WORKING_TREE_ANCHOR } from "../notes.ts";
 import type { OpenLocalBranch, LocalRepoStatus } from "../poller/poller.ts";
-import { openStore } from "../store/index.ts";
+import { localBranchSubject } from "../repo-id.ts";
+import { openStore, type Store } from "../store/index.ts";
 import { screenStack } from "./app.ts";
+import { DIFF_TREE_SETTING, DIFF_VIEW_SETTING } from "./diff-view.ts";
 import { openLocalBranch } from "./local-view.ts";
 import { LIGHT, usePalette } from "./palette.ts";
 import type { Screen } from "./screen.ts";
@@ -32,6 +36,10 @@ const UNFETCHED_HEAD: LocalPullRequest[] = [
 
 interface LocalTui {
   repo: ThrowawayRepo;
+  /** The store the page reads and writes. */
+  store: Store;
+  /** The app the page draws in, for keys that type a Note's body. */
+  app: ReturnType<typeof createTestApp>;
   /** Draws again and waits until the screen text contains `wanted`. */
   waitFor: (wanted: string) => Promise<string>;
   /** Draws again and returns the whole screen. */
@@ -61,13 +69,14 @@ const show = (
     rows?: number;
     pullRequests?: readonly LocalPullRequest[];
     branch?: string;
+    store?: Store;
   } = {},
 ): LocalTui => {
   const repo = options.repo ?? fixture();
   const repository = repo.remote;
   const branchName = options.branch ?? repo.branch;
   const clock = fakeClock();
-  const store = openStore(":memory:", clock);
+  const store = options.store ?? openStore(":memory:", clock);
   store.track(repository);
   let branches: LocalBranch[] = [];
   let fingerprint = "";
@@ -150,6 +159,8 @@ const show = (
   };
   return {
     repo,
+    store,
+    app,
     text: async () => text(),
     waitFor,
     press: async (shortcut, wanted) => {
@@ -181,7 +192,7 @@ test("the Local branch page opens with its breadcrumb, tabs and the branch it na
   expect(tui.openBranch()).toBeNull();
 });
 
-test("the Diff shows All changes with untracked files, not ignored ones, and refuses a Note", async () => {
+test("the Diff shows All changes with untracked files, not ignored ones", async () => {
   const tui = show();
   const shown = await tui.waitFor("README.md");
 
@@ -190,9 +201,6 @@ test("the Diff shows All changes with untracked files, not ignored ones, and ref
     expect(shown).toContain(file);
   }
   expect(shown).not.toContain("ignored.txt");
-
-  const refused = await tui.press("c", "Notes on a Local branch are not written yet");
-  expect(refused).toContain("Notes on a Local branch are not written yet");
 });
 
 test("History lists the scopes and local commits, and each entry picks its Diff and title", async () => {
@@ -334,4 +342,134 @@ test("R reloads the branch's clone and re-reads the current scope", async () => 
   const shown = await tui.press("R", "five.txt");
   expect(shown).toContain("five.txt");
   await tui.ready();
+});
+
+/** A Store whose Diffs draw stacked rows with the file tree hidden, so a row's number is its line. */
+const storeFor = (): Store => {
+  const store = openStore(":memory:", fakeClock());
+  store.putSetting(DIFF_TREE_SETTING, "hidden");
+  store.putSetting(DIFF_VIEW_SETTING, "stacked");
+  return store;
+};
+
+/** Presses the keys that write a Note `rows` rows down the Diff, and waits for its body on screen. */
+const writeAt = async (tui: LocalTui, rows: number, body: string): Promise<string> => {
+  tui.app.press("g");
+  tui.app.press("g");
+  for (let row = 0; row < rows; row += 1) tui.app.press("j");
+  tui.app.press("c");
+  tui.app.type(body);
+  tui.app.press("ctrl+s");
+  return tui.waitFor(body);
+};
+
+test("a Note written on Uncommitted anchors to the working tree and shows on All changes and Unpushed", async () => {
+  const store = storeFor();
+  const tui = show({ store });
+  await tui.waitFor("README.md");
+
+  await tui.press("2", "Uncommitted");
+  await tui.press("j", "Uncommitted");
+  await tui.press("j", "Uncommitted");
+  await tui.press("enter", "3 Uncommitted");
+  await tui.press("3", "README.md");
+  const written = await writeAt(tui, 4, "Does this retry?");
+  expect(written).toContain("Does this retry?");
+  expect(written).not.toContain("Outdated");
+
+  const subject = localBranchSubject("acme/widgets", "feature");
+  const notes = store.notesOn(subject);
+  expect(notes).toHaveLength(1);
+  expect(notes[0]).toMatchObject({
+    subject,
+    anchor: WORKING_TREE_ANCHOR,
+    location: { path: "README.md", side: "new", firstLine: 3, lastLine: 3, lines: ["unstaged"] },
+    body: "Does this retry?",
+  });
+
+  const all = await tui.press("a", "Does this retry?");
+  expect(all).toContain("3 All changes");
+  expect(all).toContain("Does this retry?");
+  expect(all).not.toContain("Outdated");
+
+  await tui.press("2", "All changes");
+  tui.app.press("g");
+  tui.app.press("g");
+  await tui.press("j", "Unpushed · 2 commits + uncommitted");
+  await tui.press("enter", "3 Unpushed");
+  const unpushed = await tui.press("3", "Does this retry?");
+  expect(unpushed).toContain("3 Unpushed");
+  expect(unpushed).toContain("Does this retry?");
+  expect(unpushed).not.toContain("Outdated");
+});
+
+test("a working-tree Note goes Outdated once its lines change in the working tree", async () => {
+  const tui = show({ store: storeFor() });
+  await tui.waitFor("README.md");
+  await writeAt(tui, 4, "This line moves.");
+
+  await Bun.write(`${tui.repo.worktree}/README.md`, "hello\ntwo\nunstaged changed\n");
+  const shown = await tui.press("R", "Outdated");
+  expect(shown).toContain("unstaged changed");
+  expect(shown).toContain("This line moves.");
+  expect(shown.indexOf("Outdated")).toBeLessThan(shown.indexOf("This line moves."));
+  await tui.ready();
+});
+
+test("a Local branch's Notes survive a recreated worktree of the same branch", async () => {
+  const repo = fixture();
+  const store = storeFor();
+  const first = show({ repo, store });
+  await first.waitFor("README.md");
+  await writeAt(first, 4, "Written on the branch, 2 R.");
+  first.stop();
+
+  gitIn(repo.main, ["worktree", "remove", "--force", repo.worktree]);
+  const moved = join(repo.root, "feature-recreated");
+  gitIn(repo.main, ["worktree", "add", "-q", moved, "feature"]);
+  await Bun.write(`${moved}/README.md`, "hello\ntwo\nunstaged\n");
+  await Bun.write(`${moved}/staged.txt`, "staged\n");
+  gitIn(moved, ["add", "staged.txt"]);
+  await Bun.write(`${moved}/untracked.txt`, "untracked\n");
+
+  const second = show({ repo, store });
+  const shown = await second.waitFor("Written on the branch, 2 R.");
+  expect(shown).not.toContain("Outdated");
+  const notes = store.notesOn(localBranchSubject("acme/widgets", "feature"));
+  expect(notes).toHaveLength(1);
+  expect(notes[0]?.body).toBe("Written on the branch, 2 R.");
+  second.stop();
+});
+
+test("a left-side Note anchors to the scope's old version: merge-base, last pushed sha and HEAD", async () => {
+  const repo = fixture();
+  await Bun.write(`${repo.worktree}/README.md`, "hello!\ntwo\nunstaged\n");
+  const subject = localBranchSubject("acme/widgets", "feature");
+
+  const all = show({ repo, store: storeFor() });
+  await all.waitFor("README.md");
+  await writeAt(all, 2, "Old side on all changes.");
+  expect(all.store.notesOn(subject)[0]?.anchor).toBe(repo.baseSha);
+  all.stop();
+
+  const unpushed = show({ repo, store: storeFor() });
+  await unpushed.waitFor("README.md");
+  await unpushed.press("2", "Unpushed · 2 commits + uncommitted");
+  await unpushed.press("j", "Unpushed · 2 commits + uncommitted");
+  await unpushed.press("enter", "3 Unpushed");
+  await unpushed.press("3", "hello!");
+  await writeAt(unpushed, 2, "Old side on unpushed.");
+  expect(unpushed.store.notesOn(subject)[0]?.anchor).toBe(repo.pushedSha);
+  unpushed.stop();
+
+  const uncommitted = show({ repo, store: storeFor() });
+  await uncommitted.waitFor("README.md");
+  await uncommitted.press("2", "Uncommitted");
+  await uncommitted.press("j", "Uncommitted");
+  await uncommitted.press("j", "Uncommitted");
+  await uncommitted.press("enter", "3 Uncommitted");
+  await uncommitted.press("3", "hello!");
+  await writeAt(uncommitted, 2, "Old side on uncommitted.");
+  expect(uncommitted.store.notesOn(subject)[0]?.anchor).toBe(repo.headSha);
+  uncommitted.stop();
 });
