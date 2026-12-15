@@ -298,6 +298,22 @@ test("in Split the mark sits in the half the Note is on", () => {
   expect(marksOn(page, old.y)).toEqual([old.mark]);
 });
 
+test("line numbers past 9999 keep every digit in the gutter, in Stacked and Split", () => {
+  const numbered = ["@@ -10000,2 +10000,2 @@", " same line", "-old line", "+new line"].join("\n");
+  for (const view of ["stacked", "split"] as const) {
+    const page = show({ detail: detail([changed("src/claims.ts", numbered)]), view });
+    page.note(on(10001, ["new line"], "On the added line"));
+
+    // The row's new number keeps all five digits; the Comment mark sits in its own gutter column next
+    // to the sign, never over the number.
+    const gutter = gutterOf(page, "new line");
+    const digits = [0, 1, 2, 3, 4].map((at) => page.app.cell(gutter.mark - 5 + at, gutter.y).text).join("");
+    expect(digits).toBe("10001");
+    expect(page.app.cell(gutter.mark, gutter.y).text).toBe("▐");
+    expect(page.app.cell(gutter.sign, gutter.y).text).toBe("+");
+  }
+});
+
 test("the cursor lands on a box, and space folds it to one row and unfolds it again", () => {
   const page = show();
   page.note();
@@ -761,6 +777,28 @@ test("on the dark page the selection's cursor row keeps the same Sunflower, in d
   const held = page.app.find("old line")!;
   expect(page.app.cell(held.x, held.y).bg).toBe(DARK.selectBg);
   expect(page.app.cell(held.x, held.y).fg).not.toBe(ink);
+});
+
+test("on the light page the Comment mark on a selection's cursor row is drawn in dark ink", () => {
+  const page = show();
+  page.note(on(2, ["new line", "extra line"], "Covers both lines."));
+  // From the context row down to the last line the Note covers: the new line stays held and the
+  // extra line, where the keys end up, is the cursor's row.
+  page.press("j", "j", "V", "j", "j", "j");
+
+  // On the selection's held row the mark keeps its Sunflower, as on every row that is not the
+  // cursor's.
+  const held = gutterOf(page, "new line");
+  expect(page.app.cell(held.mark, held.y).text).toBe("▐");
+  expect(page.app.cell(held.mark, held.y).bg).toBe(LIGHT.selectBg);
+  expect(page.app.cell(held.mark, held.y).fg).toBe(LIGHT.noteMark);
+
+  // The cursor's row paints the band in the mark's own yellow, so the mark takes the dark ink the
+  // dark page uses there and stays visible.
+  const cursor = gutterOf(page, "extra line");
+  expect(page.app.cell(cursor.mark, cursor.y).text).toBe("▐");
+  expect(page.app.cell(cursor.mark, cursor.y).bg).toBe(LIGHT.selectCursorBg);
+  expect(page.app.cell(cursor.mark, cursor.y).fg).toBe("#1f2328");
 });
 
 test("esc returns the selection's rows to their own bands", () => {
