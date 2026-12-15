@@ -23,7 +23,8 @@ export type MarkKey =
   | "review-required"
   | "checks"
   | "copilot"
-  | "pinned";
+  | "pinned"
+  | "uncommitted";
 
 /** One domain fact as it is said: the drawing its key names, the tone it is drawn in, the word the
  * TUI prints and the label the CLI and the Item's header print. */
@@ -122,6 +123,9 @@ export function copilotMark(copilot: CopilotStatus | null): Mark | null {
 /** A Pinned Issue's mark: the TUI's lists draw the pin from its `key` and `tone`
  * (src/tui/item-list.ts); nothing prints this `word` or `label`. */
 export const PINNED_MARK: Mark = { key: "pinned", tone: "muted", word: "pinned", label: "Pinned" };
+
+/** A Local branch's mark when it has uncommitted changes: Home draws the changes glyph. */
+export const UNCOMMITTED_MARK: Mark = { key: "uncommitted", tone: "wait", word: "uncommitted", label: "Uncommitted changes" };
 
 /** The states GitHub reports, in the words the TUI and the CLI print. A state GitHub adds later falls
  * back to its own words, so an unknown one never prints an empty line. */

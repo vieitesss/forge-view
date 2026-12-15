@@ -6,12 +6,15 @@
 // Preview are chrome.ts's, item-list.ts's and preview.ts's; the app keeps the keys every screen
 // answers.
 
-import { center, text, widthOf, wrap, type Frame, type Key, type Rect, type StyleInput } from "tui";
+import { center, text, truncate, widthOf, wrap, type Frame, type Key, type Rect, type StyleInput } from "tui";
 
 import { linkRows, type Item, type LinkRow, type ListedPR } from "../github/index.ts";
-import { NOTHING_TITLE, NO_REPOSITORIES_LINE, NO_REPOSITORIES_TITLE, homeSection, nothingLine } from "../home.ts";
-import { cornerText } from "./chrome.ts";
+import { NOTHING_TITLE, NO_REPOSITORIES_LINE, NO_REPOSITORIES_TITLE, homeEntries, homeSection, nothingLine } from "../home.ts";
+import type { LocalBranch } from "../local/index.ts";
+import { UNCOMMITTED_MARK } from "../marks.ts";
+import { cornerText, noticeOf, noticeWords, type Notice } from "./chrome.ts";
 import { paneLog, type PaneSink } from "./encode.ts";
+import { drawn } from "./icons.ts";
 import { drawItem, inside } from "./item-list.ts";
 import { createLinksOverlay } from "./links-tab.ts";
 import { ITEM_ROWS, createListScreen, listColumns, tabHint, type ListSpec, type PaneFocus } from "./list-screen.ts";
@@ -19,7 +22,7 @@ import { markdownLines } from "./markdown.ts";
 import { palette } from "./palette.ts";
 import { drawPreview, drawRepoPreview, previewSubject, repoPreview } from "./preview.ts";
 import { repoScreen } from "./repo-view.ts";
-import type { HelpEntry, HelpSection, Intent, ItemOpener, RefreshPoller, Screen, ScreenDeps } from "./screen.ts";
+import type { HelpEntry, HelpSection, HomePoller, Intent, ItemOpener, Screen, ScreenDeps } from "./screen.ts";
 import { EVERYWHERE } from "./screen.ts";
 
 /** What the footer says Home's own keys do: the ones every screen answers are the app's, Home has
@@ -91,6 +94,8 @@ type HomeRow =
   /** A repository's group header: `repo` is the Allowlist's spelling, `name` GitHub's. */
   | { kind: "header"; repo: string; name: string }
   | { kind: "item"; item: Item; pr: ListedPR | null; pinned: boolean }
+  /** One Local branch of the repository above it. */
+  | { kind: "local-branch"; branch: LocalBranch }
   /** A dim line between a group's rows: the label over its Pinned Issues. */
   | { kind: "hint"; message: string }
   | { kind: "loading" }
@@ -104,7 +109,7 @@ const PINNED = "Pinned";
  * fetched, which the poller starts off the drawing frame's turn. */
 export interface HomeDeps extends ScreenDeps {
   item: ItemOpener;
-  poller: RefreshPoller;
+  poller: HomePoller;
 }
 
 /** A repository's name, and the rule that runs from it to the right edge: the band the keys sit
@@ -119,15 +124,41 @@ function drawHeader(frame: Frame, list: Rect, row: Extract<HomeRow, { kind: "hea
   if (left > 0) text(frame, list.x + nameWidth + 1, y, "─".repeat(left), paint(theme.muted), list);
 }
 
-/** One of Home's rows: an Item's two rows, its repository's header, the label over its Pinned Issues,
- * its loading line or its error — the Item's rows on the focus band when the keys are on them — and
- * nothing else: what an empty Home says is drawn in the middle of the body, not as a row. What the
- * row says, as data, is recorded to `log` for a Debug comment. */
+/** One Local branch's row: the uncommitted Mark when it has changes, then its branch, PR number,
+ * worktree folder and Unpushed count, all on the focus band while the keys are on it. */
+function drawLocalBranch(frame: Frame, list: Rect, branch: LocalBranch, y: number, focused: boolean, log?: PaneSink): void {
+  const { styles } = frame;
+  const { tone, focusBg } = palette();
+  const mark = branch.dirty ? drawn(UNCOMMITTED_MARK) : null;
+  const paint = (input: StyleInput): number => styles.style(focused ? { ...input, bg: focusBg } : input);
+  if (focused && inside(list, y)) text(frame, list.x, y, " ".repeat(list.columns), paint({}), list);
+  if (!inside(list, y)) return;
+  if (mark) text(frame, list.x + 2, y, mark.glyph, paint({ fg: tone[mark.tone] }), list);
+  const parts = [branch.branch];
+  if (branch.prNumber !== null) parts.push(`#${branch.prNumber}`);
+  parts.push(branch.worktreeFolder);
+  if (branch.lastPushed !== null) parts.push(`${branch.unpushedCount} unpushed`);
+  const full = parts.join("  ");
+  const shown = truncate(full, Math.max(0, list.columns - 4));
+  text(frame, list.x + 4, y, shown, paint({ bold: focused }), list);
+  const data: Array<string | number> = ["local-branch", branch.branch, branch.worktreeFolder];
+  if (branch.prNumber !== null) data.push(`#${branch.prNumber}`);
+  if (branch.lastPushed !== null) data.push(`${branch.unpushedCount} unpushed`);
+  if (branch.dirty) data.push("uncommitted");
+  log?.line(data, shown === full ? undefined : full);
+}
+
+/** One of Home's rows: an Item's two rows, a Local branch's row, its repository's header, the label
+ * over its Pinned Issues, its loading line or its error — the focusable rows on the focus band when
+ * the keys are on them — and nothing else: what an empty Home says is drawn in the middle of the
+ * body, not as a row. What the row says, as data, is recorded to `log` for a Debug comment. */
 function drawHomeRow(row: HomeRow, frame: Frame, list: Rect, y: number, focused: boolean, now: number, log?: PaneSink): void {
   const { styles, theme } = frame;
   const muted = styles.style(theme.muted);
   if (row.kind === "item") {
     drawItem(frame, list, row, y, focused, now, false, log);
+  } else if (row.kind === "local-branch") {
+    drawLocalBranch(frame, list, row.branch, y, focused, log);
   } else if (row.kind === "header") {
     if (inside(list, y)) {
       drawHeader(frame, list, row, y, focused);
@@ -171,17 +202,21 @@ function drawEmpty(frame: Frame, body: Rect, empty: EmptyHome): void {
   });
 }
 
-/** What Home tells the list skeleton: a repository's header and its Items are the stops, and the rows
- * between them — a Pinned label, a loading line, an error — are drawn and scrolled past, never
- * focused. `gg` and `G` go to the ends of the Items, as they did before a header was focusable; with
- * no Items at all, they go to the ends of the stops: the first header and the last. */
+/** What Home tells the list skeleton: a repository's header, its Items and its Local branches are the
+ * stops, and the rows between them — a Pinned label, a loading line, an error — are drawn and
+ * scrolled past, never focused. `gg` and `G` go to the ends of the focusable rows, past the headers
+ * over them; with none at all, they go to the ends of the stops: the first header and the last. */
 const SPEC: Omit<ListSpec<HomeRow>, "beside"> = {
   height: (row, columns) => (row.kind === "item" ? ITEM_ROWS : row.kind === "hint" ? wrap(row.message, Math.max(1, columns - 2)).length : 1),
-  stop: (row) => row.kind === "item" || row.kind === "header",
-  start: (stops) => Math.max(0, stops.findIndex((row) => row.kind === "item")),
-  end: (stops) => stops.flatMap((row, index) => (row.kind === "item" ? [index] : [])).at(-1) ?? Math.max(0, stops.length - 1),
+  stop: (row) => row.kind === "item" || row.kind === "local-branch" || row.kind === "header",
+  start: (stops) => Math.max(0, stops.findIndex((row) => row.kind === "item" || row.kind === "local-branch")),
+  end: (stops) => stopIndexes(stops).at(-1) ?? Math.max(0, stops.length - 1),
   draw: drawHomeRow,
 };
+
+/** The stops that are not a header, as their indexes: the ends `gg` and `G` reach. */
+const stopIndexes = (stops: readonly HomeRow[]): number[] =>
+  stops.flatMap((row, index) => (row.kind === "item" || row.kind === "local-branch" ? [index] : []));
 
 export function homeScreen(deps: HomeDeps): Screen {
   const state = {
@@ -191,6 +226,8 @@ export function homeScreen(deps: HomeDeps): Screen {
      * the keys the Preview would answer are left out of the footer and of `?` while it is. */
     repoPreview: false,
   };
+  /** A notice the last key earned, as `enter` on a Local branch says its page is not there yet. */
+  let notice: Notice | null = null;
   /** The repositories already asked for: one the store has never fetched is asked for once. */
   const asked = new Set<string>();
   /** The model the last draw built: `key` reads it, because a keystroke acts on what is on screen,
@@ -212,10 +249,11 @@ export function homeScreen(deps: HomeDeps): Screen {
       // for it, and fetches nothing of its own.
       beside: (frame, box, stop, now, view, focused, sink) => {
         const repository = stop?.kind === "header" ? repoPreview(deps.store, stop.repo) : null;
-        state.repoPreview = repository !== null;
+        const local = stop?.kind === "local-branch";
+        state.repoPreview = repository !== null || local;
         if (repository) drawRepoPreview(frame, box, repository, now, view, focused, sink);
         else drawPreview(frame, box, previewSubject(deps.store, stop?.kind === "item" ? stop : null), now, lines, view, focused, sink);
-        return !repository;
+        return !repository && !local;
       },
     },
     deps,
@@ -250,18 +288,40 @@ export function homeScreen(deps: HomeDeps): Screen {
     // Whether the body says a repository is still on its way; a failed one says so instead.
     let loading = false;
     const status = deps.poller.status();
+    const localStatus = deps.poller.localStatus?.() ?? [];
     const tracked = deps.store.trackedRepositories();
+    const pushSection = (section: NonNullable<ReturnType<typeof homeSection>>): void => {
+      rows.push({ kind: "header", repo: section.repo, name: section.name });
+      let pinnedLabel = false;
+      for (const entry of homeEntries(section)) {
+        if (entry.kind === "pr") rows.push({ kind: "item", item: entry.pr, pr: entry.pr, pinned: false });
+        else if (entry.kind === "local") rows.push({ kind: "local-branch", branch: entry.branch });
+        else {
+          if (!pinnedLabel) {
+            // The Pinned Issues of a group are told apart from its PRs by their own label, not by a glyph.
+            rows.push({ kind: "hint", message: PINNED });
+            pinnedLabel = true;
+          }
+          rows.push({ kind: "item", item: entry.item, pr: null, pinned: true });
+        }
+      }
+      if (section.error) rows.push({ kind: "error", error: section.error });
+      if (section.localError) rows.push({ kind: "error", error: section.localError });
+    };
     for (const repo of tracked) {
       const cached = deps.store.getRepo(repo);
       const error = status.repos.find((each) => each.repo === repo)?.lastError ?? null;
+      const local = localStatus.find((each) => each.repo === repo) ?? { branches: [], lastError: null };
       // A repository nothing has fetched yet says which one it is, as a cached group's header
-      // does, and under it the poller's failure or, until one lands, that it is loading.
+      // does, and under it its Local branches and errors, or the poller's failure, or that it is
+      // loading until one lands.
       if (!cached) {
         awaiting.push(repo);
         showing.push(repo);
-        rows.push({ kind: "header", repo, name: repo });
-        if (error) rows.push({ kind: "error", error });
+        const section = homeSection(deps.store, repo, error, cached, local);
+        if (section) pushSection(section);
         else {
+          rows.push({ kind: "header", repo, name: repo });
           loading = true;
           rows.push({ kind: "loading" });
         }
@@ -270,18 +330,13 @@ export function homeScreen(deps: HomeDeps): Screen {
       // The listings the store holds, on screen or not: an Allowlist whose repositories have
       // nothing to group is loaded too, and the corner ages it rather than claiming to load.
       if (stored === null || cached.fetchedAt.getTime() < stored.getTime()) stored = cached.fetchedAt;
-      const section = homeSection(deps.store, repo, error, cached);
+      const section = homeSection(deps.store, repo, error, cached, local);
       // The corner ages what the screen shows, and the store's listings when it shows none.
       if (section && (oldest === null || cached.fetchedAt.getTime() < oldest.getTime())) oldest = cached.fetchedAt;
       showing.push(repo);
       // A repository with nothing to group draws nothing: neither a header nor a line of its own.
       if (!section) continue;
-      rows.push({ kind: "header", repo, name: section.name });
-      for (const pr of section.inFlight) rows.push({ kind: "item", item: pr, pr, pinned: false });
-      // The Pinned Issues of a group are told apart from its PRs by their own label, not by a glyph.
-      if (section.pins.length) rows.push({ kind: "hint", message: PINNED });
-      for (const issue of section.pins) rows.push({ kind: "item", item: issue, pr: null, pinned: true });
-      if (section.error) rows.push({ kind: "error", error: section.error });
+      pushSection(section);
     }
     // Only an empty Allowlist, or one whose every repository is hidden, has nothing to draw: the
     // empty Allowlist says how to track one, the other says nothing is on Home yet.
@@ -353,6 +408,8 @@ export function homeScreen(deps: HomeDeps): Screen {
   /** Applies Home's own keys: the ones every screen answers are the app's. */
   function key(input: Key, frame: Frame): boolean | Intent {
     const model = current();
+    // A notice says what the last key answered, and the next key puts it away, whatever its time.
+    notice = null;
     // A key that moved off the Item the list was opened on closes it, before the key reaches Home.
     links.sync(itemOf(pane.focusedStop(model.rows).stop));
     const { stop, at } = pane.focusedStop(model.rows);
@@ -372,6 +429,11 @@ export function homeScreen(deps: HomeDeps): Screen {
     if ((input.name === "enter" || (plain && input.text === "l" && alone)) && stop?.kind === "header") {
       return { kind: "push", screen: repoView(stop.repo) };
     }
+    // The Local branch page is a later Work Item: until it lands, the key says the page is not there.
+    if ((input.name === "enter" || (plain && input.text === "l" && alone)) && stop?.kind === "local-branch") {
+      notice = noticeOf(deps.clock, "Local branch page is not there yet");
+      return true;
+    }
     // `L` opens the focused Item's Links list, as it does on the Item page: an Item with no Links
     // opens nothing, and a group header is not an Item.
     if (plain && input.text === "L" && alone && focused) return links.open(focused.item);
@@ -388,9 +450,9 @@ export function homeScreen(deps: HomeDeps): Screen {
       void reload(model.shown);
       return true;
     }
-    // `r` opens the focused row's repository: a header's, or the one its Item belongs to.
+    // `r` opens the focused row's repository: a header's, or the one its Item or Local branch belongs to.
     if (plain && input.text === "r" && alone) {
-      const repo = stop?.kind === "header" ? stop.repo : focused?.item.repo;
+      const repo = stop?.kind === "header" ? stop.repo : stop?.kind === "local-branch" ? stop.branch.repository : focused?.item.repo;
       if (repo) return { kind: "push", screen: repoView(repo) };
     }
     return false;
@@ -462,7 +524,7 @@ export function homeScreen(deps: HomeDeps): Screen {
       const model = current();
       // The footer says the list's own keys only while it still stands over the Item it was opened on.
       links.sync(itemOf(pane.focusedStop(model.rows).stop));
-      return model.empty ? emptyKeys(model.tracked) : links.footer();
+      return model.empty ? emptyKeys(model.tracked) : noticeWords(notice, deps.clock()) ?? links.footer();
     },
     helpTitle: () => "Keys on Home",
     help,
