@@ -2,7 +2,7 @@
 
 import { basename, dirname } from "node:path";
 
-import { gitText, type LocalResult } from "./git.ts";
+import { failed, gitText, runGit, type LocalResult } from "./git.ts";
 
 /** The main checkout of a clone, whether `path` is that checkout, a subfolder or a linked worktree. */
 export async function mainCheckout(path: string): Promise<LocalResult<string>> {
@@ -59,4 +59,95 @@ export async function githubRemote(path: string): Promise<LocalResult<string | n
     if (repo !== null) repos.add(repo);
   }
   return { ok: true, value: repos.size === 1 ? [...repos][0]! : null };
+}
+
+/** One worktree of a clone, as `worktree list --porcelain` names it. */
+export interface Worktree {
+  path: string;
+  /** Full HEAD commit sha. */
+  head: string;
+  /** Checked-out branch name, or null when HEAD is detached. */
+  branch: string | null;
+  /** Short sha to show for a detached HEAD, or null when on a branch. */
+  detachedSha: string | null;
+}
+
+/** Every worktree of the clone `path` belongs to, the main checkout first. */
+export async function worktrees(path: string): Promise<LocalResult<Worktree[]>> {
+  const out = await gitText(path, ["worktree", "list", "--porcelain"]);
+  if (!out.ok) return out;
+  const list: Worktree[] = [];
+  let current: { path?: string; head?: string; branch?: string; detached?: boolean } = {};
+  const flush = (): void => {
+    if (current.path !== undefined && current.head !== undefined) {
+      list.push({
+        path: current.path,
+        head: current.head,
+        branch: current.branch ?? null,
+        detachedSha: current.detached === true ? current.head.slice(0, 7) : null,
+      });
+    }
+    current = {};
+  };
+  for (const line of out.value.split(/\r?\n/)) {
+    if (line === "") {
+      flush();
+    } else if (line.startsWith("worktree ")) {
+      current.path = line.slice("worktree ".length);
+    } else if (line.startsWith("HEAD ")) {
+      current.head = line.slice("HEAD ".length);
+    } else if (line.startsWith("branch ")) {
+      current.branch = line.slice("branch ".length).replace(/^refs\/heads\//, "");
+    } else if (line === "detached") {
+      current.detached = true;
+    }
+  }
+  flush();
+  return { ok: true, value: list };
+}
+
+/** The worktree's upstream ref, such as `origin/main`, or null when it has none. */
+export async function upstream(path: string): Promise<LocalResult<string | null>> {
+  const run = await runGit(path, ["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{upstream}"]);
+  if (!run.ok) return run;
+  if (run.exitCode !== 0) return { ok: true, value: null };
+  const value = run.stdout.trim();
+  return { ok: true, value: value === "" ? null : value };
+}
+
+/** The branch `origin/HEAD` points at, such as `main`, or null when it is not set. */
+export async function defaultBranch(path: string): Promise<LocalResult<string | null>> {
+  const run = await runGit(path, ["symbolic-ref", "--quiet", "refs/remotes/origin/HEAD"]);
+  if (!run.ok) return run;
+  if (run.exitCode !== 0) return { ok: true, value: null };
+  const ref = run.stdout.trim();
+  const prefix = "refs/remotes/origin/";
+  return { ok: true, value: ref.startsWith(prefix) ? ref.slice(prefix.length) : ref };
+}
+
+/** Whether `ref` resolves to a commit in the clone's object store. */
+export async function refExists(path: string, ref: string): Promise<LocalResult<boolean>> {
+  const run = await runGit(path, ["rev-parse", "--verify", "--quiet", `${ref}^{commit}`]);
+  if (!run.ok) return run;
+  return { ok: true, value: run.exitCode === 0 };
+}
+
+/** The merge-base of two refs, or null when they share no history. */
+export async function mergeBase(path: string, a: string, b: string): Promise<LocalResult<string | null>> {
+  const run = await runGit(path, ["merge-base", a, b]);
+  if (!run.ok) return run;
+  if (run.exitCode === 1) return { ok: true, value: null };
+  if (run.exitCode !== 0) {
+    return failed("git-failed", run.stderr.trim() || `git merge-base exited ${run.exitCode}`);
+  }
+  return { ok: true, value: run.stdout.trim() };
+}
+
+/** How many commits are in `a..b`: reachable from `b` and not from `a`. */
+export async function commitCount(path: string, a: string, b: string): Promise<LocalResult<number>> {
+  const out = await gitText(path, ["rev-list", "--count", `${a}..${b}`]);
+  if (!out.ok) return out;
+  const count = Number(out.value.trim());
+  if (!Number.isInteger(count)) return failed("git-failed", `unexpected rev-list count: ${out.value.trim()}`);
+  return { ok: true, value: count };
 }

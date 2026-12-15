@@ -2,4 +2,14 @@
 // git (ADR 0011).
 
 export { type LocalError, type LocalErrorKind, type LocalResult } from "./git.ts";
-export { githubRemote, mainCheckout } from "./repo.ts";
+export {
+  commitCount,
+  defaultBranch,
+  githubRemote,
+  mainCheckout,
+  mergeBase,
+  refExists,
+  upstream,
+  worktrees,
+  type Worktree,
+} from "./repo.ts";
