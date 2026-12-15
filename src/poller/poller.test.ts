@@ -74,25 +74,26 @@ const itemDetail = (repo: string, kind: ItemKind, number: number, state: ItemSta
 /** The repeating timer, reduced to the tick the test fires by hand. */
 const fakeTimer = (): {
   setTimer: (tick: () => void, everyMs: number) => () => void;
-  tick: () => void;
+  tick: (everyMs?: number) => void;
   everyMs: () => number;
   cancelled: () => boolean;
 } => {
-  let tick: (() => void) | null = null;
-  let every = 0;
-  let cancelled = false;
+  const timers: Array<{ tick: () => void; everyMs: number; cancelled: boolean }> = [];
   return {
     setTimer: (fn, everyMs) => {
-      tick = fn;
-      every = everyMs;
-      cancelled = false;
+      const timer = { tick: fn, everyMs, cancelled: false };
+      timers.push(timer);
       return () => {
-        cancelled = true;
+        timer.cancelled = true;
       };
     },
-    tick: () => tick?.(),
-    everyMs: () => every,
-    cancelled: () => cancelled,
+    tick: (everyMs) => {
+      for (const timer of timers) {
+        if (!timer.cancelled && (everyMs === undefined || timer.everyMs === everyMs)) timer.tick();
+      }
+    },
+    everyMs: () => timers[0]?.everyMs ?? 0,
+    cancelled: () => timers.length > 0 && timers.every((timer) => timer.cancelled),
   };
 };
 
