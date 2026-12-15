@@ -1,6 +1,14 @@
 import { expect, test } from "bun:test";
 
-import { entryImportRule, ghostRule, messageFor, reExportRule, timingRule, violationsFor } from "./lint.ts";
+import {
+  entryImportRule,
+  ghostRule,
+  messageFor,
+  reExportRule,
+  sqliteExecRule,
+  timingRule,
+  violationsFor,
+} from "./lint.ts";
 
 /** The timing rule's message for one line of a test file, or null when the line is allowed. */
 const flagged = (line: string): string | null => messageFor(timingRule, "src/test.test.ts", line);
@@ -147,6 +155,14 @@ test("the rule reads the scripts, not only the modules under src", () => {
   const line = 'import { openStore } from "../src/store/store.ts";\n';
 
   expect(violationsFor(entryImportRule, "scripts/x.ts", line)).toHaveLength(1);
+});
+
+test("the deprecated bun:sqlite exec is pointed at Database.run, and RegExp.exec is no violation", () => {
+  expect(messageFor(sqliteExecRule, "src/store/store.ts", 'db.exec("PRAGMA busy_timeout = 5000");')).toContain("run");
+  expect(messageFor(sqliteExecRule, "src/store/store.ts", "db.exec(`CREATE TABLE t ${schema}`);")).toContain("run");
+  expect(messageFor(sqliteExecRule, "src/search.ts", "const match = pattern.exec(text);")).toBeNull();
+  // The rule's own samples are the strings it rejects.
+  expect(violationsFor(sqliteExecRule, "scripts/lint.test.ts", 'db.exec("PRAGMA");')).toEqual([]);
 });
 
 test("a \"ghost\" literal is pointed at GHOST_AUTHOR, and the constant's own file and the tests keep theirs", () => {
