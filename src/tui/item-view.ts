@@ -74,6 +74,7 @@ import { pageOf } from "./page.ts";
 import { palette, type Palette } from "./palette.ts";
 import type { HelpEntry, HelpSection, Intent, PaneIntent, Screen, ScreenDeps } from "./screen.ts";
 import { EVERYWHERE } from "./screen.ts";
+import { historyBesideColumns, isWide } from "./wide-page.ts";
 import { keepWrap, keyWrap, wrapOf } from "./wrap.ts";
 
 /** What the footer says while `U`'s question waits: it holds the page, so it says the whole footer
@@ -255,9 +256,7 @@ const TAB_LABEL: Record<Tab, string> = { overview: "Overview", history: "History
  * and a tab folded to its title line is the same pane with no body. */
 const PANE_NAME: Record<Tab, string> = { overview: "over", history: "hist", diff: "diff" };
 
-/** The terminal columns from which the Item page sets the panes side by side, and the Overview's
- * own width there: the History takes what the divider leaves. */
-const WIDE_COLUMNS = 150;
+/** The Overview's own width on the wide page: the History takes what the divider leaves. */
 const OVERVIEW_COLUMNS = 80;
 
 /** Where the owner's split of the two panes is kept: the Overview's columns, as a number.
@@ -274,25 +273,6 @@ const SPLIT_GAP = 40;
 const rememberedSplit = (value: string | null): number =>
   value !== null && /^\d+$/.test(value.trim()) ? Number(value) : SPLIT_DEFAULT;
 const splitWithin = (columns: number, page: number): number => Math.max(SPLIT_MIN, Math.min(page - SPLIT_GAP, columns));
-
-/** Whether the page draws the Overview and the History side by side: at `WIDE_COLUMNS` or more.
- * Below that it draws one pane as it always has. */
-const isWide = (columns: number): boolean => columns >= WIDE_COLUMNS;
-
-/** The columns the History opens beside the open Diff: about the columns the Diff's file tree takes,
- * found as the width where the tree's own rule gives the Diff left beside it the same width. */
-const historyBesideColumns = (columns: number, tree: (diffColumns: number) => number): number => {
-  let best = 0;
-  let closest = Infinity;
-  for (let width = 0; width < columns; width += 1) {
-    const gap = Math.abs(tree(columns - 1 - width) - width);
-    if (gap >= closest) continue;
-    closest = gap;
-    best = width;
-    if (gap === 0) break;
-  }
-  return best;
-};
 
 /** What the header says about a PR's base branch: its octicon and the colour it is drawn in — the
  * terminal's own text colour for a branch to update, red for a conflict — and the words beside it. */
