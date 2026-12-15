@@ -302,9 +302,7 @@ test("line numbers past 9999 keep every digit in the gutter, in Stacked and Spli
   const numbered = ["@@ -10000,2 +10000,2 @@", " same line", "-old line", "+new line"].join("\n");
   for (const view of ["stacked", "split"] as const) {
     const page = show({ detail: detail([changed("src/claims.ts", numbered)]), view });
-    page.note({
-      anchor: { head: HEAD, path: "src/claims.ts", side: "new", firstLine: 10001, lastLine: 10001, lines: ["new line"] },
-    });
+    page.note(on(10001, ["new line"], "On the added line"));
 
     // The row's new number keeps all five digits; the Comment mark sits in its own gutter column next
     // to the sign, never over the number.
@@ -783,10 +781,7 @@ test("on the dark page the selection's cursor row keeps the same Sunflower, in d
 
 test("on the light page the Comment mark on a selection's cursor row is drawn in dark ink", () => {
   const page = show();
-  page.note({
-    anchor: { head: HEAD, path: "src/claims.ts", side: "new", firstLine: 2, lastLine: 3, lines: ["new line", "extra line"] },
-    body: "Covers both lines.",
-  });
+  page.note(on(2, ["new line", "extra line"], "Covers both lines."));
   // From the context row down to the last line the Note covers: the new line stays held and the
   // extra line, where the keys end up, is the cursor's row.
   page.press("j", "j", "V", "j", "j", "j");
