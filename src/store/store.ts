@@ -10,9 +10,9 @@ import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 
 import { systemClock, type Clock } from "../clock.ts";
-import { CACHE_SCHEMA_VERSION, type Item, type ItemDetail, type RepoItems } from "../github/index.ts";
-import type { NewNote, Note, NoteAnchor, NoteAuthor, NoteReply } from "../notes.ts";
-import { foldRepo, repoId } from "../repo-id.ts";
+import { CACHE_SCHEMA_VERSION, type ChangedFile, type Item, type ItemDetail, type RepoItems } from "../github/index.ts";
+import { BASE_ANCHOR, type NewNote, type Note, type NoteAnchor, type NoteAuthor, type NoteLocation, type NoteReply } from "../notes.ts";
+import { foldRepo, repoId, subjectRepo } from "../repo-id.ts";
 
 // On a `CACHE_SCHEMA_VERSION` mismatch the cache tables are dropped and recreated; the Allowlist,
 // the pins, the Notes and the settings survive, because none of them is cache.
@@ -56,6 +56,13 @@ export interface Store {
   getItem(repo: string, number: number): Cached<ItemDetail> | null;
   /** Stores the detail; refused (false) for a repository not in the Allowlist. */
   putItem(repo: string, number: number, detail: ItemDetail): boolean;
+  /**
+   * One commit's changed files, by repository and sha. A commit never changes, so the row carries
+   * no expiry: the first read of a sha is the only one that asks GitHub.
+   */
+  getCommitFiles(repo: string, sha: string): Cached<ChangedFile[]> | null;
+  /** Stores a commit's changed files; refused (false) for a repository not in the Allowlist. */
+  putCommitFiles(repo: string, sha: string, files: ChangedFile[]): boolean;
   /** An Item's summary, from whichever of its cached detail and its cached repository listing was fetched last. */
   itemSummary(repo: string, number: number): Item | null;
   /**
@@ -82,10 +89,10 @@ export interface Store {
    */
   revision(): string;
   /**
-   * One pull request's Notes, oldest first, each with the replies under it oldest first. A Note is
-   * not cache, so a cache schema change keeps it; untracking its repository deletes it.
+   * One Subject's Notes, oldest first, each with the replies under it oldest first. A Note is not
+   * cache, so a cache schema change keeps it; untracking its repository deletes it.
    */
-  notesOn(repo: string, number: number): Note[];
+  notesOn(subject: string): Note[];
   /** One Note by its store id, with its replies; null when the store holds none. */
   note(id: number): Note | null;
   /**
@@ -124,6 +131,7 @@ export const defaultStorePath = (): string => join(homedir(), ".forge-view", "fo
 
 const repoKey = (repo: string): string => `repo:${repo}`;
 const itemKey = (repo: string, number: number): string => `item:${repo}:${number}`;
+const commitKey = (repo: string, sha: string): string => `commit:${repo}:${sha}`;
 
 const encode = (value: unknown): Uint8Array => Bun.zstdCompressSync(JSON.stringify(value));
 
@@ -166,19 +174,36 @@ export function openStore(
   // A front end's settings are the owner's own choices too, and a small table holds them all: what
   // a key means is the front end's business, not the store's.
   db.exec("CREATE TABLE IF NOT EXISTS setting (key TEXT PRIMARY KEY, value TEXT NOT NULL)");
-  // A Note is the owner's own writing on a pull request's lines, so it sits beside the pins and the
-  // settings, not in the cache: a cache schema change drops what GitHub can refetch, and no Note is
-  // that. Its replies are rows of their own. The anchor is kept so the Note can be placed against a
-  // patch later, and `lines` is the JSON of the text those lines stood at.
-  db.exec(
-    `CREATE TABLE IF NOT EXISTS note (
-       id INTEGER PRIMARY KEY AUTOINCREMENT, repo TEXT NOT NULL, number INTEGER NOT NULL,
-       head TEXT NOT NULL, path TEXT NOT NULL, side TEXT NOT NULL,
+  // A Note is the owner's own writing on a Diff's lines, so it sits beside the pins and the settings,
+  // not in the cache: a cache schema change drops what GitHub can refetch, and no Note is that. Its
+  // replies are rows of their own. The subject says what it hangs on, the anchor says which commit
+  // or working tree it was written on, and `lines` is the JSON of the text those lines stood at.
+  const noteSchema = `(
+       id INTEGER PRIMARY KEY AUTOINCREMENT, repo TEXT NOT NULL, subject TEXT NOT NULL,
+       anchor TEXT NOT NULL, path TEXT NOT NULL, side TEXT NOT NULL,
        first_line INTEGER NOT NULL, last_line INTEGER NOT NULL, lines TEXT NOT NULL,
        author TEXT NOT NULL, body TEXT NOT NULL, resolved INTEGER NOT NULL,
-       created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL)`,
-  );
-  db.exec("CREATE INDEX IF NOT EXISTS note_target ON note (repo, number)");
+       created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL)`;
+  db.exec(`CREATE TABLE IF NOT EXISTS note ${noteSchema}`);
+  // A store opened before Notes had a Subject and an Anchor keeps every Note and reply: old rows
+  // become pull request Subjects, right-side rows their head as Anchor, and left-side rows the
+  // pull request's base marker so they place where they did.
+  const noteColumns = db.query<{ name: string }, []>("PRAGMA table_info(note)").all().map((column) => column.name);
+  if (noteColumns.includes("head") || noteColumns.includes("number")) {
+    db.transaction(() => {
+      db.exec("DROP TABLE IF EXISTS note_migrated");
+      db.exec(`CREATE TABLE note_migrated ${noteSchema}`);
+      db.exec(
+        `INSERT INTO note_migrated (id, repo, subject, anchor, path, side, first_line, last_line, lines, author, body, resolved, created_at, updated_at)
+         SELECT id, repo, repo || '#' || number, CASE side WHEN 'old' THEN '${BASE_ANCHOR}' ELSE head END,
+                path, side, first_line, last_line, lines, author, body, resolved, created_at, updated_at
+         FROM note`,
+      );
+      db.exec("DROP TABLE note");
+      db.exec("ALTER TABLE note_migrated RENAME TO note");
+    }).immediate();
+  }
+  db.exec("CREATE INDEX IF NOT EXISTS note_target ON note (subject)");
   db.exec(
     `CREATE TABLE IF NOT EXISTS note_reply (
        id INTEGER PRIMARY KEY AUTOINCREMENT, note_id INTEGER NOT NULL,
@@ -246,14 +271,14 @@ export function openStore(
   const revision = (): string => `${selectChanges.get()!.changes}:${selectDataVersion.get()!.data_version}`;
   const upsertSetting = db.query<unknown, [string, string]>("INSERT OR REPLACE INTO setting (key, value) VALUES (?, ?)");
 
-  /** A Note row as SQLite keeps it: the anchor's columns, the flag as 0 or 1, the times in ms. */
+  /** A Note row as SQLite keeps it: the location's columns, the flag as 0 or 1, the times in ms. */
   type NoteRow = {
     id: number;
     repo: string;
-    number: number;
-    head: string;
+    subject: string;
+    anchor: NoteAnchor;
     path: string;
-    side: NoteAnchor["side"];
+    side: NoteLocation["side"];
     first_line: number;
     last_line: number;
     lines: string;
@@ -273,13 +298,11 @@ export function openStore(
     updated_at: number;
   };
 
-  const selectNotes = db.query<NoteRow, [string, number]>(
-    "SELECT * FROM note WHERE repo = ? AND number = ? ORDER BY id",
-  );
+  const selectNotes = db.query<NoteRow, [string]>("SELECT * FROM note WHERE subject = ? ORDER BY id");
   const selectNote = db.query<NoteRow, [number]>("SELECT * FROM note WHERE id = ?");
   const selectReplies = db.query<ReplyRow, [number]>("SELECT * FROM note_reply WHERE note_id = ? ORDER BY id");
-  const insertNote = db.query<{ id: number }, [string, number, string, string, string, number, number, string, string, string, number, number]>(
-    `INSERT INTO note (repo, number, head, path, side, first_line, last_line, lines, author, body, resolved, created_at, updated_at)
+  const insertNote = db.query<{ id: number }, [string, string, string, string, string, number, number, string, string, string, number, number]>(
+    `INSERT INTO note (repo, subject, anchor, path, side, first_line, last_line, lines, author, body, resolved, created_at, updated_at)
      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?) RETURNING id`,
   );
   const insertReplyRow = db.query<unknown, [number, string, string, number, number]>(
@@ -313,9 +336,9 @@ export function openStore(
   const toNote = (row: NoteRow, replies: ReplyRow[]): Note => ({
     id: row.id,
     repo: row.repo,
-    number: row.number,
-    anchor: {
-      head: row.head,
+    subject: row.subject,
+    anchor: row.anchor,
+    location: {
       path: row.path,
       side: row.side,
       firstLine: row.first_line,
@@ -422,9 +445,11 @@ export function openStore(
     // was not: GitHub redirects a name it renamed, and track stored the name it answered with.
     if (selectTracked.get(id) === null) return false;
     const prefix = `item:${id}:`;
+    const commitPrefix = `commit:${id}:`;
     deleteRepo.run(id);
     deleteKey(repoKey(id));
     deletePrefix.run(prefix, prefix);
+    deletePrefix.run(commitPrefix, commitPrefix);
     deletePinsRepo.run(id);
     deleteRepoReplies.run(id);
     deleteRepoNotes.run(id);
@@ -446,19 +471,19 @@ export function openStore(
   // with the row: an untrack racing a write leaves no Note behind, and a reply never lands on a Note
   // the store no longer holds.
   const writeNote = db.transaction((asked: NewNote): Note | null => {
-    const repo = repoId(asked.repo);
+    const repo = repoId(subjectRepo(asked.subject));
     if (selectTracked.get(repo) === null) return null;
     const now = clock();
-    const { anchor } = asked;
+    const { anchor, location } = asked;
     const row = insertNote.get(
       repo,
-      asked.number,
-      anchor.head,
-      anchor.path,
-      anchor.side,
-      anchor.firstLine,
-      anchor.lastLine,
-      JSON.stringify(anchor.lines),
+      asked.subject,
+      anchor,
+      location.path,
+      location.side,
+      location.firstLine,
+      location.lastLine,
+      JSON.stringify(location.lines),
       asked.author,
       asked.body,
       now,
@@ -468,8 +493,9 @@ export function openStore(
     return {
       id: row.id,
       repo,
-      number: asked.number,
+      subject: asked.subject,
       anchor,
+      location,
       author: asked.author,
       body: asked.body,
       resolved: false,
@@ -640,6 +666,9 @@ export function openStore(
     },
     getItem: (repo, number) => read<ItemDetail>(itemKey(repoId(repo), number)),
     putItem: (repo, number, detail) => writeCache(repoId(repo), itemKey(repoId(repo), number), detail, encode(detail), [detail.item]),
+    getCommitFiles: (repo, sha) => read<ChangedFile[]>(commitKey(repoId(repo), sha)),
+    putCommitFiles: (repo, sha, files) =>
+      writeCache(repoId(repo), commitKey(repoId(repo), sha), files, encode(files), []),
     itemSummary,
     incomingLinks,
     setting: (key) => selectSetting.get(key)?.value ?? null,
@@ -647,8 +676,7 @@ export function openStore(
       upsertSetting.run(key, value);
     },
     revision,
-    notesOn: (repo, number) =>
-      selectNotes.all(repoId(repo), number).map((row) => toNote(row, selectReplies.all(row.id))),
+    notesOn: (subject) => selectNotes.all(subject).map((row) => toNote(row, selectReplies.all(row.id))),
     note: (id) => readNote(selectNote.get(id)),
     createNote: (note) => writeNote.immediate(note),
     editNote: (id, body) => rewriteNote.immediate(id, body),

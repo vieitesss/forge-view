@@ -710,7 +710,7 @@ test("the Diff writes its file list and its hunk view as data, row by row", asyn
   expect(treeRows).toContainEqual(["src/claims.ts", "+2 −1"]);
   expect(treeRows).toContainEqual(["pnpm-lock.yaml", "+0 −0"]);
   // The hunk view: its box and the tab's title, then the file and the lines as data — the line
-  // numbers each side, the text, and the row a Comment covers marked with its short code.
+  // numbers each side, the text, and the row a Note or a GitHub Comment covers marked with its short code.
   const patch = paneOf(comment, "patch");
   expect(patch).toMatchObject({ bd: "s", t: "3 Diff" });
   const patchRows = patch["rows"] as (string | (string | number)[])[];

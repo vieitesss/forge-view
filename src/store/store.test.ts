@@ -6,8 +6,9 @@ import { dirname, join } from "node:path";
 import { Worker } from "node:worker_threads";
 
 import { fakeClock } from "../fake-clock.ts";
-import { CACHE_SCHEMA_VERSION, type Item, type ItemDetail, type RepoItems } from "../github/index.ts";
-import type { NewNote } from "../notes.ts";
+import { CACHE_SCHEMA_VERSION, type ChangedFile, type Item, type ItemDetail, type RepoItems } from "../github/index.ts";
+import { BASE_ANCHOR, WORKING_TREE_ANCHOR, type NewNote } from "../notes.ts";
+import { localBranchSubject, pullRequestSubject } from "../repo-id.ts";
 import { openStore } from "./store.ts";
 
 const temporary = (): { dir: string; path: string } => {
@@ -51,6 +52,11 @@ const pullRequest = (repo: string, number: number): Item => ({
   closedAt: null,
   links: [{ repo: "prefapp/tfm", number: 7, kind: "closing" }],
 });
+
+const commitFiles: ChangedFile[] = [
+  { path: "src/a.ts", additions: 2, deletions: 1, patch: "@@ -1 +1 @@" },
+  { path: "assets/logo.png", additions: 0, deletions: 0, patch: null },
+];
 
 const repoItems = (repo: string): RepoItems => ({
   repo,
@@ -125,15 +131,45 @@ test("untrack drops that repository's cache rows and no others", async () => {
   store.track("prefapp/claims-v2");
   await store.putRepo("prefapp/claims", repoItems("prefapp/claims"));
   store.putItem("prefapp/claims", 1, itemDetail("prefapp/claims", 1));
+  store.putCommitFiles("prefapp/claims", "abc123", commitFiles);
   await store.putRepo("prefapp/claims-v2", repoItems("prefapp/claims-v2"));
   store.putItem("prefapp/claims-v2", 3, itemDetail("prefapp/claims-v2", 3));
+  store.putCommitFiles("prefapp/claims-v2", "abc123", commitFiles);
 
   store.untrack("prefapp/claims");
 
   expect(store.getRepo("prefapp/claims")).toBeNull();
   expect(store.getItem("prefapp/claims", 1)).toBeNull();
+  expect(store.getCommitFiles("prefapp/claims", "abc123")).toBeNull();
   expect(store.getRepo("prefapp/claims-v2")).not.toBeNull();
   expect(store.getItem("prefapp/claims-v2", 3)).not.toBeNull();
+  expect(store.getCommitFiles("prefapp/claims-v2", "abc123")).not.toBeNull();
+});
+
+test("a commit's changed files are cached under its sha, refused for a repository not tracked, and dropped on a schema bump", () => {
+  const path = storePath();
+  const first = openStore(path, fakeClock(Date.parse("2026-03-04T05:06:07.000Z")));
+
+  expect(first.putCommitFiles("prefapp/claims", "abc123", commitFiles)).toBe(false);
+  expect(first.getCommitFiles("prefapp/claims", "abc123")).toBeNull();
+
+  first.track("prefapp/claims");
+  expect(first.putCommitFiles("Prefapp/Claims", "abc123", commitFiles)).toBe(true);
+  const cached = first.getCommitFiles("prefapp/claims", "abc123");
+  expect(cached?.value).toEqual(commitFiles);
+  expect(cached?.fetchedAt.getTime()).toBe(new Date("2026-03-04T05:06:07.000Z").getTime());
+  // Another sha is a row of its own.
+  expect(first.getCommitFiles("prefapp/claims", "def456")).toBeNull();
+  first.close();
+
+  const raw = new Database(path);
+  raw.exec("PRAGMA user_version = 999");
+  raw.close();
+
+  const second = openStore(path);
+  expect(second.trackedRepositories()).toEqual(["prefapp/claims"]);
+  expect(second.getCommitFiles("prefapp/claims", "abc123")).toBeNull();
+  second.close();
 });
 
 test("a repository that is not tracked gets no row, and an untrack between fetch and write leaves none", async () => {
@@ -618,43 +654,48 @@ test("a pin goes when its Issue is cached closed, and stays when a listing only 
 
 /** A Note as the owner writes one on a pull request's lines. */
 const newNote = (extra: Partial<NewNote> = {}): NewNote => ({
-  repo: "prefapp/claims",
-  number: 12,
-  anchor: { head: "3f2c1ab", path: "src/claims.ts", side: "new", firstLine: 7, lastLine: 8, lines: ["const a = 1;", "return a;"] },
+  subject: pullRequestSubject("prefapp/claims", 12),
+  anchor: "3f2c1ab",
+  location: { path: "src/claims.ts", side: "new", firstLine: 7, lastLine: 8, lines: ["const a = 1;", "return a;"] },
   author: "owner",
   body: "Does this retry twice?",
   ...extra,
 });
 
-test("a Note is stored with its anchor, read back by id and by pull request oldest first, with its replies under it", () => {
+test("a Note is stored with its location, read back by id and by pull request oldest first, with its replies under it", () => {
   const clock = fakeClock(Date.parse("2026-03-04T05:06:07.000Z"));
   const store = openStore(":memory:", clock);
   store.track("prefapp/claims");
 
   const first = store.createNote(newNote());
   // The store stamps it: unresolved, unanswered, and dated by its Clock.
-  expect(first).toMatchObject({ repo: "prefapp/claims", number: 12, author: "owner", body: "Does this retry twice?", resolved: false, replies: [] });
-  expect(first?.anchor).toEqual(newNote().anchor);
+  expect(first).toMatchObject({ repo: "prefapp/claims", subject: "prefapp/claims#12", anchor: "3f2c1ab", author: "owner", body: "Does this retry twice?", resolved: false, replies: [] });
+  expect(first?.location).toEqual(newNote().location);
   expect(first?.createdAt.getTime()).toBe(Date.parse("2026-03-04T05:06:07.000Z"));
 
   clock.advance(60_000);
-  store.createNote(newNote({ number: 13, body: "Another pull request's" }));
+  store.createNote(newNote({ subject: pullRequestSubject("prefapp/claims", 13), body: "Another pull request's" }));
   const third = store.createNote(newNote({ body: "Written after it" }));
   const reply = store.addReply(first!.id, "agent", "Yes, twice.");
   expect(reply?.replies).toEqual([
     { id: expect.any(Number), noteId: first!.id, author: "agent", body: "Yes, twice.", createdAt: new Date(Date.parse("2026-03-04T05:07:07.000Z")), updatedAt: new Date(Date.parse("2026-03-04T05:07:07.000Z")) },
   ]);
 
-  // One pull request's Notes, oldest first, each carrying its own replies.
-  const notes = store.notesOn("prefapp/claims", 12);
+  // One Subject's Notes, oldest first, each carrying its own replies.
+  const notes = store.notesOn("prefapp/claims#12");
   expect(notes.map((note) => note.body)).toEqual(["Does this retry twice?", "Written after it"]);
   expect(notes[0]?.replies.map((said) => said.body)).toEqual(["Yes, twice."]);
   expect(notes[1]?.replies).toEqual([]);
-  expect(store.notesOn("prefapp/claims", 13)).toHaveLength(1);
+  expect(store.notesOn("prefapp/claims#13")).toHaveLength(1);
+
+  const branch = store.createNote(
+    newNote({ subject: localBranchSubject("prefapp/claims", "claim/review"), anchor: WORKING_TREE_ANCHOR, body: "On the branch" }),
+  )!;
+  expect(store.notesOn("prefapp/claims@claim/review")).toEqual([branch]);
 
   // One Note by id, wherever it was written.
   expect(store.note(third!.id)?.body).toBe("Written after it");
-  expect(store.note(third!.id)?.anchor.head).toBe("3f2c1ab");
+  expect(store.note(third!.id)?.anchor).toBe("3f2c1ab");
   expect(store.note(first!.id)?.replies).toHaveLength(1);
   expect(store.note(9999)).toBeNull();
   store.close();
@@ -673,7 +714,7 @@ test("a Note is refused for a repository outside the Allowlist, and a reply to a
 
   expect(store.createNote(newNote())).toBeNull();
   expect(store.addReply(note.id, "agent", "Yes, twice.")).toBeNull();
-  expect(store.notesOn("prefapp/claims", 12)).toEqual([]);
+  expect(store.notesOn("prefapp/claims#12")).toEqual([]);
   expect(store.reply(reply.id)).toBeNull();
   expect(store.editReply(reply.id, "Rewritten")).toBeNull();
   expect(store.deleteReply(reply.id)).toBe(false);
@@ -699,9 +740,63 @@ test("a cache schema reset keeps the owner's Notes and the replies under them", 
   const second = openStore(path);
   const kept = second.note(note.id);
   expect(kept?.body).toBe("Does this retry twice?");
-  expect(kept?.anchor).toEqual(newNote().anchor);
+  expect(kept?.location).toEqual(newNote().location);
   expect(kept?.replies.map((said) => said.body)).toEqual(["Yes, twice."]);
   second.close();
+});
+
+test("opening a store from before Note Subjects and Anchors keeps every Note and reply", () => {
+  const { dir, path } = temporary();
+  files.push(dir);
+  const old = new Database(path);
+  old.exec(`
+    CREATE TABLE allowlist (repo TEXT PRIMARY KEY);
+    INSERT INTO allowlist (repo) VALUES ('prefapp/claims');
+    CREATE TABLE note (
+      id INTEGER PRIMARY KEY AUTOINCREMENT, repo TEXT NOT NULL, number INTEGER NOT NULL,
+      head TEXT NOT NULL, path TEXT NOT NULL, side TEXT NOT NULL,
+      first_line INTEGER NOT NULL, last_line INTEGER NOT NULL, lines TEXT NOT NULL,
+      author TEXT NOT NULL, body TEXT NOT NULL, resolved INTEGER NOT NULL,
+      created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL);
+    CREATE TABLE note_reply (
+      id INTEGER PRIMARY KEY AUTOINCREMENT, note_id INTEGER NOT NULL,
+      author TEXT NOT NULL, body TEXT NOT NULL,
+      created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL);
+    INSERT INTO note (id, repo, number, head, path, side, first_line, last_line, lines, author, body, resolved, created_at, updated_at)
+    VALUES
+      (7, 'prefapp/claims', 12, 'abc1234', 'src/claims.ts', 'new', 3, 4, '["const a = 1;","return a;"]', 'owner', 'right side', 0, 1000, 1000),
+      (8, 'prefapp/claims', 12, 'abc1234', 'src/claims.ts', 'old', 2, 2, '["const b = 2;"]', 'agent', 'left side', 1, 2000, 2000),
+      (9, 'prefapp/claims', 13, 'def5678', 'src/other.ts', 'new', 1, 1, '["other"]', 'owner', 'another PR', 0, 3000, 3000);
+    INSERT INTO note_reply (id, note_id, author, body, created_at, updated_at)
+    VALUES (21, 7, 'agent', 'Yes, twice.', 1500, 1500), (22, 8, 'owner', 'Noted.', 2500, 2500);
+    CREATE INDEX note_target ON note (repo, number);
+  `);
+  old.close();
+
+  const store = openStore(path);
+  const right = store.note(7);
+  expect(right).toMatchObject({
+    repo: "prefapp/claims",
+    subject: "prefapp/claims#12",
+    anchor: "abc1234",
+    body: "right side",
+    resolved: false,
+  });
+  expect(right?.location).toEqual({ path: "src/claims.ts", side: "new", firstLine: 3, lastLine: 4, lines: ["const a = 1;", "return a;"] });
+  expect(right?.replies.map((said) => said.body)).toEqual(["Yes, twice."]);
+  const left = store.note(8);
+  expect(left).toMatchObject({ subject: "prefapp/claims#12", anchor: BASE_ANCHOR, body: "left side", resolved: true });
+  expect(left?.replies.map((said) => said.body)).toEqual(["Noted."]);
+  expect(store.notesOn("prefapp/claims#12").map((note) => note.id)).toEqual([7, 8]);
+  expect(store.notesOn("prefapp/claims#13").map((note) => note.body)).toEqual(["another PR"]);
+  store.close();
+
+  // Opening the migrated store again leaves the Notes and replies as they stand.
+  const again = openStore(path);
+  expect(again.note(8)?.anchor).toBe(BASE_ANCHOR);
+  expect(again.note(7)?.replies.map((said) => said.body)).toEqual(["Yes, twice."]);
+  expect(again.notesOn("prefapp/claims#12").map((note) => note.id)).toEqual([7, 8]);
+  again.close();
 });
 
 test("untracking a repository deletes its Notes and their replies, and leaves the others", () => {
@@ -711,13 +806,13 @@ test("untracking a repository deletes its Notes and their replies, and leaves th
   store.track("prefapp/tfm");
   const mine = store.createNote(newNote())!;
   store.addReply(mine.id, "agent", "Yes, twice.");
-  const other = store.createNote(newNote({ repo: "prefapp/tfm", body: "The other repository's" }))!;
+  const other = store.createNote(newNote({ subject: pullRequestSubject("prefapp/tfm", 12), body: "The other repository's" }))!;
   store.addReply(other.id, "owner", "An answer");
 
   store.untrack("prefapp/claims");
 
   expect(store.note(mine.id)).toBeNull();
-  expect(store.notesOn("prefapp/claims", 12)).toEqual([]);
+  expect(store.notesOn("prefapp/claims#12")).toEqual([]);
   // A reply goes only with its own Note, so the other repository's Note keeps its own.
   expect(store.note(other.id)?.replies.map((said) => said.body)).toEqual(["An answer"]);
   store.close();
