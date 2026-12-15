@@ -315,3 +315,23 @@ test("below 150 columns the page shows one tab at a time and the numbers move be
   expect(diff).toContain("3 All changes");
   expect(diff).not.toContain("Unpushed · 2 commits + uncommitted");
 });
+
+test("a change on disk redraws the open page and re-reads the current scope", async () => {
+  const tui = show();
+  await tui.waitFor("README.md");
+
+  await Bun.write(`${tui.repo.worktree}/four.txt`, "four\n");
+  await tui.refresh();
+  const shown = await tui.waitFor("four.txt");
+  expect(shown).toContain("four.txt");
+});
+
+test("R reloads the branch's clone and re-reads the current scope", async () => {
+  const tui = show();
+  await tui.waitFor("README.md");
+
+  await Bun.write(`${tui.repo.worktree}/five.txt`, "five\n");
+  const shown = await tui.press("R", "five.txt");
+  expect(shown).toContain("five.txt");
+  await tui.ready();
+});

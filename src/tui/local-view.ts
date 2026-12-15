@@ -122,9 +122,20 @@ export function openLocalBranch(deps: LocalViewDeps, repo: string, branchName: s
       branch.dirty ? "dirty" : "clean",
     ].join("\u0000");
 
+  /** Forgets what was read from disk, and cancels a read still in flight. */
+  const invalidate = (): void => {
+    files = null;
+    filesFor = "";
+    historyFor = "";
+    loadingFor = null;
+    pushedSha = null;
+    loadId += 1;
+  };
+
   deps.poller.setOpenLocalBranch({ repo: repoId, branch: branchName });
   const unsubscribe = deps.poller.subscribeLocalChanges((changed) => {
     if (stopped || changed !== repoId) return;
+    invalidate();
     deps.redraw();
   });
 
@@ -250,12 +261,7 @@ export function openLocalBranch(deps: LocalViewDeps, repo: string, branchName: s
     const stamp = stampOfBranch(branch);
     if (stamp !== branchStamp) {
       branchStamp = stamp;
-      files = null;
-      filesFor = "";
-      historyFor = "";
-      loadingFor = null;
-      pushedSha = null;
-      loadId += 1;
+      invalidate();
     }
     const wantFiles = filesFor !== `${stamp}|${scopeKey(scope)}`;
     const wantHistory = historyFor !== stamp;
@@ -476,7 +482,7 @@ export function openLocalBranch(deps: LocalViewDeps, repo: string, branchName: s
       return null;
     }
 
-    const setting = deps.store.setting(DIFF_TREE_WIDTH_SETTING);
+    const setting = store.setting(DIFF_TREE_WIDTH_SETTING);
     const width = historyBesideColumns(rect.columns, (diff) => treeColumnsFor(diff, setting));
     const { first, second } = splitPanes(rect, [Math.max(0, rect.columns - 1 - width), -100]);
     openTab("diff", first);
@@ -484,8 +490,8 @@ export function openLocalBranch(deps: LocalViewDeps, repo: string, branchName: s
     return null;
   }
 
-  /** The page's keys: the Diff's on its tab, the page's two tabs and `a`, and the `g` chords both
-   * panes share. */
+  /** The page's keys: the Diff's on its tab, the History's on its, the page's two tabs and `a`, and
+   * the `g` chords both panes share. */
   function key(input: Key, frame: Frame): boolean | Intent {
     const plain = !input.ctrl && !input.alt;
     const alone = input.alone;
@@ -524,6 +530,12 @@ export function openLocalBranch(deps: LocalViewDeps, repo: string, branchName: s
 
     if (plain && input.text === "2") return tabTo("history");
     if (plain && input.text === "3") return tabTo("diff");
+    if (plain && alone && input.text === "R") {
+      invalidate();
+      void deps.poller.refreshLocal();
+      deps.redraw();
+      return true;
+    }
 
     const deleting = diffView !== null && diffView.deleting !== null;
     if (plain && alone && input.text === "a" && !deleting) {
