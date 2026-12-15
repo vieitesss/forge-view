@@ -2,7 +2,7 @@
 // A Note is durable owner state in the store and never reaches GitHub (ADR 0009). This module owns
 // what a Note means — who may write, edit, delete or resolve one, and the `n12` id callers show —
 // and the store owns the rows. Placing a Note, and an inline GitHub Comment, against a pull request's
-// patch joins it here: the Diff reads both kinds of Comment from this one module.
+// patch joins it here: the Diff reads Notes and GitHub Comments from this one module.
 
 import { rowsOf } from "./diff.ts";
 import { GHOST_AUTHOR, type ChangedFile, type ItemDetail } from "./github/index.ts";
@@ -118,9 +118,9 @@ export function createNote(store: Store, note: NewNote): NoteWrite {
 export const notesOn = (store: Store, repo: string, number: number): Note[] => store.notesOn(repo, number);
 
 /**
- * Whether a Comment is an open Note: a Note the owner still has to handle, which a resolved one is not.
- * A GitHub Comment is GitHub's to answer, so it never is one. The tab label reads the store's Notes,
- * which carry no `kind`; the Diff's tree reads the boxes it draws, which do.
+ * Whether a Note or a GitHub Comment is an open Note: a Note the owner still has to handle, which a
+ * resolved one is not. A GitHub Comment is GitHub's to answer, so it never is one. The tab label reads
+ * the store's Notes, which carry no `kind`; the Diff's tree reads the boxes it draws, which do.
  */
 export const openNote = (entry: { kind?: string; resolved: boolean }): boolean => entry.kind !== GITHUB && !entry.resolved;
 

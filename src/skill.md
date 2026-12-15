@@ -45,8 +45,8 @@ agent: Once.
 The header is the id, the file, the side of the diff (`old` or `new`), the line range, then any of
 `outdated`, `resolved` and `read-only`, then a GitHub Comment's link. Under it come the code the
 block covers, then its body and the replies under it. A body or a reply opens with `author: ` at the
-start of a line — `owner` or `agent` for a Note, a GitHub login for a Comment (`ghost` when GitHub
-gave none) — and each of its later lines is indented four spaces, where a code line carries two.
+start of a line — `owner` or `agent` for a Note, a GitHub login for a GitHub Comment (`ghost` when
+GitHub gave none) — and each of its later lines is indented four spaces, where a code line carries two.
 A blank line inside a body prints as the indent alone, so a line that is empty is where the block
 ends, whatever its bodies said.
 
@@ -63,7 +63,7 @@ code, because GitHub holds that code.
 
 A failed read prints a first line, `warning: GitHub could not be reached, so this is the cached pull
 request`, then what the store holds. The Notes in it are current: the store's own rows answer them.
-Only the GitHub Comments are as last read, so a Comment GitHub added since then is missing: work the
+Only the GitHub Comments are as last read, so a GitHub Comment added since then is missing: work the
 Notes now, and run `fv notes` again later for the Comments.
 
 ## The other commands
