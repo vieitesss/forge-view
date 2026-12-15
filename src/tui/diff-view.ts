@@ -834,7 +834,7 @@ function drawPatch(frame: Frame, rect: Rect, view: DiffView, theme: Theme, now: 
   if (!view.wrap) view.left = clamp(view.left, leftLimit(lines, heightOf, view.diff.top, inner.rows, codes[0]?.columns ?? 0));
 
   const bottom = inner.y + inner.rows;
-  const { focusBg, selectBg, selectCursorBg, selectCursorInk } = palette();
+  const { focusBg, noteMark, selectBg, selectCursorBg, selectCursorInk, selectCursorNoteMark } = palette();
   // The rows a selection holds, both ends included: they take the yellow the owner is picking
   // lines on, and the row the keys are on takes the full Sunflower, so the range reads as one band with
   // the cursor in it. Outside a selection the cursor keeps the focus's band.
@@ -882,6 +882,7 @@ function drawPatch(frame: Frame, rect: Rect, view: DiffView, theme: Theme, now: 
     // The full Sunflower leaves the dark page's own ink unreadable, so the cursor's row in a selection
     // takes the dark ink the palette names for it: its numbers, its sign and its code alike.
     const ink = band === selectCursorBg ? selectCursorInk : null;
+    const markInk = band === selectCursorBg ? selectCursorNoteMark : noteMark;
     const tone = (input: StyleInput): number =>
       styles.style({ ...input, ...(band === null ? {} : { bg: band }), ...(ink === null ? {} : { fg: ink }) });
     if (line.kind === "file") {
@@ -890,7 +891,7 @@ function drawPatch(frame: Frame, rect: Rect, view: DiffView, theme: Theme, now: 
     } else if (line.kind === "box") drawBox(frame, inner, line, y, now, view.wrap, tone);
     else if (line.kind === "quote") drawQuote(frame, inner, line.row, view, y, tone, theme.muted);
     else if (line.kind === "row" && (line.row.kind === "hunk" || line.row.kind === "note")) text(frame, inner.x, y, line.row.text, tone(theme.muted), inner);
-    else drawCode(frame, inner, codes, line, view, entry === null ? null : inkAt(entry), entry === null ? [] : boxesAt(entry), y, tone, theme.muted, bottom);
+    else drawCode(frame, inner, codes, line, view, entry === null ? null : inkAt(entry), entry === null ? [] : boxesAt(entry), y, tone, theme.muted, bottom, markInk);
     // The line as a Debug comment reads it, with the whole text of a row the pane cut at its edge.
     const encoded = patchLineOf(
       line,
@@ -1169,7 +1170,7 @@ function drawQuote(frame: Frame, inner: Rect, row: Row, view: DiffView, y: numbe
  * there: null draws the line in its side's own colour, as the Diff drew before them. A row a box of
  * `noted` covers carries its mark in the gutter, between the numbers and the sign.
  */
-function drawCode(frame: Frame, inner: Rect, codes: readonly Code[], line: PatchLine, view: DiffView, ink: Ink | null, noted: readonly Box[], y: number, tone: (input: StyleInput) => number, muted: StyleInput, bottom: number): void {
+function drawCode(frame: Frame, inner: Rect, codes: readonly Code[], line: PatchLine, view: DiffView, ink: Ink | null, noted: readonly Box[], y: number, tone: (input: StyleInput) => number, muted: StyleInput, bottom: number, markInk: Color): void {
   const halves = line.kind === "pair" ? split(inner, "columns", [-50, -50], 1) : [inner];
   const sides = line.kind === "row" ? [line.row] : line.kind === "pair" ? [line.left, line.right] : [];
   // Each side wraps on its own width, so the line is as tall as its tallest side.
@@ -1225,7 +1226,7 @@ function drawCode(frame: Frame, inner: Rect, codes: readonly Code[], line: Patch
         const markX = clip.x + (line.kind === "pair" ? NUMBER_COLUMNS : 2 * NUMBER_COLUMNS);
         // The mark is the Comments' yellow, on the row's own band: a strip against the red, green or
         // plain band rather than a replacement for it.
-        text(frame, markX, at, NOTE_MARK, tone({ fg: palette().noteMark, bg: base.bg }), clip);
+        text(frame, markX, at, NOTE_MARK, tone({ fg: markInk, bg: base.bg }), clip);
       }
       if (view.wrap) drawInked(frame, code.x, at, starts[slot]?.[k] ?? -1, stretch, tokens, tone, base, clip);
       else drawCut(frame, code, row, tokens, view.left, at, base, tone, clip);

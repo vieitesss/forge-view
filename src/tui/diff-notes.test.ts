@@ -757,6 +757,31 @@ test("on the dark page the selection's cursor row keeps the same Sunflower, in d
   expect(page.app.cell(held.x, held.y).fg).not.toBe(ink);
 });
 
+test("on the light page the Comment mark on a selection's cursor row is drawn in dark ink", () => {
+  const page = show();
+  page.note({
+    anchor: { head: HEAD, path: "src/claims.ts", side: "new", firstLine: 2, lastLine: 3, lines: ["new line", "extra line"] },
+    body: "Covers both lines.",
+  });
+  // From the context row down to the last line the Note covers: the new line stays held and the
+  // extra line, where the keys end up, is the cursor's row.
+  page.press("j", "j", "V", "j", "j", "j");
+
+  // On the selection's held row the mark keeps its Sunflower, as on every row that is not the
+  // cursor's.
+  const held = gutterOf(page, "new line");
+  expect(page.app.cell(held.mark, held.y).text).toBe("▐");
+  expect(page.app.cell(held.mark, held.y).bg).toBe(LIGHT.selectBg);
+  expect(page.app.cell(held.mark, held.y).fg).toBe(LIGHT.noteMark);
+
+  // The cursor's row paints the band in the mark's own yellow, so the mark takes the dark ink the
+  // dark page uses there and stays visible.
+  const cursor = gutterOf(page, "extra line");
+  expect(page.app.cell(cursor.mark, cursor.y).text).toBe("▐");
+  expect(page.app.cell(cursor.mark, cursor.y).bg).toBe(LIGHT.selectCursorBg);
+  expect(page.app.cell(cursor.mark, cursor.y).fg).toBe("#1f2328");
+});
+
 test("esc returns the selection's rows to their own bands", () => {
   const page = show();
   page.press("j", "j", "V", "j", "j");
