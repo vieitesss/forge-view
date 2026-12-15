@@ -59,6 +59,7 @@ const GLYPH: Record<MarkKey, string> = {
   checks: NF.dot,
   copilot: NF.copilot,
   pinned: NF.pin,
+  uncommitted: NF.changes,
 };
 
 /** A mark as this front end draws it, or null when the caller holds no mark to draw. */

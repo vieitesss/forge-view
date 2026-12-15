@@ -19,6 +19,7 @@ import type { Clock } from "./clock.ts";
 import { EPOCH, fakeClock } from "./fake-clock.ts";
 import type { GhResponse, GhTransport, Item, ItemDetail, ListedPR, RepoItems } from "./github/index.ts";
 import { NOTHING, NO_REPOSITORIES } from "./home.ts";
+import type { LocalBranch } from "./local/index.ts";
 import { throwawayRepo, type ThrowawayRepo } from "./local/throwaway.ts";
 import { BASE_ANCHOR, WORKING_TREE_ANCHOR, createNote, reply, type DiffComment, type NewNote, type Note } from "./notes.ts";
 import { localBranchSubject, pullRequestSubject } from "./repo-id.ts";
@@ -641,7 +642,7 @@ test("home prints each repository's listing age, then its In-flight PRs and Pinn
   expect(s.pin("acme/busy", 3)).toBe("pinned");
   clock.advance(4 * 60_000);
 
-  expect(homeCommand(s, [], false, { clock })).toEqual([
+  expect(await homeCommand(s, [], false, { clock })).toEqual([
     "Acme/Busy  (fetched 4m ago)",
     "Acme/Busy#12  Open pull request  PR 12  2h ago",
     "Acme/Busy#3  Open issue  Issue 3  2d ago",
@@ -654,7 +655,7 @@ test("home --json prints the sections themselves, each with when its listing was
   await trackedWith(s, [pr("Acme/Busy", 12)], { openIssues: [issue("Acme/Busy", 3)] });
   expect(s.pin("acme/busy", 3)).toBe("pinned");
 
-  const printed = homeCommand(s, [], true, { clock });
+  const printed = await homeCommand(s, [], true, { clock });
   expect(printed.length).toBe(1);
   const [section] = JSON.parse(printed[0]!) as Array<Record<string, unknown> & { inFlight: ListedPR[]; pins: Item[] }>;
   expect(section?.repo).toBe("acme/busy");
@@ -672,10 +673,10 @@ test("home shows only the repositories it is named, and refuses one that is not 
   await s.putRepo("Acme/Other", listing("Acme/Other", [pr("Acme/Other", 5)]));
   await trackedWith(s, [pr("Acme/Busy", 12)]);
 
-  const named = homeCommand(s, ["acme/other"]);
+  const named = await homeCommand(s, ["acme/other"]);
   expect(named.some((line) => line.includes("Acme/Other#5"))).toBe(true);
   expect(named.some((line) => line.includes("Acme/Busy"))).toBe(false);
-  expect(() => homeCommand(s, ["acme/nowhere"])).toThrow("acme/nowhere is not a Tracked Repository");
+  await expect(homeCommand(s, ["acme/nowhere"])).rejects.toThrow("acme/nowhere is not a Tracked Repository");
 });
 
 /** One cached Item detail, as the poller stores it: enough to pin, with nothing around it. */
@@ -697,23 +698,108 @@ const detailOf = (item: Item): ItemDetail => ({
   commits: [],
 });
 
-test("home of a repository nothing has fetched says so, and draws the pin the cache holds", () => {
+test("home of a repository nothing has fetched says so, and draws the pin the cache holds", async () => {
   const clock = fakeClock(EPOCH);
   const s = open(clock);
   s.track("acme/busy");
   s.putItem("acme/busy", 3, detailOf(issue("Acme/Busy", 3)));
   expect(s.pin("acme/busy", 3)).toBe("pinned");
 
-  expect(homeCommand(s, [], false, { clock })).toEqual(["acme/busy  (never fetched)", "Acme/Busy#3  Open issue  Issue 3  1d ago"]);
+  expect(await homeCommand(s, [], false, { clock })).toEqual(["acme/busy  (never fetched)", "Acme/Busy#3  Open issue  Issue 3  1d ago"]);
 });
 
-test("home says what to do with no Tracked Repositories, and that there is nothing with no sections", () => {
+test("home says what to do with no Tracked Repositories, and that there is nothing with no sections", async () => {
   const s = open();
-  expect(homeCommand(s, [])).toEqual([NO_REPOSITORIES]);
-  expect(homeCommand(s, [], true)).toEqual(["[]"]);
+  expect(await homeCommand(s, [])).toEqual([NO_REPOSITORIES]);
+  expect(await homeCommand(s, [], true)).toEqual(["[]"]);
 
   s.track("acme/busy");
-  expect(homeCommand(s, [])).toEqual([NOTHING]);
+  expect(await homeCommand(s, [])).toEqual([NOTHING]);
+});
+
+const localBranch = (branch: string, extra: Partial<LocalBranch> = {}): LocalBranch => ({
+  repository: "acme/widgets",
+  branch,
+  worktreePath: `/tmp/${branch}`,
+  worktreeFolder: branch,
+  head: "a".repeat(40),
+  baseSha: "b".repeat(40),
+  lastPushed: "c".repeat(40),
+  lastPushedFallback: false,
+  prHeadMissing: false,
+  unpushedCount: 1,
+  dirty: false,
+  prNumber: null,
+  ...extra,
+});
+
+/** A Local read that answers from memory, so `fv home` tests do not wait on real git. */
+const localReader = (branches: LocalBranch[], lastError: string | null = null) =>
+  async (): Promise<{ branches: LocalBranch[]; lastError: string | null; fingerprint: string }> => ({
+    branches,
+    lastError,
+    fingerprint: "",
+  });
+
+test("home prints each Local branch under its PR, with its folder, Unpushed count and uncommitted mark, before Pinned Issues", async () => {
+  const clock = fakeClock(EPOCH);
+  const s = open(clock);
+  s.track("acme/widgets");
+  await s.putRepo("acme/widgets", listing("acme/widgets", [pr("acme/widgets", 7)]));
+  s.putItem("acme/widgets", 3, detailOf(issue("acme/widgets", 3)));
+  s.pin("acme/widgets", 3);
+  const branch = localBranch("feature", { prNumber: 7, worktreeFolder: "feature", unpushedCount: 2, dirty: true });
+
+  const lines = await homeCommand(s, [], false, { clock, localSnapshot: localReader([branch]) });
+  const prLine = lines.findIndex((line) => line.includes("acme/widgets#7  Open pull request"));
+  const branchLine = lines.findIndex((line) => line.startsWith("acme/widgets@feature"));
+  const pinLine = lines.findIndex((line) => line.includes("acme/widgets#3  Open issue"));
+
+  expect(prLine).toBeGreaterThan(0);
+  expect(branchLine).toBe(prLine + 1);
+  expect(pinLine).toBe(branchLine + 1);
+  expect(lines[branchLine]).toBe("acme/widgets@feature  Local branch  #7  feature  2 unpushed  uncommitted");
+});
+
+test("home shows a repository with only Local branches, and prints its Local branch fields in --json", async () => {
+  const clock = fakeClock(EPOCH);
+  const s = open(clock);
+  s.track("acme/widgets");
+  const branch = localBranch("feature", { worktreeFolder: "feature", unpushedCount: 2, dirty: true });
+  const deps = { clock, localSnapshot: localReader([branch]) };
+
+  expect(await homeCommand(s, [], false, deps)).toEqual([
+    "acme/widgets  (never fetched)",
+    "acme/widgets@feature  Local branch  feature  2 unpushed  uncommitted",
+  ]);
+
+  const printed = await homeCommand(s, [], true, deps);
+  const [section] = JSON.parse(printed[0]!) as Array<Record<string, unknown>>;
+  expect(section?.repo).toBe("acme/widgets");
+  expect(section?.fetchedAt).toBeNull();
+  expect(section?.localError).toBeNull();
+  expect(section?.localBranches).toEqual([
+    expect.objectContaining({
+      repository: "acme/widgets",
+      branch: "feature",
+      worktreeFolder: "feature",
+      unpushedCount: 2,
+      dirty: true,
+      prNumber: null,
+    }),
+  ]);
+});
+
+test("home prints a clone error under the section of the repository whose clone failed", async () => {
+  const s = open();
+  s.track("acme/widgets");
+
+  const lines = await homeCommand(s, [], false, {
+    clock: fakeClock(EPOCH),
+    localSnapshot: localReader([], "/missing-clone: not a git clone"),
+  });
+
+  expect(lines).toEqual(["acme/widgets  (never fetched)", "could not refresh: /missing-clone: not a git clone"]);
 });
 
 /** The changed files the PR read asks for, in GitHub's REST shape: one patched file whose old and new

@@ -9,6 +9,8 @@ export {
   POLL_EVERY_MS,
   PROBE_EVERY_MS,
   createPoller,
+  localRepoSnapshot,
+  type LocalRepoSnapshot,
   type LocalRepoStatus,
   type OpenLocalBranch,
   type Poller,

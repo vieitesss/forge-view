@@ -63,6 +63,10 @@ export type ItemOpener = (repo: string, number: number) => Screen;
  */
 export type RefreshPoller = Pick<Poller, "status" | "refreshRepo" | "refreshMissing">;
 
+/** What Home reads from the poller: its GitHub status and, when the poller holds one, the Local
+ * snapshot the Local loop keeps in memory. */
+export type HomePoller = RefreshPoller & Partial<Pick<Poller, "localStatus">>;
+
 /** What every screen on the stack needs to draw itself and answer keys: the store the front ends
  * share, the poller that keeps it fresh, the clock, how to open a browser, and how to ask for
  * another frame. Home and the Repository view take these and nothing more; a screen that holds a
