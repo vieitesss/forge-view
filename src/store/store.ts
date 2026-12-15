@@ -1,8 +1,8 @@
-// The Allowlist, the Pinned Issues, the Notes, the owner's settings and the disposable cache in one
-// SQLite file. The Allowlist, the pins, the Notes and the settings are the owner's data; every
-// cached row can be refetched from GitHub, so the cache is shaped for small size, not for reading
-// by eye: JSON compressed with zstd, one row per RepoItems or ItemDetail. No polling here — this
-// module only stores what `src/github` fetched.
+// The Allowlist, the Tracked Clones, the Pinned Issues, the Notes, the owner's settings and the
+// disposable cache in one SQLite file. The Allowlist, the clones, the pins, the Notes and the
+// settings are the owner's data; every cached row can be refetched from GitHub, so the cache is
+// shaped for small size, not for reading by eye: JSON compressed with zstd, one row per RepoItems or
+// ItemDetail. No polling here — this module only stores what `src/github` fetched.
 
 import { Database } from "bun:sqlite";
 import { mkdirSync } from "node:fs";
@@ -15,7 +15,7 @@ import { BASE_ANCHOR, type NewNote, type Note, type NoteAnchor, type NoteAuthor,
 import { foldRepo, repoId, subjectRepo } from "../repo-id.ts";
 
 // On a `CACHE_SCHEMA_VERSION` mismatch the cache tables are dropped and recreated; the Allowlist,
-// the pins, the Notes and the settings survive, because none of them is cache.
+// the clones, the pins, the Notes and the settings survive, because none of them is cache.
 
 /** What `src/github` fetched, and when. `fetchedAt` is what the polling loop ages out. */
 export interface Cached<T> {
@@ -27,9 +27,17 @@ export interface Store {
   /** The Allowlist, in the order the owner added each Tracked Repository. */
   trackedRepositories(): string[];
   track(repo: string): void;
-  /** Removes a Tracked Repository together with every cached row about it, and its Pinned Issues.
-   * Answers false, and changes nothing, for a name the Allowlist does not hold. */
+  /** Removes a Tracked Repository together with every cached row about it, its Tracked Clones,
+   * its Pinned Issues and its Notes. Answers false, and changes nothing, for a name the Allowlist
+   * does not hold. */
   untrack(repo: string): boolean;
+  /** The Tracked Clones of a Tracked Repository, as main checkout paths in the order tracked. */
+  clones(repo: string): string[];
+  /** Tracks a clone path for a Tracked Repository; false for a repository outside the Allowlist.
+   * A path is stored once, whatever repository it now belongs to. */
+  trackClone(repo: string, path: string): boolean;
+  /** Forgets one Tracked Clone by its main checkout path; false when no clone has that path. */
+  untrackClone(path: string): boolean;
   /** The owner's Pinned Issues, as the repository and number each was pinned by. */
   pins(): Array<{ repo: string; number: number }>;
   /** Whether this Item is one of the owner's Pinned Issues. */
@@ -168,6 +176,9 @@ export function openStore(
 
   // The Allowlist is always created first: a schema change must never cost the owner their list.
   db.exec("CREATE TABLE IF NOT EXISTS allowlist (repo TEXT PRIMARY KEY)");
+  // Tracked Clones are the owner's own listing of local clones, one row per main checkout path:
+  // a repository may have several, and the same path is stored once. A cache schema change keeps them.
+  db.exec("CREATE TABLE IF NOT EXISTS clone (repo TEXT NOT NULL, path TEXT PRIMARY KEY)");
   // Pinned Issues are the owner's own choice, not cache: a cache schema change drops what GitHub
   // can refetch, and a pin is not that. They live here, next to the Allowlist.
   db.exec("CREATE TABLE IF NOT EXISTS pin (repo TEXT NOT NULL, number INTEGER NOT NULL, PRIMARY KEY (repo, number))");
@@ -260,6 +271,14 @@ export function openStore(
   const insertPin = db.query<unknown, [string, number]>("INSERT OR IGNORE INTO pin (repo, number) VALUES (?, ?)");
   const deletePin = db.query<unknown, [string, number]>("DELETE FROM pin WHERE repo = ? AND number = ?");
   const deletePinsRepo = db.query<unknown, [string]>("DELETE FROM pin WHERE repo = ?");
+  const selectClones = db.query<{ path: string }, [string]>("SELECT path FROM clone WHERE repo = ? ORDER BY rowid");
+  // A path belongs to one clone: tracking it again under another repository moves it rather than
+  // leaving two rows for the same checkout.
+  const upsertClone = db.query<unknown, [string, string]>(
+    "INSERT INTO clone (repo, path) VALUES (?, ?) ON CONFLICT(path) DO UPDATE SET repo = excluded.repo",
+  );
+  const deleteClonePath = db.query<unknown, [string]>("DELETE FROM clone WHERE path = ?");
+  const deleteClonesRepo = db.query<unknown, [string]>("DELETE FROM clone WHERE repo = ?");
   const selectSetting = db.query<{ value: string }, [string]>("SELECT value FROM setting WHERE key = ?");
   // The rows this connection has changed, which SQLite counts itself, and the version of the file that
   // another connection's commit moves. Together they say what a draw compares: no write path has to
@@ -451,11 +470,19 @@ export function openStore(
     deletePrefix.run(prefix, prefix);
     deletePrefix.run(commitPrefix, commitPrefix);
     deletePinsRepo.run(id);
+    deleteClonesRepo.run(id);
     deleteRepoReplies.run(id);
     deleteRepoNotes.run(id);
     deleteLinksPrefix.run(prefix, prefix);
     // The rows that went by prefix are nobody's listing now, and neither is what they decoded to.
     decoded.clear();
+    return true;
+  });
+
+  const writeClone = db.transaction((repo: string, path: string): boolean => {
+    const id = repoId(repo);
+    if (selectTracked.get(id) === null) return false;
+    upsertClone.run(id, path);
     return true;
   });
 
@@ -648,6 +675,9 @@ export function openStore(
       insertRepo.run(repoId(repo));
     },
     untrack,
+    clones: (repo) => selectClones.all(repoId(repo)).map((row) => row.path),
+    trackClone: (repo, path) => writeClone.immediate(repo, path),
+    untrackClone: (path) => deleteClonePath.run(path).changes > 0,
     pins: () => selectPins.all(),
     isPinned: (repo, number) => selectPin.get(repoId(repo), number) !== null,
     pin: (repo, number) => writePin.immediate(repoId(repo), number),
