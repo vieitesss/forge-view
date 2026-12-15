@@ -699,7 +699,7 @@ const onTheDiff = async (options: { columns?: number; rows?: number } = {}): Pro
 };
 
 test("the Diff writes its file list and its hunk view as data, row by row", async () => {
-  const tui = await onTheDiff({ columns: 200, rows: 50 });
+  const tui = await onTheDiff({ columns: 240, rows: 50 });
   const comment = await write(tui, "the mark sits on the sign");
   // The Diff's own two panes are the Diff's to write, in the order it draws them.
   expect(panesOf(comment)).toEqual(["top", "head", "over", "hist", "tree", "patch", "remark", "foot"]);

@@ -23,7 +23,7 @@ Everywhere outside a text field. The overlay keeps the keys that reach past the 
 | `J`/`K` | scroll the Preview one line |
 | `D`/`U` | scroll the Preview half a page |
 | `1`/`2`/`3` | switch tabs: `1`/`2` on the Repository view and the Item page, `3` for the Item's Diff |
-| `tab` | switch focus between the panes: the list and the Preview, the Overview and the History at 150 columns or wider, or the Diff's tree and diff |
+| `tab` | switch focus between the panes: the list and the Preview, the Overview and the History at 150 columns or wider, or the Diff's tree, diff and the History beside it at 150 columns or wider |
 | `o` | open the thing under the cursor on GitHub |
 | `y` | copy a link to the thing under the cursor |
 | `p` | pin or unpin the focused issue (Home unpins a Pinned Issue; Repository view, Search results, and Item page pin or unpin) |
@@ -122,7 +122,7 @@ Repository is watched — and the footer says the same.
 | Key | Action |
 |---|---|
 | `1`/`2`/`3`, `go`/`gh`/`gd` | Overview, History, or Diff (Issues have no Diff tab; at 150 columns or wider, `1`/`go` and `2`/`gh` focus Overview and History side by side) |
-| `tab` | at 150 columns or wider, switch focus between Overview and History; below that it does nothing |
+| `tab` | at 150 columns or wider, switch focus between Overview and History, or cycle the Diff, its tree and the History beside it while the Diff is open; below that it does nothing |
 | `<` / `>` / `=` | narrow Overview by 4 columns, widen it by 4 columns, or reset the split to 80 columns (only while the two panes show, at 150 columns or wider and outside the Diff) |
 | `w` | wrap the Overview's code lines, or cut each at the pane's edge (`tui.overview.wrap`, remembered between runs; on by default) |
 | `←` / `→` | step the Overview's code sideways by 4 columns while wrapping is off; the prose around it stays put |
@@ -167,7 +167,7 @@ The keys that work whichever pane has the focus.
 | Key | Action |
 |---|---|
 | `a` | return to the whole pull request's changes from a commit's Diff |
-| `tab` | switch focus between the file tree and the diff |
+| `tab` | switch focus between the file tree and the diff, and at 150 columns or wider through the History beside them |
 | `space` | fold or unfold: a folder or a file in the tree, the file under the patch's cursor, or a Note's box |
 | `]`/`[` | next or previous file |
 | `}`/`{` | next or previous hunk |
