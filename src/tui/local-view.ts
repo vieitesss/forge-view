@@ -52,8 +52,8 @@ import {
   type LocalHistoryScope,
 } from "./history-tab.ts";
 import { markdownLines, type Lay } from "./markdown.ts";
-import { EVERYWHERE, type HelpEntry, type HelpSection, type Intent, type PaneIntent, type Screen, type ScreenDeps } from "./screen.ts";
-import { historyBesideColumns, isWide } from "./wide-page.ts";
+import { EVERYWHERE, everywhere, type HelpEntry, type HelpSection, type Intent, type PaneIntent, type Screen, type ScreenDeps } from "./screen.ts";
+import { historyBesideColumns, isWide, pageRect } from "./wide-page.ts";
 
 /** What the Local branch page says while the branch's snapshot or its files are being read. */
 const LOADING = "loading…";
@@ -420,13 +420,6 @@ export function openLocalBranch(deps: LocalViewDeps, repo: string, branchName: s
     words: which === "history" ? `History · ${scopesOf(branch).length + commits.length}` : titleWords(branch),
   });
 
-  const pageRect = (frame: Frame, body: Rect): Rect => ({
-    x: frame.rect.x + 1,
-    y: body.y,
-    columns: Math.max(0, frame.rect.columns - 2),
-    rows: body.rows,
-  });
-
   const pageKeys = (wide: boolean): HelpSection => {
     const entries: HelpEntry[] = [
       ["2 3", "History / Diff"],
@@ -437,24 +430,14 @@ export function openLocalBranch(deps: LocalViewDeps, repo: string, branchName: s
     return { name: "Local branch page", entries };
   };
 
-  const everywhere = (scroll: string, ends: string): readonly HelpEntry[] => [
-    ["j k, ↑ ↓", scroll],
-    ["d u, ctrl-d ctrl-u", "half a page"],
-    ["gg / G", ends],
-    ["/", "open Search"],
-    ["?", "this help (? or esc closes it)"],
-    ["q esc", "back"],
-    ["ctrl-c", "quit"],
-  ];
-
   const diffHelp = (wide: boolean): readonly HelpSection[] => [
-    { name: EVERYWHERE, entries: everywhere("move in the tree, scroll the diff", "first / last row or line") },
+    { name: EVERYWHERE, entries: everywhere("move in the tree, scroll the diff", "first / last row or line", { back: "q esc" }) },
     pageKeys(wide),
     ...DIFF_SECTIONS,
   ];
 
   const historyHelp = (wide: boolean): readonly HelpSection[] => [
-    { name: EVERYWHERE, entries: everywhere("move between entries", "first / last entry") },
+    { name: EVERYWHERE, entries: everywhere("move between entries", "first / last entry", { back: "q esc" }) },
     pageKeys(wide),
     {
       name: "History",

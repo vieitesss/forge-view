@@ -74,8 +74,8 @@ import { markdownLines, rowText, type Lay } from "./markdown.ts";
 import { pageOf } from "./page.ts";
 import { palette, type Palette } from "./palette.ts";
 import type { HelpEntry, HelpSection, Intent, PaneIntent, Screen, ScreenDeps } from "./screen.ts";
-import { EVERYWHERE } from "./screen.ts";
-import { historyBesideColumns, isWide } from "./wide-page.ts";
+import { EVERYWHERE, everywhere } from "./screen.ts";
+import { historyBesideColumns, isWide, pageRect } from "./wide-page.ts";
 import { keepWrap, keyWrap, wrapOf } from "./wrap.ts";
 
 /** What the footer says while `U`'s question waits: it holds the page, so it says the whole footer
@@ -122,19 +122,6 @@ const TAB_KEYS: readonly HelpEntry[] = [
  * it only there. The Diff lists the `tab` its tree answers instead. */
 const TAB_PANES: HelpEntry = ["tab", "switch between the Overview and the History"];
 
-/** The keys every tab answers, in the app's words and the tab's: what `j`/`k` and `gg`/`G` move
- * here, and how the owner gets back out — `h` acts inside the History and the Diff. */
-const everywhere = (scroll: string, ends: string, back = "q h esc"): readonly HelpEntry[] => [
-  ["j k, ↑ ↓", scroll],
-  ["d u, ctrl-d ctrl-u", "half a page"],
-  ["gg / G", ends],
-  ["/", "open Search"],
-  ["R", "reload this Item from GitHub"],
-  ["?", "this help (? or esc closes it)"],
-  [back, "back"],
-  ["ctrl-c", "quit"],
-];
-
 /** The page's own keys on a tab of its own: the tabs themselves, `tab` where the two panes are drawn
  * — everywhere else it does nothing, so the page does not offer it — and that tab's other keys. */
 const pageKeys = (panes: boolean, rest: readonly HelpEntry[]): readonly HelpEntry[] => [
@@ -146,7 +133,7 @@ const pageKeys = (panes: boolean, rest: readonly HelpEntry[]): readonly HelpEntr
 /** The keys, and what each does on the Overview: the ones every tab answers, then the tabs, the split
  * and the keys the body's own links answer. */
 const overviewHelp = (panes: boolean): readonly HelpSection[] => [
-  { name: EVERYWHERE, entries: everywhere("scroll the body", "first line / last line") },
+  { name: EVERYWHERE, entries: everywhere("scroll the body", "first line / last line", { reload: "reload this Item from GitHub" }) },
   {
     name: "Item page",
     entries: pageKeys(panes, [
@@ -162,14 +149,20 @@ const overviewHelp = (panes: boolean): readonly HelpSection[] => [
 
 /** The Diff's overlay: the keys every tab answers, the page's own, then every key the Diff answers. */
 const DIFF_TAB_HELP: readonly HelpSection[] = [
-  { name: EVERYWHERE, entries: everywhere("move in the tree, scroll the diff", "first / last row or line", "q esc") },
+  {
+    name: EVERYWHERE,
+    entries: everywhere("move in the tree, scroll the diff", "first / last row or line", { back: "q esc", reload: "reload this Item from GitHub" }),
+  },
   { name: "Item page", entries: TAB_KEYS },
   ...DIFF_SECTIONS,
 ];
 
 /** The History's overlay: the keys every tab answers, the page's own, then every key the list does. */
 const historyHelp = (panes: boolean): readonly HelpSection[] => [
-  { name: EVERYWHERE, entries: everywhere("move between entries", "first / last entry", "q esc") },
+  {
+    name: EVERYWHERE,
+    entries: everywhere("move between entries", "first / last entry", { back: "q esc", reload: "reload this Item from GitHub" }),
+  },
   {
     name: "Item page",
     entries: pageKeys(panes, [
@@ -467,11 +460,6 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
    * columns allow. The keys and the drag go by these, so the first key on a split the page had to
    * clamp still moves the divider the whole step. */
   const drawnSplit = (frame: Frame): number => splitWithin(state.split, splitPage(frame));
-
-  /** The page's own rect: the body's, one column of margin in from each side, and the frame's rows.
-   * The draw takes its columns and where they start from here, and the keys measure the split in
-   * this same rect, so the divider a press takes hold of is the column the frame draws. */
-  const pageRect = (frame: Frame): Rect => ({ x: frame.rect.x + 1, y: frame.rect.y, columns: splitPage(frame), rows: frame.rect.rows });
 
   /** The blank column the split leaves between the page's two panes: the edge the divider stands in,
    * asked of the same page rect the draw splits. */
@@ -814,7 +802,7 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
     // The Diff's tree holds its own drag, and its edge stops drawing with the tree — `t`, or another
     // tab — so that drag ends where the edge does, the same way.
     if (diffView !== null && !((state.tab === "diff" || beside) && diffView.treeShown && detail !== null)) diffView.dragging = false;
-    const rect: Rect = { ...pageRect(frame), y: body.y, rows: body.rows };
+    const rect: Rect = pageRect(frame, body);
     // An Item the page has said is not there has no age to report: the corner ages data, and there is none.
     const corner = state.missing ? null : cornerText(deps.poller.status(), cached?.fetchedAt ?? null, state.reloading, now);
     const item = itemNow();
