@@ -5,7 +5,9 @@ import { join, relative } from "node:path";
 
 import { parsePatch } from "../diff.ts";
 import {
+  branchChanges,
   changedFiles,
+  commitChanges,
   commitCount,
   commitsSince,
   defaultBranch,
@@ -14,6 +16,7 @@ import {
   mainCheckout,
   mergeBase,
   refExists,
+  resolveCommit,
   upstream,
   worktrees,
 } from "./index.ts";
@@ -55,9 +58,39 @@ test("commitsSince lists local commits newest first in the GitHub commit shape",
   if (all.ok) expect(all.value.map((commit) => commit.headline)).toEqual(["three", "two", "one"]);
   expect(await commitsSince(repo.worktree, repo.headSha)).toEqual({ ok: true, value: [] });
 
+  const worst = await commitsSince(repo.worktree, null);
+  expect(worst.ok).toBe(true);
+  if (worst.ok) expect(worst.value.map((commit) => commit.headline)).toEqual(["three", "two", "one", "initial"]);
+
   const bad = await commitsSince(repo.worktree, "no-such-ref");
   expect(bad.ok).toBe(false);
   if (!bad.ok) expect(bad.error.kind).toBe("git-failed");
+});
+
+test("commitChanges reads one commit against its parent, or the empty tree for a root commit", async () => {
+  const root = await commitChanges(repo.worktree, repo.baseSha);
+  expect(root.ok).toBe(true);
+  if (root.ok) expect(root.value.map((file) => file.path).sort()).toEqual([".gitignore", "README.md", "assets/logo.bin"]);
+
+  const pushed = await commitChanges(repo.worktree, repo.pushedSha);
+  expect(pushed.ok).toBe(true);
+  if (pushed.ok) {
+    expect(pushed.value.map((file) => file.path)).toEqual(["one.txt"]);
+    expect(pushed.value[0]?.patch).toContain("+one");
+  }
+});
+
+test("branchChanges diffs from the base to the working tree, and all of HEAD without a base", async () => {
+  const whole = await branchChanges(repo.worktree, repo.baseSha);
+  expect(whole.ok).toBe(true);
+  if (whole.ok) {
+    const paths = whole.value.map((file) => file.path);
+    expect(paths).toContain("three.txt");
+    expect(paths).toContain("untracked.txt");
+  }
+  const noBase = await branchChanges(repo.worktree, null);
+  expect(noBase.ok).toBe(true);
+  if (noBase.ok) expect(noBase.value.map((file) => file.path)).toContain("three.txt");
 });
 
 test("changedFiles between two refs gives GitHub-shaped patches and null for binary files", async () => {
@@ -132,6 +165,7 @@ test("every read leaves refs, index and working trees byte-for-byte unchanged", 
     await worktrees(repo.main),
     await upstream(repo.worktree),
     await refExists(repo.worktree, repo.headSha),
+    await resolveCommit(repo.worktree, repo.headSha),
     await defaultBranch(repo.main),
     await mergeBase(repo.worktree, "origin/main", "HEAD"),
     await commitCount(repo.worktree, repo.pushedSha, "HEAD"),
@@ -139,6 +173,10 @@ test("every read leaves refs, index and working trees byte-for-byte unchanged", 
     await commitsSince(repo.worktree, repo.pushedSha),
     await changedFiles(repo.worktree, repo.baseSha, "HEAD"),
     await changedFiles(repo.worktree, "HEAD", null),
+    await commitChanges(repo.worktree, repo.pushedSha),
+    await commitChanges(repo.worktree, repo.baseSha),
+    await branchChanges(repo.worktree, repo.baseSha),
+    await branchChanges(repo.worktree, null),
   ];
   expect(results.every((result) => result.ok)).toBe(true);
   expect(snapshot(repo.root)).toEqual(before);

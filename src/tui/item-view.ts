@@ -34,6 +34,7 @@ import { cutLeft } from "./cells.ts";
 import { cornerText, coverPanes, drawClosedTab, drawPane, drawPaneMarks, heldNotice, noticeOf, noticeWords, splitPanes, titleLine, type Notice, type TabTitle } from "./chrome.ts";
 import { COMPOSER_LINE, composerBox, drawComposer } from "./composer.ts";
 import { gChord } from "./chord.ts";
+import { diffOwns } from "./diff-keys.ts";
 import {
   DIFF_HINTS,
   DIFF_SECTIONS,
@@ -74,6 +75,7 @@ import { pageOf } from "./page.ts";
 import { palette, type Palette } from "./palette.ts";
 import type { HelpEntry, HelpSection, Intent, PaneIntent, Screen, ScreenDeps } from "./screen.ts";
 import { EVERYWHERE } from "./screen.ts";
+import { historyBesideColumns, isWide } from "./wide-page.ts";
 import { keepWrap, keyWrap, wrapOf } from "./wrap.ts";
 
 /** What the footer says while `U`'s question waits: it holds the page, so it says the whole footer
@@ -202,49 +204,6 @@ const MISSING_HELP: readonly HelpSection[] = [
   },
 ];
 
-/** The Diff's keys, as `diffKey` owns them on its tab: one that changes nothing there — `h` while
- * wrapping, `tab` with the tree hidden — still stays out of the app's hands, so `h` never goes back
- * and `tab` never cycles the Item's tabs. */
-const DIFF_KEYS: ReadonlySet<string> = new Set([
-  "j",
-  "k",
-  "d",
-  "u",
-  "G",
-  "g",
-  "h",
-  "l",
-  "0",
-  " ",
-  "]",
-  "[",
-  "}",
-  "{",
-  "n",
-  "N",
-  "t",
-  "s",
-  "w",
-  "<",
-  ">",
-  "=",
-  "o",
-  "y",
-  "V",
-  "c",
-  "r",
-  "e",
-  "x",
-  "a",
-]);
-
-const diffOwns = (key: Key): boolean => {
-  if (key.name === "tab" || key.name === "enter" || key.name === "down" || key.name === "up") return true;
-  if (key.alt) return false;
-  if (key.ctrl) return key.text === "d" || key.text === "u";
-  return DIFF_KEYS.has(key.text);
-};
-
 type Tab = "overview" | "history" | "diff";
 
 /** The tabs in their order: a PR has all three, an Issue no Diff. */
@@ -255,9 +214,7 @@ const TAB_LABEL: Record<Tab, string> = { overview: "Overview", history: "History
  * and a tab folded to its title line is the same pane with no body. */
 const PANE_NAME: Record<Tab, string> = { overview: "over", history: "hist", diff: "diff" };
 
-/** The terminal columns from which the Item page sets the panes side by side, and the Overview's
- * own width there: the History takes what the divider leaves. */
-const WIDE_COLUMNS = 150;
+/** The Overview's own width on the wide page: the History takes what the divider leaves. */
 const OVERVIEW_COLUMNS = 80;
 
 /** Where the owner's split of the two panes is kept: the Overview's columns, as a number.
@@ -274,25 +231,6 @@ const SPLIT_GAP = 40;
 const rememberedSplit = (value: string | null): number =>
   value !== null && /^\d+$/.test(value.trim()) ? Number(value) : SPLIT_DEFAULT;
 const splitWithin = (columns: number, page: number): number => Math.max(SPLIT_MIN, Math.min(page - SPLIT_GAP, columns));
-
-/** Whether the page draws the Overview and the History side by side: at `WIDE_COLUMNS` or more.
- * Below that it draws one pane as it always has. */
-const isWide = (columns: number): boolean => columns >= WIDE_COLUMNS;
-
-/** The columns the History opens beside the open Diff: about the columns the Diff's file tree takes,
- * found as the width where the tree's own rule gives the Diff left beside it the same width. */
-const historyBesideColumns = (columns: number, tree: (diffColumns: number) => number): number => {
-  let best = 0;
-  let closest = Infinity;
-  for (let width = 0; width < columns; width += 1) {
-    const gap = Math.abs(tree(columns - 1 - width) - width);
-    if (gap >= closest) continue;
-    closest = gap;
-    best = width;
-    if (gap === 0) break;
-  }
-  return best;
-};
 
 /** What the header says about a PR's base branch: its octicon and the colour it is drawn in — the
  * terminal's own text colour for a branch to update, red for a conflict — and the words beside it. */
@@ -420,7 +358,7 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
   /** The files the scope's Diff shows: the pull request's own, or the commit's as the cache holds
    * them. Null while a commit's files have not arrived, or when they could not. */
   const scopeFilesOf = (detail: ItemDetail): readonly ChangedFile[] | null =>
-    state.scope.kind === "all" ? detail.files : (commitReadOf(state.scope.commit.oid)?.files ?? null);
+    state.scope.kind === "commit" ? (commitReadOf(state.scope.commit.oid)?.files ?? null) : detail.files;
 
   /**
    * What the Diff writes Notes through: the owner at the keyboard writes every row the owner may

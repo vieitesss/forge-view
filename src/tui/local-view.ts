@@ -1,0 +1,607 @@
+// The Local branch page: one worktree's file tree, Diff and History, drawn from the read-only local
+// git module and the poller's Local branch snapshots. It has no Overview, opens on All changes, and
+// reuses the Item page's Diff and History with their own keys.
+
+import { text, type Frame, type Key, type Rect } from "tui";
+
+import type { ChangedFile, Commit } from "../github/index.ts";
+import { branchChanges, changedFiles, commitChanges, commitsSince, resolveCommit, type LocalBranch } from "../local/index.ts";
+import type { Poller } from "../poller/index.ts";
+import { parseRepo } from "../repo-id.ts";
+import {
+  drawClosedTab,
+  drawPane,
+  drawPaneMarks,
+  noticeOf,
+  noticeWords,
+  splitPanes,
+  titleLine,
+  type Notice,
+  type TabTitle,
+} from "./chrome.ts";
+import { gChord } from "./chord.ts";
+import { diffOwns } from "./diff-keys.ts";
+import { ALL_CHANGES, ALL_CHANGES_KEY, UNCOMMITTED_KEY, UNPUSHED_KEY, scopeKey, scopeWords, type DiffScope } from "./diff-scope.ts";
+import {
+  DIFF_HINTS,
+  DIFF_SECTIONS,
+  DIFF_TREE_SETTING,
+  DIFF_TREE_WIDTH_SETTING,
+  DIFF_VIEW_SETTING,
+  DIFF_WRAP_SETTING,
+  createDiffView,
+  diffKey,
+  diffTop,
+  drawDiff,
+  treeColumnsFor,
+  type DiffRemembered,
+  type DiffView,
+} from "./diff-view.ts";
+import { paneLog } from "./encode.ts";
+import {
+  createHistoryTab,
+  drawHistory,
+  historyToTop,
+  keyHistory,
+  refreshLocalHistory,
+  type HistoryTab,
+  type LocalHistoryScope,
+} from "./history-tab.ts";
+import { markdownLines, type Lay } from "./markdown.ts";
+import { EVERYWHERE, type HelpEntry, type HelpSection, type Intent, type PaneIntent, type Screen, type ScreenDeps } from "./screen.ts";
+import { historyBesideColumns, isWide } from "./wide-page.ts";
+
+/** What the Local branch page says while the branch's snapshot or its files are being read. */
+const LOADING = "loading…";
+
+/** What `c` says on a Local branch until Notes on Local branches are written. */
+const NOTES_REFUSED = "Notes on a Local branch are not written yet";
+
+/** What the History entry says when neither the pull request's head nor `origin/<branch>` is local. */
+const UNPUSHED_MISSING = "PR head not fetched — run git fetch";
+
+/** The History's footer on this page: its keys, without the Item page's thread jump. */
+const LOCAL_HISTORY_HINTS = "j k move · d u page · gg G ends · space fold · h l fold/unfold · enter diff";
+
+/** The two tabs the page draws. */
+type Tab = "history" | "diff";
+
+/** The poller methods the Local branch page reads: the shared ones plus the Local snapshot and the
+ * open branch's fast loop. */
+export interface LocalViewDeps extends Omit<ScreenDeps, "poller"> {
+  poller: Pick<Poller, "status" | "refreshRepo" | "setOpenLocalBranch" | "localStatus" | "subscribeLocalChanges" | "refreshLocal">;
+}
+
+/** One Local branch's page, opened from Home later: the worktree's history, tree and Diff. */
+export function openLocalBranch(deps: LocalViewDeps, repo: string, branchName: string): Screen {
+  const repoId = parseRepo(repo)?.id ?? repo;
+  const store = deps.store;
+  const log = paneLog();
+  const chord = gChord();
+  const lay: Lay = markdownLines();
+  const historyTab: HistoryTab = createHistoryTab();
+  /** The branch snapshot the page last had from the poller: a branch that becomes clean drops off
+   * the poller's list, and the page keeps the last one it drew rather than forgetting where it is. */
+  let known: LocalBranch | null = null;
+  let branchStamp = "";
+  let scope: DiffScope = ALL_CHANGES;
+  let tab: Tab = "diff";
+  let columns = 0;
+  let notice: Notice | null = null;
+  let files: readonly ChangedFile[] | null = null;
+  let filesFor = "";
+  let commits: Commit[] = [];
+  let localCommits: ReadonlySet<string> = new Set();
+  let historyFor = "";
+  let loadingFor: string | null = null;
+  /** The commit `lastPushed` resolved to, so a branch pushed at its base stays without an Unpushed entry. */
+  let pushedSha: string | null = null;
+  let loadId = 0;
+  let askedLocal = false;
+  let stopped = false;
+  let diffView: DiffView | null = null;
+  let diffStamp = "";
+
+  /** The branch's current snapshot from the poller, else the last one the page held. */
+  const findBranch = (): LocalBranch | null => {
+    const status = deps.poller.localStatus().find((each) => each.repo === repoId);
+    const found = status?.branches.find((each) => each.branch === branchName);
+    if (found !== undefined) known = found;
+    return known;
+  };
+
+  const stampOfBranch = (branch: LocalBranch): string =>
+    [
+      branch.worktreePath,
+      branch.head,
+      branch.baseSha ?? "",
+      branch.lastPushed ?? "",
+      branch.lastPushedFallback ? "fallback" : "",
+      branch.prHeadMissing ? "missing" : "",
+      String(branch.unpushedCount),
+      branch.dirty ? "dirty" : "clean",
+    ].join("\u0000");
+
+  /** Forgets what was read from disk, and cancels a read still in flight. */
+  const invalidate = (): void => {
+    files = null;
+    filesFor = "";
+    historyFor = "";
+    loadingFor = null;
+    pushedSha = null;
+    loadId += 1;
+  };
+
+  deps.poller.setOpenLocalBranch({ repo: repoId, branch: branchName });
+  const unsubscribe = deps.poller.subscribeLocalChanges((changed) => {
+    if (stopped || changed !== repoId) return;
+    invalidate();
+    deps.redraw();
+  });
+
+  /** The Local History scope entries above the commits, from the branch snapshot. */
+  const scopesOf = (branch: LocalBranch | null): LocalHistoryScope[] => {
+    if (branch === null) return [];
+    const scopes: LocalHistoryScope[] = [];
+    const pushedAtBase =
+      branch.lastPushed !== null &&
+      branch.baseSha !== null &&
+      (branch.lastPushed === branch.baseSha || pushedSha === branch.baseSha);
+    if (branch.prHeadMissing) {
+      scopes.push({ kind: "unpushed", key: UNPUSHED_KEY, label: "Unpushed", note: UNPUSHED_MISSING, missing: true });
+    } else if (branch.lastPushed !== null && !pushedAtBase) {
+      const parts: string[] = [];
+      if (branch.unpushedCount > 0) parts.push(`${branch.unpushedCount} ${branch.unpushedCount === 1 ? "commit" : "commits"}`);
+      if (branch.dirty) parts.push("uncommitted");
+      const label = parts.length === 0 ? "Unpushed" : `Unpushed · ${parts.join(" + ")}`;
+      const note = branch.lastPushedFallback ? `vs origin/${branch.branch} (PR head not fetched)` : null;
+      scopes.push({ kind: "unpushed", key: UNPUSHED_KEY, label, note, missing: false });
+    }
+    if (branch.dirty) scopes.push({ kind: "uncommitted", key: UNCOMMITTED_KEY, label: "Uncommitted", note: null, missing: false });
+    return scopes;
+  };
+
+  /** The Diff's title for a scope: All changes, the Local scopes' own words, or a commit's. */
+  const titleWords = (branch: LocalBranch | null): string => {
+    const unpushed = branch?.lastPushedFallback === true ? `vs origin/${branch.branch} (PR head not fetched)` : "Unpushed";
+    return scopeWords(scope, "All changes", { unpushed, uncommitted: "Uncommitted" });
+  };
+
+  /** The changed files of one scope, read through the local git module. */
+  async function readFiles(branch: LocalBranch, scopeNow: DiffScope): Promise<readonly ChangedFile[]> {
+    if (scopeNow.kind === "all") {
+      const read = await branchChanges(branch.worktreePath, branch.baseSha);
+      if (!read.ok) throw new Error(read.error.message);
+      return read.value;
+    }
+    if (scopeNow.kind === "unpushed") {
+      if (branch.lastPushed === null) return [];
+      const read = await changedFiles(branch.worktreePath, branch.lastPushed, null);
+      if (!read.ok) throw new Error(read.error.message);
+      return read.value;
+    }
+    if (scopeNow.kind === "uncommitted") {
+      const read = await changedFiles(branch.worktreePath, "HEAD", null);
+      if (!read.ok) throw new Error(read.error.message);
+      return read.value;
+    }
+    const read = await commitChanges(branch.worktreePath, scopeNow.commit.oid);
+    if (!read.ok) throw new Error(read.error.message);
+    return read.value;
+  }
+
+  /** Reads the current scope's files and the branch's History in one pass, keeping only the latest
+   * pass when a scope change, a poll or a key replaces it. */
+  async function load(branch: LocalBranch, wanted: DiffScope, wantFiles: boolean, wantHistory: boolean, id: number): Promise<void> {
+    const wantedFilesFor = `${stampOfBranch(branch)}|${scopeKey(wanted)}`;
+    const wantedHistoryFor = stampOfBranch(branch);
+    let failure: string | null = null;
+    try {
+      const [nextFiles, nextCommits, nextUnpushed, nextPushed] = await Promise.all([
+        wantFiles
+          ? readFiles(branch, wanted).catch((error: unknown): undefined => {
+              failure ??= wordsOf(error);
+              return undefined;
+            })
+          : undefined,
+        wantHistory
+          ? commitsSince(branch.worktreePath, branch.baseSha).catch((error: unknown): undefined => {
+              failure ??= wordsOf(error);
+              return undefined;
+            })
+          : undefined,
+        wantHistory
+          ? (branch.lastPushed === null
+              ? commitsSince(branch.worktreePath, null)
+              : commitsSince(branch.worktreePath, branch.lastPushed)
+            ).catch((error: unknown): undefined => {
+              failure ??= wordsOf(error);
+              return undefined;
+            })
+          : undefined,
+        wantHistory && branch.lastPushed !== null
+          ? resolveCommit(branch.worktreePath, branch.lastPushed).catch((error: unknown): undefined => {
+              failure ??= wordsOf(error);
+              return undefined;
+            })
+          : undefined,
+      ]);
+      if (stopped || id !== loadId) return;
+      if (wantFiles) {
+        files = nextFiles ?? [];
+        filesFor = wantedFilesFor;
+      }
+      if (wantHistory) {
+        commits = nextCommits?.ok === true ? nextCommits.value : [];
+        localCommits = new Set(nextUnpushed?.ok === true ? nextUnpushed.value.map((commit) => commit.oid) : []);
+        pushedSha = nextPushed?.ok === true ? nextPushed.value : null;
+        historyFor = wantedHistoryFor;
+      }
+      if (failure !== null) notice = noticeOf(deps.clock, `could not read changes: ${failure}`);
+    } catch (error: unknown) {
+      if (stopped || id !== loadId) return;
+      if (wantFiles) filesFor = wantedFilesFor;
+      if (wantHistory) historyFor = wantedHistoryFor;
+      notice = noticeOf(deps.clock, `could not read changes: ${wordsOf(error)}`);
+    }
+    loadingFor = null;
+    deps.redraw();
+  }
+
+  /** Starts a read when the branch snapshot, the scope or a local change left what the page shows
+   * stale. Nothing starts twice for the same thing. */
+  function ensureLoaded(branch: LocalBranch | null): void {
+    if (branch === null) {
+      if (!askedLocal) {
+        askedLocal = true;
+        void deps.poller.refreshLocal();
+      }
+      return;
+    }
+    const stamp = stampOfBranch(branch);
+    if (stamp !== branchStamp) {
+      branchStamp = stamp;
+      invalidate();
+    }
+    const wantFiles = filesFor !== `${stamp}|${scopeKey(scope)}`;
+    const wantHistory = historyFor !== stamp;
+    if (!wantFiles && !wantHistory) return;
+    const target = `${stamp}|${scopeKey(scope)}`;
+    if (loadingFor === target) return;
+    loadingFor = target;
+    const id = ++loadId;
+    void load(branch, scope, wantFiles, wantHistory, id);
+  }
+
+  /** The Diff's view of this scope's files, rebuilt only when the scope, the head or the files move;
+   * its own choices are remembered the way the Item page remembers them. */
+  function diffFor(branch: LocalBranch, shown: readonly ChangedFile[]): DiffView {
+    const stamp = `${scopeKey(scope)}\u0000${branch.head}\u0000${shown
+      .map((file) => `${file.path}\u0000${file.additions}\u0000${file.deletions}\u0000${file.patch ?? ""}`)
+      .join("\u0001")}`;
+    if (diffView !== null && stamp === diffStamp) return diffView;
+    const remembered: DiffRemembered =
+      diffView === null
+        ? {
+            view: store.setting(DIFF_VIEW_SETTING),
+            tree: store.setting(DIFF_TREE_SETTING),
+            wrap: store.setting(DIFF_WRAP_SETTING),
+            width: store.setting(DIFF_TREE_WIDTH_SETTING),
+          }
+        : {
+            view: diffView.split === null ? null : diffView.split ? "split" : "stacked",
+            tree: diffView.treeShown ? "shown" : "hidden",
+            wrap: diffView.wrap ? "on" : "off",
+            width: diffView.treeWidth === null ? null : String(diffView.treeWidth),
+          };
+    diffView = createDiffView(scope, shown, {
+      remembered,
+      remember: (key, value) => store.putSetting(key, value),
+      repo: branch.repository,
+      commit: scope.kind === "commit" ? scope.commit.oid : branch.head,
+      comments: [],
+      head: null,
+      oldAnchor: null,
+      notes: null,
+    });
+    diffStamp = stamp;
+    return diffView;
+  }
+
+  const forgetDiff = (): void => {
+    if (diffView === null) return;
+    diffView.halfZ = false;
+    diffView.deleting = null;
+  };
+
+  /** Takes a scope from History or `a`, opening the Diff on a narrow terminal where only one tab
+   * shows, and keeping the History's keys while the wide page draws both panes. */
+  function chooseScope(next: DiffScope): true {
+    if (scopeKey(next) !== scopeKey(scope)) {
+      scope = next;
+      files = null;
+      filesFor = "";
+      loadingFor = null;
+      loadId += 1;
+      if (diffView !== null) diffView.selection = null;
+    }
+    historyTab.activeKey = scopeKey(next);
+    const beside = isWide(columns);
+    if (tab === "history" && !beside) tab = "diff";
+    chord.forget();
+    forgetDiff();
+    return true;
+  }
+
+  const paneAnswer = (answer: boolean | PaneIntent, frame: Frame): boolean | Intent => {
+    if (typeof answer === "boolean") return answer;
+    if (answer.kind === "scope") return chooseScope(answer.scope);
+    if (answer.kind === "open") {
+      deps.open(answer.url);
+      return true;
+    }
+    if (answer.kind === "push") return false;
+    frame.copy(answer.url);
+    return { kind: "copied", url: answer.url };
+  };
+
+  const diffAnswer = (view: DiffView, input: Key, frame: Frame): boolean | Intent => {
+    const answer = diffKey(view, input);
+    if (view.notice !== null) {
+      notice = noticeOf(deps.clock, view.notice);
+      view.notice = null;
+    }
+    return paneAnswer(answer, frame);
+  };
+
+  const titleOf = (which: Tab, branch: LocalBranch | null): TabTitle => ({
+    number: which === "history" ? "2" : "3",
+    words: which === "history" ? `History · ${scopesOf(branch).length + commits.length}` : titleWords(branch),
+  });
+
+  const pageRect = (frame: Frame, body: Rect): Rect => ({
+    x: frame.rect.x + 1,
+    y: body.y,
+    columns: Math.max(0, frame.rect.columns - 2),
+    rows: body.rows,
+  });
+
+  const pageKeys = (wide: boolean): HelpSection => {
+    const entries: HelpEntry[] = [
+      ["2 3", "History / Diff"],
+      ["gh gd", "History / Diff"],
+      ["a", "show All changes in the Diff"],
+    ];
+    if (wide) entries.splice(2, 0, ["tab", "switch between the Diff and the History"]);
+    return { name: "Local branch page", entries };
+  };
+
+  const everywhere = (scroll: string, ends: string): readonly HelpEntry[] => [
+    ["j k, ↑ ↓", scroll],
+    ["d u, ctrl-d ctrl-u", "half a page"],
+    ["gg / G", ends],
+    ["/", "open Search"],
+    ["?", "this help (? or esc closes it)"],
+    ["q esc", "back"],
+    ["ctrl-c", "quit"],
+  ];
+
+  const diffHelp = (wide: boolean): readonly HelpSection[] => [
+    { name: EVERYWHERE, entries: everywhere("move in the tree, scroll the diff", "first / last row or line") },
+    pageKeys(wide),
+    ...DIFF_SECTIONS,
+  ];
+
+  const historyHelp = (wide: boolean): readonly HelpSection[] => [
+    { name: EVERYWHERE, entries: everywhere("move between entries", "first / last entry") },
+    pageKeys(wide),
+    {
+      name: "History",
+      entries: [
+        ["enter", "show All changes, Unpushed, Uncommitted or the commit in the Diff"],
+        ["space", "fold or unfold the entry (a commit and All changes are one line)"],
+        ["h l", "fold / unfold the entry"],
+        ["o / y", "open / copy the entry on GitHub"],
+      ],
+    },
+  ];
+
+  /** Draws the page and returns no corner: the data is the local clone, not a GitHub read. */
+  function draw(frame: Frame, body: Rect): string | null {
+    const { styles, theme } = frame;
+    const now = deps.clock();
+    log.clear();
+    columns = body.columns;
+    const branch = findBranch();
+    ensureLoaded(branch);
+    if (branch !== null) {
+      historyTab.activeKey = scopeKey(scope);
+      refreshLocalHistory(historyTab, { scopes: scopesOf(branch), commits, localCommits });
+    }
+    const muted = styles.style(theme.muted);
+    const rect = pageRect(frame, body);
+    const wide = isWide(body.columns);
+    const bottom = body.y + body.rows;
+
+    const loading = (pane: Rect): void => {
+      if (pane.rows <= 0) return;
+      text(frame, pane.x, pane.y, LOADING, muted, pane);
+      log.line(LOADING);
+    };
+
+    const folded = (line: Rect, which: Tab): void => {
+      if (line.rows <= 0) return;
+      drawClosedTab(frame, line, titleOf(which, branch));
+      log.open(which === "history" ? "hist" : "diff", line, { t: titleLine(titleOf(which, branch)) });
+    };
+
+    const openTab = (which: Tab, box: Rect): void => {
+      if (which === "diff") {
+        if (branch === null || files === null) {
+          const title = titleOf("diff", branch);
+          const border = titleLine(title);
+          const roomy = box.columns >= 3 && box.rows >= 3;
+          log.open("diff", box, roomy ? { bd: "s", t: border } : {});
+          const inner = roomy ? drawPane(frame, box, { title: border, hint: title.number, focused: tab === "diff" }) : box;
+          loading(inner);
+          return;
+        }
+        if (box.rows > 0) drawDiff(frame, box, diffFor(branch, files), theme, now, titleOf("diff", branch), log, tab === "diff");
+        return;
+      }
+      const title = titleOf("history", branch);
+      const border = titleLine(title);
+      const roomy = box.columns >= 3 && box.rows >= 3;
+      log.open("hist", box, roomy ? { bd: "s", t: border } : {});
+      const inner = roomy ? drawPane(frame, box, { title: border, hint: title.number, focused: tab === which }) : box;
+      if (branch === null) {
+        loading(inner);
+        return;
+      }
+      const marks = drawHistory(historyTab, frame, inner, tab === which, now, lay, log);
+      if (roomy) drawPaneMarks(frame, box, { title: border, ...marks });
+    };
+
+    if (!wide) {
+      const tabs: readonly Tab[] = ["history", "diff"];
+      const spot: Rect = {
+        ...rect,
+        y: rect.y + tabs.indexOf(tab),
+        rows: Math.max(0, rect.rows - (tabs.length - 1)),
+      };
+      let line = rect.y;
+      for (const which of tabs) {
+        if (which === tab) {
+          line = spot.y + spot.rows;
+          continue;
+        }
+        if (line < bottom) folded({ x: rect.x, y: line, columns: rect.columns, rows: 1 }, which);
+        line += 1;
+      }
+      openTab(tab, spot);
+      return null;
+    }
+
+    const setting = store.setting(DIFF_TREE_WIDTH_SETTING);
+    const width = historyBesideColumns(rect.columns, (diff) => treeColumnsFor(diff, setting));
+    const { first, second } = splitPanes(rect, [Math.max(0, rect.columns - 1 - width), -100]);
+    openTab("diff", first);
+    openTab("history", second);
+    return null;
+  }
+
+  /** The page's keys: the Diff's on its tab, the History's on its, the page's two tabs and `a`, and
+   * the `g` chords both panes share. */
+  function key(input: Key, frame: Frame): boolean | Intent {
+    const plain = !input.ctrl && !input.alt;
+    const alone = input.alone;
+    notice = null;
+    const branch = findBranch();
+    ensureLoaded(branch);
+
+    if (input.name === "mouse") {
+      if (diffView === null) return false;
+      const canDrag = (tab === "diff" || isWide(columns)) && diffView.treeShown;
+      return canDrag ? diffAnswer(diffView, input, frame) : false;
+    }
+
+    const tabTo = (to: Tab): true => {
+      tab = to;
+      chord.forget();
+      forgetDiff();
+      return true;
+    };
+
+    const answer = chord.feed(input);
+    if (answer === "held") {
+      forgetDiff();
+      return true;
+    }
+    if (answer === "gg") {
+      if (tab === "diff" && diffView !== null) return diffTop(diffView);
+      historyToTop(historyTab);
+      return true;
+    }
+    if (answer === "second") {
+      if (plain && input.text === "h") return tabTo("history");
+      if (plain && input.text === "d") return tabTo("diff");
+      if (plain && input.text === "o") return true;
+    }
+
+    if (plain && input.text === "2") return tabTo("history");
+    if (plain && input.text === "3") return tabTo("diff");
+    if (plain && alone && input.text === "R") {
+      invalidate();
+      void deps.poller.refreshLocal();
+      deps.redraw();
+      return true;
+    }
+
+    const deleting = diffView !== null && diffView.deleting !== null;
+    if (plain && alone && input.text === "a" && !deleting) {
+      if (diffView !== null) diffView.selection = null;
+      chord.forget();
+      forgetDiff();
+      return chooseScope(ALL_CHANGES);
+    }
+
+    if (input.name === "tab" && isWide(columns)) {
+      if (tab === "history") {
+        if (diffView !== null) diffView.focus = diffView.treeShown ? "tree" : "diff";
+        return tabTo("diff");
+      }
+      const toHistory = diffView === null || !diffView.treeShown || diffView.focus === "diff";
+      if (toHistory && !deleting) return tabTo("history");
+    }
+
+    if (tab === "diff") {
+      if (plain && alone && input.text === "c" && !deleting) {
+        notice = noticeOf(deps.clock, NOTES_REFUSED);
+        return true;
+      }
+      if (branch !== null && files !== null) {
+        const answered = diffAnswer(diffFor(branch, files), input, frame);
+        if (answered !== false) return answered;
+      }
+      if (diffOwns(input)) return true;
+    }
+
+    if (tab === "history") {
+      const answered = keyHistory(historyTab, input, null);
+      if (answered !== false) return paneAnswer(answered, frame);
+    }
+
+    if (input.name === "tab") return true;
+    return false;
+  }
+
+  return {
+    breadcrumb: () => [repo, branchName],
+    draw,
+    key,
+    hints: () => (tab === "diff" ? DIFF_HINTS : LOCAL_HISTORY_HINTS),
+    encode: () => ({
+      stack: {
+        s: "local",
+        r: repo,
+        b: branchName,
+        ...(tab === "history" ? { tab: "history" } : {}),
+        ...(scopeKey(scope) === ALL_CHANGES_KEY ? {} : { scope: scopeKey(scope) }),
+      },
+      panes: log.panes(),
+    }),
+    footer: () => noticeWords(notice, deps.clock()),
+    helpTitle: () => `Keys on the ${tab === "diff" ? "Diff" : "History"}`,
+    help: () => (tab === "diff" ? diffHelp(isWide(columns)) : historyHelp(isWide(columns))),
+    wantsMouse: () => (tab === "diff" || isWide(columns)) && diffView !== null && diffView.treeShown,
+    stop: () => {
+      if (stopped) return;
+      stopped = true;
+      unsubscribe();
+      deps.poller.setOpenLocalBranch(null);
+    },
+  };
+}
+
+/** The error message a read or a store throws, as the notice says it. */
+const wordsOf = (error: unknown): string => (error instanceof Error ? error.message : String(error));
