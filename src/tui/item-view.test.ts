@@ -685,6 +685,8 @@ test("`?` over the Links list opens the help box, and the list is still there wh
   const box = page.text();
   expect(box).toContain("Keys on the Overview");
   expect(box).toContain("Help: ? or esc close");
+  expect(box).toContain("Links list");
+  expect(box).toContain("enter l");
 
   // The box closes on `?` as on every other screen, and the list it stood over was never closed.
   page.app.press("?");
@@ -1907,7 +1909,7 @@ test("the Links box over the page draws the whole screen", () => {
      ─ 2 History ──────────────────────────────────────────────────────────────────────────────────────────────────────────
      ─ 3 Diff ─────────────────────────────────────────────────────────────────────────────────────────────────────────────
     ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
-    Links: j k move · enter open · o y link · esc L close"
+    Links: j k move · enter l open · o y link · esc L close"
   `);
 });
 

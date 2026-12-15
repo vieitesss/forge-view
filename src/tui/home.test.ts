@@ -1853,7 +1853,7 @@ test("`L` on Home draws the focused Item's Links list, grouped as the Item page 
   expect(text).toContain("The thing it closes");
   expect(text).toContain("acme/busy#30");
   // It holds Home's keys, so the footer is the list's own line.
-  expect(lines.at(-1)).toContain("Links: j k move · enter open · o y link · esc L close");
+  expect(lines.at(-1)).toContain("Links: j k move · enter l open · o y link · esc L close");
 });
 
 test("enter on a Link pushes that Item's page over Home, and esc brings Home back with its focus kept", async () => {
@@ -1938,6 +1938,8 @@ test("`?` over Home's Links list opens the help box, and the list is still there
   screen.app.press("?");
   const box = screen.text();
   expect(box).toContain("Keys on Home");
+  expect(box).toContain("Links list");
+  expect(box).toContain("enter l");
   expect(box).toContain("Help: ? or esc close");
 
   screen.app.press("?");
@@ -2031,7 +2033,7 @@ test("the Links list draws over Home", async () => {
     │                                                               │ │                                                    │
     └───────────────────────────────────────────────────────────────┘ └────────────────────────────────────────────────────┘
     ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
-    Links: j k move · enter open · o y link · esc L close"
+    Links: j k move · enter l open · o y link · esc L close"
   `);
 });
 
@@ -2066,6 +2068,6 @@ test("a terminal with no Preview stands the Links box inside the list's border, 
     │                                                                              │
     └──────────────────────────────────────────────────────────────────────────────┘
     ────────────────────────────────────────────────────────────────────────────────
-    Links: j k move · enter open · o y link · esc L close"
+    Links: j k move · enter l open · o y link · esc L close"
   `);
 });

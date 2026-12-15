@@ -608,7 +608,7 @@ test("`L` draws the focused Item's Links list over the Preview, and esc closes i
   expect(text).toContain("The thing it closes");
   expect(text).toContain("acme/busy#30");
   // It holds the Repository view's keys, so the footer is the list's own line.
-  expect(lines.at(-1)).toContain("Links: j k move · enter open · o y link · esc L close");
+  expect(lines.at(-1)).toContain("Links: j k move · enter l open · o y link · esc L close");
 
   screen.app.press("escape");
   expect(screen.text()).not.toContain("Links of acme/busy#7");
