@@ -1,0 +1,16 @@
+// The local git module: read-only answers about the owner's clones. Nothing outside this folder runs
+// git (ADR 0011).
+
+export { changedFiles, commitsSince, dirtyState, type DirtyState } from "./changes.ts";
+export { type LocalError, type LocalErrorKind, type LocalResult } from "./git.ts";
+export {
+  commitCount,
+  defaultBranch,
+  githubRemote,
+  mainCheckout,
+  mergeBase,
+  refExists,
+  upstream,
+  worktrees,
+  type Worktree,
+} from "./repo.ts";
