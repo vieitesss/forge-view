@@ -407,3 +407,24 @@ export function commentsOn(store: Store, repo: string, number: number, detail: I
   );
   return [...fromNotes, ...fromGitHub].sort(byPlacement);
 }
+
+/**
+ * One commit's Diff Comments: the Notes placed against that commit's changed files, with its parent
+ * as the old side. A right-side Note of any Anchor places while its lines stand on the commit's new
+ * side; a left-side Note only when its Anchor is the parent. Notes not inline here are left out
+ * rather than listed as Outdated: Outdated is a property of the current version, shown on All
+ * changes.
+ */
+export function commentsOnCommit(
+  store: Store,
+  repo: string,
+  number: number,
+  files: readonly ChangedFile[],
+  parent: NoteAnchor | null,
+): DiffComment[] {
+  const changed = [...files];
+  return notesAsComments(store, pullRequestSubject(repo, number), true, (note) => {
+    if (note.location.side === "old" && (parent === null || note.anchor !== parent)) return false;
+    return placeNote(note, changed, parent ?? BASE_ANCHOR) === "inline";
+  }).filter((comment) => !comment.outdated);
+}
