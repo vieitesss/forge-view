@@ -97,7 +97,7 @@ test("an allowlisted module keeps its re-exports, and the entry covers no other 
 
 test("the one lock hold a message cannot order is allowed, and only that line", () => {
   const store = "src/store/store.test.ts";
-  const lock = 'setTimeout(() => { db.exec("COMMIT"); db.close(); }, 300);';
+  const lock = 'setTimeout(() => { db.run("COMMIT"); db.close(); }, 300);';
 
   expect(messageFor(timingRule, store, lock)).toBeNull();
   // Another timer in the same file, and the same timer in another file, are still violations.

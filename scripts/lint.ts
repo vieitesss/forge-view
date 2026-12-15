@@ -53,7 +53,7 @@ export const violationsFor = (rule: Rule, path: string, text: string): Array<{ l
 const TIMING_ALLOWED: Array<{ path: string; line: string }> = [
   {
     path: "src/store/store.test.ts",
-    line: 'setTimeout(() => { db.exec("COMMIT"); db.close(); }, 300);',
+    line: 'setTimeout(() => { db.run("COMMIT"); db.close(); }, 300);',
   },
 ];
 

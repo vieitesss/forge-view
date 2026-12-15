@@ -315,7 +315,7 @@ test("a schema version bump keeps the Allowlist and drops the cache", async () =
   first.close();
 
   const raw = new Database(path);
-  raw.exec("PRAGMA user_version = 999");
+  raw.run("PRAGMA user_version = 999");
   raw.close();
 
   const second = openStore(path);
@@ -333,7 +333,7 @@ test("a row cached under version 2, keyed by kind, is a miss", async () => {
   first.close();
 
   const raw = new Database(path);
-  raw.exec("PRAGMA user_version = 2");
+  raw.run("PRAGMA user_version = 2");
   raw.close();
 
   const second = openStore(path);
@@ -375,10 +375,10 @@ const HOLD_WRITE_LOCK = `
   const { Database } = require("bun:sqlite");
   const { parentPort, workerData } = require("node:worker_threads");
   const db = new Database(workerData);
-  db.exec("PRAGMA busy_timeout = 0");
-  db.exec("BEGIN IMMEDIATE");
+  db.run("PRAGMA busy_timeout = 0");
+  db.run("BEGIN IMMEDIATE");
   parentPort.postMessage("locked");
-  setTimeout(() => { db.exec("COMMIT"); db.close(); }, 300);
+  setTimeout(() => { db.run("COMMIT"); db.close(); }, 300);
 `;
 
 test("a second handle on the same file gets WAL and waits out a held lock", async () => {
@@ -567,7 +567,7 @@ test("a cache schema reset keeps the owner's pins", () => {
   first.close();
 
   const raw = new Database(path);
-  raw.exec("PRAGMA user_version = 999");
+  raw.run("PRAGMA user_version = 999");
   raw.close();
 
   const second = openStore(path);
@@ -693,7 +693,7 @@ test("a cache schema reset keeps the owner's Notes and the replies under them", 
   first.close();
 
   const raw = new Database(path);
-  raw.exec("PRAGMA user_version = 999");
+  raw.run("PRAGMA user_version = 999");
   raw.close();
 
   const second = openStore(path);
