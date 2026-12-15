@@ -8,6 +8,10 @@ A local, single-user TUI that shows GitHub issues and pull requests the way its 
 A GitHub repository the owner has explicitly listed in the allowlist. Only Tracked Repositories are ever shown or fetched. The owner tracks a repository from Search or the command line, and untracks one from Search. Untracking forgets everything Forge View held about it.
 _Avoid_: Watched repo, synced repo, project
 
+**Tracked Clone**:
+A local clone of a Tracked Repository that the owner has listed by the path of its main checkout. Forge View finds the clone's worktrees on its own and only reads them. Untracking the repository forgets its Tracked Clones.
+_Avoid_: Local path, workspace, checkout
+
 **Allowlist**:
 The owner's configured set of Tracked Repositories. Never derived from an organization or account.
 _Avoid_: Whitelist, workspace
@@ -21,12 +25,20 @@ One whole view of the TUI under its top bar: Home, a Repository view, an Item pa
 _Avoid_: Route, panel
 
 **Home**:
-The first Screen: every In-flight PR and Pinned Issue, grouped by Tracked Repository. A Tracked Repository with neither is left off Home.
+The first Screen: every In-flight PR, Local branch and Pinned Issue, grouped by Tracked Repository. A Tracked Repository with none of these is left off Home.
 _Avoid_: Dashboard, inbox, landing page
 
 **In-flight PR**:
 An open pull request the owner authored in a Tracked Repository. Home shows every In-flight PR.
 _Avoid_: My PRs, active work, WIP
+
+**Local branch**:
+One worktree of a Tracked Clone, named by its branch, that has commits not on its base or uncommitted changes. Home shows it in its repository's section, under its In-flight PR when it has one, and its page shows its Diff and History.
+_Avoid_: Local PR, worktree (that is git's), WIP
+
+**Unpushed changes**:
+What a Local branch holds beyond its last pushed commit: its local commits and its uncommitted changes, taken together. The last pushed commit is its pull request's head when it has one, and otherwise its upstream branch.
+_Avoid_: Local changes, ahead
 
 **Pinned Issue**:
 An open issue in a Tracked Repository that the owner has put on home by hand, shown in its repository's section below the In-flight PRs. A Pinned Issue stops being one when it closes, when the owner unpins it, or when its repository leaves the Allowlist.
@@ -65,7 +77,7 @@ The Screen for one Tracked Repository, with PRs and Issues tabs, each with an Op
 _Avoid_: Repo view, repo page
 
 **Item page**:
-The Screen for one Item, with Overview, History and Diff tabs. An open tab draws as a pane titled with its number; a closed one folds to that title on a single line, in its place. Only one tab is open at a time, except on a wide terminal, where the Overview and the History open together.
+The Screen for one Item, with Overview, History and Diff tabs. An open tab draws as a pane titled with its number; a closed one folds to that title on a single line, in its place. Only one tab is open at a time, except on a wide terminal, where the History opens beside the Overview or the Diff.
 _Avoid_: Item view, detail page
 
 **Links list**:
@@ -73,8 +85,12 @@ The box, opened over the Item page or the Preview on Home and the Repository vie
 _Avoid_: Links tab
 
 **Note**:
-A comment the owner or an agent writes in Forge View on a range of lines in a pull request's Diff, with the replies under it. A Note never reaches GitHub. It is open until the owner or an agent resolves it, and outdated once the lines it was written on change.
+A comment the owner or an agent writes in Forge View on a range of lines in a Diff, of a pull request or a Local branch, with the replies under it. A Note never reaches GitHub. It is open until the owner or an agent resolves it, and outdated once the lines at its Anchor no longer stand on the current version.
 _Avoid_: Comment (that is GitHub's), annotation, remark, review
+
+**Anchor**:
+The version of a file a Note was written on: a commit, or a Local branch's working tree. A Note shows inline on any Diff where its lines still stand as they did in its Anchor.
+_Avoid_: Commit Note, base, ref
 
 **GitHub Comment**:
 A comment on an Item as GitHub holds it, written on its conversation or inline on a pull request's diff, Copilot's included. Forge View only reads GitHub Comments; the Diff shows the inline ones beside the Notes.
@@ -89,7 +105,7 @@ The box, opened over the Diff, where the owner writes a Note, a reply, or an edi
 _Avoid_: Editor, textarea
 
 **Selection**:
-The lines of a pull request's Diff the owner holds with `V` to write a Note on. It stays inside one hunk, and `esc` drops it.
+The lines of a Diff the owner holds with `V` to write a Note on. It stays inside one hunk, and `esc` drops it.
 _Avoid_: Range, highlight
 
 **Debug mode**:
