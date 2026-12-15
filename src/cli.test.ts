@@ -19,6 +19,7 @@ import type { Clock } from "./clock.ts";
 import { EPOCH, fakeClock } from "./fake-clock.ts";
 import type { GhResponse, GhTransport, Item, ItemDetail, ListedPR, RepoItems } from "./github/index.ts";
 import { NOTHING, NO_REPOSITORIES } from "./home.ts";
+import type { LocalBranch } from "./local/index.ts";
 import { throwawayRepo, type ThrowawayRepo } from "./local/throwaway.ts";
 import { BASE_ANCHOR, WORKING_TREE_ANCHOR, createNote, reply, type DiffComment, type NewNote, type Note } from "./notes.ts";
 import { localBranchSubject, pullRequestSubject } from "./repo-id.ts";
@@ -716,18 +717,40 @@ test("home says what to do with no Tracked Repositories, and that there is nothi
   expect(await homeCommand(s, [])).toEqual([NOTHING]);
 });
 
+const localBranch = (branch: string, extra: Partial<LocalBranch> = {}): LocalBranch => ({
+  repository: "acme/widgets",
+  branch,
+  worktreePath: `/tmp/${branch}`,
+  worktreeFolder: branch,
+  head: "a".repeat(40),
+  baseSha: "b".repeat(40),
+  lastPushed: "c".repeat(40),
+  lastPushedFallback: false,
+  prHeadMissing: false,
+  unpushedCount: 1,
+  dirty: false,
+  prNumber: null,
+  ...extra,
+});
+
+/** A Local read that answers from memory, so `fv home` tests do not wait on real git. */
+const localReader = (branches: LocalBranch[], lastError: string | null = null) =>
+  async (): Promise<{ branches: LocalBranch[]; lastError: string | null; fingerprint: string }> => ({
+    branches,
+    lastError,
+    fingerprint: "",
+  });
+
 test("home prints each Local branch under its PR, with its folder, Unpushed count and uncommitted mark, before Pinned Issues", async () => {
   const clock = fakeClock(EPOCH);
   const s = open(clock);
-  const repo = tempRepo();
-  s.track(repo.remote);
-  s.trackClone(repo.remote, repo.main);
+  s.track("acme/widgets");
   await s.putRepo("acme/widgets", listing("acme/widgets", [pr("acme/widgets", 7)]));
-  s.putItem("acme/widgets", 7, { ...detailOf(pr("acme/widgets", 7)), headRefName: "feature", headRefOid: repo.pushedSha });
   s.putItem("acme/widgets", 3, detailOf(issue("acme/widgets", 3)));
   s.pin("acme/widgets", 3);
+  const branch = localBranch("feature", { prNumber: 7, worktreeFolder: "feature", unpushedCount: 2, dirty: true });
 
-  const lines = await homeCommand(s, [], false, { clock });
+  const lines = await homeCommand(s, [], false, { clock, localSnapshot: localReader([branch]) });
   const prLine = lines.findIndex((line) => line.includes("acme/widgets#7  Open pull request"));
   const branchLine = lines.findIndex((line) => line.startsWith("acme/widgets@feature"));
   const pinLine = lines.findIndex((line) => line.includes("acme/widgets#3  Open issue"));
@@ -741,16 +764,16 @@ test("home prints each Local branch under its PR, with its folder, Unpushed coun
 test("home shows a repository with only Local branches, and prints its Local branch fields in --json", async () => {
   const clock = fakeClock(EPOCH);
   const s = open(clock);
-  const repo = tempRepo();
-  s.track(repo.remote);
-  s.trackClone(repo.remote, repo.main);
+  s.track("acme/widgets");
+  const branch = localBranch("feature", { worktreeFolder: "feature", unpushedCount: 2, dirty: true });
+  const deps = { clock, localSnapshot: localReader([branch]) };
 
-  expect(await homeCommand(s, [], false, { clock })).toEqual([
+  expect(await homeCommand(s, [], false, deps)).toEqual([
     "acme/widgets  (never fetched)",
     "acme/widgets@feature  Local branch  feature  2 unpushed  uncommitted",
   ]);
 
-  const printed = await homeCommand(s, [], true, { clock });
+  const printed = await homeCommand(s, [], true, deps);
   const [section] = JSON.parse(printed[0]!) as Array<Record<string, unknown>>;
   expect(section?.repo).toBe("acme/widgets");
   expect(section?.fetchedAt).toBeNull();
@@ -769,14 +792,14 @@ test("home shows a repository with only Local branches, and prints its Local bra
 
 test("home prints a clone error under the section of the repository whose clone failed", async () => {
   const s = open();
-  const repo = tempRepo();
-  s.track(repo.remote);
-  s.trackClone(repo.remote, join(repo.root, "gone"));
+  s.track("acme/widgets");
 
-  const lines = await homeCommand(s, [], false, { clock: fakeClock(EPOCH) });
+  const lines = await homeCommand(s, [], false, {
+    clock: fakeClock(EPOCH),
+    localSnapshot: localReader([], "/missing-clone: not a git clone"),
+  });
 
-  expect(lines[0]).toBe("acme/widgets  (never fetched)");
-  expect(lines[1]).toMatch(/^could not refresh: /);
+  expect(lines).toEqual(["acme/widgets  (never fetched)", "could not refresh: /missing-clone: not a git clone"]);
 });
 
 /** The changed files the PR read asks for, in GitHub's REST shape: one patched file whose old and new

@@ -8,7 +8,7 @@ import { systemClock, type Clock } from "./clock.ts";
 import { defaultTransport, fetchItem, unresolved, type GhTransport, type ItemDetail } from "./github/index.ts";
 import { NOTHING, NO_REPOSITORIES, ago, homeEntries, homeSection, type HomeSection } from "./home.ts";
 import { itemMark } from "./marks.ts";
-import { localRepoSnapshot } from "./poller/index.ts";
+import { localRepoSnapshot, type LocalRepoSnapshot } from "./poller/index.ts";
 import {
   BASE_ANCHOR,
   WORKING_TREE_ANCHOR,
@@ -239,10 +239,13 @@ function absent(error: unknown): boolean {
   return unresolved(message) || /Could not resolve to a PullRequest\b|failed \(404\)/.test(message);
 }
 
-/** What `fv home` reads besides the store: the time its ages are read against. A `fv` process
- * runs no poller, so no repository has a failure to show. */
+/** What `fv home` reads besides the store: the time its ages are read against, and how a
+ * repository's Local branches are read. A `fv` process runs no poller, so no cached poller error
+ * is included. */
 export interface HomeDeps {
   clock?: Clock;
+  /** Reads a repository's Local branches; defaults to the poller's policy read. */
+  localSnapshot?: (store: Store, repo: string) => Promise<LocalRepoSnapshot>;
 }
 
 /** One Home section as `fv home --json` prints it: a HomeSection, plus when the listing behind it
@@ -261,14 +264,14 @@ export interface HomeRow extends HomeSection {
  * sections instead.
  */
 export async function homeCommand(store: Store, args: string[], json = false, deps: HomeDeps = {}): Promise<string[]> {
-  const { clock = systemClock } = deps;
+  const { clock = systemClock, localSnapshot = localRepoSnapshot } = deps;
   const tracked = store.trackedRepositories();
   const wanted = args.length ? args.map((text) => trackedOrThrow(text, tracked)) : tracked;
   const now = clock();
   const rows: HomeRow[] = [];
   for (const repo of wanted) {
     const listing = store.getRepo(repo);
-    const local = await localRepoSnapshot(store, repo);
+    const local = await localSnapshot(store, repo);
     const section = homeSection(store, repo, null, listing, local);
     if (section !== null) rows.push({ ...section, fetchedAt: listing === null ? null : listing.fetchedAt.toISOString() });
   }
