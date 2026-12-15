@@ -13,12 +13,13 @@ import { EPOCH, fakeClock } from "../fake-clock.ts";
 import type { ChangedFile, Commit, FullItem, ItemDetail, ListedPR, RepoItems } from "../github/index.ts";
 import { openStore } from "../store/index.ts";
 import { screenStack } from "./app.ts";
+import { POINT_HELP } from "./debug.ts";
 import { homeScreen } from "./home.ts";
 import { itemScreen } from "./item-view.ts";
 import { docSections, keys, type DocSection } from "./keymap-doc.ts";
 import { PREVIEW_MIN_COLUMNS } from "./preview.ts";
 import { searchScreen } from "./search-screen.ts";
-import type { Screen } from "./screen.ts";
+import type { HelpSection, Screen } from "./screen.ts";
 
 const MINUTE = 60_000;
 
@@ -42,7 +43,7 @@ const item = (): FullItem => ({
   isDraft: false,
   mergedAt: null,
   closedAt: null,
-  links: [],
+  links: [{ repo: "acme/busy", number: 8, kind: "closing" }],
   bodyHTML: "",
 });
 
@@ -102,12 +103,16 @@ const detail = (): ItemDetail => ({
 interface Tui {
   /** Every setting the screen wrote through the store, in order: what a key that wrote one left. */
   settings: string[];
+  /** Every URL passed to `open`, in order: what a key that opened a page left. */
+  opens: string[];
   /** The screen on top now: what the frame draws, and what its `?` draws. */
   top: () => Screen;
   /** Draws now and answers the screen as lines of text. */
   screen: () => string[];
   /** Presses one key through the app, and draws what it left. */
   press: (shortcut: string) => void;
+  /** Types text through the app, and draws what it left. */
+  type: (words: string) => void;
 }
 
 /**
@@ -119,6 +124,7 @@ const build = async (columns: number): Promise<Tui> => {
   const clock = fakeClock();
   const store = openStore(":memory:", clock);
   const settings: string[] = [];
+  const opens: string[] = [];
   // The store the screens read, with every setting written through it recorded: a setting is the one
   // thing a key writes that the frame it leaves need not show.
   const watched = new Proxy(store, {
@@ -138,7 +144,15 @@ const build = async (columns: number): Promise<Tui> => {
     refreshMissing: (): void => {},
     refreshItem: async (): Promise<boolean> => false,
   };
-  const common = { store: watched, poller, clock, open: (): void => {}, redraw: (): void => redraw() };
+  const common = {
+    store: watched,
+    poller,
+    clock,
+    open: (url: string): void => {
+      opens.push(url);
+    },
+    redraw: (): void => redraw(),
+  };
   const page = (repo: string, number: number): Screen =>
     itemScreen({ ...common, updateBranch: async () => ({ status: "updated" }) }, repo, number);
   const stack = screenStack(homeScreen({ ...common, item: page }), {
@@ -165,22 +179,34 @@ const build = async (columns: number): Promise<Tui> => {
   screen();
   return {
     settings,
+    opens,
     top: () => stack.screens().at(-1)!,
     screen,
     press: (shortcut) => {
       app.press(shortcut);
       screen();
     },
+    type: (words) => {
+      app.type(words);
+      screen();
+    },
   };
 };
+
+/** One step to reach a state: a key the app presses, or text it types. */
+type Reach = string | { readonly typed: string };
 
 /** One screen in one state: the keys that reach it from Home through the app's key path, and the
  * docs/tui-keymap.md headings whose keys its frame has to list. The Item page is one doc heading and
  * a heading per tab it draws. */
 interface State {
   name: string;
-  reach: readonly string[];
+  reach: readonly Reach[];
   headings: readonly string[];
+  /** The `?` sections of a box the app draws over the screen rather than a screen itself. */
+  help?: readonly HelpSection[];
+  /** Pre-existing doc keys this state waives; each names its follow-up in the comment above it. */
+  known?: readonly string[];
 }
 
 const STATES: readonly State[] = [
@@ -196,7 +222,18 @@ const STATES: readonly State[] = [
   { name: "Search", reach: ["/"], headings: ["Search"] },
   // `ctrl-o` stops the frame on Home and starts pointing: the app's own box lists the keys that set
   // the rectangle, and the doc names them under `Debug pointing`.
-  { name: "pointing over Home", reach: ["ctrl+o"], headings: ["Debug pointing"] },
+  { name: "pointing over Home", reach: ["ctrl+o"], headings: ["Debug pointing"], help: POINT_HELP },
+  // At 160 columns `tab` focuses Home's Preview, whose own keys the Home heading names.
+  { name: "Home's focused Preview", reach: ["tab"], headings: ["Home"] },
+  { name: "the Links list", reach: ["enter", "L"], headings: ["Links list"] },
+  // Search's `x` asks `Untrack acme/busy? y/n`, a box that holds every key while it asks.
+  {
+    name: "Search's untrack confirm",
+    reach: ["/", { typed: "acme/busy" }, "tab", "x"],
+    headings: ["Search"],
+  },
+  // `c` over the Diff's patch opens the Note composer, which holds every key while it is open.
+  { name: "the Note composer", reach: ["enter", "3", "tab", "j", "j", "c"], headings: ["Note composer"] },
 ];
 
 /** The keys that leave a screen by design: the doc's own words keep them out of what a screen
@@ -210,14 +247,19 @@ const ARROWS: Record<string, string> = { "←": "left", "→": "right", "↑": "
 /** The keys the doc spells by their name rather than by the character they send. */
 const NAMED: ReadonlySet<string> = new Set(["tab", "enter", "space", "home", "end", "backspace", "delete"]);
 
-/** The shortcut `tui` presses for one key the doc names, or null for one no keystroke sends: a chord
- * like `gg` or `gd`, the mouse dragging the divider, or the prose rows `letters` and `paste`. */
-const shortcutOf = (key: string): string | null => {
+/** The keys `tui` presses for one key the doc names, in order, or null for one no keystroke sends:
+ * the mouse dragging a divider, or the prose rows `letters` and `paste`. A two-letter chord like
+ * `gg` or `gd` is its two letters, pressed one after the other; a modifier key is written in `tui`'s
+ * own `ctrl+s` form whichever way the doc spells it, `ctrl+s` or `ctrl-a`. */
+const pressesOf = (key: string): readonly string[] | null => {
   const arrow = ARROWS[key];
-  if (arrow !== undefined) return arrow;
-  if (NAMED.has(key)) return key;
-  // A modifier chord, a letter or digit, or the one symbol the key sends: `ctrl-a`, `G`, `]`, `/`.
-  return /^(?:(?:ctrl|alt)-[a-z]|[A-Za-z0-9]|[^\sa-zA-Z0-9])$/.test(key) ? key : null;
+  if (arrow !== undefined) return [arrow];
+  if (NAMED.has(key)) return [key];
+  if (/^[a-z]{2}$/.test(key)) return [...key];
+  const modified = /^(ctrl|alt|shift)[-+](.+)$/.exec(key);
+  if (modified !== null) return [`${modified[1]}+${ARROWS[modified[2]!] ?? modified[2]!}`];
+  // A letter or digit, or the one symbol the key sends: `G`, `]`, `/`.
+  return /^(?:[A-Za-z0-9]|[^\sa-zA-Z0-9])$/.test(key) ? [key] : null;
 };
 
 /**
@@ -227,20 +269,23 @@ const shortcutOf = (key: string): string | null => {
  */
 const problemsAt = async (columns: number, state: State, doc: Map<string, DocSection>): Promise<string[]> => {
   const tui = await build(columns);
-  for (const shortcut of state.reach) tui.press(shortcut);
+  for (const step of state.reach) {
+    if (typeof step === "string") tui.press(step);
+    else tui.type(step.typed);
+  }
   const drawn = tui.screen();
   // The footer as the app drew it in the frame's last row, and the tables the `?` box draws, read
   // section by section: `help()` is that box's content, and what `keymap-doc.test.ts` holds to the
   // doc's own headings.
   const listed = new Set([
     ...keys(drawn.at(-1) ?? ""),
-    ...tui
-      .top()
-      .help()
-      .flatMap((section) => section.entries.flatMap(([shortcut]) => keys(shortcut))),
+    ...[...tui.top().help(), ...(state.help ?? [])].flatMap((section) =>
+      section.entries.flatMap(([shortcut]) => keys(shortcut)),
+    ),
   ]);
   const where = `${state.name} at ${columns} columns`;
   const problems: string[] = [];
+  const known = new Set(state.known ?? []);
   for (const heading of state.headings) {
     const section = doc.get(heading);
     if (section === undefined) {
@@ -248,19 +293,28 @@ const problemsAt = async (columns: number, state: State, doc: Map<string, DocSec
       continue;
     }
     for (const key of section.named) {
-      const shortcut = shortcutOf(key);
-      if (listed.has(key) || LEAVES.has(key) || shortcut === null) continue;
+      const presses = pressesOf(key);
+      if (listed.has(key) || LEAVES.has(key) || presses === null) continue;
       const before = tui.screen().join("\n");
       tui.settings.length = 0;
-      tui.press(shortcut);
+      tui.opens.length = 0;
+      for (const shortcut of presses) tui.press(shortcut);
       const after = tui.screen().join("\n");
       const wrote = tui.settings.join(", ");
-      if (after === before && wrote === "") continue;
+      const opened = tui.opens.join(", ");
+      if (after === before && wrote === "" && opened === "") continue;
+      if (known.delete(key)) continue;
       problems.push(
         `docs/tui-keymap.md:${section.line} "${heading}" names \`${key}\`, and ${where} lists it in ` +
-          `neither the footer nor \`?\`: ${wrote === "" ? "pressing it drew another frame" : `pressing it wrote ${wrote}`}`,
+          `neither the footer nor \`?\`: ${wrote !== "" ? `pressing it wrote ${wrote}` : opened !== "" ? `pressing it opened ${opened}` : "pressing it drew another frame"}`,
       );
     }
+  }
+  for (const key of known) {
+    problems.push(
+      `${where} waives \`${key}\` as a pre-existing parity break, but it no longer is one: ` +
+        "remove it from this state's `known` list and the comment that names its follow-up",
+    );
   }
   return problems;
 };

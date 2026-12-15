@@ -9,6 +9,7 @@ import { pullRequestSubject } from "../repo-id.ts";
 import { openStore } from "../store/index.ts";
 import type { Store } from "../store/index.ts";
 import { screenStack } from "./app.ts";
+import { bordersOf } from "./borders-testing.ts";
 import { NOTICE_MS } from "./chrome.ts";
 import { commit, HEAD, proseWork, said, sketchHistory } from "./history-testing.ts";
 import { homeScreen } from "./home.ts";
@@ -685,6 +686,8 @@ test("`?` over the Links list opens the help box, and the list is still there wh
   const box = page.text();
   expect(box).toContain("Keys on the Overview");
   expect(box).toContain("Help: ? or esc close");
+  expect(box).toContain("Links list");
+  expect(box).toContain("enter l");
 
   // The box closes on `?` as on every other screen, and the list it stood over was never closed.
   page.app.press("?");
@@ -1907,7 +1910,7 @@ test("the Links box over the page draws the whole screen", () => {
      ─ 2 History ──────────────────────────────────────────────────────────────────────────────────────────────────────────
      ─ 3 Diff ─────────────────────────────────────────────────────────────────────────────────────────────────────────────
     ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
-    Links: j k move · enter open · o y link · esc L close"
+    Links: j k move · enter l open · o y link · esc L close"
   `);
 });
 
@@ -1989,23 +1992,23 @@ test("a PR's Diff tab draws the whole screen", () => {
      ┏ Files ━━━━━━━━━━━━━━━━━━━━━━━━━━┓ ┌ 3 Diff ────────────────────────────────────────────────────────────────────────┐
      ┃                            +3 −3┃ │▾ src/app auth.ts                                                          +1 −1│
      ┃▾ src/                           ┃ │@@ -1,3 +1,4 @@                                                                 │
-     ┃    app auth.ts             +1 −1┃ │   1   1  same line                                                             │
-     ┃    other.ts                +1 −1┃ │   2     -old line                                                              │
-     ┃  pnpm-lock.yaml            +1 −1┃ │       2 +new line                                                              │
-     ┃                                 ┃ │       3 +extra line                                                            │
-     ┃                                 ┃ │       4 +word0 word1 word2 word3 word4 word5 word6 word7 word8 word9 word10 wo»│
+     ┃    app auth.ts             +1 −1┃ │   1    1  same line                                                            │
+     ┃    other.ts                +1 −1┃ │   2      -old line                                                             │
+     ┃  pnpm-lock.yaml            +1 −1┃ │        2 +new line                                                             │
+     ┃                                 ┃ │        3 +extra line                                                           │
+     ┃                                 ┃ │        4 +word0 word1 word2 word3 word4 word5 word6 word7 word8 word9 word10 w»│
      ┃                                 ┃ │▾ src/other.ts                                                             +1 −1│
      ┃                                 ┃ │@@ -1,30 +1,30 @@                                                               │
-     ┃                                 ┃ │   1   1  line 1                                                                │
-     ┃                                 ┃ │   2   2  line 2                                                                │
-     ┃                                 ┃ │   3   3  line 3                                                                │
-     ┃                                 ┃ │   4   4  line 4                                                                │
-     ┃                                 ┃ │   5   5  line 5                                                                │
-     ┃                                 ┃ │   6   6  line 6                                                                │
-     ┃                                 ┃ │   7   7  line 7                                                                │
-     ┃                                 ┃ │   8   8  line 8                                                                │
-     ┃                                 ┃ │   9   9  line 9                                                                │
-     ┃                                 ┃ │  10  10  line 10                                                               │
+     ┃                                 ┃ │   1    1  line 1                                                               │
+     ┃                                 ┃ │   2    2  line 2                                                               │
+     ┃                                 ┃ │   3    3  line 3                                                               │
+     ┃                                 ┃ │   4    4  line 4                                                               │
+     ┃                                 ┃ │   5    5  line 5                                                               │
+     ┃                                 ┃ │   6    6  line 6                                                               │
+     ┃                                 ┃ │   7    7  line 7                                                               │
+     ┃                                 ┃ │   8    8  line 8                                                               │
+     ┃                                 ┃ │   9    9  line 9                                                               │
+     ┃                                 ┃ │  10   10  line 10                                                              │
      ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛ └─────────────────────────────── ↓ 22 more lines ────────────────────────────────┘
     ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
     j k scroll · space fold · n N box · ] [ file · } { hunk · s split · o y link · R reload · / search · ? help · q back"
@@ -2076,28 +2079,28 @@ test("the Diff's boxes draw the whole screen", () => {
      ┏ Files ━━━━━━━━━━━━━━━━━━━━━━━━━━┓ ┌ 3 Diff · 2 ────────────────────────────────────────────────────────────────────┐
      ┃                            +1 −1┃ │▾ src/claims.ts                                                            +1 −1│
      ┃▾ src/                           ┃ │@@ -1,3 +1,5 @@                                                                 │
-     ┃    claims.ts · 2           +1 −1┃ │   1   1  same one                                                              │
-     ┃                                 ┃ │   2     -old line                                                              │
-     ┃                                 ┃ │       2 +new line                                                              │
+     ┃    claims.ts · 2           +1 −1┃ │   1    1  same one                                                             │
+     ┃                                 ┃ │   2      -old line                                                             │
+     ┃                                 ┃ │        2 +new line                                                             │
      ┃                                 ┃ ││ ▸ you · just now · resolved · Naming is hard.                                ││
-     ┃                                 ┃ │       3▐+extra line                                                            │
+     ┃                                 ┃ │        3▐+extra line                                                           │
      ┃                                 ┃ │╭──────────────────────────────────────────────────────────────────────────────╮│
      ┃                                 ┃ ││ you · just now                                                               ││
      ┃                                 ┃ ││ Does this retry twice?                                                       ││
      ┃                                 ┃ ││ agent · just now                                                             ││
      ┃                                 ┃ ││ Twice, when the first is slow.                                               ││
      ┃                                 ┃ │╰──────────────────────────────────────────────────────────────────────────────╯│
-     ┃                                 ┃ │       4▐+more line                                                             │
+     ┃                                 ┃ │        4▐+more line                                                            │
      ┃                                 ┃ │╭──────────────────────────────────────────────────────────────────────────────╮│
      ┃                                 ┃ ││ rev · 2m ago · GitHub                                                        ││
      ┃                                 ┃ ││ This drops the retry.                                                        ││
      ┃                                 ┃ ││ you · 1m ago                                                                 ││
      ┃                                 ┃ ││ It does, on purpose.                                                         ││
      ┃                                 ┃ │╰──────────────────────────────────────────────────────────────────────────────╯│
-     ┃                                 ┃ │   3   5  same two                                                              │
+     ┃                                 ┃ │   3    5  same two                                                             │
      ┃                                 ┃ │Outdated                                                                        │
      ┃                                 ┃ │line 3 · a1b2c3d                                                                │
-     ┃                                 ┃ │       3  rewritten line                                                        │
+     ┃                                 ┃ │        3  rewritten line                                                       │
      ┃                                 ┃ │╭──────────────────────────────────────────────────────────────────────────────╮│
      ┃                                 ┃ ││ you · just now                                                               ││
      ┃                                 ┃ ││ This moved away.                                                             ││
@@ -2411,27 +2414,6 @@ test("on the wide page the History's counts sit in its own box's borders", () =>
 const manyFiles = (count: number): ChangedFile[] =>
   Array.from({ length: count }, (_, i) => changed(`src/app/file${i}.ts`, context(2)));
 
-/** The top and bottom borders of the box the page draws `title` on, wherever it stands: the row its
- * top-left corner is on, and the row under it that closes the box on the same column, each cut to
- * the box's own cells so a pane drawn beside it says nothing for it. */
-const bordersOf = (page: Page, title: string): { top: string; bottom: string } => {
-  const lines = page.screen();
-  const top = lines.findIndex((line) => line.includes(title) && /[┌┏]/u.test(line));
-  expect(top, `a box titled ${title}`).toBeGreaterThan(-1);
-  const line = lines[top]!;
-  const named = line.indexOf(title);
-  // The box the title is on: the corner it opens with, and the one that closes the same box, so a
-  // pane drawn beside it says nothing for it.
-  let left = named;
-  while (left > 0 && line[left] !== "┌" && line[left] !== "┏") left -= 1;
-  let right = named;
-  while (right < line.length && line[right] !== "┐" && line[right] !== "┓") right += 1;
-  const cut = (row: string): string => row.slice(left, right + 1);
-  const bottom = lines.findIndex((row, y) => y > top && (row[left] === "└" || row[left] === "┗"));
-  expect(bottom, `the foot of ${title}`).toBeGreaterThan(top);
-  return { top: cut(line), bottom: cut(lines[bottom]!) };
-};
-
 test("every pane on the page says in its own borders what its scroll leaves out", () => {
   // The panes the page draws itself, at both widths it draws them at: the Overview and the History
   // side by side or one at a time. A pane marks a side only once it has scrolled that way, and the
@@ -2443,23 +2425,23 @@ test("every pane on the page says in its own borders what its scroll leaves out"
     page.store.putItem("acme/busy", 7, detail(fullPR("acme/busy", 7, { body: longBody() }), { files: manyFiles(40), commits: [commit(HEAD)], comments: notes(30) }));
 
     // The Overview, at the top of a body longer than its pane.
-    const overview = bordersOf(page, "1 Overview");
+    const overview = bordersOf(page.screen(), "1 Overview");
     expect(overview.top, where).not.toContain("↑");
     expect(overview.bottom, where).toMatch(/↓ \d+ more lines/);
 
     // Ten lines down: the top border counts what it left above, and the rest still lies below.
     for (let i = 0; i < 10; i += 1) page.app.press("j");
-    const down = bordersOf(page, "1 Overview");
+    const down = bordersOf(page.screen(), "1 Overview");
     expect(down.top, where).toContain("↑ 10 more lines");
     expect(down.bottom, where).toMatch(/↓ \d+ more lines/);
 
     // The History, over more entries than its pane holds, and then at its last one.
     page.app.press("2");
-    const history = bordersOf(page, "2 History");
+    const history = bordersOf(page.screen(), "2 History");
     expect(history.top, where).not.toContain("↑");
     expect(history.bottom, where).toMatch(/↓ \d+ more lines/);
     page.app.press("G");
-    const ended = bordersOf(page, "2 History");
+    const ended = bordersOf(page.screen(), "2 History");
     expect(ended.top, where).toMatch(/↑ \d+ more lines/);
     expect(ended.bottom, where).not.toContain("↓");
 
@@ -2474,9 +2456,9 @@ test("the page's Diff tab draws the marks its panes carry", () => {
   page.store.putItem("acme/busy", 7, detail(fullPR("acme/busy", 7), { files: manyFiles(40), commits: [commit(HEAD)] }));
 
   page.app.press("3");
-  expect(bordersOf(page, "Files").bottom).toMatch(/↓ \d+ more lines/);
+  expect(bordersOf(page.screen(), "Files").bottom).toMatch(/↓ \d+ more lines/);
   page.app.press("tab");
-  expect(bordersOf(page, "3 Diff").bottom).toMatch(/↓ \d+ more lines/);
+  expect(bordersOf(page.screen(), "3 Diff").bottom).toMatch(/↓ \d+ more lines/);
 });
 
 test("a page whose panes hold everything says no mark on any border", () => {

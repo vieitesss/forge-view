@@ -69,7 +69,7 @@ import {
   type HistoryTab,
 } from "./history-tab.ts";
 import { NF, drawn, flagWords } from "./icons.ts";
-import { answerLink, createLinksTab, drawLinks, keyLinks, linkKey, linksBox, linksFooter, openLinks, type LinksCache, type LinksTab } from "./links-tab.ts";
+import { answerLink, createLinksTab, drawLinks, keyLinks, linkKey, LINKS_HELP, linksBox, linksFooter, openLinks, type LinksCache, type LinksTab } from "./links-tab.ts";
 import { markdownLines, rowText, type Lay } from "./markdown.ts";
 import { pageOf } from "./page.ts";
 import { palette, type Palette } from "./palette.ts";
@@ -1197,14 +1197,16 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
       noticeWords(state.notice, deps.clock()) ??
       (state.confirming ? CONFIRM_LINE : composing() ? COMPOSER_LINE : (linksFooter(linksTab) ?? (state.missing ? MISSING_KEYS : null))),
     helpTitle: () => `Keys on the ${TAB_LABEL[state.tab]}`,
-    help: () =>
-      state.missing
+    help: () => {
+      const sections = state.missing
         ? MISSING_HELP
         : state.tab === "diff" && hasDiff()
           ? DIFF_TAB_HELP
           : state.tab === "history"
             ? historyHelp(panes(state.columns))
-            : overviewHelp(panes(state.columns)),
+            : overviewHelp(panes(state.columns));
+      return linksTab.open ? [...sections, ...LINKS_HELP] : sections;
+    },
     // Only a screen with an edge to drag takes the mouse: the Overview and History from `WIDE_COLUMNS`
     // up while the Diff is closed, and the Diff's own tree whenever it shows — beside the History too —
     // which `t` hides and a composer covers.

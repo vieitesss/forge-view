@@ -1,0 +1,6 @@
+[tools]
+bun = "1.3.4"
+node = "24"
+gh = "2"
+tmux = "3"
+sqlite = "3"

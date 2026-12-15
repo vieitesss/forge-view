@@ -169,22 +169,22 @@ export function openStore(
 
   // Two processes share this file (the app plus a second instance), so a lock held elsewhere
   // is waited out rather than failing the read or write with SQLITE_BUSY.
-  db.exec("PRAGMA busy_timeout = 5000");
+  db.run("PRAGMA busy_timeout = 5000");
   // WAL lets a reader read while another process writes. It is a file-level mode with
   // sidecar files, so an in-memory database has nothing to switch.
-  if (path !== ":memory:") db.exec("PRAGMA journal_mode = WAL");
+  if (path !== ":memory:") db.run("PRAGMA journal_mode = WAL");
 
   // The Allowlist is always created first: a schema change must never cost the owner their list.
-  db.exec("CREATE TABLE IF NOT EXISTS allowlist (repo TEXT PRIMARY KEY)");
+  db.run("CREATE TABLE IF NOT EXISTS allowlist (repo TEXT PRIMARY KEY)");
   // Tracked Clones are the owner's own listing of local clones, one row per main checkout path:
   // a repository may have several, and the same path is stored once. A cache schema change keeps them.
-  db.exec("CREATE TABLE IF NOT EXISTS clone (repo TEXT NOT NULL, path TEXT PRIMARY KEY)");
+  db.run("CREATE TABLE IF NOT EXISTS clone (repo TEXT NOT NULL, path TEXT PRIMARY KEY)");
   // Pinned Issues are the owner's own choice, not cache: a cache schema change drops what GitHub
   // can refetch, and a pin is not that. They live here, next to the Allowlist.
-  db.exec("CREATE TABLE IF NOT EXISTS pin (repo TEXT NOT NULL, number INTEGER NOT NULL, PRIMARY KEY (repo, number))");
+  db.run("CREATE TABLE IF NOT EXISTS pin (repo TEXT NOT NULL, number INTEGER NOT NULL, PRIMARY KEY (repo, number))");
   // A front end's settings are the owner's own choices too, and a small table holds them all: what
   // a key means is the front end's business, not the store's.
-  db.exec("CREATE TABLE IF NOT EXISTS setting (key TEXT PRIMARY KEY, value TEXT NOT NULL)");
+  db.run("CREATE TABLE IF NOT EXISTS setting (key TEXT PRIMARY KEY, value TEXT NOT NULL)");
   // A Note is the owner's own writing on a Diff's lines, so it sits beside the pins and the settings,
   // not in the cache: a cache schema change drops what GitHub can refetch, and no Note is that. Its
   // replies are rows of their own. The subject says what it hangs on, the anchor says which commit
@@ -195,50 +195,50 @@ export function openStore(
        first_line INTEGER NOT NULL, last_line INTEGER NOT NULL, lines TEXT NOT NULL,
        author TEXT NOT NULL, body TEXT NOT NULL, resolved INTEGER NOT NULL,
        created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL)`;
-  db.exec(`CREATE TABLE IF NOT EXISTS note ${noteSchema}`);
+  db.run(`CREATE TABLE IF NOT EXISTS note ${noteSchema}`);
   // A store opened before Notes had a Subject and an Anchor keeps every Note and reply: old rows
   // become pull request Subjects, right-side rows their head as Anchor, and left-side rows the
   // pull request's base marker so they place where they did.
   const noteColumns = db.query<{ name: string }, []>("PRAGMA table_info(note)").all().map((column) => column.name);
   if (noteColumns.includes("head") || noteColumns.includes("number")) {
     db.transaction(() => {
-      db.exec("DROP TABLE IF EXISTS note_migrated");
-      db.exec(`CREATE TABLE note_migrated ${noteSchema}`);
-      db.exec(
+      db.run("DROP TABLE IF EXISTS note_migrated");
+      db.run(`CREATE TABLE note_migrated ${noteSchema}`);
+      db.run(
         `INSERT INTO note_migrated (id, repo, subject, anchor, path, side, first_line, last_line, lines, author, body, resolved, created_at, updated_at)
          SELECT id, repo, repo || '#' || number, CASE side WHEN 'old' THEN '${BASE_ANCHOR}' ELSE head END,
                 path, side, first_line, last_line, lines, author, body, resolved, created_at, updated_at
          FROM note`,
       );
-      db.exec("DROP TABLE note");
-      db.exec("ALTER TABLE note_migrated RENAME TO note");
+      db.run("DROP TABLE note");
+      db.run("ALTER TABLE note_migrated RENAME TO note");
     }).immediate();
   }
-  db.exec("CREATE INDEX IF NOT EXISTS note_target ON note (subject)");
-  db.exec(
+  db.run("CREATE INDEX IF NOT EXISTS note_target ON note (subject)");
+  db.run(
     `CREATE TABLE IF NOT EXISTS note_reply (
        id INTEGER PRIMARY KEY AUTOINCREMENT, note_id INTEGER NOT NULL,
        author TEXT NOT NULL, body TEXT NOT NULL,
        created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL)`,
   );
-  db.exec("CREATE INDEX IF NOT EXISTS note_reply_note ON note_reply (note_id)");
+  db.run("CREATE INDEX IF NOT EXISTS note_reply_note ON note_reply (note_id)");
 
   const { user_version: version } = db.query<{ user_version: number }, []>("PRAGMA user_version").get() ?? {
     user_version: 0,
   };
   if (version !== CACHE_SCHEMA_VERSION) {
-    db.exec("DROP TABLE IF EXISTS cache");
-    db.exec("DROP TABLE IF EXISTS links");
-    db.exec(`PRAGMA user_version = ${CACHE_SCHEMA_VERSION}`);
+    db.run("DROP TABLE IF EXISTS cache");
+    db.run("DROP TABLE IF EXISTS links");
+    db.run(`PRAGMA user_version = ${CACHE_SCHEMA_VERSION}`);
   }
-  db.exec("CREATE TABLE IF NOT EXISTS cache (key TEXT PRIMARY KEY, fetched_at INTEGER NOT NULL, value BLOB NOT NULL)");
+  db.run("CREATE TABLE IF NOT EXISTS cache (key TEXT PRIMARY KEY, fetched_at INTEGER NOT NULL, value BLOB NOT NULL)");
   // Every Link of every cached Item, written with its cache row: finding the Items that point at
   // one Item reads these rows instead of decompressing the whole cache.
-  db.exec(
+  db.run(
     "CREATE TABLE IF NOT EXISTS links (key TEXT NOT NULL, source_repo TEXT NOT NULL, source_number INTEGER NOT NULL, repo TEXT NOT NULL, number INTEGER NOT NULL)",
   );
-  db.exec("CREATE INDEX IF NOT EXISTS links_key ON links (key)");
-  db.exec("CREATE INDEX IF NOT EXISTS links_target ON links (repo, number)");
+  db.run("CREATE INDEX IF NOT EXISTS links_key ON links (key)");
+  db.run("CREATE INDEX IF NOT EXISTS links_target ON links (repo, number)");
 
   const listRepos = db.query<{ repo: string }, []>("SELECT repo FROM allowlist ORDER BY rowid");
   // IGNORE keeps a re-tracked repository where it was in the owner's order.

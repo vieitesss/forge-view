@@ -16,7 +16,7 @@ import { encodedPane, keySet, type EncodedPane } from "./encode.ts";
 import { homeScreen, type HomeDeps } from "./home.ts";
 import { itemScreen } from "./item-view.ts";
 import { followBackground, followScheme, palette, schemeNotices } from "./palette.ts";
-import { type Intent, type ItemOpener, type RefreshPoller, type Screen, type ScreenDeps } from "./screen.ts";
+import { type HomePoller, type Intent, type ItemOpener, type Screen, type ScreenDeps } from "./screen.ts";
 import { searchScreen } from "./search-screen.ts";
 
 /** How often the screen reads the store again: ages tick, and the poller's writes arrive. */
@@ -34,7 +34,7 @@ export interface TuiDeps extends Omit<HomeDeps, "open" | "redraw" | "item" | "po
   /** The poller: the per-Item refreshes the Item page starts, from Home the ask for the
    * repositories the store has never fetched, and the schedule `runTui` starts once the first frame
    * is drawn. */
-  poller: Pick<Poller, "start" | "status" | "refreshItem" | "refreshRepo" | "refreshMissing">;
+  poller: HomePoller & Pick<Poller, "start" | "refreshItem"> & Partial<Pick<Poller, "subscribeLocalChanges">>;
   /** Opens an Item on GitHub; defaults to the owner's browser. */
   open?: (url: string) => void;
   /** Ends the app. Defaults to stopping the redraw, which is what a test wants. */
@@ -427,18 +427,24 @@ export function tuiParts(deps: TuiDeps): TuiParts {
   const { store, poller, clock } = deps;
   let redraw = (): void => {};
   let stopped = false;
+  let stopLocal: (() => void) | undefined;
   const timer = (deps.setTimer ?? setIntervalTimer)(() => redraw(), deps.everyMs ?? REDRAW_MS);
   const halt = (): void => {
     if (stopped) return;
     stopped = true;
     timer();
+    stopLocal?.();
+    stopLocal = undefined;
     stack.stop();
   };
   /** Asks for another frame, unless the app has stopped: work a key started lands after the key. */
   const redrawNow = (): void => {
     if (!stopped) redraw();
   };
-  const common: ScreenDeps & { poller: RefreshPoller } = { store, poller, clock, open: deps.open ?? openInBrowser, redraw: redrawNow };
+  // A Local snapshot reaching the poller redraws Home without waiting for the age tick, as the
+  // GitHub writes the screens already wake for do.
+  stopLocal = poller.subscribeLocalChanges?.(() => redrawNow());
+  const common: ScreenDeps & { poller: HomePoller } = { store, poller, clock, open: deps.open ?? openInBrowser, redraw: redrawNow };
   // The Item page every list pushes, built once: it reads the poller's per-Item refresh and writes
   // the branch through src/github's Update branch.
   const transport = deps.githubTransport ?? defaultTransport;

@@ -3,6 +3,7 @@ import { createTestApp, text, type Key } from "tui";
 
 import { fakeClock } from "../fake-clock.ts";
 import { ago, pr as listedPR } from "../fixtures.ts";
+import type { LocalBranch } from "../local/index.ts";
 import { settle } from "../settle.ts";
 import { openStore, type Store } from "../store/index.ts";
 import { screenStack, tuiParts, type TuiDeps } from "./app.ts";
@@ -14,7 +15,16 @@ import type { HelpEntry, HelpSection, Intent, Screen } from "./screen.ts";
 const pr = (number: number) => listedPR("acme/busy", number, { updatedAt: ago(0), body: "" });
 
 /** The parts over an in-memory store, with the repeating redraw handed to the test. */
-const parts = (options: { quit?: () => void; store?: Store; rows?: number; warning?: string } = {}) => {
+const parts = (
+  options: {
+    quit?: () => void;
+    store?: Store;
+    rows?: number;
+    warning?: string;
+    local?: () => { repo: string; branches: LocalBranch[]; lastError: string | null }[];
+    subscribeLocalChanges?: (listener: (repo: string) => void) => () => void;
+  } = {},
+) => {
   const clock = fakeClock();
   const store = options.store ?? openStore(":memory:", clock);
   let tick = (): void => {};
@@ -29,6 +39,8 @@ const parts = (options: { quit?: () => void; store?: Store; rows?: number; warni
       refreshMissing: () => {},
       refreshItem: async () => false,
       start: () => {},
+      localStatus: () => options.local?.() ?? [],
+      ...(options.subscribeLocalChanges === undefined ? {} : { subscribeLocalChanges: options.subscribeLocalChanges }),
     },
     clock,
     open: () => {},
@@ -977,4 +989,46 @@ test("the box blanks every column it covers, so the screen beneath shows through
   expect(top).toBeGreaterThanOrEqual(0);
   expect(bottom).toBeGreaterThan(top);
   expect(lines.slice(top, bottom + 1).join("\n")).not.toContain("~");
+});
+
+test("the poller's local change signal redraws Home, and stopping the app ends the subscription", () => {
+  let listener = (_repo: string): void => {};
+  let stopped = 0;
+  const branches: LocalBranch[] = [
+    {
+      repository: "acme/busy",
+      branch: "feature",
+      worktreePath: "/tmp/busy/feature",
+      worktreeFolder: "feature",
+      head: "a".repeat(40),
+      baseSha: "b".repeat(40),
+      lastPushed: null,
+      lastPushedFallback: false,
+      prHeadMissing: false,
+      unpushedCount: 0,
+      dirty: false,
+      prNumber: null,
+    },
+  ];
+  const tui = parts({
+    local: () => [{ repo: "acme/busy", branches, lastError: null }],
+    subscribeLocalChanges: (onChange) => {
+      listener = onChange;
+      return () => {
+        stopped += 1;
+      };
+    },
+  });
+  tui.store.track("acme/busy");
+  tui.tick();
+  tui.app.settle();
+  expect(tui.app.screen().join("\n")).toContain("feature");
+
+  branches.push({ ...branches[0]!, branch: "new-branch", worktreeFolder: "new-branch" });
+  listener("acme/busy");
+  tui.app.settle();
+
+  expect(tui.app.screen().join("\n")).toContain("new-branch");
+  tui.stop();
+  expect(stopped).toBe(1);
 });

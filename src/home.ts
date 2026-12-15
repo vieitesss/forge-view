@@ -2,6 +2,7 @@
 // TUI draws them (src/tui/home.ts) and the CLI prints them; neither one decides what Home holds.
 
 import type { Item, ListedPR, RepoItems } from "./github/index.ts";
+import type { LocalBranch } from "./local/index.ts";
 import type { Cached, Store } from "./store/index.ts";
 
 /** How one place says an age, where the rest of the app's words are not what it wants. */
@@ -27,7 +28,15 @@ export function ago(when: string | number | Date, now: number, options: AgeOptio
   return days < 60 ? `${days}d ago` : `${Math.floor(days / 30)}mo ago`;
 }
 
-/** One Tracked Repository on Home: its name, its way out, and the Items it shows. */
+
+/** What the Local poller knows of one repository: its Local branches and clone error. */
+export interface HomeLocal {
+  branches: LocalBranch[];
+  lastError: string | null;
+}
+
+/** One Tracked Repository on Home: its name, its way out, the Local branches and errors the
+ * poller holds, and the Items it shows. */
 export interface HomeSection {
   /** `owner/name`, as the Allowlist spells it. */
   repo: string;
@@ -37,11 +46,21 @@ export interface HomeSection {
   url: string;
   /** The owner's In-flight PRs, in the listing's order. */
   inFlight: ListedPR[];
+  /** The repository's Local branches, from the poller's last read. */
+  localBranches: LocalBranch[];
   /** The owner's Pinned Issues, newest first. */
   pins: Item[];
   /** The poller's last failure for this repository, or null when it has none. */
   error: string | null;
+  /** The Local poller's clone error for this repository, or null when it has none. */
+  localError: string | null;
 }
+
+/** One row of a section, in Home's order. */
+export type HomeEntry =
+  | { kind: "pr"; pr: ListedPR }
+  | { kind: "local"; branch: LocalBranch }
+  | { kind: "pin"; item: Item };
 
 /**
  * The owner's Pinned Issues in one repository, read from the cache as it stands now: a pin whose
@@ -56,22 +75,53 @@ export function pinnedIssues(store: Store, repo: string): Item[] {
 }
 
 /**
- * One Tracked Repository's home: its In-flight PRs then its Pinned Issues, newest first, and the
- * poller's error for it. `listing` is the repository's cached listing, which the caller has read;
- * null when nothing has fetched it. Null — nothing on Home — when it holds none of the three.
+ * One Tracked Repository's home: its In-flight PRs, Local branches, then its Pinned Issues, newest
+ * first, and the poller's errors for it. `listing` is the repository's cached listing, which the
+ * caller has read; null when nothing has fetched it. `local` is its Local poller snapshot. Null —
+ * nothing on Home — when it holds none of them and neither error.
  */
-export function homeSection(store: Store, repo: string, error: string | null, listing: Cached<RepoItems> | null): HomeSection | null {
+export function homeSection(
+  store: Store,
+  repo: string,
+  error: string | null,
+  listing: Cached<RepoItems> | null,
+  local: HomeLocal = { branches: [], lastError: null },
+): HomeSection | null {
   const inFlight = listing?.value.openPRs.filter((pr) => pr.inFlight) ?? [];
+  const localBranches = [...local.branches];
   const pins = [...pinnedIssues(store, repo)].sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt));
-  if (!inFlight.length && !pins.length && !error) return null;
+  if (!inFlight.length && !localBranches.length && !pins.length && !error && !local.lastError) return null;
   return {
     repo,
     name: listing?.value.repo ?? repo,
     url: listing?.value.url ?? `https://github.com/${repo}`,
     inFlight,
+    localBranches,
     pins,
     error,
+    localError: local.lastError,
   };
+}
+
+/** A section's rows in order: each In-flight PR, its matching Local branches right after it, the
+ * remaining Local branches, then the Pinned Issues. */
+export function homeEntries(section: HomeSection): HomeEntry[] {
+  const entries: HomeEntry[] = [];
+  const matched = new Set<number>();
+  const locals = section.localBranches;
+  for (const pr of section.inFlight) {
+    entries.push({ kind: "pr", pr });
+    locals.forEach((branch, index) => {
+      if (branch.prNumber !== pr.number) return;
+      matched.add(index);
+      entries.push({ kind: "local", branch });
+    });
+  }
+  locals.forEach((branch, index) => {
+    if (!matched.has(index)) entries.push({ kind: "local", branch });
+  });
+  for (const item of section.pins) entries.push({ kind: "pin", item });
+  return entries;
 }
 
 /**

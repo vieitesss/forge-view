@@ -80,6 +80,13 @@ export interface OpenLocalBranch {
   branch: string;
 }
 
+/** One repository's Local branches and clone error, read once without touching the poller. */
+export interface LocalRepoSnapshot {
+  branches: LocalBranch[];
+  lastError: string | null;
+  fingerprint: string;
+}
+
 export interface PollerDeps {
   store: Store;
   /** Defaults to the read-only GitHub layer; injected in tests. */
@@ -135,6 +142,51 @@ const defaultTimer = (tick: () => void, everyMs: number): (() => void) => {
   const id = setInterval(tick, everyMs);
   return () => clearInterval(id);
 };
+
+/** The cached facts of each In-flight PR, read from its cached Item detail. */
+function cachedPullRequests(store: Store, repo: string): LocalPullRequest[] {
+  const listing = store.getRepo(repo)?.value;
+  if (listing === undefined) return [];
+  const prs: LocalPullRequest[] = [];
+  for (const pr of listing.openPRs) {
+    if (!pr.inFlight) continue;
+    const detail = store.getItem(repo, pr.number)?.value;
+    if (detail === undefined) continue;
+    prs.push({
+      number: pr.number,
+      headRefName: detail.headRefName,
+      headRefOid: detail.headRefOid,
+      baseRefName: detail.baseRefName,
+    });
+  }
+  return prs;
+}
+
+/** Reads every Tracked Clone of one repository into its Local branch snapshot: the same read the
+ * poller runs on its schedule, without keeping state or scheduling anything. */
+export async function localRepoSnapshot(store: Store, repo: string): Promise<LocalRepoSnapshot> {
+  const pullRequests = cachedPullRequests(store, repo);
+  const branches: LocalBranch[] = [];
+  const fingerprints: string[] = [];
+  let lastError: string | null = null;
+  for (const path of store.clones(repo)) {
+    try {
+      const result = await localBranchSnapshot(path, { repository: repo, pullRequests, cachedDefaultBranch: null });
+      if (result.ok) {
+        branches.push(...result.value.branches);
+        fingerprints.push(`${path}\0${result.value.fingerprint}`);
+      } else {
+        lastError ??= result.error.message;
+        fingerprints.push(`${path}\0error:${result.error.message}`);
+      }
+    } catch (error: unknown) {
+      const message = error instanceof Error ? error.message : String(error);
+      lastError ??= message;
+      fingerprints.push(`${path}\0error:${message}`);
+    }
+  }
+  return { branches, lastError, fingerprint: fingerprints.join("\n") };
+}
 
 export function createPoller(deps: PollerDeps): Poller {
   const {
@@ -392,25 +444,6 @@ export function createPoller(deps: PollerDeps): Poller {
     return listing === null || clock() - listing.fetchedAt.getTime() >= POLL_EVERY_MS;
   };
 
-  /** The cached facts of each In-flight PR, read from its cached Item detail. */
-  const cachedPullRequests = (repo: string): LocalPullRequest[] => {
-    const listing = store.getRepo(repo)?.value;
-    if (listing === undefined) return [];
-    const prs: LocalPullRequest[] = [];
-    for (const pr of listing.openPRs) {
-      if (!pr.inFlight) continue;
-      const detail = store.getItem(repo, pr.number)?.value;
-      if (detail === undefined) continue;
-      prs.push({
-        number: pr.number,
-        headRefName: detail.headRefName,
-        headRefOid: detail.headRefOid,
-        baseRefName: detail.baseRefName,
-      });
-    }
-    return prs;
-  };
-
   const sameLocalState = (
     a: { branches: LocalBranch[]; lastError: string | null; fingerprint: string },
     b: { branches: LocalBranch[]; lastError: string | null; fingerprint: string },
@@ -437,28 +470,9 @@ export function createPoller(deps: PollerDeps): Poller {
 
   const pollLocalRepo = async (repo: string): Promise<void> => {
     if (!isTracked(repo)) return;
-    const pullRequests = cachedPullRequests(repo);
-    const branches: LocalBranch[] = [];
-    const fingerprints: string[] = [];
-    let lastError: string | null = null;
-    for (const path of store.clones(repo)) {
-      try {
-        const result = await localBranchSnapshot(path, { repository: repo, pullRequests, cachedDefaultBranch: null });
-        if (result.ok) {
-          branches.push(...result.value.branches);
-          fingerprints.push(`${path}\0${result.value.fingerprint}`);
-        } else {
-          lastError ??= result.error.message;
-          fingerprints.push(`${path}\0error:${result.error.message}`);
-        }
-      } catch (error: unknown) {
-        const message = error instanceof Error ? error.message : String(error);
-        lastError ??= message;
-        fingerprints.push(`${path}\0error:${message}`);
-      }
-    }
+    const { branches, lastError, fingerprint } = await localRepoSnapshot(store, repo);
     if (!isTracked(repo)) return;
-    storeLocal(repo, branches, lastError, fingerprints.join("\n"));
+    storeLocal(repo, branches, lastError, fingerprint);
   };
 
   const pollLocalAll = async (): Promise<void> => {

@@ -6,6 +6,7 @@ import { issue, listing, pr } from "../fixtures.ts";
 import { countingStore, type CountingStore } from "../counting-store.ts";
 import type { CheckRun, ItemDetail, ListedPR } from "../github/index.ts";
 import { NOTHING_TITLE, NO_REPOSITORIES_LINE, NO_REPOSITORIES_TITLE, nothingLine } from "../home.ts";
+import type { LocalBranch } from "../local/index.ts";
 import { openStore } from "../store/index.ts";
 import type { Store } from "../store/index.ts";
 import { screenStack } from "./app.ts";
@@ -80,7 +81,18 @@ interface Screen {
  * Home on a test app: an in-memory store on a fake clock, a poller that never reaches GitHub, and
  * a redraw that the test drives. `errors` is what the poller's `status()` reports per repository.
  */
-const show = (options: { columns?: number; rows?: number; warning?: string | null; errors?: Record<string, string>; reloadHangs?: boolean; store?: Store; debug?: boolean } = {}): Screen => {
+const show = (
+  options: {
+    columns?: number;
+    rows?: number;
+    warning?: string | null;
+    errors?: Record<string, string>;
+    reloadHangs?: boolean;
+    store?: Store;
+    debug?: boolean;
+    local?: () => { repo: string; branches: LocalBranch[]; lastError: string | null }[];
+  } = {},
+): Screen => {
   const clock = fakeClock();
   const store = options.store ?? openStore(":memory:", clock);
   const refreshed: string[] = [];
@@ -106,6 +118,7 @@ const show = (options: { columns?: number; rows?: number; warning?: string | nul
     refreshMissing: (repos: readonly string[]): void => {
       missing.push([...repos]);
     },
+    localStatus: () => options.local?.() ?? [],
   };
   let redraw = (): void => {};
   // What Home reads through is counted; the poller and the test's own writes use the store itself.
@@ -1853,7 +1866,7 @@ test("`L` on Home draws the focused Item's Links list, grouped as the Item page 
   expect(text).toContain("The thing it closes");
   expect(text).toContain("acme/busy#30");
   // It holds Home's keys, so the footer is the list's own line.
-  expect(lines.at(-1)).toContain("Links: j k move · enter open · o y link · esc L close");
+  expect(lines.at(-1)).toContain("Links: j k move · enter l open · o y link · esc L close");
 });
 
 test("enter on a Link pushes that Item's page over Home, and esc brings Home back with its focus kept", async () => {
@@ -1938,6 +1951,8 @@ test("`?` over Home's Links list opens the help box, and the list is still there
   screen.app.press("?");
   const box = screen.text();
   expect(box).toContain("Keys on Home");
+  expect(box).toContain("Links list");
+  expect(box).toContain("enter l");
   expect(box).toContain("Help: ? or esc close");
 
   screen.app.press("?");
@@ -2031,7 +2046,7 @@ test("the Links list draws over Home", async () => {
     │                                                               │ │                                                    │
     └───────────────────────────────────────────────────────────────┘ └────────────────────────────────────────────────────┘
     ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
-    Links: j k move · enter open · o y link · esc L close"
+    Links: j k move · enter l open · o y link · esc L close"
   `);
 });
 
@@ -2066,6 +2081,114 @@ test("a terminal with no Preview stands the Links box inside the list's border, 
     │                                                                              │
     └──────────────────────────────────────────────────────────────────────────────┘
     ────────────────────────────────────────────────────────────────────────────────
-    Links: j k move · enter open · o y link · esc L close"
+    Links: j k move · enter l open · o y link · esc L close"
   `);
+});
+
+/** One Local branch as the Local poller holds it: a clean feature branch two commits ahead of its
+ * upstream unless a test overrides the fields it checks. */
+const localBranch = (repo: string, branch: string, extra: Partial<LocalBranch> = {}): LocalBranch => ({
+  repository: repo,
+  branch,
+  worktreePath: `/tmp/${repo}/${branch}`,
+  worktreeFolder: branch,
+  head: "a".repeat(40),
+  baseSha: "b".repeat(40),
+  lastPushed: "c".repeat(40),
+  lastPushedFallback: false,
+  prHeadMissing: false,
+  unpushedCount: 2,
+  dirty: false,
+  prNumber: null,
+  ...extra,
+});
+
+test("Home draws Local branches in their repository's section: a matched one under its PR, the rest before Pinned Issues", async () => {
+  const branches = [
+    localBranch("acme/busy", "matched", { prNumber: 7, worktreeFolder: "matched-wt", unpushedCount: 0, dirty: true }),
+    localBranch("acme/busy", "loose", { worktreeFolder: "loose-wt", lastPushed: null, unpushedCount: 0 }),
+  ];
+  const screen = show({ local: () => [{ repo: "acme/busy", branches, lastError: null }] });
+  await busy(screen);
+
+  const lines = screen.screen();
+  const text = screen.text();
+  const row = (needle: string): number => {
+    const at = lines.findIndex((line) => line.includes(needle));
+    expect(at, needle).toBeGreaterThanOrEqual(0);
+    return at;
+  };
+
+  // The matched Local branch sits right after its In-flight PR, the remaining one before the pin label.
+  expect(row("#7 Fix the thing")).toBeLessThan(row("matched-wt"));
+  expect(row("matched-wt")).toBeLessThan(row("loose-wt"));
+  expect(row("loose-wt")).toBeLessThan(row("Pinned"));
+  expect(row("Pinned")).toBeLessThan(row("#12 Pin me"));
+
+  const matched = lines[row("matched-wt")]!;
+  expect(matched).toContain("matched");
+  expect(matched).toContain("#7");
+  expect(matched).toContain("0 unpushed");
+  // The uncommitted Mark is the changes glyph, in the waiting tone, before the branch name.
+  expect(matched).toContain(NF.changes);
+  expect(screen.app.cell(matched.indexOf(NF.changes), row("matched-wt")).fg).toBe(LIGHT.tone.wait);
+  // A branch with no last pushed commit has no Unpushed count, and a clean one has no changes Mark.
+  const loose = lines[row("loose-wt")]!;
+  expect(loose).toContain("loose");
+  expect(loose).toContain("loose-wt");
+  expect(loose).not.toContain("unpushed");
+  expect(loose).not.toContain(NF.changes);
+  expect(text).toContain("#7");
+});
+
+test("a repository with only Local branches gets a section, and a detached worktree shows its short sha", async () => {
+  const branches = [
+    localBranch("acme/only", "feature", { worktreeFolder: "wt-feature", lastPushed: null, unpushedCount: 0 }),
+    localBranch("acme/only", "a1b2c3d", { worktreeFolder: "detached", lastPushed: null, unpushedCount: 0 }),
+  ];
+  const screen = show({ local: () => [{ repo: "acme/only", branches, lastError: null }] });
+  screen.store.track("acme/only");
+
+  const text = screen.text();
+
+  expect(text).toContain("acme/only");
+  expect(text).toContain("feature  wt-feature");
+  expect(text).toContain("a1b2c3d  detached");
+  expect(text).not.toContain("unpushed");
+});
+
+test("a clone error draws under its repository's Local rows without hiding them or crashing Home", async () => {
+  const branches = [localBranch("acme/busy", "feature", { worktreeFolder: "wt-feature" })];
+  const screen = show({ local: () => [{ repo: "acme/busy", branches, lastError: "/missing-clone: not a git clone" }] });
+  screen.store.track("acme/busy");
+
+  const text = screen.text();
+
+  expect(text).toContain("feature  wt-feature");
+  expect(text).toContain("could not refresh: /missing-clone: not a git clone");
+});
+
+test("enter and l on a Local branch row say the page is not there yet, and the next key puts the notice away", async () => {
+  const branches = [localBranch("acme/busy", "feature")];
+  const screen = show({ local: () => [{ repo: "acme/busy", branches, lastError: null }] });
+  screen.store.track("acme/busy");
+  screen.text();
+
+  const entered = screen.press("enter");
+  expect(entered).toContain("Local branch page is not there yet");
+  expect(screen.screen().at(-1)?.trimEnd()).toContain("Local branch page is not there yet");
+  expect(screen.press("j")).not.toContain("Local branch page is not there yet");
+  expect(screen.press("l")).toContain("Local branch page is not there yet");
+});
+
+test("a Debug comment writes each Local branch row with its own kind", async () => {
+  const branches = [localBranch("acme/busy", "feature", { dirty: true })];
+  const screen = show({ debug: true, local: () => [{ repo: "acme/busy", branches, lastError: null }] });
+  screen.store.track("acme/busy");
+  screen.draw();
+
+  const comment = await writeDebugComment(screen, "local branch row");
+  const list = (comment["panes"] as Record<string, unknown>[]).find((pane) => pane["p"] === "list");
+  const rows = (list?.["rows"] ?? []) as unknown[];
+  expect(rows).toContainEqual(["local-branch", "feature", "feature", "2 unpushed", "uncommitted"]);
 });
