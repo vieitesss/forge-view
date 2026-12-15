@@ -3,7 +3,7 @@ import { createTestApp, text, widthOf, type Frame, type Rect } from "tui";
 
 import type { Clock } from "../clock.ts";
 import type { PollerStatus } from "../poller/index.ts";
-import { commonHints, cornerText, coverPanes, drawClosedTab, drawCopied, drawFloatingBox, drawHelp, drawPane, drawPaneMarks, drawTabRow, footerHints, heldNotice, NOTICE_MS, noticeOf, noticeWords, resetPanes, splitPanes, type HelpView } from "./chrome.ts";
+import { commonHints, cornerText, coverPanes, drawClosedTab, drawCopied, drawFloatingBox, drawHelp, drawNotice, drawPane, drawPaneMarks, drawTabRow, errorNotice, footerHints, heldNotice, heldNoticeWords, NOTICE_MS, noticeOf, noticeWords, resetPanes, splitPanes, type HelpView } from "./chrome.ts";
 import { DARK, LIGHT, usePalette } from "./palette.ts";
 
 /** Each test draws in the light scheme, whatever one it switched to. */
@@ -284,6 +284,54 @@ test("the `y` popup is a floating box titled Copied, holding the link it copied"
   expect(app.cell((lines[top + 1] ?? "").indexOf(url), top + 1).fg).toBe(LIGHT.tone.ok);
 });
 
+test("an error notice draws in a popup titled Error, wraps its words, and keeps the failure tone", () => {
+  const words = "could not load commit: acme/busy is not tracked, and the store has nothing cached for it";
+  const app = createTestApp({
+    columns: 40,
+    rows: 12,
+    view: (frame: Frame) => {
+      const body: Rect = { x: 0, y: 1, columns: frame.rect.columns, rows: 10 };
+      drawNotice(frame, body, errorNotice(() => 0, words));
+    },
+    keys: () => false,
+  });
+  app.settle();
+  const lines = app.screen();
+  const top = lines.findIndex((line) => line.includes("Error"));
+
+  expect(top).toBeGreaterThan(0);
+  expect(lines[top]).toContain("╭  Error  ");
+  const bottom = lines.findIndex((line, y) => y > top && line.includes("╰"));
+  const inside = lines.slice(top + 1, bottom);
+  expect(inside.length).toBeGreaterThan(1);
+  expect(inside.every((line) => line.includes("│"))).toBe(true);
+  expect(inside.join("\n")).toContain("could not load commit");
+  expect(inside.join("\n")).toContain("cached for it");
+  expect(app.cell(inside[0]!.indexOf("could"), top + 1).fg).toBe(LIGHT.tone.bad);
+});
+
+test("a notice too long for the body wraps up to its height and stops there", () => {
+  const words = Array.from({ length: 30 }, (_, at) => `word${at}`).join(" ");
+  const app = createTestApp({
+    columns: 30,
+    rows: 6,
+    view: (frame: Frame) => {
+      const body: Rect = { x: 0, y: 1, columns: frame.rect.columns, rows: 4 };
+      drawNotice(frame, body, noticeOf(() => 0, words));
+    },
+    keys: () => false,
+  });
+  app.settle();
+  const lines = app.screen();
+  const top = lines.findIndex((line) => line.includes("Notice"));
+  const bottom = lines.findIndex((line, y) => y > top && line.includes("╰"));
+
+  // The box fills the 4-row body, leaving room for two inside lines and no row outside it.
+  expect(top).toBe(1);
+  expect(bottom).toBe(4);
+  expect(lines[5]).not.toContain("word");
+});
+
 test("the Copied popup's gap stops at the body, never blanking the bar or the footer", () => {
   const url = "https://github.com/acme/busy/pull/7";
   const page = "x".repeat(60);
@@ -369,6 +417,8 @@ test("a notice keeps its words up to its deadline, and no draw reads them past i
   const clock: Clock = () => now;
   const notice = noticeOf(clock, "Branch updated");
 
+  expect(notice.kind).toBe("info");
+  expect(errorNotice(clock, "refused").kind).toBe("error");
   expect(noticeWords(notice, now + NOTICE_MS - 1)).toBe("Branch updated");
   expect(noticeWords(notice, now + NOTICE_MS)).toBeNull();
   expect(noticeWords(notice, now + NOTICE_MS + 1)).toBeNull();
@@ -379,4 +429,7 @@ test("a line for work still in flight carries no deadline, so no draw takes it",
   const notice = heldNotice("Update already running");
 
   expect(noticeWords(notice, NOTICE_MS * 2)).toBe("Update already running");
+  expect(heldNoticeWords(notice)).toBe("Update already running");
+  expect(heldNoticeWords(noticeOf(() => 0, "Branch updated"))).toBeNull();
+  expect(heldNoticeWords(null)).toBeNull();
 });

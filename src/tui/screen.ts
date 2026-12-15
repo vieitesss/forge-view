@@ -7,6 +7,7 @@ import type { Frame, Key, Rect } from "tui";
 import type { Clock } from "../clock.ts";
 import type { Poller } from "../poller/index.ts";
 import type { Store } from "../store/index.ts";
+import type { Notice } from "./chrome.ts";
 import type { DiffScope } from "./diff-scope.ts";
 import type { ScreenEncoding } from "./encode.ts";
 
@@ -123,6 +124,9 @@ export interface Screen {
    * nothing else. Absent or null, the app draws `hints()` and the keys it keeps.
    */
   footer?(): string | null;
+  /** The notice this screen's last key earned, if any: the app draws a timed notice in its popup,
+   * while a held notice stays in the footer. */
+  notice?(): Notice | null;
   /**
    * What the `?` box calls this screen in its title, as the tab row names it: `Keys on the Diff`.
    * A screen whose keys change with the tab it shows names the tab, not the screen.

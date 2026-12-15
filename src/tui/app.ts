@@ -10,7 +10,7 @@ import type { Clock } from "../clock.ts";
 import type { GhTransport } from "../github/index.ts";
 import { defaultTransport, updatePullRequestBranch } from "../github/index.ts";
 import type { Poller } from "../poller/index.ts";
-import { COPIED_MS, HELP_FOOTER, commonHints, coverPanes, drawCopied, drawFooter, drawHelp, drawRule, drawTopBar, footerHints, helpBox, keyHelp, resetPanes, type HelpView } from "./chrome.ts";
+import { COPIED_MS, HELP_FOOTER, commonHints, coverPanes, drawCopied, drawFooter, drawHelp, drawNotice, drawRule, drawTopBar, footerHints, helpBox, keyHelp, resetPanes, type HelpView } from "./chrome.ts";
 import { DEBUG_MARK, debugSession, tuiSettings, wordsOf, type DebugSink } from "./debug.ts";
 import { encodedPane, keySet, type EncodedPane } from "./encode.ts";
 import { homeScreen, type HomeDeps } from "./home.ts";
@@ -176,8 +176,8 @@ export function screenStack(home: Screen, deps: StackDeps): ScreenStack {
   const helpView: HelpView = { top: 0, max: 0, page: 1 };
   /** The last frame's failure, until a frame draws itself again: what the body says meanwhile. */
   let failure: string | null = null;
-  /** What `y` last copied, and until when the popup says so. */
-  let copied: { url: string; until: number } | null = null;
+  /** What `y` last copied, when it did, and until when the popup says so. */
+  let copied: { url: string; until: number; at: number } | null = null;
   /** The `?` box's pane as the last draw put it up, and null while it is closed or has no room. */
   let helpPane: EncodedPane | null = null;
   /** The top bar's corner and the footer's keys as the last draw put them. */
@@ -240,7 +240,8 @@ export function screenStack(home: Screen, deps: StackDeps): ScreenStack {
       return;
     }
     if (intent.kind === "copied") {
-      copied = { url: intent.url, until: deps.clock() + COPIED_MS };
+      const at = deps.clock();
+      copied = { url: intent.url, until: at + COPIED_MS, at };
       return;
     }
     if (intent.kind === "replace") stack.pop()?.stop?.();
@@ -370,11 +371,15 @@ export function screenStack(home: Screen, deps: StackDeps): ScreenStack {
         failure = wordsOf(error);
       }
       if (failure !== null) drawFailure(frame, body, failure);
-      // The tick that redraws for the corner's age retires `y`'s popup too: it raises no timer, and
-      // neither does the one a saved Debug comment leaves.
+      // The tick that redraws for the corner's age retires `y`'s popup and a timed notice too: they
+      // raise no timer, and neither does the one a saved Debug comment leaves.
       const now = deps.clock();
       if (copied && now >= copied.until) copied = null;
-      if (copied) drawCopied(frame, body, copied.url);
+      const notice = screen.notice?.() ?? null;
+      const timed = notice !== null && notice.until !== null && now < notice.until ? notice : null;
+      // One popup at a time: the newest of `y`'s copy and the screen's timed notice wins.
+      if (timed !== null && (copied === null || timed.at >= copied.at)) drawNotice(frame, body, timed);
+      else if (copied) drawCopied(frame, body, copied.url);
       debug?.drawSaved(frame, body, now);
       drawTopBar(frame, bar, crumbTrail(stack), corner, debug === null ? null : DEBUG_MARK);
       drawRule(frame, rule);

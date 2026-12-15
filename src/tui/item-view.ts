@@ -31,7 +31,7 @@ import { pullRequestSubject } from "../repo-id.ts";
 import type { Poller } from "../poller/index.ts";
 import type { Store } from "../store/index.ts";
 import { cutLeft } from "./cells.ts";
-import { cornerText, coverPanes, drawClosedTab, drawPane, drawPaneMarks, heldNotice, noticeOf, noticeWords, splitPanes, titleLine, type Notice, type TabTitle } from "./chrome.ts";
+import { cornerText, coverPanes, drawClosedTab, drawPane, drawPaneMarks, errorNotice, heldNotice, heldNoticeWords, noticeOf, splitPanes, titleLine, type Notice, type TabTitle } from "./chrome.ts";
 import { COMPOSER_LINE, composerBox, drawComposer } from "./composer.ts";
 import { gChord } from "./chord.ts";
 import { diffOwns } from "./diff-keys.ts";
@@ -288,7 +288,8 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
     page: 5,
     /** Whether `U`'s question waits for its answer. */
     confirming: false,
-    /** What the last write said: the footer says it until its time is up or the next key. */
+    /** What the last write said: the popup says it until its time is up or the next key; a held
+     * notice stays in the footer. */
     notice: null as Notice | null,
     /** Whether a reload is in flight: the corner says so until it lands. */
     reloading: false,
@@ -567,7 +568,7 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
       result = { status: "error", message: error instanceof Error ? error.message : String(error) };
     }
     state.updating = false;
-    state.notice = noticeOf(deps.clock, result.status === "updated" ? "Branch updated" : result.message);
+    state.notice = result.status === "updated" ? noticeOf(deps.clock, "Branch updated") : errorNotice(deps.clock, result.message);
     deps.redraw();
   }
 
@@ -624,14 +625,14 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
         if (state.scope.kind === "commit" && state.scope.commit.oid === sha) {
           const message = `${repo} is ${NOT_TRACKED}`;
           state.commitError = { sha, message };
-          state.notice = noticeOf(deps.clock, `could not load commit: ${message}`);
+          state.notice = errorNotice(deps.clock, `could not load commit: ${message}`);
         }
       })
       .catch((error: unknown) => {
         if (state.scope.kind === "commit" && state.scope.commit.oid === sha) {
           const message = error instanceof Error ? error.message : String(error);
           state.commitError = { sha, message };
-          state.notice = noticeOf(deps.clock, `could not load commit: ${message}`);
+          state.notice = errorNotice(deps.clock, `could not load commit: ${message}`);
         }
       })
       .finally(leaving);
@@ -995,12 +996,12 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
     return answerLink(answer, frame, deps.open, (repo, number) => itemScreen(deps, repo, number));
   }
 
-  /** The Diff's answer as the page's, with what a write said put on the footer: the Diff forgets it as
-   * the page takes it. */
+  /** The Diff's answer as the page's, with what a write said put on the notice: the Diff forgets it
+   * as the page takes it. */
   function diffAnswer(view: DiffView, input: Key, frame: Frame): boolean | Intent {
     const answer = diffKey(view, input);
     if (view.notice !== null) {
-      state.notice = noticeOf(deps.clock, view.notice);
+      state.notice = errorNotice(deps.clock, view.notice);
       view.notice = null;
     }
     return paneAnswer(answer, frame);
@@ -1194,8 +1195,9 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
     // Item that is not there says its own; otherwise the page's keys are `hints()` and the app adds
     // the keys every screen answers.
     footer: () =>
-      noticeWords(state.notice, deps.clock()) ??
+      heldNoticeWords(state.notice) ??
       (state.confirming ? CONFIRM_LINE : composing() ? COMPOSER_LINE : (linksFooter(linksTab) ?? (state.missing ? MISSING_KEYS : null))),
+    notice: () => state.notice,
     helpTitle: () => `Keys on the ${TAB_LABEL[state.tab]}`,
     help: () => {
       const sections = state.missing
@@ -1257,10 +1259,9 @@ export function keyOverview(overview: OverviewScroll, input: Key, rememberWrap: 
 export interface PageActions {
   /** The Item the page draws: every action but `R` needs one. */
   detail: ItemDetail | null;
-  /** The footer's last words, and the clock they are stamped with; and the two flags `U` reads and
-   * sets. */
+  /** The last notice and the clock it is stamped with; and the two flags `U` reads and sets. */
   state: { notice: Notice | null; updating: boolean; confirming: boolean };
-  /** Reads the time, so a notice a key earned leaves the footer once `NOTICE_MS` of it is up. */
+  /** Reads the time, so a notice a key earned leaves the popup once `NOTICE_MS` of it is up. */
   clock: Clock;
   /** The Links list, and the rows of an Item's Links it opens on. */
   links: LinksTab;
@@ -1285,10 +1286,10 @@ export function keyPage(input: Key, frame: Frame, page: PageActions): boolean | 
   const { detail } = page;
   if (plain && input.text === "L" && alone && detail) return openLinks(page.links, page.rows(detail.item));
   if (plain && input.text === "U" && alone && detail) {
-    // Nothing for the branch to catch up on, or no branch at all: the footer says why it wrote
+    // Nothing for the branch to catch up on, or no branch at all: the popup says why it wrote
     // nothing, so the key answers on every Item rather than only on the ones it can write.
     if (!behindBase(detail.item, detail.merge)) {
-      page.state.notice = noticeOf(page.clock, noBranchWrite(detail.item, detail.merge));
+      page.state.notice = errorNotice(page.clock, noBranchWrite(detail.item, detail.merge));
       return true;
     }
     // A second `U` while the write runs would write the same branch twice: the footer says so, and

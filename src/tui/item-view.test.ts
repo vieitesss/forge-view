@@ -843,7 +843,7 @@ test("at 40 columns the folded tabs keep their labels", () => {
   expect(page.text()).not.toMatch(/lines \d+–\d+ of \d+/);
 });
 
-test("U asks in the footer, and y updates the branch", async () => {
+test("U asks in the footer, and y updates the branch in a popup", async () => {
   const page = show();
   page.store.track("acme/busy");
   page.store.putItem("acme/busy", 7, behind("acme/busy", 7));
@@ -857,10 +857,40 @@ test("U asks in the footer, and y updates the branch", async () => {
   await flush();
 
   expect(page.updates).toEqual(["acme/busy#7"]);
-  expect(page.screen().at(-1)).toContain("Branch updated");
+  const lines = page.screen();
+  expect(lines.at(-1)).not.toContain("Branch updated");
+  expect(lines.at(-1)).toContain("1/2/3 tabs");
+  const top = lines.findIndex((line) => line.includes("Notice"));
+  expect(lines[top]).toContain("╭  Notice  ");
+  expect(lines[top + 1]).toContain("Branch updated");
 });
 
-test("a notice leaves the footer on its own once its time is up, with no key pressed", async () => {
+test("one popup shows at a time: a newer notice replaces y's Copied popup", async () => {
+  let land: (result: BranchUpdateResult) => void = () => {};
+  const page = show({
+    updateBranch: () =>
+      new Promise((resolve) => {
+        land = resolve;
+      }),
+  });
+  page.store.track("acme/busy");
+  page.store.putItem("acme/busy", 7, behind("acme/busy", 7));
+  page.app.press("U");
+  page.app.press("y");
+  page.app.press("y");
+  expect(page.text()).toContain("Copied");
+
+  page.clock.advance(500);
+  land({ status: "updated" });
+  await flush();
+
+  const text = page.text();
+  expect(text).toContain("╭  Notice  ");
+  expect(text).toContain("Branch updated");
+  expect(text).not.toContain("Copied");
+});
+
+test("a notice leaves the popup on its own once its time is up, with no key pressed", async () => {
   const page = show();
   page.store.track("acme/busy");
   page.store.putItem("acme/busy", 7, behind("acme/busy", 7));
@@ -868,12 +898,13 @@ test("a notice leaves the footer on its own once its time is up, with no key pre
   page.app.press("U");
   page.app.press("y");
   await flush();
-  expect(page.screen().at(-1)).toContain("Branch updated");
+  expect(page.text()).toContain("Branch updated");
+  expect(page.screen().at(-1)).not.toContain("Branch updated");
 
   // Where the deadline falls is chrome.ts's rule: here the screen just reads it on a draw, and the
   // frame past it drops the sentence and has the page's keys back, with no key pressed.
   page.clock.advance(NOTICE_MS * 2);
-  expect(page.screen().at(-1)).not.toContain("Branch updated");
+  expect(page.text()).not.toContain("Branch updated");
   expect(page.screen().at(-1)).toContain("1/2/3 tabs");
 });
 
@@ -920,9 +951,11 @@ test("U on a PR that is not behind its base says why it wrote nothing", () => {
 
   page.app.press("U");
 
-  // No question, because there is nothing to write, and no silence either: the footer says it.
+  // No question, because there is nothing to write, and no silence either: the popup says it.
   expect(page.screen().at(-1)).not.toContain("Update branch?");
-  expect(page.screen().at(-1)).toContain("branch is up to date with its base");
+  expect(page.screen().at(-1)).not.toContain("branch is up to date with its base");
+  expect(page.text()).toContain("╭  Error  ");
+  expect(page.text()).toContain("branch is up to date with its base");
   expect(page.updates).toEqual([]);
 });
 
@@ -934,9 +967,11 @@ test("U says a merged PR is merged, rather than that its branch is up to date", 
 
   page.app.press("U");
 
-  const footer = page.screen().at(-1) ?? "";
-  expect(footer).toContain("pull request is merged");
-  expect(footer).not.toContain("up to date");
+  const text = page.text();
+  expect(text).toContain("Error");
+  expect(text).toContain("pull request is merged");
+  expect(text).not.toContain("up to date");
+  expect(page.screen().at(-1)).not.toContain("pull request is merged");
   expect(page.updates).toEqual([]);
 });
 
@@ -947,9 +982,11 @@ test("U says a closed PR is closed, rather than that its branch is up to date", 
 
   page.app.press("U");
 
-  const footer = page.screen().at(-1) ?? "";
-  expect(footer).toContain("pull request is closed");
-  expect(footer).not.toContain("up to date");
+  const text = page.text();
+  expect(text).toContain("Error");
+  expect(text).toContain("pull request is closed");
+  expect(text).not.toContain("up to date");
+  expect(page.screen().at(-1)).not.toContain("pull request is closed");
   expect(page.updates).toEqual([]);
 });
 
@@ -961,9 +998,11 @@ test("U says the viewer cannot update a branch GitHub gives it no right to write
 
   page.app.press("U");
 
-  const footer = page.screen().at(-1) ?? "";
-  expect(footer).toContain("you cannot update this branch");
-  expect(footer).not.toContain("up to date");
+  const text = page.text();
+  expect(text).toContain("Error");
+  expect(text).toContain("you cannot update this branch");
+  expect(text).not.toContain("up to date");
+  expect(page.screen().at(-1)).not.toContain("you cannot update this branch");
   expect(page.updates).toEqual([]);
 });
 
@@ -975,9 +1014,11 @@ test("U before the merge state has loaded says so, rather than that the branch i
 
   page.app.press("U");
 
-  const footer = page.screen().at(-1) ?? "";
-  expect(footer).toContain("merge state not loaded yet");
-  expect(footer).not.toContain("up to date");
+  const text = page.text();
+  expect(text).toContain("Error");
+  expect(text).toContain("merge state not loaded yet");
+  expect(text).not.toContain("up to date");
+  expect(page.screen().at(-1)).not.toContain("merge state not loaded yet");
   expect(page.updates).toEqual([]);
 });
 
@@ -988,16 +1029,39 @@ test("U says a conflicting branch conflicts, and an Issue has no branch at all",
 
   page.app.press("U");
 
-  expect(page.screen().at(-1)).toContain("the branch conflicts with its base");
+  expect(page.text()).toContain("the branch conflicts with its base");
+  expect(page.screen().at(-1)).not.toContain("the branch conflicts with its base");
 
-  // An Issue has no head branch, so `U` has nothing to name: the footer says what it would need.
+  // An Issue has no head branch, so `U` has nothing to name: the popup says what it would need.
   const issuePage = show({ number: 9 });
   issuePage.store.track("acme/busy");
   issuePage.store.putItem("acme/busy", 9, detail(fullIssue("acme/busy", 9)));
 
   issuePage.app.press("U");
 
-  expect(issuePage.screen().at(-1)).toContain("only a pull request has a branch");
+  expect(issuePage.text()).toContain("only a pull request has a branch");
+  expect(issuePage.screen().at(-1)).not.toContain("only a pull request has a branch");
+});
+
+test("an error notice from the page wraps at a narrow width", () => {
+  const page = show({ columns: 32, rows: 18 });
+  page.store.track("acme/busy");
+  page.store.putItem(
+    "acme/busy",
+    7,
+    detail(fullPR("acme/busy", 7), { merge: { mergeable: "CONFLICTING", status: "DIRTY", viewerCanUpdateBranch: true } }),
+  );
+
+  page.app.press("U");
+
+  const lines = page.screen();
+  const top = lines.findIndex((line) => line.includes("╭  Error  "));
+  const bottom = lines.findIndex((line, y) => y > top && line.includes("╰"));
+  const inside = lines.slice(top + 1, bottom).join("\n");
+  expect(top).toBeGreaterThan(-1);
+  expect(bottom - top).toBeGreaterThan(2);
+  expect(inside).toContain("the branch conflicts");
+  expect(inside).toContain("its base");
 });
 
 test("an Item that will not arrive says so instead of loading forever", async () => {
@@ -3409,8 +3473,10 @@ test("a commit's files that fail to load say so, and enter asks again", async ()
   page.app.press("j");
   page.app.press("enter");
   await flush();
+  expect(page.text()).toContain("╭  Error  ");
   expect(page.text()).toContain("could not load commit");
   expect(page.text()).toContain("500");
+  expect(page.screen().at(-1)).not.toContain("could not load commit");
 
   // A failure wrote nothing to the cache, so the next `enter` on that commit asks again.
   fail = false;

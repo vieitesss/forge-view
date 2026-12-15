@@ -2,10 +2,11 @@
 // under the body, the footer, the box `y` raises, and the help box `?` opens. Every screen shares
 // these, so they live here rather than in each one.
 
-import { drawBox, paint, split, text, truncate, widthOf, type Frame, type Key, type Rect } from "tui";
+import { drawBox, paint, split, text, truncate, widthOf, wrap, type Frame, type Key, type Rect } from "tui";
 
 import type { Clock } from "../clock.ts";
 import { ago } from "../home.ts";
+import type { Tone } from "../marks.ts";
 import type { PollerStatus } from "../poller/index.ts";
 import { palette } from "./palette.ts";
 import type { HelpSection } from "./screen.ts";
@@ -13,25 +14,37 @@ import type { HelpSection } from "./screen.ts";
 /** How long the popup that `y` raises stays on screen. */
 export const COPIED_MS = 2000;
 
-/** How long a one-off sentence a key earned stays in the footer: it leaves on its own, on the draw
+/** How long a one-off sentence a key earned stays in the popup: it leaves on its own, on the draw
  * tick the app already runs, as `y`'s popup does. */
 export const NOTICE_MS = 4000;
 
-/** A footer notice: what a key's answer said, and when it leaves the footer by itself. A line that
- * reports work still in flight has no deadline: it stays until that work answers. */
+/** How a notice reads in the popup: what a key's answer said, or a failure or refusal. */
+export type NoticeKind = "info" | "error";
+
+/** A notice: what a key's answer said, when it leaves by itself, how it reads and when it was
+ * stamped. A line that reports work still in flight has no deadline: it stays in the footer until
+ * that work answers. */
 export interface Notice {
   readonly words: string;
   readonly until: number | null;
+  readonly kind: NoticeKind;
+  readonly at: number;
 }
 
-/** Stamps the sentence a key just earned: the footer says it for `NOTICE_MS` of the clock. */
-export function noticeOf(clock: Clock, words: string): Notice {
-  return { words, until: clock() + NOTICE_MS };
+/** Stamps the sentence a key just earned: the popup says it for `NOTICE_MS` of the clock. */
+export function noticeOf(clock: Clock, words: string, kind: NoticeKind = "info"): Notice {
+  const at = clock();
+  return { words, until: at + NOTICE_MS, kind, at };
+}
+
+/** Stamps a notice that reports a failure or refusal, which the popup titles `Error` and tones bad. */
+export function errorNotice(clock: Clock, words: string): Notice {
+  return noticeOf(clock, words, "error");
 }
 
 /** A line that reports work still in flight, such as `U`'s update: no deadline, so no draw takes it. */
 export function heldNotice(words: string): Notice {
-  return { words, until: null };
+  return { words, until: null, kind: "info", at: 0 };
 }
 
 /** The notice's words while its time lasts and null once it is up: a draw reads this, so the frame
@@ -39,6 +52,12 @@ export function heldNotice(words: string): Notice {
 export function noticeWords(notice: Notice | null, now: number): string | null {
   if (notice === null) return null;
   return notice.until === null || now < notice.until ? notice.words : null;
+}
+
+/** The notice's words while it carries no deadline: work in flight stays in the footer, and a timed
+ * notice is the popup's. */
+export function heldNoticeWords(notice: Notice | null): string | null {
+  return notice !== null && notice.until === null ? notice.words : null;
 }
 
 /** The warning's suffix: the sentence is the footer for one key press, and this says so. */
@@ -353,15 +372,28 @@ export function drawFloatingBox(frame: Frame, box: Rect, options: FloatingBox = 
 }
 
 /** The popup a key's answer raises: a small floating box at the bottom right of the screen's body,
- * titled with what happened and holding the words it has for the owner. It does not take the keys, so
- * its corners stay rounded and the panes keep their focus look while it shows. */
-export function drawPopup(frame: Frame, body: Rect, title: string, words: string): void {
+ * titled with what happened and holding the words it has for the owner in `tone`. Words wider than
+ * the box wrap onto more inside lines, up to the body's height. It does not take the keys, so its
+ * corners stay rounded and the panes keep their focus look while it shows. */
+export function drawPopup(frame: Frame, body: Rect, title: string, words: string, tone: Tone = "ok"): void {
   const { styles } = frame;
   const columns = Math.min(Math.max(widthOf(words) + 4, widthOf(title) + 8), body.columns);
   if (columns < 8 || body.rows < 3) return;
-  const box: Rect = { x: body.x + body.columns - columns, y: body.y + body.rows - 3, columns, rows: 3 };
+  const lines = wrap(words, columns - 4);
+  const rows = Math.min(Math.max(lines.length, 1) + 2, body.rows);
+  const box: Rect = { x: body.x + body.columns - columns, y: body.y + body.rows - rows, columns, rows };
   const inner = drawFloatingBox(frame, box, { title, keys: false }, body);
-  text(frame, inner.x + 1, inner.y, truncate(words, inner.columns - 2), styles.style({ fg: palette().tone.ok }), inner);
+  const style = styles.style({ fg: palette().tone[tone] });
+  lines.slice(0, rows - 2).forEach((line, at) => {
+    text(frame, inner.x + 1, inner.y + at, truncate(line, inner.columns - 2), style, inner);
+  });
+}
+
+/** A timed notice's popup: `Error` and the failure tone for a failure or refusal, `Notice` and the ok
+ * tone otherwise. */
+export function drawNotice(frame: Frame, body: Rect, notice: Notice): void {
+  const error = notice.kind === "error";
+  drawPopup(frame, body, error ? "Error" : "Notice", notice.words, error ? "bad" : "ok");
 }
 
 /** The popup `y` raises: the link it copied, in the box every answer raises. */

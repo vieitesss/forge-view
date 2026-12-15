@@ -192,7 +192,9 @@ test("the Diff shows All changes with untracked files, not ignored ones, and ref
   expect(shown).not.toContain("ignored.txt");
 
   const refused = await tui.press("c", "Notes on a Local branch are not written yet");
+  expect(refused).toContain("╭  Error  ");
   expect(refused).toContain("Notes on a Local branch are not written yet");
+  expect(refused.split("\n").at(-1)).not.toContain("Notes on a Local branch are not written yet");
 });
 
 test("History lists the scopes and local commits, and each entry picks its Diff and title", async () => {
