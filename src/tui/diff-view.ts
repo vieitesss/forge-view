@@ -1024,14 +1024,14 @@ function numberColumnsOf(lines: readonly Line[]): number {
  * its own line number. */
 function codesOf(inner: Rect, showsSplit: boolean, numberColumns: number): Code[] {
   const cells = showsSplit ? split(inner, "columns", [-50, -50], 1) : [inner];
-  const gutter = showsSplit ? numberColumns + 2 : 2 * numberColumns + 2;
+  const gutter = showsSplit ? numberColumns + 2 : 2 * numberColumns + 3;
   return cells.map((cell) => ({ x: cell.x + gutter, columns: Math.max(0, cell.columns - gutter) }));
 }
 
 /** The columns an Outdated section's quoted code draws in: the patch's own number gutter, in the
  * Stacked shape whatever view is up, since a section runs the pane's whole width. */
 function quotedCode(inner: Rect, numberColumns: number): Code {
-  const gutter = 2 * numberColumns + 2;
+  const gutter = 2 * numberColumns + 3;
   return { x: inner.x + gutter, columns: Math.max(0, inner.columns - gutter) };
 }
 
@@ -1177,7 +1177,7 @@ function drawCut(frame: Frame, code: Code, row: Row, tokens: readonly Token[] | 
  */
 function drawQuote(frame: Frame, inner: Rect, row: Row, view: DiffView, y: number, tone: (input: StyleInput) => number, muted: StyleInput, numberColumns: number): void {
   const code = quotedCode(inner, numberColumns);
-  const figures = `${String(row.old ?? "").padStart(numberColumns)}${String(row.new ?? "").padStart(numberColumns)} `;
+  const figures = `${String(row.old ?? "").padStart(numberColumns)} ${String(row.new ?? "").padStart(numberColumns)} `;
   text(frame, inner.x, y, figures, tone(muted), inner);
   if (!view.wrap) {
     drawCut(frame, code, row, null, view.left, y, muted, tone, inner);
@@ -1237,7 +1237,7 @@ function drawCode(frame: Frame, inner: Rect, line: PatchLine, view: DiffView, in
       // stronger tint of it; the focused line's band still wins over both, under its tokens. The
       // gutter's tint stops at the pane too: under the numbers' own columns, it would paint over the
       // edge the pane draws around them in a pane narrower than the gutter.
-      const gutter = line.kind === "pair" ? numberColumns : 2 * numberColumns;
+      const gutter = line.kind === "pair" ? numberColumns : 2 * numberColumns + 1;
       if (base.bg) paint(frame, { x: clip.x, y: at, columns: clip.columns, rows: 1 }, tone({ bg: base.bg }));
       if (numbers) paint(frame, { x: clip.x, y: at, columns: Math.min(gutter, clip.columns), rows: 1 }, tone({ bg: numbers }));
       if (k > 0) {
@@ -1247,7 +1247,7 @@ function drawCode(frame: Frame, inner: Rect, line: PatchLine, view: DiffView, in
         const figures =
           line.kind === "pair"
             ? String((slot === 0 ? row.old : row.new) ?? "").padStart(numberColumns)
-            : `${String(row.old ?? "").padStart(numberColumns)}${String(row.new ?? "").padStart(numberColumns)} `;
+            : `${String(row.old ?? "").padStart(numberColumns)} ${String(row.new ?? "").padStart(numberColumns)} `;
         text(frame, clip.x, at, figures, tone({ ...muted, bg: numbers }), clip);
         // The `+`/`-` sign sits on the band in the pane's own ink, as GitHub draws it: the side's
         // colour is the band behind the line, not the character in front of it.
@@ -1261,7 +1261,7 @@ function drawCode(frame: Frame, inner: Rect, line: PatchLine, view: DiffView, in
           ? covers(noted, slot === 0 ? "old" : "new", slot === 0 ? row.old : row.new)
           : covers(noted, "old", row.old) || covers(noted, "new", row.new);
       if (marked && k === 0) {
-        const markX = clip.x + (line.kind === "pair" ? numberColumns : 2 * numberColumns);
+        const markX = clip.x + (line.kind === "pair" ? numberColumns : 2 * numberColumns + 1);
         // The mark is the Comments' yellow, on the row's own band: a strip against the red, green or
         // plain band rather than a replacement for it.
         text(frame, markX, at, NOTE_MARK, tone({ fg: markInk, bg: base.bg }), clip);

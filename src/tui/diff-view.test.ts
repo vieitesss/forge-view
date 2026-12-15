@@ -329,10 +329,10 @@ test("the diff starts with the first file's header, then its hunk header, then i
   expect(rows.map((text) => at(diff, text) - first)).toEqual([0, 1, 2, 4, 6]);
   // A line's two numbers are the old file's and the new one's: an addition has only the second,
   // a removal only the first.
-  expect(diff[at(diff, "   name: test")]?.slice(0, 9)).toBe("   2   2 ");
-  expect(diff[at(diff, "+on:")]?.slice(0, 9)).toBe("       3 ");
-  expect(diff[at(diff, "-  - pull_request")]?.slice(0, 9)).toBe("   3     ");
-  expect(diff[at(diff, " jobs:")]?.slice(0, 9)).toBe("   4   5 ");
+  expect(diff[at(diff, "   name: test")]?.slice(0, 10)).toBe("   2    2 ");
+  expect(diff[at(diff, "+on:")]?.slice(0, 10)).toBe("        3 ");
+  expect(diff[at(diff, "-  - pull_request")]?.slice(0, 10)).toBe("   3      ");
+  expect(diff[at(diff, " jobs:")]?.slice(0, 10)).toBe("   4    5 ");
 });
 
 test("an added line is drawn on the added band, its sign in plain ink", () => {
@@ -1092,6 +1092,22 @@ test("Split leaves a space between the line number and its marker, as the sketch
   expect(right.trimStart()).toStartWith("120 +    let pending = this.inflight.get(id);");
 });
 
+test("Stacked keeps one space between its old and new numbers when both fill the gutter", () => {
+  for (const number of [9999, 10000]) {
+    const patch = `@@ -${number},1 +${number},1 @@\n same line`;
+    const screen = show({
+      columns: 120,
+      rows: 12,
+      files: [{ path: "src/numbered.ts", additions: 0, deletions: 0, patch }],
+      first: "src/numbered.ts",
+      remembered: { tree: "hidden", view: "stacked" },
+    });
+    const row = screen.diff()[at(screen.diff(), "same line")]!;
+    // Both columns are at their widest, so the gap between them is all that keeps the two numbers apart.
+    expect(row).toStartWith(`${number} ${number}  same line`);
+  }
+});
+
 test("Split draws the divider beside the paired rows only, and the file and hunk headers across the pane", () => {
   const diff = show({ columns: 200 }).diff();
 
@@ -1191,7 +1207,7 @@ test("Split keeps the fold markers, the file and hunk jumps, space and the focus
 });
 
 test("h and l scroll the code sideways, the gutter stays put, and 0 comes back", () => {
-  // The tree hidden, so the diff pane is the whole 60 columns: 48 of code past its gutter.
+  // The tree hidden, so the diff pane is the whole 60 columns: 47 of code past its gutter.
   const screen = show({ columns: 120, area: 60, files: LONG, first: "src/long.ts", remembered: { tree: "hidden", view: "stacked" } });
   const index = at(screen.diff(), "const avatarUrl");
   const row = (): string => screen.diff()[index] ?? "";
@@ -1200,12 +1216,12 @@ test("h and l scroll the code sideways, the gutter stays put, and 0 comes back",
   // It starts at the first column, whole until the pane's edge.
   expect(row()).toContain("const avatarUrl = `https://docs.example.com");
   expect(row()).not.toContain("«");
-  const gutter = row().slice(0, 10);
+  const gutter = row().slice(0, 11);
 
   // `l` moves the code one step, and leaves the numbers and the marker where they were.
   screen.press("l");
   expect(screen.view.left).toBe(STEP);
-  expect(row().slice(0, 10)).toBe(gutter);
+  expect(row().slice(0, 11)).toBe(gutter);
   expect(row()).toContain(`«${LONG_LINE.slice(STEP, STEP + 12)}`);
   expect(row()).not.toContain("const avatarUrl");
 
@@ -1251,7 +1267,7 @@ test("in Split, both sides scroll sideways together", () => {
 });
 
 test("w wraps at the last space, and at the exact column when the line has none", () => {
-  // 60 columns of pane, less a column of border each side, less the gutter and its marker: 48.
+  // 60 columns of pane, less a column of border each side, less the gutter and its marker: 47.
   const screen = show({ columns: 120, area: 60, files: LONG, first: "src/long.ts", remembered: { tree: "hidden", view: "stacked" } });
   screen.draw();
   screen.press("w");
@@ -1261,10 +1277,10 @@ test("w wraps at the last space, and at the exact column when the line has none"
   // The last space before the edge ends the first row, and the rest continues under the code
   // column, its gutter blank and the sketch's arrow where the marker was.
   expect(rows[first]?.trimEnd()).toEndWith("avatarUrl =");
-  expect(rows[first + 1]?.slice(0, 9)).toBe(" ".repeat(9));
+  expect(rows[first + 1]?.slice(0, 10)).toBe(" ".repeat(10));
   expect(rows[first + 1]).toContain("↳`https://docs.example.com");
   // The URL has no space to break at, so it breaks at the exact column: a full row of it.
-  expect(rows[first + 1]?.slice(10).trimEnd().length).toBe(48);
+  expect(rows[first + 1]?.slice(11).trimEnd().length).toBe(47);
   expect(rows[first + 2]?.trimEnd()).toEndWith("token`;");
 });
 
@@ -1364,7 +1380,7 @@ test("a pane narrower than the numbers' gutter keeps its edge on the rows it tin
 });
 
 test("a wide character takes two cells, scrolled and wrapped alike", () => {
-  // 30 columns of pane, less a border each side, less the gutter and its marker: 18 of code. The
+  // 30 columns of pane, less a border each side, less the gutter and its marker: 17 of code. The
   // line is 16 CJK characters, which take 32 cells.
   const line = "你好世界你好世界你好世界你好世界";
   const files: ChangedFile[] = [{ path: "cjk.txt", additions: 1, deletions: 0, patch: `@@ -1,1 +1,1 @@\n+${line}` }];
@@ -1372,24 +1388,24 @@ test("a wide character takes two cells, scrolled and wrapped alike", () => {
   const rows = screen.diff();
   const first = at(rows, "你");
   /** The code's own columns, as the pane shows them now: past the two numbers and the marker. */
-  const code = (): string => screen.diff()[first]!.slice(10);
+  const code = (): string => screen.diff()[first]!.slice(11);
 
   // Cut at the pane's edge, the row holds eight characters of the sixteen, and the mark says the
   // rest is off it.
   expect(code()).toContain("»");
   expect(code()).not.toContain("你好世界你好世界你");
-  expect(widthOf(code())).toBe(18);
+  expect(widthOf(code())).toBe(17);
 
   // `l` steps eight columns, which are four characters: the cut starts at a whole one.
   screen.press("l");
   expect(screen.view.left).toBe(8);
-  expect(code()).toBe(`«${line.slice(0, 8)}»`);
+  expect(code()).toBe(`«${line.slice(0, 7)} »`);
 
-  // Wrapping shows every column: the two rows are the line's 32 cells, nine characters then seven.
+  // Wrapping shows every column: the two rows are the line's 32 cells, eight characters then eight.
   screen.press("0", "w");
   expect(screen.view.left).toBe(0);
-  expect(code()).toBe("你好世界你好世界你");
-  expect(screen.diff()[first + 1]).toContain("↳好世界你好世界");
+  expect(code().trimEnd()).toBe("你好世界你好世界");
+  expect(screen.diff()[first + 1]).toContain("↳你好世界你好世界");
 });
 
 test("a sideways scroll cuts between characters, never inside one", () => {
@@ -1400,26 +1416,26 @@ test("a sideways scroll cuts between characters, never inside one", () => {
   const rows = screen.diff();
   const first = at(rows, "😀");
   /** The code's own columns, as the pane shows them now: past the two numbers and the marker. */
-  const code = (): string => screen.diff()[first]!.slice(10);
+  const code = (): string => screen.diff()[first]!.slice(11);
 
-  // Eight columns in is four emoji on, and the cut starts at one of them: the eight that fit the
-  // seventeen columns beside the mark, whole.
+  // Eight columns in is four emoji on, and the cut starts at one of them: the seven that fit the
+  // fifteen columns beside the mark, whole.
   screen.press("l");
   expect(screen.view.left).toBe(8);
-  expect(code()).toBe(`«${"😀".repeat(8)}»`);
+  expect(code()).toBe(`«${"😀".repeat(7)} »`);
 });
 
 test("wrap breaks at a space sitting exactly at the column, and drops it", () => {
-  const files: ChangedFile[] = [{ path: "a.ts", additions: 1, deletions: 0, patch: "@@ -1,1 +1,1 @@\n+012345678901234567 nextword" }];
+  const files: ChangedFile[] = [{ path: "a.ts", additions: 1, deletions: 0, patch: "@@ -1,1 +1,1 @@\n+01234567890123456 nextword" }];
   const screen = show({ columns: 30, rows: 8, files, first: "a.ts", remembered: { tree: "hidden", view: "stacked", wrap: "on" } });
   const rows = screen.diff();
-  const first = at(rows, "012345678901234567");
+  const first = at(rows, "01234567890123456");
 
   // The row ends where the space is, and the word after it starts the next one under the code
   // column: no space is left at its head.
-  expect(rows[first]!.slice(10)).toBe("012345678901234567");
+  expect(rows[first]!.slice(11)).toBe("01234567890123456");
   expect(rows[first + 1]).toContain("↳nextword");
-  expect(rows[first + 1]!.slice(10).trimEnd()).toBe("nextword");
+  expect(rows[first + 1]!.slice(11).trimEnd()).toBe("nextword");
 });
 
 test("in Split, only the side that goes on draws the continued mark", () => {

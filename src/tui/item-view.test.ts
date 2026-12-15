@@ -1990,23 +1990,23 @@ test("a PR's Diff tab draws the whole screen", () => {
      ┏ Files ━━━━━━━━━━━━━━━━━━━━━━━━━━┓ ┌ 3 Diff ────────────────────────────────────────────────────────────────────────┐
      ┃                            +3 −3┃ │▾ src/app auth.ts                                                          +1 −1│
      ┃▾ src/                           ┃ │@@ -1,3 +1,4 @@                                                                 │
-     ┃    app auth.ts             +1 −1┃ │   1   1  same line                                                             │
-     ┃    other.ts                +1 −1┃ │   2     -old line                                                              │
-     ┃  pnpm-lock.yaml            +1 −1┃ │       2 +new line                                                              │
-     ┃                                 ┃ │       3 +extra line                                                            │
-     ┃                                 ┃ │       4 +word0 word1 word2 word3 word4 word5 word6 word7 word8 word9 word10 wo»│
+     ┃    app auth.ts             +1 −1┃ │   1    1  same line                                                            │
+     ┃    other.ts                +1 −1┃ │   2      -old line                                                             │
+     ┃  pnpm-lock.yaml            +1 −1┃ │        2 +new line                                                             │
+     ┃                                 ┃ │        3 +extra line                                                           │
+     ┃                                 ┃ │        4 +word0 word1 word2 word3 word4 word5 word6 word7 word8 word9 word10 w»│
      ┃                                 ┃ │▾ src/other.ts                                                             +1 −1│
      ┃                                 ┃ │@@ -1,30 +1,30 @@                                                               │
-     ┃                                 ┃ │   1   1  line 1                                                                │
-     ┃                                 ┃ │   2   2  line 2                                                                │
-     ┃                                 ┃ │   3   3  line 3                                                                │
-     ┃                                 ┃ │   4   4  line 4                                                                │
-     ┃                                 ┃ │   5   5  line 5                                                                │
-     ┃                                 ┃ │   6   6  line 6                                                                │
-     ┃                                 ┃ │   7   7  line 7                                                                │
-     ┃                                 ┃ │   8   8  line 8                                                                │
-     ┃                                 ┃ │   9   9  line 9                                                                │
-     ┃                                 ┃ │  10  10  line 10                                                               │
+     ┃                                 ┃ │   1    1  line 1                                                               │
+     ┃                                 ┃ │   2    2  line 2                                                               │
+     ┃                                 ┃ │   3    3  line 3                                                               │
+     ┃                                 ┃ │   4    4  line 4                                                               │
+     ┃                                 ┃ │   5    5  line 5                                                               │
+     ┃                                 ┃ │   6    6  line 6                                                               │
+     ┃                                 ┃ │   7    7  line 7                                                               │
+     ┃                                 ┃ │   8    8  line 8                                                               │
+     ┃                                 ┃ │   9    9  line 9                                                               │
+     ┃                                 ┃ │  10   10  line 10                                                              │
      ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛ └─────────────────────────────── ↓ 22 more lines ────────────────────────────────┘
     ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
     j k scroll · space fold · n N box · ] [ file · } { hunk · s split · o y link · R reload · / search · ? help · q back"
@@ -2077,28 +2077,28 @@ test("the Diff's boxes draw the whole screen", () => {
      ┏ Files ━━━━━━━━━━━━━━━━━━━━━━━━━━┓ ┌ 3 Diff · 2 ────────────────────────────────────────────────────────────────────┐
      ┃                            +1 −1┃ │▾ src/claims.ts                                                            +1 −1│
      ┃▾ src/                           ┃ │@@ -1,3 +1,5 @@                                                                 │
-     ┃    claims.ts · 2           +1 −1┃ │   1   1  same one                                                              │
-     ┃                                 ┃ │   2     -old line                                                              │
-     ┃                                 ┃ │       2 +new line                                                              │
+     ┃    claims.ts · 2           +1 −1┃ │   1    1  same one                                                             │
+     ┃                                 ┃ │   2      -old line                                                             │
+     ┃                                 ┃ │        2 +new line                                                             │
      ┃                                 ┃ ││ ▸ you · just now · resolved · Naming is hard.                                ││
-     ┃                                 ┃ │       3▐+extra line                                                            │
+     ┃                                 ┃ │        3▐+extra line                                                           │
      ┃                                 ┃ │╭──────────────────────────────────────────────────────────────────────────────╮│
      ┃                                 ┃ ││ you · just now                                                               ││
      ┃                                 ┃ ││ Does this retry twice?                                                       ││
      ┃                                 ┃ ││ agent · just now                                                             ││
      ┃                                 ┃ ││ Twice, when the first is slow.                                               ││
      ┃                                 ┃ │╰──────────────────────────────────────────────────────────────────────────────╯│
-     ┃                                 ┃ │       4▐+more line                                                             │
+     ┃                                 ┃ │        4▐+more line                                                            │
      ┃                                 ┃ │╭──────────────────────────────────────────────────────────────────────────────╮│
      ┃                                 ┃ ││ rev · 2m ago · GitHub                                                        ││
      ┃                                 ┃ ││ This drops the retry.                                                        ││
      ┃                                 ┃ ││ you · 1m ago                                                                 ││
      ┃                                 ┃ ││ It does, on purpose.                                                         ││
      ┃                                 ┃ │╰──────────────────────────────────────────────────────────────────────────────╯│
-     ┃                                 ┃ │   3   5  same two                                                              │
+     ┃                                 ┃ │   3    5  same two                                                             │
      ┃                                 ┃ │Outdated                                                                        │
      ┃                                 ┃ │line 3                                                                          │
-     ┃                                 ┃ │       3  rewritten line                                                        │
+     ┃                                 ┃ │        3  rewritten line                                                       │
      ┃                                 ┃ │╭──────────────────────────────────────────────────────────────────────────────╮│
      ┃                                 ┃ ││ you · just now                                                               ││
      ┃                                 ┃ ││ This moved away.                                                             ││
