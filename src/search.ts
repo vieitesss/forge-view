@@ -3,6 +3,7 @@
 
 import type { ChecksState, CopilotStatus, ItemKind, ItemState, ReviewDecision } from "./github/index.ts";
 import { parseItemText, repoShort } from "./repo-id.ts";
+import { absolutePath, isClonePath } from "./track.ts";
 
 /** A PR's review, checks and Copilot flags, when the store holds them: its row's three slots. */
 export interface SearchFlags {
@@ -30,9 +31,12 @@ export interface RepoCounts {
   openIssues: number;
 }
 
-/** What the store holds: every Tracked Repository, and the Items of the ones it has fetched. */
+/** What the store holds: every Tracked Repository, its Tracked Clones, and the Items of the ones
+ * it has fetched. */
 export interface SearchIndex {
   repos: string[];
+  /** Every Tracked Clone's main checkout path, for the path offer's tracked check. */
+  clones: string[];
   items: SearchItem[];
   /** Each Tracked Repository's open work, where the store has a listing for it. */
   counts?: Readonly<Record<string, RepoCounts>>;
@@ -57,6 +61,14 @@ export interface SearchHit {
   updatedAt?: string;
 }
 
+/** The clone path a path query names, and whether the store already tracks it. */
+export interface CloneRef {
+  /** The path as typed, trimmed. */
+  path: string;
+  /** Whether the main checkout at this path is already a Tracked Clone. */
+  tracked: boolean;
+}
+
 /** The repository Search's empty state offers to track, and the Item a reference named. */
 export interface UntrackedRef {
   /** The name the query wrote, lowercased: the Track button's path and the words it shows. */
@@ -69,6 +81,8 @@ export interface UntrackedRef {
 export interface SearchGroups {
   /** The Item a qualified reference names but Forge View does not hold: the picker's first row. */
   open: SearchHit | null;
+  /** The clone a path query names, for the picker's empty state. */
+  clone: CloneRef | null;
   /** The repository a full `owner/name` names that is not tracked, for the picker's empty state. */
   untracked: UntrackedRef | null;
   pullRequests: SearchHit[];
@@ -183,7 +197,12 @@ function openRow(index: SearchIndex, query: Query): SearchHit | null {
 /** The picker's rows: the open row a reference names, then groups of at most `LIMIT` hits. */
 export function search(index: SearchIndex, raw: string): SearchGroups {
   const query = parse(raw);
-  const empty: SearchGroups = { open: null, untracked: null, pullRequests: [], issues: [], repositories: [] };
+  const empty: SearchGroups = { open: null, clone: null, untracked: null, pullRequests: [], issues: [], repositories: [] };
+  const path = raw.trim();
+  // A path query names a clone, whether or not it is tracked already, and matches nothing else.
+  if (isClonePath(path)) {
+    return { ...empty, clone: { path, tracked: index.clones.includes(absolutePath(path)) } };
+  }
   if (!query.words.length) return empty;
   // A full `owner/name` that is no Tracked Repository says so, offers to track it, and shows nothing.
   const untracked = untrackedRef(index, query);
@@ -220,6 +239,7 @@ export function search(index: SearchIndex, raw: string): SearchGroups {
 
   return {
     open: openRow(index, query),
+    clone: null,
     untracked: null,
     pullRequests: top(hits.filter((entry) => entry.hit.kind === "pr")),
     issues: top(hits.filter((entry) => entry.hit.kind === "issue")),

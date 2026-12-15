@@ -8,7 +8,7 @@ import type { ItemKind, ItemState } from "../github/index.ts";
 import { ago } from "../home.ts";
 import { itemMark } from "../marks.ts";
 import { repoShort } from "../repo-id.ts";
-import type { RepoCounts, SearchGroups, SearchHit, UntrackedRef } from "../search.ts";
+import type { CloneRef, RepoCounts, SearchGroups, SearchHit, UntrackedRef } from "../search.ts";
 import { borderRoom, drawFloatingBox, drawRule } from "./chrome.ts";
 import { feedChord } from "./chord.ts";
 import { markCodes, type PaneRow, type PaneSink } from "./encode.ts";
@@ -61,12 +61,14 @@ export interface SearchState {
 /** Search with nothing typed and nothing focused: the state Search opens on. */
 export const EMPTY_SEARCH: SearchState = { query: "", caret: 0, cursor: 0, focus: "query", top: 0, halfG: false, page: 1 };
 
-/** One result row: an Item Forge View does not hold, an Item, a Tracked Repository, or the offer to track one. */
+/** One result row: an Item Forge View does not hold, an Item, a Tracked Repository, the offer to
+ * track one, or the clone a path query names. */
 export type SearchRow =
   | { kind: "open"; hit: SearchHit }
   | { kind: "item"; hit: SearchHit }
   | { kind: "repo"; hit: SearchHit }
-  | { kind: "untracked"; ref: UntrackedRef };
+  | { kind: "untracked"; ref: UntrackedRef }
+  | { kind: "clone"; clone: CloneRef };
 
 /** What a row names: its repository, and the Item's number when it names an Item. */
 export interface SearchRef {
@@ -79,8 +81,11 @@ export type SearchIntent =
   | { open: { repo: string; number: number } }
   | { openRepo: string }
   | { track: string }
+  | { trackClone: string }
+  | { trackedClone: string }
   | { pin: SearchRef }
   | { untrack: string }
+  | { untrackClone: string }
   | { browse: SearchRef }
   | { copy: SearchRef }
   | { close: true };
@@ -103,7 +108,9 @@ type SearchLine =
 /** What the overlay draws, top to bottom: the open row, then every group that has rows. */
 function searchLines(groups: SearchGroups): SearchLine[] {
   const lines: SearchLine[] = [];
-  // The offer to track a repository stands alone: it is the only row the query has.
+  // The offer to track a repository stands alone: it is the only row the query has. A path query's
+  // clone row stands alone the same way.
+  if (groups.clone) return [{ kind: "row", row: { kind: "clone", clone: groups.clone }, index: 0 }];
   if (groups.untracked) return [{ kind: "row", row: { kind: "untracked", ref: groups.untracked }, index: 0 }];
   let index = 0;
   if (groups.open) lines.push({ kind: "row", row: { kind: "open", hit: groups.open }, index: index++ });
@@ -133,7 +140,7 @@ export function searchLineCount(groups: SearchGroups): number {
 }
 
 /** What a row names, for the keys that act on it. */
-const refOf = (row: SearchRow): SearchRef =>
+const refOf = (row: Exclude<SearchRow, { kind: "clone" }>): SearchRef =>
   row.kind === "untracked" ? { repo: row.ref.repo, number: row.ref.number } : { repo: row.hit.repo, number: row.hit.number };
 
 /** An Item row's hit: the kind and state an Item has and a Repository row has not. */
@@ -156,6 +163,7 @@ const codesOf = (hit: ItemHit): string =>
 /** The row's label: an Item's short repository and number, or a repository's name. */
 const labelOf = (row: SearchRow): string => {
   if (row.kind === "untracked") return row.ref.repo;
+  if (row.kind === "clone") return row.clone.tracked ? `Tracked clone ${row.clone.path}` : `Track this clone ${row.clone.path}`;
   if (row.kind === "repo") return row.hit.repo;
   return `${repoShort(row.hit.repo)}#${row.hit.number ?? ""}`;
 };
@@ -174,6 +182,7 @@ const rightOf = (row: SearchRow, now: number): string => {
 /** What `enter` does on each row, in words for the footer. */
 function enterWords(row: SearchRow): string {
   if (row.kind === "untracked") return `enter track ${row.ref.repo} and open its repo view`;
+  if (row.kind === "clone") return row.clone.tracked ? `enter say it is tracked` : `enter track clone ${row.clone.path}`;
   if (row.kind === "repo") return `enter open ${row.hit.repo}`;
   return `enter open ${repoShort(row.hit.repo)}#${row.hit.number ?? ""}`;
 }
@@ -230,14 +239,22 @@ export function draw(frame: Frame, rect: Rect, over: Rect, state: SearchState, g
   settleResults(state, lines, area);
 
   // The box's own title sits on the left of its top border, and the count on the right of it.
-  const note = groups.untracked ? "not tracked" : state.query.trim() === "" ? "" : `${rows.length} results`;
+  const note = groups.clone
+    ? groups.clone.tracked
+      ? "tracked"
+      : "not tracked"
+    : groups.untracked
+      ? "not tracked"
+      : state.query.trim() === ""
+        ? ""
+        : `${rows.length} results`;
   const title = truncate("Search", borderRoom(rect, note).title);
   log?.open("query", rect, { bd: "s", ...(title ? { t: title } : {}), in: [0, 0, 0, 2] });
   const inner = drawFloatingBox(frame, rect, {
     title,
     note,
     // The offer to track is not a list: it has nothing past it to scroll to.
-    ...(groups.untracked ? {} : { above: state.top, below: Math.max(0, lines.length - state.top - area) }),
+    ...(groups.untracked || groups.clone ? {} : { above: state.top, below: Math.max(0, lines.length - state.top - area) }),
   }, over);
   if (inner.columns < 12 || inner.rows < 3) return;
 
@@ -273,6 +290,10 @@ export function draw(frame: Frame, rect: Rect, over: Rect, state: SearchState, g
   const focusedAt = lines.findIndex((line) => line.kind === "row" && line.index === state.cursor);
   log?.at({ cur: focusedAt < 0 ? 0 : focusedAt, sc: state.top });
 
+  if (groups.clone) {
+    drawClone(frame, inner, groups.clone, log);
+    return;
+  }
   if (groups.untracked) {
     drawUntracked(frame, inner, groups.untracked, log);
     return;
@@ -344,7 +365,7 @@ function drawResults(
     const paint = (input: StyleInput): number => styles.style(focused ? { ...input, bg: focusBg } : input);
     if (focused) text(frame, inner.x, y, " ".repeat(inner.columns), paint({}), inner);
 
-    if (row.kind === "untracked") continue;
+    if (row.kind === "untracked" || row.kind === "clone") continue;
     // The row's mark: an Item's own state, the open row's own, or the repository's octicon.
     const mark = row.kind === "open" ? OPEN_MARK : isItemHit(row.hit) ? drawn(itemMark(row.hit)) : null;
     if (row.kind === "repo") text(frame, inner.x + 2, y, NF.repo, paint({}), inner);
@@ -388,6 +409,29 @@ function drawResults(
             : undefined;
     log?.line(rowData, cut);
   }
+}
+
+/** The clone a path query names: the offer to track it, or that it is a Tracked Clone already. */
+function drawClone(frame: Frame, inner: Rect, clone: CloneRef, log?: PaneSink): void {
+  const { styles, theme } = frame;
+  const { focusBg } = palette();
+  const band = styles.style({ bg: focusBg });
+  const y = inner.y + 2;
+  if (y >= inner.y + inner.rows) return;
+  text(frame, inner.x, y, " ".repeat(inner.columns), band, inner);
+  const words = clone.tracked ? `Tracked clone ${clone.path}` : `Track this clone ${clone.path}`;
+  if (clone.tracked) {
+    const shown = truncate(words, Math.max(0, inner.columns - 12));
+    text(frame, inner.x + 2, y, shown, styles.style({ bold: true, bg: focusBg }), inner);
+    right(frame, inner, y, "enter", styles.style({ ...theme.muted, bg: focusBg }));
+    log?.line(["clone", clone.path, "tracked"], shown === words ? undefined : words);
+    return;
+  }
+  const chipEnd = text(frame, inner.x + 2, y, " track ", styles.style({ inverse: true }), inner);
+  const shown = truncate(words, Math.max(0, inner.columns - (chipEnd - inner.x) - 12));
+  text(frame, chipEnd + 2, y, shown, styles.style({ bold: true, bg: focusBg }), inner);
+  right(frame, inner, y, "enter", styles.style({ ...theme.muted, bg: focusBg }));
+  log?.line(["clone", clone.path, "track"], shown === words ? undefined : words);
 }
 
 /** The `owner/name` Search would track: what it says, and the button `enter` presses. */
@@ -434,6 +478,9 @@ const plainAlone = (input: Key): boolean => !input.ctrl && !input.alt && input.a
 
 /** What `enter` opens, or the offer to track, for the row under the cursor. */
 function enterIntent(row: SearchRow): SearchIntent | null {
+  if (row.kind === "clone") {
+    return row.clone.tracked ? { trackedClone: row.clone.path } : { trackClone: row.clone.path };
+  }
   if (row.kind === "untracked") return { track: row.ref.repo };
   if (row.kind === "repo") return { openRepo: row.hit.repo };
   const number = row.hit.number;
@@ -442,6 +489,9 @@ function enterIntent(row: SearchRow): SearchIntent | null {
 
 /** What a result key asks for on its row: nothing where the row has nothing to act on. */
 function rowIntent(row: SearchRow, typed: string): SearchIntent | null {
+  if (row.kind === "clone") {
+    return typed === "x" && row.clone.tracked ? { untrackClone: row.clone.path } : null;
+  }
   const ref = refOf(row);
   switch (typed) {
     case "p":
