@@ -8,8 +8,8 @@ import type { Frame, Key, Rect } from "tui";
 import type { GhTransport } from "../github/index.ts";
 import { search as find, type SearchGroups, type SearchIndex } from "../search.ts";
 import { searchIndex } from "../search-index.ts";
-import { togglePin, track, untrack, untrackPrompt } from "../track.ts";
-import { coverPanes, noticeOf, noticeWords, type Notice } from "./chrome.ts";
+import { togglePin, track, trackClone, untrack, untrackPrompt } from "../track.ts";
+import { coverPanes, heldNotice, noticeOf, noticeWords, type Notice } from "./chrome.ts";
 import { paneLog } from "./encode.ts";
 import { repoScreen } from "./repo-view.ts";
 import type { HelpSection, Intent, ItemOpener, RefreshPoller, Screen, ScreenDeps } from "./screen.ts";
@@ -95,10 +95,10 @@ export function searchScreen(deps: SearchDeps, under: Screen): Screen {
   let state: SearchState = { ...EMPTY_SEARCH };
   /** The repository `x` asked about, and the question the footer asks until it is answered. */
   let asking: { repo: string; words: string } | null = null;
-  /** What a Track GitHub would not make answered, in the footer until its time is up or the next key. */
+  /** What a Track or an untrack answered, in the footer until its time is up or the next key. */
   let notice: Notice | null = null;
-  /** The repositories `enter` has sent a Track for, until the answer lands: one Track write per
-   * offer, however many times the owner presses it while GitHub is still checking. */
+  /** The repositories and clone paths `enter` has sent a Track for, until the answer lands: one
+   * Track write per offer, however many times the owner presses it while GitHub is still checking. */
   const tracking = new Set<string>();
   /** The panes the overlay drew last frame, recorded for a Debug comment. */
   const log = paneLog();
@@ -147,6 +147,27 @@ export function searchScreen(deps: SearchDeps, under: Screen): Screen {
     }
   }
 
+  /** Tracks the clone at `path` through src/track.ts, its repository first when that is not on the
+   * Allowlist; Search stays open and a notice names the clone and its repository. */
+  async function trackCloneAt(path: string): Promise<boolean> {
+    if (tracking.has(path)) return true;
+    tracking.add(path);
+    notice = heldNotice(`Tracking clone ${path}`);
+    deps.redraw();
+    try {
+      const result = await trackClone(deps.store, path, deps.githubTransport);
+      if (result.status !== "tracked") {
+        notice = noticeOf(deps.clock, result.message);
+        return true;
+      }
+      notice = noticeOf(deps.clock, `Tracked clone ${result.path} in ${result.repo}`);
+      void deps.poller.refreshRepo(result.repo);
+      return true;
+    } finally {
+      tracking.delete(path);
+    }
+  }
+
   /** Does what the overlay asked for, in the app's terms: a screen, the popup, or the store. */
   function apply(intent: SearchIntent, frame: Frame): boolean | Intent | Promise<Intent | boolean> {
     if ("close" in intent) return { kind: "pop" };
@@ -157,6 +178,11 @@ export function searchScreen(deps: SearchDeps, under: Screen): Screen {
       return { kind: "replace", screen: deps.item(intent.open.repo, intent.open.number) };
     }
     if ("track" in intent) return trackRepo(intent.track);
+    if ("trackClone" in intent) return trackCloneAt(intent.trackClone);
+    if ("trackedClone" in intent) {
+      notice = noticeOf(deps.clock, `Tracked clone ${intent.trackedClone}`);
+      return true;
+    }
     if ("pin" in intent) {
       pin(intent.pin);
       return true;

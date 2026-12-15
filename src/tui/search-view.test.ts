@@ -28,6 +28,7 @@ const item = (repo: string, number: number, kind: SearchItem["kind"], title: str
 /** The sketch's search: three PRs and two issues in `firestartr`, and one other repository. */
 const index: SearchIndex = {
   repos: ["firestartr-pro/firestartr", "firestartr-pro/provisioner-charts"],
+  clones: [],
   counts: { "firestartr-pro/provisioner-charts": { openPRs: 3, openIssues: 7 } },
   items: [
     item("firestartr-pro/firestartr", 314, "pr", "feat(provisioner): retry GitHub App token refresh on 401", before(2 * HOUR)),
@@ -101,7 +102,7 @@ const overlay = (query = "", of: SearchIndex = index, rows = 16, columns = 130):
 };
 
 /** The footer the screen draws for the state Search is in now. */
-const footerOf = (query: string): string => footer({ ...EMPTY_SEARCH, query }, search(index, query));
+const footerOf = (query: string, of: SearchIndex = index): string => footer({ ...EMPTY_SEARCH, query }, search(of, query));
 
 test("the box is a floating box: Search on the top border's left, the count on its right", () => {
   const shown = overlay("provisioner");
@@ -228,6 +229,23 @@ test("the footer names the offer to track, and says so on the query row", () => 
   expect(shown.at("firestartr-pro/cli is not a Tracked Repository, so Search has no Items from it.")).toBeGreaterThan(1);
   expect(shown.at("Track firestartr-pro/cli")).toBeGreaterThan(1);
   expect(shown.lines().join("\n")).toContain("Tracking adds it to the Allowlist, fetches its Items and opens its repo view.");
+});
+
+test("a path query offers to track its clone, or says it is tracked, and enter asks for that", () => {
+  const offer = overlay("/code/other");
+  expect(footerOf("/code/other")).toBe(
+    "Search: type to filter · enter track clone /code/other · tab focus results · esc close",
+  );
+  expect(offer.lines()[0]).toContain("not tracked");
+  expect(offer.lines().join("\n")).toContain("Track this clone /code/other");
+  offer.press("enter");
+  expect(offer.intent()).toEqual({ trackClone: "/code/other" });
+
+  const tracked = overlay("/code/widgets", { ...index, clones: ["/code/widgets"] });
+  expect(tracked.lines()[0]).toContain("tracked");
+  expect(tracked.lines().join("\n")).toContain("Tracked clone /code/widgets");
+  tracked.press("enter");
+  expect(tracked.intent()).toEqual({ trackedClone: "/code/widgets" });
 });
 
 test("typing letters fills the query, and ctrl-w and ctrl-u take it back", () => {

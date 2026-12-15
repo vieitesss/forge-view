@@ -58,7 +58,7 @@ export type TrackCloneResult =
 export const isClonePath = (text: string): boolean => text.startsWith("/") || text.startsWith("~") || text.startsWith(".");
 
 /** Expands a leading `~` and makes `text` an absolute path. */
-const absolutePath = (text: string): string => {
+export const absolutePath = (text: string): string => {
   const expanded = text === "~" ? homedir() : text.startsWith("~/") ? `${homedir()}${text.slice(1)}` : text;
   return resolve(expanded);
 };
