@@ -9,7 +9,7 @@ The Item page shows one issue or PR: state badge, reference, title, its flags (r
 - `item.tabs`: `1 Overview`, `2 History` and `3 Diff` (PRs only), each tab labelled with what it holds (`2 History · 1`, `3 Diff · 35 files`). At 150 columns or wider the Overview draws both panes and `tab` moves between them; below that it is one tab at a time.
 - `item.diff`: the Files tree with each file's `+N −M` and the total, and the diff beside it. `s` toggles split and stacked and remembers it in the store's settings; `w` toggles wrap; `t` toggles the tree; `] [` step files, `} {` hunks, `space` folds. The tree holds the keys when the Diff opens, so `tab` comes first for the patch's own keys — `V` to select lines, `c` to write a Note.
 - `item.history`: the timeline's events, newest first, as a commit with its sha, author and age; `space` folds, `gd` opens a thread in the Diff.
-- `item.links`: `L` opens the Links list, titled `Links of owner/name#N` with its count, grouped (`Closing Links`, `Relates to`); `enter` follows one, `esc` or `L` closes.
+- `item.links`: `L` opens the Links list, titled `Links of owner/name#N` with its count, grouped (`Closing Links`, `Relates to`); `enter`/`l` follows one, `esc` or `L` closes.
 - `item.pin`: `p` pins or unpins an Issue; the flags gain `pinned on Home` and Home's Pinned Issues follow.
 - `item.update-branch`: `U` on a PR behind its base asks `Update branch? y/n`; `y` merges the base into it. **Writes to GitHub.**
 - `item.missing`: an Item GitHub does not have says `not found`, with footer `R reload · ? help · q back`.

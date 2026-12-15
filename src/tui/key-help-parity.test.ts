@@ -225,15 +225,7 @@ const STATES: readonly State[] = [
   { name: "pointing over Home", reach: ["ctrl+o"], headings: ["Debug pointing"], help: POINT_HELP },
   // At 160 columns `tab` focuses Home's Preview, whose own keys the Home heading names.
   { name: "Home's focused Preview", reach: ["tab"], headings: ["Home"] },
-  {
-    name: "the Links list",
-    reach: ["enter", "L"],
-    headings: ["Links list"],
-    // Pre-existing: the doc names `l` to open the Link, and the Links list opens it, but the footer
-    // says only `enter open` and `?` omits it. Follow-up: list `l` in the Links footer; drop this
-    // waiver when the gate reports the key is no longer unlisted.
-    known: ["l"],
-  },
+  { name: "the Links list", reach: ["enter", "L"], headings: ["Links list"] },
   // Search's `x` asks `Untrack acme/busy? y/n`, a box that holds every key while it asks.
   {
     name: "Search's untrack confirm",

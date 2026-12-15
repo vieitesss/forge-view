@@ -452,7 +452,7 @@ test("the list's footer line says its keys while it holds the page, and nothing 
   expect(linksFooter(page.tab)).toBeNull();
 
   page.app.press("L");
-  expect(linksFooter(page.tab)).toBe("Links: j k move · enter open · o y link · esc L close");
+  expect(linksFooter(page.tab)).toBe("Links: j k move · enter l open · o y link · esc L close");
 
   page.app.press("escape");
   expect(linksFooter(page.tab)).toBeNull();
