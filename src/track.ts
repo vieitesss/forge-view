@@ -53,6 +53,10 @@ export type TrackCloneResult =
   | { status: "not-found"; message: string }
   | { status: "unreachable"; message: string };
 
+/** Whether a command-line name is a clone path: a leading `/`, `~` or `.` sets it apart from an
+ * `owner/name` pair. */
+export const isClonePath = (text: string): boolean => text.startsWith("/") || text.startsWith("~") || text.startsWith(".");
+
 /** Expands a leading `~` and makes `text` an absolute path. */
 const absolutePath = (text: string): string => {
   const expanded = text === "~" ? homedir() : text.startsWith("~/") ? `${homedir()}${text.slice(1)}` : text;

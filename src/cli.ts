@@ -25,7 +25,7 @@ import {
 import { localBranchSubject, parseItemText, parseRepo, parseSubjectText, repoId, type SubjectText } from "./repo-id.ts";
 import skill from "./skill.md" with { type: "text" };
 import type { PinOutcome, Store } from "./store/index.ts";
-import { PIN_REFUSED, track, trackClone, untrackClone } from "./track.ts";
+import { isClonePath, PIN_REFUSED, track, trackClone, untrackClone } from "./track.ts";
 
 /** The skill `fv skill` prints: the bundled Markdown file, verbatim, so it always teaches the
  * commands of the version that ships it. */
@@ -126,10 +126,6 @@ export function storeCommand(store: Store, invocation: StoreInvocation, transpor
       return Promise.resolve(noteCommand(store, invocation.args));
   }
 }
-
-/** Whether a command-line name is a clone path: a leading `/`, `~` or `.` sets it apart from an
- * `owner/name` pair. */
-const isClonePath = (text: string): boolean => text.startsWith("/") || text.startsWith("~") || text.startsWith(".");
 
 /**
  * Runs `track owner/name|path`, `untrack owner/name|path` or `list` against the store and returns
