@@ -209,6 +209,7 @@ export function linkKey(tab: LinksTab, input: Key, rows: readonly LinkRow[], cac
  * way, and neither owns it: this is the one implementation.
  */
 export function answerLink(answer: PaneIntent, frame: Frame, open: (url: string) => void, item: ItemOpener): Intent | true {
+  if (answer.kind === "scope") return true;
   if (answer.kind === "push") return { kind: "push", screen: item(answer.repo, answer.number) };
   if (answer.kind === "open") {
     open(answer.url);

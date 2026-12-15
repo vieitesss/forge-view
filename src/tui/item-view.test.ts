@@ -3,7 +3,7 @@ import { createTestApp, defaultTheme } from "tui";
 
 import { fakeClock, type FakeClock } from "../fake-clock.ts";
 import { ago, DAY, fullIssue, fullPR, HOUR, MINUTE } from "../fixtures.ts";
-import type { BranchUpdateResult, ChangedFile, CheckRun, Comment, FullItem, Item, ItemDetail, Link, ListedPR, RepoItems, ReviewThread } from "../github/index.ts";
+import type { BranchUpdateResult, ChangedFile, CheckRun, Comment, FullItem, GhTransport, Item, ItemDetail, Link, ListedPR, RepoItems, ReviewThread } from "../github/index.ts";
 import { createNote, reply, resolveNote, type NewNote, type Note } from "../notes.ts";
 import { pullRequestSubject } from "../repo-id.ts";
 import { openStore } from "../store/index.ts";
@@ -120,6 +120,8 @@ const show = (
     store?: Store;
     /** A branch write the test holds open, to see what a second `U` does while it runs. */
     updateBranch?: (repo: string, number: number) => Promise<BranchUpdateResult>;
+    /** GitHub's transport for a commit's changed files: the page hands it to `commitFiles`. */
+    githubTransport?: GhTransport;
   } = {},
 ): Page => {
   const repo = options.repo ?? "acme/busy";
@@ -145,6 +147,9 @@ const show = (
     clock,
     open: (url) => opened.push(url),
     redraw: () => redraw(),
+    githubTransport:
+      options.githubTransport ??
+      (async () => ({ status: 404, body: "", stderr: "no transport", headers: {} })),
     updateBranch:
       options.updateBranch ??
       (async (at, n) => {
@@ -401,7 +406,7 @@ test("at 150 columns or wider tab moves the keys between the Overview and the Hi
   // The Overview has the keys, so the History's cursor wears no band.
   expect(bandedRows(page)).toEqual([]);
   page.app.press("tab");
-  expect(bandOf(page)).toContain("user01");
+  expect(bandOf(page)).toContain("All changes");
   // The tab on screen is still the Overview.
   expect(page.text()).toContain("Body of 7");
   page.app.press("tab");
@@ -1613,9 +1618,12 @@ test("j k, d u and gg G move the History cursor, and the cursor's entry stays on
   page.app.press("2");
   const band = (): string => bandOf(page);
   // The cursor is a band across the entry's header, as every TUI list draws it: no `>` marker.
-  expect(band()).toContain("user01");
+  // It starts on All changes, above the newest entry.
+  expect(band()).toContain("All changes");
   expect(page.text()).not.toContain(">");
 
+  page.app.press("j");
+  expect(band()).toContain("user01");
   page.app.press("j");
   expect(band()).toContain("user02");
   page.app.press("k");
@@ -1632,6 +1640,8 @@ test("j k, d u and gg G move the History cursor, and the cursor's entry stays on
 
   page.app.press("g");
   page.app.press("g");
+  expect(band()).toContain("All changes");
+  page.app.press("j");
   expect(band()).toContain("user01");
   expect(page.screen().join("\n")).toContain("user01");
 });
@@ -1673,15 +1683,23 @@ test("space toggles the entry's fold, h folds it and l unfolds it, and enter nev
   page.store.putItem("acme/busy", 7, withHistory());
 
   page.app.press("2");
-  // The cursor starts on the newest entry, the commit: one line, so there is nothing to fold.
+  // All changes is one line and only picks the scope; the commit below it is one line too, so
+  // there is nothing to fold on either.
+  expect(bandOf(page)).toContain("All changes");
+  page.app.press("j");
   expect(bandOf(page)).toContain(NF.commit);
   const before = page.screen();
   page.app.press("space");
-  page.app.press("enter");
+  page.app.press("h");
+  page.app.press("l");
   expect(page.screen()).toEqual(before);
+  // `enter` never folds: it picks the commit's scope and opens the Diff, leaving the History as it was.
+  page.app.press("enter");
+  expect(page.text()).toContain("commit ");
+  page.app.press("2");
   expect(page.text()).toContain("Home › acme/busy#7");
 
-  // The review below it folds away and back, the cursor staying on its own entry.
+  // The review below the commit folds away and back, the cursor staying on its own entry.
   page.app.press("j");
   expect(bandOf(page)).toContain(NF.changes);
   expect(page.text()).toContain("A second 401 must not be swallowed.");
@@ -1721,8 +1739,9 @@ test("the History tab's o and y are the page's: it opens and copies what the ent
   page.store.track("acme/busy");
   page.store.putItem("acme/busy", 7, withHistory());
 
-  // The cursor starts on the commit, the newest entry.
+  // The cursor starts on All changes, which has no URL; the commit below it does.
   page.app.press("2");
+  page.app.press("j");
   page.app.press("o");
   page.app.press("y");
 
@@ -1739,7 +1758,7 @@ test("gd takes a thread to its line in the Diff, unfolded, and any other entry t
   page.store.putItem("acme/busy", 7, withHistory({ files: [changed("src/github/app/auth.ts", patch)] }));
 
   page.app.press("2");
-  for (let i = 0; i < 2; i += 1) page.app.press("j");
+  for (let i = 0; i < 3; i += 1) page.app.press("j");
   expect(bandOf(page)).toContain("src/github/app/auth.ts:42");
 
   page.app.press("g");
@@ -1754,6 +1773,8 @@ test("gd takes a thread to its line in the Diff, unfolded, and any other entry t
   expect(bandOf(page)).toContain("src/github/app/auth.ts:42");
   page.app.press("g");
   page.app.press("g");
+  expect(bandOf(page)).toContain("All changes");
+  page.app.press("j");
   expect(bandOf(page)).toContain(NF.commit);
   page.app.press("g");
   page.app.press("d");
@@ -1767,7 +1788,7 @@ test("gd goes to the top of the Diff when the thread's file is not in it", () =>
   page.store.putItem("acme/busy", 7, withHistory({ files: [changed("src/other.ts", "@@ -1,1 +1,2 @@\n a\n+b")] }));
 
   page.app.press("2");
-  for (let i = 0; i < 2; i += 1) page.app.press("j");
+  for (let i = 0; i < 3; i += 1) page.app.press("j");
   expect(bandOf(page)).toContain("src/github/app/auth.ts:42");
 
   page.app.press("g");
@@ -1784,7 +1805,7 @@ test("the History keeps its cursor, its folds and its scroll across tabs and ref
   page.store.putItem("acme/busy", 7, before);
 
   page.app.press("2");
-  for (let i = 0; i < 3; i += 1) page.app.press("j");
+  for (let i = 0; i < 4; i += 1) page.app.press("j");
   expect(bandOf(page)).toContain("user04");
   page.app.press("h");
   expect(page.text()).not.toContain("Note 04");
@@ -1810,6 +1831,8 @@ test("the History keeps its cursor, its folds and its scroll across tabs and ref
 
   page.app.press("g");
   page.app.press("g");
+  expect(bandOf(page)).toContain("All changes");
+  page.app.press("j");
   expect(bandOf(page)).toContain("user00");
   for (let i = 0; i < 4; i += 1) page.app.press("j");
   expect(bandOf(page)).toContain("user04");
@@ -2187,7 +2210,8 @@ test("at 160 columns the Overview and the History stand side by side in titled b
   const shared = lines.findIndex((line) => line.includes("Body of 7"));
   expect(shared).toBeGreaterThan(titles);
   expect(lines[shared]!.indexOf("Body of 7")).toBeLessThan(divider);
-  expect(lines[shared]!.indexOf(FIRST_ENTRY)).toBeGreaterThan(divider);
+  expect(lines[shared]!.indexOf("All changes")).toBeGreaterThan(divider);
+  expect(lines[shared]!.indexOf(FIRST_ENTRY)).toBe(-1);
   expect(lines[shared]![divider]).toBe(" ");
   expect(lines[shared]![divider - 1]).toBe("┃");
   expect(lines[shared]![divider + 1]).toBe("│");
@@ -2834,6 +2858,8 @@ test("2 and tab move the focus between the panes, and j scrolls only the focused
   expect(page.app.cell(divider + 1, boxes).dim).toBe(false);
 
   // `j` takes the History's cursor down, and leaves the Overview where it stood.
+  expect(bandOf(page)).toContain("All changes");
+  page.app.press("j");
   expect(bandOf(page)).toContain("user01");
   page.app.press("j");
   expect(bandOf(page)).toContain("user02");
@@ -2862,19 +2888,19 @@ test("the wide page bands the History's cursor only while the History has the ke
   expect(page.text()).toContain("user01");
   expect(bandedRows(page)).toEqual([]);
 
-  // `tab` to the History: the cursor stands where it did, on its first entry, and there it bands.
+  // `tab` to the History: the cursor stands where it did, on All changes, and there it bands.
   page.app.press("tab");
-  expect(bandOf(page)).toContain("user01");
+  expect(bandOf(page)).toContain("All changes");
   expect(bandedRows(page)).toHaveLength(1);
   page.app.press("j");
   page.app.press("j");
-  expect(bandOf(page)).toContain("user03");
+  expect(bandOf(page)).toContain("user02");
 
   // The Overview again: the band is gone, and the cursor stays on its entry for the next `tab`.
   page.app.press("1");
   expect(bandedRows(page)).toEqual([]);
   page.app.press("tab");
-  expect(bandOf(page)).toContain("user03");
+  expect(bandOf(page)).toContain("user02");
 });
 
 test("a refresh under the Overview leaves the History's cursor on its entry", () => {
@@ -2882,6 +2908,7 @@ test("a refresh under the Overview leaves the History's cursor on its entry", ()
   page.store.track("acme/busy");
   page.store.putItem("acme/busy", 7, detail(fullPR("acme/busy", 7), { comments: notes(12) }));
   page.app.press("2");
+  page.app.press("j");
   page.app.press("j");
   page.app.press("j");
   expect(bandOf(page)).toContain("user03");
@@ -2906,7 +2933,7 @@ test("the narrow page's History tab keeps the cursor's band", () => {
   // Below the two panes the History draws only on its own tab, so its cursor always has the band.
   expect(page.text()).not.toContain("user01");
   page.app.press("2");
-  expect(bandOf(page)).toContain("user01");
+  expect(bandOf(page)).toContain("All changes");
   expect(bandedRows(page)).toHaveLength(1);
 });
 
@@ -3013,4 +3040,214 @@ test("on an Item GitHub says is not there, ? shows only the keys that work, as i
   expect(box).not.toContain("narrow, widen or reset the split");
   expect(box).not.toContain("the Links list");
   expect(box).not.toContain("scroll the body");
+});
+
+/** GitHub's answer to a commit read: the files each sha carries, and every request it got. */
+const commitTransport = (
+  bySha: Record<string, readonly { filename: string; additions: number; deletions: number; patch?: string }[]>,
+): { transport: GhTransport; calls: string[] } => {
+  const calls: string[] = [];
+  const transport: GhTransport = async (request) => {
+    calls.push(request.path);
+    const sha = /\/commits\/([^?]+)/.exec(request.path)?.[1] ?? "";
+    return { status: 200, body: JSON.stringify({ sha, files: bySha[sha] ?? [] }), stderr: "", headers: {} };
+  };
+  return { transport, calls };
+};
+
+const SECOND = "bbbbbbb1234567890abcdef1234567890abcdef0";
+
+const withSecondCommit = (extra: Partial<ItemDetail> = {}): ItemDetail =>
+  withFiles({
+    commits: [commit(HEAD), { ...commit(SECOND), headline: "Second commit\nwith a body", committedDate: ago(MINUTE) }],
+    ...extra,
+  });
+
+test("History opens with All changes, and enter on a commit shows only its files and its title", async () => {
+  const { transport, calls } = commitTransport({
+    [SECOND]: [{ filename: "src/commit-only.ts", additions: 1, deletions: 0, patch: "@@ -1,1 +1,1 @@\n+only in commit" }],
+  });
+  const page = show({ columns: 160, rows: 40, githubTransport: transport });
+  page.store.track("acme/busy");
+  page.store.putItem("acme/busy", 7, withSecondCommit());
+
+  page.app.press("2");
+  const history = page.screen();
+  const all = history.findIndex((line) => line.includes("All changes"));
+  const second = history.findIndex((line) => line.includes("Second commit"));
+  expect(all).toBeGreaterThan(-1);
+  expect(all).toBeLessThan(second);
+  // Moving the cursor asks GitHub for nothing: only `enter` picks a scope.
+  page.app.press("j");
+  page.app.press("k");
+  await flush();
+  expect(calls).toEqual([]);
+
+  page.app.press("j");
+  page.app.press("enter");
+  // While the commit's files are read the Diff says it is loading, under the commit's title.
+  expect(page.text()).toContain("loading…");
+  expect(page.text()).toContain("commit bbbbbbb · Second commit");
+  await flush();
+
+  expect(calls).toHaveLength(1);
+  const diff = page.text();
+  expect(diff).toContain("commit bbbbbbb · Second commit");
+  expect(diff).toContain("src/commit-only.ts");
+  expect(diff).toContain("only in commit");
+  expect(diff).not.toContain("src/other.ts");
+  expect(diff).not.toContain("same line");
+
+  // A second `enter` on the same commit reads the cache: no second request, same files.
+  page.app.press("2");
+  page.app.press("enter");
+  await flush();
+  expect(calls).toHaveLength(1);
+  expect(page.text()).toContain("commit bbbbbbb · Second commit");
+  expect(page.text()).toContain("only in commit");
+});
+
+test("enter on All changes brings back the whole pull request, and so does a in the Diff", async () => {
+  const { transport, calls } = commitTransport({
+    [SECOND]: [{ filename: "src/commit-only.ts", additions: 1, deletions: 0, patch: "@@ -1,1 +1,1 @@\n+only in commit" }],
+  });
+  const page = show({ columns: 120, rows: 30, githubTransport: transport });
+  page.store.track("acme/busy");
+  page.store.putItem("acme/busy", 7, withSecondCommit());
+
+  page.app.press("2");
+  page.app.press("j");
+  page.app.press("enter");
+  await flush();
+  expect(page.text()).toContain("only in commit");
+
+  // `a` in the Diff returns to all changes, with today's title and every file.
+  page.app.press("a");
+  expect(page.text()).toContain("same line");
+  expect(page.text()).not.toContain("only in commit");
+  expect(page.text()).not.toContain("commit bbbbbbb");
+
+  // Enter on the All changes entry at the top of the History does the same.
+  page.app.press("2");
+  page.app.press("g");
+  page.app.press("g");
+  page.app.press("enter");
+  expect(page.text()).toContain("same line");
+  expect(page.text()).not.toContain("only in commit");
+  expect(calls).toHaveLength(1);
+});
+
+test("the History marks the entry whose scope the Diff shows, and the mark follows scope changes", async () => {
+  const { transport } = commitTransport({
+    [SECOND]: [{ filename: "src/commit-only.ts", additions: 1, deletions: 0, patch: "@@ -1,1 +1,1 @@\n+only in commit" }],
+  });
+  const page = show({ columns: 120, rows: 30, githubTransport: transport });
+  page.store.track("acme/busy");
+  page.store.putItem("acme/busy", 7, withSecondCommit());
+
+  page.app.press("2");
+  // With the cursor on All changes, its focused band is the cursor's; moving off leaves it marked
+  // as the entry whose scope the Diff shows.
+  let lines = page.screen();
+  let row = lines.findIndex((line) => line.includes("All changes"));
+  expect(page.app.cell(2, row).bg).toBe(palette().focusBg);
+  page.app.press("j");
+  lines = page.screen();
+  row = lines.findIndex((line) => line.includes("All changes"));
+  expect(page.app.cell(2, row).bg).toBe(palette().markBg);
+
+  // Pick the commit, come back to History, and moving off it leaves its mark behind.
+  page.app.press("enter");
+  await flush();
+  page.app.press("2");
+  page.app.press("k");
+  lines = page.screen();
+  const all = lines.findIndex((line) => line.includes("All changes"));
+  const second = lines.findIndex((line) => line.includes("Second commit"));
+  expect(page.app.cell(2, all).bg).toBe(palette().focusBg);
+  expect(page.app.cell(2, second).bg).toBe(palette().markBg);
+
+  // Back in the Diff, `a` returns to all changes; History marks All changes, not the commit.
+  page.app.press("j");
+  page.app.press("3");
+  page.app.press("a");
+  page.app.press("2");
+  lines = page.screen();
+  const allAfter = lines.findIndex((line) => line.includes("All changes"));
+  const secondAfter = lines.findIndex((line) => line.includes("Second commit"));
+  expect(page.app.cell(2, allAfter).bg).toBe(palette().markBg);
+  expect(page.app.cell(2, secondAfter).bg).toBe(palette().focusBg);
+});
+
+test("a commit's Diff draws no Notes, refuses writing with a notice, and a brings them back", async () => {
+  const { transport } = commitTransport({
+    [SECOND]: [
+      { filename: "src/app auth.ts", additions: 1, deletions: 1, patch: "@@ -1,3 +1,4 @@\n same line\n-old line\n+new line" },
+    ],
+  });
+  const page = show({ columns: 120, rows: 30, githubTransport: transport });
+  page.store.track("acme/busy");
+  page.store.putItem("acme/busy", 7, withSecondCommit());
+  const subject = pullRequestSubject("acme/busy", 7);
+  const written = createNote(page.store, {
+    subject,
+    anchor: HEAD,
+    location: { path: "src/app auth.ts", side: "new", firstLine: 2, lastLine: 2, lines: ["new line"] },
+    author: "owner",
+    body: "A note on the pull request",
+  });
+  expect(written.outcome).toBe("written");
+  const before = page.store.notesOn(subject).length;
+
+  page.app.press("2");
+  page.app.press("j");
+  page.app.press("enter");
+  await flush();
+  const diff = page.text();
+  expect(diff).toContain("new line");
+  expect(diff).not.toContain("A note on the pull request");
+
+  page.app.press("c");
+  expect(page.text()).toContain("Notes are not written on a commit's changes");
+  page.app.press("V");
+  page.app.press("c");
+  expect(page.text()).toContain("Notes are not written on a commit's changes");
+  expect(page.store.notesOn(subject).length).toBe(before);
+  // No composer was opened: the Diff's keys still work.
+  page.app.press("a");
+  expect(page.text()).toContain("A note on the pull request");
+});
+
+test("a commit's files that fail to load say so, and enter asks again", async () => {
+  let fail = true;
+  let calls = 0;
+  const transport: GhTransport = async (request) => {
+    calls += 1;
+    if (fail) return { status: 500, body: "boom", stderr: "boom", headers: {} };
+    const sha = /\/commits\/([^?]+)/.exec(request.path)?.[1] ?? "";
+    return {
+      status: 200,
+      body: JSON.stringify({ sha, files: [{ filename: "src/commit-only.ts", additions: 1, deletions: 0, patch: "@@ -1,1 +1,1 @@\n+only in commit" }] }),
+      stderr: "",
+      headers: {},
+    };
+  };
+  const page = show({ columns: 220, rows: 30, githubTransport: transport });
+  page.store.track("acme/busy");
+  page.store.putItem("acme/busy", 7, withSecondCommit());
+
+  page.app.press("2");
+  page.app.press("j");
+  page.app.press("enter");
+  await flush();
+  expect(page.text()).toContain("could not load commit");
+  expect(page.text()).toContain("500");
+
+  // A failure wrote nothing to the cache, so the next `enter` on that commit asks again.
+  fail = false;
+  page.app.press("2");
+  page.app.press("enter");
+  await flush();
+  expect(calls).toBe(2);
+  expect(page.text()).toContain("only in commit");
 });
