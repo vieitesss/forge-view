@@ -20,6 +20,7 @@ import {
   type TabTitle,
 } from "./chrome.ts";
 import { gChord } from "./chord.ts";
+import { dividerKey, dividerMouse, type Divider, type DividerRoom } from "./divider.ts";
 import { diffOwns } from "./diff-keys.ts";
 import { ALL_CHANGES, ALL_CHANGES_KEY, UNCOMMITTED_KEY, UNPUSHED_KEY, scopeKey, scopeWords, type DiffScope } from "./diff-scope.ts";
 import {
@@ -64,6 +65,16 @@ const UNPUSHED_MISSING = "PR head not fetched — run git fetch";
 /** The History's footer on this page: its keys, without the Item page's thread jump. */
 const LOCAL_HISTORY_HINTS = "j k move · d u page · gg G ends · space fold · h l fold/unfold · enter diff";
 
+/** Whether the History shows beside the Diff at `WIDE_COLUMNS` or wider: `shown` or `hidden`. */
+export const LOCAL_HISTORY_SETTING = "tui.local.history";
+
+/** The History pane's columns beside the Diff; nothing under it is its share of the Diff's tree. */
+export const LOCAL_HISTORY_WIDTH_SETTING = "tui.local.historyWidth";
+
+/** The History's least columns, and the Diff's own tree plus patch's least columns, with the gap. */
+const HISTORY_MIN = 20;
+const DIFF_MIN = 61;
+
 /** The two tabs the page draws. */
 type Tab = "history" | "diff";
 
@@ -88,6 +99,15 @@ export function openLocalBranch(deps: LocalViewDeps, repo: string, branchName: s
   let branchStamp = "";
   let scope: DiffScope = ALL_CHANGES;
   let tab: Tab = "diff";
+  /** Whether the side History pane shows at `WIDE_COLUMNS` or wider; `H` flips it. */
+  let historyShown = store.setting(LOCAL_HISTORY_SETTING) !== "hidden";
+  /** The History pane's columns as `<`, `>` and the mouse last left them; null follows the Diff's tree
+   * share. The draw keeps it within what the two panes need. */
+  let historyWidth = rememberedColumns(store.setting(LOCAL_HISTORY_WIDTH_SETTING));
+  /** Where the last draw put the page: what the width's keys and the mouse measure the split against. */
+  let pageArea: Rect | null = null;
+  /** Whether the mouse holds the edge between the Diff and the History. */
+  let historyDragging = false;
   let columns = 0;
   let notice: Notice | null = null;
   let files: readonly ChangedFile[] | null = null;
@@ -402,13 +422,78 @@ export function openLocalBranch(deps: LocalViewDeps, repo: string, branchName: s
     words: which === "history" ? `History · ${scopesOf(branch).length + commits.length}` : titleWords(branch),
   });
 
-  const pageKeys = (wide: boolean): HelpSection => {
+  /** The History's columns out of a page `columns` wide: the owner's width within the room the Diff
+   * keeps, or the share the Diff's tree gives it until they set one. */
+  const historyColumns = (columns: number, width: number | null): number => {
+    const share =
+      width ?? historyBesideColumns(columns, (diff) => treeColumnsFor(diff, store.setting(DIFF_TREE_WIDTH_SETTING)));
+    return Math.max(HISTORY_MIN, Math.min(columns - 1 - DIFF_MIN, share));
+  };
+
+  /** The split as the divider holds it: the Diff's own columns, which `<`, `>` and the mouse move. */
+  const historyDivider = (area: Rect): Divider => ({
+    width: historyWidth === null ? null : area.columns - 1 - historyColumns(area.columns, historyWidth),
+    dragging: historyDragging,
+  });
+
+  /** What the divider is told of this frame: the Diff's columns as drawn, and the room the History
+   * and the Diff keep each other. */
+  const historyRoom = (area: Rect): DividerRoom => {
+    const diff = (width: number | null): number => area.columns - 1 - historyColumns(area.columns, width);
+    return { drawn: diff(historyWidth), clamp: (width) => diff(area.columns - 1 - width) };
+  };
+
+  /** Takes the divider's answer as the page's width: the Diff's columns become the History's. */
+  const takeHistoryWidth = (area: Rect, next: Divider): void => {
+    historyDragging = next.dragging;
+    historyWidth = next.width === null ? null : area.columns - 1 - next.width;
+  };
+
+  /** What the store keeps of the width: the History's columns, or the empty value for its share. */
+  const rememberHistoryWidth = (area: Rect, diffWidth: number | null): void => {
+    const width = diffWidth === null ? null : area.columns - 1 - diffWidth;
+    store.putSetting(LOCAL_HISTORY_WIDTH_SETTING, width === null ? "" : String(width));
+  };
+
+  /** `<`, `>` and `=` on the History beside the Diff: four columns off the Diff (so four more for the
+   * History), four more for the Diff, or `=` back to its share. The Diff's own keys keep `<`, `>` and
+   * `=` while it holds the keys, so they are the History's only there. */
+  function historyWidthKey(text: string): boolean {
+    const area = pageArea;
+    if (area === null || !isWide(columns) || !historyShown || tab !== "history") return false;
+    const answer = dividerKey(historyDivider(area), text, historyRoom(area), null, (width) =>
+      rememberHistoryWidth(area, width),
+    );
+    if (answer === null) return false;
+    takeHistoryWidth(area, answer.state);
+    return answer.answered;
+  }
+
+  /** The mouse on the edge between the Diff and the History: the left button on the blank column
+   * between the two panes takes the drag, a drag moves the split, and letting go remembers the width. */
+  function historyMouse(input: Key): boolean {
+    const area = pageArea;
+    if (area === null || !isWide(columns) || !historyShown) return false;
+    const width = historyColumns(area.columns, historyWidth);
+    const { edge } = splitPanes(area, [Math.max(0, area.columns - 1 - width), -100]);
+    const answer = dividerMouse(historyDivider(area), input, { ...historyRoom(area), edge }, (width) =>
+      rememberHistoryWidth(area, width),
+    );
+    if (answer === null) return false;
+    takeHistoryWidth(area, answer.state);
+    return answer.answered;
+  }
+
+  const pageKeys = (wide: boolean, history = false): HelpSection => {
     const entries: HelpEntry[] = [
       ["2 3", "History / Diff"],
       ["gh gd", "History / Diff"],
       ["a", "show All changes in the Diff"],
     ];
-    if (wide) entries.splice(2, 0, ["tab", "switch between the Diff and the History"]);
+    if (wide) {
+      entries.splice(2, 0, ["tab", "switch between the Diff and the History"], ["H", "show or hide the History pane (remembered)"]);
+      if (history) entries.splice(4, 0, ["< > =", "resize the History pane / reset its share (remembered)"]);
+    }
     return { name: "Local branch page", entries };
   };
 
@@ -420,7 +505,7 @@ export function openLocalBranch(deps: LocalViewDeps, repo: string, branchName: s
 
   const historyHelp = (wide: boolean): readonly HelpSection[] => [
     { name: EVERYWHERE, entries: everywhere("move between entries", "first / last entry", { back: "q esc" }) },
-    pageKeys(wide),
+    pageKeys(wide, true),
     {
       name: "History",
       entries: [
@@ -446,7 +531,9 @@ export function openLocalBranch(deps: LocalViewDeps, repo: string, branchName: s
     }
     const muted = styles.style(theme.muted);
     const rect = pageRect(frame, body);
+    pageArea = rect;
     const wide = isWide(body.columns);
+    if (!wide || !historyShown) historyDragging = false;
     const bottom = body.y + body.rows;
 
     const loading = (pane: Rect): void => {
@@ -488,6 +575,15 @@ export function openLocalBranch(deps: LocalViewDeps, repo: string, branchName: s
       if (roomy) drawPaneMarks(frame, box, { title: border, ...marks });
     };
 
+    if (wide) {
+      // A settings store that hides the History leaves the Diff alone on the page, and the keys on it.
+      if (!historyShown && tab === "history") {
+        tab = "diff";
+        chord.forget();
+        forgetDiff(diffView);
+      }
+    }
+
     if (!wide) {
       const tabs: readonly Tab[] = ["history", "diff"];
       const spot: Rect = {
@@ -508,8 +604,11 @@ export function openLocalBranch(deps: LocalViewDeps, repo: string, branchName: s
       return null;
     }
 
-    const setting = store.setting(DIFF_TREE_WIDTH_SETTING);
-    const width = historyBesideColumns(rect.columns, (diff) => treeColumnsFor(diff, setting));
+    if (!historyShown) {
+      openTab("diff", rect);
+      return null;
+    }
+    const width = historyColumns(rect.columns, historyWidth);
     const { first, second } = splitPanes(rect, [Math.max(0, rect.columns - 1 - width), -100]);
     openTab("diff", first);
     openTab("history", second);
@@ -527,6 +626,12 @@ export function openLocalBranch(deps: LocalViewDeps, repo: string, branchName: s
     notice = null;
     const branch = findBranch();
     ensureLoaded(branch);
+    // A page the settings opened with the History hidden keeps the keys on the Diff it draws.
+    if (isWide(columns) && !historyShown && tab === "history") {
+      tab = "diff";
+      chord.forget();
+      forgetDiff(diffView);
+    }
 
     // The composer stands over the whole pane and takes every key, the page's tab numbers, `a`, `R`
     // and `g` chords included, so nothing typed into a Note's body moves the page under it.
@@ -535,12 +640,26 @@ export function openLocalBranch(deps: LocalViewDeps, repo: string, branchName: s
     }
 
     if (input.name === "mouse") {
+      if (isWide(columns) && historyShown && historyMouse(input)) return true;
       if (diffView === null) return false;
       const canDrag = (tab === "diff" || isWide(columns)) && diffView.treeShown;
       return canDrag ? answerDiff(diffView, input, frame) : false;
     }
 
+    /** Shows or hides the side History pane, and remembers the choice; hiding it puts the keys on the Diff. */
+    const setHistoryShown = (shown: boolean): void => {
+      if (historyShown === shown) return;
+      historyShown = shown;
+      store.putSetting(LOCAL_HISTORY_SETTING, shown ? "shown" : "hidden");
+      if (!shown && tab === "history") {
+        tab = "diff";
+        chord.forget();
+        forgetDiff(diffView);
+      }
+    };
+
     const tabTo = (to: Tab): true => {
+      if (to === "history" && isWide(columns) && !historyShown) setHistoryShown(true);
       tab = to;
       chord.forget();
       forgetDiff(diffView);
@@ -565,6 +684,10 @@ export function openLocalBranch(deps: LocalViewDeps, repo: string, branchName: s
 
     if (plain && input.text === "2") return tabTo("history");
     if (plain && input.text === "3") return tabTo("diff");
+    if (plain && alone && input.text === "H" && isWide(columns)) {
+      setHistoryShown(!historyShown);
+      return true;
+    }
     if (plain && alone && input.text === "R") {
       invalidate();
       void deps.poller.refreshLocal();
@@ -579,13 +702,14 @@ export function openLocalBranch(deps: LocalViewDeps, repo: string, branchName: s
       forgetDiff(diffView);
       return chooseScope(ALL_CHANGES);
     }
+    if (plain && alone && !deleting && historyWidthKey(input.text)) return true;
 
     if (input.name === "tab" && isWide(columns)) {
       if (tab === "history") {
         if (diffView !== null) diffView.focus = diffView.treeShown ? "tree" : "diff";
         return tabTo("diff");
       }
-      const toHistory = diffView === null || !diffView.treeShown || diffView.focus === "diff";
+      const toHistory = historyShown && (diffView === null || !diffView.treeShown || diffView.focus === "diff");
       if (toHistory && !deleting) return tabTo("history");
     }
 
@@ -624,7 +748,9 @@ export function openLocalBranch(deps: LocalViewDeps, repo: string, branchName: s
     notice: () => notice,
     helpTitle: () => `Keys on the ${tab === "diff" ? "Diff" : "History"}`,
     help: () => (tab === "diff" ? diffHelp(isWide(columns)) : historyHelp(isWide(columns))),
-    wantsMouse: () => (tab === "diff" || isWide(columns)) && diffView !== null && diffView.treeShown,
+    wantsMouse: () =>
+      (isWide(columns) && historyShown) ||
+      ((tab === "diff" || isWide(columns)) && diffView !== null && diffView.treeShown),
     stop: () => {
       if (stopped) return;
       stopped = true;
@@ -633,6 +759,10 @@ export function openLocalBranch(deps: LocalViewDeps, repo: string, branchName: s
     },
   };
 }
+
+/** A stored count of columns, or null when the value is none: no number, or not one at all. */
+const rememberedColumns = (value: string | null): number | null =>
+  typeof value === "string" && /^\d+$/.test(value.trim()) ? Number(value) : null;
 
 /** The error message a read or a store throws, as the notice says it. */
 const wordsOf = (error: unknown): string => (error instanceof Error ? error.message : String(error));
