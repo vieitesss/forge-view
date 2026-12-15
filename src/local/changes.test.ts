@@ -1,6 +1,6 @@
 import { afterAll, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
-import { readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { readdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { join, relative } from "node:path";
 
 import { parsePatch } from "../diff.ts";
@@ -140,6 +140,27 @@ test("changedFiles against the working tree adds staged, unstaged and untracked 
     expect(untrackedOnly.value.map((file) => file.path)).toEqual(["fresh.txt"]);
     expect(parsePatch(untrackedOnly.value[0]!.patch!)[1]).toEqual({ kind: "add", old: null, new: 1, text: "fresh" });
   }
+});
+
+test("changedFiles reads untracked symlinks as links to their target, never through them", async () => {
+  symlinkSync("three.txt", join(repo.worktree, "link-to-file"));
+  symlinkSync("../main/assets", join(repo.worktree, "link-to-dir"));
+  const result = await changedFiles(repo.worktree, "HEAD", null);
+  expect(result.ok).toBe(true);
+  if (!result.ok) return;
+  const byPath = new Map(result.value.map((file) => [file.path, file]));
+  expect(byPath.get("link-to-file")).toEqual({
+    path: "link-to-file",
+    additions: 1,
+    deletions: 0,
+    patch: "@@ -0,0 +1,1 @@\n+three.txt\n\\ No newline at end of file",
+  });
+  expect(byPath.get("link-to-dir")).toEqual({
+    path: "link-to-dir",
+    additions: 1,
+    deletions: 0,
+    patch: "@@ -0,0 +1,1 @@\n+../main/assets\n\\ No newline at end of file",
+  });
 });
 
 const snapshot = (root: string): Record<string, string> => {
