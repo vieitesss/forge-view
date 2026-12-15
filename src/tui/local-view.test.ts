@@ -215,6 +215,45 @@ const show = (
   return tui;
 };
 
+// The whole screen, so a layout change shows in the diff as the screen it draws (as in home.test.ts).
+test("the Local branch page draws the whole screen", async () => {
+  const tui = show({ columns: 120, rows: 30 });
+  const shown = await tui.waitFor("README.md");
+
+  expect(shown.split("\n").map((line) => line.trimEnd()).join("\n")).toMatchInlineSnapshot(`
+    "Home › acme/widgets › feature
+     ─ 2 History · 5 ──────────────────────────────────────────────────────────────────────────────────────────────────────
+     ┏ Files ━━━━━━━━━━━━━━━━━━━━━━━━━━┓ ┌ 3 All changes ─────────────────────────────────────────────────────────────────┐
+     ┃                            +6 −0┃ │▾ README.md                                                                +2 −0│
+     ┃▾ assets/                        ┃ │@@ -1 +1,3 @@                                                                   │
+     ┃    logo.bin                +0 −0┃ │   1    1  hello                                                                │
+     ┃  README.md                 +2 −0┃ │        2 +two                                                                  │
+     ┃  one.txt                   +1 −0┃ │        3 +unstaged                                                             │
+     ┃  staged.txt                +1 −0┃ │▾ assets/logo.bin                                                          +0 −0│
+     ┃  three.txt                 +1 −0┃ │No diff shown                                                                   │
+     ┃  untracked.txt             +1 −0┃ │▾ one.txt                                                                  +1 −0│
+     ┃                                 ┃ │@@ -0,0 +1 @@                                                                   │
+     ┃                                 ┃ │        1 +one                                                                  │
+     ┃                                 ┃ │▾ staged.txt                                                               +1 −0│
+     ┃                                 ┃ │@@ -0,0 +1 @@                                                                   │
+     ┃                                 ┃ │        1 +staged                                                               │
+     ┃                                 ┃ │▾ three.txt                                                                +1 −0│
+     ┃                                 ┃ │@@ -0,0 +1 @@                                                                   │
+     ┃                                 ┃ │        1 +three                                                                │
+     ┃                                 ┃ │▾ untracked.txt                                                            +1 −0│
+     ┃                                 ┃ │@@ -0,0 +1,1 @@                                                                 │
+     ┃                                 ┃ │        1 +untracked                                                            │
+     ┃                                 ┃ │                                                                                │
+     ┃                                 ┃ │                                                                                │
+     ┃                                 ┃ │                                                                                │
+     ┃                                 ┃ │                                                                                │
+     ┃                                 ┃ │                                                                                │
+     ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛ └────────────────────────────────────────────────────────────────────────────────┘
+    ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+    j k scroll · space fold · n N box · ] [ file · } { hunk · s split · o y link · R reload · / search · ? help · q back"
+  `);
+});
+
 test("the Local branch page opens narrow with its breadcrumb, tabs and only one pane at a time", async () => {
   const tui = show({ columns: 120, rows: 30 });
   const shown = await tui.waitFor("README.md");

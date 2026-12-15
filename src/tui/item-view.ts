@@ -26,7 +26,7 @@ import {
 import { commitFiles } from "../commit-files.ts";
 import { ago } from "../home.ts";
 import { itemMark, type Tone } from "../marks.ts";
-import { BASE_ANCHOR, createNote, deleteNote, deleteReply, editNote, editReply, commentsOn, commentsOnCommit, notesOn, openNote, reopenNote, reply, resolveNote, type DiffComment } from "../notes.ts";
+import { BASE_ANCHOR, commentsOn, commentsOnCommit, notesOn, openNote, type DiffComment } from "../notes.ts";
 import { pullRequestSubject } from "../repo-id.ts";
 import type { Poller } from "../poller/index.ts";
 import type { Store } from "../store/index.ts";
@@ -43,15 +43,16 @@ import {
   DIFF_VIEW_SETTING,
   DIFF_WRAP_SETTING,
   createDiffView,
+  diffAnswer,
   diffKey,
   diffTop,
   drawDiff,
+  forgetDiff,
   placeBoxes,
   revealLine,
   treeColumnsFor,
   type DiffRemembered,
   type DiffView,
-  type NoteActions,
 } from "./diff-view.ts";
 import { boxesOf } from "./diff-notes.ts";
 import { dividerKey, dividerMouse, type Divider, type DividerRoom } from "./divider.ts";
@@ -69,13 +70,14 @@ import {
   type HistoryTab,
 } from "./history-tab.ts";
 import { NF, drawn, flagWords } from "./icons.ts";
+import { noteActions } from "./note-actions.ts";
 import { answerLink, createLinksTab, drawLinks, keyLinks, linkKey, LINKS_HELP, linksBox, linksFooter, openLinks, type LinksCache, type LinksTab } from "./links-tab.ts";
 import { markdownLines, rowText, type Lay } from "./markdown.ts";
 import { pageOf } from "./page.ts";
 import { palette, type Palette } from "./palette.ts";
 import type { HelpEntry, HelpSection, Intent, PaneIntent, Screen, ScreenDeps } from "./screen.ts";
-import { EVERYWHERE } from "./screen.ts";
-import { historyBesideColumns, isWide } from "./wide-page.ts";
+import { EVERYWHERE, everywhere } from "./screen.ts";
+import { historyBesideColumns, isWide, pageRect } from "./wide-page.ts";
 import { keepWrap, keyWrap, wrapOf } from "./wrap.ts";
 
 /** What the footer says while `U`'s question waits: it holds the page, so it says the whole footer
@@ -122,19 +124,6 @@ const TAB_KEYS: readonly HelpEntry[] = [
  * it only there. The Diff lists the `tab` its tree answers instead. */
 const TAB_PANES: HelpEntry = ["tab", "switch between the Overview and the History"];
 
-/** The keys every tab answers, in the app's words and the tab's: what `j`/`k` and `gg`/`G` move
- * here, and how the owner gets back out — `h` acts inside the History and the Diff. */
-const everywhere = (scroll: string, ends: string, back = "q h esc"): readonly HelpEntry[] => [
-  ["j k, ↑ ↓", scroll],
-  ["d u, ctrl-d ctrl-u", "half a page"],
-  ["gg / G", ends],
-  ["/", "open Search"],
-  ["R", "reload this Item from GitHub"],
-  ["?", "this help (? or esc closes it)"],
-  [back, "back"],
-  ["ctrl-c", "quit"],
-];
-
 /** The page's own keys on a tab of its own: the tabs themselves, `tab` where the two panes are drawn
  * — everywhere else it does nothing, so the page does not offer it — and that tab's other keys. */
 const pageKeys = (panes: boolean, rest: readonly HelpEntry[]): readonly HelpEntry[] => [
@@ -146,7 +135,7 @@ const pageKeys = (panes: boolean, rest: readonly HelpEntry[]): readonly HelpEntr
 /** The keys, and what each does on the Overview: the ones every tab answers, then the tabs, the split
  * and the keys the body's own links answer. */
 const overviewHelp = (panes: boolean): readonly HelpSection[] => [
-  { name: EVERYWHERE, entries: everywhere("scroll the body", "first line / last line") },
+  { name: EVERYWHERE, entries: everywhere("scroll the body", "first line / last line", { reload: "reload this Item from GitHub" }) },
   {
     name: "Item page",
     entries: pageKeys(panes, [
@@ -162,14 +151,20 @@ const overviewHelp = (panes: boolean): readonly HelpSection[] => [
 
 /** The Diff's overlay: the keys every tab answers, the page's own, then every key the Diff answers. */
 const DIFF_TAB_HELP: readonly HelpSection[] = [
-  { name: EVERYWHERE, entries: everywhere("move in the tree, scroll the diff", "first / last row or line", "q esc") },
+  {
+    name: EVERYWHERE,
+    entries: everywhere("move in the tree, scroll the diff", "first / last row or line", { back: "q esc", reload: "reload this Item from GitHub" }),
+  },
   { name: "Item page", entries: TAB_KEYS },
   ...DIFF_SECTIONS,
 ];
 
 /** The History's overlay: the keys every tab answers, the page's own, then every key the list does. */
 const historyHelp = (panes: boolean): readonly HelpSection[] => [
-  { name: EVERYWHERE, entries: everywhere("move between entries", "first / last entry", "q esc") },
+  {
+    name: EVERYWHERE,
+    entries: everywhere("move between entries", "first / last entry", { back: "q esc", reload: "reload this Item from GitHub" }),
+  },
   {
     name: "Item page",
     entries: pageKeys(panes, [
@@ -356,21 +351,7 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
   const scopeFilesOf = (detail: ItemDetail): readonly ChangedFile[] | null =>
     state.scope.kind === "commit" ? (commitReadOf(state.scope.commit.oid)?.files ?? null) : detail.files;
 
-  /**
-   * What the Diff writes Notes through: the owner at the keyboard writes every row the owner may
-   * write, `fv` writes the agent's through the same store, and `src/notes.ts` owns who may write what.
-   */
-  const diffNotes: NoteActions = {
-    tracked: () => isTracked(),
-    write: (draft, body) => createNote(deps.store, { subject: pullRequestSubject(repo, number), ...draft, author: "owner", body }),
-    reply: (note, body) => reply(deps.store, note, body, "owner"),
-    editNote: (note, body) => editNote(deps.store, note, body),
-    editReply: (id, body) => editReply(deps.store, id, body),
-    deleteNote: (note) => deleteNote(deps.store, note),
-    deleteReply: (id) => deleteReply(deps.store, id),
-    resolve: (note) => resolveNote(deps.store, note),
-    reopen: (note) => reopenNote(deps.store, note),
-  };
+  const diffNotes = noteActions(deps.store, pullRequestSubject(repo, number), isTracked);
 
   /**
    * The Diff's view of a PR's files: the store's remembered choices the first time, and the view's
@@ -436,15 +417,6 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
     return diffView;
   }
 
-  /** The Diff's own state that only `diffKey` tends dies with every key the page answers itself,
-   * because those keys never reach it: a held `z` is half a fold (`z 1 3 space` folds, it does not
-   * finish a `z space`), and `d`'s question has been left behind with the box it was about. */
-  const forgetDiff = (): void => {
-    if (diffView === null) return;
-    diffView.halfZ = false;
-    diffView.deleting = null;
-  };
-
   /** Every Link this Item has, as its page lists and counts them: one row per Item the Links name. */
   const rowsOf = (item: Item): LinkRow[] => linkRows(item, deps.store.incomingLinks(item.repo, item.number));
 
@@ -462,11 +434,6 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
    * columns allow. The keys and the drag go by these, so the first key on a split the page had to
    * clamp still moves the divider the whole step. */
   const drawnSplit = (frame: Frame): number => splitWithin(state.split, splitPage(frame));
-
-  /** The page's own rect: the body's, one column of margin in from each side, and the frame's rows.
-   * The draw takes its columns and where they start from here, and the keys measure the split in
-   * this same rect, so the divider a press takes hold of is the column the frame draws. */
-  const pageRect = (frame: Frame): Rect => ({ x: frame.rect.x + 1, y: frame.rect.y, columns: splitPage(frame), rows: frame.rect.rows });
 
   /** The blank column the split leaves between the page's two panes: the edge the divider stands in,
    * asked of the same page rect the draw splits. */
@@ -809,7 +776,7 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
     // The Diff's tree holds its own drag, and its edge stops drawing with the tree — `t`, or another
     // tab — so that drag ends where the edge does, the same way.
     if (diffView !== null && !((state.tab === "diff" || beside) && diffView.treeShown && detail !== null)) diffView.dragging = false;
-    const rect: Rect = { ...pageRect(frame), y: body.y, rows: body.rows };
+    const rect: Rect = pageRect(frame, body);
     // An Item the page has said is not there has no age to report: the corner ages data, and there is none.
     const corner = state.missing ? null : cornerText(deps.poller.status(), cached?.fetchedAt ?? null, state.reloading, now);
     const item = itemNow();
@@ -993,13 +960,14 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
 
   /** The Diff's answer as the page's, with what a write said put on the notice: the Diff forgets it
    * as the page takes it. */
-  function diffAnswer(view: DiffView, input: Key, frame: Frame): boolean | Intent {
-    const answer = diffKey(view, input);
-    if (view.notice !== null) {
-      state.notice = errorNotice(deps.clock, view.notice);
-      view.notice = null;
-    }
-    return paneAnswer(answer, frame);
+  function answerDiff(view: DiffView, input: Key, frame: Frame): boolean | Intent {
+    return diffAnswer(view, input, frame, {
+      clock: deps.clock,
+      notice: (notice) => {
+        state.notice = notice;
+      },
+      answer: paneAnswer,
+    });
   }
 
   /** Takes the Diff to the file and the line the thread under the History's cursor hangs on. */
@@ -1037,7 +1005,7 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
     // rather than in the Diff's tab below because those keys are the page's — and because the box
     // outlives the Item: a repository untracked under an open box still answers `ctrl+s`, and the
     // refusal it earns closes the box and says why.
-    if (composing() && diffView !== null) return diffAnswer(diffView, input, frame);
+    if (composing() && diffView !== null) return answerDiff(diffView, input, frame);
 
     // `U`'s question holds every key: `y` writes the branch, and anything else cancels.
     if (state.confirming) {
@@ -1067,7 +1035,7 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
       if (!(to === "history" && diffBeside(state.columns))) state.diffOpen = to === "diff";
       state.tab = to;
       state.chord.forget();
-      forgetDiff();
+      forgetDiff(diffView);
       return true;
     };
     // A held `g` waits for its chord; anything else forgets it. The page keeps the one `g` state:
@@ -1075,7 +1043,7 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
     const chord = state.chord.feed(input);
     if (chord === "held") {
       // The page holds this `g`, so the Diff hears nothing of it: `z g space` folds.
-      forgetDiff();
+      forgetDiff(diffView);
       return true;
     }
     if (chord === "gg") {
@@ -1124,13 +1092,13 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
       const deleting = diffView !== null && diffView.deleting !== null;
       // `a` comes back to the whole pull request from a commit's Diff, whichever pane has the keys.
       if (!deleting && plain && alone && input.text === "a") {
-        forgetDiff();
+        forgetDiff(diffView);
         if (diffView !== null) diffView.selection = null;
         return chooseScope(ALL_CHANGES, false);
       }
       const files = scopeFilesOf(detail);
       if (files !== null) {
-        const answer = diffAnswer(diffFor(detail, files), input, frame);
+        const answer = answerDiff(diffFor(detail, files), input, frame);
         if (answer !== false) return answer;
       }
       if (diffOwns(input)) return true;

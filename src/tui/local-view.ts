@@ -6,7 +6,7 @@ import { text, type Frame, type Key, type Rect } from "tui";
 
 import type { ChangedFile, Commit } from "../github/index.ts";
 import { branchChanges, changedFiles, commitChanges, commitsSince, resolveCommit, type LocalBranch } from "../local/index.ts";
-import { commentsOnCommit, createNote, deleteNote, deleteReply, editNote, editReply, notesAsComments, placeNote, reply, resolveNote, reopenNote, WORKING_TREE_ANCHOR, type DiffComment } from "../notes.ts";
+import { commentsOnCommit, notesAsComments, placeNote, WORKING_TREE_ANCHOR, type DiffComment } from "../notes.ts";
 import type { Poller } from "../poller/index.ts";
 import { localBranchSubject, parseRepo } from "../repo-id.ts";
 import {
@@ -14,7 +14,6 @@ import {
   drawPane,
   drawPaneMarks,
   errorNotice,
-  heldNoticeWords,
   splitPanes,
   titleLine,
   type Notice,
@@ -31,14 +30,14 @@ import {
   DIFF_VIEW_SETTING,
   DIFF_WRAP_SETTING,
   createDiffView,
-  diffKey,
+  diffAnswer,
   diffTop,
   drawDiff,
+  forgetDiff,
   placeBoxes,
   treeColumnsFor,
   type DiffRemembered,
   type DiffView,
-  type NoteActions,
 } from "./diff-view.ts";
 import { boxesOf } from "./diff-notes.ts";
 import { paneLog } from "./encode.ts";
@@ -52,8 +51,9 @@ import {
   type LocalHistoryScope,
 } from "./history-tab.ts";
 import { markdownLines, type Lay } from "./markdown.ts";
-import { EVERYWHERE, type HelpEntry, type HelpSection, type Intent, type PaneIntent, type Screen, type ScreenDeps } from "./screen.ts";
-import { historyBesideColumns, isWide } from "./wide-page.ts";
+import { noteActions } from "./note-actions.ts";
+import { EVERYWHERE, everywhere, type HelpEntry, type HelpSection, type Intent, type PaneIntent, type Screen, type ScreenDeps } from "./screen.ts";
+import { historyBesideColumns, isWide, pageRect } from "./wide-page.ts";
 
 /** What the Local branch page says while the branch's snapshot or its files are being read. */
 const LOADING = "loading…";
@@ -308,19 +308,7 @@ export function openLocalBranch(deps: LocalViewDeps, repo: string, branchName: s
     return notesAsComments(store, subject, true, (note) => placeNote(note, changed, oldAnchor) === "inline");
   };
 
-  /** What the Diff writes Notes through: the owner at the keyboard writes every row the owner may
-   * write, `fv` writes the agent's through the same store, and `src/notes.ts` owns who may write what. */
-  const diffNotes: NoteActions = {
-    tracked: () => store.trackedRepositories().includes(repoId),
-    write: (draft, body) => createNote(store, { subject, ...draft, author: "owner", body }),
-    reply: (note, body) => reply(store, note, body, "owner"),
-    editNote: (note, body) => editNote(store, note, body),
-    editReply: (id, body) => editReply(store, id, body),
-    deleteNote: (note) => deleteNote(store, note),
-    deleteReply: (id) => deleteReply(store, id),
-    resolve: (note) => resolveNote(store, note),
-    reopen: (note) => reopenNote(store, note),
-  };
+  const diffNotes = noteActions(store, subject, () => store.trackedRepositories().includes(repoId));
 
   /** The Diff's view of this scope's files, rebuilt only when the scope, the head, the anchors or the
    * files move; its own choices are remembered the way the Item page remembers them. */
@@ -368,12 +356,6 @@ export function openLocalBranch(deps: LocalViewDeps, repo: string, branchName: s
     return diffView;
   }
 
-  const forgetDiff = (): void => {
-    if (diffView === null) return;
-    diffView.halfZ = false;
-    diffView.deleting = null;
-  };
-
   /** Takes a scope from History or `a`, opening the Diff on a narrow terminal where only one tab
    * shows, and keeping the History's keys while the wide page draws both panes. */
   function chooseScope(next: DiffScope): true {
@@ -390,7 +372,7 @@ export function openLocalBranch(deps: LocalViewDeps, repo: string, branchName: s
     const beside = isWide(columns);
     if (tab === "history" && !beside) tab = "diff";
     chord.forget();
-    forgetDiff();
+    forgetDiff(diffView);
     return true;
   }
 
@@ -406,25 +388,18 @@ export function openLocalBranch(deps: LocalViewDeps, repo: string, branchName: s
     return { kind: "copied", url: answer.url };
   };
 
-  const diffAnswer = (view: DiffView, input: Key, frame: Frame): boolean | Intent => {
-    const answer = diffKey(view, input);
-    if (view.notice !== null) {
-      notice = errorNotice(deps.clock, view.notice);
-      view.notice = null;
-    }
-    return paneAnswer(answer, frame);
-  };
+  const answerDiff = (view: DiffView, input: Key, frame: Frame): boolean | Intent =>
+    diffAnswer(view, input, frame, {
+      clock: deps.clock,
+      notice: (next) => {
+        notice = next;
+      },
+      answer: paneAnswer,
+    });
 
   const titleOf = (which: Tab, branch: LocalBranch | null): TabTitle => ({
     number: which === "history" ? "2" : "3",
     words: which === "history" ? `History · ${scopesOf(branch).length + commits.length}` : titleWords(branch),
-  });
-
-  const pageRect = (frame: Frame, body: Rect): Rect => ({
-    x: frame.rect.x + 1,
-    y: body.y,
-    columns: Math.max(0, frame.rect.columns - 2),
-    rows: body.rows,
   });
 
   const pageKeys = (wide: boolean): HelpSection => {
@@ -437,24 +412,14 @@ export function openLocalBranch(deps: LocalViewDeps, repo: string, branchName: s
     return { name: "Local branch page", entries };
   };
 
-  const everywhere = (scroll: string, ends: string): readonly HelpEntry[] => [
-    ["j k, ↑ ↓", scroll],
-    ["d u, ctrl-d ctrl-u", "half a page"],
-    ["gg / G", ends],
-    ["/", "open Search"],
-    ["?", "this help (? or esc closes it)"],
-    ["q esc", "back"],
-    ["ctrl-c", "quit"],
-  ];
-
   const diffHelp = (wide: boolean): readonly HelpSection[] => [
-    { name: EVERYWHERE, entries: everywhere("move in the tree, scroll the diff", "first / last row or line") },
+    { name: EVERYWHERE, entries: everywhere("move in the tree, scroll the diff", "first / last row or line", { back: "q esc" }) },
     pageKeys(wide),
     ...DIFF_SECTIONS,
   ];
 
   const historyHelp = (wide: boolean): readonly HelpSection[] => [
-    { name: EVERYWHERE, entries: everywhere("move between entries", "first / last entry") },
+    { name: EVERYWHERE, entries: everywhere("move between entries", "first / last entry", { back: "q esc" }) },
     pageKeys(wide),
     {
       name: "History",
@@ -566,25 +531,25 @@ export function openLocalBranch(deps: LocalViewDeps, repo: string, branchName: s
     // The composer stands over the whole pane and takes every key, the page's tab numbers, `a`, `R`
     // and `g` chords included, so nothing typed into a Note's body moves the page under it.
     if (composing() && diffView !== null) {
-      return diffAnswer(branch !== null && files !== null ? diffFor(branch, files) : diffView, input, frame);
+      return answerDiff(branch !== null && files !== null ? diffFor(branch, files) : diffView, input, frame);
     }
 
     if (input.name === "mouse") {
       if (diffView === null) return false;
       const canDrag = (tab === "diff" || isWide(columns)) && diffView.treeShown;
-      return canDrag ? diffAnswer(diffView, input, frame) : false;
+      return canDrag ? answerDiff(diffView, input, frame) : false;
     }
 
     const tabTo = (to: Tab): true => {
       tab = to;
       chord.forget();
-      forgetDiff();
+      forgetDiff(diffView);
       return true;
     };
 
     const answer = chord.feed(input);
     if (answer === "held") {
-      forgetDiff();
+      forgetDiff(diffView);
       return true;
     }
     if (answer === "gg") {
@@ -611,7 +576,7 @@ export function openLocalBranch(deps: LocalViewDeps, repo: string, branchName: s
     if (plain && alone && input.text === "a" && !deleting) {
       if (diffView !== null) diffView.selection = null;
       chord.forget();
-      forgetDiff();
+      forgetDiff(diffView);
       return chooseScope(ALL_CHANGES);
     }
 
@@ -626,7 +591,7 @@ export function openLocalBranch(deps: LocalViewDeps, repo: string, branchName: s
 
     if (tab === "diff") {
       if (branch !== null && files !== null) {
-        const answered = diffAnswer(diffFor(branch, files), input, frame);
+        const answered = answerDiff(diffFor(branch, files), input, frame);
         if (answered !== false) return answered;
       }
       if (diffOwns(input)) return true;
@@ -656,7 +621,6 @@ export function openLocalBranch(deps: LocalViewDeps, repo: string, branchName: s
       },
       panes: log.panes(),
     }),
-    footer: () => heldNoticeWords(notice),
     notice: () => notice,
     helpTitle: () => `Keys on the ${tab === "diff" ? "Diff" : "History"}`,
     help: () => (tab === "diff" ? diffHelp(isWide(columns)) : historyHelp(isWide(columns))),

@@ -11,12 +11,14 @@ import { createTestApp } from "tui";
 
 import { EPOCH, fakeClock } from "../fake-clock.ts";
 import type { ChangedFile, Commit, FullItem, ItemDetail, ListedPR, RepoItems } from "../github/index.ts";
+import type { LocalBranch } from "../local/index.ts";
 import { openStore } from "../store/index.ts";
 import { screenStack } from "./app.ts";
 import { POINT_HELP } from "./debug.ts";
 import { homeScreen } from "./home.ts";
 import { itemScreen } from "./item-view.ts";
 import { docSections, keys, type DocSection } from "./keymap-doc.ts";
+import { openLocalBranch } from "./local-view.ts";
 import { PREVIEW_MIN_COLUMNS } from "./preview.ts";
 import { searchScreen } from "./search-screen.ts";
 import type { HelpSection, Screen } from "./screen.ts";
@@ -69,6 +71,22 @@ const listing = (): RepoItems => ({
 const FILES: ChangedFile[] = [
   { path: "src/thing.ts", additions: 1, deletions: 1, patch: "@@ -1,3 +1,4 @@\n same line\n-old line\n+new line\n+another line" },
 ];
+
+/** One Local branch Home lists, so the Local branch page's states are reachable from its row. */
+const LOCAL_BRANCH: LocalBranch = {
+  repository: "acme/busy",
+  branch: "feature",
+  worktreePath: "/tmp/busy-clone",
+  worktreeFolder: "busy-clone",
+  head: "a".repeat(40),
+  baseSha: "b".repeat(40),
+  lastPushed: "c".repeat(40),
+  lastPushedFallback: false,
+  prHeadMissing: false,
+  unpushedCount: 2,
+  dirty: true,
+  prNumber: NUMBER,
+};
 
 /** The PR's head commit: the last one the detail carries, which the Diff names. */
 const HEAD: Commit = {
@@ -138,11 +156,20 @@ const build = async (columns: number): Promise<Tui> => {
     },
   });
   let redraw = (): void => {};
+  // The Local branch row opens the page, and the page then sees the branch withdrawn: this check
+  // reads keys and help, never the worktree's git reads.
+  let localOpen = false;
   const poller = {
     status: () => ({ repos: [], backedOffUntil: null }),
     refreshRepo: async (): Promise<void> => {},
     refreshMissing: (): void => {},
     refreshItem: async (): Promise<boolean> => false,
+    localStatus: () => (localOpen ? [] : [{ repo: "acme/busy", branches: [LOCAL_BRANCH], lastError: null }]),
+    refreshLocal: async (): Promise<void> => {},
+    setOpenLocalBranch: (branch: { repo: string; branch: string } | null): void => {
+      localOpen = branch !== null;
+    },
+    subscribeLocalChanges: (): (() => void) => () => {},
   };
   const common = {
     store: watched,
@@ -155,11 +182,12 @@ const build = async (columns: number): Promise<Tui> => {
   };
   const page = (repo: string, number: number): Screen =>
     itemScreen({ ...common, updateBranch: async () => ({ status: "updated" }) }, repo, number);
-  const stack = screenStack(homeScreen({ ...common, item: page, localBranch: (repo, branch) => page(`${repo}#${branch}`, 0) }), {
+  const localBranch = (repo: string, branch: string): Screen => openLocalBranch({ ...common, poller }, repo, branch);
+  const stack = screenStack(homeScreen({ ...common, item: page, localBranch }), {
     quit: (): void => {},
     clock,
     redraw: (): void => redraw(),
-    search: (under) => searchScreen({ ...common, item: page, localBranch: () => page("acme/busy#local", 0) }, under),
+    search: (under) => searchScreen({ ...common, item: page, localBranch }, under),
     // Debug mode, since pointing is a state of its own: its box is the one the doc's `Debug pointing`
     // heading names, and nothing here saves a comment.
     debug: { sink: (): void => {}, settings: (): Record<string, string> => ({}) },
@@ -221,6 +249,14 @@ const STATES: readonly State[] = [
     reach: ["enter", "3"],
     headings: ["Item page", "Diff", "Diff, tree focused", "Diff, diff focused", "Diff, on a box"],
   },
+  // The Local branch row sits after its matching In-flight PR, so one `j` reaches it from Home's
+  // first row.
+  {
+    name: "the Local branch page's Diff",
+    reach: ["j", "enter"],
+    headings: ["Local branch page", "Diff", "Diff, tree focused", "Diff, diff focused", "Diff, on a box"],
+  },
+  { name: "the Local branch page's History", reach: ["j", "enter", "2"], headings: ["Local branch page", "History"] },
   { name: "Search", reach: ["/"], headings: ["Search"] },
   // `ctrl-o` stops the frame on Home and starts pointing: the app's own box lists the keys that set
   // the rectangle, and the doc names them under `Debug pointing`.
