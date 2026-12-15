@@ -125,11 +125,17 @@ export async function defaultBranch(path: string): Promise<LocalResult<string | 
   return { ok: true, value: ref.startsWith(prefix) ? ref.slice(prefix.length) : ref };
 }
 
-/** Whether `ref` resolves to a commit in the clone's object store. */
-export async function refExists(path: string, ref: string): Promise<LocalResult<boolean>> {
+/** The commit `ref` resolves to in the clone's object store, or null when it does not name one. */
+export async function resolveCommit(path: string, ref: string): Promise<LocalResult<string | null>> {
   const run = await runGit(path, ["rev-parse", "--verify", "--quiet", `${ref}^{commit}`]);
   if (!run.ok) return run;
-  return { ok: true, value: run.exitCode === 0 };
+  return { ok: true, value: run.exitCode === 0 ? run.stdout.trim() : null };
+}
+
+/** Whether `ref` resolves to a commit in the clone's object store. */
+export async function refExists(path: string, ref: string): Promise<LocalResult<boolean>> {
+  const resolved = await resolveCommit(path, ref);
+  return resolved.ok ? { ok: true, value: resolved.value !== null } : resolved;
 }
 
 /** The merge-base of two refs, or null when they share no history. */

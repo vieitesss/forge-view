@@ -5,7 +5,7 @@ import { join } from "node:path";
 
 import type { ChangedFile, Commit } from "../github/index.ts";
 import { failed, gitText, type LocalResult } from "./git.ts";
-import { githubRemote } from "./repo.ts";
+import { githubRemote, resolveCommit } from "./repo.ts";
 
 /** Whether a worktree has staged changes, unstaged changes or untracked files. */
 export interface DirtyState {
@@ -57,9 +57,14 @@ export async function dirtyState(path: string): Promise<LocalResult<DirtyState>>
 
 const COMMIT_FORMAT = "%H%x00%an%x00%cI%x00%s";
 
-/** Commits reachable from HEAD and not from `from`, newest first, in the GitHub commit shape. */
-export async function commitsSince(path: string, from: string): Promise<LocalResult<Commit[]>> {
-  const out = await gitText(path, ["log", `--format=${COMMIT_FORMAT}`, `${from}..HEAD`]);
+/** The empty tree's sha: what a root commit's changes are diffed against. */
+export const EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
+
+/** Commits reachable from HEAD and not from `from`, newest first, in the GitHub commit shape. With no
+ * `from`, every commit reachable from HEAD is listed. */
+export async function commitsSince(path: string, from: string | null): Promise<LocalResult<Commit[]>> {
+  const range = from === null ? "HEAD" : `${from}..HEAD`;
+  const out = await gitText(path, ["log", `--format=${COMMIT_FORMAT}`, range]);
   if (!out.ok) return out;
   const remote = await githubRemote(path);
   if (!remote.ok) return remote;
@@ -138,6 +143,13 @@ const fromSection = (path: string, section: string[] | undefined): ChangedFile =
   return { path, additions, deletions, patch: hunkLines.join("\n") };
 };
 
+/** One commit's changed files against its parent, or against the empty tree for a root commit. */
+export async function commitChanges(path: string, sha: string): Promise<LocalResult<ChangedFile[]>> {
+  const parent = await resolveCommit(path, `${sha}^`);
+  if (!parent.ok) return parent;
+  return changedFiles(path, parent.value ?? EMPTY_TREE, sha);
+}
+
 /** A new file as GitHub would show it: one hunk of additions, null when binary or empty. */
 const untrackedFile = (root: string, path: string): ChangedFile => {
   const bytes = readFileSync(join(root, path));
@@ -182,4 +194,9 @@ export async function changedFiles(path: string, from: string, to: string | null
   if (!root.ok) return root;
   for (const file of parseZList(untracked.value)) files.push(untrackedFile(root.value.trim(), file));
   return { ok: true, value: files };
+}
+
+/** The branch's whole change: from its base to the working tree, or all of HEAD when it has no base. */
+export async function branchChanges(path: string, base: string | null): Promise<LocalResult<ChangedFile[]>> {
+  return changedFiles(path, base ?? EMPTY_TREE, null);
 }

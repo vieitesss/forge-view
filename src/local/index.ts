@@ -9,7 +9,15 @@ export {
   type LocalBranchSnapshot,
   type LocalPullRequest,
 } from "./branches.ts";
-export { changedFiles, commitsSince, dirtyState, type DirtyState } from "./changes.ts";
+export {
+  EMPTY_TREE,
+  branchChanges,
+  changedFiles,
+  commitChanges,
+  commitsSince,
+  dirtyState,
+  type DirtyState,
+} from "./changes.ts";
 export { type LocalError, type LocalErrorKind, type LocalResult } from "./git.ts";
 export {
   commitCount,
@@ -18,6 +26,7 @@ export {
   mainCheckout,
   mergeBase,
   refExists,
+  resolveCommit,
   upstream,
   worktrees,
   type Worktree,
