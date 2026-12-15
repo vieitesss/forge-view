@@ -1,12 +1,16 @@
-// Tracking, untracking and pinning a repository: the one GitHub call the Allowlist asks before it
-// holds a name (ADR 0002, 2026-12-07), the sentence for what leaving the Allowlist would delete,
-// and the pin toggle both terminal screens offer. The command line and the TUI both go through here,
-// so a typo is refused with the same words in both places, and the store gains
-// GitHub's spelling of the name only once GitHub has said the repository exists and the owner can
-// read it.
+// Tracking, untracking and pinning a repository or one Tracked Clone: the one GitHub call the
+// Allowlist asks before it holds a name (ADR 0002, 2026-12-07), the sentence for what leaving the
+// Allowlist would delete, and the pin toggle both terminal screens offer. The command line and the
+// TUI both go through here, so a typo is refused with the same words in both places, and the store
+// gains GitHub's spelling of the name only once GitHub has said the repository exists and the owner
+// can read it.
+
+import { homedir } from "node:os";
+import { resolve } from "node:path";
 
 import { checkRepo, defaultTransport, type GhTransport, type RepoCheck } from "./github/index.ts";
-import { requireRepo } from "./repo-id.ts";
+import { githubRemote, mainCheckout, type LocalError } from "./local/index.ts";
+import { parseRepo, requireRepo } from "./repo-id.ts";
 import type { PinOutcome, Store } from "./store/index.ts";
 
 /**
@@ -37,6 +41,81 @@ export async function track(store: Store, text: string, transport: GhTransport =
 
   store.track(check.repo);
   return { status: "tracked", repo: check.repo };
+}
+
+/**
+ * What tracking a clone did: the Tracked Repository and main checkout it holds, or the words to
+ * show. A repository already on the Allowlist skips GitHub, as `TrackResult` does.
+ */
+export type TrackCloneResult =
+  | { status: "tracked"; repo: string; path: string }
+  | { status: "refused"; message: string }
+  | { status: "not-found"; message: string }
+  | { status: "unreachable"; message: string };
+
+/** Expands a leading `~` and makes `text` an absolute path. */
+const absolutePath = (text: string): string => {
+  const expanded = text === "~" ? homedir() : text.startsWith("~/") ? `${homedir()}${text.slice(1)}` : text;
+  return resolve(expanded);
+};
+
+/** What a clone path refusal says: a missing path or a folder outside git is named plainly. */
+const cloneRefused = (path: string, error: LocalError): string => {
+  if (error.kind === "missing-path") return `no such path: ${path}`;
+  if (error.kind === "not-a-repo") return `not a git repository: ${path}`;
+  return error.message;
+};
+
+type ResolvedClonePath = { ok: true; path: string } | { ok: false; message: string };
+
+/** Expands `text` and resolves it to its main checkout, refusing a path git cannot read. */
+const resolveClonePath = async (text: string): Promise<ResolvedClonePath> => {
+  const path = absolutePath(text);
+  const main = await mainCheckout(path);
+  if (!main.ok) return { ok: false, message: cloneRefused(path, main.error) };
+  return { ok: true, path: main.value };
+};
+
+/**
+ * Tracks the clone at `text`: expanded, made absolute and resolved to its main checkout, its GitHub
+ * remote names the repository, that repository is tracked when it is not already on the Allowlist,
+ * and the clone is added. Never writes to the clone.
+ */
+export async function trackClone(
+  store: Store,
+  text: string,
+  transport: GhTransport = defaultTransport,
+): Promise<TrackCloneResult> {
+  const resolved = await resolveClonePath(text);
+  if (!resolved.ok) return { status: "refused", message: resolved.message };
+  const path = resolved.path;
+  const remote = await githubRemote(path);
+  if (!remote.ok) return { status: "refused", message: cloneRefused(path, remote.error) };
+  if (remote.value === null) return { status: "refused", message: `no GitHub remote: ${path}` };
+  const repo = parseRepo(remote.value);
+  if (repo === null) return { status: "refused", message: `not an owner/name pair: ${JSON.stringify(remote.value)}` };
+  const tracked = await track(store, repo.display, transport);
+  if (tracked.status !== "tracked") return tracked;
+  store.trackClone(tracked.repo, path);
+  return { status: "tracked", repo: tracked.repo, path };
+}
+
+/** What untracking one clone did: the main checkout path it forgot, or the words to show. */
+export type UntrackCloneResult =
+  | { status: "untracked"; path: string }
+  | { status: "refused"; message: string };
+
+/**
+ * Untracks one Tracked Clone by its path, expanded and resolved to its main checkout. The repository
+ * and its other Tracked Clones stay, and files on disk are never touched.
+ */
+export async function untrackClone(store: Store, text: string): Promise<UntrackCloneResult> {
+  const resolved = await resolveClonePath(text);
+  if (!resolved.ok) return { status: "refused", message: resolved.message };
+  if (!store.untrackClone(resolved.path)) {
+    return { status: "refused", message: `${resolved.path} is not a Tracked Clone` };
+  }
+  return { status: "untracked", path: resolved.path };
 }
 
 /**
