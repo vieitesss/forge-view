@@ -20,6 +20,22 @@ export const READ_ONLY_SUBCOMMANDS = [
 
 const ALLOWED = new Set<string>(READ_ONLY_SUBCOMMANDS);
 
+const isPlainArg = (arg: string | undefined): arg is string =>
+  arg !== undefined && arg.length > 0 && !arg.startsWith("-");
+
+/**
+ * The read-only forms allowed for subcommands that also have write forms: only the reads this
+ * module makes. Anything else — `remote add`, `symbolic-ref HEAD <ref>`, `worktree add` — is
+ * refused before git runs.
+ */
+const READ_ONLY_FORMS: Record<string, (args: readonly string[]) => boolean> = {
+  remote: (args) =>
+    (args.length === 1 && args[0] === "-v") ||
+    (args.length === 2 && args[0] === "get-url" && isPlainArg(args[1])),
+  "symbolic-ref": (args) => args.length === 2 && args[0] === "--quiet" && isPlainArg(args[1]),
+  worktree: (args) => args.length === 2 && args[0] === "list" && args[1] === "--porcelain",
+};
+
 export type LocalErrorKind = "refused" | "missing-path" | "not-a-repo" | "git-failed";
 
 export interface LocalError {
@@ -46,6 +62,10 @@ export async function runGit(cwd: string, argv: readonly string[]): Promise<GitR
   const [subcommand, ...args] = argv;
   if (subcommand === undefined || !ALLOWED.has(subcommand)) {
     return failed("refused", `git ${subcommand ?? ""} is not a read-only subcommand allowed here`);
+  }
+  const form = READ_ONLY_FORMS[subcommand];
+  if (form !== undefined && !form(args)) {
+    return failed("refused", `git ${subcommand} ${args.join(" ")} is not a read-only form allowed here`);
   }
   if (!existsSync(cwd)) return failed("missing-path", `no such path: ${cwd}`);
   if (!statSync(cwd).isDirectory()) return failed("not-a-repo", `not a git checkout: ${cwd}`);
