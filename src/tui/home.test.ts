@@ -2182,6 +2182,55 @@ test("enter and l on a Local branch row say the page is not there yet, and the n
   expect(screen.press("l")).toContain("Local branch page is not there yet");
 });
 
+test("the Preview shows a dirty Local branch's details from the row alone", () => {
+  const branch = localBranch("acme/busy", "feature", {
+    worktreePath: "/tmp/busy/feature",
+    baseSha: "1234567890abcdef1234567890abcdef12345678",
+    unpushedCount: 3,
+    dirty: true,
+    prNumber: 7,
+  });
+  const screen = show({ local: () => [{ repo: "acme/busy", branches: [branch], lastError: null }] });
+  screen.store.track("acme/busy");
+
+  const lines = screen.screen();
+  const top = lines.findIndex((line) => line.includes("┌ Preview ─"));
+
+  expect(top).toBeGreaterThan(0);
+  expect(lines[top + 1]).toContain("feature · acme/busy");
+  expect(lines[top + 2]).toContain("/tmp/busy/feature");
+  expect(lines[top + 3]).toContain("base 1234567");
+  expect(lines[top + 4]).toContain("3 unpushed");
+  expect(lines[top + 5]).toContain("uncommitted changes");
+  expect(lines[top + 6]).toContain("PR #7");
+  expect(lines[top + 3]).not.toContain("1234567890abcdef");
+});
+
+test("the Preview shows a clean Local branch without an upstream or PR", () => {
+  const branch = localBranch("acme/busy", "clean-branch", {
+    worktreePath: "/tmp/busy/clean",
+    baseSha: null,
+    lastPushed: null,
+    unpushedCount: 0,
+    dirty: false,
+    prNumber: null,
+  });
+  const screen = show({ local: () => [{ repo: "acme/busy", branches: [branch], lastError: null }] });
+  screen.store.track("acme/busy");
+
+  const lines = screen.screen();
+  const top = lines.findIndex((line) => line.includes("┌ Preview ─"));
+  const shown = lines.slice(top + 1, top + 7).join("\n");
+
+  expect(lines[top + 1]).toContain("clean-branch · acme/busy");
+  expect(lines[top + 2]).toContain("/tmp/busy/clean");
+  expect(lines[top + 3]).toContain("base no merge-base");
+  expect(shown).toContain("no upstream");
+  expect(shown).toContain("clean");
+  expect(shown).not.toContain("unpushed");
+  expect(shown).not.toContain("PR #");
+});
+
 test("a Debug comment writes each Local branch row with its own kind", async () => {
   const branches = [localBranch("acme/busy", "feature", { dirty: true })];
   const screen = show({ debug: true, local: () => [{ repo: "acme/busy", branches, lastError: null }] });

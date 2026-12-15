@@ -20,7 +20,7 @@ import { createLinksOverlay, LINKS_HELP } from "./links-tab.ts";
 import { ITEM_ROWS, createListScreen, listColumns, tabHint, type ListSpec, type PaneFocus } from "./list-screen.ts";
 import { markdownLines } from "./markdown.ts";
 import { palette } from "./palette.ts";
-import { drawPreview, drawRepoPreview, previewSubject, repoPreview } from "./preview.ts";
+import { drawLocalBranchPreview, drawPreview, drawRepoPreview, previewSubject, repoPreview } from "./preview.ts";
 import { repoScreen } from "./repo-view.ts";
 import type { HelpEntry, HelpSection, HomePoller, Intent, ItemOpener, Screen, ScreenDeps } from "./screen.ts";
 import { EVERYWHERE } from "./screen.ts";
@@ -246,14 +246,16 @@ export function homeScreen(deps: HomeDeps): Screen {
       // `tab` moves the keys into the Preview beside the list and back.
       tabFocus: true,
       // A repository's header has no Item to preview: the Preview says what the store already holds
-      // for it, and fetches nothing of its own.
+      // for it, and fetches nothing of its own. A Local branch row's Preview reads the snapshot it
+      // already holds, so it runs no git either.
       beside: (frame, box, stop, now, view, focused, sink) => {
         const repository = stop?.kind === "header" ? repoPreview(deps.store, stop.repo) : null;
-        const local = stop?.kind === "local-branch";
-        state.repoPreview = repository !== null || local;
+        const branch = stop?.kind === "local-branch" ? stop.branch : null;
+        state.repoPreview = repository !== null || branch !== null;
         if (repository) drawRepoPreview(frame, box, repository, now, view, focused, sink);
+        else if (branch) drawLocalBranchPreview(frame, box, branch, view, focused, sink);
         else drawPreview(frame, box, previewSubject(deps.store, stop?.kind === "item" ? stop : null), now, lines, view, focused, sink);
-        return !repository && !local;
+        return repository === null && branch === null;
       },
     },
     deps,
