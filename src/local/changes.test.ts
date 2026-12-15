@@ -1,4 +1,4 @@
-import { afterEach, expect, test } from "bun:test";
+import { afterAll, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
 import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, relative } from "node:path";
@@ -17,21 +17,12 @@ import {
   upstream,
   worktrees,
 } from "./index.ts";
-import { throwawayRepo, type ThrowawayRepo } from "./throwaway.ts";
+import { throwawayRepo } from "./throwaway.ts";
 
-const repos: ThrowawayRepo[] = [];
-afterEach(() => {
-  for (const repo of repos.splice(0)) repo.cleanup();
-});
-
-const tempRepo = (): ThrowawayRepo => {
-  const repo = throwawayRepo();
-  repos.push(repo);
-  return repo;
-};
+const repo = throwawayRepo();
+afterAll(() => repo.cleanup());
 
 test("dirtyState separates staged, unstaged and untracked, and ignores what .gitignore excludes", async () => {
-  const repo = tempRepo();
   expect(await dirtyState(repo.worktree)).toEqual({
     ok: true,
     value: { staged: true, unstaged: true, untracked: true, dirty: true },
@@ -48,7 +39,6 @@ test("dirtyState separates staged, unstaged and untracked, and ignores what .git
 });
 
 test("commitsSince lists local commits newest first in the GitHub commit shape", async () => {
-  const repo = tempRepo();
   const result = await commitsSince(repo.worktree, repo.pushedSha);
   expect(result.ok).toBe(true);
   if (!result.ok) return;
@@ -71,7 +61,6 @@ test("commitsSince lists local commits newest first in the GitHub commit shape",
 });
 
 test("changedFiles between two refs gives GitHub-shaped patches and null for binary files", async () => {
-  const repo = tempRepo();
   const result = await changedFiles(repo.worktree, repo.baseSha, "HEAD");
   expect(result.ok).toBe(true);
   if (!result.ok) return;
@@ -95,7 +84,6 @@ test("changedFiles between two refs gives GitHub-shaped patches and null for bin
 });
 
 test("changedFiles against the working tree adds staged, unstaged and untracked files, not ignored ones", async () => {
-  const repo = tempRepo();
   writeFileSync(join(repo.worktree, "image.bin"), Buffer.from([0, 1, 0]));
   const result = await changedFiles(repo.worktree, "HEAD", null);
   expect(result.ok).toBe(true);
@@ -137,7 +125,6 @@ const snapshot = (root: string): Record<string, string> => {
 };
 
 test("every read leaves refs, index and working trees byte-for-byte unchanged", async () => {
-  const repo = tempRepo();
   const before = snapshot(repo.root);
   const results = [
     await mainCheckout(repo.worktree),

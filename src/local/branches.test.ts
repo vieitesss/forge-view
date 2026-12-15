@@ -1,25 +1,22 @@
-import { afterEach, expect, test } from "bun:test";
-import { writeFileSync } from "node:fs";
+import { afterAll, expect, test } from "bun:test";
+import { rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { localBranches, type LocalBranch, type LocalPullRequest } from "./index.ts";
 import { gitIn, throwawayRepo, type ThrowawayRepo } from "./throwaway.ts";
 
-const repos: ThrowawayRepo[] = [];
-afterEach(() => {
-  for (const repo of repos.splice(0)) repo.cleanup();
-});
+const repo = throwawayRepo();
+afterAll(() => repo.cleanup());
 
-const tempRepo = (): ThrowawayRepo => {
-  const repo = throwawayRepo();
-  repos.push(repo);
-  return repo;
+const addWorktree = (target: ThrowawayRepo, branch: string, name: string): string => {
+  const path = join(target.root, name);
+  gitIn(target.main, ["worktree", "add", "-q", "-b", branch, path]);
+  return path;
 };
 
-const addWorktree = (repo: ThrowawayRepo, branch: string, name: string): string => {
-  const path = join(repo.root, name);
-  gitIn(repo.main, ["worktree", "add", "-q", "-b", branch, path]);
-  return path;
+const removeWorktree = (target: ThrowawayRepo, path: string, branch: string): void => {
+  gitIn(target.main, ["worktree", "remove", "--force", path]);
+  gitIn(target.main, ["branch", "-D", branch]);
 };
 
 const commitFile = (cwd: string, name: string, text: string): string => {
@@ -50,7 +47,6 @@ const only = (branches: LocalBranch[], branch: string): LocalBranch => {
 };
 
 test("the feature worktree is a Local branch on its upstream; clean main and detached checkouts are omitted", async () => {
-  const repo = tempRepo();
   const branches = await read(repo);
 
   expect(branches).toHaveLength(1);
@@ -73,73 +69,84 @@ test("the feature worktree is a Local branch on its upstream; clean main and det
 });
 
 test("the main checkout is a Local branch once it has uncommitted changes", async () => {
-  const repo = tempRepo();
-  writeFileSync(join(repo.main, "notes.txt"), "notes\n");
-  const branches = await read(repo);
-
-  expect(only(branches, "main")).toEqual({
-    repository: repo.remote,
-    branch: "main",
-    worktreePath: repo.main,
-    worktreeFolder: "main",
-    head: repo.baseSha,
-    baseSha: repo.baseSha,
-    lastPushed: "origin/main",
-    lastPushedFallback: false,
-    prHeadMissing: false,
-    unpushedCount: 0,
-    dirty: true,
-    prNumber: null,
-  });
+  const notes = join(repo.main, "notes.txt");
+  writeFileSync(notes, "notes\n");
+  try {
+    const branches = await read(repo);
+    expect(only(branches, "main")).toEqual({
+      repository: repo.remote,
+      branch: "main",
+      worktreePath: repo.main,
+      worktreeFolder: "main",
+      head: repo.baseSha,
+      baseSha: repo.baseSha,
+      lastPushed: "origin/main",
+      lastPushedFallback: false,
+      prHeadMissing: false,
+      unpushedCount: 0,
+      dirty: true,
+      prNumber: null,
+    });
+  } finally {
+    rmSync(notes, { force: true });
+  }
 });
 
 test("a detached HEAD with work is listed under its short sha", async () => {
-  const repo = tempRepo();
-  writeFileSync(join(repo.detached, "detached.txt"), "detached\n");
-  const branches = await read(repo);
-
-  expect(only(branches, repo.detachedSha.slice(0, 7))).toEqual({
-    repository: repo.remote,
-    branch: repo.detachedSha.slice(0, 7),
-    worktreePath: repo.detached,
-    worktreeFolder: "detached",
-    head: repo.detachedSha,
-    baseSha: repo.baseSha,
-    lastPushed: null,
-    lastPushedFallback: false,
-    prHeadMissing: false,
-    unpushedCount: 0,
-    dirty: true,
-    prNumber: null,
-  });
+  const notes = join(repo.detached, "detached.txt");
+  writeFileSync(notes, "detached\n");
+  try {
+    const branches = await read(repo);
+    expect(only(branches, repo.detachedSha.slice(0, 7))).toEqual({
+      repository: repo.remote,
+      branch: repo.detachedSha.slice(0, 7),
+      worktreePath: repo.detached,
+      worktreeFolder: "detached",
+      head: repo.detachedSha,
+      baseSha: repo.baseSha,
+      lastPushed: null,
+      lastPushedFallback: false,
+      prHeadMissing: false,
+      unpushedCount: 0,
+      dirty: true,
+      prNumber: null,
+    });
+  } finally {
+    rmSync(notes, { force: true });
+  }
 });
 
 test("a clean worktree is listed only when it has commits beyond its base", async () => {
-  const repo = tempRepo();
   const sameAsBase = addWorktree(repo, "at-base", "at-base");
-  const head = commitFile(sameAsBase, "work.txt", "work\n");
-  const branches = await read(repo);
-
-  expect(only(branches, "at-base")).toEqual({
-    repository: repo.remote,
-    branch: "at-base",
-    worktreePath: sameAsBase,
-    worktreeFolder: "at-base",
-    head,
-    baseSha: repo.baseSha,
-    lastPushed: null,
-    lastPushedFallback: false,
-    prHeadMissing: false,
-    unpushedCount: 0,
-    dirty: false,
-    prNumber: null,
-  });
-  const cleanAtBase = addWorktree(repo, "clean-at-base", "clean-at-base");
-  expect((await read(repo)).some((branch) => branch.worktreePath === cleanAtBase)).toBe(false);
+  const cleanAtBase = join(repo.root, "clean-at-base");
+  let cleanAdded = false;
+  try {
+    const head = commitFile(sameAsBase, "work.txt", "work\n");
+    const branches = await read(repo);
+    expect(only(branches, "at-base")).toEqual({
+      repository: repo.remote,
+      branch: "at-base",
+      worktreePath: sameAsBase,
+      worktreeFolder: "at-base",
+      head,
+      baseSha: repo.baseSha,
+      lastPushed: null,
+      lastPushedFallback: false,
+      prHeadMissing: false,
+      unpushedCount: 0,
+      dirty: false,
+      prNumber: null,
+    });
+    addWorktree(repo, "clean-at-base", "clean-at-base");
+    cleanAdded = true;
+    expect((await read(repo)).some((branch) => branch.worktreePath === cleanAtBase)).toBe(false);
+  } finally {
+    if (cleanAdded) removeWorktree(repo, cleanAtBase, "clean-at-base");
+    removeWorktree(repo, sameAsBase, "at-base");
+  }
 });
 
 test("a PR matches by head branch, takes its base branch and its head oid as the last pushed commit", async () => {
-  const repo = tempRepo();
   gitIn(repo.main, ["update-ref", "refs/remotes/origin/develop", repo.pushedSha]);
   const branches = await read(repo, [
     { number: 42, headRefName: "feature", headRefOid: repo.pushedSha, baseRefName: "develop" },
@@ -162,7 +169,6 @@ test("a PR matches by head branch, takes its base branch and its head oid as the
 });
 
 test("a PR head not fetched falls back to origin/<branch>, and is marked missing when that ref is absent too", async () => {
-  const repo = tempRepo();
   const fallback = await read(repo, [
     { number: 7, headRefName: "feature", headRefOid: "f".repeat(40), baseRefName: null },
   ]);
@@ -175,23 +181,26 @@ test("a PR head not fetched falls back to origin/<branch>, and is marked missing
   });
 
   const localOnly = addWorktree(repo, "local-only", "local-only");
-  commitFile(localOnly, "local.txt", "local\n");
-  const missing = await read(repo, [
-    { number: 8, headRefName: "local-only", headRefOid: "e".repeat(40), baseRefName: null },
-  ]);
-  expect(only(missing, "local-only")).toMatchObject({
-    lastPushed: null,
-    lastPushedFallback: false,
-    prHeadMissing: true,
-    unpushedCount: 0,
-    dirty: false,
-    baseSha: repo.baseSha,
-    prNumber: 8,
-  });
+  try {
+    commitFile(localOnly, "local.txt", "local\n");
+    const missing = await read(repo, [
+      { number: 8, headRefName: "local-only", headRefOid: "e".repeat(40), baseRefName: null },
+    ]);
+    expect(only(missing, "local-only")).toMatchObject({
+      lastPushed: null,
+      lastPushedFallback: false,
+      prHeadMissing: true,
+      unpushedCount: 0,
+      dirty: false,
+      baseSha: repo.baseSha,
+      prNumber: 8,
+    });
+  } finally {
+    removeWorktree(repo, localOnly, "local-only");
+  }
 });
 
 test("with no PR, upstream is the last pushed commit and a branch with no upstream has none", async () => {
-  const repo = tempRepo();
   const branches = await read(repo);
   expect(only(branches, "feature")).toMatchObject({
     lastPushed: "origin/feature",
@@ -200,26 +209,33 @@ test("with no PR, upstream is the last pushed commit and a branch with no upstre
   });
 
   const bare = addWorktree(repo, "bare", "bare");
-  const head = commitFile(bare, "bare.txt", "bare\n");
-  expect(only(await read(repo), "bare")).toEqual({
-    repository: repo.remote,
-    branch: "bare",
-    worktreePath: bare,
-    worktreeFolder: "bare",
-    head,
-    baseSha: repo.baseSha,
-    lastPushed: null,
-    lastPushedFallback: false,
-    prHeadMissing: false,
-    unpushedCount: 0,
-    dirty: false,
-    prNumber: null,
-  });
+  try {
+    const head = commitFile(bare, "bare.txt", "bare\n");
+    expect(only(await read(repo), "bare")).toEqual({
+      repository: repo.remote,
+      branch: "bare",
+      worktreePath: bare,
+      worktreeFolder: "bare",
+      head,
+      baseSha: repo.baseSha,
+      lastPushed: null,
+      lastPushedFallback: false,
+      prHeadMissing: false,
+      unpushedCount: 0,
+      dirty: false,
+      prNumber: null,
+    });
+  } finally {
+    removeWorktree(repo, bare, "bare");
+  }
 });
 
 test("the cached default branch is the base when origin/HEAD is not set", async () => {
-  const repo = tempRepo();
   gitIn(repo.main, ["symbolic-ref", "-d", "refs/remotes/origin/HEAD"]);
-  const branches = await read(repo, [], repo.defaultBranch);
-  expect(only(branches, "feature").baseSha).toBe(repo.baseSha);
+  try {
+    const branches = await read(repo, [], repo.defaultBranch);
+    expect(only(branches, "feature").baseSha).toBe(repo.baseSha);
+  } finally {
+    gitIn(repo.main, ["symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main"]);
+  }
 });

@@ -1,24 +1,15 @@
-import { afterEach, expect, test } from "bun:test";
+import { afterAll, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { runGit } from "./git.ts";
-import { throwawayRepo, type ThrowawayRepo } from "./throwaway.ts";
+import { throwawayRepo } from "./throwaway.ts";
 
-const repos: ThrowawayRepo[] = [];
-afterEach(() => {
-  for (const repo of repos.splice(0)) repo.cleanup();
-});
-
-const tempRepo = (): ThrowawayRepo => {
-  const repo = throwawayRepo();
-  repos.push(repo);
-  return repo;
-};
+const repo = throwawayRepo();
+afterAll(() => repo.cleanup());
 
 test("refuses a subcommand outside the read-only allowlist without running it", async () => {
-  const repo = tempRepo();
   for (const subcommand of ["fetch", "commit", "checkout", "stash", "update-index", "gc", "push", "add", "reset"]) {
     const result = await runGit(repo.main, [subcommand]);
     expect(result.ok).toBe(false);
@@ -27,7 +18,6 @@ test("refuses a subcommand outside the read-only allowlist without running it", 
 });
 
 test("reads status through the allowlisted runner", async () => {
-  const repo = tempRepo();
   const result = await runGit(repo.worktree, ["status", "--porcelain"]);
   expect(result.ok).toBe(true);
   if (result.ok) {
@@ -37,7 +27,6 @@ test("reads status through the allowlisted runner", async () => {
 });
 
 test("returns typed failures for a missing path and a folder that is not a repository", async () => {
-  const repo = tempRepo();
   const missing = await runGit(join(repo.root, "no-such-folder"), ["rev-parse", "--git-dir"]);
   expect(missing.ok).toBe(false);
   if (!missing.ok) expect(missing.error.kind).toBe("missing-path");
