@@ -12,8 +12,8 @@ import {
   drawClosedTab,
   drawPane,
   drawPaneMarks,
-  noticeOf,
-  noticeWords,
+  errorNotice,
+  heldNoticeWords,
   splitPanes,
   titleLine,
   type Notice,
@@ -237,12 +237,12 @@ export function openLocalBranch(deps: LocalViewDeps, repo: string, branchName: s
         pushedSha = nextPushed?.ok === true ? nextPushed.value : null;
         historyFor = wantedHistoryFor;
       }
-      if (failure !== null) notice = noticeOf(deps.clock, `could not read changes: ${failure}`);
+      if (failure !== null) notice = errorNotice(deps.clock, `could not read changes: ${failure}`);
     } catch (error: unknown) {
       if (stopped || id !== loadId) return;
       if (wantFiles) filesFor = wantedFilesFor;
       if (wantHistory) historyFor = wantedHistoryFor;
-      notice = noticeOf(deps.clock, `could not read changes: ${wordsOf(error)}`);
+      notice = errorNotice(deps.clock, `could not read changes: ${wordsOf(error)}`);
     }
     loadingFor = null;
     deps.redraw();
@@ -348,7 +348,7 @@ export function openLocalBranch(deps: LocalViewDeps, repo: string, branchName: s
   const diffAnswer = (view: DiffView, input: Key, frame: Frame): boolean | Intent => {
     const answer = diffKey(view, input);
     if (view.notice !== null) {
-      notice = noticeOf(deps.clock, view.notice);
+      notice = errorNotice(deps.clock, view.notice);
       view.notice = null;
     }
     return paneAnswer(answer, frame);
@@ -556,7 +556,7 @@ export function openLocalBranch(deps: LocalViewDeps, repo: string, branchName: s
 
     if (tab === "diff") {
       if (plain && alone && input.text === "c" && !deleting) {
-        notice = noticeOf(deps.clock, NOTES_REFUSED);
+        notice = errorNotice(deps.clock, NOTES_REFUSED);
         return true;
       }
       if (branch !== null && files !== null) {
@@ -590,7 +590,8 @@ export function openLocalBranch(deps: LocalViewDeps, repo: string, branchName: s
       },
       panes: log.panes(),
     }),
-    footer: () => noticeWords(notice, deps.clock()),
+    footer: () => heldNoticeWords(notice),
+    notice: () => notice,
     helpTitle: () => `Keys on the ${tab === "diff" ? "Diff" : "History"}`,
     help: () => (tab === "diff" ? diffHelp(isWide(columns)) : historyHelp(isWide(columns))),
     wantsMouse: () => (tab === "diff" || isWide(columns)) && diffView !== null && diffView.treeShown,

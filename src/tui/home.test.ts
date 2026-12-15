@@ -2176,7 +2176,8 @@ test("enter and l on a Local branch row say the page is not there yet, and the n
 
   const entered = screen.press("enter");
   expect(entered).toContain("Local branch page is not there yet");
-  expect(screen.screen().at(-1)?.trimEnd()).toContain("Local branch page is not there yet");
+  expect(entered).toContain("╭  Notice  ");
+  expect(screen.screen().at(-1)?.trimEnd()).not.toContain("Local branch page is not there yet");
   expect(screen.press("j")).not.toContain("Local branch page is not there yet");
   expect(screen.press("l")).toContain("Local branch page is not there yet");
 });

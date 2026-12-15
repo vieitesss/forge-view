@@ -367,14 +367,16 @@ test("`enter` on the offer to track tracks it, asks the poller and opens its Rep
   expect(back.split("\n")[0]).toContain("Home");
 });
 
-test("a Track GitHub would not make says why in the footer, until the next key", async () => {
+test("a Track GitHub would not make says why in an Error popup, until the next key", async () => {
   const tui = await busy({ githubTransport: refusing() });
   await tui.press("/");
   await tui.type("acme/nope");
 
   const refused = await tui.press("enter");
 
+  expect(refused).toContain("╭  Error  ");
   expect(refused).toContain("acme/nope not found, or you have no access");
+  expect(refused.split("\n").at(-1)).not.toContain("not found, or you have no access");
   expect(tui.store.trackedRepositories()).not.toContain("acme/nope");
 
   // The next key puts the words away and the sketch's footer is back.
@@ -383,12 +385,14 @@ test("a Track GitHub would not make says why in the footer, until the next key",
   expect(next).toContain(SEARCH_FOOTER);
 });
 
-test("a Track GitHub would not make leaves the footer on its own once its time is up", async () => {
+test("a Track GitHub would not make leaves the popup on its own once its time is up", async () => {
   const tui = await busy({ githubTransport: refusing() });
   await tui.press("/");
   await tui.type("acme/nope");
 
-  expect(await tui.press("enter")).toContain("acme/nope not found, or you have no access");
+  const refused = await tui.press("enter");
+  expect(refused).toContain("acme/nope not found, or you have no access");
+  expect(refused.split("\n").at(-1)).toContain(SEARCH_FOOTER);
 
   // Where the deadline falls is chrome.ts's rule: here the sketch just reads it on a draw, and the
   // frame past it has its own footer back, with no key pressed.
@@ -426,7 +430,7 @@ test("a second `enter` while the offer's Track is in flight tracks it once", asy
   expect(text.split("\n")[0]).toContain("Home › acme/new");
 });
 
-test("a Track the transport threw out of says why in the footer, until the next key", async () => {
+test("a Track the transport threw out of says why in an Error popup, until the next key", async () => {
   const tui = await busy({
     githubTransport: async () => {
       throw new Error("gh threw");
@@ -437,7 +441,9 @@ test("a Track the transport threw out of says why in the footer, until the next 
 
   const refused = await tui.press("enter");
 
+  expect(refused).toContain("╭  Error  ");
   expect(refused).toContain("Couldn't reach GitHub, try again");
+  expect(refused.split("\n").at(-1)).not.toContain("Couldn't reach GitHub");
   expect(tui.store.trackedRepositories()).not.toContain("acme/new");
 
   const next = await tui.press("tab");
@@ -516,6 +522,7 @@ test("a path query offers to track its clone, and enter tracks its repository fi
   await atTransport;
   const running = await tui.text();
   expect(running).toContain(`Tracking clone ${repo.main}`);
+  expect(running.split("\n").at(-1)).toContain(`Tracking clone ${repo.main}`);
   expect(tui.store.trackedRepositories()).not.toContain(repo.remote);
   expect(tui.store.clones(repo.remote)).toEqual([]);
 
@@ -526,11 +533,13 @@ test("a path query offers to track its clone, and enter tracks its repository fi
   expect(tui.store.clones(repo.remote)).toEqual([repo.main]);
   expect(tui.refreshed).toContain(repo.remote);
   // The notice names the clone and its repository, and Search stays open with the clone now tracked.
+  expect(tracked).toContain("╭  Notice  ");
   expect(tracked).toContain(`Tracked clone ${repo.main} in ${repo.remote}`);
+  expect(tracked.split("\n").at(-1)).not.toContain(`Tracked clone ${repo.main} in ${repo.remote}`);
   expect(tracked).toContain(`/ ${repo.main}`);
 });
 
-test("a path that is not a clone says why in the footer, until its time is up", async () => {
+test("a path that is not a clone says why in an Error popup, until its time is up", async () => {
   const tui = await busy();
   const missing = join("/", "forge-view-no-such-clone", String(process.pid));
   await tui.press("/");
@@ -538,7 +547,9 @@ test("a path that is not a clone says why in the footer, until its time is up", 
   expect(offered).toContain("Track this clone");
 
   const refused = await tui.press("enter");
+  expect(refused).toContain("╭  Error  ");
   expect(refused).toContain(`no such path: ${missing}`);
+  expect(refused.split("\n").at(-1)).not.toContain(`no such path: ${missing}`);
   expect(tui.store.trackedRepositories()).not.toContain("acme/widgets");
   expect(refused).toContain(`/ ${missing}`);
 
@@ -561,7 +572,9 @@ test("a tracked clone row says it is tracked, and enter only says so again", asy
   expect(shown).toContain("tracked");
 
   const text = await tui.press("enter");
+  expect(text).toContain("╭  Notice  ");
   expect(text).toContain(`Tracked clone ${repo.main}`);
+  expect(text.split("\n").at(-1)).not.toContain(`Tracked clone ${repo.main}`);
   expect(text).toContain(`/ ${repo.main}`);
   expect(tui.store.clones(repo.remote)).toEqual([repo.main]);
 });
@@ -606,7 +619,9 @@ test("a refused untrack of a clone says why as a notice and leaves it tracked", 
 
   const refused = await tui.press("y");
 
+  expect(refused).toContain("╭  Error  ");
   expect(refused).toContain(`no such path: ${missing}`);
+  expect(refused.split("\n").at(-1)).not.toContain(`no such path: ${missing}`);
   expect(tui.store.clones("acme/widgets")).toEqual([missing]);
   expect(refused).toContain(`/ ${missing}`);
 
