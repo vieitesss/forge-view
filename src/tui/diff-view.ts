@@ -15,7 +15,7 @@ import { inkFor, type Ink } from "../diff-ink.ts";
 import { MARK, pairRows, parsePatch, startsOpen, type Row } from "../diff.ts";
 import type { ChangedFile } from "../github/index.ts";
 import { whenHighlighted, type Token } from "../highlight.ts";
-import { BASE_ANCHOR, linesOn, noteId, openNote, ownerWrote, type DiffComment, type NoteAnswer, type NoteDraft, type NoteSide, type NoteWrite } from "../notes.ts";
+import { BASE_ANCHOR, WORKING_TREE_ANCHOR, linesOn, noteId, openNote, ownerWrote, type DiffComment, type NoteAnswer, type NoteDraft, type NoteSide, type NoteWrite } from "../notes.ts";
 import { cutCells, spacesForTabs, stretchStarts, tailOf } from "./cells.ts";
 import { drawPane, drawPaneMarks, splitPanes, titleLine, type TabTitle } from "./chrome.ts";
 import { NEEDS_BODY, composeKey, composerBox, linesNamed, startComposer, type ComposeAnswer, type ComposeSave, type ComposeTitle, type Composer } from "./composer.ts";
@@ -191,9 +191,13 @@ export interface DiffView {
   notes: NoteActions | null;
   /** The row `d` asked to delete: `y` deletes it and any other key leaves it as it stands. */
   deleting: DeleteTarget | null;
-  /** The commit a Note is anchored to — the PR's head — since that is what says later whether the lines
-   * it was written on still stand. Null without one, and then `c` writes nothing. */
+  /** The commit a Note's right side is anchored to — the PR's head, or the commit this Diff shows —
+   * since that is what says later whether the lines it was written on still stand. Null without one,
+   * and then `c` writes nothing. */
   head: string | null;
+  /** The Anchor a Note's old side takes — the PR's base, or the parent of the commit this Diff shows.
+   * Null when the commit has no parent, and then `c` writes nothing on its old side. */
+  oldAnchor: string | null;
   /** The box a write just put in the Diff — `n12` — which the next draw puts the cursor on: the boxes
    * arrive with the page's next read of the store, so a view that just wrote does not hold it yet. */
   revealNote: string | null;
@@ -253,6 +257,8 @@ export interface DiffOptions {
   comments?: readonly DiffComment[];
   /** The PR's head commit, and what the Diff writes Notes through: without both, `c` writes nothing. */
   head?: string | null;
+  /** The Anchor a Note's old side takes; defaults to the PR's base. */
+  oldAnchor?: string | null;
   notes?: NoteActions | null;
 }
 
@@ -283,6 +289,7 @@ export function createDiffView(scope: DiffScope, files: readonly ChangedFile[], 
     notes: options.notes ?? null,
     deleting: null,
     head: options.head ?? null,
+    oldAnchor: options.oldAnchor === undefined ? BASE_ANCHOR : options.oldAnchor,
     revealNote: null,
     treeShown,
     treeWidth: rememberedWidth(options.remembered?.width),
@@ -457,9 +464,11 @@ function pushBox(lines: Line[], box: Box): void {
 /** Where an outdated box was written: its line or its lines, with the path when nothing above the box
  * names the file — the Diff's tail section, or a GitHub Comment, which shows no code of its own. */
 function anchorOf(box: Box, named: boolean): string {
-  const { firstLine, lastLine, kind, path } = box.comment;
+  const { firstLine, lastLine, kind, path, anchor } = box.comment;
   const lines = linesNamed(firstLine, lastLine);
-  return named && kind === "note" ? lines : `${path} · ${lines}`;
+  const where = named && kind === "note" ? lines : `${path} · ${lines}`;
+  if (kind !== "note" || anchor === null || anchor === BASE_ANCHOR || anchor === WORKING_TREE_ANCHOR) return where;
+  return `${where} · ${anchor.slice(0, 7)}`;
 }
 
 /**
@@ -1774,9 +1783,11 @@ function noteDraft(view: DiffView, head: string, lines: readonly Line[], picked:
   if (numbers.length === 0) return null;
   const firstLine = Math.min(...numbers);
   const lastLine = Math.max(...numbers);
+  const anchor = side === "old" ? view.oldAnchor : head;
+  if (anchor === null) return null;
   const files = view.files.map((each) => each.file);
   return {
-    anchor: side === "old" ? BASE_ANCHOR : head,
+    anchor,
     location: { path: entry.file.path, side, firstLine, lastLine, lines: linesOn(files, entry.file.path, side, firstLine, lastLine) },
   };
 }

@@ -14,6 +14,7 @@ import {
   type BranchUpdateResult,
   type ChangedFile,
   type Commit,
+  type CommitFiles,
   type GhTransport,
   type Item,
   type ItemDetail,
@@ -25,7 +26,7 @@ import {
 import { commitFiles } from "../commit-files.ts";
 import { ago } from "../home.ts";
 import { itemMark, type Tone } from "../marks.ts";
-import { createNote, deleteNote, deleteReply, editNote, editReply, commentsOn, notesOn, openNote, reopenNote, reply, resolveNote, type DiffComment } from "../notes.ts";
+import { BASE_ANCHOR, createNote, deleteNote, deleteReply, editNote, editReply, commentsOn, commentsOnCommit, notesOn, openNote, reopenNote, reply, resolveNote, type DiffComment } from "../notes.ts";
 import { pullRequestSubject } from "../repo-id.ts";
 import type { Poller } from "../poller/index.ts";
 import type { Store } from "../store/index.ts";
@@ -78,10 +79,6 @@ import { keepWrap, keyWrap, wrapOf } from "./wrap.ts";
 /** What the footer says while `U`'s question waits: it holds the page, so it says the whole footer
  * and the app adds nothing to it. */
 const CONFIRM_LINE = "Update branch? y/n";
-
-/** What `c` and `V` say on a commit's Diff, where Notes are not offered: the keys are never silent,
- * and writing is refused rather than placed against a commit the Notes are not anchored to. */
-const NOTES_OFF_COMMIT = "Notes are not written on a commit's changes; press a for all changes";
 
 /** What the footer says to a `U` that arrived while the branch write it asked for still runs. */
 const UPDATING_LINE = "Update already running";
@@ -407,14 +404,23 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
    * point at. A refresh that says the same thing reuses the view, scroll and all. */
   const stampOf = (detail: ItemDetail, files: readonly ChangedFile[]): string => {
     const commit = state.scope.kind === "commit" ? state.scope.commit.oid : (detail.commits.at(-1)?.oid ?? "");
+    const parent = state.scope.kind === "commit" ? (commitReadOf(state.scope.commit.oid)?.parent ?? "") : "";
     const listed = files.map((file) => `${file.path}\u0000${file.additions}\u0000${file.deletions}\u0000${file.patch ?? ""}`);
-    return `${scopeKey(state.scope)}\u0000${commit}\u0000${listed.join("\u0001")}`;
+    return `${scopeKey(state.scope)}\u0000${commit}\u0000${parent}\u0000${listed.join("\u0001")}`;
+  };
+
+  /** A cached commit read, or one cached before the parent was carried, whose files still answer. */
+  const commitReadOf = (sha: string): CommitFiles | null => {
+    const cached = deps.store.getCommitFiles(repo, sha);
+    if (cached === null) return null;
+    const value: unknown = cached.value;
+    return Array.isArray(value) ? { files: value as ChangedFile[], parent: null } : (value as CommitFiles);
   };
 
   /** The files the scope's Diff shows: the pull request's own, or the commit's as the cache holds
    * them. Null while a commit's files have not arrived, or when they could not. */
   const scopeFilesOf = (detail: ItemDetail): readonly ChangedFile[] | null =>
-    state.scope.kind === "all" ? detail.files : (deps.store.getCommitFiles(repo, state.scope.commit.oid)?.value ?? null);
+    state.scope.kind === "all" ? detail.files : (commitReadOf(state.scope.commit.oid)?.files ?? null);
 
   /**
    * What the Diff writes Notes through: the owner at the keyboard writes every row the owner may
@@ -437,18 +443,21 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
    * own after that, so a refresh that rebuilds it keeps the choices the owner made.
    */
   function diffFor(detail: ItemDetail, files: readonly ChangedFile[]): DiffView {
-    // A commit's Diff has no boxes: Notes are anchored to the PR's head and its review Comments to
-    // the threads the pull request shows, so neither is placed against a commit's changes.
-    const commitScope = state.scope.kind === "commit";
+    const commitSha = state.scope.kind === "commit" ? state.scope.commit.oid : null;
+    const parent = commitSha === null ? null : (commitReadOf(commitSha)?.parent ?? null);
+    const oldAnchor = commitSha === null ? BASE_ANCHOR : parent;
     // The boxes are the store's Notes and the GitHub Comments the detail carries. The Notes are stamped
     // with the store's own revision, so a Note or a reply another caller wrote — this front end's or the
     // other's — is seen without placing them against the patch on every draw; the Comments come with the
     // detail object, which stands still until a refresh replaces it.
     const notes = deps.store.revision();
     // Every box this detail has, read once: the view keeps them until the store or the detail moves.
-    const comments = (): DiffComment[] => (commitScope ? [] : commentsOn(deps.store, repo, number, detail, true));
+    const comments = (): DiffComment[] =>
+      commitSha === null
+        ? commentsOn(deps.store, repo, number, detail, true)
+        : commentsOnCommit(deps.store, repo, number, files, parent);
     const sameDetail = detail === diffFrom;
-    const boxesMoved = !commitScope && (!sameDetail || notes !== boxesRevision);
+    const boxesMoved = !sameDetail || notes !== boxesRevision;
     const stamp = stampOf(detail, files);
     if (diffView !== null && stamp === diffStamp) {
       // The boxes change under the same view, so the cursor, the folds and the scroll stay put.
@@ -480,10 +489,12 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
       // A commit's Diff links its lines at that commit; the pull request's links at its head.
       commit: state.scope.kind === "commit" ? state.scope.commit.oid : (detail.commits.at(-1)?.oid ?? null),
       comments: comments(),
-      // A Note is anchored to the PR's head, which is what says later whether the lines it was written
-      // on still stand; the last commit the detail knows is the head of a detail GitHub sent none for.
-      head: commitScope ? null : (detail.headRefOid ?? detail.commits.at(-1)?.oid ?? null),
-      notes: commitScope ? null : diffNotes,
+      // A Note is anchored to the commit its right side shows — the PR's head, or the commit a
+      // commit's Diff shows; the last commit the detail knows is the head of a detail GitHub sent
+      // none for. Its old side anchors to the base, or to the commit's parent.
+      head: commitSha ?? detail.headRefOid ?? detail.commits.at(-1)?.oid ?? null,
+      oldAnchor,
+      notes: diffNotes,
     });
     diffStamp = stamp;
     boxesRevision = notes;
@@ -1177,19 +1188,11 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
     // app's hands. What it does not answer — `L`, `U`, `R` — falls through to the page's below.
     if (state.tab === "diff" && detail?.item.kind === "pr") {
       const deleting = diffView !== null && diffView.deleting !== null;
-      const commitScope = state.scope.kind === "commit";
       // `a` comes back to the whole pull request from a commit's Diff, whichever pane has the keys.
       if (!deleting && plain && alone && input.text === "a") {
         forgetDiff();
         if (diffView !== null) diffView.selection = null;
         return chooseScope(ALL_CHANGES, false);
-      }
-      // Notes are anchored to the pull request's head: a commit's Diff draws none and refuses to write.
-      if (!deleting && commitScope && plain && alone && (input.text === "c" || input.text === "V")) {
-        forgetDiff();
-        if (diffView !== null) diffView.selection = null;
-        state.notice = noticeOf(deps.clock, NOTES_OFF_COMMIT);
-        return true;
       }
       const files = scopeFilesOf(detail);
       if (files !== null) {

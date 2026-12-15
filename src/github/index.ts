@@ -21,6 +21,7 @@ export { linkRows, type LinkRow } from "./links.ts";
 export type {
   ChangedFile,
   CheckGroup,
+  CommitFiles,
   CheckRun,
   ChecksState,
   Comment,
