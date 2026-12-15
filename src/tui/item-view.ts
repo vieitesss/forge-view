@@ -830,12 +830,12 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
     // or — on the narrow page — one box among the folded lines in the tab's own place.
     const wide = isWide(body.columns);
     // The line the Diff folds to at the panes' foot, where the Item has one.
-    const joined = hasDiff() ? 1 : 0;
+    const foldedDiff = hasDiff() ? 1 : 0;
     const spot: Rect = !wide
       ? { ...content, y: content.y + tabs.indexOf(state.tab), rows: Math.max(0, content.rows - (tabs.length - 1)) }
       : state.tab === "diff"
         ? { ...content, y: content.y + 1, rows: Math.max(0, content.rows - 1) }
-        : { ...content, rows: Math.max(0, content.rows - joined) };
+        : { ...content, rows: Math.max(0, content.rows - foldedDiff) };
     // The Links box is where the keys go while it is open, so the panes it stands over give up the
     // border that marks them — where it draws: a page with no room for one whole Link draws no box,
     // and leaves them the border. Only an open list draws, and only over the page's own Item.
@@ -878,7 +878,7 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
       const { first, second } = splitPanes(spot, [columns, -100]);
       openTab("overview", first);
       openTab("history", second);
-      folded({ x: rect.x, y: spot.y + spot.rows, columns: rect.columns, rows: Math.max(0, Math.min(joined, content.rows)) }, "diff");
+      folded({ x: rect.x, y: spot.y + spot.rows, columns: rect.columns, rows: Math.max(0, Math.min(foldedDiff, content.rows)) }, "diff");
     }
 
     if (boxed) drawLinks(linksTab, frame, boxed, linksCache, log);
