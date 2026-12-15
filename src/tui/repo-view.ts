@@ -16,7 +16,7 @@ import { paneLog, type PaneSink } from "./encode.ts";
 import { drawItem, inside, type ItemRow } from "./item-list.ts";
 import { NOT_TRACKED } from "./item-view.ts";
 import { createListScreen, ITEM_ROWS, listColumns, tabHint, type ListSpec, type PaneFocus } from "./list-screen.ts";
-import { createLinksOverlay } from "./links-tab.ts";
+import { createLinksOverlay, LINKS_HELP } from "./links-tab.ts";
 import { markdownLines } from "./markdown.ts";
 import { palette } from "./palette.ts";
 import { drawPreview, previewSubject } from "./preview.ts";
@@ -389,6 +389,7 @@ export function repoScreen(deps: RepoDeps): Screen {
         ["y", "copy the link"],
       ],
     },
+    ...(links.isOpen() ? LINKS_HELP : []),
   ];
 
   return {

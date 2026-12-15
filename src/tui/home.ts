@@ -13,7 +13,7 @@ import { NOTHING_TITLE, NO_REPOSITORIES_LINE, NO_REPOSITORIES_TITLE, homeSection
 import { cornerText } from "./chrome.ts";
 import { paneLog, type PaneSink } from "./encode.ts";
 import { drawItem, inside } from "./item-list.ts";
-import { createLinksOverlay } from "./links-tab.ts";
+import { createLinksOverlay, LINKS_HELP } from "./links-tab.ts";
 import { ITEM_ROWS, createListScreen, listColumns, tabHint, type ListSpec, type PaneFocus } from "./list-screen.ts";
 import { markdownLines } from "./markdown.ts";
 import { palette } from "./palette.ts";
@@ -438,6 +438,7 @@ export function homeScreen(deps: HomeDeps): Screen {
           ["y", "copy the link"],
         ],
       },
+      ...(links.isOpen() ? LINKS_HELP : []),
     ];
   };
 
