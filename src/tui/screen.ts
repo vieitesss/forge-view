@@ -58,6 +58,12 @@ export const EVERYWHERE = "Everywhere";
 export type ItemOpener = (repo: string, number: number) => Screen;
 
 /**
+ * Opens a Local branch's page, `branch` of `repo`, over the screen that lists it: the app builds
+ * that page, which holds the poller and the worktree's git reads no list needs.
+ */
+export type LocalBranchOpener = (repo: string, branch: string) => Screen;
+
+/**
  * The poller a screen that fills what nothing has cached holds: the reads every screen makes, and
  * the ask for the repositories the store has never fetched, which the poller starts itself, off
  * the asking frame's turn.

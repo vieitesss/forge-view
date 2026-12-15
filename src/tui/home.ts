@@ -12,7 +12,7 @@ import { linkRows, type Item, type LinkRow, type ListedPR } from "../github/inde
 import { NOTHING_TITLE, NO_REPOSITORIES_LINE, NO_REPOSITORIES_TITLE, homeEntries, homeSection, nothingLine } from "../home.ts";
 import type { LocalBranch } from "../local/index.ts";
 import { UNCOMMITTED_MARK } from "../marks.ts";
-import { cornerText, noticeOf, type Notice } from "./chrome.ts";
+import { cornerText } from "./chrome.ts";
 import { paneLog, type PaneSink } from "./encode.ts";
 import { drawn } from "./icons.ts";
 import { drawItem, inside } from "./item-list.ts";
@@ -22,7 +22,7 @@ import { markdownLines } from "./markdown.ts";
 import { palette } from "./palette.ts";
 import { drawLocalBranchPreview, drawPreview, drawRepoPreview, previewSubject, repoPreview } from "./preview.ts";
 import { repoScreen } from "./repo-view.ts";
-import type { HelpEntry, HelpSection, HomePoller, Intent, ItemOpener, Screen, ScreenDeps } from "./screen.ts";
+import type { HelpEntry, HelpSection, HomePoller, Intent, ItemOpener, LocalBranchOpener, Screen, ScreenDeps } from "./screen.ts";
 import { EVERYWHERE } from "./screen.ts";
 
 /** What the footer says Home's own keys do: the ones every screen answers are the app's, Home has
@@ -105,10 +105,11 @@ type HomeRow =
 const PINNED = "Pinned";
 
 /** What Home needs to draw itself and answer keys: what every screen on the stack needs, the Item
- * page `enter` and `l` push on a focused row, and the ask for the repositories the store has never
- * fetched, which the poller starts off the drawing frame's turn. */
+ * and Local branch pages `enter` and `l` push on a focused row, and the ask for the repositories
+ * the store has never fetched, which the poller starts off the drawing frame's turn. */
 export interface HomeDeps extends ScreenDeps {
   item: ItemOpener;
+  localBranch: LocalBranchOpener;
   poller: HomePoller;
 }
 
@@ -226,8 +227,6 @@ export function homeScreen(deps: HomeDeps): Screen {
      * the keys the Preview would answer are left out of the footer and of `?` while it is. */
     repoPreview: false,
   };
-  /** A notice the last key earned, as `enter` on a Local branch says its page is not there yet. */
-  let notice: Notice | null = null;
   /** The repositories already asked for: one the store has never fetched is asked for once. */
   const asked = new Set<string>();
   /** The model the last draw built: `key` reads it, because a keystroke acts on what is on screen,
@@ -410,8 +409,6 @@ export function homeScreen(deps: HomeDeps): Screen {
   /** Applies Home's own keys: the ones every screen answers are the app's. */
   function key(input: Key, frame: Frame): boolean | Intent {
     const model = current();
-    // A notice says what the last key answered, and the next key puts it away, whatever its time.
-    notice = null;
     // A key that moved off the Item the list was opened on closes it, before the key reaches Home.
     links.sync(itemOf(pane.focusedStop(model.rows).stop));
     const { stop, at } = pane.focusedStop(model.rows);
@@ -431,10 +428,9 @@ export function homeScreen(deps: HomeDeps): Screen {
     if ((input.name === "enter" || (plain && input.text === "l" && alone)) && stop?.kind === "header") {
       return { kind: "push", screen: repoView(stop.repo) };
     }
-    // The Local branch page is a later Work Item: until it lands, the key says the page is not there.
+    // A Local branch row opens its Local branch page.
     if ((input.name === "enter" || (plain && input.text === "l" && alone)) && stop?.kind === "local-branch") {
-      notice = noticeOf(deps.clock, "Local branch page is not there yet");
-      return true;
+      return { kind: "push", screen: deps.localBranch(stop.branch.repository, stop.branch.branch) };
     }
     // `L` opens the focused Item's Links list, as it does on the Item page: an Item with no Links
     // opens nothing, and a group header is not an Item.
@@ -490,7 +486,7 @@ export function homeScreen(deps: HomeDeps): Screen {
       {
         name: "Home",
         entries: [
-          ["enter l", "open the Item or its repository"],
+          ["enter l", "open Item, repo or Local branch"],
           ["r", "open the focused row's repository"],
           ["L", "open the focused Item's Links list"],
           ...(scroll || pane.focus() === "preview" ? [["tab", "switch to the Preview and back"] as HelpEntry] : []),
@@ -529,7 +525,6 @@ export function homeScreen(deps: HomeDeps): Screen {
       links.sync(itemOf(pane.focusedStop(model.rows).stop));
       return model.empty ? emptyKeys(model.tracked) : links.footer();
     },
-    notice: () => notice,
     helpTitle: () => "Keys on Home",
     help,
   };

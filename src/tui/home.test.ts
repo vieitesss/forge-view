@@ -59,6 +59,8 @@ interface Screen {
   missing: string[][];
   /** Every Item page Home pushed, as `repo#number`, in order. */
   pushed: string[];
+  /** Every Local branch page Home pushed, as `repo branch`, in order. */
+  localPushed: string[];
   /** Every URL `o` opened on GitHub, in order. */
   opened: string[];
   /** Every Debug comment the sink took, in order: the file's name and the JSON that went into it. */
@@ -98,6 +100,7 @@ const show = (
   const refreshed: string[] = [];
   const missing: string[][] = [];
   const pushed: string[] = [];
+  const localPushed: string[] = [];
   const opened: string[] = [];
   const written: { fileName: string; text: string }[] = [];
   let quits = 0;
@@ -145,6 +148,18 @@ const show = (
         help: () => [],
       };
     },
+    localBranch: (repo: string, branch: string) => {
+      localPushed.push(`${repo} ${branch}`);
+      return {
+        breadcrumb: () => [repo, branch],
+        draw: () => null,
+        key: () => false,
+        hints: () => "",
+        encode: () => ({ stack: { s: "local" }, panes: [] }),
+        helpTitle: () => "",
+        help: () => [],
+      };
+    },
   });
   // The app's frame around Home: the chrome, and the keys every screen answers.
   const stack = screenStack(home, {
@@ -186,6 +201,7 @@ const show = (
     refreshed,
     missing,
     pushed,
+    localPushed,
     opened,
     written,
     press,
@@ -1260,7 +1276,7 @@ test("? lists the header's key and the repository's key with the rest of Home's"
 
   screen.app.press("?");
 
-  expect(screen.text()).toContain("open the Item or its repository");
+  expect(screen.text()).toContain("open Item, repo or Local branch");
   expect(screen.text()).toContain("open the focused row's repository");
 });
 
@@ -1337,7 +1353,7 @@ test("the help overlay draws over Home", async () => {
     │                                                                                                                      │
     │  ┏  Keys on Home  ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ ? or esc close ┓   │
     │  ┃Everywhere                                               Home                                                  ┃   │
-    │  ┃j k, ↑ ↓            move between Items                   enter l             open the Item or its repository   ┃   │
+    │  ┃j k, ↑ ↓            move between Items                   enter l             open Item, repo or Local branch   ┃   │
     │  ┃d u, ctrl-d ctrl-u  half a page                          r                   open the focused row's repository ┃   │
     │  ┃gg / G              first Item / last Item               L                   open the focused Item's Links list┃   │
     │  ┃/                   open Search                          tab                 switch to the Preview and back    ┃   │
@@ -2168,18 +2184,25 @@ test("a clone error draws under its repository's Local rows without hiding them 
   expect(text).toContain("could not refresh: /missing-clone: not a git clone");
 });
 
-test("enter and l on a Local branch row say the page is not there yet, and the next key puts the notice away", async () => {
+test("enter and l on a Home Local branch row open its page, and esc returns to Home", () => {
   const branches = [localBranch("acme/busy", "feature")];
   const screen = show({ local: () => [{ repo: "acme/busy", branches, lastError: null }] });
   screen.store.track("acme/busy");
   screen.text();
 
-  const entered = screen.press("enter");
-  expect(entered).toContain("Local branch page is not there yet");
-  expect(entered).toContain("╭  Notice  ");
-  expect(screen.screen().at(-1)?.trimEnd()).not.toContain("Local branch page is not there yet");
-  expect(screen.press("j")).not.toContain("Local branch page is not there yet");
-  expect(screen.press("l")).toContain("Local branch page is not there yet");
+  screen.app.press("enter");
+  expect(screen.localPushed).toEqual(["acme/busy feature"]);
+  expect(screen.screen()[0]).toContain("Home › acme/busy › feature");
+  expect(screen.text()).not.toContain("Local branch page is not there yet");
+
+  screen.app.press("escape");
+  expect(screen.screen()[0]).toContain("Home");
+  expect(screen.screen()[0]).not.toContain("feature");
+  expect(screen.text()).toContain("Your PRs and Issues");
+
+  screen.app.press("l");
+  expect(screen.localPushed).toEqual(["acme/busy feature", "acme/busy feature"]);
+  expect(screen.screen()[0]).toContain("Home › acme/busy › feature");
 });
 
 test("the Preview shows a dirty Local branch's details from the row alone", () => {

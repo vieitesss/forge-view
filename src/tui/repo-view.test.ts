@@ -65,6 +65,7 @@ const show = (options: { columns?: number; rows?: number; errors?: Record<string
     // The Item page the app builds once, from what only it holds: Home just pushes it, and the
     // trail is the stub's own ref. It names itself as the real page does, `owner/name#314`.
     item: (repo, number) => ({ breadcrumb: () => [`${repo}#${number}`], draw: () => null, key: () => false, hints: () => "", encode: () => ({ stack: { s: "item" }, panes: [] }), helpTitle: () => "", help: () => [] }),
+    localBranch: (repo, branch) => ({ breadcrumb: () => [repo, branch], draw: () => null, key: () => false, hints: () => "", encode: () => ({ stack: { s: "local" }, panes: [] }), helpTitle: () => "", help: () => [] }),
   });
   const stack = screenStack(home, {
     quit: () => {},

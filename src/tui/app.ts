@@ -15,8 +15,9 @@ import { DEBUG_MARK, debugSession, tuiSettings, wordsOf, type DebugSink } from "
 import { encodedPane, keySet, type EncodedPane } from "./encode.ts";
 import { homeScreen, type HomeDeps } from "./home.ts";
 import { itemScreen } from "./item-view.ts";
+import { openLocalBranch } from "./local-view.ts";
 import { followBackground, followScheme, palette, schemeNotices } from "./palette.ts";
-import { type HomePoller, type Intent, type ItemOpener, type Screen, type ScreenDeps } from "./screen.ts";
+import { type HomePoller, type Intent, type ItemOpener, type LocalBranchOpener, type Screen, type ScreenDeps } from "./screen.ts";
 import { searchScreen } from "./search-screen.ts";
 
 /** How often the screen reads the store again: ages tick, and the poller's writes arrive. */
@@ -30,11 +31,11 @@ const setIntervalTimer: SetTimer = (tick, everyMs) => {
   return () => clearInterval(timer);
 };
 
-export interface TuiDeps extends Omit<HomeDeps, "open" | "redraw" | "item" | "poller"> {
-  /** The poller: the per-Item refreshes the Item page starts, from Home the ask for the
-   * repositories the store has never fetched, and the schedule `runTui` starts once the first frame
-   * is drawn. */
-  poller: HomePoller & Pick<Poller, "start" | "refreshItem"> & Partial<Pick<Poller, "subscribeLocalChanges">>;
+export interface TuiDeps extends Omit<HomeDeps, "open" | "redraw" | "item" | "localBranch" | "poller"> {
+  /** The poller: the per-Item refreshes the Item page starts, the Local snapshot the Local branch
+   * page subscribes to, from Home the ask for the repositories the store has never fetched, and
+   * the schedule `runTui` starts once the first frame is drawn. */
+  poller: HomePoller & Pick<Poller, "start" | "refreshItem" | "refreshLocal" | "setOpenLocalBranch" | "localStatus" | "subscribeLocalChanges">;
   /** Opens an Item on GitHub; defaults to the owner's browser. */
   open?: (url: string) => void;
   /** Ends the app. Defaults to stopping the redraw, which is what a test wants. */
@@ -448,14 +449,16 @@ export function tuiParts(deps: TuiDeps): TuiParts {
   };
   // A Local snapshot reaching the poller redraws Home without waiting for the age tick, as the
   // GitHub writes the screens already wake for do.
-  stopLocal = poller.subscribeLocalChanges?.(() => redrawNow());
+  stopLocal = poller.subscribeLocalChanges(() => redrawNow());
   const common: ScreenDeps & { poller: HomePoller } = { store, poller, clock, open: deps.open ?? openInBrowser, redraw: redrawNow };
   // The Item page every list pushes, built once: it reads the poller's per-Item refresh and writes
   // the branch through src/github's Update branch.
   const transport = deps.githubTransport ?? defaultTransport;
   const itemDeps = { ...common, poller, githubTransport: transport, updateBranch: (repo: string, number: number) => updatePullRequestBranch(transport, repo, number) };
   const item: ItemOpener = (repo, number) => itemScreen(itemDeps, repo, number);
-  const stack = screenStack(homeScreen({ ...common, item }), {
+  const localDeps = { ...common, poller };
+  const localBranch: LocalBranchOpener = (repo, branch) => openLocalBranch(localDeps, repo, branch);
+  const stack = screenStack(homeScreen({ ...common, item, localBranch }), {
     quit: deps.quit ?? halt,
     warning: deps.warning ?? null,
     clock,

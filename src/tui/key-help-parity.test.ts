@@ -155,7 +155,7 @@ const build = async (columns: number): Promise<Tui> => {
   };
   const page = (repo: string, number: number): Screen =>
     itemScreen({ ...common, updateBranch: async () => ({ status: "updated" }) }, repo, number);
-  const stack = screenStack(homeScreen({ ...common, item: page }), {
+  const stack = screenStack(homeScreen({ ...common, item: page, localBranch: (repo, branch) => page(`${repo}#${branch}`, 0) }), {
     quit: (): void => {},
     clock,
     redraw: (): void => redraw(),

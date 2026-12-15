@@ -74,7 +74,7 @@ const drawnHelp = async (): Promise<Drawn[]> => {
   // says whether it drew the Preview beside its rows as it draws them, so Home and the Repository
   // view say which keys that Preview answers only after a frame.
   const body = split(frame.rect, "rows", [1, -1, 1, 1])[1]!;
-  const home = homeScreen({ ...deps, item: () => under });
+  const home = homeScreen({ ...deps, item: () => under, localBranch: () => under });
   const repo = repoScreen({ ...deps, item: () => under, repo: "acme/busy" });
   home.draw(frame, body);
   repo.draw(frame, body);
@@ -94,7 +94,7 @@ const drawnHelp = async (): Promise<Drawn[]> => {
     { drawnOn: "Home's `?`", sections: home.help() },
     {
       drawnOn: "an empty Home's `?`",
-      sections: homeScreen({ ...deps, store: openStore(":memory:", clock), item: () => under }).help(),
+      sections: homeScreen({ ...deps, store: openStore(":memory:", clock), item: () => under, localBranch: () => under }).help(),
     },
     { drawnOn: "the Repository view's `?`", sections: repo.help() },
     { drawnOn: "the Item page's `?`", sections: overview },
