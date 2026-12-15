@@ -21,6 +21,7 @@ import {
 import { ago } from "../home.ts";
 import { itemMark, type Tone } from "../marks.ts";
 import { createNote, deleteNote, deleteReply, editNote, editReply, commentsOn, notesOn, openNote, reopenNote, reply, resolveNote, type DiffComment } from "../notes.ts";
+import { pullRequestSubject } from "../repo-id.ts";
 import type { Poller } from "../poller/index.ts";
 import type { Store } from "../store/index.ts";
 import { cutLeft } from "./cells.ts";
@@ -375,7 +376,7 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
    */
   const diffNotes: NoteActions = {
     tracked: () => isTracked(),
-    write: (location, body) => createNote(deps.store, { repo, number, location, author: "owner", body }),
+    write: (draft, body) => createNote(deps.store, { subject: pullRequestSubject(repo, number), ...draft, author: "owner", body }),
     reply: (note, body) => reply(deps.store, note, body, "owner"),
     editNote: (note, body) => editNote(deps.store, note, body),
     editReply: (id, body) => editReply(deps.store, id, body),

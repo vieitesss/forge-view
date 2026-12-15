@@ -60,6 +60,16 @@ export const repoId = (text: string): string => requireRepo(text).id;
  * caller knows the numbers it can ask for (a Search row, a page, a cache key). Null for any other
  * text.
  */
+/** A Note's Subject, written as text: a pull request `owner/name#123` or a Local branch `owner/name@branch`. */
+export const pullRequestSubject = (repo: string, number: number): string => `${repoId(repo)}#${number}`;
+export const localBranchSubject = (repo: string, branch: string): string => `${repoId(repo)}@${branch}`;
+
+/** The repository a Note's Subject names: the part before `#` or `@`. */
+export const subjectRepo = (subject: string): string => {
+  const marker = subject.search(/[#@]/);
+  return marker === -1 ? subject : subject.slice(0, marker);
+};
+
 export function parseItemText(text: string): { repo: string; number: number } | null {
   const written = text.trim().toLowerCase();
   const qualified = QUALIFIED.exec(written);

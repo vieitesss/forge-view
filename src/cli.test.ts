@@ -18,6 +18,7 @@ import { EPOCH, fakeClock } from "./fake-clock.ts";
 import type { GhResponse, GhTransport, Item, ItemDetail, ListedPR, RepoItems } from "./github/index.ts";
 import { NOTHING, NO_REPOSITORIES } from "./home.ts";
 import { createNote, reply, type DiffComment, type NewNote, type Note } from "./notes.ts";
+import { pullRequestSubject } from "./repo-id.ts";
 import { openStore, type Store } from "./store/index.ts";
 
 let store: Store | undefined;
@@ -605,14 +606,20 @@ const notesTransport = (pull: unknown = rawPr(12), files: unknown[] = changedFil
  * `const c = 4;` and `return a;`. */
 const noteOn = (s: Store, extra: Partial<NewNote> = {}): Note => {
   const location: NewNote["location"] = {
-    head: "0ldhead",
     path: "src/claims.ts",
     side: "new",
     firstLine: 3,
     lastLine: 4,
     lines: ["const c = 4;", "return a;"],
   };
-  const write = createNote(s, { repo: "acme/busy", number: 12, location, author: "owner", body: "Does this retry twice?", ...extra });
+  const write = createNote(s, {
+    subject: pullRequestSubject("acme/busy", 12),
+    anchor: "0ldhead",
+    location,
+    author: "owner",
+    body: "Does this retry twice?",
+    ...extra,
+  });
   if (write.outcome !== "written") throw new Error(`the Note was ${write.outcome}`);
   return write.note;
 };

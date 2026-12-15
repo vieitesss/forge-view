@@ -6,20 +6,33 @@
 
 import { rowsOf } from "./diff.ts";
 import { GHOST_AUTHOR, type ChangedFile, type ItemDetail } from "./github/index.ts";
+import { pullRequestSubject } from "./repo-id.ts";
 import type { Store } from "./store/index.ts";
 
 /** Which side of a Diff a line belongs to: the file as it was, or as the change leaves it. */
 export type NoteSide = "old" | "new";
 
+/** A Note's Anchor: the commit its right side was written on, a pull request's base marker, or a
+ * Local branch's working tree. */
+export type NoteAnchor = string;
+
+/** What a Note hangs on: a pull request (`owner/name#123`) or a Local branch (`owner/name@branch`). */
+export type NoteSubject = string;
+
+/** The old side of a pull request's whole Diff is the pull request's base, which has no one commit. */
+export const BASE_ANCHOR: NoteAnchor = "base";
+
+/** A Local branch's working tree is what its Notes are anchored to while they are uncommitted. */
+export const WORKING_TREE_ANCHOR: NoteAnchor = "working tree";
+
 /** Who wrote a Note or a reply: the owner at the keyboard, or an agent through `fv`. */
 export type NoteAuthor = "owner" | "agent";
 
 /**
- * Where a Note sits in a pull request's Diff: the head commit, path, side and line range it was
- * written on, and the text of those lines, which is what says later whether it still stands there.
+ * Where a Note sits in a Diff: the path, side and line range it was written on, and the text of
+ * those lines, which is what says later whether it still stands there.
  */
 export interface NoteLocation {
-  head: string;
   path: string;
   side: NoteSide;
   firstLine: number;
@@ -38,13 +51,20 @@ export interface NoteReply {
   updatedAt: Date;
 }
 
+/** What a caller writes: the Anchor and where the Note sits. */
+export interface NoteDraft {
+  anchor: NoteAnchor;
+  location: NoteLocation;
+}
+
 /** A Note with the replies under it, oldest first. */
 export interface Note {
   /** The store's own id; callers show it as `n12` (`noteId`). */
   id: number;
   repo: string;
-  /** The pull request's number. */
-  number: number;
+  /** What the Note hangs on: a pull request or a Local branch. */
+  subject: NoteSubject;
+  anchor: NoteAnchor;
   location: NoteLocation;
   author: NoteAuthor;
   body: string;
@@ -55,13 +75,11 @@ export interface Note {
 }
 
 /**
- * What a caller asks for when it writes a Note: the pull request, where the Note sits, who is writing
- * and what it says. The rest — the id, the flag and the times — is the store's.
+ * What a caller asks for when it writes a Note: its Subject, Anchor and place, who is writing and what
+ * it says. The rest — the id, the flag and the times — is the store's.
  */
-export interface NewNote {
-  repo: string;
-  number: number;
-  location: NoteLocation;
+export interface NewNote extends NoteDraft {
+  subject: NoteSubject;
   author: NoteAuthor;
   body: string;
 }
@@ -114,8 +132,11 @@ export function createNote(store: Store, note: NewNote): NoteWrite {
   return written === null ? { outcome: "untracked" } : { outcome: "written", note: written };
 }
 
+/** One Subject's Notes, oldest first, each with the replies under it oldest first. */
+export const notesFor = (store: Store, subject: NoteSubject): Note[] => store.notesOn(subject);
+
 /** One pull request's Notes, oldest first, each with the replies under it oldest first. */
-export const notesOn = (store: Store, repo: string, number: number): Note[] => store.notesOn(repo, number);
+export const notesOn = (store: Store, repo: string, number: number): Note[] => notesFor(store, pullRequestSubject(repo, number));
 
 /**
  * Whether a Comment is an open Note: a Note the owner still has to handle, which a resolved one is not.

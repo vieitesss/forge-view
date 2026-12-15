@@ -5,6 +5,7 @@ import { fakeClock, type FakeClock } from "../fake-clock.ts";
 import { ago, DAY, fullIssue, fullPR, HOUR, MINUTE } from "../fixtures.ts";
 import type { BranchUpdateResult, ChangedFile, CheckRun, Comment, FullItem, Item, ItemDetail, Link, ListedPR, RepoItems, ReviewThread } from "../github/index.ts";
 import { createNote, reply, resolveNote, type NewNote, type Note } from "../notes.ts";
+import { pullRequestSubject } from "../repo-id.ts";
 import { openStore } from "../store/index.ts";
 import type { Store } from "../store/index.ts";
 import { screenStack } from "./app.ts";
@@ -1996,9 +1997,9 @@ const BOXED = ["@@ -1,3 +1,5 @@", " same one", "-old line", "+new line", "+extra
  * `ctrl+s` writes them, which is what the page reads back as a box. */
 const noteOn = (page: Page, line: number, text: string, extra: Partial<NewNote> = {}): Note => {
   const written = createNote(page.store, {
-    repo: "acme/busy",
-    number: 7,
-    location: { head: HEAD, path: "src/claims.ts", side: "new", firstLine: line, lastLine: line, lines: [text] },
+    subject: pullRequestSubject("acme/busy", 7),
+    anchor: HEAD,
+    location: { path: "src/claims.ts", side: "new", firstLine: line, lastLine: line, lines: [text] },
     author: "owner",
     body: "Does this retry twice?",
     ...extra,

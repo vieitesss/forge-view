@@ -8,16 +8,19 @@ import {
   editNote,
   editReply,
   noteId,
+  notesFor,
   notesOn,
   openNote,
   parseNoteId,
   reopenNote,
   reply,
   resolveNote,
+  WORKING_TREE_ANCHOR,
   type NewNote,
   type Note,
   type NoteWrite,
 } from "./notes.ts";
+import { localBranchSubject, pullRequestSubject } from "./repo-id.ts";
 import { openStore, type Store } from "./store/index.ts";
 
 let opened: Store[] = [];
@@ -37,9 +40,9 @@ const newStore = (clock: FakeClock = fakeClock(Date.parse("2026-03-04T05:06:07.0
 
 /** A Note as the owner writes one on lines 7 and 8 of a pull request's Diff. */
 const onLines = (extra: Partial<NewNote> = {}): NewNote => ({
-  repo: "prefapp/claims",
-  number: 12,
-  location: { head: "3f2c1ab", path: "src/claims.ts", side: "new", firstLine: 7, lastLine: 8, lines: ["const a = 1;", "return a;"] },
+  subject: pullRequestSubject("prefapp/claims", 12),
+  anchor: "3f2c1ab",
+  location: { path: "src/claims.ts", side: "new", firstLine: 7, lastLine: 8, lines: ["const a = 1;", "return a;"] },
   author: "owner",
   body: "Does this retry twice?",
   ...extra,
@@ -57,7 +60,8 @@ test("a Note is written on a pull request's lines, and reads back with its locat
   const note = written(createNote(store, onLines()));
   expect(note).toMatchObject({
     repo: "prefapp/claims",
-    number: 12,
+    subject: "prefapp/claims#12",
+    anchor: "3f2c1ab",
     author: "owner",
     body: "Does this retry twice?",
     resolved: false,
@@ -68,6 +72,16 @@ test("a Note is written on a pull request's lines, and reads back with its locat
   // The pull request's Notes, oldest first.
   expect(notesOn(store, "prefapp/claims", 12).map((held) => held.body)).toEqual(["Does this retry twice?"]);
   expect(notesOn(store, "prefapp/claims", 13)).toEqual([]);
+});
+
+test("a Local branch Note reads back from its Subject with its working-tree Anchor", () => {
+  const store = newStore();
+  const subject = localBranchSubject("prefapp/claims", "claim/review");
+  const note = written(createNote(store, onLines({ subject, anchor: WORKING_TREE_ANCHOR })));
+
+  expect(notesFor(store, subject)).toEqual([note]);
+  expect(note.anchor).toBe(WORKING_TREE_ANCHOR);
+  expect(notesOn(store, "prefapp/claims", 12)).toEqual([]);
 });
 
 test("a Note's id is shown and parsed as `n12`, and nothing else is an id", () => {
@@ -93,7 +107,7 @@ test("an open Note is one the owner has not resolved, and a GitHub Comment is ne
 
 test("a Note for a repository outside the Allowlist is refused, and nothing is stored", () => {
   const store = newStore();
-  expect(createNote(store, onLines({ repo: "prefapp/other" }))).toEqual({ outcome: "untracked" });
+  expect(createNote(store, onLines({ subject: pullRequestSubject("prefapp/other", 12) }))).toEqual({ outcome: "untracked" });
   expect(notesOn(store, "prefapp/other", 12)).toEqual([]);
 });
 
