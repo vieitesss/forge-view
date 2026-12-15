@@ -6,8 +6,9 @@
  * Arguments pass through to `bun test`.
  */
 
-/** The whole suite runs in about 10 seconds; a run past this limit is stuck, not slow. */
-export const LIMIT_SECONDS = 120;
+/** The whole suite runs in about 20 seconds on an idle machine and up to 95 on a loaded one; a run past
+ * this limit is stuck, not slow. */
+export const LIMIT_SECONDS = 180;
 
 /**
  * `process.env` minus every `GIT_*`. The suite can run from a commit's own pre-commit hook, which
