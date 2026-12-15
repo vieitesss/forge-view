@@ -14,3 +14,17 @@
   start a session with `bun run fvv selftest`.
 - Debug comments (finding, reading, reproducing, resolving): `.claude/skills/debug-comments/SKILL.md`.
 - Review rules beyond the gate: `CODING_STANDARDS.md`.
+
+## Commits
+
+The owner reviews every commit by hand, one at a time. Shape each one for that reader:
+
+- One meaning per commit, which the subject states. Leave unrelated changes out, even small ones.
+- Small enough to read in one sitting: aim under about 200 changed lines of hand-written code.
+  Snapshots and fixtures do not count. Split bigger work into steps that each still pass
+  `bun run check`.
+- A refactor that keeps behaviour goes in its own commit, before the change that needs it. A move
+  or rename goes in its own commit with no edits inside the moved code.
+- A test goes in the same commit as the code it proves.
+- A mechanical change over many files (a rename, a codemod) may be larger if it is the only thing
+  in the commit and its subject names it.
