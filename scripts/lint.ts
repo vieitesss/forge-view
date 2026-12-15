@@ -53,7 +53,7 @@ export const violationsFor = (rule: Rule, path: string, text: string): Array<{ l
 const TIMING_ALLOWED: Array<{ path: string; line: string }> = [
   {
     path: "src/store/store.test.ts",
-    line: 'setTimeout(() => { db.exec("COMMIT"); db.close(); }, 300);',
+    line: 'setTimeout(() => { db.run("COMMIT"); db.close(); }, 300);',
   },
 ];
 
@@ -192,11 +192,22 @@ export const ghostRule: Rule = {
   scan: (text) => ghostLines(text).map((line) => ({ line, message: GHOST })),
 };
 
+/** What a deprecated bun:sqlite `exec` call is told instead: `Database.exec` is an alias of `run`. */
+const SQLITE_EXEC = "call Database.run, not the deprecated bun:sqlite Database.exec";
+
+export const sqliteExecRule: Rule = {
+  files: ["src/**/*.ts", "scripts/**/*.ts"],
+  // The rule's own samples are the strings it rejects.
+  skip: (path) => path === "scripts/lint.test.ts",
+  check: (line) => (/\bdb\.exec\(/.test(line) ? SQLITE_EXEC : null),
+};
+
 const rules: Rule[] = [
   timingRule,
   reExportRule,
   entryImportRule,
   ghostRule,
+  sqliteExecRule,
   {
     // Code reads time through the injected Clock so tests can fake it.
     files: ["src/**/*.ts"],
