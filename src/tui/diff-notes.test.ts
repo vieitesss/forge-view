@@ -267,6 +267,32 @@ test("a covered line carries the yellow mark before its sign, on the row's own b
   expect(marksOn(page, plain.y)).toEqual([]);
 });
 
+test("in Stacked a removed row inside a new-side range carries the mark", () => {
+  const page = show();
+  page.note({
+    anchor: { head: HEAD, path: "src/claims.ts", side: "new", firstLine: 1, lastLine: 2, lines: ["same line", "new line"] },
+    body: "Across the removal.",
+  });
+
+  // `-old line` stands between new lines 1 and 2, both in the range: the mark runs over it unbroken.
+  const removed = gutterOf(page, "old line");
+  expect(page.app.cell(removed.mark, removed.y).text).toBe("▐");
+  expect(page.app.cell(removed.mark, removed.y).bg).toBe(LIGHT.delBg);
+  expect(marksOn(page, gutterOf(page, "same line").y)).toHaveLength(1);
+  expect(marksOn(page, gutterOf(page, "new line").y)).toHaveLength(1);
+});
+
+test("in Stacked a removed row just above a new-side range is not marked", () => {
+  const page = show();
+  page.note({
+    anchor: { head: HEAD, path: "src/claims.ts", side: "new", firstLine: 2, lastLine: 2, lines: ["new line"] },
+    body: "On the addition alone.",
+  });
+
+  expect(marksOn(page, gutterOf(page, "old line").y)).toEqual([]);
+  expect(marksOn(page, gutterOf(page, "new line").y)).toHaveLength(1);
+});
+
 test("in Split the box spans the pane, under the pair its range ends on", () => {
   const page = show({ view: "split", columns: 120 });
   page.note();

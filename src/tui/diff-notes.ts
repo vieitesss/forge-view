@@ -6,6 +6,7 @@
 
 import { drawLines, text, truncate, widthOf, type Frame, type Line, type Rect, type StyleInput } from "tui";
 
+import type { Row } from "../diff.ts";
 import { ago } from "../home.ts";
 import { ownerWrote, type DiffComment, type NoteSide } from "../notes.ts";
 import { FOLD } from "./icons.ts";
@@ -53,6 +54,42 @@ export const boxesOf = (comments: readonly DiffComment[]): Box[] =>
 export const covers = (boxes: readonly Box[], side: NoteSide, line: number | null): boolean =>
   line !== null &&
   boxes.some(({ comment }) => comment.side === side && comment.firstLine <= line && line <= comment.lastLine);
+
+/** The boxes one file's patch rows carry the mark of, and the rows inside a box's range that have no
+ * number on its side: a deleted row between two lines a `new` box covers, an added row between two an
+ * `old` box covers. */
+export interface Marks {
+  boxes: readonly Box[];
+  crossed: ReadonlySet<Row>;
+}
+
+/** The marks of one file's `rows`: a hunk restarts the numbering, so a row past one sits inside a range
+ * only once a numbered row of the same hunk stands above it. */
+export function marksOf(rows: readonly Row[], boxes: readonly Box[]): Marks {
+  const crossed = new Set<Row>();
+  const last: Record<NoteSide, number | null> = { old: null, new: null };
+  for (const row of rows) {
+    if (row.kind === "hunk" || row.kind === "note") {
+      last.old = null;
+      last.new = null;
+      continue;
+    }
+    for (const side of ["old", "new"] as const) {
+      const at = row[side];
+      if (at !== null) last[side] = at;
+      else if (last[side] !== null && inside(boxes, side, last[side])) crossed.add(row);
+    }
+  }
+  return { boxes, crossed };
+}
+
+/** Whether a box on `side` runs on past `line` to the next line of that side. */
+const inside = (boxes: readonly Box[], side: NoteSide, line: number): boolean =>
+  boxes.some(({ comment }) => comment.side === side && comment.firstLine <= line && line < comment.lastLine);
+
+/** Whether a Stacked row carries the mark: a box covers either of its numbers, or runs across it. */
+export const marked = (marks: Marks, row: Row): boolean =>
+  covers(marks.boxes, "old", row.old) || covers(marks.boxes, "new", row.new) || marks.crossed.has(row);
 
 /** A box line as the Diff's list holds it: a box, and which of its entries this stop is. */
 export interface BoxLine {

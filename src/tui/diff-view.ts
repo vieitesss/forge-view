@@ -19,7 +19,7 @@ import { linesOn, noteId, openNote, ownerWrote, type DiffComment, type NoteAncho
 import { cutCells, spacesForTabs, stretchStarts, tailOf } from "./cells.ts";
 import { drawPane, drawPaneMarks, splitPanes, titleLine, type TabTitle } from "./chrome.ts";
 import { NEEDS_BODY, composeKey, composerBox, linesNamed, startComposer, type ComposeAnswer, type ComposeSave, type ComposeTitle, type Composer } from "./composer.ts";
-import { NOTE_MARK, boxHeight, boxesOf, covers, drawBox, type Box } from "./diff-notes.ts";
+import { NOTE_MARK, boxHeight, boxesOf, covers, drawBox, marked, marksOf, type Box, type Marks } from "./diff-notes.ts";
 import { dividerKey, dividerMouse, type Divider, type DividerRoom } from "./divider.ts";
 import type { PaneRow, PaneSink } from "./encode.ts";
 import { CONTINUED, FOLD } from "./icons.ts";
@@ -761,7 +761,7 @@ function drawTree(frame: Frame, rect: Rect, view: DiffView, log?: PaneSink): voi
  * author, with the Comment mark on a row a box covers as `note`. A row the pane cuts at its edge
  * carries its whole text beside it, so what the cut took is not lost.
  */
-function patchLineOf(line: Line, view: DiffView, boxes: readonly Box[], columns: readonly number[]): { row: PaneRow; cut?: string } {
+function patchLineOf(line: Line, view: DiffView, marks: Marks, columns: readonly number[]): { row: PaneRow; cut?: string } {
   if (line.kind === "file") {
     const file = line.entry.file;
     return { row: [file.path, `+${file.additions} −${file.deletions}`, ...(view.folded.has(file.path) ? ["folded"] : [])] };
@@ -782,16 +782,15 @@ function patchLineOf(line: Line, view: DiffView, boxes: readonly Box[], columns:
   if (line.kind === "pair") {
     const left = shown(line.left, 0);
     const right = shown(line.right, 1);
-    const marked = covers(boxes, "old", line.left?.old ?? null) || covers(boxes, "new", line.right?.new ?? null);
+    const noted = covers(marks.boxes, "old", line.left?.old ?? null) || covers(marks.boxes, "new", line.right?.new ?? null);
     const cut = [left.cut, right.cut].filter((each): each is string => each !== undefined);
     return {
-      row: [line.left?.old ?? "", line.right?.new ?? "", left.text, right.text, ...(marked ? ["note"] : [])],
+      row: [line.left?.old ?? "", line.right?.new ?? "", left.text, right.text, ...(noted ? ["note"] : [])],
       ...(cut.length === 0 ? {} : { cut: cut.join(" ") }),
     };
   }
   const one = shown(line.row, 0);
-  const marked = covers(boxes, "old", line.row.old) || covers(boxes, "new", line.row.new);
-  return { row: [line.row.old ?? "", line.row.new ?? "", one.text, ...(marked ? ["note"] : [])], ...(one.cut === undefined ? {} : { cut: one.cut }) };
+  return { row: [line.row.old ?? "", line.row.new ?? "", one.text, ...(marked(marks, line.row) ? ["note"] : [])], ...(one.cut === undefined ? {} : { cut: one.cut }) };
 }
 
 function drawPatch(frame: Frame, rect: Rect, view: DiffView, theme: Theme, now: number, title: TabTitle, log?: PaneSink): void {
@@ -852,16 +851,18 @@ function drawPatch(frame: Frame, rect: Rect, view: DiffView, theme: Theme, now: 
   };
   // The boxes that cover each file's rows, which a code row's gutter asks: what says a line has a
   // Comment under it.
-  const noted = new Map<DiffFile, Box[]>();
-  const boxesAt = (each: DiffFile): Box[] => {
+  const noted = new Map<DiffFile, Marks>();
+  const marksAt = (each: DiffFile): Marks => {
     const known = noted.get(each);
     if (known !== undefined) return known;
     const boxes = view.boxes.filter(
       (box) => !box.comment.outdated && !(box.comment.resolved && box.folded) && box.comment.path === each.file.path,
     );
-    noted.set(each, boxes);
-    return boxes;
+    const marks = marksOf(each.rows, boxes);
+    noted.set(each, marks);
+    return marks;
   };
+  const unmarked: Marks = { boxes: [], crossed: new Set() };
   // The file whose rows are drawn from the top: the pane may start past its header, which is why
   // the header is looked for above `top` and not only walked past.
   let entry = entryAt(lines, view.diff.top);
@@ -890,12 +891,12 @@ function drawPatch(frame: Frame, rect: Rect, view: DiffView, theme: Theme, now: 
     } else if (line.kind === "box") drawBox(frame, inner, line, y, now, view.wrap, tone);
     else if (line.kind === "quote") drawQuote(frame, inner, line.row, view, y, tone, theme.muted);
     else if (line.kind === "row" && (line.row.kind === "hunk" || line.row.kind === "note")) text(frame, inner.x, y, line.row.text, tone(theme.muted), inner);
-    else drawCode(frame, inner, codes, line, view, entry === null ? null : inkAt(entry), entry === null ? [] : boxesAt(entry), y, tone, theme.muted, bottom);
+    else drawCode(frame, inner, codes, line, view, entry === null ? null : inkAt(entry), entry === null ? unmarked : marksAt(entry), y, tone, theme.muted, bottom);
     // The line as a Debug comment reads it, with the whole text of a row the pane cut at its edge.
     const encoded = patchLineOf(
       line,
       view,
-      line.kind === "quote" || entry === null ? [] : boxesAt(entry),
+      line.kind === "quote" || entry === null ? unmarked : marksAt(entry),
       line.kind === "quote" ? [quotes.columns] : codes.map((code) => code.columns),
     );
     log?.line(encoded.row, encoded.cut);
@@ -1167,9 +1168,9 @@ function drawQuote(frame: Frame, inner: Rect, row: Row, view: DiffView, y: numbe
  * The line is cut at the pane's edge and scrolled, or wrapped under its code column with the gutter
  * blank and the sketch's arrow where the marker was. `ink` is the file's tokens, once they are
  * there: null draws the line in its side's own colour, as the Diff drew before them. A row a box of
- * `noted` covers carries its mark in the gutter, between the numbers and the sign.
+ * `noted` marks carries its mark in the gutter, between the numbers and the sign.
  */
-function drawCode(frame: Frame, inner: Rect, codes: readonly Code[], line: PatchLine, view: DiffView, ink: Ink | null, noted: readonly Box[], y: number, tone: (input: StyleInput) => number, muted: StyleInput, bottom: number): void {
+function drawCode(frame: Frame, inner: Rect, codes: readonly Code[], line: PatchLine, view: DiffView, ink: Ink | null, noted: Marks, y: number, tone: (input: StyleInput) => number, muted: StyleInput, bottom: number): void {
   const halves = line.kind === "pair" ? split(inner, "columns", [-50, -50], 1) : [inner];
   const sides = line.kind === "row" ? [line.row] : line.kind === "pair" ? [line.left, line.right] : [];
   // Each side wraps on its own width, so the line is as tall as its tallest side.
@@ -1217,11 +1218,9 @@ function drawCode(frame: Frame, inner: Rect, codes: readonly Code[], line: Patch
       const tokens = tokensOf(ink, line, row, slot);
       // The box mark sits on the gutter column between the numbers and the row's own sign: a Split cell
       // marks the side it shows, and Stacked marks whichever of the row's two sides a box covers.
-      const marked =
-        line.kind === "pair"
-          ? covers(noted, slot === 0 ? "old" : "new", slot === 0 ? row.old : row.new)
-          : covers(noted, "old", row.old) || covers(noted, "new", row.new);
-      if (marked && k === 0) {
+      const mark =
+        line.kind === "pair" ? covers(noted.boxes, slot === 0 ? "old" : "new", slot === 0 ? row.old : row.new) : marked(noted, row);
+      if (mark && k === 0) {
         const markX = clip.x + (line.kind === "pair" ? NUMBER_COLUMNS : 2 * NUMBER_COLUMNS);
         // The mark is the Comments' yellow, on the row's own band: a strip against the red, green or
         // plain band rather than a replacement for it.
