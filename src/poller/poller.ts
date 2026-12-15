@@ -98,9 +98,9 @@ export interface Poller {
   start(): void;
   /**
    * Cancels the schedule. What waited its turn is dropped, a fetch already out finishes, and no
-   * fetch starts after.
+   * fetch starts after. Resolves when an in-flight Local branch poll has finished.
    */
-  stop(): void;
+  stop(): Promise<void>;
   /** Refreshes one repository now, outside the schedule. Never rejects. */
   refreshRepo(repo: string): Promise<void>;
   /**
@@ -548,12 +548,13 @@ export function createPoller(deps: PollerDeps): Poller {
     void runLocal(pollLocalAll);
   };
 
-  const stop = (): void => {
+  const stop = (): Promise<void> => {
     for (const cancel of cancels.splice(0)) cancel();
     // Nothing new starts, whoever queued it: a fetch already out finishes, and what waited its turn
     // is dropped rather than run for a poller that has stopped.
     queue.length = 0;
     queuedByScreen.clear();
+    return localRun ?? Promise.resolve();
   };
 
   const status = (): PollerStatus => {

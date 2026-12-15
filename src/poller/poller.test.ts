@@ -175,7 +175,16 @@ interface Harness {
 }
 
 const stores: Store[] = [];
-afterEach(() => {
+const pollers: Poller[] = [];
+
+const makePoller = (options: Parameters<typeof createPoller>[0]): Poller => {
+  const poller = createPoller(options);
+  pollers.push(poller);
+  return poller;
+};
+
+afterEach(async () => {
+  for (const poller of pollers.splice(0)) await poller.stop();
   for (const store of stores.splice(0)) store.close();
 });
 
@@ -186,7 +195,7 @@ const harness = (repos: string[], failures: Record<string, Error> = {}, compress
   for (const repo of repos) store.track(repo);
   const github = fakeGithub(failures);
   const timer = fakeTimer();
-  const poller = createPoller({
+  const poller = makePoller({
     store,
     fetchRepo: github.fetchRepo,
     fetchItem: github.fetchItem,
@@ -338,7 +347,7 @@ test("a rate limit on a probe silences every probe until it resets", async () =>
   const repoCalls: string[] = [];
   const timer = fakeTimer();
   let limited = true;
-  const poller = createPoller({
+  const poller = makePoller({
     store,
     fetchRepo: async (repo) => {
       repoCalls.push(repo);
@@ -401,7 +410,7 @@ test("a rate limit stops every call until it resets, then polling resumes", asyn
   stores.push(store);
   store.track("prefapp/daggerverse");
   const timer = fakeTimer();
-  const poller = createPoller({
+  const poller = makePoller({
     store,
     fetchRepo: async (repo) => {
       repoCalls.push(repo);
@@ -470,7 +479,7 @@ test("a refresh starts its fetch before the login resolves", async () => {
   store.track("prefapp/daggerverse");
   const order: string[] = [];
   let release: (login: string) => void = () => {};
-  const poller = createPoller({
+  const poller = makePoller({
     store,
     fetchRepo: async (repo, owner) => {
       order.push("fetch");
@@ -504,7 +513,7 @@ test("a login that fails while the fetch is out is a repository error, not a dea
   stores.push(store);
   store.track("prefapp/daggerverse");
   let logins = 0;
-  const poller = createPoller({
+  const poller = makePoller({
     store,
     // Fails without ever reading the login, the way a listing GitHub refused does.
     fetchRepo: async () => {
@@ -556,7 +565,7 @@ const releasedFetches = (
   const releases: Array<() => void> = [];
   let active = 0;
   let peak = 0;
-  const poller = createPoller({
+  const poller = makePoller({
     store,
     fetchRepo: async (repo) => {
       calls.push(repo);
@@ -847,7 +856,7 @@ test("a repository untracked mid-cycle is neither fetched nor written back to th
   const repoCalls: string[] = [];
   const releases: Array<() => void> = [];
   const timer = fakeTimer();
-  const poller = createPoller({
+  const poller = makePoller({
     store,
     fetchRepo: async (repo) => {
       repoCalls.push(repo);
@@ -884,7 +893,7 @@ test("a write the store refused is no success: untrack mid-fetch leaves no lastS
   stores.push(store);
   store.track("a/one");
   let release = (): void => {};
-  const poller = createPoller({
+  const poller = makePoller({
     store,
     fetchRepo: async (repo) => {
       await new Promise<void>((resolve) => {
@@ -918,7 +927,7 @@ test("a probe answered after its repository was untracked records neither ETag n
   await store.putRepo("a/one", repoItems("a/one"));
   const probes: Array<{ etag: string | null; answer: (probe: RepoProbe) => void }> = [];
   const etags: Array<string | null> = [];
-  const poller = createPoller({
+  const poller = makePoller({
     store,
     fetchRepo: async (repo) => repoItems(repo),
     fetchItem: async (repo, kind, number) => itemDetail(repo, kind, number),
@@ -982,7 +991,7 @@ test("a rate limit met by a write, outside a fetch, stops every call until it re
   stores.push(store);
   store.track("prefapp/daggerverse");
   const repoCalls: string[] = [];
-  const poller = createPoller({
+  const poller = makePoller({
     store,
     fetchRepo: async (repo) => {
       repoCalls.push(repo);
@@ -1011,7 +1020,7 @@ test("a rate limit with an unusable reset still backs off for one interval", asy
   stores.push(store);
   store.track("prefapp/daggerverse");
   let calls = 0;
-  const poller = createPoller({
+  const poller = makePoller({
     store,
     fetchRepo: async () => {
       calls += 1;

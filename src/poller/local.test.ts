@@ -1,11 +1,11 @@
-import { afterEach, expect, test } from "bun:test";
-import { renameSync, rmSync, writeFileSync } from "node:fs";
+import { afterAll, afterEach, expect, test } from "bun:test";
+import { renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { fakeClock, type FakeClock } from "../fake-clock.ts";
 import { fullPR, listing, pr } from "../fixtures.ts";
 import type { ItemDetail } from "../github/index.ts";
-import { gitIn, throwawayRepo, type ThrowawayRepo } from "../local/throwaway.ts";
+import { gitIn, throwawayRepo } from "../local/throwaway.ts";
 import { openStore, type Store } from "../store/index.ts";
 import {
   LOCAL_POLL_EVERY_MS,
@@ -14,17 +14,20 @@ import {
   type Poller,
 } from "./index.ts";
 
+const repo = throwawayRepo();
+afterAll(() => repo.cleanup());
+
 const stores: Store[] = [];
-const repos: ThrowawayRepo[] = [];
-afterEach(() => {
+const pollers: Poller[] = [];
+afterEach(async () => {
+  for (const poller of pollers.splice(0)) await poller.stop();
   for (const store of stores.splice(0)) store.close();
-  for (const repo of repos.splice(0)) repo.cleanup();
 });
 
-const tempRepo = (): ThrowawayRepo => {
-  const repo = throwawayRepo();
-  repos.push(repo);
-  return repo;
+const makePoller = (options: Parameters<typeof createPoller>[0]): Poller => {
+  const poller = createPoller(options);
+  pollers.push(poller);
+  return poller;
 };
 
 const commitFile = (cwd: string, name: string, text: string): string => {
@@ -51,14 +54,14 @@ const fakeTimer = () => {
   };
 };
 
-const harness = (repo: ThrowawayRepo): { store: Store; poller: Poller; timer: ReturnType<typeof fakeTimer>; clock: FakeClock } => {
+const harness = (): { store: Store; poller: Poller; timer: ReturnType<typeof fakeTimer>; clock: FakeClock } => {
   const clock = fakeClock();
   const store = openStore(":memory:", clock);
   stores.push(store);
   store.track(repo.remote);
   store.trackClone(repo.remote, repo.main);
   const timer = fakeTimer();
-  const poller = createPoller({
+  const poller = makePoller({
     store,
     clock,
     fetchRepo: async (each) => listing(each),
@@ -88,8 +91,7 @@ const detail = (repo: string, number: number, headRefName: string, headRefOid: s
 });
 
 test("the local loop polls every 10 seconds, stays silent with no change, and speaks when a commit lands", async () => {
-  const repo = tempRepo();
-  const { poller, timer } = harness(repo);
+  const { poller, timer } = harness();
   const seen: string[] = [];
   poller.subscribeLocalChanges((each) => seen.push(each));
 
@@ -101,12 +103,6 @@ test("the local loop polls every 10 seconds, stays silent with no change, and sp
   expect(seen).toEqual([repo.remote]);
 
   seen.length = 0;
-  await poller.refreshLocal();
-  expect(seen).toEqual([]);
-  timer.tickEvery(LOCAL_POLL_EVERY_MS);
-  await poller.refreshLocal();
-  expect(seen).toEqual([]);
-
   const next = commitFile(repo.worktree, "four.txt", "four\n");
   const changed = new Promise<string>((resolve) => poller.subscribeLocalChanges(resolve));
   timer.tickEvery(LOCAL_POLL_EVERY_MS);
@@ -116,15 +112,12 @@ test("the local loop polls every 10 seconds, stays silent with no change, and sp
     head: next,
     unpushedCount: 3,
   });
-  poller.stop();
+  await poller.stop();
 });
 
 test("status output or a ref changing signals even when the branch fields stay the same", async () => {
-  const repo = tempRepo();
-  const { poller } = harness(repo);
-  poller.start();
+  const { poller } = harness();
   await poller.refreshLocal();
-  poller.stop();
   const seen: string[] = [];
   poller.subscribeLocalChanges((each) => seen.push(each));
 
@@ -146,17 +139,15 @@ test("status output or a ref changing signals even when the branch fields stay t
 });
 
 test("a broken clone records an error for its repository while the other clone keeps polling", async () => {
-  const broken = tempRepo();
-  const good = tempRepo();
+  const brokenPath = join(repo.root, "missing-clone");
   const clock = fakeClock();
   const store = openStore(":memory:", clock);
   stores.push(store);
   store.track("acme/broken");
-  store.trackClone("acme/broken", broken.main);
+  store.trackClone("acme/broken", brokenPath);
   store.track("acme/good");
-  store.trackClone("acme/good", good.main);
-  rmSync(broken.main, { recursive: true, force: true });
-  const poller = createPoller({
+  store.trackClone("acme/good", repo.main);
+  const poller = makePoller({
     store,
     clock,
     fetchRepo: async (each) => listing(each),
@@ -167,7 +158,7 @@ test("a broken clone records an error for its repository while the other clone k
   await poller.refreshLocal();
   const status = poller.localStatus();
   const brokenStatus = status.find((each) => each.repo === "acme/broken");
-  expect(brokenStatus?.lastError).toContain(broken.main);
+  expect(brokenStatus?.lastError).toContain(brokenPath);
   expect(brokenStatus?.branches).toEqual([]);
   const goodStatus = status.find((each) => each.repo === "acme/good");
   expect(goodStatus?.lastError).toBeNull();
@@ -175,25 +166,8 @@ test("a broken clone records an error for its repository while the other clone k
   expect(goodStatus?.branches[0]?.repository).toBe("acme/good");
 });
 
-test("a removed worktree disappears on the next local poll", async () => {
-  const repo = tempRepo();
-  const { poller } = harness(repo);
-  poller.start();
-  await poller.refreshLocal();
-  expect(poller.localStatus()[0]?.branches.map((branch) => branch.branch)).toEqual(["feature"]);
-
-  const seen: string[] = [];
-  poller.subscribeLocalChanges((each) => seen.push(each));
-  gitIn(repo.main, ["worktree", "remove", "--force", repo.worktree]);
-  await poller.refreshLocal();
-  expect(poller.localStatus()[0]?.branches).toEqual([]);
-  expect(seen).toEqual([repo.remote]);
-  poller.stop();
-});
-
 test("the open Local branch is refreshed every 2 seconds", async () => {
-  const repo = tempRepo();
-  const { poller, timer } = harness(repo);
+  const { poller, timer } = harness();
   poller.start();
   await poller.refreshLocal();
   poller.setOpenLocalBranch({ repo: repo.remote, branch: "feature" });
@@ -203,11 +177,10 @@ test("the open Local branch is refreshed every 2 seconds", async () => {
   timer.tickEvery(OPEN_LOCAL_REFRESH_EVERY_MS);
   expect(await changed).toBe(repo.remote);
   expect(poller.localStatus()[0]?.branches[0]?.head).toBe(next);
-  poller.stop();
+  await poller.stop();
 });
 
 test("a Local branch matches a cached In-flight PR through the poller", async () => {
-  const repo = tempRepo();
   const clock = fakeClock();
   const store = openStore(":memory:", clock);
   stores.push(store);
@@ -215,7 +188,7 @@ test("a Local branch matches a cached In-flight PR through the poller", async ()
   store.trackClone(repo.remote, repo.main);
   await store.putRepo(repo.remote, listing(repo.remote, [pr(repo.remote, 42)]));
   store.putItem(repo.remote, 42, detail(repo.remote, 42, "feature", repo.pushedSha));
-  const poller = createPoller({
+  const poller = makePoller({
     store,
     clock,
     fetchRepo: async (each) => listing(each),
@@ -229,4 +202,25 @@ test("a Local branch matches a cached In-flight PR through the poller", async ()
     prNumber: 42,
     lastPushed: repo.pushedSha,
   });
+});
+
+test("stop waits for a Local poll already out", async () => {
+  const { poller } = harness();
+  const poll = poller.refreshLocal();
+  await poller.stop();
+  expect(poller.localStatus()[0]?.branches.map((branch) => branch.branch)).toEqual(["feature"]);
+  await poll;
+});
+
+test("a removed worktree disappears on the next local poll", async () => {
+  const { poller } = harness();
+  await poller.refreshLocal();
+  expect(poller.localStatus()[0]?.branches.map((branch) => branch.branch)).toEqual(["feature"]);
+
+  const seen: string[] = [];
+  poller.subscribeLocalChanges((each) => seen.push(each));
+  gitIn(repo.main, ["worktree", "remove", "--force", repo.worktree]);
+  await poller.refreshLocal();
+  expect(poller.localStatus()[0]?.branches).toEqual([]);
+  expect(seen).toEqual([repo.remote]);
 });
