@@ -7,7 +7,7 @@ import { clusterAt, clusterEnd, clusterWidth, createTextEditing, text, truncate,
 import { ago } from "../home.ts";
 import { itemMark } from "../marks.ts";
 import { repoShort } from "../repo-id.ts";
-import type { CloneRef, RepoCounts, SearchGroups, SearchHit, SearchItemHit, UntrackedRef } from "../search.ts";
+import type { CloneRef, RepoCounts, SearchGroups, SearchHit, SearchItem, UntrackedRef } from "../search.ts";
 import { borderRoom, drawFloatingBox, drawRule } from "./chrome.ts";
 import { feedChord } from "./chord.ts";
 import { markCodes, type PaneRow, type PaneSink } from "./encode.ts";
@@ -143,11 +143,11 @@ const refOf = (row: Exclude<SearchRow, { kind: "clone" }>): SearchRef => {
 };
 
 /** Whether a row is an Item's: a PR or an Issue. */
-const isItemHit = (row: SearchRow): row is SearchItemHit => row.kind === "pr" || row.kind === "issue";
+const isItemHit = (row: SearchRow): row is SearchItem => row.kind === "pr" || row.kind === "issue";
 
 /** The Mark codes a result row draws, read off the hit's own state and flags: a PR without flags in
  * the index has no review, checks or Copilot marks to write, as its row draws none. */
-const codesOf = (hit: SearchItemHit): string =>
+const codesOf = (hit: SearchItem): string =>
   markCodes({
     item: hit,
     pr:
