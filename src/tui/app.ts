@@ -464,7 +464,7 @@ export function tuiParts(deps: TuiDeps): TuiParts {
     clock,
     mouse: deps.mouse,
     // `/` opens Search over the screen on top, as `?` opens the keys over it.
-    search: (under) => searchScreen({ ...common, item, githubTransport: deps.githubTransport }, under),
+    search: (under) => searchScreen({ ...common, localBranch, item, githubTransport: deps.githubTransport }, under),
     redraw: redrawNow,
     // A saved Debug comment carries the settings the store keeps, since a frame cannot show them.
     debug: deps.debug === undefined ? undefined : { sink: deps.debug, settings: () => tuiSettings(store) },

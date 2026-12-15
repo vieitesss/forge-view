@@ -12,7 +12,7 @@ import { togglePin, track, trackClone, untrack, untrackClone, untrackPrompt } fr
 import { coverPanes, errorNotice, heldNotice, heldNoticeWords, noticeOf, type Notice } from "./chrome.ts";
 import { paneLog } from "./encode.ts";
 import { repoScreen } from "./repo-view.ts";
-import type { HelpSection, Intent, ItemOpener, RefreshPoller, Screen, ScreenDeps } from "./screen.ts";
+import type { HelpSection, HomePoller, Intent, ItemOpener, LocalBranchOpener, Screen, ScreenDeps } from "./screen.ts";
 import { EVERYWHERE } from "./screen.ts";
 import {
   EMPTY_SEARCH,
@@ -25,14 +25,15 @@ import {
   type SearchState,
 } from "./search-view.ts";
 
-/** What Search needs beyond every screen's deps: the gh its Track check runs through, the Item
- * page `enter` opens in its place, and the poller, because it opens a repository's view, which
- * fills one the store has never fetched. */
+/** What Search needs beyond every screen's deps: the gh its Track check runs through, the Item and
+ * Local branch pages `enter` opens in its place, and the poller, because it opens a repository's
+ * view, which fills one the store has never fetched, and holds the Local branches it indexes. */
 export interface SearchDeps extends ScreenDeps {
   /** The transport the Track check runs through; the process's own by default. */
   githubTransport?: GhTransport;
   item: ItemOpener;
-  poller: RefreshPoller;
+  localBranch: LocalBranchOpener;
+  poller: HomePoller;
 }
 
 /** The keys, and what each does on Search, in the sections the keymap names. The ones every screen
@@ -111,7 +112,8 @@ export function searchScreen(deps: SearchDeps, under: Screen): Screen {
 
   /** The groups the query finds now, over this pass's index: a new query is matched exactly, and a
    * keystroke that only changes the query needs no build. */
-  const groups = (): SearchGroups => find((index ??= searchIndex(deps.store)), state.query);
+  const localBranches = () => (deps.poller.localStatus?.() ?? []).flatMap((status) => status.branches);
+  const groups = (): SearchGroups => find((index ??= searchIndex(deps.store, localBranches())), state.query);
 
   /** A Tracked Repository's view: `replace`, so `esc` there returns to the screen Search opened on. */
   const repoView = (repo: string): Screen => repoScreen({ ...deps, repo });
@@ -183,6 +185,10 @@ export function searchScreen(deps: SearchDeps, under: Screen): Screen {
     if ("close" in intent) return { kind: "pop" };
     // The Repository view takes Search's place, so `esc` there returns to Search's own opener.
     if ("openRepo" in intent) return { kind: "replace", screen: repoView(intent.openRepo) };
+    if ("openLocal" in intent) {
+      // The Local branch page takes Search's place too, so `esc` there returns to Search's opener.
+      return { kind: "replace", screen: deps.localBranch(intent.openLocal.repo, intent.openLocal.branch) };
+    }
     if ("open" in intent) {
       // The Item page takes Search's place too, so `esc` there returns to Search's own opener.
       return { kind: "replace", screen: deps.item(intent.open.repo, intent.open.number) };

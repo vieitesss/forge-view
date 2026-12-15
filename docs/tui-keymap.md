@@ -273,7 +273,7 @@ caret leaves the results' cursor where it was.
 | `j`/`k` | move in the results |
 | `d`/`u`, `ctrl-d`/`ctrl-u` | move half a page of results |
 | `gg` / `G`, `ctrl-t` / `ctrl-g` | first / last result, while typing and with the results focused |
-| `enter`, `l` | open the result under the cursor (Item, repository, or Track) |
+| `enter`, `l` | open the result under the cursor (Item, repository, Local branch, or Track) |
 | `p` | pin or unpin the Issue |
 | `x` | untrack the repository or the clone |
 | `o`/`y` | open or copy the link |

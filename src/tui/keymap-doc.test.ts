@@ -100,7 +100,7 @@ const drawnHelp = async (): Promise<Drawn[]> => {
     { drawnOn: "the Item page's `?`", sections: overview },
     { drawnOn: "the Item page's History tab `?`", sections: history },
     { drawnOn: "the Item page's Diff tab `?`", sections: DIFF_SECTIONS },
-    { drawnOn: "Search's `?`", sections: searchScreen({ ...deps, item: () => under }, under).help() },
+    { drawnOn: "Search's `?`", sections: searchScreen({ ...deps, item: () => under, localBranch: () => under }, under).help() },
     // Pointing is the app's own box, not a screen's: it draws the keys that set the rectangle over
     // the frame the comment froze, and the doc's table is the one under its heading.
     { drawnOn: "the pointing `?`", sections: POINT_HELP },
