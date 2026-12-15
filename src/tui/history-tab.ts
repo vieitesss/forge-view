@@ -6,9 +6,9 @@
 
 import { drawLines, text, truncate, widthOf, type Frame, type Key, type Line, type Rect, type StyleInput } from "tui";
 
-import { GHOST_AUTHOR, type ReviewThread } from "../github/index.ts";
+import { GHOST_AUTHOR, type Commit, type ReviewThread } from "../github/index.ts";
 import { historyOf, type HistoryEvent, type HistorySource } from "../history.ts";
-import { ALL_CHANGES, ALL_CHANGES_KEY } from "./diff-scope.ts";
+import { ALL_CHANGES, ALL_CHANGES_KEY, UNCOMMITTED, UNPUSHED } from "./diff-scope.ts";
 import { ago } from "../home.ts";
 import { reviewState, reviewStateMark, type Tone } from "../marks.ts";
 import { FOLD, NF, drawn } from "./icons.ts";
@@ -29,7 +29,32 @@ interface AllChangesEntry {
   key: string;
 }
 
-type HistoryEntry = HistoryEvent | AllChangesEntry;
+/** A Local branch's synthetic History entry: Unpushed or Uncommitted changes, above its commits. */
+export interface LocalHistoryScope {
+  kind: "unpushed" | "uncommitted";
+  key: string;
+  /** The entry's title, such as `Unpushed · 3 commits + uncommitted`. */
+  label: string;
+  /** A muted line drawn under the title, such as the fallback ref it compares against. */
+  note: string | null;
+  /** Whether the entry has no scope to pick: the PR head and its fallback ref are both missing. */
+  missing: boolean;
+}
+
+type HistoryEntry = HistoryEvent | AllChangesEntry | LocalHistoryScope;
+
+/** What a Local branch's History lists, as its commits and scope entries stand. */
+export interface LocalHistoryInput {
+  scopes: readonly LocalHistoryScope[];
+  commits: readonly Commit[];
+  /** The commits not yet pushed, which carry the `local` mark. */
+  localCommits: ReadonlySet<string>;
+}
+
+interface LocalHistoryState {
+  scopes: readonly LocalHistoryScope[];
+  localCommits: ReadonlySet<string>;
+}
 
 /** The columns the History's prose is laid out for, however much wider than that its pane runs. */
 const PROSE_COLUMNS = 80;
@@ -52,6 +77,8 @@ export interface HistoryTab {
   hasScope: boolean;
   /** The key of the entry whose scope the Diff shows, marked on the list: `all`, or a commit's. */
   activeKey: string;
+  /** A Local branch's scope entries and unpushed commits; null on the Item page. */
+  local: LocalHistoryState | null;
 }
 
 /** A History tab with nothing on it, and its keys on the first entry a detail brings. */
@@ -64,6 +91,7 @@ export const createHistoryTab = (): HistoryTab => ({
   page: 5,
   hasScope: true,
   activeKey: ALL_CHANGES_KEY,
+  local: null,
 });
 
 /** What the History's tab says in the footer: its list answers more of the page's keys there than
@@ -78,8 +106,24 @@ export const historyFooter = (): string => HISTORY_HINTS;
 export function refreshHistory(tab: HistoryTab, detail: HistorySource, hasScope = tab.hasScope): HistoryTab {
   tab.entries = historyOf(detail);
   tab.hasScope = hasScope;
+  tab.local = null;
   // A refresh that kept the cursor's entry keeps the cursor on it; one that dropped it leaves the
   // cursor where it stood, on whatever entry took that place.
+  const at = tab.cursorKey === null ? 0 : historyStops(tab).findIndex((stop) => stop.entry.key === tab.cursorKey);
+  cursorTo(tab, at >= 0 ? at : tab.cursor);
+  return tab;
+}
+
+/** Puts a Local branch's History tab on its scopes and commits, keeping the cursor on its entry. */
+export function refreshLocalHistory(tab: HistoryTab, input: LocalHistoryInput): HistoryTab {
+  tab.local = { scopes: input.scopes, localCommits: input.localCommits };
+  tab.entries = input.commits.map((commit) => ({
+    kind: "commit",
+    at: commit.committedDate,
+    key: `commit:${commit.oid}`,
+    commit,
+  }));
+  tab.hasScope = true;
   const at = tab.cursorKey === null ? 0 : historyStops(tab).findIndex((stop) => stop.entry.key === tab.cursorKey);
   cursorTo(tab, at >= 0 ? at : tab.cursor);
   return tab;
@@ -106,6 +150,9 @@ function historyHeadline(entry: HistoryEntry): Headline {
   switch (entry.kind) {
     case "all":
       return { words: "All changes", note: null };
+    case "unpushed":
+    case "uncommitted":
+      return { words: entry.label, note: null };
     case "commit":
       return { words: `${entry.commit.abbreviatedOid}  ${entry.commit.headline}`, note: null };
     case "comment":
@@ -118,26 +165,31 @@ function historyHeadline(entry: HistoryEntry): Headline {
 }
 
 /** What the entry's right edge says: a commit says who made it, then every entry says how old it is. */
-function historyAge(entry: HistoryEntry, now: number): string {
-  if (entry.kind === "all") return "";
-  const age = ago(entry.at, now);
-  return entry.kind === "commit" ? `${entry.commit.author ?? GHOST_AUTHOR} · ${age}` : age;
+function historyAge(entry: HistoryEntry, now: number, localCommits: ReadonlySet<string> | null = null): string {
+  if (entry.kind === "commit") {
+    const author = entry.commit.author ?? GHOST_AUTHOR;
+    const local = localCommits?.has(entry.commit.oid) === true ? "local · " : "";
+    return `${local}${author} · ${ago(entry.at, now)}`;
+  }
+  if (entry.kind === "comment" || entry.kind === "review" || entry.kind === "thread") return ago(entry.at, now);
+  return "";
 }
 
 /** The entry's place on GitHub; a thread's is its first comment's, and a thread with no comments has none. */
-const historyUrl = (entry: HistoryEntry): string | null =>
-  entry.kind === "all"
-    ? null
-    : entry.kind === "commit"
-    ? entry.commit.url
-    : entry.kind === "comment"
-      ? entry.comment.url
-      : entry.kind === "review"
-        ? entry.review.url
-        : (entry.thread.comments[0]?.url ?? null);
+const historyUrl = (entry: HistoryEntry): string | null => {
+  if (entry.kind === "commit") return entry.commit.url;
+  if (entry.kind === "comment") return entry.comment.url;
+  if (entry.kind === "review") return entry.review.url;
+  if (entry.kind === "thread") return entry.thread.comments[0]?.url ?? null;
+  return null;
+};
 
-/** Whether an entry folds at all: a commit and All changes are one line, so they do not. */
-const foldsAtAll = (entry: HistoryEntry): boolean => entry.kind !== "commit" && entry.kind !== "all";
+/** Whether an entry folds at all: a commit, All changes and a scope entry with no note are one line. */
+const foldsAtAll = (entry: HistoryEntry): boolean => {
+  if (entry.kind === "commit" || entry.kind === "all") return false;
+  if (entry.kind === "unpushed" || entry.kind === "uncommitted") return entry.note !== null;
+  return true;
+};
 
 /** Whether an entry starts folded: a resolved thread does. */
 const startsFolded = (entry: HistoryEntry): boolean => entry.kind === "thread" && entry.thread.resolved;
@@ -202,6 +254,9 @@ function bodyBlocks(entry: HistoryEntry, frame: Frame, columns: number, lay: Lay
     columns: width,
     lines: lay(frame, body.trim(), width).lines,
   });
+  if (entry.kind === "unpushed" || entry.kind === "uncommitted") {
+    return entry.note === null ? [] : [block(null, entry.note, columns)];
+  }
   if (entry.kind === "comment") return [block(null, entry.comment.body, columns)];
   if (entry.kind === "review") return entry.review.body.trim() === "" ? [] : [block(null, entry.review.body, columns)];
   if (entry.kind !== "thread") return [];
@@ -222,9 +277,15 @@ const foldedIn = (folds: ReadonlyMap<string, boolean>, entry: HistoryEntry): boo
  * The stops from these entries and folds, in drawing order: every entry, and under an unfolded review
  * the threads it started — a review's fold takes its threads off the screen, so the keys leave them too.
  */
-function stopsOf(entries: HistoryEvent[], folds: ReadonlyMap<string, boolean>, hasScope: boolean): HistoryStop[] {
+function stopsOf(
+  entries: HistoryEvent[],
+  folds: ReadonlyMap<string, boolean>,
+  hasScope: boolean,
+  scopes: readonly LocalHistoryScope[] = [],
+): HistoryStop[] {
   const stops: HistoryStop[] = [];
   if (hasScope) stops.push({ entry: { kind: "all", key: ALL_CHANGES_KEY }, depth: 0 });
+  for (const scope of scopes) stops.push({ entry: scope, depth: 0 });
   for (const entry of entries) {
     stops.push({ entry, depth: 0 });
     if (entry.kind !== "review" || foldedIn(folds, entry)) continue;
@@ -234,7 +295,7 @@ function stopsOf(entries: HistoryEvent[], folds: ReadonlyMap<string, boolean>, h
 }
 
 /** The stops the History's cursor moves through, in drawing order. */
-const historyStops = (tab: HistoryTab): HistoryStop[] => stopsOf(tab.entries, tab.folds, tab.hasScope);
+const historyStops = (tab: HistoryTab): HistoryStop[] => stopsOf(tab.entries, tab.folds, tab.hasScope, tab.local?.scopes ?? []);
 
 /** How many stops a detail's History holds, as the tab's label counts them: with the folds a tab starts
  * with, so no review folded, and every thread a review started one stop of its own. All changes is a
@@ -269,6 +330,10 @@ function historyMark(entry: HistoryEntry): { glyph: string; tone: Tone | null } 
   switch (entry.kind) {
     case "all":
       return { glyph: NF.dot, tone: null };
+    case "unpushed":
+      return { glyph: NF.sync, tone: null };
+    case "uncommitted":
+      return { glyph: NF.dot, tone: null };
     case "commit":
       return { glyph: NF.commit, tone: null };
     case "comment":
@@ -285,7 +350,7 @@ function historyMark(entry: HistoryEntry): { glyph: string; tone: Tone | null } 
 /** One entry's header: the fold marker and the kind in their columns, what the entry is about with
  * its muted note, and the age at the right edge — over a band while the cursor is on it, as every TUI
  * list draws it. A nested thread's header sits indented, under the review that started it. */
-function drawEntryHead(frame: Frame, pane: Rect, stop: HistoryStop, folded: boolean, focused: boolean, active: boolean, y: number, now: number, log?: PaneSink): void {
+function drawEntryHead(frame: Frame, pane: Rect, tab: HistoryTab, stop: HistoryStop, folded: boolean, focused: boolean, active: boolean, y: number, now: number, log?: PaneSink): void {
   const { entry, depth } = stop;
   // A tall entry scrolled up past the pane's top edge has its header out of sight.
   if (y < pane.y || y >= pane.y + pane.rows) return;
@@ -298,7 +363,7 @@ function drawEntryHead(frame: Frame, pane: Rect, stop: HistoryStop, folded: bool
   const mark = historyMark(entry);
   text(frame, iconX(pane, depth), y, mark.glyph, paint(mark.tone === null ? theme.muted : { fg: tone[mark.tone] }), row);
   const titleX = bodyX(pane, depth);
-  const age = historyAge(entry, now);
+  const age = historyAge(entry, now, tab.local?.localCommits ?? null);
   const ageX = pane.x + pane.columns - widthOf(age);
   const headline = historyHeadline(entry);
   const room = ageX - titleX - 1;
@@ -437,7 +502,7 @@ export function drawHistory(tab: HistoryTab, frame: Frame, pane: Rect, focused: 
     const y = pane.y + start - tab.top;
     if (y + heights[i]! <= pane.y) continue;
     if (y >= pane.y + pane.rows) break;
-    drawEntryHead(frame, pane, stop, foldedIn(tab.folds, stop.entry), focused && i === tab.cursor, stop.entry.key === tab.activeKey, y, now, log);
+    drawEntryHead(frame, pane, tab, stop, foldedIn(tab.folds, stop.entry), focused && i === tab.cursor, stop.entry.key === tab.activeKey, y, now, log);
     drawEntryBody(frame, pane, tab, stop, y + 1, panel, now, log);
   }
   // The lines the pane's own rows leave out: the entries' ones above it, and the rest past it below.
@@ -455,12 +520,13 @@ export function drawHistory(tab: HistoryTab, frame: Frame, pane: Rect, focused: 
  * the page opens or copies, and the page does it.
  */
 export function keyHistory(tab: HistoryTab, input: Key, detail: HistorySource | null): boolean | PaneIntent {
-  const shown = detail === null ? null : refreshHistory(tab, detail, tab.hasScope);
-  const entries = shown === null ? [] : historyStops(shown);
+  if (detail !== null) refreshHistory(tab, detail, tab.hasScope);
+  const local = detail === null && tab.local !== null;
+  const entries = detail === null && !local ? [] : historyStops(tab);
   const plain = !input.ctrl && !input.alt;
   const entry = entries[tab.cursor]?.entry;
   const to = (at: number): true => {
-    if (shown !== null) cursorTo(shown, at);
+    if (detail !== null || local) cursorTo(tab, at);
     return true;
   };
 
@@ -483,6 +549,8 @@ export function keyHistory(tab: HistoryTab, input: Key, detail: HistorySource | 
   if (input.name === "enter") {
     if (entry === undefined) return true;
     if (entry.kind === "all") return { kind: "scope", scope: ALL_CHANGES };
+    if (entry.kind === "unpushed") return entry.missing ? true : { kind: "scope", scope: UNPUSHED };
+    if (entry.kind === "uncommitted") return { kind: "scope", scope: UNCOMMITTED };
     if (entry.kind === "commit") return { kind: "scope", scope: { kind: "commit", commit: entry.commit } };
     return true;
   }

@@ -400,7 +400,7 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
   /** The files the scope's Diff shows: the pull request's own, or the commit's as the cache holds
    * them. Null while a commit's files have not arrived, or when they could not. */
   const scopeFilesOf = (detail: ItemDetail): readonly ChangedFile[] | null =>
-    state.scope.kind === "all" ? detail.files : (commitReadOf(state.scope.commit.oid)?.files ?? null);
+    state.scope.kind === "commit" ? (commitReadOf(state.scope.commit.oid)?.files ?? null) : detail.files;
 
   /**
    * What the Diff writes Notes through: the owner at the keyboard writes every row the owner may

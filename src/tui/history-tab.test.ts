@@ -5,7 +5,7 @@ import { EPOCH } from "../fake-clock.ts";
 import { ago, DAY, HOUR, MINUTE } from "../fixtures.ts";
 import type { HistorySource } from "../history.ts";
 import type { DiffScope } from "./diff-scope.ts";
-import { createHistoryTab, drawHistory, historyCount, keyHistory, refreshHistory, type HistoryTab } from "./history-tab.ts";
+import { createHistoryTab, drawHistory, historyCount, keyHistory, refreshHistory, refreshLocalHistory, type HistoryTab } from "./history-tab.ts";
 import { comments, commit, HEAD, proseWork, reviewed, said, sketchHistory } from "./history-testing.ts";
 import { NF } from "./icons.ts";
 import { markdownLines, type Lay } from "./markdown.ts";
@@ -654,6 +654,71 @@ test("o opens and y copies the cursor's entry on GitHub", () => {
     expect(page.app.copied().at(-1)).toBe(url);
     if (i < urls.length - 1) page.app.press("j");
   }
+});
+
+test("a Local branch's History lists its scopes, marks unpushed commits local, and picks their scopes", () => {
+  const tab = createHistoryTab();
+  const scopes = [
+    { kind: "unpushed" as const, key: "unpushed", label: "Unpushed · 1 commit + uncommitted", note: null, missing: false },
+    { kind: "uncommitted" as const, key: "uncommitted", label: "Uncommitted", note: null, missing: false },
+  ];
+  refreshLocalHistory(tab, { scopes, commits: [commit(HEAD)], localCommits: new Set([HEAD]) });
+  const scopesPicked: DiffScope[] = [];
+  const app = createTestApp({
+    columns: 100,
+    rows: 20,
+    view: (frame) => drawHistory(tab, frame, frame.rect, true, EPOCH, markdownLines()),
+    keys: (key) => {
+      const answer = keyHistory(tab, key, null);
+      if (typeof answer === "object" && answer.kind === "scope") scopesPicked.push(answer.scope);
+      return answer !== false;
+    },
+  });
+  app.frame.redraw();
+  app.settle();
+  const text = app.screen().join("\n");
+  expect(text).toContain("Unpushed · 1 commit + uncommitted");
+  expect(text).toContain("Uncommitted");
+  expect(text).toContain("local · owner");
+  app.press("enter");
+  app.press("j");
+  app.press("enter");
+  app.press("j");
+  app.press("enter");
+  app.press("j");
+  app.press("enter");
+  expect(scopesPicked.map((scope) => scope.kind)).toEqual(["all", "unpushed", "uncommitted", "commit"]);
+});
+
+test("a Local scope's note wraps under its entry, and a missing scope picks nothing", () => {
+  const tab = createHistoryTab();
+  const scopes = [
+    {
+      kind: "unpushed" as const,
+      key: "unpushed",
+      label: "Unpushed",
+      note: "PR head not fetched — run git fetch",
+      missing: true,
+    },
+  ];
+  refreshLocalHistory(tab, { scopes, commits: [], localCommits: new Set() });
+  const scopesPicked: DiffScope[] = [];
+  const app = createTestApp({
+    columns: 42,
+    rows: 20,
+    view: (frame) => drawHistory(tab, frame, frame.rect, true, EPOCH, markdownLines()),
+    keys: (key) => {
+      const answer = keyHistory(tab, key, null);
+      if (typeof answer === "object" && answer.kind === "scope") scopesPicked.push(answer.scope);
+      return answer !== false;
+    },
+  });
+  app.frame.redraw();
+  app.settle();
+  expect(app.screen().join(" ").replace(/\s+/g, " ")).toContain("PR head not fetched — run git fetch");
+  app.press("j");
+  app.press("enter");
+  expect(scopesPicked).toEqual([]);
 });
 
 test("at 120 columns a commit's subject draws up to its author's column, whole", () => {
