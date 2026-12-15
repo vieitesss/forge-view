@@ -8,26 +8,34 @@ import type { ChangedFile } from "../github/index.ts";
 import { branchChanges, changedFiles, commitChanges, type LocalBranch } from "../local/index.ts";
 import type { Poller } from "../poller/index.ts";
 import { parseRepo } from "../repo-id.ts";
-import { drawClosedTab, drawPane, splitPanes, titleLine, type TabTitle } from "./chrome.ts";
+import { drawClosedTab, drawPane, noticeOf, noticeWords, splitPanes, titleLine, type Notice, type TabTitle } from "./chrome.ts";
 import { gChord } from "./chord.ts";
-import { ALL_CHANGES, scopeKey, type DiffScope } from "./diff-scope.ts";
+import { diffOwns } from "./diff-keys.ts";
+import { ALL_CHANGES, ALL_CHANGES_KEY, scopeKey, scopeWords, type DiffScope } from "./diff-scope.ts";
 import {
+  DIFF_HINTS,
+  DIFF_SECTIONS,
   DIFF_TREE_SETTING,
   DIFF_TREE_WIDTH_SETTING,
   DIFF_VIEW_SETTING,
   DIFF_WRAP_SETTING,
   createDiffView,
+  diffKey,
+  diffTop,
   drawDiff,
   treeColumnsFor,
   type DiffRemembered,
   type DiffView,
 } from "./diff-view.ts";
 import { paneLog } from "./encode.ts";
-import { EVERYWHERE, type HelpEntry, type HelpSection, type Intent, type Screen, type ScreenDeps } from "./screen.ts";
+import { EVERYWHERE, type HelpEntry, type HelpSection, type Intent, type PaneIntent, type Screen, type ScreenDeps } from "./screen.ts";
 import { historyBesideColumns, isWide } from "./wide-page.ts";
 
 /** What the Local branch page says while the branch's snapshot or its files are being read. */
 const LOADING = "loading…";
+
+/** What `c` says on a Local branch until Notes on Local branches are written. */
+const NOTES_REFUSED = "Notes on a Local branch are not written yet";
 
 /** The two tabs the page draws. */
 type Tab = "history" | "diff";
@@ -51,6 +59,7 @@ export function openLocalBranch(deps: LocalViewDeps, repo: string, branchName: s
   let scope: DiffScope = ALL_CHANGES;
   let tab: Tab = "diff";
   let columns = 0;
+  let notice: Notice | null = null;
   let files: readonly ChangedFile[] | null = null;
   let filesFor = "";
   let loadingFor: string | null = null;
@@ -86,6 +95,12 @@ export function openLocalBranch(deps: LocalViewDeps, repo: string, branchName: s
     deps.redraw();
   });
 
+  /** The Diff's title for a scope: All changes, the Local scopes' own words, or a commit's. */
+  const titleWords = (branch: LocalBranch | null): string => {
+    const unpushed = branch?.lastPushedFallback === true ? `vs origin/${branch.branch} (PR head not fetched)` : "Unpushed";
+    return scopeWords(scope, "All changes", { unpushed, uncommitted: "Uncommitted" });
+  };
+
   /** The changed files of one scope, read through the local git module. */
   async function readFiles(branch: LocalBranch, scopeNow: DiffScope): Promise<readonly ChangedFile[]> {
     if (scopeNow.kind === "all") {
@@ -111,10 +126,16 @@ export function openLocalBranch(deps: LocalViewDeps, repo: string, branchName: s
 
   async function loadFiles(branch: LocalBranch, wanted: DiffScope, id: number): Promise<void> {
     const wantedFor = `${stampOfBranch(branch)}|${scopeKey(wanted)}`;
-    const next = await readFiles(branch, wanted);
-    if (stopped || id !== loadId) return;
-    files = next;
-    filesFor = wantedFor;
+    try {
+      const next = await readFiles(branch, wanted);
+      if (stopped || id !== loadId) return;
+      files = next;
+      filesFor = wantedFor;
+    } catch (error: unknown) {
+      if (stopped || id !== loadId) return;
+      filesFor = wantedFor;
+      notice = noticeOf(deps.clock, `could not read changes: ${wordsOf(error)}`);
+    }
     loadingFor = null;
     deps.redraw();
   }
@@ -186,9 +207,46 @@ export function openLocalBranch(deps: LocalViewDeps, repo: string, branchName: s
     diffView.deleting = null;
   };
 
-  const titleOf = (which: Tab, _branch: LocalBranch | null): TabTitle => ({
+  /** Takes a scope from `a`, opening the Diff on a narrow terminal where only one tab shows. */
+  function chooseScope(next: DiffScope): true {
+    if (scopeKey(next) !== scopeKey(scope)) {
+      scope = next;
+      files = null;
+      filesFor = "";
+      loadingFor = null;
+      loadId += 1;
+      if (diffView !== null) diffView.selection = null;
+    }
+    if (tab === "history" && !isWide(columns)) tab = "diff";
+    chord.forget();
+    forgetDiff();
+    return true;
+  }
+
+  const paneAnswer = (answer: boolean | PaneIntent, frame: Frame): boolean | Intent => {
+    if (typeof answer === "boolean") return answer;
+    if (answer.kind === "scope") return chooseScope(answer.scope);
+    if (answer.kind === "open") {
+      deps.open(answer.url);
+      return true;
+    }
+    if (answer.kind === "push") return false;
+    frame.copy(answer.url);
+    return { kind: "copied", url: answer.url };
+  };
+
+  const diffAnswer = (view: DiffView, input: Key, frame: Frame): boolean | Intent => {
+    const answer = diffKey(view, input);
+    if (view.notice !== null) {
+      notice = noticeOf(deps.clock, view.notice);
+      view.notice = null;
+    }
+    return paneAnswer(answer, frame);
+  };
+
+  const titleOf = (which: Tab, branch: LocalBranch | null): TabTitle => ({
     number: which === "history" ? "2" : "3",
-    words: which === "history" ? "History" : "All changes",
+    words: which === "history" ? "History" : titleWords(branch),
   });
 
   const pageRect = (frame: Frame, body: Rect): Rect => ({
@@ -202,8 +260,9 @@ export function openLocalBranch(deps: LocalViewDeps, repo: string, branchName: s
     const entries: HelpEntry[] = [
       ["2 3", "History / Diff"],
       ["gh gd", "History / Diff"],
+      ["a", "show All changes in the Diff"],
     ];
-    if (wide) entries.push(["tab", "switch between the Diff and the History"]);
+    if (wide) entries.splice(2, 0, ["tab", "switch between the Diff and the History"]);
     return { name: "Local branch page", entries };
   };
 
@@ -220,6 +279,7 @@ export function openLocalBranch(deps: LocalViewDeps, repo: string, branchName: s
   const diffHelp = (wide: boolean): readonly HelpSection[] => [
     { name: EVERYWHERE, entries: everywhere("move in the tree, scroll the diff", "first / last row or line") },
     pageKeys(wide),
+    ...DIFF_SECTIONS,
   ];
 
   const historyHelp = (wide: boolean): readonly HelpSection[] => [
@@ -302,10 +362,20 @@ export function openLocalBranch(deps: LocalViewDeps, repo: string, branchName: s
     return null;
   }
 
-  /** The page's keys: its two tabs and the `g` chords both panes share. */
-  function key(input: Key, _frame: Frame): boolean | Intent {
+  /** The page's keys: the Diff's on its tab, the page's two tabs and `a`, and the `g` chords both
+   * panes share. */
+  function key(input: Key, frame: Frame): boolean | Intent {
     const plain = !input.ctrl && !input.alt;
-    if (stopped) return false;
+    const alone = input.alone;
+    notice = null;
+    const branch = findBranch();
+    ensureLoaded(branch);
+
+    if (input.name === "mouse") {
+      if (diffView === null) return false;
+      const canDrag = (tab === "diff" || isWide(columns)) && diffView.treeShown;
+      return canDrag ? diffAnswer(diffView, input, frame) : false;
+    }
 
     const tabTo = (to: Tab): true => {
       tab = to;
@@ -315,15 +385,52 @@ export function openLocalBranch(deps: LocalViewDeps, repo: string, branchName: s
     };
 
     const answer = chord.feed(input);
-    if (answer === "held" || answer === "gg") return true;
+    if (answer === "held") {
+      forgetDiff();
+      return true;
+    }
+    if (answer === "gg") {
+      if (tab === "diff" && diffView !== null) return diffTop(diffView);
+      return true;
+    }
     if (answer === "second") {
       if (plain && input.text === "h") return tabTo("history");
       if (plain && input.text === "d") return tabTo("diff");
+      if (plain && input.text === "o") return true;
     }
 
     if (plain && input.text === "2") return tabTo("history");
     if (plain && input.text === "3") return tabTo("diff");
-    if (input.name === "tab" && isWide(columns)) return tabTo(tab === "history" ? "diff" : "history");
+
+    const deleting = diffView !== null && diffView.deleting !== null;
+    if (plain && alone && input.text === "a" && !deleting) {
+      if (diffView !== null) diffView.selection = null;
+      chord.forget();
+      forgetDiff();
+      return chooseScope(ALL_CHANGES);
+    }
+
+    if (input.name === "tab" && isWide(columns)) {
+      if (tab === "history") {
+        if (diffView !== null) diffView.focus = diffView.treeShown ? "tree" : "diff";
+        return tabTo("diff");
+      }
+      const toHistory = diffView === null || !diffView.treeShown || diffView.focus === "diff";
+      if (toHistory && !deleting) return tabTo("history");
+    }
+
+    if (tab === "diff") {
+      if (plain && alone && input.text === "c" && !deleting) {
+        notice = noticeOf(deps.clock, NOTES_REFUSED);
+        return true;
+      }
+      if (branch !== null && files !== null) {
+        const answered = diffAnswer(diffFor(branch, files), input, frame);
+        if (answered !== false) return answered;
+      }
+      if (diffOwns(input)) return true;
+    }
+
     if (input.name === "tab") return true;
     return false;
   }
@@ -332,18 +439,21 @@ export function openLocalBranch(deps: LocalViewDeps, repo: string, branchName: s
     breadcrumb: () => [repo, branchName],
     draw,
     key,
-    hints: () => "",
+    hints: () => (tab === "diff" ? DIFF_HINTS : ""),
     encode: () => ({
       stack: {
         s: "local",
         r: repo,
         b: branchName,
         ...(tab === "history" ? { tab: "history" } : {}),
+        ...(scopeKey(scope) === ALL_CHANGES_KEY ? {} : { scope: scopeKey(scope) }),
       },
       panes: log.panes(),
     }),
+    footer: () => noticeWords(notice, deps.clock()),
     helpTitle: () => `Keys on the ${tab === "diff" ? "Diff" : "History"}`,
     help: () => (tab === "diff" ? diffHelp(isWide(columns)) : historyHelp(isWide(columns))),
+    wantsMouse: () => (tab === "diff" || isWide(columns)) && diffView !== null && diffView.treeShown,
     stop: () => {
       if (stopped) return;
       stopped = true;
@@ -352,3 +462,6 @@ export function openLocalBranch(deps: LocalViewDeps, repo: string, branchName: s
     },
   };
 }
+
+/** The error message a read or a store throws, as the notice says it. */
+const wordsOf = (error: unknown): string => (error instanceof Error ? error.message : String(error));

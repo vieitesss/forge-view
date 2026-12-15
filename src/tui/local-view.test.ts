@@ -176,7 +176,7 @@ test("the Local branch page opens with its breadcrumb, tabs and the branch it na
   expect(tui.openBranch()).toBeNull();
 });
 
-test("the Diff shows All changes with its untracked files and no ignored ones", async () => {
+test("the Diff shows All changes with untracked files, not ignored ones, and refuses a Note", async () => {
   const tui = show();
   const shown = await tui.waitFor("README.md");
 
@@ -185,4 +185,7 @@ test("the Diff shows All changes with its untracked files and no ignored ones", 
     expect(shown).toContain(file);
   }
   expect(shown).not.toContain("ignored.txt");
+
+  const refused = await tui.press("c", "Notes on a Local branch are not written yet");
+  expect(refused).toContain("Notes on a Local branch are not written yet");
 });
