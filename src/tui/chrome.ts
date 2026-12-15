@@ -47,13 +47,6 @@ export function heldNotice(words: string): Notice {
   return { words, until: null, kind: "info", at: 0 };
 }
 
-/** The notice's words while its time lasts and null once it is up: a draw reads this, so the frame
- * after the deadline drops the line and the screen raises no timer of its own. */
-export function noticeWords(notice: Notice | null, now: number): string | null {
-  if (notice === null) return null;
-  return notice.until === null || now < notice.until ? notice.words : null;
-}
-
 /** The notice's words while it carries no deadline: work in flight stays in the footer, and a timed
  * notice is the popup's. */
 export function heldNoticeWords(notice: Notice | null): string | null {
