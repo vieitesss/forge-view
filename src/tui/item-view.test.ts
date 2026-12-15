@@ -1998,7 +1998,7 @@ const noteOn = (page: Page, line: number, text: string, extra: Partial<NewNote> 
   const written = createNote(page.store, {
     repo: "acme/busy",
     number: 7,
-    anchor: { head: HEAD, path: "src/claims.ts", side: "new", firstLine: line, lastLine: line, lines: [text] },
+    location: { head: HEAD, path: "src/claims.ts", side: "new", firstLine: line, lastLine: line, lines: [text] },
     author: "owner",
     body: "Does this retry twice?",
     ...extra,

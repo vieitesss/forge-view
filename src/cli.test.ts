@@ -604,7 +604,7 @@ const notesTransport = (pull: unknown = rawPr(12), files: unknown[] = changedFil
 /** A Note as the owner writes one on lines 3 and 4 of the new file, where the patch above shows
  * `const c = 4;` and `return a;`. */
 const noteOn = (s: Store, extra: Partial<NewNote> = {}): Note => {
-  const anchor: NewNote["anchor"] = {
+  const location: NewNote["location"] = {
     head: "0ldhead",
     path: "src/claims.ts",
     side: "new",
@@ -612,7 +612,7 @@ const noteOn = (s: Store, extra: Partial<NewNote> = {}): Note => {
     lastLine: 4,
     lines: ["const c = 4;", "return a;"],
   };
-  const write = createNote(s, { repo: "acme/busy", number: 12, anchor, author: "owner", body: "Does this retry twice?", ...extra });
+  const write = createNote(s, { repo: "acme/busy", number: 12, location, author: "owner", body: "Does this retry twice?", ...extra });
   if (write.outcome !== "written") throw new Error(`the Note was ${write.outcome}`);
   return write.note;
 };
@@ -908,12 +908,12 @@ test("a Note stays inline while its own lines stand, and goes outdated once they
   const s = open();
   s.track("acme/busy");
   const stands = noteOn(s, { body: "stands" });
-  const anchor = stands.anchor;
-  noteOn(s, { body: "moved", anchor: { ...anchor, firstLine: 2, lastLine: 3 } });
-  noteOn(s, { body: "changed", anchor: { ...anchor, lines: ["const c = 5;", "return a;"] } });
-  noteOn(s, { body: "gone", anchor: { ...anchor, path: "src/gone.ts" } });
-  noteOn(s, { body: "old side", anchor: { ...anchor, side: "old", firstLine: 2, lastLine: 2, lines: ["const b = 2;"] } });
-  noteOn(s, { body: "no patch", anchor: { ...anchor, path: "docs/icon.png", firstLine: 1, lastLine: 1, lines: [] } });
+  const location = stands.location;
+  noteOn(s, { body: "moved", location: { ...location, firstLine: 2, lastLine: 3 } });
+  noteOn(s, { body: "changed", location: { ...location, lines: ["const c = 5;", "return a;"] } });
+  noteOn(s, { body: "gone", location: { ...location, path: "src/gone.ts" } });
+  noteOn(s, { body: "old side", location: { ...location, side: "old", firstLine: 2, lastLine: 2, lines: ["const b = 2;"] } });
+  noteOn(s, { body: "no patch", location: { ...location, path: "docs/icon.png", firstLine: 1, lastLine: 1, lines: [] } });
 
   // The head moved on since the Notes were written; their own lines are what places them.
   expect(await notesCommand(s, ["acme/busy#12"], {}, notesTransport(rawPr(12, { headRefOid: "n3whead" })).transport)).toEqual([

@@ -6,7 +6,7 @@
 
 import { truncate, clusterAt, clusterEnd, createTextEditing, text, widthOf, wrap, type Frame, type Key, type Rect } from "tui";
 
-import type { NoteAnchor } from "../notes.ts";
+import type { NoteLocation } from "../notes.ts";
 import { spacesForTabs, stretchStarts } from "./cells.ts";
 import { borderRoom, drawFloatingBox } from "./chrome.ts";
 import type { PaneSink } from "./encode.ts";
@@ -28,10 +28,10 @@ export const NEEDS_BODY = "write something first";
 /** What the footer says while the composer holds the page. */
 export const COMPOSER_LINE = "enter new line · ctrl+s save · esc discard";
 
-/** What `ctrl+s` writes, as the Diff answers it through `src/notes.ts`: a new Note on the anchor the box
- * was opened at, a reply to a Note, or a new body for a Note or for one of its replies. */
+/** What `ctrl+s` writes, as the Diff answers it through `src/notes.ts`: a new Note on the location the
+ * box was opened at, a reply to a Note, or a new body for a Note or for one of its replies. */
 export type ComposeSave =
-  | { kind: "note"; anchor: NoteAnchor }
+  | { kind: "note"; location: NoteLocation }
   | { kind: "reply"; note: number }
   | { kind: "editNote"; note: number }
   | { kind: "editReply"; reply: number };

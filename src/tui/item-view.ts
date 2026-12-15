@@ -375,7 +375,7 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
    */
   const diffNotes: NoteActions = {
     tracked: () => isTracked(),
-    write: (anchor, body) => createNote(deps.store, { repo, number, anchor, author: "owner", body }),
+    write: (location, body) => createNote(deps.store, { repo, number, location, author: "owner", body }),
     reply: (note, body) => reply(deps.store, note, body, "owner"),
     editNote: (note, body) => editNote(deps.store, note, body),
     editReply: (id, body) => editReply(deps.store, id, body),

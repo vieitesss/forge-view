@@ -39,7 +39,7 @@ const newStore = (clock: FakeClock = fakeClock(Date.parse("2026-03-04T05:06:07.0
 const onLines = (extra: Partial<NewNote> = {}): NewNote => ({
   repo: "prefapp/claims",
   number: 12,
-  anchor: { head: "3f2c1ab", path: "src/claims.ts", side: "new", firstLine: 7, lastLine: 8, lines: ["const a = 1;", "return a;"] },
+  location: { head: "3f2c1ab", path: "src/claims.ts", side: "new", firstLine: 7, lastLine: 8, lines: ["const a = 1;", "return a;"] },
   author: "owner",
   body: "Does this retry twice?",
   ...extra,
@@ -51,7 +51,7 @@ const written = (write: NoteWrite): Note => {
   return write.note;
 };
 
-test("a Note is written on a pull request's lines, and reads back with its anchor and its author", () => {
+test("a Note is written on a pull request's lines, and reads back with its location and its author", () => {
   const store = newStore();
 
   const note = written(createNote(store, onLines()));
@@ -63,7 +63,7 @@ test("a Note is written on a pull request's lines, and reads back with its ancho
     resolved: false,
     replies: [],
   });
-  expect(note.anchor).toEqual(onLines().anchor);
+  expect(note.location).toEqual(onLines().location);
 
   // The pull request's Notes, oldest first.
   expect(notesOn(store, "prefapp/claims", 12).map((held) => held.body)).toEqual(["Does this retry twice?"]);

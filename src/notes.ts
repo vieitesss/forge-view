@@ -18,7 +18,7 @@ export type NoteAuthor = "owner" | "agent";
  * Where a Note sits in a pull request's Diff: the head commit, path, side and line range it was
  * written on, and the text of those lines, which is what says later whether it still stands there.
  */
-export interface NoteAnchor {
+export interface NoteLocation {
   head: string;
   path: string;
   side: NoteSide;
@@ -45,7 +45,7 @@ export interface Note {
   repo: string;
   /** The pull request's number. */
   number: number;
-  anchor: NoteAnchor;
+  location: NoteLocation;
   author: NoteAuthor;
   body: string;
   resolved: boolean;
@@ -61,7 +61,7 @@ export interface Note {
 export interface NewNote {
   repo: string;
   number: number;
-  anchor: NoteAnchor;
+  location: NoteLocation;
   author: NoteAuthor;
   body: string;
 }
@@ -218,10 +218,10 @@ function shownOn(files: ChangedFile[], path: string, side: NoteSide): Map<number
  * Places a Note against a pull request's current changed files: `inline` while that file's patch, on
  * the Note's side, shows the same text at the same line numbers for its whole range; `outdated`
  * otherwise. A file the pull request no longer changes, or whose patch GitHub does not render, means
- * outdated. Nothing re-anchors a Note: lines that moved are not lines that still stand.
+ * outdated. Nothing moves a Note to other lines: lines that moved are not lines that still stand.
  */
 export function placeNote(note: Note, files: ChangedFile[]): NotePlacement {
-  const { path, side, firstLine, lastLine, lines } = note.anchor;
+  const { path, side, firstLine, lastLine, lines } = note.location;
   const shown = shownOn(files, path, side);
   if (shown === null) return "outdated";
   for (let line = firstLine; line <= lastLine; line++) {
@@ -307,15 +307,15 @@ export function commentsOn(store: Store, repo: string, number: number, detail: I
         id: noteId(note.id),
         note: note.id,
         author: note.author,
-        path: note.anchor.path,
-        side: note.anchor.side,
-        firstLine: note.anchor.firstLine,
-        lastLine: note.anchor.lastLine,
+        path: note.location.path,
+        side: note.location.side,
+        firstLine: note.location.firstLine,
+        lastLine: note.location.lastLine,
         outdated: placeNote(note, detail.files) === "outdated",
         resolved: note.resolved,
         url: null,
         readOnly: false,
-        lines: note.anchor.lines,
+        lines: note.location.lines,
         body: note.body,
         createdAt: note.createdAt,
         replies: note.replies.map((answer) => ({ id: answer.id, author: answer.author, body: answer.body, createdAt: answer.createdAt })),

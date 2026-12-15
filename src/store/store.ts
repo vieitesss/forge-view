@@ -11,7 +11,7 @@ import { dirname, join } from "node:path";
 
 import { systemClock, type Clock } from "../clock.ts";
 import { CACHE_SCHEMA_VERSION, type Item, type ItemDetail, type RepoItems } from "../github/index.ts";
-import type { NewNote, Note, NoteAnchor, NoteAuthor, NoteReply } from "../notes.ts";
+import type { NewNote, Note, NoteAuthor, NoteLocation, NoteReply } from "../notes.ts";
 import { foldRepo, repoId } from "../repo-id.ts";
 
 // On a `CACHE_SCHEMA_VERSION` mismatch the cache tables are dropped and recreated; the Allowlist,
@@ -168,7 +168,7 @@ export function openStore(
   db.exec("CREATE TABLE IF NOT EXISTS setting (key TEXT PRIMARY KEY, value TEXT NOT NULL)");
   // A Note is the owner's own writing on a pull request's lines, so it sits beside the pins and the
   // settings, not in the cache: a cache schema change drops what GitHub can refetch, and no Note is
-  // that. Its replies are rows of their own. The anchor is kept so the Note can be placed against a
+  // that. Its replies are rows of their own. The location is kept so the Note can be placed against a
   // patch later, and `lines` is the JSON of the text those lines stood at.
   db.exec(
     `CREATE TABLE IF NOT EXISTS note (
@@ -246,14 +246,14 @@ export function openStore(
   const revision = (): string => `${selectChanges.get()!.changes}:${selectDataVersion.get()!.data_version}`;
   const upsertSetting = db.query<unknown, [string, string]>("INSERT OR REPLACE INTO setting (key, value) VALUES (?, ?)");
 
-  /** A Note row as SQLite keeps it: the anchor's columns, the flag as 0 or 1, the times in ms. */
+  /** A Note row as SQLite keeps it: the location's columns, the flag as 0 or 1, the times in ms. */
   type NoteRow = {
     id: number;
     repo: string;
     number: number;
     head: string;
     path: string;
-    side: NoteAnchor["side"];
+    side: NoteLocation["side"];
     first_line: number;
     last_line: number;
     lines: string;
@@ -314,7 +314,7 @@ export function openStore(
     id: row.id,
     repo: row.repo,
     number: row.number,
-    anchor: {
+    location: {
       head: row.head,
       path: row.path,
       side: row.side,
@@ -449,16 +449,16 @@ export function openStore(
     const repo = repoId(asked.repo);
     if (selectTracked.get(repo) === null) return null;
     const now = clock();
-    const { anchor } = asked;
+    const { location } = asked;
     const row = insertNote.get(
       repo,
       asked.number,
-      anchor.head,
-      anchor.path,
-      anchor.side,
-      anchor.firstLine,
-      anchor.lastLine,
-      JSON.stringify(anchor.lines),
+      location.head,
+      location.path,
+      location.side,
+      location.firstLine,
+      location.lastLine,
+      JSON.stringify(location.lines),
       asked.author,
       asked.body,
       now,
@@ -469,7 +469,7 @@ export function openStore(
       id: row.id,
       repo,
       number: asked.number,
-      anchor,
+      location,
       author: asked.author,
       body: asked.body,
       resolved: false,

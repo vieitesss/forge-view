@@ -620,13 +620,13 @@ test("a pin goes when its Issue is cached closed, and stays when a listing only 
 const newNote = (extra: Partial<NewNote> = {}): NewNote => ({
   repo: "prefapp/claims",
   number: 12,
-  anchor: { head: "3f2c1ab", path: "src/claims.ts", side: "new", firstLine: 7, lastLine: 8, lines: ["const a = 1;", "return a;"] },
+  location: { head: "3f2c1ab", path: "src/claims.ts", side: "new", firstLine: 7, lastLine: 8, lines: ["const a = 1;", "return a;"] },
   author: "owner",
   body: "Does this retry twice?",
   ...extra,
 });
 
-test("a Note is stored with its anchor, read back by id and by pull request oldest first, with its replies under it", () => {
+test("a Note is stored with its location, read back by id and by pull request oldest first, with its replies under it", () => {
   const clock = fakeClock(Date.parse("2026-03-04T05:06:07.000Z"));
   const store = openStore(":memory:", clock);
   store.track("prefapp/claims");
@@ -634,7 +634,7 @@ test("a Note is stored with its anchor, read back by id and by pull request olde
   const first = store.createNote(newNote());
   // The store stamps it: unresolved, unanswered, and dated by its Clock.
   expect(first).toMatchObject({ repo: "prefapp/claims", number: 12, author: "owner", body: "Does this retry twice?", resolved: false, replies: [] });
-  expect(first?.anchor).toEqual(newNote().anchor);
+  expect(first?.location).toEqual(newNote().location);
   expect(first?.createdAt.getTime()).toBe(Date.parse("2026-03-04T05:06:07.000Z"));
 
   clock.advance(60_000);
@@ -654,7 +654,7 @@ test("a Note is stored with its anchor, read back by id and by pull request olde
 
   // One Note by id, wherever it was written.
   expect(store.note(third!.id)?.body).toBe("Written after it");
-  expect(store.note(third!.id)?.anchor.head).toBe("3f2c1ab");
+  expect(store.note(third!.id)?.location.head).toBe("3f2c1ab");
   expect(store.note(first!.id)?.replies).toHaveLength(1);
   expect(store.note(9999)).toBeNull();
   store.close();
@@ -699,7 +699,7 @@ test("a cache schema reset keeps the owner's Notes and the replies under them", 
   const second = openStore(path);
   const kept = second.note(note.id);
   expect(kept?.body).toBe("Does this retry twice?");
-  expect(kept?.anchor).toEqual(newNote().anchor);
+  expect(kept?.location).toEqual(newNote().location);
   expect(kept?.replies.map((said) => said.body)).toEqual(["Yes, twice."]);
   second.close();
 });

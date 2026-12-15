@@ -104,7 +104,7 @@ const detail = (files: ChangedFile[] = [changed("src/claims.ts", PATCH)], extra:
 const onExtra = (extra: Partial<NewNote> = {}): NewNote => ({
   repo: REPO,
   number: NUMBER,
-  anchor: { head: HEAD, path: "src/claims.ts", side: "new", firstLine: 3, lastLine: 3, lines: ["extra line"] },
+  location: { head: HEAD, path: "src/claims.ts", side: "new", firstLine: 3, lastLine: 3, lines: ["extra line"] },
   author: "owner",
   body: "Does this retry twice?",
   ...extra,
@@ -245,7 +245,7 @@ test("a covered line carries the yellow mark before its sign, on the row's own b
   const page = show();
   page.note();
   page.note({
-    anchor: { head: HEAD, path: "src/claims.ts", side: "new", firstLine: 2, lastLine: 2, lines: ["new line"] },
+    location: { head: HEAD, path: "src/claims.ts", side: "new", firstLine: 2, lastLine: 2, lines: ["new line"] },
     body: "A Note on one line.",
   });
 
@@ -283,7 +283,7 @@ test("in Split the box spans the pane, under the pair its range ends on", () => 
 test("in Split the mark sits in the half the Note is on", () => {
   const page = show({ view: "split", columns: 120 });
   page.note({
-    anchor: { head: HEAD, path: "src/claims.ts", side: "old", firstLine: 2, lastLine: 2, lines: ["old line"] },
+    location: { head: HEAD, path: "src/claims.ts", side: "old", firstLine: 2, lastLine: 2, lines: ["old line"] },
     body: "On the old side.",
   });
 
@@ -514,7 +514,7 @@ test("outdated Comments on a file the PR no longer changes get the Diff's own se
 
 /** A Note on one of the patch's rows, and the body the test reads it by. */
 const on = (firstLine: number, lines: string[], body: string): Partial<NewNote> => ({
-  anchor: { head: HEAD, path: "src/claims.ts", side: "new", firstLine, lastLine: firstLine + lines.length - 1, lines },
+  location: { head: HEAD, path: "src/claims.ts", side: "new", firstLine, lastLine: firstLine + lines.length - 1, lines },
   body,
 });
 
@@ -570,7 +570,7 @@ test("n and N walk every box of the Diff, inline and outdated, and stop at the e
 
 test("n unfolds the file that holds the next box", () => {
   const page = show({ detail: detail([changed("src/claims.ts", PATCH), changed("src/other.ts", PATCH)]) });
-  page.note({ ...on(3, ["extra line"], "On the other file"), anchor: { head: HEAD, path: "src/other.ts", side: "new", firstLine: 3, lastLine: 3, lines: ["extra line"] } });
+  page.note({ ...on(3, ["extra line"], "On the other file"), location: { head: HEAD, path: "src/other.ts", side: "new", firstLine: 3, lastLine: 3, lines: ["extra line"] } });
 
   // Folded from its header, the file's patch and the box under it are off the frame.
   page.press("]", " ");
@@ -621,7 +621,7 @@ test("n walks the boxes from the tree too, and leaves the tree on the file the b
   });
   page.note({
     ...on(3, ["extra line"], "On the other file"),
-    anchor: { head: HEAD, path: "src/other.ts", side: "new", firstLine: 3, lastLine: 3, lines: ["extra line"] },
+    location: { head: HEAD, path: "src/other.ts", side: "new", firstLine: 3, lastLine: 3, lines: ["extra line"] },
   });
 
   // The tree has the keys when the Diff draws it, and `n` reaches the box from there.
@@ -660,7 +660,7 @@ test("c writes a Note on the cursor's code row, and the box opens under it", () 
   page.press("ctrl+s");
 
   const lines = page.screen();
-  expect(page.store.notesOn(REPO, NUMBER)[0]?.anchor).toEqual({ head: HEAD, path: "src/claims.ts", side: "new", firstLine: 1, lastLine: 1, lines: [SAME] });
+  expect(page.store.notesOn(REPO, NUMBER)[0]?.location).toEqual({ head: HEAD, path: "src/claims.ts", side: "new", firstLine: 1, lastLine: 1, lines: [SAME] });
   // The box opens under the row it was written on, by the author's head that says who wrote it.
   expect(lines[at(lines, SAME) + 1]).toContain("╭─");
   expect(at(lines, "Retries twice")).toBeGreaterThan(at(lines, SAME));
@@ -695,7 +695,7 @@ test("V selects the cursor's row, j takes it down, and c writes a Note on the ra
   page.press("ctrl+s");
 
   const lines = page.screen();
-  expect(page.store.notesOn(REPO, NUMBER)[0]?.anchor).toEqual({
+  expect(page.store.notesOn(REPO, NUMBER)[0]?.location).toEqual({
     head: HEAD,
     path: "src/claims.ts",
     side: "new",
@@ -791,8 +791,8 @@ test("a selection stops at the edge of the hunk that holds it", () => {
   page.press("ctrl+s");
 
   const [note] = page.store.notesOn(REPO, NUMBER);
-  expect(note?.anchor.lastLine).toBe(2);
-  expect(note?.anchor.lines).toEqual(["one", "TWO"]);
+  expect(note?.location.lastLine).toBe(2);
+  expect(note?.location.lines).toEqual(["one", "TWO"]);
 });
 
 test("esc cancels the selection, and the esc after it is the Diff's way out", () => {
@@ -848,7 +848,7 @@ test("a read that gives a box above the selection another row ends it", () => {
   const FIVE = ["@@ -1,4 +1,5 @@", " one", "-two", "+TWO", "+three", "+four"].join("\n");
   const path = storePath();
   const page = show({ detail: detail([changed("src/claims.ts", FIVE)]), path });
-  const note = page.note({ anchor: { head: HEAD, path: "src/claims.ts", side: "new", firstLine: 1, lastLine: 1, lines: ["one"] } });
+  const note = page.note({ location: { head: HEAD, path: "src/claims.ts", side: "new", firstLine: 1, lastLine: 1, lines: ["one"] } });
   page.screen();
 
   // The last two rows are picked, and `c` says so: the range is lines 3–4, not the cursor's row alone.
@@ -882,7 +882,7 @@ test("in Split a range of removals alone is written on the old side, and one wit
   expect(at(page.screen(), "Note on src/claims.ts line 3")).toBeGreaterThan(0);
   page.app.type("Only removals");
   page.press("ctrl+s");
-  expect(page.store.notesOn(REPO, NUMBER)[0]?.anchor).toEqual({ head: HEAD, path: "src/claims.ts", side: "old", firstLine: 3, lastLine: 3, lines: ["gone two"] });
+  expect(page.store.notesOn(REPO, NUMBER)[0]?.location).toEqual({ head: HEAD, path: "src/claims.ts", side: "old", firstLine: 3, lastLine: 3, lines: ["gone two"] });
 
   // A range the new side shows counts as the new side, and takes the new side's numbers.
   page.press("G");
@@ -892,7 +892,7 @@ test("in Split a range of removals alone is written on the old side, and one wit
   expect(at(page.screen(), "Note on src/claims.ts lines 1–2")).toBeGreaterThan(0);
   page.app.type("Both sides");
   page.press("ctrl+s");
-  expect(page.store.notesOn(REPO, NUMBER)[1]?.anchor).toEqual({
+  expect(page.store.notesOn(REPO, NUMBER)[1]?.location).toEqual({
     head: HEAD,
     path: "src/claims.ts",
     side: "new",
