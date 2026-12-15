@@ -2,24 +2,37 @@
 // A Note is durable owner state in the store and never reaches GitHub (ADR 0009). This module owns
 // what a Note means — who may write, edit, delete or resolve one, and the `n12` id callers show —
 // and the store owns the rows. Placing a Note, and an inline GitHub Comment, against a pull request's
-// patch joins it here: the Diff reads both kinds of Comment from this one module.
+// patch joins it here: the Diff reads Notes and GitHub Comments from this one module.
 
 import { rowsOf } from "./diff.ts";
 import { GHOST_AUTHOR, type ChangedFile, type ItemDetail } from "./github/index.ts";
+import { pullRequestSubject } from "./repo-id.ts";
 import type { Store } from "./store/index.ts";
 
 /** Which side of a Diff a line belongs to: the file as it was, or as the change leaves it. */
 export type NoteSide = "old" | "new";
 
+/** A Note's Anchor: the commit its right side was written on, a pull request's base marker, or a
+ * Local branch's working tree. */
+export type NoteAnchor = string;
+
+/** What a Note hangs on: a pull request (`owner/name#123`) or a Local branch (`owner/name@branch`). */
+export type NoteSubject = string;
+
+/** The old side of a pull request's whole Diff is the pull request's base, which has no one commit. */
+export const BASE_ANCHOR: NoteAnchor = "base";
+
+/** A Local branch's working tree is what its Notes are anchored to while they are uncommitted. */
+export const WORKING_TREE_ANCHOR: NoteAnchor = "working tree";
+
 /** Who wrote a Note or a reply: the owner at the keyboard, or an agent through `fv`. */
 export type NoteAuthor = "owner" | "agent";
 
 /**
- * Where a Note sits in a pull request's Diff: the head commit, path, side and line range it was
- * written on, and the text of those lines, which is what says later whether it still stands there.
+ * Where a Note sits in a Diff: the path, side and line range it was written on, and the text of
+ * those lines, which is what says later whether it still stands there.
  */
-export interface NoteAnchor {
-  head: string;
+export interface NoteLocation {
   path: string;
   side: NoteSide;
   firstLine: number;
@@ -38,14 +51,21 @@ export interface NoteReply {
   updatedAt: Date;
 }
 
+/** What a caller writes: the Anchor and where the Note sits. */
+export interface NoteDraft {
+  anchor: NoteAnchor;
+  location: NoteLocation;
+}
+
 /** A Note with the replies under it, oldest first. */
 export interface Note {
   /** The store's own id; callers show it as `n12` (`noteId`). */
   id: number;
   repo: string;
-  /** The pull request's number. */
-  number: number;
+  /** What the Note hangs on: a pull request or a Local branch. */
+  subject: NoteSubject;
   anchor: NoteAnchor;
+  location: NoteLocation;
   author: NoteAuthor;
   body: string;
   resolved: boolean;
@@ -55,13 +75,11 @@ export interface Note {
 }
 
 /**
- * What a caller asks for when it writes a Note: the pull request, where the Note sits, who is writing
- * and what it says. The rest — the id, the flag and the times — is the store's.
+ * What a caller asks for when it writes a Note: its Subject, Anchor and place, who is writing and what
+ * it says. The rest — the id, the flag and the times — is the store's.
  */
-export interface NewNote {
-  repo: string;
-  number: number;
-  anchor: NoteAnchor;
+export interface NewNote extends NoteDraft {
+  subject: NoteSubject;
   author: NoteAuthor;
   body: string;
 }
@@ -114,13 +132,16 @@ export function createNote(store: Store, note: NewNote): NoteWrite {
   return written === null ? { outcome: "untracked" } : { outcome: "written", note: written };
 }
 
+/** One Subject's Notes, oldest first, each with the replies under it oldest first. */
+export const notesFor = (store: Store, subject: NoteSubject): Note[] => store.notesOn(subject);
+
 /** One pull request's Notes, oldest first, each with the replies under it oldest first. */
-export const notesOn = (store: Store, repo: string, number: number): Note[] => store.notesOn(repo, number);
+export const notesOn = (store: Store, repo: string, number: number): Note[] => notesFor(store, pullRequestSubject(repo, number));
 
 /**
- * Whether a Comment is an open Note: a Note the owner still has to handle, which a resolved one is not.
- * A GitHub Comment is GitHub's to answer, so it never is one. The tab label reads the store's Notes,
- * which carry no `kind`; the Diff's tree reads the boxes it draws, which do.
+ * Whether a Note or a GitHub Comment is an open Note: a Note the owner still has to handle, which a
+ * resolved one is not. A GitHub Comment is GitHub's to answer, so it never is one. The tab label reads
+ * the store's Notes, which carry no `kind`; the Diff's tree reads the boxes it draws, which do.
  */
 export const openNote = (entry: { kind?: string; resolved: boolean }): boolean => entry.kind !== GITHUB && !entry.resolved;
 
@@ -189,9 +210,8 @@ export const resolveNote = (store: Store, id: number): NoteAnswer => setResolved
 export const reopenNote = (store: Store, id: number): NoteAnswer => setResolved(store, id, false);
 
 /**
- * Where a Note stands in a pull request's Diff now: `inline` while the code it was written on still
- * stands at those lines, `outdated` once it does not. The lines are what says so, not the head the
- * Note was written on, so a push that changes other lines leaves the Note where it is.
+ * Where a Note stands in a Diff now: `inline` while the code it was written on still stands at those
+ * lines and, for the old side, the Diff's old side is the Note's Anchor; `outdated` otherwise.
  */
 export type NotePlacement = "inline" | "outdated";
 
@@ -215,13 +235,16 @@ function shownOn(files: ChangedFile[], path: string, side: NoteSide): Map<number
 }
 
 /**
- * Places a Note against a pull request's current changed files: `inline` while that file's patch, on
- * the Note's side, shows the same text at the same line numbers for its whole range; `outdated`
- * otherwise. A file the pull request no longer changes, or whose patch GitHub does not render, means
- * outdated. Nothing re-anchors a Note: lines that moved are not lines that still stand.
+ * Places a Note against a Diff's current changed files and its old-side version: a right-side Note is
+ * `inline` while that file's patch on the new side shows the same text at the same line numbers for
+ * its whole range, whatever its Anchor; a left-side Note only places when the Diff's old side is its
+ * Anchor, then applies the same text rule. A file the Diff no longer changes, or whose patch GitHub
+ * does not render, means outdated. Nothing moves a Note to other lines: lines that moved are not lines
+ * that still stand.
  */
-export function placeNote(note: Note, files: ChangedFile[]): NotePlacement {
-  const { path, side, firstLine, lastLine, lines } = note.anchor;
+export function placeNote(note: Note, files: ChangedFile[], oldVersion: NoteAnchor): NotePlacement {
+  const { path, side, firstLine, lastLine, lines } = note.location;
+  if (side === "old" && note.anchor !== oldVersion) return "outdated";
   const shown = shownOn(files, path, side);
   if (shown === null) return "outdated";
   for (let line = firstLine; line <= lastLine; line++) {
@@ -257,6 +280,8 @@ export interface DiffComment {
   /** The store's own id for a Note, which its reply, edit, delete and resolve take; null for a GitHub
    * Comment, which Forge View only reads. */
   note: number | null;
+  /** The Note's Anchor; null for a GitHub Comment, which carries none. */
+  anchor: NoteAnchor | null;
   /** Who wrote the body: `owner` or `agent` for a Note, a GitHub login for a GitHub Comment, `ghost`
    * when GitHub gave none. */
   author: string;
@@ -291,6 +316,45 @@ export const GITHUB = "github";
 export const byPlacement = (a: DiffComment, b: DiffComment): number =>
   a.path === b.path ? a.firstLine - b.firstLine || a.lastLine - b.lastLine : a.path < b.path ? -1 : 1;
 
+/** One Note as the Diff and `fv notes` read it, marked outdated when the caller says so. */
+function noteComment(note: Note, outdated: boolean): DiffComment {
+  return {
+    kind: "note",
+    id: noteId(note.id),
+    note: note.id,
+    anchor: note.anchor,
+    author: note.author,
+    path: note.location.path,
+    side: note.location.side,
+    firstLine: note.location.firstLine,
+    lastLine: note.location.lastLine,
+    outdated,
+    resolved: note.resolved,
+    url: null,
+    readOnly: false,
+    lines: note.location.lines,
+    body: note.body,
+    createdAt: note.createdAt,
+    replies: note.replies.map((answer) => ({ id: answer.id, author: answer.author, body: answer.body, createdAt: answer.createdAt })),
+  };
+}
+
+/**
+ * One Subject's open Notes, each placed by `placed` and returned in the Diff's order. `all` adds the
+ * resolved ones. A Local branch's listing places them without a Diff; a pull request's places them
+ * against its changed files.
+ */
+export function notesAsComments(
+  store: Store,
+  subject: NoteSubject,
+  all: boolean,
+  placed: (note: Note) => boolean,
+): DiffComment[] {
+  return notesFor(store, subject)
+    .flatMap((note): DiffComment[] => (note.resolved && !all ? [] : [noteComment(note, !placed(note))]))
+    .sort(byPlacement);
+}
+
 /**
  * A pull request's open Comments: the Notes the store holds placed against the changed files now, and
  * the inline GitHub Comments GitHub has not resolved, in the Diff's order. `all` adds the resolved
@@ -299,29 +363,7 @@ export const byPlacement = (a: DiffComment, b: DiffComment): number =>
  * read.
  */
 export function commentsOn(store: Store, repo: string, number: number, detail: ItemDetail, all: boolean): DiffComment[] {
-  const fromNotes = notesOn(store, repo, number).flatMap((note): DiffComment[] => {
-    if (note.resolved && !all) return [];
-    return [
-      {
-        kind: "note",
-        id: noteId(note.id),
-        note: note.id,
-        author: note.author,
-        path: note.anchor.path,
-        side: note.anchor.side,
-        firstLine: note.anchor.firstLine,
-        lastLine: note.anchor.lastLine,
-        outdated: placeNote(note, detail.files) === "outdated",
-        resolved: note.resolved,
-        url: null,
-        readOnly: false,
-        lines: note.anchor.lines,
-        body: note.body,
-        createdAt: note.createdAt,
-        replies: note.replies.map((answer) => ({ id: answer.id, author: answer.author, body: answer.body, createdAt: answer.createdAt })),
-      },
-    ];
-  });
+  const fromNotes = notesAsComments(store, pullRequestSubject(repo, number), all, (note) => placeNote(note, detail.files, BASE_ANCHOR) === "inline");
   // GitHub hands one inline comment as a review thread: where it sits on the Diff, and the comment
   // GitHub wrote there with the replies under it. Here it is one GitHub Comment, placed as a Note is.
   const fromGitHub = detail.reviewThreads.flatMap(
@@ -340,6 +382,7 @@ export function commentsOn(store: Store, repo: string, number: number, detail: I
           kind: "github",
           id: GITHUB,
           note: null,
+          anchor: null,
           author: first.author ?? GHOST_AUTHOR,
           path,
           side,

@@ -8,11 +8,23 @@ import { systemClock, type Clock } from "./clock.ts";
 import { defaultTransport, fetchItem, unresolved, type GhTransport, type ItemDetail } from "./github/index.ts";
 import { NOTHING, NO_REPOSITORIES, ago, homeSection, type HomeSection } from "./home.ts";
 import { itemMark } from "./marks.ts";
-import { commentsOn, GITHUB, noteId, parseNoteId, reply, resolveNote, type DiffComment } from "./notes.ts";
-import { parseItemText, parseRepo, repoId } from "./repo-id.ts";
+import {
+  BASE_ANCHOR,
+  WORKING_TREE_ANCHOR,
+  commentsOn,
+  GITHUB,
+  noteId,
+  notesAsComments,
+  parseNoteId,
+  reply,
+  resolveNote,
+  type DiffComment,
+  type NoteAnchor,
+} from "./notes.ts";
+import { localBranchSubject, parseItemText, parseRepo, parseSubjectText, repoId, type SubjectText } from "./repo-id.ts";
 import skill from "./skill.md" with { type: "text" };
 import type { PinOutcome, Store } from "./store/index.ts";
-import { PIN_REFUSED, track } from "./track.ts";
+import { PIN_REFUSED, track, trackClone, untrackClone } from "./track.ts";
 
 /** The skill `fv skill` prints: the bundled Markdown file, verbatim, so it always teaches the
  * commands of the version that ships it. */
@@ -22,14 +34,18 @@ export const USAGE = `usage: fv [command]
 
 Commands:
   (none)              run the terminal front end on the store
-  track owner/name    add a repository to the Allowlist
-  untrack owner/name  remove a repository from the Allowlist
-  list                print the Tracked Repositories
+  track owner/name|path
+                      add a repository or a Tracked Clone to the Allowlist
+  untrack owner/name|path
+                      remove a repository or one Tracked Clone from the Allowlist
+  list                print the Tracked Repositories and their clones
   pin REF             pin an open Issue: owner/name#123 or its GitHub URL
   unpin REF           unpin a Pinned Issue, named the same way
   home [owner/name]   print Home from the cache: every Tracked Repository, or the named ones
   notes owner/name#123
                       print a pull request's open Notes and the GitHub Comments on its diff
+  notes owner/name@branch
+                      print a Local branch's open Notes
   note reply ID TEXT  answer a Note as an agent
   note resolve ID     resolve a Note as an agent
   skill               print the skill that teaches an agent to use fv
@@ -110,28 +126,43 @@ export function storeCommand(store: Store, invocation: StoreInvocation, transpor
   }
 }
 
+/** Whether a command-line name is a clone path: a leading `/`, `~` or `.` sets it apart from an
+ * `owner/name` pair. */
+const isClonePath = (text: string): boolean => text.startsWith("/") || text.startsWith("~") || text.startsWith(".");
+
 /**
- * Runs `track owner/name`, `untrack owner/name` or `list` against the store and returns the
- * lines to print. Throws on a bad repository name, a missing argument, or a repository GitHub
- * does not have. `parseInvocation` decides which of these a command line asks for.
+ * Runs `track owner/name|path`, `untrack owner/name|path` or `list` against the store and returns
+ * the lines to print. Throws on a bad repository name, a missing argument, a path that is not a
+ * clone with a GitHub remote, or a repository GitHub does not have. `parseInvocation` decides which
+ * of these a command line asks for.
  */
 export async function allowlistCommand(store: Store, args: string[], transport: GhTransport = defaultTransport): Promise<string[]> {
   const [command, name, ...extra] = args;
   switch (command) {
     case "track": {
-      if (!name || extra.length) throw new Error("usage: track owner/name");
+      if (!name || extra.length) throw new Error("usage: track owner/name|path");
+      if (isClonePath(name)) {
+        const tracked = await trackClone(store, name, transport);
+        if (tracked.status !== "tracked") throw new Error(tracked.message);
+        return [tracked.repo];
+      }
       const tracked = await track(store, name, transport);
       if (tracked.status !== "tracked") throw new Error(tracked.message);
       return [tracked.repo];
     }
     case "untrack": {
-      if (!name || extra.length) throw new Error("usage: untrack owner/name");
+      if (!name || extra.length) throw new Error("usage: untrack owner/name|path");
+      if (isClonePath(name)) {
+        const untracked = await untrackClone(store, name);
+        if (untracked.status !== "untracked") throw new Error(untracked.message);
+        return [`untracked ${untracked.path}`];
+      }
       const id = repoId(name);
       if (!store.untrack(id)) throw new Error(`${id} is not a Tracked Repository`);
       return [`untracked ${id}`];
     }
     case "list":
-      return store.trackedRepositories();
+      return store.trackedRepositories().flatMap((repo) => [repo, ...store.clones(repo).map((path) => `  ${path}`)]);
     default:
       throw new Error(`unknown command: ${command}`);
   }
@@ -246,10 +277,11 @@ export function homeCommand(store: Store, args: string[], json = false, deps: Ho
 }
 
 /**
- * Runs `notes owner/name#N`, which prints one pull request's open Notes and its unresolved inline
- * GitHub Comments, outdated ones included, `--all` adding the resolved ones, as text or as `--json`.
- * Throws on a missing or malformed reference, on a repository outside the Allowlist, and on a number
- * GitHub has no pull request at.
+ * Runs `notes owner/name#N` or `notes owner/name@branch`, printing the Subject's open Notes, one pull
+ * request's unresolved inline GitHub Comments included, outdated ones included, `--all` adding the
+ * resolved ones, as text or as `--json`. A Local branch is read from the store alone, with no GitHub
+ * read. Throws on a missing or malformed reference, on a repository outside the Allowlist, and on a
+ * number GitHub has no pull request at.
  *
  * The pull request is fetched through the Item read and cached as the TUI caches it, so Copilot's
  * comments appear even when no screen has opened the pull request. When the read fails, what the
@@ -261,18 +293,44 @@ export async function notesCommand(
   flags: NotesFlags = {},
   transport: GhTransport = defaultTransport,
 ): Promise<string[]> {
-  const usage = "usage: notes owner/name#123 [--json] [--all]";
+  const usage = "usage: notes owner/name#123|owner/name@branch [--json] [--all]";
   const [ref, ...extra] = args;
   if (ref === undefined || extra.length > 0) throw new Error(usage);
-  const { repo, number } = requireItemText(ref);
-  if (!store.trackedRepositories().includes(repo)) throw new Error(`${repo} is not a Tracked Repository`);
+  const asked = requireSubjectText(ref);
+  if (!store.trackedRepositories().includes(asked.repo)) throw new Error(`${asked.repo} is not a Tracked Repository`);
 
+  if (asked.kind === "branch") {
+    const comments = notesAsComments(store, localBranchSubject(asked.repo, asked.branch), flags.all === true, () => true);
+    if (flags.json === true) {
+      return [JSON.stringify({ repo: asked.repo, branch: asked.branch, comments: comments.map((entry) => printedBlock(entry, null)) }, null, 2)];
+    }
+    return commentListing(comments, null);
+  }
+
+  const { repo, number } = asked;
   const { detail, stale } = await pullRequestDetail(store, repo, number, transport);
   const comments = commentsOn(store, repo, number, detail, flags.all === true);
-  if (flags.json === true) return [JSON.stringify({ repo, number, stale, comments: comments.map(printedBlock) }, null, 2)];
-  const blocks = comments.flatMap((entry, index) => (index === 0 ? commentBlock(entry) : ["", ...commentBlock(entry)]));
-  const lines = blocks.length === 0 ? [NO_COMMENTS] : blocks;
+  const head = detail.headRefOid ?? detail.commits.at(-1)?.oid ?? null;
+  if (flags.json === true) {
+    return [JSON.stringify({ repo, number, stale, comments: comments.map((entry) => printedBlock(entry, head)) }, null, 2)];
+  }
+  const lines = commentListing(comments, head);
   return stale ? [STALE, "", ...lines] : lines;
+}
+
+/** A listing's blocks as text, separated by blank lines, or the empty-listing words. */
+function commentListing(comments: DiffComment[], head: string | null): string[] {
+  const blocks = comments.flatMap((entry, index) => (index === 0 ? commentBlock(entry, head) : ["", ...commentBlock(entry, head)]));
+  return blocks.length === 0 ? [NO_COMMENTS] : blocks;
+}
+
+/** How `fv notes` shows an Anchor: `head` when it is the current pull request head, `base` or
+ * `working tree` as written, and otherwise its first seven characters. Null for a GitHub Comment. */
+function anchorText(anchor: NoteAnchor | null, head: string | null): string | null {
+  if (anchor === null) return null;
+  if (anchor === BASE_ANCHOR || anchor === WORKING_TREE_ANCHOR) return anchor;
+  if (head !== null && anchor === head) return "head";
+  return anchor.slice(0, 7);
 }
 
 /** The flags `fv notes` takes: `--json` for the blocks structured, `--all` for resolved Comments too. */
@@ -283,7 +341,7 @@ export interface NotesFlags {
   all?: boolean;
 }
 
-/** What `fv notes` says when the pull request holds no open Comment. */
+/** What `fv notes` says when the pull request holds no open Comments. */
 const NO_COMMENTS = "no open comments";
 
 /** What `fv notes` says first when GitHub could not be read: what follows is the cache's. */
@@ -328,15 +386,16 @@ function saidBy(author: string, body: string): string[] {
 
 /** One block of `fv notes`: a line saying what and where, the code it covers, then its body and its
  * replies, each opened by its author. */
-function commentBlock(entry: DiffComment): string[] {
+function commentBlock(entry: DiffComment, head: string | null): string[] {
   const range = entry.firstLine === entry.lastLine ? `${entry.firstLine}` : `${entry.firstLine}-${entry.lastLine}`;
+  const anchor = anchorText(entry.anchor, head);
   const marks = [
     entry.outdated ? "outdated" : null,
     entry.resolved ? "resolved" : null,
     entry.readOnly ? "read-only" : null,
     entry.url,
   ].filter((mark) => mark !== null);
-  const header = [entry.id, entry.path, entry.side, range, ...marks].join(" ");
+  const header = [entry.id, entry.path, entry.side, range, ...(anchor === null ? [] : [anchor]), ...marks].join(" ");
   return [
     header,
     ...entry.lines.map((line) => `  ${line}`),
@@ -355,14 +414,16 @@ function commentBlock(entry: DiffComment): string[] {
  * decides to publish it, rather than slipping in under an agent's parser. `cli.test.ts` pins the
  * fields themselves.
  */
-export interface PrintedBlock extends Omit<DiffComment, "createdAt" | "note" | "replies"> {
+export interface PrintedBlock extends Omit<DiffComment, "createdAt" | "note" | "replies" | "anchor"> {
+  anchor: string | null;
   replies: Array<{ author: string; body: string }>;
 }
 
-function printedBlock(entry: DiffComment): PrintedBlock {
+function printedBlock(entry: DiffComment, head: string | null): PrintedBlock {
   return {
     kind: entry.kind,
     id: entry.id,
+    anchor: anchorText(entry.anchor, head),
     author: entry.author,
     path: entry.path,
     side: entry.side,
@@ -394,6 +455,13 @@ export function noteCommand(store: Store, args: string[]): string[] {
   const write = command === "reply" ? reply(store, id, rest.join(" "), "agent") : resolveNote(store, id);
   if (write.outcome === "written") return [`${command === "reply" ? "replied" : "resolved"} ${noteId(id)}`];
   throw new Error(write.outcome === "unknown" ? `${noteId(id)} is not a Note` : "a reply needs a body");
+}
+
+/** The Subject `fv notes` was asked for, or the refusal for text that names none. */
+function requireSubjectText(text: string): SubjectText {
+  const asked = parseSubjectText(text);
+  if (asked === null) throw new Error(`not an Item reference: ${JSON.stringify(text)}`);
+  return asked;
 }
 
 /** The Allowlist identity of `name#number`: the full form only, since the ownerless one names no

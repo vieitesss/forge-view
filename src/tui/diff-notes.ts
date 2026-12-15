@@ -28,10 +28,11 @@ export interface BoxEntry {
 }
 
 /**
- * A Note or a GitHub Comment as the Diff draws it: the Comment itself, its entries top to bottom, and
- * its fold. A resolved box starts folded, as GitHub folds a resolved conversation. The Comment is held
- * whole, so every field `src/notes.ts` gives it — where it sits in the patch, the code it covers, whether
- * it is outdated or resolved — reaches the box without a second list to keep in step.
+ * A Note or a GitHub Comment as the Diff draws it: the Note or GitHub Comment itself, its entries top
+ * to bottom, and its fold. A resolved box starts folded, as GitHub folds a resolved conversation. The
+ * Note or GitHub Comment is held whole, so every field `src/notes.ts` gives it, including where it sits
+ * in the patch, the code it covers, and whether it is outdated or resolved, reaches the box without a
+ * second list to keep in step.
  */
 export interface Box {
   comment: DiffComment;
@@ -40,8 +41,9 @@ export interface Box {
   entries: BoxEntry[];
 }
 
-/** A pull request's Comments as the Diff draws it: every Comment one box, inline ones to stand under
- * their rows and outdated ones in an Outdated section, in the order `src/notes.ts` placed them. */
+/** A pull request's Comments as the Diff draws them: each Note or GitHub Comment one box, inline ones
+ * to stand under their rows and outdated ones in an Outdated section, in the order `src/notes.ts` placed
+ * them. */
 export const boxesOf = (comments: readonly DiffComment[]): Box[] =>
   comments.map((entry) => ({
     comment: entry,
