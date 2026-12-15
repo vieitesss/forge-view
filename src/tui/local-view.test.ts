@@ -175,3 +175,14 @@ test("the Local branch page opens with its breadcrumb, tabs and the branch it na
   tui.stop();
   expect(tui.openBranch()).toBeNull();
 });
+
+test("the Diff shows All changes with its untracked files and no ignored ones", async () => {
+  const tui = show();
+  const shown = await tui.waitFor("README.md");
+
+  expect(shown).toContain("3 All changes");
+  for (const file of ["README.md", "assets/logo.bin", "one.txt", "three.txt", "staged.txt", "untracked.txt"]) {
+    expect(shown).toContain(file);
+  }
+  expect(shown).not.toContain("ignored.txt");
+});
