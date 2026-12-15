@@ -139,7 +139,9 @@ export const defaultStorePath = (): string => join(homedir(), ".forge-view", "fo
 
 const repoKey = (repo: string): string => `repo:${repo}`;
 const itemKey = (repo: string, number: number): string => `item:${repo}:${number}`;
-const commitKey = (repo: string, sha: string): string => `commit:${repo}:${sha}`;
+// Versioned so rows cached in the pre-release `ChangedFile[]` shape miss; the `commit:${repo}:`
+// prefix stays so untracking still drops them.
+const commitKey = (repo: string, sha: string): string => `commit:${repo}:${sha}:v2`;
 
 const encode = (value: unknown): Uint8Array => Bun.zstdCompressSync(JSON.stringify(value));
 

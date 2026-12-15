@@ -11,13 +11,14 @@
 
 import { paint, split, text, truncate, widthOf, wrap, type Color, type Frame, type Key, type Rect, type StyleInput, type Theme } from "tui";
 
+import type { Clock } from "../clock.ts";
 import { inkFor, type Ink } from "../diff-ink.ts";
 import { MARK, pairRows, parsePatch, startsOpen, type Row } from "../diff.ts";
 import type { ChangedFile } from "../github/index.ts";
 import { whenHighlighted, type Token } from "../highlight.ts";
 import { BASE_ANCHOR, WORKING_TREE_ANCHOR, linesOn, noteId, openNote, ownerWrote, type DiffComment, type NoteAnswer, type NoteDraft, type NoteSide, type NoteWrite } from "../notes.ts";
 import { cutCells, spacesForTabs, stretchStarts, tailOf } from "./cells.ts";
-import { drawPane, drawPaneMarks, splitPanes, titleLine, type TabTitle } from "./chrome.ts";
+import { drawPane, drawPaneMarks, errorNotice, splitPanes, titleLine, type Notice, type TabTitle } from "./chrome.ts";
 import { NEEDS_BODY, composeKey, composerBox, linesNamed, startComposer, type ComposeAnswer, type ComposeSave, type ComposeTitle, type Composer } from "./composer.ts";
 import { NOTE_MARK, boxHeight, boxesOf, covers, drawBox, type Box } from "./diff-notes.ts";
 import { dividerKey, dividerMouse, type Divider, type DividerRoom } from "./divider.ts";
@@ -26,7 +27,7 @@ import type { PaneRow, PaneSink } from "./encode.ts";
 import { CONTINUED, FOLD } from "./icons.ts";
 import { movedTo, pageOf } from "./page.ts";
 import { palette } from "./palette.ts";
-import type { HelpSection, PaneIntent } from "./screen.ts";
+import type { HelpSection, Intent, PaneIntent } from "./screen.ts";
 
 /** What a file says when GitHub sent no patch: a binary file, or a diff it will not render. */
 const NO_PATCH = "No diff shown";
@@ -1297,6 +1298,15 @@ function tokensOf(ink: Ink | null, line: PatchLine, row: Row, slot: number): rea
   return side.get(row) ?? null;
 }
 
+/** The Diff's own state that only `diffKey` tends dies with every key the page answers itself,
+ * because those keys never reach it: a held `z` is half a fold (`z 1 3 space` folds, it does not
+ * finish a `z space`), and `d`'s question has been left behind with the box it was about. */
+export const forgetDiff = (view: DiffView | null): void => {
+  if (view === null) return;
+  view.halfZ = false;
+  view.deleting = null;
+};
+
 /**
  * One key on the Diff: true when it did something, or what the mount must do for it. Moves keep the
  * cursor in reach; the draw that follows scrolls it into sight, so a key never needs to know the
@@ -1334,6 +1344,26 @@ export function diffKey(view: DiffView, key: Key): boolean | PaneIntent {
   // started a selection of its own (`V`) keeps the one it just made.
   if (selected !== null && view.selection === selected && rowLayout(view) !== laid) view.selection = null;
   return answer;
+}
+
+/** Applies one key to the Diff, handing what a write said to the page's notice before the Diff
+ * forgets it, and returns the page's answer. */
+export function diffAnswer(
+  view: DiffView,
+  input: Key,
+  frame: Frame,
+  page: {
+    clock: Clock;
+    notice: (notice: Notice) => void;
+    answer: (answer: boolean | PaneIntent, frame: Frame) => boolean | Intent;
+  },
+): boolean | Intent {
+  const answer = diffKey(view, input);
+  if (view.notice !== null) {
+    page.notice(errorNotice(page.clock, view.notice));
+    view.notice = null;
+  }
+  return page.answer(answer, frame);
 }
 
 /**

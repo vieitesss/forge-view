@@ -50,6 +50,23 @@ export interface HelpSection {
  * screen's own keys are. */
 export const EVERYWHERE = "Everywhere";
 
+/** The keys every page's help lists under `Everywhere`, worded for what its own keys move; `back`
+ * names the keys that leave it, and `reload` adds the page's reload key when it has one to offer. */
+export const everywhere = (
+  scroll: string,
+  ends: string,
+  { back = "q h esc", reload }: { back?: string; reload?: string } = {},
+): readonly HelpEntry[] => [
+  ["j k, ↑ ↓", scroll],
+  ["d u, ctrl-d ctrl-u", "half a page"],
+  ["gg / G", ends],
+  ["/", "open Search"],
+  ...(reload === undefined ? [] : ([["R", reload]] as HelpEntry[])),
+  ["?", "this help (? or esc closes it)"],
+  [back, "back"],
+  ["ctrl-c", "quit"],
+];
+
 /**
  * Opens an Item's page, `repo#number`, over the screen that lists it: the app builds that page once
  * — it holds the branch write and the Item fetch no list needs — and hands it to every screen whose

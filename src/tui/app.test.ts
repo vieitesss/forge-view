@@ -7,7 +7,7 @@ import type { LocalBranch } from "../local/index.ts";
 import { settle } from "../settle.ts";
 import { openStore, type Store } from "../store/index.ts";
 import { screenStack, tuiParts, type TuiDeps } from "./app.ts";
-import { COPIED_MS, coverPanes, drawPane } from "./chrome.ts";
+import { COPIED_MS, coverPanes, drawPane, errorNotice, type Notice } from "./chrome.ts";
 import { NF } from "./icons.ts";
 import { DARK, LIGHT, usePalette } from "./palette.ts";
 import type { HelpEntry, HelpSection, Intent, Screen } from "./screen.ts";
@@ -137,6 +137,57 @@ test("y raises no timer of its own: the tick retires the popup, and stopping lea
   } finally {
     timers.mockRestore();
   }
+});
+
+/** A Home that raises a timed error on `e` and hands `y` a URL, over a clock the test moves. */
+const popupStack = () => {
+  const clock = fakeClock();
+  let notice: Notice | null = null;
+  const screen: Screen = {
+    ...repository("Home", "the body"),
+    key: (input) => {
+      if (input.text === "y") return { kind: "copied", url: "https://github.com/acme/busy/pull/7" };
+      if (input.text === "e") {
+        notice = errorNotice(clock, "could not load");
+        return true;
+      }
+      return false;
+    },
+    notice: () => notice,
+  };
+  const stack = screenStack(screen, { quit: () => {}, clock });
+  const app = createTestApp({ columns: 120, rows: 16, view: stack.view, keys: stack.key });
+  return { app, clock };
+};
+
+test("the newest popup wins: an error after a copy draws the error", () => {
+  const tui = popupStack();
+  tui.app.press("y");
+  tui.app.settle();
+  expect(tui.app.screen().join("\n")).toContain("Copied");
+
+  tui.clock.advance(1);
+  tui.app.press("e");
+  tui.app.settle();
+  const lines = tui.app.screen().join("\n");
+  expect(lines).toContain("Error");
+  expect(lines).toContain("could not load");
+  expect(lines).not.toContain("Copied");
+});
+
+test("the newest popup wins: a copy after an error draws Copied", () => {
+  const tui = popupStack();
+  tui.app.press("e");
+  tui.app.settle();
+  expect(tui.app.screen().join("\n")).toContain("Error");
+
+  tui.clock.advance(1);
+  tui.app.press("y");
+  tui.app.settle();
+  const lines = tui.app.screen().join("\n");
+  expect(lines).toContain("Copied");
+  expect(lines).toContain("https://github.com/acme/busy/pull/7");
+  expect(lines).not.toContain("Error");
 });
 
 test("q ends the app through the quit it was handed", () => {
