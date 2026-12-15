@@ -1,37 +1,91 @@
-import { afterEach, expect, test } from "bun:test";
+import { afterAll, afterEach, beforeAll, expect, test } from "bun:test";
+import { cpSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { basename, join } from "node:path";
 import { createTestApp } from "tui";
 
 import { fakeClock } from "../fake-clock.ts";
-import { localBranchSnapshot, type LocalBranch, type LocalPullRequest } from "../local/index.ts";
+import { localBranchSnapshot, type LocalBranch, type LocalBranchSnapshot } from "../local/index.ts";
 import { gitIn, throwawayRepo, type ThrowawayRepo } from "../local/throwaway.ts";
+import { WORKING_TREE_ANCHOR } from "../notes.ts";
 import type { OpenLocalBranch, LocalRepoStatus } from "../poller/poller.ts";
-import { openStore } from "../store/index.ts";
+import { localBranchSubject } from "../repo-id.ts";
+import { openStore, type Store } from "../store/index.ts";
 import { screenStack } from "./app.ts";
+import { DIFF_TREE_SETTING, DIFF_VIEW_SETTING } from "./diff-view.ts";
 import { openLocalBranch } from "./local-view.ts";
 import { LIGHT, usePalette } from "./palette.ts";
 import type { Screen } from "./screen.ts";
 
 const repos: ThrowawayRepo[] = [];
+const pages: LocalTui[] = [];
+let base: ThrowawayRepo;
+let baseSnapshot: LocalBranchSnapshot;
 
-/** Each test cleans up the temporary clone it built, and draws in the light scheme. */
-afterEach(() => {
+/** One real throwaway clone for the whole file, plus the snapshot its clean branch starts with. */
+beforeAll(async () => {
+  base = throwawayRepo();
+  const snapshot = await localBranchSnapshot(base.main, {
+    repository: base.remote,
+    pullRequests: [],
+    cachedDefaultBranch: base.defaultBranch,
+  });
+  if (!snapshot.ok) throw new Error(snapshot.error.message);
+  baseSnapshot = snapshot.value;
+});
+
+/** Each test stops its pages, waits for their polls to settle, cleans its copies, and draws light. */
+afterEach(async () => {
   usePalette(LIGHT);
+  for (const tui of pages.splice(0)) {
+    await tui.ready();
+    tui.stop();
+  }
   for (const repo of repos.splice(0)) repo.cleanup();
 });
 
-const fixture = (): ThrowawayRepo => {
-  const repo = throwawayRepo();
+afterAll(() => base.cleanup());
+
+/** Copies the base clone to a new root, retargeting its linked worktree gitdir pointers. */
+const copyRepo = (): ThrowawayRepo => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "forge-view-local-copy-")));
+  cpSync(base.root, root, { recursive: true });
+  for (const name of ["feature", "detached"]) {
+    const gitdir = join(root, "main", ".git", "worktrees", name);
+    writeFileSync(join(root, name, ".git"), `gitdir: ${gitdir}\n`);
+    writeFileSync(join(gitdir, "gitdir"), `${join(root, name, ".git")}\n`);
+  }
+  const repo: ThrowawayRepo = {
+    ...base,
+    root,
+    origin: join(root, "origin.git"),
+    main: join(root, "main"),
+    worktree: join(root, "feature"),
+    detached: join(root, "detached"),
+    cleanup: () => rmSync(root, { recursive: true, force: true }),
+  };
   repos.push(repo);
   return repo;
 };
 
-/** A PR context whose head is absent from the clone: the last pushed commit is the origin branch. */
-const UNFETCHED_HEAD: LocalPullRequest[] = [
-  { number: 7, headRefName: "feature", headRefOid: "deadbeefdeadbeefdeadbeefdeadbeefdeadbeef", baseRefName: "main" },
-];
+/** The base snapshot with its feature worktree path moved to `worktree`, and optional branch changes. */
+const branchSnapshot = (
+  worktree: string = base.worktree,
+  change: Partial<LocalBranch> = {},
+): LocalBranchSnapshot => ({
+  branches: baseSnapshot.branches.map((branch) => {
+    if (branch.worktreePath !== base.worktree) return branch;
+    return { ...branch, worktreePath: worktree, worktreeFolder: basename(worktree), ...change };
+  }),
+  fingerprint: baseSnapshot.fingerprint,
+});
 
 interface LocalTui {
   repo: ThrowawayRepo;
+  /** The store the page reads and writes. */
+  store: Store;
+  /** The app the page draws in, for keys that type a Note's body. */
+  app: ReturnType<typeof createTestApp>;
   /** Draws again and waits until the screen text contains `wanted`. */
   waitFor: (wanted: string) => Promise<string>;
   /** Draws again and returns the whole screen. */
@@ -51,26 +105,27 @@ interface LocalTui {
 }
 
 /**
- * The Local branch page over a real throwaway clone: the Store is in memory on a fake clock, and the
- * poller is a fake that runs the real Local snapshot policy on demand for the open repository.
+ * The Local branch page over the shared real throwaway clone: the Store is in memory on a fake
+ * clock, and the poller holds the branch snapshot the test gives it, notifying on each refresh.
  */
 const show = (
   options: {
     repo?: ThrowawayRepo;
     columns?: number;
     rows?: number;
-    pullRequests?: readonly LocalPullRequest[];
     branch?: string;
+    store?: Store;
+    snapshot?: LocalBranchSnapshot;
   } = {},
 ): LocalTui => {
-  const repo = options.repo ?? fixture();
+  const repo = options.repo ?? base;
+  const supplied = options.snapshot ?? branchSnapshot();
   const repository = repo.remote;
   const branchName = options.branch ?? repo.branch;
   const clock = fakeClock();
-  const store = openStore(":memory:", clock);
+  const store = options.store ?? openStore(":memory:", clock);
   store.track(repository);
   let branches: LocalBranch[] = [];
-  let fingerprint = "";
   let pending: Promise<void> = Promise.resolve();
   let open: OpenLocalBranch | null = null;
   const listeners = new Set<(repo: string) => void>();
@@ -78,15 +133,7 @@ const show = (
   const wakeWaiters: Array<() => void> = [];
 
   const refresh = async (): Promise<void> => {
-    const snapshot = await localBranchSnapshot(repo.main, {
-      repository,
-      pullRequests: options.pullRequests ?? [],
-      cachedDefaultBranch: repo.defaultBranch,
-    });
-    if (!snapshot.ok) throw new Error(snapshot.error.message);
-    if (snapshot.value.fingerprint === fingerprint) return;
-    fingerprint = snapshot.value.fingerprint;
-    branches = snapshot.value.branches;
+    branches = supplied.branches;
     for (const listener of listeners) listener(repository);
   };
 
@@ -148,8 +195,10 @@ const show = (
     }
     return shown;
   };
-  return {
+  const tui: LocalTui = {
     repo,
+    store,
+    app,
     text: async () => text(),
     waitFor,
     press: async (shortcut, wanted) => {
@@ -162,47 +211,63 @@ const show = (
     top: () => stack.screens().at(-1)!,
     stop: () => stack.stop(),
   };
+  pages.push(tui);
+  return tui;
 };
 
-test("the Local branch page opens with its breadcrumb, tabs and the branch it names to the poller", async () => {
+test("the Local branch page opens narrow with its breadcrumb, tabs and only one pane at a time", async () => {
   const tui = show({ columns: 120, rows: 30 });
-  const shown = await tui.waitFor("2 History");
+  const shown = await tui.waitFor("README.md");
 
   expect(shown).toContain("Home › acme/widgets › feature");
   expect(shown).toContain("3 All changes");
-  expect(shown).toContain("2 History");
+  expect(shown).toContain("2 History · 5");
+  expect(shown).not.toContain("Unpushed · 2 commits + uncommitted");
   expect(tui.top().helpTitle?.()).toBe("Keys on the Diff");
 
-  await tui.press("2", "2 History");
+  const history = await tui.press("2", "Unpushed · 2 commits + uncommitted");
+  expect(history).toContain("2 History · 5");
+  expect(history).not.toContain("staged.txt");
   expect(tui.top().helpTitle?.()).toBe("Keys on the History");
   expect(tui.openBranch()).toEqual({ repo: "acme/widgets", branch: "feature" });
+
+  const diff = await tui.press("3", "README.md");
+  expect(diff).toContain("3 All changes");
+  expect(diff).not.toContain("Unpushed · 2 commits + uncommitted");
   await tui.ready();
   tui.stop();
   expect(tui.openBranch()).toBeNull();
 });
 
-test("the Diff shows All changes with untracked files, not ignored ones, and refuses a Note", async () => {
-  const tui = show();
-  const shown = await tui.waitFor("README.md");
+test("a Note the Local page cannot write is an Error notice", async () => {
+  const store = storeFor();
+  const tui = show({ store });
+  await tui.waitFor("README.md");
 
-  expect(shown).toContain("3 All changes");
-  for (const file of ["README.md", "assets/logo.bin", "one.txt", "three.txt", "staged.txt", "untracked.txt"]) {
-    expect(shown).toContain(file);
-  }
-  expect(shown).not.toContain("ignored.txt");
+  tui.app.press("g");
+  tui.app.press("g");
+  for (let row = 0; row < 4; row += 1) tui.app.press("j");
+  tui.app.press("c");
+  tui.app.type("never saved");
+  store.untrack("acme/widgets");
+  tui.app.press("ctrl+s");
 
-  const refused = await tui.press("c", "Notes on a Local branch are not written yet");
+  const refused = await tui.waitFor("not tracked");
   expect(refused).toContain("╭  Error  ");
-  expect(refused).toContain("Notes on a Local branch are not written yet");
-  expect(refused.split("\n").at(-1)).not.toContain("Notes on a Local branch are not written yet");
+  expect(refused).toContain("Note not saved: acme/widgets is not tracked");
+  expect(refused.split("\n").at(-1)).not.toContain("not tracked");
 });
 
-test("History lists the scopes and local commits, and each entry picks its Diff and title", async () => {
+test("the Diff shows All changes with untracked files, and History picks each scope's Diff and title", async () => {
   const tui = show();
   const shown = await tui.waitFor("README.md");
 
   expect(shown).toContain("3 All changes");
   expect(shown).toContain("2 History · 5");
+  for (const file of ["README.md", "assets/logo.bin", "one.txt", "three.txt", "staged.txt", "untracked.txt"]) {
+    expect(shown).toContain(file);
+  }
+  expect(shown).not.toContain("ignored.txt");
   // The History beside the Diff lists what it can pick, then the local commits newest first.
   expect(shown).toContain("Unpushed · 2 commits + uncommitted");
   expect(shown).toContain("Uncommitted");
@@ -252,26 +317,22 @@ test("History lists the scopes and local commits, and each entry picks its Diff 
 });
 
 test("Unpushed hides when there is no last pushed commit, and when it equals the base", async () => {
-  const noUpstream = fixture();
-  gitIn(noUpstream.worktree, ["branch", "--unset-upstream"]);
-  const first = show({ repo: noUpstream });
+  const first = show({ snapshot: branchSnapshot(base.worktree, { lastPushed: null, unpushedCount: 0 }) });
   await first.waitFor("README.md");
   const firstText = await first.press("2", "All changes");
   expect(firstText).not.toContain("Unpushed");
 
-  const atBase = fixture();
-  gitIn(atBase.worktree, ["branch", "--set-upstream-to=origin/main"]);
-  const second = show({ repo: atBase });
+  const second = show({ snapshot: branchSnapshot(base.worktree, { lastPushed: "origin/main", unpushedCount: 0 }) });
   await second.waitFor("README.md");
   const secondText = await second.press("2", "All changes");
   expect(secondText).not.toContain("Unpushed");
 });
 
 test("Uncommitted hides when the worktree is clean", async () => {
-  const repo = fixture();
+  const repo = copyRepo();
   gitIn(repo.worktree, ["reset", "--hard", "HEAD"]);
   gitIn(repo.worktree, ["clean", "-fd"]);
-  const tui = show({ repo });
+  const tui = show({ repo, snapshot: branchSnapshot(repo.worktree, { dirty: false }) });
   await tui.waitFor("README.md");
   const shown = await tui.press("2", "All changes");
   expect(shown).not.toContain("Uncommitted");
@@ -279,7 +340,7 @@ test("Uncommitted hides when the worktree is clean", async () => {
 });
 
 test("a fallback Unpushed says which origin ref it compares against", async () => {
-  const tui = show({ pullRequests: UNFETCHED_HEAD });
+  const tui = show({ snapshot: branchSnapshot(base.worktree, { lastPushedFallback: true }) });
   const shown = await tui.waitFor("Unpushed · 2 commits + uncommitted");
   expect(shown).toContain("vs origin/feature (PR head not fetched)");
   await tui.press("2", "Unpushed · 2 commits + uncommitted");
@@ -289,9 +350,14 @@ test("a fallback Unpushed says which origin ref it compares against", async () =
 });
 
 test("a missing PR head and origin ref leaves Unpushed with nothing to pick", async () => {
-  const repo = fixture();
-  gitIn(repo.main, ["update-ref", "-d", "refs/remotes/origin/feature"]);
-  const tui = show({ repo, pullRequests: UNFETCHED_HEAD });
+  const tui = show({
+    snapshot: branchSnapshot(base.worktree, {
+      lastPushed: null,
+      lastPushedFallback: false,
+      prHeadMissing: true,
+      unpushedCount: 0,
+    }),
+  });
   const shown = await tui.waitFor("PR head not fetched — run git fetch");
   expect(shown).toContain("3 All changes");
   await tui.press("2", "PR head not fetched — run git fetch");
@@ -301,39 +367,194 @@ test("a missing PR head and origin ref leaves Unpushed with nothing to pick", as
   expect(after).not.toContain("3 PR head not fetched");
 });
 
-test("below 150 columns the page shows one tab at a time and the numbers move between them", async () => {
-  const tui = show({ columns: 120, rows: 30 });
-  const initial = await tui.waitFor("README.md");
-
-  expect(initial).toContain("3 All changes");
-  expect(initial).toContain("2 History · 5");
-  expect(initial).not.toContain("Unpushed · 2 commits + uncommitted");
-
-  const history = await tui.press("2", "Unpushed · 2 commits + uncommitted");
-  expect(history).toContain("2 History · 5");
-  expect(history).not.toContain("staged.txt");
-
-  const diff = await tui.press("3", "README.md");
-  expect(diff).toContain("3 All changes");
-  expect(diff).not.toContain("Unpushed · 2 commits + uncommitted");
-});
-
-test("a change on disk redraws the open page and re-reads the current scope", async () => {
-  const tui = show();
+test("a change on disk redraws the open page, and R reloads its clone and current scope", async () => {
+  const repo = copyRepo();
+  const tui = show({ repo, snapshot: branchSnapshot(repo.worktree) });
   await tui.waitFor("README.md");
 
-  await Bun.write(`${tui.repo.worktree}/four.txt`, "four\n");
+  await Bun.write(`${repo.worktree}/four.txt`, "four\n");
   await tui.refresh();
   const shown = await tui.waitFor("four.txt");
   expect(shown).toContain("four.txt");
+
+  await Bun.write(`${repo.worktree}/five.txt`, "five\n");
+  const reloaded = await tui.press("R", "five.txt");
+  expect(reloaded).toContain("five.txt");
+  await tui.ready();
 });
 
-test("R reloads the branch's clone and re-reads the current scope", async () => {
-  const tui = show();
+/** A Store whose Diffs draw stacked rows with the file tree hidden, so a row's number is its line. */
+const storeFor = (): Store => {
+  const store = openStore(":memory:", fakeClock());
+  store.putSetting(DIFF_TREE_SETTING, "hidden");
+  store.putSetting(DIFF_VIEW_SETTING, "stacked");
+  return store;
+};
+
+/** Presses the keys that write a Note `rows` rows down the Diff, and waits for its body on screen. */
+const writeAt = async (tui: LocalTui, rows: number, body: string): Promise<string> => {
+  tui.app.press("g");
+  tui.app.press("g");
+  for (let row = 0; row < rows; row += 1) tui.app.press("j");
+  tui.app.press("c");
+  tui.app.type(body);
+  tui.app.press("ctrl+s");
+  return tui.waitFor(body);
+};
+
+test("a Note written on Uncommitted anchors to the working tree and shows on All changes and Unpushed", async () => {
+  const store = storeFor();
+  const tui = show({ store });
   await tui.waitFor("README.md");
 
-  await Bun.write(`${tui.repo.worktree}/five.txt`, "five\n");
-  const shown = await tui.press("R", "five.txt");
-  expect(shown).toContain("five.txt");
+  await tui.press("2", "Uncommitted");
+  await tui.press("j", "Uncommitted");
+  await tui.press("j", "Uncommitted");
+  await tui.press("enter", "3 Uncommitted");
+  await tui.press("3", "README.md");
+  const written = await writeAt(tui, 4, "Does this retry?");
+  expect(written).toContain("Does this retry?");
+  expect(written).not.toContain("Outdated");
+
+  const subject = localBranchSubject("acme/widgets", "feature");
+  const notes = store.notesOn(subject);
+  expect(notes).toHaveLength(1);
+  expect(notes[0]).toMatchObject({
+    subject,
+    anchor: WORKING_TREE_ANCHOR,
+    location: { path: "README.md", side: "new", firstLine: 3, lastLine: 3, lines: ["unstaged"] },
+    body: "Does this retry?",
+  });
+
+  const all = await tui.press("a", "Does this retry?");
+  expect(all).toContain("3 All changes");
+  expect(all).toContain("Does this retry?");
+  expect(all).not.toContain("Outdated");
+
+  await tui.press("2", "All changes");
+  tui.app.press("g");
+  tui.app.press("g");
+  await tui.press("j", "Unpushed · 2 commits + uncommitted");
+  await tui.press("enter", "3 Unpushed");
+  const unpushed = await tui.press("3", "Does this retry?");
+  expect(unpushed).toContain("3 Unpushed");
+  expect(unpushed).toContain("Does this retry?");
+  expect(unpushed).not.toContain("Outdated");
+});
+
+test("a working-tree Note goes Outdated once its lines change in the working tree", async () => {
+  const repo = copyRepo();
+  const tui = show({ repo, snapshot: branchSnapshot(repo.worktree), store: storeFor() });
+  await tui.waitFor("README.md");
+  await writeAt(tui, 4, "This line moves.");
+
+  await Bun.write(`${repo.worktree}/README.md`, "hello\ntwo\nunstaged changed\n");
+  const shown = await tui.press("R", "Outdated");
+  expect(shown).toContain("unstaged changed");
+  expect(shown).toContain("This line moves.");
+  expect(shown.indexOf("Outdated")).toBeLessThan(shown.indexOf("This line moves."));
   await tui.ready();
+});
+
+test("c writes Notes on a local commit's Diff, anchored to the commit and its parent", async () => {
+  const repo = copyRepo();
+  gitIn(repo.worktree, ["reset", "--hard", "HEAD"]);
+  gitIn(repo.worktree, ["clean", "-fd"]);
+  await Bun.write(`${repo.worktree}/one.txt`, "changed\n");
+  gitIn(repo.worktree, ["add", "one.txt"]);
+  gitIn(repo.worktree, ["commit", "-q", "-m", "edit one", "--no-verify"]);
+  const edited = gitIn(repo.worktree, ["rev-parse", "HEAD"]);
+  const store = storeFor();
+  const tui = show({
+    repo,
+    snapshot: branchSnapshot(repo.worktree, { head: edited, unpushedCount: 3, dirty: false }),
+    store,
+  });
+  await tui.waitFor("README.md");
+
+  const short = edited.slice(0, 7);
+  await tui.press("2", short);
+  await tui.press("j", short);
+  await tui.press("j", short);
+  await tui.press("enter", `3 commit ${short}`);
+  await tui.press("3", "changed");
+  await writeAt(tui, 3, "Right on the commit");
+  await writeAt(tui, 2, "Left on the commit");
+
+  const subject = localBranchSubject("acme/widgets", "feature");
+  const notes = store.notesOn(subject);
+  expect(notes).toHaveLength(2);
+  expect(notes[0]).toMatchObject({
+    subject,
+    anchor: edited,
+    location: { path: "one.txt", side: "new", firstLine: 1, lastLine: 1, lines: ["changed"] },
+    body: "Right on the commit",
+  });
+  expect(notes[1]).toMatchObject({
+    subject,
+    anchor: repo.headSha,
+    location: { path: "one.txt", side: "old", firstLine: 1, lastLine: 1, lines: ["one"] },
+    body: "Left on the commit",
+  });
+  const shown = await tui.waitFor("Left on the commit");
+  expect(shown).toContain("Right on the commit");
+});
+
+test("a Local branch's Notes survive a recreated worktree of the same branch", async () => {
+  const repo = copyRepo();
+  const store = storeFor();
+  const first = show({ repo, snapshot: branchSnapshot(repo.worktree), store });
+  await first.waitFor("README.md");
+  await writeAt(first, 4, "Written on the branch, 2 R.");
+  first.stop();
+
+  gitIn(repo.main, ["worktree", "remove", "--force", repo.worktree]);
+  const moved = join(repo.root, "feature-recreated");
+  gitIn(repo.main, ["worktree", "add", "-q", moved, "feature"]);
+  await Bun.write(`${moved}/README.md`, "hello\ntwo\nunstaged\n");
+  await Bun.write(`${moved}/staged.txt`, "staged\n");
+  gitIn(moved, ["add", "staged.txt"]);
+  await Bun.write(`${moved}/untracked.txt`, "untracked\n");
+
+  const second = show({ repo, snapshot: branchSnapshot(moved), store });
+  const shown = await second.waitFor("Written on the branch, 2 R.");
+  expect(shown).not.toContain("Outdated");
+  const notes = store.notesOn(localBranchSubject("acme/widgets", "feature"));
+  expect(notes).toHaveLength(1);
+  expect(notes[0]?.body).toBe("Written on the branch, 2 R.");
+  second.stop();
+});
+
+test("a left-side Note anchors to the scope's old version: merge-base, last pushed sha and HEAD", async () => {
+  const repo = copyRepo();
+  await Bun.write(`${repo.worktree}/README.md`, "hello!\ntwo\nunstaged\n");
+  const subject = localBranchSubject("acme/widgets", "feature");
+  const snapshot = (): LocalBranchSnapshot => branchSnapshot(repo.worktree);
+
+  const all = show({ repo, snapshot: snapshot(), store: storeFor() });
+  await all.waitFor("README.md");
+  await writeAt(all, 2, "Old side on all changes.");
+  expect(all.store.notesOn(subject)[0]?.anchor).toBe(repo.baseSha);
+  all.stop();
+
+  const unpushed = show({ repo, snapshot: snapshot(), store: storeFor() });
+  await unpushed.waitFor("README.md");
+  await unpushed.press("2", "Unpushed · 2 commits + uncommitted");
+  await unpushed.press("j", "Unpushed · 2 commits + uncommitted");
+  await unpushed.press("enter", "3 Unpushed");
+  await unpushed.press("3", "hello!");
+  await writeAt(unpushed, 2, "Old side on unpushed.");
+  expect(unpushed.store.notesOn(subject)[0]?.anchor).toBe(repo.pushedSha);
+  unpushed.stop();
+
+  const uncommitted = show({ repo, snapshot: snapshot(), store: storeFor() });
+  await uncommitted.waitFor("README.md");
+  await uncommitted.press("2", "Uncommitted");
+  await uncommitted.press("j", "Uncommitted");
+  await uncommitted.press("j", "Uncommitted");
+  await uncommitted.press("enter", "3 Uncommitted");
+  await uncommitted.press("3", "hello!");
+  await writeAt(uncommitted, 2, "Old side on uncommitted.");
+  expect(uncommitted.store.notesOn(subject)[0]?.anchor).toBe(repo.headSha);
+  uncommitted.stop();
 });

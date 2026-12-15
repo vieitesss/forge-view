@@ -6,8 +6,9 @@ import { text, type Frame, type Key, type Rect } from "tui";
 
 import type { ChangedFile, Commit } from "../github/index.ts";
 import { branchChanges, changedFiles, commitChanges, commitsSince, resolveCommit, type LocalBranch } from "../local/index.ts";
+import { commentsOnCommit, createNote, deleteNote, deleteReply, editNote, editReply, notesAsComments, placeNote, reply, resolveNote, reopenNote, WORKING_TREE_ANCHOR, type DiffComment } from "../notes.ts";
 import type { Poller } from "../poller/index.ts";
-import { parseRepo } from "../repo-id.ts";
+import { localBranchSubject, parseRepo } from "../repo-id.ts";
 import {
   drawClosedTab,
   drawPane,
@@ -33,10 +34,13 @@ import {
   diffKey,
   diffTop,
   drawDiff,
+  placeBoxes,
   treeColumnsFor,
   type DiffRemembered,
   type DiffView,
+  type NoteActions,
 } from "./diff-view.ts";
+import { boxesOf } from "./diff-notes.ts";
 import { paneLog } from "./encode.ts";
 import {
   createHistoryTab,
@@ -53,9 +57,6 @@ import { historyBesideColumns, isWide } from "./wide-page.ts";
 
 /** What the Local branch page says while the branch's snapshot or its files are being read. */
 const LOADING = "loading…";
-
-/** What `c` says on a Local branch until Notes on Local branches are written. */
-const NOTES_REFUSED = "Notes on a Local branch are not written yet";
 
 /** What the History entry says when neither the pull request's head nor `origin/<branch>` is local. */
 const UNPUSHED_MISSING = "PR head not fetched — run git fetch";
@@ -75,6 +76,7 @@ export interface LocalViewDeps extends Omit<ScreenDeps, "poller"> {
 /** One Local branch's page, opened from Home later: the worktree's history, tree and Diff. */
 export function openLocalBranch(deps: LocalViewDeps, repo: string, branchName: string): Screen {
   const repoId = parseRepo(repo)?.id ?? repo;
+  const subject = localBranchSubject(repo, branchName);
   const store = deps.store;
   const log = paneLog();
   const chord = gChord();
@@ -90,6 +92,8 @@ export function openLocalBranch(deps: LocalViewDeps, repo: string, branchName: s
   let notice: Notice | null = null;
   let files: readonly ChangedFile[] | null = null;
   let filesFor = "";
+  /** The commit's parent, read with its files, which its old side anchors to. */
+  let parentSha: string | null = null;
   let commits: Commit[] = [];
   let localCommits: ReadonlySet<string> = new Set();
   let historyFor = "";
@@ -101,6 +105,8 @@ export function openLocalBranch(deps: LocalViewDeps, repo: string, branchName: s
   let stopped = false;
   let diffView: DiffView | null = null;
   let diffStamp = "";
+  /** The store revision the Diff's boxes were read at, so another caller's write reaches the Diff. */
+  let boxesRevision = "";
 
   /** The branch's current snapshot from the poller, else the last one the page held. */
   const findBranch = (): LocalBranch | null => {
@@ -126,6 +132,7 @@ export function openLocalBranch(deps: LocalViewDeps, repo: string, branchName: s
   const invalidate = (): void => {
     files = null;
     filesFor = "";
+    parentSha = null;
     historyFor = "";
     loadingFor = null;
     pushedSha = null;
@@ -197,9 +204,15 @@ export function openLocalBranch(deps: LocalViewDeps, repo: string, branchName: s
     const wantedHistoryFor = stampOfBranch(branch);
     let failure: string | null = null;
     try {
-      const [nextFiles, nextCommits, nextUnpushed, nextPushed] = await Promise.all([
+      const [nextFiles, nextParent, nextCommits, nextUnpushed, nextPushed] = await Promise.all([
         wantFiles
           ? readFiles(branch, wanted).catch((error: unknown): undefined => {
+              failure ??= wordsOf(error);
+              return undefined;
+            })
+          : undefined,
+        wantFiles && wanted.kind === "commit"
+          ? resolveCommit(branch.worktreePath, `${wanted.commit.oid}^`).catch((error: unknown): undefined => {
               failure ??= wordsOf(error);
               return undefined;
             })
@@ -219,7 +232,7 @@ export function openLocalBranch(deps: LocalViewDeps, repo: string, branchName: s
               return undefined;
             })
           : undefined,
-        wantHistory && branch.lastPushed !== null
+        branch.lastPushed !== null
           ? resolveCommit(branch.worktreePath, branch.lastPushed).catch((error: unknown): undefined => {
               failure ??= wordsOf(error);
               return undefined;
@@ -229,12 +242,13 @@ export function openLocalBranch(deps: LocalViewDeps, repo: string, branchName: s
       if (stopped || id !== loadId) return;
       if (wantFiles) {
         files = nextFiles ?? [];
+        parentSha = nextParent?.ok === true ? nextParent.value : null;
         filesFor = wantedFilesFor;
       }
+      pushedSha = nextPushed?.ok === true ? nextPushed.value : null;
       if (wantHistory) {
         commits = nextCommits?.ok === true ? nextCommits.value : [];
         localCommits = new Set(nextUnpushed?.ok === true ? nextUnpushed.value.map((commit) => commit.oid) : []);
-        pushedSha = nextPushed?.ok === true ? nextPushed.value : null;
         historyFor = wantedHistoryFor;
       }
       if (failure !== null) notice = errorNotice(deps.clock, `could not read changes: ${failure}`);
@@ -273,13 +287,58 @@ export function openLocalBranch(deps: LocalViewDeps, repo: string, branchName: s
     void load(branch, scope, wantFiles, wantHistory, id);
   }
 
-  /** The Diff's view of this scope's files, rebuilt only when the scope, the head or the files move;
-   * its own choices are remembered the way the Item page remembers them. */
+  /** The Anchor a Note's right side takes on this scope: the working tree, or the commit itself. */
+  const headAnchorFor = (): string => (scope.kind === "commit" ? scope.commit.oid : WORKING_TREE_ANCHOR);
+
+  /** The Anchor a Note's old side takes on this scope: the commit's parent, the merge-base, the last
+   * pushed sha or HEAD. Null where the scope has no old-side commit to anchor to. */
+  const oldAnchorFor = (branch: LocalBranch, parent: string | null): string | null => {
+    if (scope.kind === "commit") return parent;
+    if (scope.kind === "all") return branch.baseSha;
+    if (scope.kind === "unpushed") return pushedSha;
+    return branch.head;
+  };
+
+  /** The Notes placed against this scope's files: a commit's own Diff leaves outdated Notes out, and
+   * a working-tree scope lists them in the Outdated section as the pull request's whole Diff does. */
+  const commentsFor = (branch: LocalBranch, shown: readonly ChangedFile[], parent: string | null): DiffComment[] => {
+    if (scope.kind === "commit") return commentsOnCommit(store, subject, shown, parent);
+    const oldAnchor = oldAnchorFor(branch, parent) ?? "";
+    const changed = [...shown];
+    return notesAsComments(store, subject, true, (note) => placeNote(note, changed, oldAnchor) === "inline");
+  };
+
+  /** What the Diff writes Notes through: the owner at the keyboard writes every row the owner may
+   * write, `fv` writes the agent's through the same store, and `src/notes.ts` owns who may write what. */
+  const diffNotes: NoteActions = {
+    tracked: () => store.trackedRepositories().includes(repoId),
+    write: (draft, body) => createNote(store, { subject, ...draft, author: "owner", body }),
+    reply: (note, body) => reply(store, note, body, "owner"),
+    editNote: (note, body) => editNote(store, note, body),
+    editReply: (id, body) => editReply(store, id, body),
+    deleteNote: (note) => deleteNote(store, note),
+    deleteReply: (id) => deleteReply(store, id),
+    resolve: (note) => resolveNote(store, note),
+    reopen: (note) => reopenNote(store, note),
+  };
+
+  /** The Diff's view of this scope's files, rebuilt only when the scope, the head, the anchors or the
+   * files move; its own choices are remembered the way the Item page remembers them. */
   function diffFor(branch: LocalBranch, shown: readonly ChangedFile[]): DiffView {
-    const stamp = `${scopeKey(scope)}\u0000${branch.head}\u0000${shown
+    const parent = scope.kind === "commit" ? parentSha : null;
+    const head = headAnchorFor();
+    const oldAnchor = oldAnchorFor(branch, parent);
+    const stamp = `${scopeKey(scope)}\u0000${branch.head}\u0000${head}\u0000${oldAnchor ?? ""}\u0000${shown
       .map((file) => `${file.path}\u0000${file.additions}\u0000${file.deletions}\u0000${file.patch ?? ""}`)
       .join("\u0001")}`;
-    if (diffView !== null && stamp === diffStamp) return diffView;
+    const revision = store.revision();
+    if (diffView !== null && stamp === diffStamp) {
+      if (revision !== boxesRevision) {
+        placeBoxes(diffView, boxesOf(commentsFor(branch, shown, parent)));
+        boxesRevision = revision;
+      }
+      return diffView;
+    }
     const remembered: DiffRemembered =
       diffView === null
         ? {
@@ -299,12 +358,13 @@ export function openLocalBranch(deps: LocalViewDeps, repo: string, branchName: s
       remember: (key, value) => store.putSetting(key, value),
       repo: branch.repository,
       commit: scope.kind === "commit" ? scope.commit.oid : branch.head,
-      comments: [],
-      head: null,
-      oldAnchor: null,
-      notes: null,
+      comments: commentsFor(branch, shown, parent),
+      head,
+      oldAnchor,
+      notes: diffNotes,
     });
     diffStamp = stamp;
+    boxesRevision = revision;
     return diffView;
   }
 
@@ -321,6 +381,7 @@ export function openLocalBranch(deps: LocalViewDeps, repo: string, branchName: s
       scope = next;
       files = null;
       filesFor = "";
+      parentSha = null;
       loadingFor = null;
       loadId += 1;
       if (diffView !== null) diffView.selection = null;
@@ -490,6 +551,9 @@ export function openLocalBranch(deps: LocalViewDeps, repo: string, branchName: s
     return null;
   }
 
+  /** Whether the Note composer over the Diff holds the page. */
+  const composing = (): boolean => tab === "diff" && diffView !== null && diffView.composer !== null;
+
   /** The page's keys: the Diff's on its tab, the History's on its, the page's two tabs and `a`, and
    * the `g` chords both panes share. */
   function key(input: Key, frame: Frame): boolean | Intent {
@@ -498,6 +562,12 @@ export function openLocalBranch(deps: LocalViewDeps, repo: string, branchName: s
     notice = null;
     const branch = findBranch();
     ensureLoaded(branch);
+
+    // The composer stands over the whole pane and takes every key, the page's tab numbers, `a`, `R`
+    // and `g` chords included, so nothing typed into a Note's body moves the page under it.
+    if (composing() && diffView !== null) {
+      return diffAnswer(branch !== null && files !== null ? diffFor(branch, files) : diffView, input, frame);
+    }
 
     if (input.name === "mouse") {
       if (diffView === null) return false;
@@ -555,10 +625,6 @@ export function openLocalBranch(deps: LocalViewDeps, repo: string, branchName: s
     }
 
     if (tab === "diff") {
-      if (plain && alone && input.text === "c" && !deleting) {
-        notice = errorNotice(deps.clock, NOTES_REFUSED);
-        return true;
-      }
       if (branch !== null && files !== null) {
         const answered = diffAnswer(diffFor(branch, files), input, frame);
         if (answered !== false) return answered;
