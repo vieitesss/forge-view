@@ -85,6 +85,7 @@ export type SearchIntent =
   | { trackedClone: string }
   | { pin: SearchRef }
   | { untrack: string }
+  | { untrackClone: string }
   | { browse: SearchRef }
   | { copy: SearchRef }
   | { close: true };
@@ -488,7 +489,9 @@ function enterIntent(row: SearchRow): SearchIntent | null {
 
 /** What a result key asks for on its row: nothing where the row has nothing to act on. */
 function rowIntent(row: SearchRow, typed: string): SearchIntent | null {
-  if (row.kind === "clone") return null;
+  if (row.kind === "clone") {
+    return typed === "x" && row.clone.tracked ? { untrackClone: row.clone.path } : null;
+  }
   const ref = refOf(row);
   switch (typed) {
     case "p":

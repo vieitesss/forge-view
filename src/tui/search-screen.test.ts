@@ -141,6 +141,12 @@ const tempRepo = (): ThrowawayRepo => {
   return repo;
 };
 
+/** Lets the app's promises land until `done` holds, as a key's git work does. */
+const until = async (done: () => boolean): Promise<void> => {
+  for (let step = 0; step < 200 && !done(); step++) await settle();
+  expect(done()).toBe(true);
+};
+
 /** A TUI whose `release` query finds the fourteen rows the picker draws in two groups: the ten PRs
  * one group holds, and the four Issues under them (the oldest last, so the list has a known end). */
 const releasing = async (options: { rows: number; columns?: number; debug?: boolean }): Promise<Tui> => {
@@ -560,6 +566,56 @@ test("a tracked clone row says it is tracked, and enter only says so again", asy
   expect(tui.store.clones(repo.remote)).toEqual([repo.main]);
 });
 
+test("`x` then `y` on a tracked clone untracks only that clone, and any other key cancels", async () => {
+  const repo = tempRepo();
+  const tui = await busy();
+  tui.store.track(repo.remote);
+  tui.store.trackClone(repo.remote, repo.main);
+  await tui.press("/");
+  await tui.type(repo.main);
+  await tui.press("tab");
+
+  const asking = await tui.press("x");
+  expect(asking).toContain(`Untrack clone ${repo.main}? Notes and files stay.`);
+  expect(tui.store.clones(repo.remote)).toEqual([repo.main]);
+
+  // Any key but `y` cancels the question and leaves the clone tracked.
+  const cancelled = await tui.press("n");
+  expect(cancelled).not.toContain("Untrack clone");
+  expect(tui.store.clones(repo.remote)).toEqual([repo.main]);
+
+  await tui.press("x");
+  await tui.press("y");
+  await until(() => tui.store.clones(repo.remote).length === 0);
+  const untracked = await tui.text();
+  expect(tui.store.clones(repo.remote)).toEqual([]);
+  expect(tui.store.trackedRepositories()).toContain(repo.remote);
+  expect(untracked).toContain("Track this clone");
+  expect(untracked).toContain(SEARCH_FOOTER);
+});
+
+test("a refused untrack of a clone says why as a notice and leaves it tracked", async () => {
+  const tui = await busy();
+  const missing = join("/", "forge-view-no-such-clone", String(process.pid));
+  tui.store.track("acme/widgets");
+  tui.store.trackClone("acme/widgets", missing);
+  await tui.press("/");
+  await tui.type(missing);
+  await tui.press("tab");
+  await tui.press("x");
+
+  const refused = await tui.press("y");
+
+  expect(refused).toContain(`no such path: ${missing}`);
+  expect(tui.store.clones("acme/widgets")).toEqual([missing]);
+  expect(refused).toContain(`/ ${missing}`);
+
+  tui.clock.advance(NOTICE_MS * 2);
+  const gone = await tui.text();
+  expect(gone).not.toContain("no such path:");
+  expect(gone).toContain(SEARCH_FOOTER);
+});
+
 test("`y` copies the result's GitHub link and raises the popup", async () => {
   const tui = await busy();
   await tui.press("/");
@@ -607,6 +663,8 @@ test("`?` with the results focused shows the keys Search answers", async () => {
 
   expect(text).toContain("Keys on Search");
   expect(text).toContain("type at the query's caret");
+  // `x` untracks either a repository or one clone.
+  expect(text).toContain("untrack the repository or the clone");
   // The query edits like a shell line, and the help says which keys do it.
   expect(text).toContain("← →, alt-← alt-→");
   expect(text).toContain("home end, ctrl-a ctrl-e");

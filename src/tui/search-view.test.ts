@@ -248,6 +248,19 @@ test("a path query offers to track its clone, or says it is tracked, and enter a
   expect(tracked.intent()).toEqual({ trackedClone: "/code/widgets" });
 });
 
+test("with the results focused, x on a tracked clone row asks to untrack that clone only", () => {
+  const tracked = overlay("/code/widgets", { ...index, clones: ["/code/widgets"] });
+  tracked.press("tab");
+  tracked.press("x");
+  expect(tracked.intent()).toEqual({ untrackClone: "/code/widgets" });
+
+  // The offer to track a clone has nothing to untrack yet.
+  const offer = overlay("/code/other");
+  offer.press("tab");
+  offer.press("x");
+  expect(offer.intent()).toBeNull();
+});
+
 test("typing letters fills the query, and ctrl-w and ctrl-u take it back", () => {
   const shown = overlay("");
   shown.app.type("token refresh");

@@ -250,7 +250,7 @@ caret leaves the results' cursor where it was.
 | `gg` / `G`, `ctrl-t` / `ctrl-g` | first / last result, while typing and with the results focused |
 | `enter`, `l` | open the result under the cursor (Item, repository, or Track) |
 | `p` | pin or unpin the Issue |
-| `x` | untrack the repository |
+| `x` | untrack the repository or the clone |
 | `o`/`y` | open or copy the link |
 | `ctrl-u` / `ctrl-w`, `alt-backspace` | clear the query or delete the word before the caret |
 | `esc`, `ctrl-c` | close Search and return to the screen it was opened from |
