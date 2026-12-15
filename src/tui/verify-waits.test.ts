@@ -301,6 +301,15 @@ test("every wait string the verify skill holds has a case here", () => {
   expect(missing).toEqual([]);
 });
 
+test("every case here is a wait string the verify skill holds", () => {
+  const held = waits();
+  const unused = Object.keys(CASES)
+    .filter((words) => !held.has(words))
+    .map((words) => `CASES names '${words}', which no verify skill file waits for`);
+
+  expect(unused).toEqual([]);
+});
+
 test("each wait string the verify skill waits for is on the screen it waits on", async () => {
   const broken: string[] = [];
   for (const [words, file] of waits()) {
