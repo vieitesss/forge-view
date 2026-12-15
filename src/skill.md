@@ -1,6 +1,6 @@
 ---
 name: fv
-description: Work a GitHub pull request's Forge View Notes from the terminal: read them beside the code they cover, answer them, resolve them. Use when the owner asks you to work a pull request's Notes, when a task names a Note id like n12, or when you need Forge View's `fv` commands and what each prints.
+description: Work Forge View Notes on a pull request or a Local branch from the terminal: read them beside the code they cover, answer them, resolve them. Use when the owner asks you to work a pull request's or Local branch's Notes, when a task names a Note id like n12, or when you need Forge View's `fv` commands and what each prints.
 ---
 
 # Forge View from the terminal
@@ -8,22 +8,31 @@ description: Work a GitHub pull request's Forge View Notes from the terminal: re
 `fv` is the command line of Forge View, the owner's terminal app for GitHub. The screen is the
 owner's: `fv` with no command opens it, so name a command every time.
 
-A **Note** is the owner's review of your work: a comment on a range of lines in a pull request's
-diff. It lives only in Forge View's store and never reaches GitHub, so `fv` is the one way to read
-what the owner made of a change, and to say what you did about it.
+A **Note** is the owner's review of your work: a comment on a range of lines in a Diff, of a pull
+request or a Local branch. It lives only in Forge View's store and never reaches GitHub, so `fv` is
+the one way to read what the owner made of a change, and to say what you did about it.
 
 ## Work a pull request's Notes
 
 1. Read them: `fv notes owner/name#12` prints one block per open Note and per unresolved inline
-   GitHub Comment on that pull request, in the Diff's order. Read the whole listing, the blocks
+   GitHub Comment on that pull request, in the Diff's order. `fv notes owner/name@branch` prints a
+   Local branch's open Notes from the store, reading no GitHub. Read the whole listing, the blocks
    marked `outdated` included. Done when you can say, for every block whose id starts with `n`, which
-   file and lines it covers and what it asks.
+   file and lines it covers, its Anchor and what it asks.
 
-2. Change the code each Note covers, then answer it: `fv note reply n12 "Retries stop at once."`
+2. Check each Note's Anchor. The header shows it after the line range: `head` when the Note was
+   written on the pull request's current head, `base` for the old side of the pull request's whole
+   Diff, `working tree` for a Local branch, or the first seven characters of an older commit. When a
+   Note's Anchor is an older commit than head, the code may have moved or changed under it: compare
+   the lines the block shows with the file now, say in your reply what differs, and ask the owner
+   before changing code for that Note. Done when every Note whose Anchor is older than head has that
+   difference reported.
+
+3. Change the code each Note covers, then answer it: `fv note reply n12 "Retries stop at once."`
    prints `replied n12`. Done when every Note you touched has a reply saying what changed, and a Note
    you judge wrong has a reply saying why, with the evidence.
 
-3. Resolve each Note you have answered: `fv note resolve n12` prints `resolved n12`. Done when no
+4. Resolve each Note you have answered: `fv note resolve n12` prints `resolved n12`. Done when no
    Note you replied to is still open.
 
 A `github` block is a GitHub Comment, and Forge View only reads it: `fv note reply github "..."` is
@@ -33,7 +42,7 @@ Comment is GitHub's to answer, on GitHub.
 ## Reading a block
 
 ```
-n12 src/claims.ts new 3-4
+n12 src/claims.ts new 3-4 head
   const c = 4;
   return a;
 owner: Does this retry twice?
@@ -42,17 +51,20 @@ agent: Once.
     Removed the loop's second pass.
 ```
 
-The header is the id, the file, the side of the diff (`old` or `new`), the line range, then any of
-`outdated`, `resolved` and `read-only`, then a GitHub Comment's link. Under it come the code the
-block covers, then its body and the replies under it. A body or a reply opens with `author: ` at the
-start of a line — `owner` or `agent` for a Note, a GitHub login for a Comment (`ghost` when GitHub
-gave none) — and each of its later lines is indented four spaces, where a code line carries two.
-A blank line inside a body prints as the indent alone, so a line that is empty is where the block
+The header is the id, the file, the side of the diff (`old` or `new`), the line range, the Note's
+Anchor, then any of `outdated`, `resolved` and `read-only`, then a GitHub Comment's link. A GitHub
+Comment carries no Anchor, so that place is left out. Under the header come the code the block
+covers, then its body and the replies under it. A body or a reply opens with `author: ` at the start
+of a line — `owner` or `agent` for a Note, a GitHub login for a GitHub Comment (`ghost` when GitHub
+gave none) — and each of its later lines is indented four spaces, where a code line carries two. A
+blank line inside a body prints as the indent alone, so a line that is empty is where the block
 ends, whatever its bodies said.
 
-`fv notes` says `no open comments` when the pull request holds nothing to answer. `--all` adds the
+`fv notes` says `no open comments` when the Subject holds nothing to answer. `--all` adds the
 resolved Notes and GitHub Comments, marked `resolved`; `--json` prints the same fields as one object
-whose `comments` array holds one entry per block.
+whose `comments` array holds one entry per block, each Note's `anchor` shown as the header shows it
+and `null` for a GitHub Comment. A Local branch's object carries `repo`, `branch` and `comments`,
+with no `stale` field because nothing is read from GitHub.
 
 An `outdated` Note is one the Diff moved under: the code under its header is the code it was written
 on, as the store kept it, so read the file now before you change anything, then answer the Note as
@@ -63,7 +75,7 @@ code, because GitHub holds that code.
 
 A failed read prints a first line, `warning: GitHub could not be reached, so this is the cached pull
 request`, then what the store holds. The Notes in it are current: the store's own rows answer them.
-Only the GitHub Comments are as last read, so a Comment GitHub added since then is missing: work the
+Only the GitHub Comments are as last read, so a GitHub Comment added since then is missing: work the
 Notes now, and run `fv notes` again later for the Comments.
 
 ## The other commands

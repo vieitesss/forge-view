@@ -8,6 +8,7 @@ import { drawLines, text, truncate, widthOf, type Frame, type Key, type Line, ty
 
 import { GHOST_AUTHOR, type ReviewThread } from "../github/index.ts";
 import { historyOf, type HistoryEvent, type HistorySource } from "../history.ts";
+import { ALL_CHANGES, ALL_CHANGES_KEY } from "./diff-scope.ts";
 import { ago } from "../home.ts";
 import { reviewState, reviewStateMark, type Tone } from "../marks.ts";
 import { FOLD, NF, drawn } from "./icons.ts";
@@ -20,7 +21,15 @@ import type { PaneIntent } from "./screen.ts";
 
 /** The History's keys, as its footer says them: on its tab the entry list answers more of the
  * page's keys than the page does, as the Diff does. */
-const HISTORY_HINTS = "j k move · d u page · gg G ends · space fold · h l fold/unfold · gd thread in the Diff";
+const HISTORY_HINTS = "j k move · d u page · gg G ends · space fold · h l fold/unfold · enter diff · gd thread in the Diff";
+
+/** The synthetic entry the History opens with on a pull request: what the whole pull request shows. */
+interface AllChangesEntry {
+  kind: "all";
+  key: string;
+}
+
+type HistoryEntry = HistoryEvent | AllChangesEntry;
 
 /** The columns the History's prose is laid out for, however much wider than that its pane runs. */
 const PROSE_COLUMNS = 80;
@@ -38,6 +47,11 @@ export interface HistoryTab {
   top: number;
   /** How many stops `d` or `u` move through: half of what shows, at least one. */
   page: number;
+  /** Whether the History opens with the synthetic All changes entry: a pull request has a Diff scope
+   * to pick, an Issue has not. */
+  hasScope: boolean;
+  /** The key of the entry whose scope the Diff shows, marked on the list: `all`, or a commit's. */
+  activeKey: string;
 }
 
 /** A History tab with nothing on it, and its keys on the first entry a detail brings. */
@@ -48,6 +62,8 @@ export const createHistoryTab = (): HistoryTab => ({
   cursorKey: null,
   top: 0,
   page: 5,
+  hasScope: true,
+  activeKey: ALL_CHANGES_KEY,
 });
 
 /** What the History's tab says in the footer: its list answers more of the page's keys there than
@@ -59,8 +75,9 @@ export const historyFooter = (): string => HISTORY_HINTS;
  * built again from what GitHub sent every time, and only what outlives them is kept here: the folds
  * the owner made, the cursor's entry by its key, and the scroll.
  */
-export function refreshHistory(tab: HistoryTab, detail: HistorySource): HistoryTab {
+export function refreshHistory(tab: HistoryTab, detail: HistorySource, hasScope = tab.hasScope): HistoryTab {
   tab.entries = historyOf(detail);
+  tab.hasScope = hasScope;
   // A refresh that kept the cursor's entry keeps the cursor on it; one that dropped it leaves the
   // cursor where it stood, on whatever entry took that place.
   const at = tab.cursorKey === null ? 0 : historyStops(tab).findIndex((stop) => stop.entry.key === tab.cursorKey);
@@ -85,8 +102,10 @@ interface Headline {
 }
 
 /** The words after the entry's kind column: what the entry is about. */
-function historyHeadline(entry: HistoryEvent): Headline {
+function historyHeadline(entry: HistoryEntry): Headline {
   switch (entry.kind) {
+    case "all":
+      return { words: "All changes", note: null };
     case "commit":
       return { words: `${entry.commit.abbreviatedOid}  ${entry.commit.headline}`, note: null };
     case "comment":
@@ -99,14 +118,17 @@ function historyHeadline(entry: HistoryEvent): Headline {
 }
 
 /** What the entry's right edge says: a commit says who made it, then every entry says how old it is. */
-function historyAge(entry: HistoryEvent, now: number): string {
+function historyAge(entry: HistoryEntry, now: number): string {
+  if (entry.kind === "all") return "";
   const age = ago(entry.at, now);
   return entry.kind === "commit" ? `${entry.commit.author ?? GHOST_AUTHOR} · ${age}` : age;
 }
 
 /** The entry's place on GitHub; a thread's is its first comment's, and a thread with no comments has none. */
-const historyUrl = (entry: HistoryEvent): string | null =>
-  entry.kind === "commit"
+const historyUrl = (entry: HistoryEntry): string | null =>
+  entry.kind === "all"
+    ? null
+    : entry.kind === "commit"
     ? entry.commit.url
     : entry.kind === "comment"
       ? entry.comment.url
@@ -114,11 +136,11 @@ const historyUrl = (entry: HistoryEvent): string | null =>
         ? entry.review.url
         : (entry.thread.comments[0]?.url ?? null);
 
-/** Whether an entry folds at all: a commit is one line, so it does not. */
-const foldsAtAll = (entry: HistoryEvent): boolean => entry.kind !== "commit";
+/** Whether an entry folds at all: a commit and All changes are one line, so they do not. */
+const foldsAtAll = (entry: HistoryEntry): boolean => entry.kind !== "commit" && entry.kind !== "all";
 
 /** Whether an entry starts folded: a resolved thread does. */
-const startsFolded = (entry: HistoryEvent): boolean => entry.kind === "thread" && entry.thread.resolved;
+const startsFolded = (entry: HistoryEntry): boolean => entry.kind === "thread" && entry.thread.resolved;
 
 /** The columns the kind takes: its icon, and the space after it. */
 const KIND_COLUMNS = 2;
@@ -172,7 +194,7 @@ const panelFrame = (frame: Frame): Frame => ({
  * inline threads it started has nothing to say, so it gets no block: with no block it has no rows of
  * its own, and its first thread follows its header the way any other entry's does.
  */
-function bodyBlocks(entry: HistoryEvent, frame: Frame, columns: number, lay: Lay, now: number): BodyBlock[] {
+function bodyBlocks(entry: HistoryEntry, frame: Frame, columns: number, lay: Lay, now: number): BodyBlock[] {
   const block = (head: string | null, body: string, width: number): BodyBlock => ({
     head,
     // The lay cuts a body to the pane it is given, however narrow: a block laid for a wider one would
@@ -189,19 +211,20 @@ function bodyBlocks(entry: HistoryEvent, frame: Frame, columns: number, lay: Lay
 /** One stop the History's cursor moves through: an entry, and how deep it sits — a thread under the
  * review that started it sits one level in. */
 interface HistoryStop {
-  entry: HistoryEvent;
+  entry: HistoryEntry;
   depth: number;
 }
 
 /** Whether an entry is folded under these folds: the owner's choice, or the fold the entry starts with. */
-const foldedIn = (folds: ReadonlyMap<string, boolean>, entry: HistoryEvent): boolean => folds.get(entry.key) ?? startsFolded(entry);
+const foldedIn = (folds: ReadonlyMap<string, boolean>, entry: HistoryEntry): boolean => folds.get(entry.key) ?? startsFolded(entry);
 
 /**
  * The stops from these entries and folds, in drawing order: every entry, and under an unfolded review
  * the threads it started — a review's fold takes its threads off the screen, so the keys leave them too.
  */
-function stopsOf(entries: HistoryEvent[], folds: ReadonlyMap<string, boolean>): HistoryStop[] {
+function stopsOf(entries: HistoryEvent[], folds: ReadonlyMap<string, boolean>, hasScope: boolean): HistoryStop[] {
   const stops: HistoryStop[] = [];
+  if (hasScope) stops.push({ entry: { kind: "all", key: ALL_CHANGES_KEY }, depth: 0 });
   for (const entry of entries) {
     stops.push({ entry, depth: 0 });
     if (entry.kind !== "review" || foldedIn(folds, entry)) continue;
@@ -211,11 +234,12 @@ function stopsOf(entries: HistoryEvent[], folds: ReadonlyMap<string, boolean>): 
 }
 
 /** The stops the History's cursor moves through, in drawing order. */
-const historyStops = (tab: HistoryTab): HistoryStop[] => stopsOf(tab.entries, tab.folds);
+const historyStops = (tab: HistoryTab): HistoryStop[] => stopsOf(tab.entries, tab.folds, tab.hasScope);
 
 /** How many stops a detail's History holds, as the tab's label counts them: with the folds a tab starts
- * with, so no review folded, and every thread a review started one stop of its own. */
-export const historyCount = (detail: HistorySource): number => stopsOf(historyOf(detail), new Map()).length;
+ * with, so no review folded, and every thread a review started one stop of its own. All changes is a
+ * picker entry above the History, not an event, so it is not counted. */
+export const historyCount = (detail: HistorySource): number => stopsOf(historyOf(detail), new Map(), false).length;
 
 /** Puts the History tab's cursor on a stop, and keeps its key: a refresh finds the entry by it. */
 function cursorTo(tab: HistoryTab, at: number): void {
@@ -225,7 +249,7 @@ function cursorTo(tab: HistoryTab, at: number): void {
 }
 
 /** The entry the tab's cursor is on, as the list draws it; null when it lists nothing. */
-export const cursorEntry = (tab: HistoryTab): HistoryEvent | null => historyStops(tab)[tab.cursor]?.entry ?? null;
+export const cursorEntry = (tab: HistoryTab): HistoryEntry | null => historyStops(tab)[tab.cursor]?.entry ?? null;
 
 /** Puts the tab's cursor back on its first entry, as `gg` does on the Diff: the page's chord, which
  * the tab itself never sees. */
@@ -241,8 +265,10 @@ function entryHeight(stop: HistoryStop, tab: HistoryTab, frame: Frame, pane: Rec
 
 /** The icon an entry leads with in its kind column, and the tone its state asks for; the kinds with
  * no state of their own are drawn muted, as the kind word they stand in for was. */
-function historyMark(entry: HistoryEvent): { glyph: string; tone: Tone | null } {
+function historyMark(entry: HistoryEntry): { glyph: string; tone: Tone | null } {
   switch (entry.kind) {
+    case "all":
+      return { glyph: NF.dot, tone: null };
     case "commit":
       return { glyph: NF.commit, tone: null };
     case "comment":
@@ -259,15 +285,15 @@ function historyMark(entry: HistoryEvent): { glyph: string; tone: Tone | null } 
 /** One entry's header: the fold marker and the kind in their columns, what the entry is about with
  * its muted note, and the age at the right edge — over a band while the cursor is on it, as every TUI
  * list draws it. A nested thread's header sits indented, under the review that started it. */
-function drawEntryHead(frame: Frame, pane: Rect, stop: HistoryStop, folded: boolean, focused: boolean, y: number, now: number, log?: PaneSink): void {
+function drawEntryHead(frame: Frame, pane: Rect, stop: HistoryStop, folded: boolean, focused: boolean, active: boolean, y: number, now: number, log?: PaneSink): void {
   const { entry, depth } = stop;
   // A tall entry scrolled up past the pane's top edge has its header out of sight.
   if (y < pane.y || y >= pane.y + pane.rows) return;
   const { styles, theme } = frame;
-  const { focusBg, tone } = palette();
-  const paint = (input: StyleInput): number => styles.style(focused ? { ...input, bg: focusBg } : input);
+  const { focusBg, markBg, tone } = palette();
+  const paint = (input: StyleInput): number => styles.style(focused ? { ...input, bg: focusBg } : active ? { ...input, bg: markBg } : input);
   const row: Rect = { x: pane.x, y, columns: pane.columns, rows: 1 };
-  if (focused) text(frame, pane.x, y, " ".repeat(pane.columns), paint({}), row);
+  if (focused || active) text(frame, pane.x, y, " ".repeat(pane.columns), paint({}), row);
   text(frame, pane.x + depth * NEST_COLUMNS, y, !foldsAtAll(entry) ? " " : folded ? FOLD.closed : FOLD.open, paint(theme.muted), row);
   const mark = historyMark(entry);
   text(frame, iconX(pane, depth), y, mark.glyph, paint(mark.tone === null ? theme.muted : { fg: tone[mark.tone] }), row);
@@ -369,7 +395,7 @@ const IN_VIEW: HistoryScroll = { above: 0, below: 0 };
 export function drawHistory(tab: HistoryTab, frame: Frame, pane: Rect, focused: boolean, now: number, panel: Lay, log?: PaneSink): HistoryScroll {
   const muted = frame.styles.style(frame.theme.muted);
   if (pane.rows < 1) return IN_VIEW;
-  if (!tab.entries.length) {
+  if (!tab.hasScope && !tab.entries.length) {
     text(frame, pane.x, pane.y, "nothing yet", muted, pane);
     log?.line("nothing yet");
     return IN_VIEW;
@@ -411,7 +437,7 @@ export function drawHistory(tab: HistoryTab, frame: Frame, pane: Rect, focused: 
     const y = pane.y + start - tab.top;
     if (y + heights[i]! <= pane.y) continue;
     if (y >= pane.y + pane.rows) break;
-    drawEntryHead(frame, pane, stop, foldedIn(tab.folds, stop.entry), focused && i === tab.cursor, y, now, log);
+    drawEntryHead(frame, pane, stop, foldedIn(tab.folds, stop.entry), focused && i === tab.cursor, stop.entry.key === tab.activeKey, y, now, log);
     drawEntryBody(frame, pane, tab, stop, y + 1, panel, now, log);
   }
   // The lines the pane's own rows leave out: the entries' ones above it, and the rest past it below.
@@ -423,12 +449,13 @@ export function drawHistory(tab: HistoryTab, frame: Frame, pane: Rect, focused: 
 /**
  * The keys the History tab answers. The entry list holds them on its tab, as the Diff holds its
  * own, so `h` folds there instead of going back and `l` unfolds instead of opening an Item. `space`
- * is the one fold toggle; `enter` never folds, and on an entry it means nothing. A commit is one
- * line, so all four leave it as it is; so does a tab with nothing on it yet. `o` and `y` say which
- * URL the page opens or copies, and the page does it.
+ * is the one fold toggle; `enter` on All changes or a commit picks the Diff's scope and says so to
+ * the page, and on any other entry it means nothing. A commit and All changes are one line, so the
+ * fold keys leave them as they are; so does a tab with nothing on it yet. `o` and `y` say which URL
+ * the page opens or copies, and the page does it.
  */
 export function keyHistory(tab: HistoryTab, input: Key, detail: HistorySource | null): boolean | PaneIntent {
-  const shown = detail === null ? null : refreshHistory(tab, detail);
+  const shown = detail === null ? null : refreshHistory(tab, detail, tab.hasScope);
   const entries = shown === null ? [] : historyStops(shown);
   const plain = !input.ctrl && !input.alt;
   const entry = entries[tab.cursor]?.entry;
@@ -451,8 +478,14 @@ export function keyHistory(tab: HistoryTab, input: Key, detail: HistorySource | 
     }
     return true;
   }
-  // `enter` never folds: the entry list has nowhere to go, so it is the tab's key all the same.
-  if (input.name === "enter") return true;
+  // `enter` never folds: on All changes or a commit it picks the Diff's scope, and elsewhere it is
+  // the tab's key all the same.
+  if (input.name === "enter") {
+    if (entry === undefined) return true;
+    if (entry.kind === "all") return { kind: "scope", scope: ALL_CHANGES };
+    if (entry.kind === "commit") return { kind: "scope", scope: { kind: "commit", commit: entry.commit } };
+    return true;
+  }
 
   if (plain && input.alone && (input.text === "o" || input.text === "y")) {
     const url = entry === undefined ? null : historyUrl(entry);

@@ -442,7 +442,7 @@ export function tuiParts(deps: TuiDeps): TuiParts {
   // The Item page every list pushes, built once: it reads the poller's per-Item refresh and writes
   // the branch through src/github's Update branch.
   const transport = deps.githubTransport ?? defaultTransport;
-  const itemDeps = { ...common, poller, updateBranch: (repo: string, number: number) => updatePullRequestBranch(transport, repo, number) };
+  const itemDeps = { ...common, poller, githubTransport: transport, updateBranch: (repo: string, number: number) => updatePullRequestBranch(transport, repo, number) };
   const item: ItemOpener = (repo, number) => itemScreen(itemDeps, repo, number);
   const stack = screenStack(homeScreen({ ...common, item }), {
     quit: deps.quit ?? halt,

@@ -141,10 +141,15 @@ shows too. Each thread keeps its own fold and its own place under the cursor.
 
 | Key | Action |
 |---|---|
-| `space` | toggle the entry's fold (a commit is one line; a review's fold hides the threads it started) |
-| `h`/`l` | fold / unfold the entry; `enter` does nothing |
+| `enter` | on All changes, show the whole pull request in the Diff; on a commit, show that commit's changes in the Diff (the first time asks GitHub, then reads the cache); elsewhere nothing |
+| `space` | toggle the entry's fold (a commit and All changes are one line; a review's fold hides the threads it started) |
+| `h`/`l` | fold / unfold the entry |
 | `o`/`y` | open or copy the focused entry (commit, review, comment, or thread) on GitHub |
 | `gd` on a thread | jump to the thread's file and line in the Diff |
+
+The History opens with an **All changes** entry above the newest event; the entry whose scope the
+Diff shows carries a band while the History is not focused, and the cursor's own band takes over
+while it is. Moving the cursor asks GitHub for nothing.
 
 ### Links list
 
@@ -161,6 +166,7 @@ The keys that work whichever pane has the focus.
 
 | Key | Action |
 |---|---|
+| `a` | return to the whole pull request's changes from a commit's Diff |
 | `tab` | switch focus between the file tree and the diff |
 | `space` | fold or unfold: a folder or a file in the tree, the file under the patch's cursor, or a Note's box |
 | `]`/`[` | next or previous file |

@@ -33,6 +33,9 @@ export interface Palette {
   /** The ink the cursor's row inside a selection is drawn in, where the full Sunflower leaves the
    * scheme's own ink unreadable: dark ink on the dark page, and null where it reads as it stands. */
   readonly selectCursorInk: Color | null;
+  /** The ink the Comment mark takes on a selection's cursor row, where `noteMark`'s yellow would
+   * sit on `selectCursorBg`'s own yellow: dark ink, as on the dark page, so it stays visible. */
+  readonly selectCursorNoteMark: Color;
   /** A diff's added, removed and hunk lines, as bands. */
   readonly addBg: Color;
   readonly delBg: Color;
@@ -75,6 +78,7 @@ export const LIGHT: Palette = {
   selectBg: "#fdf0bf",
   selectCursorBg: "#f5c400",
   selectCursorInk: null,
+  selectCursorNoteMark: "#1f2328",
   addBg: "#e6ffec",
   delBg: "#ffebe9",
   hunkBg: "#ececee",
@@ -97,6 +101,7 @@ export const DARK: Palette = {
   selectBg: "#7a6200",
   selectCursorBg: "#f5c400",
   selectCursorInk: "#1f2328",
+  selectCursorNoteMark: "#1f2328",
   addBg: "#12281b",
   delBg: "#2b1614",
   hunkBg: "#121213",
@@ -234,6 +239,7 @@ function onSide(set: Palette, pickedOn: Color, page: Rgb, side: 1 | -1, pageNeed
     selectBg: set.selectBg,
     selectCursorBg: set.selectCursorBg,
     selectCursorInk: set.selectCursorInk,
+    selectCursorNoteMark: set.selectCursorNoteMark,
     addBg: bandOn(set.addBg, pickedOn, page, side),
     delBg: bandOn(set.delBg, pickedOn, page, side),
     hunkBg: bandOn(set.hunkBg, pickedOn, page, side),

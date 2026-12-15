@@ -1,8 +1,8 @@
-// The Allowlist, the Pinned Issues, the Notes, the owner's settings and the disposable cache in one
-// SQLite file. The Allowlist, the pins, the Notes and the settings are the owner's data; every
-// cached row can be refetched from GitHub, so the cache is shaped for small size, not for reading
-// by eye: JSON compressed with zstd, one row per RepoItems or ItemDetail. No polling here — this
-// module only stores what `src/github` fetched.
+// The Allowlist, the Tracked Clones, the Pinned Issues, the Notes, the owner's settings and the
+// disposable cache in one SQLite file. The Allowlist, the clones, the pins, the Notes and the
+// settings are the owner's data; every cached row can be refetched from GitHub, so the cache is
+// shaped for small size, not for reading by eye: JSON compressed with zstd, one row per RepoItems or
+// ItemDetail. No polling here — this module only stores what `src/github` fetched.
 
 import { Database } from "bun:sqlite";
 import { mkdirSync } from "node:fs";
@@ -11,11 +11,11 @@ import { dirname, join } from "node:path";
 
 import { systemClock, type Clock } from "../clock.ts";
 import { CACHE_SCHEMA_VERSION, type ChangedFile, type Item, type ItemDetail, type RepoItems } from "../github/index.ts";
-import type { NewNote, Note, NoteAnchor, NoteAuthor, NoteReply } from "../notes.ts";
-import { foldRepo, repoId } from "../repo-id.ts";
+import { BASE_ANCHOR, type NewNote, type Note, type NoteAnchor, type NoteAuthor, type NoteLocation, type NoteReply } from "../notes.ts";
+import { foldRepo, repoId, subjectRepo } from "../repo-id.ts";
 
 // On a `CACHE_SCHEMA_VERSION` mismatch the cache tables are dropped and recreated; the Allowlist,
-// the pins, the Notes and the settings survive, because none of them is cache.
+// the clones, the pins, the Notes and the settings survive, because none of them is cache.
 
 /** What `src/github` fetched, and when. `fetchedAt` is what the polling loop ages out. */
 export interface Cached<T> {
@@ -27,9 +27,17 @@ export interface Store {
   /** The Allowlist, in the order the owner added each Tracked Repository. */
   trackedRepositories(): string[];
   track(repo: string): void;
-  /** Removes a Tracked Repository together with every cached row about it, and its Pinned Issues.
-   * Answers false, and changes nothing, for a name the Allowlist does not hold. */
+  /** Removes a Tracked Repository together with every cached row about it, its Tracked Clones,
+   * its Pinned Issues and its Notes. Answers false, and changes nothing, for a name the Allowlist
+   * does not hold. */
   untrack(repo: string): boolean;
+  /** The Tracked Clones of a Tracked Repository, as main checkout paths in the order tracked. */
+  clones(repo: string): string[];
+  /** Tracks a clone path for a Tracked Repository; false for a repository outside the Allowlist.
+   * A path is stored once, whatever repository it now belongs to. */
+  trackClone(repo: string, path: string): boolean;
+  /** Forgets one Tracked Clone by its main checkout path; false when no clone has that path. */
+  untrackClone(path: string): boolean;
   /** The owner's Pinned Issues, as the repository and number each was pinned by. */
   pins(): Array<{ repo: string; number: number }>;
   /** Whether this Item is one of the owner's Pinned Issues. */
@@ -89,10 +97,10 @@ export interface Store {
    */
   revision(): string;
   /**
-   * One pull request's Notes, oldest first, each with the replies under it oldest first. A Note is
-   * not cache, so a cache schema change keeps it; untracking its repository deletes it.
+   * One Subject's Notes, oldest first, each with the replies under it oldest first. A Note is not
+   * cache, so a cache schema change keeps it; untracking its repository deletes it.
    */
-  notesOn(repo: string, number: number): Note[];
+  notesOn(subject: string): Note[];
   /** One Note by its store id, with its replies; null when the store holds none. */
   note(id: number): Note | null;
   /**
@@ -168,25 +176,45 @@ export function openStore(
 
   // The Allowlist is always created first: a schema change must never cost the owner their list.
   db.exec("CREATE TABLE IF NOT EXISTS allowlist (repo TEXT PRIMARY KEY)");
+  // Tracked Clones are the owner's own listing of local clones, one row per main checkout path:
+  // a repository may have several, and the same path is stored once. A cache schema change keeps them.
+  db.exec("CREATE TABLE IF NOT EXISTS clone (repo TEXT NOT NULL, path TEXT PRIMARY KEY)");
   // Pinned Issues are the owner's own choice, not cache: a cache schema change drops what GitHub
   // can refetch, and a pin is not that. They live here, next to the Allowlist.
   db.exec("CREATE TABLE IF NOT EXISTS pin (repo TEXT NOT NULL, number INTEGER NOT NULL, PRIMARY KEY (repo, number))");
   // A front end's settings are the owner's own choices too, and a small table holds them all: what
   // a key means is the front end's business, not the store's.
   db.exec("CREATE TABLE IF NOT EXISTS setting (key TEXT PRIMARY KEY, value TEXT NOT NULL)");
-  // A Note is the owner's own writing on a pull request's lines, so it sits beside the pins and the
-  // settings, not in the cache: a cache schema change drops what GitHub can refetch, and no Note is
-  // that. Its replies are rows of their own. The anchor is kept so the Note can be placed against a
-  // patch later, and `lines` is the JSON of the text those lines stood at.
-  db.exec(
-    `CREATE TABLE IF NOT EXISTS note (
-       id INTEGER PRIMARY KEY AUTOINCREMENT, repo TEXT NOT NULL, number INTEGER NOT NULL,
-       head TEXT NOT NULL, path TEXT NOT NULL, side TEXT NOT NULL,
+  // A Note is the owner's own writing on a Diff's lines, so it sits beside the pins and the settings,
+  // not in the cache: a cache schema change drops what GitHub can refetch, and no Note is that. Its
+  // replies are rows of their own. The subject says what it hangs on, the anchor says which commit
+  // or working tree it was written on, and `lines` is the JSON of the text those lines stood at.
+  const noteSchema = `(
+       id INTEGER PRIMARY KEY AUTOINCREMENT, repo TEXT NOT NULL, subject TEXT NOT NULL,
+       anchor TEXT NOT NULL, path TEXT NOT NULL, side TEXT NOT NULL,
        first_line INTEGER NOT NULL, last_line INTEGER NOT NULL, lines TEXT NOT NULL,
        author TEXT NOT NULL, body TEXT NOT NULL, resolved INTEGER NOT NULL,
-       created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL)`,
-  );
-  db.exec("CREATE INDEX IF NOT EXISTS note_target ON note (repo, number)");
+       created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL)`;
+  db.exec(`CREATE TABLE IF NOT EXISTS note ${noteSchema}`);
+  // A store opened before Notes had a Subject and an Anchor keeps every Note and reply: old rows
+  // become pull request Subjects, right-side rows their head as Anchor, and left-side rows the
+  // pull request's base marker so they place where they did.
+  const noteColumns = db.query<{ name: string }, []>("PRAGMA table_info(note)").all().map((column) => column.name);
+  if (noteColumns.includes("head") || noteColumns.includes("number")) {
+    db.transaction(() => {
+      db.exec("DROP TABLE IF EXISTS note_migrated");
+      db.exec(`CREATE TABLE note_migrated ${noteSchema}`);
+      db.exec(
+        `INSERT INTO note_migrated (id, repo, subject, anchor, path, side, first_line, last_line, lines, author, body, resolved, created_at, updated_at)
+         SELECT id, repo, repo || '#' || number, CASE side WHEN 'old' THEN '${BASE_ANCHOR}' ELSE head END,
+                path, side, first_line, last_line, lines, author, body, resolved, created_at, updated_at
+         FROM note`,
+      );
+      db.exec("DROP TABLE note");
+      db.exec("ALTER TABLE note_migrated RENAME TO note");
+    }).immediate();
+  }
+  db.exec("CREATE INDEX IF NOT EXISTS note_target ON note (subject)");
   db.exec(
     `CREATE TABLE IF NOT EXISTS note_reply (
        id INTEGER PRIMARY KEY AUTOINCREMENT, note_id INTEGER NOT NULL,
@@ -243,6 +271,14 @@ export function openStore(
   const insertPin = db.query<unknown, [string, number]>("INSERT OR IGNORE INTO pin (repo, number) VALUES (?, ?)");
   const deletePin = db.query<unknown, [string, number]>("DELETE FROM pin WHERE repo = ? AND number = ?");
   const deletePinsRepo = db.query<unknown, [string]>("DELETE FROM pin WHERE repo = ?");
+  const selectClones = db.query<{ path: string }, [string]>("SELECT path FROM clone WHERE repo = ? ORDER BY rowid");
+  // A path belongs to one clone: tracking it again under another repository moves it rather than
+  // leaving two rows for the same checkout.
+  const upsertClone = db.query<unknown, [string, string]>(
+    "INSERT INTO clone (repo, path) VALUES (?, ?) ON CONFLICT(path) DO UPDATE SET repo = excluded.repo",
+  );
+  const deleteClonePath = db.query<unknown, [string]>("DELETE FROM clone WHERE path = ?");
+  const deleteClonesRepo = db.query<unknown, [string]>("DELETE FROM clone WHERE repo = ?");
   const selectSetting = db.query<{ value: string }, [string]>("SELECT value FROM setting WHERE key = ?");
   // The rows this connection has changed, which SQLite counts itself, and the version of the file that
   // another connection's commit moves. Together they say what a draw compares: no write path has to
@@ -254,14 +290,14 @@ export function openStore(
   const revision = (): string => `${selectChanges.get()!.changes}:${selectDataVersion.get()!.data_version}`;
   const upsertSetting = db.query<unknown, [string, string]>("INSERT OR REPLACE INTO setting (key, value) VALUES (?, ?)");
 
-  /** A Note row as SQLite keeps it: the anchor's columns, the flag as 0 or 1, the times in ms. */
+  /** A Note row as SQLite keeps it: the location's columns, the flag as 0 or 1, the times in ms. */
   type NoteRow = {
     id: number;
     repo: string;
-    number: number;
-    head: string;
+    subject: string;
+    anchor: NoteAnchor;
     path: string;
-    side: NoteAnchor["side"];
+    side: NoteLocation["side"];
     first_line: number;
     last_line: number;
     lines: string;
@@ -281,13 +317,11 @@ export function openStore(
     updated_at: number;
   };
 
-  const selectNotes = db.query<NoteRow, [string, number]>(
-    "SELECT * FROM note WHERE repo = ? AND number = ? ORDER BY id",
-  );
+  const selectNotes = db.query<NoteRow, [string]>("SELECT * FROM note WHERE subject = ? ORDER BY id");
   const selectNote = db.query<NoteRow, [number]>("SELECT * FROM note WHERE id = ?");
   const selectReplies = db.query<ReplyRow, [number]>("SELECT * FROM note_reply WHERE note_id = ? ORDER BY id");
-  const insertNote = db.query<{ id: number }, [string, number, string, string, string, number, number, string, string, string, number, number]>(
-    `INSERT INTO note (repo, number, head, path, side, first_line, last_line, lines, author, body, resolved, created_at, updated_at)
+  const insertNote = db.query<{ id: number }, [string, string, string, string, string, number, number, string, string, string, number, number]>(
+    `INSERT INTO note (repo, subject, anchor, path, side, first_line, last_line, lines, author, body, resolved, created_at, updated_at)
      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?) RETURNING id`,
   );
   const insertReplyRow = db.query<unknown, [number, string, string, number, number]>(
@@ -321,9 +355,9 @@ export function openStore(
   const toNote = (row: NoteRow, replies: ReplyRow[]): Note => ({
     id: row.id,
     repo: row.repo,
-    number: row.number,
-    anchor: {
-      head: row.head,
+    subject: row.subject,
+    anchor: row.anchor,
+    location: {
       path: row.path,
       side: row.side,
       firstLine: row.first_line,
@@ -436,11 +470,19 @@ export function openStore(
     deletePrefix.run(prefix, prefix);
     deletePrefix.run(commitPrefix, commitPrefix);
     deletePinsRepo.run(id);
+    deleteClonesRepo.run(id);
     deleteRepoReplies.run(id);
     deleteRepoNotes.run(id);
     deleteLinksPrefix.run(prefix, prefix);
     // The rows that went by prefix are nobody's listing now, and neither is what they decoded to.
     decoded.clear();
+    return true;
+  });
+
+  const writeClone = db.transaction((repo: string, path: string): boolean => {
+    const id = repoId(repo);
+    if (selectTracked.get(id) === null) return false;
+    upsertClone.run(id, path);
     return true;
   });
 
@@ -456,19 +498,19 @@ export function openStore(
   // with the row: an untrack racing a write leaves no Note behind, and a reply never lands on a Note
   // the store no longer holds.
   const writeNote = db.transaction((asked: NewNote): Note | null => {
-    const repo = repoId(asked.repo);
+    const repo = repoId(subjectRepo(asked.subject));
     if (selectTracked.get(repo) === null) return null;
     const now = clock();
-    const { anchor } = asked;
+    const { anchor, location } = asked;
     const row = insertNote.get(
       repo,
-      asked.number,
-      anchor.head,
-      anchor.path,
-      anchor.side,
-      anchor.firstLine,
-      anchor.lastLine,
-      JSON.stringify(anchor.lines),
+      asked.subject,
+      anchor,
+      location.path,
+      location.side,
+      location.firstLine,
+      location.lastLine,
+      JSON.stringify(location.lines),
       asked.author,
       asked.body,
       now,
@@ -478,8 +520,9 @@ export function openStore(
     return {
       id: row.id,
       repo,
-      number: asked.number,
+      subject: asked.subject,
       anchor,
+      location,
       author: asked.author,
       body: asked.body,
       resolved: false,
@@ -632,6 +675,9 @@ export function openStore(
       insertRepo.run(repoId(repo));
     },
     untrack,
+    clones: (repo) => selectClones.all(repoId(repo)).map((row) => row.path),
+    trackClone: (repo, path) => writeClone.immediate(repo, path),
+    untrackClone: (path) => deleteClonePath.run(path).changes > 0,
     pins: () => selectPins.all(),
     isPinned: (repo, number) => selectPin.get(repoId(repo), number) !== null,
     pin: (repo, number) => writePin.immediate(repoId(repo), number),
@@ -660,8 +706,7 @@ export function openStore(
       upsertSetting.run(key, value);
     },
     revision,
-    notesOn: (repo, number) =>
-      selectNotes.all(repoId(repo), number).map((row) => toNote(row, selectReplies.all(row.id))),
+    notesOn: (subject) => selectNotes.all(subject).map((row) => toNote(row, selectReplies.all(row.id))),
     note: (id) => readNote(selectNote.get(id)),
     createNote: (note) => writeNote.immediate(note),
     editNote: (id, body) => rewriteNote.immediate(id, body),

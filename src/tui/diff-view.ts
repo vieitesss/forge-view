@@ -15,12 +15,13 @@ import { inkFor, type Ink } from "../diff-ink.ts";
 import { MARK, pairRows, parsePatch, startsOpen, type Row } from "../diff.ts";
 import type { ChangedFile } from "../github/index.ts";
 import { whenHighlighted, type Token } from "../highlight.ts";
-import { linesOn, noteId, openNote, ownerWrote, type DiffComment, type NoteAnchor, type NoteAnswer, type NoteSide, type NoteWrite } from "../notes.ts";
+import { BASE_ANCHOR, linesOn, noteId, openNote, ownerWrote, type DiffComment, type NoteAnswer, type NoteDraft, type NoteSide, type NoteWrite } from "../notes.ts";
 import { cutCells, spacesForTabs, stretchStarts, tailOf } from "./cells.ts";
 import { drawPane, drawPaneMarks, splitPanes, titleLine, type TabTitle } from "./chrome.ts";
 import { NEEDS_BODY, composeKey, composerBox, linesNamed, startComposer, type ComposeAnswer, type ComposeSave, type ComposeTitle, type Composer } from "./composer.ts";
 import { NOTE_MARK, boxHeight, boxesOf, covers, drawBox, type Box } from "./diff-notes.ts";
 import { dividerKey, dividerMouse, type Divider, type DividerRoom } from "./divider.ts";
+import type { DiffScope } from "./diff-scope.ts";
 import type { PaneRow, PaneSink } from "./encode.ts";
 import { CONTINUED, FOLD } from "./icons.ts";
 import { movedTo, pageOf } from "./page.ts";
@@ -114,8 +115,8 @@ interface Selection {
   at: number;
 }
 
-/** Writes a Note on the lines `anchor` names: the store's `createNote`, which owns the refusals. */
-export type NoteWriter = (anchor: NoteAnchor, body: string) => NoteWrite;
+/** Writes a Note on the draft's lines and Anchor: the store's `createNote`, which owns the refusals. */
+export type NoteWriter = (draft: NoteDraft, body: string) => NoteWrite;
 
 /**
  * What the Diff's box keys ask of the Notes module, handed in by the page as a whole: `src/notes.ts`
@@ -155,8 +156,10 @@ interface Scroll {
   anchor: Anchor | null;
 }
 
-/** The Diff's state: the files, what is folded where, and where the keys are. */
+/** The Diff's state: the scope it shows, its files, what is folded where, and where the keys are. */
 export interface DiffView {
+  /** What changes this Diff shows: the whole pull request, or one commit. */
+  scope: DiffScope;
   files: DiffFile[];
   /** Paths whose patch is folded in the diff, so only the file's header line shows. */
   folded: Set<string>;
@@ -245,11 +248,11 @@ export interface DiffOptions {
   comments?: readonly DiffComment[];
   /** The PR's head commit, and what the Diff writes Notes through: without both, `c` writes nothing. */
   head?: string | null;
-  notes?: NoteActions;
+  notes?: NoteActions | null;
 }
 
-/** A view of a PR's changed files: the tree open at the top, the first file's patch under it. */
-export function createDiffView(files: readonly ChangedFile[], options: DiffOptions = {}): DiffView {
+/** A view of a scope's changed files: the tree open at the top, the first file's patch under it. */
+export function createDiffView(scope: DiffScope, files: readonly ChangedFile[], options: DiffOptions = {}): DiffView {
   const folded = new Set<string>();
   const entries = files.map((file): DiffFile => {
     // A file that does not start open is folded.
@@ -260,6 +263,7 @@ export function createDiffView(files: readonly ChangedFile[], options: DiffOptio
   const split = chosen === null ? null : chosen === "split";
   const treeShown = oneOf(options.remembered?.tree, CHOICES[DIFF_TREE_SETTING]) !== "hidden";
   return {
+    scope,
     files: entries,
     folded,
     closed: new Set(),
@@ -815,8 +819,9 @@ function drawPatch(frame: Frame, rect: Rect, view: DiffView, theme: Theme, now: 
     if (at >= 0) view.diff.cursor = at;
     view.revealNote = null;
   }
-  const codes = codesOf(inner, view.showsSplit);
-  const quotes = quotedCode(inner);
+  const numberColumns = numberColumnsOf(lines);
+  const codes = codesOf(inner, view.showsSplit, numberColumns);
+  const quotes = quotedCode(inner, numberColumns);
   keepWraps(codes);
   // A wrapped line shows every column it has, so there is nothing left to scroll to, and nothing
   // to measure the scroll's limit against.
@@ -834,7 +839,7 @@ function drawPatch(frame: Frame, rect: Rect, view: DiffView, theme: Theme, now: 
   if (!view.wrap) view.left = clamp(view.left, leftLimit(lines, heightOf, view.diff.top, inner.rows, codes[0]?.columns ?? 0));
 
   const bottom = inner.y + inner.rows;
-  const { focusBg, selectBg, selectCursorBg, selectCursorInk } = palette();
+  const { focusBg, noteMark, selectBg, selectCursorBg, selectCursorInk, selectCursorNoteMark } = palette();
   // The rows a selection holds, both ends included: they take the yellow the owner is picking
   // lines on, and the row the keys are on takes the full Sunflower, so the range reads as one band with
   // the cursor in it. Outside a selection the cursor keeps the focus's band.
@@ -851,7 +856,7 @@ function drawPatch(frame: Frame, rect: Rect, view: DiffView, theme: Theme, now: 
     return inks.get(entry) ?? null;
   };
   // The boxes that cover each file's rows, which a code row's gutter asks: what says a line has a
-  // Comment under it.
+  // Note or a GitHub Comment under it.
   const noted = new Map<DiffFile, Box[]>();
   const boxesAt = (each: DiffFile): Box[] => {
     const known = noted.get(each);
@@ -882,15 +887,16 @@ function drawPatch(frame: Frame, rect: Rect, view: DiffView, theme: Theme, now: 
     // The full Sunflower leaves the dark page's own ink unreadable, so the cursor's row in a selection
     // takes the dark ink the palette names for it: its numbers, its sign and its code alike.
     const ink = band === selectCursorBg ? selectCursorInk : null;
+    const markInk = band === selectCursorBg ? selectCursorNoteMark : noteMark;
     const tone = (input: StyleInput): number =>
       styles.style({ ...input, ...(band === null ? {} : { bg: band }), ...(ink === null ? {} : { fg: ink }) });
     if (line.kind === "file") {
       entry = line.entry;
       drawFileHeader(frame, inner, line.entry, view.folded.has(line.entry.file.path), y, tone);
     } else if (line.kind === "box") drawBox(frame, inner, line, y, now, view.wrap, tone);
-    else if (line.kind === "quote") drawQuote(frame, inner, line.row, view, y, tone, theme.muted);
+    else if (line.kind === "quote") drawQuote(frame, inner, line.row, view, y, tone, theme.muted, numberColumns);
     else if (line.kind === "row" && (line.row.kind === "hunk" || line.row.kind === "note")) text(frame, inner.x, y, line.row.text, tone(theme.muted), inner);
-    else drawCode(frame, inner, codes, line, view, entry === null ? null : inkAt(entry), entry === null ? [] : boxesAt(entry), y, tone, theme.muted, bottom);
+    else drawCode(frame, inner, codes, line, view, entry === null ? null : inkAt(entry), entry === null ? [] : boxesAt(entry), y, tone, theme.muted, bottom, markInk, numberColumns);
     // The line as a Debug comment reads it, with the whole text of a row the pane cut at its edge.
     const encoded = patchLineOf(
       line,
@@ -993,18 +999,38 @@ interface Code {
   columns: number;
 }
 
+/** The columns the line-number gutter takes: enough for the widest number the lines show, and never
+ * fewer than `NUMBER_COLUMNS`. */
+function numberColumnsOf(lines: readonly Line[]): number {
+  let columns = NUMBER_COLUMNS;
+  const see = (row: Row | null): void => {
+    if (row === null) return;
+    for (const number of [row.old, row.new]) {
+      if (number !== null) columns = Math.max(columns, String(number).length);
+    }
+  };
+  for (const line of lines) {
+    if (line.kind === "row" || line.kind === "quote") see(line.row);
+    else if (line.kind === "pair") {
+      see(line.left);
+      see(line.right);
+    }
+  }
+  return columns;
+}
+
 /** The code's columns this draw has: Stacked's one past its two numbers, or Split's two, each past
  * its own line number. */
-function codesOf(inner: Rect, showsSplit: boolean): Code[] {
+function codesOf(inner: Rect, showsSplit: boolean, numberColumns: number): Code[] {
   const cells = showsSplit ? split(inner, "columns", [-50, -50], 1) : [inner];
-  const gutter = showsSplit ? NUMBER_COLUMNS + 2 : 2 * NUMBER_COLUMNS + 2;
+  const gutter = showsSplit ? numberColumns + 2 : 2 * numberColumns + 2;
   return cells.map((cell) => ({ x: cell.x + gutter, columns: Math.max(0, cell.columns - gutter) }));
 }
 
 /** The columns an Outdated section's quoted code draws in: the patch's own number gutter, in the
  * Stacked shape whatever view is up, since a section runs the pane's whole width. */
-function quotedCode(inner: Rect): Code {
-  const gutter = 2 * NUMBER_COLUMNS + 2;
+function quotedCode(inner: Rect, numberColumns: number): Code {
+  const gutter = 2 * numberColumns + 2;
   return { x: inner.x + gutter, columns: Math.max(0, inner.columns - gutter) };
 }
 
@@ -1144,13 +1170,13 @@ function drawCut(frame: Frame, code: Code, row: Row, tokens: readonly Token[] | 
 }
 
 /**
- * The code an outdated box was written on, quoted back under its anchor: the numbers of the side the box
+ * The code an outdated box was written on, quoted back under its lines: the numbers of the side the box
  * was written for, the other side's column blank, in the pane's muted ink. It scrolls and wraps with the
  * patch's own code, so a long line never runs off its section.
  */
-function drawQuote(frame: Frame, inner: Rect, row: Row, view: DiffView, y: number, tone: (input: StyleInput) => number, muted: StyleInput): void {
-  const code = quotedCode(inner);
-  const figures = `${String(row.old ?? "").padStart(NUMBER_COLUMNS)}${String(row.new ?? "").padStart(NUMBER_COLUMNS)} `;
+function drawQuote(frame: Frame, inner: Rect, row: Row, view: DiffView, y: number, tone: (input: StyleInput) => number, muted: StyleInput, numberColumns: number): void {
+  const code = quotedCode(inner, numberColumns);
+  const figures = `${String(row.old ?? "").padStart(numberColumns)}${String(row.new ?? "").padStart(numberColumns)} `;
   text(frame, inner.x, y, figures, tone(muted), inner);
   if (!view.wrap) {
     drawCut(frame, code, row, null, view.left, y, muted, tone, inner);
@@ -1169,7 +1195,7 @@ function drawQuote(frame: Frame, inner: Rect, row: Row, view: DiffView, y: numbe
  * there: null draws the line in its side's own colour, as the Diff drew before them. A row a box of
  * `noted` covers carries its mark in the gutter, between the numbers and the sign.
  */
-function drawCode(frame: Frame, inner: Rect, codes: readonly Code[], line: PatchLine, view: DiffView, ink: Ink | null, noted: readonly Box[], y: number, tone: (input: StyleInput) => number, muted: StyleInput, bottom: number): void {
+function drawCode(frame: Frame, inner: Rect, codes: readonly Code[], line: PatchLine, view: DiffView, ink: Ink | null, noted: readonly Box[], y: number, tone: (input: StyleInput) => number, muted: StyleInput, bottom: number, markInk: Color, numberColumns: number): void {
   const halves = line.kind === "pair" ? split(inner, "columns", [-50, -50], 1) : [inner];
   const sides = line.kind === "row" ? [line.row] : line.kind === "pair" ? [line.left, line.right] : [];
   // Each side wraps on its own width, so the line is as tall as its tallest side.
@@ -1198,7 +1224,7 @@ function drawCode(frame: Frame, inner: Rect, codes: readonly Code[], line: Patch
       // stronger tint of it; the focused line's band still wins over both, under its tokens. The
       // gutter's tint stops at the pane too: under the numbers' own columns, it would paint over the
       // edge the pane draws around them in a pane narrower than the gutter.
-      const gutter = line.kind === "pair" ? NUMBER_COLUMNS : 2 * NUMBER_COLUMNS;
+      const gutter = line.kind === "pair" ? numberColumns : 2 * numberColumns;
       if (base.bg) paint(frame, { x: clip.x, y: at, columns: clip.columns, rows: 1 }, tone({ bg: base.bg }));
       if (numbers) paint(frame, { x: clip.x, y: at, columns: Math.min(gutter, clip.columns), rows: 1 }, tone({ bg: numbers }));
       if (k > 0) {
@@ -1207,8 +1233,8 @@ function drawCode(frame: Frame, inner: Rect, codes: readonly Code[], line: Patch
         // Stacked prints both of a line's numbers; a Split cell prints only its own side's.
         const figures =
           line.kind === "pair"
-            ? String((slot === 0 ? row.old : row.new) ?? "").padStart(NUMBER_COLUMNS)
-            : `${String(row.old ?? "").padStart(NUMBER_COLUMNS)}${String(row.new ?? "").padStart(NUMBER_COLUMNS)} `;
+            ? String((slot === 0 ? row.old : row.new) ?? "").padStart(numberColumns)
+            : `${String(row.old ?? "").padStart(numberColumns)}${String(row.new ?? "").padStart(numberColumns)} `;
         text(frame, clip.x, at, figures, tone({ ...muted, bg: numbers }), clip);
         // The `+`/`-` sign sits on the band in the pane's own ink, as GitHub draws it: the side's
         // colour is the band behind the line, not the character in front of it.
@@ -1222,10 +1248,10 @@ function drawCode(frame: Frame, inner: Rect, codes: readonly Code[], line: Patch
           ? covers(noted, slot === 0 ? "old" : "new", slot === 0 ? row.old : row.new)
           : covers(noted, "old", row.old) || covers(noted, "new", row.new);
       if (marked && k === 0) {
-        const markX = clip.x + (line.kind === "pair" ? NUMBER_COLUMNS : 2 * NUMBER_COLUMNS);
+        const markX = clip.x + (line.kind === "pair" ? numberColumns : 2 * numberColumns);
         // The mark is the Comments' yellow, on the row's own band: a strip against the red, green or
         // plain band rather than a replacement for it.
-        text(frame, markX, at, NOTE_MARK, tone({ fg: palette().noteMark, bg: base.bg }), clip);
+        text(frame, markX, at, NOTE_MARK, tone({ fg: markInk, bg: base.bg }), clip);
       }
       if (view.wrap) drawInked(frame, code.x, at, starts[slot]?.[k] ?? -1, stretch, tokens, tone, base, clip);
       else drawCut(frame, code, row, tokens, view.left, at, base, tone, clip);
@@ -1631,7 +1657,7 @@ function saveNote(view: DiffView, composer: Composer, notes: NoteActions): void 
 /** The one write a composer's save asks for, as the Notes module answers it. */
 function written(notes: NoteActions, composer: Composer): NoteWrite {
   const { save, body } = composer;
-  if (save.kind === "note") return notes.write(save.anchor, body);
+  if (save.kind === "note") return notes.write(save.draft, body);
   if (save.kind === "reply") return notes.reply(save.note, body);
   if (save.kind === "editNote") return notes.editNote(save.note, body);
   return notes.editReply(save.reply, body);
@@ -1723,10 +1749,10 @@ function startCompose(view: DiffView): boolean {
   if (head === null) return false;
   const lines = diffLines(view);
   const picked = pickedRows(view, lines).filter((at) => isCode(lines[at]!));
-  const anchor = picked.length === 0 ? null : noteAnchor(view, head, lines, picked);
-  if (anchor === null) return false;
-  const { path, firstLine, lastLine } = anchor;
-  return openComposer(view, { lead: "Note on", path, firstLine, lastLine }, { kind: "note", anchor });
+  const draft = picked.length === 0 ? null : noteDraft(view, head, lines, picked);
+  if (draft === null) return false;
+  const { path, firstLine, lastLine } = draft.location;
+  return openComposer(view, { lead: "Note on", path, firstLine, lastLine }, { kind: "note", draft });
 }
 
 /**
@@ -1734,7 +1760,7 @@ function startCompose(view: DiffView): boolean {
  * every one of them is a deletion, `new` otherwise — the first and last line number the rows carry on
  * that side, and the text of those lines as the store will keep it to place the Note by later.
  */
-function noteAnchor(view: DiffView, head: string, lines: readonly Line[], picked: readonly number[]): NoteAnchor | null {
+function noteDraft(view: DiffView, head: string, lines: readonly Line[], picked: readonly number[]): NoteDraft | null {
   const entry = entryAt(lines, picked[0]!);
   if (entry === null) return null;
   const rows = picked.map((at) => lines[at]!).filter(isCode);
@@ -1744,7 +1770,10 @@ function noteAnchor(view: DiffView, head: string, lines: readonly Line[], picked
   const firstLine = Math.min(...numbers);
   const lastLine = Math.max(...numbers);
   const files = view.files.map((each) => each.file);
-  return { head, path: entry.file.path, side, firstLine, lastLine, lines: linesOn(files, entry.file.path, side, firstLine, lastLine) };
+  return {
+    anchor: side === "old" ? BASE_ANCHOR : head,
+    location: { path: entry.file.path, side, firstLine, lastLine, lines: linesOn(files, entry.file.path, side, firstLine, lastLine) },
+  };
 }
 
 /** Flips one name's fold in the set that holds it — a folder in `closed`, a file in `folded` — and
@@ -2001,7 +2030,7 @@ function linkAt(view: DiffView): string | null {
 /** What the footer says the Diff's keys do, in the order they matter: the app fits them to the
  * footer and adds the ones every screen answers, so the last entries are the first to give way. */
 export const DIFF_HINTS =
-  "j k scroll · space fold · n N box · ] [ file · } { hunk · s split · V select · c note · w wrap · h l scroll · t tree · r e d x box";
+  "j k scroll · space fold · n N box · ] [ file · } { hunk · s split · V select · c note · w wrap · h l scroll · t tree · r e d x box · a all changes";
 
 /** Every key the Diff answers, for `?`, in the sections the keymap names: the keys that work
  * wherever the Diff has the focus, and the ones each pane answers on its own. The keys every screen
@@ -2010,6 +2039,7 @@ export const DIFF_SECTIONS: readonly HelpSection[] = [
   {
     name: "Diff",
     entries: [
+      ["a", "show all of the pull request's changes"],
       ["tab", "focus tree / diff"],
       ["] / [", "next / previous file"],
       ["} / {", "next / previous hunk"],

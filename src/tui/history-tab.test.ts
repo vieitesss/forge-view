@@ -4,6 +4,7 @@ import { createTestApp } from "tui";
 import { EPOCH } from "../fake-clock.ts";
 import { ago, DAY, HOUR, MINUTE } from "../fixtures.ts";
 import type { HistorySource } from "../history.ts";
+import type { DiffScope } from "./diff-scope.ts";
 import { createHistoryTab, drawHistory, historyCount, keyHistory, refreshHistory, type HistoryTab } from "./history-tab.ts";
 import { comments, commit, HEAD, proseWork, reviewed, said, sketchHistory } from "./history-testing.ts";
 import { NF } from "./icons.ts";
@@ -23,6 +24,8 @@ interface Screen {
   text: () => string;
   /** Every URL `o` opened, in order; a copied one is on the app's clipboard, as the page leaves it. */
   opened: string[];
+  /** Every Diff scope the History's `enter` picked. */
+  scopes: DiffScope[];
 }
 
 /**
@@ -31,9 +34,10 @@ interface Screen {
  * rows the page would draw. The keys are the tab's own; the `now` the ages are measured from is the
  * fake clock's, as the page reads it.
  */
-const show = (detail: HistorySource, options: { columns?: number; rows?: number; focused?: boolean } = {}): Screen => {
-  const tab = refreshHistory(createHistoryTab(), detail);
+const show = (detail: HistorySource, options: { columns?: number; rows?: number; focused?: boolean; hasScope?: boolean } = {}): Screen => {
+  const tab = refreshHistory(createHistoryTab(), detail, options.hasScope ?? true);
   const opened: string[] = [];
+  const scopes: DiffScope[] = [];
   // The History's bodies sit on the panel, in a lay of its own: a laid-out Markdown keeps the styles
   // it was made with, and the panel's colour is one of them, so each palette gets a fresh one. The
   // page keeps this cache; here it is the harness's.
@@ -52,6 +56,10 @@ const show = (detail: HistorySource, options: { columns?: number; rows?: number;
       if (typeof answer !== "object") return answer;
       // Nothing on the History puts an Item on the stack: `o` and `y` are its only answers.
       if (answer.kind === "push") return true;
+      if (answer.kind === "scope") {
+        scopes.push(answer.scope);
+        return true;
+      }
       if (answer.kind === "open") opened.push(answer.url);
       else app.frame.copy(answer.url);
       return true;
@@ -67,6 +75,7 @@ const show = (detail: HistorySource, options: { columns?: number; rows?: number;
     },
     text: () => app.screen().join("\n"),
     opened,
+    scopes,
   };
 };
 
@@ -83,7 +92,7 @@ const bandOf = (page: Screen): string => {
 
 test("an unfocused History draws its entries without the cursor's band, where it stood", () => {
   const focused = show(withHistory(), { rows: 40 });
-  expect(bandOf(focused)).toContain(NF.commit);
+  expect(bandOf(focused)).toContain("All changes");
 
   const unfocused = show(withHistory(), { rows: 40, focused: false });
   // No row carries the band, and the entries stand exactly where the focused draw puts them.
@@ -97,13 +106,15 @@ test("the History tab draws its entries newest first, each with its kind and its
 
   const at = (text: string): number => lines.findIndex((line) => line.includes(text));
   // Newest first: the commit at 2h, the review at 5h, the thread under that review at its first
-  // comment's 6h, the comment at 2d, and the resolved thread at 3d. The commit is the first row.
+  // comment's 6h, the comment at 2d, and the resolved thread at 3d. All changes stands first, above
+  // the newest event.
   const commit = at("test(github): cover two installations refreshing at once");
   const review = at("alambike · changes requested");
   const thread = at("src/github/app/auth.ts:42");
   const comment = at("rgarcia-prefapp");
   const resolved = at("src/provisioner/client.ts:88");
-  expect(commit).toBe(0);
+  expect(at("All changes")).toBe(0);
+  expect(commit).toBe(2);
   expect(commit).toBeLessThan(review);
   expect(review).toBeLessThan(thread);
   expect(thread).toBeLessThan(comment);
@@ -172,7 +183,7 @@ test("the timeline runs down the icons' column, from the first entry to the last
   expect(glyph(row("A second 401 must not be swallowed."))).toBe("│");
   expect(glyph(row("test(github): cover two installations refreshing at once") + 1)).toBe("│");
   // The cursor's band runs unbroken across its head row, the icon's column included.
-  expect(page.app.cell(iconColumn, row("test(github): cover two installations refreshing at once")).bg).toBe(LIGHT.focusBg);
+  expect(page.app.cell(iconColumn, row("All changes")).bg).toBe(LIGHT.focusBg);
   // A thread nested under its review is off the line: the header, its comments and the blank row
   // after them carry none of it.
   const nested = row("src/github/app/auth.ts:42");
@@ -211,7 +222,7 @@ test("a comment's body sits on the panel, in either palette", () => {
   usePalette(DARK);
   onPanel(DARK);
   // The band the dark set draws is the one the helper finds, so it names the row the tab bands.
-  expect(bandOf(page)).toContain("rgarcia-prefapp");
+  expect(bandOf(page)).toContain("All changes");
 });
 
 test("a review with no body draws no body row, its first thread follows its header", () => {
@@ -253,10 +264,14 @@ test("a review with no body draws no body row, its first thread follows its head
   }
 });
 
-test("an Item with no History says nothing yet", () => {
+test("an Item with no History still offers All changes, and an Item without a scope says nothing yet", () => {
   const page = show({ commits: [], comments: [], reviews: [], reviewThreads: [] });
+  expect(page.text()).toContain("All changes");
+  expect(page.text()).not.toContain("nothing yet");
 
-  expect(page.text()).toContain("nothing yet");
+  const issue = show({ commits: [], comments: [], reviews: [], reviewThreads: [] }, { hasScope: false });
+  expect(issue.text()).toContain("nothing yet");
+  expect(issue.text()).not.toContain("All changes");
 });
 
 test("a body is laid out through the Overview's Markdown, indented under its header", () => {
@@ -350,8 +365,10 @@ test("a thread nests under the review that started it, indented, and is a stop o
   expect(lines[thread]!.indexOf("src/github/app/auth.ts:42")).toBe(reviewBody + 2);
   expect(lines[first]!.indexOf("Should this lock")).toBe(reviewBody + 2);
 
-  // The cursor stops on the review, then on its thread, then on the next entry: the thread is one
-  // stop of its own, not part of the review's body.
+  // The cursor stops on All changes, the commit and the review, then on its thread, then on the
+  // next entry: the thread is one stop of its own, not part of the review's body.
+  expect(bandOf(page)).toContain("All changes");
+  page.app.press("j");
   expect(bandOf(page)).toContain(NF.commit);
   page.app.press("j");
   expect(bandOf(page)).toContain(NF.changes);
@@ -500,25 +517,28 @@ test("a review that only left threads shows, and its resolved thread starts fold
   expect(page.text()).toContain("Still open");
   // Its own fold still opens it: `space` is the one toggle, as it is in the Diff.
   page.app.press("j");
+  page.app.press("j");
   expect(bandOf(page)).toContain("src/a.ts:4");
   page.app.press("space");
   expect(page.text()).toContain("Settled question");
 });
 
-test("the number on the History tab's label is the stops its cursor moves through", () => {
+test("the number on the History tab's label counts the History entries, not the All changes picker", () => {
   const history = withHistory();
   const page = show(history, { rows: 40 });
 
   // The commit, the comment, the review, the thread the review started, and the resolved thread no
-  // review claims: five stops, and the number the tab's label shows is their count.
+  // review claims: five History entries; All changes is the picker stop above them.
   page.app.press("G");
-  expect(page.tab.cursor).toBe(4);
-  expect(historyCount(history)).toBe(page.tab.cursor + 1);
+  expect(page.tab.cursor).toBe(5);
+  expect(historyCount(history)).toBe(5);
+  expect(page.tab.cursor).toBe(historyCount(history));
 });
 
 test("folding a review folds its threads away, and the cursor leaves them", () => {
   const page = show(withHistory(), { rows: 40 });
 
+  page.app.press("j");
   page.app.press("j");
   expect(bandOf(page)).toContain(NF.changes);
   page.app.press("h");
@@ -538,6 +558,7 @@ test("folding a review folds its threads away, and the cursor leaves them", () =
 
 test("space toggles an entry's fold, h folds it and l unfolds it, and enter folds nothing", () => {
   const page = show(withHistory(), { rows: 40 });
+  page.app.press("j");
   page.app.press("j");
   expect(bandOf(page)).toContain(NF.changes);
   expect(page.text()).toContain("A second 401 must not be swallowed.");
@@ -609,6 +630,13 @@ test("a width change lays the History's bodies out again", () => {
 
 test("o opens and y copies the cursor's entry on GitHub", () => {
   const page = show(withHistory(), { rows: 40 });
+
+  // All changes is no URL: o and y do nothing on it, and the page keeps its own.
+  page.app.press("o");
+  page.app.press("y");
+  expect(page.opened).toEqual([]);
+  expect(page.app.copied()).toEqual([]);
+  page.app.press("j");
 
   // The commit, the review, the open thread (its first comment's URL), the comment, the resolved thread.
   const urls = [

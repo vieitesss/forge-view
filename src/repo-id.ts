@@ -60,6 +60,45 @@ export const repoId = (text: string): string => requireRepo(text).id;
  * caller knows the numbers it can ask for (a Search row, a page, a cache key). Null for any other
  * text.
  */
+/** A Note's Subject, written as text: a pull request `owner/name#123` or a Local branch `owner/name@branch`. */
+export const pullRequestSubject = (repo: string, number: number): string => `${repoId(repo)}#${number}`;
+export const localBranchSubject = (repo: string, branch: string): string => `${repoId(repo)}@${branch}`;
+
+/** The repository a Note's Subject names: the part before `#` or `@`. */
+export const subjectRepo = (subject: string): string => {
+  const marker = subject.search(/[#@]/);
+  return marker === -1 ? subject : subject.slice(0, marker);
+};
+
+/** A Note Subject read from the command line: a pull request's repository and number, or a Local
+ * branch's repository and branch name. */
+export type SubjectText =
+  | { kind: "pr"; repo: string; number: number }
+  | { kind: "branch"; repo: string; branch: string };
+
+/** A Local branch Subject as written: `owner/name@branch`, the branch kept as typed since git branch
+ * names are case-sensitive. */
+const LOCAL_BRANCH_SUBJECT = /^([^@\s]+\/[^@\s]+)@(\S+)$/;
+
+/**
+ * Reads a Note Subject from text: `owner/name@branch`, or an Item reference (`owner/name#123` or its
+ * GitHub URL, read as `parseItemText` reads it). Null for anything else, including an ownerless
+ * reference or a number a store cannot count.
+ */
+export function parseSubjectText(text: string): SubjectText | null {
+  const written = text.trim();
+  const local = LOCAL_BRANCH_SUBJECT.exec(written);
+  if (local?.[1] !== undefined && local[2] !== undefined) {
+    const repo = parseRepo(local[1]);
+    if (repo !== null) return { kind: "branch", repo: repo.id, branch: local[2] };
+  }
+  const item = parseItemText(written);
+  if (item === null) return null;
+  const repo = parseRepo(item.repo);
+  if (repo === null || !Number.isSafeInteger(item.number) || item.number <= 0) return null;
+  return { kind: "pr", repo: repo.id, number: item.number };
+}
+
 export function parseItemText(text: string): { repo: string; number: number } | null {
   const written = text.trim().toLowerCase();
   const qualified = QUALIFIED.exec(written);
