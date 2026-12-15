@@ -15,8 +15,14 @@ export interface DirtyState {
   dirty: boolean;
 }
 
-/** The worktree's dirty state; `.gitignore` decides what counts as untracked. */
-export async function dirtyState(path: string): Promise<LocalResult<DirtyState>> {
+/** The worktree's dirty state and the raw `git status` output it was read from. */
+export interface WorktreeStatus {
+  state: DirtyState;
+  output: string;
+}
+
+/** Reads `git status --porcelain` once and separates staged, unstaged and untracked. */
+export async function readStatus(path: string): Promise<LocalResult<WorktreeStatus>> {
   const out = await gitText(path, ["status", "--porcelain", "--untracked-files=normal"]);
   if (!out.ok) return out;
   let staged = false;
@@ -33,7 +39,20 @@ export async function dirtyState(path: string): Promise<LocalResult<DirtyState>>
     if (index !== " ") staged = true;
     if (worktree !== " ") unstaged = true;
   }
-  return { ok: true, value: { staged, unstaged, untracked, dirty: staged || unstaged || untracked } };
+  return {
+    ok: true,
+    value: {
+      state: { staged, unstaged, untracked, dirty: staged || unstaged || untracked },
+      output: out.value,
+    },
+  };
+}
+
+/** The worktree's dirty state; `.gitignore` decides what counts as untracked. */
+export async function dirtyState(path: string): Promise<LocalResult<DirtyState>> {
+  const read = await readStatus(path);
+  if (!read.ok) return read;
+  return { ok: true, value: read.value.state };
 }
 
 const COMMIT_FORMAT = "%H%x00%an%x00%cI%x00%s";

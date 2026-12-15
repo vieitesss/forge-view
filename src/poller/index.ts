@@ -4,9 +4,13 @@
 export {
   BACKOFF_WITHOUT_RESET_MS,
   ITEM_FRESH_MS,
+  LOCAL_POLL_EVERY_MS,
+  OPEN_LOCAL_REFRESH_EVERY_MS,
   POLL_EVERY_MS,
   PROBE_EVERY_MS,
   createPoller,
+  type LocalRepoStatus,
+  type OpenLocalBranch,
   type Poller,
   type PollerDeps,
   type PollerStatus,

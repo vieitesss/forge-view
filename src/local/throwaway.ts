@@ -40,6 +40,9 @@ const git = (cwd: string, argv: string[], env: Record<string, string> = {}): str
   return child.stdout.toString().trim();
 };
 
+/** Runs git in a throwaway checkout and returns its trimmed stdout, throwing on failure. */
+export const gitIn = (cwd: string, argv: string[]): string => git(cwd, argv);
+
 /** Builds a fresh throwaway repository under the system temporary directory. */
 export const throwawayRepo = (): ThrowawayRepo => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "forge-view-local-")));
