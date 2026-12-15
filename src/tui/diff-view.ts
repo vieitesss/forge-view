@@ -890,13 +890,14 @@ function drawPatch(frame: Frame, rect: Rect, view: DiffView, theme: Theme, now: 
     const markInk = band === selectCursorBg ? selectCursorNoteMark : noteMark;
     const tone = (input: StyleInput): number =>
       styles.style({ ...input, ...(band === null ? {} : { bg: band }), ...(ink === null ? {} : { fg: ink }) });
+    const codeDraw: CodeDraw = { codes, numberColumns, muted: theme.muted, bottom, tone, markInk };
     if (line.kind === "file") {
       entry = line.entry;
       drawFileHeader(frame, inner, line.entry, view.folded.has(line.entry.file.path), y, tone);
     } else if (line.kind === "box") drawBox(frame, inner, line, y, now, view.wrap, tone);
     else if (line.kind === "quote") drawQuote(frame, inner, line.row, view, y, tone, theme.muted, numberColumns);
     else if (line.kind === "row" && (line.row.kind === "hunk" || line.row.kind === "note")) text(frame, inner.x, y, line.row.text, tone(theme.muted), inner);
-    else drawCode(frame, inner, codes, line, view, entry === null ? null : inkAt(entry), entry === null ? [] : boxesAt(entry), y, tone, theme.muted, bottom, markInk, numberColumns);
+    else drawCode(frame, inner, line, view, entry === null ? null : inkAt(entry), entry === null ? [] : boxesAt(entry), y, codeDraw);
     // The line as a Debug comment reads it, with the whole text of a row the pane cut at its edge.
     const encoded = patchLineOf(
       line,
@@ -1188,6 +1189,17 @@ function drawQuote(frame: Frame, inner: Rect, row: Row, view: DiffView, y: numbe
   });
 }
 
+/** The per-draw layout and per-row style a code line draws with: the code columns and number gutter
+ * of this draw, its muted ink and bottom bound, and the tone and mark ink of the row it is on. */
+interface CodeDraw {
+  codes: readonly Code[];
+  numberColumns: number;
+  muted: StyleInput;
+  bottom: number;
+  tone: (input: StyleInput) => number;
+  markInk: Color;
+}
+
 /**
  * One code line: Stacked's single column, or Split's pair side by side, each with its own numbers.
  * The line is cut at the pane's edge and scrolled, or wrapped under its code column with the gutter
@@ -1195,7 +1207,8 @@ function drawQuote(frame: Frame, inner: Rect, row: Row, view: DiffView, y: numbe
  * there: null draws the line in its side's own colour, as the Diff drew before them. A row a box of
  * `noted` covers carries its mark in the gutter, between the numbers and the sign.
  */
-function drawCode(frame: Frame, inner: Rect, codes: readonly Code[], line: PatchLine, view: DiffView, ink: Ink | null, noted: readonly Box[], y: number, tone: (input: StyleInput) => number, muted: StyleInput, bottom: number, markInk: Color, numberColumns: number): void {
+function drawCode(frame: Frame, inner: Rect, line: PatchLine, view: DiffView, ink: Ink | null, noted: readonly Box[], y: number, codeDraw: CodeDraw): void {
+  const { codes, numberColumns, muted, bottom, tone, markInk } = codeDraw;
   const halves = line.kind === "pair" ? split(inner, "columns", [-50, -50], 1) : [inner];
   const sides = line.kind === "row" ? [line.row] : line.kind === "pair" ? [line.left, line.right] : [];
   // Each side wraps on its own width, so the line is as tall as its tallest side.
