@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { commitFiles } from "./commit-files.ts";
-import { type CommitFiles, type GhTransport } from "./github/index.ts";
+import { type GhTransport } from "./github/index.ts";
 import { openStore } from "./store/index.ts";
 
 const json = (data: unknown): { status: number; body: string; stderr: string; headers: Record<string, string> } => ({
@@ -56,27 +56,4 @@ test("a commit's files are refused for a repository not tracked, without a reque
 
   expect(await commitFiles(store, "acme/widgets", SHA, transport)).toBeNull();
   expect(calls()).toBe(0);
-});
-
-test("a commit row cached before the parent was carried keeps its files and fills the parent once", async () => {
-  const store = openStore(":memory:");
-  store.track("acme/widgets");
-  store.putCommitFiles("acme/widgets", SHA, CHANGED.files as unknown as CommitFiles);
-  const { transport, calls } = commitTransport();
-
-  expect(await commitFiles(store, "acme/widgets", SHA, transport)).toEqual(CHANGED);
-  expect(calls()).toBe(1);
-  expect(await commitFiles(store, "acme/widgets", SHA, transport)).toEqual(CHANGED);
-  expect(calls()).toBe(1);
-});
-
-test("a legacy commit row still answers with its files, and no parent, when GitHub cannot be read", async () => {
-  const store = openStore(":memory:");
-  store.track("acme/widgets");
-  store.putCommitFiles("acme/widgets", SHA, CHANGED.files as unknown as CommitFiles);
-  const transport: GhTransport = async () => {
-    throw new Error("offline");
-  };
-
-  expect(await commitFiles(store, "acme/widgets", SHA, transport)).toEqual({ files: CHANGED.files, parent: null });
 });

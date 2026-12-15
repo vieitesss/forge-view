@@ -201,6 +201,23 @@ test("a commit's changed files are cached under its sha, refused for a repositor
   second.close();
 });
 
+test("a commit row cached under the pre-release key is a miss", () => {
+  const path = storePath();
+  const first = openStore(path);
+  first.track("prefapp/claims");
+  first.close();
+
+  const raw = new Database(path);
+  raw
+    .query("INSERT INTO cache (key, fetched_at, value) VALUES (?, ?, ?)")
+    .run("commit:prefapp/claims:abc123", Date.now(), Bun.zstdCompressSync(JSON.stringify(commitFiles.files)));
+  raw.close();
+
+  const second = openStore(path);
+  expect(second.getCommitFiles("prefapp/claims", "abc123")).toBeNull();
+  second.close();
+});
+
 test("a repository that is not tracked gets no row, and an untrack between fetch and write leaves none", async () => {
   const store = openStore(":memory:");
 
