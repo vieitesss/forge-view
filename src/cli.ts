@@ -283,7 +283,7 @@ export interface NotesFlags {
   all?: boolean;
 }
 
-/** What `fv notes` says when the pull request holds no open Comment. */
+/** What `fv notes` says when the pull request holds no open Comments. */
 const NO_COMMENTS = "no open comments";
 
 /** What `fv notes` says first when GitHub could not be read: what follows is the cache's. */
