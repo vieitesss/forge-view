@@ -2,7 +2,8 @@ import { afterEach, expect, test } from "bun:test";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 
-import { commitsSince, dirtyState } from "./index.ts";
+import { parsePatch } from "../diff.ts";
+import { changedFiles, commitsSince, dirtyState } from "./index.ts";
 import { throwawayRepo, type ThrowawayRepo } from "./throwaway.ts";
 
 const repos: ThrowawayRepo[] = [];
@@ -54,4 +55,55 @@ test("commitsSince lists local commits newest first in the GitHub commit shape",
   const bad = await commitsSince(repo.worktree, "no-such-ref");
   expect(bad.ok).toBe(false);
   if (!bad.ok) expect(bad.error.kind).toBe("git-failed");
+});
+
+test("changedFiles between two refs gives GitHub-shaped patches and null for binary files", async () => {
+  const repo = tempRepo();
+  const result = await changedFiles(repo.worktree, repo.baseSha, "HEAD");
+  expect(result.ok).toBe(true);
+  if (!result.ok) return;
+  const byPath = new Map(result.value.map((file) => [file.path, file]));
+  expect([...byPath.keys()].sort()).toEqual(["README.md", "assets/logo.bin", "one.txt", "three.txt"]);
+  expect(result.value).toHaveLength(4);
+
+  for (const file of result.value) {
+    if (file.patch === null) continue;
+    expect(file.patch.startsWith("@@ ")).toBe(true);
+    expect(file.patch).not.toContain("diff --git");
+    expect(parsePatch(file.patch).some((row) => row.kind === "hunk")).toBe(true);
+  }
+
+  const readme = byPath.get("README.md")!;
+  expect([readme.additions, readme.deletions]).toEqual([1, 0]);
+  expect(parsePatch(readme.patch!).some((row) => row.kind === "add" && row.text === "two")).toBe(true);
+  expect(byPath.get("assets/logo.bin")).toEqual({ path: "assets/logo.bin", additions: 0, deletions: 0, patch: null });
+  expect(byPath.get("one.txt")?.additions).toBe(1);
+  expect(byPath.get("three.txt")?.additions).toBe(1);
+});
+
+test("changedFiles against the working tree adds staged, unstaged and untracked files, not ignored ones", async () => {
+  const repo = tempRepo();
+  writeFileSync(join(repo.worktree, "image.bin"), Buffer.from([0, 1, 0]));
+  const result = await changedFiles(repo.worktree, "HEAD", null);
+  expect(result.ok).toBe(true);
+  if (!result.ok) return;
+  const byPath = new Map(result.value.map((file) => [file.path, file]));
+  expect([...byPath.keys()].sort()).toEqual(["README.md", "image.bin", "staged.txt", "untracked.txt"]);
+  expect(byPath.has("ignored.txt")).toBe(false);
+  expect(byPath.get("image.bin")).toEqual({ path: "image.bin", additions: 0, deletions: 0, patch: null });
+  expect(parsePatch(byPath.get("README.md")!.patch!).some((row) => row.kind === "add" && row.text === "unstaged")).toBe(true);
+  expect(parsePatch(byPath.get("staged.txt")!.patch!).filter((row) => row.kind === "add")).toEqual([
+    { kind: "add", old: null, new: 1, text: "staged" },
+  ]);
+  expect(parsePatch(byPath.get("untracked.txt")!.patch!).filter((row) => row.kind === "add")).toEqual([
+    { kind: "add", old: null, new: 1, text: "untracked" },
+  ]);
+
+  writeFileSync(join(repo.main, "fresh.txt"), "fresh\n");
+  const untrackedOnly = await changedFiles(repo.main, "HEAD", null);
+  expect(untrackedOnly.ok).toBe(true);
+  if (untrackedOnly.ok) {
+    expect(untrackedOnly.value.map((file) => file.path)).toEqual(["fresh.txt"]);
+    expect(parsePatch(untrackedOnly.value[0]!.patch!)[1]).toEqual({ kind: "add", old: null, new: 1, text: "fresh" });
+  }
 });

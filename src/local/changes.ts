@@ -1,7 +1,10 @@
 // Read-only dirty state and local commit history for a worktree.
 
-import type { Commit } from "../github/index.ts";
-import { gitText, type LocalResult } from "./git.ts";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+
+import type { ChangedFile, Commit } from "../github/index.ts";
+import { failed, gitText, type LocalResult } from "./git.ts";
 import { githubRemote } from "./repo.ts";
 
 /** Whether a worktree has staged changes, unstaged changes or untracked files. */
@@ -56,4 +59,108 @@ export async function commitsSince(path: string, from: string): Promise<LocalRes
     });
   }
   return { ok: true, value: commits };
+}
+
+const DIFF_FLAGS = ["--no-color", "--no-ext-diff", "--no-textconv", "--unified=3", "--find-renames"];
+
+/** The changed file paths from `git diff --name-status -z`, renaming entries to their new path. */
+const parseNameStatus = (raw: string): string[] => {
+  const tokens = raw.split("\0");
+  if (tokens[tokens.length - 1] === "") tokens.pop();
+  const paths: string[] = [];
+  let i = 0;
+  while (i < tokens.length) {
+    const status = tokens[i++] ?? "";
+    if (status.startsWith("R") || status.startsWith("C")) {
+      const newPath = tokens[i + 1];
+      i += 2;
+      if (newPath !== undefined) paths.push(newPath);
+    } else {
+      const path = tokens[i++];
+      if (path !== undefined) paths.push(path);
+    }
+  }
+  return paths;
+};
+
+/** Splits one unified diff into per-file sections, each without its `diff --git` header line. */
+const diffSections = (diff: string): string[][] => {
+  const lines = diff.split("\n");
+  if (lines[lines.length - 1] === "") lines.pop();
+  const sections: string[][] = [];
+  let current: string[] | null = null;
+  for (const line of lines) {
+    if (line.startsWith("diff --git ")) {
+      current = [];
+      sections.push(current);
+    } else if (current !== null) {
+      current.push(line);
+    }
+  }
+  return sections;
+};
+
+const isBinarySection = (section: string[]): boolean =>
+  section.some((line) => line.startsWith("Binary files ") || line.startsWith("GIT binary patch"));
+
+/** One changed file mapped from its diff section, keeping only the hunk text GitHub patches hold. */
+const fromSection = (path: string, section: string[] | undefined): ChangedFile => {
+  if (section === undefined || isBinarySection(section)) return { path, additions: 0, deletions: 0, patch: null };
+  const hunkAt = section.findIndex((line) => line.startsWith("@@ "));
+  if (hunkAt === -1) return { path, additions: 0, deletions: 0, patch: null };
+  const hunkLines = section.slice(hunkAt);
+  while (hunkLines[hunkLines.length - 1] === "") hunkLines.pop();
+  let additions = 0;
+  let deletions = 0;
+  for (const line of hunkLines) {
+    if (line.startsWith("+")) additions++;
+    else if (line.startsWith("-")) deletions++;
+  }
+  return { path, additions, deletions, patch: hunkLines.join("\n") };
+};
+
+/** A new file as GitHub would show it: one hunk of additions, null when binary or empty. */
+const untrackedFile = (root: string, path: string): ChangedFile => {
+  const bytes = readFileSync(join(root, path));
+  if (bytes.includes(0)) return { path, additions: 0, deletions: 0, patch: null };
+  const text = bytes.toString("utf8").replace(/\r\n/g, "\n");
+  if (text === "") return { path, additions: 0, deletions: 0, patch: null };
+  const lines = text.split("\n");
+  if (lines[lines.length - 1] === "") lines.pop();
+  const body = lines.map((line) => `+${line}`);
+  if (!text.endsWith("\n")) body.push("\\ No newline at end of file");
+  return {
+    path,
+    additions: lines.length,
+    deletions: 0,
+    patch: [`@@ -0,0 +1,${lines.length} @@`, ...body].join("\n"),
+  };
+};
+
+const parseZList = (raw: string): string[] => raw.split("\0").filter((entry) => entry !== "");
+
+/**
+ * Changed files with GitHub-shaped patches. `to` names the second ref, or null for the working tree;
+ * a working-tree diff also adds untracked files as new files.
+ */
+export async function changedFiles(path: string, from: string, to: string | null): Promise<LocalResult<ChangedFile[]>> {
+  const range = to === null ? [from] : [from, to];
+  const list = await gitText(path, ["diff", ...DIFF_FLAGS, "--name-status", "-z", ...range]);
+  if (!list.ok) return list;
+  const diff = await gitText(path, ["diff", ...DIFF_FLAGS, ...range]);
+  if (!diff.ok) return diff;
+  const paths = parseNameStatus(list.value);
+  const sections = diffSections(diff.value);
+  if (paths.length !== sections.length) {
+    return failed("git-failed", `git diff listed ${paths.length} files but drew ${sections.length}`);
+  }
+  const files = paths.map((file, index) => fromSection(file, sections[index]));
+  if (to !== null) return { ok: true, value: files };
+
+  const untracked = await gitText(path, ["ls-files", "--others", "--exclude-standard", "--full-name", "-z"]);
+  if (!untracked.ok) return untracked;
+  const root = await gitText(path, ["rev-parse", "--show-toplevel"]);
+  if (!root.ok) return root;
+  for (const file of parseZList(untracked.value)) files.push(untrackedFile(root.value.trim(), file));
+  return { ok: true, value: files };
 }
