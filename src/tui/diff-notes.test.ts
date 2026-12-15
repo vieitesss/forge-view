@@ -295,6 +295,24 @@ test("in Split the mark sits in the half the Note is on", () => {
   expect(marksOn(page, old.y)).toEqual([old.mark]);
 });
 
+test("line numbers past 9999 keep every digit in the gutter, in Stacked and Split", () => {
+  const numbered = ["@@ -10000,2 +10000,2 @@", " same line", "-old line", "+new line"].join("\n");
+  for (const view of ["stacked", "split"] as const) {
+    const page = show({ detail: detail([changed("src/claims.ts", numbered)]), view });
+    page.note({
+      anchor: { head: HEAD, path: "src/claims.ts", side: "new", firstLine: 10001, lastLine: 10001, lines: ["new line"] },
+    });
+
+    // The row's new number keeps all five digits; the Comment mark sits in its own gutter column next
+    // to the sign, never over the number.
+    const gutter = gutterOf(page, "new line");
+    const digits = [0, 1, 2, 3, 4].map((at) => page.app.cell(gutter.mark - 5 + at, gutter.y).text).join("");
+    expect(digits).toBe("10001");
+    expect(page.app.cell(gutter.mark, gutter.y).text).toBe("▐");
+    expect(page.app.cell(gutter.sign, gutter.y).text).toBe("+");
+  }
+});
+
 test("the cursor lands on a box, and space folds it to one row and unfolds it again", () => {
   const page = show();
   page.note();
