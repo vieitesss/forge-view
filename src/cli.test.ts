@@ -1,4 +1,6 @@
 import { afterEach, expect, test } from "bun:test";
+import { existsSync, mkdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 
 import {
   SKILL,
@@ -17,17 +19,41 @@ import type { Clock } from "./clock.ts";
 import { EPOCH, fakeClock } from "./fake-clock.ts";
 import type { GhResponse, GhTransport, Item, ItemDetail, ListedPR, RepoItems } from "./github/index.ts";
 import { NOTHING, NO_REPOSITORIES } from "./home.ts";
+import { throwawayRepo, type ThrowawayRepo } from "./local/throwaway.ts";
 import { BASE_ANCHOR, WORKING_TREE_ANCHOR, createNote, reply, type DiffComment, type NewNote, type Note } from "./notes.ts";
 import { localBranchSubject, pullRequestSubject } from "./repo-id.ts";
 import { openStore, type Store } from "./store/index.ts";
 
 let store: Store | undefined;
+const repos: ThrowawayRepo[] = [];
 afterEach(() => {
   store?.close();
   store = undefined;
+  for (const repo of repos.splice(0)) repo.cleanup();
 });
 
 const open = (clock?: Clock): Store => (store = openStore(":memory:", clock));
+
+/** A throwaway repository with a GitHub remote, cleaned up after the test. */
+const tempRepo = (): ThrowawayRepo => {
+  const repo = throwawayRepo();
+  repos.push(repo);
+  return repo;
+};
+
+/** Runs git in a throwaway repository from a test; the app itself only reads through src/local. */
+const gitIn = (cwd: string, argv: string[]): void => {
+  const child = Bun.spawnSync(["git", "-C", cwd, ...argv], { stdout: "pipe", stderr: "pipe" });
+  if (child.exitCode !== 0) throw new Error(`git ${argv.join(" ")}: ${child.stderr.toString()}`);
+};
+
+/** A second independent clone of `repo`'s origin, under the same GitHub remote. */
+const secondClone = (repo: ThrowawayRepo, name: string): string => {
+  const path = join(repo.root, name);
+  gitIn(repo.root, ["clone", "-q", repo.origin, path]);
+  gitIn(path, ["remote", "set-url", "origin", `https://github.com/${repo.remote}.git`]);
+  return path;
+};
 
 /** A transport that answers every Track check with `response` and counts how often it was asked. */
 const github = (response: Partial<GhResponse> = {}): { transport: GhTransport; calls: () => number } => {
@@ -109,6 +135,118 @@ test("track without a name is a usage error", async () => {
   await expect(allowlistCommand(s, ["track"])).rejects.toThrow(/usage/);
 });
 
+test("track of a clone path whose repository is already tracked adds the clone and asks GitHub nothing", async () => {
+  const s = open();
+  const repo = tempRepo();
+  s.track(repo.remote);
+  const { transport, calls } = github();
+
+  expect(await allowlistCommand(s, ["track", repo.main], transport)).toEqual(["acme/widgets"]);
+  expect(calls()).toBe(0);
+  expect(s.clones("acme/widgets")).toEqual([repo.main]);
+});
+
+test("track of a clone path whose repository is not tracked tracks both", async () => {
+  const s = open();
+  const repo = tempRepo();
+  const { transport, calls } = github({ body: JSON.stringify({ full_name: "Acme/Widgets" }) });
+
+  expect(await allowlistCommand(s, ["track", repo.main], transport)).toEqual(["Acme/Widgets"]);
+  expect(calls()).toBe(1);
+  expect(s.trackedRepositories()).toEqual(["acme/widgets"]);
+  expect(s.clones("acme/widgets")).toEqual([repo.main]);
+});
+
+test("track of a clone path passes through the Track check's refusals and leaves the store alone", async () => {
+  const s = open();
+  const repo = tempRepo();
+  const missing = github({ status: 404, body: JSON.stringify({ message: "Not Found" }) });
+  await expect(allowlistCommand(s, ["track", repo.main], missing.transport)).rejects.toThrow(
+    "acme/widgets not found, or you have no access",
+  );
+  expect(missing.calls()).toBe(1);
+
+  const down = github({ status: 403, body: JSON.stringify({ message: "API rate limit exceeded" }) });
+  await expect(allowlistCommand(s, ["track", repo.main], down.transport)).rejects.toThrow("Couldn't reach GitHub, try again");
+  expect(down.calls()).toBe(1);
+  expect(s.trackedRepositories()).toEqual([]);
+  expect(s.clones("acme/widgets")).toEqual([]);
+});
+
+test("track of a worktree path tracks its main checkout", async () => {
+  const s = open();
+  const repo = tempRepo();
+  s.track(repo.remote);
+
+  expect(await allowlistCommand(s, ["track", repo.worktree], github().transport)).toEqual(["acme/widgets"]);
+  expect(s.clones("acme/widgets")).toEqual([repo.main]);
+});
+
+test("track refuses a path that does not exist, is not a git repository, or has no GitHub remote", async () => {
+  const s = open();
+  const repo = tempRepo();
+  const { transport, calls } = github();
+  const gone = join(repo.root, "gone");
+  const plain = join(repo.root, "plain");
+  mkdirSync(plain);
+
+  await expect(allowlistCommand(s, ["track", gone], transport)).rejects.toThrow(`no such path: ${gone}`);
+  await expect(allowlistCommand(s, ["track", plain], transport)).rejects.toThrow(`not a git repository: ${plain}`);
+  gitIn(repo.main, ["remote", "set-url", "origin", "https://gitlab.com/acme/widgets.git"]);
+  await expect(allowlistCommand(s, ["track", repo.main], transport)).rejects.toThrow(`no GitHub remote: ${repo.main}`);
+  expect(calls()).toBe(0);
+  expect(s.trackedRepositories()).toEqual([]);
+  expect(s.clones("acme/widgets")).toEqual([]);
+});
+
+test("track of two clones of one repository keeps both, and list shows them under it", async () => {
+  const s = open();
+  const repo = tempRepo();
+  const second = secondClone(repo, "second");
+  s.track(repo.remote);
+  const { transport, calls } = github();
+
+  expect(await allowlistCommand(s, ["track", repo.main], transport)).toEqual(["acme/widgets"]);
+  expect(await allowlistCommand(s, ["track", second], transport)).toEqual(["acme/widgets"]);
+  expect(calls()).toBe(0);
+  expect(await allowlistCommand(s, ["list"])).toEqual(["acme/widgets", `  ${repo.main}`, `  ${second}`]);
+});
+
+test("untrack of a clone path forgets that clone only and leaves the repository, its Notes and its files", async () => {
+  const s = open();
+  const repo = tempRepo();
+  const second = secondClone(repo, "second");
+  store = s;
+  s.track(repo.remote);
+  s.trackClone(repo.remote, repo.main);
+  s.trackClone(repo.remote, second);
+  const note = createNote(s, {
+    subject: localBranchSubject("acme/widgets", "feature"),
+    anchor: WORKING_TREE_ANCHOR,
+    location: { path: "README.md", side: "new", firstLine: 1, lastLine: 1, lines: ["hello"] },
+    author: "owner",
+    body: "On the branch.",
+  });
+  if (note.outcome !== "written") throw new Error(`the Note was ${note.outcome}`);
+
+  expect(await allowlistCommand(s, ["untrack", repo.worktree])).toEqual([`untracked ${repo.main}`]);
+  expect(await allowlistCommand(s, ["list"])).toEqual(["acme/widgets", `  ${second}`]);
+  expect(s.clones("acme/widgets")).toEqual([second]);
+  expect(s.trackedRepositories()).toEqual(["acme/widgets"]);
+  expect(s.notesOn("acme/widgets@feature").map((kept) => kept.body)).toEqual(["On the branch."]);
+  expect(existsSync(repo.main)).toBe(true);
+  expect(readFileSync(join(repo.main, "README.md"), "utf8")).toBe("hello\n");
+});
+
+test("untrack of a path that is not a Tracked Clone or does not exist is refused", async () => {
+  const s = open();
+  const repo = tempRepo();
+  const gone = join(repo.root, "gone");
+
+  await expect(allowlistCommand(s, ["untrack", repo.main])).rejects.toThrow(`${repo.main} is not a Tracked Clone`);
+  await expect(allowlistCommand(s, ["untrack", gone])).rejects.toThrow(`no such path: ${gone}`);
+});
+
 test("no command runs the terminal front end", () => {
   expect(parseInvocation([])).toEqual({ kind: "tui" });
 });
@@ -126,6 +264,14 @@ test("Allowlist commands keep their arguments for allowlistCommand to read", () 
   expect(parseInvocation(["list"])).toEqual({ kind: "allowlist", args: ["list"] });
   expect(parseInvocation(["track", "acme/busy"])).toEqual({ kind: "allowlist", args: ["track", "acme/busy"] });
   expect(parseInvocation(["untrack", "acme/busy"])).toEqual({ kind: "allowlist", args: ["untrack", "acme/busy"] });
+  expect(parseInvocation(["track", "~/code/widgets"])).toEqual({ kind: "allowlist", args: ["track", "~/code/widgets"] });
+  expect(parseInvocation(["untrack", "./widgets"])).toEqual({ kind: "allowlist", args: ["untrack", "./widgets"] });
+});
+
+test("the usage names a path for track and untrack, and clones for list", () => {
+  for (const told of ["track owner/name|path", "untrack owner/name|path", "their clones"]) {
+    expect(USAGE).toContain(told);
+  }
 });
 
 test("a word that is not a command is the command the usage names", () => {

@@ -125,6 +125,32 @@ test("tracked repositories come back in the order they were tracked", () => {
   expect(store.trackedRepositories()).toEqual(["prefapp/claims", "firestartr-pro/firestartr"]);
 });
 
+test("Tracked Clones belong to tracked repositories, keep several per repository and store a path once", () => {
+  const store = openStore(":memory:");
+  expect(store.trackClone("prefapp/claims", "/code/claims")).toBe(false);
+  expect(store.clones("prefapp/claims")).toEqual([]);
+
+  store.track("prefapp/claims");
+  store.track("prefapp/tfm");
+  expect(store.trackClone("Prefapp/Claims", "/code/claims")).toBe(true);
+  expect(store.trackClone("prefapp/claims", "/code/claims-work")).toBe(true);
+  expect(store.trackClone("prefapp/claims", "/code/claims")).toBe(true);
+  expect(store.clones("prefapp/claims")).toEqual(["/code/claims", "/code/claims-work"]);
+  expect(store.trackClone("prefapp/tfm", "/code/claims-work")).toBe(true);
+
+  expect(store.clones("prefapp/claims")).toEqual(["/code/claims"]);
+  expect(store.clones("prefapp/tfm")).toEqual(["/code/claims-work"]);
+  expect(store.untrackClone("/code/none")).toBe(false);
+  expect(store.untrackClone("/code/claims")).toBe(true);
+  expect(store.clones("prefapp/claims")).toEqual([]);
+  expect(store.clones("prefapp/tfm")).toEqual(["/code/claims-work"]);
+
+  store.untrack("prefapp/tfm");
+  expect(store.clones("prefapp/tfm")).toEqual([]);
+  expect(store.untrackClone("/code/claims-work")).toBe(false);
+  store.close();
+});
+
 test("untrack drops that repository's cache rows and no others", async () => {
   const store = openStore(":memory:");
   store.track("prefapp/claims");
@@ -343,10 +369,11 @@ test("an invalid repository name is rejected", () => {
   expect(store.trackedRepositories()).toEqual([]);
 });
 
-test("a schema version bump keeps the Allowlist and drops the cache", async () => {
+test("a schema version bump keeps the Allowlist and Tracked Clones and drops the cache", async () => {
   const path = storePath();
   const first = openStore(path);
   first.track("prefapp/claims");
+  first.trackClone("prefapp/claims", "/code/claims");
   await first.putRepo("prefapp/claims", repoItems("prefapp/claims"));
   first.close();
 
@@ -356,6 +383,7 @@ test("a schema version bump keeps the Allowlist and drops the cache", async () =
 
   const second = openStore(path);
   expect(second.trackedRepositories()).toEqual(["prefapp/claims"]);
+  expect(second.clones("prefapp/claims")).toEqual(["/code/claims"]);
   expect(second.getRepo("prefapp/claims")).toBeNull();
   second.close();
 });
@@ -822,6 +850,30 @@ test("untracking a repository deletes its Notes and their replies, and leaves th
   const counted = raw.query<{ replies: number }, []>("SELECT count(*) AS replies FROM note_reply").get();
   raw.close();
   expect(counted?.replies).toBe(1);
+});
+
+test("untracking a repository deletes its Tracked Clones and its Local branches' Notes, and leaves the others", () => {
+  const store = openStore(":memory:");
+  store.track("prefapp/claims");
+  store.track("prefapp/tfm");
+  store.trackClone("prefapp/claims", "/code/claims");
+  store.trackClone("prefapp/tfm", "/code/tfm");
+  const branch = store.createNote(
+    newNote({ subject: localBranchSubject("prefapp/claims", "feature/review"), anchor: WORKING_TREE_ANCHOR, body: "On the branch" }),
+  )!;
+  store.addReply(branch.id, "agent", "Answered");
+  const otherBranch = store.createNote(
+    newNote({ subject: localBranchSubject("prefapp/tfm", "feature/review"), anchor: WORKING_TREE_ANCHOR, body: "The other branch" }),
+  )!;
+
+  expect(store.untrack("prefapp/claims")).toBe(true);
+
+  expect(store.clones("prefapp/claims")).toEqual([]);
+  expect(store.clones("prefapp/tfm")).toEqual(["/code/tfm"]);
+  expect(store.note(branch.id)).toBeNull();
+  expect(store.notesOn("prefapp/claims@feature/review")).toEqual([]);
+  expect(store.note(otherBranch.id)?.body).toBe("The other branch");
+  store.close();
 });
 
 test("deleting a Note deletes the replies under it and no other Note's", () => {

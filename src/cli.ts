@@ -24,7 +24,7 @@ import {
 import { localBranchSubject, parseItemText, parseRepo, parseSubjectText, repoId, type SubjectText } from "./repo-id.ts";
 import skill from "./skill.md" with { type: "text" };
 import type { PinOutcome, Store } from "./store/index.ts";
-import { PIN_REFUSED, track } from "./track.ts";
+import { PIN_REFUSED, track, trackClone, untrackClone } from "./track.ts";
 
 /** The skill `fv skill` prints: the bundled Markdown file, verbatim, so it always teaches the
  * commands of the version that ships it. */
@@ -34,9 +34,11 @@ export const USAGE = `usage: fv [command]
 
 Commands:
   (none)              run the terminal front end on the store
-  track owner/name    add a repository to the Allowlist
-  untrack owner/name  remove a repository from the Allowlist
-  list                print the Tracked Repositories
+  track owner/name|path
+                      add a repository or a Tracked Clone to the Allowlist
+  untrack owner/name|path
+                      remove a repository or one Tracked Clone from the Allowlist
+  list                print the Tracked Repositories and their clones
   pin REF             pin an open Issue: owner/name#123 or its GitHub URL
   unpin REF           unpin a Pinned Issue, named the same way
   home [owner/name]   print Home from the cache: every Tracked Repository, or the named ones
@@ -124,28 +126,43 @@ export function storeCommand(store: Store, invocation: StoreInvocation, transpor
   }
 }
 
+/** Whether a command-line name is a clone path: a leading `/`, `~` or `.` sets it apart from an
+ * `owner/name` pair. */
+const isClonePath = (text: string): boolean => text.startsWith("/") || text.startsWith("~") || text.startsWith(".");
+
 /**
- * Runs `track owner/name`, `untrack owner/name` or `list` against the store and returns the
- * lines to print. Throws on a bad repository name, a missing argument, or a repository GitHub
- * does not have. `parseInvocation` decides which of these a command line asks for.
+ * Runs `track owner/name|path`, `untrack owner/name|path` or `list` against the store and returns
+ * the lines to print. Throws on a bad repository name, a missing argument, a path that is not a
+ * clone with a GitHub remote, or a repository GitHub does not have. `parseInvocation` decides which
+ * of these a command line asks for.
  */
 export async function allowlistCommand(store: Store, args: string[], transport: GhTransport = defaultTransport): Promise<string[]> {
   const [command, name, ...extra] = args;
   switch (command) {
     case "track": {
-      if (!name || extra.length) throw new Error("usage: track owner/name");
+      if (!name || extra.length) throw new Error("usage: track owner/name|path");
+      if (isClonePath(name)) {
+        const tracked = await trackClone(store, name, transport);
+        if (tracked.status !== "tracked") throw new Error(tracked.message);
+        return [tracked.repo];
+      }
       const tracked = await track(store, name, transport);
       if (tracked.status !== "tracked") throw new Error(tracked.message);
       return [tracked.repo];
     }
     case "untrack": {
-      if (!name || extra.length) throw new Error("usage: untrack owner/name");
+      if (!name || extra.length) throw new Error("usage: untrack owner/name|path");
+      if (isClonePath(name)) {
+        const untracked = await untrackClone(store, name);
+        if (untracked.status !== "untracked") throw new Error(untracked.message);
+        return [`untracked ${untracked.path}`];
+      }
       const id = repoId(name);
       if (!store.untrack(id)) throw new Error(`${id} is not a Tracked Repository`);
       return [`untracked ${id}`];
     }
     case "list":
-      return store.trackedRepositories();
+      return store.trackedRepositories().flatMap((repo) => [repo, ...store.clones(repo).map((path) => `  ${path}`)]);
     default:
       throw new Error(`unknown command: ${command}`);
   }
