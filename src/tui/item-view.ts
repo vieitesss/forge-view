@@ -393,7 +393,7 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
     const comments = (): DiffComment[] =>
       commitSha === null
         ? commentsOn(deps.store, repo, number, detail, true)
-        : commentsOnCommit(deps.store, repo, number, files, parent);
+        : commentsOnCommit(deps.store, pullRequestSubject(repo, number), files, parent);
     const sameDetail = detail === diffFrom;
     const boxesMoved = !sameDetail || notes !== boxesRevision;
     const stamp = stampOf(detail, files);
