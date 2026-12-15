@@ -99,6 +99,11 @@ const rememberedWidth = (value: string | null | undefined): number | null =>
 const treeColumns = (columns: number, width: number | null): number =>
   Math.max(TREE_MIN, Math.min(columns - 1 - PATCH_MIN, width ?? Math.floor(((columns - 1) * TREE_SHARE) / 100)));
 
+/** The columns the tree takes out of a Diff `columns` wide, for a stored width value: what the Item
+ * page asks to open the History beside the Diff at about the width of the Diff's own file tree. */
+export const treeColumnsFor = (columns: number, setting: string | null | undefined): number =>
+  treeColumns(columns, rememberedWidth(setting));
+
 /** A changed file with its patch read once, when the view is made. */
 export interface DiffFile {
   file: ChangedFile;
@@ -613,7 +618,7 @@ function drawCounts(frame: Frame, inner: Rect, y: number, added: number, removed
   return x;
 }
 
-export function drawDiff(frame: Frame, rect: Rect, view: DiffView, theme: Theme, now: number, title: TabTitle, log?: PaneSink): void {
+export function drawDiff(frame: Frame, rect: Rect, view: DiffView, theme: Theme, now: number, title: TabTitle, log?: PaneSink, focused = true): void {
   // The keys and the mouse measure the tree against what this draw has room for.
   view.area = rect;
   const panes = view.treeShown ? splitPanes(rect, [treeColumns(rect.columns, view.treeWidth), -100]) : null;
@@ -621,8 +626,8 @@ export function drawDiff(frame: Frame, rect: Rect, view: DiffView, theme: Theme,
   const diffRect = panes?.second ?? rect;
   // A hidden tree has no edge: the drag that held it ends with the last frame that drew it.
   if (treeRect === null) view.dragging = false;
-  if (treeRect) drawTree(frame, treeRect, view, log);
-  drawPatch(frame, diffRect, view, theme, now, title, log);
+  if (treeRect) drawTree(frame, treeRect, view, log, focused);
+  drawPatch(frame, diffRect, view, theme, now, title, log, focused);
 }
 
 /** Where a name's extension starts: the first dot of its last segment, so `.test.ts` is one
@@ -683,9 +688,9 @@ const treeRowOf = (node: TreeNode, notes: number, folded: boolean): PaneRow =>
     ? [`${node.label}/`, folded ? "folded" : "open"]
     : [node.entry.file.path, `+${node.entry.file.additions} −${node.entry.file.deletions}`, ...(notes > 0 ? [`notes ${notes}`] : [])];
 
-function drawTree(frame: Frame, rect: Rect, view: DiffView, log?: PaneSink): void {
+function drawTree(frame: Frame, rect: Rect, view: DiffView, log?: PaneSink, pageFocused = true): void {
   const { styles } = frame;
-  const focused = view.focus === "tree";
+  const focused = pageFocused && view.focus === "tree";
   const inner = drawPane(frame, rect, { title: "Files", focused });
   // The tree is a pane of its own, its name on the box's top border and the counts under it: the rows
   // a Debug comment reads are the tree's own, so the counts row is the box's, not a row of its own.
@@ -798,9 +803,9 @@ function patchLineOf(line: Line, view: DiffView, boxes: readonly Box[], columns:
   return { row: [line.row.old ?? "", line.row.new ?? "", one.text, ...(marked ? ["note"] : [])], ...(one.cut === undefined ? {} : { cut: one.cut }) };
 }
 
-function drawPatch(frame: Frame, rect: Rect, view: DiffView, theme: Theme, now: number, title: TabTitle, log?: PaneSink): void {
+function drawPatch(frame: Frame, rect: Rect, view: DiffView, theme: Theme, now: number, title: TabTitle, log?: PaneSink, pageFocused = true): void {
   const { styles } = frame;
-  const focused = view.focus === "diff";
+  const focused = pageFocused && view.focus === "diff";
   // The code pane carries the tab's title, which the page builds: the Diff names itself no more than
   // any tab does, and the tree beside it keeps its own name.
   const inner = drawPane(frame, rect, { title: titleLine(title), hint: title.number, focused });
@@ -2040,7 +2045,7 @@ export const DIFF_SECTIONS: readonly HelpSection[] = [
     name: "Diff",
     entries: [
       ["a", "show all of the pull request's changes"],
-      ["tab", "focus tree / diff"],
+      ["tab", "focus tree / diff, or the History beside the Diff"],
       ["] / [", "next / previous file"],
       ["} / {", "next / previous hunk"],
       ["n / N", "next / previous Note or GitHub Comment, inline or outdated, opening the file that holds it"],

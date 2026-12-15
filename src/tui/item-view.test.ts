@@ -2216,19 +2216,20 @@ test("at 160 columns the Overview and the History stand side by side in titled b
   expect(lines[shared]![divider - 1]).toBe("┃");
   expect(lines[shared]![divider + 1]).toBe("│");
 
-  // `3` opens the Diff on the whole page: the two panes fold into one row of titles above it, at the
-  // columns their boxes had and with the blank column between them kept.
+  // `3` opens the Diff beside the History: the Overview folds to one line above them, and the
+  // History stays open on the right while the Diff takes the pane on the left.
   page.app.press("3");
-  expect(page.text()).not.toContain(FIRST_ENTRY);
-  expect(panesOf(page).divider).toBe(-1);
   const after = page.screen();
   const above = after.findIndex((line) => line.includes("1 Overview"));
-  expect(after[above]).toContain("2 History");
-  expect(after[above]![1]).toBe("─");
-  expect(after[above]![divider]).toBe(" ");
+  expect(above).toBeGreaterThan(-1);
+  expect(after[above]).not.toContain("2 History");
+  expect(after[above]!.trimStart()).toMatch(/^─/u);
   expect(after[above - 1]!.trim()).toBe("");
-  expect(after[above + 1]).toContain("3 Diff");
-  expect(after[above + 1]!.trimStart()).toMatch(/^[┌┏]/u);
+  const open = after.findIndex((line, y) => y > above && line.includes("Files") && line.includes("3 Diff") && line.includes("2 History"));
+  expect(open).toBe(above + 1);
+  expect(after[open]!.trimStart()).toMatch(/^┏/u);
+  expect(page.text()).toContain("All changes");
+  expect(page.text()).not.toContain("Body of 7");
 });
 
 test("the Links list dims the panes only where its box has room: no room, no box, the keys stay marked", () => {
@@ -3062,6 +3063,112 @@ const withSecondCommit = (extra: Partial<ItemDetail> = {}): ItemDetail =>
     commits: [commit(HEAD), { ...commit(SECOND), headline: "Second commit\nwith a body", committedDate: ago(MINUTE) }],
     ...extra,
   });
+
+/** The titled boxes on a frame row: where each begins, and how many columns its border spans. */
+const boxesOn = (line: string): { left: number; width: number; text: string }[] => {
+  const boxes: { left: number; width: number; text: string }[] = [];
+  let left = -1;
+  for (let x = 0; x < line.length; x += 1) {
+    const cell = line[x];
+    if (left < 0 && (cell === "┌" || cell === "┏")) left = x;
+    else if (left >= 0 && (cell === "┐" || cell === "┓")) {
+      boxes.push({ left, width: x - left + 1, text: line.slice(left, x + 1) });
+      left = -1;
+    }
+  }
+  return boxes;
+};
+
+test("at 160 columns the open Diff and the History stand side by side, the History about the tree's width", () => {
+  const page = show({ columns: 160, rows: 30 });
+  page.store.track("acme/busy");
+  page.store.putItem("acme/busy", 7, withSecondCommit());
+  page.text();
+  page.app.press("3");
+
+  const lines = page.screen();
+  const top = lines.findIndex((line) => line.includes("Files") && line.includes("3 Diff") && line.includes("2 History"));
+  expect(top).toBeGreaterThan(0);
+  // The Overview folds to its line above them, as a closed tab always does.
+  expect(lines[top - 1]).toContain("1 Overview");
+  const boxes = boxesOn(lines[top]!);
+  const files = boxes.find((box) => box.text.includes("Files"));
+  const diff = boxes.find((box) => box.text.includes("3 Diff"));
+  const history = boxes.find((box) => box.text.includes("2 History"));
+  expect(files).toBeDefined();
+  expect(diff).toBeDefined();
+  expect(history).toBeDefined();
+  // The History is the right-hand pane, one blank column past the Diff's box, and its width matches
+  // the columns the Diff's tree takes out of the pane beside it.
+  expect(history!.left).toBeGreaterThan(diff!.left);
+  expect(history!.left).toBe(diff!.left + diff!.width + 1);
+  expect(history!.width).toBe(files!.width);
+  // Both bodies draw beside each other: the whole pull request on the left, its History on the right.
+  expect(page.text()).toContain("same line");
+  expect(page.text()).toContain("All changes");
+  expect(page.text()).toContain("bbbbbbb");
+});
+
+test("beside the Diff, enter on a commit updates the Diff while the History keeps the keys", async () => {
+  const { transport, calls } = commitTransport({
+    [SECOND]: [{ filename: "src/commit-only.ts", additions: 1, deletions: 0, patch: "@@ -1,1 +1,1 @@\n+only in commit" }],
+  });
+  const page = show({ columns: 160, rows: 40, githubTransport: transport });
+  page.store.track("acme/busy");
+  page.store.putItem("acme/busy", 7, withSecondCommit());
+  page.text();
+  page.app.press("3");
+  page.text();
+
+  // `tab` cycles the panes on screen: the file tree, the Diff, then the History beside them.
+  page.app.press("tab");
+  page.app.press("tab");
+  expect(bandOf(page)).toContain("All changes");
+  expect(page.text()).toContain("same line");
+  page.app.press("j");
+  expect(bandOf(page)).toContain("Secon");
+
+  page.app.press("enter");
+  expect(page.text()).toContain("loading…");
+  await flush();
+  expect(calls).toHaveLength(1);
+  const chosen = page.text();
+  expect(chosen).toContain("only in commit");
+  expect(chosen).not.toContain("same line");
+  expect(chosen).toContain("All changes");
+  // The History still has the keys: its band stays on the commit, and `k` moves it back to All changes
+  // while the Diff keeps showing the commit the History picked.
+  expect(bandOf(page)).toContain("Secon");
+  page.app.press("k");
+  expect(bandOf(page)).toContain("All changes");
+  expect(page.text()).toContain("only in commit");
+  // `tab` moves back to the Diff, and once around the cycle returns to the History.
+  page.app.press("tab");
+  expect(bandOf(page)).not.toContain("All changes");
+  page.app.press("tab");
+  page.app.press("tab");
+  expect(bandOf(page)).toContain("All changes");
+});
+
+test("below 150 columns the Diff opens alone and the History folds to its line", () => {
+  const page = show({ columns: 120, rows: 30 });
+  page.store.track("acme/busy");
+  page.store.putItem("acme/busy", 7, withSecondCommit());
+  page.text();
+  page.app.press("3");
+  const openDiff = page.text();
+  expect(openDiff).toContain("same line");
+  expect(openDiff).not.toContain("All changes");
+  expect(openDiff).toContain("1 Overview");
+  expect(openDiff).toContain("2 History");
+
+  // `2` folds the Diff and opens the History in its place, as the page's tabs always do.
+  page.app.press("2");
+  const openHistory = page.text();
+  expect(openHistory).toContain("All changes");
+  expect(openHistory).not.toContain("same line");
+  expect(openHistory).toContain("3 Diff");
+});
 
 test("History opens with All changes, and enter on a commit shows only its files and its title", async () => {
   const { transport, calls } = commitTransport({
