@@ -154,7 +154,7 @@ function historyHeadline(entry: HistoryEntry): Headline {
     case "uncommitted":
       return { words: entry.label, note: null };
     case "commit":
-      return { words: `${entry.commit.abbreviatedOid}  ${entry.commit.headline}`, note: null };
+      return { words: entry.commit.headline, note: null };
     case "comment":
       return { words: entry.comment.author ?? GHOST_AUTHOR, note: null };
     case "review":
@@ -164,13 +164,16 @@ function historyHeadline(entry: HistoryEntry): Headline {
   }
 }
 
-/** What the entry's right edge says: a commit says who made it, then every entry says how old it is. */
-function historyAge(entry: HistoryEntry, now: number, localCommits: ReadonlySet<string> | null = null): string {
-  if (entry.kind === "commit") {
-    const author = entry.commit.author ?? GHOST_AUTHOR;
-    const local = localCommits?.has(entry.commit.oid) === true ? "local · " : "";
-    return `${local}${author} · ${ago(entry.at, now)}`;
-  }
+/** What a commit's second row says: its short sha, whether it is local, who made it, and its age. */
+function commitMeta(entry: HistoryEntry, now: number, localCommits: ReadonlySet<string> | null): string {
+  if (entry.kind !== "commit") return "";
+  const author = entry.commit.author ?? GHOST_AUTHOR;
+  const local = localCommits?.has(entry.commit.oid) === true ? "local · " : "";
+  return `${entry.commit.abbreviatedOid}  ${local}${author} · ${ago(entry.at, now)}`;
+}
+
+/** What a one-row entry's right edge says: a comment, review or thread says how old it is. */
+function historyAge(entry: HistoryEntry, now: number): string {
   if (entry.kind === "comment" || entry.kind === "review" || entry.kind === "thread") return ago(entry.at, now);
   return "";
 }
@@ -184,7 +187,8 @@ const historyUrl = (entry: HistoryEntry): string | null => {
   return null;
 };
 
-/** Whether an entry folds at all: a commit, All changes and a scope entry with no note are one line. */
+/** Whether an entry folds at all: a commit (two rows, no body), All changes and a scope entry with no
+ * note have no body to fold. */
 const foldsAtAll = (entry: HistoryEntry): boolean => {
   if (entry.kind === "commit" || entry.kind === "all") return false;
   if (entry.kind === "unpushed" || entry.kind === "uncommitted") return entry.note !== null;
@@ -316,9 +320,11 @@ export const cursorEntry = (tab: HistoryTab): HistoryEntry | null => historyStop
  * the tab itself never sees. */
 export const historyToTop = (tab: HistoryTab): void => cursorTo(tab, 0);
 
-/** How many lines a stop takes drawn: its header, its body when it is unfolded, and the blank line after it. */
+/** How many lines a stop takes drawn: a commit's two rows, else its header, its body when it is
+ * unfolded, and the blank line after it. */
 function entryHeight(stop: HistoryStop, tab: HistoryTab, frame: Frame, pane: Rect, lay: Lay, now: number): number {
   const { entry, depth } = stop;
+  if (entry.kind === "commit") return 3;
   if (!foldsAtAll(entry) || foldedIn(tab.folds, entry)) return 2;
   const blocks = bodyBlocks(entry, frame, bodyColumns(pane, depth), lay, now);
   return 2 + blocks.reduce((sum, block) => sum + blockRows(block), 0);
@@ -349,23 +355,51 @@ function historyMark(entry: HistoryEntry): { glyph: string; tone: Tone | null } 
 
 /** One entry's header: the fold marker and the kind in their columns, what the entry is about with
  * its muted note, and the age at the right edge — over a band while the cursor is on it, as every TUI
- * list draws it. A nested thread's header sits indented, under the review that started it. */
+ * list draws it. A commit takes two rows: its subject whole on the first, and its sha, local mark,
+ * author and age in muted text on the second. A nested thread's header sits indented, under the
+ * review that started it. */
 function drawEntryHead(frame: Frame, pane: Rect, tab: HistoryTab, stop: HistoryStop, folded: boolean, focused: boolean, active: boolean, y: number, now: number, log?: PaneSink): void {
   const { entry, depth } = stop;
-  // A tall entry scrolled up past the pane's top edge has its header out of sight.
-  if (y < pane.y || y >= pane.y + pane.rows) return;
+  const commit = entry.kind === "commit";
+  const bottom = pane.y + pane.rows;
+  const headShown = y >= pane.y && y < bottom;
+  const metaShown = commit && y + 1 >= pane.y && y + 1 < bottom;
+  // An entry scrolled up past the pane's top edge has its rows out of sight; a commit's second row
+  // can still show when its first has gone above.
+  if (!headShown && !metaShown) return;
   const { styles, theme } = frame;
   const { focusBg, markBg, tone } = palette();
   const paint = (input: StyleInput): number => styles.style(focused ? { ...input, bg: focusBg } : active ? { ...input, bg: markBg } : input);
-  const row: Rect = { x: pane.x, y, columns: pane.columns, rows: 1 };
-  if (focused || active) text(frame, pane.x, y, " ".repeat(pane.columns), paint({}), row);
-  text(frame, pane.x + depth * NEST_COLUMNS, y, !foldsAtAll(entry) ? " " : folded ? FOLD.closed : FOLD.open, paint(theme.muted), row);
-  const mark = historyMark(entry);
-  text(frame, iconX(pane, depth), y, mark.glyph, paint(mark.tone === null ? theme.muted : { fg: tone[mark.tone] }), row);
+  const cell = (at: number): Rect => ({ x: pane.x, y: at, columns: pane.columns, rows: 1 });
+  if (focused || active) {
+    if (headShown) text(frame, pane.x, y, " ".repeat(pane.columns), paint({}), cell(y));
+    if (metaShown) text(frame, pane.x, y + 1, " ".repeat(pane.columns), paint({}), cell(y + 1));
+  }
   const titleX = bodyX(pane, depth);
-  const age = historyAge(entry, now, tab.local?.localCommits ?? null);
-  const ageX = pane.x + pane.columns - widthOf(age);
+  if (headShown) {
+    text(frame, pane.x + depth * NEST_COLUMNS, y, !foldsAtAll(entry) ? " " : folded ? FOLD.closed : FOLD.open, paint(theme.muted), cell(y));
+    const mark = historyMark(entry);
+    text(frame, iconX(pane, depth), y, mark.glyph, paint(mark.tone === null ? theme.muted : { fg: tone[mark.tone] }), cell(y));
+  }
   const headline = historyHeadline(entry);
+  if (commit) {
+    const room = pane.x + pane.columns - titleX;
+    if (headShown && room > 0) {
+      const words = truncate(headline.words, room);
+      text(frame, titleX, y, words, paint({}), cell(y));
+      log?.line([entry.kind, words], words === headline.words ? undefined : headline.words);
+    }
+    if (metaShown && room > 0) {
+      const meta = commitMeta(entry, now, tab.local?.localCommits ?? null);
+      const words = truncate(meta, room);
+      text(frame, titleX, y + 1, words, paint(theme.muted), cell(y + 1));
+      log?.line([entry.kind, words], words === meta ? undefined : meta);
+    }
+    return;
+  }
+  const row = cell(y);
+  const age = historyAge(entry, now);
+  const ageX = pane.x + pane.columns - widthOf(age);
   const room = ageX - titleX - 1;
   // What the header's title column drew, so the file says the row as it stands and keeps the whole of
   // what the pane's own edge left off screen.
