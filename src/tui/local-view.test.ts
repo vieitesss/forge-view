@@ -416,6 +416,46 @@ test("a working-tree Note goes Outdated once its lines change in the working tre
   await tui.ready();
 });
 
+test("c writes Notes on a local commit's Diff, anchored to the commit and its parent", async () => {
+  const repo = fixture();
+  gitIn(repo.worktree, ["reset", "--hard", "HEAD"]);
+  gitIn(repo.worktree, ["clean", "-fd"]);
+  await Bun.write(`${repo.worktree}/one.txt`, "changed\n");
+  gitIn(repo.worktree, ["add", "one.txt"]);
+  gitIn(repo.worktree, ["commit", "-q", "-m", "edit one", "--no-verify"]);
+  const edited = gitIn(repo.worktree, ["rev-parse", "HEAD"]);
+  const store = storeFor();
+  const tui = show({ repo, store });
+  await tui.waitFor("README.md");
+
+  const short = edited.slice(0, 7);
+  await tui.press("2", short);
+  await tui.press("j", short);
+  await tui.press("j", short);
+  await tui.press("enter", `3 commit ${short}`);
+  await tui.press("3", "changed");
+  await writeAt(tui, 3, "Right on the commit");
+  await writeAt(tui, 2, "Left on the commit");
+
+  const subject = localBranchSubject("acme/widgets", "feature");
+  const notes = store.notesOn(subject);
+  expect(notes).toHaveLength(2);
+  expect(notes[0]).toMatchObject({
+    subject,
+    anchor: edited,
+    location: { path: "one.txt", side: "new", firstLine: 1, lastLine: 1, lines: ["changed"] },
+    body: "Right on the commit",
+  });
+  expect(notes[1]).toMatchObject({
+    subject,
+    anchor: repo.headSha,
+    location: { path: "one.txt", side: "old", firstLine: 1, lastLine: 1, lines: ["one"] },
+    body: "Left on the commit",
+  });
+  const shown = await tui.waitFor("Left on the commit");
+  expect(shown).toContain("Right on the commit");
+});
+
 test("a Local branch's Notes survive a recreated worktree of the same branch", async () => {
   const repo = fixture();
   const store = storeFor();

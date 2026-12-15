@@ -252,9 +252,10 @@ with the other folded to its line), and names the branch to the poller's faster 
 | `R` | reload the branch's clone now |
 
 The Diff reuses the Item page's keys and panes, and the History reuses its keys and list. Notes work
-on its working-tree Diffs: a right-side Note on All changes, Unpushed or Uncommitted anchors to
-`working tree`, and a working-tree old side to the merge-base, the last pushed commit or HEAD.
-Outdated Notes are listed as on a pull request.
+on every one of its Diffs: a right-side Note on All changes, Unpushed or Uncommitted anchors to
+`working tree`, a commit Diff's right side to the commit and its left side to its parent, and a
+working-tree old side to the merge-base, the last pushed commit or HEAD. Outdated Notes are listed
+as on a pull request.
 
 ## Search
 The query edits like a shell line: letters land at the caret, and `backspace`, `delete`, `ctrl-d`,
