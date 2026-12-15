@@ -97,9 +97,14 @@ export function searchScreen(deps: SearchDeps, under: Screen): Screen {
   /** What `x` asked about — a repository or a clone — and the question the footer asks until it is
    * answered. */
   let asking: { kind: "repo" | "clone"; target: string; words: string } | null = null;
-  /** What a Track or an untrack answered: the popup says it until its time is up or the next key,
-   * and a held line stays in the footer. */
-  let notice: Notice | null = null;
+  /** A line for a Track still in flight, kept in the footer until the next key; timed notices are
+   * the app's. */
+  let held: Notice | null = null;
+  /** Hands a timed notice to the app, dropping the held footer line it replaces. */
+  const emitNotice = (notice: Notice): void => {
+    held = null;
+    deps.emitNotice?.(notice);
+  };
   /** The repositories and clone paths `enter` has sent a Track for, until the answer lands: one
    * Track write per offer, however many times the owner presses it while GitHub is still checking. */
   const tracking = new Set<string>();
@@ -140,7 +145,7 @@ export function searchScreen(deps: SearchDeps, under: Screen): Screen {
       const result = await track(deps.store, repo, deps.githubTransport);
       if (result.status !== "tracked") {
         // src/track.ts's words for a Track GitHub would not make, in the popup for `NOTICE_MS`.
-        notice = errorNotice(deps.clock, result.message);
+        emitNotice(errorNotice(deps.clock, result.message));
         return true;
       }
       void deps.poller.refreshRepo(result.repo);
@@ -156,15 +161,15 @@ export function searchScreen(deps: SearchDeps, under: Screen): Screen {
   async function trackCloneAt(path: string): Promise<boolean> {
     if (tracking.has(path)) return true;
     tracking.add(path);
-    notice = heldNotice(`Tracking clone ${path}`);
+    held = heldNotice(`Tracking clone ${path}`);
     deps.redraw();
     try {
       const result = await trackClone(deps.store, path, deps.githubTransport);
       if (result.status !== "tracked") {
-        notice = errorNotice(deps.clock, result.message);
+        emitNotice(errorNotice(deps.clock, result.message));
         return true;
       }
-      notice = noticeOf(deps.clock, `Tracked clone ${result.path} in ${result.repo}`);
+      emitNotice(noticeOf(deps.clock, `Tracked clone ${result.path} in ${result.repo}`));
       void deps.poller.refreshRepo(result.repo);
       return true;
     } finally {
@@ -175,7 +180,7 @@ export function searchScreen(deps: SearchDeps, under: Screen): Screen {
   /** Untracks one Tracked Clone through src/track.ts, its refusal in the popup until its time is up. */
   async function untrackCloneAt(path: string): Promise<boolean> {
     const result = await untrackClone(deps.store, path);
-    if (result.status !== "untracked") notice = errorNotice(deps.clock, result.message);
+    if (result.status !== "untracked") emitNotice(errorNotice(deps.clock, result.message));
     deps.redraw();
     return true;
   }
@@ -196,7 +201,7 @@ export function searchScreen(deps: SearchDeps, under: Screen): Screen {
     if ("track" in intent) return trackRepo(intent.track);
     if ("trackClone" in intent) return trackCloneAt(intent.trackClone);
     if ("trackedClone" in intent) {
-      notice = noticeOf(deps.clock, `Tracked clone ${intent.trackedClone}`);
+      emitNotice(noticeOf(deps.clock, `Tracked clone ${intent.trackedClone}`));
       return true;
     }
     if ("pin" in intent) {
@@ -228,9 +233,9 @@ export function searchScreen(deps: SearchDeps, under: Screen): Screen {
 
   /** Applies one key: the overlay's, and what it asks of the store, the browser or the app. */
   function key(input: Key, frame: Frame): boolean | Intent | Promise<Intent | boolean> {
-    // A notice says what the last key's Track answered, and the next key puts it away, whatever its
-    // time.
-    notice = null;
+    // The held line says a Track is still in flight, and the next key puts it away; the app clears
+    // its timed notice.
+    held = null;
     const plain = !input.ctrl && !input.alt;
     // The untrack prompt holds every key: `y` untracks and stays, anything else cancels.
     if (asking !== null) {
@@ -277,8 +282,7 @@ export function searchScreen(deps: SearchDeps, under: Screen): Screen {
     // waits for its answer the footer is the question and nothing else; a held Track line stays
     // there, and a refused Track says why in the popup until its time is up or the next key.
     hints: () => searchFooter(state, groups()),
-    footer: () => asking?.words ?? heldNoticeWords(notice) ?? searchFooter(state, groups()),
-    notice: () => notice,
+    footer: () => asking?.words ?? heldNoticeWords(held) ?? searchFooter(state, groups()),
     // What a Debug comment writes of this screen: its kind, the query and focus that differ from the
     // defaults Search opens on, a caret that is not at the query's end, and the panes last drawn.
     encode: () => ({

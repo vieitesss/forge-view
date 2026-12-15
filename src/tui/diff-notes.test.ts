@@ -9,7 +9,7 @@ import type { ChangedFile, Commit, FullItem, ItemDetail, ReviewThread } from "..
 import { BASE_ANCHOR, createNote, reply, resolveNote, type NewNote, type Note } from "../notes.ts";
 import { pullRequestSubject } from "../repo-id.ts";
 import { openStore, type Store } from "../store/index.ts";
-import { screenStack } from "./app.ts";
+import { createNoticeSlot, screenStack } from "./app.ts";
 import { DIFF_TREE_SETTING, DIFF_VIEW_SETTING } from "./diff-view.ts";
 import { itemScreen } from "./item-view.ts";
 import { DARK, LIGHT, usePalette } from "./palette.ts";
@@ -149,6 +149,7 @@ const show = (
   store.putSetting(DIFF_TREE_SETTING, options.tree ?? "hidden");
   store.putItem(REPO, NUMBER, options.detail ?? detail());
   let redraw = (): void => {};
+  const notices = createNoticeSlot();
   const page = itemScreen(
     {
       store,
@@ -160,6 +161,7 @@ const show = (
       clock,
       open: () => {},
       redraw: () => redraw(),
+      emitNotice: notices.emit,
       updateBranch: async () => ({ status: "updated" }),
     },
     REPO,
@@ -174,7 +176,7 @@ const show = (
     helpTitle: () => "",
     help: () => [],
   };
-  const stack = screenStack(home, { quit: () => {}, clock, mouse: () => {} });
+  const stack = screenStack(home, { quit: () => {}, clock, mouse: () => {}, notices });
   const app = createTestApp({ columns: options.columns ?? 100, rows: options.rows ?? 30, view: stack.view, keys: stack.key });
   redraw = () => app.frame.redraw();
   app.press("enter");

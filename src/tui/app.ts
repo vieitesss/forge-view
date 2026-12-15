@@ -10,7 +10,7 @@ import type { Clock } from "../clock.ts";
 import type { GhTransport } from "../github/index.ts";
 import { defaultTransport, updatePullRequestBranch } from "../github/index.ts";
 import type { Poller } from "../poller/index.ts";
-import { COPIED_MS, HELP_FOOTER, commonHints, coverPanes, drawCopied, drawFooter, drawHelp, drawNotice, drawRule, drawTopBar, footerHints, helpBox, keyHelp, resetPanes, type HelpView } from "./chrome.ts";
+import { COPIED_MS, HELP_FOOTER, commonHints, coverPanes, drawCopied, drawFooter, drawHelp, drawNotice, drawRule, drawTopBar, footerHints, helpBox, keyHelp, resetPanes, type HelpView, type Notice } from "./chrome.ts";
 import { DEBUG_MARK, debugSession, tuiSettings, wordsOf, type DebugSink } from "./debug.ts";
 import { encodedPane, keySet, type EncodedPane } from "./encode.ts";
 import { homeScreen, type HomeDeps } from "./home.ts";
@@ -92,6 +92,27 @@ export interface TuiParts {
   stop(): void;
 }
 
+/** The app's one timed notice: what a key earned, until its time is up or the next key clears it. */
+export interface NoticeSlot {
+  current(): Notice | null;
+  emit(notice: Notice): void;
+  clear(): void;
+}
+
+/** A slot for the app's one timed notice: screens hand one over, and the app draws the newest. */
+export function createNoticeSlot(): NoticeSlot {
+  let notice: Notice | null = null;
+  return {
+    current: () => notice,
+    emit: (next) => {
+      notice = next;
+    },
+    clear: () => {
+      notice = null;
+    },
+  };
+}
+
 /** What the stack needs besides its screens: how the app ends, the time, and the warning. */
 export interface StackDeps {
   /** Ends the app: `q` on Home, `ctrl-c` anywhere. */
@@ -110,6 +131,8 @@ export interface StackDeps {
   redraw?: () => void;
   /** What Debug mode needs, built where the store is: absent, the app is a normal run. */
   debug?: DebugMode;
+  /** The timed notice slot screens emit into; absent, the stack keeps one of its own. */
+  notices?: NoticeSlot;
 }
 
 /** Debug mode's two halves, as the stack needs them: where a saved Debug comment is written, and the
@@ -170,6 +193,7 @@ function crumbTrail(screens: readonly Screen[]): string[] {
  */
 export function screenStack(home: Screen, deps: StackDeps): ScreenStack {
   const stack: Screen[] = [home];
+  const notices = deps.notices ?? createNoticeSlot();
   let stopped = false;
   let warning = deps.warning ?? null;
   let help = false;
@@ -272,6 +296,9 @@ export function screenStack(home: Screen, deps: StackDeps): ScreenStack {
     // must not have `q`, `h`, `?`, `esc` or `ctrl-c` answered for it. The app answers those only
     // when the screen says the key did nothing.
     const answering = top();
+    // A key the screen sees puts the last timed notice away; a key that earns a new one hands it
+    // back through the emitter before it answers.
+    notices.clear();
     // A key that throws — a screen reading the store that just failed under it — answered
     // nothing: the frame says what happened, and the app still answers the keys below.
     let step: boolean | Intent | Promise<boolean | Intent> = false;
@@ -372,13 +399,14 @@ export function screenStack(home: Screen, deps: StackDeps): ScreenStack {
         failure = wordsOf(error);
       }
       if (failure !== null) drawFailure(frame, body, failure);
-      // The tick that redraws for the corner's age retires `y`'s popup and a timed notice too: they
-      // raise no timer, and neither does the one a saved Debug comment leaves.
+      // The tick that redraws for the corner's age retires `y`'s popup and the app's timed notice
+      // too: they raise no timer, and neither does the one a saved Debug comment leaves.
       const now = deps.clock();
       if (copied && now >= copied.until) copied = null;
-      const notice = screen.notice?.() ?? null;
+      const notice = notices.current();
+      if (notice !== null && notice.until !== null && now >= notice.until) notices.clear();
       const timed = notice !== null && notice.until !== null && now < notice.until ? notice : null;
-      // One popup at a time: the newest of `y`'s copy and the screen's timed notice wins.
+      // One popup at a time: the newest of `y`'s copy and the app's timed notice wins.
       if (timed !== null && (copied === null || timed.at >= copied.at)) drawNotice(frame, body, timed);
       else if (copied) drawCopied(frame, body, copied.url);
       debug?.drawSaved(frame, body, now);
@@ -450,7 +478,8 @@ export function tuiParts(deps: TuiDeps): TuiParts {
   // A Local snapshot reaching the poller redraws Home without waiting for the age tick, as the
   // GitHub writes the screens already wake for do.
   stopLocal = poller.subscribeLocalChanges(() => redrawNow());
-  const common: ScreenDeps & { poller: HomePoller } = { store, poller, clock, open: deps.open ?? openInBrowser, redraw: redrawNow };
+  const notices = createNoticeSlot();
+  const common: ScreenDeps & { poller: HomePoller } = { store, poller, clock, open: deps.open ?? openInBrowser, redraw: redrawNow, emitNotice: notices.emit };
   // The Item page every list pushes, built once: it reads the poller's per-Item refresh and writes
   // the branch through src/github's Update branch.
   const transport = deps.githubTransport ?? defaultTransport;
@@ -466,6 +495,7 @@ export function tuiParts(deps: TuiDeps): TuiParts {
     // `/` opens Search over the screen on top, as `?` opens the keys over it.
     search: (under) => searchScreen({ ...common, localBranch, item, githubTransport: deps.githubTransport }, under),
     redraw: redrawNow,
+    notices,
     // A saved Debug comment carries the settings the store keeps, since a frame cannot show them.
     debug: deps.debug === undefined ? undefined : { sink: deps.debug, settings: () => tuiSettings(store) },
   });
