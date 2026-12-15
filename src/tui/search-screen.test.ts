@@ -15,6 +15,7 @@ import type { Store } from "../store/index.ts";
 import { tuiParts } from "./app.ts";
 import { NOTICE_MS } from "./chrome.ts";
 import { expectCommentFits, paneOf, panesOf, writeDebugComment as writeComment } from "./debug-testing.ts";
+import { NF } from "./icons.ts";
 import { PRINTABLE } from "./printable.ts";
 
 /** The transport the Search screen's Track check runs through: it answers with the repository it was asked about. */
@@ -463,6 +464,28 @@ test("a Track the transport threw out of says why in an Error popup, until the n
   const next = await tui.press("tab");
   expect(next).not.toContain("Couldn't reach GitHub");
   expect(next).toContain(SEARCH_FOOTER);
+});
+
+test("Search draws an open PR's cached review, checks and Copilot flags", async () => {
+  const tui = await busy();
+  await tui.store.putRepo(
+    "acme/busy",
+    listing("acme/busy", [
+      pr("acme/busy", 7, {
+        title: "Fix the thing",
+        reviewDecision: "APPROVED",
+        checks: "FAILURE",
+        copilot: { verdict: "yellow", pending: false },
+      }),
+    ]),
+  );
+  await tui.press("/");
+  const text = await tui.type("Fix");
+
+  const row = text.split("\n").find((line) => line.includes("busy#7")) ?? "";
+  expect(row).toContain(NF.approved);
+  expect(row).toContain(NF.dot);
+  expect(row).toContain(NF.copilot);
 });
 
 test("`enter` on an Item result opens its page in Search's place", async () => {
@@ -937,7 +960,7 @@ test("Search draws the whole screen over Home", async () => {
     │   #7 Fix the thing         ┃  / fix▉                                                                                          ┃                             │
     │    owner · 6m ago           ┃──────────────────────────────────────────────────────────────────────────────────────────────────┃                             │
     │                             ┃  Pull requests                                                                                  1┃                             │
-    │                             ┃   busy#7          Fix the thing                                                           6m ago┃                             │
+    │                             ┃   busy#7         Fix the thing                                                           6m ago┃                             │
     │                             ┃                                                                                                  ┃                             │
     │                             ┃                                                                                                  ┃                             │
     │                             ┃                                                                                                  ┃                             │
@@ -1088,7 +1111,7 @@ test("`ctrl-o` while typing a query writes Search's query and field in the stack
     cur: 1,
     rows: [
       ["h", "Pull requests", 1],
-      ["acme/busy#7", "o", "Fix the thing", "6m ago"],
+      ["acme/busy#7", "o rv=rq", "Fix the thing", "6m ago"],
     ],
   });
   expect(results["sc"]).toBeUndefined();
@@ -1113,7 +1136,7 @@ test("a Search result title the box cuts keeps its whole text in `cut`", async (
   expect(rows[0]).toEqual(["h", "Pull requests", 1]);
   const row = rows[1] as (string | number)[];
   expect(row[0]).toBe("acme/busy#7");
-  expect(row[1]).toBe("o");
+  expect(row[1]).toBe("o rv=rq");
   expect(row[2]).not.toBe(title);
   expect(row[2]).toMatch(/…$/);
   expect(results["cut"]).toEqual({ 1: title });
@@ -1136,8 +1159,8 @@ test("Search's results pane writes its cursor row and scroll, and only the rows 
   expect(results).toMatchObject({ p: "results", b: [3, 5, 74, 13], in: [0, 0, 0, 2], cur: 16, sc: 4 });
   const rows = results["rows"] as (string | (string | number)[])[];
   expect(rows).toHaveLength(13);
-  expect(rows[0]).toEqual(["acme/busy#104", "o", "release pr 104", "6m ago"]);
-  expect(rows[6]).toEqual(["acme/busy#110", "o", "release pr 110", "6m ago"]);
+  expect(rows[0]).toEqual(["acme/busy#104", "o rv=rq", "release pr 104", "6m ago"]);
+  expect(rows[6]).toEqual(["acme/busy#110", "o rv=rq", "release pr 110", "6m ago"]);
   expect(rows[7]).toBe("");
   expect(rows[8]).toEqual(["h", "Issues", 4]);
   expect(rows[9]).toEqual(["acme/busy#201", "o", "release issue 201", "2m ago"]);
