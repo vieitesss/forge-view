@@ -76,9 +76,10 @@ export type ItemOpener = (repo: string, number: number) => Screen;
 
 /**
  * Opens a Local branch's page, `branch` of `repo`, over the screen that lists it: the app builds
- * that page, which holds the poller and the worktree's git reads no list needs.
+ * that page, which holds the poller and the worktree's git reads no list needs, and returns null
+ * for a prunable worktree, whose gitdir is gone, so no page can run git in it.
  */
-export type LocalBranchOpener = (repo: string, branch: string) => Screen;
+export type LocalBranchOpener = (repo: string, branch: string) => Screen | null;
 
 /**
  * The poller a screen that fills what nothing has cached holds: the reads every screen makes, and

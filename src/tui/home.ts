@@ -425,11 +425,11 @@ export function homeScreen(deps: HomeDeps): Screen {
     if ((input.name === "enter" || (plain && input.text === "l" && alone)) && stop?.kind === "header") {
       return { kind: "push", screen: repoView(stop.repo) };
     }
-    // A Local branch row opens its Local branch page; a prunable one has no readable gitdir and
-    // opens nothing, so no page runs git in it.
+    // A Local branch row opens its Local branch page; a prunable one has no readable gitdir, so
+    // the app's opener returns null and nothing opens, running no git in it.
     if ((input.name === "enter" || (plain && input.text === "l" && alone)) && stop?.kind === "local-branch") {
-      if (stop.branch.prunable) return false;
-      return { kind: "push", screen: deps.localBranch(stop.branch.repository, stop.branch.branch) };
+      const page = deps.localBranch(stop.branch.repository, stop.branch.branch);
+      return page === null ? false : { kind: "push", screen: page };
     }
     // `L` opens the focused Item's Links list, as it does on the Item page: an Item with no Links
     // opens nothing, and a group header is not an Item.

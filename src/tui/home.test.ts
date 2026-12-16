@@ -2255,7 +2255,7 @@ test("the Preview shows a clean Local branch without an upstream or PR", () => {
   expect(shown).not.toContain("PR #");
 });
 
-test("a prunable Local branch row says prunable and its worktree path, and enter does not open it", () => {
+test("a prunable Local branch row says prunable and its worktree path", () => {
   const branch = localBranch("acme/busy", "9623535", {
     worktreePath: "/private/tmp/fs-cli-330",
     worktreeFolder: "fs-cli-330",
@@ -2272,10 +2272,6 @@ test("a prunable Local branch row says prunable and its worktree path, and enter
   expect(row).toContain("/private/tmp/fs-cli-330");
   const preview = lines.findIndex((line) => line.includes("┌ Preview ─"));
   expect(lines.slice(preview + 1, preview + 4).join("\n")).toContain("prunable");
-
-  screen.app.press("enter");
-  screen.app.press("l");
-  expect(screen.localPushed).toEqual([]);
 });
 
 test("a Debug comment writes each Local branch row with its own kind", async () => {

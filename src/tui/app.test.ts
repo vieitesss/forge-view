@@ -1119,3 +1119,35 @@ test("enter on a Home Local branch row opens its page, and esc returns to Home",
   expect(tui.app.screen()[0]).toContain("Home");
   expect(tui.app.screen()[0]).not.toContain("Home ›");
 });
+
+test("enter and l on a Home prunable Local branch row open nothing, so no git runs in it", () => {
+  const branches: LocalBranch[] = [
+    {
+      repository: "acme/busy",
+      branch: "9623535",
+      worktreePath: "/private/tmp/fs-cli-330",
+      worktreeFolder: "fs-cli-330",
+      head: "a".repeat(40),
+      baseSha: null,
+      lastPushed: null,
+      lastPushedFallback: false,
+      prHeadMissing: false,
+      unpushedCount: 0,
+      dirty: false,
+      prNumber: null,
+      prunable: true,
+    },
+  ];
+  const tui = parts({ local: () => [{ repo: "acme/busy", branches, lastError: null }] });
+  tui.store.track("acme/busy");
+  tui.tick();
+  tui.app.settle();
+
+  expect(tui.app.screen().join("\n")).toContain("prunable");
+  for (const key of ["enter", "l"]) {
+    tui.app.press(key);
+    tui.app.settle();
+    expect(tui.app.screen()[0]).toContain("Home");
+    expect(tui.app.screen()[0]).not.toContain("Home ›");
+  }
+});

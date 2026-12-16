@@ -486,7 +486,15 @@ export function tuiParts(deps: TuiDeps): TuiParts {
   const itemDeps = { ...common, poller, githubTransport: transport, updateBranch: (repo: string, number: number) => updatePullRequestBranch(transport, repo, number) };
   const item: ItemOpener = (repo, number) => itemScreen(itemDeps, repo, number);
   const localDeps = { ...common, poller };
-  const localBranch: LocalBranchOpener = (repo, branch) => openLocalBranch(localDeps, repo, branch);
+  const localBranch: LocalBranchOpener = (repo, branch) => {
+    const found = poller
+      .localStatus()
+      .flatMap((status) => status.branches)
+      .find((each) => each.repository === repo && each.branch === branch);
+    // A prunable worktree has no readable gitdir: no Local branch page opens on it.
+    if (found?.prunable === true) return null;
+    return openLocalBranch(localDeps, repo, branch);
+  };
   const stack = screenStack(homeScreen({ ...common, item, localBranch }), {
     quit: deps.quit ?? halt,
     warning: deps.warning ?? null,
