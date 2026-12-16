@@ -82,3 +82,7 @@ judgement calls it cannot make. Each rule names the review finding that produced
   and adds no `GIT_*` filter of its own. (Under a pre-commit hook run from a linked worktree, a
   leaked `GIT_DIR` made a fixture's `git init` set `core.bare = true` on the real checkout, and a
   leaked `GIT_INDEX_FILE` committed its staged changes.)
+- A test file that needs a real git repository builds one throwaway repository for the file and
+  copies it only for a test that changes it. A CLI or TUI test injects a fake or a snapshot instead
+  of spawning `git` for each case. (Under load, per-case repositories pushed real-git tests past
+  their 5s limit.)
