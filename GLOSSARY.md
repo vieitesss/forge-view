@@ -33,7 +33,7 @@ An open pull request the owner authored in a Tracked Repository. Home shows ever
 _Avoid_: My PRs, active work, WIP
 
 **Local branch**:
-One worktree of a Tracked Clone, named by its branch, that has commits not on its base or uncommitted changes. Home shows it in its repository's section, under its In-flight PR when it has one, and its page shows its Diff and History.
+One worktree of a Tracked Clone, named by its branch, that has commits not on its base or uncommitted changes. Home shows it in its repository's section, under its In-flight PR when it has one, and its page shows its Diff and History. A worktree git marks prunable, whose folder or git link is gone, still shows on Home, marked `prunable` with its path, so the owner can see which to remove; Forge View runs no git in it and opens no page for it.
 _Avoid_: Local PR, worktree (that is git's), WIP
 
 **Unpushed changes**:
