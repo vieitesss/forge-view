@@ -120,10 +120,15 @@ Repository is watched — and the footer says the same.
 
 ## Item page
 
+At 150 columns or wider the Overview and the History open side by side, or the History beside the
+open Diff. At 150 columns or wider `H` hides the side History pane, giving the Overview or the Diff
+the page, and shows it again where it stood; `2` or `gh` shows it too, focused.
+
 | Key | Action |
 |---|---|
 | `1`/`2`/`3`, `go`/`gh`/`gd` | Overview, History, or Diff (Issues have no Diff tab; at 150 columns or wider, `1`/`go` and `2`/`gh` focus Overview and History side by side) |
 | `tab` | at 150 columns or wider, switch focus between Overview and History, or cycle the Diff, its tree and the History beside it while the Diff is open; below that it does nothing |
+| `H` | at 150 columns or wider, hide or show the History pane beside the Overview or the Diff (remembered) |
 | `<` / `>` / `=` | narrow Overview by 4 columns, widen it by 4 columns, or reset the split to 80 columns (only while the two panes show, at 150 columns or wider and outside the Diff) |
 | `w` | wrap the Overview's code lines, or cut each at the pane's edge (`tui.overview.wrap`, remembered between runs; on by default) |
 | `←` / `→` | step the Overview's code sideways by 4 columns while wrapping is off; the prose around it stays put |

@@ -122,21 +122,26 @@ const TAB_KEYS: readonly HelpEntry[] = [
  * it only there. The Diff lists the `tab` its tree answers instead. */
 const TAB_PANES: HelpEntry = ["tab", "switch between the Overview and the History"];
 
+/** The side History's own key on the wide page: it hides or shows the pane, and the store remembers. */
+const HISTORY_PANE: HelpEntry = ["H", "show or hide the History pane (remembered)"];
+
 /** The page's own keys on a tab of its own: the tabs themselves, `tab` where the two panes are drawn
- * — everywhere else it does nothing, so the page does not offer it — and that tab's other keys. */
-const pageKeys = (panes: boolean, rest: readonly HelpEntry[]): readonly HelpEntry[] => [
+ * — everywhere else it does nothing, so the page does not offer it — `H` on the wide page, and that
+ * tab's other keys. */
+const pageKeys = (panes: boolean, wide: boolean, rest: readonly HelpEntry[]): readonly HelpEntry[] => [
   ...TAB_KEYS,
   ...(panes ? [TAB_PANES] : []),
+  ...(wide ? [HISTORY_PANE] : []),
   ...rest,
 ];
 
 /** The keys, and what each does on the Overview: the ones every tab answers, then the tabs, the split
  * and the keys the body's own links answer. */
-const overviewHelp = (panes: boolean): readonly HelpSection[] => [
+const overviewHelp = (panes: boolean, wide: boolean): readonly HelpSection[] => [
   { name: EVERYWHERE, entries: everywhere("scroll the body", "first line / last line", { reload: "reload this Item from GitHub" }) },
   {
     name: "Item page",
-    entries: pageKeys(panes, [
+    entries: pageKeys(panes, wide, [
       ["< > =", "narrow, widen or reset the split"],
       ["w", "wrap the code's long lines, or cut them at the pane's edge"],
       ["← →", "step the code sideways, with wrapping off"],
@@ -148,24 +153,24 @@ const overviewHelp = (panes: boolean): readonly HelpSection[] => [
 ];
 
 /** The Diff's overlay: the keys every tab answers, the page's own, then every key the Diff answers. */
-const DIFF_TAB_HELP: readonly HelpSection[] = [
+const diffHelp = (wide: boolean): readonly HelpSection[] => [
   {
     name: EVERYWHERE,
     entries: everywhere("move in the tree, scroll the diff", "first / last row or line", { back: "q esc", reload: "reload this Item from GitHub" }),
   },
-  { name: "Item page", entries: TAB_KEYS },
+  { name: "Item page", entries: pageKeys(false, wide, []) },
   ...DIFF_SECTIONS,
 ];
 
 /** The History's overlay: the keys every tab answers, the page's own, then every key the list does. */
-const historyHelp = (panes: boolean): readonly HelpSection[] => [
+const historyHelp = (panes: boolean, wide: boolean): readonly HelpSection[] => [
   {
     name: EVERYWHERE,
     entries: everywhere("move between entries", "first / last entry", { back: "q esc", reload: "reload this Item from GitHub" }),
   },
   {
     name: "Item page",
-    entries: pageKeys(panes, [
+    entries: pageKeys(panes, wide, [
       ["< > =", "narrow, widen or reset the split"],
       ["p", "pin or unpin the Issue"],
     ]),
@@ -214,6 +219,8 @@ const OVERVIEW_COLUMNS = 80;
  * `<` and `>` move it by a `DIVIDER_STEP`, `=` puts it back to `SPLIT_DEFAULT`, and it never goes
  * below `SPLIT_MIN` or closer to the page's edge than the History's own `SPLIT_GAP`. */
 export const SPLIT_SETTING = "tui.item.split";
+/** Whether the side History pane shows at `WIDE_COLUMNS` or wider: `shown` or `hidden`. */
+export const ITEM_HISTORY_SETTING = "tui.item.history";
 export const SPLIT_DEFAULT = OVERVIEW_COLUMNS;
 const SPLIT_MIN = 60;
 const SPLIT_GAP = 40;
@@ -307,6 +314,8 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
     /** The body's columns as the last frame drew it: what says the page has its two panes. */
     columns: 0,
   };
+  /** Whether the side History pane shows at `WIDE_COLUMNS` or wider; `H` flips it. */
+  let historyShown = deps.store.setting(ITEM_HISTORY_SETTING) !== "hidden";
   /** Hands a timed notice to the app, dropping the held footer line it replaces. */
   const emitNotice = (notice: Notice): void => {
     state.notice = null;
@@ -423,7 +432,7 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
   const diffBeside = (columns: number): boolean => isWide(columns) && hasDiff() && state.diffOpen;
 
   /** Whether the page draws the Overview and the History side by side at `columns` body columns. */
-  const panes = (columns: number): boolean => isWide(columns) && !diffBeside(columns);
+  const panes = (columns: number): boolean => isWide(columns) && !diffBeside(columns) && historyShown;
 
   /** The columns the split is measured and clamped in: the frame's own, less the margin on each
    * side. */
@@ -461,6 +470,19 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
 
   /** What the store keeps of the wrap: on or off, for the next Item and the next start. */
   const rememberWrap = (wrap: boolean): void => keepWrap(deps.store, wrap);
+
+  /** Shows or hides the side History pane, remembering the choice; hiding it puts the keys on the
+   * Overview or the Diff that was open beside it. */
+  const setHistoryShown = (shown: boolean): void => {
+    if (historyShown === shown) return;
+    historyShown = shown;
+    deps.store.putSetting(ITEM_HISTORY_SETTING, shown ? "shown" : "hidden");
+    if (!shown && state.tab === "history") {
+      state.tab = diffBeside(state.columns) ? "diff" : "overview";
+      state.chord.forget();
+      forgetDiff(diffView);
+    }
+  };
 
   /**
    * The mouse on the wide page: the left button on the divider's column takes the split, a drag
@@ -765,6 +787,12 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
     // The Diff is a pane beside the History on the wide page; below that it takes the page.
     if (!wide) state.diffOpen = state.tab === "diff";
     else if (state.tab === "diff") state.diffOpen = true;
+    // A settings store that hides the History leaves the keys on the pane the History shared with.
+    if (wide && !historyShown && state.tab === "history") {
+      state.tab = diffBeside(body.columns) ? "diff" : "overview";
+      state.chord.forget();
+      forgetDiff(diffView);
+    }
     const beside = diffBeside(body.columns);
     // Mouse reporting follows the panes, so a drag the page left mid-air — `3`, or a page narrowed
     // below `WIDE_COLUMNS` — never gets the release it waits for: the drag ends with the panes, and
@@ -915,21 +943,27 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
     } else if (beside) {
       // The wide page with the Diff open: the Overview folds to its line above them, the History opens
       // to the right of the Diff at about the columns the Diff's file tree takes, and the blank column
-      // between them keeps the split's edge.
+      // between them keeps the split's edge. With the History hidden the Diff alone takes their spot.
       folded({ x: rect.x, y: content.y, columns: rect.columns, rows: Math.min(1, content.rows) }, "overview");
-      const setting = deps.store.setting(DIFF_TREE_WIDTH_SETTING);
-      const width = historyBesideColumns(spot.columns, (diff) => treeColumnsFor(diff, setting));
-      const { first, second } = splitPanes(spot, [Math.max(0, spot.columns - 1 - width), -100]);
-      openTab("history", second);
-      openTab("diff", first);
+      if (!historyShown) openTab("diff", spot);
+      else {
+        const setting = deps.store.setting(DIFF_TREE_WIDTH_SETTING);
+        const width = historyBesideColumns(spot.columns, (diff) => treeColumnsFor(diff, setting));
+        const { first, second } = splitPanes(spot, [Math.max(0, spot.columns - 1 - width), -100]);
+        openTab("history", second);
+        openTab("diff", first);
+      }
     } else {
       // The wide page: the Overview and the History open side by side, the split's blank column the
       // divider maps to in between, and the Diff folded to its line under them — an Issue has none, so
-      // there the panes take its row.
-      const columns = splitWithin(state.split, rect.columns);
-      const { first, second } = splitPanes(spot, [columns, -100]);
-      openTab("overview", first);
-      openTab("history", second);
+      // there the panes take its row. With the History hidden the Overview takes their spot.
+      if (!historyShown) openTab("overview", spot);
+      else {
+        const columns = splitWithin(state.split, rect.columns);
+        const { first, second } = splitPanes(spot, [columns, -100]);
+        openTab("overview", first);
+        openTab("history", second);
+      }
       folded({ x: rect.x, y: spot.y + spot.rows, columns: rect.columns, rows: Math.max(0, Math.min(foldedDiff, content.rows)) }, "diff");
     }
 
@@ -1022,6 +1056,7 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
     }
 
     const tab = (to: Tab): true => {
+      if (to === "history" && isWide(frame.rect.columns) && !historyShown) setHistoryShown(true);
       // The History keeps the Diff open beside it on the wide page when it was already open.
       if (!(to === "history" && diffBeside(state.columns))) state.diffOpen = to === "diff";
       state.tab = to;
@@ -1063,6 +1098,10 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
     if (plain && input.text === "1") return tab("overview");
     if (plain && input.text === "2") return tab("history");
     if (plain && input.text === "3" && hasDiff()) return tab("diff");
+    if (plain && alone && input.text === "H" && isWide(frame.rect.columns)) {
+      setHistoryShown(!historyShown);
+      return true;
+    }
 
     // With the Diff open beside the History on the wide page, `tab` cycles the panes drawn there: the
     // file tree, the Diff, then the History — and from the History back to the tree.
@@ -1072,7 +1111,7 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
         return tab("diff");
       }
       if (state.tab === "diff") {
-        const toHistory = diffView === null || !diffView.treeShown || diffView.focus === "diff";
+        const toHistory = historyShown && (diffView === null || !diffView.treeShown || diffView.focus === "diff");
         if (toHistory && (diffView === null || diffView.deleting === null)) return tab("history");
       }
     }
@@ -1156,10 +1195,10 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
       const sections = state.missing
         ? MISSING_HELP
         : state.tab === "diff" && hasDiff()
-          ? DIFF_TAB_HELP
+          ? diffHelp(isWide(state.columns))
           : state.tab === "history"
-            ? historyHelp(panes(state.columns))
-            : overviewHelp(panes(state.columns));
+            ? historyHelp(panes(state.columns), isWide(state.columns))
+            : overviewHelp(panes(state.columns), isWide(state.columns));
       return [...sections, ...links.help()];
     },
     // Only a screen with an edge to drag takes the mouse: the Overview and History from `WIDE_COLUMNS`

@@ -15,7 +15,7 @@ import { commit, HEAD, proseWork, said, sketchHistory } from "./history-testing.
 import { homeScreen } from "./home.ts";
 import { NF } from "./icons.ts";
 import { LIGHT, palette, usePalette } from "./palette.ts";
-import { itemScreen } from "./item-view.ts";
+import { ITEM_HISTORY_SETTING, itemScreen } from "./item-view.ts";
 import type { Screen } from "./screen.ts";
 
 /** Each test draws in the light scheme, whatever one it switched to. */
@@ -2302,6 +2302,109 @@ test("at 160 columns the Overview and the History stand side by side in titled b
   expect(page.text()).not.toContain("Body of 7");
 });
 
+test("H hides and shows the side History pane beside the Overview or the Diff", () => {
+  const page = show({ columns: 160, rows: 30 });
+  page.store.track("acme/busy");
+  page.store.putItem("acme/busy", 7, withHistory({ files: FILES }));
+  page.text();
+  expect(page.text()).toContain("All changes");
+  expect(page.text()).toContain("2 History");
+
+  page.app.press("H");
+  const hidden = page.text();
+  expect(hidden).not.toContain("All changes");
+  expect(hidden).not.toContain("2 History");
+  expect(hidden).toContain("Body of 7");
+  expect(page.store.setting(ITEM_HISTORY_SETTING)).toBe("hidden");
+
+  page.app.press("H");
+  const shown = page.text();
+  expect(shown).toContain("All changes");
+  expect(shown).toContain("2 History");
+  expect(page.store.setting(ITEM_HISTORY_SETTING)).toBe("shown");
+
+  // Beside the open Diff, H gives the Diff the whole page and hides the History the same way.
+  page.app.press("3");
+  page.text();
+  page.app.press("H");
+  const diff = page.text();
+  expect(diff).not.toContain("All changes");
+  expect(diff).not.toContain("2 History");
+  expect(diff).toContain("src/app auth.ts");
+});
+
+test("the hidden History is remembered across pages, and 2 shows it again focused", () => {
+  const store = openStore(":memory:", fakeClock());
+  const first = show({ columns: 160, rows: 30, store });
+  first.store.track("acme/busy");
+  first.store.putItem("acme/busy", 7, withHistory({ files: FILES }));
+  first.text();
+  first.app.press("H");
+  expect(first.store.setting(ITEM_HISTORY_SETTING)).toBe("hidden");
+
+  const next = show({ columns: 160, rows: 30, store });
+  const openedHidden = next.text();
+  expect(openedHidden).not.toContain("All changes");
+  expect(openedHidden).not.toContain("2 History");
+  expect(openedHidden).toContain("Body of 7");
+
+  next.app.press("2");
+  const shown = next.text();
+  expect(shown).toContain("All changes");
+  expect(shown).toContain("2 History");
+  expect(next.store.setting(ITEM_HISTORY_SETTING)).toBe("shown");
+  next.app.press("?");
+  expect(next.text()).toContain("Keys on the History");
+});
+
+test("H does nothing below 150 columns, where the History is a tab", () => {
+  const page = show({ columns: 120, rows: 30 });
+  page.store.track("acme/busy");
+  page.store.putItem("acme/busy", 7, withHistory({ files: FILES }));
+  const before = page.text();
+  page.app.press("H");
+  expect(page.text()).toBe(before);
+  expect(page.store.setting(ITEM_HISTORY_SETTING)).toBeNull();
+  expect(page.text()).toContain("2 History");
+
+  // A hidden choice from the wide page leaves the narrow History tab to open as it always has.
+  const store = openStore(":memory:", fakeClock());
+  store.putSetting(ITEM_HISTORY_SETTING, "hidden");
+  const narrow = show({ columns: 120, rows: 30, store });
+  narrow.store.track("acme/busy");
+  narrow.store.putItem("acme/busy", 7, withHistory());
+  narrow.text();
+  narrow.app.press("2");
+  expect(narrow.text()).toContain("All changes");
+  expect(store.setting(ITEM_HISTORY_SETTING)).toBe("hidden");
+});
+
+test("hiding the History moves the keys to the Overview or the Diff beside it", () => {
+  const page = show({ columns: 160, rows: 24 });
+  page.store.track("acme/busy");
+  page.store.putItem("acme/busy", 7, detail(fullPR("acme/busy", 7, { body: longBody() }), { ...sketchHistory(), files: FILES, commits: [commit(HEAD)] }));
+  page.text();
+  page.app.press("2");
+  page.text();
+  page.app.press("H");
+  expect(page.text()).not.toContain("All changes");
+  page.app.press("j");
+  expect(scrolledTo(page)).toBe("↑ 1 more line");
+
+  // Beside the open Diff, the keys move to the Diff.
+  page.app.press("H");
+  page.app.press("3");
+  page.text();
+  page.app.press("tab");
+  page.app.press("tab");
+  expect(bandOf(page)).toContain("All changes");
+  page.app.press("H");
+  expect(page.text()).not.toContain("All changes");
+  expect(page.text()).toContain("Files");
+  page.app.press("t");
+  expect(page.text()).not.toContain("Files");
+});
+
 test("the Links list dims the panes only where its box has room: no room, no box, the keys stay marked", () => {
   // Eleven rows leave the split page one row under its panes' top border: no room for one whole Link.
   const page = show({ columns: 160, rows: 11 });
@@ -3043,6 +3146,7 @@ test("`?` names the tab and groups the page's keys, and lists every key the page
     }
     // `tab` is offered only where it does something: the two panes, at 150 columns or wider.
     expect(overview.includes("switch between the Overview and the History")).toBe(columns >= 150);
+    expect(overview.includes("show or hide the History pane (remembered)")).toBe(columns >= 150);
     expect(overview).not.toContain("cycle tabs");
     page.app.press("?");
 
@@ -3056,6 +3160,7 @@ test("`?` names the tab and groups the page's keys, and lists every key the page
       expect(history).toContain(key);
     }
     expect(history.includes("switch between the Overview and the History")).toBe(columns >= 150);
+    expect(history.includes("show or hide the History pane (remembered)")).toBe(columns >= 150);
     expect(history).not.toContain("cycle tabs");
     page.app.press("?");
 
@@ -3070,6 +3175,7 @@ test("`?` names the tab and groups the page's keys, and lists every key the page
     for (const key of ["j k, ↑ ↓", "d u, ctrl-d ctrl-u", "gg / G", "/", "R", "?", "q esc", "ctrl-c", "1 2 3", "go gh gd", "L", "U", "tab", "] / [", "} / {", "space", "t", "< > =", "s", "w", "o / y", "l", "enter", "h", "h l", "0"]) {
       expect(diff).toContain(key);
     }
+    expect(diff.includes("show or hide the History pane (remembered)")).toBe(columns >= 150);
   }
 });
 
