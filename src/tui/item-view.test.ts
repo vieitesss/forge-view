@@ -2333,6 +2333,31 @@ test("H hides and shows the side History pane beside the Overview or the Diff", 
   expect(diff).toContain("src/app auth.ts");
 });
 
+test("with the side History hidden, Tab on the wide Diff cycles between it and its tree", () => {
+  const page = show({ columns: 160, rows: 30 });
+  page.store.track("acme/busy");
+  page.store.putItem("acme/busy", 7, withHistory({ files: FILES, commits: [commit(HEAD)] }));
+  page.text();
+  page.app.press("3");
+  page.text();
+  page.app.press("H");
+  expect(page.text()).not.toContain("All changes");
+  expect(page.text()).not.toContain("2 History");
+
+  // The tree holds the keys first, then the Diff; `tab` from the Diff comes back to the tree rather
+  // than reopening the hidden History.
+  page.app.press("tab");
+  expect(page.text()).not.toContain("All changes");
+  expect(page.text()).not.toContain("2 History");
+  page.app.press("tab");
+  const back = page.text();
+  expect(back).not.toContain("All changes");
+  expect(back).not.toContain("2 History");
+  expect(back).toContain("Files");
+  expect(back).toContain("same line");
+  expect(page.store.setting(ITEM_HISTORY_SETTING)).toBe("hidden");
+});
+
 test("the hidden History is remembered across pages, and 2 shows it again focused", () => {
   const store = openStore(":memory:", fakeClock());
   const first = show({ columns: 160, rows: 30, store });
