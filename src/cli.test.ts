@@ -730,6 +730,7 @@ const localBranch = (branch: string, extra: Partial<LocalBranch> = {}): LocalBra
   unpushedCount: 1,
   dirty: false,
   prNumber: null,
+  prunable: false,
   ...extra,
 });
 
@@ -759,6 +760,24 @@ test("home prints each Local branch under its PR, with its folder, Unpushed coun
   expect(branchLine).toBe(prLine + 1);
   expect(pinLine).toBe(branchLine + 1);
   expect(lines[branchLine]).toBe("acme/widgets@feature  Local branch  #7  feature  2 unpushed  uncommitted");
+});
+
+test("home marks a prunable Local branch with its worktree path", async () => {
+  const clock = fakeClock(EPOCH);
+  const s = open(clock);
+  s.track("acme/widgets");
+  const branch = localBranch("9623535", {
+    worktreePath: "/private/tmp/fs-cli-330",
+    worktreeFolder: "fs-cli-330",
+    lastPushed: null,
+    unpushedCount: 0,
+    prunable: true,
+  });
+
+  expect(await homeCommand(s, [], false, { clock, localSnapshot: localReader([branch]) })).toEqual([
+    "acme/widgets  (never fetched)",
+    "acme/widgets@9623535  Local branch  prunable  /private/tmp/fs-cli-330",
+  ]);
 });
 
 test("home shows a repository with only Local branches, and prints its Local branch fields in --json", async () => {

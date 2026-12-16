@@ -189,6 +189,11 @@ export function drawLocalBranchPreview(
   const { line } = preview;
   line(`${branch.branch} · ${branch.repository}`, styles.style({ bold: true }));
   line(`worktree ${branch.worktreePath}`, styles.style({}));
+  if (branch.prunable) {
+    line("prunable", styles.style({ fg: palette().tone.wait }));
+    if (branch.prNumber !== null) line(`PR #${branch.prNumber}`, styles.style({}));
+    return;
+  }
   line(`base ${branch.baseSha === null ? "no merge-base" : branch.baseSha.slice(0, 7)}`, muted);
   line(branch.lastPushed === null ? "no upstream" : `${branch.unpushedCount} unpushed`, styles.style({}));
   line(branch.dirty ? "uncommitted changes" : "clean", branch.dirty ? styles.style({ fg: palette().tone.wait }) : muted);

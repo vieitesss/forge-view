@@ -191,6 +191,11 @@ export function searchScreen(deps: SearchDeps, under: Screen): Screen {
     // The Repository view takes Search's place, so `esc` there returns to Search's own opener.
     if ("openRepo" in intent) return { kind: "replace", screen: repoView(intent.openRepo) };
     if ("openLocal" in intent) {
+      const branch = localBranches().find(
+        (each) => each.repository === intent.openLocal.repo && each.branch === intent.openLocal.branch,
+      );
+      // A prunable worktree has no readable gitdir: its page would run git in it and fail.
+      if (branch?.prunable === true) return false;
       // The Local branch page takes Search's place too, so `esc` there returns to Search's opener.
       return { kind: "replace", screen: deps.localBranch(intent.openLocal.repo, intent.openLocal.branch) };
     }

@@ -137,14 +137,19 @@ function drawLocalBranch(frame: Frame, list: Rect, branch: LocalBranch, y: numbe
   if (mark) text(frame, list.x + 2, y, mark.glyph, paint({ fg: tone[mark.tone] }), list);
   const parts = [branch.branch];
   if (branch.prNumber !== null) parts.push(`#${branch.prNumber}`);
-  parts.push(branch.worktreeFolder);
-  if (branch.lastPushed !== null) parts.push(`${branch.unpushedCount} unpushed`);
+  if (branch.prunable) {
+    parts.push("prunable", branch.worktreePath);
+  } else {
+    parts.push(branch.worktreeFolder);
+    if (branch.lastPushed !== null) parts.push(`${branch.unpushedCount} unpushed`);
+  }
   const full = parts.join("  ");
   const shown = truncate(full, Math.max(0, list.columns - 4));
   text(frame, list.x + 4, y, shown, paint({ bold: focused }), list);
   const data: Array<string | number> = ["local-branch", branch.branch, branch.worktreeFolder];
   if (branch.prNumber !== null) data.push(`#${branch.prNumber}`);
-  if (branch.lastPushed !== null) data.push(`${branch.unpushedCount} unpushed`);
+  if (branch.prunable) data.push("prunable", branch.worktreePath);
+  else if (branch.lastPushed !== null) data.push(`${branch.unpushedCount} unpushed`);
   if (branch.dirty) data.push("uncommitted");
   log?.line(data, shown === full ? undefined : full);
 }
@@ -420,8 +425,10 @@ export function homeScreen(deps: HomeDeps): Screen {
     if ((input.name === "enter" || (plain && input.text === "l" && alone)) && stop?.kind === "header") {
       return { kind: "push", screen: repoView(stop.repo) };
     }
-    // A Local branch row opens its Local branch page.
+    // A Local branch row opens its Local branch page; a prunable one has no readable gitdir and
+    // opens nothing, so no page runs git in it.
     if ((input.name === "enter" || (plain && input.text === "l" && alone)) && stop?.kind === "local-branch") {
+      if (stop.branch.prunable) return false;
       return { kind: "push", screen: deps.localBranch(stop.branch.repository, stop.branch.branch) };
     }
     // `L` opens the focused Item's Links list, as it does on the Item page: an Item with no Links

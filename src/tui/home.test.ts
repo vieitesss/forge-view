@@ -2116,6 +2116,7 @@ const localBranch = (repo: string, branch: string, extra: Partial<LocalBranch> =
   unpushedCount: 2,
   dirty: false,
   prNumber: null,
+  prunable: false,
   ...extra,
 });
 
@@ -2252,6 +2253,29 @@ test("the Preview shows a clean Local branch without an upstream or PR", () => {
   expect(shown).toContain("clean");
   expect(shown).not.toContain("unpushed");
   expect(shown).not.toContain("PR #");
+});
+
+test("a prunable Local branch row says prunable and its worktree path, and enter does not open it", () => {
+  const branch = localBranch("acme/busy", "9623535", {
+    worktreePath: "/private/tmp/fs-cli-330",
+    worktreeFolder: "fs-cli-330",
+    lastPushed: null,
+    unpushedCount: 0,
+    prunable: true,
+  });
+  const screen = show({ local: () => [{ repo: "acme/busy", branches: [branch], lastError: null }] });
+  screen.store.track("acme/busy");
+
+  const lines = screen.screen();
+  const row = lines.find((line) => line.includes("9623535") && line.includes("prunable"));
+  expect(row).toBeDefined();
+  expect(row).toContain("/private/tmp/fs-cli-330");
+  const preview = lines.findIndex((line) => line.includes("┌ Preview ─"));
+  expect(lines.slice(preview + 1, preview + 4).join("\n")).toContain("prunable");
+
+  screen.app.press("enter");
+  screen.app.press("l");
+  expect(screen.localPushed).toEqual([]);
 });
 
 test("a Debug comment writes each Local branch row with its own kind", async () => {

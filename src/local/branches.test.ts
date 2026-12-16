@@ -63,6 +63,7 @@ test("the feature worktree is a Local branch on its upstream; clean main and det
     unpushedCount: 2,
     dirty: true,
     prNumber: null,
+    prunable: false,
   });
   expect(branches.some((branch) => branch.worktreePath === repo.main)).toBe(false);
   expect(branches.some((branch) => branch.worktreePath === repo.detached)).toBe(false);
@@ -86,6 +87,7 @@ test("the main checkout is a Local branch once it has uncommitted changes", asyn
       unpushedCount: 0,
       dirty: true,
       prNumber: null,
+      prunable: false,
     });
   } finally {
     rmSync(notes, { force: true });
@@ -110,6 +112,7 @@ test("a detached HEAD with work is listed under its short sha", async () => {
       unpushedCount: 0,
       dirty: true,
       prNumber: null,
+      prunable: false,
     });
   } finally {
     rmSync(notes, { force: true });
@@ -136,6 +139,7 @@ test("a clean worktree is listed only when it has commits beyond its base", asyn
       unpushedCount: 0,
       dirty: false,
       prNumber: null,
+      prunable: false,
     });
     addWorktree(repo, "clean-at-base", "clean-at-base");
     cleanAdded = true;
@@ -165,6 +169,7 @@ test("a PR matches by head branch, takes its base branch and its head oid as the
     unpushedCount: 2,
     dirty: true,
     prNumber: 42,
+    prunable: false,
   });
 });
 
@@ -224,9 +229,38 @@ test("with no PR, upstream is the last pushed commit and a branch with no upstre
       unpushedCount: 0,
       dirty: false,
       prNumber: null,
+      prunable: false,
     });
   } finally {
     removeWorktree(repo, bare, "bare");
+  }
+});
+
+test("a prunable worktree is shown marked prunable, and the clone still refreshes its other branches", async () => {
+  const prunable = addWorktree(repo, "prunable", "prunable");
+  rmSync(join(prunable, ".git"));
+  try {
+    const branches = await read(repo);
+    expect(only(branches, "prunable")).toEqual({
+      repository: repo.remote,
+      branch: "prunable",
+      worktreePath: prunable,
+      worktreeFolder: "prunable",
+      head: repo.baseSha,
+      baseSha: null,
+      lastPushed: null,
+      lastPushedFallback: false,
+      prHeadMissing: false,
+      unpushedCount: 0,
+      dirty: false,
+      prNumber: null,
+      prunable: true,
+    });
+    expect(only(branches, "feature").prunable).toBe(false);
+  } finally {
+    rmSync(prunable, { recursive: true, force: true });
+    gitIn(repo.main, ["worktree", "prune"]);
+    gitIn(repo.main, ["branch", "-D", "prunable"]);
   }
 });
 

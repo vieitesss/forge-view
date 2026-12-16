@@ -50,6 +50,8 @@ export interface LocalBranch {
   dirty: boolean;
   /** The matching In-flight PR's number, if any. */
   prNumber: number | null;
+  /** Whether git marks the worktree prunable: read from `worktree list` alone, with no git run in it. */
+  prunable: boolean;
 }
 
 /** The cached repository facts the policy reads beside the clone. */
@@ -115,6 +117,31 @@ const readBranch = async (
   defaultName: string | null,
   context: LocalBranchContext,
 ): Promise<LocalResult<ReadBranch>> => {
+  // A prunable worktree has no readable gitdir: show it from the worktree list alone so the owner
+  // can remove it, and never run git in it.
+  if (worktree.prunable) {
+    return {
+      ok: true,
+      value: {
+        branch: {
+          repository: context.repository,
+          branch: branchOf(worktree),
+          worktreePath: worktree.path,
+          worktreeFolder: basename(worktree.path),
+          head: worktree.head,
+          baseSha: null,
+          lastPushed: null,
+          lastPushedFallback: false,
+          prHeadMissing: false,
+          unpushedCount: 0,
+          dirty: false,
+          prNumber: matchingPr(worktree.branch, context.pullRequests)?.number ?? null,
+          prunable: true,
+        },
+        status: "",
+      },
+    };
+  }
   // A worktree whose folder is gone is dropped, even before `git worktree prune` forgets it.
   if (!existsSync(worktree.path)) return { ok: true, value: { branch: null, status: "" } };
   const dirty = await readStatus(worktree.path);
@@ -167,6 +194,7 @@ const readBranch = async (
         unpushedCount,
         dirty: dirty.value.state.dirty,
         prNumber: pr?.number ?? null,
+        prunable: false,
       },
       status: dirty.value.output,
     },

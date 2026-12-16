@@ -70,14 +70,14 @@ export interface Worktree {
   branch: string | null;
   /** Short sha to show for a detached HEAD, or null when on a branch. */
   detachedSha: string | null;
+  /** Whether git marks the worktree prunable: its gitdir is gone, so no git command can run in it. */
+  prunable: boolean;
 }
 
-/** Every worktree of the clone `path` belongs to, the main checkout first. */
-export async function worktrees(path: string): Promise<LocalResult<Worktree[]>> {
-  const out = await gitText(path, ["worktree", "list", "--porcelain"]);
-  if (!out.ok) return out;
+/** Parses `git worktree list --porcelain` output into its worktrees, the main checkout first. */
+export function parseWorktrees(output: string): Worktree[] {
   const list: Worktree[] = [];
-  let current: { path?: string; head?: string; branch?: string; detached?: boolean } = {};
+  let current: { path?: string; head?: string; branch?: string; detached?: boolean; prunable?: boolean } = {};
   const flush = (): void => {
     if (current.path !== undefined && current.head !== undefined) {
       list.push({
@@ -85,11 +85,12 @@ export async function worktrees(path: string): Promise<LocalResult<Worktree[]>> 
         head: current.head,
         branch: current.branch ?? null,
         detachedSha: current.detached === true ? current.head.slice(0, 7) : null,
+        prunable: current.prunable === true,
       });
     }
     current = {};
   };
-  for (const line of out.value.split(/\r?\n/)) {
+  for (const line of output.split(/\r?\n/)) {
     if (line === "") {
       flush();
     } else if (line.startsWith("worktree ")) {
@@ -100,10 +101,19 @@ export async function worktrees(path: string): Promise<LocalResult<Worktree[]>> 
       current.branch = line.slice("branch ".length).replace(/^refs\/heads\//, "");
     } else if (line === "detached") {
       current.detached = true;
+    } else if (line === "prunable" || line.startsWith("prunable ")) {
+      current.prunable = true;
     }
   }
   flush();
-  return { ok: true, value: list };
+  return list;
+}
+
+/** Every worktree of the clone `path` belongs to, the main checkout first. */
+export async function worktrees(path: string): Promise<LocalResult<Worktree[]>> {
+  const out = await gitText(path, ["worktree", "list", "--porcelain"]);
+  if (!out.ok) return out;
+  return { ok: true, value: parseWorktrees(out.value) };
 }
 
 /** The worktree's upstream ref, such as `origin/main`, or null when it has none. */

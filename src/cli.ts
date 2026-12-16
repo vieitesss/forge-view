@@ -280,9 +280,10 @@ export async function homeCommand(store: Store, args: string[], json = false, de
         const branch = entry.branch;
         const details = [
           branch.prNumber === null ? null : `#${branch.prNumber}`,
-          branch.worktreeFolder,
-          branch.lastPushed === null ? null : `${branch.unpushedCount} unpushed`,
-          branch.dirty ? "uncommitted" : null,
+          branch.prunable ? "prunable" : branch.worktreeFolder,
+          branch.prunable ? branch.worktreePath : null,
+          branch.prunable || branch.lastPushed === null ? null : `${branch.unpushedCount} unpushed`,
+          branch.prunable || !branch.dirty ? null : "uncommitted",
         ].filter((part) => part !== null);
         return `${row.repo}@${branch.branch}  Local branch  ${details.join("  ")}`;
       }

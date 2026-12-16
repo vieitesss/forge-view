@@ -1060,6 +1060,7 @@ test("the poller's local change signal redraws Home, and stopping the app ends t
       unpushedCount: 0,
       dirty: false,
       prNumber: null,
+      prunable: false,
     },
   ];
   const tui = parts({
@@ -1100,6 +1101,7 @@ test("enter on a Home Local branch row opens its page, and esc returns to Home",
       unpushedCount: 0,
       dirty: false,
       prNumber: null,
+      prunable: false,
     },
   ];
   const tui = parts({ local: () => [{ repo: "acme/busy", branches, lastError: null }] });

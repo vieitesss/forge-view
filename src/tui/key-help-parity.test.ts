@@ -86,6 +86,7 @@ const LOCAL_BRANCH: LocalBranch = {
   unpushedCount: 2,
   dirty: true,
   prNumber: NUMBER,
+  prunable: false,
 };
 
 /** The PR's head commit: the last one the detail carries, which the Diff names. */

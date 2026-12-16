@@ -67,6 +67,7 @@ const localBranch = (branch: string, extra: Partial<LocalBranch> = {}): LocalBra
   unpushedCount: 1,
   dirty: false,
   prNumber: null,
+  prunable: false,
   ...extra,
 });
 

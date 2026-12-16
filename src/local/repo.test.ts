@@ -1,5 +1,5 @@
 import { afterAll, expect, test } from "bun:test";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 import {
@@ -12,6 +12,7 @@ import {
   upstream,
   worktrees,
 } from "./index.ts";
+import { parseWorktrees } from "./repo.ts";
 import { gitIn, throwawayRepo } from "./throwaway.ts";
 
 const repo = throwawayRepo();
@@ -71,20 +72,73 @@ test("worktrees name each path, branch and HEAD, and a detached HEAD's short sha
   expect(result.ok).toBe(true);
   if (!result.ok) return;
   const byPath = new Map(result.value.map((worktree) => [worktree.path, worktree]));
-  expect(byPath.get(repo.main)).toEqual({ path: repo.main, head: repo.baseSha, branch: "main", detachedSha: null });
+  expect(byPath.get(repo.main)).toEqual({
+    path: repo.main,
+    head: repo.baseSha,
+    branch: "main",
+    detachedSha: null,
+    prunable: false,
+  });
   expect(byPath.get(repo.worktree)).toEqual({
     path: repo.worktree,
     head: repo.headSha,
     branch: "feature",
     detachedSha: null,
+    prunable: false,
   });
   expect(byPath.get(repo.detached)).toEqual({
     path: repo.detached,
     head: repo.detachedSha,
     branch: null,
     detachedSha: repo.detachedSha.slice(0, 7),
+    prunable: false,
   });
   expect(result.value).toHaveLength(3);
+});
+
+test("a prunable worktree stays listed and marked, and the other worktrees stay listed too", async () => {
+  const prunable = join(repo.root, "prunable");
+  gitIn(repo.main, ["worktree", "add", "-q", "-b", "prunable", prunable]);
+  rmSync(join(prunable, ".git"));
+  try {
+    expect(gitIn(repo.main, ["worktree", "list", "--porcelain"])).toContain("prunable ");
+    const result = await worktrees(repo.main);
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    const byPath = new Map(result.value.map((worktree) => [worktree.path, worktree]));
+    expect(byPath.get(prunable)).toEqual({
+      path: prunable,
+      head: repo.baseSha,
+      branch: "prunable",
+      detachedSha: null,
+      prunable: true,
+    });
+    expect(result.value.map((worktree) => worktree.path)).toEqual([repo.main, repo.detached, repo.worktree, prunable]);
+  } finally {
+    rmSync(prunable, { recursive: true, force: true });
+    gitIn(repo.main, ["worktree", "prune"]);
+    gitIn(repo.main, ["branch", "-D", "prunable"]);
+  }
+});
+
+test("a bare prunable porcelain line, with no reason, still marks the worktree prunable", () => {
+  const parsed = parseWorktrees(
+    [
+      "worktree /repo",
+      `HEAD ${repo.baseSha}`,
+      "branch refs/heads/main",
+      "",
+      "worktree /repo/gone",
+      `HEAD ${repo.baseSha}`,
+      "branch refs/heads/feature",
+      "prunable",
+      "",
+    ].join("\n"),
+  );
+  expect(parsed).toEqual([
+    { path: "/repo", head: repo.baseSha, branch: "main", detachedSha: null, prunable: false },
+    { path: "/repo/gone", head: repo.baseSha, branch: "feature", detachedSha: null, prunable: true },
+  ]);
 });
 
 test("upstream names the tracked ref, and is null when there is none", async () => {

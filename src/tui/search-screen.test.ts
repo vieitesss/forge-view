@@ -516,6 +516,7 @@ test("Search finds a Local branch by part of its name, and enter opens its page"
     unpushedCount: 0,
     dirty: false,
     prNumber: null,
+    prunable: false,
   };
   const tui = build({ local: () => [{ repo: repo.remote, branches: [branch], lastError: null }] });
   tui.store.track(repo.remote);
@@ -531,6 +532,34 @@ test("Search finds a Local branch by part of its name, and enter opens its page"
 
   expect(text).not.toContain(SEARCH_FOOTER);
   expect(text.split("\n")[0]).toContain(`Home › ${repo.remote} › ${repo.branch}`);
+});
+
+test("`enter` on a prunable Local branch result opens nothing, so no git runs in it", async () => {
+  const branch: LocalBranch = {
+    repository: "acme/busy",
+    branch: "9623535",
+    worktreePath: "/private/tmp/fs-cli-330",
+    worktreeFolder: "fs-cli-330",
+    head: "a".repeat(40),
+    baseSha: null,
+    lastPushed: null,
+    lastPushedFallback: false,
+    prHeadMissing: false,
+    unpushedCount: 0,
+    dirty: false,
+    prNumber: null,
+    prunable: true,
+  };
+  const tui = build({ local: () => [{ repo: "acme/busy", branches: [branch], lastError: null }] });
+  tui.store.track("acme/busy");
+  await tui.show();
+  await tui.press("/");
+  const found = await tui.type("9623535");
+
+  expect(found).toContain("Local branches");
+  const text = await tui.press("enter");
+  expect(text).toContain(SEARCH_FOOTER);
+  expect(text.split("\n")[0]).not.toContain("Home › acme/busy › 9623535");
 });
 
 test("`p` pins the Issue under the cursor through the store", async () => {
