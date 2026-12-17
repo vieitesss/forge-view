@@ -1064,10 +1064,7 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
       // the Diff. A hidden pane folds to its title line in its own place, and both hidden become the
       // rail. The right pane names both of its tabs and shows the one it draws.
       const layout = columnOf(content);
-      const bothLeft = historyShown && hasDiff() && filesShown();
-      const shortFold = bothLeft && content.rows < 6;
-      const historyFolded = !historyShown || (shortFold && state.focus === "files");
-      const filesFolded = !hasDiff() || !filesShown() || (shortFold && state.focus !== "files");
+      const { historyFolded, filesFolded } = layout;
       const rightTitle: TabTitle | TabbedTitle =
         item.kind === "pr"
           ? {

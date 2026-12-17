@@ -11,6 +11,8 @@ test("the left column splits its height evenly between History and Files, the ri
   expect(left.files).toEqual({ x: 1, y: 6, columns: 45, rows: 4 });
   expect(left.rail).toBeNull();
   expect(left.edge).toBe(46);
+  expect(left.historyFolded).toBe(false);
+  expect(left.filesFolded).toBe(false);
   expect(left.right).toEqual({ x: 47, y: 2, columns: 104, rows: 8 });
 });
 
@@ -21,6 +23,8 @@ test("a hidden left pane folds to its title row in its own place and the other t
   );
   expect(filesFolded.history).toEqual({ x: 0, y: 0, columns: 30, rows: 4 });
   expect(filesFolded.files).toEqual({ x: 0, y: 4, columns: 30, rows: 1 });
+  expect(filesFolded.historyFolded).toBe(false);
+  expect(filesFolded.filesFolded).toBe(true);
 
   const historyFolded = leftColumn(
     { x: 0, y: 0, columns: 100, rows: 5 },
@@ -28,6 +32,8 @@ test("a hidden left pane folds to its title row in its own place and the other t
   );
   expect(historyFolded.history).toEqual({ x: 0, y: 0, columns: 30, rows: 1 });
   expect(historyFolded.files).toEqual({ x: 0, y: 1, columns: 30, rows: 4 });
+  expect(historyFolded.historyFolded).toBe(true);
+  expect(historyFolded.filesFolded).toBe(false);
 });
 
 test("both hidden panes become a one-cell rail and a blank column, with no divider", () => {
@@ -93,12 +99,18 @@ test("on fewer than six rows one shown left pane opens and the other folds, keep
       if (rows === 6) {
         expect(left.history).toEqual({ x: 0, y: 0, columns: 6, rows: 3 });
         expect(left.files).toEqual({ x: 0, y: 3, columns: 6, rows: 3 });
+        expect(left.historyFolded).toBe(false);
+        expect(left.filesFolded).toBe(false);
       } else if (focus === "files") {
         expect(left.history).toEqual({ x: 0, y: 0, columns: 6, rows: 1 });
         expect(left.files).toEqual({ x: 0, y: 1, columns: 6, rows: rows - 1 });
+        expect(left.historyFolded).toBe(true);
+        expect(left.filesFolded).toBe(false);
       } else {
         expect(left.history).toEqual({ x: 0, y: 0, columns: 6, rows: rows - 1 });
         expect(left.files).toEqual({ x: 0, y: rows - 1, columns: 6, rows: 1 });
+        expect(left.historyFolded).toBe(false);
+        expect(left.filesFolded).toBe(true);
       }
       expect(left.edge).toBe(6);
       expect(left.right).toEqual({ x: 7, y: 0, columns: 13, rows });

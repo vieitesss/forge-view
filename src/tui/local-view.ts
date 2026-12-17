@@ -686,10 +686,7 @@ export function openLocalBranch(deps: LocalViewDeps, repo: string, branchName: s
         files: filesState,
         focus,
       });
-      const bothLeft = historyShown && hasFiles && filesPaneShown();
-      const shortFold = bothLeft && rect.rows < 6;
-      const historyFolded = !historyShown || (shortFold && focus === "files");
-      const filesFolded = !hasFiles || !filesPaneShown() || (shortFold && focus !== "files");
+      const { historyFolded, filesFolded } = layout;
       // The composer covers every pane on the left too, so mark them covered before any is drawn.
       if (branch !== null && files !== null) {
         const view = diffFor(branch, files);

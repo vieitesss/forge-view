@@ -69,6 +69,11 @@ export interface LeftColumn {
   /** The blank column between the column and the right pane, where the divider stands; null at the
    * rail and when there is no column. */
   edge: number | null;
+  /** Whether History folded to its title row: hidden, or folded to leave short height to Files. */
+  historyFolded: boolean;
+  /** Whether Files folded to its title row: hidden or absent, or folded to leave short height to
+   * History. */
+  filesFolded: boolean;
 }
 
 /**
@@ -90,7 +95,7 @@ export const leftColumn = (area: Rect, spec: LeftColumnSpec): LeftColumn => {
     else files = "folded";
   }
   if (history === "absent" && files === "absent") {
-    return { history: null, files: null, rail: null, right: { x: area.x, y: area.y, columns, rows }, edge: null };
+    return { history: null, files: null, rail: null, right: { x: area.x, y: area.y, columns, rows }, edge: null, historyFolded: false, filesFolded: false };
   }
   const shown = history === "shown" || files === "shown";
   if (!shown) {
@@ -101,6 +106,8 @@ export const leftColumn = (area: Rect, spec: LeftColumnSpec): LeftColumn => {
       rail,
       right: { x: area.x + 2, y: area.y, columns: Math.max(0, columns - 2), rows },
       edge: null,
+      historyFolded: history === "folded",
+      filesFolded: files === "folded",
     };
   }
   const width = Math.max(0, Math.min(Math.floor(spec.width), Math.max(0, columns - 1)));
@@ -125,5 +132,13 @@ export const leftColumn = (area: Rect, spec: LeftColumnSpec): LeftColumn => {
   } else if (files === "shown") {
     filesRect = slot(area.y, rows);
   }
-  return { history: historyRect, files: filesRect, rail: null, right, edge: area.x + width };
+  return {
+    history: historyRect,
+    files: filesRect,
+    rail: null,
+    right,
+    edge: area.x + width,
+    historyFolded: history === "folded",
+    filesFolded: files === "folded",
+  };
 };
