@@ -22,14 +22,12 @@ import {
 } from "./chrome.ts";
 import { composerBox, drawComposer } from "./composer.ts";
 import { gChord } from "./chord.ts";
-import { dividerKey, dividerMouse, type Divider, type DividerEdge } from "./divider.ts";
 import { diffOwns } from "./diff-keys.ts";
 import { ALL_CHANGES, ALL_CHANGES_KEY, UNCOMMITTED_KEY, UNPUSHED_KEY, scopeKey, scopeWords, type DiffScope } from "./diff-scope.ts";
 import {
   DIFF_HINTS,
   DIFF_SECTIONS,
   DIFF_TREE_SETTING,
-  DIFF_TREE_WIDTH_SETTING,
   DIFF_VIEW_SETTING,
   DIFF_WRAP_SETTING,
   createDiffView,
@@ -58,7 +56,7 @@ import {
 import { markdownLines, type Lay } from "./markdown.ts";
 import { noteActions } from "./note-actions.ts";
 import { EVERYWHERE, everywhere, type HelpEntry, type HelpSection, type Intent, type PaneIntent, type Screen, type ScreenDeps } from "./screen.ts";
-import { isWide, leftColumn, nextPane, pageRect, type WidePane } from "./wide-page.ts";
+import { createWideColumn, isWide, leftColumn, nextPane, pageRect, type WidePane } from "./wide-page.ts";
 
 /** What the Local branch page says while the branch's snapshot or its files are being read. */
 const LOADING = "loading…";
@@ -100,11 +98,6 @@ export function openLocalBranch(deps: LocalViewDeps, repo: string, branchName: s
   let focus: WidePane = "diff";
   /** Whether the left History pane shows at `WIDE_COLUMNS` or wider; `H` flips it. */
   let historyShown = store.setting(LOCAL_HISTORY_SETTING) !== "hidden";
-  /** The left column's width as the store remembered it, or null for its share; a drag keeps the
-   * live width here until it lets go. */
-  let columnWidth = rememberedWidth(store.setting(DIFF_TREE_WIDTH_SETTING));
-  /** Whether the mouse holds the left column's edge. */
-  let dragging = false;
   let regime: boolean | null = null;
   let columns = 0;
   /** Hands a timed notice to the app. */
@@ -128,6 +121,12 @@ export function openLocalBranch(deps: LocalViewDeps, repo: string, branchName: s
   let diffStamp = "";
   /** The store revision the Diff's boxes were read at, so another caller's write reaches the Diff. */
   let boxesRevision = "";
+  /** The left column's width owner: the store's width, the divider's mouse and keys. */
+  const column = createWideColumn({
+    store,
+    diffView: () => diffView,
+    columnShown: () => columnShown(),
+  });
 
   /** The branch's current snapshot from the poller, else the last one the page held. */
   const findBranch = (): LocalBranch | null => {
@@ -354,13 +353,13 @@ export function openLocalBranch(deps: LocalViewDeps, repo: string, branchName: s
             view: store.setting(DIFF_VIEW_SETTING),
             tree: store.setting(DIFF_TREE_SETTING),
             wrap: store.setting(DIFF_WRAP_SETTING),
-            width: store.setting(DIFF_TREE_WIDTH_SETTING),
+            width: column.widthSetting(),
           }
         : {
             view: diffView.split === null ? null : diffView.split ? "split" : "stacked",
             tree: diffView.treeShown ? "shown" : "hidden",
             wrap: diffView.wrap ? "on" : "off",
-            width: diffView.treeWidth === null ? null : String(diffView.treeWidth),
+            width: column.widthSetting(),
           };
     diffView = createDiffView(scope, shown, {
       remembered,
@@ -387,38 +386,6 @@ export function openLocalBranch(deps: LocalViewDeps, repo: string, branchName: s
 
   /** Whether the left column shows a pane or a fold rather than the rail. */
   const columnShown = (): boolean => historyShown || filesPaneShown();
-
-  /** The left column's width as it stands: a drag's live width, else the store's `tui.diff.treeWidth`. */
-  const columnWidthNow = (): number | null =>
-    dragging ? columnWidth : rememberedWidth(store.setting(DIFF_TREE_WIDTH_SETTING));
-
-  /** The setting string the left column's width is read from. */
-  const widthSetting = (): string | null => {
-    const width = columnWidthNow();
-    return width === null ? null : String(width);
-  };
-
-  /** How many columns the page has between its margins. */
-  const pageColumns = (frame: Frame): number => Math.max(0, frame.rect.columns - 2);
-
-  /** What the divider is told of this frame: the left width as drawn, its clamp, and the blank
-   * column it stands in. */
-  const columnRoom = (frame: Frame): DividerEdge => {
-    const width = pageColumns(frame);
-    const drawn = treeColumnsFor(width, widthSetting());
-    return {
-      drawn,
-      clamp: (next) => treeColumnsFor(width, String(next)),
-      edge: frame.rect.x + 1 + drawn,
-    };
-  };
-
-  /** What the store keeps of the left column's width: one column count or its own share (`""`). */
-  const rememberWidth = (width: number | null): void => {
-    columnWidth = width;
-    store.putSetting(DIFF_TREE_WIDTH_SETTING, width === null ? "" : String(width));
-    if (diffView !== null) diffView.treeWidth = width;
-  };
 
   /** Puts the keys on the pane `to`: the right pane is the Diff's patch, Files is its tree, and
    * History keeps the Diff's own focus where it was. */
@@ -448,20 +415,6 @@ export function openLocalBranch(deps: LocalViewDeps, repo: string, branchName: s
     if (!shown && diffView !== null && diffView.focus === "tree") diffView.focus = "diff";
   };
 
-  /** Moves the left column's width: a drag on the rail's absent edge moves nothing, and a drag the
-   * column loses ends where it does. */
-  function mouseKey(input: Key, frame: Frame): boolean {
-    if (!isWide(frame.rect.columns) || !columnShown()) return false;
-    const room = columnRoom(frame);
-    const held: Divider = { width: columnWidthNow(), dragging };
-    const answer = dividerMouse(held, input, room, rememberWidth);
-    if (answer === null) return false;
-    columnWidth = answer.state.width;
-    dragging = answer.state.dragging;
-    if (diffView !== null) diffView.treeWidth = answer.state.width;
-    return answer.answered;
-  }
-
   /** Carries the narrow page's tab into the two-column layout when it widens. */
   const syncFromNarrow = (): void => {
     setFocus(tab === "history" ? "history" : "diff");
@@ -469,6 +422,7 @@ export function openLocalBranch(deps: LocalViewDeps, repo: string, branchName: s
 
   /** Carries the two-column layout's focused pane back to the one-tab page when it narrows. */
   const syncToNarrow = (): void => {
+    column.handOffWidth();
     tab = focus === "history" ? "history" : "diff";
     if (diffView !== null) {
       if (focus === "files") diffView.focus = "tree";
@@ -607,7 +561,7 @@ export function openLocalBranch(deps: LocalViewDeps, repo: string, branchName: s
     }
     const muted = styles.style(theme.muted);
     const rect = pageRect(frame, body);
-    if (!wide || !columnShown()) dragging = false;
+    if (!wide || !columnShown()) column.endDrag();
     if (diffView !== null && wide) diffView.dragging = false;
     const bottom = body.y + body.rows;
 
@@ -681,7 +635,7 @@ export function openLocalBranch(deps: LocalViewDeps, repo: string, branchName: s
       const hasFiles = branch !== null;
       const filesState = !hasFiles ? "absent" : filesPaneShown() ? "shown" : "folded";
       const layout = leftColumn(rect, {
-        width: treeColumnsFor(rect.columns, widthSetting()),
+        width: treeColumnsFor(rect.columns, column.widthSetting()),
         history: historyShown ? "shown" : "folded",
         files: filesState,
         focus,
@@ -762,7 +716,7 @@ export function openLocalBranch(deps: LocalViewDeps, repo: string, branchName: s
     }
 
     if (input.name === "mouse") {
-      if (wide) return mouseKey(input, frame);
+      if (wide) return column.mouseKey(input, frame);
       if (diffView === null) return false;
       return tab === "diff" && diffView.treeShown ? answerDiff(diffView, input, frame) : false;
     }
@@ -851,20 +805,7 @@ export function openLocalBranch(deps: LocalViewDeps, repo: string, branchName: s
     }
     // One width for the left column, moved by `<`, `>` and `=` whenever the column shows, whatever
     // pane has the keys. The rail has no divider.
-    if (wide && plain && alone && input.text !== "" && "< > =".includes(input.text) && columnShown()) {
-      const answer = dividerKey(
-        { width: columnWidthNow(), dragging: false },
-        input.text,
-        columnRoom(frame),
-        null,
-        rememberWidth,
-      );
-      if (answer !== null) {
-        columnWidth = answer.state.width;
-        if (diffView !== null) diffView.treeWidth = answer.state.width;
-        return true;
-      }
-    }
+    if (wide && column.widthKey(input, frame)) return true;
 
     // `tab` walks the drawn panes History, Files and the right pane, skipping the hidden ones;
     // Shift+Tab walks the same ring backwards.
@@ -977,10 +918,6 @@ export function openLocalBranch(deps: LocalViewDeps, repo: string, branchName: s
     },
   };
 }
-
-/** A stored count of columns, or null when the value is none: no number, or not one at all. */
-const rememberedWidth = (value: string | null): number | null =>
-  typeof value === "string" && /^\d+$/.test(value.trim()) ? Number(value) : null;
 
 /** The error message a read or a store throws, as the notice says it. */
 const wordsOf = (error: unknown): string => (error instanceof Error ? error.message : String(error));
