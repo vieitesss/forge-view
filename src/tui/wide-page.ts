@@ -167,9 +167,6 @@ export interface WideColumnOptions {
   currentDiff?: () => DiffView | null;
   /** Switches the narrow page to its Diff tab. */
   openDiffTab?: () => void;
-  /** Whether the left column shows a pane or a fold rather than the rail, while the page still
-   * owns that choice. */
-  columnShown?: () => boolean;
 }
 
 /** The wide pages' one owner of the left column's width: the stored setting, a live drag, the
@@ -241,9 +238,6 @@ export const createWideColumn = (options: WideColumnOptions): WideColumn => {
 
   /** Whether the left column shows a pane or a fold rather than the rail. */
   const columnShown = (): boolean => historyShown || filesShown();
-
-  /** The page's shown state, while a page not yet migrated still passes it in. */
-  const shownNow = (): boolean => options.columnShown?.() ?? columnShown();
 
   /** The left-column geometry of a frame's body, from the same rect the draw uses. */
   const columnOf = (area: Rect): LeftColumn => {
@@ -336,7 +330,7 @@ export const createWideColumn = (options: WideColumnOptions): WideColumn => {
 
   const widthKey = (input: Key, frame: Frame): boolean => {
     const plain = !input.ctrl && !input.alt;
-    if (!plain || !input.alone || input.text === "" || !"< > =".includes(input.text) || !shownNow()) return false;
+    if (!plain || !input.alone || input.text === "" || !"< > =".includes(input.text) || !columnShown()) return false;
     const answer = dividerKey(
       { width: widthNow(), dragging: false },
       input.text,
@@ -350,7 +344,7 @@ export const createWideColumn = (options: WideColumnOptions): WideColumn => {
   };
 
   const mouseKey = (input: Key, frame: Frame): boolean => {
-    if (!isWide(frame.rect.columns) || !shownNow()) return false;
+    if (!isWide(frame.rect.columns) || !columnShown()) return false;
     const held: Divider = { width: widthNow(), dragging };
     const answer = dividerMouse(held, input, columnRoom(frame), rememberWidth);
     if (answer === null) return false;
