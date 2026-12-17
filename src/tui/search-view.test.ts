@@ -457,6 +457,11 @@ test("tab moves focus to the results, where j and k move and / returns to the qu
   shown.press("tab");
   expect(shown.state().focus).toBe("results");
 
+  shown.press("shift+tab");
+  expect(shown.state().focus).toBe("query");
+  shown.press("tab");
+  expect(shown.state().focus).toBe("results");
+
   // In the results a letter is a key, not a letter: the query does not grow.
   shown.press("j");
   expect(shown.state().query).toBe("provisioner");

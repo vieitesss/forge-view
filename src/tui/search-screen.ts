@@ -58,7 +58,7 @@ const HELP: readonly HelpSection[] = [
       ["home end, ctrl-a ctrl-e", "the query's start / end"],
       ["backspace delete", "delete before / at the caret"],
       ["ctrl-d alt-d, ctrl-k", "delete at the caret, a word after, to the end"],
-      ["tab", "switch between the query and the results"],
+      ["tab / shift+tab", "switch between the query and the results"],
       ["ctrl-n ctrl-p, ↓ ↑", "move in the results"],
       ["j k", "move in the results"],
       ["d u, ctrl-d ctrl-u", "half a page of results"],

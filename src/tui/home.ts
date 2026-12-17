@@ -494,7 +494,7 @@ export function homeScreen(deps: HomeDeps): Screen {
           ["enter l", "open Item, repo or Local branch"],
           ["r", "open the focused row's repository"],
           ["L", "open the focused Item's Links list"],
-          ...(scroll || pane.focus() === "preview" ? [["tab", "switch to the Preview and back"] as HelpEntry] : []),
+          ...(scroll || pane.focus() === "preview" ? [["tab / shift+tab", "switch to the Preview and back"] as HelpEntry] : []),
           ...(scroll ? [["J K, D U", "scroll the Preview"] as HelpEntry] : []),
           ...(scroll ? [["w", "wrap the Preview's code, or cut it"] as HelpEntry] : []),
           ...(scroll ? [["← →", "step the Preview's code sideways"] as HelpEntry] : []),

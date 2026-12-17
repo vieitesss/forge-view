@@ -448,7 +448,7 @@ test("a narrow terminal cuts the tab row cleanly, as the Item page's tabs are", 
   for (const line of screen.screen()) expect([...line].length).toBeLessThanOrEqual(30);
 });
 
-test("tab switches the keys between the list and the Preview, and switches no tab", async () => {
+test("tab and shift+tab switch the keys between the list and the Preview, and switch no tab", async () => {
   const screen = await repoView({ columns: 120, rows: 30 }, { openIssues: [issue("acme/busy", 12)] });
   /** The corner each box opens with: the list's, then the Preview's, heavy while the keys are in it. */
   const corners = (): { list: string; preview: string } => {
@@ -471,7 +471,7 @@ test("tab switches the keys between the list and the Preview, and switches no ta
   screen.app.press("tab");
   expect(corners()).toEqual({ list: "┌", preview: "┏" });
 
-  screen.app.press("tab");
+  screen.app.press("shift+tab");
   expect(corners()).toEqual({ list: "┏", preview: "┌" });
 
   // `tab` switches no tab: the tab on screen is the one the numbers and `gp`/`gi` show.

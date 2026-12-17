@@ -1356,7 +1356,7 @@ test("the help overlay draws over Home", async () => {
     │  ┃j k, ↑ ↓            move between Items                   enter l             open Item, repo or Local branch   ┃   │
     │  ┃d u, ctrl-d ctrl-u  half a page                          r                   open the focused row's repository ┃   │
     │  ┃gg / G              first Item / last Item               L                   open the focused Item's Links list┃   │
-    │  ┃/                   open Search                          tab                 switch to the Preview and back    ┃   │
+    │  ┃/                   open Search                          tab / shift+tab     switch to the Preview and back    ┃   │
     │  ┃R                   reload every repository              J K, D U            scroll the Preview                ┃   │
     │  ┃?                   this help (? or esc closes it)       w                   wrap the Preview's code, or cut it┃   │
     │  ┃q ctrl-c            quit                                 ← →                 step the Preview's code sideways  ┃   │
@@ -1512,7 +1512,7 @@ test("the `y` popup takes no keys, so the pane the keys are in keeps the heavy b
   expect(frames(screen)).toEqual({ list: "┏", preview: "┌" });
 });
 
-test("tab moves the keys to the Preview, whose border goes heavy while the list's goes single", async () => {
+test("tab moves the keys to the Preview, and shift+tab moves them back", async () => {
   // A Preview the keys can move in: an Item's body too long for its box.
   const screen = await scrolling(120, 24);
   expect(frames(screen)).toEqual({ list: "┏", preview: "┌" });
@@ -1520,7 +1520,7 @@ test("tab moves the keys to the Preview, whose border goes heavy while the list'
   screen.app.press("tab");
   expect(frames(screen)).toEqual({ list: "┌", preview: "┏" });
 
-  screen.app.press("tab");
+  screen.app.press("shift+tab");
   expect(frames(screen)).toEqual({ list: "┏", preview: "┌" });
 });
 

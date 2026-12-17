@@ -373,7 +373,7 @@ export function repoScreen(deps: RepoDeps): Screen {
       entries: [
         ["enter l", "open the Item"],
         ["1 2, gp gi", "PRs / Issues"],
-        ...(pane.previewDrawn() ? [["tab", "switch to the Preview and back"] as HelpEntry] : []),
+        ...(pane.previewDrawn() ? [["tab / shift+tab", "switch to the Preview and back"] as HelpEntry] : []),
         ["c", "open or closed, this tab only"],
         ["L", "open the focused Item's Links list"],
         ...(pane.previewDrawn() ? [["J K, D U", "scroll the Preview"] as HelpEntry] : []),

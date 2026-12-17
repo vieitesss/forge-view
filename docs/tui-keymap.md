@@ -91,7 +91,7 @@ here and nowhere in the box.
 | `J`/`K`, `D`/`U` | scroll the Preview one line, or half a page |
 | `w` | wrap the Preview's code lines, or cut each at the pane's edge (`tui.overview.wrap`, the setting the Overview shares; on by default) |
 | `←` / `→` | step the Preview's code sideways by 4 columns while wrapping is off, with the keys in the Preview; the prose around it stays put |
-| `tab` | switch focus between the list and the Preview; with the Preview focused, the list keys scroll it. A repository header's Preview is a summary nothing scrolls, so `tab` leaves the keys in the list |
+| `tab` / `shift+tab` | switch focus between the list and the Preview; with the Preview focused, the list keys scroll it. A repository header's Preview is a summary nothing scrolls, so `tab` leaves the keys in the list |
 | `p` | unpin the Pinned Issue |
 | `o` | open on GitHub |
 | `y` | copy the link |
@@ -108,7 +108,7 @@ Repository is watched — and the footer says the same.
 | `enter`, `l` | open the Item |
 | `1`/`2`, `gp`/`gi` | switch between the PRs and Issues tabs |
 | `L` | open the focused Item's Links list, over the Preview |
-| `tab` | switch focus between the list and the Preview |
+| `tab` / `shift+tab` | switch focus between the list and the Preview |
 | `J`/`K`, `D`/`U` | scroll the Preview one line, or half a page |
 | `w` | wrap the Preview's code lines, or cut each at the pane's edge (`tui.overview.wrap`, the setting the Overview shares; on by default) |
 | `←` / `→` | step the Preview's code sideways by 4 columns while wrapping is off, with the keys in the Preview; the prose around it stays put |
@@ -283,7 +283,7 @@ caret leaves the results' cursor where it was.
 | `home`/`end`, `ctrl-a`/`ctrl-e` | the query's start / end |
 | `backspace` / `delete` | delete before / at the caret |
 | `ctrl-d`, `alt-d` / `ctrl-k` | in the query: delete at the caret, a word after, or to the end |
-| `tab` | switch focus between the query and the results; with results focused, `/` returns to the query |
+| `tab` / `shift+tab` | switch focus between the query and the results; with results focused, `/` returns to the query |
 | `ctrl-n`/`ctrl-p`, `↓`/`↑` | move in the results while typing |
 | `j`/`k` | move in the results |
 | `d`/`u`, `ctrl-d`/`ctrl-u` | move half a page of results |
