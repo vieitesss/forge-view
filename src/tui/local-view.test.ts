@@ -1193,6 +1193,39 @@ const writeAt = async (tui: LocalTui, rows: number, body: string): Promise<strin
   return tui.waitFor(body);
 };
 
+test("a Local Note composer keeps its text and the keys as the page resizes across 150 columns both ways", async () => {
+  const store = storeFor();
+  const tui = show({ store, columns: 160, rows: 30 });
+  await tui.waitFor("README.md");
+
+  tui.app.press("g");
+  tui.app.press("g");
+  for (let row = 0; row < 4; row += 1) tui.app.press("j");
+  tui.app.press("c");
+  tui.app.type("Local line");
+  expect(await tui.text()).toContain("Note on README.md line 3");
+  expect(await tui.text()).toContain("Local line");
+
+  // Narrowing below 150 keeps the composer over the Diff and the keys in it: `2` is typed into the
+  // body instead of switching the page to its History tab.
+  tui.app.resize(120, 30);
+  expect(await tui.text()).toContain("Note on README.md line 3");
+  expect(await tui.text()).toContain("Local line");
+  tui.app.press("2");
+  expect(await tui.text()).toContain("Local line2");
+  expect(await tui.text()).toContain("Note on README.md line 3");
+
+  // Widening back to 150 columns or more keeps the box and what was typed in it: `1` is typed into
+  // the body instead of focusing the right pane's Diff.
+  tui.app.resize(160, 30);
+  expect(await tui.text()).toContain("Local line2");
+  expect(await tui.text()).toContain("Note on README.md line 3");
+  tui.app.press("1");
+  expect(await tui.text()).toContain("Local line21");
+  expect(await tui.text()).toContain("Note on README.md line 3");
+  await tui.ready();
+});
+
 test("a Note written on Uncommitted anchors to the working tree and shows on All changes and Unpushed", async () => {
   const store = storeFor();
   const tui = show({ store });

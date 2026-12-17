@@ -2329,6 +2329,39 @@ test("the Diff's boxes draw the whole screen", () => {
   `);
 });
 
+test("a Note composer keeps its text and the keys as the page resizes across 150 columns both ways", () => {
+  const page = show({ columns: 160, rows: 30 });
+  page.store.track("acme/busy");
+  page.store.putItem("acme/busy", 7, withFiles());
+
+  page.app.press("3");
+  page.text();
+  page.app.press("j");
+  page.app.press("j");
+  page.app.press("c");
+  page.app.type("First line");
+  expect(page.text()).toContain("Note on src/app auth.ts line 1");
+  expect(page.text()).toContain("First line");
+
+  // Narrowing below 150 keeps the composer over the Diff and the keys in it: `2` is typed into the
+  // body instead of switching the page to its History tab.
+  page.app.resize(120, 30);
+  expect(page.text()).toContain("Note on src/app auth.ts line 1");
+  expect(page.text()).toContain("First line");
+  page.app.press("2");
+  expect(page.text()).toContain("First line2");
+  expect(page.text()).toContain("Note on src/app auth.ts line 1");
+
+  // Widening back to 150 columns or more keeps the box and what was typed in it: `1` is typed into
+  // the body instead of switching the right pane to its Overview.
+  page.app.resize(160, 30);
+  expect(page.text()).toContain("First line2");
+  expect(page.text()).toContain("Note on src/app auth.ts line 1");
+  page.app.press("1");
+  expect(page.text()).toContain("First line21");
+  expect(page.text()).toContain("Note on src/app auth.ts line 1");
+});
+
 // The whole screen with the composer open over the Diff, which is where the owner writes a Note.
 test("the Note composer over the Diff draws the whole screen", () => {
   const page = show({ columns: 120, rows: 24 });
