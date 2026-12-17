@@ -354,7 +354,10 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
   /** The left column's width owner: the store's width, the divider's mouse and keys. */
   const column = createWideColumn({
     store: deps.store,
+    historySetting: ITEM_HISTORY_SETTING,
+    hasFiles: () => hasDiff(),
     diffView: () => diffView,
+    forgetChord: () => state.chord.forget(),
     columnShown: () => columnShown(),
   });
 

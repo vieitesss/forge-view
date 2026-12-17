@@ -124,7 +124,10 @@ export function openLocalBranch(deps: LocalViewDeps, repo: string, branchName: s
   /** The left column's width owner: the store's width, the divider's mouse and keys. */
   const column = createWideColumn({
     store,
+    historySetting: LOCAL_HISTORY_SETTING,
+    hasFiles: () => findBranch() !== null,
     diffView: () => diffView,
+    forgetChord: () => chord.forget(),
     columnShown: () => columnShown(),
   });
 

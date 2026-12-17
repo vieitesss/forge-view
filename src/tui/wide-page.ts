@@ -3,7 +3,7 @@
 
 import type { Frame, Key, Rect } from "tui";
 
-import { DIFF_TREE_WIDTH_SETTING, treeColumnsFor, type DiffView } from "./diff-view.ts";
+import { DIFF_TREE_SETTING, DIFF_TREE_WIDTH_SETTING, treeColumnsFor, type DiffView } from "./diff-view.ts";
 import { dividerKey, dividerMouse, type Divider, type DividerEdge } from "./divider.ts";
 
 /** The terminal columns from which a page sets its panes side by side. */
@@ -155,15 +155,46 @@ export interface WideColumnStore {
 /** What the wide column needs from its page. */
 export interface WideColumnOptions {
   store: WideColumnStore;
+  /** The store key History's shown or hidden choice is kept under. */
+  historySetting: string;
+  /** Whether this page has a Files pane: a PR's Diff, or a branch's files. */
+  hasFiles: () => boolean;
   /** The page's current Diff view, if it has one: below 150 columns the Diff draws the width. */
   diffView: () => DiffView | null;
-  /** Whether the left column shows a pane or a fold rather than the rail. */
-  columnShown: () => boolean;
+  /** Forgets a pending `g` chord before a key moves the keys between panes. */
+  forgetChord: () => void;
+  /** Whether the left column shows a pane or a fold rather than the rail, while the page still
+   * owns that choice. */
+  columnShown?: () => boolean;
 }
 
 /** The wide pages' one owner of the left column's width: the stored setting, a live drag, the
  * divider's keys and mouse, and carrying the width into the Diff when the page narrows. */
 export interface WideColumn {
+  /** The pane with the keys. */
+  readonly focus: WidePane;
+  /** Whether History shows in the left column. */
+  historyShown(): boolean;
+  /** Whether Files exists on this page and shows in the left column. */
+  filesShown(): boolean;
+  /** Whether the left column shows a pane or a fold rather than the rail. */
+  columnShown(): boolean;
+  /** The left-column geometry of a frame's body, from the same rect the draw uses. */
+  columnOf(area: Rect): LeftColumn;
+  /** Puts the keys on the pane `to`: the right pane is the Diff's patch, Files is its tree, and
+   * History keeps the Diff's own focus where it was. */
+  setFocus(to: WidePane): void;
+  /** Shows or hides the left History pane, remembering the choice; hiding the pane with the keys
+   * puts them on the right pane. */
+  setHistoryShown(shown: boolean): void;
+  /** Shows or hides the left Files pane, remembering the choice in the Diff's own setting; hiding
+   * the pane with the keys puts them on the right pane. */
+  setFilesShown(shown: boolean): void;
+  /** Puts the keys on a left pane, showing it when hidden; the right pane does not move. */
+  focusLeft(to: "history" | "files"): true;
+  /** Moves the keys off a left pane that is hidden or absent, onto the right pane. `filesExist`
+   * overrides whether the page has Files when its detail differs from its listing. */
+  settleFocus(filesExist?: boolean): void;
   /** The setting string the left column's width is read from. */
   widthSetting(): string | null;
   /** `<`, `>` and `=`: four columns either way, or the share again; true when the divider answers. */
@@ -187,6 +218,81 @@ export const createWideColumn = (options: WideColumnOptions): WideColumn => {
   let draggedWidth: number | null = null;
   /** Whether the mouse holds the left column's edge. */
   let dragging = false;
+  /** The pane with the keys at 150 columns or wider. */
+  let focus: WidePane = "diff";
+  /** Whether the left History pane shows at `WIDE_COLUMNS` or wider; `H` flips it. */
+  let historyShown = options.store.setting(options.historySetting) !== "hidden";
+
+  /** Whether the Files pane exists and shows: a page's, and the store's choice unless the owner
+   * toggled the tree's own key, which shares the setting. */
+  const filesShown = (): boolean => {
+    if (!options.hasFiles()) return false;
+    const view = options.diffView();
+    return view !== null ? view.treeShown : options.store.setting(DIFF_TREE_SETTING) !== "hidden";
+  };
+
+  /** Whether the left column shows a pane or a fold rather than the rail. */
+  const columnShown = (): boolean => historyShown || filesShown();
+
+  /** The page's shown state, while a page not yet migrated still passes it in. */
+  const shownNow = (): boolean => options.columnShown?.() ?? columnShown();
+
+  /** The left-column geometry of a frame's body, from the same rect the draw uses. */
+  const columnOf = (area: Rect): LeftColumn => {
+    const files = options.hasFiles() ? (filesShown() ? "shown" : "folded") : "absent";
+    return leftColumn(area, {
+      width: treeColumnsFor(area.columns, widthSetting()),
+      history: historyShown ? "shown" : "folded",
+      files,
+      focus,
+    });
+  };
+
+  /** Puts the keys on the pane `to`: the right pane is the Diff's patch, Files is its tree, and
+   * History keeps the Diff's own focus where it was. */
+  const setFocus = (to: WidePane): void => {
+    focus = to;
+    const view = options.diffView();
+    if (view === null) return;
+    if (to === "files") view.focus = "tree";
+    else if (to === "diff") view.focus = "diff";
+  };
+
+  /** Shows or hides the left History pane, remembering the choice; hiding the pane with the keys
+   * puts them on the right pane. */
+  const setHistoryShown = (shown: boolean): void => {
+    if (historyShown === shown) return;
+    historyShown = shown;
+    options.store.putSetting(options.historySetting, shown ? "shown" : "hidden");
+    if (!shown && focus === "history") setFocus("diff");
+  };
+
+  /** Shows or hides the left Files pane, remembering the choice in the Diff's own setting; hiding
+   * the pane with the keys puts them on the right pane. */
+  const setFilesShown = (shown: boolean): void => {
+    const view = options.diffView();
+    if (!options.hasFiles() || filesShown() === shown) return;
+    options.store.putSetting(DIFF_TREE_SETTING, shown ? "shown" : "hidden");
+    if (view !== null) view.treeShown = shown;
+    if (!shown && focus === "files") setFocus("diff");
+    if (!shown && view !== null && view.focus === "tree") view.focus = "diff";
+  };
+
+  /** Puts the keys on a left pane, showing it when hidden; the right pane does not move. */
+  const focusLeft = (to: "history" | "files"): true => {
+    if (to === "files" && !options.hasFiles()) return true;
+    if (to === "history") setHistoryShown(true);
+    else setFilesShown(true);
+    setFocus(to);
+    options.forgetChord();
+    return true;
+  };
+
+  /** Moves the keys off a left pane that is hidden or absent, onto the right pane. */
+  const settleFocus = (filesExist: boolean = options.hasFiles()): void => {
+    if (!historyShown && focus === "history") setFocus("diff");
+    if ((!filesExist || !filesShown()) && focus === "files") setFocus("diff");
+  };
 
   /** The left column's width as it stands: a drag's live width, else the store's `tui.diff.treeWidth`. */
   const widthNow = (): number | null =>
@@ -222,7 +328,7 @@ export const createWideColumn = (options: WideColumnOptions): WideColumn => {
 
   const widthKey = (input: Key, frame: Frame): boolean => {
     const plain = !input.ctrl && !input.alt;
-    if (!plain || !input.alone || input.text === "" || !"< > =".includes(input.text) || !options.columnShown()) return false;
+    if (!plain || !input.alone || input.text === "" || !"< > =".includes(input.text) || !shownNow()) return false;
     const answer = dividerKey(
       { width: widthNow(), dragging: false },
       input.text,
@@ -236,7 +342,7 @@ export const createWideColumn = (options: WideColumnOptions): WideColumn => {
   };
 
   const mouseKey = (input: Key, frame: Frame): boolean => {
-    if (!isWide(frame.rect.columns) || !options.columnShown()) return false;
+    if (!isWide(frame.rect.columns) || !shownNow()) return false;
     const held: Divider = { width: widthNow(), dragging };
     const answer = dividerMouse(held, input, columnRoom(frame), rememberWidth);
     if (answer === null) return false;
@@ -254,5 +360,23 @@ export const createWideColumn = (options: WideColumnOptions): WideColumn => {
     if (view !== null) view.treeWidth = widthNow();
   };
 
-  return { widthSetting, widthKey, mouseKey, endDrag, handOffWidth };
+  return {
+    get focus() {
+      return focus;
+    },
+    historyShown: () => historyShown,
+    filesShown,
+    columnShown,
+    columnOf,
+    setFocus,
+    setHistoryShown,
+    setFilesShown,
+    focusLeft,
+    settleFocus,
+    widthSetting,
+    widthKey,
+    mouseKey,
+    endDrag,
+    handOffWidth,
+  };
 };

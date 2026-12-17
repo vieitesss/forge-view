@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { createTestApp, type Frame, type Key, type MouseAction, type MouseButton } from "tui";
 
-import { DIFF_TREE_WIDTH_SETTING, createDiffView, type DiffView } from "./diff-view.ts";
+import { DIFF_TREE_SETTING, DIFF_TREE_WIDTH_SETTING, createDiffView, type DiffView } from "./diff-view.ts";
 import { createWideColumn, leftColumn } from "./wide-page.ts";
 
 test("the left column splits its height evenly between History and Files, the right pane beside it", () => {
@@ -177,8 +177,10 @@ test("the wide column's width keys and mouse step and remember one configurable 
   const frame = frameOf(150);
   const column = createWideColumn({
     store,
+    historySetting: "tui.test.history",
+    hasFiles: () => false,
     diffView: () => null,
-    columnShown: () => true,
+    forgetChord: () => {},
   });
   // At 150 columns the page has 148: the tree's share is 44, its least is 20 and the patch keeps 40.
   expect(column.widthSetting()).toBeNull();
@@ -204,17 +206,18 @@ test("the wide column's width keys and mouse step and remember one configurable 
 });
 
 test("the wide column's mouse and width keys do nothing on a rail or below 150 columns", () => {
-  const store = settingsOf({ [DIFF_TREE_WIDTH_SETTING]: "40" });
+  const store = settingsOf({ [DIFF_TREE_WIDTH_SETTING]: "40", "tui.test.history": "hidden" });
   const frame = frameOf(150);
-  let shown = false;
   const column = createWideColumn({
     store,
+    historySetting: "tui.test.history",
+    hasFiles: () => false,
     diffView: () => null,
-    columnShown: () => shown,
+    forgetChord: () => {},
   });
   expect(column.widthKey(key(">"), frame)).toBe(false);
   expect(column.mouseKey(mouse("press", 41), frame)).toBe(false);
-  shown = true;
+  column.setHistoryShown(true);
   const narrow = frameOf(149);
   expect(column.mouseKey(mouse("press", 41), narrow)).toBe(false);
   // A drag the column loses ends, so a later drag with no press moves nothing.
@@ -228,8 +231,10 @@ test("narrowing carries the left column's width into the Diff's own tree", () =>
   let view: DiffView | null = createDiffView({ kind: "all" }, []);
   const column = createWideColumn({
     store,
+    historySetting: "tui.test.history",
+    hasFiles: () => true,
     diffView: () => view,
-    columnShown: () => true,
+    forgetChord: () => {},
   });
   column.handOffWidth();
   expect(view.treeWidth).toBe(44);
@@ -240,4 +245,105 @@ test("narrowing carries the left column's width into the Diff's own tree", () =>
   store.putSetting(DIFF_TREE_WIDTH_SETTING, "");
   column.handOffWidth();
   expect(view.treeWidth).toBeNull();
+});
+
+test("the wide column owns its panes' visibility, focus and keys", () => {
+  const store = settingsOf();
+  const historySetting = "tui.test.history";
+  const view = createDiffView({ kind: "all" }, []);
+  let hasFiles = true;
+  let forgotten = 0;
+  const column = createWideColumn({
+    store,
+    historySetting,
+    hasFiles: () => hasFiles,
+    diffView: () => view,
+    forgetChord: () => {
+      forgotten += 1;
+    },
+  });
+  expect(column.historyShown()).toBe(true);
+  expect(column.filesShown()).toBe(true);
+  expect(column.columnShown()).toBe(true);
+
+  column.setFocus("history");
+  expect(column.focus).toBe("history");
+  column.setHistoryShown(false);
+  expect(column.historyShown()).toBe(false);
+  expect(store.values.get(historySetting)).toBe("hidden");
+  expect(column.focus).toBe("diff");
+
+  column.setFocus("files");
+  expect(view.focus).toBe("tree");
+  column.setFilesShown(false);
+  expect(column.filesShown()).toBe(false);
+  expect(view.treeShown).toBe(false);
+  expect(store.values.get(DIFF_TREE_SETTING)).toBe("hidden");
+  expect(column.focus).toBe("diff");
+  expect(view.focus).toBe("diff");
+
+  column.focusLeft("history");
+  expect(column.historyShown()).toBe(true);
+  expect(column.focus).toBe("history");
+  expect(forgotten).toBe(1);
+  column.focusLeft("files");
+  expect(column.filesShown()).toBe(true);
+  expect(column.focus).toBe("files");
+  expect(view.focus).toBe("tree");
+  expect(forgotten).toBe(2);
+
+  // Hiding a pane without the keys leaves the keys where they are.
+  column.setFocus("history");
+  column.setFilesShown(false);
+  expect(column.focus).toBe("history");
+  hasFiles = false;
+  expect(column.filesShown()).toBe(false);
+  column.setFocus("diff");
+  expect(column.focusLeft("files")).toBe(true);
+  expect(column.focus).toBe("diff");
+});
+
+test("the wide column settles the keys off hidden panes and lays out its panes", () => {
+  const historySetting = "tui.test.history";
+  const store = settingsOf({ [historySetting]: "hidden" });
+  const view = createDiffView({ kind: "all" }, []);
+  let hasFiles = true;
+  const column = createWideColumn({
+    store,
+    historySetting,
+    hasFiles: () => hasFiles,
+    diffView: () => view,
+    forgetChord: () => {},
+  });
+  column.setFocus("history");
+  column.settleFocus();
+  expect(column.focus).toBe("diff");
+
+  column.setFocus("files");
+  view.treeShown = false;
+  column.settleFocus();
+  expect(column.focus).toBe("diff");
+
+  // The page's detail can say there is no Files before its own state does.
+  column.setFilesShown(true);
+  column.setFocus("files");
+  column.settleFocus(false);
+  expect(column.focus).toBe("diff");
+
+  column.setHistoryShown(true);
+  column.setFocus("history");
+  const short = column.columnOf({ x: 0, y: 0, columns: 150, rows: 4 });
+  expect(short.history).not.toBeNull();
+  expect(short.historyFolded).toBe(false);
+  expect(short.filesFolded).toBe(true);
+
+  column.setFocus("files");
+  const tall = column.columnOf({ x: 0, y: 0, columns: 150, rows: 8 });
+  expect(tall.historyFolded).toBe(false);
+  expect(tall.filesFolded).toBe(false);
+
+  hasFiles = false;
+  const absent = column.columnOf({ x: 0, y: 0, columns: 150, rows: 8 });
+  expect(absent.files).toBeNull();
+  expect(absent.filesFolded).toBe(false);
 });
