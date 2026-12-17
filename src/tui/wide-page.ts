@@ -52,3 +52,82 @@ export const historyBesideColumns = (columns: number, tree: (diffColumns: number
   }
   return best;
 };
+
+/** Where a left-column pane stands on the page: not offered by this kind of Item, folded to its
+ * title line while hidden, or shown as its own pane. */
+export type LeftPaneState = "absent" | "folded" | "shown";
+
+/** What the page gives the left column: the width its panes take while it is not the rail, and
+ * whether History and Files exist and show. */
+export interface LeftColumnSpec {
+  width: number;
+  history: LeftPaneState;
+  files: LeftPaneState;
+}
+
+/** Where the left column puts its two panes, its rail, and the right pane beside them. */
+export interface LeftColumn {
+  /** History's slot: its pane when shown, or its one row when folded; null when absent or while the
+   * column is the rail. */
+  history: Rect | null;
+  /** Files' slot likewise. */
+  files: Rect | null;
+  /** The one-column rail when every pane that exists is hidden: null while the column shows a pane
+   * or a fold. */
+  rail: Rect | null;
+  /** The right pane past the left column's blank column. */
+  right: Rect;
+  /** The blank column between the column and the right pane, where the divider stands; null at the
+   * rail and when there is no column. */
+  edge: number | null;
+}
+
+/**
+ * Lays out the left column's panes inside `area`: History on top and Files below, an even split of
+ * the height when both show. A hidden pane folds to its one title row in its own place and the
+ * other takes the rest; when every pane that exists is hidden the column becomes the one-cell rail
+ * plus one blank column, with no edge to drag. The left width is kept inside `area` leaving the
+ * blank column beside it, and every rect stays inside `area` even at narrow or short sizes.
+ */
+export const leftColumn = (area: Rect, spec: LeftColumnSpec): LeftColumn => {
+  const columns = Math.max(0, area.columns);
+  const rows = Math.max(0, area.rows);
+  const { history, files } = spec;
+  if (history === "absent" && files === "absent") {
+    return { history: null, files: null, rail: null, right: { x: area.x, y: area.y, columns, rows }, edge: null };
+  }
+  const shown = history === "shown" || files === "shown";
+  if (!shown) {
+    const rail: Rect = { x: area.x, y: area.y, columns: Math.min(1, columns), rows };
+    return {
+      history: null,
+      files: null,
+      rail,
+      right: { x: area.x + 2, y: area.y, columns: Math.max(0, columns - 2), rows },
+      edge: null,
+    };
+  }
+  const width = Math.max(0, Math.min(Math.floor(spec.width), Math.max(0, columns - 1)));
+  const slot = (y: number, height: number): Rect => ({ x: area.x, y, columns: width, rows: height });
+  const right: Rect = { x: area.x + width + 1, y: area.y, columns: Math.max(0, columns - width - 1), rows };
+  let historyRect: Rect | null = null;
+  let filesRect: Rect | null = null;
+  if (history === "shown" && files === "shown") {
+    const half = Math.floor(rows / 2);
+    historyRect = slot(area.y, half);
+    filesRect = slot(area.y + half, rows - half);
+  } else if (history === "folded" && files === "shown") {
+    const line = Math.min(1, rows);
+    historyRect = slot(area.y, line);
+    filesRect = slot(area.y + line, rows - line);
+  } else if (history === "shown" && files === "folded") {
+    const line = Math.min(1, rows);
+    historyRect = slot(area.y, rows - line);
+    filesRect = slot(area.y + rows - line, line);
+  } else if (history === "shown") {
+    historyRect = slot(area.y, rows);
+  } else if (files === "shown") {
+    filesRect = slot(area.y, rows);
+  }
+  return { history: historyRect, files: filesRect, rail: null, right, edge: area.x + width };
+};
