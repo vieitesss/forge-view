@@ -18,7 +18,7 @@ import type { ChangedFile } from "../github/index.ts";
 import { whenHighlighted, type Token } from "../highlight.ts";
 import { BASE_ANCHOR, WORKING_TREE_ANCHOR, linesOn, noteId, openNote, ownerWrote, type DiffComment, type NoteAnswer, type NoteDraft, type NoteSide, type NoteWrite } from "../notes.ts";
 import { cutCells, spacesForTabs, stretchStarts, tailOf } from "./cells.ts";
-import { drawPane, drawPaneMarks, errorNotice, paneTitleWords, splitPanes, titleLine, type Notice, type TabbedTitle, type TabTitle } from "./chrome.ts";
+import { drawPane, drawPaneMarks, errorNotice, paneTitleWords, splitPanes, type Notice, type TabbedTitle, type TabTitle } from "./chrome.ts";
 import { NEEDS_BODY, composeKey, composerBox, linesNamed, startComposer, type ComposeAnswer, type ComposeSave, type ComposeTitle, type Composer } from "./composer.ts";
 import { NOTE_MARK, boxHeight, boxesOf, covers, drawBox, type Box } from "./diff-notes.ts";
 import { dividerKey, dividerMouse, type Divider, type DividerRoom } from "./divider.ts";
@@ -270,11 +270,6 @@ export function showTree(view: DiffView): void {
     view.remember(DIFF_TREE_SETTING, "shown");
   }
   view.focus = "tree";
-}
-
-/** Gives the keys to the patch; the tree stays as it is. */
-export function focusPatch(view: DiffView): void {
-  view.focus = "diff";
 }
 
 /** A view of a scope's changed files: the tree open at the top, the first file's patch under it. */
@@ -672,14 +667,8 @@ export function drawDiffPanes(
   // A tree the page does not draw has no edge: the drag that held it ends with the last frame that
   // drew it.
   if (panes.tree === null) view.dragging = false;
-  else drawTree(frame, panes.tree, view, log, focused);
+  else drawDiffTree(frame, panes.tree, view, log, focused);
   drawPatch(frame, panes.patch, view, theme, now, title, log, focused);
-}
-
-/** Draws only the Files tree in the rect a page chose, for a page that shows it beside a pane that
- * is not the Diff. */
-export function drawDiffTree(frame: Frame, rect: Rect, view: DiffView, log?: PaneSink, focused = true): void {
-  drawTree(frame, rect, view, log, focused);
 }
 
 export function drawDiff(
@@ -755,10 +744,12 @@ const treeRowOf = (node: TreeNode, notes: number, folded: boolean): PaneRow =>
     ? [`${node.label}/`, folded ? "folded" : "open"]
     : [node.entry.file.path, `+${node.entry.file.additions} −${node.entry.file.deletions}`, ...(notes > 0 ? [`notes ${notes}`] : [])];
 
-function drawTree(frame: Frame, rect: Rect, view: DiffView, log?: PaneSink, pageFocused = true): void {
+/** Draws only the Files tree in the rect a page chose, for a page that shows it beside a pane that
+ * is not the Diff. */
+export function drawDiffTree(frame: Frame, rect: Rect, view: DiffView, log?: PaneSink, pageFocused = true): void {
   const { styles } = frame;
   const focused = pageFocused && view.focus === "tree";
-  const title = titleLine({ number: "4", words: "Files" });
+  const title = paneTitleWords({ number: "4", words: "Files" });
   const inner = drawPane(frame, rect, { title, hint: "4", focused });
   // The tree is a pane of its own, its name on the box's top border and the counts under it: the rows
   // a Debug comment reads are the tree's own, so the counts row is the box's, not a row of its own.

@@ -16,7 +16,7 @@ import {
   drawPaneMarks,
   drawRail,
   errorNotice,
-  titleLine,
+  paneTitleWords,
   type Notice,
   type TabTitle,
 } from "./chrome.ts";
@@ -37,7 +37,6 @@ import {
   diffTop,
   drawDiff,
   drawDiffPanes,
-  focusPatch,
   forgetDiff,
   placeBoxes,
   showTree,
@@ -621,7 +620,7 @@ export function openLocalBranch(deps: LocalViewDeps, repo: string, branchName: s
     /** Draws a pane titled with a tab's title, holding the one word it says while its data is not
      * there. */
     const wordPane = (name: string, box: Rect, title: TabTitle, word: string, focused: boolean, hint: string): void => {
-      const border = titleLine(title);
+      const border = paneTitleWords(title);
       const roomy = box.columns >= 3 && box.rows >= 3;
       log.open(name, box, roomy ? { bd: "s", t: border } : {});
       const inner = roomy ? drawPane(frame, box, { title, hint, focused }) : box;
@@ -636,12 +635,12 @@ export function openLocalBranch(deps: LocalViewDeps, repo: string, branchName: s
       const title = titleOf(which, branch, wideLayout);
       drawClosedTab(frame, line, title);
       const name = which === "history" ? "hist" : which === "files" ? "tree" : "diff";
-      log.open(name, line, { t: titleLine(title) });
+      log.open(name, line, { t: paneTitleWords(title) });
     };
 
     const openHistory = (box: Rect, focused: boolean): void => {
       const title = titleOf("history", branch, wide);
-      const border = titleLine(title);
+      const border = paneTitleWords(title);
       const roomy = box.columns >= 3 && box.rows >= 3;
       log.open("hist", box, roomy ? { bd: "s", t: border } : {});
       const inner = roomy ? drawPane(frame, box, { title: border, hint: title.number, focused }) : box;
@@ -784,7 +783,7 @@ export function openLocalBranch(deps: LocalViewDeps, repo: string, branchName: s
       if (pane === "files") {
         if (view !== null) showTree(view);
         else store.putSetting(DIFF_TREE_SETTING, "shown");
-      } else if (view !== null) focusPatch(view);
+      } else if (view !== null) view.focus = "diff";
       return true;
     };
 

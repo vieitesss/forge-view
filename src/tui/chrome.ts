@@ -247,7 +247,7 @@ export type PaneTitle = string | TabTitle | TabbedTitle;
 export function paneTitleWords(title: PaneTitle): string {
   if (typeof title === "string") return title;
   if (!("tabs" in title)) return `${title.number} ${title.words}`;
-  return title.tabs.map((tab) => titleLine(tab.title)).join(" · ");
+  return title.tabs.map((tab) => paneTitleWords(tab.title)).join(" · ");
 }
 
 /** Repaints a tabbed title over the plain words `drawBox` wrote, keeping each number bold and the
@@ -284,11 +284,6 @@ function drawTabTitle(frame: Frame, rect: Rect, title: TabTitle | TabbedTitle, i
   if (cut) text(frame, x, rect.y, "…", styles.style(ink), rect);
 }
 
-/** A tab title's words on one line: `1 Overview`, `2 History · 27`; several tabs join with ` · `. */
-export function titleLine(title: TabTitle | TabbedTitle): string {
-  return paneTitleWords(title);
-}
-
 /**
  * A closed tab: the top edge of the single border across one row, with the tab's title in it where a
  * pane's border would carry it, muted — a folded tab draws as the unfocused pane it would be. The
@@ -302,7 +297,7 @@ export function drawClosedTab(frame: Frame, rect: Rect, title: TabTitle): void {
   const muted = styles.style(theme.muted);
   text(frame, rect.x, rect.y, "─".repeat(across), muted, rect);
   if (across <= 4) return;
-  const words = truncate(titleLine(title), across - 4);
+  const words = truncate(paneTitleWords(title), across - 4);
   text(frame, rect.x + 1, rect.y, ` ${words} `, muted, rect);
   text(frame, rect.x + 2, rect.y, words.slice(0, title.number.length), styles.style({ ...theme.muted, bold: true }), rect);
 }

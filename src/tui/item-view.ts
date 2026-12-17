@@ -40,7 +40,7 @@ import {
   heldNotice,
   heldNoticeWords,
   noticeOf,
-  titleLine,
+  paneTitleWords,
   type Notice,
   type TabbedTitle,
   type TabTitle,
@@ -62,7 +62,6 @@ import {
   drawDiff,
   drawDiffPanes,
   drawDiffTree,
-  focusPatch,
   forgetDiff,
   placeBoxes,
   revealLine,
@@ -925,7 +924,7 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
     const folded = (line: Rect, tab: PaneTab): void => {
       if (line.rows <= 0) return;
       drawClosedTab(frame, line, titleOf(tab));
-      log.open(PANE_NAME[tab], line, { t: titleLine(titleOf(tab)) });
+      log.open(PANE_NAME[tab], line, { t: paneTitleWords(titleOf(tab)) });
     };
     /** The word a pane says while the Diff's files are not in the cache yet. */
     const diffUnready = (): string => {
@@ -935,7 +934,7 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
     };
     /** Draws a box with a title and the one word it holds while its data is not there. */
     const openWordPane = (name: string, box: Rect, title: TabTitle | TabbedTitle, word: string, focused: boolean, hint: string): void => {
-      const border = titleLine(title);
+      const border = paneTitleWords(title);
       const roomy = box.columns >= 3 && box.rows >= 3;
       log.open(name, box, roomy ? { bd: "s", t: border } : {});
       const inner = roomy ? drawPane(frame, box, { title, hint, focused }) : box;
@@ -993,7 +992,7 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
       // in the top one, the ones below it in the bottom one. A box narrower or shorter than two cells
       // of its own has no room for a body: there the body takes the rows with no border to eat them.
       const title = opts.title ?? titleOf(tab);
-      const border = titleLine(title);
+      const border = paneTitleWords(title);
       const roomy = box.columns >= 3 && box.rows >= 3;
       log.open(PANE_NAME[tab], box, roomy ? { bd: "s", t: border } : {});
       const inner = roomy ? drawPane(frame, box, { title, hint: titleOf(tab).number, focused }) : box;
@@ -1226,7 +1225,7 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
       if (pane === "files") {
         if (view !== null) showTree(view);
         else deps.store.putSetting(DIFF_TREE_SETTING, "shown");
-      } else if (view !== null) focusPatch(view);
+      } else if (view !== null) view.focus = "diff";
       return true;
     };
     /** Switches the wide page's right pane and puts the keys there. */
