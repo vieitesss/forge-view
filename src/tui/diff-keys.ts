@@ -21,7 +21,7 @@ const DIFF_KEYS: ReadonlySet<string> = new Set([
   "{",
   "n",
   "N",
-  "t",
+  "F",
   "s",
   "w",
   "<",

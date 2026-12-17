@@ -187,7 +187,7 @@ The keys that work whichever pane has the focus.
 | `}`/`{` | next or previous hunk |
 | `n`/`N` | next or previous box of the pull request's Comments — a Note or a GitHub Comment, inline or in an Outdated section — opening the file that holds it |
 | `zz` / `z space` / `z enter` | scroll so the cursor's row sits at the centre, the bottom, or the top of the pane |
-| `t` | show or hide the file tree (remembered) |
+| `F` | show or hide the file tree (remembered) |
 | `<` / `>` / `=` | narrow the file tree by 4 columns, widen it by 4 columns, or reset it to 30% (remembered; only while the tree shows) |
 | mouse drag on the divider | press the left button on the divider — the blank column between the tree and the patch — and drag to resize the file tree (remembered; only while the tree shows) |
 | `s` | switch between Split and Stacked (remembered) |

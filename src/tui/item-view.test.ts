@@ -2426,7 +2426,7 @@ test("hiding the History moves the keys to the Overview or the Diff beside it", 
   page.app.press("H");
   expect(page.text()).not.toContain("All changes");
   expect(page.text()).toContain("Files");
-  page.app.press("t");
+  page.app.press("F");
   expect(page.text()).not.toContain("Files");
 });
 
@@ -2970,10 +2970,10 @@ test("the mouse is the terminal's while the Diff draws its tree, and no longer",
   page.app.press("3");
   page.text();
   expect(page.mouse).toEqual([true]);
-  page.app.press("t");
+  page.app.press("F");
   page.text();
   expect(page.mouse).toEqual([true, false]);
-  page.app.press("t");
+  page.app.press("F");
   page.text();
   expect(page.mouse).toEqual([true, false, true]);
 
@@ -3197,7 +3197,7 @@ test("`?` names the tab and groups the page's keys, and lists every key the page
     for (const name of ["Everywhere", "Item page", "Diff", "Diff, tree focused", "Diff, diff focused"]) {
       expect(diff).toContain(name);
     }
-    for (const key of ["j k, ↑ ↓", "d u, ctrl-d ctrl-u", "gg / G", "/", "R", "?", "q esc", "ctrl-c", "1 2 3", "go gh gd", "L", "U", "tab", "] / [", "} / {", "space", "t", "< > =", "s", "w", "o / y", "l", "enter", "h", "h l", "0"]) {
+    for (const key of ["j k, ↑ ↓", "d u, ctrl-d ctrl-u", "gg / G", "/", "R", "?", "q esc", "ctrl-c", "1 2 3", "go gh gd", "L", "U", "tab", "] / [", "} / {", "space", "F", "< > =", "s", "w", "o / y", "l", "enter", "h", "h l", "0"]) {
       expect(diff).toContain(key);
     }
     expect(diff.includes("show or hide the History pane (remembered)")).toBe(columns >= 150);

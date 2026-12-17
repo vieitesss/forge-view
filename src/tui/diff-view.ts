@@ -202,7 +202,7 @@ export interface DiffView {
   /** The box a write just put in the Diff — `n12` — which the next draw puts the cursor on: the boxes
    * arrive with the page's next read of the store, so a view that just wrote does not hold it yet. */
   revealNote: string | null;
-  /** Whether the tree is on screen at all; `t` hides it and says so until the next time. */
+  /** Whether the tree is on screen at all; `F` hides it and says so until the next time. */
   treeShown: boolean;
   /** The tree's columns, as `<`, `>` and the mouse last left them; null follows the tree's own share
    * of the Diff. The draw keeps it within what the two panes need. */
@@ -1445,16 +1445,16 @@ function diffOwnKey(view: DiffView, key: Key, plain: boolean): boolean | PaneInt
     view.focus = view.focus === "tree" ? "diff" : "tree";
     return true;
   }
-  if (plain && key.text === "t") {
+  if (plain && key.text === "F") {
     view.treeShown = !view.treeShown;
     if (!view.treeShown) view.focus = "diff";
     view.remember(DIFF_TREE_SETTING, view.treeShown ? "shown" : "hidden");
     return true;
   }
-  // The tree's width is a choice like `t`: `<` and `>` move it four columns and `=` puts the share
+  // The tree's width is a choice like `F`: `<` and `>` move it four columns and `=` puts the share
   // back. They are the tree's own keys, so a hidden tree has no width to move.
   if (plain && key.alone && (key.text === "<" || key.text === ">" || key.text === "=")) return widthKey(view, key.text);
-  // `s` is a view choice like `t`, not a pane's: the last draw said which view is up, so the key
+  // `s` is a view choice like `F`, not a pane's: the last draw said which view is up, so the key
   // flips it, and from now on the owner's choice wins at any width.
   if (plain && key.text === "s") {
     view.split = !view.showsSplit;
@@ -2089,7 +2089,7 @@ function linkAt(view: DiffView): string | null {
 /** What the footer says the Diff's keys do, in the order they matter: the app fits them to the
  * footer and adds the ones every screen answers, so the last entries are the first to give way. */
 export const DIFF_HINTS =
-  "j k scroll · space fold · n N box · ] [ file · } { hunk · s split · V select · c note · w wrap · h l scroll · t tree · r e d x box · a all changes";
+  "j k scroll · space fold · n N box · ] [ file · } { hunk · s split · V select · c note · w wrap · h l scroll · F files · r e d x box · a all changes";
 
 /** Every key the Diff answers, for `?`, in the sections the keymap names: the keys that work
  * wherever the Diff has the focus, and the ones each pane answers on its own. The keys every screen
@@ -2105,7 +2105,7 @@ export const DIFF_SECTIONS: readonly HelpSection[] = [
       ["n / N", "next / previous Note or GitHub Comment, inline or outdated, opening the file that holds it"],
       ["zz / z space / z enter", "scroll so the cursor's row is centred, at the bottom, or at the top of the pane"],
       ["space", "fold/unfold: a folder or a file in the tree, the file under the patch's cursor, or a Note's box"],
-      ["t", "show/hide the tree (remembered)"],
+      ["F", "show/hide the tree (remembered)"],
       ["< > =", "narrow, widen or reset the tree (remembered)"],
       ["s", "Split / Stacked (remembered)"],
       ["w", "wrap on/off (remembered)"],

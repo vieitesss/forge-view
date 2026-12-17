@@ -398,7 +398,7 @@ test("the code pane is titled with the tab the page names, and the tree keeps it
 
   // With the tree hidden the code pane keeps the title: hiding the tree hides no tab's number.
   const hidden = show({ title: { number: "3", words: "Diff · 2" } });
-  hidden.press("t");
+  hidden.press("F");
   const lines = hidden.draw();
   expect(lines[0]).toContain("3 Diff · 2");
   expect(lines[0]).not.toContain("Files");
@@ -459,7 +459,7 @@ test("the Diff's panes say in their own borders what their scroll leaves out", (
     expect(end.bottom, where).not.toContain("↓");
 
     // With the tree hidden the code pane takes the page and says the same in its own borders.
-    screen.press("t");
+    screen.press("F");
     const alone = bordersOf(screen.draw(), "3 Diff");
     expect(alone.top, where).toContain("3 Diff");
     expect(alone.top, where).toMatch(/↑ \d+ more lines/);
@@ -634,7 +634,7 @@ test("tab back to the tree lands on the file the patch's cursor marked", () => {
 
 test("a hidden tree draws no mark, and the one that comes back marks the file the patch is in", () => {
   const screen = show();
-  screen.press("t");
+  screen.press("F");
   expect(screen.view.treeShown).toBe(false);
   expect(screen.treeMark()).toBe("");
 
@@ -642,7 +642,7 @@ test("a hidden tree draws no mark, and the one that comes back marks the file th
   screen.press("]", "]");
   expect(screen.treeMark()).toBe("");
 
-  screen.press("t");
+  screen.press("F");
   expect(screen.treeMark()).toContain("auth.test.ts");
   screen.press("tab");
   expect(screen.treeCursor()).toContain("auth.test.ts");
@@ -657,17 +657,25 @@ test("a jump from a review thread marks that file in the tree", () => {
   expect(screen.treeMark()).toContain("client.ts");
 });
 
-test("t hides the tree and gives the diff the whole screen", () => {
+test("F hides the tree and gives the diff the whole screen", () => {
   const screen = show();
   const before = screen.app.find(FIRST)!.x;
 
-  screen.press("t");
+  screen.press("F");
   expect(screen.view.treeShown).toBe(false);
   expect(screen.app.find("Files")).toBeNull();
   expect(screen.app.find(FIRST)!.x).toBeLessThan(before);
   // The keys were in the tree, which is gone: they fall to the diff.
   expect(screen.view.focus).toBe("diff");
   expect(screen.cursor()).toContain(FIRST);
+});
+
+test("t does nothing: F is the key that shows and hides the tree", () => {
+  const screen = show();
+  screen.press("t");
+  expect(screen.view.treeShown).toBe(true);
+  expect(screen.app.find("Files")).not.toBeNull();
+  expect(screen.view.focus).toBe("tree");
 });
 
 test("enter on a file in the tree unfolds it in the diff and puts the keys there", () => {
@@ -1147,7 +1155,7 @@ test("a pressed s wins over the width, in both directions", () => {
   expect(narrow.diff()[at(narrow.diff(), "const cached = force")]).toContain(DIVIDER);
 });
 
-test("the remembered s and t are what the Diff opens with", () => {
+test("the remembered s and F are what the Diff opens with", () => {
   const stacked = show({ columns: 200, remembered: { view: "stacked", tree: "hidden" } });
   stacked.draw();
   expect(stacked.view.split).toBe(false);
@@ -1164,16 +1172,16 @@ test("the remembered s and t are what the Diff opens with", () => {
   expect(split.view.focus).toBe("tree");
 });
 
-test("s and t write the choice through the callback, so the next run opens the same way", () => {
+test("s and F write the choice through the callback, so the next run opens the same way", () => {
   const written: string[] = [];
   const screen = show({ columns: 200, remember: (key, value) => written.push(`${key}=${value}`) });
   screen.draw();
 
   screen.press("s");
-  screen.press("t");
+  screen.press("F");
   expect(written).toEqual(["tui.diff.view=stacked", "tui.diff.tree=hidden"]);
 
-  screen.press("s", "t");
+  screen.press("s", "F");
   expect(written.slice(2)).toEqual(["tui.diff.view=split", "tui.diff.tree=shown"]);
 });
 
@@ -1657,7 +1665,7 @@ test("the hints and the help both list the Diff's keys", () => {
   expect(DIFF_HINTS).toContain("} { hunk");
   expect(DIFF_HINTS).toContain("s split");
   expect(DIFF_HINTS).toContain("w wrap");
-  expect(DIFF_HINTS).toContain("t tree");
+  expect(DIFF_HINTS).toContain("F files");
   // The help groups them the way the keymap does: the whole Diff first, then each focus on its own,
   // and the keys a box answers last.
   expect(DIFF_SECTIONS.map((section) => section.name)).toEqual(["Diff", "Diff, tree focused", "Diff, diff focused", "Diff, on a box"]);
@@ -1796,8 +1804,8 @@ test("a drag with no fresh press on the edge moves nothing", () => {
   const written: string[] = [];
   const screen = show({ remember: (key, value) => written.push(`${key}=${value}`) });
   screen.app.input("\x1b[<0;36;10M");
-  // Hiding the tree takes the drag with it: the second `t` brings back a tree no button holds.
-  screen.press("t", "t");
+  // Hiding the tree takes the drag with it: the second `F` brings back a tree no button holds.
+  screen.press("F", "F");
   const kept = written.length;
 
   screen.app.input("\x1b[<32;60;10M");
