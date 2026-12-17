@@ -212,6 +212,45 @@ test("stop waits for a Local poll already out", async () => {
   await poll;
 });
 
+test("repositories are stored as each one lands, not after all finish", async () => {
+  const clock = fakeClock();
+  const store = openStore(":memory:", clock);
+  stores.push(store);
+  store.track("acme/one");
+  store.track("acme/two");
+  let releaseOne!: () => void;
+  const held = new Promise<void>((resolve) => {
+    releaseOne = resolve;
+  });
+  const poller = makePoller({
+    store,
+    clock,
+    fetchRepo: async (each) => listing(each),
+    fetchProbe: async (_each, etag) => ({ changed: false, etag }),
+    viewer: async () => "owner",
+    localSnapshot: async (_store, repo) => {
+      if (repo === "acme/one") await held;
+      return { branches: [], lastError: `read ${repo}`, fingerprint: repo };
+    },
+  });
+  const seen: string[] = [];
+  const twoLanded = new Promise<void>((resolve) => {
+    poller.subscribeLocalChanges((each) => {
+      seen.push(each);
+      if (each === "acme/two") resolve();
+    });
+  });
+
+  const poll = poller.refreshLocal();
+  await twoLanded;
+  expect(seen).toEqual(["acme/two"]);
+  expect(poller.localStatus().find((each) => each.repo === "acme/one")?.lastError).toBeNull();
+
+  releaseOne();
+  await poll;
+  expect(seen).toEqual(["acme/two", "acme/one"]);
+});
+
 test("a removed worktree disappears on the next local poll", async () => {
   const { poller } = harness();
   await poller.refreshLocal();

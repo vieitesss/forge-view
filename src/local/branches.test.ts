@@ -291,6 +291,20 @@ test("a deleted origin upstream ref leaves the branch with no last pushed commit
   }
 });
 
+test("branches keep the worktree list order when worktrees are read at once", async () => {
+  const names = ["first", "second", "third"];
+  const paths = names.map((name) => addWorktree(repo, name, name));
+  try {
+    for (const [index, path] of paths.entries()) commitFile(path, `${names[index]}.txt`, "work\n");
+    const branches = await read(repo);
+    expect(branches.map((branch) => branch.branch)).toEqual(["feature", ...names]);
+  } finally {
+    for (let index = names.length - 1; index >= 0; index--) {
+      removeWorktree(repo, paths[index]!, names[index]!);
+    }
+  }
+});
+
 test("the cached default branch is the base when origin/HEAD is not set", async () => {
   gitIn(repo.main, ["symbolic-ref", "-d", "refs/remotes/origin/HEAD"]);
   try {

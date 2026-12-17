@@ -17,6 +17,7 @@ import {
   type CloneRefs,
   type Worktree,
 } from "./repo.ts";
+import { mapPool } from "./pool.ts";
 
 /** The cached facts of one In-flight PR that a Local branch can match. */
 export interface LocalPullRequest {
@@ -172,40 +173,53 @@ const readBranch = async (
   }
   // A worktree whose folder is gone is dropped, even before `git worktree prune` forgets it.
   if (!existsSync(worktree.path)) return { ok: true, value: { branch: null, status: "" } };
-  const dirty = await readStatus(worktree.path);
-  if (!dirty.ok) return dirty;
 
   const pr = matchingPr(worktree.branch, context.pullRequests);
   const baseBranch = pr?.baseRefName ?? defaultName;
   const baseRef = baseBranch === null ? null : `origin/${baseBranch}`;
   const baseTarget = baseRef === null ? undefined : refs.shas.get(baseRef);
+  // Status, last pushed commit and the distance beyond base are independent: read them at once.
+  const statusPromise = readStatus(worktree.path);
+  const pushedPromise = lastPushedOf(worktree.path, worktree, pr, refs);
+  const baseCountPromise =
+    baseRef !== null && baseTarget !== undefined && worktree.head !== baseTarget
+      ? commitCount(worktree.path, baseTarget, "HEAD")
+      : Promise.resolve(null);
+  const [dirty, pushed, baseCount] = await Promise.all([statusPromise, pushedPromise, baseCountPromise]);
+  if (!dirty.ok) return dirty;
+  if (baseCount !== null && !baseCount.ok) return baseCount;
+  if (!pushed.ok) return pushed;
+
   let baseSha: string | null = null;
   let beyondBase = 0;
+  let needsMergeBase = false;
   if (baseRef !== null && baseTarget !== undefined) {
     if (worktree.head === baseTarget) {
       baseSha = worktree.head;
     } else {
-      const count = await commitCount(worktree.path, baseTarget, "HEAD");
-      if (!count.ok) return count;
-      beyondBase = count.value;
-      if (beyondBase > 0 || dirty.value.state.dirty) {
-        const base = await mergeBase(worktree.path, "HEAD", baseRef);
-        if (!base.ok) return base;
-        baseSha = base.value;
-        if (baseSha === null) beyondBase = 0;
-      }
+      beyondBase = baseCount?.value ?? 0;
+      needsMergeBase = beyondBase > 0 || dirty.value.state.dirty;
     }
   }
-  if (beyondBase === 0 && !dirty.value.state.dirty) return { ok: true, value: { branch: null, status: "" } };
-
-  const pushed = await lastPushedOf(worktree.path, worktree, pr, refs);
-  if (!pushed.ok) return pushed;
-  let unpushedCount = 0;
-  if (pushed.value.lastPushed !== null && pushed.value.lastPushedSha !== worktree.head) {
-    const count = await commitCount(worktree.path, pushed.value.lastPushed, "HEAD");
-    if (!count.ok) return count;
-    unpushedCount = count.value;
+  if (!needsMergeBase && beyondBase === 0 && !dirty.value.state.dirty) {
+    return { ok: true, value: { branch: null, status: "" } };
   }
+
+  const basePromise =
+    needsMergeBase && baseRef !== null ? mergeBase(worktree.path, "HEAD", baseRef) : Promise.resolve(null);
+  const unpushedPromise =
+    pushed.value.lastPushed !== null && pushed.value.lastPushedSha !== worktree.head
+      ? commitCount(worktree.path, pushed.value.lastPushed, "HEAD")
+      : Promise.resolve(null);
+  const [base, unpushed] = await Promise.all([basePromise, unpushedPromise]);
+  if (base !== null && !base.ok) return base;
+  if (unpushed !== null && !unpushed.ok) return unpushed;
+  if (base !== null) {
+    baseSha = base.value;
+    if (baseSha === null) beyondBase = 0;
+  }
+  if (beyondBase === 0 && !dirty.value.state.dirty) return { ok: true, value: { branch: null, status: "" } };
+  const unpushedCount = unpushed?.value ?? 0;
 
   return {
     ok: true,
@@ -249,12 +263,12 @@ export async function localBranchSnapshot(
 
   const branches: LocalBranch[] = [];
   const statuses: Array<[string, string]> = [];
-  for (const worktree of list.value) {
-    const read = await readBranch(worktree, defaultName, context, refs.value);
+  const reads = await mapPool(list.value, (worktree) => readBranch(worktree, defaultName, context, refs.value));
+  for (const [index, read] of reads.entries()) {
     if (!read.ok) return read;
     if (read.value.branch !== null) {
       branches.push(read.value.branch);
-      statuses.push([worktree.path, read.value.status]);
+      statuses.push([list.value[index]!.path, read.value.status]);
     }
   }
   return {

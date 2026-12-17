@@ -17,7 +17,7 @@ import {
   type RepoProbe,
 } from "../github/index.ts";
 import { systemClock, type Clock } from "../clock.ts";
-import { localBranchSnapshot, type LocalBranch, type LocalPullRequest } from "../local/index.ts";
+import { localBranchSnapshot, mapPool, type LocalBranch, type LocalPullRequest } from "../local/index.ts";
 import { parseRepo } from "../repo-id.ts";
 import type { Store } from "../store/index.ts";
 
@@ -91,6 +91,8 @@ export interface PollerDeps {
   store: Store;
   /** Defaults to the read-only GitHub layer; injected in tests. */
   fetchRepo?: (repo: string, owner: string | Promise<string>) => Promise<RepoItems>;
+  /** Reads one repository's Local branches; injected in tests. */
+  localSnapshot?: (store: Store, repo: string) => Promise<LocalRepoSnapshot>;
   fetchProbe?: (repo: string, etag: string | null) => Promise<RepoProbe>;
   fetchItem?: (repo: string, kind: ItemKind, number: number) => Promise<ItemDetail>;
   /** The owner's login, asked for once. */
@@ -166,24 +168,25 @@ function cachedPullRequests(store: Store, repo: string): LocalPullRequest[] {
  * poller runs on its schedule, without keeping state or scheduling anything. */
 export async function localRepoSnapshot(store: Store, repo: string): Promise<LocalRepoSnapshot> {
   const pullRequests = cachedPullRequests(store, repo);
-  const branches: LocalBranch[] = [];
-  const fingerprints: string[] = [];
-  let lastError: string | null = null;
-  for (const path of store.clones(repo)) {
+  const reads = await mapPool(store.clones(repo), async (path) => {
     try {
       const result = await localBranchSnapshot(path, { repository: repo, pullRequests, cachedDefaultBranch: null });
       if (result.ok) {
-        branches.push(...result.value.branches);
-        fingerprints.push(`${path}\0${result.value.fingerprint}`);
-      } else {
-        lastError ??= result.error.message;
-        fingerprints.push(`${path}\0error:${result.error.message}`);
+        return { branches: result.value.branches, fingerprint: `${path}\0${result.value.fingerprint}`, error: null };
       }
+      return { branches: [], fingerprint: `${path}\0error:${result.error.message}`, error: result.error.message };
     } catch (error: unknown) {
       const message = error instanceof Error ? error.message : String(error);
-      lastError ??= message;
-      fingerprints.push(`${path}\0error:${message}`);
+      return { branches: [], fingerprint: `${path}\0error:${message}`, error: message };
     }
+  });
+  const branches: LocalBranch[] = [];
+  const fingerprints: string[] = [];
+  let lastError: string | null = null;
+  for (const read of reads) {
+    branches.push(...read.branches);
+    fingerprints.push(read.fingerprint);
+    lastError ??= read.error;
   }
   return { branches, lastError, fingerprint: fingerprints.join("\n") };
 }
@@ -192,6 +195,7 @@ export function createPoller(deps: PollerDeps): Poller {
   const {
     store,
     fetchRepo = (repo, owner) => githubRepo(repo, owner, undefined, clock),
+    localSnapshot = localRepoSnapshot,
     fetchItem = (repo, kind, number) => githubItem(repo, kind, number, undefined, clock),
     fetchProbe = (repo, etag) => githubProbe(repo, etag, undefined, clock),
     viewer = () => githubViewer(undefined, clock),
@@ -470,13 +474,13 @@ export function createPoller(deps: PollerDeps): Poller {
 
   const pollLocalRepo = async (repo: string): Promise<void> => {
     if (!isTracked(repo)) return;
-    const { branches, lastError, fingerprint } = await localRepoSnapshot(store, repo);
+    const { branches, lastError, fingerprint } = await localSnapshot(store, repo);
     if (!isTracked(repo)) return;
     storeLocal(repo, branches, lastError, fingerprint);
   };
 
   const pollLocalAll = async (): Promise<void> => {
-    for (const repo of tracked()) await pollLocalRepo(repo);
+    await mapPool(tracked(), (repo) => pollLocalRepo(repo));
   };
 
   /** One local pass at a time, in order; a caller joins the queue and never sees a rejection. */
