@@ -7,14 +7,14 @@ import { existsSync } from "node:fs";
 import { basename } from "node:path";
 
 import { readStatus } from "./changes.ts";
-import { gitText, type LocalResult } from "./git.ts";
+import type { LocalResult } from "./git.ts";
 import {
+  cloneRefs,
   commitCount,
-  defaultBranch,
   mergeBase,
   refExists,
-  upstream,
   worktrees,
+  type CloneRefs,
   type Worktree,
 } from "./repo.ts";
 
@@ -79,13 +79,26 @@ interface LastPushed {
   prHeadMissing: boolean;
 }
 
+/** The upstream ref a branch tracks, or null when it has none or the ref is gone. */
+const trackedOf = async (path: string, branch: string | null, refs: CloneRefs): Promise<LocalResult<string | null>> => {
+  const tracked = branch === null ? undefined : refs.upstreams.get(branch);
+  if (tracked === undefined) return { ok: true, value: null };
+  if (refs.shas.has(tracked)) return { ok: true, value: tracked };
+  // The for-each-ref read covered every `origin` ref, so a missing one is gone; any other ref needs git.
+  if (tracked.startsWith("origin/")) return { ok: true, value: null };
+  const exists = await refExists(path, tracked);
+  if (!exists.ok) return exists;
+  return { ok: true, value: exists.value ? tracked : null };
+};
+
 const lastPushedOf = async (
   path: string,
   worktree: Worktree,
   pr: LocalPullRequest | null,
+  refs: CloneRefs,
 ): Promise<LocalResult<LastPushed>> => {
   if (pr === null) {
-    const tracked = await upstream(path);
+    const tracked = await trackedOf(path, worktree.branch, refs);
     if (!tracked.ok) return tracked;
     return { ok: true, value: { lastPushed: tracked.value, fallback: false, prHeadMissing: false } };
   }
@@ -97,12 +110,8 @@ const lastPushedOf = async (
     }
   }
   const originRef = worktree.branch === null ? null : `origin/${worktree.branch}`;
-  if (originRef !== null) {
-    const origin = await refExists(path, originRef);
-    if (!origin.ok) return origin;
-    if (origin.value) {
-      return { ok: true, value: { lastPushed: originRef, fallback: true, prHeadMissing: false } };
-    }
+  if (originRef !== null && refs.shas.has(originRef)) {
+    return { ok: true, value: { lastPushed: originRef, fallback: true, prHeadMissing: false } };
   }
   return { ok: true, value: { lastPushed: null, fallback: false, prHeadMissing: true } };
 };
@@ -116,6 +125,7 @@ const readBranch = async (
   worktree: Worktree,
   defaultName: string | null,
   context: LocalBranchContext,
+  refs: CloneRefs,
 ): Promise<LocalResult<ReadBranch>> => {
   // A prunable worktree has no readable gitdir: show it from the worktree list alone so the owner
   // can remove it, and never run git in it.
@@ -152,9 +162,7 @@ const readBranch = async (
   let baseSha: string | null = null;
   if (baseBranch !== null) {
     const baseRef = `origin/${baseBranch}`;
-    const exists = await refExists(worktree.path, baseRef);
-    if (!exists.ok) return exists;
-    if (exists.value) {
+    if (refs.shas.has(baseRef)) {
       const base = await mergeBase(worktree.path, "HEAD", baseRef);
       if (!base.ok) return base;
       baseSha = base.value;
@@ -169,7 +177,7 @@ const readBranch = async (
   }
   if (beyondBase === 0 && !dirty.value.state.dirty) return { ok: true, value: { branch: null, status: "" } };
 
-  const pushed = await lastPushedOf(worktree.path, worktree, pr);
+  const pushed = await lastPushedOf(worktree.path, worktree, pr, refs);
   if (!pushed.ok) return pushed;
   let unpushedCount = 0;
   if (pushed.value.lastPushed !== null) {
@@ -213,23 +221,15 @@ export async function localBranchSnapshot(
   mainPath: string,
   context: LocalBranchContext,
 ): Promise<LocalResult<LocalBranchSnapshot>> {
-  const list = await worktrees(mainPath);
+  const [list, refs] = await Promise.all([worktrees(mainPath), cloneRefs(mainPath)]);
   if (!list.ok) return list;
-  const originHead = await defaultBranch(mainPath);
-  if (!originHead.ok) return originHead;
-  const refs = await gitText(mainPath, ["rev-parse", "--all"]);
   if (!refs.ok) return refs;
-  const refFingerprint = refs.value
-    .split(/\r?\n/)
-    .filter((line) => line !== "")
-    .sort()
-    .join("\n");
-  const defaultName = originHead.value ?? context.cachedDefaultBranch;
+  const defaultName = refs.value.defaultBranch ?? context.cachedDefaultBranch;
 
   const branches: LocalBranch[] = [];
   const statuses: Array<[string, string]> = [];
   for (const worktree of list.value) {
-    const read = await readBranch(worktree, defaultName, context);
+    const read = await readBranch(worktree, defaultName, context, refs.value);
     if (!read.ok) return read;
     if (read.value.branch !== null) {
       branches.push(read.value.branch);
@@ -238,6 +238,6 @@ export async function localBranchSnapshot(
   }
   return {
     ok: true,
-    value: { branches, fingerprint: JSON.stringify({ branches, refs: refFingerprint, statuses }) },
+    value: { branches, fingerprint: JSON.stringify({ branches, refs: refs.value.fingerprint, statuses }) },
   };
 }

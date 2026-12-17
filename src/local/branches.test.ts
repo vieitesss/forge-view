@@ -264,6 +264,20 @@ test("a prunable worktree is shown marked prunable, and the clone still refreshe
   }
 });
 
+test("a deleted origin upstream ref leaves the branch with no last pushed commit", async () => {
+  gitIn(repo.main, ["update-ref", "-d", "refs/remotes/origin/feature"]);
+  try {
+    expect(only(await read(repo), "feature")).toMatchObject({
+      lastPushed: null,
+      lastPushedFallback: false,
+      prHeadMissing: false,
+      unpushedCount: 0,
+    });
+  } finally {
+    gitIn(repo.main, ["update-ref", "refs/remotes/origin/feature", repo.pushedSha]);
+  }
+});
+
 test("the cached default branch is the base when origin/HEAD is not set", async () => {
   gitIn(repo.main, ["symbolic-ref", "-d", "refs/remotes/origin/HEAD"]);
   try {
