@@ -452,40 +452,6 @@ test("3 and gd focus the patch, never the Files tree", () => {
   expect(holdsKeys(page, "3 Diff")).toBe(true);
 });
 
-test("Tab walks History, Files and the right pane, and Shift+Tab walks them back", () => {
-  const page = show({ columns: 160, rows: 30 });
-  page.store.track("acme/busy");
-  page.store.putItem("acme/busy", 7, withHistory({ files: FILES, commits: [commit(HEAD)] }));
-  page.text();
-  page.app.press("3");
-  expect(holdsKeys(page, "3 Diff")).toBe(true);
-
-  page.app.press("tab");
-  expect(holdsKeys(page, "2 History")).toBe(true);
-  page.app.press("tab");
-  expect(holdsKeys(page, "4 Files")).toBe(true);
-  page.app.press("tab");
-  expect(holdsKeys(page, "3 Diff")).toBe(true);
-
-  page.app.press("shift+tab");
-  expect(holdsKeys(page, "4 Files")).toBe(true);
-  page.app.press("shift+tab");
-  expect(holdsKeys(page, "2 History")).toBe(true);
-  page.app.press("shift+tab");
-  expect(holdsKeys(page, "3 Diff")).toBe(true);
-
-  // A hidden tree is skipped in both directions.
-  page.app.press("F");
-  page.app.press("tab");
-  expect(holdsKeys(page, "2 History")).toBe(true);
-  page.app.press("tab");
-  expect(holdsKeys(page, "3 Diff")).toBe(true);
-  page.app.press("shift+tab");
-  expect(holdsKeys(page, "2 History")).toBe(true);
-  page.app.press("shift+tab");
-  expect(holdsKeys(page, "3 Diff")).toBe(true);
-});
-
 test("below 150 columns Tab and Shift+Tab walk the Diff and its Files tree", () => {
   const page = show({ columns: 120, rows: 30 });
   page.store.track("acme/busy");
@@ -535,25 +501,6 @@ test("below 150 columns Tab outside the Diff does nothing: 1 to 4 and go/gh/gd/g
   page.app.press("g");
   page.app.press("f");
   expect(page.text()).toContain("┏ 4 Files");
-});
-
-test("at 150 columns or wider tab cycles the panes without switching the right pane", () => {
-  const page = show({ columns: 160, rows: 30 });
-  page.store.track("acme/busy");
-  page.store.putItem("acme/busy", 7, detail(fullPR("acme/busy", 7), { comments: notes(12) }));
-
-  // The right pane holds the Overview and the keys from the start.
-  expect(holdsKeys(page, "1 Overview")).toBe(true);
-  expect(page.text()).toContain("Body of 7");
-  page.app.press("tab");
-  expect(holdsKeys(page, "2 History")).toBe(true);
-  expect(page.text()).toContain("Body of 7");
-  page.app.press("tab");
-  expect(holdsKeys(page, "4 Files")).toBe(true);
-  expect(page.text()).toContain("Body of 7");
-  page.app.press("tab");
-  expect(holdsKeys(page, "1 Overview")).toBe(true);
-  expect(page.text()).toContain("Body of 7");
 });
 
 test("j and k scroll the Overview, d and u half a page, gg and G the ends", () => {
@@ -2896,61 +2843,6 @@ test("at 160 columns the left column holds History over Files and the right pane
   expect(page.text()).not.toContain("Body of 7");
 });
 
-test("H hides and shows History, folding it to its title line in place", () => {
-  const page = show({ columns: 160, rows: 30 });
-  page.store.track("acme/busy");
-  page.store.putItem("acme/busy", 7, withHistory({ files: FILES }));
-  page.text();
-  expect(page.text()).toContain("All changes");
-  expect(page.text()).toContain("2 History");
-
-  page.app.press("H");
-  const hidden = page.text();
-  expect(hidden).not.toContain("All changes");
-  // A hidden pane folds to its title line in its own place, above Files.
-  expect(hidden).toContain("─ 2 History");
-  expect(hidden).toContain("4 Files");
-  expect(hidden).toContain("Body of 7");
-  expect(page.store.setting(ITEM_HISTORY_SETTING)).toBe("hidden");
-
-  page.app.press("H");
-  const shown = page.text();
-  expect(shown).toContain("All changes");
-  expect(shown).toContain("2 History");
-  expect(page.store.setting(ITEM_HISTORY_SETTING)).toBe("shown");
-
-  // Beside the open Diff, H folds the History the same way and leaves the left column in place.
-  page.app.press("3");
-  page.text();
-  page.app.press("H");
-  const diff = page.text();
-  expect(diff).not.toContain("All changes");
-  expect(diff).toContain("─ 2 History");
-  expect(diff).toContain("src/app auth.ts");
-});
-
-test("with History hidden, Tab on the wide Diff cycles Files and the right pane", () => {
-  const page = show({ columns: 160, rows: 30 });
-  page.store.track("acme/busy");
-  page.store.putItem("acme/busy", 7, withHistory({ files: FILES, commits: [commit(HEAD)] }));
-  page.text();
-  page.app.press("3");
-  page.text();
-  page.app.press("H");
-  expect(page.text()).not.toContain("All changes");
-  expect(page.text()).toContain("─ 2 History");
-
-  // Files then the right pane, skipping the folded History in both directions.
-  expect(holdsKeys(page, "3 Diff")).toBe(true);
-  page.app.press("tab");
-  expect(holdsKeys(page, "4 Files")).toBe(true);
-  page.app.press("tab");
-  expect(holdsKeys(page, "3 Diff")).toBe(true);
-  page.app.press("shift+tab");
-  expect(holdsKeys(page, "4 Files")).toBe(true);
-  expect(page.store.setting(ITEM_HISTORY_SETTING)).toBe("hidden");
-});
-
 test("the hidden History is remembered across pages, and 2 shows it again focused", () => {
   const store = openStore(":memory:", fakeClock());
   const first = show({ columns: 160, rows: 30, store });
@@ -3255,38 +3147,6 @@ test("a page whose panes hold everything says no mark on any border", () => {
   }
 });
 
-test("< and > move the left column 4 columns, and = puts it back to its share", () => {
-  const page = show({ columns: 200, rows: 24 });
-  page.store.track("acme/busy");
-  page.store.putItem("acme/busy", 7, withHistory());
-
-  // The column opens at the tree's 30% share: 59 of the 198 page columns, plus the blank column.
-  expect(panesOf(page).divider).toBe(60);
-
-  page.app.press(">");
-  expect(panesOf(page).divider).toBe(64);
-  page.app.press("<");
-  expect(panesOf(page).divider).toBe(60);
-  page.app.press("<");
-  expect(panesOf(page).divider).toBe(56);
-
-  page.app.press(">");
-  page.app.press(">");
-  page.app.press(">");
-  page.app.press("=");
-  expect(panesOf(page).divider).toBe(60);
-  expect(page.store.setting("tui.diff.treeWidth")).toBe("");
-
-  // The column stays beside the Diff on the right, and its width keys still act on it.
-  page.app.press("3");
-  page.app.press(">");
-  expect(panesOf(page).divider).toBe(64);
-  expect(page.store.setting("tui.diff.treeWidth")).toBe("63");
-  page.app.press("=");
-  expect(panesOf(page).divider).toBe(60);
-  expect(page.store.setting("tui.diff.treeWidth")).toBe("");
-});
-
 test("the column stops at its 20-column floor, and keeps 40 columns for the right pane", () => {
   // A remembered width of 10 is drawn at 20: the left pane never takes less than that.
   const tight = openStore(":memory:", fakeClock());
@@ -3462,32 +3322,6 @@ test("the column width is the store's: the next Item draws it, and a value that 
   expect(panesOf(other).divider).toBe(60);
 });
 
-test("a press on the divider takes the width, a drag moves it, and letting go ends it", () => {
-  const page = show({ columns: 200, rows: 24 });
-  page.store.track("acme/busy");
-  page.store.putItem("acme/busy", 7, withHistory());
-  expect(panesOf(page).divider).toBe(60);
-
-  // The left button goes down on the divider's own column: the width is the mouse's until it lets go.
-  page.app.input("\x1b[<0;61;10M");
-  page.app.input("\x1b[<64;120;10M");
-  expect(panesOf(page).divider).toBe(60);
-  page.app.input("\x1b[<32;81;10M");
-  expect(panesOf(page).divider).toBe(80);
-
-  // Letting go ends the drag, and remembers the width the column came to.
-  page.app.input("\x1b[<0;81;10m");
-  expect(page.store.setting("tui.diff.treeWidth")).toBe("79");
-
-  // A click off the divider, and a drag no button holds, move nothing.
-  page.app.input("\x1b[<0;40;10M");
-  page.app.input("\x1b[<0;40;10m");
-  expect(panesOf(page).divider).toBe(80);
-  page.app.input("\x1b[<32;140;10M");
-  expect(panesOf(page).divider).toBe(80);
-  expect(page.store.setting("tui.diff.treeWidth")).toBe("79");
-});
-
 test("hiding the column or narrowing below 150 ends a drag, so no release is missed", () => {
   // Switching the right pane leaves the left column in place, so the drag stays the mouse's there.
   const page = show({ columns: 160, rows: 24 });
@@ -3609,8 +3443,11 @@ test("a drag on the column's edge moves the Files tree, and the store keeps the 
   page.app.input(`\x1b[<0;${start + 5};10m`);
   expect(page.store.setting("tui.diff.treeWidth")).toBe("51");
 
-  // A drag with no fresh press on the edge moves nothing, and switching panes does not end a drag
-  // the column still shows.
+  // A click off the divider, a drag with no fresh press on the edge and switching panes all leave
+  // the drag alone: the column still shows.
+  page.app.input(`\x1b[<0;40;10M`);
+  page.app.input(`\x1b[<0;40;10m`);
+  expect(panesOf(page).divider).toBe(start + 4);
   page.app.input(`\x1b[<32;${start + 15};10M`);
   expect(panesOf(page).divider).toBe(start + 4);
   page.app.input(`\x1b[<0;${start + 5};10M`);
@@ -3627,13 +3464,18 @@ test("H and F fold and show their panes from any focus, and hiding the focused p
   page.store.track("acme/busy");
   page.store.putItem("acme/busy", 7, withHistory({ files: FILES, commits: [commit(HEAD)] }));
 
-  // From the right pane, H folds History in place without moving the keys.
+  // From the right pane, H folds History in place to its title line without moving the keys, and H
+  // shows it again.
   expect(holdsKeys(page, "1 Overview")).toBe(true);
   page.app.press("H");
-  expect(page.text()).toContain("2 History");
+  expect(page.text()).toContain("─ 2 History");
   expect(page.text()).not.toContain("All changes");
   expect(holdsKeys(page, "1 Overview")).toBe(true);
   expect(page.store.setting("tui.item.history")).toBe("hidden");
+  page.app.press("H");
+  expect(page.text()).toContain("All changes");
+  expect(page.store.setting("tui.item.history")).toBe("shown");
+  page.app.press("H");
 
   // F folded from the right pane hides Files too, and both hidden leaves the rail with H and F.
   page.app.press("F");
@@ -3658,6 +3500,17 @@ test("H and F fold and show their panes from any focus, and hiding the focused p
   expect(holdsKeys(page, "2 History")).toBe(true);
   page.app.press("H");
   expect(holdsKeys(page, "1 Overview")).toBe(true);
+  page.app.press("2");
+  expect(holdsKeys(page, "2 History")).toBe(true);
+  expect(page.store.setting("tui.item.history")).toBe("shown");
+
+  // Beside the open Diff, H folds History and hands it the keys, and 2 shows History focused again.
+  page.app.press("3");
+  page.app.press("2");
+  expect(holdsKeys(page, "2 History")).toBe(true);
+  page.app.press("H");
+  expect(page.text()).toContain("─ 2 History");
+  expect(holdsKeys(page, "3 Diff")).toBe(true);
   page.app.press("2");
   expect(holdsKeys(page, "2 History")).toBe(true);
   expect(page.store.setting("tui.item.history")).toBe("shown");
@@ -3749,6 +3602,7 @@ test("tab walks History, Files and the right pane, skipping hidden panes, and Sh
 
   page.app.press("tab");
   expect(holdsKeys(page, "2 History")).toBe(true);
+  expect(page.text()).toContain("Body of 7");
   page.app.press("tab");
   expect(holdsKeys(page, "4 Files")).toBe(true);
   page.app.press("tab");
@@ -3772,6 +3626,14 @@ test("tab walks History, Files and the right pane, skipping hidden panes, and Sh
   expect(holdsKeys(page, "1 Overview")).toBe(true);
   page.app.press("tab");
   expect(holdsKeys(page, "1 Overview")).toBe(true);
+
+  // With Files hidden and History shown, tab skips Files both ways.
+  page.app.press("2");
+  expect(holdsKeys(page, "2 History")).toBe(true);
+  page.app.press("tab");
+  expect(holdsKeys(page, "1 Overview")).toBe(true);
+  page.app.press("shift+tab");
+  expect(holdsKeys(page, "2 History")).toBe(true);
 });
 
 test("Files enter opens the Diff at the file, also over the Overview, and moving in Files leaves the Overview", () => {
@@ -3799,16 +3661,28 @@ test("Files enter opens the Diff at the file, also over the Overview, and moving
   expect(page.text()).toContain("same line");
 });
 
-test("one left column width moves with < > = and drag whatever shows on either side, and the rail has none", () => {
+test("one left column width moves with < > = whatever shows on either side, and the rail has none", () => {
   const page = show({ columns: 200, rows: 30 });
   page.store.track("acme/busy");
   page.store.putItem("acme/busy", 7, withHistory({ files: FILES, commits: [commit(HEAD)] }));
 
-  // With the Overview on the right and both left panes shown, > moves the single width.
+  // With the Overview on the right and both left panes shown, < and > move the single width, and =
+  // puts it back to its share.
   expect(panesOf(page).divider).toBe(60);
+  page.app.press("<");
+  expect(panesOf(page).divider).toBe(56);
+  expect(page.store.setting("tui.diff.treeWidth")).toBe("55");
+  page.app.press("=");
+  expect(panesOf(page).divider).toBe(60);
+  expect(page.store.setting("tui.diff.treeWidth")).toBe("");
   page.app.press(">");
   expect(panesOf(page).divider).toBe(64);
   expect(page.store.setting("tui.diff.treeWidth")).toBe("63");
+  page.app.press(">");
+  expect(panesOf(page).divider).toBe(68);
+  page.app.press("=");
+  expect(panesOf(page).divider).toBe(60);
+  page.app.press(">");
   page.app.press(">");
   expect(panesOf(page).divider).toBe(68);
 
