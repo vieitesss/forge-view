@@ -2,7 +2,7 @@
 // under the body, the footer, the box `y` raises, and the help box `?` opens. Every screen shares
 // these, so they live here rather than in each one.
 
-import { drawBox, paint, split, text, truncate, widthOf, wrap, type Frame, type Key, type Rect } from "tui";
+import { drawBox, paint, split, text, truncate, widthOf, wrap, type Frame, type Key, type Rect, type StyleInput } from "tui";
 
 import type { Clock } from "../clock.ts";
 import { ago } from "../home.ts";
@@ -150,12 +150,12 @@ export function footerHints(own: string, tail: string, columns: number): string 
   return [...kept, ...keptTail].join(SEPARATOR);
 }
 
-/** What a pane says around its border: its name on the top border (or none), the key hint that name
- * opens with, and whether the keys are in it. */
+/** What a pane says around its border: its title on the top border (or none), the key hint a plain
+ * title opens with, and whether the keys are in it. */
 export interface Pane {
-  title?: string;
-  /** The number a tab's title starts with, which is the key that opens it: drawn bold, as the tab row
-   * drew it, so it never reads as part of the count beside it. */
+  title?: PaneTitle;
+  /** The number a plain tab title starts with, which is the key that opens it: drawn bold, as the tab
+   * row drew it, so it never reads as part of the count beside it. */
   hint?: string;
   focused: boolean;
 }
@@ -185,28 +185,35 @@ export function coverPanes(frame: Frame): void {
 }
 
 /**
- * A pane in a split: square corners, its name on the top border, and the keys' pane told apart from
- * the other. The focused pane's border is heavy and in the accent tone; the other's is single and
- * muted. No pane has the keys while a box that takes them is open over it, so each one draws as the
- * unfocused pane does and the box is what the heavy border marks. Every screen that splits its body
- * draws each half through this, so a split reads the same everywhere.
+ * A pane in a split: square corners, its title on the top border, and the keys' pane told apart
+ * from the other. The focused pane's border is heavy and in the accent tone; the other's is single
+ * and muted. No pane has the keys while a box that takes them is open over it, so each one draws as
+ * the unfocused pane does and the box is what the heavy border marks. Every screen that splits its
+ * body draws each half through this, so a split reads the same everywhere.
  */
 export function drawPane(frame: Frame, rect: Rect, pane: Pane): Rect {
   const { styles, theme } = frame;
   // The box over the panes is where the keys went: no pane draws as though it had them.
   const focused = pane.focused && !covered.has(frame);
   const ink = focused ? theme.primary : theme.muted;
+  const title = pane.title ?? "";
+  const words = paneTitleWords(title);
   const inner = drawBox(frame.cells, rect, {
     border: focused ? "heavy" : "single",
     style: styles.style(focused ? theme.border : theme.muted),
-    title: pane.title ?? "",
+    title: words,
     titleStyle: styles.style(ink),
   });
-  // The title's hint is a key, as a list's shortcut is: written over the title's first columns in the
-  // same ink, bold. `drawBox` cuts the title to the border it writes on, so the hint is cut with it.
-  const hint = pane.hint ?? "";
-  if (hint !== "" && pane.title?.startsWith(hint) && rect.columns > 4) {
-    text(frame, rect.x + 2, rect.y, truncate(pane.title, rect.columns - 4).slice(0, hint.length), styles.style({ ...ink, bold: true }), rect);
+  if (typeof title === "object") {
+    if (rect.columns > 4) drawTabTitle(frame, rect, title, ink);
+  } else {
+    // The title's hint is a key, as a list's shortcut is: written over the title's first columns in
+    // the same ink, bold. `drawBox` cuts the title to the border it writes on, so the hint is cut
+    // with it.
+    const hint = pane.hint ?? "";
+    if (hint !== "" && title.startsWith(hint) && rect.columns > 4) {
+      text(frame, rect.x + 2, rect.y, truncate(title, rect.columns - 4).slice(0, hint.length), styles.style({ ...ink, bold: true }), rect);
+    }
   }
   return inner;
 }
@@ -220,9 +227,66 @@ export interface TabTitle {
   words: string;
 }
 
-/** A tab title's words on one line: `1 Overview`, `2 History · 27`. */
-export function titleLine(title: TabTitle): string {
-  return `${title.number} ${title.words}`;
+/** One tab in a pane's title that names several. */
+export interface PaneTab {
+  title: TabTitle;
+  /** Whether the pane shows this tab: its number and words take a background from the palette. */
+  shown: boolean;
+}
+
+/** A pane title that names several tabs, as `1 Overview · 3 Diff`; the shown tab's own title carries
+ * the palette's focus background whichever pane has the keys. */
+export interface TabbedTitle {
+  tabs: readonly PaneTab[];
+}
+
+/** What a pane's top border says: plain words, one tab's title, or several tabs. */
+export type PaneTitle = string | TabTitle | TabbedTitle;
+
+/** The words a pane title draws: plain text as it stands, `1 Overview`, or `1 Overview · 3 Diff`. */
+export function paneTitleWords(title: PaneTitle): string {
+  if (typeof title === "string") return title;
+  if (!("tabs" in title)) return `${title.number} ${title.words}`;
+  return title.tabs.map((tab) => titleLine(tab.title)).join(" · ");
+}
+
+/** Repaints a tabbed title over the plain words `drawBox` wrote, keeping each number bold and the
+ * shown tab's segment on the palette's focus background where the border's room still holds it. */
+function drawTabTitle(frame: Frame, rect: Rect, title: TabTitle | TabbedTitle, ink: StyleInput): void {
+  const { styles } = frame;
+  const room = rect.columns - 4;
+  const parts: readonly { words: string; style: StyleInput }[] =
+    "tabs" in title
+      ? title.tabs.flatMap((tab, index) => {
+          const band = tab.shown ? { ...ink, bg: palette().focusBg } : ink;
+          const parts: { words: string; style: StyleInput }[] = [];
+          if (index > 0) parts.push({ words: " · ", style: ink });
+          parts.push({ words: tab.title.number, style: { ...band, bold: true } });
+          parts.push({ words: ` ${tab.title.words}`, style: band });
+          return parts;
+        })
+      : [
+          { words: title.number, style: { ...ink, bold: true } },
+          { words: ` ${title.words}`, style: ink },
+        ];
+  const cut = parts.reduce((sum, part) => sum + widthOf(part.words), 0) > room;
+  let left = cut ? room - 1 : room;
+  let x = rect.x + 2;
+  for (const part of parts) {
+    if (left <= 0) break;
+    const visible = widthOf(part.words) <= left ? part.words : truncate(part.words, left, "");
+    if (visible === "") break;
+    const cells = widthOf(visible);
+    text(frame, x, rect.y, visible, styles.style(part.style), rect);
+    x += cells;
+    left -= cells;
+  }
+  if (cut) text(frame, x, rect.y, "…", styles.style(ink), rect);
+}
+
+/** A tab title's words on one line: `1 Overview`, `2 History · 27`; several tabs join with ` · `. */
+export function titleLine(title: TabTitle | TabbedTitle): string {
+  return paneTitleWords(title);
 }
 
 /**
@@ -241,6 +305,37 @@ export function drawClosedTab(frame: Frame, rect: Rect, title: TabTitle): void {
   const words = truncate(titleLine(title), across - 4);
   text(frame, rect.x + 1, rect.y, ` ${words} `, muted, rect);
   text(frame, rect.x + 2, rect.y, words.slice(0, title.number.length), styles.style({ ...theme.muted, bold: true }), rect);
+}
+
+/**
+ * The rail a left column becomes when every pane it holds hides: one cell wide, its keys down its
+ * first column — the first at the top, the second at the middle — each with a muted line under it
+ * down to the next. A rail too short for a middle row keeps the top key alone, with its line under
+ * it to the foot.
+ */
+export function drawRail(frame: Frame, rect: Rect, keys: readonly string[]): void {
+  if (rect.columns <= 0 || rect.rows <= 0 || keys.length === 0) return;
+  const { styles, theme } = frame;
+  const cell: Rect = { x: rect.x, y: rect.y, columns: 1, rows: rect.rows };
+  const line = styles.style(theme.muted);
+  const key = styles.style({ ...theme.muted, bold: true });
+  const draw = (at: number, words: string, style: number): void => {
+    text(frame, rect.x, rect.y + at, words, style, cell);
+  };
+  const down = (from: number, to: number): void => {
+    for (let at = from; at < to; at += 1) draw(at, "│", line);
+  };
+  const top = keys[0]!;
+  const middle = keys[1];
+  draw(0, top, key);
+  if (middle === undefined || rect.rows < 2) {
+    down(1, rect.rows);
+    return;
+  }
+  const at = Math.floor(rect.rows / 2);
+  down(1, at);
+  draw(at, middle, key);
+  down(at + 1, rect.rows);
 }
 
 /** How far a boxed pane is scrolled, and the title already on its top border: the lines it leaves out

@@ -2,7 +2,7 @@ import { afterEach, expect, test } from "bun:test";
 import { createTestApp, text, widthOf, type Frame, type Rect } from "tui";
 
 import type { PollerStatus } from "../poller/index.ts";
-import { commonHints, cornerText, coverPanes, drawClosedTab, drawCopied, drawFloatingBox, drawHelp, drawNotice, drawPane, drawPaneMarks, drawTabRow, errorNotice, footerHints, heldNotice, heldNoticeWords, noticeOf, resetPanes, splitPanes, type HelpView } from "./chrome.ts";
+import { commonHints, cornerText, coverPanes, drawClosedTab, drawCopied, drawFloatingBox, drawHelp, drawNotice, drawPane, drawPaneMarks, drawRail, drawTabRow, errorNotice, footerHints, heldNotice, heldNoticeWords, noticeOf, resetPanes, splitPanes, type HelpView } from "./chrome.ts";
 import { DARK, LIGHT, usePalette } from "./palette.ts";
 
 /** Each test draws in the light scheme, whatever one it switched to. */
@@ -92,6 +92,106 @@ test("a mark the title pushes right keeps its `…` rather than running into the
   // The title holds the border's left cells, so the mark starts past it with nine cells left: it is
   // cut to those, and says so, instead of running under the corner and losing the words' own cut.
   expect(app.screen()[0]).toBe("┏ Overview ↑ 3 mor…┓");
+});
+
+test("a pane title names its tabs, the shown one tinted from the palette whichever pane has the keys", () => {
+  const shown = (focused: boolean): ReturnType<typeof createTestApp> => {
+    const app = createTestApp({
+      columns: 46,
+      rows: 4,
+      view: (frame: Frame) => {
+        drawPane(frame, frame.rect, {
+          title: {
+            tabs: [
+              { title: { number: "1", words: "Overview" }, shown: false },
+              { title: { number: "3", words: "Diff" }, shown: true },
+            ],
+          },
+          focused,
+        });
+      },
+      keys: () => false,
+    });
+    app.settle();
+    return app;
+  };
+
+  for (const focused of [true, false]) {
+    const app = shown(focused);
+    const row = app.screen()[0]!;
+    expect(row).toContain(`${focused ? "┏" : "┌"} 1 Overview · 3 Diff `);
+    const overview = row.indexOf("1 Overview");
+    const diff = row.indexOf("3 Diff");
+    for (let x = overview; x < overview + "1 Overview".length; x += 1) expect(app.cell(x, 0).bg).toBe("default");
+    for (let x = diff; x < diff + "3 Diff".length; x += 1) expect(app.cell(x, 0).bg).toBe(LIGHT.focusBg);
+    expect(app.cell(row.indexOf("·"), 0).bg).toBe("default");
+    expect(app.cell(diff, 0).bold).toBe(true);
+  }
+});
+
+test("a tabbed title cut at narrow widths keeps its ellipsis and tints only the shown part that fits", () => {
+  const pane = (columns: number, shown: 0 | 1): ReturnType<typeof createTestApp> => {
+    const app = createTestApp({
+      columns,
+      rows: 4,
+      view: (frame: Frame) => {
+        drawPane(frame, frame.rect, {
+          title: {
+            tabs: [
+              { title: { number: "1", words: "Overview" }, shown: shown === 0 },
+              { title: { number: "3", words: "Diff" }, shown: shown === 1 },
+            ],
+          },
+          focused: true,
+        });
+      },
+      keys: () => false,
+    });
+    app.settle();
+    return app;
+  };
+
+  const first = pane(12, 0);
+  expect(first.screen()[0]).toBe("┏ 1 Overv… ┓");
+  for (let x = 2; x <= 8; x += 1) expect(first.cell(x, 0).bg).toBe(LIGHT.focusBg);
+  expect(first.cell(9, 0).text).toBe("…");
+  expect(first.cell(9, 0).bg).toBe("default");
+
+  const hidden = pane(12, 1);
+  expect(hidden.screen()[0]).toBe("┏ 1 Overv… ┓");
+  for (let x = 0; x < 12; x += 1) expect(hidden.cell(x, 0).bg).toBe("default");
+
+  const partial = pane(19, 1);
+  expect(partial.screen()[0]).toBe("┏ 1 Overview · 3… ┓");
+  const three = partial.screen()[0]!.indexOf("3");
+  expect(partial.cell(three, 0).bg).toBe(LIGHT.focusBg);
+  expect(partial.cell(three + 1, 0).text).toBe("…");
+  expect(partial.cell(three + 1, 0).bg).toBe("default");
+});
+
+test("the rail holds H at its top and F at its middle, each with a line under it, and H alone without F", () => {
+  const rail = (rows: number, keys: readonly string[]): ReturnType<typeof createTestApp> => {
+    const app = createTestApp({
+      columns: 6,
+      rows,
+      view: (frame: Frame) => drawRail(frame, { x: 1, y: 0, columns: 1, rows }, keys),
+      keys: () => false,
+    });
+    app.settle();
+    return app;
+  };
+  const column = (app: ReturnType<typeof createTestApp>, rows: number): string =>
+    Array.from({ length: rows }, (_, y) => app.cell(1, y).text).join("");
+
+  const both = rail(5, ["H", "F"]);
+  expect(column(both, 5)).toBe("H│F││");
+  expect(both.cell(1, 0).bold).toBe(true);
+  expect(both.cell(1, 0).dim).toBe(true);
+  expect(both.cell(1, 1).bold).toBe(false);
+  expect(both.cell(1, 1).dim).toBe(true);
+  expect(column(rail(4, ["H", "F"]), 4)).toBe("H│F│");
+  expect(column(rail(4, ["H"]), 4)).toBe("H│││");
+  expect(column(rail(1, ["H", "F"]), 1)).toBe("H");
 });
 
 test("a box that takes the keys refuses panes nothing told the keys had left them", () => {
