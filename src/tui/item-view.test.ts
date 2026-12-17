@@ -185,7 +185,13 @@ const show = (
 };
 
 /** Whether the pane titled `title` draws the heavy border that says it holds the keys. */
-const holdsKeys = (page: Page, title: string): boolean => page.screen().some((line) => line.includes(`┏ ${title}`));
+const holdsKeys = (page: Page, title: string): boolean =>
+  page.screen().some((line, y) => {
+    const at = line.indexOf(title);
+    if (at < 0) return false;
+    if (line.slice(Math.max(0, at - 2), at).includes("┏")) return true;
+    return line.includes("┏") && page.app.cell(at, y).bg === palette().focusBg;
+  });
 
 test("a PR's page draws the header, its tabs and its body", () => {
   const page = show();
@@ -325,9 +331,8 @@ test("the page has no tab row: one blank row under the header, then the tabs in 
     return found;
   };
 
-  // Each tab is titled exactly once, in its own place in the order: open in a box on a wide page, or
-  // folded to a line above or below the one open tab on a narrow one, or beside its sibling pane.
-  for (const columns of [120, 200]) {
+  // Below 150 columns each tab is titled exactly once, as folded lines around the open one.
+  for (const columns of [120]) {
     const page = paged(columns);
     expect(tabsOf(page), `${columns} columns`).toEqual(["1 Overview", "2 History", "3 Diff"]);
     page.app.press("2");
@@ -346,12 +351,19 @@ test("the page has no tab row: one blank row under the header, then the tabs in 
   expect(narrow.app.cell(lines[folded]!.indexOf("Overview"), folded).bold).toBe(false);
   expect(narrow.app.cell(lines[folded]!.indexOf("Overview"), folded).dim).toBe(true);
 
+  // At 150 columns or wider the title names the two right tabs on one line and the two left panes
+  // on their own boxes: History on top, Files below.
   const wide = paged(200);
   const beside = wide.screen();
-  const panes = beside.findIndex((line) => line.includes("2 History") && /[┌┏]/u.test(line));
-  expect(wide.app.cell(beside[panes]!.indexOf("2 History"), panes).bold).toBe(true);
-  expect(wide.app.cell(beside[panes]!.indexOf("History"), panes).bold).toBe(false);
-  expect(wide.app.cell(beside[panes]!.indexOf("History"), panes).dim).toBe(true);
+  const historyLine = beside.findIndex((line) => line.includes("2 History") && /[┌┏]/u.test(line));
+  const filesLine = beside.findIndex((line, y) => y > historyLine && line.includes("4 Files") && /[┌┏]/u.test(line));
+  expect(historyLine).toBeGreaterThan(0);
+  expect(filesLine).toBeGreaterThan(historyLine);
+  expect(beside[historyLine]).toContain("1 Overview · 3 Diff");
+  expect(wide.app.cell(beside[historyLine]!.indexOf("History"), historyLine).bold).toBe(false);
+  expect(wide.app.cell(beside[historyLine]!.indexOf("History"), historyLine).dim).toBe(true);
+  expect(wide.app.cell(beside[historyLine]!.indexOf("Overview"), historyLine).bg).toBe(LIGHT.focusBg);
+  expect(wide.app.cell(beside[historyLine]!.indexOf("3 Diff"), historyLine).bg).not.toBe(LIGHT.focusBg);
 });
 
 test("1, 2 and 3 switch tabs, and so do go, gh and gd", () => {
@@ -440,7 +452,7 @@ test("3 and gd focus the patch, never the Files tree", () => {
   expect(holdsKeys(page, "3 Diff")).toBe(true);
 });
 
-test("Tab walks the Diff's panes Files, Diff, History, and Shift+Tab walks them back", () => {
+test("Tab walks History, Files and the right pane, and Shift+Tab walks them back", () => {
   const page = show({ columns: 160, rows: 30 });
   page.store.track("acme/busy");
   page.store.putItem("acme/busy", 7, withHistory({ files: FILES, commits: [commit(HEAD)] }));
@@ -525,19 +537,23 @@ test("below 150 columns Tab outside the Diff does nothing: 1 to 4 and go/gh/gd/g
   expect(page.text()).toContain("┏ 4 Files");
 });
 
-test("at 150 columns or wider tab moves the keys between the Overview and the History, switching no tab", () => {
+test("at 150 columns or wider tab cycles the panes without switching the right pane", () => {
   const page = show({ columns: 160, rows: 30 });
   page.store.track("acme/busy");
   page.store.putItem("acme/busy", 7, detail(fullPR("acme/busy", 7), { comments: notes(12) }));
 
-  // The Overview has the keys, so the History's cursor wears no band.
-  expect(bandedRows(page)).toEqual([]);
-  page.app.press("tab");
-  expect(bandOf(page)).toContain("All changes");
-  // The tab on screen is still the Overview.
+  // The right pane holds the Overview and the keys from the start.
+  expect(holdsKeys(page, "1 Overview")).toBe(true);
   expect(page.text()).toContain("Body of 7");
   page.app.press("tab");
-  expect(bandedRows(page)).toEqual([]);
+  expect(holdsKeys(page, "2 History")).toBe(true);
+  expect(page.text()).toContain("Body of 7");
+  page.app.press("tab");
+  expect(holdsKeys(page, "4 Files")).toBe(true);
+  expect(page.text()).toContain("Body of 7");
+  page.app.press("tab");
+  expect(holdsKeys(page, "1 Overview")).toBe(true);
+  expect(page.text()).toContain("Body of 7");
 });
 
 test("j and k scroll the Overview, d and u half a page, gg and G the ends", () => {
@@ -1459,18 +1475,6 @@ test("the Overview's footer keeps its first keys, the help and the way out at 80
   expect([...footer].length).toBeLessThanOrEqual(80);
 });
 
-test("the split keys are in the footer only while the two panes show", () => {
-  const narrow = show({ columns: 120, rows: 30 });
-  narrow.store.track("acme/busy");
-  narrow.store.putItem("acme/busy", 7, detail(fullPR("acme/busy", 7)));
-  expect(narrow.screen().at(-1)).not.toContain("< > = split");
-
-  const wide = show({ columns: 150, rows: 30 });
-  wide.store.track("acme/busy");
-  wide.store.putItem("acme/busy", 7, detail(fullPR("acme/busy", 7)));
-  expect(wide.screen().at(-1)).toContain("< > = split");
-});
-
 test("the Diff tab draws the PR's changed files", () => {
   const page = show();
   page.store.track("acme/busy");
@@ -1771,6 +1775,9 @@ const FIRST_ENTRY = "test(github): cover two installations";
 const bandOf = (page: Page): string => {
   const lines = page.screen();
   for (let y = 0; y < lines.length; y += 1) {
+    // The right pane's shown tab carries the same background on its border line; the cursor's band is
+    // a row inside a box, between its borders.
+    if (!/^[│┃]/u.test(lines[y]!.trimStart())) continue;
     for (let x = 0; x < (lines[y]?.length ?? 0); x += 1) {
       if (page.app.cell(x, y).bg === palette().focusBg) return lines[y]!.trimStart().replace(/^[┃│]/u, "");
     }
@@ -1783,6 +1790,7 @@ const bandedRows = (page: Page): number[] => {
   const lines = page.screen();
   const at: number[] = [];
   for (let y = 0; y < lines.length; y += 1) {
+    if (!/^[│┃]/u.test(lines[y]!.trimStart())) continue;
     for (let x = 0; x < (lines[y]?.length ?? 0); x += 1) {
       if (page.app.cell(x, y).bg === palette().focusBg) {
         at.push(y);
@@ -2346,6 +2354,428 @@ test("the Note composer over the Diff draws the whole screen", () => {
   `);
 });
 
+/** The whole screen of a wide PR with History, Files and the Diff's files in force. */
+const widePR = (columns: number): Page => {
+  const page = show({ columns, rows: 16 });
+  page.store.track("acme/busy");
+  page.store.putItem("acme/busy", 7, withHistory({ files: FILES, commits: [commit(HEAD)] }));
+  return page;
+};
+
+/** The whole screen of a wide Issue with its History. */
+const wideIssue = (columns: number): Page => {
+  const page = show({ columns, rows: 16, number: 12 });
+  page.store.track("acme/busy");
+  page.store.putItem("acme/busy", 12, detail(fullIssue("acme/busy", 12, { body: "Body of 12" }), { comments: notes(3) }));
+  return page;
+};
+
+const whole = (page: Page): string => page.screen().map((line) => line.trimEnd()).join("\n");
+
+test("at 150 columns the PR page draws the whole screen with both panes, each hidden and both hidden", () => {
+  const page = widePR(150);
+  expect(whole(page)).toMatchInlineSnapshot(`
+    "Home › acme/busy#7                                                                                                                          reloading…
+      open  acme/busy#7                                                                                                           owner · updated 6m ago
+     PR 7
+      review needed
+
+     ┌ 2 History · 5 ───────────────────────────┐ ┏ 1 Overview · 3 Diff ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
+     │   All changes                           │ ┃Body of 7                                                                                            ┃
+     │  │                                       │ ┃                                                                                                     ┃
+     └──────────── ↓ 18 more lines ─────────────┘ ┃                                                                                                     ┃
+     ┌ 4 Files ─────────────────────────────────┐ ┃                                                                                                     ┃
+     │                                     +3 −3│ ┃                                                                                                     ┃
+     │▾ src/                                    │ ┃                                                                                                     ┃
+     │    app auth.ts                      +1 −1│ ┃                                                                                                     ┃
+     └───────────── ↓ 2 more lines ─────────────┘ ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛
+    ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+    1/2/3/4 panes · tab focus · H history · F files · j k scroll · w wrap · L Links (0) · o y link · R reload · / search · ? help · q back"
+  `);
+  page.app.press("3");
+  expect(whole(page)).toMatchInlineSnapshot(`
+    "Home › acme/busy#7                                                                                                                          reloading…
+      open  acme/busy#7                                                                                                           owner · updated 6m ago
+     PR 7
+      review needed
+
+     ┌ 2 History · 5 ───────────────────────────┐ ┏ 1 Overview · 3 Diff ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
+     │   All changes                           │ ┃▾ src/app auth.ts                                                                               +1 −1┃
+     │  │                                       │ ┃@@ -1,3 +1,4 @@                                                                                      ┃
+     └──────────── ↓ 18 more lines ─────────────┘ ┃   1    1  same line                                                                                 ┃
+     ┌ 4 Files ─────────────────────────────────┐ ┃   2      -old line                                                                                  ┃
+     │                                     +3 −3│ ┃        2 +new line                                                                                  ┃
+     │▾ src/                                    │ ┃        3 +extra line                                                                                ┃
+     │    app auth.ts                      +1 −1│ ┃        4 +word0 word1 word2 word3 word4 word5 word6 word7 word8 word9 word10 word11 word12 word13 w»┃
+     └───────────── ↓ 2 more lines ─────────────┘ ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ ↓ 37 more lines ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛
+    ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+    j k scroll · space fold · n N box · ] [ file · } { hunk · s split · V select · c note · w wrap · o y link · R reload · / search · ? help · q back"
+  `);
+
+  page.app.press("1");
+  page.app.press("H");
+  expect(whole(page)).toMatchInlineSnapshot(`
+    "Home › acme/busy#7                                                                                                                          reloading…
+      open  acme/busy#7                                                                                                           owner · updated 6m ago
+     PR 7
+      review needed
+
+     ─ 2 History · 5 ──────────────────────────── ┏ 1 Overview · 3 Diff ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
+     ┌ 4 Files ─────────────────────────────────┐ ┃Body of 7                                                                                            ┃
+     │                                     +3 −3│ ┃                                                                                                     ┃
+     │▾ src/                                    │ ┃                                                                                                     ┃
+     │    app auth.ts                      +1 −1│ ┃                                                                                                     ┃
+     │    other.ts                         +1 −1│ ┃                                                                                                     ┃
+     │  pnpm-lock.yaml                     +1 −1│ ┃                                                                                                     ┃
+     │                                          │ ┃                                                                                                     ┃
+     └──────────────────────────────────────────┘ ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛
+    ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+    1/2/3/4 panes · tab focus · H history · F files · j k scroll · w wrap · L Links (0) · o y link · R reload · / search · ? help · q back"
+  `);
+  page.app.press("3");
+  expect(whole(page)).toMatchInlineSnapshot(`
+    "Home › acme/busy#7                                                                                                                          reloading…
+      open  acme/busy#7                                                                                                           owner · updated 6m ago
+     PR 7
+      review needed
+
+     ─ 2 History · 5 ──────────────────────────── ┏ 1 Overview · 3 Diff ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
+     ┌ 4 Files ─────────────────────────────────┐ ┃▾ src/app auth.ts                                                                               +1 −1┃
+     │                                     +3 −3│ ┃@@ -1,3 +1,4 @@                                                                                      ┃
+     │▾ src/                                    │ ┃   1    1  same line                                                                                 ┃
+     │    app auth.ts                      +1 −1│ ┃   2      -old line                                                                                  ┃
+     │    other.ts                         +1 −1│ ┃        2 +new line                                                                                  ┃
+     │  pnpm-lock.yaml                     +1 −1│ ┃        3 +extra line                                                                                ┃
+     │                                          │ ┃        4 +word0 word1 word2 word3 word4 word5 word6 word7 word8 word9 word10 word11 word12 word13 w»┃
+     └──────────────────────────────────────────┘ ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ ↓ 37 more lines ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛
+    ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+    j k scroll · space fold · n N box · ] [ file · } { hunk · s split · V select · c note · w wrap · o y link · R reload · / search · ? help · q back"
+  `);
+
+  page.app.press("1");
+  page.app.press("H");
+  page.app.press("F");
+  expect(whole(page)).toMatchInlineSnapshot(`
+    "Home › acme/busy#7                                                                                                                          reloading…
+      open  acme/busy#7                                                                                                           owner · updated 6m ago
+     PR 7
+      review needed
+
+     ┌ 2 History · 5 ───────────────────────────┐ ┏ 1 Overview · 3 Diff ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
+     │   All changes                           │ ┃Body of 7                                                                                            ┃
+     │  │                                       │ ┃                                                                                                     ┃
+     │   Fix the thing                         │ ┃                                                                                                     ┃
+     │  │ a1b2c3d  owner · 6m ago               │ ┃                                                                                                     ┃
+     │  │                                       │ ┃                                                                                                     ┃
+     │▾  alambike · changes requested    5h ago│ ┃                                                                                                     ┃
+     └──────────── ↓ 14 more lines ─────────────┘ ┃                                                                                                     ┃
+     ─ 4 Files ────────────────────────────────── ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛
+    ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+    1/2/3/4 panes · tab focus · H history · F files · j k scroll · w wrap · L Links (0) · o y link · R reload · / search · ? help · q back"
+  `);
+  page.app.press("3");
+  expect(whole(page)).toMatchInlineSnapshot(`
+    "Home › acme/busy#7                                                                                                                          reloading…
+      open  acme/busy#7                                                                                                           owner · updated 6m ago
+     PR 7
+      review needed
+
+     ┌ 2 History · 5 ───────────────────────────┐ ┏ 1 Overview · 3 Diff ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
+     │   All changes                           │ ┃▾ src/app auth.ts                                                                               +1 −1┃
+     │  │                                       │ ┃@@ -1,3 +1,4 @@                                                                                      ┃
+     │   Fix the thing                         │ ┃   1    1  same line                                                                                 ┃
+     │  │ a1b2c3d  owner · 6m ago               │ ┃   2      -old line                                                                                  ┃
+     │  │                                       │ ┃        2 +new line                                                                                  ┃
+     │▾  alambike · changes requested    5h ago│ ┃        3 +extra line                                                                                ┃
+     └──────────── ↓ 14 more lines ─────────────┘ ┃        4 +word0 word1 word2 word3 word4 word5 word6 word7 word8 word9 word10 word11 word12 word13 w»┃
+     ─ 4 Files ────────────────────────────────── ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ ↓ 37 more lines ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛
+    ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+    j k scroll · space fold · n N box · ] [ file · } { hunk · s split · V select · c note · w wrap · o y link · R reload · / search · ? help · q back"
+  `);
+
+  page.app.press("1");
+  page.app.press("H");
+  expect(whole(page)).toMatchInlineSnapshot(`
+    "Home › acme/busy#7                                                                                                                          reloading…
+      open  acme/busy#7                                                                                                           owner · updated 6m ago
+     PR 7
+      review needed
+
+     H ┏ 1 Overview · 3 Diff ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
+     │ ┃Body of 7                                                                                                                                       ┃
+     │ ┃                                                                                                                                                ┃
+     │ ┃                                                                                                                                                ┃
+     F ┃                                                                                                                                                ┃
+     │ ┃                                                                                                                                                ┃
+     │ ┃                                                                                                                                                ┃
+     │ ┃                                                                                                                                                ┃
+     │ ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛
+    ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+    1/2/3/4 panes · tab focus · H history · F files · j k scroll · w wrap · L Links (0) · o y link · R reload · / search · ? help · q back"
+  `);
+  page.app.press("3");
+  expect(whole(page)).toMatchInlineSnapshot(`
+    "Home › acme/busy#7                                                                                                                          reloading…
+      open  acme/busy#7                                                                                                           owner · updated 6m ago
+     PR 7
+      review needed
+
+     H ┏ 1 Overview · 3 Diff ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
+     │ ┃▾ src/app auth.ts                                                                                                                          +1 −1┃
+     │ ┃@@ -1,3 +1,4 @@                                                                                                                                 ┃
+     │ ┃   1  same line                                                        │   1  same line                                                         ┃
+     F ┃   2 -old line                                                         │   2 +new line                                                          ┃
+     │ ┃                                                                       │   3 +extra line                                                        ┃
+     │ ┃                                                                       │   4 +word0 word1 word2 word3 word4 word5 word6 word7 word8 word9 word1»┃
+     │ ┃▾ src/other.ts                                                                                                                             +1 −1┃
+     │ ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ ↓ 36 more lines ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛
+    ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+    j k scroll · space fold · n N box · ] [ file · } { hunk · s split · V select · c note · w wrap · o y link · R reload · / search · ? help · q back"
+  `);
+});
+
+test("at 200 columns the PR page draws the whole screen with both panes, each hidden and both hidden", () => {
+  const page = widePR(200);
+  expect(whole(page)).toMatchInlineSnapshot(`
+    "Home › acme/busy#7                                                                                                                                                                            reloading…
+      open  acme/busy#7                                                                                                                                                             owner · updated 6m ago
+     PR 7
+      review needed
+
+     ┌ 2 History · 5 ──────────────────────────────────────────┐ ┏ 1 Overview · 3 Diff ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
+     │   All changes                                          │ ┃Body of 7                                                                                                                               ┃
+     │  │                                                      │ ┃                                                                                                                                        ┃
+     └──────────────────── ↓ 17 more lines ────────────────────┘ ┃                                                                                                                                        ┃
+     ┌ 4 Files ────────────────────────────────────────────────┐ ┃                                                                                                                                        ┃
+     │                                                    +3 −3│ ┃                                                                                                                                        ┃
+     │▾ src/                                                   │ ┃                                                                                                                                        ┃
+     │    app auth.ts                                     +1 −1│ ┃                                                                                                                                        ┃
+     └──────────────────── ↓ 2 more lines ─────────────────────┘ ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛
+    ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+    1/2/3/4 panes · tab focus · H history · F files · j k scroll · w wrap · L Links (0) · o y link · R reload · / search · ? help · q back"
+  `);
+  page.app.press("3");
+  expect(whole(page)).toMatchInlineSnapshot(`
+    "Home › acme/busy#7                                                                                                                                                                            reloading…
+      open  acme/busy#7                                                                                                                                                             owner · updated 6m ago
+     PR 7
+      review needed
+
+     ┌ 2 History · 5 ──────────────────────────────────────────┐ ┏ 1 Overview · 3 Diff ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
+     │   All changes                                          │ ┃▾ src/app auth.ts                                                                                                                  +1 −1┃
+     │  │                                                      │ ┃@@ -1,3 +1,4 @@                                                                                                                         ┃
+     └──────────────────── ↓ 17 more lines ────────────────────┘ ┃   1  same line                                                    │   1  same line                                                     ┃
+     ┌ 4 Files ────────────────────────────────────────────────┐ ┃   2 -old line                                                     │   2 +new line                                                      ┃
+     │                                                    +3 −3│ ┃                                                                   │   3 +extra line                                                    ┃
+     │▾ src/                                                   │ ┃                                                                   │   4 +word0 word1 word2 word3 word4 word5 word6 word7 word8 word9 w»┃
+     │    app auth.ts                                     +1 −1│ ┃▾ src/other.ts                                                                                                                     +1 −1┃
+     └──────────────────── ↓ 2 more lines ─────────────────────┘ ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ ↓ 36 more lines ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛
+    ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+    j k scroll · space fold · n N box · ] [ file · } { hunk · s split · V select · c note · w wrap · h l scroll · F files · r e d x box · a all changes · o y link · R reload · / search · ? help · q back"
+  `);
+
+  page.app.press("1");
+  page.app.press("H");
+  expect(whole(page)).toMatchInlineSnapshot(`
+    "Home › acme/busy#7                                                                                                                                                                            reloading…
+      open  acme/busy#7                                                                                                                                                             owner · updated 6m ago
+     PR 7
+      review needed
+
+     ─ 2 History · 5 ─────────────────────────────────────────── ┏ 1 Overview · 3 Diff ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
+     ┌ 4 Files ────────────────────────────────────────────────┐ ┃Body of 7                                                                                                                               ┃
+     │                                                    +3 −3│ ┃                                                                                                                                        ┃
+     │▾ src/                                                   │ ┃                                                                                                                                        ┃
+     │    app auth.ts                                     +1 −1│ ┃                                                                                                                                        ┃
+     │    other.ts                                        +1 −1│ ┃                                                                                                                                        ┃
+     │  pnpm-lock.yaml                                    +1 −1│ ┃                                                                                                                                        ┃
+     │                                                         │ ┃                                                                                                                                        ┃
+     └─────────────────────────────────────────────────────────┘ ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛
+    ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+    1/2/3/4 panes · tab focus · H history · F files · j k scroll · w wrap · L Links (0) · o y link · R reload · / search · ? help · q back"
+  `);
+  page.app.press("3");
+  expect(whole(page)).toMatchInlineSnapshot(`
+    "Home › acme/busy#7                                                                                                                                                                            reloading…
+      open  acme/busy#7                                                                                                                                                             owner · updated 6m ago
+     PR 7
+      review needed
+
+     ─ 2 History · 5 ─────────────────────────────────────────── ┏ 1 Overview · 3 Diff ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
+     ┌ 4 Files ────────────────────────────────────────────────┐ ┃▾ src/app auth.ts                                                                                                                  +1 −1┃
+     │                                                    +3 −3│ ┃@@ -1,3 +1,4 @@                                                                                                                         ┃
+     │▾ src/                                                   │ ┃   1  same line                                                    │   1  same line                                                     ┃
+     │    app auth.ts                                     +1 −1│ ┃   2 -old line                                                     │   2 +new line                                                      ┃
+     │    other.ts                                        +1 −1│ ┃                                                                   │   3 +extra line                                                    ┃
+     │  pnpm-lock.yaml                                    +1 −1│ ┃                                                                   │   4 +word0 word1 word2 word3 word4 word5 word6 word7 word8 word9 w»┃
+     │                                                         │ ┃▾ src/other.ts                                                                                                                     +1 −1┃
+     └─────────────────────────────────────────────────────────┘ ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ ↓ 36 more lines ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛
+    ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+    j k scroll · space fold · n N box · ] [ file · } { hunk · s split · V select · c note · w wrap · h l scroll · F files · r e d x box · a all changes · o y link · R reload · / search · ? help · q back"
+  `);
+
+  page.app.press("1");
+  page.app.press("H");
+  page.app.press("F");
+  expect(whole(page)).toMatchInlineSnapshot(`
+    "Home › acme/busy#7                                                                                                                                                                            reloading…
+      open  acme/busy#7                                                                                                                                                             owner · updated 6m ago
+     PR 7
+      review needed
+
+     ┌ 2 History · 5 ──────────────────────────────────────────┐ ┏ 1 Overview · 3 Diff ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
+     │   All changes                                          │ ┃Body of 7                                                                                                                               ┃
+     │  │                                                      │ ┃                                                                                                                                        ┃
+     │   Fix the thing                                        │ ┃                                                                                                                                        ┃
+     │  │ a1b2c3d  owner · 6m ago                              │ ┃                                                                                                                                        ┃
+     │  │                                                      │ ┃                                                                                                                                        ┃
+     │▾  alambike · changes requested                   5h ago│ ┃                                                                                                                                        ┃
+     └──────────────────── ↓ 13 more lines ────────────────────┘ ┃                                                                                                                                        ┃
+     ─ 4 Files ───────────────────────────────────────────────── ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛
+    ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+    1/2/3/4 panes · tab focus · H history · F files · j k scroll · w wrap · L Links (0) · o y link · R reload · / search · ? help · q back"
+  `);
+  page.app.press("3");
+  expect(whole(page)).toMatchInlineSnapshot(`
+    "Home › acme/busy#7                                                                                                                                                                            reloading…
+      open  acme/busy#7                                                                                                                                                             owner · updated 6m ago
+     PR 7
+      review needed
+
+     ┌ 2 History · 5 ──────────────────────────────────────────┐ ┏ 1 Overview · 3 Diff ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
+     │   All changes                                          │ ┃▾ src/app auth.ts                                                                                                                  +1 −1┃
+     │  │                                                      │ ┃@@ -1,3 +1,4 @@                                                                                                                         ┃
+     │   Fix the thing                                        │ ┃   1  same line                                                    │   1  same line                                                     ┃
+     │  │ a1b2c3d  owner · 6m ago                              │ ┃   2 -old line                                                     │   2 +new line                                                      ┃
+     │  │                                                      │ ┃                                                                   │   3 +extra line                                                    ┃
+     │▾  alambike · changes requested                   5h ago│ ┃                                                                   │   4 +word0 word1 word2 word3 word4 word5 word6 word7 word8 word9 w»┃
+     └──────────────────── ↓ 13 more lines ────────────────────┘ ┃▾ src/other.ts                                                                                                                     +1 −1┃
+     ─ 4 Files ───────────────────────────────────────────────── ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ ↓ 36 more lines ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛
+    ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+    j k scroll · space fold · n N box · ] [ file · } { hunk · s split · V select · c note · w wrap · h l scroll · F files · r e d x box · a all changes · o y link · R reload · / search · ? help · q back"
+  `);
+
+  page.app.press("1");
+  page.app.press("H");
+  expect(whole(page)).toMatchInlineSnapshot(`
+    "Home › acme/busy#7                                                                                                                                                                            reloading…
+      open  acme/busy#7                                                                                                                                                             owner · updated 6m ago
+     PR 7
+      review needed
+
+     H ┏ 1 Overview · 3 Diff ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
+     │ ┃Body of 7                                                                                                                                                                                         ┃
+     │ ┃                                                                                                                                                                                                  ┃
+     │ ┃                                                                                                                                                                                                  ┃
+     F ┃                                                                                                                                                                                                  ┃
+     │ ┃                                                                                                                                                                                                  ┃
+     │ ┃                                                                                                                                                                                                  ┃
+     │ ┃                                                                                                                                                                                                  ┃
+     │ ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛
+    ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+    1/2/3/4 panes · tab focus · H history · F files · j k scroll · w wrap · L Links (0) · o y link · R reload · / search · ? help · q back"
+  `);
+  page.app.press("3");
+  expect(whole(page)).toMatchInlineSnapshot(`
+    "Home › acme/busy#7                                                                                                                                                                            reloading…
+      open  acme/busy#7                                                                                                                                                             owner · updated 6m ago
+     PR 7
+      review needed
+
+     H ┏ 1 Overview · 3 Diff ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
+     │ ┃▾ src/app auth.ts                                                                                                                                                                            +1 −1┃
+     │ ┃@@ -1,3 +1,4 @@                                                                                                                                                                                   ┃
+     │ ┃   1  same line                                                                                 │   1  same line                                                                                  ┃
+     F ┃   2 -old line                                                                                  │   2 +new line                                                                                   ┃
+     │ ┃                                                                                                │   3 +extra line                                                                                 ┃
+     │ ┃                                                                                                │   4 +word0 word1 word2 word3 word4 word5 word6 word7 word8 word9 word10 word11 word12 word13 wo»┃
+     │ ┃▾ src/other.ts                                                                                                                                                                               +1 −1┃
+     │ ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ ↓ 36 more lines ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛
+    ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+    j k scroll · space fold · n N box · ] [ file · } { hunk · s split · V select · c note · w wrap · h l scroll · F files · r e d x box · a all changes · o y link · R reload · / search · ? help · q back"
+  `);
+});
+
+test("at 150 and 200 columns the Issue page draws the whole screen with and without its History", () => {
+  const at150 = wideIssue(150);
+  expect(whole(at150)).toMatchInlineSnapshot(`
+    "Home › acme/busy#12                                                                                                                         reloading…
+      open  acme/busy#12                                                                                                          owner · updated 6m ago
+     PR 12
+
+     ┌ 2 History · 3 ───────────────────────────┐ ┏ 1 Overview ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
+     │▾  user01                          1h ago│ ┃Body of 12                                                                                           ┃
+     │  │ Note 01                               │ ┃                                                                                                     ┃
+     │  │                                       │ ┃                                                                                                     ┃
+     │▾  user02                          2h ago│ ┃                                                                                                     ┃
+     │  │ Note 02                               │ ┃                                                                                                     ┃
+     │  │                                       │ ┃                                                                                                     ┃
+     │▾  user03                          3h ago│ ┃                                                                                                     ┃
+     │    Note 03                               │ ┃                                                                                                     ┃
+     └───────────── ↓ 1 more line ──────────────┘ ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛
+    ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+    1/2 panes · tab focus · H history · j k scroll · w wrap · L Links (0) · o y link · R reload · / search · ? help · q back"
+  `);
+  at150.app.press("H");
+  expect(whole(at150)).toMatchInlineSnapshot(`
+    "Home › acme/busy#12                                                                                                                         reloading…
+      open  acme/busy#12                                                                                                          owner · updated 6m ago
+     PR 12
+
+     H ┏ 1 Overview ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
+     │ ┃Body of 12                                                                                                                                      ┃
+     │ ┃                                                                                                                                                ┃
+     │ ┃                                                                                                                                                ┃
+     │ ┃                                                                                                                                                ┃
+     │ ┃                                                                                                                                                ┃
+     │ ┃                                                                                                                                                ┃
+     │ ┃                                                                                                                                                ┃
+     │ ┃                                                                                                                                                ┃
+     │ ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛
+    ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+    1/2 panes · tab focus · H history · j k scroll · w wrap · L Links (0) · o y link · R reload · / search · ? help · q back"
+  `);
+
+  const at200 = wideIssue(200);
+  expect(whole(at200)).toMatchInlineSnapshot(`
+    "Home › acme/busy#12                                                                                                                                                                           reloading…
+      open  acme/busy#12                                                                                                                                                            owner · updated 6m ago
+     PR 12
+
+     ┌ 2 History · 3 ──────────────────────────────────────────┐ ┏ 1 Overview ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
+     │▾  user01                                         1h ago│ ┃Body of 12                                                                                                                              ┃
+     │  │ Note 01                                              │ ┃                                                                                                                                        ┃
+     │  │                                                      │ ┃                                                                                                                                        ┃
+     │▾  user02                                         2h ago│ ┃                                                                                                                                        ┃
+     │  │ Note 02                                              │ ┃                                                                                                                                        ┃
+     │  │                                                      │ ┃                                                                                                                                        ┃
+     │▾  user03                                         3h ago│ ┃                                                                                                                                        ┃
+     │    Note 03                                              │ ┃                                                                                                                                        ┃
+     └───────────────────── ↓ 1 more line ─────────────────────┘ ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛
+    ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+    1/2 panes · tab focus · H history · j k scroll · w wrap · L Links (0) · o y link · R reload · / search · ? help · q back"
+  `);
+  at200.app.press("H");
+  expect(whole(at200)).toMatchInlineSnapshot(`
+    "Home › acme/busy#12                                                                                                                                                                           reloading…
+      open  acme/busy#12                                                                                                                                                            owner · updated 6m ago
+     PR 12
+
+     H ┏ 1 Overview ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
+     │ ┃Body of 12                                                                                                                                                                                        ┃
+     │ ┃                                                                                                                                                                                                  ┃
+     │ ┃                                                                                                                                                                                                  ┃
+     │ ┃                                                                                                                                                                                                  ┃
+     │ ┃                                                                                                                                                                                                  ┃
+     │ ┃                                                                                                                                                                                                  ┃
+     │ ┃                                                                                                                                                                                                  ┃
+     │ ┃                                                                                                                                                                                                  ┃
+     │ ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛
+    ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+    1/2 panes · tab focus · H history · j k scroll · w wrap · L Links (0) · o y link · R reload · / search · ? help · q back"
+  `);
+});
+
 /** A code line longer than any pane the page draws: one row with `w` off, several with it on. */
 const OVERLONG = `first ${"y".repeat(200)} tailmark`;
 
@@ -2360,70 +2790,58 @@ const panesOf = (page: Page): { titles: number; divider: number } => {
   const lines = page.screen();
   const titles = lines.findIndex((line) => line.includes("1 Overview") && /[┌┏]/u.test(line));
   const top = lines[titles] ?? "";
-  const corners = [...top].flatMap((cell, at) => (cell === "┌" || cell === "┏" ? [at] : []));
-  return { titles, divider: titles < 0 || corners.length < 2 ? -1 : corners[1]! - 1 };
+  const right = top.search(/[┌┏](?= 1 Overview)/u);
+  return { titles, divider: titles < 0 || right <= 1 ? -1 : right - 1 };
 };
 
-test("at 160 columns the Overview and the History stand side by side in titled boxes", () => {
+test("at 160 columns the left column holds History over Files and the right pane holds Overview or Diff", () => {
   const page = show({ columns: 160 });
   page.store.track("acme/busy");
-  page.store.putItem("acme/busy", 7, withHistory());
+  page.store.putItem("acme/busy", 7, withHistory({ files: FILES, commits: [commit(HEAD)] }));
 
-  const { titles, divider } = panesOf(page);
-  expect(titles).toBeGreaterThan(-1);
-  expect(divider).toBeGreaterThan(0);
   const lines = page.screen();
-  // One blank row under the header, and the accordion's first row is the two panes' top borders.
-  expect(lines[titles - 1]!.trim()).toBe("");
-  const top = lines[titles]!;
-  expect(top).toContain("1 Overview");
-  expect(top).toContain("2 History");
-  expect(top).not.toContain("3 Diff");
+  const historyLine = lines.findIndex((line) => line.includes("2 History") && /[┌┏]/u.test(line));
+  const filesLine = lines.findIndex((line, y) => y > historyLine && line.includes("4 Files") && /[┌┏]/u.test(line));
+  const rightLine = lines.findIndex((line) => line.includes("1 Overview · 3 Diff"));
+  expect(historyLine).toBeGreaterThan(0);
+  expect(filesLine).toBeGreaterThan(historyLine);
+  expect(rightLine).toBe(historyLine);
+  expect(historyLine - 1 > 0 && lines[historyLine - 1]!.trim()).toBe("");
 
-  // Each pane is a square box with its title on the top border: the Overview has the keys, so it is
-  // heavy and in the accent tone while the History is single and dimmed.
-  expect(top[divider - 1]).toBe("┓");
-  expect(top[divider + 1]).toBe("┌");
-  expect(page.app.cell(top.indexOf("Overview"), titles).fg).toBe(defaultTheme.primary.fg ?? "default");
-  expect(page.app.cell(top.indexOf("History"), titles).dim).toBe(true);
-  expect(page.app.cell(divider - 1, titles).dim).toBe(false);
-  expect(page.app.cell(divider + 1, titles).dim).toBe(true);
+  // The right pane names both its tabs, names only Overview as shown, and holds the keys.
+  const rightX = lines[rightLine]!.indexOf("┏ 1 Overview");
+  expect(rightX).toBeGreaterThan(0);
+  expect(lines[rightLine]!.slice(rightX)).not.toContain("2 History");
+  expect(page.app.cell(lines[rightLine]!.indexOf("Overview"), rightLine).bg).toBe(LIGHT.focusBg);
+  expect(page.app.cell(lines[rightLine]!.indexOf("3 Diff"), rightLine).bg).not.toBe(LIGHT.focusBg);
+  expect(lines[rightLine]![rightX]).toBe("┏");
+  expect(lines[historyLine]![1]).toBe("┌");
 
-  // The Diff is folded to its title on the one line under them.
-  const folded = lines.findIndex((line, y) => y > titles && line.includes("3 Diff"));
-  expect(folded).toBeGreaterThan(titles);
-  expect(lines[folded]!.trimStart()).toStartWith("─");
-  // The title sits on a line of rule: the words are all that is not a `─`.
-  expect(lines[folded]!.replace("3 Diff", "").slice(1)).toMatch(/^[─ ]+$/u);
+  // History is above Files in the left column, both on the right pane's top row.
+  expect(lines[historyLine]!.indexOf("2 History")).toBeLessThan(rightX);
+  expect(lines[filesLine]!.indexOf("4 Files")).toBeLessThan(rightX);
+  expect(page.text()).toContain("All changes");
+  expect(page.text()).toContain("src/github/app/auth.ts");
+  expect(page.text()).toContain("Body of 7");
 
-  // Both panes show their body on the same row, the blank column between the boxes' own borders.
-  const shared = lines.findIndex((line) => line.includes("Body of 7"));
-  expect(shared).toBeGreaterThan(titles);
-  expect(lines[shared]!.indexOf("Body of 7")).toBeLessThan(divider);
-  expect(lines[shared]!.indexOf("All changes")).toBeGreaterThan(divider);
-  expect(lines[shared]!.indexOf(FIRST_ENTRY)).toBe(-1);
-  expect(lines[shared]![divider]).toBe(" ");
-  expect(lines[shared]![divider - 1]).toBe("┃");
-  expect(lines[shared]![divider + 1]).toBe("│");
-
-  // `3` opens the Diff beside the History: the Overview folds to one line above them, and the
-  // History stays open on the right while the Diff takes the pane on the left.
+  // `3` switches the right pane to the Diff and puts the keys there; the left column does not move.
   page.app.press("3");
   const after = page.screen();
-  const above = after.findIndex((line) => line.includes("1 Overview"));
-  expect(above).toBeGreaterThan(-1);
-  expect(after[above]).not.toContain("2 History");
-  expect(after[above]!.trimStart()).toMatch(/^─/u);
-  expect(after[above - 1]!.trim()).toBe("");
-  const open = after.findIndex((line, y) => y > above && line.includes("Files") && line.includes("3 Diff") && line.includes("2 History"));
-  expect(open).toBe(above + 1);
-  expect(after[open]!.trimStart()).toMatch(/^┌/u);
-  expect(after[open]).toContain("┏ 3 Diff");
-  expect(page.text()).toContain("All changes");
+  const afterHistory = after.findIndex((line) => line.includes("2 History") && /[┌┏]/u.test(line));
+  const afterFiles = after.findIndex((line, y) => y > afterHistory && line.includes("4 Files") && /[┌┏]/u.test(line));
+  expect(afterHistory).toBe(historyLine);
+  expect(afterFiles).toBe(filesLine);
+  const afterRight = after.findIndex((line) => line.includes("1 Overview · 3 Diff"));
+  expect(after[afterRight]).toContain("┏ 1 Overview · 3 Diff");
+  expect(after[afterRight]!.indexOf("Overview", afterRight)).toBeGreaterThan(-1);
+  const top = after[afterRight]!;
+  expect(page.app.cell(top.indexOf("Overview"), afterRight).bg).not.toBe(LIGHT.focusBg);
+  expect(page.app.cell(top.indexOf("3 Diff"), afterRight).bg).toBe(LIGHT.focusBg);
+  expect(page.text()).toContain("same line");
   expect(page.text()).not.toContain("Body of 7");
 });
 
-test("H hides and shows the side History pane beside the Overview or the Diff", () => {
+test("H hides and shows History, folding it to its title line in place", () => {
   const page = show({ columns: 160, rows: 30 });
   page.store.track("acme/busy");
   page.store.putItem("acme/busy", 7, withHistory({ files: FILES }));
@@ -2434,7 +2852,9 @@ test("H hides and shows the side History pane beside the Overview or the Diff", 
   page.app.press("H");
   const hidden = page.text();
   expect(hidden).not.toContain("All changes");
-  expect(hidden).not.toContain("2 History");
+  // A hidden pane folds to its title line in its own place, above Files.
+  expect(hidden).toContain("─ 2 History");
+  expect(hidden).toContain("4 Files");
   expect(hidden).toContain("Body of 7");
   expect(page.store.setting(ITEM_HISTORY_SETTING)).toBe("hidden");
 
@@ -2444,17 +2864,17 @@ test("H hides and shows the side History pane beside the Overview or the Diff", 
   expect(shown).toContain("2 History");
   expect(page.store.setting(ITEM_HISTORY_SETTING)).toBe("shown");
 
-  // Beside the open Diff, H gives the Diff the whole page and hides the History the same way.
+  // Beside the open Diff, H folds the History the same way and leaves the left column in place.
   page.app.press("3");
   page.text();
   page.app.press("H");
   const diff = page.text();
   expect(diff).not.toContain("All changes");
-  expect(diff).not.toContain("2 History");
+  expect(diff).toContain("─ 2 History");
   expect(diff).toContain("src/app auth.ts");
 });
 
-test("with the side History hidden, Tab on the wide Diff cycles between it and its tree", () => {
+test("with History hidden, Tab on the wide Diff cycles Files and the right pane", () => {
   const page = show({ columns: 160, rows: 30 });
   page.store.track("acme/busy");
   page.store.putItem("acme/busy", 7, withHistory({ files: FILES, commits: [commit(HEAD)] }));
@@ -2463,19 +2883,16 @@ test("with the side History hidden, Tab on the wide Diff cycles between it and i
   page.text();
   page.app.press("H");
   expect(page.text()).not.toContain("All changes");
-  expect(page.text()).not.toContain("2 History");
+  expect(page.text()).toContain("─ 2 History");
 
-  // The tree holds the keys first, then the Diff; `tab` from the Diff comes back to the tree rather
-  // than reopening the hidden History.
+  // Files then the right pane, skipping the folded History in both directions.
+  expect(holdsKeys(page, "3 Diff")).toBe(true);
   page.app.press("tab");
-  expect(page.text()).not.toContain("All changes");
-  expect(page.text()).not.toContain("2 History");
+  expect(holdsKeys(page, "4 Files")).toBe(true);
   page.app.press("tab");
-  const back = page.text();
-  expect(back).not.toContain("All changes");
-  expect(back).not.toContain("2 History");
-  expect(back).toContain("Files");
-  expect(back).toContain("same line");
+  expect(holdsKeys(page, "3 Diff")).toBe(true);
+  page.app.press("shift+tab");
+  expect(holdsKeys(page, "4 Files")).toBe(true);
   expect(page.store.setting(ITEM_HISTORY_SETTING)).toBe("hidden");
 });
 
@@ -2491,13 +2908,13 @@ test("the hidden History is remembered across pages, and 2 shows it again focuse
   const next = show({ columns: 160, rows: 30, store });
   const openedHidden = next.text();
   expect(openedHidden).not.toContain("All changes");
-  expect(openedHidden).not.toContain("2 History");
+  expect(openedHidden).toContain("─ 2 History");
   expect(openedHidden).toContain("Body of 7");
 
   next.app.press("2");
   const shown = next.text();
   expect(shown).toContain("All changes");
-  expect(shown).toContain("2 History");
+  expect(shown).toContain("┏ 2 History");
   expect(next.store.setting(ITEM_HISTORY_SETTING)).toBe("shown");
   next.app.press("?");
   expect(next.text()).toContain("Keys on the History");
@@ -2537,7 +2954,7 @@ test("hiding the History moves the keys to the Overview or the Diff beside it", 
   page.app.press("j");
   expect(scrolledTo(page)).toBe("↑ 1 more line");
 
-  // Beside the open Diff, the keys move to the Diff.
+  // With the Diff on the right and the keys in History, H folds History and moves the keys right.
   page.app.press("H");
   page.app.press("3");
   page.text();
@@ -2545,9 +2962,15 @@ test("hiding the History moves the keys to the Overview or the Diff beside it", 
   expect(bandOf(page)).toContain("All changes");
   page.app.press("H");
   expect(page.text()).not.toContain("All changes");
-  expect(page.text()).toContain("Files");
+  expect(page.text()).toContain("─ 2 History");
+  expect(page.text()).toContain("4 Files");
+  expect(holdsKeys(page, "3 Diff")).toBe(true);
   page.app.press("F");
-  expect(page.text()).not.toContain("Files");
+  expect(page.text()).not.toContain("4 Files");
+  // Both left panes hidden leaves the rail with H and F.
+  const trimmed = page.screen().map((line) => line.trimStart());
+  expect(trimmed.some((line) => line.startsWith("H"))).toBe(true);
+  expect(trimmed.some((line) => line.startsWith("F"))).toBe(true);
 });
 
 test("the Links list dims the panes only where its box has room: no room, no box, the keys stay marked", () => {
@@ -2556,16 +2979,16 @@ test("the Links list dims the panes only where its box has room: no room, no box
   page.store.track("acme/busy");
   page.store.putItem("acme/busy", 7, detail(fullPR("acme/busy", 7, { links: [link(12, "closing")] })));
 
-  const { titles } = panesOf(page);
-  expect(page.screen()[titles]![1]).toBe("┏");
+  const { titles, divider } = panesOf(page);
+  expect(page.screen()[titles]![divider + 1]).toBe("┏");
 
   page.app.press("L");
 
   const lines = page.screen();
   expect(lines.join("\n")).not.toContain("Links of");
   // Nothing is drawn, so nothing is called over: the Overview keeps the border that marks the keys.
-  expect(lines[titles]![1]).toBe("┏");
-  expect(page.app.cell(1, titles).dim).toBe(false);
+  expect(lines[titles]![divider + 1]).toBe("┏");
+  expect(page.app.cell(divider + 1, titles).dim).toBe(false);
 });
 
 test("the Links box over the split page stands inside the panes' border and takes the heavy border", () => {
@@ -2576,22 +2999,21 @@ test("the Links box over the split page stands inside the panes' border and take
 
   const { titles, divider } = panesOf(page);
   expect(divider).toBeGreaterThan(0);
-  expect(page.screen()[titles]![divider - 1]).toBe("┓");
+  expect(page.screen()[titles]![divider + 1]).toBe("┏");
 
   page.app.press("L");
 
   const lines = page.screen();
-  // The row the panes' top border is on stays whole: the Links box stands under it, inside them, as
-  // it stands inside the Preview's box on Home.
+  // The row the panes' top border is on stays whole: the Links box stands under it, and the panes
+  // under it give up their heavy border to the box.
   const top = lines[titles]!;
   expect(top[1]).toBe("┌");
-  expect(top[divider - 1]).toBe("┐");
   expect(top[divider + 1]).toBe("┌");
   expect(top).toContain("Overview");
-  expect(top).toContain("History");
+  expect(top).toContain("2 History");
   expect(top).not.toContain("┏");
-  // The Overview and the History keep their boxes, single and muted, as the unfocused pane draws.
   expect(page.app.cell(1, titles).dim).toBe(true);
+  expect(page.app.cell(divider + 1, titles).dim).toBe(true);
 
   // The box is what the keys went to: heavy and square, on the first row the panes leave inside
   // their border, as the Overview's border was.
@@ -2602,19 +3024,7 @@ test("the Links box over the split page stands inside the panes' border and take
   expect(box).toContain("1 Link ┓");
   const bottom = lines.findIndex((line, y) => y > titles + 1 && line.includes("┗"));
   expect(lines[bottom]![left]).toBe("┗");
-
-  // Their sides past the box and its gap, and the blank column between them, are the unfocused
-  // pane's too, down to their own bottom border.
-  const beside = lines[bottom + 2]!;
-  expect(beside[1]).toBe("│");
-  expect(beside[divider - 1]).toBe("│");
-  expect(beside[divider + 1]).toBe("│");
-  expect(beside[divider]).toBe(" ");
-  const last = lines.findIndex((line, y) => y > titles && line.includes("└") && line.includes("┘"));
-  expect(lines[last]![1]).toBe("└");
-  expect(lines[last]![divider - 1]).toBe("┘");
-  expect(lines[last]![divider + 1]).toBe("└");
-  expect(lines[last]!.endsWith("┘")).toBe(true);
+  expect(lines[bottom + 1]![divider]).toBe(" ");
 });
 
 test("at 200 columns the History's ages reach the pane's edge while its prose keeps to its measure", () => {
@@ -2625,26 +3035,25 @@ test("at 200 columns the History's ages reach the pane's edge while its prose ke
   page.app.press("2");
 
   const lines = page.screen();
-  const { titles, divider } = panesOf(page);
+  const { divider } = panesOf(page);
   const head = lines.findIndex((line) => line.includes("rgarcia-prefapp"));
 
   // The entry's age right-aligns to the History's last inner column, one column in from its box's
-  // right border.
+  // right border in the left column.
   expect(head).toBeGreaterThan(0);
-  const ruleEnd = lines[titles]!.trimEnd().length;
-  expect(ruleEnd).toBe(199);
-  expect(lines[head]!.trimEnd()).toEndWith("2d ago┃");
-  expect(lines[head]!.indexOf("2d ago") + "2d ago".length).toBe(ruleEnd - 1);
+  const left = lines[head]!.slice(0, divider).trimEnd();
+  expect(left).toEndWith("2d ago┃");
+  expect(left.length).toBe(divider);
+  expect(left.length - 1).toBe(left.indexOf("2d ago") + "2d ago".length);
 
-  // The prose wraps at the 80-column measure the page keeps for it, not in the pane's 118: its
-  // rows break over several lines and none of them runs past the measure.
-  const body = lines.filter((line) => line.slice(divider + 2).startsWith("    word"));
+  // The prose wraps inside the left pane's measure, not spilling across the divider.
+  const body = lines.filter((line) => line.slice(2, divider - 1).trimStart().startsWith("word"));
   expect(body.length).toBeGreaterThan(1);
-  for (const line of body) expect(line.slice(divider + 2, ruleEnd - 1).trimEnd().length).toBeLessThanOrEqual(80);
+  for (const line of body) expect(line[divider]).toBe(" ");
 
   // The panel under the body reaches the pane's edge all the same, as the cursor's band does.
   const bodyRow = lines.indexOf(body[0]!);
-  expect(page.app.cell(ruleEnd - 2, bodyRow).bg).toBe(LIGHT.panelBg);
+  expect(page.app.cell(divider - 2, bodyRow).bg).toBe(LIGHT.panelBg);
 });
 
 test("at 149 columns the page draws one pane, as it always has", () => {
@@ -2681,20 +3090,21 @@ test("on the wide page the Overview's counts sit in its own box's borders", () =
   const lines = page.screen();
   const { titles, divider } = panesOf(page);
   const boxes = titles;
-  const bottom = lines.findIndex((line, y) => y > boxes && /[┗└]/.test(line));
+  const bottom = lines.findIndex((line, y) => y > boxes && line.slice(divider + 1).startsWith("┗"));
   expect(bottom).toBeGreaterThan(boxes);
-  // The lines above the scroll are in the box's top border, its title still on the left of it.
-  expect(lines[boxes]!.slice(0, divider)).toContain("↑ 10 more lines");
-  expect(lines[boxes]!.slice(0, divider)).toContain("Overview");
+  // The lines above the scroll are in the right pane's top border, its title still on the left of it.
+  const right = (line: string): string => line.slice(divider + 1);
+  expect(right(lines[boxes]!)).toContain("↑ 10 more lines");
+  expect(right(lines[boxes]!)).toContain("Overview");
   // The ones below are in its bottom border.
-  expect(lines[bottom]!.slice(0, divider)).toContain("↓ 89 more lines");
+  expect(right(lines[bottom]!)).toContain("↓ 88 more lines");
   // The box keeps no row of its own for the count: nothing dashed stands inside it.
   expect(page.text()).not.toContain("╌");
-  // The nineteen rows between its borders carry the body's sixth to fifteenth lines, and the
+  // The twenty-one rows between its borders carry the body's sixth to sixteenth lines, and the
   // count below says so: no body line hides under a mark.
   expect(page.text()).toContain("Line 6 of the body.");
-  expect(page.text()).toContain("Line 15 of the body.");
-  expect(page.text()).not.toContain("Line 16 of the body.");
+  expect(page.text()).toContain("Line 16 of the body.");
+  expect(page.text()).not.toContain("Line 17 of the body.");
 });
 
 test("on the wide page the History's counts sit in its own box's borders", () => {
@@ -2702,13 +3112,13 @@ test("on the wide page the History's counts sit in its own box's borders", () =>
   page.store.track("acme/busy");
   page.store.putItem("acme/busy", 7, detail(fullPR("acme/busy", 7), { comments: notes(30) }));
 
-  // The History's borders are the ones right of the divider between the boxes.
+  // The History's borders are the left column's own top and bottom.
   const borders = (): { top: string; bottom: string } => {
     const lines = page.screen();
     const { titles, divider } = panesOf(page);
     const boxes = titles;
-    const bottom = lines.findIndex((line, y) => y > boxes && /[┗└]/.test(line));
-    return { top: lines[boxes]!.slice(divider + 1), bottom: lines[bottom]!.slice(divider + 1) };
+    const bottom = lines.findIndex((line, y) => y > boxes && line[divider - 1] === "┘");
+    return { top: lines[boxes]!.slice(0, divider), bottom: lines[bottom]!.slice(0, divider) };
   };
 
   // More entries than the pane holds: the ones below it are in its bottom border, and nothing is
@@ -2790,105 +3200,6 @@ test("a page whose panes hold everything says no mark on any border", () => {
   }
 });
 
-test("< and > move the split 4 columns, and = puts it back to 80", () => {
-  const page = show({ columns: 200, rows: 24 });
-  page.store.track("acme/busy");
-  page.store.putItem("acme/busy", 7, withHistory());
-
-  // The split stands at its default 80 columns, one column in from the page's own edge.
-  expect(panesOf(page).divider).toBe(81);
-
-  page.app.press(">");
-  expect(panesOf(page).divider).toBe(85);
-  page.app.press("<");
-  expect(panesOf(page).divider).toBe(81);
-  page.app.press("<");
-  expect(panesOf(page).divider).toBe(77);
-
-  page.app.press(">");
-  page.app.press(">");
-  page.app.press(">");
-  page.app.press("=");
-  expect(panesOf(page).divider).toBe(81);
-  expect(page.store.setting("tui.item.split")).toBe("80");
-
-  // On the Diff the page has one pane, and the panes' keys are not there to press.
-  page.app.press("3");
-  page.app.press(">");
-  expect(panesOf(page).divider).toBe(-1);
-  expect(page.store.setting("tui.item.split")).toBe("80");
-});
-
-test("the split stops at 60 columns, and where the History still has 39", () => {
-  // A remembered split of 10 is drawn at 60: the Overview never takes less than that.
-  const tight = openStore(":memory:", fakeClock());
-  tight.putSetting("tui.item.split", "10");
-  const page = show({ columns: 200, rows: 24, store: tight });
-  page.store.track("acme/busy");
-  page.store.putItem("acme/busy", 7, withHistory());
-  expect(panesOf(page).divider).toBe(61);
-  page.app.press("<");
-  expect(panesOf(page).divider).toBe(61);
-  expect(page.text()).toContain(FIRST_ENTRY);
-
-  // A remembered 500 leaves the History 39 of the page's 198 columns, and the divider its one.
-  const roomy = openStore(":memory:", fakeClock());
-  roomy.putSetting("tui.item.split", "500");
-  const wide = show({ columns: 200, rows: 24, store: roomy });
-  wide.store.track("acme/busy");
-  wide.store.putItem("acme/busy", 7, withHistory());
-  expect(panesOf(wide).divider).toBe(159);
-  wide.app.press(">");
-  expect(panesOf(wide).divider).toBe(159);
-  expect(wide.text()).toContain("a1b2c3d");
-});
-
-test("< and > start from the split the page draws, so the first key moves the divider", () => {
-  // A split larger than the page can hold is drawn clamped: `<` must narrow what shows, not the
-  // unclamped number the store remembers.
-  const roomy = openStore(":memory:", fakeClock());
-  roomy.putSetting("tui.item.split", "500");
-  const wide = show({ columns: 160, rows: 24, store: roomy });
-  wide.store.track("acme/busy");
-  wide.store.putItem("acme/busy", 7, withHistory());
-  expect(panesOf(wide).divider).toBe(119);
-  wide.app.press("<");
-  expect(panesOf(wide).divider).toBe(115);
-  expect(wide.store.setting("tui.item.split")).toBe("114");
-
-  // And one below the Overview's floor is drawn at the floor: `>` must widen from there.
-  const tight = openStore(":memory:", fakeClock());
-  tight.putSetting("tui.item.split", "10");
-  const narrow = show({ columns: 160, rows: 24, store: tight });
-  narrow.store.track("acme/busy");
-  narrow.store.putItem("acme/busy", 7, withHistory());
-  expect(panesOf(narrow).divider).toBe(61);
-  narrow.app.press(">");
-  expect(panesOf(narrow).divider).toBe(65);
-  expect(narrow.store.setting("tui.item.split")).toBe("64");
-});
-
-test("widening the split past 80 columns widens the Overview's text with it", () => {
-  const page = show({ columns: 200, rows: 24 });
-  page.store.track("acme/busy");
-  const body = Array.from({ length: 40 }, (_, i) => `word${i}`).join(" ");
-  // A code line longer than the 80 columns the split opens at, and shorter than the pane it gets.
-  const code = Array.from({ length: 15 }, (_, i) => `cell${i}`).join(" ");
-  page.store.putItem("acme/busy", 7, detail(fullPR("acme/busy", 7, { body: `${body}\n\n\`\`\`\n${code}\n\`\`\`` }), { comments: notes(3) }));
-
-  // Five `>` take the split from 80 columns to 100: the divider moves on, and both the paragraph
-  // and the code line take the columns the pane now has.
-  for (let i = 0; i < 5; i += 1) page.app.press(">");
-  const { titles, divider } = panesOf(page);
-  expect(divider).toBe(101);
-  const lines = page.screen().slice(titles + 1, titles + 11);
-  // The prose runs on to the pane's edge, where the cap at 80 columns used to stop it.
-  expect(lines.some((line) => line.slice(divider - 16, divider).trim() !== "")).toBe(true);
-  // And the code line is one row across the wider pane, not two broken at 80.
-  const codeRow = lines.find((line) => line.includes("cell0"));
-  expect(codeRow).toContain("cell14");
-});
-
 test("`w` turns code wrapping off: each code line is one row, cut at the pane's edge", () => {
   const page = show({ columns: 120, rows: 24 });
   page.store.track("acme/busy");
@@ -2906,17 +3217,17 @@ test("`w` turns code wrapping off: each code line is one row, cut at the pane's 
   expect(page.store.setting("tui.overview.wrap")).toBe("off");
 });
 
-test("in the split, w cuts the Overview's code in the pane it has", () => {
+test("in the two-column page, w cuts the Overview's code in the right pane it has", () => {
   const page = show({ columns: 160, rows: 30 });
   page.store.track("acme/busy");
   page.store.putItem("acme/busy", 7, detail(fullPR("acme/busy", 7, { body: `\`\`\`\n${OVERLONG}\n\`\`\`` })));
 
-  expect(panesOf(page).divider).toBe(81);
+  expect(panesOf(page).divider).toBe(48);
   expect(codeRows(page.screen()).length).toBeGreaterThan(1);
   page.app.press("w");
-  // One row in the 80 columns the split gives it, the rest of the line off to its right.
+  // One row in the columns the right pane gives it, the rest of the line off to its right.
   expect(codeRows(page.screen())).toHaveLength(1);
-  expect(panesOf(page).divider).toBe(81);
+  expect(panesOf(page).divider).toBe(48);
 });
 
 test("the wrap is the store's: the next Item page opens with the code as the last one left it", () => {
@@ -2967,97 +3278,6 @@ test("with wrapping off, → steps the code sideways and leaves the prose where 
   expect(codeRows(page.screen())[0]).not.toContain("tailmark");
 });
 
-test("the split is the store's: the next Item draws it, and a value that is no number is 80", () => {
-  const store = openStore(":memory:", fakeClock());
-  const first = show({ columns: 200, rows: 24, store });
-  first.store.track("acme/busy");
-  first.store.putItem("acme/busy", 7, withHistory());
-  first.app.press(">");
-  first.app.press(">");
-  expect(panesOf(first).divider).toBe(89);
-
-  // The next Item opens on the split the last one left behind.
-  const next = show({ columns: 200, rows: 24, store, number: 8 });
-  next.store.putItem("acme/busy", 8, detail(fullPR("acme/busy", 8), { comments: notes(3) }));
-  expect(panesOf(next).divider).toBe(89);
-
-  // A value the page cannot read is its default 80 columns.
-  store.putSetting("tui.item.split", "wide");
-  const other = show({ columns: 200, rows: 24, store, number: 9 });
-  other.store.putItem("acme/busy", 9, detail(fullPR("acme/busy", 9), { comments: notes(3) }));
-  expect(panesOf(other).divider).toBe(81);
-});
-
-test("a press on the divider takes the split, a drag moves it, and letting go ends it", () => {
-  const page = show({ columns: 200, rows: 24 });
-  page.store.track("acme/busy");
-  page.store.putItem("acme/busy", 7, withHistory());
-  expect(panesOf(page).divider).toBe(81);
-
-  // The left button goes down on the divider's own column: the split is the mouse's until it lets go.
-  page.app.input("\x1b[<0;82;10M");
-  page.app.input("\x1b[<64;120;10M");
-  expect(panesOf(page).divider).toBe(81);
-  page.app.input("\x1b[<32;102;10M");
-  expect(panesOf(page).divider).toBe(101);
-
-  // Letting go ends the drag, and remembers where the split went.
-  page.app.input("\x1b[<0;102;10m");
-  expect(page.store.setting("tui.item.split")).toBe("100");
-
-  // A click off the divider, and a drag no button holds, move nothing.
-  page.app.input("\x1b[<0;40;10M");
-  page.app.input("\x1b[<32;60;10M");
-  page.app.input("\x1b[<0;40;10m");
-  expect(panesOf(page).divider).toBe(101);
-  page.app.input("\x1b[<32;140;10M");
-  expect(panesOf(page).divider).toBe(101);
-  expect(page.store.setting("tui.item.split")).toBe("100");
-});
-
-test("leaving the two panes mid-drag ends the drag, so no release is missed", () => {
-  // `3` takes the panes away with the button still down, and the terminal stops reporting the
-  // mouse: the drag has to end with them, or the next bare drag moves the divider.
-  const page = show({ columns: 160, rows: 24 });
-  page.store.track("acme/busy");
-  page.store.putItem("acme/busy", 7, withHistory());
-  expect(panesOf(page).divider).toBe(81);
-  page.app.input("\x1b[<0;82;10M");
-  page.app.press("3");
-  page.text();
-  page.app.press("1");
-  page.text();
-  page.app.input("\x1b[<32;70;10M");
-  expect(panesOf(page).divider).toBe(81);
-  expect(page.store.setting("tui.item.split")).toBeNull();
-
-  // Narrowing below 150 columns with the button down does the same, and widening back does not
-  // hand the drag the mouse never ended back to the divider.
-  page.app.input("\x1b[<0;82;10M");
-  page.app.resize(140, 24);
-  page.text();
-  page.app.resize(160, 24);
-  page.text();
-  page.app.input("\x1b[<32;68;10M");
-  expect(panesOf(page).divider).toBe(81);
-  expect(page.store.setting("tui.item.split")).toBeNull();
-});
-
-test("the mouse is the terminal's only while the two panes show", () => {
-  const page = show({ columns: 160 });
-  page.store.track("acme/busy");
-  page.store.putItem("acme/busy", 7, withHistory());
-  page.text();
-  expect(page.mouse).toEqual([true]);
-
-  // Below 150 columns there is no split to drag, and quitting gives the mouse back once.
-  page.app.resize(120, 30);
-  page.text();
-  expect(page.mouse).toEqual([true, false]);
-  page.stop();
-  expect(page.mouse).toEqual([true, false]);
-});
-
 test("a page that never had the panes never asks for the mouse", () => {
   const page = show({ columns: 120 });
   page.store.track("acme/busy");
@@ -3066,75 +3286,186 @@ test("a page that never had the panes never asks for the mouse", () => {
 
   // The panes' keys do nothing on one pane, and the mouse stays the terminal's own.
   page.app.press(">");
-  expect(page.store.setting("tui.item.split")).toBeNull();
+  expect(page.store.setting("tui.diff.treeWidth")).toBeNull();
   page.stop();
   expect(page.mouse).toEqual([]);
 });
 
-/** The Diff's tree box on the border row titled `Files`: where it starts, and its right edge. */
-const treeBox = (page: Page): { left: number; edge: number } => {
-  const row = page.screen().find((line) => line.includes("Files")) ?? "";
-  const corners = [...row].flatMap((cell, at) => (cell === "┏" || cell === "┌" || cell === "┓" || cell === "┐" ? [at] : []));
-  return { left: corners[0] ?? 0, edge: corners[1] ?? 0 };
-};
-
-test("the mouse is the terminal's while the Diff draws its tree, and no longer", () => {
-  const page = show({ columns: 160 });
+test("H and F fold and show their panes from any focus, and hiding the focused pane hands the keys to the right", () => {
+  const page = show({ columns: 160, rows: 30 });
   page.store.track("acme/busy");
-  page.store.putItem("acme/busy", 7, withFiles());
-  page.text();
-  // The two panes take it first.
-  expect(page.mouse).toEqual([true]);
+  page.store.putItem("acme/busy", 7, withHistory({ files: FILES, commits: [commit(HEAD)] }));
 
-  // The Diff's tree has an edge to drag, so the mouse stays while it shows.
-  page.app.press("3");
-  page.text();
-  expect(page.mouse).toEqual([true]);
-  page.app.press("F");
-  page.text();
-  expect(page.mouse).toEqual([true, false]);
-  page.app.press("F");
-  page.text();
-  expect(page.mouse).toEqual([true, false, true]);
+  // From the right pane, H folds History in place without moving the keys.
+  expect(holdsKeys(page, "1 Overview")).toBe(true);
+  page.app.press("H");
+  expect(page.text()).toContain("2 History");
+  expect(page.text()).not.toContain("All changes");
+  expect(holdsKeys(page, "1 Overview")).toBe(true);
+  expect(page.store.setting("tui.item.history")).toBe("hidden");
 
-  // The Overview's panes take it again, and quitting gives it back once.
-  page.app.press("1");
-  page.text();
-  expect(page.mouse).toEqual([true, false, true]);
-  page.stop();
-  expect(page.mouse).toEqual([true, false, true, false]);
+  // F folded from the right pane hides Files too, and both hidden leaves the rail with H and F.
+  page.app.press("F");
+  expect(page.text()).not.toContain("4 Files");
+  expect(page.screen().some((line) => /^\s*H\s/u.test(line))).toBe(true);
+  expect(page.screen().some((line) => /^\s*F\s/u.test(line))).toBe(true);
+  expect(page.store.setting("tui.diff.tree")).toBe("hidden");
+  expect(holdsKeys(page, "1 Overview")).toBe(true);
+
+  // From the Files pane, hiding it gives the keys to the right pane; showing it again leaves them there.
+  page.app.press("F");
+  page.app.press("4");
+  expect(holdsKeys(page, "4 Files")).toBe(true);
+  page.app.press("F");
+  expect(holdsKeys(page, "1 Overview")).toBe(true);
+  page.app.press("F");
+  expect(page.text()).toContain("4 Files");
+  expect(holdsKeys(page, "1 Overview")).toBe(true);
+
+  // From History, hiding it while it has the keys gives them to the right pane; 2 shows it focused.
+  page.app.press("2");
+  expect(holdsKeys(page, "2 History")).toBe(true);
+  page.app.press("H");
+  expect(holdsKeys(page, "1 Overview")).toBe(true);
+  page.app.press("2");
+  expect(holdsKeys(page, "2 History")).toBe(true);
+  expect(page.store.setting("tui.item.history")).toBe("shown");
 });
 
-test("a drag on the Diff's edge moves its tree, and the store keeps the width", () => {
-  const page = show({ columns: 160 });
+test("1 and 3 switch the right pane and put the keys there, leaving the left column where it was", () => {
+  const page = show({ columns: 160, rows: 30 });
   page.store.track("acme/busy");
-  page.store.putItem("acme/busy", 7, withFiles());
-  page.text();
+  page.store.putItem("acme/busy", 7, withHistory({ files: FILES, commits: [commit(HEAD)] }));
+  const before = panesOf(page).divider;
+  const lines = page.screen();
+  const historyLine = lines.find((line) => line.includes("2 History") && /[┌┏]/u.test(line));
+  const filesLine = lines.find((line) => line.includes("4 Files") && /[┌┏]/u.test(line));
+  expect(historyLine).toBeDefined();
+  expect(filesLine).toBeDefined();
+
+  // From the Files pane, 3 puts the Diff in the right pane and the keys on it, and the left column's
+  // boxes stay on their lines.
+  page.app.press("4");
   page.app.press("3");
-  page.text();
+  expect(holdsKeys(page, "3 Diff")).toBe(true);
+  expect(page.text()).toContain("same line");
+  expect(panesOf(page).divider).toBe(before);
+  const after = page.screen();
+  expect(after.find((line) => line.includes("2 History") && /[┌┏]/u.test(line))).toBeDefined();
+  expect(after.find((line) => line.includes("4 Files") && /[┌┏]/u.test(line))).toBeDefined();
 
-  const start = treeBox(page);
-  // The left button goes down on the blank column the divider stands in, one past the tree's last:
-  // the edge is the mouse's until it lets go.
-  page.app.input(`\x1b[<0;${start.edge + 2};10M`);
-  page.app.input(`\x1b[<32;${start.edge + 6};10M`);
-  expect(treeBox(page).edge).toBe(start.edge + 4);
-
-  // Letting go ends the drag, and the store keeps the columns the tree came to.
-  page.app.input(`\x1b[<0;${start.edge + 6};10m`);
-  const width = start.edge + 4 - start.left + 1;
-  expect(page.store.setting("tui.diff.treeWidth")).toBe(String(width));
-
-  // Leaving the tab ends the drag: a drag with no fresh press on the edge moves nothing.
-  page.app.input(`\x1b[<0;${start.edge + 6};10M`);
+  // From the History pane, 1 puts the Overview back with the keys, and the left column is still there.
+  page.app.press("2");
   page.app.press("1");
-  page.text();
+  expect(holdsKeys(page, "1 Overview")).toBe(true);
+  expect(page.text()).toContain("Body of 7");
+  expect(panesOf(page).divider).toBe(before);
+  expect(page.screen().find((line) => line.includes("2 History") && /[┌┏]/u.test(line))).toBeDefined();
+});
+
+test("2 and 4 show and focus the left panes without changing the right pane, and go gh gd gf match 1 3 2 4", () => {
+  const page = show({ columns: 160, rows: 30 });
+  page.store.track("acme/busy");
+  page.store.putItem("acme/busy", 7, withHistory({ files: FILES, commits: [commit(HEAD)] }));
+
+  // Hide both left panes to the rail: 2 shows History and focuses it, while the right pane stays Overview.
+  page.app.press("H");
+  page.app.press("F");
+  page.app.press("2");
+  expect(holdsKeys(page, "2 History")).toBe(true);
+  expect(page.text()).toContain("Body of 7");
+  expect(page.text()).not.toContain("same line");
+
+  // 3 switches the right pane to the Diff; 2 and 4 move only the left focus and leave the Diff there.
   page.app.press("3");
-  page.text();
-  page.app.input(`\x1b[<32;${start.edge + 15};10M`);
-  expect(treeBox(page).edge).toBe(start.edge + 4);
-  page.app.input(`\x1b[<0;${start.edge + 15};10m`);
-  expect(page.store.setting("tui.diff.treeWidth")).toBe(String(width));
+  expect(holdsKeys(page, "3 Diff")).toBe(true);
+  page.app.press("2");
+  expect(holdsKeys(page, "2 History")).toBe(true);
+  expect(page.text()).toContain("same line");
+  page.app.press("4");
+  expect(holdsKeys(page, "4 Files")).toBe(true);
+  expect(page.text()).toContain("same line");
+
+  // The chords follow 1 3 2 4: go, gd, gh, gf.
+  page.app.press("g");
+  page.app.press("o");
+  expect(holdsKeys(page, "1 Overview")).toBe(true);
+  expect(page.text()).toContain("Body of 7");
+  page.app.press("g");
+  page.app.press("h");
+  expect(holdsKeys(page, "2 History")).toBe(true);
+  page.app.press("g");
+  page.app.press("d");
+  expect(holdsKeys(page, "3 Diff")).toBe(true);
+  page.app.press("g");
+  page.app.press("f");
+  expect(holdsKeys(page, "4 Files")).toBe(true);
+
+  // Hiding History again and asking for it with 4's sibling: 4 shows Files while right stays Overview.
+  page.app.press("1");
+  page.app.press("F");
+  expect(page.text()).not.toContain("src/app auth.ts");
+  page.app.press("4");
+  expect(holdsKeys(page, "4 Files")).toBe(true);
+  expect(page.text()).toContain("Body of 7");
+});
+
+test("tab walks History, Files and the right pane, skipping hidden panes, and Shift+Tab reverses", () => {
+  const page = show({ columns: 160, rows: 30 });
+  page.store.track("acme/busy");
+  page.store.putItem("acme/busy", 7, withHistory({ files: FILES, commits: [commit(HEAD)] }));
+  expect(holdsKeys(page, "1 Overview")).toBe(true);
+
+  page.app.press("tab");
+  expect(holdsKeys(page, "2 History")).toBe(true);
+  page.app.press("tab");
+  expect(holdsKeys(page, "4 Files")).toBe(true);
+  page.app.press("tab");
+  expect(holdsKeys(page, "1 Overview")).toBe(true);
+  page.app.press("shift+tab");
+  expect(holdsKeys(page, "4 Files")).toBe(true);
+  page.app.press("shift+tab");
+  expect(holdsKeys(page, "2 History")).toBe(true);
+  page.app.press("shift+tab");
+  expect(holdsKeys(page, "1 Overview")).toBe(true);
+
+  // Hidden panes are skipped in both directions.
+  page.app.press("H");
+  page.app.press("tab");
+  expect(holdsKeys(page, "4 Files")).toBe(true);
+  page.app.press("tab");
+  expect(holdsKeys(page, "1 Overview")).toBe(true);
+  page.app.press("shift+tab");
+  expect(holdsKeys(page, "4 Files")).toBe(true);
+  page.app.press("F");
+  expect(holdsKeys(page, "1 Overview")).toBe(true);
+  page.app.press("tab");
+  expect(holdsKeys(page, "1 Overview")).toBe(true);
+});
+
+test("Files enter opens the Diff at the file, also over the Overview, and moving in Files leaves the Overview", () => {
+  const page = show({ columns: 160, rows: 30 });
+  page.store.track("acme/busy");
+  page.store.putItem("acme/busy", 7, withHistory({ files: FILES, commits: [commit(HEAD)] }));
+
+  page.app.press("4");
+  expect(holdsKeys(page, "4 Files")).toBe(true);
+  page.app.press("j");
+  expect(holdsKeys(page, "4 Files")).toBe(true);
+  expect(page.text()).toContain("Body of 7");
+  expect(page.text()).not.toContain("same line");
+  page.app.press("enter");
+  expect(holdsKeys(page, "3 Diff")).toBe(true);
+  expect(page.text()).toContain("same line");
+  expect(page.text()).not.toContain("Body of 7");
+
+  // History enters the Diff from the Overview too, and gd takes a thread to its file.
+  page.app.press("1");
+  page.app.press("2");
+  expect(holdsKeys(page, "2 History")).toBe(true);
+  page.app.press("enter");
+  expect(holdsKeys(page, "3 Diff")).toBe(true);
+  expect(page.text()).toContain("same line");
 });
 
 test("2 and tab move the focus between the panes, and j scrolls only the focused one", () => {
@@ -3145,15 +3476,16 @@ test("2 and tab move the focus between the panes, and j scrolls only the focused
 
   page.app.press("2");
   // The History's box takes the keys: its title is in the accent tone and its border heavy, while
-  // the Overview's goes single and dimmed.
+  // the right pane's Overview goes single and dimmed.
   const { divider } = panesOf(page);
   const lines = page.screen();
   const boxes = lines.findIndex((line) => line.includes("Overview") && /[┌┏]/.test(line));
   const top = lines[boxes]!;
+  expect(holdsKeys(page, "2 History")).toBe(true);
   expect(page.app.cell(top.indexOf("History"), boxes).fg).toBe(defaultTheme.primary.fg ?? "default");
   expect(page.app.cell(top.indexOf("Overview"), boxes).dim).toBe(true);
-  expect(page.app.cell(divider - 1, boxes).dim).toBe(true);
-  expect(page.app.cell(divider + 1, boxes).dim).toBe(false);
+  expect(page.app.cell(divider + 1, boxes).dim).toBe(true);
+  expect(page.app.cell(1, boxes).dim).toBe(false);
 
   // `j` takes the History's cursor down, and leaves the Overview where it stood.
   expect(bandOf(page)).toContain("All changes");
@@ -3161,17 +3493,21 @@ test("2 and tab move the focus between the panes, and j scrolls only the focused
   expect(bandOf(page)).toContain("user01");
   page.app.press("j");
   expect(bandOf(page)).toContain("user02");
-  expect(scrolledTo(page)).toBe("");
+  expect(bordersOf(page.screen(), "1 Overview").top).not.toContain("↑");
 
-  // `tab` hands the keys back to the Overview: `j` scrolls it, and the History's cursor stays on
-  // its entry, which no longer wears the band — only the pane with the keys shows a selection.
+  // `tab` walks to Files and then to the right pane: `j` scrolls the Overview, and the History's
+  // cursor stays on its entry, which no longer wears the band — only the pane with the keys shows a
+  // selection.
   page.app.press("tab");
+  expect(holdsKeys(page, "4 Files")).toBe(true);
+  page.app.press("tab");
+  expect(holdsKeys(page, "1 Overview")).toBe(true);
   page.app.press("j");
-  expect(scrolledTo(page)).toBe("↑ 1 more line");
+  expect(bordersOf(page.screen(), "1 Overview").top).toContain("↑ 1 more line");
   expect(bandOf(page)).toBe("");
   expect(page.text()).toContain("user02");
-  // `tab` back: the band is on the entry the cursor held, not on the one the keys passed.
-  page.app.press("tab");
+  // Back to the History: the band is on the entry the cursor held, not on the one the keys passed.
+  page.app.press("2");
   expect(bandOf(page)).toContain("user02");
 });
 
@@ -3217,7 +3553,6 @@ test("a refresh under the Overview leaves the History's cursor on its entry", ()
   // keys, and the cursor is on its own entry when the History gets them back.
   const refreshed = [...notes(12), said("issuecomment-00", ago(30 * MINUTE), "Note 00", { author: "user00" })];
   page.store.putItem("acme/busy", 7, detail(fullPR("acme/busy", 7), { comments: refreshed }));
-  expect(page.text()).toContain("user00");
   expect(bandedRows(page)).toEqual([]);
   page.app.press("2");
   expect(bandOf(page)).toContain("user03");
@@ -3246,8 +3581,8 @@ test("an Issue at 160 columns gets the two panes and no Diff tab", () => {
   expect(lines[titles]).not.toContain("Diff");
   expect(divider).toBeGreaterThan(0);
   expect(page.text()).toContain("Body of 12");
-  // The History leads with its first entry: no row stands over the entries now.
-  expect(lines[titles + 1]!.slice(divider + 2)).toContain("user01");
+  // The History leads with its first entry in the left column.
+  expect(lines[titles + 1]!.slice(0, divider)).toContain("user01");
 });
 
 test("a resize below 150 columns with the History focused shows the History tab", () => {
@@ -3279,19 +3614,20 @@ test("`?` names the tab and groups the page's keys, and lists every key the page
     page.store.putItem("acme/busy", 7, withFiles());
     page.text();
 
-    // The Overview: the tabs and the split, then the keys the body and its links answer.
+    // The Overview: the tabs and the panes, then the keys the body and its links answer.
     page.app.press("?");
     const overview = page.text();
     expect(overview).toContain("Keys on the Overview");
     expect(overview).toContain("? or esc close");
     expect(overview).toContain("Help: ? or esc close");
     for (const name of ["Everywhere", "Item page"]) expect(overview).toContain(name);
-    for (const key of ["j k, ↑ ↓", "d u, ctrl-d ctrl-u", "gg / G", "/", "R", "?", "q h esc", "ctrl-c", "1 2 3", "go gh gd", "L", "U", "< > =", "p", "o", "y"]) {
+    for (const key of ["j k, ↑ ↓", "d u, ctrl-d ctrl-u", "gg / G", "/", "R", "?", "q h esc", "ctrl-c", "1 2 3 4", "go gh gd gf", "L", "U", "p", "o", "y"]) {
       expect(overview).toContain(key);
     }
-    // `tab` is offered only where it does something: the two panes, at 150 columns or wider.
-    expect(overview.includes("switch between the Overview and the History")).toBe(columns >= 150);
+    // `tab`, H and F are offered only where the wide page draws them.
+    expect(overview.includes("switch between History, Files and the right pane")).toBe(columns >= 150);
     expect(overview.includes("show or hide the History pane (remembered)")).toBe(columns >= 150);
+    expect(overview.includes("show or hide the Files pane (remembered)")).toBe(columns >= 150);
     expect(overview).not.toContain("cycle tabs");
     page.app.press("?");
 
@@ -3301,11 +3637,12 @@ test("`?` names the tab and groups the page's keys, and lists every key the page
     const history = page.text();
     expect(history).toContain("Keys on the History");
     for (const name of ["Everywhere", "Item page", "History"]) expect(history).toContain(name);
-    for (const key of ["j k, ↑ ↓", "d u, ctrl-d ctrl-u", "gg / G", "/", "R", "?", "q esc", "ctrl-c", "1 2 3", "go gh gd", "L", "U", "< > =", "p", "space", "h l", "gd", "o / y"]) {
+    for (const key of ["j k, ↑ ↓", "d u, ctrl-d ctrl-u", "gg / G", "/", "R", "?", "q esc", "ctrl-c", "1 2 3 4", "go gh gd gf", "L", "U", "p", "space", "h l", "gd", "o / y"]) {
       expect(history).toContain(key);
     }
-    expect(history.includes("switch between the Overview and the History")).toBe(columns >= 150);
+    expect(history.includes("switch between History, Files and the right pane")).toBe(columns >= 150);
     expect(history.includes("show or hide the History pane (remembered)")).toBe(columns >= 150);
+    expect(history.includes("show or hide the Files pane (remembered)")).toBe(columns >= 150);
     expect(history).not.toContain("cycle tabs");
     page.app.press("?");
 
@@ -3317,7 +3654,7 @@ test("`?` names the tab and groups the page's keys, and lists every key the page
     for (const name of ["Everywhere", "Item page", "Diff", "Diff, tree focused", "Diff, diff focused"]) {
       expect(diff).toContain(name);
     }
-    for (const key of ["j k, ↑ ↓", "d u, ctrl-d ctrl-u", "gg / G", "/", "R", "?", "q esc", "ctrl-c", "1 2 3", "go gh gd", "L", "U", "tab", "] / [", "} / {", "space", "F", "< > =", "s", "w", "o / y", "l", "enter", "h", "h l", "0"]) {
+    for (const key of ["j k, ↑ ↓", "d u, ctrl-d ctrl-u", "gg / G", "/", "R", "?", "q esc", "ctrl-c", "1 2 3 4", "go gh gd gf", "L", "U", "tab", "] / [", "} / {", "space", "F", "< > =", "s", "w", "o / y", "l", "enter", "h", "h l", "0"]) {
       expect(diff).toContain(key);
     }
     expect(diff.includes("show or hide the History pane (remembered)")).toBe(columns >= 150);
@@ -3407,7 +3744,7 @@ const boxesOn = (line: string): { left: number; width: number; text: string }[] 
   return boxes;
 };
 
-test("at 160 columns the open Diff and the History stand side by side, the History about the tree's width", () => {
+test("at 160 columns the left column holds History above Files beside the open Diff", () => {
   const page = show({ columns: 160, rows: 30 });
   page.store.track("acme/busy");
   page.store.putItem("acme/busy", 7, withSecondCommit());
@@ -3415,23 +3752,26 @@ test("at 160 columns the open Diff and the History stand side by side, the Histo
   page.app.press("3");
 
   const lines = page.screen();
-  const top = lines.findIndex((line) => line.includes("Files") && line.includes("3 Diff") && line.includes("2 History"));
-  expect(top).toBeGreaterThan(0);
-  // The Overview folds to its line above them, as a closed tab always does.
-  expect(lines[top - 1]).toContain("1 Overview");
-  const boxes = boxesOn(lines[top]!);
-  const files = boxes.find((box) => box.text.includes("Files"));
-  const diff = boxes.find((box) => box.text.includes("3 Diff"));
-  const history = boxes.find((box) => box.text.includes("2 History"));
-  expect(files).toBeDefined();
-  expect(diff).toBeDefined();
+  const historyTop = lines.findIndex((line) => line.includes("2 History") && /[┌┏]/u.test(line));
+  const filesTop = lines.findIndex((line, y) => y > historyTop && line.includes("4 Files") && /[┌┏]/u.test(line));
+  const rightTop = lines.findIndex((line) => line.includes("1 Overview · 3 Diff") && /[┌┏]/u.test(line));
+  expect(historyTop).toBeGreaterThan(0);
+  expect(filesTop).toBeGreaterThan(historyTop);
+  expect(rightTop).toBe(historyTop);
+  const historyBoxes = boxesOn(lines[historyTop]!);
+  const filesBoxes = boxesOn(lines[filesTop]!);
+  const history = historyBoxes.find((box) => box.text.includes("2 History"));
+  const diff = historyBoxes.find((box) => box.text.includes("3 Diff"));
+  const files = filesBoxes.find((box) => box.text.includes("4 Files"));
   expect(history).toBeDefined();
-  // The History is the right-hand pane, one blank column past the Diff's box, and its width matches
-  // the columns the Diff's tree takes out of the pane beside it.
-  expect(history!.left).toBeGreaterThan(diff!.left);
-  expect(history!.left).toBe(diff!.left + diff!.width + 1);
+  expect(diff).toBeDefined();
+  expect(files).toBeDefined();
+  // The History and Files share the left column's width, and the Diff stands one blank column to
+  // their right.
   expect(history!.width).toBe(files!.width);
-  // Both bodies draw beside each other: the whole pull request on the left, its History on the right.
+  expect(diff!.left).toBe(history!.left + history!.width + 1);
+  // Both sides draw their bodies beside each other: the whole pull request on the right, the
+  // History and Files tree on the left.
   expect(page.text()).toContain("same line");
   expect(page.text()).toContain("All changes");
   expect(page.text()).toContain("bbbbbbb");

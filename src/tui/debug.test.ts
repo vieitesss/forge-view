@@ -629,25 +629,25 @@ test("the Item page writes its stack entry and the panes the tab on screen drew"
   // The Screen's entry: the repository, the Item's number, and nothing of what it opens on — the
   // Overview tab is the default it opens on, so the file leaves it out.
   expect(comment["stack"]).toEqual([{ s: "home" }, { s: "item", r: "acme/busy", n: 7 }]);
-  // The page's chrome and its panes: the header, the Overview with the keys, the History beside it,
-  // and the Diff folded to the one line it takes under them.
-  expect(panesOf(comment)).toEqual(["top", "head", "over", "hist", "diff", "remark", "foot"]);
+  // The page's chrome and its panes: the header, the left column's History over Files, and the right
+  // pane's Overview, whose title names both tabs.
+  expect(panesOf(comment)).toEqual(["top", "head", "hist", "tree", "over", "remark", "foot"]);
   // The header says what the Item is, as data: its number, its Mark and its title.
   const head = paneOf(comment, "head");
   expect(head["rows"]).toContainEqual(["#7", "open"]);
   expect(head["rows"]).toContain("Fix the thing");
-  // The Overview: its pane, the tab's title on its border, and its body's lines as they were laid.
+  // The Overview: its pane, the tabbed title on its border, and its body's lines as they were laid.
   const over = paneOf(comment, "over");
   expect(over["bd"]).toBe("s");
-  expect(over["t"]).toBe("1 Overview");
+  expect(over["t"]).toBe("1 Overview · 3 Diff");
   expect(over["rows"]).toContain("Because it is broken.");
-  // The History beside it: its title, and the entry the cursor is on with the comment under it.
+  // The History in the left column: its title, and the entry the cursor is on with the comment under it.
   const hist = paneOf(comment, "hist");
   expect(hist["bd"]).toBe("s");
   expect(String(hist["t"])).toStartWith("2 History");
   expect(JSON.stringify(hist["rows"])).toContain("Stop the retries at once");
-  // A folded tab is its own one-row pane, titled with the line it draws.
-  expect(paneOf(comment, "diff")).toMatchObject({ t: "3 Diff" });
+  // The Files tree below the History, titled as its own pane.
+  expect(paneOf(comment, "tree")).toMatchObject({ bd: "s", t: "4 Files" });
 });
 
 test("each tab and the Links list, narrow and wide, write panes inside the term and less than the frame", async () => {
@@ -655,9 +655,9 @@ test("each tab and the Links list, narrow and wide, write panes inside the term 
     [80, 24, "overview", ["top", "head", "over", "hist", "diff", "remark", "foot"]],
     [80, 24, "history", ["top", "head", "over", "hist", "diff", "remark", "foot"]],
     [80, 24, "links", ["top", "head", "over", "hist", "diff", "links", "remark", "foot"]],
-    [200, 50, "overview", ["top", "head", "over", "hist", "diff", "remark", "foot"]],
-    [200, 50, "history", ["top", "head", "over", "hist", "diff", "remark", "foot"]],
-    [200, 50, "links", ["top", "head", "over", "hist", "diff", "links", "remark", "foot"]],
+    [200, 50, "overview", ["top", "head", "hist", "tree", "over", "remark", "foot"]],
+    [200, 50, "history", ["top", "head", "hist", "tree", "over", "remark", "foot"]],
+    [200, 50, "links", ["top", "head", "hist", "tree", "over", "links", "remark", "foot"]],
   ] as const;
   for (const [columns, rows, where, names] of shapes) {
     const tui = await busy({ columns, rows });
@@ -694,20 +694,34 @@ test("the trail names the kind of screen a step left on top, not the one it was 
 });
 
 /** The Item page of a PR whose Diff has something to draw, on the Diff's own tab. */
-const onTheDiff = async (options: { columns?: number; rows?: number } = {}): Promise<Tui> => {
+const onTheDiff = async (options: { columns?: number; rows?: number; detail?: ItemDetail } = {}): Promise<Tui> => {
   const tui = await busy(options);
-  tui.store.putItem("acme/busy", 7, diffDetail());
+  tui.store.putItem("acme/busy", 7, options.detail ?? diffDetail());
   await tui.press("enter");
   await tui.press("3");
   return tui;
 };
 
 test("the Diff writes its file list and its hunk view as data, row by row", async () => {
-  const tui = await onTheDiff({ columns: 240, rows: 50 });
+  const longLine = Array.from({ length: 24 }, (_, i) => `word${i}`).join(" ");
+  const detail: ItemDetail = {
+    ...diffDetail(),
+    files: [
+      {
+        path: "src/claims.ts",
+        additions: 2,
+        deletions: 1,
+        patch: ["@@ -1,3 +1,4 @@", " ctx one", "-old line", "+new line", `+${longLine}`].join("\n"),
+      },
+      { path: "pnpm-lock.yaml", additions: 0, deletions: 0, patch: null },
+    ],
+  };
+  const tui = await onTheDiff({ columns: 240, rows: 50, detail });
   await tui.press("4");
   const comment = await write(tui, "the mark sits on the sign");
-  // The Diff's own two panes are the Diff's to write, in the order it draws them.
-  expect(panesOf(comment)).toEqual(["top", "head", "over", "hist", "tree", "patch", "remark", "foot"]);
+  // The Diff's own two panes are the Diff's to write, in the order it draws them, with the History at
+  // the top of the left column beside them.
+  expect(panesOf(comment)).toEqual(["top", "head", "hist", "tree", "patch", "remark", "foot"]);
   // The file list: its box, its title, and one row per file as drawn — the path, the counts beside it.
   const tree = paneOf(comment, "tree");
   expect(tree).toMatchObject({ bd: "s", t: "4 Files", cur: 1 });
@@ -717,7 +731,7 @@ test("the Diff writes its file list and its hunk view as data, row by row", asyn
   // The hunk view: its box and the tab's title, then the file and the lines as data — the line
   // numbers each side, the text, and the row a Note or a GitHub Comment covers marked with its short code.
   const patch = paneOf(comment, "patch");
-  expect(patch).toMatchObject({ bd: "s", t: "3 Diff" });
+  expect(patch).toMatchObject({ bd: "s", t: "1 Overview · 3 Diff" });
   const patchRows = patch["rows"] as (string | (string | number)[])[];
   expect(patchRows).toContainEqual(["src/claims.ts", "+2 −1"]);
   expect(patchRows).toContain("@@ -1,3 +1,4 @@");
@@ -725,12 +739,12 @@ test("the Diff writes its file list and its hunk view as data, row by row", asyn
   expect(patchRows).toContainEqual([2, 2, "old line", "new line"]);
   // A line too long for the pane is shown cut, and keeps its whole text in `cut`, by its row.
   const cut = patch["cut"] as Record<string, string>;
-  const at = Number(Object.keys(cut).find((each) => cut[each] === LONG_LINE));
+  const at = Number(Object.keys(cut).find((each) => cut[each] === longLine));
   expect(at).toBeGreaterThanOrEqual(0);
   const cutRow = patchRows[at] as (string | number)[];
   expect(cutRow[1]).toBe(3);
-  expect(LONG_LINE.startsWith(String(cutRow[2]))).toBe(true);
-  expect(String(cutRow[2]).length).toBeLessThan(LONG_LINE.length);
+  expect(longLine.startsWith(String(cutRow[2]))).toBe(true);
+  expect(String(cutRow[2]).length).toBeLessThan(longLine.length);
 });
 
 test("the Diff and the Note composer over it are written inside the term and shorter than the frame", async () => {

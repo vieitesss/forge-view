@@ -13,7 +13,7 @@ import { COPIED_MS, DEBUG_KEY, HELP_FOOTER, HELP_KEYS, coverPanes, drawFooter, d
 import { composeKey, drawComposer, remarkBox, type Composing } from "./composer.ts";
 import { DIFF_TREE_SETTING, DIFF_TREE_WIDTH_SETTING, DIFF_VIEW_SETTING, DIFF_WRAP_SETTING } from "./diff-view.ts";
 import { boxOf, encodedPane, keysOf, type EncodedPane, type ScreenEncoding } from "./encode.ts";
-import { ITEM_HISTORY_SETTING, SPLIT_DEFAULT, SPLIT_SETTING } from "./item-view.ts";
+import { ITEM_HISTORY_SETTING } from "./item-view.ts";
 import { LOCAL_HISTORY_SETTING, LOCAL_HISTORY_WIDTH_SETTING } from "./local-view.ts";
 import { palette } from "./palette.ts";
 import { EVERYWHERE, type HelpEntry, type HelpSection } from "./screen.ts";
@@ -93,7 +93,6 @@ const SETTINGS: readonly (readonly [key: string, fallback: string])[] = [
   [DIFF_TREE_SETTING, "shown"],
   [DIFF_WRAP_SETTING, "on"],
   [DIFF_TREE_WIDTH_SETTING, ""],
-  [SPLIT_SETTING, String(SPLIT_DEFAULT)],
   [ITEM_HISTORY_SETTING, "shown"],
   [LOCAL_HISTORY_SETTING, "shown"],
   [LOCAL_HISTORY_WIDTH_SETTING, ""],
