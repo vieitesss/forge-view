@@ -125,33 +125,39 @@ function drawHeader(frame: Frame, list: Rect, row: Extract<HomeRow, { kind: "hea
   if (left > 0) text(frame, list.x + nameWidth + 1, y, "─".repeat(left), paint(theme.muted), list);
 }
 
-/** One Local branch's row: the uncommitted Mark when it has changes, then its branch, PR number,
- * worktree folder and Unpushed count, all on the focus band while the keys are on it. */
+/** What a Local branch's second row says, muted as an Item's author and age are: its worktree
+ * folder, PR number and Unpushed count, or, for a prunable worktree, that it is prunable and where
+ * it was. */
+function localBranchMeta(branch: LocalBranch): string {
+  const parts = branch.prunable ? ["prunable", branch.worktreePath] : [branch.worktreeFolder];
+  if (branch.prNumber !== null) parts.push(`#${branch.prNumber}`);
+  if (!branch.prunable && branch.lastPushed !== null) parts.push(`${branch.unpushedCount} unpushed`);
+  return parts.join(" · ");
+}
+
+/** One Local branch's two rows, laid out as an Item's are so the list reads in one column: the
+ * uncommitted Mark when it has changes and the branch name, then its worktree, PR number and
+ * Unpushed count, muted — both on the focus band while the keys are on it. */
 function drawLocalBranch(frame: Frame, list: Rect, branch: LocalBranch, y: number, focused: boolean, log?: PaneSink): void {
-  const { styles } = frame;
+  const { styles, theme } = frame;
   const { tone, focusBg } = palette();
   const mark = branch.dirty ? drawn(UNCOMMITTED_MARK) : null;
   const paint = (input: StyleInput): number => styles.style(focused ? { ...input, bg: focusBg } : input);
-  if (focused && inside(list, y)) text(frame, list.x, y, " ".repeat(list.columns), paint({}), list);
-  if (!inside(list, y)) return;
-  if (mark) text(frame, list.x + 2, y, mark.glyph, paint({ fg: tone[mark.tone] }), list);
-  const parts = [branch.branch];
-  if (branch.prNumber !== null) parts.push(`#${branch.prNumber}`);
-  if (branch.prunable) {
-    parts.push("prunable", branch.worktreePath);
-  } else {
-    parts.push(branch.worktreeFolder);
-    if (branch.lastPushed !== null) parts.push(`${branch.unpushedCount} unpushed`);
+  if (focused) {
+    for (const band of [y, y + 1]) if (inside(list, band)) text(frame, list.x, band, " ".repeat(list.columns), paint({}), list);
   }
-  const full = parts.join("  ");
-  const shown = truncate(full, Math.max(0, list.columns - 4));
-  text(frame, list.x + 4, y, shown, paint({ bold: focused }), list);
-  const data: Array<string | number> = ["local-branch", branch.branch, branch.worktreeFolder];
-  if (branch.prNumber !== null) data.push(`#${branch.prNumber}`);
-  if (branch.prunable) data.push("prunable", branch.worktreePath);
-  else if (branch.lastPushed !== null) data.push(`${branch.unpushedCount} unpushed`);
-  if (branch.dirty) data.push("uncommitted");
-  log?.line(data, shown === full ? undefined : full);
+  const width = Math.max(0, list.columns - 4);
+  if (inside(list, y)) {
+    if (mark) text(frame, list.x + 2, y, mark.glyph, paint({ fg: tone[mark.tone] }), list);
+    const shown = truncate(branch.branch, width);
+    text(frame, list.x + 4, y, shown, paint({ bold: focused }), list);
+    log?.line(["local-branch", shown, ...(branch.dirty ? ["uncommitted"] : [])], shown === branch.branch ? undefined : branch.branch);
+  }
+  if (!inside(list, y + 1)) return;
+  const meta = localBranchMeta(branch);
+  const shownMeta = truncate(meta, width);
+  text(frame, list.x + 4, y + 1, shownMeta, paint(theme.muted), list);
+  log?.line(shownMeta, shownMeta === meta ? undefined : meta);
 }
 
 /** One of Home's rows: an Item's two rows, a Local branch's row, its repository's header, the label
@@ -213,7 +219,7 @@ function drawEmpty(frame: Frame, body: Rect, empty: EmptyHome): void {
  * scrolled past, never focused. `gg` and `G` go to the ends of the focusable rows, past the headers
  * over them; with none at all, they go to the ends of the stops: the first header and the last. */
 const SPEC: Omit<ListSpec<HomeRow>, "beside"> = {
-  height: (row, columns) => (row.kind === "item" ? ITEM_ROWS : row.kind === "hint" ? wrap(row.message, Math.max(1, columns - 2)).length : 1),
+  height: (row, columns) => (row.kind === "item" || row.kind === "local-branch" ? ITEM_ROWS : row.kind === "hint" ? wrap(row.message, Math.max(1, columns - 2)).length : 1),
   stop: (row) => row.kind === "item" || row.kind === "local-branch" || row.kind === "header",
   start: (stops) => Math.max(0, stops.findIndex((row) => row.kind === "item" || row.kind === "local-branch")),
   end: (stops) => stopIndexes(stops).at(-1) ?? Math.max(0, stops.length - 1),

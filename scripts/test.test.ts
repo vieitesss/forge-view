@@ -23,6 +23,81 @@ const testFile = (body: string, name = "x.test.ts"): string => {
 /** Drops a run's output: its fixtures fail on purpose. */
 const quiet = (): void => {};
 
+/** Variables this bun version treats as an agent run, hiding `(pass)` lines from the output. */
+const AGENT_QUIET_VARS = ["CLAUDECODE", "AGENT", "REPL_ID"] as const;
+
+/** Runs `body` without the variables that make bun hide `(pass)` lines. */
+const withoutAgentQuiet = async (body: () => Promise<void>): Promise<void> => {
+  const saved = AGENT_QUIET_VARS.map((key) => [key, process.env[key]] as const);
+  for (const key of AGENT_QUIET_VARS) delete process.env[key];
+  try {
+    await body();
+  } finally {
+    for (const [key, value] of saved) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  }
+};
+
+/** Runs `body` with VERBOSE and the agent-quiet variables unset, so quiet-mode assertions hold whatever the caller exported. */
+const withoutVerbose = (body: () => Promise<void>): Promise<void> =>
+  withoutAgentQuiet(async () => {
+    const saved = process.env.VERBOSE;
+    delete process.env.VERBOSE;
+    try {
+      await body();
+    } finally {
+      if (saved === undefined) delete process.env.VERBOSE;
+      else process.env.VERBOSE = saved;
+    }
+  });
+
+test("a passing run prints only the counts bun reports at the end", async () => {
+  let output = "";
+  const file = testFile(`import { expect } from "bun:test";
+test("passes", () => { expect(1).toBe(1); });`);
+  await withoutVerbose(async () => {
+    expect(
+      await runTests([file], 30, (text) => {
+        output += text;
+      }),
+    ).toBe(0);
+  });
+  expect(output).not.toContain("(pass)");
+  expect(output).toContain(" 1 pass");
+  expect(output).toContain(" 0 fail");
+  expect(output).toMatch(/\d+ expect\(\) calls/);
+  expect(output).toContain("Ran 1 test across 1 file.");
+}, 15_000);
+
+test("a passing run's counts survive colour", async () => {
+  let output = "";
+  const savedForce = process.env.FORCE_COLOR;
+  const savedNo = process.env.NO_COLOR;
+  process.env.FORCE_COLOR = "1";
+  delete process.env.NO_COLOR;
+  try {
+    await withoutVerbose(async () => {
+      const file = testFile(`import { expect } from "bun:test";
+test("passes", () => { expect(1).toBe(1); });`);
+      expect(
+        await runTests([file], 30, (text) => {
+          output += text;
+        }),
+      ).toBe(0);
+    });
+  } finally {
+    if (savedForce === undefined) delete process.env.FORCE_COLOR;
+    else process.env.FORCE_COLOR = savedForce;
+    if (savedNo === undefined) delete process.env.NO_COLOR;
+    else process.env.NO_COLOR = savedNo;
+  }
+  expect(output).toContain(" 1 pass");
+  expect(output).toContain(" 0 fail");
+  expect(output).toMatch(/\d+ expect\(\) calls/);
+  expect(output).toContain("Ran 1 test across 1 file.");
+}, 15_000);
 test("a run that loops forever is killed at the limit and exits 124", async () => {
   const started = Date.now();
   const code = await runTests(
@@ -87,3 +162,95 @@ test("a failed run ends by naming each failing test and each error between tests
   expect(closing).toContain("  (unhandled) error: Cannot find module './missing'");
   expect(closing).not.toContain("passes");
 }, 15_000);
+
+test("a failed run prints each failing file in full and the counts", async () => {
+  let output = "";
+  const failing = testFile(
+    'test("fails", () => { throw new Error("no"); });\ntest("passes in the failing file", () => {});',
+    "a.test.ts",
+  );
+  const unhandled = testFile('import "./missing";', "y.test.ts");
+  const passing = testFile('test("passes elsewhere", () => {});', "b.test.ts");
+  await withoutVerbose(async () => {
+    expect(
+      await runTests([failing, unhandled, passing], 30, (text) => {
+        output += text;
+      }),
+    ).toBe(1);
+  });
+  expect(output).toContain("a.test.ts:");
+  expect(output).toContain("(fail) fails");
+  expect(output).toContain("(pass) passes in the failing file");
+  expect(output).toContain("y.test.ts:");
+  expect(output).toContain("# Unhandled error between tests");
+  expect(output).toContain("Cannot find module './missing'");
+  expect(output).not.toContain("b.test.ts:");
+  expect(output).not.toContain("passes elsewhere");
+  expect(output).toContain(" 2 pass");
+  expect(output).toContain(" 2 fail");
+  expect(output).toContain("Ran 4 tests across 3 files.");
+  expect(output).toContain("test: bun test exited 1. Failures:");
+}, 15_000);
+
+test("VERBOSE=1 prints the full output", async () => {
+  let output = "";
+  const saved = process.env.VERBOSE;
+  process.env.VERBOSE = "1";
+  try {
+    await withoutAgentQuiet(async () => {
+      expect(
+        await runTests([testFile('test("passes", () => {});')], 30, (text) => {
+          output += text;
+        }),
+      ).toBe(0);
+    });
+  } finally {
+    if (saved === undefined) delete process.env.VERBOSE;
+    else process.env.VERBOSE = saved;
+  }
+  expect(output).toContain("(pass) passes");
+  expect(output).toContain("bun test v");
+  expect(output).toContain(" 1 pass");
+}, 15_000);
+
+test("a failed run with no failing file block prints the raw output", async () => {
+  let output = "";
+  const dir = mkdtempSync(join(tmpdir(), "fv-test-limit-"));
+  scratch.push(dir);
+  const missing = join(dir, "missing.test.ts");
+  await withoutVerbose(async () => {
+    expect(
+      await runTests([missing], 30, (text) => {
+        output += text;
+      }),
+    ).toBe(1);
+  });
+  expect(output).toContain("bun test v");
+  expect(output).toContain("Test filter");
+  expect(output).toContain("had no matches");
+}, 15_000);
+
+test("the quiet-mode tests hold whatever VERBOSE the caller set", async () => {
+  let output = "";
+  const saved = process.env.VERBOSE;
+  process.env.VERBOSE = "1";
+  let code = -1;
+  try {
+    code = await runTests(
+      [
+        join(import.meta.dir, "test.test.ts"),
+        "--test-name-pattern",
+        "a passing run prints only the counts bun reports at the end",
+      ],
+      30,
+      (text) => {
+        output += text;
+      },
+    );
+  } finally {
+    if (saved === undefined) delete process.env.VERBOSE;
+    else process.env.VERBOSE = saved;
+  }
+  expect(code).toBe(0);
+  expect(output).toContain(" 1 pass");
+}, 30_000);

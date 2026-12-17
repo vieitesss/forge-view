@@ -2142,19 +2142,19 @@ test("Home draws Local branches in their repository's section: a matched one und
   expect(row("loose-wt")).toBeLessThan(row("Pinned"));
   expect(row("Pinned")).toBeLessThan(row("#12 Pin me"));
 
-  const matched = lines[row("matched-wt")]!;
-  expect(matched).toContain("matched");
-  expect(matched).toContain("#7");
-  expect(matched).toContain("0 unpushed");
+  // Two rows, as an Item's: the branch name, then its worktree, PR number and Unpushed count.
+  const name = row("matched-wt") - 1;
+  expect(lines[name]).toContain("matched");
+  expect(lines[row("matched-wt")]).toContain("matched-wt · #7 · 0 unpushed");
   // The uncommitted Mark is the changes glyph, in the waiting tone, before the branch name.
-  expect(matched).toContain(NF.changes);
-  expect(screen.app.cell(matched.indexOf(NF.changes), row("matched-wt")).fg).toBe(LIGHT.tone.wait);
+  expect(lines[name]).toContain(NF.changes);
+  expect(screen.app.cell(lines[name]!.indexOf(NF.changes), name).fg).toBe(LIGHT.tone.wait);
   // A branch with no last pushed commit has no Unpushed count, and a clean one has no changes Mark.
+  expect(lines[row("loose-wt") - 1]).toContain("loose");
+  expect(lines[row("loose-wt") - 1]).not.toContain(NF.changes);
   const loose = lines[row("loose-wt")]!;
-  expect(loose).toContain("loose");
   expect(loose).toContain("loose-wt");
   expect(loose).not.toContain("unpushed");
-  expect(loose).not.toContain(NF.changes);
   expect(text).toContain("#7");
 });
 
@@ -2169,8 +2169,8 @@ test("a repository with only Local branches gets a section, and a detached workt
   const text = screen.text();
 
   expect(text).toContain("acme/only");
-  expect(text).toContain("feature  wt-feature");
-  expect(text).toContain("a1b2c3d  detached");
+  expect(text).toMatch(/┃    feature +┃.*\n┃    wt-feature/);
+  expect(text).toMatch(/┃    a1b2c3d +┃.*\n┃    detached/);
   expect(text).not.toContain("unpushed");
 });
 
@@ -2181,7 +2181,7 @@ test("a clone error draws under its repository's Local rows without hiding them 
 
   const text = screen.text();
 
-  expect(text).toContain("feature  wt-feature");
+  expect(text).toMatch(/┃    feature +┃.*\n┃    wt-feature/);
   expect(text).toContain("could not refresh: /missing-clone: not a git clone");
 });
 
@@ -2267,9 +2267,9 @@ test("a prunable Local branch row says prunable and its worktree path", () => {
   screen.store.track("acme/busy");
 
   const lines = screen.screen();
-  const row = lines.find((line) => line.includes("9623535") && line.includes("prunable"));
+  const row = lines.find((line) => line.includes("prunable · /private/tmp/fs-cli-330"));
   expect(row).toBeDefined();
-  expect(row).toContain("/private/tmp/fs-cli-330");
+  expect(lines[lines.indexOf(row!) - 1]).toContain("9623535");
   const preview = lines.findIndex((line) => line.includes("┌ Preview ─"));
   expect(lines.slice(preview + 1, preview + 4).join("\n")).toContain("prunable");
 });
@@ -2283,5 +2283,6 @@ test("a Debug comment writes each Local branch row with its own kind", async () 
   const comment = await writeDebugComment(screen, "local branch row");
   const list = (comment["panes"] as Record<string, unknown>[]).find((pane) => pane["p"] === "list");
   const rows = (list?.["rows"] ?? []) as unknown[];
-  expect(rows).toContainEqual(["local-branch", "feature", "feature", "2 unpushed", "uncommitted"]);
+  expect(rows).toContainEqual(["local-branch", "feature", "uncommitted"]);
+  expect(rows).toContainEqual("feature · 2 unpushed");
 });
