@@ -23,17 +23,35 @@ const testFile = (body: string, name = "x.test.ts"): string => {
 /** Drops a run's output: its fixtures fail on purpose. */
 const quiet = (): void => {};
 
-/** Runs `body` with VERBOSE unset, so quiet-mode assertions hold whatever the caller exported. */
-const withoutVerbose = async (body: () => Promise<void>): Promise<void> => {
-  const saved = process.env.VERBOSE;
-  delete process.env.VERBOSE;
+/** Variables this bun version treats as an agent run, hiding `(pass)` lines from the output. */
+const AGENT_QUIET_VARS = ["CLAUDECODE", "AGENT", "REPL_ID"] as const;
+
+/** Runs `body` without the variables that make bun hide `(pass)` lines. */
+const withoutAgentQuiet = async (body: () => Promise<void>): Promise<void> => {
+  const saved = AGENT_QUIET_VARS.map((key) => [key, process.env[key]] as const);
+  for (const key of AGENT_QUIET_VARS) delete process.env[key];
   try {
     await body();
   } finally {
-    if (saved === undefined) delete process.env.VERBOSE;
-    else process.env.VERBOSE = saved;
+    for (const [key, value] of saved) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
   }
 };
+
+/** Runs `body` with VERBOSE and the agent-quiet variables unset, so quiet-mode assertions hold whatever the caller exported. */
+const withoutVerbose = (body: () => Promise<void>): Promise<void> =>
+  withoutAgentQuiet(async () => {
+    const saved = process.env.VERBOSE;
+    delete process.env.VERBOSE;
+    try {
+      await body();
+    } finally {
+      if (saved === undefined) delete process.env.VERBOSE;
+      else process.env.VERBOSE = saved;
+    }
+  });
 
 test("a passing run prints only the counts bun reports at the end", async () => {
   let output = "";
@@ -179,11 +197,13 @@ test("VERBOSE=1 prints the full output", async () => {
   const saved = process.env.VERBOSE;
   process.env.VERBOSE = "1";
   try {
-    expect(
-      await runTests([testFile('test("passes", () => {});')], 30, (text) => {
-        output += text;
-      }),
-    ).toBe(0);
+    await withoutAgentQuiet(async () => {
+      expect(
+        await runTests([testFile('test("passes", () => {});')], 30, (text) => {
+          output += text;
+        }),
+      ).toBe(0);
+    });
   } finally {
     if (saved === undefined) delete process.env.VERBOSE;
     else process.env.VERBOSE = saved;
