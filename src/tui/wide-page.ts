@@ -1,7 +1,10 @@
 // The geometry the Item page and the Local branch page share: when their two columns stand side
 // by side, and where the left column puts its panes.
 
-import type { Frame, Rect } from "tui";
+import type { Frame, Key, Rect } from "tui";
+
+import { DIFF_TREE_WIDTH_SETTING, treeColumnsFor, type DiffView } from "./diff-view.ts";
+import { dividerKey, dividerMouse, type Divider, type DividerEdge } from "./divider.ts";
 
 /** The terminal columns from which a page sets its panes side by side. */
 export const WIDE_COLUMNS = 150;
@@ -141,4 +144,115 @@ export const leftColumn = (area: Rect, spec: LeftColumnSpec): LeftColumn => {
     historyFolded: history === "folded",
     filesFolded: files === "folded",
   };
+};
+
+/** The part of the store the left column reads and writes its width through. */
+export interface WideColumnStore {
+  setting(key: string): string | null;
+  putSetting(key: string, value: string): void;
+}
+
+/** What the wide column needs from its page. */
+export interface WideColumnOptions {
+  store: WideColumnStore;
+  /** The page's current Diff view, if it has one: below 150 columns the Diff draws the width. */
+  diffView: () => DiffView | null;
+  /** Whether the left column shows a pane or a fold rather than the rail. */
+  columnShown: () => boolean;
+}
+
+/** The wide pages' one owner of the left column's width: the stored setting, a live drag, the
+ * divider's keys and mouse, and carrying the width into the Diff when the page narrows. */
+export interface WideColumn {
+  /** The setting string the left column's width is read from. */
+  widthSetting(): string | null;
+  /** `<`, `>` and `=`: four columns either way, or the share again; true when the divider answers. */
+  widthKey(input: Key, frame: Frame): boolean;
+  /** The mouse on the divider's blank column: press, drag and release; true when it answers. */
+  mouseKey(input: Key, frame: Frame): boolean;
+  /** Ends a drag the column loses, as when the page narrows or the column becomes the rail. */
+  endDrag(): void;
+  /** Carries the width into the Diff when the page narrows: below 150 columns the Diff's tree owns
+   * it, and keeps it until the next widening. */
+  handOffWidth(): void;
+}
+
+/** A remembered column count: its number, or null when the store holds nothing valid. */
+const rememberedWidth = (value: string | null): number | null =>
+  typeof value === "string" && /^\d+$/.test(value.trim()) ? Number(value) : null;
+
+/** Creates the wide pages' width owner over one store and one page's Diff view. */
+export const createWideColumn = (options: WideColumnOptions): WideColumn => {
+  /** The live width a drag holds until it lets go; the store has the width once it is remembered. */
+  let draggedWidth: number | null = null;
+  /** Whether the mouse holds the left column's edge. */
+  let dragging = false;
+
+  /** The left column's width as it stands: a drag's live width, else the store's `tui.diff.treeWidth`. */
+  const widthNow = (): number | null =>
+    dragging ? draggedWidth : rememberedWidth(options.store.setting(DIFF_TREE_WIDTH_SETTING));
+
+  /** The setting string the left column's width is read from. */
+  const widthSetting = (): string | null => {
+    const width = widthNow();
+    return width === null ? null : String(width);
+  };
+
+  /** How many columns the page has between its margins. */
+  const pageColumns = (frame: Frame): number => Math.max(0, frame.rect.columns - 2);
+
+  /** What the divider is told of this frame: the left width as drawn, its clamp, and the blank
+   * column it stands in. */
+  const columnRoom = (frame: Frame): DividerEdge => {
+    const columns = pageColumns(frame);
+    const drawn = treeColumnsFor(columns, widthSetting());
+    return {
+      drawn,
+      clamp: (width) => treeColumnsFor(columns, String(width)),
+      edge: frame.rect.x + 1 + drawn,
+    };
+  };
+
+  /** What the store keeps of the left column's width: one column count or its own share (`""`). The
+   * Diff's own tree width is left to `handOffWidth` when the page narrows below two columns. */
+  const rememberWidth = (width: number | null): void => {
+    draggedWidth = width;
+    options.store.putSetting(DIFF_TREE_WIDTH_SETTING, width === null ? "" : String(width));
+  };
+
+  const widthKey = (input: Key, frame: Frame): boolean => {
+    const plain = !input.ctrl && !input.alt;
+    if (!plain || !input.alone || input.text === "" || !"< > =".includes(input.text) || !options.columnShown()) return false;
+    const answer = dividerKey(
+      { width: widthNow(), dragging: false },
+      input.text,
+      columnRoom(frame),
+      null,
+      rememberWidth,
+    );
+    if (answer === null) return false;
+    draggedWidth = answer.state.width;
+    return true;
+  };
+
+  const mouseKey = (input: Key, frame: Frame): boolean => {
+    if (!isWide(frame.rect.columns) || !options.columnShown()) return false;
+    const held: Divider = { width: widthNow(), dragging };
+    const answer = dividerMouse(held, input, columnRoom(frame), rememberWidth);
+    if (answer === null) return false;
+    draggedWidth = answer.state.width;
+    dragging = answer.state.dragging;
+    return answer.answered;
+  };
+
+  const endDrag = (): void => {
+    dragging = false;
+  };
+
+  const handOffWidth = (): void => {
+    const view = options.diffView();
+    if (view !== null) view.treeWidth = widthNow();
+  };
+
+  return { widthSetting, widthKey, mouseKey, endDrag, handOffWidth };
 };

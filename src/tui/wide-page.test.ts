@@ -1,6 +1,8 @@
 import { expect, test } from "bun:test";
+import { createTestApp, type Frame, type Key, type MouseAction, type MouseButton } from "tui";
 
-import { leftColumn } from "./wide-page.ts";
+import { DIFF_TREE_WIDTH_SETTING, createDiffView, type DiffView } from "./diff-view.ts";
+import { createWideColumn, leftColumn } from "./wide-page.ts";
 
 test("the left column splits its height evenly between History and Files, the right pane beside it", () => {
   const left = leftColumn(
@@ -128,4 +130,114 @@ test("the left column leaves the area whole when the page has neither pane", () 
   expect(none.rail).toBeNull();
   expect(none.edge).toBeNull();
   expect(none.right).toEqual({ x: 2, y: 1, columns: 40, rows: 5 });
+});
+
+/** One key as the terminal sends it: a press with no modifier unless overridden. */
+const key = (text: string): Key => ({
+  name: "char",
+  text,
+  base: text,
+  event: "press",
+  ctrl: false,
+  alt: false,
+  shift: false,
+  alone: true,
+});
+
+/** The mouse, as the terminal sends one: a button's press, its drag, or its let-go at a column. */
+const mouse = (action: MouseAction, x: number, button: MouseButton = "left"): Key => ({
+  name: "mouse",
+  text: "",
+  base: "",
+  event: "press",
+  ctrl: false,
+  alt: false,
+  shift: false,
+  alone: true,
+  mouse: { action, button, x, y: 1 },
+});
+
+/** A store's settings for the width controller: its remembered values, and its two methods. */
+const settingsOf = (initial: Record<string, string> = {}) => {
+  const values = new Map(Object.entries(initial));
+  return {
+    values,
+    setting: (name: string): string | null => values.get(name) ?? null,
+    putSetting: (name: string, value: string): void => {
+      values.set(name, value);
+    },
+  };
+};
+
+/** A frame with only the rect the divider's measurement reads. */
+const frameOf = (columns: number): Frame => createTestApp({ columns, rows: 8, view: () => {} }).frame;
+
+test("the wide column's width keys and mouse step and remember one configurable width", () => {
+  const store = settingsOf();
+  const frame = frameOf(150);
+  const column = createWideColumn({
+    store,
+    diffView: () => null,
+    columnShown: () => true,
+  });
+  // At 150 columns the page has 148: the tree's share is 44, its least is 20 and the patch keeps 40.
+  expect(column.widthSetting()).toBeNull();
+  expect(column.widthKey(key(">"), frame)).toBe(true);
+  expect(store.values.get(DIFF_TREE_WIDTH_SETTING)).toBe("48");
+  expect(column.widthSetting()).toBe("48");
+
+  expect(column.widthKey(key("x"), frame)).toBe(false);
+  expect(column.widthKey(key("="), frame)).toBe(true);
+  expect(column.widthSetting()).toBeNull();
+  expect(store.values.get(DIFF_TREE_WIDTH_SETTING)).toBe("");
+
+  // The edge of a 40-column tree is column 41: a press takes it, a drag moves it live, and letting go
+  // remembers the width it came to. A store absent a width draws the share, so set 40 first.
+  store.putSetting(DIFF_TREE_WIDTH_SETTING, "40");
+  expect(column.mouseKey(mouse("press", 41), frame)).toBe(true);
+  expect(column.mouseKey(mouse("drag", 45), frame)).toBe(true);
+  expect(column.widthSetting()).toBe("44");
+  expect(store.values.get(DIFF_TREE_WIDTH_SETTING)).toBe("40");
+  expect(column.mouseKey(mouse("release", 45), frame)).toBe(true);
+  expect(column.widthSetting()).toBe("44");
+  expect(store.values.get(DIFF_TREE_WIDTH_SETTING)).toBe("44");
+});
+
+test("the wide column's mouse and width keys do nothing on a rail or below 150 columns", () => {
+  const store = settingsOf({ [DIFF_TREE_WIDTH_SETTING]: "40" });
+  const frame = frameOf(150);
+  let shown = false;
+  const column = createWideColumn({
+    store,
+    diffView: () => null,
+    columnShown: () => shown,
+  });
+  expect(column.widthKey(key(">"), frame)).toBe(false);
+  expect(column.mouseKey(mouse("press", 41), frame)).toBe(false);
+  shown = true;
+  const narrow = frameOf(149);
+  expect(column.mouseKey(mouse("press", 41), narrow)).toBe(false);
+  // A drag the column loses ends, so a later drag with no press moves nothing.
+  expect(column.mouseKey(mouse("press", 41), frame)).toBe(true);
+  column.endDrag();
+  expect(column.mouseKey(mouse("drag", 50), frame)).toBe(false);
+});
+
+test("narrowing carries the left column's width into the Diff's own tree", () => {
+  const store = settingsOf({ [DIFF_TREE_WIDTH_SETTING]: "44" });
+  let view: DiffView | null = createDiffView({ kind: "all" }, []);
+  const column = createWideColumn({
+    store,
+    diffView: () => view,
+    columnShown: () => true,
+  });
+  column.handOffWidth();
+  expect(view.treeWidth).toBe(44);
+  // With no Diff yet, or after the width resets, the handoff keeps the share.
+  view = null;
+  expect(() => column.handOffWidth()).not.toThrow();
+  view = createDiffView({ kind: "all" }, []);
+  store.putSetting(DIFF_TREE_WIDTH_SETTING, "");
+  column.handOffWidth();
+  expect(view.treeWidth).toBeNull();
 });
