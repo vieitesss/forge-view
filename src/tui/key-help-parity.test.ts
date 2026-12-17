@@ -258,6 +258,29 @@ const STATES: readonly State[] = [
     headings: ["Local branch page", "Diff", "Diff, tree focused", "Diff, diff focused", "Diff, on a box"],
   },
   { name: "the Local branch page's History", reach: ["j", "enter", "2"], headings: ["Local branch page", "History"] },
+  // The wide pages' left panes and rails, at 160 columns: each focus or hidden state draws its own
+  // help, and the keys the doc names for it must be listed or do nothing.
+  {
+    name: "the Item page's History focused beside the Diff",
+    reach: ["enter", "3", "2"],
+    headings: ["Item page", "History"],
+  },
+  {
+    name: "the Item page's Files focused",
+    reach: ["enter", "4"],
+    headings: ["Item page", "Diff", "Diff, tree focused", "Diff, diff focused", "Diff, on a box"],
+  },
+  { name: "the Item page with both left panes hidden", reach: ["enter", "H", "F"], headings: ["Item page"] },
+  {
+    name: "the Local branch page's Files focused",
+    reach: ["j", "enter", "4"],
+    headings: ["Local branch page", "Diff", "Diff, tree focused", "Diff, diff focused", "Diff, on a box"],
+  },
+  {
+    name: "the Local branch page with both left panes hidden",
+    reach: ["j", "enter", "H", "F"],
+    headings: ["Local branch page", "Diff", "Diff, tree focused", "Diff, diff focused", "Diff, on a box"],
+  },
   { name: "Search", reach: ["/"], headings: ["Search"] },
   // `ctrl-o` stops the frame on Home and starts pointing: the app's own box lists the keys that set
   // the rectangle, and the doc names them under `Debug pointing`.
