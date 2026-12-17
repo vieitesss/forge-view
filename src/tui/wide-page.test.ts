@@ -133,14 +133,14 @@ test("the left column leaves the area whole when the page has neither pane", () 
 });
 
 /** One key as the terminal sends it: a press with no modifier unless overridden. */
-const key = (text: string): Key => ({
-  name: "char",
+const key = (text: string, held: { name?: Key["name"]; shift?: boolean } = {}): Key => ({
+  name: held.name ?? "char",
   text,
   base: text,
   event: "press",
   ctrl: false,
   alt: false,
-  shift: false,
+  shift: held.shift ?? false,
   alone: true,
 });
 
@@ -346,4 +346,92 @@ test("the wide column settles the keys off hidden panes and lays out its panes",
   const absent = column.columnOf({ x: 0, y: 0, columns: 150, rows: 8 });
   expect(absent.files).toBeNull();
   expect(absent.filesFolded).toBe(false);
+});
+
+test("the wide column's own keys flip panes, walk them with Tab and move the width", () => {
+  const store = settingsOf();
+  const historySetting = "tui.test.history";
+  const view = createDiffView({ kind: "all" }, []);
+  let forgotten = 0;
+  const column = createWideColumn({
+    store,
+    historySetting,
+    hasFiles: () => true,
+    diffView: () => view,
+    forgetChord: () => {
+      forgotten += 1;
+    },
+  });
+  const frame = frameOf(150);
+
+  expect(column.paneKey(key("H"), frame)).toBe(true);
+  expect(column.historyShown()).toBe(false);
+  expect(store.values.get(historySetting)).toBe("hidden");
+  expect(column.paneKey(key("H"), frame)).toBe(true);
+  expect(column.historyShown()).toBe(true);
+
+  expect(column.paneKey(key("F"), frame)).toBe(true);
+  expect(column.filesShown()).toBe(false);
+  expect(column.paneKey(key("F"), frame)).toBe(true);
+  expect(column.filesShown()).toBe(true);
+
+  // Tab walks History, Files and the right pane, skipping a hidden pane and wrapping.
+  column.setFocus("history");
+  expect(column.paneKey(key("", { name: "tab" }), frame)).toBe(true);
+  expect(column.focus).toBe("files");
+  expect(column.paneKey(key("", { name: "tab" }), frame)).toBe(true);
+  expect(column.focus).toBe("diff");
+  expect(column.paneKey(key("", { name: "tab" }), frame)).toBe(true);
+  expect(column.focus).toBe("history");
+  expect(forgotten).toBe(3);
+  column.setHistoryShown(false);
+  column.setFocus("files");
+  expect(column.paneKey(key("", { name: "tab", shift: true }), frame)).toBe(true);
+  expect(column.focus).toBe("diff");
+  expect(column.paneKey(key(">", {}), frame)).toBe(true);
+  expect(column.widthSetting()).toBe("48");
+});
+
+test("the narrow page's openDiffPane opens the Diff tab and gives the keys to the tree or patch", () => {
+  const store = settingsOf();
+  const order: string[] = [];
+  const remembered = { tree: "hidden" };
+  const view = createDiffView({ kind: "all" }, [], {
+    remembered,
+    remember: (name, value) => store.putSetting(name, value),
+  });
+  const column = createWideColumn({
+    store,
+    historySetting: "tui.test.history",
+    hasFiles: () => true,
+    diffView: () => view,
+    forgetChord: () => {},
+    currentDiff: () => {
+      order.push("current");
+      return view;
+    },
+    openDiffTab: () => {
+      order.push("tab");
+    },
+  });
+  expect(column.openDiffPane("files")).toBe(true);
+  expect(order).toEqual(["tab", "current"]);
+  expect(view.focus).toBe("tree");
+  expect(view.treeShown).toBe(true);
+  expect(store.values.get(DIFF_TREE_SETTING)).toBe("shown");
+
+  expect(column.openDiffPane("patch")).toBe(true);
+  expect(view.focus).toBe("diff");
+
+  // With no Diff yet, opening the Files pane still remembers that the tree shows next time.
+  const empty = createWideColumn({
+    store: settingsOf(),
+    historySetting: "tui.test.history",
+    hasFiles: () => false,
+    diffView: () => null,
+    forgetChord: () => {},
+    currentDiff: () => null,
+    openDiffTab: () => {},
+  });
+  expect(empty.openDiffPane("files")).toBe(true);
 });

@@ -3,7 +3,7 @@
 
 import type { Frame, Key, Rect } from "tui";
 
-import { DIFF_TREE_SETTING, DIFF_TREE_WIDTH_SETTING, treeColumnsFor, type DiffView } from "./diff-view.ts";
+import { DIFF_TREE_SETTING, DIFF_TREE_WIDTH_SETTING, showTree, treeColumnsFor, type DiffView } from "./diff-view.ts";
 import { dividerKey, dividerMouse, type Divider, type DividerEdge } from "./divider.ts";
 
 /** The terminal columns from which a page sets its panes side by side. */
@@ -163,6 +163,10 @@ export interface WideColumnOptions {
   diffView: () => DiffView | null;
   /** Forgets a pending `g` chord before a key moves the keys between panes. */
   forgetChord: () => void;
+  /** The Diff view the narrow page opens for its Diff tab, built if its data is there. */
+  currentDiff?: () => DiffView | null;
+  /** Switches the narrow page to its Diff tab. */
+  openDiffTab?: () => void;
   /** Whether the left column shows a pane or a fold rather than the rail, while the page still
    * owns that choice. */
   columnShown?: () => boolean;
@@ -195,6 +199,10 @@ export interface WideColumn {
   /** Moves the keys off a left pane that is hidden or absent, onto the right pane. `filesExist`
    * overrides whether the page has Files when its detail differs from its listing. */
   settleFocus(filesExist?: boolean): void;
+  /** The keys the wide column answers itself: `H`, `F`, Tab and the width's `<`, `>` and `=`. */
+  paneKey(input: Key, frame: Frame): boolean;
+  /** Opens the narrow layout's Diff tab and gives the keys to `pane`: the Files tree or the patch. */
+  openDiffPane(pane: "files" | "patch"): true;
   /** The setting string the left column's width is read from. */
   widthSetting(): string | null;
   /** `<`, `>` and `=`: four columns either way, or the share again; true when the divider answers. */
@@ -351,6 +359,41 @@ export const createWideColumn = (options: WideColumnOptions): WideColumn => {
     return answer.answered;
   };
 
+  const paneKey = (input: Key, frame: Frame): boolean => {
+    const plain = !input.ctrl && !input.alt;
+    if (plain && input.alone && input.text === "H") {
+      setHistoryShown(!historyShown);
+      return true;
+    }
+    if (plain && input.alone && input.text === "F") {
+      setFilesShown(!filesShown());
+      return true;
+    }
+    if (input.name === "tab") {
+      const drawn: WidePane[] = [
+        ...(historyShown ? (["history"] as const) : []),
+        ...(filesShown() ? (["files"] as const) : []),
+        "diff",
+      ];
+      const next = nextPane(drawn, focus, input.shift);
+      if (next === focus) return true;
+      setFocus(next);
+      options.forgetChord();
+      return true;
+    }
+    return widthKey(input, frame);
+  };
+
+  const openDiffPane = (pane: "files" | "patch"): true => {
+    options.openDiffTab?.();
+    const view = options.currentDiff !== undefined ? options.currentDiff() : options.diffView();
+    if (pane === "files") {
+      if (view !== null) showTree(view);
+      else options.store.putSetting(DIFF_TREE_SETTING, "shown");
+    } else if (view !== null) view.focus = "diff";
+    return true;
+  };
+
   const endDrag = (): void => {
     dragging = false;
   };
@@ -373,6 +416,8 @@ export const createWideColumn = (options: WideColumnOptions): WideColumn => {
     setFilesShown,
     focusLeft,
     settleFocus,
+    paneKey,
+    openDiffPane,
     widthSetting,
     widthKey,
     mouseKey,
