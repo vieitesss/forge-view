@@ -52,7 +52,6 @@ import {
   DIFF_HINTS,
   DIFF_SECTIONS,
   DIFF_TREE_SETTING,
-  DIFF_TREE_WIDTH_SETTING,
   DIFF_VIEW_SETTING,
   DIFF_WRAP_SETTING,
   createDiffView,
@@ -71,7 +70,6 @@ import {
   type DiffView,
 } from "./diff-view.ts";
 import { boxesOf } from "./diff-notes.ts";
-import { dividerKey, dividerMouse, type Divider, type DividerEdge } from "./divider.ts";
 import { ALL_CHANGES, scopeKey, scopeWords, type DiffScope } from "./diff-scope.ts";
 import { paneLog, type PaneRow, type PaneSink } from "./encode.ts";
 import {
@@ -93,7 +91,7 @@ import { pageOf } from "./page.ts";
 import { palette, type Palette } from "./palette.ts";
 import type { HelpEntry, HelpSection, Intent, PaneIntent, Screen, ScreenDeps } from "./screen.ts";
 import { EVERYWHERE, everywhere } from "./screen.ts";
-import { isWide, leftColumn, nextPane, pageRect, type LeftColumn, type WidePane } from "./wide-page.ts";
+import { createWideColumn, isWide, leftColumn, nextPane, pageRect, type LeftColumn, type WidePane } from "./wide-page.ts";
 import { keepWrap, keyWrap, wrapOf } from "./wrap.ts";
 
 /** What the footer says while `U`'s question waits: it holds the page, so it says the whole footer
@@ -243,11 +241,6 @@ const PANE_NAME: Record<PaneTab, string> = { overview: "over", history: "hist", 
 /** Whether the History pane shows in the left column at `WIDE_COLUMNS` or wider: `shown` or `hidden`. */
 export const ITEM_HISTORY_SETTING = "tui.item.history";
 
-/** A remembered column count: its number, or null when the store holds nothing valid (which means
- * the pane's own share). */
-const rememberedWidth = (value: string | null): number | null =>
-  typeof value === "string" && /^\d+$/.test(value.trim()) ? Number(value) : null;
-
 /** What the header says about a PR's base branch: its octicon and the colour it is drawn in — the
  * terminal's own text colour for a branch to update, red for a conflict — and the words beside it. */
 interface Note {
@@ -318,9 +311,6 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
     missing: null as string | null,
     /** A `g` that a second key makes `gg` or a tab chord. */
     chord: gChord(),
-    /** The left column's width as the store remembered it, or null for its share; a drag keeps
-     * the live width here until it lets go. */
-    columnWidth: rememberedWidth(deps.store.setting(DIFF_TREE_WIDTH_SETTING)),
     /** Whether the Overview wraps its preformatted lines: the store's, until `w` turns it the other
      * way. With it off each code line is one row, cut at the pane's edge. */
     wrap: wrapOf(deps.store),
@@ -328,9 +318,6 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
      * how far it can go, as the last draw found it. A wrapped body has nothing off to the side. */
     left: 0,
     leftmost: 0,
-    /** Whether the mouse holds the left column's edge: a press on the divider starts it, a drag
-     * moves it, and the button's let-go ends it. */
-    dragging: false,
     /** The body's columns as the last frame drew it: what says the page has its two columns. */
     columns: 0,
   };
@@ -364,6 +351,12 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
   const hasDiff = (): boolean => itemNow()?.kind === "pr";
   /** Whether the Allowlist holds this repository: one outside it is never fetched. */
   const isTracked = (): boolean => deps.store.trackedRepositories().includes(repo);
+  /** The left column's width owner: the store's width, the divider's mouse and keys. */
+  const column = createWideColumn({
+    store: deps.store,
+    diffView: () => diffView,
+    columnShown: () => columnShown(),
+  });
 
   /** What the Diff's view was built from: the scope, the files it shows and the commit the links
    * point at. A refresh that says the same thing reuses the view, scroll and all. */
@@ -420,13 +413,13 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
             view: deps.store.setting(DIFF_VIEW_SETTING),
             tree: deps.store.setting(DIFF_TREE_SETTING),
             wrap: deps.store.setting(DIFF_WRAP_SETTING),
-            width: deps.store.setting(DIFF_TREE_WIDTH_SETTING),
+            width: column.widthSetting(),
           }
         : {
             view: diffView.split === null ? null : diffView.split ? "split" : "stacked",
             tree: diffView.treeShown ? "shown" : "hidden",
             wrap: diffView.wrap ? "on" : "off",
-            width: diffView.treeWidth === null ? null : String(diffView.treeWidth),
+            width: column.widthSetting(),
           };
     diffView = createDiffView(state.scope, files, {
       remembered,
@@ -455,38 +448,6 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
 
   /** Whether the left column shows a pane or a fold rather than the rail. */
   const columnShown = (): boolean => historyShown || filesShown();
-
-  /** The left column's width as it stands: a drag's live width, else the store's `tui.diff.treeWidth`. */
-  const columnWidthNow = (): number | null =>
-    state.dragging ? state.columnWidth : rememberedWidth(deps.store.setting(DIFF_TREE_WIDTH_SETTING));
-
-  /** The setting string the left column's width is read from. */
-  const widthSetting = (): string | null => {
-    const width = columnWidthNow();
-    return width === null ? null : String(width);
-  };
-
-  /** How many columns the page has between its margins. */
-  const pageColumns = (frame: Frame): number => Math.max(0, frame.rect.columns - 2);
-
-  /** What the divider is told of this frame: the left width as drawn, its clamp, and the blank
-   * column it stands in. */
-  const columnRoom = (frame: Frame): DividerEdge => {
-    const columns = pageColumns(frame);
-    const drawn = treeColumnsFor(columns, widthSetting());
-    return {
-      drawn,
-      clamp: (width) => treeColumnsFor(columns, String(width)),
-      edge: frame.rect.x + 1 + drawn,
-    };
-  };
-
-  /** What the store keeps of the left column's width: one column count or its own share (`""`). */
-  const rememberWidth = (width: number | null): void => {
-    state.columnWidth = width;
-    deps.store.putSetting(DIFF_TREE_WIDTH_SETTING, width === null ? "" : String(width));
-    if (diffView !== null) diffView.treeWidth = width;
-  };
 
   /** What the store keeps of the wrap: on or off, for the next Item and the next start. */
   const rememberWrap = (wrap: boolean): void => keepWrap(deps.store, wrap);
@@ -528,6 +489,7 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
 
   /** Carries the two-column page's shown panes and focus back to the one-tab layout when it narrows. */
   const syncToNarrow = (): void => {
+    column.handOffWidth();
     if (state.focus === "history") state.tab = "history";
     else if (state.focus === "files") {
       state.tab = "diff";
@@ -554,26 +516,12 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
   const columnOf = (area: Rect): LeftColumn => {
     const files = hasDiff() ? (filesShown() ? "shown" : "folded") : "absent";
     return leftColumn(area, {
-      width: treeColumnsFor(area.columns, widthSetting()),
+      width: treeColumnsFor(area.columns, column.widthSetting()),
       history: historyShown ? "shown" : "folded",
       files,
       focus: state.focus,
     });
   };
-
-  /** Moves the left column's width: a drag on the rail's absent edge moves nothing, and a drag the
-   * column loses ends where it does. */
-  function mouseKey(input: Key, frame: Frame): boolean {
-    if (!isWide(frame.rect.columns) || !columnShown()) return false;
-    const room = columnRoom(frame);
-    const held: Divider = { width: columnWidthNow(), dragging: state.dragging };
-    const answer = dividerMouse(held, input, room, rememberWidth);
-    if (answer === null) return false;
-    state.columnWidth = answer.state.width;
-    state.dragging = answer.state.dragging;
-    if (diffView !== null) diffView.treeWidth = answer.state.width;
-    return answer.answered;
-  }
 
   /** Whether the composer over the Diff holds the page: it takes every key while it is open, so the
    * footer and `?` say its keys and nothing else's. */
@@ -881,7 +829,7 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
     // Mouse reporting follows the panes, so a drag the page left mid-air — a hidden column, or a
     // page narrowed below `WIDE_COLUMNS` — never gets the release it waits for: the drag ends with
     // the panes, and a later drag with no press since moves nothing.
-    if (!wide || !columnShown()) state.dragging = false;
+    if (!wide || !columnShown()) column.endDrag();
     // The Diff's own tree drag is the narrow layout's: the wide page drags the left column as a
     // whole, and a tree the page stops drawing ends its tree drag the same way.
     if (diffView !== null && (wide || !(state.tab === "diff" && diffView.treeShown && detail !== null))) diffView.dragging = false;
@@ -1194,7 +1142,7 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
     if (input.name === "mouse") {
       // The wide page's left column owns the divider whenever it shows a pane or a fold; below 150
       // columns the Diff's own tree owns its edge.
-      if (wide) return mouseKey(input, frame);
+      if (wide) return column.mouseKey(input, frame);
       if (state.tab === "diff" && detail?.item.kind === "pr") {
         const files = scopeFilesOf(detail);
         return files === null ? true : paneAnswer(diffKey(diffFor(detail, files), input), frame);
@@ -1327,20 +1275,7 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
       }
       // One width for the left column, moved by `<`, `>` and `=` whenever the column shows, whatever
       // the right pane holds. The rail has no divider.
-      if (plain && alone && input.text !== "" && "< > =".includes(input.text) && columnShown()) {
-        const answer = dividerKey(
-          { width: columnWidthNow(), dragging: false },
-          input.text,
-          columnRoom(frame),
-          null,
-          rememberWidth,
-        );
-        if (answer !== null) {
-          state.columnWidth = answer.state.width;
-          if (diffView !== null) diffView.treeWidth = answer.state.width;
-          return true;
-        }
-      }
+      if (column.widthKey(input, frame)) return true;
     } else {
       if (plain && input.text === "1") return tab("overview");
       if (plain && input.text === "2") return tab("history");
