@@ -1,12 +1,10 @@
 import { afterAll, afterEach, beforeAll, expect, test } from "bun:test";
-import { cpSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { createTestApp } from "tui";
 
 import { fakeClock } from "../fake-clock.ts";
 import { localBranchSnapshot, type LocalBranch, type LocalBranchSnapshot } from "../local/index.ts";
-import { gitIn, throwawayRepo, type ThrowawayRepo } from "../local/throwaway.ts";
+import { copyThrowawayRepo, gitIn, throwawayRepo, type ThrowawayRepo } from "../local/throwaway.ts";
 import { WORKING_TREE_ANCHOR } from "../notes.ts";
 import type { OpenLocalBranch, LocalRepoStatus } from "../poller/poller.ts";
 import { localBranchSubject } from "../repo-id.ts";
@@ -46,24 +44,9 @@ afterEach(async () => {
 
 afterAll(() => base.cleanup());
 
-/** Copies the base clone to a new root, retargeting its linked worktree gitdir pointers. */
+/** Copies the base clone to a new root and cleans it up after the test. */
 const copyRepo = (): ThrowawayRepo => {
-  const root = realpathSync(mkdtempSync(join(tmpdir(), "forge-view-local-copy-")));
-  cpSync(base.root, root, { recursive: true });
-  for (const name of ["feature", "detached"]) {
-    const gitdir = join(root, "main", ".git", "worktrees", name);
-    writeFileSync(join(root, name, ".git"), `gitdir: ${gitdir}\n`);
-    writeFileSync(join(gitdir, "gitdir"), `${join(root, name, ".git")}\n`);
-  }
-  const repo: ThrowawayRepo = {
-    ...base,
-    root,
-    origin: join(root, "origin.git"),
-    main: join(root, "main"),
-    worktree: join(root, "feature"),
-    detached: join(root, "detached"),
-    cleanup: () => rmSync(root, { recursive: true, force: true }),
-  };
+  const repo = copyThrowawayRepo(base);
   repos.push(repo);
   return repo;
 };

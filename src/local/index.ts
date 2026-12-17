@@ -26,13 +26,11 @@ export { type LocalError, type LocalErrorKind, type LocalResult } from "./git.ts
 export { LOCAL_CONCURRENCY, mapPool } from "./pool.ts";
 export {
   commitCount,
-  defaultBranch,
   githubRemote,
   mainCheckout,
   mergeBase,
   refExists,
   resolveCommit,
-  upstream,
   worktrees,
   type Worktree,
 } from "./repo.ts";

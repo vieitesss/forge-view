@@ -2,16 +2,7 @@ import { afterAll, expect, test } from "bun:test";
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
-import {
-  commitCount,
-  defaultBranch,
-  githubRemote,
-  mainCheckout,
-  mergeBase,
-  refExists,
-  upstream,
-  worktrees,
-} from "./index.ts";
+import { commitCount, githubRemote, mainCheckout, mergeBase, refExists, worktrees } from "./index.ts";
 import { cloneRefs, parseRefs, parseWorktrees } from "./repo.ts";
 import { gitIn, throwawayRepo } from "./throwaway.ts";
 
@@ -141,12 +132,6 @@ test("a bare prunable porcelain line, with no reason, still marks the worktree p
   ]);
 });
 
-test("upstream names the tracked ref, and is null when there is none", async () => {
-  expect(await upstream(repo.main)).toEqual({ ok: true, value: "origin/main" });
-  expect(await upstream(repo.worktree)).toEqual({ ok: true, value: "origin/feature" });
-  expect(await upstream(repo.detached)).toEqual({ ok: true, value: null });
-});
-
 test("cloneRefs reads local heads, origin refs, origin/HEAD and upstreams in one for-each-ref call", async () => {
   const result = await cloneRefs(repo.main);
   expect(result.ok).toBe(true);
@@ -180,16 +165,6 @@ test("parseRefs strips ref prefixes and reads origin/HEAD's symref target", () =
   ]);
   expect([...refs.upstreams]).toEqual([["main", "origin/main"]]);
   expect(parseRefs("refs/heads/main\0aaa\0\0").defaultBranch).toBeNull();
-});
-
-test("defaultBranch reads origin/HEAD and is null when it is not set", async () => {
-  expect(await defaultBranch(repo.main)).toEqual({ ok: true, value: repo.defaultBranch });
-  gitIn(repo.main, ["symbolic-ref", "-d", "refs/remotes/origin/HEAD"]);
-  try {
-    expect(await defaultBranch(repo.worktree)).toEqual({ ok: true, value: null });
-  } finally {
-    gitIn(repo.main, ["symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main"]);
-  }
 });
 
 test("refExists answers for remote refs, local commits and missing names", async () => {

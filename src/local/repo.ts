@@ -116,15 +116,6 @@ export async function worktrees(path: string): Promise<LocalResult<Worktree[]>> 
   return { ok: true, value: parseWorktrees(out.value) };
 }
 
-/** The worktree's upstream ref, such as `origin/main`, or null when it has none. */
-export async function upstream(path: string): Promise<LocalResult<string | null>> {
-  const run = await runGit(path, ["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{upstream}"]);
-  if (!run.ok) return run;
-  if (run.exitCode !== 0) return { ok: true, value: null };
-  const value = run.stdout.trim();
-  return { ok: true, value: value === "" ? null : value };
-}
-
 const REFS_FORMAT = "--format=%(refname)%00%(objectname)%00%(symref)%00%(upstream:short)";
 const HEADS_PREFIX = "refs/heads/";
 const REMOTES_PREFIX = "refs/remotes/";
@@ -170,16 +161,6 @@ export async function cloneRefs(path: string): Promise<LocalResult<CloneRefs>> {
   const out = await gitText(path, ["for-each-ref", REFS_FORMAT, "refs/heads", "refs/remotes/origin"]);
   if (!out.ok) return out;
   return { ok: true, value: parseRefs(out.value) };
-}
-
-/** The branch `origin/HEAD` points at, such as `main`, or null when it is not set. */
-export async function defaultBranch(path: string): Promise<LocalResult<string | null>> {
-  const run = await runGit(path, ["symbolic-ref", "--quiet", "refs/remotes/origin/HEAD"]);
-  if (!run.ok) return run;
-  if (run.exitCode !== 0) return { ok: true, value: null };
-  const ref = run.stdout.trim();
-  const prefix = "refs/remotes/origin/";
-  return { ok: true, value: ref.startsWith(prefix) ? ref.slice(prefix.length) : ref };
 }
 
 /** The commit `ref` resolves to in the clone's object store, or null when it does not name one. */

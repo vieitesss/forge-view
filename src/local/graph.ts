@@ -16,12 +16,6 @@ const MAX_ENTRIES = 256;
 /** How many clones keep a cache: a clone that left the Allowlist falls out as later polls arrive. */
 const MAX_CLONES = 64;
 
-export interface GraphLoader {
-  mergeBase(path: string, a: string, b: string): Promise<LocalResult<string | null>>;
-  commitCount(path: string, a: string, b: string): Promise<LocalResult<number>>;
-  refExists(path: string, oid: string): Promise<LocalResult<boolean>>;
-}
-
 /** A clone's memoized commit-graph queries, keyed by the commit SHAs they ask about. */
 export interface CommitGraph {
   mergeBase(path: string, a: string, b: string): Promise<LocalResult<string | null>>;
@@ -29,7 +23,7 @@ export interface CommitGraph {
   refExists(path: string, oid: string): Promise<LocalResult<boolean>>;
 }
 
-const gitLoader: GraphLoader = {
+const gitLoader: CommitGraph = {
   mergeBase: rawMergeBase,
   commitCount: rawCommitCount,
   refExists: rawRefExists,
@@ -38,7 +32,7 @@ const gitLoader: GraphLoader = {
 const FULL_SHA = /^[0-9a-f]{40}$/;
 
 /** A graph that memoizes full-SHA answers in a bounded map; non-SHA questions pass through. */
-export function createCommitGraph(load: GraphLoader = gitLoader, maxEntries: number = MAX_ENTRIES): CommitGraph {
+export function createCommitGraph(load: CommitGraph = gitLoader, maxEntries: number = MAX_ENTRIES): CommitGraph {
   const cache = new Map<string, unknown>();
   const cached = async <T>(key: string, ask: () => Promise<LocalResult<T>>): Promise<LocalResult<T>> => {
     if (cache.has(key)) return { ok: true, value: cache.get(key) as T };

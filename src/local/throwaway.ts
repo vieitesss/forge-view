@@ -2,7 +2,7 @@
 // GitHub remote, a second worktree on a local branch, a detached-HEAD worktree, local commits and
 // staged, unstaged, untracked and ignored edits. Real git, no fake.
 
-import { appendFileSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, cpSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -117,6 +117,26 @@ export const throwawayRepo = (): ThrowawayRepo => {
     localShas: [headSha, olderSha],
     headSha,
     detachedSha: baseSha,
+    cleanup: () => rmSync(root, { recursive: true, force: true }),
+  };
+};
+
+/** Copies a throwaway repository to a new root, retargeting its linked worktree gitdir pointers. */
+export const copyThrowawayRepo = (base: ThrowawayRepo): ThrowawayRepo => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "forge-view-local-copy-")));
+  cpSync(base.root, root, { recursive: true });
+  for (const name of ["feature", "detached"]) {
+    const gitdir = join(root, "main", ".git", "worktrees", name);
+    writeFileSync(join(root, name, ".git"), `gitdir: ${gitdir}\n`);
+    writeFileSync(join(gitdir, "gitdir"), `${join(root, name, ".git")}\n`);
+  }
+  return {
+    ...base,
+    root,
+    origin: join(root, "origin.git"),
+    main: join(root, "main"),
+    worktree: join(root, "feature"),
+    detached: join(root, "detached"),
     cleanup: () => rmSync(root, { recursive: true, force: true }),
   };
 };

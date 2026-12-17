@@ -1,14 +1,14 @@
 import { expect, test } from "bun:test";
 
-import { commitGraphFor, createCommitGraph, type GraphLoader } from "./graph.ts";
+import { commitGraphFor, createCommitGraph, type CommitGraph } from "./graph.ts";
 
 const A = "a".repeat(40);
 const B = "b".repeat(40);
 const C = "c".repeat(40);
 
-const counting = (): { calls: string[]; loader: GraphLoader } => {
+const counting = (): { calls: string[]; loader: CommitGraph } => {
   const calls: string[] = [];
-  const loader: GraphLoader = {
+  const loader: CommitGraph = {
     mergeBase: async (_path, a, b) => {
       calls.push(`mb ${a} ${b}`);
       return { ok: true, value: null };
@@ -63,7 +63,7 @@ test("a clone keeps one commit graph across polls and another clone gets its own
 test("a failed answer is not cached, and a full cache drops its oldest answer", async () => {
   const calls: string[] = [];
   let fail = true;
-  const loader: GraphLoader = {
+  const loader: CommitGraph = {
     mergeBase: async () => ({ ok: true, value: null }),
     commitCount: async (_path, a, b) => {
       calls.push(`cc ${a} ${b}`);
