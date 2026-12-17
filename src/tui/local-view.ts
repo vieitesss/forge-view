@@ -69,7 +69,7 @@ const UNPUSHED_MISSING = "PR head not fetched — run git fetch";
 /** The History's footer on this page: its keys, without the Item page's thread jump. */
 const LOCAL_HISTORY_HINTS = "j k move · d u page · gg G ends · space fold · h l fold/unfold · enter diff";
 
-/** Whether the History shows beside the Diff at `WIDE_COLUMNS` or wider: `shown` or `hidden`. */
+/** Whether the History pane shows in the left column at `WIDE_COLUMNS` or wider: `shown` or `hidden`. */
 export const LOCAL_HISTORY_SETTING = "tui.local.history";
 
 /** The two tabs the page draws, and the focused pane of its wide two-column layout. */

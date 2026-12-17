@@ -100,8 +100,8 @@ const rememberedWidth = (value: string | null | undefined): number | null =>
 const treeColumns = (columns: number, width: number | null): number =>
   Math.max(TREE_MIN, Math.min(columns - 1 - PATCH_MIN, width ?? Math.floor(((columns - 1) * TREE_SHARE) / 100)));
 
-/** The columns the tree takes out of a Diff `columns` wide, for a stored width value: what the Item
- * page asks to open the History beside the Diff at about the width of the Diff's own file tree. */
+/** The columns the tree takes out of a Diff `columns` wide, for a stored width value: what the wide
+ * pages use for their left column at about the width of the Diff's own file tree. */
 export const treeColumnsFor = (columns: number, setting: string | null | undefined): number =>
   treeColumns(columns, rememberedWidth(setting));
 
@@ -637,11 +637,11 @@ function drawCounts(frame: Frame, inner: Rect, y: number, added: number, removed
   return x;
 }
 
-/** Where a page puts the Diff's two panes: the area its width keys and divider mouse measure the
- * split in, and the rects the page chose for the Files tree and the patch. */
+/** Where a page puts the Diff's two panes: the box the Diff spans, and the rects the page chose
+ * for the Files tree and the patch. */
 export interface DiffPanes {
-  /** The whole area the panes sit in: where the keys and the mouse measure the left column, and the
-   * box the composer opens over. */
+  /** The box the Diff spans: the area its own width keys and divider mouse measure below 150
+   * columns, and the box a Note composer opens over on the wide pages. */
   area: Rect;
   /** The tree's rect when its pane draws, or null while it is hidden or folded. */
   tree: Rect | null;
@@ -649,8 +649,8 @@ export interface DiffPanes {
   patch: Rect;
 }
 
-/** Draws the Files tree and the patch in the rects a page chose for them, with the width keys and
- * the divider mouse measuring the area the page gives the split. */
+/** Draws the Files tree and the patch in the rects a page chose for them, recording the box the
+ * Diff spans for its width keys, its divider mouse and its Note composer. */
 export function drawDiffPanes(
   frame: Frame,
   panes: DiffPanes,
@@ -661,8 +661,8 @@ export function drawDiffPanes(
   log?: PaneSink,
   focused = true,
 ): void {
-  // The keys, the mouse and the composer measure against the area the page gives the Diff, not
-  // against either pane the page chose inside it.
+  // Below 150 columns the Diff's own keys and mouse measure against the area the page gives it, and
+  // the composer opens over that area on every layout, not over either pane the page chose inside it.
   view.area = panes.area;
   // A tree the page does not draw has no edge: the drag that held it ends with the last frame that
   // drew it.

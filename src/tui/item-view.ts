@@ -146,7 +146,7 @@ const tabPanes = (issue: boolean): HelpEntry => [
   issue ? "switch between the right pane and History" : "switch between History, Files and the right pane",
 ];
 
-/** The side History's own key on the wide page: it hides or shows the pane, and the store remembers. */
+/** The History pane's own key on the wide page: it hides or shows History in the left column, and the store remembers. */
 const HISTORY_PANE: HelpEntry = ["H", "show or hide the History pane (remembered)"];
 
 /** The Files pane's own key on the wide PR page: it hides or shows the pane, and the store remembers. */
@@ -240,7 +240,7 @@ const TAB_NUMBER: Record<PaneTab, string> = { overview: "1", history: "2", diff:
  * and a tab folded to its title line is the same pane with no body. */
 const PANE_NAME: Record<PaneTab, string> = { overview: "over", history: "hist", diff: "diff", files: "tree" };
 
-/** Whether the side History pane shows at `WIDE_COLUMNS` or wider: `shown` or `hidden`. */
+/** Whether the History pane shows in the left column at `WIDE_COLUMNS` or wider: `shown` or `hidden`. */
 export const ITEM_HISTORY_SETTING = "tui.item.history";
 
 /** A remembered column count: its number, or null when the store holds nothing valid (which means
