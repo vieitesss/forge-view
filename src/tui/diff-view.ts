@@ -676,6 +676,12 @@ export function drawDiffPanes(
   drawPatch(frame, panes.patch, view, theme, now, title, log, focused);
 }
 
+/** Draws only the Files tree in the rect a page chose, for a page that shows it beside a pane that
+ * is not the Diff. */
+export function drawDiffTree(frame: Frame, rect: Rect, view: DiffView, log?: PaneSink, focused = true): void {
+  drawTree(frame, rect, view, log, focused);
+}
+
 export function drawDiff(
   frame: Frame,
   rect: Rect,
