@@ -11,7 +11,7 @@ import { localBranchSubject } from "../repo-id.ts";
 import { openStore, type Store } from "../store/index.ts";
 import { createNoticeSlot, screenStack } from "./app.ts";
 import { DIFF_TREE_SETTING, DIFF_TREE_WIDTH_SETTING, DIFF_VIEW_SETTING } from "./diff-view.ts";
-import { LOCAL_HISTORY_SETTING, LOCAL_HISTORY_WIDTH_SETTING, openLocalBranch } from "./local-view.ts";
+import { LOCAL_HISTORY_SETTING, openLocalBranch } from "./local-view.ts";
 import { LIGHT, usePalette } from "./palette.ts";
 import type { Screen } from "./screen.ts";
 
@@ -71,6 +71,8 @@ interface LocalTui {
   app: ReturnType<typeof createTestApp>;
   /** Draws again and waits until the screen text contains `wanted`. */
   waitFor: (wanted: string) => Promise<string>;
+  /** Draws again and waits until the screen text no longer contains `unwanted`. */
+  waitGone: (unwanted: string) => Promise<string>;
   /** Draws again and returns the whole screen. */
   text: () => Promise<string>;
   /** Presses a key and waits until the screen text contains `wanted`. */
@@ -180,12 +182,21 @@ const show = (
     }
     return shown;
   };
+  const waitGone = async (unwanted: string): Promise<string> => {
+    let shown = text();
+    while (shown.includes(unwanted)) {
+      await new Promise<void>((resolve) => wakeWaiters.push(resolve));
+      shown = text();
+    }
+    return shown;
+  };
   const tui: LocalTui = {
     repo,
     store,
     app,
     text: async () => text(),
     waitFor,
+    waitGone,
     press: async (shortcut, wanted) => {
       app.press(shortcut);
       return waitFor(wanted);
@@ -239,24 +250,315 @@ test("the Local branch page draws the whole screen", async () => {
   `);
 });
 
+/** The drawn screen with trailing spaces dropped, as the whole-screen snapshots keep it. */
+const trimmed = (shown: string): string => shown.split("\n").map((line) => line.trimEnd()).join("\n");
+
+/** Waits for every pane on screen to have its data rather than its loading word. */
+const loaded = async (tui: LocalTui): Promise<string> => tui.waitGone("loading…");
+
+test("the wide Local branch page draws both panes, each one hidden and both hidden at 150 columns", async () => {
+  const tui = show({ columns: 150, rows: 30 });
+  await tui.waitFor("README.md");
+  expect(trimmed(await tui.text())).toMatchInlineSnapshot(`
+    "Home › acme/widgets › feature
+     ┌ 2 History · 5 ───────────────────────────┐ ┏ 3 Diff ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
+     │   All changes                           │ ┃▾ README.md                                                                                     +2 −0┃
+     │  │                                       │ ┃@@ -1 +1,3 @@                                                                                        ┃
+     │   Unpushed · 2 commits + uncommitted    │ ┃   1    1  hello                                                                                     ┃
+     │  │                                       │ ┃        2 +two                                                                                       ┃
+     │   Uncommitted                           │ ┃        3 +unstaged                                                                                  ┃
+     │  │                                       │ ┃▾ assets/logo.bin                                                                               +0 −0┃
+     │   three                                 │ ┃No diff shown                                                                                        ┃
+     │  │ f4bdb46  local · Owner · 37mo ago     │ ┃▾ one.txt                                                                                       +1 −0┃
+     │  │                                       │ ┃@@ -0,0 +1 @@                                                                                        ┃
+     │   two                                   │ ┃        1 +one                                                                                       ┃
+     │  │ e77930b  local · Owner · 37mo ago     │ ┃▾ staged.txt                                                                                    +1 −0┃
+     └───────────── ↓ 4 more lines ─────────────┘ ┃@@ -0,0 +1 @@                                                                                        ┃
+     ┌ 4 Files ─────────────────────────────────┐ ┃        1 +staged                                                                                    ┃
+     │                                     +6 −0│ ┃▾ three.txt                                                                                     +1 −0┃
+     │▾ assets/                                 │ ┃@@ -0,0 +1 @@                                                                                        ┃
+     │    logo.bin                         +0 −0│ ┃        1 +three                                                                                     ┃
+     │  README.md                          +2 −0│ ┃▾ untracked.txt                                                                                 +1 −0┃
+     │  one.txt                            +1 −0│ ┃@@ -0,0 +1,1 @@                                                                                      ┃
+     │  staged.txt                         +1 −0│ ┃        1 +untracked                                                                                 ┃
+     │  three.txt                          +1 −0│ ┃                                                                                                     ┃
+     │  untracked.txt                      +1 −0│ ┃                                                                                                     ┃
+     │                                          │ ┃                                                                                                     ┃
+     │                                          │ ┃                                                                                                     ┃
+     │                                          │ ┃                                                                                                     ┃
+     │                                          │ ┃                                                                                                     ┃
+     └──────────────────────────────────────────┘ ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛
+    ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+    j k scroll · space fold · n N box · ] [ file · } { hunk · s split · V select · c note · w wrap · o y link · R reload · / search · ? help · q back"
+  `);
+  tui.app.press("H");
+  expect(trimmed(await tui.text())).toMatchInlineSnapshot(`
+    "Home › acme/widgets › feature
+     ─ 2 History · 5 ──────────────────────────── ┏ 3 Diff ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
+     ┌ 4 Files ─────────────────────────────────┐ ┃▾ README.md                                                                                     +2 −0┃
+     │                                     +6 −0│ ┃@@ -1 +1,3 @@                                                                                        ┃
+     │▾ assets/                                 │ ┃   1    1  hello                                                                                     ┃
+     │    logo.bin                         +0 −0│ ┃        2 +two                                                                                       ┃
+     │  README.md                          +2 −0│ ┃        3 +unstaged                                                                                  ┃
+     │  one.txt                            +1 −0│ ┃▾ assets/logo.bin                                                                               +0 −0┃
+     │  staged.txt                         +1 −0│ ┃No diff shown                                                                                        ┃
+     │  three.txt                          +1 −0│ ┃▾ one.txt                                                                                       +1 −0┃
+     │  untracked.txt                      +1 −0│ ┃@@ -0,0 +1 @@                                                                                        ┃
+     │                                          │ ┃        1 +one                                                                                       ┃
+     │                                          │ ┃▾ staged.txt                                                                                    +1 −0┃
+     │                                          │ ┃@@ -0,0 +1 @@                                                                                        ┃
+     │                                          │ ┃        1 +staged                                                                                    ┃
+     │                                          │ ┃▾ three.txt                                                                                     +1 −0┃
+     │                                          │ ┃@@ -0,0 +1 @@                                                                                        ┃
+     │                                          │ ┃        1 +three                                                                                     ┃
+     │                                          │ ┃▾ untracked.txt                                                                                 +1 −0┃
+     │                                          │ ┃@@ -0,0 +1,1 @@                                                                                      ┃
+     │                                          │ ┃        1 +untracked                                                                                 ┃
+     │                                          │ ┃                                                                                                     ┃
+     │                                          │ ┃                                                                                                     ┃
+     │                                          │ ┃                                                                                                     ┃
+     │                                          │ ┃                                                                                                     ┃
+     │                                          │ ┃                                                                                                     ┃
+     │                                          │ ┃                                                                                                     ┃
+     └──────────────────────────────────────────┘ ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛
+    ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+    j k scroll · space fold · n N box · ] [ file · } { hunk · s split · V select · c note · w wrap · o y link · R reload · / search · ? help · q back"
+  `);
+  tui.app.press("H");
+  tui.app.press("F");
+  expect(trimmed(await tui.text())).toMatchInlineSnapshot(`
+    "Home › acme/widgets › feature
+     ┌ 2 History · 5 ───────────────────────────┐ ┏ 3 Diff ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
+     │   All changes                           │ ┃▾ README.md                                                                                     +2 −0┃
+     │  │                                       │ ┃@@ -1 +1,3 @@                                                                                        ┃
+     │   Unpushed · 2 commits + uncommitted    │ ┃   1    1  hello                                                                                     ┃
+     │  │                                       │ ┃        2 +two                                                                                       ┃
+     │   Uncommitted                           │ ┃        3 +unstaged                                                                                  ┃
+     │  │                                       │ ┃▾ assets/logo.bin                                                                               +0 −0┃
+     │   three                                 │ ┃No diff shown                                                                                        ┃
+     │  │ f4bdb46  local · Owner · 37mo ago     │ ┃▾ one.txt                                                                                       +1 −0┃
+     │  │                                       │ ┃@@ -0,0 +1 @@                                                                                        ┃
+     │   two                                   │ ┃        1 +one                                                                                       ┃
+     │  │ e77930b  local · Owner · 37mo ago     │ ┃▾ staged.txt                                                                                    +1 −0┃
+     │  │                                       │ ┃@@ -0,0 +1 @@                                                                                        ┃
+     │   one                                   │ ┃        1 +staged                                                                                    ┃
+     │    77b9a1c  Owner · 37mo ago             │ ┃▾ three.txt                                                                                     +1 −0┃
+     │                                          │ ┃@@ -0,0 +1 @@                                                                                        ┃
+     │                                          │ ┃        1 +three                                                                                     ┃
+     │                                          │ ┃▾ untracked.txt                                                                                 +1 −0┃
+     │                                          │ ┃@@ -0,0 +1,1 @@                                                                                      ┃
+     │                                          │ ┃        1 +untracked                                                                                 ┃
+     │                                          │ ┃                                                                                                     ┃
+     │                                          │ ┃                                                                                                     ┃
+     │                                          │ ┃                                                                                                     ┃
+     │                                          │ ┃                                                                                                     ┃
+     │                                          │ ┃                                                                                                     ┃
+     └──────────────────────────────────────────┘ ┃                                                                                                     ┃
+     ─ 4 Files ────────────────────────────────── ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛
+    ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+    j k scroll · space fold · n N box · ] [ file · } { hunk · s split · V select · c note · w wrap · o y link · R reload · / search · ? help · q back"
+  `);
+  tui.app.press("F");
+  tui.app.press("H");
+  tui.app.press("F");
+  expect(trimmed(await tui.text())).toMatchInlineSnapshot(`
+    "Home › acme/widgets › feature
+     H ┏ 3 Diff ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
+     │ ┃▾ README.md                                                                                                                                +2 −0┃
+     │ ┃@@ -1 +1,3 @@                                                                                                                                   ┃
+     │ ┃   1  hello                                                            │   1  hello                                                             ┃
+     │ ┃                                                                       │   2 +two                                                               ┃
+     │ ┃                                                                       │   3 +unstaged                                                          ┃
+     │ ┃▾ assets/logo.bin                                                                                                                          +0 −0┃
+     │ ┃No diff shown                                                                                                                                   ┃
+     │ ┃▾ one.txt                                                                                                                                  +1 −0┃
+     │ ┃@@ -0,0 +1 @@                                                                                                                                   ┃
+     │ ┃                                                                       │   1 +one                                                               ┃
+     │ ┃▾ staged.txt                                                                                                                               +1 −0┃
+     │ ┃@@ -0,0 +1 @@                                                                                                                                   ┃
+     F ┃                                                                       │   1 +staged                                                            ┃
+     │ ┃▾ three.txt                                                                                                                                +1 −0┃
+     │ ┃@@ -0,0 +1 @@                                                                                                                                   ┃
+     │ ┃                                                                       │   1 +three                                                             ┃
+     │ ┃▾ untracked.txt                                                                                                                            +1 −0┃
+     │ ┃@@ -0,0 +1,1 @@                                                                                                                                 ┃
+     │ ┃                                                                       │   1 +untracked                                                         ┃
+     │ ┃                                                                                                                                                ┃
+     │ ┃                                                                                                                                                ┃
+     │ ┃                                                                                                                                                ┃
+     │ ┃                                                                                                                                                ┃
+     │ ┃                                                                                                                                                ┃
+     │ ┃                                                                                                                                                ┃
+     │ ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛
+    ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+    j k scroll · space fold · n N box · ] [ file · } { hunk · s split · V select · c note · w wrap · o y link · R reload · / search · ? help · q back"
+  `);
+});
+
+test("the wide Local branch page draws both panes, each one hidden and both hidden at 200 columns", async () => {
+  const tui = show({ columns: 200, rows: 30 });
+  await tui.waitFor("README.md");
+  expect(trimmed(await tui.text())).toMatchInlineSnapshot(`
+    "Home › acme/widgets › feature
+     ┌ 2 History · 5 ──────────────────────────────────────────┐ ┏ 3 Diff ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
+     │   All changes                                          │ ┃▾ README.md                                                                                                                        +2 −0┃
+     │  │                                                      │ ┃@@ -1 +1,3 @@                                                                                                                           ┃
+     │   Unpushed · 2 commits + uncommitted                   │ ┃   1  hello                                                        │   1  hello                                                         ┃
+     │  │                                                      │ ┃                                                                   │   2 +two                                                           ┃
+     │   Uncommitted                                          │ ┃                                                                   │   3 +unstaged                                                      ┃
+     │  │                                                      │ ┃▾ assets/logo.bin                                                                                                                  +0 −0┃
+     │   three                                                │ ┃No diff shown                                                                                                                           ┃
+     │  │ f4bdb46  local · Owner · 37mo ago                    │ ┃▾ one.txt                                                                                                                          +1 −0┃
+     │  │                                                      │ ┃@@ -0,0 +1 @@                                                                                                                           ┃
+     │   two                                                  │ ┃                                                                   │   1 +one                                                           ┃
+     │  │ e77930b  local · Owner · 37mo ago                    │ ┃▾ staged.txt                                                                                                                       +1 −0┃
+     └──────────────────── ↓ 4 more lines ─────────────────────┘ ┃@@ -0,0 +1 @@                                                                                                                           ┃
+     ┌ 4 Files ────────────────────────────────────────────────┐ ┃                                                                   │   1 +staged                                                        ┃
+     │                                                    +6 −0│ ┃▾ three.txt                                                                                                                        +1 −0┃
+     │▾ assets/                                                │ ┃@@ -0,0 +1 @@                                                                                                                           ┃
+     │    logo.bin                                        +0 −0│ ┃                                                                   │   1 +three                                                         ┃
+     │  README.md                                         +2 −0│ ┃▾ untracked.txt                                                                                                                    +1 −0┃
+     │  one.txt                                           +1 −0│ ┃@@ -0,0 +1,1 @@                                                                                                                         ┃
+     │  staged.txt                                        +1 −0│ ┃                                                                   │   1 +untracked                                                     ┃
+     │  three.txt                                         +1 −0│ ┃                                                                                                                                        ┃
+     │  untracked.txt                                     +1 −0│ ┃                                                                                                                                        ┃
+     │                                                         │ ┃                                                                                                                                        ┃
+     │                                                         │ ┃                                                                                                                                        ┃
+     │                                                         │ ┃                                                                                                                                        ┃
+     │                                                         │ ┃                                                                                                                                        ┃
+     └─────────────────────────────────────────────────────────┘ ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛
+    ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+    j k scroll · space fold · n N box · ] [ file · } { hunk · s split · V select · c note · w wrap · h l scroll · F files · r e d x box · a all changes · o y link · R reload · / search · ? help · q back"
+  `);
+  tui.app.press("H");
+  expect(trimmed(await tui.text())).toMatchInlineSnapshot(`
+    "Home › acme/widgets › feature
+     ─ 2 History · 5 ─────────────────────────────────────────── ┏ 3 Diff ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
+     ┌ 4 Files ────────────────────────────────────────────────┐ ┃▾ README.md                                                                                                                        +2 −0┃
+     │                                                    +6 −0│ ┃@@ -1 +1,3 @@                                                                                                                           ┃
+     │▾ assets/                                                │ ┃   1  hello                                                        │   1  hello                                                         ┃
+     │    logo.bin                                        +0 −0│ ┃                                                                   │   2 +two                                                           ┃
+     │  README.md                                         +2 −0│ ┃                                                                   │   3 +unstaged                                                      ┃
+     │  one.txt                                           +1 −0│ ┃▾ assets/logo.bin                                                                                                                  +0 −0┃
+     │  staged.txt                                        +1 −0│ ┃No diff shown                                                                                                                           ┃
+     │  three.txt                                         +1 −0│ ┃▾ one.txt                                                                                                                          +1 −0┃
+     │  untracked.txt                                     +1 −0│ ┃@@ -0,0 +1 @@                                                                                                                           ┃
+     │                                                         │ ┃                                                                   │   1 +one                                                           ┃
+     │                                                         │ ┃▾ staged.txt                                                                                                                       +1 −0┃
+     │                                                         │ ┃@@ -0,0 +1 @@                                                                                                                           ┃
+     │                                                         │ ┃                                                                   │   1 +staged                                                        ┃
+     │                                                         │ ┃▾ three.txt                                                                                                                        +1 −0┃
+     │                                                         │ ┃@@ -0,0 +1 @@                                                                                                                           ┃
+     │                                                         │ ┃                                                                   │   1 +three                                                         ┃
+     │                                                         │ ┃▾ untracked.txt                                                                                                                    +1 −0┃
+     │                                                         │ ┃@@ -0,0 +1,1 @@                                                                                                                         ┃
+     │                                                         │ ┃                                                                   │   1 +untracked                                                     ┃
+     │                                                         │ ┃                                                                                                                                        ┃
+     │                                                         │ ┃                                                                                                                                        ┃
+     │                                                         │ ┃                                                                                                                                        ┃
+     │                                                         │ ┃                                                                                                                                        ┃
+     │                                                         │ ┃                                                                                                                                        ┃
+     │                                                         │ ┃                                                                                                                                        ┃
+     └─────────────────────────────────────────────────────────┘ ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛
+    ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+    j k scroll · space fold · n N box · ] [ file · } { hunk · s split · V select · c note · w wrap · h l scroll · F files · r e d x box · a all changes · o y link · R reload · / search · ? help · q back"
+  `);
+  tui.app.press("H");
+  tui.app.press("F");
+  expect(trimmed(await tui.text())).toMatchInlineSnapshot(`
+    "Home › acme/widgets › feature
+     ┌ 2 History · 5 ──────────────────────────────────────────┐ ┏ 3 Diff ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
+     │   All changes                                          │ ┃▾ README.md                                                                                                                        +2 −0┃
+     │  │                                                      │ ┃@@ -1 +1,3 @@                                                                                                                           ┃
+     │   Unpushed · 2 commits + uncommitted                   │ ┃   1  hello                                                        │   1  hello                                                         ┃
+     │  │                                                      │ ┃                                                                   │   2 +two                                                           ┃
+     │   Uncommitted                                          │ ┃                                                                   │   3 +unstaged                                                      ┃
+     │  │                                                      │ ┃▾ assets/logo.bin                                                                                                                  +0 −0┃
+     │   three                                                │ ┃No diff shown                                                                                                                           ┃
+     │  │ f4bdb46  local · Owner · 37mo ago                    │ ┃▾ one.txt                                                                                                                          +1 −0┃
+     │  │                                                      │ ┃@@ -0,0 +1 @@                                                                                                                           ┃
+     │   two                                                  │ ┃                                                                   │   1 +one                                                           ┃
+     │  │ e77930b  local · Owner · 37mo ago                    │ ┃▾ staged.txt                                                                                                                       +1 −0┃
+     │  │                                                      │ ┃@@ -0,0 +1 @@                                                                                                                           ┃
+     │   one                                                  │ ┃                                                                   │   1 +staged                                                        ┃
+     │    77b9a1c  Owner · 37mo ago                            │ ┃▾ three.txt                                                                                                                        +1 −0┃
+     │                                                         │ ┃@@ -0,0 +1 @@                                                                                                                           ┃
+     │                                                         │ ┃                                                                   │   1 +three                                                         ┃
+     │                                                         │ ┃▾ untracked.txt                                                                                                                    +1 −0┃
+     │                                                         │ ┃@@ -0,0 +1,1 @@                                                                                                                         ┃
+     │                                                         │ ┃                                                                   │   1 +untracked                                                     ┃
+     │                                                         │ ┃                                                                                                                                        ┃
+     │                                                         │ ┃                                                                                                                                        ┃
+     │                                                         │ ┃                                                                                                                                        ┃
+     │                                                         │ ┃                                                                                                                                        ┃
+     │                                                         │ ┃                                                                                                                                        ┃
+     └─────────────────────────────────────────────────────────┘ ┃                                                                                                                                        ┃
+     ─ 4 Files ───────────────────────────────────────────────── ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛
+    ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+    j k scroll · space fold · n N box · ] [ file · } { hunk · s split · V select · c note · w wrap · h l scroll · F files · r e d x box · a all changes · o y link · R reload · / search · ? help · q back"
+  `);
+  tui.app.press("F");
+  tui.app.press("H");
+  tui.app.press("F");
+  expect(trimmed(await tui.text())).toMatchInlineSnapshot(`
+    "Home › acme/widgets › feature
+     H ┏ 3 Diff ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
+     │ ┃▾ README.md                                                                                                                                                                                  +2 −0┃
+     │ ┃@@ -1 +1,3 @@                                                                                                                                                                                     ┃
+     │ ┃   1  hello                                                                                     │   1  hello                                                                                      ┃
+     │ ┃                                                                                                │   2 +two                                                                                        ┃
+     │ ┃                                                                                                │   3 +unstaged                                                                                   ┃
+     │ ┃▾ assets/logo.bin                                                                                                                                                                            +0 −0┃
+     │ ┃No diff shown                                                                                                                                                                                     ┃
+     │ ┃▾ one.txt                                                                                                                                                                                    +1 −0┃
+     │ ┃@@ -0,0 +1 @@                                                                                                                                                                                     ┃
+     │ ┃                                                                                                │   1 +one                                                                                        ┃
+     │ ┃▾ staged.txt                                                                                                                                                                                 +1 −0┃
+     │ ┃@@ -0,0 +1 @@                                                                                                                                                                                     ┃
+     F ┃                                                                                                │   1 +staged                                                                                     ┃
+     │ ┃▾ three.txt                                                                                                                                                                                  +1 −0┃
+     │ ┃@@ -0,0 +1 @@                                                                                                                                                                                     ┃
+     │ ┃                                                                                                │   1 +three                                                                                      ┃
+     │ ┃▾ untracked.txt                                                                                                                                                                              +1 −0┃
+     │ ┃@@ -0,0 +1,1 @@                                                                                                                                                                                   ┃
+     │ ┃                                                                                                │   1 +untracked                                                                                  ┃
+     │ ┃                                                                                                                                                                                                  ┃
+     │ ┃                                                                                                                                                                                                  ┃
+     │ ┃                                                                                                                                                                                                  ┃
+     │ ┃                                                                                                                                                                                                  ┃
+     │ ┃                                                                                                                                                                                                  ┃
+     │ ┃                                                                                                                                                                                                  ┃
+     │ ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛
+    ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+    j k scroll · space fold · n N box · ] [ file · } { hunk · s split · V select · c note · w wrap · h l scroll · F files · r e d x box · a all changes · o y link · R reload · / search · ? help · q back"
+  `);
+});
+
 /** Whether a pane titled `title` draws the heavy border that says it holds the keys. */
 const holdsKeys = (shown: string, title: string): boolean => shown.split("\n").some((line) => line.includes(`┏ ${title}`));
+
+/** Whether a pane titled `title` shows as a box of its own, heavy or rounded. */
+const showsPane = (shown: string, title: string): boolean =>
+  shown.split("\n").some((line) => line.includes(`┏ ${title}`) || line.includes(`┌ ${title}`));
 
 test("the Files tree is pane 4, and 4 or gf focuses it, revealing a hidden tree", async () => {
   const tui = show();
   const shown = await tui.waitFor("4 Files");
-  expect(shown).toContain("4 Files");
+  expect(showsPane(shown, "4 Files")).toBe(true);
 
   tui.app.press("2");
   expect(holdsKeys(await tui.text(), "2 History")).toBe(true);
   tui.app.press("4");
   const files = await tui.text();
   expect(holdsKeys(files, "4 Files")).toBe(true);
-  expect(holdsKeys(files, "3 All changes")).toBe(false);
+  expect(holdsKeys(files, "3 Diff")).toBe(false);
 
-  // `F` hides it; `4` shows it again, focused and remembered.
+  // `F` hides it to its folded title line, and the keys move to the Diff; `4` shows it again, focused and remembered.
   tui.app.press("F");
-  expect(await tui.text()).not.toContain("4 Files");
+  const hidden = await tui.text();
+  expect(showsPane(hidden, "4 Files")).toBe(false);
+  expect(hidden).toContain("4 Files");
+  expect(holdsKeys(hidden, "3 Diff")).toBe(true);
   expect(tui.store.setting(DIFF_TREE_SETTING)).toBe("hidden");
   tui.app.press("4");
   expect(holdsKeys(await tui.text(), "4 Files")).toBe(true);
@@ -271,12 +573,16 @@ test("the Files tree is pane 4, and 4 or gf focuses it, revealing a hidden tree"
   expect(holdsKeys(await tui.text(), "4 Files")).toBe(true);
   expect(tui.store.setting(DIFF_TREE_SETTING)).toBe("shown");
 
-  // The Local page has no Overview: 1 and go leave the panes as they are.
+  // `1` and `go` focus the right Diff without changing the left column.
   tui.app.press("1");
-  expect(holdsKeys(await tui.text(), "4 Files")).toBe(true);
+  expect(holdsKeys(await tui.text(), "3 Diff")).toBe(true);
+  expect(holdsKeys(await tui.text(), "4 Files")).toBe(false);
+  tui.app.press("4");
   tui.app.press("g");
   tui.app.press("o");
-  expect(holdsKeys(await tui.text(), "4 Files")).toBe(true);
+  expect(holdsKeys(await tui.text(), "3 Diff")).toBe(true);
+  expect(showsPane(await tui.text(), "2 History")).toBe(true);
+  expect(showsPane(await tui.text(), "4 Files")).toBe(true);
 });
 
 test("3 and gd focus the patch, and Tab and Shift+Tab cycle the Files, Diff and History", async () => {
@@ -284,14 +590,14 @@ test("3 and gd focus the patch, and Tab and Shift+Tab cycle the Files, Diff and 
   await tui.waitFor("4 Files");
 
   tui.app.press("3");
-  expect(holdsKeys(await tui.text(), "3 All changes")).toBe(true);
+  expect(holdsKeys(await tui.text(), "3 Diff")).toBe(true);
   tui.app.press("g");
   tui.app.press("d");
-  expect(holdsKeys(await tui.text(), "3 All changes")).toBe(true);
+  expect(holdsKeys(await tui.text(), "3 Diff")).toBe(true);
   tui.app.press("4");
 
   tui.app.press("tab");
-  expect(holdsKeys(await tui.text(), "3 All changes")).toBe(true);
+  expect(holdsKeys(await tui.text(), "3 Diff")).toBe(true);
   tui.app.press("tab");
   expect(holdsKeys(await tui.text(), "2 History")).toBe(true);
   tui.app.press("tab");
@@ -300,23 +606,196 @@ test("3 and gd focus the patch, and Tab and Shift+Tab cycle the Files, Diff and 
   tui.app.press("shift+tab");
   expect(holdsKeys(await tui.text(), "2 History")).toBe(true);
   tui.app.press("shift+tab");
-  expect(holdsKeys(await tui.text(), "3 All changes")).toBe(true);
+  expect(holdsKeys(await tui.text(), "3 Diff")).toBe(true);
   tui.app.press("shift+tab");
   expect(holdsKeys(await tui.text(), "4 Files")).toBe(true);
 
-  // A hidden tree is skipped in both directions; with the History hidden too, Tab walks Files and Diff.
+  // A hidden pane is skipped in both directions; with both hidden Tab keeps the right pane.
   tui.app.press("3");
   tui.app.press("F");
   tui.app.press("tab");
   expect(holdsKeys(await tui.text(), "2 History")).toBe(true);
   tui.app.press("shift+tab");
-  expect(holdsKeys(await tui.text(), "3 All changes")).toBe(true);
+  expect(holdsKeys(await tui.text(), "3 Diff")).toBe(true);
   tui.app.press("H");
-  expect(await tui.text()).not.toContain("2 History");
+  const rail = await tui.text();
+  expect(rail).not.toContain("2 History");
+  expect(rail).not.toContain("4 Files");
+  expect(rail).toContain("H ┏ 3 Diff");
+  expect(rail).toContain("F ┃");
   tui.app.press("tab");
   expect(await tui.text()).not.toContain("2 History");
   tui.app.press("shift+tab");
   expect(await tui.text()).not.toContain("2 History");
+});
+
+test("Files enter opens the Diff at that file with the keys, and moving in Files leaves them there", async () => {
+  const tui = show({ columns: 160, rows: 30 });
+  await tui.waitFor("README.md");
+
+  tui.app.press("4");
+  expect(holdsKeys(await tui.text(), "4 Files")).toBe(true);
+  expect(holdsKeys(await tui.text(), "3 Diff")).toBe(false);
+  // Moving in the tree does not leave the Files pane, and the Diff stays on All changes.
+  tui.app.press("j");
+  const moved = await tui.text();
+  expect(holdsKeys(moved, "4 Files")).toBe(true);
+  expect(holdsKeys(moved, "3 Diff")).toBe(false);
+  expect(moved).toContain("README.md");
+
+  // `enter` on one.txt puts the keys in the Diff at that file, at its header.
+  tui.app.press("enter");
+  const opened = await tui.text();
+  expect(holdsKeys(opened, "3 Diff")).toBe(true);
+  expect(holdsKeys(opened, "4 Files")).toBe(false);
+  expect(opened).toContain("┃▾ one.txt");
+  const openedLines = opened.split("\n");
+  const banded = (y: number): boolean => {
+    for (let x = 0; x < 160; x += 1) if (tui.app.cell(x, y).bg === LIGHT.focusBg) return true;
+    return false;
+  };
+  const oneY = openedLines.findIndex((line) => line.includes("┃▾ one.txt"));
+  expect(oneY).toBeGreaterThan(-1);
+  expect(banded(oneY)).toBe(true);
+  const readmeY = openedLines.findIndex((line) => line.includes("┃▾ README.md"));
+  expect(readmeY).toBeGreaterThan(-1);
+  expect(banded(readmeY)).toBe(false);
+});
+
+test("H, F, 2, 4 and the chords move the keys and show panes without changing the Diff's scope", async () => {
+  const store = openStore(":memory:", fakeClock());
+  const tui = show({ store, columns: 160, rows: 30 });
+  await tui.waitFor("README.md");
+
+  // Pick Unpushed in the History, so the Diff stops showing one.txt; the keys stay in the History.
+  tui.app.press("2");
+  await tui.waitFor("Unpushed · 2 commits + uncommitted");
+  tui.app.press("j");
+  tui.app.press("enter");
+  await loaded(tui);
+  expect((await tui.text())).not.toContain("one.txt");
+  expect(holdsKeys(await tui.text(), "2 History")).toBe(true);
+
+  // `1` and `3` put the keys on the right pane without changing its scope or the left column.
+  tui.app.press("1");
+  expect(holdsKeys(await tui.text(), "3 Diff")).toBe(true);
+  expect(showsPane(await tui.text(), "2 History")).toBe(true);
+  expect(showsPane(await tui.text(), "4 Files")).toBe(true);
+  expect(await tui.text()).not.toContain("one.txt");
+  tui.app.press("2");
+  tui.app.press("3");
+  expect(holdsKeys(await tui.text(), "3 Diff")).toBe(true);
+  expect(await tui.text()).not.toContain("one.txt");
+
+  // `F` hides Files from the Diff, leaving the keys on the right; `4` shows Files and focuses it.
+  tui.app.press("F");
+  const filesHidden = await tui.text();
+  expect(showsPane(filesHidden, "4 Files")).toBe(false);
+  expect(filesHidden).toContain("4 Files");
+  expect(holdsKeys(filesHidden, "3 Diff")).toBe(true);
+  expect(store.setting(DIFF_TREE_SETTING)).toBe("hidden");
+  tui.app.press("4");
+  expect(holdsKeys(await tui.text(), "4 Files")).toBe(true);
+  expect(store.setting(DIFF_TREE_SETTING)).toBe("shown");
+  expect(await tui.text()).not.toContain("one.txt");
+
+  // `H` hides History from Files without moving the keys; `2` shows it and focuses it.
+  tui.app.press("H");
+  const historyHidden = await tui.text();
+  expect(showsPane(historyHidden, "2 History")).toBe(false);
+  expect(holdsKeys(historyHidden, "4 Files")).toBe(true);
+  expect(store.setting(LOCAL_HISTORY_SETTING)).toBe("hidden");
+  expect(historyHidden).not.toContain("Unpushed");
+  tui.app.press("2");
+  expect(holdsKeys(await tui.text(), "2 History")).toBe(true);
+  expect(store.setting(LOCAL_HISTORY_SETTING)).toBe("shown");
+  expect(await tui.text()).not.toContain("one.txt");
+
+  // `H` hides History from History, and the keys move to the right pane.
+  tui.app.press("H");
+  expect(holdsKeys(await tui.text(), "3 Diff")).toBe(true);
+  expect(store.setting(LOCAL_HISTORY_SETTING)).toBe("hidden");
+
+  // `gh`, `gf`, `go` and `gd` match 2, 4, 1 and 3 from the right pane, showing hidden panes.
+  tui.app.press("g");
+  tui.app.press("h");
+  expect(holdsKeys(await tui.text(), "2 History")).toBe(true);
+  expect(store.setting(LOCAL_HISTORY_SETTING)).toBe("shown");
+  tui.app.press("g");
+  tui.app.press("f");
+  expect(holdsKeys(await tui.text(), "4 Files")).toBe(true);
+  tui.app.press("g");
+  tui.app.press("o");
+  expect(holdsKeys(await tui.text(), "3 Diff")).toBe(true);
+  tui.app.press("g");
+  tui.app.press("d");
+  expect(holdsKeys(await tui.text(), "3 Diff")).toBe(true);
+  expect(await tui.text()).not.toContain("one.txt");
+});
+
+test("the rail has no divider: width keys and a drag there move nothing", async () => {
+  const store = openStore(":memory:", fakeClock());
+  const tui = show({ store, columns: 200, rows: 30 });
+  await tui.waitFor("README.md");
+  tui.app.press("2");
+  tui.app.press(">");
+  const kept = store.setting(DIFF_TREE_WIDTH_SETTING);
+  expect(kept).not.toBeNull();
+
+  tui.app.press("H");
+  tui.app.press("F");
+  const rail = await tui.text();
+  expect(showsPane(rail, "2 History")).toBe(false);
+  expect(showsPane(rail, "4 Files")).toBe(false);
+  expect(rail).toContain("H ┏ 3 Diff");
+
+  // The width keys write nothing, and a press and drag where the divider stood move nothing.
+  tui.app.press(">");
+  tui.app.press("<");
+  tui.app.press("=");
+  expect(store.setting(DIFF_TREE_WIDTH_SETTING)).toBe(kept);
+  tui.app.input("\x1b[<0;60;10M");
+  tui.app.input("\x1b[<32;70;10M");
+  tui.app.input("\x1b[<0;60;10m");
+  expect(store.setting(DIFF_TREE_WIDTH_SETTING)).toBe(kept);
+  expect(await tui.text()).toContain("H ┏ 3 Diff");
+});
+
+test("in fewer than six rows one left pane opens, nothing is written, and both open once there is room", async () => {
+  const store = openStore(":memory:", fakeClock());
+  const tui = show({ store, columns: 160, rows: 8 });
+  await tui.waitFor("README.md");
+  const short = await tui.text();
+  expect(showsPane(short, "2 History")).toBe(true);
+  expect(showsPane(short, "4 Files")).toBe(false);
+  expect(short).toContain("4 Files");
+  expect(holdsKeys(short, "3 Diff")).toBe(true);
+  expect(store.setting(DIFF_TREE_SETTING)).toBeNull();
+  expect(store.setting(LOCAL_HISTORY_SETTING)).toBeNull();
+
+  // With the keys on Files, Files opens and History folds to its title line.
+  tui.app.press("4");
+  const filesShort = await tui.text();
+  expect(showsPane(filesShort, "4 Files")).toBe(true);
+  expect(holdsKeys(filesShort, "4 Files")).toBe(true);
+  expect(showsPane(filesShort, "2 History")).toBe(false);
+  expect(filesShort).toContain("2 History · 5");
+  expect(store.setting(DIFF_TREE_SETTING)).toBeNull();
+  expect(store.setting(LOCAL_HISTORY_SETTING)).toBeNull();
+
+  // Back on the right pane, History opens again and Files folds; nothing was written either way.
+  tui.app.press("3");
+  const rightShort = await tui.text();
+  expect(showsPane(rightShort, "2 History")).toBe(true);
+  expect(showsPane(rightShort, "4 Files")).toBe(false);
+
+  // With room again both panes open.
+  tui.app.resize(160, 30);
+  const tall = await tui.text();
+  expect(showsPane(tall, "2 History")).toBe(true);
+  expect(showsPane(tall, "4 Files")).toBe(true);
+  expect(store.setting(DIFF_TREE_SETTING)).toBeNull();
+  expect(store.setting(LOCAL_HISTORY_SETTING)).toBeNull();
 });
 
 test("below 150 columns Tab and Shift+Tab walk the Diff and its Files tree", async () => {
@@ -359,8 +838,8 @@ test("the Local branch page opens narrow with its breadcrumb, tabs and only one 
   expect(tui.openBranch()).toBeNull();
 });
 
-test("the side History pane hides and shows with H, and the store remembers it", async () => {
-  const store = storeFor();
+test("the history pane hides and shows with H, and the store remembers it", async () => {
+  const store = openStore(":memory:", fakeClock());
   const tui = show({ store });
   await tui.waitFor("README.md");
   const shown = await tui.waitFor("Unpushed · 2 commits + uncommitted");
@@ -369,20 +848,22 @@ test("the side History pane hides and shows with H, and the store remembers it",
   tui.app.press("H");
   const hidden = await tui.text();
   expect(hidden).not.toContain("Unpushed");
-  expect(hidden).not.toContain("2 History · 5");
-  expect(hidden).toContain("3 All changes");
+  expect(showsPane(hidden, "2 History")).toBe(false);
+  expect(hidden).toContain("2 History · 5");
+  expect(hidden).toContain("3 Diff");
   expect(hidden).toContain("README.md");
   expect(store.setting(LOCAL_HISTORY_SETTING)).toBe("hidden");
   expect(tui.top().helpTitle?.()).toBe("Keys on the Diff");
 
-  // `tab` moves the keys through the Diff's own panes while the History is hidden.
+  // `tab` skips the hidden History and moves the keys to Files; the History stays folded.
   tui.app.press("tab");
+  expect(holdsKeys(await tui.text(), "4 Files")).toBe(true);
   expect(await tui.text()).not.toContain("Unpushed");
 
-  // `2` shows the side pane again, focused.
+  // `2` shows the History pane again, focused.
   tui.app.press("2");
   const back = await tui.waitFor("Unpushed · 2 commits + uncommitted");
-  expect(back).toContain("2 History · 5");
+  expect(showsPane(back, "2 History")).toBe(true);
   expect(store.setting(LOCAL_HISTORY_SETTING)).toBe("shown");
   expect(tui.top().helpTitle?.()).toBe("Keys on the History");
 
@@ -405,117 +886,120 @@ test("the side History pane hides and shows with H, and the store remembers it",
   narrow.stop();
 });
 
-test("< and > resize the History beside the Diff, = restores its share, and the store keeps the width", async () => {
+test("< and > resize the left column, = restores its share, and the store keeps the width", async () => {
   const store = openStore(":memory:", fakeClock());
   const tui = show({ store });
   await tui.waitFor("README.md");
   const initial = historyBox(await tui.waitFor("Unpushed · 2 commits + uncommitted")).width;
-  expect(initial).toBe(45);
+  expect(initial).toBe(59);
 
   tui.app.press("2");
   tui.app.press(">");
-  const narrower = await tui.text();
-  expect(historyBox(narrower).width).toBe(initial - 4);
-  expect(store.setting(LOCAL_HISTORY_WIDTH_SETTING)).toBe(String(initial - 4));
+  const wider = await tui.text();
+  expect(historyBox(wider).width).toBe(initial + 4);
+  expect(store.setting(DIFF_TREE_WIDTH_SETTING)).toBe(String(initial + 4));
 
   tui.app.press("<");
   tui.app.press("<");
-  const wider = await tui.text();
-  expect(historyBox(wider).width).toBe(initial + 4);
-  expect(store.setting(LOCAL_HISTORY_WIDTH_SETTING)).toBe(String(initial + 4));
+  const narrower = await tui.text();
+  expect(historyBox(narrower).width).toBe(initial - 4);
+  expect(store.setting(DIFF_TREE_WIDTH_SETTING)).toBe(String(initial - 4));
 
   tui.app.press("=");
   const reset = await tui.text();
   expect(historyBox(reset).width).toBe(initial);
-  expect(store.setting(LOCAL_HISTORY_WIDTH_SETTING)).toBe("");
+  expect(store.setting(DIFF_TREE_WIDTH_SETTING)).toBe("");
 
-  // On the Diff the same keys resize its tree, and leave the History's width alone.
+  // On the Diff the same keys resize the left column, the one width for both left panes.
   tui.app.press("3");
   tui.app.press(">");
   await tui.waitFor("README.md");
-  expect(store.setting(LOCAL_HISTORY_WIDTH_SETTING)).toBe("");
-  expect(store.setting(DIFF_TREE_WIDTH_SETTING)).not.toBeNull();
+  expect(store.setting(DIFF_TREE_WIDTH_SETTING)).toBe(String(initial + 4));
+  expect(historyBox(await tui.text()).width).toBe(initial + 4);
   tui.stop();
 
   // The remembered width opens the next page, and a value that is no number is the share.
   const kept = openStore(":memory:", fakeClock());
-  kept.putSetting(LOCAL_HISTORY_WIDTH_SETTING, "30");
+  kept.putSetting(DIFF_TREE_WIDTH_SETTING, "30");
   const keptPage = show({ store: kept });
   expect(historyBox(await keptPage.waitFor("README.md")).width).toBe(30);
   keptPage.stop();
 
   const odd = openStore(":memory:", fakeClock());
-  odd.putSetting(LOCAL_HISTORY_WIDTH_SETTING, "wide");
+  odd.putSetting(DIFF_TREE_WIDTH_SETTING, "wide");
   const oddPage = show({ store: odd });
   expect(historyBox(await oddPage.waitFor("README.md")).width).toBe(initial);
   oddPage.stop();
 });
 
-test("the History keeps 20 columns and the Diff keeps its tree and 40-column patch, by the keys and a remembered width", async () => {
+test("the left column keeps 20 columns and the Diff keeps 40, by the keys and a remembered width", async () => {
   const store = openStore(":memory:", fakeClock());
   const tui = show({ store });
   await tui.waitFor("README.md");
   tui.app.press("2");
-  for (let step = 0; step < 20; step += 1) tui.app.press(">");
+  for (let step = 0; step < 20; step += 1) tui.app.press("<");
   const narrowest = await tui.text();
   expect(historyBox(narrowest).width).toBe(20);
-  expect(store.setting(LOCAL_HISTORY_WIDTH_SETTING)).toBe("20");
+  expect(store.setting(DIFF_TREE_WIDTH_SETTING)).toBe("20");
 
-  for (let step = 0; step < 40; step += 1) tui.app.press("<");
+  for (let step = 0; step < 40; step += 1) tui.app.press(">");
   const widest = await tui.text();
-  // 200 columns less the frame's two margins, the one between the panes and the Diff's 61.
-  expect(historyBox(widest).width).toBe(136);
-  expect(store.setting(LOCAL_HISTORY_WIDTH_SETTING)).toBe("136");
+  // 200 columns less the frame's two margins, the one between the panes and the Diff's 40.
+  expect(historyBox(widest).width).toBe(157);
+  expect(store.setting(DIFF_TREE_WIDTH_SETTING)).toBe("157");
   tui.stop();
 
   const smallStore = openStore(":memory:", fakeClock());
-  smallStore.putSetting(LOCAL_HISTORY_WIDTH_SETTING, "5");
+  smallStore.putSetting(DIFF_TREE_WIDTH_SETTING, "5");
   const small = show({ store: smallStore });
   expect(historyBox(await small.waitFor("README.md")).width).toBe(20);
   small.stop();
 
   const largeStore = openStore(":memory:", fakeClock());
-  largeStore.putSetting(LOCAL_HISTORY_WIDTH_SETTING, "200");
+  largeStore.putSetting(DIFF_TREE_WIDTH_SETTING, "200");
   const large = show({ store: largeStore });
-  expect(historyBox(await large.waitFor("README.md")).width).toBe(136);
+  expect(historyBox(await large.waitFor("README.md")).width).toBe(157);
   large.stop();
 });
 
-test("a press on the Divider between the Diff and History takes the drag, moves the split, and lets go remembered", async () => {
+test("a press on the left column's divider takes the drag, moves the split, and lets go remembered", async () => {
   const store = openStore(":memory:", fakeClock());
   const tui = show({ store });
   await tui.waitFor("README.md");
   const before = historyBox(await tui.waitFor("Unpushed · 2 commits + uncommitted"));
-  expect(before.width).toBe(45);
+  expect(before.width).toBe(59);
 
-  // The left button goes down on the blank column between the panes: the History's left corner is
-  // the mouse's 1-based column for the gap in front of it. A drag 12 columns right gives the Diff
-  // 12 more, and letting go remembers the 33 the History keeps.
-  tui.app.input(`\x1b[<0;${before.x};10M`);
-  tui.app.input(`\x1b[<32;${before.x + 12};10M`);
+  // The left button goes down on the blank column between the column and the Diff: the mouse's
+  // column is the edge's own plus one. A drag 12 columns right gives the left column 12 more, and
+  // letting go remembers the 71 it keeps.
+  const edge = before.x + before.width + 1;
+  tui.app.input(`\x1b[<0;${edge};10M`);
+  tui.app.input(`\x1b[<32;${edge + 12};10M`);
   const moved = await tui.text();
-  expect(historyBox(moved).width).toBe(33);
-  expect(store.setting(LOCAL_HISTORY_WIDTH_SETTING)).toBeNull();
-  tui.app.input(`\x1b[<0;${before.x + 12};10m`);
-  expect(store.setting(LOCAL_HISTORY_WIDTH_SETTING)).toBe("33");
+  expect(historyBox(moved).width).toBe(before.width + 12);
+  expect(store.setting(DIFF_TREE_WIDTH_SETTING)).toBeNull();
+  tui.app.input(`\x1b[<0;${edge + 12};10m`);
+  expect(store.setting(DIFF_TREE_WIDTH_SETTING)).toBe(String(before.width + 12));
 
   // A press off the edge, and a drag no button holds, move nothing.
   tui.app.input("\x1b[<0;10;10M");
   tui.app.input("\x1b[<32;60;10M");
   tui.app.input("\x1b[<0;10;10m");
-  expect(historyBox(await tui.text()).width).toBe(33);
-  expect(store.setting(LOCAL_HISTORY_WIDTH_SETTING)).toBe("33");
+  expect(historyBox(await tui.text()).width).toBe(before.width + 12);
+  expect(store.setting(DIFF_TREE_WIDTH_SETTING)).toBe(String(before.width + 12));
 
-  // Hiding the History takes the drag with it: showing it again leaves the width where it stood.
-  const edge = historyBox(await tui.text()).x;
-  tui.app.input(`\x1b[<0;${edge};10M`);
+  // Hiding the History keeps the same divider between the Files pane and the Diff, and the width
+  // the column came to; showing it again leaves that width where it stood.
   tui.app.press("H");
-  expect(await tui.text()).not.toContain("2 History");
+  const hidden = await tui.text();
+  expect(showsPane(hidden, "2 History")).toBe(false);
+  const files = boxOf(hidden, "4 Files");
+  expect(files.width).toBe(before.width + 12);
   tui.app.press("H");
   const shown = await tui.waitFor("2 History");
-  expect(historyBox(shown).width).toBe(33);
-  tui.app.input(`\x1b[<32;${historyBox(shown).x + 20};10M`);
-  expect(historyBox(await tui.text()).width).toBe(33);
+  expect(historyBox(shown).width).toBe(before.width + 12);
+  tui.app.input(`\x1b[<32;${files.x + files.width + 16};10M`);
+  expect(historyBox(await tui.text()).width).toBe(before.width + 12);
 });
 
 test("a Note the Local page cannot write is an Error notice", async () => {
@@ -537,11 +1021,11 @@ test("a Note the Local page cannot write is an Error notice", async () => {
   expect(refused.split("\n").at(-1)).not.toContain("not tracked");
 });
 
-test("the Diff shows All changes with untracked files, and History picks each scope's Diff and title", async () => {
+test("the Diff shows All changes with untracked files, and History picks each scope's Diff", async () => {
   const tui = show();
   const shown = await tui.waitFor("README.md");
 
-  expect(shown).toContain("3 All changes");
+  expect(shown).toContain("3 Diff");
   expect(shown).toContain("2 History · 5");
   for (const file of ["README.md", "assets/logo.bin", "one.txt", "three.txt", "staged.txt", "untracked.txt"]) {
     expect(shown).toContain(file);
@@ -561,37 +1045,37 @@ test("the Diff shows All changes with untracked files, and History picks each sc
 
   // Unpushed: the two local commits and the working tree, against origin/feature.
   await tui.press("j", "Unpushed · 2 commits + uncommitted");
-  const unpushedTitle = await tui.press("enter", "3 Unpushed");
-  expect(unpushedTitle).toContain("3 Unpushed");
-  let after = await tui.waitFor("staged.txt");
+  tui.app.press("enter");
+  let after = await loaded(tui);
   expect(after).not.toContain("one.txt");
+  expect(after).toContain("3 Diff");
   for (const file of ["README.md", "assets/logo.bin", "three.txt", "staged.txt", "untracked.txt"]) {
     expect(after).toContain(file);
   }
 
   // Uncommitted: HEAD to the working tree, staged, unstaged and untracked together.
   await tui.press("j", "Uncommitted");
-  const uncommittedTitle = await tui.press("enter", "3 Uncommitted");
-  expect(uncommittedTitle).toContain("3 Uncommitted");
-  after = await tui.waitFor("staged.txt");
+  tui.app.press("enter");
+  after = await loaded(tui);
   expect(after).not.toContain("one.txt");
   expect(after).not.toContain("three.txt");
   for (const file of ["staged.txt", "untracked.txt", "README.md"]) {
     expect(after).toContain(file);
   }
 
-  // A local commit: its own diff against its parent, and its title in the Diff.
+  // A local commit: its own diff against its parent.
   const sha = tui.repo.headSha.slice(0, 7);
   await tui.press("j", sha);
-  const committedTitle = await tui.press("enter", `3 commit ${sha} · three`);
-  expect(committedTitle).toContain(`3 commit ${sha} · three`);
-  after = await tui.waitFor("three.txt");
+  tui.app.press("enter");
+  after = await loaded(tui);
   expect(after).not.toContain("staged.txt");
+  expect(after).toContain("three.txt");
 
   // `a` comes back to the whole branch.
-  const allTitle = await tui.press("a", "3 All changes");
-  expect(allTitle).toContain("3 All changes");
-  after = await tui.waitFor("one.txt");
+  tui.app.press("a");
+  after = await loaded(tui);
+  expect(after).toContain("one.txt");
+  expect(after).toContain("3 Diff");
   expect(after).toContain("README.md");
 });
 
@@ -624,8 +1108,11 @@ test("a fallback Unpushed says which origin ref it compares against", async () =
   expect(shown).toContain("vs origin/feature (PR head not fetched)");
   await tui.press("2", "Unpushed · 2 commits + uncommitted");
   await tui.press("j", "Unpushed · 2 commits + uncommitted");
-  const picked = await tui.press("enter", "vs origin/feature (PR head not fetched)");
-  expect(picked).toContain("3 vs origin/feature (PR head not fetched)");
+  tui.app.press("enter");
+  const picked = await loaded(tui);
+  expect(picked).not.toContain("one.txt");
+  expect(picked).toContain("3 Diff");
+  expect(picked).toContain("staged.txt");
 });
 
 test("a missing PR head and origin ref leaves Unpushed with nothing to pick", async () => {
@@ -638,11 +1125,12 @@ test("a missing PR head and origin ref leaves Unpushed with nothing to pick", as
     }),
   });
   const shown = await tui.waitFor("PR head not fetched — run git fetch");
-  expect(shown).toContain("3 All changes");
+  expect(shown).toContain("3 Diff");
   await tui.press("2", "PR head not fetched — run git fetch");
   await tui.press("j", "PR head not fetched — run git fetch");
-  const after = await tui.press("enter", "3 All changes");
-  expect(after).toContain("3 All changes");
+  tui.app.press("enter");
+  const after = await loaded(tui);
+  expect(after).toContain("README.md");
   expect(after).not.toContain("3 PR head not fetched");
 });
 
@@ -662,14 +1150,19 @@ test("a change on disk redraws the open page, and R reloads its clone and curren
   await tui.ready();
 });
 
-/** The History pane's box on screen: the screen column its left corner sits on (the mouse's
- * 1-based column on the Divider in front of it) and the columns its top border spans. */
-const historyBox = (shown: string): { x: number; width: number } => {
-  const line = shown.split("\n").find((row) => row.includes("2 History")) ?? "";
-  const start = [...line.matchAll(/[┌┏]/g)].at(-1)?.index ?? 0;
-  const end = [...line.matchAll(/[┐┓]/g)].at(-1)?.index ?? start;
-  return { x: start, width: end - start + 1 };
+/** The box on screen whose top border names `title`: where its left corner sits and how many
+ * columns it spans. */
+const boxOf = (shown: string, title: string): { x: number; width: number } => {
+  for (const line of shown.split("\n")) {
+    for (const match of line.matchAll(/[┌┏][^┐┓]*[┐┓]/g)) {
+      if (match[0].includes(title)) return { x: match.index ?? 0, width: match[0].length };
+    }
+  }
+  return { x: -1, width: -1 };
 };
+
+/** The History pane's box on screen. */
+const historyBox = (shown: string): { x: number; width: number } => boxOf(shown, "2 History");
 
 /** A Store whose Diffs draw stacked rows with the file tree hidden, so a row's number is its line. */
 const storeFor = (): Store => {
@@ -698,7 +1191,8 @@ test("a Note written on Uncommitted anchors to the working tree and shows on All
   await tui.press("2", "Uncommitted");
   await tui.press("j", "Uncommitted");
   await tui.press("j", "Uncommitted");
-  await tui.press("enter", "3 Uncommitted");
+  tui.app.press("enter");
+  await loaded(tui);
   await tui.press("3", "README.md");
   const written = await writeAt(tui, 4, "Does this retry?");
   expect(written).toContain("Does this retry?");
@@ -714,18 +1208,21 @@ test("a Note written on Uncommitted anchors to the working tree and shows on All
     body: "Does this retry?",
   });
 
-  const all = await tui.press("a", "Does this retry?");
-  expect(all).toContain("3 All changes");
-  expect(all).toContain("Does this retry?");
-  expect(all).not.toContain("Outdated");
+  await tui.press("a", "one.txt");
+  await loaded(tui);
+  const allText = await tui.text();
+  expect(allText).toContain("3 Diff");
+  expect(allText).toContain("Does this retry?");
+  expect(allText).not.toContain("Outdated");
 
   await tui.press("2", "All changes");
   tui.app.press("g");
   tui.app.press("g");
   await tui.press("j", "Unpushed · 2 commits + uncommitted");
-  await tui.press("enter", "3 Unpushed");
+  tui.app.press("enter");
+  await loaded(tui);
   const unpushed = await tui.press("3", "Does this retry?");
-  expect(unpushed).toContain("3 Unpushed");
+  expect(unpushed).toContain("3 Diff");
   expect(unpushed).toContain("Does this retry?");
   expect(unpushed).not.toContain("Outdated");
 });
@@ -764,7 +1261,8 @@ test("c writes Notes on a local commit's Diff, anchored to the commit and its pa
   await tui.press("2", short);
   await tui.press("j", short);
   await tui.press("j", short);
-  await tui.press("enter", `3 commit ${short}`);
+  tui.app.press("enter");
+  await loaded(tui);
   await tui.press("3", "changed");
   await writeAt(tui, 3, "Right on the commit");
   await writeAt(tui, 2, "Left on the commit");
@@ -829,7 +1327,8 @@ test("a left-side Note anchors to the scope's old version: merge-base, last push
   await unpushed.waitFor("README.md");
   await unpushed.press("2", "Unpushed · 2 commits + uncommitted");
   await unpushed.press("j", "Unpushed · 2 commits + uncommitted");
-  await unpushed.press("enter", "3 Unpushed");
+  unpushed.app.press("enter");
+  await loaded(unpushed);
   await unpushed.press("3", "hello!");
   await writeAt(unpushed, 2, "Old side on unpushed.");
   expect(unpushed.store.notesOn(subject)[0]?.anchor).toBe(repo.pushedSha);
@@ -840,7 +1339,8 @@ test("a left-side Note anchors to the scope's old version: merge-base, last push
   await uncommitted.press("2", "Uncommitted");
   await uncommitted.press("j", "Uncommitted");
   await uncommitted.press("j", "Uncommitted");
-  await uncommitted.press("enter", "3 Uncommitted");
+  uncommitted.app.press("enter");
+  await loaded(uncommitted);
   await uncommitted.press("3", "hello!");
   await writeAt(uncommitted, 2, "Old side on uncommitted.");
   expect(uncommitted.store.notesOn(subject)[0]?.anchor).toBe(repo.headSha);
