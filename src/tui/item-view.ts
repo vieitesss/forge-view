@@ -205,15 +205,17 @@ const MISSING_HELP: readonly HelpSection[] = [
 ];
 
 type Tab = "overview" | "history" | "diff";
+/** A pane titled on the page: the three tabs and the Files pane of the wide layout. */
+type PaneTab = Tab | "files";
 
 /** The tabs in their order: a PR has all three, an Issue no Diff. */
 const TABS: readonly Tab[] = ["overview", "history", "diff"];
-const TAB_LABEL: Record<Tab, string> = { overview: "Overview", history: "History", diff: "Diff" };
-const TAB_NUMBER: Record<Tab, string> = { overview: "1", history: "2", diff: "3" };
+const TAB_LABEL: Record<PaneTab, string> = { overview: "Overview", history: "History", diff: "Diff", files: "Files" };
+const TAB_NUMBER: Record<PaneTab, string> = { overview: "1", history: "2", diff: "3", files: "4" };
 
 /** The name a tab's pane goes by in a Debug comment's file: the Overview is `over`, the History `hist`,
  * and a tab folded to its title line is the same pane with no body. */
-const PANE_NAME: Record<Tab, string> = { overview: "over", history: "hist", diff: "diff" };
+const PANE_NAME: Record<PaneTab, string> = { overview: "over", history: "hist", diff: "diff", files: "tree" };
 
 /** The Overview's own width on the wide page: the History takes what the divider leaves. */
 const OVERVIEW_COLUMNS = 80;
@@ -834,13 +836,13 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
     // number that opens it, and the label with what waits in it — the History's entries, the Notes
     // still open on the Diff, which the Store holds.
     const openNotes = item.kind === "pr" ? notesOn(deps.store, repo, number).filter(openNote).length : 0;
-    const titleOf = (tab: Tab): TabTitle => ({
+    const titleOf = (tab: PaneTab): TabTitle => ({
       number: TAB_NUMBER[tab],
       words: tab === "diff" ? scopeWords(state.scope, tabLabel(tab, detail, openNotes)) : tabLabel(tab, detail, openNotes),
     });
     // A closed tab folds to its title on one muted line, in the rows its pane would have taken: its
     // pane in the file is that one line, titled with what it draws there.
-    const folded = (line: Rect, tab: Tab): void => {
+    const folded = (line: Rect, tab: PaneTab): void => {
       if (line.rows <= 0) return;
       drawClosedTab(frame, line, titleOf(tab));
       log.open(PANE_NAME[tab], line, { t: titleLine(titleOf(tab)) });
@@ -848,7 +850,7 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
     /** Draws a tab's body in the box it is given: the Overview's or the History's own pane, or the
      * Diff's two, which the Diff titles itself. The pane goes into the Debug comment as it is drawn —
      * the page says its box and its title, the tab's own module the rows that land in it. */
-    const openTab = (tab: Tab, box: Rect): void => {
+    const openTab = (tab: PaneTab, box: Rect): void => {
       if (tab === "diff") {
         // A page with no detail yet has no Diff to draw: the box it takes says the page is waiting. The
         // Diff draws its own panes otherwise — the file list and the patch, or the Note being written
@@ -1350,7 +1352,7 @@ export function keyPage(input: Key, frame: Frame, page: PageActions): boolean | 
 
 /** A tab's label: the number that opens it, its name, and what is waiting in it — the History's entries,
  * or the Notes still open on the Diff. A page with no detail yet draws the tab's name alone. */
-function tabLabel(tab: Tab, detail: ItemDetail | null, open: number): string {
+function tabLabel(tab: PaneTab, detail: ItemDetail | null, open: number): string {
   if (detail === null) return TAB_LABEL[tab];
   if (tab === "history") {
     const n = historyCount(detail);
