@@ -77,7 +77,7 @@ The Screen for one Tracked Repository, with PRs and Issues tabs, each with an Op
 _Avoid_: Repo view, repo page
 
 **Item page**:
-The Screen for one Item, with Overview, History and Diff tabs. An open tab draws as a pane titled with its number; a closed one folds to that title on a single line, in its place. Only one tab is open at a time, except on a wide terminal, where the History opens beside the Overview or the Diff.
+The Screen for one Item, with Overview, History and Diff tabs. An open tab draws as a pane titled with its number; a closed one folds to that title on a single line, in its place. Below 150 columns only one tab is open at a time. From 150 columns the page has two columns: History over Files on the left, and on the right one pane showing the Overview or the Diff. `H` and `F` hide a left pane, which folds to its title line; with both hidden, a one-cell rail shows `H` and `F`.
 _Avoid_: Item view, detail page
 
 **Links list**:
