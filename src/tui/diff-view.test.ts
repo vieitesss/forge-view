@@ -5,7 +5,7 @@ import type { ChangedFile } from "../github/index.ts";
 import { EPOCH } from "../fake-clock.ts";
 import { whenHighlighted } from "../highlight.ts";
 import { bordersOf } from "./borders-testing.ts";
-import { DIFF_HINTS, DIFF_SECTIONS, builtLineLists, createDiffView, diffKey, diffTop, drawDiff, measuredBreaks, measuredHeights, revealLine, truncateMiddle, type DiffRemembered } from "./diff-view.ts";
+import { DIFF_HINTS, DIFF_SECTIONS, DIFF_TREE_WIDTH_SETTING, builtLineLists, createDiffView, diffKey, diffTop, drawDiff, drawDiffPanes, measuredBreaks, measuredHeights, revealLine, treeColumnsFor, truncateMiddle, type DiffRemembered } from "./diff-view.ts";
 import { FRAME_LINES, tokenisedLines } from "../diff-ink.ts";
 import { DARK, LIGHT, palette, usePalette } from "./palette.ts";
 import type { PaneIntent } from "./screen.ts";
@@ -1798,6 +1798,47 @@ test("a press on the tree's edge takes its width, a drag moves it, and letting g
   screen.app.input("\x1b[<0;10;10m");
   expect(widthOfTree(screen)).toBe(55);
   expect(written).toEqual(["tui.diff.treeWidth=55"]);
+});
+
+test("a page draws the tree and patch in rects it chooses, while width keys and divider mouse measure its area", () => {
+  const written: string[] = [];
+  let widthSetting = "";
+  const view = createDiffView({ kind: "all" }, FILES, {
+    remember: (key, value) => {
+      written.push(`${key}=${value}`);
+      if (key === DIFF_TREE_WIDTH_SETTING) widthSetting = value;
+    },
+  });
+  const area = { x: 2, y: 1, columns: 120, rows: 18 };
+  const initial = treeColumnsFor(area.columns, "");
+  const app = createTestApp({
+    columns: 130,
+    rows: 20,
+    view: (frame) => {
+      const width = treeColumnsFor(area.columns, widthSetting);
+      const tree = { x: area.x, y: 6, columns: width, rows: 8 };
+      const patch = { x: area.x + width + 1, y: area.y, columns: area.columns - width - 1, rows: area.rows };
+      drawDiffPanes(frame, { area, tree, patch }, view, frame.theme, EPOCH, { number: "3", words: "Diff" });
+    },
+    keys: (key) => diffKey(view, key) !== false,
+  });
+  app.settle();
+  const lines = app.screen();
+  expect(lines[6]!.slice(2)).toStartWith("┏ 4 Files ");
+  expect(lines[1]!.slice(initial + 3)).toStartWith("┌ 3 Diff ");
+
+  app.press(">");
+  expect(written).toEqual(["tui.diff.treeWidth=39"]);
+  expect(view.treeWidth).toBe(39);
+  expect(app.screen()[1]!.slice(2 + 39 + 1)).toStartWith("┌ 3 Diff ");
+
+  // The divider's press is on the area's edge (2 + 39), not on the page's left margin or the
+  // tree's own half-height rect; letting go remembers the width it dragged to.
+  app.input("\x1b[<0;42;5M");
+  app.input("\x1b[<32;62;5M");
+  expect(view.treeWidth).toBe(59);
+  app.input("\x1b[<0;62;5m");
+  expect(written).toEqual(["tui.diff.treeWidth=39", "tui.diff.treeWidth=59"]);
 });
 
 test("a drag with no fresh press on the edge moves nothing", () => {

@@ -18,7 +18,7 @@ import type { ChangedFile } from "../github/index.ts";
 import { whenHighlighted, type Token } from "../highlight.ts";
 import { BASE_ANCHOR, WORKING_TREE_ANCHOR, linesOn, noteId, openNote, ownerWrote, type DiffComment, type NoteAnswer, type NoteDraft, type NoteSide, type NoteWrite } from "../notes.ts";
 import { cutCells, spacesForTabs, stretchStarts, tailOf } from "./cells.ts";
-import { drawPane, drawPaneMarks, errorNotice, splitPanes, titleLine, type Notice, type TabTitle } from "./chrome.ts";
+import { drawPane, drawPaneMarks, errorNotice, paneTitleWords, splitPanes, titleLine, type Notice, type TabbedTitle, type TabTitle } from "./chrome.ts";
 import { NEEDS_BODY, composeKey, composerBox, linesNamed, startComposer, type ComposeAnswer, type ComposeSave, type ComposeTitle, type Composer } from "./composer.ts";
 import { NOTE_MARK, boxHeight, boxesOf, covers, drawBox, type Box } from "./diff-notes.ts";
 import { dividerKey, dividerMouse, type Divider, type DividerRoom } from "./divider.ts";
@@ -642,16 +642,53 @@ function drawCounts(frame: Frame, inner: Rect, y: number, added: number, removed
   return x;
 }
 
-export function drawDiff(frame: Frame, rect: Rect, view: DiffView, theme: Theme, now: number, title: TabTitle, log?: PaneSink, focused = true): void {
+/** Where a page puts the Diff's two panes: the area its width keys and divider mouse measure the
+ * split in, and the rects the page chose for the Files tree and the patch. */
+export interface DiffPanes {
+  /** The whole area the panes sit in: where the keys and the mouse measure the left column, and the
+   * box the composer opens over. */
+  area: Rect;
+  /** The tree's rect when its pane draws, or null while it is hidden or folded. */
+  tree: Rect | null;
+  /** The patch's rect. */
+  patch: Rect;
+}
+
+/** Draws the Files tree and the patch in the rects a page chose for them, with the width keys and
+ * the divider mouse measuring the area the page gives the split. */
+export function drawDiffPanes(
+  frame: Frame,
+  panes: DiffPanes,
+  view: DiffView,
+  theme: Theme,
+  now: number,
+  title: TabTitle | TabbedTitle,
+  log?: PaneSink,
+  focused = true,
+): void {
+  // The keys, the mouse and the composer measure against the area the page gives the Diff, not
+  // against either pane the page chose inside it.
+  view.area = panes.area;
+  // A tree the page does not draw has no edge: the drag that held it ends with the last frame that
+  // drew it.
+  if (panes.tree === null) view.dragging = false;
+  else drawTree(frame, panes.tree, view, log, focused);
+  drawPatch(frame, panes.patch, view, theme, now, title, log, focused);
+}
+
+export function drawDiff(
+  frame: Frame,
+  rect: Rect,
+  view: DiffView,
+  theme: Theme,
+  now: number,
+  title: TabTitle | TabbedTitle,
+  log?: PaneSink,
+  focused = true,
+): void {
   // The keys and the mouse measure the tree against what this draw has room for.
-  view.area = rect;
   const panes = view.treeShown ? splitPanes(rect, [treeColumns(rect.columns, view.treeWidth), -100]) : null;
-  const treeRect = panes?.first ?? null;
-  const diffRect = panes?.second ?? rect;
-  // A hidden tree has no edge: the drag that held it ends with the last frame that drew it.
-  if (treeRect === null) view.dragging = false;
-  if (treeRect) drawTree(frame, treeRect, view, log, focused);
-  drawPatch(frame, diffRect, view, theme, now, title, log, focused);
+  drawDiffPanes(frame, { area: rect, tree: panes?.first ?? null, patch: panes?.second ?? rect }, view, theme, now, title, log, focused);
 }
 
 /** Where a name's extension starts: the first dot of its last segment, so `.test.ts` is one
@@ -828,14 +865,25 @@ function patchLineOf(line: Line, view: DiffView, boxes: readonly Box[], columns:
   return { row: [line.row.old ?? "", line.row.new ?? "", one.text, ...(marked ? ["note"] : [])], ...(one.cut === undefined ? {} : { cut: one.cut }) };
 }
 
-function drawPatch(frame: Frame, rect: Rect, view: DiffView, theme: Theme, now: number, title: TabTitle, log?: PaneSink, pageFocused = true): void {
+function drawPatch(
+  frame: Frame,
+  rect: Rect,
+  view: DiffView,
+  theme: Theme,
+  now: number,
+  title: TabTitle | TabbedTitle,
+  log?: PaneSink,
+  pageFocused = true,
+): void {
   const { styles } = frame;
   const focused = pageFocused && view.focus === "diff";
   // The code pane carries the tab's title, which the page builds: the Diff names itself no more than
   // any tab does, and the tree beside it keeps its own name.
-  const inner = drawPane(frame, rect, { title: titleLine(title), hint: title.number, focused });
+  const words = paneTitleWords(title);
+  const hint = "number" in title ? title.number : null;
+  const inner = drawPane(frame, rect, { title: hint === null ? title : words, ...(hint === null ? {} : { hint }), focused });
   // The pane a Debug comment reads: its box and the tab's title over it, the rows under them.
-  log?.open("patch", rect, { bd: "s", t: titleLine(title), wrap: view.wrap });
+  log?.open("patch", rect, { bd: "s", t: words, wrap: view.wrap });
   if (inner.columns <= 0 || inner.rows <= 0) return;
 
   // The owner's choice wins; with none, the pane's own width decides, and `s` then flips what the
@@ -942,7 +990,7 @@ function drawPatch(frame: Frame, rect: Rect, view: DiffView, theme: Theme, now: 
   // The line the keys and the scroll stand at, as the file writes them.
   log?.at({ cur: view.diff.cursor, sc: view.diff.top });
   // What its scroll leaves over it and under it, in its own box's borders, beside the tab's title.
-  drawPaneMarks(frame, rect, { title: titleLine(title), above: view.diff.top, below: Math.max(0, lines.length - through) });
+  drawPaneMarks(frame, rect, { title: words, above: view.diff.top, below: Math.max(0, lines.length - through) });
 }
 
 /**
