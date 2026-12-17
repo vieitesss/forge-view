@@ -8,11 +8,9 @@ import { basename } from "node:path";
 
 import { readStatus } from "./changes.ts";
 import type { LocalResult } from "./git.ts";
+import { commitGraphFor, type CommitGraph } from "./graph.ts";
 import {
   cloneRefs,
-  commitCount,
-  mergeBase,
-  refExists,
   worktrees,
   type CloneRefs,
   type Worktree,
@@ -86,13 +84,18 @@ interface LastPushed {
 const knownSha = (refs: CloneRefs, sha: string): boolean => [...refs.shas.values()].includes(sha);
 
 /** The upstream ref a branch tracks, or null when it has none or the ref is gone. */
-const trackedOf = async (path: string, branch: string | null, refs: CloneRefs): Promise<LocalResult<string | null>> => {
+const trackedOf = async (
+  path: string,
+  branch: string | null,
+  refs: CloneRefs,
+  graph: CommitGraph,
+): Promise<LocalResult<string | null>> => {
   const tracked = branch === null ? undefined : refs.upstreams.get(branch);
   if (tracked === undefined) return { ok: true, value: null };
   if (refs.shas.has(tracked)) return { ok: true, value: tracked };
   // The for-each-ref read covered every `origin` ref, so a missing one is gone; any other ref needs git.
   if (tracked.startsWith("origin/")) return { ok: true, value: null };
-  const exists = await refExists(path, tracked);
+  const exists = await graph.refExists(path, tracked);
   if (!exists.ok) return exists;
   return { ok: true, value: exists.value ? tracked : null };
 };
@@ -102,9 +105,10 @@ const lastPushedOf = async (
   worktree: Worktree,
   pr: LocalPullRequest | null,
   refs: CloneRefs,
+  graph: CommitGraph,
 ): Promise<LocalResult<LastPushed>> => {
   if (pr === null) {
-    const tracked = await trackedOf(path, worktree.branch, refs);
+    const tracked = await trackedOf(path, worktree.branch, refs, graph);
     if (!tracked.ok) return tracked;
     return {
       ok: true,
@@ -118,7 +122,7 @@ const lastPushedOf = async (
   }
   if (pr.headRefOid !== null) {
     const known = pr.headRefOid === worktree.head || knownSha(refs, pr.headRefOid);
-    const exists: LocalResult<boolean> = known ? { ok: true, value: true } : await refExists(path, pr.headRefOid);
+    const exists: LocalResult<boolean> = known ? { ok: true, value: true } : await graph.refExists(path, pr.headRefOid);
     if (!exists.ok) return exists;
     if (exists.value) {
       return {
@@ -145,6 +149,7 @@ const readBranch = async (
   defaultName: string | null,
   context: LocalBranchContext,
   refs: CloneRefs,
+  graph: CommitGraph,
 ): Promise<LocalResult<ReadBranch>> => {
   // A prunable worktree has no readable gitdir: show it from the worktree list alone so the owner
   // can remove it, and never run git in it.
@@ -180,10 +185,10 @@ const readBranch = async (
   const baseTarget = baseRef === null ? undefined : refs.shas.get(baseRef);
   // Status, last pushed commit and the distance beyond base are independent: read them at once.
   const statusPromise = readStatus(worktree.path);
-  const pushedPromise = lastPushedOf(worktree.path, worktree, pr, refs);
+  const pushedPromise = lastPushedOf(worktree.path, worktree, pr, refs, graph);
   const baseCountPromise =
     baseRef !== null && baseTarget !== undefined && worktree.head !== baseTarget
-      ? commitCount(worktree.path, baseTarget, "HEAD")
+      ? graph.commitCount(worktree.path, baseTarget, worktree.head)
       : Promise.resolve(null);
   const [dirty, pushed, baseCount] = await Promise.all([statusPromise, pushedPromise, baseCountPromise]);
   if (!dirty.ok) return dirty;
@@ -206,10 +211,14 @@ const readBranch = async (
   }
 
   const basePromise =
-    needsMergeBase && baseRef !== null ? mergeBase(worktree.path, "HEAD", baseRef) : Promise.resolve(null);
+    needsMergeBase && baseTarget !== undefined
+      ? graph.mergeBase(worktree.path, worktree.head, baseTarget)
+      : Promise.resolve(null);
+  const lastPushed = pushed.value.lastPushed;
+  const lastPushedSha = pushed.value.lastPushedSha;
   const unpushedPromise =
-    pushed.value.lastPushed !== null && pushed.value.lastPushedSha !== worktree.head
-      ? commitCount(worktree.path, pushed.value.lastPushed, "HEAD")
+    lastPushed !== null && lastPushedSha !== worktree.head
+      ? graph.commitCount(worktree.path, lastPushedSha ?? lastPushed, lastPushedSha === null ? "HEAD" : worktree.head)
       : Promise.resolve(null);
   const [base, unpushed] = await Promise.all([basePromise, unpushedPromise]);
   if (base !== null && !base.ok) return base;
@@ -261,9 +270,10 @@ export async function localBranchSnapshot(
   if (!refs.ok) return refs;
   const defaultName = refs.value.defaultBranch ?? context.cachedDefaultBranch;
 
+  const graph = commitGraphFor(mainPath);
   const branches: LocalBranch[] = [];
   const statuses: Array<[string, string]> = [];
-  const reads = await mapPool(list.value, (worktree) => readBranch(worktree, defaultName, context, refs.value));
+  const reads = await mapPool(list.value, (worktree) => readBranch(worktree, defaultName, context, refs.value, graph));
   for (const [index, read] of reads.entries()) {
     if (!read.ok) return read;
     if (read.value.branch !== null) {
