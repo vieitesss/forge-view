@@ -29,7 +29,7 @@ import { pullRequestSubject } from "../repo-id.ts";
 import type { Poller } from "../poller/index.ts";
 import type { Store } from "../store/index.ts";
 import { cutLeft } from "./cells.ts";
-import { cornerText, coverPanes, drawClosedTab, drawPane, drawPaneMarks, errorNotice, heldNotice, heldNoticeWords, noticeOf, splitPanes, titleLine, type Notice, type TabTitle } from "./chrome.ts";
+import { cornerText, coverPanes, drawClosedTab, drawPane, drawPaneMarks, errorNotice, heldNotice, heldNoticeWords, noticeOf, splitPanes, titleLine, type Notice, type TabbedTitle, type TabTitle } from "./chrome.ts";
 import { COMPOSER_LINE, composerBox, drawComposer } from "./composer.ts";
 import { gChord } from "./chord.ts";
 import { diffOwns } from "./diff-keys.ts";
@@ -847,34 +847,43 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
       drawClosedTab(frame, line, titleOf(tab));
       log.open(PANE_NAME[tab], line, { t: titleLine(titleOf(tab)) });
     };
+    /** The word a pane says while the Diff's files are not in the cache yet. */
+    const diffUnready = (): string => {
+      const sha = state.scope.kind === "commit" ? state.scope.commit.oid : null;
+      const failed = sha !== null && state.commitError?.sha === sha ? state.commitError.message : null;
+      return failed !== null ? `could not load commit: ${failed}` : !isTracked() ? `could not load commit: ${repo} is ${NOT_TRACKED}` : LOADING;
+    };
+    /** Draws a box with a title and the one word it holds while its data is not there. */
+    const openWordPane = (name: string, box: Rect, title: TabTitle | TabbedTitle, word: string, focused: boolean, hint: string): void => {
+      const border = titleLine(title);
+      const roomy = box.columns >= 3 && box.rows >= 3;
+      log.open(name, box, roomy ? { bd: "s", t: border } : {});
+      const inner = roomy ? drawPane(frame, box, { title, hint, focused }) : box;
+      if (inner.rows > 0 && inner.columns > 0) {
+        text(frame, inner.x, inner.y, truncate(word, inner.columns), muted, inner);
+        log.line(word);
+      }
+    };
     /** Draws a tab's body in the box it is given: the Overview's or the History's own pane, or the
      * Diff's two, which the Diff titles itself. The pane goes into the Debug comment as it is drawn —
      * the page says its box and its title, the tab's own module the rows that land in it. */
-    const openTab = (tab: PaneTab, box: Rect): void => {
+    const openTab = (tab: PaneTab, box: Rect, opts: { focused?: boolean; title?: TabTitle | TabbedTitle } = {}): void => {
+      const focused = opts.focused ?? true;
       if (tab === "diff") {
         // A page with no detail yet has no Diff to draw: the box it takes says the page is waiting. The
         // Diff draws its own panes otherwise — the file list and the patch, or the Note being written
         // over them — and writes them to the comment itself.
+        const diffTitle = opts.title ?? titleOf("diff");
         if (detail === null) {
-          log.open("diff", box);
-          loading(box);
+          if (opts.title !== undefined) openWordPane("diff", box, diffTitle, LOADING, focused, titleOf("diff").number);
+          else {
+            log.open("diff", box);
+            loading(box);
+          }
         } else if (box.rows > 0) {
           const files = scopeFilesOf(detail);
           if (files === null) {
-            // A commit's files have not landed, or the read said why they could not: the Diff's own
-            // pane says so, under the title it would draw them with.
-            const sha = state.scope.kind === "commit" ? state.scope.commit.oid : null;
-            const failed = sha !== null && state.commitError?.sha === sha ? state.commitError.message : null;
-            const word = failed !== null ? `could not load commit: ${failed}` : !isTracked() ? `could not load commit: ${repo} is ${NOT_TRACKED}` : LOADING;
-            const title = titleOf("diff");
-            const border = titleLine(title);
-            const roomy = box.columns >= 3 && box.rows >= 3;
-            log.open("diff", box, roomy ? { bd: "s", t: border } : {});
-            const inner = roomy ? drawPane(frame, box, { title: border, hint: title.number, focused: state.tab === "diff" }) : box;
-            if (inner.rows > 0 && inner.columns > 0) {
-              text(frame, inner.x, inner.y, truncate(word, inner.columns), muted, inner);
-              log.line(word);
-            }
+            openWordPane("diff", box, diffTitle, diffUnready(), focused, titleOf("diff").number);
             return;
           }
           const view = diffFor(detail, files);
@@ -884,7 +893,7 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
           const writing = view.composer === null ? null : composerBox(box);
           if (view.composer !== null && writing === null) view.composer = null;
           if (writing) coverPanes(frame);
-          drawDiff(frame, box, view, theme, now, titleOf("diff"), log, state.tab === "diff");
+          drawDiff(frame, box, view, theme, now, diffTitle, log, focused);
           if (writing !== null && view.composer !== null) drawComposer(frame, writing, view.composer, "", log);
         }
         return;
@@ -893,11 +902,11 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
       // heavy border, and the box says how far it is scrolled in its own borders — the lines above it
       // in the top one, the ones below it in the bottom one. A box narrower or shorter than two cells
       // of its own has no room for a body: there the body takes the rows with no border to eat them.
-      const title = titleOf(tab);
+      const title = opts.title ?? titleOf(tab);
       const border = titleLine(title);
       const roomy = box.columns >= 3 && box.rows >= 3;
       log.open(PANE_NAME[tab], box, roomy ? { bd: "s", t: border } : {});
-      const inner = roomy ? drawPane(frame, box, { title: border, hint: title.number, focused: state.tab === tab }) : box;
+      const inner = roomy ? drawPane(frame, box, { title, hint: titleOf(tab).number, focused }) : box;
       if (tab === "overview") {
         drawOverview(frame, inner, item, inner.columns, log);
         if (roomy) drawPaneMarks(frame, box, { title: border, above: state.top, below: state.max - state.top });
@@ -908,7 +917,7 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
       // its cursor: the Overview may be open beside it, and only one row may look selected.
       if (detail === null) loading(inner);
       else {
-        const marks = drawHistory(historyFor(detail), frame, inner, state.tab === tab, now, panelLay(), log);
+        const marks = drawHistory(historyFor(detail), frame, inner, focused, now, panelLay(), log);
         if (roomy) drawPaneMarks(frame, box, { title: border, ...marks });
       }
     };
@@ -944,30 +953,30 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
         if (line < content.y + content.rows) folded({ x: rect.x, y: line, columns: rect.columns, rows: 1 }, tab);
         line += 1;
       }
-      openTab(state.tab, spot);
+      openTab(state.tab, spot, { focused: true });
     } else if (beside) {
       // The wide page with the Diff open: the Overview folds to its line above them, the History opens
       // to the right of the Diff at about the columns the Diff's file tree takes, and the blank column
       // between them keeps the split's edge. With the History hidden the Diff alone takes their spot.
       folded({ x: rect.x, y: content.y, columns: rect.columns, rows: Math.min(1, content.rows) }, "overview");
-      if (!historyShown) openTab("diff", spot);
+      if (!historyShown) openTab("diff", spot, { focused: state.tab === "diff" });
       else {
         const setting = deps.store.setting(DIFF_TREE_WIDTH_SETTING);
         const width = historyBesideColumns(spot.columns, (diff) => treeColumnsFor(diff, setting));
         const { first, second } = splitPanes(spot, [Math.max(0, spot.columns - 1 - width), -100]);
-        openTab("history", second);
-        openTab("diff", first);
+        openTab("history", second, { focused: state.tab === "history" });
+        openTab("diff", first, { focused: state.tab === "diff" });
       }
     } else {
       // The wide page: the Overview and the History open side by side, the split's blank column the
       // divider maps to in between, and the Diff folded to its line under them — an Issue has none, so
       // there the panes take its row. With the History hidden the Overview takes their spot.
-      if (!historyShown) openTab("overview", spot);
+      if (!historyShown) openTab("overview", spot, { focused: state.tab === "overview" });
       else {
         const columns = splitWithin(state.split, rect.columns);
         const { first, second } = splitPanes(spot, [columns, -100]);
-        openTab("overview", first);
-        openTab("history", second);
+        openTab("overview", first, { focused: state.tab === "overview" });
+        openTab("history", second, { focused: state.tab === "history" });
       }
       folded({ x: rect.x, y: spot.y + spot.rows, columns: rect.columns, rows: Math.max(0, Math.min(foldedDiff, content.rows)) }, "diff");
     }
