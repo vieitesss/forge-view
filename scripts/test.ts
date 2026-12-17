@@ -50,12 +50,76 @@ export const failureSummary = (code: number, output: string): string => {
     : `${head}. Failures:\n${failures.map((failure) => `  ${failure}\n`).join("")}`;
 };
 
-/** Passes `stream` on to `write` as it arrives. */
+/** Collects `stream` into `write` as it arrives. */
 const relay = async (stream: ReadableStream<Uint8Array>, write: Write): Promise<void> => {
   const decoder = new TextDecoder();
   const reader = stream.getReader();
   for (let read = await reader.read(); !read.done; read = await reader.read())
     write(decoder.decode(read.value, { stream: true }));
+};
+
+/** The counts bun reports at the end of a run. */
+const COUNTS = /^(?:\s*\d+ (?:pass|fail|skip|todo|errors?)|(?:\s*\d+ snapshots?, )?\s*\d+ expect\(\) calls|Ran \d+ tests? across \d+ files?\.)/;
+
+/** Splits `output` into its body lines and the closing count lines bun reports. */
+const splitCounts = (output: string): { body: string[]; counts: string[] } => {
+  const lines = output.split("\n");
+  let end = lines.length;
+  while (end > 0 && (lines.at(end - 1) ?? "").trim() === "") end--;
+  let start = end;
+  while (start > 0 && COUNTS.test(Bun.stripANSI(lines.at(start - 1) ?? ""))) start--;
+  return { body: lines.slice(0, start), counts: lines.slice(start, end) };
+};
+
+/** The closing count lines of `output`, without the rest of the run. */
+const countsOf = (output: string): string => {
+  const { counts } = splitCounts(output);
+  return counts.length === 0 ? "" : `${counts.join("\n")}\n`;
+};
+
+/** The header bun prints above each test file's results. */
+const FILE_HEADER = /^\S*\.test\.ts:$/;
+
+/** Whether a file's block reports a failure. */
+const blockFailed = (lines: string[]): boolean =>
+  lines.some((line) => {
+    const plain = Bun.stripANSI(line);
+    return (
+      plain.startsWith("(fail) ") ||
+      plain.startsWith("# Unhandled error between tests") ||
+      plain.startsWith("error: ")
+    );
+  });
+
+/**
+ * The full blocks of the files that failed, then bun's counts. Falls back to the whole output when
+ * no file block names a failure, so a failure outside a file is never hidden.
+ */
+const failureOutput = (output: string): string => {
+  const { body, counts } = splitCounts(output);
+  const blocks: Array<{ header: string; lines: string[] }> = [];
+  const preamble: string[] = [];
+  for (const line of body) {
+    if (FILE_HEADER.test(Bun.stripANSI(line))) {
+      blocks.push({ header: line, lines: [] });
+      continue;
+    }
+    const current = blocks.at(-1);
+    if (current) current.lines.push(line);
+    else if (!line.startsWith("bun test v")) preamble.push(line);
+  }
+  const failed = blocks.filter((block) => blockFailed(block.lines));
+  if (failed.length === 0) return output;
+  const kept: string[] = [...preamble];
+  while (kept.at(-1)?.trim() === "") kept.pop();
+  for (const block of failed) {
+    if (kept.length > 0) kept.push("");
+    const lines = [...block.lines];
+    while (lines.at(-1)?.trim() === "") lines.pop();
+    kept.push(block.header, ...lines);
+  }
+  if (counts.length > 0) kept.push("", ...counts);
+  return `${kept.join("\n")}\n`;
 };
 
 /**
@@ -83,18 +147,21 @@ export const runTests = async (
   let output = "";
   const collect: Write = (text) => {
     output += text;
-    write(text);
   };
   const drained = Promise.all([relay(child.stdout, collect), relay(child.stderr, collect)]);
   const code = await child.exited;
   await Promise.race([drained, Bun.sleep(DRAIN_MS)]);
   if (child.signalCode === "SIGKILL") {
+    write(output);
     write(
       `test: bun test ran past ${limitSeconds}s and was killed. A test or the code it runs loops forever; ` +
         "run the files one by one to find it.\n",
     );
     return 124;
   }
+  if (process.env.VERBOSE === "1") write(output);
+  else if (code === 0) write(countsOf(output));
+  else write(failureOutput(output));
   if (code !== 0) write(failureSummary(code, output));
   return code;
 };
