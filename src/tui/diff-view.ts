@@ -820,7 +820,7 @@ export function drawDiffTree(frame: Frame, rect: Rect, view: DiffView, log?: Pan
   log?.at({ cur: view.tree.cursor, sc: view.tree.top });
   // The rows the tree's scroll leaves past it either way go in the box's own borders, beside the title
   // they carry: a tree's row never wraps, so here a row is one row.
-  drawPaneMarks(frame, rect, { title: "Files", above: view.tree.top, below: Math.max(0, rows.length - view.tree.top - height) });
+  drawPaneMarks(frame, rect, { title, above: view.tree.top, below: Math.max(0, rows.length - view.tree.top - height) });
 }
 
 /**

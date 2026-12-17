@@ -467,6 +467,16 @@ test("the Diff's panes say in their own borders what their scroll leaves out", (
   }
 });
 
+test("a tree scrolled past its top keeps its whole `4 Files` title beside the more-lines mark", () => {
+  // At this width the mark centred on the tree's top border would start over the title's last cell
+  // when the border measures the title as bare `Files` instead of the `4 Files` it draws.
+  const screen = show({ columns: 112, rows: 24, files: scrollableFiles(40) });
+  screen.press("G");
+  const { top } = bordersOf(screen.tree(), "4 Files");
+  expect(top).toContain("4 Files");
+  expect(top).toMatch(/↑ \d+ more lines/);
+});
+
 test("a Diff whose panes hold everything says no mark on any border", () => {
   // Both panes fit their content at both widths: no mark, on either, at either side.
   for (const columns of [120, 200]) {
