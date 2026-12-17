@@ -7,6 +7,7 @@ import { existsSync, statSync } from "node:fs";
 /** The git subcommands this module may run: all read-only, none that writes to a repository. */
 export const READ_ONLY_SUBCOMMANDS = [
   "diff",
+  "for-each-ref",
   "log",
   "ls-files",
   "merge-base",

@@ -125,6 +125,53 @@ export async function upstream(path: string): Promise<LocalResult<string | null>
   return { ok: true, value: value === "" ? null : value };
 }
 
+const REFS_FORMAT = "--format=%(refname)%00%(objectname)%00%(symref)%00%(upstream:short)";
+const HEADS_PREFIX = "refs/heads/";
+const REMOTES_PREFIX = "refs/remotes/";
+const ORIGIN_PREFIX = "refs/remotes/origin/";
+const ORIGIN_HEAD = "refs/remotes/origin/HEAD";
+
+/** A clone's local branch and `origin` refs, as one `git for-each-ref` reports them. */
+export interface CloneRefs {
+  /** Ref short name (`main`, `origin/feature`) to the commit sha it points at. */
+  shas: Map<string, string>;
+  /** Local branch name to its upstream's short ref name (`origin/feature`), when it tracks one. */
+  upstreams: Map<string, string>;
+  /** The branch `origin/HEAD` points at, such as `main`, or null when it is not set. */
+  defaultBranch: string | null;
+  /** Sorted raw ref records: changes whenever a head, origin ref, symref or upstream does. */
+  fingerprint: string;
+}
+
+/** Parses the output of `git for-each-ref` with REFS_FORMAT. */
+export function parseRefs(output: string): CloneRefs {
+  const shas = new Map<string, string>();
+  const upstreams = new Map<string, string>();
+  let defaultBranch: string | null = null;
+  const lines = output.split(/\r?\n/).filter((line) => line !== "");
+  for (const line of lines) {
+    const [ref = "", sha = "", symref = "", upstream = ""] = line.split("\0");
+    if (ref.startsWith(HEADS_PREFIX)) {
+      const branch = ref.slice(HEADS_PREFIX.length);
+      shas.set(branch, sha);
+      if (upstream !== "") upstreams.set(branch, upstream);
+    } else if (ref.startsWith(REMOTES_PREFIX)) {
+      shas.set(ref.slice(REMOTES_PREFIX.length), sha);
+    }
+    if (ref === ORIGIN_HEAD && symref !== "") {
+      defaultBranch = symref.startsWith(ORIGIN_PREFIX) ? symref.slice(ORIGIN_PREFIX.length) : symref;
+    }
+  }
+  return { shas, upstreams, defaultBranch, fingerprint: [...lines].sort().join("\n") };
+}
+
+/** Every local head and `origin` ref of the clone, read once alongside their upstreams and symrefs. */
+export async function cloneRefs(path: string): Promise<LocalResult<CloneRefs>> {
+  const out = await gitText(path, ["for-each-ref", REFS_FORMAT, "refs/heads", "refs/remotes/origin"]);
+  if (!out.ok) return out;
+  return { ok: true, value: parseRefs(out.value) };
+}
+
 /** The branch `origin/HEAD` points at, such as `main`, or null when it is not set. */
 export async function defaultBranch(path: string): Promise<LocalResult<string | null>> {
   const run = await runGit(path, ["symbolic-ref", "--quiet", "refs/remotes/origin/HEAD"]);

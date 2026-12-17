@@ -12,7 +12,7 @@ import {
   upstream,
   worktrees,
 } from "./index.ts";
-import { parseWorktrees } from "./repo.ts";
+import { cloneRefs, parseRefs, parseWorktrees } from "./repo.ts";
 import { gitIn, throwawayRepo } from "./throwaway.ts";
 
 const repo = throwawayRepo();
@@ -145,6 +145,41 @@ test("upstream names the tracked ref, and is null when there is none", async () 
   expect(await upstream(repo.main)).toEqual({ ok: true, value: "origin/main" });
   expect(await upstream(repo.worktree)).toEqual({ ok: true, value: "origin/feature" });
   expect(await upstream(repo.detached)).toEqual({ ok: true, value: null });
+});
+
+test("cloneRefs reads local heads, origin refs, origin/HEAD and upstreams in one for-each-ref call", async () => {
+  const result = await cloneRefs(repo.main);
+  expect(result.ok).toBe(true);
+  if (!result.ok) return;
+  expect(result.value.defaultBranch).toBe(repo.defaultBranch);
+  expect(result.value.shas.get("main")).toBe(repo.baseSha);
+  expect(result.value.shas.get(repo.branch)).toBe(repo.headSha);
+  expect(result.value.shas.get("origin/main")).toBe(repo.baseSha);
+  expect(result.value.shas.get(`origin/${repo.branch}`)).toBe(repo.pushedSha);
+  expect(result.value.upstreams.get(repo.branch)).toBe(`origin/${repo.branch}`);
+  expect(result.value.upstreams.get("main")).toBe("origin/main");
+  expect(result.value.fingerprint).toContain(`refs/remotes/origin/${repo.branch}`);
+});
+
+test("parseRefs strips ref prefixes and reads origin/HEAD's symref target", () => {
+  const refs = parseRefs(
+    [
+      "refs/heads/main\0aaa\0\0origin/main",
+      "refs/heads/topic\0bbb\0\0",
+      "refs/remotes/origin/HEAD\0aaa\0refs/remotes/origin/main\0",
+      "refs/remotes/origin/main\0aaa\0\0",
+      "",
+    ].join("\n"),
+  );
+  expect(refs.defaultBranch).toBe("main");
+  expect([...refs.shas]).toEqual([
+    ["main", "aaa"],
+    ["topic", "bbb"],
+    ["origin/HEAD", "aaa"],
+    ["origin/main", "aaa"],
+  ]);
+  expect([...refs.upstreams]).toEqual([["main", "origin/main"]]);
+  expect(parseRefs("refs/heads/main\0aaa\0\0").defaultBranch).toBeNull();
 });
 
 test("defaultBranch reads origin/HEAD and is null when it is not set", async () => {

@@ -20,6 +20,7 @@ import {
   upstream,
   worktrees,
 } from "./index.ts";
+import { cloneRefs } from "./repo.ts";
 import { throwawayRepo } from "./throwaway.ts";
 
 const repo = throwawayRepo();
@@ -184,6 +185,7 @@ test("every read leaves refs, index and working trees byte-for-byte unchanged", 
     await mainCheckout(repo.worktree),
     await githubRemote(repo.main),
     await worktrees(repo.main),
+    await cloneRefs(repo.main),
     await upstream(repo.worktree),
     await refExists(repo.worktree, repo.headSha),
     await resolveCommit(repo.worktree, repo.headSha),

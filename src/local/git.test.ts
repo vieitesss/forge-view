@@ -56,8 +56,9 @@ test("refuses write forms of remote, symbolic-ref and worktree without touching 
   expect(gitIn(repo.main, ["worktree", "list", "--porcelain"])).toBe(worktreesBefore);
 });
 
-test("allows the read forms of remote, symbolic-ref and worktree the module uses", async () => {
+test("allows for-each-ref and the read forms of remote, symbolic-ref and worktree the module uses", async () => {
   for (const argv of [
+    ["for-each-ref", "--format=%(refname)", "refs/heads"],
     ["remote", "-v"],
     ["remote", "get-url", "origin"],
     ["symbolic-ref", "--quiet", "refs/remotes/origin/HEAD"],
