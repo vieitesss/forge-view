@@ -173,6 +173,19 @@ test("a PR matches by head branch, takes its base branch and its head oid as the
   });
 });
 
+test("a PR whose head is the worktree HEAD has nothing unpushed", async () => {
+  const branches = await read(repo, [
+    { number: 43, headRefName: "feature", headRefOid: repo.headSha, baseRefName: null },
+  ]);
+  expect(only(branches, "feature")).toMatchObject({
+    lastPushed: repo.headSha,
+    lastPushedFallback: false,
+    prHeadMissing: false,
+    unpushedCount: 0,
+    prNumber: 43,
+  });
+});
+
 test("a PR head not fetched falls back to origin/<branch>, and is marked missing when that ref is absent too", async () => {
   const fallback = await read(repo, [
     { number: 7, headRefName: "feature", headRefOid: "f".repeat(40), baseRefName: null },

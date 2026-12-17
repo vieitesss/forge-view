@@ -23,7 +23,7 @@ export interface WorktreeStatus {
 
 /** Reads `git status --porcelain` once and separates staged, unstaged and untracked. */
 export async function readStatus(path: string): Promise<LocalResult<WorktreeStatus>> {
-  const out = await gitText(path, ["status", "--porcelain", "--untracked-files=normal"]);
+  const out = await gitText(path, ["status", "--porcelain", "--untracked-files=normal", "--no-renames"]);
   if (!out.ok) return out;
   let staged = false;
   let unstaged = false;

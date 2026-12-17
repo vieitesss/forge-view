@@ -75,9 +75,14 @@ const matchingPr = (branch: string | null, pullRequests: readonly LocalPullReque
 
 interface LastPushed {
   lastPushed: string | null;
+  /** The commit `lastPushed` resolves to, when the ref map already knows it. */
+  lastPushedSha: string | null;
   fallback: boolean;
   prHeadMissing: boolean;
 }
+
+/** Whether any ref read from the clone points at `sha`, so its commit is known to exist. */
+const knownSha = (refs: CloneRefs, sha: string): boolean => [...refs.shas.values()].includes(sha);
 
 /** The upstream ref a branch tracks, or null when it has none or the ref is gone. */
 const trackedOf = async (path: string, branch: string | null, refs: CloneRefs): Promise<LocalResult<string | null>> => {
@@ -100,20 +105,33 @@ const lastPushedOf = async (
   if (pr === null) {
     const tracked = await trackedOf(path, worktree.branch, refs);
     if (!tracked.ok) return tracked;
-    return { ok: true, value: { lastPushed: tracked.value, fallback: false, prHeadMissing: false } };
+    return {
+      ok: true,
+      value: {
+        lastPushed: tracked.value,
+        lastPushedSha: tracked.value === null ? null : (refs.shas.get(tracked.value) ?? null),
+        fallback: false,
+        prHeadMissing: false,
+      },
+    };
   }
   if (pr.headRefOid !== null) {
-    const head = await refExists(path, pr.headRefOid);
-    if (!head.ok) return head;
-    if (head.value) {
-      return { ok: true, value: { lastPushed: pr.headRefOid, fallback: false, prHeadMissing: false } };
+    const known = pr.headRefOid === worktree.head || knownSha(refs, pr.headRefOid);
+    const exists: LocalResult<boolean> = known ? { ok: true, value: true } : await refExists(path, pr.headRefOid);
+    if (!exists.ok) return exists;
+    if (exists.value) {
+      return {
+        ok: true,
+        value: { lastPushed: pr.headRefOid, lastPushedSha: pr.headRefOid, fallback: false, prHeadMissing: false },
+      };
     }
   }
   const originRef = worktree.branch === null ? null : `origin/${worktree.branch}`;
-  if (originRef !== null && refs.shas.has(originRef)) {
-    return { ok: true, value: { lastPushed: originRef, fallback: true, prHeadMissing: false } };
+  const originSha = originRef === null ? undefined : refs.shas.get(originRef);
+  if (originRef !== null && originSha !== undefined) {
+    return { ok: true, value: { lastPushed: originRef, lastPushedSha: originSha, fallback: true, prHeadMissing: false } };
   }
-  return { ok: true, value: { lastPushed: null, fallback: false, prHeadMissing: true } };
+  return { ok: true, value: { lastPushed: null, lastPushedSha: null, fallback: false, prHeadMissing: true } };
 };
 
 interface ReadBranch {
@@ -159,28 +177,31 @@ const readBranch = async (
 
   const pr = matchingPr(worktree.branch, context.pullRequests);
   const baseBranch = pr?.baseRefName ?? defaultName;
+  const baseRef = baseBranch === null ? null : `origin/${baseBranch}`;
+  const baseTarget = baseRef === null ? undefined : refs.shas.get(baseRef);
   let baseSha: string | null = null;
-  if (baseBranch !== null) {
-    const baseRef = `origin/${baseBranch}`;
-    if (refs.shas.has(baseRef)) {
-      const base = await mergeBase(worktree.path, "HEAD", baseRef);
-      if (!base.ok) return base;
-      baseSha = base.value;
-    }
-  }
-
   let beyondBase = 0;
-  if (baseSha !== null) {
-    const count = await commitCount(worktree.path, baseSha, "HEAD");
-    if (!count.ok) return count;
-    beyondBase = count.value;
+  if (baseRef !== null && baseTarget !== undefined) {
+    if (worktree.head === baseTarget) {
+      baseSha = worktree.head;
+    } else {
+      const count = await commitCount(worktree.path, baseTarget, "HEAD");
+      if (!count.ok) return count;
+      beyondBase = count.value;
+      if (beyondBase > 0 || dirty.value.state.dirty) {
+        const base = await mergeBase(worktree.path, "HEAD", baseRef);
+        if (!base.ok) return base;
+        baseSha = base.value;
+        if (baseSha === null) beyondBase = 0;
+      }
+    }
   }
   if (beyondBase === 0 && !dirty.value.state.dirty) return { ok: true, value: { branch: null, status: "" } };
 
   const pushed = await lastPushedOf(worktree.path, worktree, pr, refs);
   if (!pushed.ok) return pushed;
   let unpushedCount = 0;
-  if (pushed.value.lastPushed !== null) {
+  if (pushed.value.lastPushed !== null && pushed.value.lastPushedSha !== worktree.head) {
     const count = await commitCount(worktree.path, pushed.value.lastPushed, "HEAD");
     if (!count.ok) return count;
     unpushedCount = count.value;
