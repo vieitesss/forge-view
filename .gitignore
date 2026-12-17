@@ -1,3 +1,5 @@
+.agents/*
+!.agents/skills
 node_modules/
 .pi/
 .claude/worktrees/
