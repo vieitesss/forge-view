@@ -86,7 +86,7 @@ bun run fvv snap --ansi "$E/04-item-ansi.txt"  # same screen with its colour
 bun run fvv stop
 ```
 
-`--size COLSxROWS` (or `--size=COLSxROWS`) is validated; anything else exits 2. Start at 150 columns or wider to drive the Item page's two-column layout: below that it is one tab at a time and offers no `H`, `F` pane toggles or `< > = width`. A list's Preview stands beside the list at 100 columns or wider, and `tab` moves the keys between the two; below 100 columns it is not drawn and the list takes the screen.
+`--size COLSxROWS` (or `--size=COLSxROWS`) is validated; anything else exits 2. Start at 150 columns or wider to drive the Item page's and Local branch page's two-column layouts: below that each draws one tab at a time and offers no `H`, `F` pane toggles or `< > = width`. A list's Preview stands beside the list at 100 columns or wider, and `tab` moves the keys between the two; below 100 columns it is not drawn and the list takes the screen.
 
 Keys are sent one write each, and after `Escape` (or `C-[`) `fvv` waits 0.1 s before the next one, so the next key arrives on its own. Glued to the Escape it would be read as an alt chord: `Escape R` arrives as alt-R and closes nothing. Flags go before the keys and are `-l` (literal text) and `-H` (hex) only; `--` ends them, so a key starting with `-` still arrives (`fvv keys -- -x`, and a lone `-` is a key), and `fvv keys -l Escape` sends those six characters with no wait, because it is not the Escape key. To watch the TUI yourself, attach to the socket `fvv start` printed: `tmux -L <socket> attach -t "=<session>:"`. Detach with `C-b d`.
 

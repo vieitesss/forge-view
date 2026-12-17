@@ -22,8 +22,8 @@ Everywhere outside a text field. The overlay keeps the keys that reach past the 
 | `h`, `esc` | go back by popping the navigation stack (Home does nothing; in History and Diff, `h` acts inside the pane and `esc` goes back) |
 | `J`/`K` | scroll the Preview one line |
 | `D`/`U` | scroll the Preview half a page |
-| `1`/`2`/`3`/`4` | switch tabs or panes: `1`/`2` on the Repository view and the Item page (an Issue has only those two), `3` for the Item's Diff, `4` for its Files tree; at 150 columns or wider on the Item page `1`/`3` switch the right pane and `2`/`4` focus the left column's History and Files, at the Local branch page `2`/`3`/`4` are its History, Diff and Files |
-| `tab` / `shift+tab` | switch focus between the panes: the list and the Preview, the Item page's drawn panes at 150 columns or wider (or the Diff's panes Files and Diff below that), the Diff's panes Files, Diff and History, or the Local branch page's Files, Diff and History; `shift+tab` walks a cycle backwards |
+| `1`/`2`/`3`/`4` | switch tabs or panes: `1`/`2` on the Repository view and the Item page (an Issue has only those two), `3` for the Item's Diff, `4` for its Files tree; at 150 columns or wider on the Item page and the Local branch page `1`/`3` switch the right pane and `2`/`4` focus the left column's History and Files; below 150 columns the Local branch page's `2`/`3`/`4` are its History, Diff and Files |
+| `tab` / `shift+tab` | switch focus between the panes: the list and the Preview, the Item page's drawn panes at 150 columns or wider (or the Diff's panes Files and Diff below that), the Diff's panes Files, Diff and History, or the Local branch page's History, Files and right pane at 150 columns or wider (the Diff's Files tree and diff below that); `shift+tab` walks a cycle backwards |
 | `o` | open the thing under the cursor on GitHub |
 | `y` | copy a link to the thing under the cursor |
 | `p` | pin or unpin the focused issue (Home unpins a Pinned Issue; Repository view, Search results, and Item page pin or unpin) |
@@ -255,20 +255,31 @@ the box.
 ## Local branch page
 
 One Local branch's file tree, Diff and History, opened from a wait-free local clone. It opens on
-**All changes**, draws the Diff and the History side by side at 150 columns or wider (one tab below,
-with the other folded to its line), and names the branch to the poller's faster loop while open. At
-150 columns or wider `H` hides the side History pane, giving the Diff the page, and shows it again
-where it stood; `2` or `gh` shows it too, focused. The Divider between the Diff and the History is
-resized from the History's keys or by dragging its blank column, and the width is kept under
-`tui.local.historyWidth`; a width that is no count of columns, or none, opens with the share.
+**All changes**, draws the History in the left column over the Files tree and the Diff in the right
+pane at 150 columns or wider (one tab below, with the other folded to its line), and names the
+branch to the poller's faster loop while open.
+
+At 150 columns or wider the left column holds `2 History` over `4 Files` in an even split, and the
+right pane is `3 Diff` alone. A hidden pane folds to its title line in its place and the pane beside
+it takes the room; with both hidden the left column is a one-cell rail holding `H` at its top and
+`F` at its middle, with no divider. `H` and `F` hide or show their pane (remembered); hiding the
+pane with the keys hands them to the right pane. `1`/`go` and `3`/`gd` focus the right Diff without
+moving the left column; `2`/`gh` and `4`/`gf` focus the History or the Files tree, showing it when
+hidden, without changing the Diff. `enter` or `l` on a file in Files opens the Diff at that file
+with the keys on it. The left column's width is `tui.diff.treeWidth` (shared with the Diff tree):
+`<`, `>` and `=` or dragging the divider resize it whenever the column shows, whatever the Diff
+shows, and the rail has no divider. With fewer than six rows one left pane opens — the one with the
+keys, or History when the right pane has them — and nothing is written to the settings until there
+is room.
 
 | Key | Action |
 |---|---|
-| `2`/`3`/`4`, `gh`/`gd`/`gf` | History, Diff or Files (`3`/`gd` focus the patch; `4`/`gf` focus the Files tree and reveal it when hidden) |
-| `tab` / `shift+tab` | at 150 columns or wider, cycle the panes Files, Diff and History (skipping hidden ones); below 150 columns, switch between the Diff and its Files tree; `shift+tab` walks the cycle backwards |
-| `H` | at 150 columns or wider, hide or show the History pane beside the Diff (remembered) |
-| `<` / `>` / `=` | with the History focused at 150 columns or wider, give the History 4 more columns, give the Diff 4 more, or reset the split to its share (remembered) |
-| mouse drag on the divider | press the left button on the blank column between the Diff and the History and drag to resize the split (remembered; only while the History shows) |
+| `1`/`2`/`3`/`4`, `go`/`gh`/`gd`/`gf` | at 150 columns or wider, focus the right Diff (`1`/`go` or `3`/`gd`) or the left column's History or Files (`2`/`gh` or `4`/`gf`, showing the pane when hidden); below 150 columns, switch the History, Diff and Files |
+| `tab` / `shift+tab` | at 150 columns or wider, cycle the drawn panes History, Files and the right pane, skipping hidden ones; below 150 columns, switch between the Diff and its Files tree; `shift+tab` walks the cycle backwards |
+| `H` | at 150 columns or wider, hide or show the History pane in the left column (remembered) |
+| `F` | at 150 columns or wider, hide or show the Files pane in the left column (remembered) |
+| `<` / `>` / `=` | at 150 columns or wider, narrow the left column by 4 columns, widen it by 4 columns, or reset it to its share (remembered; only while the left column shows, not on the rail) |
+| mouse drag on the divider | at 150 columns or wider, press the left button on the blank column between the left column and the Diff and drag to resize the left column (remembered; only while the left column shows); below 150 columns, drag the Diff tree's edge as the Diff section says |
 | `a` | show All changes in the Diff |
 | `R` | reload the branch's clone now |
 
