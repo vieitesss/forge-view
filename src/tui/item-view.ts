@@ -64,7 +64,6 @@ import {
   forgetDiff,
   placeBoxes,
   revealLine,
-  showTree,
   type DiffRemembered,
   type DiffView,
 } from "./diff-view.ts";
@@ -90,7 +89,7 @@ import { pageOf } from "./page.ts";
 import { palette, type Palette } from "./palette.ts";
 import type { HelpEntry, HelpSection, Intent, PaneIntent, Screen, ScreenDeps } from "./screen.ts";
 import { EVERYWHERE, everywhere } from "./screen.ts";
-import { createWideColumn, isWide, nextPane, pageRect, type WidePane } from "./wide-page.ts";
+import { createWideColumn, isWide, pageRect } from "./wide-page.ts";
 import { keepWrap, keyWrap, wrapOf } from "./wrap.ts";
 
 /** What the footer says while `U`'s question waits: it holds the page, so it says the whole footer
@@ -346,14 +345,6 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
   const hasDiff = (): boolean => itemNow()?.kind === "pr";
   /** Whether the Allowlist holds this repository: one outside it is never fetched. */
   const isTracked = (): boolean => deps.store.trackedRepositories().includes(repo);
-  /** The left column's owner: width, visibility, focus and the shared pane keys. */
-  const column = createWideColumn({
-    store: deps.store,
-    historySetting: ITEM_HISTORY_SETTING,
-    hasFiles: () => hasDiff(),
-    diffView: () => diffView,
-    forgetChord: () => state.chord.forget(),
-  });
 
   /** What the Diff's view was built from: the scope, the files it shows and the commit the links
    * point at. A refresh that says the same thing reuses the view, scroll and all. */
@@ -371,6 +362,31 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
    * them. Null while a commit's files have not arrived, or when they could not. */
   const scopeFilesOf = (detail: ItemDetail): readonly ChangedFile[] | null =>
     state.scope.kind === "commit" ? (commitReadOf(state.scope.commit.oid)?.files ?? null) : detail.files;
+
+  /** Switches the page's tab, forgetting the chord and the Diff's half-key state. */
+  function showTab(to: Tab): true {
+    state.tab = to;
+    state.chord.forget();
+    forgetDiff(diffView);
+    return true;
+  }
+
+  /** The left column's owner: width, visibility, focus and the shared pane keys. */
+  const column = createWideColumn({
+    store: deps.store,
+    historySetting: ITEM_HISTORY_SETTING,
+    hasFiles: () => hasDiff(),
+    diffView: () => diffView,
+    forgetChord: () => state.chord.forget(),
+    currentDiff: () => {
+      const current = detailNow();
+      const files = current === null ? null : scopeFilesOf(current);
+      return current !== null && files !== null ? diffFor(current, files) : diffView;
+    },
+    openDiffTab: () => {
+      showTab("diff");
+    },
+  });
 
   const diffNotes = noteActions(deps.store, pullRequestSubject(repo, number), isTracked);
 
@@ -1098,40 +1114,11 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
       return false;
     }
     if (wide) column.settleFocus(detail?.item.kind === "pr");
-
-    const tab = (to: Tab): true => {
-      state.tab = to;
-      state.chord.forget();
-      forgetDiff(diffView);
-      return true;
-    };
-    /** Opens the Diff if it is closed and gives the keys to `pane`: the Files tree or the patch.
-     * Narrow layout only; the wide page keeps both panes drawn and moves the keys between them. */
-    const openDiffPane = (pane: "files" | "patch"): true => {
-      tab("diff");
-      const current = detailNow();
-      const files = current === null ? null : scopeFilesOf(current);
-      const view = current !== null && files !== null ? diffFor(current, files) : diffView;
-      if (pane === "files") {
-        if (view !== null) showTree(view);
-        else deps.store.putSetting(DIFF_TREE_SETTING, "shown");
-      } else if (view !== null) view.focus = "diff";
-      return true;
-    };
     /** Switches the wide page's right pane and puts the keys there. */
     const rightTo = (to: "overview" | "diff"): true => {
       if (to === "diff" && !hasDiff()) return true;
       state.right = to;
       column.setFocus("diff");
-      state.chord.forget();
-      return true;
-    };
-    /** Puts the keys on a left pane, showing it when hidden; the right pane does not move. */
-    const focusLeft = (to: "history" | "files"): true => {
-      if (to === "files" && !hasDiff()) return true;
-      if (to === "history") column.setHistoryShown(true);
-      else column.setFilesShown(true);
-      column.setFocus(to);
       state.chord.forget();
       return true;
     };
@@ -1171,61 +1158,37 @@ export function itemScreen(deps: ItemDeps, repo: string, number: number): Screen
     if (chord === "second") {
       if (wide) {
         if (plain && input.text === "o") return rightTo("overview");
-        if (plain && input.text === "h") return focusLeft("history");
+        if (plain && input.text === "h") return column.focusLeft("history");
         if (plain && input.text === "d") {
           if (!hasDiff()) return true;
           // A thread's `gd` goes further than the tab: the file unfolded, at the line it hangs on.
           if (column.focus === "history" && detail) revealThread(detail);
           return rightTo("diff");
         }
-        if (plain && input.text === "f") return hasDiff() ? focusLeft("files") : true;
+        if (plain && input.text === "f") return column.focusLeft("files");
       } else {
-        if (plain && input.text === "o") return tab("overview");
-        if (plain && input.text === "h") return tab("history");
+        if (plain && input.text === "o") return showTab("overview");
+        if (plain && input.text === "h") return showTab("history");
         if (plain && input.text === "d" && hasDiff()) {
           // A thread's `gd` goes further than the tab: the file unfolded, at the line it hangs on.
           if (state.tab === "history" && detail) revealThread(detail);
-          return openDiffPane("patch");
+          return column.openDiffPane("patch");
         }
-        if (plain && input.text === "f") return hasDiff() ? openDiffPane("files") : true;
+        if (plain && input.text === "f") return hasDiff() ? column.openDiffPane("files") : true;
       }
     }
 
     if (wide) {
       if (plain && input.text === "1") return rightTo("overview");
-      if (plain && input.text === "2") return focusLeft("history");
+      if (plain && input.text === "2") return column.focusLeft("history");
       if (plain && input.text === "3") return hasDiff() ? rightTo("diff") : true;
-      if (plain && input.text === "4") return hasDiff() ? focusLeft("files") : true;
-      if (plain && alone && input.text === "H") {
-        column.setHistoryShown(!column.historyShown());
-        return true;
-      }
-      if (plain && alone && input.text === "F") {
-        column.setFilesShown(!column.filesShown());
-        return true;
-      }
-      // `tab` walks the drawn panes History, Files, right pane, skipping the hidden ones; Shift+Tab
-      // walks the same ring backwards. The right pane is always drawn.
-      if (input.name === "tab") {
-        const drawn: WidePane[] = [
-          ...(column.historyShown() ? (["history"] as const) : []),
-          ...(column.filesShown() ? (["files"] as const) : []),
-          "diff",
-        ];
-        const next = nextPane(drawn, column.focus, input.shift);
-        if (next === column.focus) return true;
-        column.setFocus(next);
-        state.chord.forget();
-        return true;
-      }
-      // One width for the left column, moved by `<`, `>` and `=` whenever the column shows, whatever
-      // the right pane holds. The rail has no divider.
-      if (column.widthKey(input, frame)) return true;
+      if (plain && input.text === "4") return column.focusLeft("files");
+      if (column.paneKey(input, frame)) return true;
     } else {
-      if (plain && input.text === "1") return tab("overview");
-      if (plain && input.text === "2") return tab("history");
-      if (plain && input.text === "3") return hasDiff() ? openDiffPane("patch") : true;
-      if (plain && input.text === "4") return hasDiff() ? openDiffPane("files") : true;
+      if (plain && input.text === "1") return showTab("overview");
+      if (plain && input.text === "2") return showTab("history");
+      if (plain && input.text === "3") return hasDiff() ? column.openDiffPane("patch") : true;
+      if (plain && input.text === "4") return hasDiff() ? column.openDiffPane("files") : true;
     }
 
     // `a` comes back to the whole pull request from a commit's Diff, whichever pane has the keys.
