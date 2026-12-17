@@ -4,10 +4,14 @@
 export {
   localBranchSnapshot,
   localBranches,
+  localCloneFingerprint,
+  localWorktreeSnapshot,
   type LocalBranch,
   type LocalBranchContext,
   type LocalBranchSnapshot,
+  type LocalCloneSnapshot,
   type LocalPullRequest,
+  type LocalWorktreeSnapshot,
 } from "./branches.ts";
 export {
   EMPTY_TREE,

@@ -17,7 +17,15 @@ import {
   type RepoProbe,
 } from "../github/index.ts";
 import { systemClock, type Clock } from "../clock.ts";
-import { localBranchSnapshot, mapPool, type LocalBranch, type LocalPullRequest } from "../local/index.ts";
+import {
+  localBranchSnapshot,
+  localCloneFingerprint,
+  localWorktreeSnapshot,
+  mapPool,
+  type LocalBranch,
+  type LocalCloneSnapshot,
+  type LocalPullRequest,
+} from "../local/index.ts";
 import { parseRepo } from "../repo-id.ts";
 import type { Store } from "../store/index.ts";
 
@@ -80,11 +88,18 @@ export interface OpenLocalBranch {
   branch: string;
 }
 
+/** One Tracked Clone's read inside a repository snapshot: its snapshot, or the error that failed it. */
+export type LocalCloneRead =
+  | { path: string; error: null; snapshot: LocalCloneSnapshot }
+  | { path: string; error: string; snapshot: null };
+
 /** One repository's Local branches and clone error, read once without touching the poller. */
 export interface LocalRepoSnapshot {
   branches: LocalBranch[];
   lastError: string | null;
   fingerprint: string;
+  /** Per-clone reads behind `branches`; absent when a caller injected a hand-made snapshot. */
+  clones?: LocalCloneRead[];
 }
 
 export interface PollerDeps {
@@ -164,31 +179,31 @@ function cachedPullRequests(store: Store, repo: string): LocalPullRequest[] {
   return prs;
 }
 
+/** Composes per-clone reads into one repository snapshot, in clone order. */
+function composeLocalSnapshot(clones: LocalCloneRead[]): LocalRepoSnapshot {
+  const branches = clones.flatMap((clone) => clone.snapshot?.branches ?? []);
+  const lastError = clones.find((clone) => clone.error !== null)?.error ?? null;
+  const fingerprint = clones
+    .map((clone) =>
+      clone.snapshot === null ? `${clone.path}\0error:${clone.error}` : `${clone.path}\0${clone.snapshot.fingerprint}`,
+    )
+    .join("\n");
+  return { branches, lastError, fingerprint, clones };
+}
+
 /** Reads every Tracked Clone of one repository into its Local branch snapshot: the same read the
  * poller runs on its schedule, without keeping state or scheduling anything. */
 export async function localRepoSnapshot(store: Store, repo: string): Promise<LocalRepoSnapshot> {
   const pullRequests = cachedPullRequests(store, repo);
-  const reads = await mapPool(store.clones(repo), async (path) => {
+  const clones = await mapPool(store.clones(repo), async (path): Promise<LocalCloneRead> => {
     try {
       const result = await localBranchSnapshot(path, { repository: repo, pullRequests, cachedDefaultBranch: null });
-      if (result.ok) {
-        return { branches: result.value.branches, fingerprint: `${path}\0${result.value.fingerprint}`, error: null };
-      }
-      return { branches: [], fingerprint: `${path}\0error:${result.error.message}`, error: result.error.message };
+      return result.ok ? { path, error: null, snapshot: result.value } : { path, error: result.error.message, snapshot: null };
     } catch (error: unknown) {
-      const message = error instanceof Error ? error.message : String(error);
-      return { branches: [], fingerprint: `${path}\0error:${message}`, error: message };
+      return { path, error: error instanceof Error ? error.message : String(error), snapshot: null };
     }
   });
-  const branches: LocalBranch[] = [];
-  const fingerprints: string[] = [];
-  let lastError: string | null = null;
-  for (const read of reads) {
-    branches.push(...read.branches);
-    fingerprints.push(read.fingerprint);
-    lastError ??= read.error;
-  }
-  return { branches, lastError, fingerprint: fingerprints.join("\n") };
+  return composeLocalSnapshot(clones);
 }
 
 export function createPoller(deps: PollerDeps): Poller {
@@ -208,10 +223,7 @@ export function createPoller(deps: PollerDeps): Poller {
   /** The ETag each repository's last probe was answered with; memory only, so a restart misses once. */
   const etags = new Map<string, string>();
   /** Each repository's Local branches, change fingerprint and clone error, memory only: never SQLite. */
-  const localStates = new Map<
-    string,
-    { branches: LocalBranch[]; lastError: string | null; fingerprint: string }
-  >();
+  const localStates = new Map<string, LocalRepoSnapshot>();
   const localListeners = new Set<(repo: string) => void>();
   /** The fetch already running for each key, so a second caller shares it. */
   const repoFetches = new Map<string, Promise<void>>();
@@ -448,10 +460,7 @@ export function createPoller(deps: PollerDeps): Poller {
     return listing === null || clock() - listing.fetchedAt.getTime() >= POLL_EVERY_MS;
   };
 
-  const sameLocalState = (
-    a: { branches: LocalBranch[]; lastError: string | null; fingerprint: string },
-    b: { branches: LocalBranch[]; lastError: string | null; fingerprint: string },
-  ): boolean =>
+  const sameLocalState = (a: LocalRepoSnapshot, b: LocalRepoSnapshot): boolean =>
     a.lastError === b.lastError &&
     a.fingerprint === b.fingerprint &&
     JSON.stringify(a.branches) === JSON.stringify(b.branches);
@@ -461,10 +470,9 @@ export function createPoller(deps: PollerDeps): Poller {
   };
 
   /** Keeps the latest snapshot and speaks only when it moved. */
-  const storeLocal = (repo: string, branches: LocalBranch[], lastError: string | null, fingerprint: string): void => {
+  const storeLocal = (repo: string, next: LocalRepoSnapshot): void => {
     const previous = localStates.get(repo);
-    const next = { branches, lastError, fingerprint };
-    const empty = branches.length === 0 && lastError === null;
+    const empty = next.branches.length === 0 && next.lastError === null;
     if (previous === undefined && empty) return;
     if (previous !== undefined && sameLocalState(previous, next)) return;
     if (empty) localStates.delete(repo);
@@ -474,9 +482,9 @@ export function createPoller(deps: PollerDeps): Poller {
 
   const pollLocalRepo = async (repo: string): Promise<void> => {
     if (!isTracked(repo)) return;
-    const { branches, lastError, fingerprint } = await localSnapshot(store, repo);
+    const snapshot = await localSnapshot(store, repo);
     if (!isTracked(repo)) return;
-    storeLocal(repo, branches, lastError, fingerprint);
+    storeLocal(repo, snapshot);
   };
 
   const pollLocalAll = async (): Promise<void> => {
@@ -505,10 +513,63 @@ export function createPoller(deps: PollerDeps): Poller {
     openLocal = repo === undefined ? null : { repo, branch: branch.branch };
   };
 
+  /**
+   * Refreshes the open branch from its own worktree alone, merging that read back into the cached
+   * repository snapshot. Answers null when the cached snapshot cannot be scoped to that worktree, so
+   * the caller falls back to a full poll of the repository.
+   */
+  const scopedLocalSnapshot = async (open: OpenLocalBranch): Promise<LocalRepoSnapshot | null> => {
+    const cached = localStates.get(open.repo);
+    if (cached?.clones === undefined) return null;
+    if (JSON.stringify(store.clones(open.repo)) !== JSON.stringify(cached.clones.map((each) => each.path))) return null;
+    const branch = cached.branches.find((each) => each.branch === open.branch);
+    if (branch === undefined || branch.prunable) return null;
+    const cloneIndex = cached.clones.findIndex(
+      (clone) => clone.snapshot?.branches.some((each) => each.worktreePath === branch.worktreePath) === true,
+    );
+    const clone = cached.clones[cloneIndex];
+    if (clone === undefined || clone.snapshot === null) return null;
+    const read = await localWorktreeSnapshot(branch.worktreePath, {
+      repository: open.repo,
+      pullRequests: cachedPullRequests(store, open.repo),
+      cachedDefaultBranch: null,
+    });
+    if (!read.ok) return null;
+    const { clonePath, worktreePaths, branch: fresh, status, refsFingerprint } = read.value;
+    if (clonePath !== clone.path || !worktreePaths.includes(branch.worktreePath)) return null;
+
+    // Keep sibling worktrees' cached entries in worktree order, dropping any the clone no longer lists.
+    const byPath = new Map(clone.snapshot.branches.map((each) => [each.worktreePath, each]));
+    if (fresh === null) byPath.delete(branch.worktreePath);
+    else byPath.set(branch.worktreePath, fresh);
+    const branches: LocalBranch[] = [];
+    const statuses: Record<string, string> = {};
+    for (const path of worktreePaths) {
+      const each = byPath.get(path);
+      if (each !== undefined) branches.push(each);
+      const text = path === branch.worktreePath ? (fresh === null ? undefined : status) : clone.snapshot.statuses[path];
+      if (text !== undefined) statuses[path] = text;
+    }
+    const snapshot: LocalCloneSnapshot = {
+      branches,
+      fingerprint: localCloneFingerprint(branches, refsFingerprint, statuses),
+      refsFingerprint,
+      statuses,
+    };
+    const updated: LocalCloneRead = { path: clone.path, error: null, snapshot };
+    return composeLocalSnapshot(cached.clones.map((each, index) => (index === cloneIndex ? updated : each)));
+  };
+
   const refreshOpenLocal = (): void => {
     const open = openLocal;
     if (open === null || localRun !== null) return;
-    void runLocal(() => pollLocalRepo(open.repo));
+    void runLocal(async () => {
+      if (!isTracked(open.repo)) return;
+      const scoped = await scopedLocalSnapshot(open);
+      if (!isTracked(open.repo)) return;
+      if (scoped === null) await pollLocalRepo(open.repo);
+      else storeLocal(open.repo, scoped);
+    });
   };
 
   const localStatus = (): LocalRepoStatus[] => {

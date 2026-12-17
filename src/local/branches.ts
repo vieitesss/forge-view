@@ -11,6 +11,7 @@ import type { LocalResult } from "./git.ts";
 import { commitGraphFor, type CommitGraph } from "./graph.ts";
 import {
   cloneRefs,
+  mainCheckout,
   worktrees,
   type CloneRefs,
   type Worktree,
@@ -65,6 +66,31 @@ export interface LocalBranchContext {
 export interface LocalBranchSnapshot {
   branches: LocalBranch[];
   fingerprint: string;
+}
+
+/** A full clone snapshot, with the refs and status output a scoped single-worktree refresh recomposes. */
+export interface LocalCloneSnapshot extends LocalBranchSnapshot {
+  refsFingerprint: string;
+  statuses: Record<string, string>;
+}
+
+/** The fingerprint of one clone's snapshot: its branches, refs and status output by worktree path. */
+export function localCloneFingerprint(
+  branches: readonly LocalBranch[],
+  refsFingerprint: string,
+  statuses: Readonly<Record<string, string>>,
+): string {
+  const ordered = Object.keys(statuses).sort().map((path) => [path, statuses[path]!]);
+  return JSON.stringify({ branches, refs: refsFingerprint, statuses: ordered });
+}
+
+/** One worktree's read plus its clone's refs and worktree order, for the faster open-branch loop. */
+export interface LocalWorktreeSnapshot {
+  clonePath: string;
+  worktreePaths: string[];
+  branch: LocalBranch | null;
+  status: string;
+  refsFingerprint: string;
 }
 
 const branchOf = (worktree: Worktree): string => worktree.branch ?? worktree.detachedSha ?? worktree.head.slice(0, 7);
@@ -264,7 +290,7 @@ export async function localBranches(mainPath: string, context: LocalBranchContex
 export async function localBranchSnapshot(
   mainPath: string,
   context: LocalBranchContext,
-): Promise<LocalResult<LocalBranchSnapshot>> {
+): Promise<LocalResult<LocalCloneSnapshot>> {
   const [list, refs] = await Promise.all([worktrees(mainPath), cloneRefs(mainPath)]);
   if (!list.ok) return list;
   if (!refs.ok) return refs;
@@ -272,17 +298,42 @@ export async function localBranchSnapshot(
 
   const graph = commitGraphFor(mainPath);
   const branches: LocalBranch[] = [];
-  const statuses: Array<[string, string]> = [];
+  const statuses: Record<string, string> = {};
   const reads = await mapPool(list.value, (worktree) => readBranch(worktree, defaultName, context, refs.value, graph));
   for (const [index, read] of reads.entries()) {
     if (!read.ok) return read;
     if (read.value.branch !== null) {
       branches.push(read.value.branch);
-      statuses.push([list.value[index]!.path, read.value.status]);
+      statuses[list.value[index]!.path] = read.value.status;
     }
   }
   return {
     ok: true,
-    value: { branches, fingerprint: JSON.stringify({ branches, refs: refs.value.fingerprint, statuses }) },
+    value: {
+      branches,
+      fingerprint: localCloneFingerprint(branches, refs.value.fingerprint, statuses),
+      refsFingerprint: refs.value.fingerprint,
+      statuses,
+    },
   };
+}
+
+/** Reads just one worktree of its clone with the same policy as `localBranchSnapshot`. */
+export async function localWorktreeSnapshot(
+  worktreePath: string,
+  context: LocalBranchContext,
+): Promise<LocalResult<LocalWorktreeSnapshot>> {
+  const main = await mainCheckout(worktreePath);
+  if (!main.ok) return main;
+  const clonePath = main.value;
+  const [list, refs] = await Promise.all([worktrees(clonePath), cloneRefs(clonePath)]);
+  if (!list.ok) return list;
+  if (!refs.ok) return refs;
+  const worktree = list.value.find((each) => each.path === worktreePath);
+  const base = { clonePath, worktreePaths: list.value.map((each) => each.path), refsFingerprint: refs.value.fingerprint };
+  if (worktree === undefined) return { ok: true, value: { ...base, branch: null, status: "" } };
+  const defaultName = refs.value.defaultBranch ?? context.cachedDefaultBranch;
+  const read = await readBranch(worktree, defaultName, context, refs.value, commitGraphFor(clonePath));
+  if (!read.ok) return read;
+  return { ok: true, value: { ...base, branch: read.value.branch, status: read.value.status } };
 }

@@ -1,11 +1,11 @@
 import { afterAll, afterEach, expect, test } from "bun:test";
-import { renameSync, writeFileSync } from "node:fs";
+import { renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { fakeClock, type FakeClock } from "../fake-clock.ts";
 import { fullPR, listing, pr } from "../fixtures.ts";
 import type { ItemDetail } from "../github/index.ts";
-import { gitIn, throwawayRepo } from "../local/throwaway.ts";
+import { gitIn, throwawayRepo, type ThrowawayRepo } from "../local/throwaway.ts";
 import { openStore, type Store } from "../store/index.ts";
 import {
   LOCAL_POLL_EVERY_MS,
@@ -54,12 +54,12 @@ const fakeTimer = () => {
   };
 };
 
-const harness = (): { store: Store; poller: Poller; timer: ReturnType<typeof fakeTimer>; clock: FakeClock } => {
+const harness = (target: ThrowawayRepo = repo): { store: Store; poller: Poller; timer: ReturnType<typeof fakeTimer>; clock: FakeClock } => {
   const clock = fakeClock();
   const store = openStore(":memory:", clock);
   stores.push(store);
-  store.track(repo.remote);
-  store.trackClone(repo.remote, repo.main);
+  store.track(target.remote);
+  store.trackClone(target.remote, target.main);
   const timer = fakeTimer();
   const poller = makePoller({
     store,
@@ -178,6 +178,78 @@ test("the open Local branch is refreshed every 2 seconds", async () => {
   expect(await changed).toBe(repo.remote);
   expect(poller.localStatus()[0]?.branches[0]?.head).toBe(next);
   await poller.stop();
+});
+
+test("the 2s open-branch refresh re-reads only the open worktree, not its siblings or other clones", async () => {
+  const fresh = throwawayRepo();
+  try {
+    const { store, poller, timer } = harness(fresh);
+    const siblingClone = join(fresh.root, "second");
+    gitIn(fresh.root, ["clone", "-q", fresh.origin, siblingClone]);
+    store.trackClone(fresh.remote, siblingClone);
+    writeFileSync(join(siblingClone, "notes.txt"), "notes\n");
+    writeFileSync(join(fresh.detached, "detached.txt"), "detached\n");
+
+    poller.start();
+    await poller.refreshLocal();
+    const cached = poller.localStatus()[0]!;
+    expect(cached.lastError).toBeNull();
+    expect(cached.branches.find((each) => each.worktreePath === fresh.worktree)?.head).toBe(fresh.headSha);
+    expect(cached.branches.find((each) => each.worktreePath === fresh.detached)).toMatchObject({ prunable: false, dirty: true });
+    expect(cached.branches.find((each) => each.worktreePath === siblingClone)).toMatchObject({ dirty: true });
+    poller.setOpenLocalBranch({ repo: fresh.remote, branch: fresh.branch });
+
+    rmSync(fresh.detached, { recursive: true, force: true });
+    rmSync(siblingClone, { recursive: true, force: true });
+    const next = commitFile(fresh.worktree, "four.txt", "four\n");
+    const changed = new Promise<string>((resolve) => poller.subscribeLocalChanges(resolve));
+    timer.tickEvery(OPEN_LOCAL_REFRESH_EVERY_MS);
+    expect(await changed).toBe(fresh.remote);
+
+    const after = poller.localStatus()[0]!;
+    expect(after.lastError).toBeNull();
+    expect(after.branches.find((each) => each.worktreePath === fresh.worktree)).toMatchObject({
+      head: next,
+      unpushedCount: 3,
+    });
+    // A full poll would turn the vanished sibling worktree prunable and the vanished clone an error.
+    expect(after.branches.find((each) => each.worktreePath === fresh.detached)).toMatchObject({ prunable: false, dirty: true });
+    expect(after.branches.find((each) => each.worktreePath === siblingClone)).toMatchObject({ dirty: true });
+    expect(after.branches).toHaveLength(3);
+    await poller.stop();
+  } finally {
+    fresh.cleanup();
+  }
+});
+
+test("a vanished open worktree falls back to a full poll: prunable while listed, then gone", async () => {
+  const fresh = throwawayRepo();
+  try {
+    const { poller, timer } = harness(fresh);
+    poller.start();
+    await poller.refreshLocal();
+    poller.setOpenLocalBranch({ repo: fresh.remote, branch: fresh.branch });
+
+    rmSync(fresh.worktree, { recursive: true, force: true });
+    const prunable = new Promise<string>((resolve) => poller.subscribeLocalChanges(resolve));
+    timer.tickEvery(OPEN_LOCAL_REFRESH_EVERY_MS);
+    expect(await prunable).toBe(fresh.remote);
+    expect(poller.localStatus()[0]?.branches.find((each) => each.branch === fresh.branch)).toMatchObject({
+      prunable: true,
+      head: fresh.headSha,
+      dirty: false,
+    });
+
+    await poller.refreshLocal();
+    gitIn(fresh.main, ["worktree", "prune"]);
+    const gone = new Promise<string>((resolve) => poller.subscribeLocalChanges(resolve));
+    timer.tickEvery(OPEN_LOCAL_REFRESH_EVERY_MS);
+    expect(await gone).toBe(fresh.remote);
+    expect(poller.localStatus()[0]?.branches).toEqual([]);
+    await poller.stop();
+  } finally {
+    fresh.cleanup();
+  }
 });
 
 test("a Local branch matches a cached In-flight PR through the poller", async () => {
