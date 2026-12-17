@@ -838,6 +838,16 @@ test("the Local branch page opens narrow with its breadcrumb, tabs and only one 
   expect(tui.openBranch()).toBeNull();
 });
 
+test("the narrow Local branch page's help offers only the chords it answers", async () => {
+  const tui = show({ columns: 120, rows: 30 });
+  await tui.waitFor("README.md");
+  const shortcuts = tui.top().help().flatMap((section) => section.entries.flatMap(([shortcut]) => shortcut.split(/\s+/)));
+  // Below 150 columns `go` does nothing, so the help leaves it out and keeps the three that switch tabs.
+  expect(shortcuts).not.toContain("go");
+  expect(shortcuts).toEqual(expect.arrayContaining(["gh", "gd", "gf"]));
+  tui.stop();
+});
+
 test("the history pane hides and shows with H, and the store remembers it", async () => {
   const store = openStore(":memory:", fakeClock());
   const tui = show({ store });

@@ -471,7 +471,7 @@ export function openLocalBranch(deps: LocalViewDeps, repo: string, branchName: s
   const pageKeys = (wide: boolean, column = false): HelpSection => {
     const entries: HelpEntry[] = [
       [wide ? "1 2 3 4" : "2 3 4", wide ? "right pane 1/3, left pane 2/4" : "History / Diff / Files"],
-      ["go gh gd gf", wide ? "the same panes" : "the same tabs"],
+      [wide ? "go gh gd gf" : "gh gd gf", wide ? "the same panes" : "the same tabs"],
       ["a", "show All changes in the Diff"],
     ];
     if (wide) {
