@@ -2,7 +2,7 @@ import { afterAll, expect, test } from "bun:test";
 import { rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
-import { localBranches, type LocalBranch, type LocalPullRequest } from "./index.ts";
+import { localBranches, localBranchSnapshot, type LocalBranch, type LocalPullRequest } from "./index.ts";
 import { gitIn, throwawayRepo, type ThrowawayRepo } from "./throwaway.ts";
 
 const repo = throwawayRepo();
@@ -312,5 +312,47 @@ test("the cached default branch is the base when origin/HEAD is not set", async 
     expect(only(branches, "feature").baseSha).toBe(repo.baseSha);
   } finally {
     gitIn(repo.main, ["symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main"]);
+  }
+});
+
+test("a PR head pruned by git gc is reported missing instead of failing the snapshot", async () => {
+  const branch = "gc-pruned";
+  const worktree = addWorktree(repo, branch, branch);
+  const context = {
+    repository: repo.remote,
+    pullRequests: [{ number: 9, headRefName: branch, headRefOid: "", baseRefName: null }],
+    cachedDefaultBranch: null,
+  };
+  try {
+    const prHead = commitFile(worktree, "pr-head.txt", "one\n");
+    commitFile(worktree, "pr-second.txt", "two\n");
+    context.pullRequests[0]!.headRefOid = prHead;
+    const first = await localBranchSnapshot(repo.main, context);
+    expect(first.ok).toBe(true);
+    if (!first.ok) return;
+    expect(only(first.value.branches, branch)).toMatchObject({
+      lastPushed: prHead,
+      lastPushedFallback: false,
+      prHeadMissing: false,
+      unpushedCount: 1,
+    });
+
+    gitIn(worktree, ["reset", "--hard", repo.baseSha]);
+    commitFile(worktree, "pr-third.txt", "three\n");
+    gitIn(worktree, ["reflog", "expire", "--expire=now", "--all"]);
+    gitIn(repo.main, ["reflog", "expire", "--expire=now", "--all"]);
+    gitIn(repo.main, ["gc", "--prune=now", "-q"]);
+
+    const second = await localBranchSnapshot(repo.main, context);
+    expect(second.ok).toBe(true);
+    if (!second.ok) return;
+    expect(only(second.value.branches, branch)).toMatchObject({
+      lastPushed: null,
+      lastPushedFallback: false,
+      prHeadMissing: true,
+      unpushedCount: 0,
+    });
+  } finally {
+    removeWorktree(repo, worktree, branch);
   }
 });

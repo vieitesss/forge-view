@@ -1,6 +1,7 @@
 // Memoized answers about a clone's immutable commit graph. A poll asks the same questions about the
-// same commit SHAs until HEAD or a ref moves, so a repeat read skips the merge-base, rev-list and
-// rev-parse spawns. Only full 40-char commit SHAs are cached: a ref name can move between polls.
+// same commit SHAs until HEAD or a ref moves, so a repeat read skips the merge-base and rev-list
+// spawns. Only full 40-char commit SHAs are cached: a ref name can move between polls. Existence is
+// never cached: `git gc` can prune an object that existed on the previous poll.
 
 import type { LocalResult } from "./git.ts";
 import {
@@ -39,15 +40,10 @@ const FULL_SHA = /^[0-9a-f]{40}$/;
 /** A graph that memoizes full-SHA answers in a bounded map; non-SHA questions pass through. */
 export function createCommitGraph(load: GraphLoader = gitLoader, maxEntries: number = MAX_ENTRIES): CommitGraph {
   const cache = new Map<string, unknown>();
-  const cached = async <T>(
-    key: string,
-    ask: () => Promise<LocalResult<T>>,
-    cacheable: (value: T) => boolean = () => true,
-  ): Promise<LocalResult<T>> => {
+  const cached = async <T>(key: string, ask: () => Promise<LocalResult<T>>): Promise<LocalResult<T>> => {
     if (cache.has(key)) return { ok: true, value: cache.get(key) as T };
     const result = await ask();
     if (!result.ok) return result;
-    if (!cacheable(result.value)) return result;
     cache.set(key, result.value);
     if (cache.size > maxEntries) {
       const oldest = cache.keys().next().value;
@@ -61,10 +57,7 @@ export function createCommitGraph(load: GraphLoader = gitLoader, maxEntries: num
       sha(a) && sha(b) ? cached(`mb\0${a}\0${b}`, () => load.mergeBase(path, a, b)) : load.mergeBase(path, a, b),
     commitCount: (path, a, b) =>
       sha(a) && sha(b) ? cached(`cc\0${a}\0${b}`, () => load.commitCount(path, a, b)) : load.commitCount(path, a, b),
-    refExists: (path, oid) =>
-      sha(oid)
-        ? cached(`re\0${oid}`, () => load.refExists(path, oid), (exists) => exists)
-        : load.refExists(path, oid),
+    refExists: (path, oid) => load.refExists(path, oid),
   };
 }
 
